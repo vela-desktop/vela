@@ -139,6 +139,22 @@ class X11Native(unittest.TestCase):
         subprocess.run(["xprop", "-root", "-remove", "RESOURCE_MANAGER"], env=self.env, check=True)
         self.wait_resources(lambda r: "Xft.dpi:\t120" in r, "Xft.dpi after removal")
 
+    def test_x11_apps_get_the_chosen_cursor(self):
+        """Xcursor.theme and Xcursor.size for the X11 apps libXcursor draws
+        the pointer of, the size in the root's pixels (docs/system-appearance.md
+        §6): 24 at 125% is 30, and a new choice is published at once."""
+        self.needs("xrdb")
+        self.open_x11(300, 200)
+        self.wait_resources(lambda r: "Xcursor.theme:\tdefault" in r and "Xcursor.size:\t30" in r,
+                            "the default cursor")
+        os.makedirs(self.vela.env["XDG_CONFIG_HOME"], exist_ok=True)
+        with open(os.path.join(self.vela.env["XDG_CONFIG_HOME"], "kcminputrc"), "w") as config:
+            config.write("[Mouse]\ncursorTheme=Breeze_Light\ncursorSize=32\n")
+        self.vela.command("reload-cursor")
+        self.wait_resources(lambda r: "Xcursor.theme:\tBreeze_Light" in r and "Xcursor.size:\t40" in r,
+                            "the chosen cursor")
+        self.assertIn("Xft.dpi:\t120", self.resources())
+
     def test_fullscreen_game_is_drawn_one_to_one(self):
         view, xid, _ = self.open_x11("--checker", "--start-fullscreen", 640, 480)
         self.vela.wait_for(lambda s: s.window(view)["fullscreen"], what="fullscreen")

@@ -14,6 +14,7 @@ extern "C" {
 #include <filesystem>
 #include <fstream>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -154,4 +155,44 @@ TEST(CursorConfigDefaults, AThemeTooLongForTheBuffer)
     const std::string fits(sizeof(vela_cursor_config::theme) - 1, 'a');
     vela_cursor_config_resolve(&cursor, nullptr, 0, fits.c_str(), nullptr);
     EXPECT_EQ(std::string(cursor.theme), fits);
+}
+
+// The session hook's environment: the chosen cursor over the inherited one,
+// the rest as it is.
+TEST(CursorEnvironment, SetsTheChosenCursor)
+{
+    char inherited[][32] = { "HOME=/home/me", "XCURSOR_THEME=old", "XCURSOR_SIZE=24", "PATH=/usr/bin" };
+    char *environment[] = { inherited[0], inherited[1], inherited[2], inherited[3], nullptr };
+    vela_cursor_config cursor = { "Breeze_Light", 48 };
+    char *owned[2];
+    char **out = vela_cursor_environment(environment, &cursor, owned);
+    std::vector<std::string> entries;
+    for (char **entry = out; *entry; ++entry) {
+        entries.emplace_back(*entry);
+    }
+    EXPECT_EQ(entries,
+        (std::vector<std::string> {
+            "HOME=/home/me", "PATH=/usr/bin", "XCURSOR_THEME=Breeze_Light", "XCURSOR_SIZE=48" }));
+    free(owned[0]);
+    free(owned[1]);
+    free(out);
+
+    // No theme chosen: the inherited one stays, the size is the one used.
+    cursor = { "", 24 };
+    out = vela_cursor_environment(environment, &cursor, owned);
+    entries.clear();
+    for (char **entry = out; *entry; ++entry) {
+        entries.emplace_back(*entry);
+    }
+    EXPECT_EQ(owned[0], nullptr);
+    EXPECT_EQ(entries,
+        (std::vector<std::string> { "HOME=/home/me", "XCURSOR_THEME=old", "PATH=/usr/bin", "XCURSOR_SIZE=24" }));
+    free(owned[1]);
+    free(out);
+
+    out = vela_cursor_environment(nullptr, &cursor, owned);
+    EXPECT_STREQ(out[0], "XCURSOR_SIZE=24");
+    EXPECT_EQ(out[1], nullptr);
+    free(owned[1]);
+    free(out);
 }

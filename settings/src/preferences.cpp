@@ -22,6 +22,9 @@ extern "C" {
 #include "kdeconfig.h"
 #include "themefile.h"
 
+#include <QDBusConnection>
+#include <QDBusMessage>
+#include <QDBusMetaType>
 #include <QDir>
 #include <QTime>
 #include <QJsonObject>
@@ -200,6 +203,43 @@ std::optional<QFont> kdeFont(const QString& group, const QString& key)
         return std::nullopt;
     }
     return font;
+}
+
+// The cursor for the session's other apps, as Plasma's cursor settings
+// share it: D-Bus and systemd start apps (portals, autostart) with
+// XCURSOR_THEME and XCURSOR_SIZE, and GTK 3 reads its cursor from GNOME's
+// org.gnome.desktop.interface (docs/system-appearance.md §6). Only in Vela's
+// own session, which the session hook marks for its display: never a
+// test's, a nested Vela's or another desktop's.
+void shareCursor(const QString& theme, int size)
+{
+    const QString runtime = qEnvironmentVariable("XDG_RUNTIME_DIR");
+    const QString display = qEnvironmentVariable("WAYLAND_DISPLAY");
+    if (runtime.isEmpty() || display.isEmpty()
+        || !QFileInfo::exists(runtime + QStringLiteral("/vela-session-") + display)) {
+        return;
+    }
+    const QString pixels = QString::number(size);
+    QDBusConnection bus = QDBusConnection::sessionBus();
+    qDBusRegisterMetaType<QMap<QString, QString>>();
+    QDBusMessage activation =
+        QDBusMessage::createMethodCall(QStringLiteral("org.freedesktop.DBus"), QStringLiteral("/org/freedesktop/DBus"),
+            QStringLiteral("org.freedesktop.DBus"), QStringLiteral("UpdateActivationEnvironment"));
+    activation << QVariant::fromValue(QMap<QString, QString> {
+        { QStringLiteral("XCURSOR_THEME"), theme }, { QStringLiteral("XCURSOR_SIZE"), pixels } });
+    bus.call(activation, QDBus::NoBlock);
+    QDBusMessage systemd = QDBusMessage::createMethodCall(QStringLiteral("org.freedesktop.systemd1"),
+        QStringLiteral("/org/freedesktop/systemd1"), QStringLiteral("org.freedesktop.systemd1.Manager"),
+        QStringLiteral("SetEnvironment"));
+    systemd << QStringList { QStringLiteral("XCURSOR_THEME=") + theme, QStringLiteral("XCURSOR_SIZE=") + pixels };
+    bus.call(systemd, QDBus::NoBlock);
+    if (!QStandardPaths::findExecutable(QStringLiteral("gsettings")).isEmpty()) {
+        const QString schema = QStringLiteral("org.gnome.desktop.interface");
+        vela::process::startDetached(
+            QStringLiteral("gsettings"), { QStringLiteral("set"), schema, QStringLiteral("cursor-theme"), theme });
+        vela::process::startDetached(
+            QStringLiteral("gsettings"), { QStringLiteral("set"), schema, QStringLiteral("cursor-size"), pixels });
+    }
 }
 
 } // namespace
@@ -894,13 +934,13 @@ void Preferences::setIconTheme(const QString& theme)
 
 QString Preferences::cursorTheme() const
 {
-    const std::optional<QString> configured =
-        vela::kde::readConfig(kcminputrc, QStringLiteral("Mouse"), QStringLiteral("cursorTheme"));
-    if (configured && !configured->isEmpty()) {
+    // As the compositor takes it (compositor/src/cursor_config.c), its
+    // fallbacks too.
+    if (const std::optional<QString> configured = vela::kde::configuredCursor().theme) {
         return *configured;
     }
-    // What the compositor loads without a choice (compositor/src/cursor_config.c).
-    return qEnvironmentVariable("XCURSOR_THEME", QStringLiteral("default"));
+    const QString environment = qEnvironmentVariable("XCURSOR_THEME");
+    return vela::kde::usableCursorTheme(environment) ? environment : QStringLiteral("default");
 }
 
 QStringList Preferences::cursorThemes() const
@@ -922,24 +962,27 @@ void Preferences::setCursorTheme(const QString& theme)
         emit desktopThemesChanged();
         return;
     }
+    cursorChanged();
+}
+
+void Preferences::cursorChanged()
+{
     sendToCompositor("reload-cursor");
     vela::kde::notifyGlobalChange(vela::kde::GlobalChange::Cursor);
+    shareCursor(cursorTheme(), cursorSize());
     emit desktopThemesChanged();
 }
 
 int Preferences::cursorSize() const
 {
     // As the compositor reads it (compositor/src/cursor_config.c).
-    const auto inRange = [](int size) { return size >= VELA_CURSOR_SIZE_MIN && size <= VELA_CURSOR_SIZE_MAX; };
-    bool ok = false;
-    const int configured = vela::kde::readConfig(kcminputrc, QStringLiteral("Mouse"), QStringLiteral("cursorSize"))
-                               .value_or(QString())
-                               .toInt(&ok);
-    if (ok && inRange(configured)) {
-        return configured;
+    if (const std::optional<int> configured = vela::kde::configuredCursor().size) {
+        return *configured;
     }
+    bool ok = false;
     const int environment = qEnvironmentVariableIntValue("XCURSOR_SIZE", &ok);
-    return ok && inRange(environment) ? environment : VELA_CURSOR_SIZE_DEFAULT;
+    return ok && environment >= VELA_CURSOR_SIZE_MIN && environment <= VELA_CURSOR_SIZE_MAX ? environment
+                                                                                            : VELA_CURSOR_SIZE_DEFAULT;
 }
 
 QList<int> Preferences::cursorSizes() const
@@ -993,9 +1036,7 @@ void Preferences::setCursorSize(int size)
         emit desktopThemesChanged();
         return;
     }
-    sendToCompositor("reload-cursor");
-    vela::kde::notifyGlobalChange(vela::kde::GlobalChange::Cursor);
-    emit desktopThemesChanged();
+    cursorChanged();
 }
 
 void Preferences::setAccent(const QColor& color)

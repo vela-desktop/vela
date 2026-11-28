@@ -485,6 +485,9 @@ private:
     // Writes the user's KDE file ("kdeglobals", "kcminputrc"), tells KDE
     // apps, and shows a save error on failure.
     bool saveKde(const QString& file, const QList<vela::kde::Entry>& entries);
+    // A new cursor theme or size written: the compositor, KDE apps and the
+    // session's other apps told.
+    void cursorChanged();
     void loadShell(const QSettings& settings);
     // vela.conf: reread, only these keys changed, then "reload-config".
     // False when the file could not be opened, written or committed.

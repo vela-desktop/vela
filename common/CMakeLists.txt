@@ -25,12 +25,14 @@ find_package(Qt6 6.5 REQUIRED COMPONENTS DBus Gui GuiPrivate Qml Quick QuickCont
 add_library(vela-process STATIC src/processenvironment.cpp)
 target_include_directories(vela-process PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_compile_options(vela-process PRIVATE -Wall -Wextra)
-target_link_libraries(vela-process PUBLIC Qt6::Core)
+target_link_libraries(vela-process PUBLIC Qt6::Core PRIVATE vela-kdeconfig) # the chosen cursor
 
 # KDE's configuration files (kdeglobals, kcminputrc) read and written as
 # KConfig does, without KDE (docs/system-appearance.md).
 add_library(vela-kdeconfig STATIC src/kdeconfig.cpp src/kdeconfig.h)
-target_include_directories(vela-kdeconfig PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+# cursor_size.h: the cursor sizes the compositor takes.
+target_include_directories(vela-kdeconfig PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src
+    PRIVATE ${PROJECT_SOURCE_DIR}/compositor/src)
 target_compile_options(vela-kdeconfig PRIVATE -Wall -Wextra)
 target_link_libraries(vela-kdeconfig PUBLIC Qt6::Core PRIVATE Qt6::DBus)
 set_target_properties(vela-kdeconfig PROPERTIES POSITION_INDEPENDENT_CODE ON)

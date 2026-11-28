@@ -117,6 +117,7 @@ After a successful write, Settings sends:
 | KDE's platform plugin | `org.kde.KDEPlatformTheme.refreshFonts` | running Qt apps reload their fonts |
 | KDE's platform plugin | `org.kde.KGlobalSettings.notifyChange` (1 font, 4 icons, 5 cursor) | running Qt apps reload their icon theme |
 | KIconLoader | `org.kde.KIconLoader.iconChanged` | KDE apps empty their icon cache |
+| The session, GNOME's settings | `XCURSOR_THEME`, `XCURSOR_SIZE`; `cursor-theme`, `cursor-size` | apps that draw their own pointer (§6) |
 
 Vela's own apps (the shell, Settings, Files) watch `kdeglobals`. When the icon
 theme changes, `Style.iconRevision` goes up. Every icon address carries it
@@ -151,7 +152,8 @@ cursor is 30 physical pixels at 125%. On `reload-cursor` it:
 2. shows the current cursor again from it, if the pointer is showing one of
    the theme's cursors (Vela's own, or one an app asked for by name with
    cursor-shape-v1);
-3. gives Xwayland its new default cursor;
+3. gives Xwayland its new default cursor, and the X11 apps their theme and
+   size (below);
 4. destroys the old manager.
 
 `wlr_cursor` holds a manager, and an animated cursor's timer holds its
@@ -162,14 +164,36 @@ so the compositor always knows which kind is shown. An app's own cursor
 surface stays as it is, and so does a hidden pointer: an app hides the pointer
 by setting no surface, and a new theme must not bring it back.
 
+### Apps that draw their own pointer
+
+Apps with cursor-shape-v1 (Qt 6, GTK 4, recent Chromium and Electron) show
+the compositor's pointer. Many others load the cursor theme themselves: every
+GTK 3 app (Firefox, Thunderbird, GIMP), SDL and Java apps, and every X11 app
+through libXcursor. They get the same choice, as Plasma's cursor settings
+give it to them:
+
+| Who | How | When |
+| --- | --- | --- |
+| X11 apps | `Xcursor.theme` and `Xcursor.size` in Xwayland's resources, appended beside `Xft.dpi` (`xwayland.c`); the size in the root's pixels, since X11 apps draw 1:1: 24 at 125% is 30 | at Xwayland's start and on every `reload-cursor` |
+| Apps Vela starts (Start, Run, Files, the desktop) | `XCURSOR_THEME` and `XCURSOR_SIZE` from `kcminputrc` in their environment (`externalProcessEnvironment()`) | at every launch |
+| Apps systemd and D-Bus start (autostart, portals) | the session hook exports them (`vela-session-env`), and Settings updates them after a change (`UpdateActivationEnvironment`, systemd's `SetEnvironment`) | at login and after a change |
+| GTK 3 apps | GNOME's `org.gnome.desktop.interface` `cursor-theme` and `cursor-size` (`gsettings`), which GTK 3 reads, also through the GTK portal | after a change; running apps follow at once |
+
+The compositor never changes `XCURSOR_*` in its own environment: they stay
+the session's, the fallbacks of §6. The session's environment and GNOME's
+settings are touched only in Vela's own session, the display the session hook
+marked (`$XDG_RUNTIME_DIR/vela-session-<display>`): never by a test, a nested
+Vela or Settings run in another desktop.
+
 ## 7. Limits
 
-- **GTK apps** read GNOME's settings (`org.gnome.desktop.interface`), not
-  KDE's files. Writing those too is a separate choice.
+- **GTK apps' icons and font** come from GNOME's settings, which Vela writes
+  only for the cursor. Writing the icon theme and the font there too is a
+  separate choice.
 - **Font size** is not offered.
-- **Apps that draw their own cursor** from `XCURSOR_THEME` and
-  `XCURSOR_SIZE` (rare on Wayland; some X11 apps) keep what they started
-  with.
+- **Running apps that draw their own pointer** without GNOME's settings (X11
+  apps, SDL) keep the cursor they started with; the next one they start has
+  the new one.
 
 ## 8. Tests
 
@@ -183,7 +207,13 @@ by setting no surface, and a new theme must not bring it back.
   what `kreadconfig6` reads back (when installed), and the D-Bus messages on
   a private bus.
 - `compositor.KdeConfig*`: the compositor's reader, with the same cases as
-  `kdeconfig`, and the cascade's files from the environment.
+  `kdeconfig`, the cascade's files from the environment, the session's
+  `XDG_CONFIG_DIRS`, and KDE's platform plugin wherever a distribution puts
+  Qt's plugins.
+- `compositor.CursorEnvironment*`, `compositor.X11Space.ResourcesLines`: the
+  session hook's environment, and the resources' lines for X11 apps.
+- `process-launch-environment`: an app started by Vela gets the chosen
+  cursor, and not a name or size the compositor would refuse.
 - `compositor.CursorConfig*`: the compositor's choice of theme and size, from
   `kcminputrc` (a Global Theme's too) or the `XCURSOR_*` variables, with
   names and sizes that don't count.
@@ -195,8 +225,10 @@ by setting no surface, and a new theme must not bring it back.
   the icon and cursor lists (a cursor-only theme in the right list,
   `~/.icons`), the chosen theme written rather than its dark variant, the
   compositor's `reload-*` commands on a test socket, an immutable `kcminputrc`
-  or `kdeglobals` reported with nothing applied and nothing sent, and the
-  cursor sizes (from an Xcursor table of contents, through `Inherits`; the
+  or `kdeglobals` reported with nothing applied and nothing sent, a Global
+  Theme's cursor and the system's lock, the cursor shared with the session
+  (systemd on the test's bus, a stand-in `gsettings`) only in Vela's own, and
+  the cursor sizes (from an Xcursor table of contents, through `Inherits`; the
   steps of − and +, a typed size snapped to the nearest, only the theme's
   sizes written; any size when they can't be read, none from a file that
   isn't Xcursor).
@@ -216,6 +248,8 @@ by setting no surface, and a new theme must not bring it back.
   and go. It also checks the title bars' icons following a new theme, an
   inactive window's icon staying dimmed, and a title moving after an icon
   that appears. `vela-pattern --cursor surface|hidden` plays the apps.
+- `functional-x11-native`: X11 apps' `Xcursor.theme` and `Xcursor.size`, in
+  the root's pixels, at Xwayland's start and after `reload-cursor`.
 
 Each test was checked to fail with its fix removed. The cursor tests also run
 against an AddressSanitizer build.

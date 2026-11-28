@@ -3,6 +3,10 @@
 
 #include "kdeconfig.h"
 
+extern "C" {
+#include "cursor_size.h"
+}
+
 #include <QByteArrayList>
 #include <QDBusConnection>
 #include <QDBusMessage>
@@ -272,6 +276,29 @@ std::optional<QString> read(const QString& path, const QString& group, const QSt
 std::optional<QString> readConfig(const QString& file, const QString& group, const QString& key)
 {
     return read(configFiles(file), group, key);
+}
+
+bool usableCursorTheme(const QString& theme)
+{
+    return !theme.isEmpty() && theme != QLatin1String(".") && theme != QLatin1String("..") && !theme.contains(u'/')
+        && std::none_of(
+            theme.cbegin(), theme.cend(), [](QChar ch) { return ch.unicode() < 32 || ch.unicode() == 127; });
+}
+
+ConfiguredCursor configuredCursor()
+{
+    ConfiguredCursor cursor;
+    const QStringList files = configFiles(QStringLiteral("kcminputrc"));
+    const std::optional<QString> theme = read(files, QStringLiteral("Mouse"), QStringLiteral("cursorTheme"));
+    if (theme && usableCursorTheme(*theme)) {
+        cursor.theme = theme;
+    }
+    bool ok = false;
+    const int size = read(files, QStringLiteral("Mouse"), QStringLiteral("cursorSize")).value_or(QString()).toInt(&ok);
+    if (ok && size >= VELA_CURSOR_SIZE_MIN && size <= VELA_CURSOR_SIZE_MAX) {
+        cursor.size = size;
+    }
+    return cursor;
 }
 
 bool write(const QString& path, const QList<Entry>& entries)

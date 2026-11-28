@@ -44,6 +44,19 @@ std::optional<QString> read(const QString& path, const QString& group, const QSt
 // <file>'s cascade (configFiles()).
 std::optional<QString> readConfig(const QString& file, const QString& group, const QString& key);
 
+// The pointer chosen in KDE's kcminputrc ([Mouse] cursorTheme and
+// cursorSize, its cascade), each only when it is set and the compositor
+// would take it (compositor/src/cursor_config.c): a name that can only name
+// a theme, a whole size from 8 to 256.
+struct ConfiguredCursor {
+    std::optional<QString> theme;
+    std::optional<int> size;
+};
+ConfiguredCursor configuredCursor();
+// A name that can only name a theme: not empty, not "." or "..", no '/' and
+// no control characters (as vela_cursor_theme_valid()).
+bool usableCursorTheme(const QString& theme);
+
 struct Entry {
     QString group;
     QString key;

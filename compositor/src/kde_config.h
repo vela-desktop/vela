@@ -45,6 +45,14 @@ bool vela_kde_read(const char *name, const char *group, const char *const *keys,
 // when it already lists them or no config home is usable; else allocated.
 char *vela_kde_session_config_dirs(const char *config_home, const char *home, const char *current);
 
+// Whether KDE's platform plugin for Qt 6 (plasma-integration's
+// KDEPlasmaPlatformTheme6.so) is installed: in QT_PLUGIN_PATH
+// (`plugin_path`, NULL: unset) or where Arch, Fedora, Debian and Ubuntu put
+// Qt's plugins.
+bool vela_kde_platform_theme_installed(const char *plugin_path);
+// The same in the directories given (NULL-terminated), for the tests.
+bool vela_kde_platform_theme_in(const char *plugin_path, const char *const *dirs);
+
 // KConfig's escapes resolved, in place.
 void vela_kde_unescape(char *value);
 

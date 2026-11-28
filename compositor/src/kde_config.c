@@ -8,7 +8,9 @@
 
 #include <stdio.h>
 #include <stdlib.h>
+#include <limits.h>
 #include <string.h>
+#include <unistd.h>
 
 static void push(char ***files, int *count, int *capacity, char *path)
 {
@@ -89,6 +91,47 @@ char *vela_kde_session_config_dirs(const char *config_home, const char *home, co
     char *value = vela_asprintf("%s:%s", defaults, dirs);
     free(defaults);
     return value;
+}
+
+bool vela_kde_platform_theme_in(const char *plugin_path, const char *const *dirs)
+{
+    static const char plugin[] = "platformthemes/KDEPlasmaPlatformTheme6.so";
+    char path[PATH_MAX];
+    // QT_PLUGIN_PATH first, as Qt searches it.
+    for (const char *at = plugin_path ? plugin_path : ""; *at;) {
+        const char *end = strchr(at, ':');
+        const size_t length = end ? (size_t)(end - at) : strlen(at);
+        if (length > 0 && snprintf(path, sizeof(path), "%.*s/%s", (int)length, at, plugin) < (int)sizeof(path)
+            && access(path, F_OK) == 0) {
+            return true;
+        }
+        at += length;
+        if (*at == ':') {
+            ++at;
+        }
+    }
+    for (size_t i = 0; dirs && dirs[i]; ++i) {
+        if (snprintf(path, sizeof(path), "%s/%s", dirs[i], plugin) < (int)sizeof(path) && access(path, F_OK) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool vela_kde_platform_theme_installed(const char *plugin_path)
+{
+    // Arch, Fedora, then Debian and Ubuntu (multiarch).
+    static const char *const dirs[] = {
+        "/usr/lib/qt6/plugins",
+        "/usr/lib64/qt6/plugins",
+#if defined(__x86_64__)
+        "/usr/lib/x86_64-linux-gnu/qt6/plugins",
+#elif defined(__aarch64__)
+        "/usr/lib/aarch64-linux-gnu/qt6/plugins",
+#endif
+        NULL,
+    };
+    return vela_kde_platform_theme_in(plugin_path, dirs);
 }
 
 void vela_kde_files_free(char **files, int count)

@@ -3,6 +3,7 @@
 
 #include "cursor_config.h"
 
+#include "alloc/alloc.h"
 #include "kde_config.h"
 
 #include <stdio.h>
@@ -60,4 +61,30 @@ void vela_cursor_config_resolve(
     if (!parse_size(values[1], &out->size) && !parse_size(env_size, &out->size)) {
         out->size = VELA_CURSOR_SIZE_DEFAULT;
     }
+}
+
+char **vela_cursor_environment(char *const *environment, const struct vela_cursor_config *cursor, char *owned[2])
+{
+    owned[0] = cursor->theme[0] ? vela_asprintf("XCURSOR_THEME=%s", cursor->theme) : NULL;
+    owned[1] = vela_asprintf("XCURSOR_SIZE=%d", cursor->size);
+    size_t count = 0;
+    while (environment && environment[count]) {
+        ++count;
+    }
+    char **out = VELA_NEW_N(char *, vela_size_add(count, 3));
+    size_t used = 0;
+    for (size_t i = 0; i < count; ++i) {
+        const char *entry = environment[i];
+        if ((owned[0] && strncmp(entry, "XCURSOR_THEME=", 14) == 0) || strncmp(entry, "XCURSOR_SIZE=", 13) == 0) {
+            continue;
+        }
+        out[used++] = environment[i];
+    }
+    for (int i = 0; i < 2; ++i) {
+        if (owned[i]) {
+            out[used++] = owned[i];
+        }
+    }
+    out[used] = NULL;
+    return out;
 }

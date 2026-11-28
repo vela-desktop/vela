@@ -182,3 +182,21 @@ TEST(KdeConfigUnescape, KeepsWhatIsNotAnEscape)
     vela_kde_unescape(text);
     EXPECT_STREQ(text, "a\\xzz\\x4A\\");
 }
+
+// KDE's platform plugin wherever a distribution puts Qt's plugins, or
+// QT_PLUGIN_PATH names.
+TEST_F(KdeConfig, FindsThePlatformPlugin)
+{
+    const std::string lib64 = m_dir + "/usr/lib64/qt6/plugins";
+    const std::string custom = m_dir + "/custom";
+    const char *dirs[] = { "/nonexistent/qt6/plugins", lib64.c_str(), nullptr };
+    EXPECT_FALSE(vela_kde_platform_theme_in(nullptr, dirs));
+    std::filesystem::create_directories(lib64 + "/platformthemes");
+    std::ofstream(lib64 + "/platformthemes/KDEPlasmaPlatformTheme6.so") << "";
+    EXPECT_TRUE(vela_kde_platform_theme_in(nullptr, dirs));
+    const char *none[] = { nullptr };
+    EXPECT_FALSE(vela_kde_platform_theme_in(("::" + custom).c_str(), none));
+    std::filesystem::create_directories(custom + "/platformthemes");
+    std::ofstream(custom + "/platformthemes/KDEPlasmaPlatformTheme6.so") << "";
+    EXPECT_TRUE(vela_kde_platform_theme_in(("/elsewhere:" + custom).c_str(), none));
+}

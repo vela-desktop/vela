@@ -201,6 +201,10 @@ struct vela_server {
     // The outputs as Xwayland sees them, in pixels (x11_root.h).
     struct vela_x11_root *x11_root;
     int xwayland_dpi; // the Xft.dpi published (xwayland.c), 0: none yet
+    // The pointer published with it (Xcursor.theme, Xcursor.size in the
+    // root's pixels), 0: none yet.
+    char xwayland_cursor_theme[256];
+    int xwayland_cursor_pixels;
     // Reading the root's RESOURCE_MANAGER after a change (xwayland.c).
     unsigned int xwayland_resources_cookie;
     bool xwayland_resources_pending;

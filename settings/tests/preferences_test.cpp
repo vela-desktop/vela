@@ -28,6 +28,7 @@
 #include <QProcess>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QDBusConnection>
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QLockFile>
@@ -115,6 +116,17 @@ private:
     QLocalServer m_server;
     QByteArray m_received;
     bool m_listening = false;
+};
+
+// The user's systemd manager on the test's own bus: what Settings asks it to
+// set in the session's environment.
+class FakeSystemd : public QObject {
+    Q_OBJECT
+    Q_CLASSINFO("D-Bus Interface", "org.freedesktop.systemd1.Manager")
+public:
+    QStringList environment;
+public slots:
+    void SetEnvironment(const QStringList& assignments) { environment += assignments; }
 };
 
 class PreferencesTest : public QObject {
@@ -1189,6 +1201,64 @@ private slots:
         QVERIFY(prefs.saveError().contains(home().filePath(QStringLiteral("config/kcminputrc"))));
         QVERIFY(!vela::kde::read(home().filePath(QStringLiteral("config/kcminputrc")), QStringLiteral("Mouse"),
             QStringLiteral("cursorTheme")));
+    }
+
+    // A new cursor for the session's other apps (systemd, D-Bus, GTK 3's
+    // GNOME settings), only in Vela's own session: the hook's mark for this
+    // display.
+    void cursorReachesTheSession()
+    {
+        QDBusConnection bus = QDBusConnection::sessionBus();
+        if (!bus.isConnected()) QSKIP("No session bus (the test runs under dbus-run-session in ctest).");
+        FakeSystemd systemd;
+        QVERIFY(
+            bus.registerObject(QStringLiteral("/org/freedesktop/systemd1"), &systemd, QDBusConnection::ExportAllSlots));
+        QVERIFY(bus.registerService(QStringLiteral("org.freedesktop.systemd1")));
+        const QString mark =
+            home().filePath(QStringLiteral("runtime/vela-session-") + qEnvironmentVariable("WAYLAND_DISPLAY"));
+        const QString calls = home().filePath(QStringLiteral("gsettings-calls"));
+        const QByteArray originalPath = qgetenv("PATH");
+        const auto restore = qScopeGuard([&] {
+            qputenv("PATH", originalPath);
+            bus.unregisterService(QStringLiteral("org.freedesktop.systemd1"));
+            bus.unregisterObject(QStringLiteral("/org/freedesktop/systemd1"));
+            QFile::remove(mark);
+            QFile::remove(calls);
+            QFile::remove(home().filePath(QStringLiteral("config/kcminputrc")));
+        });
+        QVERIFY(writeFile(
+            QStringLiteral("gsettings-bin/gsettings"), "#!/bin/sh\necho \"$*\" >> '" + calls.toUtf8() + "'\n"));
+        QVERIFY(QFile::setPermissions(home().filePath(QStringLiteral("gsettings-bin/gsettings")),
+            QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner));
+        qputenv("PATH", home().filePath(QStringLiteral("gsettings-bin")).toUtf8());
+        QVERIFY(writeFile(QStringLiteral("data/icons/vela-pointer/index.theme"), "[Icon Theme]\nName=Pointer\n"));
+        QVERIFY(writeFile(QStringLiteral("data/icons/vela-pointer/cursors/left_ptr"), "x"));
+        QVERIFY(writeFile(QStringLiteral("data/icons/vela-other-pointer/index.theme"), "[Icon Theme]\nName=Other\n"));
+        QVERIFY(writeFile(QStringLiteral("data/icons/vela-other-pointer/cursors/left_ptr"), "x"));
+        QVERIFY(writeFile(QStringLiteral("config/kcminputrc"), "[Mouse]\ncursorSize=32\n"));
+
+        CompositorSocket compositor;
+        QVERIFY(compositor.listening());
+        Preferences prefs;
+        // Not Vela's session: only the compositor and KDE apps hear of it.
+        prefs.setCursorTheme(QStringLiteral("vela-pointer"));
+        QTRY_VERIFY(compositor.commands().contains("reload-cursor"));
+        QTest::qWait(100);
+        QCOMPARE(systemd.environment, QStringList());
+        QVERIFY(!QFile::exists(calls));
+
+        QVERIFY(writeFile(QStringLiteral("runtime/vela-session-") + qEnvironmentVariable("WAYLAND_DISPLAY"), ""));
+        prefs.setCursorTheme(QStringLiteral("vela-other-pointer"));
+        QTRY_COMPARE(systemd.environment,
+            (QStringList { QStringLiteral("XCURSOR_THEME=vela-other-pointer"), QStringLiteral("XCURSOR_SIZE=32") }));
+        const auto gsettings = [&] {
+            QFile file(calls);
+            return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+        };
+        // Two processes: in either order.
+        QTRY_COMPARE(gsettings().count('\n'), 2);
+        QVERIFY(gsettings().contains("set org.gnome.desktop.interface cursor-theme vela-other-pointer\n"));
+        QVERIFY(gsettings().contains("set org.gnome.desktop.interface cursor-size 32\n"));
     }
 
     // The same for the cursor size, the icon theme and the font: the choice

@@ -30,6 +30,7 @@
 #include <stdint.h>
 #include <wayland-server-core.h>
 
+#include "cursor_config.h"
 #include "lock_keys.h"
 #include "shortcuts.h"
 #include "super_numbers.h"
@@ -139,6 +140,7 @@ struct vela_input {
     struct wlr_keyboard_shortcuts_inhibit_manager_v1 *shortcuts_inhibit;
     struct wl_event_source *paste_timer;
     const char *cursor_name; // the theme cursor shown (a static name); NULL: an app's surface, or none
+    struct vela_cursor_config cursor; // the theme and size loaded (cursor_config.h)
 
     struct wl_listener new_input;
     struct wl_listener new_virtual_pointer;
@@ -182,6 +184,9 @@ void vela_input_reload_cursor(struct vela_input *input);
 // (NULL hides the pointer). Every change goes through these two, so that a
 // new theme knows what wlr_cursor still holds.
 void vela_input_set_cursor_name(struct vela_server *server, const char *name);
+// The pointer's theme and size, as last loaded (for X11 apps and the
+// session's environment).
+const struct vela_cursor_config *vela_input_cursor(const struct vela_input *input);
 void vela_input_set_cursor_surface(struct vela_server *server, struct wlr_surface *surface, int32_t x, int32_t y);
 
 void vela_input_hide_super_hints(struct vela_input *input);
