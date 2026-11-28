@@ -903,7 +903,7 @@ QString Preferences::cursorTheme() const
     if (configured && !configured->isEmpty()) {
         return *configured;
     }
-    // What the compositor loads without a choice (compositor/src/input.c).
+    // What the compositor loads without a choice (compositor/src/cursor_config.c).
     return qEnvironmentVariable("XCURSOR_THEME", QStringLiteral("default"));
 }
 
@@ -933,16 +933,17 @@ void Preferences::setCursorTheme(const QString& theme)
 
 int Preferences::cursorSize() const
 {
-    // As the compositor reads it (compositor/src/input.c).
+    // As the compositor reads it (compositor/src/cursor_config.c).
+    const auto inRange = [](int size) { return size >= VELA_CURSOR_SIZE_MIN && size <= VELA_CURSOR_SIZE_MAX; };
     bool ok = false;
     const int configured = vela::kde::read(kcminputrcPath(), QStringLiteral("Mouse"), QStringLiteral("cursorSize"))
                                .value_or(QString())
                                .toInt(&ok);
-    if (ok && configured >= VELA_CURSOR_SIZE_MIN && configured <= VELA_CURSOR_SIZE_MAX) {
+    if (ok && inRange(configured)) {
         return configured;
     }
     const int environment = qEnvironmentVariableIntValue("XCURSOR_SIZE", &ok);
-    return ok && environment > 0 ? environment : 24;
+    return ok && inRange(environment) ? environment : VELA_CURSOR_SIZE_DEFAULT;
 }
 
 QList<int> Preferences::cursorSizes() const

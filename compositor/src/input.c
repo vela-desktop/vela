@@ -11,7 +11,7 @@
 #include "lock.h"
 #include "interact.h"
 #include "config.h"
-#include "cursor_size.h"
+#include "cursor_config.h"
 #include "keyboard.h"
 #include "output.h"
 #include "nested.h"
@@ -25,9 +25,7 @@
 #include "util.h"
 
 #include <math.h>
-#include <errno.h>
 #include <limits.h>
-#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <wlr/config.h>
@@ -65,49 +63,17 @@
 // "Switch app": one step per this much movement.
 #define APP_STEP 140.0
 
-static bool valid_cursor_theme(const char *theme)
-{
-    if (!theme || !*theme || strcmp(theme, ".") == 0 || strcmp(theme, "..") == 0 || strchr(theme, '/')) {
-        return false;
-    }
-    for (const unsigned char *p = (const unsigned char *)theme; *p; ++p) {
-        if (*p < 32 || *p == 127) {
-            return false;
-        }
-    }
-    return true;
-}
-
-// The pointer as chosen in Settings (or in KDE): [Mouse] cursorTheme and
-// cursorSize in kcminputrc, else XCURSOR_THEME and XCURSOR_SIZE, else the
-// "default" theme at 24. The size is in logical pixels: wlroots loads the
-// theme again for each output's scale.
+// The pointer as chosen in Settings (or in KDE), from kcminputrc
+// (cursor_config.h).
 static struct wlr_xcursor_manager *configured_cursor_manager(void)
 {
-    const char *config = getenv("XDG_CONFIG_HOME");
-    const char *home = getenv("HOME");
-    char path[PATH_MAX] = "";
-    if (config && *config) {
-        snprintf(path, sizeof(path), "%s/kcminputrc", config);
-    } else if (home) {
-        snprintf(path, sizeof(path), "%s/.config/kcminputrc", home);
-    }
-    static const char *const keys[] = { "cursorTheme", "cursorSize" };
-    char values[2][256] = { "", "" };
-    if (path[0]) {
-        vela_ini_read(path, "Mouse", keys, values, 2);
-    }
-    const char *theme = valid_cursor_theme(values[0]) ? values[0] : getenv("XCURSOR_THEME");
-    int size = vela_env_int("XCURSOR_SIZE", 24);
-    char *end = NULL;
-    errno = 0;
-    long chosen = strtol(values[1], &end, 10);
-    if (values[1][0] && *end == '\0' && errno == 0 && chosen >= VELA_CURSOR_SIZE_MIN
-        && chosen <= VELA_CURSOR_SIZE_MAX) {
-        size = (int)chosen;
-    }
-    wlr_log(WLR_INFO, "Cursor: %s at %d", theme ? theme : "default", size);
-    return VELA_MUST(wlr_xcursor_manager_create(theme, (uint32_t)size));
+    char path[PATH_MAX];
+    const bool found = vela_cursor_config_path(path, sizeof(path), getenv("XDG_CONFIG_HOME"), getenv("HOME"));
+    struct vela_cursor_config cursor;
+    vela_cursor_config_resolve(&cursor, found ? path : NULL, getenv("XCURSOR_THEME"), getenv("XCURSOR_SIZE"));
+    const char *theme = cursor.theme[0] ? cursor.theme : NULL;
+    wlr_log(WLR_INFO, "Cursor: %s at %d", theme ? theme : "default", cursor.size);
+    return VELA_MUST(wlr_xcursor_manager_create(theme, (uint32_t)cursor.size));
 }
 
 // A mouse or a touchpad.
