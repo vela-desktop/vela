@@ -68,8 +68,8 @@ QString compositorConfigPath()
 
 // KDE's files, read as their cascade (vela::kde::readConfig()) and written
 // in the user's directory.
-const QString kdeglobals = QStringLiteral("kdeglobals");
-const QString kcminputrc = QStringLiteral("kcminputrc");
+constexpr QLatin1StringView kdeglobals("kdeglobals");
+constexpr QLatin1StringView kcminputrc("kcminputrc");
 
 // A theme's directory name as Settings may offer it (it is written to
 // KDE's files): no control characters.

@@ -44,7 +44,8 @@ void refamily(QObject* object, const QString& from, const QString& to)
 void refamilyWindows(const QString& from, const QString& to)
 {
     QSet<QObject*> done;
-    for (QWindow* window : QGuiApplication::allWindows()) {
+    const QWindowList windows = QGuiApplication::allWindows();
+    for (QWindow* window : windows) {
         auto* quick = qobject_cast<QQuickWindow*>(window);
         if (!quick) {
             continue;
@@ -62,7 +63,8 @@ void refamilyWindows(const QString& from, const QString& to)
             refamily(item, from, to);
             pending += item->childItems();
         }
-        for (QObject* object : quick->findChildren<QObject*>()) {
+        const QList<QObject*> objects = quick->findChildren<QObject*>();
+        for (QObject* object : objects) {
             if (!done.contains(object) && !qobject_cast<QQuickItem*>(object)) {
                 done.insert(object);
                 refamily(object, from, to); // a Popup's own font

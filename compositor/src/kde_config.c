@@ -46,18 +46,15 @@ int vela_kde_config_files(
     // As QStandardPaths reads XDG_CONFIG_DIRS: /etc/xdg when it names no
     // absolute directory.
     bool system = false;
-    for (const char *dirs = config_dirs ? config_dirs : ""; *dirs;) {
-        const char *end = strchr(dirs, ':');
-        size_t length = end ? (size_t)(end - dirs) : strlen(dirs);
-        if (length > 0 && dirs[0] == '/') {
-            push(files, &count, &capacity, vela_asprintf("%.*s/%s", (int)length, dirs, name));
+    char *dirs = vela_strdup(config_dirs ? config_dirs : "");
+    char *rest = dirs;
+    for (const char *dir; (dir = strsep(&rest, ":"));) {
+        if (dir[0] == '/') {
+            push(files, &count, &capacity, vela_asprintf("%s/%s", dir, name));
             system = true;
         }
-        dirs += length;
-        if (*dirs == ':') {
-            ++dirs;
-        }
     }
+    free(dirs);
     if (!system) {
         push(files, &count, &capacity, vela_asprintf("/etc/xdg/%s", name));
     }
@@ -75,20 +72,14 @@ char *vela_kde_session_config_dirs(const char *config_home, const char *home, co
         return NULL;
     }
     const char *dirs = current && *current ? current : "/etc/xdg";
-    const size_t length = strlen(defaults);
-    for (const char *at = dirs; *at;) {
-        const char *end = strchr(at, ':');
-        const size_t part = end ? (size_t)(end - at) : strlen(at);
-        if (part == length && strncmp(at, defaults, length) == 0) {
-            free(defaults);
-            return NULL;
-        }
-        at += part;
-        if (*at == ':') {
-            ++at;
-        }
+    char *copy = vela_strdup(dirs);
+    char *rest = copy;
+    bool listed = false;
+    for (const char *dir; !listed && (dir = strsep(&rest, ":"));) {
+        listed = strcmp(dir, defaults) == 0;
     }
-    char *value = vela_asprintf("%s:%s", defaults, dirs);
+    free(copy);
+    char *value = listed ? NULL : vela_asprintf("%s:%s", defaults, dirs);
     free(defaults);
     return value;
 }
@@ -98,17 +89,16 @@ bool vela_kde_platform_theme_in(const char *plugin_path, const char *const *dirs
     static const char plugin[] = "platformthemes/KDEPlasmaPlatformTheme6.so";
     char path[PATH_MAX];
     // QT_PLUGIN_PATH first, as Qt searches it.
-    for (const char *at = plugin_path ? plugin_path : ""; *at;) {
-        const char *end = strchr(at, ':');
-        const size_t length = end ? (size_t)(end - at) : strlen(at);
-        if (length > 0 && snprintf(path, sizeof(path), "%.*s/%s", (int)length, at, plugin) < (int)sizeof(path)
-            && access(path, F_OK) == 0) {
-            return true;
-        }
-        at += length;
-        if (*at == ':') {
-            ++at;
-        }
+    char *paths = vela_strdup(plugin_path ? plugin_path : "");
+    char *rest = paths;
+    bool found = false;
+    for (const char *dir; !found && (dir = strsep(&rest, ":"));) {
+        found =
+            dir[0] && snprintf(path, sizeof(path), "%s/%s", dir, plugin) < (int)sizeof(path) && access(path, F_OK) == 0;
+    }
+    free(paths);
+    if (found) {
+        return true;
     }
     for (size_t i = 0; dirs && dirs[i]; ++i) {
         if (snprintf(path, sizeof(path), "%s/%s", dirs[i], plugin) < (int)sizeof(path) && access(path, F_OK) == 0) {
