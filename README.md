@@ -15,7 +15,7 @@ renderer, a Qt Quick shell, a file manager and a settings app, designed together
 
 [Website](https://velade.org) · [Get Vela](#get-vela) · [Features](docs/features.md) ·
 [How it works](#how-it-works) · [Documentation](#documentation) ·
-[Community](#community) · [Roadmap](docs/roadmap.md)
+[Community](#community) · [Support Vela](#support-development) · [Roadmap](docs/roadmap.md)
 
 <br>
 
@@ -128,6 +128,17 @@ Vela is a young project and moves fast. Every kind of help is welcome:
 - **Translate.** New languages are welcome ([how translations work](docs/development.md#translations)).
 - **Contribute code.** Read the [contribution guide](CONTRIBUTING.md) and open an issue
   before larger changes. Security issues go through the [security policy](SECURITY.md).
+
+## Support development
+
+Vela is free and open-source software. Voluntary financial support helps fund
+continued development, testing hardware, CI and project infrastructure. Every
+feature remains available to everyone, whether or not they contribute financially.
+
+[GitHub Sponsors](https://github.com/sponsors/BrandoDev) ·
+[Patreon](https://www.patreon.com/c/velade) ·
+[Liberapay](https://liberapay.com/Vela) ·
+[Buy Me a Coffee](https://buymeacoffee.com/velade)
 
 ## Community
 
