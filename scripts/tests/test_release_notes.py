@@ -55,7 +55,8 @@ class Notes(unittest.TestCase):
         text = notes.notes(CHANGELOG, "0.2.1")
         self.assertTrue(text.endswith(
             "Install or update: https://github.com/vela-desktop/vela/blob/v0.2.1/docs/installation.md\n"
-            "Changelog: https://github.com/vela-desktop/vela/blob/v0.2.1/CHANGELOG.md\n"))
+            "Changelog: https://github.com/vela-desktop/vela/blob/v0.2.1/CHANGELOG.md\n"
+            "Support Vela: https://github.com/vela-desktop/vela#support-development\n"))
 
     def test_a_link_whose_label_is_its_url(self):
         self.assertEqual(notes.plain("[https://a.invalid](https://a.invalid)", "v0.2.1"), "https://a.invalid")
