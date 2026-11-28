@@ -68,6 +68,7 @@ qt_add_executable(vela-shell
     src/systemactions.h
     src/velatool.h
     src/systemstatus.cpp
+    src/batteryicon.h
     src/systemstatus.h
     src/brightness.cpp
     src/brightness.h
@@ -474,7 +475,7 @@ if(VELA_BUILD_TOOLS)
     # service fails (src/requested.h), against a fake on a private bus.
     qt_add_executable(vela-requested-switches-test
         tests/requested_switches.cpp
-        src/requested.h src/systemstatus.cpp src/systemstatus.h)
+        src/requested.h src/batteryicon.h src/systemstatus.cpp src/systemstatus.h)
     target_include_directories(vela-requested-switches-test PRIVATE src)
     target_compile_options(vela-requested-switches-test PRIVATE -Wall -Wextra)
     target_link_libraries(vela-requested-switches-test PRIVATE vela-bluetooth-client Qt6::Core Qt6::DBus Qt6::Test)

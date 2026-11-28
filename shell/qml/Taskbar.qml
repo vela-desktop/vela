@@ -1456,7 +1456,7 @@ Window {
             }
             Icon {
                 visible: Status.batteryPresent
-                name: Status.batteryCharging ? "battery-good-charging" : "battery-good"
+                name: Status.batteryIconName
             }
         }
         MouseArea {

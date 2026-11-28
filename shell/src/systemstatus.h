@@ -3,6 +3,7 @@
 
 #pragma once
 
+#include "batteryicon.h"
 #include "requested.h"
 
 #include <QDBusObjectPath>
@@ -35,6 +36,8 @@ class SystemStatus : public QObject {
     Q_PROPERTY(bool batteryPresent READ batteryPresent NOTIFY batteryChanged)
     Q_PROPERTY(int batteryPercent READ batteryPercent NOTIFY batteryChanged)
     Q_PROPERTY(bool batteryCharging READ batteryCharging NOTIFY batteryChanged)
+    // Its icon at its charge (batteryicon.h).
+    Q_PROPERTY(QString batteryIconName READ batteryIconName NOTIFY batteryChanged)
     // Power saving
     Q_PROPERTY(bool powerSaverAvailable READ powerSaverAvailable NOTIFY powerProfileChanged)
     Q_PROPERTY(bool powerSaver READ powerSaver NOTIFY powerProfileChanged)
@@ -66,6 +69,12 @@ public:
     bool batteryPresent() const { return m_batteryPresent; }
     int batteryPercent() const { return m_batteryPercent; }
     bool batteryCharging() const { return m_batteryCharging; }
+    QString batteryIconName() const { return batteryIcon(m_batteryPercent, m_batteryCharging); }
+    // The icon for any battery at `percent` (a Bluetooth headset's too).
+    Q_INVOKABLE QString batteryIcon(int percent, bool charging = false) const
+    {
+        return vela::battery::iconName(percent, charging);
+    }
 
     bool powerSaverAvailable() const { return m_powerProfilesAvailable; }
     bool powerSaver() const { return m_powerProfile == QLatin1String("power-saver"); }

@@ -20,7 +20,7 @@ Page {
 
     Card {
         visible: Status.batteryPresent
-        icon: Status.batteryCharging ? "battery-good-charging" : "battery-good"
+        icon: Status.batteryIconName
         title: Status.batteryPercent + "%"
         description: Status.batteryCharging ? qsTr("Charging") : qsTr("On battery")
         minimumHeight: 80
