@@ -12,6 +12,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import time
 import unittest
 
@@ -37,6 +38,11 @@ class X11Native(unittest.TestCase):
             # explicit sync timelines, and the headless output can't scan
             # those out (frame.c). Without the protocol it waits for the GPU.
             env["WLR_RENDER_NO_EXPLICIT_SYNC"] = "1"
+        # The default cursor (24, "default") whatever the runner has: no
+        # inherited XCURSOR_* and no system or Global Theme kcminputrc.
+        self.cursor_dirs = tempfile.mkdtemp(prefix="vela-x11-config-dirs-")
+        self.addCleanup(shutil.rmtree, self.cursor_dirs, ignore_errors=True)
+        env.update({"XCURSOR_THEME": "", "XCURSOR_SIZE": "24", "XDG_CONFIG_DIRS": self.cursor_dirs})
         self.vela = Session(scale=1.25, size="2560x1440@60", env=env)
         self.vela.start()
         if "Xwayland not available" in self.vela.log_text():

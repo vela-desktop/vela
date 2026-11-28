@@ -8,6 +8,7 @@
 #include "language.h"
 #include "mica.h"
 #include "scheme.h"
+#include "systemfont.h"
 #include "themefile.h"
 #include "velaconf.h"
 
@@ -168,24 +169,46 @@ QColor Appearance::schemeSource(bool light) const
 
 void Appearance::applySystemFont()
 {
+    // What the platform gave, before Vela makes the font its own: the
+    // fallback (vela::fonts::defaultFamily()) and the family the open texts
+    // start in.
+    if (vela::fonts::platformFamily().isEmpty()) {
+        vela::fonts::platformFamily() = QGuiApplication::font().family();
+    }
+    if (m_textFamily.isEmpty()) {
+        m_textFamily = QGuiApplication::font().family();
+    }
     // [General] font in kdeglobals (Settings', KDE's, a Global Theme's):
     // Vela's apps take it as KDE's platform plugin would, also without it
-    // (docs/system-appearance.md §4). Without one, the platform's stays.
+    // (docs/system-appearance.md §4). Without one, the platform's stays, or
+    // comes back once the choice is removed.
     const std::optional<QString> value =
         vela::kde::readConfig(QStringLiteral("kdeglobals"), QStringLiteral("General"), QStringLiteral("font"));
-    QFont font;
-    if (!value || *value == m_systemFont || !font.fromString(*value)) {
-        return;
+    QString family;
+    if (value) {
+        QFont font;
+        if (*value == m_systemFont || !font.fromString(*value)) {
+            return;
+        }
+        m_systemFont = *value;
+        family = font.family();
+    } else {
+        if (m_systemFont.isEmpty()) {
+            return;
+        }
+        m_systemFont.clear();
+        family = vela::fonts::defaultFamily();
     }
-    m_systemFont = *value;
-    const QString before = QGuiApplication::font().family();
     // The family only: Vela's sizes are its theme's.
     QFont application = QGuiApplication::font();
-    application.setFamily(font.family());
+    application.setFamily(family);
     application.setStyleName(QString());
     QGuiApplication::setFont(application);
-    if (before != font.family()) {
-        refamilyWindows(before, font.family());
+    // From the family the texts really have: KDE's platform plugin may have
+    // changed the application's already (refreshFonts), not theirs.
+    if (m_textFamily != family) {
+        refamilyWindows(m_textFamily, family);
+        m_textFamily = family;
     }
 }
 

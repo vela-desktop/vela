@@ -45,7 +45,11 @@ class Preferences : public QObject {
     Q_PROPERTY(QString shellTheme READ shellTheme WRITE setShellTheme NOTIFY appThemeChanged)
     // Settings itself is light (it follows the apps' mode).
     Q_PROPERTY(bool light READ light NOTIFY appThemeChanged)
-    Q_PROPERTY(QString systemFont READ systemFont WRITE setSystemFont NOTIFY desktopThemesChanged)
+    // The system font's family in use, the user's own choice ("": the
+    // system's default, which removes it), its name, and the families.
+    Q_PROPERTY(QString systemFont READ systemFont NOTIFY desktopThemesChanged)
+    Q_PROPERTY(QString systemFontChoice READ systemFontChoice WRITE setSystemFont NOTIFY desktopThemesChanged)
+    Q_PROPERTY(QString defaultSystemFont READ defaultSystemFont NOTIFY desktopThemesChanged)
     Q_PROPERTY(QStringList systemFonts READ systemFonts NOTIFY desktopThemesChanged)
     // The icon and cursor themes in use (a Global Theme's or the system's
     // when the user chose none), the user's own choice ("": the system's
@@ -62,6 +66,9 @@ class Preferences : public QObject {
     // one of them (nearestCursorSize()).
     Q_PROPERTY(int cursorSize READ cursorSize WRITE setCursorSize NOTIFY desktopThemesChanged)
     Q_PROPERTY(QList<int> cursorSizes READ cursorSizes NOTIFY desktopThemesChanged)
+    // Whether the size is the user's own ([Mouse] cursorSize in their
+    // kcminputrc): resetCursorSize() removes it, for the system's default.
+    Q_PROPERTY(bool cursorSizeChosen READ cursorSizeChosen NOTIFY desktopThemesChanged)
     Q_PROPERTY(QString taskbarAlignment READ taskbarAlignment WRITE setTaskbarAlignment NOTIFY taskbarChanged)
     Q_PROPERTY(QString taskbarPosition READ taskbarPosition WRITE setTaskbarPosition NOTIFY taskbarChanged)
     Q_PROPERTY(bool endTask READ endTask WRITE setEndTask NOTIFY taskbarChanged)
@@ -227,6 +234,8 @@ public:
     void setShellTheme(const QString& theme);
     bool light() const { return m_appTheme == QLatin1String("light"); }
     QString systemFont() const;
+    QString systemFontChoice() const;
+    QString defaultSystemFont() const;
     QStringList systemFonts() const;
     void setSystemFont(const QString& family);
     QString iconTheme() const;
@@ -242,6 +251,8 @@ public:
     QStringList cursorThemes() const;
     int cursorSize() const;
     QList<int> cursorSizes() const;
+    bool cursorSizeChosen() const;
+    Q_INVOKABLE void resetCursorSize();
     void setCursorSize(int size);
     // The theme's size nearest to `size` (8-256 when its sizes are unknown),
     // and the next one up or down from `from`: the size field's steps.
@@ -547,6 +558,15 @@ private:
     mutable std::optional<QList<InstalledTheme>> m_cursorThemeCache;
     mutable std::optional<QStringList> m_fontCache;
     mutable QHash<QString, QList<int>> m_cursorSizeCache;
+    // KDE's files changed elsewhere (KDE's settings, another Settings):
+    // desktopThemesChanged only when what the page shows did.
+    QStringList desktopSnapshot() const;
+    void announceDesktopThemes();
+    void checkDesktopThemes();
+    void watchKde();
+    QFileSystemWatcher m_kdeWatcher;
+    QTimer m_kdeDebounce;
+    QStringList m_desktopSnapshot;
     bool m_restoredFromFile = false;
     bool m_reportingSaveFailure = false;
 

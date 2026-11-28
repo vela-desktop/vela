@@ -85,7 +85,11 @@ class CursorTheme(unittest.TestCase):
         write_cursor_theme(icons, "vela-blue", [BLUE])
         write_cursor_theme(icons, "vela-blinking", [RED, YELLOW], delay=20)
         self.write_choice(config, theme, size)
-        vela = Session(env={"XDG_CONFIG_HOME": config, "XCURSOR_PATH": icons, **(env or {})})
+        # The cursor as the test chooses it, never the runner's: no inherited
+        # XCURSOR_* and no system or Global Theme kcminputrc.
+        vela = Session(env={"XDG_CONFIG_HOME": config, "XCURSOR_PATH": icons, "XCURSOR_THEME": "",
+                            "XCURSOR_SIZE": "24", "XDG_CONFIG_DIRS": os.path.join(self.base, "system-config"),
+                            **(env or {})})
         vela.start()
         self.addCleanup(vela.stop)
         return vela

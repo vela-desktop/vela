@@ -19,6 +19,9 @@ Page {
     property string fontFilter
     readonly property var visibleFonts: fontFilter.trim() === "" ? page.prefs.systemFonts
         : page.prefs.systemFonts.filter(name => name.toLowerCase().includes(fontFilter.trim().toLowerCase()))
+    // "System default (…)" first, then the families the filter leaves.
+    readonly property var fontChoices: [{ text: qsTr("System default (%1)").arg(page.prefs.defaultSystemFont), value: "" }]
+        .concat(page.visibleFonts.map(name => ({ text: name, value: name })))
     // The theme in use, as the shell takes it (themefile.h): its tokens and
     // what is wrong in it; again when a theme file changes (themesRevision).
     readonly property var resolved: { page.prefs.visualTheme; page.prefs.themesRevision; return page.prefs.resolveTheme(page.prefs.visualTheme) }
@@ -110,10 +113,9 @@ Page {
             description: qsTr("For Vela, the title bars, and KDE and Qt apps")
             trailing: Choice {
                 width: 220
-                usable: page.visibleFonts.length > 0
-                model: page.visibleFonts
-                currentIndex: page.visibleFonts.indexOf(page.prefs.systemFont)
-                onChosen: index => page.prefs.systemFont = page.visibleFonts[index]
+                model: page.fontChoices
+                currentIndex: page.indexOf(page.fontChoices, page.prefs.systemFontChoice)
+                onChosen: index => page.prefs.systemFontChoice = page.fontChoices[index].value
                 Accessible.name: qsTr("System font")
             }
             contentItem: TextBox {

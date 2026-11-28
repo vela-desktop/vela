@@ -19,6 +19,13 @@ Item {
         id: prefs
         property int cursorSize: 24
         property var cursorSizes: [24, 36, 48]
+        property bool cursorSizeChosen: false
+        property int resets: 0
+        function resetCursorSize() {
+            ++resets
+            cursorSizeChosen = false
+            cursorSize = 24
+        }
         function nearestCursorSize(size) {
             if (cursorSizes.length === 0)
                 return Math.max(8, Math.min(256, size))
@@ -53,6 +60,22 @@ Item {
             part("larger").forceActiveFocus() // not typing: the field follows
             prefs.cursorSizes = [24, 36, 48]
             prefs.cursorSize = 24
+            prefs.cursorSizeChosen = false
+            prefs.resets = 0
+        }
+
+        function test_default_goes_back_to_the_systems_size() {
+            verify(!part("default").visible, "nothing to reset")
+            prefs.cursorSizeChosen = true
+            prefs.cursorSize = 48
+            verify(part("default").visible)
+            // Laid out in the row before it is clicked.
+            tryVerify(() => part("default").width > 0 && part("default").x > part("larger").x)
+            waitForRendering(field)
+            mouseClick(part("default"))
+            compare(prefs.resets, 1)
+            compare(part("size").text, "24")
+            verify(!part("default").visible)
         }
 
         function test_steps_through_the_themes_sizes() {

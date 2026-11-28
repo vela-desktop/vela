@@ -20,6 +20,7 @@ extern "C" {
 #include "clockformat.h"
 #include "iconprovider.h"
 #include "kdeconfig.h"
+#include "systemfont.h"
 #include "themefile.h"
 
 #include <QDBusConnection>
@@ -296,6 +297,53 @@ Preferences::Preferences(QObject* parent)
     connect(&m_themesWatcher, &QFileSystemWatcher::fileChanged, &m_themesDebounce, qOverload<>(&QTimer::start));
     connect(&m_themesWatcher, &QFileSystemWatcher::directoryChanged, &m_themesDebounce, qOverload<>(&QTimer::start));
     watchThemes();
+    // KDE's files: a font, theme or size chosen in KDE (or a Global Theme)
+    // while Themes is open shows there.
+    m_kdeDebounce.setSingleShot(true);
+    m_kdeDebounce.setInterval(150);
+    connect(&m_kdeDebounce, &QTimer::timeout, this, [this] {
+        watchKde();
+        checkDesktopThemes();
+    });
+    connect(&m_kdeWatcher, &QFileSystemWatcher::fileChanged, &m_kdeDebounce, qOverload<>(&QTimer::start));
+    connect(&m_kdeWatcher, &QFileSystemWatcher::directoryChanged, &m_kdeDebounce, qOverload<>(&QTimer::start));
+    watchKde();
+    m_desktopSnapshot = desktopSnapshot();
+}
+
+void Preferences::watchKde()
+{
+    // Replaced by every writer (KConfig, QSaveFile): the directories too.
+    QStringList paths = vela::kde::configFiles(kdeglobals);
+    paths += vela::kde::configFiles(kcminputrc);
+    for (const QString& path : std::as_const(paths)) {
+        const QFileInfo info(path);
+        if (info.exists() && !m_kdeWatcher.files().contains(path)) {
+            m_kdeWatcher.addPath(path);
+        }
+        if (info.dir().exists() && !m_kdeWatcher.directories().contains(info.absolutePath())) {
+            m_kdeWatcher.addPath(info.absolutePath());
+        }
+    }
+}
+
+QStringList Preferences::desktopSnapshot() const
+{
+    return { systemFont(), systemFontChoice(), iconTheme(), iconThemeChoice(), cursorTheme(), cursorThemeChoice(),
+        QString::number(cursorSize()), cursorSizeChosen() ? QStringLiteral("chosen") : QString() };
+}
+
+void Preferences::announceDesktopThemes()
+{
+    m_desktopSnapshot = desktopSnapshot();
+    emit desktopThemesChanged();
+}
+
+void Preferences::checkDesktopThemes()
+{
+    if (desktopSnapshot() != m_desktopSnapshot) {
+        announceDesktopThemes();
+    }
 }
 
 void Preferences::watchThemes()
@@ -348,6 +396,10 @@ void Preferences::reload()
     settings.sync();
     loadShell(settings);
     reloadCompositor();
+    // KDE's files too (Settings shown again): only what changed is told.
+    if (!m_desktopSnapshot.isEmpty()) {
+        checkDesktopThemes();
+    }
 }
 
 void Preferences::loadShell(const QSettings& settings)
@@ -869,7 +921,20 @@ bool Preferences::saveKde(const QString& file, const QList<vela::kde::Entry>& en
 QString Preferences::systemFont() const
 {
     const std::optional<QFont> font = kdeFont(QStringLiteral("General"), QStringLiteral("font"));
-    return font ? font->family() : QGuiApplication::font().family();
+    return font ? font->family() : vela::fonts::defaultFamily();
+}
+
+QString Preferences::systemFontChoice() const
+{
+    const std::optional<QString> value =
+        vela::kde::read(vela::kde::configPath(kdeglobals), QStringLiteral("General"), QStringLiteral("font"));
+    QFont font;
+    return value && font.fromString(*value) ? font.family() : QString();
+}
+
+QString Preferences::defaultSystemFont() const
+{
+    return vela::fonts::defaultFamily();
 }
 
 QStringList Preferences::systemFonts() const
@@ -889,7 +954,25 @@ QStringList Preferences::systemFonts() const
 
 void Preferences::setSystemFont(const QString& family)
 {
-    if (family == systemFont() || !QFontDatabase::families().contains(family)) {
+    if (family == systemFontChoice()) {
+        return;
+    }
+    if (family.isEmpty()) {
+        // The system's default: the user's five keys go, the files below
+        // (a Global Theme's, the system's) or the platform decide.
+        QList<vela::kde::Entry> entries;
+        for (const auto& [group, key] : fontKeys()) {
+            entries.append({ group, key, std::nullopt });
+        }
+        if (saveKde(kdeglobals, entries)) {
+            sendToCompositor("reload-font");
+            vela::kde::refreshFonts();
+            vela::kde::notifyGlobalChange(vela::kde::GlobalChange::Font);
+        }
+        announceDesktopThemes();
+        return;
+    }
+    if (!QFontDatabase::families().contains(family)) {
         return;
     }
     // Every key keeps its own size and weight; a missing one starts from the
@@ -909,14 +992,14 @@ void Preferences::setSystemFont(const QString& family)
         entries.append({ group, key, font.toString() });
     }
     if (!saveKde(kdeglobals, entries)) {
-        emit desktopThemesChanged(); // back to what the file says
+        announceDesktopThemes(); // back to what the file says
         return;
     }
     // Vela's apps, this one too, take it from kdeglobals (Appearance).
     sendToCompositor("reload-font"); // the title bars
     vela::kde::refreshFonts(); // running KDE/Qt apps
     vela::kde::notifyGlobalChange(vela::kde::GlobalChange::Font);
-    emit desktopThemesChanged();
+    announceDesktopThemes();
 }
 
 void Preferences::refreshDesktopThemes()
@@ -925,7 +1008,7 @@ void Preferences::refreshDesktopThemes()
     m_cursorThemeCache.reset();
     m_fontCache.reset();
     m_cursorSizeCache.clear();
-    emit desktopThemesChanged();
+    announceDesktopThemes();
 }
 
 QList<Preferences::InstalledTheme> Preferences::scanThemes(const std::function<bool(const QString&)>& accept)
@@ -1082,14 +1165,14 @@ void Preferences::setIconTheme(const QString& theme)
     // apps show (applyIconTheme()). None: the system's default decides.
     const std::optional<QString> value = theme.isEmpty() ? std::nullopt : std::optional(theme);
     if (!saveKde(kdeglobals, { { QStringLiteral("Icons"), QStringLiteral("Theme"), value } })) {
-        emit desktopThemesChanged();
+        announceDesktopThemes();
         return;
     }
     applyIconTheme(light());
     sendToCompositor("reload-icons"); // the title bars
     vela::kde::notifyGlobalChange(vela::kde::GlobalChange::Icon); // KDE's platform rereads the theme
     vela::kde::iconLoaderChanged();
-    emit desktopThemesChanged();
+    announceDesktopThemes();
 }
 
 namespace {
@@ -1165,7 +1248,7 @@ void Preferences::setCursorTheme(const QString& theme)
             { QStringLiteral("Mouse"), QStringLiteral("cursorSize"), QString::number(nearestIn(sizes, size)) });
     }
     if (!saveKde(kcminputrc, entries)) {
-        emit desktopThemesChanged();
+        announceDesktopThemes();
         return;
     }
     cursorChanged();
@@ -1176,7 +1259,7 @@ void Preferences::cursorChanged()
     sendToCompositor("reload-cursor");
     vela::kde::notifyGlobalChange(vela::kde::GlobalChange::Cursor);
     shareCursor(cursorTheme(), cursorSize());
-    emit desktopThemesChanged();
+    announceDesktopThemes();
 }
 
 int Preferences::cursorSize() const
@@ -1200,6 +1283,24 @@ QList<int> Preferences::cursorSizesOf(const QString& theme) const
     const QList<int> sizes = cursorThemeSizes(theme);
     m_cursorSizeCache.insert(theme, sizes);
     return sizes;
+}
+
+bool Preferences::cursorSizeChosen() const
+{
+    return vela::kde::read(vela::kde::configPath(kcminputrc), QStringLiteral("Mouse"), QStringLiteral("cursorSize"))
+        .has_value();
+}
+
+void Preferences::resetCursorSize()
+{
+    if (!cursorSizeChosen()) {
+        return;
+    }
+    if (!saveKde(kcminputrc, { { QStringLiteral("Mouse"), QStringLiteral("cursorSize"), std::nullopt } })) {
+        announceDesktopThemes();
+        return;
+    }
+    cursorChanged();
 }
 
 QList<int> Preferences::cursorSizes() const
@@ -1235,11 +1336,11 @@ void Preferences::setCursorSize(int size)
     // Always one of the theme's sizes, whatever was typed.
     const int snapped = nearestCursorSize(size);
     if (snapped == cursorSize()) {
-        emit desktopThemesChanged(); // the field shows the size again
+        announceDesktopThemes(); // the field shows the size again
         return;
     }
     if (!saveKde(kcminputrc, { { QStringLiteral("Mouse"), QStringLiteral("cursorSize"), QString::number(snapped) } })) {
-        emit desktopThemesChanged();
+        announceDesktopThemes();
         return;
     }
     cursorChanged();

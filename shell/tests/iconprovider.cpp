@@ -172,6 +172,17 @@ private slots:
         QCOMPARE(configuredIconTheme(), QStringLiteral("vela-other"));
         applyIconTheme(false);
         QCOMPARE(configuredIconTheme(), QStringLiteral("vela-other"));
+        // A saved choice from the start: the platform's is remembered
+        // anyway, for the system's default after it.
+        QIcon::setThemeName(QStringLiteral("vela-fresh-platform"));
+        vela::icons::themeSetByVela() = QString(); // as in a new process
+        QVERIFY(vela::kde::write(
+            kdeglobals(), { { QStringLiteral("Icons"), QStringLiteral("Theme"), QStringLiteral("vela-chosen") } }));
+        writeTheme(QStringLiteral("vela-chosen"));
+        applyIconTheme(true);
+        QCOMPARE(QIcon::themeName(), QStringLiteral("vela-chosen"));
+        QVERIFY(vela::kde::write(kdeglobals(), { { QStringLiteral("Icons"), QStringLiteral("Theme"), std::nullopt } }));
+        QCOMPARE(configuredIconTheme(), QStringLiteral("vela-fresh-platform"));
         // A theme someone else sets afterwards is the platform's again.
         QIcon::setThemeName(QStringLiteral("hicolor"));
         qputenv("VELA_ICON_THEME", "vela-fallback");

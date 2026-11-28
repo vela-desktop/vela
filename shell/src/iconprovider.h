@@ -128,6 +128,9 @@ inline void applyIconTheme(bool light)
         QGuiApplication::setPalette(palette);
     }
 
+    // The platform's theme, remembered before QIcon gets Vela's: "System
+    // default" falls back to it later, even when a choice was saved.
+    vela::icons::platformTheme();
     const QString base = configuredIconTheme();
     auto exists = [](const QString& name) {
         const QStringList paths = QIcon::themeSearchPaths();

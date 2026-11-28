@@ -132,6 +132,7 @@ private:
     QString m_iconMode = QStringLiteral("d/");
     QString m_iconTheme;
     int m_iconRevision = 0;
-    QString m_systemFont; // kdeglobals' [General] font, as last applied
+    QString m_systemFont; // kdeglobals' [General] font, as last applied ("": none)
+    QString m_textFamily; // the family the open windows' texts are in
     QStringList m_hiddenMenuEntries;
 };

@@ -553,6 +553,25 @@ private slots:
         QCOMPARE(fontOf("text").family(), chosen);
         // Vela's sizes are its theme's: only the family is the system's.
         QCOMPARE(QGuiApplication::font().pointSizeF(), original.pointSizeF());
+
+        // KDE's platform plugin changes the application's font first
+        // (refreshFonts), not the open texts': they follow all the same.
+        const QString third = families.size() > 2 ? families[2] : original.family();
+        QFont plugin = QGuiApplication::font();
+        plugin.setFamily(third);
+        QGuiApplication::setFont(plugin);
+        QSaveFile again(kdeglobals);
+        const QByteArray thirdFont = QFont(third, 10).toString().toUtf8();
+        QVERIFY(again.open(QIODevice::WriteOnly) && again.write("[General]\nfont=" + thirdFont + "\n") > 0
+            && again.commit());
+        QTRY_COMPARE(fontOf("text").family(), third);
+
+        // The choice removed: the platform's family again, texts too.
+        QSaveFile none(kdeglobals);
+        QVERIFY(none.open(QIODevice::WriteOnly) && none.write("[General]\nColorScheme=x\n") > 0 && none.commit());
+        QTRY_COMPARE(QGuiApplication::font().family(), original.family());
+        QCOMPARE(fontOf("text").family(), original.family());
+        QCOMPARE(fontOf("own").family(), other);
     }
 
     // No icon theme chosen: the platform's, whatever variant Vela shows for

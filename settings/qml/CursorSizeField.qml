@@ -62,6 +62,17 @@ Row {
         usable: field.sizes.length === 0 ? field.shown < 256 : field.shown < field.sizes[field.sizes.length - 1]
         onClicked: field.choose(field.prefs.steppedCursorSize(field.shown, 1))
     }
+    // Back to the system's size (a Global Theme's, the session's), when
+    // this one was chosen.
+    Button {
+        objectName: "default"
+        anchors.verticalCenter: parent.verticalCenter
+        visible: field.prefs.cursorSizeChosen
+        subtle: true
+        text: qsTr("Default")
+        Accessible.name: qsTr("Use the system's cursor size")
+        onClicked: field.prefs.resetCursorSize()
+    }
     // The question mark: a click opens why the size behaves so.
     Button {
         id: help

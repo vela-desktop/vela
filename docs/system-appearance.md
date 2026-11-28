@@ -73,12 +73,16 @@ So `breeze_cursors` appears only in the cursor list. As in KDE's settings:
   recolor Breeze's monochrome icons with their palette.
 - **System default (…)**, first, names what applies without a choice: a
   Global Theme's, the system's, else the fallbacks (§5, §6). Choosing it
-  removes the user's key, so a later Global Theme applies again.
+  removes the user's key, so a later Global Theme applies again. The font
+  has it too (it removes the five keys), and the cursor size a **Default**
+  button beside the field, shown while the size is the user's own.
 
 The installed fonts and themes are read once, when the Themes page opens
 (`refreshDesktopThemes()`), not at every look at the lists, and a theme's
-cursor sizes once per theme. A cursor theme chosen elsewhere goes on showing
-as chosen; the lists are read again the next time the page opens.
+cursor sizes once per theme. Settings watches `kdeglobals` and `kcminputrc`
+(their cascade) and reads them again when it is shown: a choice made in KDE
+meanwhile shows at once, and a change that leaves what the page shows as it
+was says nothing.
 
 The cursor size is a field with − and + beside it, from 8 to 256, that always
 lands on a size the cursor theme is drawn at. Those sizes are the nominal
@@ -158,7 +162,10 @@ icon address carries it (`image://icon/v<n>/l/<name>`, `Theme.fileIcons`,
 
 The system font's family is their application font too (`Appearance`), from
 `kdeglobals`, with or without KDE's platform plugin; Vela's sizes stay its
-theme's. A Qt Quick text keeps the font it was made with, so a new
+theme's. Removed, it gives way to a Global Theme's or the system's, else the
+platform's family as it was before Vela changed it. The family the open texts
+are in is remembered on its own: KDE's platform plugin may change the
+application's font first (`refreshFonts`), not theirs. A Qt Quick text keeps the font it was made with, so a new
 application font alone would show only in what is made later: every text
 of the open windows in the old family takes the new one at once (its size
 still bound), and a text in a family of its own (a monospace one) keeps it.

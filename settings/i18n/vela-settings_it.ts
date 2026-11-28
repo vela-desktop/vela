@@ -3375,6 +3375,14 @@ Specifiche sistema
         <translation>Cursore più grande</translation>
     </message>
     <message>
+        <source>Default</source>
+        <translation>Predefinita</translation>
+    </message>
+    <message>
+        <source>Use the system&apos;s cursor size</source>
+        <translation>Usa la dimensione del cursore del sistema</translation>
+    </message>
+    <message>
         <source>Why these sizes</source>
         <translation>Perché queste dimensioni</translation>
     </message>
@@ -4592,6 +4600,10 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
     <message>
         <source>Vela uses what it can and skips the rest</source>
         <translation>Vela usa quello che può e salta il resto</translation>
+    </message>
+    <message>
+        <source>System default (%1)</source>
+        <translation>Predefinito di sistema (%1)</translation>
     </message>
     <message>
         <source>System appearance</source>

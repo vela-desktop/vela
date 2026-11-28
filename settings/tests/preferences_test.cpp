@@ -26,6 +26,7 @@
 #include <QIcon>
 #include <QImage>
 #include <QProcess>
+#include <QSaveFile>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QDBusConnection>
@@ -1056,6 +1057,73 @@ private slots:
         QSignalSpy changed(&prefs, &Preferences::desktopThemesChanged);
         prefs.setCursorTheme(QStringLiteral("vela-pointer"));
         QCOMPARE(changed.count(), 0);
+    }
+
+    // "System default" for the font and the cursor size: the user's keys
+    // removed (the font's five), the files below then decide.
+    void fontAndSizeGoBackToTheSystems()
+    {
+        const auto restore = qScopeGuard([&] {
+            QFile::remove(home().filePath(QStringLiteral("config/kdeglobals")));
+            QFile::remove(home().filePath(QStringLiteral("config/kdedefaults/kdeglobals")));
+            QFile::remove(home().filePath(QStringLiteral("config/kcminputrc")));
+            QFile::remove(home().filePath(QStringLiteral("config/kdedefaults/kcminputrc")));
+        });
+        const QStringList families = QFontDatabase::families();
+        if (families.size() < 2) QSKIP("Two font families are needed.");
+        const QByteArray mine = QFont(families[0], 10).toString().toUtf8();
+        const QByteArray theirs = QFont(families[1], 10).toString().toUtf8();
+        QVERIFY(writeFile(QStringLiteral("config/kdeglobals"),
+            "[General]\nColorScheme=x\nfont=" + mine + "\nmenuFont=" + mine + "\nsmallestReadableFont=" + mine
+                + "\ntoolBarFont=" + mine + "\n[WM]\nactiveFont=" + mine + "\n"));
+        QVERIFY(writeFile(QStringLiteral("config/kdedefaults/kdeglobals"), "[General]\nfont=" + theirs + "\n"));
+        QVERIFY(writeFile(QStringLiteral("config/kcminputrc"), "[Mouse]\ncursorSize=48\n"));
+        QVERIFY(writeFile(QStringLiteral("config/kdedefaults/kcminputrc"), "[Mouse]\ncursorSize=36\n"));
+        CompositorSocket compositor;
+        QVERIFY(compositor.listening());
+        Preferences prefs;
+        QCOMPARE(prefs.systemFontChoice(), families[0]);
+        QCOMPARE(prefs.defaultSystemFont(), families[1]);
+        prefs.setSystemFont(QString());
+        QCOMPARE(prefs.systemFontChoice(), QString());
+        QCOMPARE(prefs.systemFont(), families[1]);
+        const QString path = home().filePath(QStringLiteral("config/kdeglobals"));
+        for (const auto& [group, key] : { std::pair { "General", "font" }, std::pair { "General", "menuFont" },
+                 std::pair { "General", "smallestReadableFont" }, std::pair { "General", "toolBarFont" },
+                 std::pair { "WM", "activeFont" } }) {
+            QCOMPARE(vela::kde::read(path, QLatin1String(group), QLatin1String(key)), std::nullopt);
+        }
+        QCOMPARE(vela::kde::read(path, QStringLiteral("General"), QStringLiteral("ColorScheme")), QStringLiteral("x"));
+        QTRY_VERIFY(compositor.commands().contains("reload-font"));
+
+        QVERIFY(prefs.cursorSizeChosen());
+        QCOMPARE(prefs.cursorSize(), 48);
+        prefs.resetCursorSize();
+        QVERIFY(!prefs.cursorSizeChosen());
+        QCOMPARE(prefs.cursorSize(), 36);
+        QTRY_VERIFY(compositor.commands().contains("reload-cursor"));
+    }
+
+    // A choice made in KDE while Settings is open shows at once; a change
+    // of the files that leaves what the page shows as it was says nothing.
+    void kdeChangesShowWhileOpen()
+    {
+        const auto restore = qScopeGuard([&] { QFile::remove(home().filePath(QStringLiteral("config/kcminputrc"))); });
+        QVERIFY(writeFile(QStringLiteral("config/kcminputrc"), "[Mouse]\ncursorSize=24\n"));
+        Preferences prefs;
+        QSignalSpy changed(&prefs, &Preferences::desktopThemesChanged);
+        QSaveFile file(home().filePath(QStringLiteral("config/kcminputrc")));
+        QVERIFY(file.open(QIODevice::WriteOnly) && file.write("[Mouse]\ncursorSize=48\n") > 0 && file.commit());
+        QTRY_COMPARE(changed.count(), 1);
+        QCOMPARE(prefs.cursorSize(), 48);
+        QSaveFile same(home().filePath(QStringLiteral("config/kcminputrc")));
+        QVERIFY(same.open(QIODevice::WriteOnly) && same.write("[Mouse]\ncursorSize=48\n[Other]\nx=1\n") > 0
+            && same.commit());
+        QTest::qWait(500);
+        QCOMPARE(changed.count(), 1);
+        // Shown again (reload()): nothing new, nothing said.
+        prefs.reload();
+        QCOMPARE(changed.count(), 1);
     }
 
     // The lists as KDE's settings show them: each theme by its name, a
