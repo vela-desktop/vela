@@ -90,7 +90,6 @@ qt_add_executable(vela-settings
     ${SHELL_SRC}/systemactions.cpp
     ${SHELL_SRC}/systemactions.h
     ${SHELL_SRC}/systemstatus.cpp
-    ${SHELL_SRC}/batteryicon.h
     ${SHELL_SRC}/systemstatus.h
     ${SHELL_SRC}/brightness.cpp
     ${SHELL_SRC}/brightness.h)

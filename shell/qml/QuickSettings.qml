@@ -987,7 +987,7 @@ Window {
                                         anchors { right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter }
                                         spacing: 4
                                         Icon {
-                                            name: Status.batteryIcon(output.modelData.battery)
+                                            name: output.modelData.batteryIcon
                                             size: 16
                                         }
                                         Text {

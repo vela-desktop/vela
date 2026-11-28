@@ -178,6 +178,14 @@ void SystemStatus::refreshBattery()
     emit batteryChanged();
 }
 
+QString SystemStatus::batteryState() const
+{
+    if (m_batteryCharged) {
+        return QStringLiteral("charged");
+    }
+    return m_batteryCharging ? QStringLiteral("charging") : QStringLiteral("discharging");
+}
+
 // ---------------------------------------------------------- power profiles --
 
 void SystemStatus::refreshPowerProfile()
