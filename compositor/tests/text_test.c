@@ -778,12 +778,26 @@ static void loads_configured_title_font(void)
     CHECK(snprintf(directory, sizeof(directory), "%s/vela-font-config-XXXXXX", cwd) < (int)sizeof(directory));
     CHECK(mkdtemp(directory));
     CHECK(setenv("XDG_CONFIG_HOME", directory, 1) == 0);
+    // Never the machine's /etc/xdg/kdeglobals: kdedefaults/ in the test's own
+    // directory stands for it.
+    char system[PATH_MAX];
+    CHECK(snprintf(system, sizeof(system), "%s/kdedefaults", directory) < (int)sizeof(system));
+    CHECK(setenv("XDG_CONFIG_DIRS", system, 1) == 0);
 
     char kdeglobals[PATH_MAX];
     CHECK(snprintf(kdeglobals, sizeof(kdeglobals), "%s/kdeglobals", directory) < (int)sizeof(kdeglobals));
     FILE *file = fopen(kdeglobals, "w");
     CHECK(file);
-    CHECK(fputs("[General]\nfont=Noto Sans,18\n[WM]\nactiveFont=Noto Sans,12\n", file) >= 0);
+    CHECK(fputs("[General]\nfont=Noto Sans,18\n", file) >= 0);
+    CHECK(fclose(file) == 0);
+    // A Global Theme's title font (kdedefaults) counts over the user's
+    // general one: [WM] activeFont is set, below.
+    CHECK(mkdir(system, 0700) == 0);
+    char defaults[PATH_MAX];
+    CHECK(snprintf(defaults, sizeof(defaults), "%s/kdeglobals", system) < (int)sizeof(defaults));
+    file = fopen(defaults, "w");
+    CHECK(file);
+    CHECK(fputs("[WM]\nactiveFont=Noto Sans,15\n", file) >= 0);
     CHECK(fclose(file) == 0);
 
     // Keep font matching independent of the machine's fonts and settings.
@@ -793,6 +807,14 @@ static void loads_configured_title_font(void)
     font_path(path, sizeof(path), "NotoSans-Regular-subset.ttf");
     CHECK(FcConfigAppFontAddFile(config, (const FcChar8 *)path));
     CHECK(FcConfigSetCurrent(config));
+    struct vela_text *themed = vela_text_create();
+    CHECK(themed && vela_text_pixel_size(themed) == 20.0);
+    vela_text_destroy(themed);
+    // The user's own title font over it.
+    file = fopen(kdeglobals, "w");
+    CHECK(file);
+    CHECK(fputs("[General]\nfont=Noto Sans,18\n[WM]\nactiveFont=Noto Sans,12\n", file) >= 0);
+    CHECK(fclose(file) == 0);
     struct vela_text *text = vela_text_create();
     CHECK(text && vela_text_pixel_size(text) == 16.0);
     struct vela_text *bundled = vela_text_create_file(path, 0, 12.0);
@@ -815,6 +837,8 @@ static void loads_configured_title_font(void)
     FcConfigDestroy(config);
     FcFini();
     CHECK(unlink(kdeglobals) == 0);
+    CHECK(unlink(defaults) == 0);
+    CHECK(rmdir(system) == 0);
     CHECK(rmdir(directory) == 0);
 }
 

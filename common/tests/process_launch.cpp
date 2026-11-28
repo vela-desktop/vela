@@ -120,6 +120,36 @@ bool reusedProcessesAreCurrent()
     return true;
 }
 
+/** The cursor a real child sees: kcminputrc's choice, else what it inherits. */
+bool cursorReaches(const QString& theme, const QString& size)
+{
+    vela::process::ExternalProcess child;
+    child.start(QCoreApplication::applicationFilePath(), { QStringLiteral("--probe-cursor"), theme, size });
+    return finishedCorrectly(child);
+}
+
+bool chosenCursorReachesApps()
+{
+    QTemporaryDir config;
+    if (!config.isValid()) {
+        return false;
+    }
+    qputenv("XDG_CONFIG_HOME", QFile::encodeName(config.path()));
+    qputenv("XDG_CONFIG_DIRS", QFile::encodeName(config.filePath(QStringLiteral("system"))));
+    qputenv("XCURSOR_THEME", "inherited");
+    qputenv("XCURSOR_SIZE", "24");
+    const auto choose = [&](const QByteArray& text) {
+        QFile file(config.filePath(QStringLiteral("kcminputrc")));
+        return file.open(QIODevice::WriteOnly | QIODevice::Truncate) && file.write(text) == text.size();
+    };
+    return cursorReaches(QStringLiteral("inherited"), QStringLiteral("24"))
+        && choose("[Mouse]\ncursorTheme=Chosen Theme\ncursorSize=48\n")
+        && cursorReaches(QStringLiteral("Chosen Theme"), QStringLiteral("48"))
+        // What the compositor wouldn't take isn't passed on either.
+        && choose("[Mouse]\ncursorTheme=../elsewhere\ncursorSize=999\n")
+        && cursorReaches(QStringLiteral("inherited"), QStringLiteral("24"));
+}
+
 /** Apply a private default twice and ensure explicit overrides survive child launches. */
 bool checkCase(const QString& expected)
 {
@@ -157,6 +187,10 @@ int main(int argc, char** argv)
         output.write(good ? "ok" : "bad");
         return good ? 0 : 1;
     }
+    if (args.size() >= 4 && args[1] == QLatin1String("--probe-cursor")) {
+        return qEnvironmentVariable("XCURSOR_THEME") == args[2] && qEnvironmentVariable("XCURSOR_SIZE") == args[3] ? 0
+                                                                                                                   : 1;
+    }
     if (args.size() >= 3 && args[1] == QLatin1String("--override-parent")) {
         return checkCase(args[2]) ? 0 : 1;
     }
@@ -191,6 +225,10 @@ int main(int argc, char** argv)
             std::fprintf(stderr, "FAIL: user override did not survive external launch\n");
             return 1;
         }
+    }
+    if (!chosenCursorReachesApps()) {
+        std::fprintf(stderr, "FAIL: the chosen cursor did not reach a launched app\n");
+        return 1;
     }
     return 0;
 }

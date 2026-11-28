@@ -10,6 +10,7 @@ extern "C" {
 
 #include <gtest/gtest.h>
 
+#include <cstring>
 #include <string>
 #include <vector>
 
@@ -157,4 +158,25 @@ TEST(X11Space, ResourcesSetDpi)
     EXPECT_FALSE(set("Xft.dpiScale:\t2\n"));
     EXPECT_FALSE(set("Xft.dpi")); // no colon
     EXPECT_FALSE(set("Vela.test:\tyesXft.dpi:\t120")); // joined to another line
+}
+
+TEST(X11Space, ResourcesLines)
+{
+    char out[128];
+    EXPECT_EQ(vela_x11_resources_lines(out, sizeof(out), 120, true, nullptr, 24), int(strlen("\nXft.dpi:\t120\n")));
+    EXPECT_STREQ(out, "\nXft.dpi:\t120\n");
+    // The cursor in the root's pixels: 24 logical at 125% is 30.
+    vela_x11_resources_lines(out, sizeof(out), 120, true, "Breeze_Light", 24);
+    EXPECT_STREQ(out, "\nXft.dpi:\t120\nXcursor.theme:\tBreeze_Light\nXcursor.size:\t30\n");
+    // Only the cursor (the dpi already published): at that dpi still.
+    vela_x11_resources_lines(out, sizeof(out), 144, false, "Adwaita", 32);
+    EXPECT_STREQ(out, "\nXcursor.theme:\tAdwaita\nXcursor.size:\t48\n");
+    EXPECT_EQ(vela_x11_cursor_pixels(24, 192), 48);
+    EXPECT_EQ(vela_x11_cursor_pixels(32, 144), 48);
+    EXPECT_EQ(vela_x11_cursor_pixels(24, 0), 24);
+    // Too small: nothing rather than a part.
+    char small[20];
+    EXPECT_EQ(vela_x11_resources_lines(small, sizeof(small), 120, true, "Breeze_Light", 24), -1);
+    EXPECT_STREQ(small, "");
+    EXPECT_EQ(vela_x11_resources_lines(nullptr, 64, 120, true, nullptr, 24), -1);
 }

@@ -124,9 +124,11 @@ add_library(vela-pure STATIC
     src/buffer.c
     src/color.c
     src/config.c
+    src/cursor_config.c
     src/desktop_conf.c
     src/diagnostics.c
     src/frame_clock.c
+    src/kde_config.c
     src/geometry.c
     src/icon_cache.c
     src/keymap_options.c
@@ -745,6 +747,8 @@ with PrivateBus() as bus: subprocess.run([sys.argv[1], bus.address], check=True,
             tests/supervisor_child_test.cpp
             tests/diagnostics_test.cpp
             tests/super_numbers_test.cpp
+            tests/cursor_config_test.cpp
+            tests/kde_config_test.cpp
             tests/shortcuts_test.cpp
             tests/keymap_options_test.cpp
             tests/lock_keys_test.cpp

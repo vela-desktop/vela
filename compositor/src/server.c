@@ -452,7 +452,7 @@ bool vela_server_start(struct vela_server *server, const char *startup_command)
 
     vela_commands_listen(server);
     if (server->session) {
-        vela_session_run_hook("start");
+        vela_session_run_hook("start", vela_input_cursor(server->input));
     }
 
     wlr_log(WLR_INFO, "Vela running on WAYLAND_DISPLAY=%s%s", socket,
@@ -507,7 +507,7 @@ void vela_server_destroy(struct vela_server *server)
     // even on a terminal renderer failure.
     if (vela_session_should_stop(server->session != NULL, server->supervised,
             vela_vulkan_terminal_failure(server->vulkan))) {
-        vela_session_run_hook("stop");
+        vela_session_run_hook("stop", NULL);
     }
     vela_xwayland_finish(server); // X11 windows before the Wayland clients
 

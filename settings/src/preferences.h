@@ -4,10 +4,12 @@
 #pragma once
 
 #include "defaults.h"
+#include "kdeconfig.h"
 #include "starticon.h"
 
 #include <QColor>
 #include <QFileSystemWatcher>
+#include <QHash>
 #include <QTimer>
 #include <QObject>
 #include <QStringList>
@@ -43,6 +45,30 @@ class Preferences : public QObject {
     Q_PROPERTY(QString shellTheme READ shellTheme WRITE setShellTheme NOTIFY appThemeChanged)
     // Settings itself is light (it follows the apps' mode).
     Q_PROPERTY(bool light READ light NOTIFY appThemeChanged)
+    // The system font's family in use, the user's own choice ("": the
+    // system's default, which removes it), its name, and the families.
+    Q_PROPERTY(QString systemFont READ systemFont NOTIFY desktopThemesChanged)
+    Q_PROPERTY(QString systemFontChoice READ systemFontChoice WRITE setSystemFont NOTIFY desktopThemesChanged)
+    Q_PROPERTY(QString defaultSystemFont READ defaultSystemFont NOTIFY desktopThemesChanged)
+    Q_PROPERTY(QStringList systemFonts READ systemFonts NOTIFY desktopThemesChanged)
+    // The icon and cursor themes in use (a Global Theme's or the system's
+    // when the user chose none), the user's own choice ("": the system's
+    // default, which removes it), and the list to choose from: { text, value }
+    // entries, "System default (…)" first, each theme by its name.
+    Q_PROPERTY(QString iconTheme READ iconTheme NOTIFY desktopThemesChanged)
+    Q_PROPERTY(QString iconThemeChoice READ iconThemeChoice WRITE setIconTheme NOTIFY desktopThemesChanged)
+    Q_PROPERTY(QVariantList iconThemeChoices READ iconThemeChoices NOTIFY desktopThemesChanged)
+    Q_PROPERTY(QString cursorTheme READ cursorTheme NOTIFY desktopThemesChanged)
+    Q_PROPERTY(QString cursorThemeChoice READ cursorThemeChoice WRITE setCursorTheme NOTIFY desktopThemesChanged)
+    Q_PROPERTY(QVariantList cursorThemeChoices READ cursorThemeChoices NOTIFY desktopThemesChanged)
+    // [Mouse] cursorSize in kcminputrc, logical pixels; the sizes the theme
+    // is drawn at (empty when they can't be read). Written sizes are always
+    // one of them (nearestCursorSize()).
+    Q_PROPERTY(int cursorSize READ cursorSize WRITE setCursorSize NOTIFY desktopThemesChanged)
+    Q_PROPERTY(QList<int> cursorSizes READ cursorSizes NOTIFY desktopThemesChanged)
+    // Whether the size is the user's own ([Mouse] cursorSize in their
+    // kcminputrc): resetCursorSize() removes it, for the system's default.
+    Q_PROPERTY(bool cursorSizeChosen READ cursorSizeChosen NOTIFY desktopThemesChanged)
     Q_PROPERTY(QString taskbarAlignment READ taskbarAlignment WRITE setTaskbarAlignment NOTIFY taskbarChanged)
     Q_PROPERTY(QString taskbarPosition READ taskbarPosition WRITE setTaskbarPosition NOTIFY taskbarChanged)
     Q_PROPERTY(bool endTask READ endTask WRITE setEndTask NOTIFY taskbarChanged)
@@ -207,6 +233,37 @@ public:
     QString shellTheme() const { return m_shellTheme; }
     void setShellTheme(const QString& theme);
     bool light() const { return m_appTheme == QLatin1String("light"); }
+    QString systemFont() const;
+    QString systemFontChoice() const;
+    QString defaultSystemFont() const;
+    QStringList systemFonts() const;
+    void setSystemFont(const QString& family);
+    QString iconTheme() const;
+    QString iconThemeChoice() const;
+    QVariantList iconThemeChoices() const;
+    // The themes offered (their directory names), without "".
+    QStringList iconThemes() const;
+    // "" goes back to the system's default.
+    void setIconTheme(const QString& theme);
+    QString cursorTheme() const;
+    QString cursorThemeChoice() const;
+    QVariantList cursorThemeChoices() const;
+    QStringList cursorThemes() const;
+    int cursorSize() const;
+    QList<int> cursorSizes() const;
+    bool cursorSizeChosen() const;
+    Q_INVOKABLE void resetCursorSize();
+    void setCursorSize(int size);
+    // The theme's size nearest to `size` (8-256 when its sizes are unknown),
+    // and the next one up or down from `from`: the size field's steps.
+    Q_INVOKABLE int nearestCursorSize(int size) const;
+    Q_INVOKABLE int steppedCursorSize(int from, int direction) const;
+    // "" goes back to the system's default. The size moves to the new
+    // theme's nearest when the theme isn't drawn at it.
+    void setCursorTheme(const QString& theme);
+    // The installed fonts and themes looked for again (the Themes page asks
+    // when it opens): they are read once, not at every look.
+    Q_INVOKABLE void refreshDesktopThemes();
 
     QString taskbarAlignment() const { return m_taskbarAlignment; }
     void setTaskbarAlignment(const QString& alignment);
@@ -428,6 +485,7 @@ signals:
     void wallpaperChanged();
     void accentChanged();
     void appThemeChanged();
+    void desktopThemesChanged();
     void taskbarChanged();
     void desktopChanged();
     void menusChanged();
@@ -453,6 +511,12 @@ private:
     // The same write, the changes made by `edit` on the file as read under
     // its lock (a list another writer may have changed meanwhile).
     bool saveShell(const std::function<void(QSettings&)>& edit);
+    // Writes the user's KDE file ("kdeglobals", "kcminputrc"), tells KDE
+    // apps, and shows a save error on failure.
+    bool saveKde(const QString& file, const QList<vela::kde::Entry>& entries);
+    // A new cursor theme or size written: the compositor, KDE apps and the
+    // session's other apps told.
+    void cursorChanged();
     void loadShell(const QSettings& settings);
     // vela.conf: reread, only these keys changed, then "reload-config".
     // False when the file could not be opened, written or committed.
@@ -479,6 +543,30 @@ private:
     QString m_saveError;
     bool m_shellSaveFailed = false;
     bool m_compositorSaveFailed = false;
+    QString m_kdeSaveFailed; // kdeglobals or kcminputrc, when its last write failed
+    // The installed fonts and themes, read once (refreshDesktopThemes()).
+    struct InstalledTheme {
+        QString dir; // the directory's name: what is written
+        QString name; // index.theme's Name, else the directory's
+        bool hidden = false; // Hidden=true: a fallback, not offered unless chosen
+    };
+    static QList<InstalledTheme> scanThemes(const std::function<bool(const QString&)>& accept);
+    const QList<InstalledTheme>& installedIconThemes() const;
+    const QList<InstalledTheme>& installedCursorThemes() const;
+    QList<int> cursorSizesOf(const QString& theme) const;
+    mutable std::optional<QList<InstalledTheme>> m_iconThemeCache;
+    mutable std::optional<QList<InstalledTheme>> m_cursorThemeCache;
+    mutable std::optional<QStringList> m_fontCache;
+    mutable QHash<QString, QList<int>> m_cursorSizeCache;
+    // KDE's files changed elsewhere (KDE's settings, another Settings):
+    // desktopThemesChanged only when what the page shows did.
+    QStringList desktopSnapshot() const;
+    void announceDesktopThemes();
+    void checkDesktopThemes();
+    void watchKde();
+    QFileSystemWatcher m_kdeWatcher;
+    QTimer m_kdeDebounce;
+    QStringList m_desktopSnapshot;
     bool m_restoredFromFile = false;
     bool m_reportingSaveFailure = false;
 
