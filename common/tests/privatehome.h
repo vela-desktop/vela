@@ -50,7 +50,8 @@ inline bool paint(const QString& path, const QColor& color)
     return image.save(path, "PNG");
 }
 
-// HOME, the XDG directories (the system's data too) and the runtime
+// HOME, the XDG directories (the system's data and configuration too: never
+// the machine's /etc/xdg/kdeglobals) and the runtime
 // directory under home(), with a Wayland display no compositor serves.
 inline bool isolate()
 {
@@ -60,7 +61,7 @@ inline bool isolate()
     for (const auto& [name, leaf] : { std::pair { "HOME", "home" }, std::pair { "XDG_CONFIG_HOME", "config" },
              std::pair { "XDG_DATA_HOME", "data" }, std::pair { "XDG_CACHE_HOME", "cache" },
              std::pair { "XDG_STATE_HOME", "state" }, std::pair { "XDG_RUNTIME_DIR", "runtime" },
-             std::pair { "XDG_DATA_DIRS", "system" } }) {
+             std::pair { "XDG_DATA_DIRS", "system" }, std::pair { "XDG_CONFIG_DIRS", "system-config" } }) {
         const QString path = home().filePath(QLatin1String(leaf));
         QDir().mkpath(path);
         qputenv(name, path.toUtf8());

@@ -7,42 +7,59 @@
 // KConfig does, without KDE: Vela shares the system font, the icon theme and
 // the cursor theme with KDE and Qt apps through them, and works the same
 // whether Plasma (or kwriteconfig6) is installed or not
-// (docs/system-appearance.md).
+// (docs/system-appearance.md). The compositor reads them with the same rules
+// (compositor/src/kde_config.h).
 //
 // QSettings is not a KConfig reader: it maps [General] to its own top-level
 // keys, reads "Noto Sans,10,-1,5,400" as a list and writes values with commas
 // in quotes that KDE then keeps. These functions edit the file line by line
-// and leave every other line as it was.
+// and leave every other line as it was, byte for byte.
 
 #include <QList>
 #include <QString>
+#include <QStringList>
 
 #include <optional>
 
 namespace vela::kde {
 
-// $XDG_CONFIG_HOME/<file> (~/.config/<file>).
+// $XDG_CONFIG_HOME/<file> (~/.config/<file>): the user's file, the one
+// written.
 QString configPath(const QString& file);
 
-// The value of `key` in `[group]`, as KConfig reads it: escapes (\s, \t, \n,
-// \\, \xNN) resolved, the last line of the key in the file winning, keys with
-// a locale ("key[it]") left out. nullopt when the file, the group or the key
-// is missing.
+// The files KConfig reads for <file>, most important first: the user's,
+// Plasma's Global Theme defaults (kdedefaults/<file> beside it), then
+// <file> in each XDG_CONFIG_DIRS directory (/etc/xdg).
+QStringList configFiles(const QString& file);
+
+// The value of `key` in `[group]` across `files` (most important first), as
+// KConfig reads it: a more important file overrides the others key by key,
+// unless a less important one marks the file ("[$i]" at its top), the group
+// or the key immutable; escapes (\s, \t, \n, \\, \xNN) resolved, the last
+// line of the key in a file winning, keys with a locale ("key[it]") left
+// out, "key[$d]" deleting it. nullopt when no file sets it.
+std::optional<QString> read(const QStringList& files, const QString& group, const QString& key);
+// One file (an index.theme, a test's).
 std::optional<QString> read(const QString& path, const QString& group, const QString& key);
+// <file>'s cascade (configFiles()).
+std::optional<QString> readConfig(const QString& file, const QString& group, const QString& key);
 
 struct Entry {
     QString group;
     QString key;
-    QString value;
+    std::optional<QString> value; // nullopt: the key removed, the files below decide
 };
 
 // Sets every entry in one atomic replacement of the file (created when
 // missing), under KConfig's own lock (<file>.lock). Existing lines of a key
-// are rewritten in place, a missing key goes at the end of its group, a
-// missing group at the end of the file. false, with the file untouched, when
-// it can't be read or written, or when KDE marks a group or key immutable
-// ([$i]).
+// are rewritten in place (removed for a nullopt value), a missing key goes
+// at the end of its group, a missing group at the end of the file. false,
+// with the file untouched, when it can't be read or written, or when the
+// file marks a group or key immutable ([$i]).
 bool write(const QString& path, const QList<Entry>& entries);
+// The user's <file>, also refused when a file below it in the cascade makes
+// one of the keys immutable: KDE would ignore what is written.
+bool writeConfig(const QString& file, const QList<Entry>& entries);
 
 // What `kwriteconfig6 --notify` sends after writing: KConfigWatcher's
 // org.kde.kconfig.notify.ConfigChanged for those keys of that file, on the

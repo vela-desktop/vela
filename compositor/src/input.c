@@ -12,6 +12,7 @@
 #include "interact.h"
 #include "config.h"
 #include "cursor_config.h"
+#include "kde_config.h"
 #include "keyboard.h"
 #include "output.h"
 #include "nested.h"
@@ -67,10 +68,13 @@
 // (cursor_config.h).
 static struct wlr_xcursor_manager *configured_cursor_manager(void)
 {
-    char path[PATH_MAX];
-    const bool found = vela_cursor_config_path(path, sizeof(path), getenv("XDG_CONFIG_HOME"), getenv("HOME"));
+    char **files = NULL;
+    const int count = vela_kde_config_files(
+        &files, "kcminputrc", getenv("XDG_CONFIG_HOME"), getenv("HOME"), getenv("XDG_CONFIG_DIRS"));
     struct vela_cursor_config chosen;
-    vela_cursor_config_resolve(&chosen, found ? path : NULL, getenv("XCURSOR_THEME"), getenv("XCURSOR_SIZE"));
+    vela_cursor_config_resolve(
+        &chosen, (const char *const *)files, count, getenv("XCURSOR_THEME"), getenv("XCURSOR_SIZE"));
+    vela_kde_files_free(files, count);
     const char *theme = chosen.theme[0] ? chosen.theme : NULL;
     const uint32_t size = (uint32_t)chosen.size;
     wlr_log(WLR_INFO, "Cursor: %s at %u", theme ? theme : "default", size);

@@ -54,8 +54,22 @@ class KdeConfigTest : public QObject {
     QTemporaryDir m_dir;
 
     QString path(const QString& name = QStringLiteral("kdeglobals")) const { return m_dir.filePath(name); }
+    // The cascade's files: the user's directory, and two XDG_CONFIG_DIRS.
+    QString config(const QString& name) const { return m_dir.filePath(QStringLiteral("config/") + name); }
+    QString system(int which, const QString& name) const
+    {
+        return m_dir.filePath(QStringLiteral("system%1/").arg(which) + name);
+    }
 
 private slots:
+    void initTestCase()
+    {
+        qputenv("XDG_CONFIG_HOME", QFile::encodeName(m_dir.filePath(QStringLiteral("config"))));
+        qputenv("XDG_CONFIG_DIRS",
+            QFile::encodeName(
+                m_dir.filePath(QStringLiteral("system1")) + u':' + m_dir.filePath(QStringLiteral("system2"))));
+    }
+
     void init() { QFile::remove(path()); }
 
     // Plasma's own kdeglobals: the font is one comma-separated value in the
@@ -97,8 +111,91 @@ private slots:
             vela::kde::read(path(), QStringLiteral("Escapes"), QStringLiteral("key")), QStringLiteral("a\\b\tcA\\q"));
     }
 
+    // The cascade KConfig reads: the user's file over a Global Theme's
+    // (kdedefaults) over the system's (XDG_CONFIG_DIRS), key by key, and what
+    // below is immutable over everything above it.
+    void readsTheCascade()
+    {
+        QVERIFY(put(config(QStringLiteral("kdeglobals")), "[Icons]\nTheme=user\n[General]\nfont[$d]=\n"));
+        QVERIFY(put(config(QStringLiteral("kdedefaults/kdeglobals")),
+            "[Icons]\nTheme=global-theme\n[General]\nfont=Theme Font,10\nmenuFont=Theme Menu,9\n"));
+        QVERIFY(put(
+            system(1, QStringLiteral("kdeglobals")), "[General]\nmenuFont=System Menu,9\nsmallestReadableFont=S,8\n"));
+        QCOMPARE(vela::kde::configFiles(QStringLiteral("kdeglobals")),
+            (QStringList { config(QStringLiteral("kdeglobals")), config(QStringLiteral("kdedefaults/kdeglobals")),
+                system(1, QStringLiteral("kdeglobals")), system(2, QStringLiteral("kdeglobals")) }));
+        const auto read = [](const char* group, const char* key) {
+            return vela::kde::readConfig(QStringLiteral("kdeglobals"), QLatin1String(group), QLatin1String(key));
+        };
+        QCOMPARE(read("Icons", "Theme"), QStringLiteral("user"));
+        QCOMPARE(read("General", "font"), std::nullopt); // deleted by the user
+        QCOMPARE(read("General", "menuFont"), QStringLiteral("Theme Menu,9"));
+        QCOMPARE(read("General", "smallestReadableFont"), QStringLiteral("S,8"));
+        // Immutable in the least important file: nothing above changes it.
+        QVERIFY(put(system(2, QStringLiteral("kdeglobals")), "[Icons]\nTheme[$i]=admin\n"));
+        QCOMPARE(read("Icons", "Theme"), QStringLiteral("admin"));
+        QCOMPARE(read("General", "menuFont"), QStringLiteral("Theme Menu,9"));
+        QVERIFY(put(system(2, QStringLiteral("kdeglobals")), "[$i]\n[General]\nmenuFont=Locked,9\n"));
+        QCOMPARE(read("General", "menuFont"), QStringLiteral("Locked,9"));
+        QCOMPARE(read("Icons", "Theme"), std::nullopt);
+        // A missing file of the cascade is skipped.
+        QVERIFY(QFile::remove(system(2, QStringLiteral("kdeglobals"))));
+        QCOMPARE(read("Icons", "Theme"), QStringLiteral("user"));
+    }
+
+    // The user's file, refused when the system makes the key immutable:
+    // KDE would ignore it.
+    void writeConfigRespectsTheSystemsLock_data()
+    {
+        QTest::addColumn<QByteArray>("system");
+        QTest::addColumn<bool>("written");
+        QTest::newRow("file") << QByteArray("[$i]\n") << false;
+        QTest::newRow("group") << QByteArray("[Icons][$i]\nTheme=admin\n") << false;
+        QTest::newRow("key") << QByteArray("[Icons]\nTheme[$i]=admin\n") << false;
+        QTest::newRow("another key") << QByteArray("[Icons]\nOther[$i]=admin\n") << true;
+        QTest::newRow("another group") << QByteArray("[Mouse][$i]\ncursorTheme=admin\n") << true;
+    }
+
+    void writeConfigRespectsTheSystemsLock()
+    {
+        QFETCH(QByteArray, system);
+        QFETCH(bool, written);
+        QFile::remove(config(QStringLiteral("kdeglobals")));
+        QVERIFY(put(this->system(1, QStringLiteral("kdeglobals")), system));
+        QCOMPARE(vela::kde::writeConfig(QStringLiteral("kdeglobals"),
+                     { { QStringLiteral("Icons"), QStringLiteral("Theme"), QStringLiteral("mine") } }),
+            written);
+        QCOMPARE(QFile::exists(config(QStringLiteral("kdeglobals"))), written);
+        QVERIFY(QFile::remove(this->system(1, QStringLiteral("kdeglobals"))));
+    }
+
+    // A key removed ("the system's default"): every line of it, nothing
+    // else, and no file made when there is none.
+    void writeRemovesAKey()
+    {
+        QVERIFY(put(path(), "[Mouse]\ncursorTheme=a\ncursorSize=32\n[Other]\ncursorTheme=x\n[Mouse]\ncursorTheme=b\n"));
+        QVERIFY(vela::kde::write(path(), { { QStringLiteral("Mouse"), QStringLiteral("cursorTheme"), std::nullopt } }));
+        QCOMPARE(contents(path()), QByteArray("[Mouse]\ncursorSize=32\n[Other]\ncursorTheme=x\n[Mouse]\n"));
+        QVERIFY(vela::kde::write(path(), { { QStringLiteral("Mouse"), QStringLiteral("cursorTheme"), std::nullopt } }));
+        const QString none = path(QStringLiteral("none"));
+        QVERIFY(vela::kde::write(none, { { QStringLiteral("Mouse"), QStringLiteral("cursorTheme"), std::nullopt } }));
+        QVERIFY(!QFile::exists(none));
+    }
+
+    // A line that isn't UTF-8 (written by something else) stays as it was.
+    void writeKeepsBytesThatArentUtf8()
+    {
+        const QByteArray latin1 = "[General]\nName=Caf\xe9\n[Icons]\nTheme=a\n";
+        QVERIFY(put(path(), latin1));
+        QVERIFY(
+            vela::kde::write(path(), { { QStringLiteral("Icons"), QStringLiteral("Theme"), QStringLiteral("b") } }));
+        QCOMPARE(contents(path()), QByteArray("[General]\nName=Caf\xe9\n[Icons]\nTheme=b\n"));
+    }
+
     void escapesRoundTrip()
     {
+        // "\xNN" are bytes of UTF-8, as KConfig reads them.
+        QCOMPARE(vela::kde::unescape(QStringLiteral("Caf\\xc3\\xa9")), QStringLiteral("Caf\u00e9"));
         const QStringList values { QStringLiteral(" leading and trailing "), QStringLiteral("back\\slash"),
             QStringLiteral("tab\tnew\nline\rcr"), QStringLiteral("bell\x07"), QStringLiteral("My,Cursor;Theme"),
             QStringLiteral("Noto Sans,10,-1,5,400,0,0,0,0,0,0,0,0,0,0,1") };
@@ -336,12 +433,14 @@ private slots:
         QCOMPARE(recorder.messages[2].member(), QStringLiteral("refreshFonts"));
         QCOMPARE(recorder.messages[3].arguments(), (QVariantList { 0 }));
 
-        // A file name that is no D-Bus path element sends nothing.
+        // A file name with characters no D-Bus path has: each made '_', as
+        // KConfig does (and its watchers listen there).
+        QVERIFY(bus.connect(QString(), QStringLiteral("/kde_globals_rc"), QStringLiteral("org.kde.kconfig.notify"),
+            QStringLiteral("ConfigChanged"), &recorder, SLOT(record(QDBusMessage))));
         vela::kde::notifyChanged(path(QStringLiteral("kde-globals.rc")),
             { { QStringLiteral("General"), QStringLiteral("font"), QString() } });
-        vela::kde::refreshFonts();
         QTRY_COMPARE(recorder.messages.size(), 5);
-        QCOMPARE(recorder.messages[4].member(), QStringLiteral("refreshFonts"));
+        QCOMPARE(recorder.messages[4].path(), QStringLiteral("/kde_globals_rc"));
     }
 };
 

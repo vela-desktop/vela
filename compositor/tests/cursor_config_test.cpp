@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 // The pointer's theme and size (cursor_config.c): kcminputrc's [Mouse], the
-// XCURSOR_* fallbacks, what counts as a theme name and a size.
+// XCURSOR_* fallbacks, what counts as a theme name and a size. The cascade
+// of KDE's files is kde_config_test.cpp's.
 
 extern "C" {
 #include "cursor_config.h"
@@ -29,7 +30,8 @@ protected:
     vela_cursor_config resolve(const char *env_theme = nullptr, const char *env_size = nullptr)
     {
         vela_cursor_config cursor;
-        vela_cursor_config_resolve(&cursor, m_path.c_str(), env_theme, env_size);
+        const char *files[] = { m_path.c_str() };
+        vela_cursor_config_resolve(&cursor, files, 1, env_theme, env_size);
         return cursor;
     }
 
@@ -38,41 +40,6 @@ protected:
 };
 
 } // namespace
-
-TEST(CursorConfigPath, PrefersAnAbsoluteXdgConfigHome)
-{
-    char out[64];
-    ASSERT_TRUE(vela_cursor_config_path(out, sizeof(out), "/cfg", "/home/me"));
-    EXPECT_STREQ(out, "/cfg/kcminputrc");
-    ASSERT_TRUE(vela_cursor_config_path(out, sizeof(out), nullptr, "/home/me"));
-    EXPECT_STREQ(out, "/home/me/.config/kcminputrc");
-    ASSERT_TRUE(vela_cursor_config_path(out, sizeof(out), "", "/home/me"));
-    EXPECT_STREQ(out, "/home/me/.config/kcminputrc");
-}
-
-TEST(CursorConfigPath, IgnoresRelativeBases)
-{
-    char out[64] = "unchanged";
-    ASSERT_TRUE(vela_cursor_config_path(out, sizeof(out), "cfg", "/home/me"));
-    EXPECT_STREQ(out, "/home/me/.config/kcminputrc");
-    EXPECT_FALSE(vela_cursor_config_path(out, sizeof(out), "cfg", "home"));
-    EXPECT_STREQ(out, "");
-    EXPECT_FALSE(vela_cursor_config_path(out, sizeof(out), nullptr, nullptr));
-}
-
-TEST(CursorConfigPath, RefusesAPathThatDoesNotFit)
-{
-    char out[16];
-    EXPECT_FALSE(vela_cursor_config_path(out, sizeof(out), "/a/long/config/home", nullptr));
-    EXPECT_STREQ(out, "");
-    // Exactly the room it needs, the terminator included.
-    char exact[sizeof("/c/kcminputrc")];
-    EXPECT_TRUE(vela_cursor_config_path(exact, sizeof(exact), "/c", nullptr));
-    EXPECT_STREQ(exact, "/c/kcminputrc");
-    EXPECT_FALSE(vela_cursor_config_path(exact, sizeof(exact) - 1, "/c", nullptr));
-    EXPECT_FALSE(vela_cursor_config_path(nullptr, 64, "/c", nullptr));
-    EXPECT_FALSE(vela_cursor_config_path(exact, 0, "/c", nullptr));
-}
 
 TEST(CursorTheme, AcceptsOnlyAThemeName)
 {
@@ -155,21 +122,36 @@ TEST_F(CursorConfig, ChecksTheEnvironmentSizeToo)
 TEST(CursorConfigDefaults, NoFileAndNoEnvironment)
 {
     vela_cursor_config cursor;
-    vela_cursor_config_resolve(&cursor, nullptr, nullptr, nullptr);
+    vela_cursor_config_resolve(&cursor, nullptr, 0, nullptr, nullptr);
     EXPECT_STREQ(cursor.theme, "");
     EXPECT_EQ(cursor.size, VELA_CURSOR_SIZE_DEFAULT);
-    vela_cursor_config_resolve(&cursor, "/nonexistent/vela/kcminputrc", "Adwaita", "30");
+    const char *missing[] = { "/nonexistent/vela/kcminputrc" };
+    vela_cursor_config_resolve(&cursor, missing, 1, "Adwaita", "30");
     EXPECT_STREQ(cursor.theme, "Adwaita");
     EXPECT_EQ(cursor.size, 30);
+}
+
+// A Global Theme's cursor (kdedefaults) applies when the user's file has
+// none, and loses to the user's own choice.
+TEST_F(CursorConfig, TakesTheCascadeKeyByKey)
+{
+    write("[Mouse]\ncursorSize=32\n");
+    const std::string defaults = m_dir + "/kdedefaults-kcminputrc";
+    std::ofstream(defaults) << "[Mouse]\ncursorTheme=breeze_cursors\ncursorSize=48\n";
+    const char *files[] = { m_path.c_str(), defaults.c_str() };
+    vela_cursor_config cursor;
+    vela_cursor_config_resolve(&cursor, files, 2, "Adwaita", "24");
+    EXPECT_STREQ(cursor.theme, "breeze_cursors");
+    EXPECT_EQ(cursor.size, 32);
 }
 
 TEST(CursorConfigDefaults, AThemeTooLongForTheBuffer)
 {
     const std::string name(sizeof(vela_cursor_config::theme), 'a');
     vela_cursor_config cursor;
-    vela_cursor_config_resolve(&cursor, nullptr, name.c_str(), nullptr);
+    vela_cursor_config_resolve(&cursor, nullptr, 0, name.c_str(), nullptr);
     EXPECT_STREQ(cursor.theme, "");
     const std::string fits(sizeof(vela_cursor_config::theme) - 1, 'a');
-    vela_cursor_config_resolve(&cursor, nullptr, fits.c_str(), nullptr);
+    vela_cursor_config_resolve(&cursor, nullptr, 0, fits.c_str(), nullptr);
     EXPECT_EQ(std::string(cursor.theme), fits);
 }

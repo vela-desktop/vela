@@ -1161,6 +1161,36 @@ private slots:
         QCOMPARE(prefs.saveError(), QString());
     }
 
+    // KDE's cascade: a Global Theme's cursor (kdedefaults) when the user's
+    // file names none, and a choice the system makes immutable refused (KDE
+    // would ignore it), with the user's file named.
+    void kdeChoicesFollowTheCascade()
+    {
+        const auto restore = qScopeGuard([&] {
+            QFile::remove(home().filePath(QStringLiteral("config/kcminputrc")));
+            QFile::remove(home().filePath(QStringLiteral("config/kdedefaults/kcminputrc")));
+            QFile::remove(home().filePath(QStringLiteral("system-config/kcminputrc")));
+        });
+        QVERIFY(writeFile(QStringLiteral("data/icons/vela-pointer/index.theme"), "[Icon Theme]\nName=Pointer\n"));
+        QVERIFY(writeFile(QStringLiteral("data/icons/vela-pointer/cursors/left_ptr"), "x"));
+        QVERIFY(writeFile(
+            QStringLiteral("config/kdedefaults/kcminputrc"), "[Mouse]\ncursorTheme=vela-global\ncursorSize=36\n"));
+        QVERIFY(writeFile(QStringLiteral("config/kcminputrc"), "[Mouse]\ncursorSize=32\n"));
+        Preferences prefs;
+        QCOMPARE(prefs.cursorTheme(), QStringLiteral("vela-global"));
+        QCOMPARE(prefs.cursorSize(), 32);
+
+        QVERIFY(writeFile(QStringLiteral("system-config/kcminputrc"), "[Mouse]\ncursorTheme[$i]=vela-admin\n"));
+        QCOMPARE(prefs.cursorTheme(), QStringLiteral("vela-admin"));
+        QSignalSpy changed(&prefs, &Preferences::desktopThemesChanged);
+        prefs.setCursorTheme(QStringLiteral("vela-pointer"));
+        QCOMPARE(changed.count(), 1);
+        QCOMPARE(prefs.cursorTheme(), QStringLiteral("vela-admin"));
+        QVERIFY(prefs.saveError().contains(home().filePath(QStringLiteral("config/kcminputrc"))));
+        QVERIFY(!vela::kde::read(home().filePath(QStringLiteral("config/kcminputrc")), QStringLiteral("Mouse"),
+            QStringLiteral("cursorTheme")));
+    }
+
     // The same for the cursor size, the icon theme and the font: the choice
     // shown again as the file has it (no root needed: KDE's mark, not the
     // file's mode).

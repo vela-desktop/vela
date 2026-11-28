@@ -63,15 +63,10 @@ QString compositorConfigPath()
     return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + QStringLiteral("/vela/vela.conf");
 }
 
-QString kdeglobalsPath()
-{
-    return vela::kde::configPath(QStringLiteral("kdeglobals"));
-}
-
-QString kcminputrcPath()
-{
-    return vela::kde::configPath(QStringLiteral("kcminputrc"));
-}
+// KDE's files, read as their cascade (vela::kde::readConfig()) and written
+// in the user's directory.
+const QString kdeglobals = QStringLiteral("kdeglobals");
+const QString kcminputrc = QStringLiteral("kcminputrc");
 
 // A theme's directory name as Settings may offer it (and send to the
 // compositor on one command line): no control characters.
@@ -199,7 +194,7 @@ const QList<QPair<QString, QString>>& fontKeys()
 // A font as KDE writes it ("Noto Sans,10,-1,5,400,0,0,0,0,0"), or nullopt.
 std::optional<QFont> kdeFont(const QString& group, const QString& key)
 {
-    const std::optional<QString> value = vela::kde::read(kdeglobalsPath(), group, key);
+    const std::optional<QString> value = vela::kde::readConfig(kdeglobals, group, key);
     QFont font;
     if (!value || !font.fromString(*value)) {
         return std::nullopt;
@@ -805,9 +800,10 @@ void Preferences::setWallpaper(const QString& pathOrUrl)
 // through KDE's own files, written without KDE (common/src/kdeconfig.h,
 // docs/system-appearance.md).
 
-bool Preferences::saveKde(const QString& path, const QList<vela::kde::Entry>& entries)
+bool Preferences::saveKde(const QString& file, const QList<vela::kde::Entry>& entries)
 {
-    const bool saved = vela::kde::write(path, entries);
+    const QString path = vela::kde::configPath(file);
+    const bool saved = vela::kde::writeConfig(file, entries);
     if (saved) {
         vela::kde::notifyChanged(path, entries);
     }
@@ -849,7 +845,7 @@ void Preferences::setSystemFont(const QString& family)
         font.setStyleName(QString());
         entries.append({ group, key, font.toString() });
     }
-    if (!saveKde(kdeglobalsPath(), entries)) {
+    if (!saveKde(kdeglobals, entries)) {
         emit desktopThemesChanged(); // back to what the file says
         return;
     }
@@ -885,7 +881,7 @@ void Preferences::setIconTheme(const QString& theme)
     }
     // The theme as chosen: the light or dark variant is only what Vela's
     // apps show (applyIconTheme()).
-    if (!saveKde(kdeglobalsPath(), { { QStringLiteral("Icons"), QStringLiteral("Theme"), theme } })) {
+    if (!saveKde(kdeglobals, { { QStringLiteral("Icons"), QStringLiteral("Theme"), theme } })) {
         emit desktopThemesChanged();
         return;
     }
@@ -899,7 +895,7 @@ void Preferences::setIconTheme(const QString& theme)
 QString Preferences::cursorTheme() const
 {
     const std::optional<QString> configured =
-        vela::kde::read(kcminputrcPath(), QStringLiteral("Mouse"), QStringLiteral("cursorTheme"));
+        vela::kde::readConfig(kcminputrc, QStringLiteral("Mouse"), QStringLiteral("cursorTheme"));
     if (configured && !configured->isEmpty()) {
         return *configured;
     }
@@ -922,7 +918,7 @@ void Preferences::setCursorTheme(const QString& theme)
     if (theme == cursorTheme() || !installedThemes(isCursorTheme).contains(theme)) {
         return;
     }
-    if (!saveKde(kcminputrcPath(), { { QStringLiteral("Mouse"), QStringLiteral("cursorTheme"), theme } })) {
+    if (!saveKde(kcminputrc, { { QStringLiteral("Mouse"), QStringLiteral("cursorTheme"), theme } })) {
         emit desktopThemesChanged();
         return;
     }
@@ -936,7 +932,7 @@ int Preferences::cursorSize() const
     // As the compositor reads it (compositor/src/cursor_config.c).
     const auto inRange = [](int size) { return size >= VELA_CURSOR_SIZE_MIN && size <= VELA_CURSOR_SIZE_MAX; };
     bool ok = false;
-    const int configured = vela::kde::read(kcminputrcPath(), QStringLiteral("Mouse"), QStringLiteral("cursorSize"))
+    const int configured = vela::kde::readConfig(kcminputrc, QStringLiteral("Mouse"), QStringLiteral("cursorSize"))
                                .value_or(QString())
                                .toInt(&ok);
     if (ok && inRange(configured)) {
@@ -993,8 +989,7 @@ void Preferences::setCursorSize(int size)
         emit desktopThemesChanged(); // the field shows the size again
         return;
     }
-    if (!saveKde(kcminputrcPath(),
-            { { QStringLiteral("Mouse"), QStringLiteral("cursorSize"), QString::number(snapped) } })) {
+    if (!saveKde(kcminputrc, { { QStringLiteral("Mouse"), QStringLiteral("cursorSize"), QString::number(snapped) } })) {
         emit desktopThemesChanged();
         return;
     }

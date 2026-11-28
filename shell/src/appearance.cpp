@@ -35,8 +35,9 @@ void Appearance::watch()
     const QString shellConfig = QSettings(QStringLiteral("Vela"), QStringLiteral("vela-shell")).fileName();
     // The chosen theme and styles and what they inherit too: editing one shows
     // at once.
-    QStringList paths { shellConfig, wallpaperTintCachePath(), wallpaperColorCachePath(), vela::language::configPath(),
-        vela::kde::configPath(QStringLiteral("kdeglobals")) };
+    QStringList paths { shellConfig, wallpaperTintCachePath(), wallpaperColorCachePath(), vela::language::configPath() };
+    // KDE's icon theme and font, in kdeglobals or a Global Theme's defaults.
+    paths += vela::kde::configFiles(QStringLiteral("kdeglobals"));
     paths += m_loaded.files();
     for (const QString& path : std::as_const(paths)) {
         if (path.isEmpty()) {

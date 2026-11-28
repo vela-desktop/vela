@@ -1,0 +1,184 @@
+// SPDX-FileCopyrightText: 2026 Brando Giuffrida
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// KDE's files as the compositor reads them (kde_config.c): the cascade's
+// order, KConfig's syntax, immutable and deleted keys, escapes. The same
+// rules as common/tests/kdeconfig_test.cpp's.
+
+extern "C" {
+#include "kde_config.h"
+}
+#include <gtest/gtest.h>
+#include "privatetemp.h"
+
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <vector>
+
+namespace {
+
+class KdeConfig : public ::testing::Test {
+protected:
+    void SetUp() override { m_dir = vela::test::privateTempDirectory("vela-kde-config-test"); }
+    void TearDown() override { std::filesystem::remove_all(m_dir); }
+
+    // A file of the cascade, by its place: 0 is the most important.
+    std::string file(int place, const std::string &text)
+    {
+        const std::string path = m_dir + "/" + std::to_string(place);
+        std::ofstream(path, std::ios::trunc) << text;
+        if (m_files.size() <= size_t(place)) {
+            m_files.resize(place + 1);
+        }
+        m_files[place] = path;
+        return path;
+    }
+    std::string read(const char *group, const char *key)
+    {
+        std::vector<const char *> files;
+        for (const std::string &path : m_files) {
+            files.push_back(path.empty() ? "/nonexistent" : path.c_str());
+        }
+        const char *keys[] = { key };
+        char values[1][256];
+        m_ok = vela_kde_read_files(files.data(), int(files.size()), group, keys, values, 1);
+        return values[0];
+    }
+
+    std::string m_dir;
+    std::vector<std::string> m_files;
+    bool m_ok = false;
+};
+
+std::vector<std::string> filesOf(const char *config_home, const char *home, const char *dirs)
+{
+    char **files = nullptr;
+    const int count = vela_kde_config_files(&files, "kdeglobals", config_home, home, dirs);
+    std::vector<std::string> out(files, files + count);
+    vela_kde_files_free(files, count);
+    return out;
+}
+
+} // namespace
+
+TEST(KdeConfigFiles, UserThenGlobalThemeThenSystem)
+{
+    EXPECT_EQ(filesOf("/cfg", "/home/me", "/etc/xdg:/opt/xdg"),
+        (std::vector<std::string> {
+            "/cfg/kdeglobals", "/cfg/kdedefaults/kdeglobals", "/etc/xdg/kdeglobals", "/opt/xdg/kdeglobals" }));
+    EXPECT_EQ(filesOf(nullptr, "/home/me", nullptr),
+        (std::vector<std::string> {
+            "/home/me/.config/kdeglobals", "/home/me/.config/kdedefaults/kdeglobals", "/etc/xdg/kdeglobals" }));
+}
+
+TEST(KdeConfigFiles, RelativeBasesAndRepeatsDontCount)
+{
+    // Plasma's session puts kdedefaults in XDG_CONFIG_DIRS: read once, where
+    // it counts most.
+    EXPECT_EQ(filesOf("cfg", "/home/me", "relative::/cfg/kdedefaults:/etc/xdg"),
+        (std::vector<std::string> { "/home/me/.config/kdeglobals", "/home/me/.config/kdedefaults/kdeglobals",
+            "/cfg/kdedefaults/kdeglobals", "/etc/xdg/kdeglobals" }));
+    EXPECT_EQ(filesOf("/c", nullptr, "/c/kdedefaults"),
+        (std::vector<std::string> { "/c/kdeglobals", "/c/kdedefaults/kdeglobals" }));
+    EXPECT_EQ(filesOf(nullptr, "home", ":"), (std::vector<std::string> { "/etc/xdg/kdeglobals" }));
+}
+
+TEST(KdeConfigSession, PutsTheGlobalThemesDefaultsFirst)
+{
+    const auto dirs = [](const char *config_home, const char *home, const char *current) {
+        char *value = vela_kde_session_config_dirs(config_home, home, current);
+        const std::string out = value ? value : "(unchanged)";
+        free(value);
+        return out;
+    };
+    EXPECT_EQ(dirs("/cfg", "/home/me", nullptr), "/cfg/kdedefaults:/etc/xdg");
+    EXPECT_EQ(dirs(nullptr, "/home/me", ""), "/home/me/.config/kdedefaults:/etc/xdg");
+    EXPECT_EQ(dirs("/cfg", nullptr, "/etc/xdg:/opt/xdg"), "/cfg/kdedefaults:/etc/xdg:/opt/xdg");
+    // Already there (a restarted compositor, Plasma's session): as it is.
+    EXPECT_EQ(dirs("/cfg", nullptr, "/cfg/kdedefaults:/etc/xdg"), "(unchanged)");
+    EXPECT_EQ(dirs("/cfg", nullptr, "/etc/xdg:/cfg/kdedefaults"), "(unchanged)");
+    EXPECT_EQ(dirs("/cfg", nullptr, "/cfg/kdedefaults2"), "/cfg/kdedefaults:/cfg/kdedefaults2");
+    EXPECT_EQ(dirs("cfg", "home", nullptr), "(unchanged)");
+}
+
+TEST_F(KdeConfig, TheMoreImportantFileWinsKeyByKey)
+{
+    file(0, "[Icons]\nTheme=Papirus\n");
+    file(1, "[Icons]\nTheme=breeze\n[General]\nfont=Noto Sans,10\n");
+    file(2, "[General]\nfont=DejaVu Sans,9\n");
+    EXPECT_EQ(read("Icons", "Theme"), "Papirus");
+    EXPECT_EQ(read("General", "font"), "Noto Sans,10");
+    EXPECT_TRUE(m_ok);
+    EXPECT_EQ(read("General", "missing"), "");
+}
+
+TEST_F(KdeConfig, ReadsKConfigSyntax)
+{
+    file(0,
+        "# comment\n"
+        "  [Icons]  \n"
+        "  Theme = breeze \n"
+        "Theme[it]=italiano\n"
+        "[Icons][Sub]\n"
+        "Theme=subgroup\n"
+        "[Other]\n"
+        "Theme=other\n"
+        "[Icons]\n"
+        "Name=\\sspaced\\s\\tand\\\\\\xc3\\xa9\\q\n");
+    EXPECT_EQ(read("Icons", "Theme"), "breeze");
+    EXPECT_EQ(read("Icons", "Name"), " spaced \tand\\\xc3\xa9\\q");
+}
+
+TEST_F(KdeConfig, TheLastLineOfAKeyWins)
+{
+    file(0, "[Mouse]\ncursorTheme=first\n[Keyboard]\n[Mouse]\ncursorTheme=second\n");
+    EXPECT_EQ(read("Mouse", "cursorTheme"), "second");
+}
+
+TEST_F(KdeConfig, ADeletedKeyHidesTheOnesBelow)
+{
+    file(0, "[Icons]\nTheme[$d]\nTheme[$d]=\n");
+    file(1, "[Icons]\nTheme=breeze\n");
+    EXPECT_EQ(read("Icons", "Theme"), "");
+    EXPECT_TRUE(m_ok);
+}
+
+TEST_F(KdeConfig, ImmutableBelowCantBeOverridden)
+{
+    // A key.
+    file(0, "[Icons]\nTheme=user\nOther=user\n");
+    file(1, "[Icons]\nTheme[$i]=admin\nOther=admin\n");
+    EXPECT_EQ(read("Icons", "Theme"), "admin");
+    EXPECT_EQ(read("Icons", "Other"), "user");
+    // A group.
+    file(1, "[Icons][$i]\nTheme=admin\n");
+    EXPECT_EQ(read("Icons", "Theme"), "admin");
+    EXPECT_EQ(read("Icons", "Other"), "");
+    // The whole file.
+    file(1, "[$i]\n[General]\nfont=admin\n");
+    EXPECT_EQ(read("Icons", "Theme"), "");
+    EXPECT_EQ(read("General", "font"), "admin");
+    // Immutable in the user's own file: nothing above it to stop.
+    file(1, "");
+    file(0, "[Icons][$i]\nTheme=user\n");
+    EXPECT_EQ(read("Icons", "Theme"), "user");
+}
+
+TEST_F(KdeConfig, MissingAndUnreadableFilesAreSkipped)
+{
+    file(1, "[Icons]\nTheme=breeze\n");
+    m_files[0] = "";
+    EXPECT_EQ(read("Icons", "Theme"), "breeze");
+    EXPECT_TRUE(m_ok);
+    // A directory where the file should be: skipped as well.
+    m_files[0] = m_dir;
+    EXPECT_EQ(read("Icons", "Theme"), "breeze");
+}
+
+TEST(KdeConfigUnescape, KeepsWhatIsNotAnEscape)
+{
+    char text[] = "a\\xzz\\x4\\x41\\";
+    vela_kde_unescape(text);
+    EXPECT_STREQ(text, "a\\xzz\\x4A\\");
+}

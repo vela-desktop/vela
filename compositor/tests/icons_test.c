@@ -345,6 +345,9 @@ int main(void)
     CHECK(setenv("XDG_DATA_DIRS", path, 1) == 0);
     CHECK(snprintf(path, sizeof(path), "%s/config", root) < (int)sizeof(path));
     CHECK(setenv("XDG_CONFIG_HOME", path, 1) == 0);
+    // Never the machine's /etc/xdg/kdeglobals.
+    CHECK(snprintf(path, sizeof(path), "%s/system-config", root) < (int)sizeof(path));
+    CHECK(setenv("XDG_CONFIG_DIRS", path, 1) == 0);
     make_dir("config");
     make_dir("system");
     make_dir("data");

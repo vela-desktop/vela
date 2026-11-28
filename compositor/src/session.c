@@ -4,6 +4,7 @@
 #include "session.h"
 
 #include "alloc/alloc.h"
+#include "kde_config.h"
 #include "supervisor.h"
 #include "util.h"
 
@@ -41,6 +42,15 @@ void vela_session_set_environment(void)
     }
     setenv("XDG_SESSION_DESKTOP", "vela", 0);
     setenv("XDG_SESSION_TYPE", "wayland", 1); // from a console it's "tty"
+    // KDE apps with a Global Theme's choices (~/.config/kdedefaults), as
+    // inside Plasma, whose session puts them first in XDG_CONFIG_DIRS
+    // (docs/system-appearance.md §2).
+    char *config_dirs =
+        vela_kde_session_config_dirs(getenv("XDG_CONFIG_HOME"), getenv("HOME"), getenv("XDG_CONFIG_DIRS"));
+    if (config_dirs) {
+        setenv("XDG_CONFIG_DIRS", config_dirs, 1);
+        free(config_dirs);
+    }
     // Qt and KDE apps with the theme chosen in KDE (style, colors, fonts,
     // icons), as inside Plasma.
     if (access("/usr/lib/qt6/plugins/platformthemes/KDEPlasmaPlatformTheme6.so", F_OK) == 0) {

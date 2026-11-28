@@ -3,7 +3,7 @@
 
 #include "text.h"
 #include "alloc/alloc.h"
-#include "config.h"
+#include "kde_config.h"
 #include "util.h"
 
 #include <fontconfig/fontconfig.h>
@@ -31,23 +31,15 @@ static void kde_font(char *family, size_t size, double *points)
 {
     snprintf(family, size, "Noto Sans");
     *points = 10.0;
-    const char *config = getenv("XDG_CONFIG_HOME");
-    const char *home = getenv("HOME");
-    char path[PATH_MAX];
-    if (config && *config) {
-        snprintf(path, sizeof(path), "%s/kdeglobals", config);
-    } else if (home) {
-        snprintf(path, sizeof(path), "%s/.config/kdeglobals", home);
-    } else {
-        return;
-    }
     static const char *const wm_key[] = { "activeFont" };
     static const char *const general_key[] = { "font" };
     char wm[1][256];
     char general[1][256];
-    // Missing, unreadable or read only in part: KDE's default (a partial
-    // read could pick the wrong font).
-    if (!vela_ini_read(path, "WM", wm_key, wm, 1) || !vela_ini_read(path, "General", general_key, general, 1)) {
+    // Unreadable or read only in part: KDE's default (a partial read could
+    // pick the wrong font). A Global Theme's or the system's font counts
+    // (kde_config.h).
+    if (!vela_kde_read("kdeglobals", "WM", wm_key, wm, 1)
+        || !vela_kde_read("kdeglobals", "General", general_key, general, 1)) {
         return;
     }
     const char *wm_font = wm[0];

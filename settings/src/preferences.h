@@ -481,9 +481,10 @@ private:
     bool saveShell(const QList<QPair<QString, QVariant>>& changes);
     // The same write, the changes made by `edit` on the file as read under
     // its lock (a list another writer may have changed meanwhile).
-    // Writes KDE's file, tells KDE apps, and shows a save error on failure.
-    bool saveKde(const QString& path, const QList<vela::kde::Entry>& entries);
     bool saveShell(const std::function<void(QSettings&)>& edit);
+    // Writes the user's KDE file ("kdeglobals", "kcminputrc"), tells KDE
+    // apps, and shows a save error on failure.
+    bool saveKde(const QString& file, const QList<vela::kde::Entry>& entries);
     void loadShell(const QSettings& settings);
     // vela.conf: reread, only these keys changed, then "reload-config".
     // False when the file could not be opened, written or committed.

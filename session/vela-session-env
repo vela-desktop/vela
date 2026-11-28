@@ -10,7 +10,7 @@
 # graphical session is already active (Plasma on another console, while trying
 # Vela from a VT), nothing is touched, so as not to break it.
 
-VARS="WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP KDE_SESSION_VERSION VELA_SECRET_BACKEND QT_WAYLAND_RECONNECT XDG_SESSION_TYPE XDG_SESSION_DESKTOP QT_QPA_PLATFORMTHEME XDG_MENU_PREFIX"
+VARS="WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP KDE_SESSION_VERSION VELA_SECRET_BACKEND QT_WAYLAND_RECONNECT XDG_SESSION_TYPE XDG_SESSION_DESKTOP QT_QPA_PLATFORMTHEME XDG_MENU_PREFIX XDG_CONFIG_DIRS"
 STATE="${XDG_RUNTIME_DIR:-/tmp}/vela-session-${WAYLAND_DISPLAY:-none}"
 # TEMPORARY: vela-session has chosen GNOME or KWallet before this hook.
 # Restoring the apps of the last Plasma session is ksmserver's job, not ours; its autostart

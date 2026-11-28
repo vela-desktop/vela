@@ -49,6 +49,7 @@ private slots:
     {
         QVERIFY(m_dir.isValid());
         qputenv("XDG_CONFIG_HOME", m_dir.filePath(QStringLiteral("config")).toUtf8());
+        qputenv("XDG_CONFIG_DIRS", m_dir.filePath(QStringLiteral("system-config")).toUtf8());
         m_icon = m_dir.filePath(QStringLiteral("drawing.png"));
         QImage image(16, 16, QImage::Format_ARGB32);
         image.fill(QColor(200, 30, 30));

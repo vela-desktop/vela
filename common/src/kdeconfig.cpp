@@ -97,15 +97,62 @@ bool readAll(const QString& path, QByteArray* data)
     return file.error() == QFileDevice::NoError;
 }
 
+// What one file says of a key: its value (nullopt: not set, or deleted
+// with "[$d]"), whether it sets it at all, and whether it makes it
+// immutable for the files above it (the file, the group or the key).
+struct Scan {
+    bool ok = true; // read to the end
+    bool set = false;
+    std::optional<QString> value;
+    bool locked = false;
+    bool fileLocked = false;
+};
+
+Scan scan(const QString& path, const QString& group, const QString& key)
+{
+    Scan result;
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        return result; // missing or unreadable: as if empty
+    }
+    bool inside = false;
+    bool seenGroup = false;
+    while (!file.atEnd()) {
+        const Line line = parse(QString::fromUtf8(file.readLine()));
+        if (line.kind == Line::Group) {
+            // "[$i]" alone at the top: the whole file.
+            if (!seenGroup && line.name == QLatin1String("$i") && line.flags && line.flags->isEmpty()) {
+                result.fileLocked = true;
+                continue;
+            }
+            seenGroup = true;
+            inside = line.flags && line.name == group;
+            if (inside && line.flags->contains(u'i')) {
+                result.locked = true;
+            }
+        } else if (inside && line.kind == Line::Key && line.flags && line.name == key) {
+            result.set = true;
+            // "[$d]": KDE's mark for a key deleted over the files below.
+            result.value = line.flags->contains(u'd') ? std::nullopt : std::optional(unescape(line.value));
+            if (line.flags->contains(u'i')) {
+                result.locked = true;
+            }
+        }
+    }
+    result.ok = file.error() == QFileDevice::NoError;
+    result.locked = result.locked || result.fileLocked;
+    return result;
+}
+
 // Applies one entry to the lines; false when KDE marks it immutable.
-bool apply(QStringList& lines, const Entry& entry)
+bool apply(QByteArrayList& lines, const Entry& entry)
 {
     bool inside = false;
     bool groupFound = false;
     qsizetype groupEnd = -1; // the last line that belongs to the group
     QList<qsizetype> keyLines;
     for (qsizetype i = 0; i < lines.size(); ++i) {
-        const Line line = parse(lines[i]);
+        const Line line = parse(QString::fromUtf8(lines[i]));
         switch (line.kind) {
         case Line::Group:
             // "[$i]" alone (at the top of the file) makes the whole file
@@ -141,7 +188,14 @@ bool apply(QStringList& lines, const Entry& entry)
         case Line::Blank: break;
         }
     }
-    const QString written = entry.key + u'=' + escape(entry.value);
+    if (!entry.value) {
+        // Removed: the files below (a Global Theme's, the system's) decide.
+        for (qsizetype i = keyLines.size() - 1; i >= 0; --i) {
+            lines.removeAt(keyLines[i]);
+        }
+        return true;
+    }
+    const QByteArray written = (entry.key + u'=' + escape(*entry.value)).toUtf8();
     if (!keyLines.isEmpty()) {
         for (const qsizetype i : std::as_const(keyLines)) {
             lines[i] = written;
@@ -150,9 +204,9 @@ bool apply(QStringList& lines, const Entry& entry)
         lines.insert(groupEnd + 1, written);
     } else {
         if (!lines.isEmpty() && !lines.constLast().trimmed().isEmpty()) {
-            lines.append(QString());
+            lines.append(QByteArray());
         }
-        lines.append(u'[' + entry.group + u']');
+        lines.append((u'[' + entry.group + u']').toUtf8());
         lines.append(written);
     }
     return true;
@@ -172,27 +226,52 @@ QString configPath(const QString& file)
     return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + u'/' + file;
 }
 
-std::optional<QString> read(const QString& path, const QString& group, const QString& key)
+QStringList configFiles(const QString& file)
 {
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly)) {
-        return std::nullopt;
-    }
-    std::optional<QString> value;
-    bool inside = false;
-    while (!file.atEnd()) {
-        const Line line = parse(QString::fromUtf8(file.readLine()));
-        if (line.kind == Line::Group) {
-            inside = line.flags && line.name == group;
-        } else if (inside && line.kind == Line::Key && line.flags && line.name == key) {
-            // "[$d]": KDE's mark for a key deleted over a system default.
-            value = line.flags->contains(u'd') ? std::nullopt : std::optional(unescape(line.value));
+    const QString home = QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation);
+    QStringList files { home + u'/' + file, home + QStringLiteral("/kdedefaults/") + file };
+    // The user's directory first, then XDG_CONFIG_DIRS (/etc/xdg when it
+    // names none). A directory listed twice (kdedefaults already in
+    // XDG_CONFIG_DIRS, as Plasma's session sets it) is read once, where it
+    // counts most.
+    const QStringList dirs = QStandardPaths::standardLocations(QStandardPaths::GenericConfigLocation);
+    for (const QString& dir : dirs) {
+        const QString path = dir + u'/' + file;
+        if (!files.contains(path)) {
+            files.append(path);
         }
     }
-    if (file.error() != QFileDevice::NoError) {
-        return std::nullopt;
+    return files;
+}
+
+std::optional<QString> read(const QStringList& files, const QString& group, const QString& key)
+{
+    std::optional<QString> value;
+    // From the least important up: each overrides what is below, but what
+    // below is immutable.
+    for (qsizetype i = files.size() - 1; i >= 0; --i) {
+        const Scan file = scan(files[i], group, key);
+        if (!file.ok) {
+            return std::nullopt; // read only in part: nothing rather than a mix
+        }
+        if (file.set) {
+            value = file.value;
+        }
+        if (file.locked) {
+            break;
+        }
     }
     return value;
+}
+
+std::optional<QString> read(const QString& path, const QString& group, const QString& key)
+{
+    return read(QStringList { path }, group, key);
+}
+
+std::optional<QString> readConfig(const QString& file, const QString& group, const QString& key)
+{
+    return read(configFiles(file), group, key);
 }
 
 bool write(const QString& path, const QList<Entry>& entries)
@@ -213,9 +292,10 @@ bool write(const QString& path, const QList<Entry>& entries)
     if (!readAll(path, &original)) {
         return false;
     }
-    QStringList lines;
+    // Bytes, not text: a line that isn't UTF-8 stays as it was.
+    QByteArrayList lines;
     if (!original.isEmpty()) {
-        lines = QString::fromUtf8(original).split(u'\n');
+        lines = original.split('\n');
         if (lines.constLast().isEmpty()) {
             lines.removeLast(); // the final newline
         }
@@ -225,7 +305,7 @@ bool write(const QString& path, const QList<Entry>& entries)
             return false;
         }
     }
-    const QByteArray data = (lines.join(u'\n') + u'\n').toUtf8();
+    const QByteArray data = lines.isEmpty() ? QByteArray() : lines.join('\n') + '\n';
     if (data == original) {
         return true;
     }
@@ -238,15 +318,32 @@ bool write(const QString& path, const QList<Entry>& entries)
     return file.commit();
 }
 
+bool writeConfig(const QString& file, const QList<Entry>& entries)
+{
+    const QStringList files = configFiles(file);
+    for (qsizetype i = 1; i < files.size(); ++i) {
+        for (const Entry& entry : entries) {
+            if (scan(files[i], entry.group, entry.key).locked) {
+                return false; // the administrator's (or a Global Theme's) lock
+            }
+        }
+    }
+    return write(files.constFirst(), entries);
+}
+
 void notifyChanged(const QString& path, const QList<Entry>& entries)
 {
-    // KConfig's object path is "/" and the file's name: one D-Bus path
-    // element, so only names made of letters, digits and '_' can have one.
-    const QString name = QFileInfo(path).fileName();
-    if (name.isEmpty() || !std::all_of(name.cbegin(), name.cend(), [](QChar ch) {
-            return (ch >= u'a' && ch <= u'z') || (ch >= u'A' && ch <= u'Z') || (ch >= u'0' && ch <= u'9') || ch == u'_';
-        })) {
+    // KConfig's object path is "/" and the file's name, every character that
+    // can't be in a D-Bus path made '_' (kconfigDBusSanitizePath()), as
+    // KConfigWatcher listens for it.
+    QString name = QFileInfo(path).fileName();
+    if (name.isEmpty()) {
         return;
+    }
+    for (QChar& ch : name) {
+        if (!((ch >= u'a' && ch <= u'z') || (ch >= u'A' && ch <= u'Z') || (ch >= u'0' && ch <= u'9') || ch == u'_')) {
+            ch = u'_';
+        }
     }
     QHash<QString, QByteArrayList> changes;
     for (const Entry& entry : entries) {
@@ -305,41 +402,43 @@ QString escape(const QString& value)
 
 QString unescape(const QString& value)
 {
-    QString out;
-    out.reserve(value.size());
-    for (qsizetype i = 0; i < value.size(); ++i) {
-        const QChar ch = value[i];
-        if (ch != u'\\' || i + 1 == value.size()) {
+    // On UTF-8 bytes, as KConfig: "\xNN" is a byte, and a character of more
+    // than one is several of them.
+    const QByteArray in = value.toUtf8();
+    QByteArray out;
+    out.reserve(in.size());
+    const auto hex = [](char c) {
+        return c >= '0' && c <= '9' ? c - '0'
+            : c >= 'a' && c <= 'f'  ? c - 'a' + 10
+            : c >= 'A' && c <= 'F'  ? c - 'A' + 10
+                                    : -1;
+    };
+    for (qsizetype i = 0; i < in.size(); ++i) {
+        const char ch = in[i];
+        if (ch != '\\' || i + 1 == in.size()) {
             out += ch;
             continue;
         }
-        const QChar next = value[++i];
-        if (next == u's') {
-            out += u' ';
-        } else if (next == u't') {
-            out += u'\t';
-        } else if (next == u'n') {
-            out += u'\n';
-        } else if (next == u'r') {
-            out += u'\r';
-        } else if (next == u'\\' || next == u';' || next == u',') {
+        const char next = in[++i];
+        if (next == 's') {
+            out += ' ';
+        } else if (next == 't') {
+            out += '\t';
+        } else if (next == 'n') {
+            out += '\n';
+        } else if (next == 'r') {
+            out += '\r';
+        } else if (next == '\\' || next == ';' || next == ',') {
             out += next;
-        } else if (next == u'x' && i + 2 < value.size()) {
-            bool ok = false;
-            const ushort code = value.mid(i + 1, 2).toUShort(&ok, 16);
-            if (ok) {
-                out += QChar(code);
-                i += 2;
-            } else {
-                out += u'\\';
-                out += next;
-            }
+        } else if (next == 'x' && i + 2 < in.size() && hex(in[i + 1]) >= 0 && hex(in[i + 2]) >= 0) {
+            out += char(hex(in[i + 1]) * 16 + hex(in[i + 2]));
+            i += 2;
         } else {
-            out += u'\\'; // unknown: kept, as KConfig keeps it
+            out += '\\'; // unknown: kept, as KConfig keeps it
             out += next;
         }
     }
-    return out;
+    return QString::fromUtf8(out);
 }
 
 } // namespace vela::kde

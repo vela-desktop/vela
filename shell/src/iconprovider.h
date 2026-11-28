@@ -25,8 +25,8 @@
 // a choice made in Settings applies without a restart.
 inline QString configuredIconTheme()
 {
-    const std::optional<QString> configured = vela::kde::read(
-        vela::kde::configPath(QStringLiteral("kdeglobals")), QStringLiteral("Icons"), QStringLiteral("Theme"));
+    const std::optional<QString> configured =
+        vela::kde::readConfig(QStringLiteral("kdeglobals"), QStringLiteral("Icons"), QStringLiteral("Theme"));
     if (configured && !configured->isEmpty()) {
         return *configured;
     }

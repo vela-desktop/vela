@@ -43,6 +43,17 @@ for every Qt app.
 The font keys are the ones Plasma's font settings write, except the fixed-width
 font. Each key keeps its own size and weight; only the family changes.
 
+Each file is read as KConfig reads it, a cascade, most important first: the
+user's file in `~/.config`, Plasma's Global Theme defaults in
+`~/.config/kdedefaults/`, then the same name in each `XDG_CONFIG_DIRS`
+directory (`/etc/xdg`). A Global Theme stores its choices only in
+`kdedefaults`: a Plasma user who never changed the cursor by hand has
+`cursorTheme` there and not in `~/.config/kcminputrc`. Vela reads it from
+there too, so Vela and Plasma show the same cursor and icons. Plasma's
+session puts `kdedefaults` in `XDG_CONFIG_DIRS` for KDE apps; Vela's session
+does the same (`compositor/src/session.c`), so KDE apps started in Vela see
+it too. Writes go to the user's file only.
+
 The lists hold only what is installed. Fonts come from fontconfig. Icon and
 cursor themes come from `~/.icons` and from `icons/` in the XDG data
 directories. An icon theme has icon directories (`Directories=` in its
@@ -65,7 +76,9 @@ does to them (§6).
 ## 3. Writing without KDE
 
 `common/src/kdeconfig.h` (`vela-kdeconfig`) reads and writes these files the
-way KConfig does:
+way KConfig does, and the compositor reads them with the same rules
+(`compositor/src/kde_config.h`, for the title bars' font and icons and the
+pointer):
 
 - **Line by line.** A write rewrites the key's lines in place. A missing key
   goes at the end of its group, and a missing group at the end of the file.
@@ -78,8 +91,14 @@ way KConfig does:
   lock KConfig uses. A KDE app saving the same file can't interleave with
   Vela. A failure leaves the old file whole. A symbolic link is followed and
   the file's mode is kept.
-- **Immutable is final.** `[$i]` on the file, the group or the key makes the
-  write fail. That is the administrator's lock.
+- **Immutable is final.** `[$i]` on the file, the group or the key, in the
+  user's file or in any file below it in the cascade, makes the write fail.
+  That is the administrator's lock, and KDE would ignore the user's value
+  anyway.
+- **Bytes kept.** A line that isn't UTF-8 stays as it was. `\xNN` escapes are
+  UTF-8 bytes, as KConfig reads them.
+- **System default.** A key can be removed from the user's file, every line
+  of it: then the files below decide (a Global Theme's, the system's).
 
 QSettings is not a KConfig reader. It maps `[General]` to its own top-level
 keys, reads `Noto Sans,10,-1,5,400,…` as a list (an empty string) and writes a
@@ -155,15 +174,21 @@ by setting no surface, and a new theme must not bring it back.
 ## 8. Tests
 
 - `kdeconfig`: the reader and writer against Plasma's own files. It checks
+  the cascade (user, Global Theme, system; immutable below, deleted above),
+  a write the system locks, a removed key, bytes that aren't UTF-8,
   escapes, locales, subgroups, `[$d]`, the immutable marks, lines KConfig
   doesn't understand (kept where they are), a busy lock, an unreadable file,
   a directory where the file or its folder should be, a write that changes
   nothing (no file made, none replaced), a symbolic link and the file's mode,
   what `kreadconfig6` reads back (when installed), and the D-Bus messages on
   a private bus.
+- `compositor.KdeConfig*`: the compositor's reader, with the same cases as
+  `kdeconfig`, and the cascade's files from the environment.
 - `compositor.CursorConfig*`: the compositor's choice of theme and size, from
-  `kcminputrc` or the `XCURSOR_*` variables, with names and sizes that don't
-  count and paths that don't fit.
+  `kcminputrc` (a Global Theme's too) or the `XCURSOR_*` variables, with
+  names and sizes that don't count.
+- `compositor.text`, `compositor.icons`: the title bars' font from a Global
+  Theme's `kdeglobals`, and the user's over it; the icon theme read again.
 - `settings-preferences` (on a bus of its own): the font without
   `kwriteconfig6` (every key, sizes and weights kept, no quotes, the real
   `[General]`), the font list (sorted, a missing configured family first),
