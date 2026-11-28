@@ -19,6 +19,7 @@
 #include <QTemporaryDir>
 #include <QTest>
 
+#include <sys/stat.h>
 #include <unistd.h>
 
 namespace {
@@ -109,6 +110,43 @@ private slots:
         // Commas stay as they are: no quotes for KDE to keep.
         QCOMPARE(vela::kde::escape(QStringLiteral("My,Cursor")), QStringLiteral("My,Cursor"));
         QCOMPARE(vela::kde::escape(QStringLiteral(" a ")), QStringLiteral("\\sa\\s"));
+        // "\\x" with no two hex digits after it: kept, as KConfig keeps it.
+        QCOMPARE(vela::kde::unescape(QStringLiteral("a\\xZZb")), QStringLiteral("a\\xZZb"));
+        QCOMPARE(vela::kde::unescape(QStringLiteral("a\\x4")), QStringLiteral("a\\x4"));
+        QCOMPARE(vela::kde::unescape(QStringLiteral("a\\")), QStringLiteral("a\\"));
+    }
+
+    // Lines KConfig itself doesn't understand: a group with no closing
+    // bracket names none, and a line with no key is kept where it is, and
+    // still belongs to its group.
+    void oddLinesAreKept()
+    {
+        const QByteArray before = "[General]\nfont=A\n# note\nnot an entry\n=no key\n[broken\nfont=hidden\n";
+        QVERIFY(put(path(), before));
+        QCOMPARE(vela::kde::read(path(), QStringLiteral("General"), QStringLiteral("font")), QStringLiteral("A"));
+        QCOMPARE(vela::kde::read(path(), QStringLiteral("broken"), QStringLiteral("font")), std::nullopt);
+        QVERIFY(vela::kde::write(
+            path(), { { QStringLiteral("General"), QStringLiteral("menuFont"), QStringLiteral("B") } }));
+        QCOMPARE(contents(path()),
+            QByteArray("[General]\nfont=A\n# note\nnot an entry\n=no key\nmenuFont=B\n[broken\nfont=hidden\n"));
+    }
+
+    // Nothing to change: no file made, and a file that already says it is
+    // not replaced (same inode, so a link or a watcher sees no change).
+    void writeWithNothingNewLeavesTheFile()
+    {
+        QVERIFY(vela::kde::write(path(), {}));
+        QVERIFY(!QFile::exists(path()));
+
+        QVERIFY(put(path(), "[Icons]\nTheme=a\n"));
+        struct stat before = {};
+        QCOMPARE(::stat(QFile::encodeName(path()).constData(), &before), 0);
+        QVERIFY(
+            vela::kde::write(path(), { { QStringLiteral("Icons"), QStringLiteral("Theme"), QStringLiteral("a") } }));
+        struct stat after = {};
+        QCOMPARE(::stat(QFile::encodeName(path()).constData(), &after), 0);
+        QCOMPARE(after.st_ino, before.st_ino);
+        QCOMPARE(contents(path()), QByteArray("[Icons]\nTheme=a\n"));
     }
 
     // Everything else stays byte for byte: other groups, comments, locale
@@ -188,14 +226,36 @@ private slots:
             !vela::kde::write(path(), { { QStringLiteral("Icons"), QStringLiteral("Theme"), QStringLiteral("b") } }));
         QVERIFY(QFile::setPermissions(path(), QFileDevice::ReadOwner | QFileDevice::WriteOwner));
         QCOMPARE(contents(path()), before);
+    }
 
-        // A busy lock (another writer): not written, never waited on long.
+    // A busy lock (another writer): not written, never waited on long.
+    void busyLockLeavesTheFile()
+    {
+        const QByteArray before = "[Icons]\nTheme=a\n";
+        QVERIFY(put(path(), before));
         QLockFile held(path() + QStringLiteral(".lock"));
         QVERIFY(held.lock());
         QVERIFY(
             !vela::kde::write(path(), { { QStringLiteral("Icons"), QStringLiteral("Theme"), QStringLiteral("b") } }));
         held.unlock();
         QCOMPARE(contents(path()), before);
+    }
+
+    // Failures no permission makes (so also as root, as in CI): a directory
+    // where the file should be, a file where its directory should be.
+    void writeFailsWhereNoFileCanBe()
+    {
+        const QString directory = path(QStringLiteral("a-directory"));
+        QVERIFY(QDir().mkpath(directory));
+        QVERIFY(!vela::kde::write(
+            directory, { { QStringLiteral("Icons"), QStringLiteral("Theme"), QStringLiteral("b") } }));
+        QVERIFY(QFileInfo(directory).isDir());
+
+        QVERIFY(put(path(QStringLiteral("a-file")), "x"));
+        const QString under = path(QStringLiteral("a-file/sub/kdeglobals"));
+        QVERIFY(
+            !vela::kde::write(under, { { QStringLiteral("Icons"), QStringLiteral("Theme"), QStringLiteral("b") } }));
+        QCOMPARE(contents(path(QStringLiteral("a-file"))), QByteArray("x"));
     }
 
     // Dotfile managers link kdeglobals into a repository; its mode stays.

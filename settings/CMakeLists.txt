@@ -266,7 +266,15 @@ if(VELA_BUILD_TOOLS)
     target_compile_definitions(vela-preferences-test PRIVATE SETTINGS_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml")
     target_link_libraries(vela-preferences-test PRIVATE vela-theme-tokens vela-process vela-controls vela-controlsplugin
         Qt6::DBus Qt6::Gui Qt6::Network Qt6::Quick Qt6::Test)
-    add_test(NAME settings-preferences COMMAND vela-preferences-test)
+    # KDE's change signals (icons, fonts, cursor) on a bus of its own, never
+    # to the apps of the session running the tests.
+    find_program(DBUS_RUN_SESSION_EXECUTABLE dbus-run-session)
+    if(DBUS_RUN_SESSION_EXECUTABLE)
+        add_test(NAME settings-preferences
+            COMMAND ${DBUS_RUN_SESSION_EXECUTABLE} -- $<TARGET_FILE:vela-preferences-test>)
+    else()
+        add_test(NAME settings-preferences COMMAND vela-preferences-test)
+    endif()
     set_tests_properties(settings-preferences PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     # Custom shortcuts: recording, refusals, the file (docs/keyboard.md §9).

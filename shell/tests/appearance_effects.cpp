@@ -15,8 +15,10 @@
 #include <QDir>
 #include <QFile>
 #include <QGuiApplication>
+#include <QIcon>
 #include <QImage>
 #include <QSaveFile>
+#include <QScopeGuard>
 #include <QSettings>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -441,6 +443,62 @@ private slots:
         QSaveFile later(themes + QStringLiteral("/later.conf"));
         QVERIFY(later.open(QIODevice::WriteOnly) && later.write("radius=12\n") == 10 && later.commit());
         QTRY_COMPARE(appearance.theme().value(QStringLiteral("radius")).toDouble(), 12.0);
+    }
+
+    // A new icon theme in kdeglobals (Settings, or KDE's own settings): the
+    // image://icon prefix changes a moment later, so that QML asks for the
+    // icons again; the light or dark part of it stays.
+    void followsTheIconTheme()
+    {
+        const QString kdeglobals = qEnvironmentVariable("XDG_CONFIG_HOME") + QStringLiteral("/kdeglobals");
+        const QString platformIcons = QIcon::themeName();
+        const auto restore = qScopeGuard([&] {
+            QFile::remove(kdeglobals);
+            QIcon::setThemeName(platformIcons);
+        });
+        const auto writeIcons = [&](const QByteArray& text) {
+            QSaveFile file(kdeglobals);
+            return file.open(QIODevice::WriteOnly) && file.write(text) == text.size() && file.commit();
+        };
+        for (const QString& theme : { QStringLiteral("vela-first"), QStringLiteral("vela-other") }) {
+            const QString dir = qEnvironmentVariable("XDG_DATA_HOME") + QStringLiteral("/icons/") + theme;
+            QVERIFY(QDir().mkpath(dir));
+            QFile index(dir + QStringLiteral("/index.theme"));
+            QVERIFY(index.open(QIODevice::WriteOnly));
+            QVERIFY(index.write("[Icon Theme]\nName=Test\nDirectories=\n") > 0);
+        }
+        QVERIFY(writeIcons("[Icons]\nTheme=vela-first\n"));
+        Appearance appearance;
+        appearance.watch();
+        const int revision = appearance.iconRevision();
+        const QString mode = appearance.iconMode();
+        QSignalSpy revised(&appearance, &Appearance::iconRevisionChanged);
+        QSignalSpy modeChanged(&appearance, &Appearance::iconModeChanged);
+        QVERIFY(writeIcons("[Icons]\nTheme=vela-other\n"));
+        QTRY_COMPARE(appearance.iconRevision(), revision + 1);
+        QCOMPARE(revised.count(), 1);
+        QCOMPARE(modeChanged.count(), 0);
+        QCOMPARE(appearance.iconMode(), mode);
+        // The same theme written again: nothing to load again.
+        QVERIFY(writeIcons("[Icons]\nTheme=vela-other\n# touched\n"));
+        QTest::qWait(600);
+        QCOMPARE(revised.count(), 1);
+
+        // The other mode with the same theme: only the mode's part changes.
+        const auto restoreMode = qScopeGuard([] {
+            QSettings shell(QStringLiteral("Vela"), QStringLiteral("vela-shell"));
+            shell.remove(QStringLiteral("appearance/appTheme"));
+            shell.sync();
+        });
+        {
+            QSettings shell(QStringLiteral("Vela"), QStringLiteral("vela-shell"));
+            shell.setValue(QStringLiteral("appearance/appTheme"), appearance.light() ? "dark" : "light");
+            shell.sync();
+        }
+        QTRY_COMPARE(modeChanged.count(), 1);
+        QVERIFY(appearance.iconMode() != mode);
+        QTest::qWait(400);
+        QCOMPARE(revised.count(), 1);
     }
 };
 

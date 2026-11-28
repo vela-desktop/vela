@@ -28,6 +28,8 @@
 #include <QProcess>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QLocalServer>
+#include <QLocalSocket>
 #include <QLockFile>
 #include <QMetaProperty>
 #include <QPalette>
@@ -42,6 +44,7 @@
 #include <QSettings>
 #include <QScopeGuard>
 #include <QSignalSpy>
+#include <QStandardPaths>
 #include <QtEndian>
 #include <QTemporaryDir>
 #include <QTest>
@@ -76,6 +79,42 @@ private:
     QString m_path;
     QString m_backup;
     bool m_blocked = false;
+};
+
+// The compositor's command socket (sendToCompositor()), in the private
+// runtime directory: the lines Settings sends.
+class CompositorSocket {
+public:
+    CompositorSocket()
+    {
+        const QString path = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation)
+            + QStringLiteral("/vela-") + qEnvironmentVariable("WAYLAND_DISPLAY", QStringLiteral("wayland-0"))
+            + QStringLiteral(".sock");
+        QLocalServer::removeServer(path);
+        m_listening = m_server.listen(path);
+        QObject::connect(&m_server, &QLocalServer::newConnection, &m_server, [this] {
+            while (QLocalSocket* client = m_server.nextPendingConnection()) {
+                QObject::connect(
+                    client, &QLocalSocket::readyRead, client, [this, client] { m_received += client->readAll(); });
+                QObject::connect(client, &QLocalSocket::disconnected, client, &QObject::deleteLater);
+            }
+        });
+    }
+    bool listening() const { return m_listening; }
+    // What arrived so far, a line per command.
+    QByteArrayList commands()
+    {
+        QCoreApplication::processEvents();
+        QByteArrayList lines = m_received.split('\n');
+        lines.removeAll(QByteArray());
+        return lines;
+    }
+    void clear() { m_received.clear(); }
+
+private:
+    QLocalServer m_server;
+    QByteArray m_received;
+    bool m_listening = false;
 };
 
 class PreferencesTest : public QObject {
@@ -916,6 +955,41 @@ private slots:
         QVERIFY(!text.contains("%General"));
     }
 
+    // The font list: every installed family, sorted as people read it, and
+    // a family KDE names but that isn't installed first, so the list can
+    // show it. Only an installed family, and only a new one, is written.
+    void systemFontList()
+    {
+        const auto restore = qScopeGuard([&] { QFile::remove(home().filePath(QStringLiteral("config/kdeglobals"))); });
+        QStringList sorted = QFontDatabase::families();
+        sorted.sort(Qt::CaseInsensitive);
+        QVERIFY(writeFile(
+            QStringLiteral("config/kdeglobals"), "[General]\nfont=Vela Missing Family,10,-1,5,400,0,0,0,0,0\n"));
+        Preferences prefs;
+        QCOMPARE(prefs.systemFont(), QStringLiteral("Vela Missing Family"));
+        QCOMPARE(prefs.systemFonts(), QStringList { QStringLiteral("Vela Missing Family") } + sorted);
+
+        const auto readFile = [&](const QString& relative) {
+            QFile file(home().filePath(relative));
+            return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+        };
+        const QByteArray before = readFile(QStringLiteral("config/kdeglobals"));
+        QSignalSpy changed(&prefs, &Preferences::desktopThemesChanged);
+        prefs.setSystemFont(QStringLiteral("Vela Missing Family")); // already it
+        prefs.setSystemFont(QStringLiteral("Vela Other Missing Family")); // not installed
+        QCOMPARE(changed.count(), 0);
+        QCOMPARE(readFile(QStringLiteral("config/kdeglobals")), before);
+
+        // An installed family is listed once, where it sorts.
+        if (!sorted.isEmpty()) {
+            QVERIFY(writeFile(QStringLiteral("config/kdeglobals"),
+                "[General]\nfont=" + QFont(sorted.constFirst(), 10).toString().toUtf8() + "\n"));
+            QCOMPARE(prefs.systemFonts(), sorted);
+            prefs.setSystemFont(sorted.constFirst()); // already it
+            QCOMPARE(changed.count(), 0);
+        }
+    }
+
     // A theme named in Settings is the theme written, also in the dark mode
     // where Vela shows its -dark variant; a cursor theme (index.theme with
     // no icon directories) is offered only as a cursor theme.
@@ -932,6 +1006,8 @@ private slots:
         QVERIFY(writeFile(QStringLiteral("data/icons/vela-pointer/index.theme"), "[Icon Theme]\nName=Pointer\n"));
         QVERIFY(writeFile(QStringLiteral("data/icons/vela-pointer/cursors/left_ptr"), "x"));
 
+        CompositorSocket compositor;
+        QVERIFY(compositor.listening());
         Preferences prefs;
         QVERIFY(!prefs.light());
         QVERIFY(prefs.iconThemes().contains(QStringLiteral("vela-test")));
@@ -946,6 +1022,7 @@ private slots:
             QStringLiteral("vela-test"));
         QCOMPARE(prefs.iconTheme(), QStringLiteral("vela-test"));
         QCOMPARE(QIcon::themeName(), QStringLiteral("vela-test-dark"));
+        QTRY_VERIFY(compositor.commands().contains("reload-icons")); // the title bars
         // Not installed: nothing written.
         prefs.setIconTheme(QStringLiteral("vela-missing"));
         QCOMPARE(prefs.iconTheme(), QStringLiteral("vela-test"));
@@ -956,6 +1033,13 @@ private slots:
             QStringLiteral("vela-pointer"));
         QCOMPARE(prefs.cursorTheme(), QStringLiteral("vela-pointer"));
         QCOMPARE(prefs.saveError(), QString());
+        QTRY_VERIFY(compositor.commands().contains("reload-cursor"));
+        // Its "cursor" is no Xcursor file: no sizes to snap to.
+        QCOMPARE(prefs.cursorSizes(), QList<int>());
+        // The theme already chosen: nothing written, nothing to tell.
+        QSignalSpy changed(&prefs, &Preferences::desktopThemesChanged);
+        prefs.setCursorTheme(QStringLiteral("vela-pointer"));
+        QCOMPARE(changed.count(), 0);
     }
 
     // The sizes a cursor theme is drawn at, from its Xcursor file (or the
@@ -985,6 +1069,9 @@ private slots:
         QVERIFY(writeFile(QStringLiteral("data/icons/vela-heir/index.theme"),
             "[Icon Theme]\nName=Heir\nInherits=vela-missing, vela-sized\n"));
         QVERIFY(writeFile(QStringLiteral("config/kcminputrc"), "[Mouse]\ncursorTheme=vela-sized\n"));
+        // The same table behind another magic: no Xcursor file, no sizes.
+        QVERIFY(writeFile(QStringLiteral("data/icons/vela-not-xcursor/index.theme"), "[Icon Theme]\nName=Not\n"));
+        QVERIFY(writeFile(QStringLiteral("data/icons/vela-not-xcursor/cursors/default"), "Nope" + xcursor.mid(4)));
 
         Preferences prefs;
         QCOMPARE(prefs.cursorSize(), 24);
@@ -1024,6 +1111,8 @@ private slots:
         QCOMPARE(prefs.cursorSize(), 30); // as written elsewhere
         QCOMPARE(prefs.cursorSizes(), (QList<int> { 24, 36, 48 }));
         QCOMPARE(prefs.nearestCursorSize(prefs.cursorSize()), 24); // what the field shows
+        QVERIFY(writeFile(QStringLiteral("config/kcminputrc"), "[Mouse]\ncursorTheme=vela-not-xcursor\n"));
+        QCOMPARE(prefs.cursorSizes(), QList<int>());
         // Nothing readable: every size from 8 to 256, one by one.
         QVERIFY(writeFile(QStringLiteral("config/kcminputrc"), "[Mouse]\ncursorTheme=vela-missing\ncursorSize=999\n"));
         QCOMPARE(prefs.cursorSize(), 24);
@@ -1034,6 +1123,22 @@ private slots:
         QCOMPARE(prefs.steppedCursorSize(24, 1), 25);
         QCOMPARE(prefs.steppedCursorSize(8, -1), 8);
         QCOMPARE(prefs.steppedCursorSize(256, 1), 256);
+
+        // XCURSOR_SIZE only within the same range, as the compositor takes it.
+        const QByteArray originalSize = qgetenv("XCURSOR_SIZE");
+        const auto restoreSize = qScopeGuard([&] {
+            if (originalSize.isNull()) {
+                qunsetenv("XCURSOR_SIZE");
+            } else {
+                qputenv("XCURSOR_SIZE", originalSize);
+            }
+        });
+        qputenv("XCURSOR_SIZE", "32");
+        QCOMPARE(prefs.cursorSize(), 32);
+        qputenv("XCURSOR_SIZE", "1000");
+        QCOMPARE(prefs.cursorSize(), 24);
+        qputenv("XCURSOR_SIZE", "4");
+        QCOMPARE(prefs.cursorSize(), 24);
     }
 
     // KDE's immutable mark: nothing written, the choice shown as it is, and
@@ -1054,6 +1159,58 @@ private slots:
         prefs.setCursorTheme(QStringLiteral("vela-pointer"));
         QCOMPARE(prefs.cursorTheme(), QStringLiteral("vela-pointer"));
         QCOMPARE(prefs.saveError(), QString());
+    }
+
+    // The same for the cursor size, the icon theme and the font: the choice
+    // shown again as the file has it (no root needed: KDE's mark, not the
+    // file's mode).
+    void lockedKdeAppearanceIsReported()
+    {
+        const auto restore = qScopeGuard([&] {
+            QFile::remove(home().filePath(QStringLiteral("config/kcminputrc")));
+            QFile::remove(home().filePath(QStringLiteral("config/kdeglobals")));
+        });
+        const QByteArray icons = "[Icon Theme]\nName=Test\nDirectories=16x16/apps\n[16x16/apps]\nSize=16\n";
+        QVERIFY(writeFile(QStringLiteral("data/icons/vela-test/index.theme"), icons));
+        QVERIFY(writeFile(QStringLiteral("config/kcminputrc"), "[Mouse][$i]\ncursorSize=24\n"));
+        const QStringList families = QFontDatabase::families();
+        const QByteArray font =
+            families.isEmpty() ? QByteArray() : QFont(families.constFirst(), 10).toString().toUtf8();
+        QVERIFY(writeFile(QStringLiteral("config/kdeglobals"), "[$i]\n[General]\nfont=" + font + "\n"));
+
+        CompositorSocket compositor;
+        QVERIFY(compositor.listening());
+        Preferences prefs;
+        QSignalSpy changed(&prefs, &Preferences::desktopThemesChanged);
+        prefs.setCursorSize(40);
+        QCOMPARE(changed.count(), 1);
+        QCOMPARE(prefs.cursorSize(), 24);
+        QVERIFY(prefs.saveError().contains(home().filePath(QStringLiteral("config/kcminputrc"))));
+
+        const QString iconsBefore = QIcon::themeName();
+        prefs.setIconTheme(QStringLiteral("vela-test"));
+        QCOMPARE(changed.count(), 2);
+        QVERIFY(prefs.iconTheme() != QStringLiteral("vela-test"));
+        QCOMPARE(QIcon::themeName(), iconsBefore);
+        QVERIFY(prefs.saveError().contains(home().filePath(QStringLiteral("config/kdeglobals"))));
+
+        // Nor is the compositor told to load anything again.
+        QTest::qWait(50);
+        QVERIFY(!compositor.commands().join('\n').contains("reload-"));
+
+        // A family that is neither the configured one nor the app's, so
+        // that applying it would show.
+        const QFont appFont = QGuiApplication::font();
+        const auto other = std::find_if(families.cbegin(), families.cend(),
+            [&](const QString& family) { return family != families.constFirst() && family != appFont.family(); });
+        if (other == families.cend()) QSKIP("Three font families are needed.");
+        prefs.setSystemFont(*other);
+        QCOMPARE(changed.count(), 3);
+        QCOMPARE(prefs.systemFont(), families.constFirst());
+        QCOMPARE(QGuiApplication::font(), appFont);
+        QVERIFY(prefs.saveError().contains(home().filePath(QStringLiteral("config/kdeglobals"))));
+        QTest::qWait(50);
+        QVERIFY(!compositor.commands().join('\n').contains("reload-"));
     }
 
     void failedWriteReloadsNewerPersistedShellValues()
