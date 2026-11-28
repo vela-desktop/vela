@@ -205,12 +205,6 @@ scope; none of these features is implied to be implemented yet:
   picker, with the input methods; keyboard backlight; slow, bounce and
   mouse keys.
 
-- **Voluntary project support:** a localized Support Vela link in Settings >
-  System > About, and on a welcome page if one is introduced. Link to the
-  project's support page; never prompt for donations on login, use recurring
-  notifications or restrict features to supporters. Keep this out of the 0.2
-  feature freeze.
-
 **Validation:** real touchscreen, pen and convertible/tablet testing;
 rotation/scaling and gestures, touch-only unlock and password entry,
 IME/Xwayland interoperability; no regressions for existing desktop
@@ -304,6 +298,7 @@ here until it is merged.
 | Brightness key OSD | Unscheduled; emoji picker, keyboard backlight and shortcut editor proposed for 0.3 |
 | Fullscreen-aware DND and broader grouped notifications beyond Expressive | Unscheduled; screen-sharing DND and Expressive grouping already implemented |
 | Screenshot annotations, Files batch rename, post-crash notification leading to vela-report | Unscheduled |
+| Voluntary project support: a localized Support Vela link in Settings > System > About, and on a welcome page if one is introduced, to the project's support page | Proposed for 0.3, outside the 0.2 feature freeze; never a donation prompt at login, recurring notifications or supporter-only features |
 | Further Ubuntu updater and package integration validation | Continuous |
 | More Wayland protocols (fifo, commit-timing, xdg-foreign, xdg-toplevel-icon, xdg-dialog) | Evaluate individually; security-context support already merged via #258 |
 | Live blur behind compositor title bars and caching unchanged blurred backgrounds | Unscheduled |
