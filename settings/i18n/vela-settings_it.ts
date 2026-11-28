@@ -3508,6 +3508,10 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
         <translation>In carica</translation>
     </message>
     <message>
+        <source>Fully charged</source>
+        <translation>Carica completa</translation>
+    </message>
+    <message>
         <source>On battery</source>
         <translation>A batteria</translation>
     </message>

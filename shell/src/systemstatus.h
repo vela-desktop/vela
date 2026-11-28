@@ -36,6 +36,8 @@ class SystemStatus : public QObject {
     Q_PROPERTY(bool batteryPresent READ batteryPresent NOTIFY batteryChanged)
     Q_PROPERTY(int batteryPercent READ batteryPercent NOTIFY batteryChanged)
     Q_PROPERTY(bool batteryCharging READ batteryCharging NOTIFY batteryChanged)
+    // Full on its charger (batteryCharging is true then too).
+    Q_PROPERTY(bool batteryCharged READ batteryCharged NOTIFY batteryChanged)
     // Its icon at its charge (batteryicon.h).
     Q_PROPERTY(QString batteryIconName READ batteryIconName NOTIFY batteryChanged)
     // Power saving
@@ -69,6 +71,7 @@ public:
     bool batteryPresent() const { return m_batteryPresent; }
     int batteryPercent() const { return m_batteryPercent; }
     bool batteryCharging() const { return m_batteryCharging; }
+    bool batteryCharged() const { return m_batteryCharged; }
     QString batteryIconName() const { return batteryIcon(m_batteryPercent, m_batteryCharging); }
     // The icon for any battery at `percent` (a Bluetooth headset's too).
     Q_INVOKABLE QString batteryIcon(int percent, bool charging = false) const
@@ -115,6 +118,7 @@ private:
     bool m_batteryPresent = false;
     int m_batteryPercent = 0;
     bool m_batteryCharging = false;
+    bool m_batteryCharged = false;
 
     bool m_powerProfilesAvailable = false;
     QString m_powerProfile;

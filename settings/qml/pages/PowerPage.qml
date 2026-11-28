@@ -22,7 +22,8 @@ Page {
         visible: Status.batteryPresent
         icon: Status.batteryIconName
         title: Status.batteryPercent + "%"
-        description: Status.batteryCharging ? qsTr("Charging") : qsTr("On battery")
+        description: Status.batteryCharged ? qsTr("Fully charged")
+            : Status.batteryCharging ? qsTr("Charging") : qsTr("On battery")
         minimumHeight: 80
     }
 
