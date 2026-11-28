@@ -52,7 +52,10 @@ directory (`/etc/xdg`). A Global Theme stores its choices only in
 there too, so Vela and Plasma show the same cursor and icons. Plasma's
 session puts `kdedefaults` in `XDG_CONFIG_DIRS` for KDE apps; Vela's session
 does the same (`compositor/src/session.c`), so KDE apps started in Vela see
-it too. Writes go to the user's file only.
+it too: first, moved there if it was listed lower, and with `/etc/xdg` kept
+when the variable named no other directory. Two spellings of one directory
+(`/cfg//kdedefaults/`) are one, where it counts most. The title bars' icons
+also come from `~/.icons`, as the lists do. Writes go to the user's file only.
 
 The lists hold only what is installed. Fonts come from fontconfig. Icon and
 cursor themes come from `~/.icons` and from `icons/` in the XDG data
@@ -113,9 +116,19 @@ pointer):
 - **Immutable is final.** `[$i]` on the file, the group or the key, in the
   user's file or in any file below it in the cascade, makes the write fail.
   That is the administrator's lock, and KDE would ignore the user's value
-  anyway.
-- **Bytes kept.** A line that isn't UTF-8 stays as it was. `\xNN` escapes are
-  UTF-8 bytes, as KConfig reads them.
+  anyway. A file below that can't be read to the end refuses it too: its
+  lock may be past where the read stopped.
+- **Bytes kept.** A line that isn't UTF-8 stays as it was, and so does a last
+  line without a newline. `\xNN` escapes are UTF-8 bytes, as KConfig reads
+  them, decoded before a value is measured (the compositor's are 255 bytes at
+  most: a longer one counts as none, never as a part of itself).
+- **KConfig's entries.** `key[$d]`, with or without `=`, deletes the key over
+  the files below; a reset removes it with the key's other lines. An
+  immutable entry keeps its value over the same key later in its file. The
+  cursor size is digits only, no space around them, in Settings as in the
+  compositor; the theme and the size come from one read of each file.
+- **Never waiting.** A file that isn't a regular file (a FIFO at the path) is
+  read as none and never written over, without an open that would wait.
 - **System default.** A key can be removed from the user's file, every line
   of it: then the files below decide (a Global Theme's, the system's).
 

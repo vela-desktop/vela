@@ -14,6 +14,7 @@
 #include <QFile>
 #include <QHash>
 #include <QProcess>
+#include <QScopeGuard>
 #include <QLockFile>
 #include <QStandardPaths>
 #include <QTemporaryDir>
@@ -141,6 +142,93 @@ private slots:
         // A missing file of the cascade is skipped.
         QVERIFY(QFile::remove(system(2, QStringLiteral("kdeglobals"))));
         QCOMPARE(read("Icons", "Theme"), QStringLiteral("user"));
+    }
+
+    // KConfig's deleted key "key[$d]" (no '=') hides the files below, and a
+    // reset removes it with the key's other lines; an immutable entry keeps
+    // its value over the same key later in the file.
+    void deletedAndImmutableEntries()
+    {
+        for (const QByteArray& deleted : { QByteArray("Theme[$d]"), QByteArray("Theme[$d]=") }) {
+            QVERIFY(put(config(QStringLiteral("kdeglobals")), "[Icons]\n" + deleted + "\n"));
+            QVERIFY(put(config(QStringLiteral("kdedefaults/kdeglobals")), "[Icons]\nTheme=breeze\n"));
+            QCOMPARE(
+                vela::kde::readConfig(QStringLiteral("kdeglobals"), QStringLiteral("Icons"), QStringLiteral("Theme")),
+                std::nullopt);
+        }
+        QVERIFY(put(path(), "[Icons]\nTheme[$d]\nOther=x\n"));
+        QVERIFY(vela::kde::write(path(), { { QStringLiteral("Icons"), QStringLiteral("Theme"), std::nullopt } }));
+        QCOMPARE(contents(path()), QByteArray("[Icons]\nOther=x\n"));
+        QVERIFY(put(path(), "[Icons]\nTheme[$d]\nOther=x\n"));
+        QVERIFY(
+            vela::kde::write(path(), { { QStringLiteral("Icons"), QStringLiteral("Theme"), QStringLiteral("a") } }));
+        QCOMPARE(contents(path()), QByteArray("[Icons]\nTheme=a\nOther=x\n"));
+        // A line without '=' that isn't a deletion is no entry, and stays.
+        QVERIFY(put(path(), "[Icons]\nTheme\nTheme=b\n"));
+        QCOMPARE(vela::kde::read(path(), QStringLiteral("Icons"), QStringLiteral("Theme")), QStringLiteral("b"));
+
+        QVERIFY(put(path(), "[Icons]\nTheme[$i]=locked\nTheme=later\nOther=first\nOther=last\n"));
+        QCOMPARE(vela::kde::read(path(), QStringLiteral("Icons"), QStringLiteral("Theme")), QStringLiteral("locked"));
+        QCOMPARE(vela::kde::read(path(), QStringLiteral("Icons"), QStringLiteral("Other")), QStringLiteral("last"));
+        QVERIFY(put(path(), "[Icons][$i]\nTheme=locked\n[Icons]\nTheme=later\n"));
+        QCOMPARE(vela::kde::read(path(), QStringLiteral("Icons"), QStringLiteral("Theme")), QStringLiteral("locked"));
+        QFile::remove(config(QStringLiteral("kdeglobals")));
+        QFile::remove(config(QStringLiteral("kdedefaults/kdeglobals")));
+    }
+
+    // The last line keeps its terminator: none when it had none and is
+    // untouched, and a write that changes nothing leaves the file as it is.
+    void writeKeepsTheLastLinesNewline()
+    {
+        QVERIFY(put(path(), "[Icons]\nTheme=a\n# tail"));
+        QVERIFY(
+            vela::kde::write(path(), { { QStringLiteral("Icons"), QStringLiteral("Theme"), QStringLiteral("a") } }));
+        QCOMPARE(contents(path()), QByteArray("[Icons]\nTheme=a\n# tail"));
+        QVERIFY(
+            vela::kde::write(path(), { { QStringLiteral("Icons"), QStringLiteral("Theme"), QStringLiteral("b") } }));
+        QCOMPARE(contents(path()), QByteArray("[Icons]\nTheme=b\n# tail"));
+        QVERIFY(put(path(), "[Icons]\nTheme=a"));
+        QVERIFY(
+            vela::kde::write(path(), { { QStringLiteral("Icons"), QStringLiteral("Theme"), QStringLiteral("c") } }));
+        QCOMPARE(contents(path()), QByteArray("[Icons]\nTheme=c\n"));
+    }
+
+    // A FIFO where the file should be: never waited on, read as no file and
+    // never written over.
+    void aFifoIsNeverWaitedOn()
+    {
+        const QString fifo = path(QStringLiteral("kcminputrc"));
+        QFile::remove(fifo);
+        QCOMPARE(::mkfifo(QFile::encodeName(fifo).constData(), 0600), 0);
+        const auto restore = qScopeGuard([&] { QFile::remove(fifo); });
+        QCOMPARE(vela::kde::read(fifo, QStringLiteral("Mouse"), QStringLiteral("cursorTheme")), std::nullopt);
+        QVERIFY(!vela::kde::write(
+            fifo, { { QStringLiteral("Mouse"), QStringLiteral("cursorTheme"), QStringLiteral("a") } }));
+        QVERIFY(QFileInfo(fifo).isFile() == false);
+    }
+
+    // The cursor size as the compositor takes it, no space around it; both
+    // keys of kcminputrc from one read of each file.
+    void cursorAsTheCompositorTakesIt()
+    {
+        QCOMPARE(vela::kde::cursorSizeOf(QStringLiteral("48")), 48);
+        QCOMPARE(vela::kde::cursorSizeOf(QStringLiteral("+48")), 48);
+        QCOMPARE(vela::kde::cursorSizeOf(QStringLiteral("48 ")), std::nullopt);
+        QCOMPARE(vela::kde::cursorSizeOf(QStringLiteral(" 48")), std::nullopt);
+        QCOMPARE(vela::kde::cursorSizeOf(QStringLiteral("7")), std::nullopt);
+        QCOMPARE(vela::kde::cursorSizeOf(QString()), std::nullopt);
+        QVERIFY(put(config(QStringLiteral("kcminputrc")), "[Mouse]\ncursorTheme=Breeze_Light\ncursorSize=48\\s\n"));
+        QVERIFY(put(config(QStringLiteral("kdedefaults/kcminputrc")), "[Mouse]\ncursorSize=36\n"));
+        const vela::kde::ConfiguredCursor cursor = vela::kde::configuredCursor();
+        QCOMPARE(cursor.theme, QStringLiteral("Breeze_Light"));
+        QCOMPARE(cursor.size, std::nullopt); // "48 " counts as no size, as in the compositor
+        const QList<std::optional<QString>> both = vela::kde::read(vela::kde::configFiles(QStringLiteral("kcminputrc")),
+            QStringLiteral("Mouse"), { QStringLiteral("cursorTheme"), QStringLiteral("cursorSize") });
+        QCOMPARE(both.size(), 2);
+        QCOMPARE(both[0], QStringLiteral("Breeze_Light"));
+        QCOMPARE(both[1], QStringLiteral("48 "));
+        QFile::remove(config(QStringLiteral("kcminputrc")));
+        QFile::remove(config(QStringLiteral("kdedefaults/kcminputrc")));
     }
 
     // The user's file, refused when the system makes the key immutable:
@@ -400,10 +488,13 @@ private slots:
     // modules send them.
     void notifiesKdeApps()
     {
-        QDBusConnection bus = QDBusConnection::sessionBus();
-        if (!bus.isConnected()) {
-            QSKIP("No session bus (the test runs under dbus-run-session in ctest).");
+        // Only on a bus of the test's own: on the desktop's, KDE apps would
+        // reload.
+        if (!qEnvironmentVariableIsSet("VELA_TEST_PRIVATE_BUS")) {
+            QSKIP("No private session bus (ctest runs the test under dbus-run-session).");
         }
+        QDBusConnection bus = QDBusConnection::sessionBus();
+        QVERIFY(bus.isConnected());
         Recorder recorder;
         QVERIFY(bus.connect(QString(), QStringLiteral("/kdeglobals"), QStringLiteral("org.kde.kconfig.notify"),
             QStringLiteral("ConfigChanged"), &recorder, SLOT(record(QDBusMessage))));

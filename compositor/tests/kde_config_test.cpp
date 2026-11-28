@@ -82,6 +82,11 @@ TEST(KdeConfigFiles, RelativeBasesAndRepeatsDontCount)
     EXPECT_EQ(filesOf("/c", nullptr, "/c/kdedefaults"),
         (std::vector<std::string> { "/c/kdeglobals", "/c/kdedefaults/kdeglobals" }));
     EXPECT_EQ(filesOf(nullptr, "home", ":"), (std::vector<std::string> { "/etc/xdg/kdeglobals" }));
+    // Two spellings of one directory are one, where it counts most: a lower
+    // alias can't lock what the higher one sets.
+    EXPECT_EQ(filesOf("/cfg/", nullptr, "/etc//xdg/:/cfg//kdedefaults:/etc/./xdg:/opt/a/../b"),
+        (std::vector<std::string> {
+            "/cfg/kdeglobals", "/cfg/kdedefaults/kdeglobals", "/etc/xdg/kdeglobals", "/opt/b/kdeglobals" }));
 }
 
 TEST(KdeConfigSession, PutsTheGlobalThemesDefaultsFirst)
@@ -95,10 +100,16 @@ TEST(KdeConfigSession, PutsTheGlobalThemesDefaultsFirst)
     EXPECT_EQ(dirs("/cfg", "/home/me", nullptr), "/cfg/kdedefaults:/etc/xdg");
     EXPECT_EQ(dirs(nullptr, "/home/me", ""), "/home/me/.config/kdedefaults:/etc/xdg");
     EXPECT_EQ(dirs("/cfg", nullptr, "/etc/xdg:/opt/xdg"), "/cfg/kdedefaults:/etc/xdg:/opt/xdg");
-    // Already there (a restarted compositor, Plasma's session): as it is.
+    // Already first (a restarted compositor, Plasma's session): as it is.
     EXPECT_EQ(dirs("/cfg", nullptr, "/cfg/kdedefaults:/etc/xdg"), "(unchanged)");
-    EXPECT_EQ(dirs("/cfg", nullptr, "/etc/xdg:/cfg/kdedefaults"), "(unchanged)");
+    EXPECT_EQ(dirs("/cfg", nullptr, "/cfg//kdedefaults/:/etc/xdg"), "(unchanged)");
+    // Lower: moved first, once.
+    EXPECT_EQ(dirs("/cfg", nullptr, "/etc/xdg:/cfg/kdedefaults"), "/cfg/kdedefaults:/etc/xdg");
+    EXPECT_EQ(dirs("/cfg", nullptr, "/etc/xdg:/cfg//kdedefaults:/opt"), "/cfg/kdedefaults:/etc/xdg:/opt");
     EXPECT_EQ(dirs("/cfg", nullptr, "/cfg/kdedefaults2"), "/cfg/kdedefaults:/cfg/kdedefaults2");
+    // No other absolute directory: the readers' /etc/xdg stays.
+    EXPECT_EQ(dirs("/cfg", nullptr, "relative"), "/cfg/kdedefaults:/etc/xdg");
+    EXPECT_EQ(dirs("/cfg", nullptr, "/cfg/kdedefaults"), "/cfg/kdedefaults:/etc/xdg");
     EXPECT_EQ(dirs("cfg", "home", nullptr), "(unchanged)");
 }
 
@@ -136,12 +147,47 @@ TEST_F(KdeConfig, TheLastLineOfAKeyWins)
     EXPECT_EQ(read("Mouse", "cursorTheme"), "second");
 }
 
+// Each spelling on its own: KConfig writes "key[$d]", with no '='.
 TEST_F(KdeConfig, ADeletedKeyHidesTheOnesBelow)
 {
-    file(0, "[Icons]\nTheme[$d]\nTheme[$d]=\n");
-    file(1, "[Icons]\nTheme=breeze\n");
-    EXPECT_EQ(read("Icons", "Theme"), "");
-    EXPECT_TRUE(m_ok);
+    for (const char *deleted : { "Theme[$d]", "Theme[$d]=" }) {
+        file(0, std::string("[Icons]\n") + deleted + "\n");
+        file(1, "[Icons]\nTheme=breeze\n");
+        EXPECT_EQ(read("Icons", "Theme"), "") << deleted;
+        EXPECT_TRUE(m_ok);
+    }
+    // Any other line without '=' is no entry.
+    file(0, "[Icons]\nTheme\nTheme[$i]\n");
+    EXPECT_EQ(read("Icons", "Theme"), "breeze");
+}
+
+// An immutable entry keeps its value over the same key later in the file,
+// the group's too; an unlocked key's last line still wins.
+TEST_F(KdeConfig, TheFirstImmutableEntryStays)
+{
+    file(0, "");
+    file(1, "[Icons]\nTheme[$i]=locked\nTheme=later\nOther=first\nOther=last\n");
+    EXPECT_EQ(read("Icons", "Theme"), "locked");
+    EXPECT_EQ(read("Icons", "Other"), "last");
+    file(1, "[Icons][$i]\nTheme=locked\n[Icons]\nTheme=later\n");
+    EXPECT_EQ(read("Icons", "Theme"), "locked");
+    file(0, "[Icons]\nTheme=user\n");
+    EXPECT_EQ(read("Icons", "Theme"), "locked");
+}
+
+// Decoded whole, then measured: 64 "\x41" fit as 64 'A', and a value too
+// long once decoded is none rather than a part of it.
+TEST_F(KdeConfig, AValueIsDecodedBeforeItIsMeasured)
+{
+    std::string escaped;
+    for (int i = 0; i < 64; ++i) {
+        escaped += "\\x41";
+    }
+    file(0, "[Mouse]\ncursorTheme=" + escaped + "\n");
+    EXPECT_EQ(read("Mouse", "cursorTheme"), std::string(64, 'A'));
+    file(0, "[Mouse]\ncursorTheme=" + std::string(300, 'B') + "\n");
+    file(1, "[Mouse]\ncursorTheme=below\n");
+    EXPECT_EQ(read("Mouse", "cursorTheme"), "");
 }
 
 TEST_F(KdeConfig, ImmutableBelowCantBeOverridden)

@@ -39,6 +39,9 @@ QStringList configFiles(const QString& file);
 // line of the key in a file winning, keys with a locale ("key[it]") left
 // out, "key[$d]" deleting it. nullopt when no file sets it.
 std::optional<QString> read(const QStringList& files, const QString& group, const QString& key);
+// Several keys of the group in one pass through each file: values of the
+// same version of each (an empty list's entry when not set).
+QList<std::optional<QString>> read(const QStringList& files, const QString& group, const QStringList& keys);
 // One file (an index.theme, a test's).
 std::optional<QString> read(const QString& path, const QString& group, const QString& key);
 // <file>'s cascade (configFiles()).
@@ -53,6 +56,9 @@ struct ConfiguredCursor {
     std::optional<int> size;
 };
 ConfiguredCursor configuredCursor();
+// A cursor size as the compositor takes it: digits with no space around
+// them, from 8 to 256.
+std::optional<int> cursorSizeOf(const QString& text);
 // A name that can only name a theme: not empty, not "." or "..", no '/' and
 // no control characters (as vela_cursor_theme_valid()).
 bool usableCursorTheme(const QString& theme);

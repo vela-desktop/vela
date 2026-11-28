@@ -23,6 +23,11 @@ extern "C" {
 
 #include <algorithm>
 
+#include <cerrno>
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
 namespace vela::kde {
 
 namespace {
@@ -74,6 +79,18 @@ Line parse(const QString& raw)
         return line;
     }
     const qsizetype eq = text.indexOf(u'=');
+    if (eq < 0) {
+        // KConfig writes a deleted key as "key[$d]", with no '='.
+        const qsizetype bracket = text.indexOf(u'[');
+        const std::optional<QString> flags =
+            bracket > 0 ? flagsOf(QStringView(text).mid(bracket)) : std::optional<QString>();
+        if (flags && flags->contains(u'd')) {
+            line.kind = Line::Key;
+            line.name = text.left(bracket).trimmed();
+            line.flags = flags;
+            return line;
+        }
+    }
     if (eq <= 0) {
         line.kind = Line::Comment; // not an entry: kept, never matched
         return line;
@@ -87,15 +104,35 @@ Line parse(const QString& raw)
     return line;
 }
 
+// Opens `path` for reading only when it is a regular file, without ever
+// waiting: a FIFO at the path would block a plain open until a writer
+// comes (the compositor's reader refuses such files the same way).
+// *missing: there is no file at all.
+bool openRegular(QFile& file, const QString& path, bool* missing = nullptr)
+{
+    const int fd = ::open(QFile::encodeName(path).constData(), O_RDONLY | O_NONBLOCK | O_CLOEXEC);
+    if (missing) {
+        *missing = fd < 0 && errno == ENOENT;
+    }
+    if (fd < 0) {
+        return false;
+    }
+    struct stat status = {};
+    if (::fstat(fd, &status) != 0 || !S_ISREG(status.st_mode)
+        || !file.open(fd, QIODevice::ReadOnly, QFileDevice::AutoCloseHandle)) {
+        ::close(fd);
+        return false;
+    }
+    return true;
+}
+
 bool readAll(const QString& path, QByteArray* data)
 {
-    QFile file(path);
-    if (!file.exists()) {
+    QFile file;
+    bool missing = false;
+    if (!openRegular(file, path, &missing)) {
         data->clear();
-        return true;
-    }
-    if (!file.open(QIODevice::ReadOnly)) {
-        return false;
+        return missing;
     }
     *data = file.readAll();
     return file.error() == QFileDevice::NoError;
@@ -109,43 +146,64 @@ struct Scan {
     bool set = false;
     std::optional<QString> value;
     bool locked = false;
-    bool fileLocked = false;
 };
 
-Scan scan(const QString& path, const QString& group, const QString& key)
+// The keys of `group` in one pass through the file, so that they come from
+// the same version of it.
+QList<Scan> scan(const QString& path, const QString& group, const QStringList& keys)
 {
-    Scan result;
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly)) {
-        return result; // missing or unreadable: as if empty
+    QList<Scan> results(keys.size());
+    QFile file;
+    if (!openRegular(file, path)) {
+        return results; // missing, unreadable or not a file: as if empty
     }
     bool inside = false;
+    bool groupLocked = false; // this section of the group is immutable
     bool seenGroup = false;
+    bool fileLocked = false;
+    QList<bool> frozen(keys.size(), false); // set by an immutable line: later ones don't count
     while (!file.atEnd()) {
         const Line line = parse(QString::fromUtf8(file.readLine()));
         if (line.kind == Line::Group) {
             // "[$i]" alone at the top: the whole file.
             if (!seenGroup && line.name == QLatin1String("$i") && line.flags && line.flags->isEmpty()) {
-                result.fileLocked = true;
+                fileLocked = true;
                 continue;
             }
             seenGroup = true;
             inside = line.flags && line.name == group;
-            if (inside && line.flags->contains(u'i')) {
-                result.locked = true;
+            groupLocked = inside && line.flags->contains(u'i');
+            if (groupLocked) {
+                for (Scan& result : results) {
+                    result.locked = true;
+                }
             }
-        } else if (inside && line.kind == Line::Key && line.flags && line.name == key) {
-            result.set = true;
-            // "[$d]": KDE's mark for a key deleted over the files below.
-            result.value = line.flags->contains(u'd') ? std::nullopt : std::optional(unescape(line.value));
-            if (line.flags->contains(u'i')) {
-                result.locked = true;
-            }
+            continue;
+        }
+        if (!inside || line.kind != Line::Key || !line.flags) {
+            continue;
+        }
+        const qsizetype k = keys.indexOf(line.name);
+        if (k < 0 || frozen[k]) {
+            continue;
+        }
+        Scan& result = results[k];
+        result.set = true;
+        // "[$d]": KDE's mark for a key deleted over the files below.
+        result.value = line.flags->contains(u'd') ? std::nullopt : std::optional(unescape(line.value));
+        // As KConfig: an immutable entry keeps its value over the same key
+        // later in the file, and over every file above.
+        if (line.flags->contains(u'i') || groupLocked || fileLocked) {
+            frozen[k] = true;
+            result.locked = true;
         }
     }
-    result.ok = file.error() == QFileDevice::NoError;
-    result.locked = result.locked || result.fileLocked;
-    return result;
+    const bool ok = file.error() == QFileDevice::NoError;
+    for (Scan& result : results) {
+        result.ok = ok;
+        result.locked = result.locked || fileLocked;
+    }
+    return results;
 }
 
 // Applies one entry to the lines; false when KDE marks it immutable.
@@ -248,24 +306,33 @@ QStringList configFiles(const QString& file)
     return files;
 }
 
-std::optional<QString> read(const QStringList& files, const QString& group, const QString& key)
+QList<std::optional<QString>> read(const QStringList& files, const QString& group, const QStringList& keys)
 {
-    std::optional<QString> value;
+    QList<std::optional<QString>> values(keys.size());
+    QList<bool> locked(keys.size(), false);
     // From the least important up: each overrides what is below, but what
-    // below is immutable.
+    // below is immutable. Each key on its own.
     for (qsizetype i = files.size() - 1; i >= 0; --i) {
-        const Scan file = scan(files[i], group, key);
-        if (!file.ok) {
-            return std::nullopt; // read only in part: nothing rather than a mix
-        }
-        if (file.set) {
-            value = file.value;
-        }
-        if (file.locked) {
-            break;
+        const QList<Scan> file = scan(files[i], group, keys);
+        for (qsizetype k = 0; k < keys.size(); ++k) {
+            if (!file[k].ok) {
+                return QList<std::optional<QString>>(keys.size()); // read in part: nothing rather than a mix
+            }
+            if (locked[k]) {
+                continue;
+            }
+            if (file[k].set) {
+                values[k] = file[k].value;
+            }
+            locked[k] = file[k].locked;
         }
     }
-    return value;
+    return values;
+}
+
+std::optional<QString> read(const QStringList& files, const QString& group, const QString& key)
+{
+    return read(files, group, QStringList { key }).constFirst();
 }
 
 std::optional<QString> read(const QString& path, const QString& group, const QString& key)
@@ -285,17 +352,32 @@ bool usableCursorTheme(const QString& theme)
             theme.cbegin(), theme.cend(), [](QChar ch) { return ch.unicode() < 32 || ch.unicode() == 127; });
 }
 
+std::optional<int> cursorSizeOf(const QString& text)
+{
+    // Digits only (an optional sign), as the compositor's strtol() with its
+    // end check takes them: no space around them, decoded or not.
+    if (text.isEmpty() || text.trimmed() != text) {
+        return std::nullopt;
+    }
+    bool ok = false;
+    const int size = text.toInt(&ok, 10);
+    if (!ok || size < VELA_CURSOR_SIZE_MIN || size > VELA_CURSOR_SIZE_MAX) {
+        return std::nullopt;
+    }
+    return size;
+}
+
 ConfiguredCursor configuredCursor()
 {
     ConfiguredCursor cursor;
-    const QStringList files = configFiles(QStringLiteral("kcminputrc"));
-    const std::optional<QString> theme = read(files, QStringLiteral("Mouse"), QStringLiteral("cursorTheme"));
-    if (theme && usableCursorTheme(*theme)) {
-        cursor.theme = theme;
+    // Both in one pass through each file: a theme and a size of the same
+    // version of it.
+    const QList<std::optional<QString>> values = read(configFiles(QStringLiteral("kcminputrc")),
+        QStringLiteral("Mouse"), { QStringLiteral("cursorTheme"), QStringLiteral("cursorSize") });
+    if (values[0] && usableCursorTheme(*values[0])) {
+        cursor.theme = values[0];
     }
-    bool ok = false;
-    const int size = read(files, QStringLiteral("Mouse"), QStringLiteral("cursorSize")).value_or(QString()).toInt(&ok);
-    if (ok && size >= VELA_CURSOR_SIZE_MIN && size <= VELA_CURSOR_SIZE_MAX) {
+    if (const std::optional<int> size = cursorSizeOf(values[1].value_or(QString()))) {
         cursor.size = size;
     }
     return cursor;
@@ -327,12 +409,20 @@ bool write(const QString& path, const QList<Entry>& entries)
             lines.removeLast(); // the final newline
         }
     }
+    const QByteArrayList before = lines;
     for (const Entry& entry : entries) {
         if (!apply(lines, entry)) {
             return false;
         }
     }
-    const QByteArray data = lines.isEmpty() ? QByteArray() : lines.join('\n') + '\n';
+    if (lines == before) {
+        return true; // nothing new: the file as it is, its last line too
+    }
+    // The last line keeps the newline it had (none, if it is untouched and
+    // had none); a new or rewritten last line ends with one.
+    const bool newline = original.isEmpty() || original.endsWith('\n') || before.isEmpty() || lines.isEmpty()
+        || lines.constLast() != before.constLast();
+    const QByteArray data = lines.isEmpty() ? QByteArray() : lines.join('\n') + (newline ? "\n" : "");
     if (data == original) {
         return true;
     }
@@ -350,7 +440,10 @@ bool writeConfig(const QString& file, const QList<Entry>& entries)
     const QStringList files = configFiles(file);
     for (qsizetype i = 1; i < files.size(); ++i) {
         for (const Entry& entry : entries) {
-            if (scan(files[i], entry.group, entry.key).locked) {
+            // Locked, or read only in part (its lock may be past where the
+            // read stopped): what is written would not count.
+            const Scan lower = scan(files[i], entry.group, QStringList { entry.key }).constFirst();
+            if (!lower.ok || lower.locked) {
                 return false; // the administrator's (or a Global Theme's) lock
             }
         }

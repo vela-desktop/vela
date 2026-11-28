@@ -162,6 +162,12 @@ struct vela_icons *vela_icons_create(void)
     struct strings dirs = { 0 };
     data_dirs(&dirs);
     char path[PATH_MAX];
+    // ~/.icons first, as the icon theme specification orders them: Settings
+    // offers the themes installed there too.
+    const char *home = getenv("HOME");
+    if (home && *home == '/' && snprintf(path, sizeof(path), "%s/.icons", home) < (int)sizeof(path)) {
+        strings_push(&icons->icon_dirs, path);
+    }
     for (int i = 0; i < dirs.count; ++i) {
         snprintf(path, sizeof(path), "%s/icons", dirs.items[i]);
         strings_push(&icons->icon_dirs, path);

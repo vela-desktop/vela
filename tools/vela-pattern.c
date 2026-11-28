@@ -590,9 +590,10 @@ int main(int argc, char** argv)
             transientMaximized = 1;
         } else if (!strcmp(argv[arg], "--transient-siblings")) {
             transientSiblings = 1;
-        } else if (!strcmp(argv[arg], "--cursor") && arg + 1 < argc) {
+        } else if (!strcmp(argv[arg], "--cursor")) {
+            // A missing value is an error too, never an option skipped.
             ++arg;
-            cursorMode = !strcmp(argv[arg], "surface") ? 1 : !strcmp(argv[arg], "hidden") ? 2 : 0;
+            cursorMode = arg >= argc ? 0 : !strcmp(argv[arg], "surface") ? 1 : !strcmp(argv[arg], "hidden") ? 2 : 0;
             if (!cursorMode) {
                 fprintf(stderr, "vela-pattern: --cursor surface or hidden\n");
                 return 1;

@@ -269,13 +269,16 @@ if(VELA_BUILD_TOOLS)
     # KDE's change signals (icons, fonts, cursor) on a bus of its own, never
     # to the apps of the session running the tests.
     find_program(DBUS_RUN_SESSION_EXECUTABLE dbus-run-session)
+    # Without dbus-run-session: no bus at all, and the D-Bus parts skipped.
     if(DBUS_RUN_SESSION_EXECUTABLE)
         add_test(NAME settings-preferences
             COMMAND ${DBUS_RUN_SESSION_EXECUTABLE} -- $<TARGET_FILE:vela-preferences-test>)
+        set_tests_properties(settings-preferences PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     else()
         add_test(NAME settings-preferences COMMAND vela-preferences-test)
+        set_tests_properties(settings-preferences PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen;DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent")
     endif()
-    set_tests_properties(settings-preferences PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     # Custom shortcuts: recording, refusals, the file (docs/keyboard.md §9).
     qt_add_executable(vela-customshortcuts-test tests/customshortcuts_test.cpp src/customshortcuts.cpp

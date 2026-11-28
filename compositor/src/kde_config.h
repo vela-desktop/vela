@@ -41,8 +41,9 @@ bool vela_kde_read(const char *name, const char *group, const char *const *keys,
 
 // XDG_CONFIG_DIRS for Vela's session, with Plasma's Global Theme defaults
 // (<config home>/kdedefaults) first, as Plasma's session sets it for KDE
-// apps; `current` is the variable's value (NULL or empty: /etc/xdg). NULL
-// when it already lists them or no config home is usable; else allocated.
+// apps: moved there if listed lower, /etc/xdg kept as the fallback when
+// `current` (the variable's value) names no other absolute directory. NULL
+// when it is already first or no config home is usable; else allocated.
 char *vela_kde_session_config_dirs(const char *config_home, const char *home, const char *current);
 
 // Whether KDE's platform plugin for Qt 6 (plasma-integration's

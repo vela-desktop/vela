@@ -236,6 +236,24 @@ static void test_theme_reload(void)
     CHECK(filled(&image, 16, BLUE));
     vela_image_finish(&image);
     vela_icons_destroy(icons);
+
+    // A theme in ~/.icons, the legacy place Settings offers too.
+    make_dir(".icons");
+    make_dir(".icons/vela-legacy");
+    make_dir(".icons/vela-legacy/scalable");
+    make_dir(".icons/vela-legacy/scalable/apps");
+    char index[PATH_MAX];
+    CHECK(snprintf(index, sizeof(index), "%s/.icons/vela-legacy/index.theme", root) < (int)sizeof(index));
+    write_text(index, "[Icon Theme]\nDirectories=scalable/apps\n\n[scalable/apps]\nSize=16\nType=Scalable\n");
+    CHECK(snprintf(apps_dir, sizeof(apps_dir), "%s/.icons/vela-legacy/scalable/apps", root) < (int)sizeof(apps_dir));
+    write_icon("vela-icons-test.legacy", GREEN);
+    write_text(path, "[Icons]\nTheme=vela-legacy\n");
+    icons = vela_icons_create();
+    CHECK(vela_icons_app(icons, "vela-icons-test.legacy", 16, &image));
+    CHECK(filled(&image, 16, GREEN));
+    vela_image_finish(&image);
+    vela_icons_destroy(icons);
+
     write_text(path, "[Icons]\nTheme=hicolor\n");
     CHECK(snprintf(apps_dir, sizeof(apps_dir), "%s/data/icons/hicolor/scalable/apps", root) < (int)sizeof(apps_dir));
 }

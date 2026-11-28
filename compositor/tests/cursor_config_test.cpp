@@ -103,6 +103,11 @@ TEST_F(CursorConfig, TakesOnlyWholeSizesInRange)
         { "3.5", 48 },
         { "", 48 },
         { "99999999999999999999", 48 },
+        // No space around it once decoded (KConfig's "\\s"), as Settings
+        // takes it (cursorSizeOf()).
+        { "\\s32", 48 },
+        { "32\\s", 48 },
+        { "+32", 32 },
     };
     for (const auto &c : cases) {
         write("[Mouse]\ncursorSize=" + std::string(c.text) + "\n");

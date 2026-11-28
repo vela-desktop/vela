@@ -268,11 +268,15 @@ if(VELA_BUILD_TOOLS)
     qt_add_executable(vela-kdeconfig-test tests/kdeconfig_test.cpp)
     target_compile_options(vela-kdeconfig-test PRIVATE -Wall -Wextra)
     target_link_libraries(vela-kdeconfig-test PRIVATE vela-kdeconfig Qt6::DBus Qt6::Test)
+    # Without dbus-run-session: no bus at all (the desktop's would hear KDE's
+    # reload signals), and the D-Bus test skipped.
     find_program(DBUS_RUN_SESSION_EXECUTABLE dbus-run-session)
     if(DBUS_RUN_SESSION_EXECUTABLE)
         add_test(NAME kdeconfig COMMAND ${DBUS_RUN_SESSION_EXECUTABLE} -- $<TARGET_FILE:vela-kdeconfig-test>)
+        set_tests_properties(kdeconfig PROPERTIES ENVIRONMENT "VELA_TEST_PRIVATE_BUS=1")
     else()
         add_test(NAME kdeconfig COMMAND vela-kdeconfig-test)
+        set_tests_properties(kdeconfig PROPERTIES ENVIRONMENT "DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent")
     endif()
     set_tests_properties(kdeconfig PROPERTIES TIMEOUT 60)
 

@@ -6,6 +6,7 @@
 #include "alloc/alloc.h"
 #include "kde_config.h"
 
+#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -25,7 +26,9 @@ bool vela_cursor_theme_valid(const char *theme)
 
 static bool parse_size(const char *text, int *size)
 {
-    if (!text || !*text) {
+    // Digits only (a sign too), as Settings takes them (vela::kde::
+    // cursorSizeOf()): no space before them, which strtol() would skip.
+    if (!text || !*text || !(isdigit((unsigned char)text[0]) || text[0] == '+' || text[0] == '-')) {
         return false;
     }
     // Out of long's range strtol gives LONG_MIN or LONG_MAX: out of this

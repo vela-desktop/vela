@@ -12,10 +12,42 @@
 #include <string.h>
 #include <unistd.h>
 
+// An absolute path cleaned as QDir::cleanPath() cleans it, in place: no
+// repeated '/', no "." parts, ".." taking back the part before it, no '/'
+// at the end. Two spellings of one directory then compare equal.
+static void clean_path(char *path)
+{
+    char *out = path;
+    const char *in = path;
+    while (*in) {
+        while (*in == '/') {
+            ++in;
+        }
+        const char *end = strchr(in, '/');
+        const size_t length = end ? (size_t)(end - in) : strlen(in);
+        if (length == 0 || (length == 1 && in[0] == '.')) {
+            // nothing, or "."
+        } else if (length == 2 && in[0] == '.' && in[1] == '.') {
+            while (out > path && *--out != '/') { }
+        } else {
+            *out++ = '/';
+            memmove(out, in, length);
+            out += length;
+        }
+        in += length;
+    }
+    if (out == path) {
+        *out++ = '/';
+    }
+    *out = '\0';
+}
+
 static void push(char ***files, int *count, int *capacity, char *path)
 {
+    clean_path(path);
     // A directory listed twice (kdedefaults already in XDG_CONFIG_DIRS, as
-    // Plasma's session sets it) is read once, where it counts most.
+    // Plasma's session sets it), however it is spelled, is read once, where
+    // it counts most.
     for (int i = 0; i < *count; ++i) {
         if (strcmp((*files)[i], path) == 0) {
             free(path);
@@ -71,16 +103,46 @@ char *vela_kde_session_config_dirs(const char *config_home, const char *home, co
     } else {
         return NULL;
     }
-    const char *dirs = current && *current ? current : "/etc/xdg";
-    char *copy = vela_strdup(dirs);
+    clean_path(defaults);
+    // The absolute directories of `current` (the others count for nothing,
+    // as in the readers), kdedefaults moved first; /etc/xdg when there is
+    // no other, as the readers' fallback.
+    char *copy = vela_strdup(current ? current : "");
     char *rest = copy;
-    bool listed = false;
-    for (const char *dir; !listed && (dir = strsep(&rest, ":"));) {
-        listed = strcmp(dir, defaults) == 0;
+    char *value = vela_strdup(defaults);
+    bool first = true;
+    bool already_first = false;
+    bool others = false;
+    for (char *dir; (dir = strsep(&rest, ":"));) {
+        if (dir[0] != '/') {
+            continue;
+        }
+        char *clean = vela_strdup(dir);
+        clean_path(clean);
+        const bool same = strcmp(clean, defaults) == 0;
+        free(clean);
+        if (same) {
+            already_first = already_first || first;
+        } else {
+            char *longer = vela_asprintf("%s:%s", value, dir);
+            free(value);
+            value = longer;
+            others = true;
+        }
+        first = false;
     }
     free(copy);
-    char *value = listed ? NULL : vela_asprintf("%s:%s", defaults, dirs);
+    if (!others) {
+        char *longer = vela_asprintf("%s:/etc/xdg", value);
+        free(value);
+        value = longer;
+    }
     free(defaults);
+    // Already first, before a directory of the system: as it is.
+    if (already_first && others) {
+        free(value);
+        return NULL;
+    }
     return value;
 }
 
@@ -212,13 +274,15 @@ void vela_kde_unescape(char *value)
 }
 
 // One file over the values of the files below it. *file_locked, and
-// locked[k] for the keys whose group or line is immutable here. false on a
-// read error.
+// locked[k] for the keys whose group or line is immutable here: an
+// immutable entry also keeps its value over the same key later in the file
+// (marked[k]), as in KConfig. false on a read error.
 static bool read_one(FILE *file, const char *group, const char *const *keys, char (*values)[256], bool *locked,
     bool *marked, int key_count, bool *file_locked)
 {
     bool in_group = false;
-    bool group_locked = false;
+    bool section_locked = false; // this "[group][$i]" section
+    bool group_locked = false; // any of them
     bool seen_group = false;
     for (int k = 0; k < key_count; ++k) {
         marked[k] = false;
@@ -242,22 +306,28 @@ static bool read_one(FILE *file, const char *group, const char *const *keys, cha
             seen_group = true;
             char *close = strchr(line, ']');
             in_group = false;
+            section_locked = false;
             if (close && flags_of(close + 1, flags, sizeof(flags))) {
                 *close = '\0';
                 in_group = strcmp(line + 1, group) == 0;
-                if (in_group && strchr(flags, 'i')) {
-                    group_locked = true;
-                }
+                section_locked = in_group && strchr(flags, 'i');
+                group_locked = group_locked || section_locked;
             }
             continue;
         }
-        char *eq = in_group ? strchr(line, '=') : NULL;
-        if (!eq || eq == line) {
+        if (!in_group) {
             continue;
         }
-        *eq = '\0';
+        char *eq = strchr(line, '=');
+        char *value = (char *)"";
+        if (eq) {
+            if (eq == line) {
+                continue;
+            }
+            *eq = '\0';
+            value = trim(eq + 1);
+        }
         char *key = trim(line);
-        char *value = trim(eq + 1);
         char *bracket = strchr(key, '[');
         flags[0] = '\0';
         if (bracket) {
@@ -266,17 +336,28 @@ static bool read_one(FILE *file, const char *group, const char *const *keys, cha
             }
             *bracket = '\0';
         }
+        // KConfig writes a deleted key as "key[$d]", with no '='; any other
+        // line without one is no entry.
+        const bool deleted = strchr(flags, 'd') != NULL;
+        if (!eq && !deleted) {
+            continue;
+        }
         for (int k = 0; k < key_count; ++k) {
-            if (locked[k] || strcmp(key, keys[k]) != 0) {
+            if (locked[k] || marked[k] || strcmp(key, keys[k]) != 0) {
                 continue;
             }
-            if (strchr(flags, 'd')) {
-                values[k][0] = '\0';
-            } else {
-                snprintf(values[k], sizeof(values[k]), "%s", value);
-                vela_kde_unescape(values[k]);
+            values[k][0] = '\0';
+            if (!deleted) {
+                // Decoded whole before it is measured: a value that doesn't
+                // fit counts as none, never as a part of itself.
+                char *decoded = vela_strdup(value);
+                vela_kde_unescape(decoded);
+                if (strlen(decoded) < sizeof(values[k])) {
+                    memcpy(values[k], decoded, strlen(decoded) + 1);
+                }
+                free(decoded);
             }
-            if (strchr(flags, 'i')) {
+            if (strchr(flags, 'i') || section_locked || *file_locked) {
                 marked[k] = true;
             }
         }
