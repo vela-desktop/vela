@@ -69,11 +69,12 @@ static struct wlr_xcursor_manager *configured_cursor_manager(void)
 {
     char path[PATH_MAX];
     const bool found = vela_cursor_config_path(path, sizeof(path), getenv("XDG_CONFIG_HOME"), getenv("HOME"));
-    struct vela_cursor_config cursor;
-    vela_cursor_config_resolve(&cursor, found ? path : NULL, getenv("XCURSOR_THEME"), getenv("XCURSOR_SIZE"));
-    const char *theme = cursor.theme[0] ? cursor.theme : NULL;
-    wlr_log(WLR_INFO, "Cursor: %s at %d", theme ? theme : "default", cursor.size);
-    return VELA_MUST(wlr_xcursor_manager_create(theme, (uint32_t)cursor.size));
+    struct vela_cursor_config chosen;
+    vela_cursor_config_resolve(&chosen, found ? path : NULL, getenv("XCURSOR_THEME"), getenv("XCURSOR_SIZE"));
+    const char *theme = chosen.theme[0] ? chosen.theme : NULL;
+    const uint32_t size = (uint32_t)chosen.size;
+    wlr_log(WLR_INFO, "Cursor: %s at %u", theme ? theme : "default", size);
+    return VELA_MUST(wlr_xcursor_manager_create(theme, size));
 }
 
 // A mouse or a touchpad.
