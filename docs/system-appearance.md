@@ -120,9 +120,11 @@ actually chosen stays `hicolor`.
 ## 6. The cursor theme in the compositor
 
 At startup, and on `reload-cursor`, the compositor reads `[Mouse]
-cursorTheme` and `cursorSize` from `kcminputrc`. Without them, or with a name
-that is not a single directory name or a size out of 8–256, it falls back to
-`XCURSOR_THEME` and `XCURSOR_SIZE`, else the `default` theme at 24. The size is
+cursorTheme` and `cursorSize` from `kcminputrc` (`cursor_config.c`). Without
+them, or with a name that is not a single directory name or a size out of
+8–256, it falls back to `XCURSOR_THEME` and `XCURSOR_SIZE`, checked the same
+way, else the `default` theme at 24. Settings shows the size by the same rule.
+The size is
 logical: wlroots loads the theme again at each output's scale, so a 24 px
 cursor is 30 physical pixels at 125%. On `reload-cursor` it:
 
@@ -153,22 +155,34 @@ by setting no surface, and a new theme must not bring it back.
 ## 8. Tests
 
 - `kdeconfig`: the reader and writer against Plasma's own files. It checks
-  escapes, locales, subgroups, `[$d]`, the immutable marks, a busy lock, an
-  unreadable file, a symbolic link and the file's mode, what `kreadconfig6`
-  reads back (when installed), and the D-Bus messages on a private bus.
-- `settings-preferences`: the font without `kwriteconfig6` (every key, sizes
-  and weights kept, no quotes, the real `[General]`), the icon and cursor
-  lists (a cursor-only theme in the right list, `~/.icons`), the chosen
-  theme written rather than its dark variant, an immutable `kcminputrc`
-  reported, and the cursor sizes (from an Xcursor table of contents, through
-  `Inherits`; the steps of − and +, a typed size snapped to the nearest, only
-  the theme's sizes written; any size when they can't be read).
+  escapes, locales, subgroups, `[$d]`, the immutable marks, lines KConfig
+  doesn't understand (kept where they are), a busy lock, an unreadable file,
+  a directory where the file or its folder should be, a write that changes
+  nothing (no file made, none replaced), a symbolic link and the file's mode,
+  what `kreadconfig6` reads back (when installed), and the D-Bus messages on
+  a private bus.
+- `compositor.CursorConfig*`: the compositor's choice of theme and size, from
+  `kcminputrc` or the `XCURSOR_*` variables, with names and sizes that don't
+  count and paths that don't fit.
+- `settings-preferences` (on a bus of its own): the font without
+  `kwriteconfig6` (every key, sizes and weights kept, no quotes, the real
+  `[General]`), the font list (sorted, a missing configured family first),
+  the icon and cursor lists (a cursor-only theme in the right list,
+  `~/.icons`), the chosen theme written rather than its dark variant, the
+  compositor's `reload-*` commands on a test socket, an immutable `kcminputrc`
+  or `kdeglobals` reported with nothing applied and nothing sent, and the
+  cursor sizes (from an Xcursor table of contents, through `Inherits`; the
+  steps of − and +, a typed size snapped to the nearest, only the theme's
+  sizes written; any size when they can't be read, none from a file that
+  isn't Xcursor).
 - `settings-controls` (`tst_cursorsizefield`): the field's − and +, a typed
   size and where it lands, the ends, a size set elsewhere, and the question
   mark's popup.
 - `shell-icon-provider`: the configured theme read again at every call, an
   explicit `hicolor`, `~/.icons` in the search paths, and a test
   `kdeglobals` so the host's theme can't interfere.
+- `shell-appearance-effects`: a new icon theme in `kdeglobals` changes the
+  `image://icon` prefix once, and the other mode only the mode's part of it.
 - `functional-system_appearance` (GPU): read on screen. It checks the cursor
   from `kcminputrc` at startup (theme and size), a new theme and a new size
   without moving, a name outside the cursor directories refused,
