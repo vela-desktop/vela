@@ -169,7 +169,8 @@ QList<int> cursorThemeSizes(const QString& theme, int depth = 0)
         const std::optional<QString> inherits = vela::kde::read(
             dir + QStringLiteral("/index.theme"), QStringLiteral("Icon Theme"), QStringLiteral("Inherits"));
         if (inherits && depth < 4) {
-            for (const QString& parent : inherits->split(u',', Qt::SkipEmptyParts)) {
+            const QStringList parents = inherits->split(u',', Qt::SkipEmptyParts);
+            for (const QString& parent : parents) {
                 const QList<int> sizes = cursorThemeSizes(parent.trimmed(), depth + 1);
                 if (!sizes.isEmpty()) {
                     return sizes;
