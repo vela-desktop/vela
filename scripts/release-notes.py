@@ -42,7 +42,8 @@ def notes(text, version, source_ref=None):
     source_ref = source_ref or f"v{version}"
     return (f"{plain(section(text, version), source_ref)}\n\n"
             f"Install or update: {REPO}/blob/{source_ref}/docs/installation.md\n"
-            f"Changelog: {REPO}/blob/{source_ref}/CHANGELOG.md\n")
+            f"Changelog: {REPO}/blob/{source_ref}/CHANGELOG.md\n"
+            f"Support Vela: {REPO}#support-development\n")
 
 
 def main(argv=None):
