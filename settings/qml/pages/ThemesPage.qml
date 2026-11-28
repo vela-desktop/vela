@@ -23,6 +23,18 @@ Page {
     // what is wrong in it; again when a theme file changes (themesRevision).
     readonly property var resolved: { page.prefs.visualTheme; page.prefs.themesRevision; return page.prefs.resolveTheme(page.prefs.visualTheme) }
 
+    // The installed fonts and themes are read once, here when the page opens.
+    Component.onCompleted: page.prefs.refreshDesktopThemes()
+
+    // The entry of a { text, value } list with that value (-1: none).
+    function indexOf(choices, value) {
+        for (let i = 0; i < choices.length; ++i) {
+            if (choices[i].value === value)
+                return i
+        }
+        return -1
+    }
+
     // A problem of themefile.h (Problem, toVariant()) in a line of the page.
     function describe(problem) {
         let what = ""
@@ -56,6 +68,8 @@ Page {
     }
 
     CardGroup {
+        // Only when the theme in use has something wrong.
+        visible: !page.resolved.installed || page.resolved.problems.length > 0
         Card {
             visible: !page.resolved.installed
             icon: "dialog-warning"
@@ -86,8 +100,6 @@ Page {
                 }
             }
         }
-        OwnThemesCard {}
-        ResetThemesCard {}
     }
 
     CardGroup {
@@ -95,41 +107,45 @@ Page {
         Card {
             icon: "preferences-desktop-font"
             title: qsTr("System font")
-            description: qsTr("Font used by KDE and Qt applications")
+            description: qsTr("For Vela, the title bars, and KDE and Qt apps")
             trailing: Choice {
                 width: 220
                 usable: page.visibleFonts.length > 0
                 model: page.visibleFonts
                 currentIndex: page.visibleFonts.indexOf(page.prefs.systemFont)
                 onChosen: index => page.prefs.systemFont = page.visibleFonts[index]
+                Accessible.name: qsTr("System font")
             }
             contentItem: TextBox {
                 width: parent.width
                 placeholderText: qsTr("Find a font")
                 text: page.fontFilter
                 onTextChanged: page.fontFilter = text
+                Accessible.name: qsTr("Find a font")
             }
         }
         Card {
             icon: "preferences-desktop-icons"
             title: qsTr("Icon theme")
-            description: qsTr("Icons used across KDE and Qt applications")
+            description: qsTr("For Vela, the title bars, and KDE and Qt apps. Vela shows its light or dark version to match the mode")
             trailing: Choice {
-                usable: page.prefs.iconThemes.length > 0
-                model: page.prefs.iconThemes
-                currentIndex: page.prefs.iconThemes.indexOf(page.prefs.iconTheme)
-                onChosen: index => page.prefs.iconTheme = page.prefs.iconThemes[index]
+                readonly property var choices: page.prefs.iconThemeChoices
+                model: choices
+                currentIndex: page.indexOf(choices, page.prefs.iconThemeChoice)
+                onChosen: index => page.prefs.iconThemeChoice = choices[index].value
+                Accessible.name: qsTr("Icon theme")
             }
         }
         Card {
             icon: "preferences-desktop-cursor"
             title: qsTr("Cursor theme")
-            description: qsTr("Pointer style used across the desktop")
+            description: qsTr("The pointer, in every app")
             trailing: Choice {
-                usable: page.prefs.cursorThemes.length > 0
-                model: page.prefs.cursorThemes
-                currentIndex: page.prefs.cursorThemes.indexOf(page.prefs.cursorTheme)
-                onChosen: index => page.prefs.cursorTheme = page.prefs.cursorThemes[index]
+                readonly property var choices: page.prefs.cursorThemeChoices
+                model: choices
+                currentIndex: page.indexOf(choices, page.prefs.cursorThemeChoice)
+                onChosen: index => page.prefs.cursorThemeChoice = choices[index].value
+                Accessible.name: qsTr("Cursor theme")
             }
         }
         Card {
@@ -140,5 +156,10 @@ Page {
                 prefs: page.prefs
             }
         }
+    }
+
+    CardGroup {
+        OwnThemesCard {}
+        ResetThemesCard {}
     }
 }

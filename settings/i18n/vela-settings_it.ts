@@ -3429,8 +3429,8 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
         <translation>Temi</translation>
     </message>
     <message>
-        <source>System fonts, icons, cursor style, and installed themes</source>
-        <translation>Font di sistema, icone, stile del cursore e temi installati</translation>
+        <source>Installed themes, your own, the system font, icons and cursor</source>
+        <translation>Temi installati, i tuoi, il font di sistema, le icone e il cursore</translation>
     </message>
     <message>
         <source>Taskbar items and behaviors, styles of the taskbar and quick settings</source>
@@ -3557,6 +3557,10 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
     <message>
         <source>Check that you can write %1.</source>
         <translation>Controlla di poter scrivere %1.</translation>
+    </message>
+    <message>
+        <source>System default (%1)</source>
+        <translation>Predefinito di sistema (%1)</translation>
     </message>
 </context>
 <context>
@@ -4598,8 +4602,8 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
         <translation>Font di sistema</translation>
     </message>
     <message>
-        <source>Font used by KDE and Qt applications</source>
-        <translation>Font usato dalle applicazioni KDE e Qt</translation>
+        <source>For Vela, the title bars, and KDE and Qt apps</source>
+        <translation>Per Vela, le barre del titolo e le app KDE e Qt</translation>
     </message>
     <message>
         <source>Find a font</source>
@@ -4610,16 +4614,16 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
         <translation>Tema delle icone</translation>
     </message>
     <message>
-        <source>Icons used across KDE and Qt applications</source>
-        <translation>Icone usate nelle applicazioni KDE e Qt</translation>
+        <source>For Vela, the title bars, and KDE and Qt apps. Vela shows its light or dark version to match the mode</source>
+        <translation>Per Vela, le barre del titolo e le app KDE e Qt. Vela ne mostra la versione chiara o scura secondo la modalità</translation>
     </message>
     <message>
         <source>Cursor theme</source>
         <translation>Tema del cursore</translation>
     </message>
     <message>
-        <source>Pointer style used across the desktop</source>
-        <translation>Stile del puntatore usato nel desktop</translation>
+        <source>The pointer, in every app</source>
+        <translation>Il puntatore, in tutte le app</translation>
     </message>
     <message>
         <source>Cursor size</source>

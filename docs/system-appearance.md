@@ -58,7 +58,24 @@ The lists hold only what is installed. Fonts come from fontconfig. Icon and
 cursor themes come from `~/.icons` and from `icons/` in the XDG data
 directories. An icon theme has icon directories (`Directories=` in its
 `index.theme`). A cursor theme has `cursors/default` or `cursors/left_ptr`.
-So `breeze_cursors` appears only in the cursor list.
+So `breeze_cursors` appears only in the cursor list. As in KDE's settings:
+
+- Each theme shows by its `Name=` ("Breeze Dark"), by its directory when it
+  has none, and by both when two share a name.
+- An icon theme with `Hidden=true` (`hicolor`, `AdwaitaLegacy`: fallbacks
+  the specification keeps out of choosers) is listed only when it is the
+  choice.
+- A `-dark` icon theme whose plain theme is installed is offered as the
+  plain one: Vela's apps show the mode's variant of either (§5), and KDE apps
+  recolor Breeze's monochrome icons with their palette.
+- **System default (…)**, first, names what applies without a choice: a
+  Global Theme's, the system's, else the fallbacks (§5, §6). Choosing it
+  removes the user's key, so a later Global Theme applies again.
+
+The installed fonts and themes are read once, when the Themes page opens
+(`refreshDesktopThemes()`), not at every look at the lists, and a theme's
+cursor sizes once per theme. A cursor theme chosen elsewhere goes on showing
+as chosen; the lists are read again the next time the page opens.
 
 The cursor size is a field with − and + beside it, from 8 to 256, that always
 lands on a size the cursor theme is drawn at. Those sizes are the nominal
@@ -68,7 +85,9 @@ or next one: from 24 with Capitaine, + gives 36. A typed size goes to the
 nearest; halfway between two, to the smaller, as wlroots chooses. The reason:
 wlroots shows the theme's drawing nearest to the size asked, unchanged, so a
 size between two would show one of them anyway. A size written elsewhere (by
-KDE) shows as the one the pointer really has. When the theme's sizes can't be
+KDE) shows as the one the pointer really has. A new cursor theme that isn't
+drawn at the size in use moves the size to its nearest, in the same write, so
+that KDE and the apps that draw their own pointer have the size it shows. When the theme's sizes can't be
 read, every size from 8 to 256 is accepted. A question mark beside the field
 opens this explanation, with the theme's sizes and what the display scale
 does to them (§6).
@@ -119,10 +138,17 @@ After a successful write, Settings sends:
 | KIconLoader | `org.kde.KIconLoader.iconChanged` | KDE apps empty their icon cache |
 | The session, GNOME's settings | `XCURSOR_THEME`, `XCURSOR_SIZE`; `cursor-theme`, `cursor-size` | apps that draw their own pointer (§6) |
 
-Vela's own apps (the shell, Settings, Files) watch `kdeglobals`. When the icon
-theme changes, `Style.iconRevision` goes up. Every icon address carries it
-(`image://icon/v<n>/l/<name>`, `Theme.fileIcons`, `Theme.versionedIcon()`),
-so QML asks for each icon again.
+Vela's own apps (the shell, Settings, Files) watch `kdeglobals` (its
+cascade). When the icon theme changes, `Style.iconRevision` goes up. Every
+icon address carries it (`image://icon/v<n>/l/<name>`, `Theme.fileIcons`,
+`Theme.versionedIcon()`), so QML asks for each icon again.
+
+The system font's family is their application font too (`Appearance`), from
+`kdeglobals`, with or without KDE's platform plugin; Vela's sizes stay its
+theme's. A Qt Quick text keeps the font it was made with, so a new
+application font alone would show only in what is made later: every text
+of the open windows in the old family takes the new one at once (its size
+still bound), and a text in a family of its own (a monospace one) keeps it.
 
 ## 5. The icon theme and the light or dark mode
 
@@ -133,9 +159,18 @@ change, switching the mode wrote the variant into `kdeglobals` and replaced
 the user's choice. KDE apps follow the mode by themselves: KIconLoader
 recolors the theme's monochrome icons with the app's palette.
 
-Without a choice, the theme is the platform's. If the platform has none
-(`hicolor`), it is `VELA_ICON_THEME`, else Breeze Dark. `hicolor` that was
-actually chosen stays `hicolor`.
+Without a choice, the theme is a Global Theme's or the system's, else the
+platform's. If the platform has none (`hicolor`), it is `VELA_ICON_THEME`,
+else Breeze Dark. `hicolor` that was actually chosen stays `hicolor`. "The
+platform's" is the theme the platform named before Vela set its own: once
+`applyIconTheme()` has given QIcon the mode's variant, `QIcon::themeName()`
+is Vela's, and reading it back as the platform's would make every reload
+after a mode switch look like a new icon theme (and load every icon again).
+
+Earlier versions of Vela wrote the dark variant into `kdeglobals` on every mode
+switch. That value is left as it is: it may be a choice made in KDE, and Vela
+shows the mode's variant of it anyway. Settings lists it as its plain theme
+(`breeze-dark` as Breeze); choosing a theme, or System default, replaces it.
 
 ## 6. The cursor theme in the compositor
 
@@ -220,8 +255,10 @@ Vela or Settings run in another desktop.
 - `compositor.text`, `compositor.icons`: the title bars' font from a Global
   Theme's `kdeglobals`, and the user's over it; the icon theme read again.
 - `settings-preferences` (on a bus of its own): the font without
-  `kwriteconfig6` (every key, sizes and weights kept, no quotes, the real
-  `[General]`), the font list (sorted, a missing configured family first),
+  `kwriteconfig6` (every key, sizes and weights kept, the smallest readable
+  font at 8 points, no quotes, the real `[General]`), the lists as KDE shows
+  them (names, hidden themes, folded variants, twins, System default and the
+  key it removes), the cursor size moved with a new theme, the font list (sorted, a missing configured family first),
   the icon and cursor lists (a cursor-only theme in the right list,
   `~/.icons`), the chosen theme written rather than its dark variant, the
   compositor's `reload-*` commands on a test socket, an immutable `kcminputrc`
@@ -235,11 +272,15 @@ Vela or Settings run in another desktop.
 - `settings-controls` (`tst_cursorsizefield`): the field's − and +, a typed
   size and where it lands, the ends, a size set elsewhere, and the question
   mark's popup.
-- `shell-icon-provider`: the configured theme read again at every call, an
-  explicit `hicolor`, `~/.icons` in the search paths, and a test
+- `shell-icon-provider`: the configured theme read again at every call, the
+  platform's theme not mistaken for the variant Vela set, an explicit
+  `hicolor`, `~/.icons` in the search paths, and a test
   `kdeglobals` so the host's theme can't interfere.
 - `shell-appearance-effects`: a new icon theme in `kdeglobals` changes the
-  `image://icon` prefix once, and the other mode only the mode's part of it.
+  `image://icon` prefix once, and the other mode only the mode's part of it;
+  without a chosen theme, mode switches and other reloads never change it;
+  the system font in the application and in an open window's texts, their
+  sizes still bound, a monospace text left alone.
 - `functional-system_appearance` (GPU): read on screen. It checks the cursor
   from `kcminputrc` at startup (theme and size), a new theme and a new size
   without moving, a name outside the cursor directories refused,

@@ -19,10 +19,51 @@
 
 #include "kdeconfig.h"
 
+namespace vela::icons {
+
+// The theme applyIconTheme() last gave QIcon (null: none yet).
+inline QString& themeSetByVela()
+{
+    static QString theme;
+    return theme;
+}
+
+// The platform's icon theme, as it was before Vela set its own: once
+// applyIconTheme() has set one, QIcon::themeName() is Vela's (the mode's
+// variant), which must not count as the platform's choice. A theme set by
+// someone else since counts.
+inline QString platformTheme()
+{
+    static QString platform;
+    const QString current = QIcon::themeName();
+    if (themeSetByVela().isNull() || current != themeSetByVela()) {
+        platform = current;
+    }
+    return platform;
+}
+
+} // namespace vela::icons
+
 // The icon theme chosen for Vela and KDE apps: [Icons] Theme in kdeglobals
-// (Settings writes it, hicolor too when that is the choice), else the
-// platform's, else VELA_ICON_THEME or Breeze Dark. Read again at every call:
-// a choice made in Settings applies without a restart.
+// (Settings writes it, hicolor too when that is the choice; a Global
+// Theme's or the system's counts), else the platform's, else VELA_ICON_THEME
+// or Breeze Dark. Read again at every call: a choice made in Settings
+// applies without a restart.
+namespace vela::icons {
+
+// With no theme in kdeglobals: the platform's, else VELA_ICON_THEME or
+// Breeze Dark.
+inline QString fallbackTheme()
+{
+    const QString platform = platformTheme();
+    if (platform.isEmpty() || platform == QLatin1String("hicolor")) {
+        return qEnvironmentVariable("VELA_ICON_THEME", QStringLiteral("breeze-dark"));
+    }
+    return platform;
+}
+
+} // namespace vela::icons
+
 inline QString configuredIconTheme()
 {
     const std::optional<QString> configured =
@@ -30,11 +71,20 @@ inline QString configuredIconTheme()
     if (configured && !configured->isEmpty()) {
         return *configured;
     }
-    const QString platform = QIcon::themeName();
-    if (platform.isEmpty() || platform == QLatin1String("hicolor")) {
-        return qEnvironmentVariable("VELA_ICON_THEME", QStringLiteral("breeze-dark"));
+    return vela::icons::fallbackTheme();
+}
+
+// The theme without the user's own choice ("System default" in Settings): a
+// Global Theme's or the system's kdeglobals, else the fallback.
+inline QString defaultIconTheme()
+{
+    QStringList below = vela::kde::configFiles(QStringLiteral("kdeglobals"));
+    below.removeFirst();
+    const std::optional<QString> configured = vela::kde::read(below, QStringLiteral("Icons"), QStringLiteral("Theme"));
+    if (configured && !configured->isEmpty()) {
+        return *configured;
     }
-    return platform;
+    return vela::icons::fallbackTheme();
 }
 
 // The icon theme matching the light or dark mode: the "-dark" variant
@@ -99,6 +149,7 @@ inline void applyIconTheme(bool light)
     const bool themeChanged = QIcon::themeName() != chosen;
     if (changed || themeChanged) {
         QIcon::setThemeName(chosen);
+        vela::icons::themeSetByVela() = chosen;
         // Already loaded icons have the old colors or theme: they're
         // reloaded. KIconLoader (KDE's platform) empties its cache when it
         // gets the signal KDE's icon module sends.

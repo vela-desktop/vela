@@ -951,13 +951,17 @@ private slots:
         QCOMPARE(titleFont->family(), chosen);
         QCOMPARE(titleFont->pointSize(), 11);
         QCOMPARE(titleFont->weight(), QFont::Normal);
-        for (const QString& key :
-            { QStringLiteral("menuFont"), QStringLiteral("toolBarFont"), QStringLiteral("smallestReadableFont") }) {
+        for (const QString& key : { QStringLiteral("menuFont"), QStringLiteral("toolBarFont") }) {
             const std::optional<QFont> other = font(QStringLiteral("General"), key);
             QVERIFY2(other, qPrintable(key));
             QCOMPARE(other->family(), chosen);
             QCOMPARE(other->pointSize(), 14); // from the general font
         }
+        // KDE's smallest readable font is 8 points, not the general size.
+        const std::optional<QFont> smallest = font(QStringLiteral("General"), QStringLiteral("smallestReadableFont"));
+        QVERIFY(smallest);
+        QCOMPARE(smallest->family(), chosen);
+        QCOMPARE(smallest->pointSize(), 8);
         // As KDE writes it: unquoted, in the real [General], the rest kept.
         QFile file(path);
         QVERIFY(file.open(QIODevice::ReadOnly));
@@ -1052,6 +1056,146 @@ private slots:
         QSignalSpy changed(&prefs, &Preferences::desktopThemesChanged);
         prefs.setCursorTheme(QStringLiteral("vela-pointer"));
         QCOMPARE(changed.count(), 0);
+    }
+
+    // The lists as KDE's settings show them: each theme by its name, a
+    // hidden one (hicolor) only when chosen, a -dark variant as its plain
+    // theme (Vela shows the mode's variant of either), and "System default"
+    // first, naming what it is, which removes the user's own choice.
+    void themeListsAsKdeShowsThem()
+    {
+        const auto restore = qScopeGuard([&] {
+            QFile::remove(home().filePath(QStringLiteral("config/kdeglobals")));
+            QFile::remove(home().filePath(QStringLiteral("config/kdedefaults/kdeglobals")));
+            QFile::remove(home().filePath(QStringLiteral("config/kcminputrc")));
+            QFile::remove(home().filePath(QStringLiteral("config/kdedefaults/kcminputrc")));
+        });
+        const auto icons = [](const QByteArray& name, bool hidden = false) {
+            return "[Icon Theme]\nName=" + name + "\nDirectories=16x16/apps\n" + (hidden ? "Hidden=true\n" : "")
+                + "[16x16/apps]\nSize=16\n";
+        };
+        QVERIFY(writeFile(QStringLiteral("data/icons/vela-shade/index.theme"), icons("Shade")));
+        QVERIFY(writeFile(QStringLiteral("data/icons/vela-shade-dark/index.theme"), icons("Shade Dark")));
+        QVERIFY(writeFile(QStringLiteral("data/icons/vela-alone-dark/index.theme"), icons("Alone Dark")));
+        QVERIFY(writeFile(QStringLiteral("data/icons/vela-fallback/index.theme"), icons("Fallback", true)));
+        QVERIFY(writeFile(QStringLiteral("data/icons/vela-twin-a/index.theme"), icons("Twin")));
+        QVERIFY(writeFile(QStringLiteral("data/icons/vela-twin-b/index.theme"), icons("Twin")));
+        QVERIFY(writeFile(QStringLiteral("config/kdedefaults/kdeglobals"), "[Icons]\nTheme=vela-shade-dark\n"));
+        QVERIFY(writeFile(QStringLiteral("data/icons/vela-arrow/index.theme"), "[Icon Theme]\nName=Arrow\n"));
+        QVERIFY(writeFile(QStringLiteral("data/icons/vela-arrow/cursors/left_ptr"), "x"));
+        QVERIFY(writeFile(QStringLiteral("data/icons/vela-nameless/cursors/default"), "x"));
+        QVERIFY(writeFile(QStringLiteral("config/kdedefaults/kcminputrc"), "[Mouse]\ncursorTheme=vela-arrow\n"));
+
+        CompositorSocket compositor;
+        QVERIFY(compositor.listening());
+        Preferences prefs;
+        const auto texts = [](const QVariantList& choices) {
+            QStringList out;
+            for (const QVariant& entry : choices) {
+                out.append(entry.toMap().value(QStringLiteral("text")).toString());
+            }
+            return out;
+        };
+        const auto values = [](const QVariantList& choices) {
+            QStringList out;
+            for (const QVariant& entry : choices) {
+                out.append(entry.toMap().value(QStringLiteral("value")).toString());
+            }
+            return out;
+        };
+        // Only the test's themes: the list is sorted by name.
+        QStringList iconTexts = texts(prefs.iconThemeChoices());
+        QCOMPARE(iconTexts.constFirst(), QStringLiteral("System default (Shade)"));
+        QCOMPARE(values(prefs.iconThemeChoices()).constFirst(), QString());
+        QVERIFY(iconTexts.contains(QStringLiteral("Shade")));
+        QVERIFY(!iconTexts.contains(QStringLiteral("Shade Dark")));
+        QVERIFY(iconTexts.contains(QStringLiteral("Alone Dark"))); // no plain theme to stand for it
+        QVERIFY(!iconTexts.contains(QStringLiteral("Fallback")));
+        QVERIFY(iconTexts.contains(QStringLiteral("Twin (vela-twin-a)")));
+        QVERIFY(iconTexts.contains(QStringLiteral("Twin (vela-twin-b)")));
+        QCOMPARE(prefs.iconThemeChoice(), QString());
+        QCOMPARE(prefs.iconTheme(), QStringLiteral("vela-shade-dark"));
+
+        // The hidden one, chosen elsewhere: listed, as chosen.
+        QVERIFY(writeFile(QStringLiteral("config/kdeglobals"), "[Icons]\nTheme=vela-fallback\n"));
+        QCOMPARE(prefs.iconThemeChoice(), QStringLiteral("vela-fallback"));
+        QVERIFY(texts(prefs.iconThemeChoices()).contains(QStringLiteral("Fallback")));
+        // "vela-shade-dark" as the user's own (as an earlier Vela wrote it):
+        // the list's Shade, and choosing Shade writes nothing.
+        QVERIFY(writeFile(QStringLiteral("config/kdeglobals"), "[Icons]\nTheme=vela-shade-dark\n"));
+        QCOMPARE(prefs.iconThemeChoice(), QStringLiteral("vela-shade"));
+        QSignalSpy changed(&prefs, &Preferences::desktopThemesChanged);
+        prefs.setIconTheme(QStringLiteral("vela-shade"));
+        QCOMPARE(changed.count(), 0);
+        // Back to the system's default: the user's key goes.
+        prefs.setIconTheme(QString());
+        QCOMPARE(changed.count(), 1);
+        QCOMPARE(vela::kde::read(home().filePath(QStringLiteral("config/kdeglobals")), QStringLiteral("Icons"),
+                     QStringLiteral("Theme")),
+            std::nullopt);
+        QCOMPARE(prefs.iconThemeChoice(), QString());
+        QTRY_VERIFY(compositor.commands().contains("reload-icons"));
+
+        // Cursors: by name (a theme without index.theme by its directory),
+        // no Hidden or variant rule, the Global Theme's as the default.
+        const QStringList cursorTexts = texts(prefs.cursorThemeChoices());
+        QCOMPARE(cursorTexts.constFirst(), QStringLiteral("System default (Arrow)"));
+        QVERIFY(cursorTexts.contains(QStringLiteral("Arrow")));
+        QVERIFY(cursorTexts.contains(QStringLiteral("vela-nameless")));
+        QCOMPARE(prefs.cursorTheme(), QStringLiteral("vela-arrow"));
+        prefs.setCursorTheme(QStringLiteral("vela-nameless"));
+        QCOMPARE(prefs.cursorThemeChoice(), QStringLiteral("vela-nameless"));
+        prefs.setCursorTheme(QString());
+        QCOMPARE(prefs.cursorThemeChoice(), QString());
+        QCOMPARE(prefs.cursorTheme(), QStringLiteral("vela-arrow"));
+        QCOMPARE(vela::kde::read(home().filePath(QStringLiteral("config/kcminputrc")), QStringLiteral("Mouse"),
+                     QStringLiteral("cursorTheme")),
+            std::nullopt);
+    }
+
+    // A new cursor theme not drawn at the size in use: the size goes to its
+    // nearest, in the same write; one it is drawn at stays.
+    void cursorSizeFollowsTheTheme()
+    {
+        const auto restore = qScopeGuard([&] { QFile::remove(home().filePath(QStringLiteral("config/kcminputrc"))); });
+        const auto xcursor = [](std::initializer_list<quint32> sizes) {
+            QByteArray data("Xcur");
+            const auto word = [&](quint32 value) {
+                const quint32 little = qToLittleEndian(value);
+                data.append(reinterpret_cast<const char*>(&little), 4);
+            };
+            word(16);
+            word(0x10000);
+            word(quint32(sizes.size()));
+            for (const quint32 size : sizes) {
+                word(0xfffd0002u);
+                word(size);
+                word(0);
+            }
+            return data;
+        };
+        QVERIFY(writeFile(QStringLiteral("data/icons/vela-small/index.theme"), "[Icon Theme]\nName=Small\n"));
+        QVERIFY(writeFile(QStringLiteral("data/icons/vela-small/cursors/default"), xcursor({ 24, 36 })));
+        QVERIFY(writeFile(QStringLiteral("data/icons/vela-large/index.theme"), "[Icon Theme]\nName=Large\n"));
+        QVERIFY(writeFile(QStringLiteral("data/icons/vela-large/cursors/default"), xcursor({ 32, 48, 64 })));
+        QVERIFY(writeFile(QStringLiteral("config/kcminputrc"), "[Mouse]\ncursorTheme=vela-small\ncursorSize=36\n"));
+        Preferences prefs;
+        prefs.setCursorTheme(QStringLiteral("vela-large"));
+        QCOMPARE(prefs.cursorTheme(), QStringLiteral("vela-large"));
+        QCOMPARE(prefs.cursorSize(), 32);
+        QCOMPARE(vela::kde::read(home().filePath(QStringLiteral("config/kcminputrc")), QStringLiteral("Mouse"),
+                     QStringLiteral("cursorSize")),
+            QStringLiteral("32"));
+        prefs.setCursorSize(48);
+        prefs.setCursorTheme(QStringLiteral("vela-small"));
+        QCOMPARE(prefs.cursorSize(), 36);
+        prefs.setCursorSize(24);
+        prefs.setCursorTheme(QStringLiteral("vela-large"));
+        QCOMPARE(prefs.cursorSize(), 32); // the nearest to 24
+        prefs.setCursorSize(48);
+        QCOMPARE(prefs.cursorSize(), 48);
+        prefs.setCursorTheme(QStringLiteral("vela-small"));
+        QCOMPARE(prefs.cursorSize(), 36);
     }
 
     // The sizes a cursor theme is drawn at, from its Xcursor file (or the

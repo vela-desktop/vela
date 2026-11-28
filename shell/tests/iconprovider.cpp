@@ -142,6 +142,43 @@ private slots:
             QStringLiteral("vela-other"));
     }
 
+    // Without a choice in kdeglobals the theme is the platform's, not the
+    // variant Vela itself gave QIcon: switching the mode, then reading the
+    // theme again (as every reload of the shell does), finds the same theme,
+    // so nothing looks like a new icon theme.
+    void platformThemeIsNotVelasVariant()
+    {
+        const auto originalTheme = QIcon::themeName();
+        const auto originalData = qgetenv("XDG_DATA_HOME");
+        const auto restore = qScopeGuard([&] {
+            QIcon::setThemeName(originalTheme);
+            if (originalData.isNull())
+                qunsetenv("XDG_DATA_HOME");
+            else
+                qputenv("XDG_DATA_HOME", originalData);
+        });
+        for (const QString& name : { QStringLiteral("vela-other"), QStringLiteral("vela-other-dark") }) {
+            writeTheme(name);
+        }
+        qputenv("XDG_DATA_HOME", m_dir.filePath(QStringLiteral("data")).toUtf8());
+        QFile::remove(kdeglobals());
+        QIcon::setThemeName(QStringLiteral("vela-other")); // the platform's
+        QCOMPARE(configuredIconTheme(), QStringLiteral("vela-other"));
+        applyIconTheme(false);
+        QCOMPARE(QIcon::themeName(), QStringLiteral("vela-other-dark"));
+        QCOMPARE(configuredIconTheme(), QStringLiteral("vela-other"));
+        applyIconTheme(true);
+        QCOMPARE(QIcon::themeName(), QStringLiteral("vela-other"));
+        QCOMPARE(configuredIconTheme(), QStringLiteral("vela-other"));
+        applyIconTheme(false);
+        QCOMPARE(configuredIconTheme(), QStringLiteral("vela-other"));
+        // A theme someone else sets afterwards is the platform's again.
+        QIcon::setThemeName(QStringLiteral("hicolor"));
+        qputenv("VELA_ICON_THEME", "vela-fallback");
+        QCOMPARE(configuredIconTheme(), QStringLiteral("vela-fallback"));
+        qunsetenv("VELA_ICON_THEME");
+    }
+
     // hicolor chosen in Settings stays hicolor; hicolor only because the
     // platform has nothing better falls back to VELA_ICON_THEME.
     void hicolorChosenOrNot()

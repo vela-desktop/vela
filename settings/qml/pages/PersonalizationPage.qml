@@ -30,7 +30,7 @@ Page {
         LinkCard {
             icon: "preferences-desktop-theme"
             title: qsTr("Themes")
-            description: qsTr("System fonts, icons, cursor style, and installed themes")
+            description: qsTr("Installed themes, your own, the system font, icons and cursor")
             onClicked: root.navigate("themes")
         }
         LinkCard {

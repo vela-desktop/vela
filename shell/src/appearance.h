@@ -107,6 +107,8 @@ signals:
 
 private:
     void reload();
+    // The system font from kdeglobals for this app, its open windows too.
+    void applySystemFont();
 
     Mode m_mode;
     QFileSystemWatcher m_watcher;
@@ -130,5 +132,6 @@ private:
     QString m_iconMode = QStringLiteral("d/");
     QString m_iconTheme;
     int m_iconRevision = 0;
+    QString m_systemFont; // kdeglobals' [General] font, as last applied
     QStringList m_hiddenMenuEntries;
 };

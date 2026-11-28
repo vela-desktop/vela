@@ -35,7 +35,6 @@ extern "C" {
 #include <QFile>
 #include <QFileInfo>
 #include <QFont>
-#include <QtEndian>
 #include <QFontDatabase>
 #include <QGuiApplication>
 #include <QLocalSocket>
@@ -45,6 +44,7 @@ extern "C" {
 #include <QSettings>
 #include <QStandardPaths>
 #include <QTextStream>
+#include <QtEndian>
 
 #include <optional>
 #include <QTemporaryFile>
@@ -71,8 +71,8 @@ QString compositorConfigPath()
 const QString kdeglobals = QStringLiteral("kdeglobals");
 const QString kcminputrc = QStringLiteral("kcminputrc");
 
-// A theme's directory name as Settings may offer it (and send to the
-// compositor on one command line): no control characters.
+// A theme's directory name as Settings may offer it (it is written to
+// KDE's files): no control characters.
 bool usableThemeName(const QString& name)
 {
     return !name.isEmpty() && std::none_of(name.cbegin(), name.cend(), [](QChar ch) {
@@ -81,28 +81,46 @@ bool usableThemeName(const QString& name)
     });
 }
 
-// The installed themes whose directory passes `accept`, in ~/.icons (the
-// legacy place, which applyIconTheme() searches too) and the XDG data
-// directories' icons/: icon and cursor themes share them.
-QStringList installedThemes(const std::function<bool(const QString&)>& accept)
+// Where icon and cursor themes are installed, most important first: ~/.icons
+// (the legacy place, which applyIconTheme() searches too) and the XDG data
+// directories' icons/.
+QStringList themeRoots()
 {
     QStringList roots { QDir::homePath() + QStringLiteral("/.icons") };
     const QStringList data = QStandardPaths::standardLocations(QStandardPaths::GenericDataLocation);
     for (const QString& location : data) {
         roots.append(location + QStringLiteral("/icons"));
     }
-    QStringList themes;
-    for (const QString& root : std::as_const(roots)) {
-        const QFileInfoList entries = QDir(root).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot);
-        for (const QFileInfo& entry : entries) {
-            if (usableThemeName(entry.fileName()) && accept(entry.filePath())) {
-                themes.append(entry.fileName());
-            }
+    return roots;
+}
+
+// "breeze" for "breeze-dark" when Breeze is installed too: Vela's apps show
+// the mode's variant of either (applyIconTheme()), so the list offers one.
+QString plainVariant(const QString& theme, const QStringList& installed)
+{
+    if (theme.endsWith(QLatin1String("-dark")) && installed.contains(theme.chopped(5))) {
+        return theme.chopped(5);
+    }
+    return theme;
+}
+
+// The value of a choice list (QML's Choice: { text, value }).
+QVariantMap choice(const QString& text, const QString& value)
+{
+    return { { QStringLiteral("text"), text }, { QStringLiteral("value"), value } };
+}
+
+// The theme's size nearest to `size`; halfway between two, the smaller, as
+// wlroots chooses in a theme that lists its sizes from the smallest.
+int nearestIn(const QList<int>& sizes, int size)
+{
+    int nearest = sizes.constFirst();
+    for (const int candidate : sizes) {
+        if (std::abs(candidate - size) < std::abs(nearest - size)) {
+            nearest = candidate;
         }
     }
-    themes.removeDuplicates();
-    themes.sort(Qt::CaseInsensitive);
-    return themes;
+    return nearest;
 }
 
 // An icon theme has directories of icons; a cursor theme's index.theme
@@ -125,12 +143,8 @@ bool isCursorTheme(const QString& dir)
 // the theme or the themes it inherits. Empty when none can be read.
 QList<int> cursorThemeSizes(const QString& theme, int depth = 0)
 {
-    QStringList roots { QDir::homePath() + QStringLiteral("/.icons") };
-    const QStringList data = QStandardPaths::standardLocations(QStandardPaths::GenericDataLocation);
-    for (const QString& location : data) {
-        roots.append(location + QStringLiteral("/icons"));
-    }
-    for (const QString& root : std::as_const(roots)) {
+    const QStringList roots = themeRoots();
+    for (const QString& root : roots) {
         const QString dir = root + u'/' + theme;
         for (const QString& name : { QStringLiteral("default"), QStringLiteral("left_ptr") }) {
             QFile file(dir + QStringLiteral("/cursors/") + name);
@@ -860,8 +874,12 @@ QString Preferences::systemFont() const
 
 QStringList Preferences::systemFonts() const
 {
-    QStringList fonts = QFontDatabase::families();
-    fonts.sort(Qt::CaseInsensitive);
+    if (!m_fontCache) {
+        QStringList families = QFontDatabase::families();
+        families.sort(Qt::CaseInsensitive);
+        m_fontCache = families;
+    }
+    QStringList fonts = *m_fontCache;
     const QString current = systemFont();
     if (!current.isEmpty() && !fonts.contains(current)) {
         fonts.prepend(current);
@@ -880,7 +898,12 @@ void Preferences::setSystemFont(const QString& family)
     const QFont general = kdeFont(QStringLiteral("General"), QStringLiteral("font")).value_or(QGuiApplication::font());
     QList<vela::kde::Entry> entries;
     for (const auto& [group, key] : fontKeys()) {
-        QFont font = kdeFont(group, key).value_or(general);
+        std::optional<QFont> configured = kdeFont(group, key);
+        QFont font = configured.value_or(general);
+        // KDE's smallest readable font is 8 points, not the general size.
+        if (!configured && key == QLatin1String("smallestReadableFont") && font.pointSizeF() > 8) {
+            font.setPointSizeF(8);
+        }
         font.setFamily(family);
         font.setStyleName(QString());
         entries.append({ group, key, font.toString() });
@@ -889,39 +912,176 @@ void Preferences::setSystemFont(const QString& family)
         emit desktopThemesChanged(); // back to what the file says
         return;
     }
-    QFont font = QGuiApplication::font();
-    font.setFamily(family);
-    font.setStyleName(QString());
-    QGuiApplication::setFont(font);
+    // Vela's apps, this one too, take it from kdeglobals (Appearance).
     sendToCompositor("reload-font"); // the title bars
     vela::kde::refreshFonts(); // running KDE/Qt apps
     vela::kde::notifyGlobalChange(vela::kde::GlobalChange::Font);
     emit desktopThemesChanged();
 }
 
+void Preferences::refreshDesktopThemes()
+{
+    m_iconThemeCache.reset();
+    m_cursorThemeCache.reset();
+    m_fontCache.reset();
+    m_cursorSizeCache.clear();
+    emit desktopThemesChanged();
+}
+
+QList<Preferences::InstalledTheme> Preferences::scanThemes(const std::function<bool(const QString&)>& accept)
+{
+    QList<InstalledTheme> themes;
+    QStringList seen;
+    const QStringList roots = themeRoots();
+    for (const QString& root : roots) {
+        const QFileInfoList entries = QDir(root).entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot);
+        for (const QFileInfo& entry : entries) {
+            const QString dir = entry.fileName();
+            if (seen.contains(dir) || !usableThemeName(dir) || !accept(entry.filePath())) {
+                continue;
+            }
+            seen.append(dir);
+            const QString index = entry.filePath() + QStringLiteral("/index.theme");
+            const QString name = vela::kde::read(index, QStringLiteral("Icon Theme"), QStringLiteral("Name"))
+                                     .value_or(QString())
+                                     .trimmed();
+            const bool hidden = vela::kde::read(index, QStringLiteral("Icon Theme"), QStringLiteral("Hidden"))
+                                    .value_or(QString())
+                                    .trimmed()
+                                    .compare(QLatin1String("true"), Qt::CaseInsensitive)
+                == 0;
+            themes.append({ dir, name.isEmpty() ? dir : name, hidden });
+        }
+    }
+    std::sort(themes.begin(), themes.end(), [](const InstalledTheme& a, const InstalledTheme& b) {
+        const int byName = a.name.compare(b.name, Qt::CaseInsensitive);
+        return byName != 0 ? byName < 0 : a.dir < b.dir;
+    });
+    return themes;
+}
+
+const QList<Preferences::InstalledTheme>& Preferences::installedIconThemes() const
+{
+    if (!m_iconThemeCache) {
+        m_iconThemeCache = scanThemes(isIconTheme);
+    }
+    return *m_iconThemeCache;
+}
+
+const QList<Preferences::InstalledTheme>& Preferences::installedCursorThemes() const
+{
+    if (!m_cursorThemeCache) {
+        m_cursorThemeCache = scanThemes(isCursorTheme);
+    }
+    return *m_cursorThemeCache;
+}
+
+namespace {
+
+// The choice list of installed themes, "System default (<its name>)" first;
+// `offer` says which themes are listed, `chosen` is listed in any case (by
+// its directory's name when it isn't installed).
+template <typename Theme, typename Offer>
+QVariantList themeChoices(const QList<Theme>& installed, const QString& fallback, const QString& chosen,
+    const Offer& offer, const QString& defaultLabel)
+{
+    const auto nameOf = [&](const QString& dir) {
+        const auto found =
+            std::find_if(installed.cbegin(), installed.cend(), [&](const Theme& t) { return t.dir == dir; });
+        return found != installed.cend() ? found->name : dir;
+    };
+    QVariantList list { choice(defaultLabel.arg(nameOf(fallback)), QString()) };
+    QStringList names;
+    for (const Theme& theme : installed) {
+        if (theme.dir == chosen || offer(theme)) {
+            names.append(theme.name);
+        }
+    }
+    bool chosenListed = chosen.isEmpty();
+    for (const Theme& theme : installed) {
+        if (theme.dir != chosen && !offer(theme)) {
+            continue;
+        }
+        // Two themes with one name: the directory tells them apart.
+        const QString text =
+            names.count(theme.name) > 1 ? QStringLiteral("%1 (%2)").arg(theme.name, theme.dir) : theme.name;
+        list.append(choice(text, theme.dir));
+        chosenListed = chosenListed || theme.dir == chosen;
+    }
+    if (!chosenListed) {
+        list.insert(1, choice(chosen, chosen));
+    }
+    return list;
+}
+
+QStringList choiceValues(const QVariantList& choices)
+{
+    QStringList values;
+    for (const QVariant& entry : choices) {
+        const QString value = entry.toMap().value(QStringLiteral("value")).toString();
+        if (!value.isEmpty()) {
+            values.append(value);
+        }
+    }
+    return values;
+}
+
+} // namespace
+
 QString Preferences::iconTheme() const
 {
     return configuredIconTheme();
 }
 
+QString Preferences::iconThemeChoice() const
+{
+    // The user's own (a Global Theme's or the system's is "System default"),
+    // as the list offers it: "breeze-dark", written by an earlier Vela or
+    // chosen in KDE, is the list's Breeze.
+    const QString chosen =
+        vela::kde::read(vela::kde::configPath(kdeglobals), QStringLiteral("Icons"), QStringLiteral("Theme"))
+            .value_or(QString());
+    QStringList installed;
+    for (const InstalledTheme& theme : installedIconThemes()) {
+        installed.append(theme.dir);
+    }
+    return plainVariant(chosen, installed);
+}
+
+QVariantList Preferences::iconThemeChoices() const
+{
+    const QList<InstalledTheme>& themes = installedIconThemes();
+    QStringList installed;
+    for (const InstalledTheme& theme : themes) {
+        installed.append(theme.dir);
+    }
+    // A -dark variant is offered as its plain theme; a hidden theme
+    // (hicolor, a fallback) only when it is the choice.
+    return themeChoices(
+        themes, plainVariant(defaultIconTheme(), installed), iconThemeChoice(),
+        [&](const InstalledTheme& theme) { return !theme.hidden && plainVariant(theme.dir, installed) == theme.dir; },
+        tr("System default (%1)"));
+}
+
 QStringList Preferences::iconThemes() const
 {
-    QStringList themes = installedThemes(isIconTheme);
-    const QString current = iconTheme();
-    if (!current.isEmpty() && !themes.contains(current)) {
-        themes.prepend(current);
-    }
-    return themes;
+    return choiceValues(iconThemeChoices());
 }
 
 void Preferences::setIconTheme(const QString& theme)
 {
-    if (theme == iconTheme() || !installedThemes(isIconTheme).contains(theme)) {
+    if (theme == iconThemeChoice()) {
+        return;
+    }
+    const bool installed = std::any_of(installedIconThemes().cbegin(), installedIconThemes().cend(),
+        [&](const InstalledTheme& t) { return t.dir == theme; });
+    if (!theme.isEmpty() && !installed) {
         return;
     }
     // The theme as chosen: the light or dark variant is only what Vela's
-    // apps show (applyIconTheme()).
-    if (!saveKde(kdeglobals, { { QStringLiteral("Icons"), QStringLiteral("Theme"), theme } })) {
+    // apps show (applyIconTheme()). None: the system's default decides.
+    const std::optional<QString> value = theme.isEmpty() ? std::nullopt : std::optional(theme);
+    if (!saveKde(kdeglobals, { { QStringLiteral("Icons"), QStringLiteral("Theme"), value } })) {
         emit desktopThemesChanged();
         return;
     }
@@ -931,6 +1091,26 @@ void Preferences::setIconTheme(const QString& theme)
     vela::kde::iconLoaderChanged();
     emit desktopThemesChanged();
 }
+
+namespace {
+
+// The cursor theme without the user's own choice ("System default"): a
+// Global Theme's or the system's kcminputrc, else XCURSOR_THEME, else
+// "default", as the compositor takes it.
+QString defaultCursorTheme()
+{
+    QStringList below = vela::kde::configFiles(kcminputrc);
+    below.removeFirst();
+    const std::optional<QString> configured =
+        vela::kde::read(below, QStringLiteral("Mouse"), QStringLiteral("cursorTheme"));
+    if (configured && vela::kde::usableCursorTheme(*configured)) {
+        return *configured;
+    }
+    const QString environment = qEnvironmentVariable("XCURSOR_THEME");
+    return vela::kde::usableCursorTheme(environment) ? environment : QStringLiteral("default");
+}
+
+} // namespace
 
 QString Preferences::cursorTheme() const
 {
@@ -943,22 +1123,48 @@ QString Preferences::cursorTheme() const
     return vela::kde::usableCursorTheme(environment) ? environment : QStringLiteral("default");
 }
 
+QString Preferences::cursorThemeChoice() const
+{
+    const QString chosen =
+        vela::kde::read(vela::kde::configPath(kcminputrc), QStringLiteral("Mouse"), QStringLiteral("cursorTheme"))
+            .value_or(QString());
+    return vela::kde::usableCursorTheme(chosen) ? chosen : QString();
+}
+
+QVariantList Preferences::cursorThemeChoices() const
+{
+    return themeChoices(
+        installedCursorThemes(), defaultCursorTheme(), cursorThemeChoice(), [](const InstalledTheme&) { return true; },
+        tr("System default (%1)"));
+}
+
 QStringList Preferences::cursorThemes() const
 {
-    QStringList themes = installedThemes(isCursorTheme);
-    const QString current = cursorTheme();
-    if (!current.isEmpty() && !themes.contains(current)) {
-        themes.prepend(current);
-    }
-    return themes;
+    return choiceValues(cursorThemeChoices());
 }
 
 void Preferences::setCursorTheme(const QString& theme)
 {
-    if (theme == cursorTheme() || !installedThemes(isCursorTheme).contains(theme)) {
+    if (theme == cursorThemeChoice()) {
         return;
     }
-    if (!saveKde(kcminputrc, { { QStringLiteral("Mouse"), QStringLiteral("cursorTheme"), theme } })) {
+    const bool installed = std::any_of(installedCursorThemes().cbegin(), installedCursorThemes().cend(),
+        [&](const InstalledTheme& t) { return t.dir == theme; });
+    if (!theme.isEmpty() && !installed) {
+        return;
+    }
+    const std::optional<QString> value = theme.isEmpty() ? std::nullopt : std::optional(theme);
+    QList<vela::kde::Entry> entries { { QStringLiteral("Mouse"), QStringLiteral("cursorTheme"), value } };
+    // The size the pointer has, one the new theme is drawn at: wlroots would
+    // show its nearest anyway, and KDE and the apps that draw their own
+    // should have the same.
+    const QList<int> sizes = cursorSizesOf(theme.isEmpty() ? defaultCursorTheme() : theme);
+    const int size = cursorSize();
+    if (!sizes.isEmpty() && !sizes.contains(size)) {
+        entries.append(
+            { QStringLiteral("Mouse"), QStringLiteral("cursorSize"), QString::number(nearestIn(sizes, size)) });
+    }
+    if (!saveKde(kcminputrc, entries)) {
         emit desktopThemesChanged();
         return;
     }
@@ -985,29 +1191,29 @@ int Preferences::cursorSize() const
                                                                                             : VELA_CURSOR_SIZE_DEFAULT;
 }
 
+QList<int> Preferences::cursorSizesOf(const QString& theme) const
+{
+    const auto cached = m_cursorSizeCache.constFind(theme);
+    if (cached != m_cursorSizeCache.cend()) {
+        return *cached;
+    }
+    const QList<int> sizes = cursorThemeSizes(theme);
+    m_cursorSizeCache.insert(theme, sizes);
+    return sizes;
+}
+
 QList<int> Preferences::cursorSizes() const
 {
     // The sizes the theme is drawn at: wlroots shows the nearest one as it
     // is, so these are the sizes the pointer can really have.
-    return cursorThemeSizes(cursorTheme());
+    return cursorSizesOf(cursorTheme());
 }
 
 int Preferences::nearestCursorSize(int size) const
 {
     size = std::clamp(size, VELA_CURSOR_SIZE_MIN, VELA_CURSOR_SIZE_MAX);
     const QList<int> sizes = cursorSizes();
-    if (sizes.isEmpty()) {
-        return size; // the theme's sizes can't be read: any
-    }
-    // Halfway between two, the smaller, as wlroots chooses in a theme that
-    // lists its sizes from the smallest.
-    int nearest = sizes.constFirst();
-    for (const int candidate : sizes) {
-        if (std::abs(candidate - size) < std::abs(nearest - size)) {
-            nearest = candidate;
-        }
-    }
-    return nearest;
+    return sizes.isEmpty() ? size : nearestIn(sizes, size); // unreadable sizes: any
 }
 
 int Preferences::steppedCursorSize(int from, int direction) const

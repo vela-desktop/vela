@@ -14,7 +14,64 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QFont>
+#include <QGuiApplication>
+#include <QQuickItem>
+#include <QQuickWindow>
+#include <QSet>
 #include <QSettings>
+
+namespace {
+
+// Every text in `from`, the old system font, now in `to`: a Qt Quick text
+// keeps the font it was made with, so a new application font alone shows
+// only in what is made afterwards. Only the family changes (the size each
+// text binds stays its own), and a text with another family (a monospace
+// one) keeps it.
+void refamily(QObject* object, const QString& from, const QString& to)
+{
+    const QVariant value = object->property("font");
+    if (value.typeId() != QMetaType::QFont) {
+        return;
+    }
+    QFont font = value.value<QFont>();
+    if (font.family() == from) {
+        font.setFamily(to);
+        object->setProperty("font", font);
+    }
+}
+
+void refamilyWindows(const QString& from, const QString& to)
+{
+    QSet<QObject*> done;
+    for (QWindow* window : QGuiApplication::allWindows()) {
+        auto* quick = qobject_cast<QQuickWindow*>(window);
+        if (!quick) {
+            continue;
+        }
+        // What is shown (the visual tree), and what is made but not shown
+        // now (a closed popup's items, owned by the window).
+        QList<QQuickItem*> pending { quick->contentItem() };
+        pending += quick->findChildren<QQuickItem*>();
+        while (!pending.isEmpty()) {
+            QQuickItem* item = pending.takeLast();
+            if (!item || done.contains(item)) {
+                continue;
+            }
+            done.insert(item);
+            refamily(item, from, to);
+            pending += item->childItems();
+        }
+        for (QObject* object : quick->findChildren<QObject*>()) {
+            if (!done.contains(object) && !qobject_cast<QQuickItem*>(object)) {
+                done.insert(object);
+                refamily(object, from, to); // a Popup's own font
+            }
+        }
+    }
+}
+
+} // namespace
 
 Appearance::Appearance(QObject* parent, Mode mode)
     : QObject(parent)
@@ -107,8 +164,32 @@ QColor Appearance::schemeSource(bool light) const
     return vela::accent::schemeSource(m_theme, light, m_accentSource, m_chosenAccent, m_wallpaperColor);
 }
 
+void Appearance::applySystemFont()
+{
+    // [General] font in kdeglobals (Settings', KDE's, a Global Theme's):
+    // Vela's apps take it as KDE's platform plugin would, also without it
+    // (docs/system-appearance.md §4). Without one, the platform's stays.
+    const std::optional<QString> value =
+        vela::kde::readConfig(QStringLiteral("kdeglobals"), QStringLiteral("General"), QStringLiteral("font"));
+    QFont font;
+    if (!value || *value == m_systemFont || !font.fromString(*value)) {
+        return;
+    }
+    m_systemFont = *value;
+    const QString before = QGuiApplication::font().family();
+    // The family only: Vela's sizes are its theme's.
+    QFont application = QGuiApplication::font();
+    application.setFamily(font.family());
+    application.setStyleName(QString());
+    QGuiApplication::setFont(application);
+    if (before != font.family()) {
+        refamilyWindows(before, font.family());
+    }
+}
+
 void Appearance::reload()
 {
+    applySystemFont();
     QSettings shell(QStringLiteral("Vela"), QStringLiteral("vela-shell"));
     shell.sync();
     // Apart from the look: it changes nothing else.

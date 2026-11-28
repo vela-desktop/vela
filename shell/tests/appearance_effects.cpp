@@ -13,10 +13,13 @@
 #include "wallpapercolor.h"
 
 #include <QDir>
+#include <QFontDatabase>
 #include <QFile>
 #include <QGuiApplication>
 #include <QIcon>
 #include <QImage>
+#include <QQmlApplicationEngine>
+#include <QQuickWindow>
 #include <QSaveFile>
 #include <QScopeGuard>
 #include <QSettings>
@@ -499,6 +502,103 @@ private slots:
         QVERIFY(appearance.iconMode() != mode);
         QTest::qWait(400);
         QCOMPARE(revised.count(), 1);
+    }
+
+    // The system font in kdeglobals, without KDE's platform plugin: the
+    // application's font, and every open window's texts in the old family
+    // take the new one at once, their sizes still bound; a text in another
+    // family keeps it.
+    void followsTheSystemFont()
+    {
+        const QString kdeglobals = qEnvironmentVariable("XDG_CONFIG_HOME") + QStringLiteral("/kdeglobals");
+        const QFont original = QGuiApplication::font();
+        const auto restore = qScopeGuard([&] {
+            QFile::remove(kdeglobals);
+            QGuiApplication::setFont(original);
+        });
+        QStringList families = QFontDatabase::families();
+        families.removeAll(original.family());
+        if (families.size() < 2) QSKIP("Three font families are needed.");
+        const QString chosen = families[0];
+        const QString other = families[1];
+        QFile::remove(kdeglobals);
+        QVERIFY(QDir().mkpath(qEnvironmentVariable("XDG_CONFIG_HOME")));
+        Appearance appearance;
+        appearance.watch();
+        QQmlApplicationEngine engine;
+        engine.loadData(QByteArray("import QtQuick\nWindow {\n"
+                                   "    property int size: 13\n"
+                                   "    property alias text: text\n"
+                                   "    property alias own: own\n"
+                                   "    Text { id: text; text: \"x\"; font.pixelSize: size }\n"
+                                   "    Text { id: own; text: \"y\"; font.family: \"")
+            + other.toUtf8() + "\" }\n}\n");
+        QCOMPARE(engine.rootObjects().size(), 1);
+        QObject* window = engine.rootObjects().constFirst();
+        const auto fontOf = [&](const char* name) {
+            return window->property(name).value<QObject*>()->property("font").value<QFont>();
+        };
+        QCOMPARE(fontOf("text").family(), original.family());
+
+        QSaveFile file(kdeglobals);
+        const QByteArray font = QFont(chosen, 10).toString().toUtf8();
+        QVERIFY(file.open(QIODevice::WriteOnly) && file.write("[General]\nfont=" + font + "\n") > 0 && file.commit());
+        QTRY_COMPARE(QGuiApplication::font().family(), chosen);
+        QCOMPARE(fontOf("text").family(), chosen);
+        QCOMPARE(fontOf("text").pixelSize(), 13);
+        QCOMPARE(fontOf("own").family(), other);
+        // Its size still follows its binding, in the new family.
+        window->setProperty("size", 20);
+        QCOMPARE(fontOf("text").pixelSize(), 20);
+        QCOMPARE(fontOf("text").family(), chosen);
+        // Vela's sizes are its theme's: only the family is the system's.
+        QCOMPARE(QGuiApplication::font().pointSizeF(), original.pointSizeF());
+    }
+
+    // No icon theme chosen: the platform's, whatever variant Vela shows for
+    // the mode. A mode switch, then any other change (each reloads), never
+    // looks like a new icon theme, so the icons aren't loaded again for it.
+    void withoutAChosenIconThemeNothingReloads()
+    {
+        const QString kdeglobals = qEnvironmentVariable("XDG_CONFIG_HOME") + QStringLiteral("/kdeglobals");
+        QFile::remove(kdeglobals);
+        const QString platformIcons = QIcon::themeName();
+        const auto restore = qScopeGuard([&] {
+            QIcon::setThemeName(platformIcons);
+            QSettings shell(QStringLiteral("Vela"), QStringLiteral("vela-shell"));
+            shell.remove(QStringLiteral("appearance/appTheme"));
+            shell.remove(QStringLiteral("test/unrelated"));
+            shell.sync();
+        });
+        for (const QString& theme : { QStringLiteral("vela-platform"), QStringLiteral("vela-platform-dark") }) {
+            const QString dir = qEnvironmentVariable("XDG_DATA_HOME") + QStringLiteral("/icons/") + theme;
+            QVERIFY(QDir().mkpath(dir));
+            QFile index(dir + QStringLiteral("/index.theme"));
+            QVERIFY(index.open(QIODevice::WriteOnly));
+            QVERIFY(index.write("[Icon Theme]\nName=Test\nDirectories=\n") > 0);
+        }
+        QIcon::setThemeName(QStringLiteral("vela-platform"));
+        const auto setShell = [](const QString& key, const QVariant& value) {
+            QSettings shell(QStringLiteral("Vela"), QStringLiteral("vela-shell"));
+            shell.setValue(key, value);
+            shell.sync();
+        };
+        setShell(QStringLiteral("appearance/appTheme"), QStringLiteral("dark"));
+        Appearance appearance;
+        appearance.watch();
+        QCOMPARE(QIcon::themeName(), QStringLiteral("vela-platform-dark"));
+        QSignalSpy revised(&appearance, &Appearance::iconRevisionChanged);
+        QSignalSpy modeChanged(&appearance, &Appearance::iconModeChanged);
+        setShell(QStringLiteral("appearance/appTheme"), QStringLiteral("light"));
+        QTRY_COMPARE(modeChanged.count(), 1);
+        QCOMPARE(QIcon::themeName(), QStringLiteral("vela-platform"));
+        setShell(QStringLiteral("test/unrelated"), 1);
+        QTest::qWait(600);
+        setShell(QStringLiteral("appearance/appTheme"), QStringLiteral("dark"));
+        QTRY_COMPARE(modeChanged.count(), 2);
+        setShell(QStringLiteral("test/unrelated"), 2);
+        QTest::qWait(600);
+        QCOMPARE(revised.count(), 0);
     }
 };
 

@@ -9,6 +9,7 @@
 
 #include <QColor>
 #include <QFileSystemWatcher>
+#include <QHash>
 #include <QTimer>
 #include <QObject>
 #include <QStringList>
@@ -46,10 +47,16 @@ class Preferences : public QObject {
     Q_PROPERTY(bool light READ light NOTIFY appThemeChanged)
     Q_PROPERTY(QString systemFont READ systemFont WRITE setSystemFont NOTIFY desktopThemesChanged)
     Q_PROPERTY(QStringList systemFonts READ systemFonts NOTIFY desktopThemesChanged)
-    Q_PROPERTY(QString iconTheme READ iconTheme WRITE setIconTheme NOTIFY desktopThemesChanged)
-    Q_PROPERTY(QStringList iconThemes READ iconThemes NOTIFY desktopThemesChanged)
-    Q_PROPERTY(QString cursorTheme READ cursorTheme WRITE setCursorTheme NOTIFY desktopThemesChanged)
-    Q_PROPERTY(QStringList cursorThemes READ cursorThemes NOTIFY desktopThemesChanged)
+    // The icon and cursor themes in use (a Global Theme's or the system's
+    // when the user chose none), the user's own choice ("": the system's
+    // default, which removes it), and the list to choose from: { text, value }
+    // entries, "System default (…)" first, each theme by its name.
+    Q_PROPERTY(QString iconTheme READ iconTheme NOTIFY desktopThemesChanged)
+    Q_PROPERTY(QString iconThemeChoice READ iconThemeChoice WRITE setIconTheme NOTIFY desktopThemesChanged)
+    Q_PROPERTY(QVariantList iconThemeChoices READ iconThemeChoices NOTIFY desktopThemesChanged)
+    Q_PROPERTY(QString cursorTheme READ cursorTheme NOTIFY desktopThemesChanged)
+    Q_PROPERTY(QString cursorThemeChoice READ cursorThemeChoice WRITE setCursorTheme NOTIFY desktopThemesChanged)
+    Q_PROPERTY(QVariantList cursorThemeChoices READ cursorThemeChoices NOTIFY desktopThemesChanged)
     // [Mouse] cursorSize in kcminputrc, logical pixels; the sizes the theme
     // is drawn at (empty when they can't be read). Written sizes are always
     // one of them (nearestCursorSize()).
@@ -223,9 +230,15 @@ public:
     QStringList systemFonts() const;
     void setSystemFont(const QString& family);
     QString iconTheme() const;
+    QString iconThemeChoice() const;
+    QVariantList iconThemeChoices() const;
+    // The themes offered (their directory names), without "".
     QStringList iconThemes() const;
+    // "" goes back to the system's default.
     void setIconTheme(const QString& theme);
     QString cursorTheme() const;
+    QString cursorThemeChoice() const;
+    QVariantList cursorThemeChoices() const;
     QStringList cursorThemes() const;
     int cursorSize() const;
     QList<int> cursorSizes() const;
@@ -234,7 +247,12 @@ public:
     // and the next one up or down from `from`: the size field's steps.
     Q_INVOKABLE int nearestCursorSize(int size) const;
     Q_INVOKABLE int steppedCursorSize(int from, int direction) const;
+    // "" goes back to the system's default. The size moves to the new
+    // theme's nearest when the theme isn't drawn at it.
     void setCursorTheme(const QString& theme);
+    // The installed fonts and themes looked for again (the Themes page asks
+    // when it opens): they are read once, not at every look.
+    Q_INVOKABLE void refreshDesktopThemes();
 
     QString taskbarAlignment() const { return m_taskbarAlignment; }
     void setTaskbarAlignment(const QString& alignment);
@@ -515,6 +533,20 @@ private:
     bool m_shellSaveFailed = false;
     bool m_compositorSaveFailed = false;
     QString m_kdeSaveFailed; // kdeglobals or kcminputrc, when its last write failed
+    // The installed fonts and themes, read once (refreshDesktopThemes()).
+    struct InstalledTheme {
+        QString dir; // the directory's name: what is written
+        QString name; // index.theme's Name, else the directory's
+        bool hidden = false; // Hidden=true: a fallback, not offered unless chosen
+    };
+    static QList<InstalledTheme> scanThemes(const std::function<bool(const QString&)>& accept);
+    const QList<InstalledTheme>& installedIconThemes() const;
+    const QList<InstalledTheme>& installedCursorThemes() const;
+    QList<int> cursorSizesOf(const QString& theme) const;
+    mutable std::optional<QList<InstalledTheme>> m_iconThemeCache;
+    mutable std::optional<QList<InstalledTheme>> m_cursorThemeCache;
+    mutable std::optional<QStringList> m_fontCache;
+    mutable QHash<QString, QList<int>> m_cursorSizeCache;
     bool m_restoredFromFile = false;
     bool m_reportingSaveFailure = false;
 
