@@ -185,6 +185,7 @@ class Environment:
     proc: Path = dataclasses.field(default_factory=lambda: Path("/proc"))
     sys: Path = dataclasses.field(default_factory=lambda: Path("/sys"))
     etc: Path = dataclasses.field(default_factory=lambda: Path("/etc"))
+    share: Path = dataclasses.field(default_factory=lambda: Path("/usr/share"))
     home: Path = dataclasses.field(default_factory=Path.home)
     env: dict = dataclasses.field(default_factory=lambda: dict(os.environ))
     uid: int = dataclasses.field(default_factory=os.getuid)
@@ -348,6 +349,8 @@ class Report:
             return self.markdown()
         if name == "manifest.json":
             return json.dumps(self.manifest(), indent=2)
+        if name == "issue.md":
+            return self.issue()
         item = self.artifacts[name]
         if item["kind"] != "text":
             return ("Binary attachment. Automatic text redaction does not apply.\n"
@@ -402,6 +405,75 @@ class Report:
                  "Nothing was uploaded. See manifest.json for provenance and limitations.", ""]
         return self.redactor.text("\n".join(text))
 
+    def staged_text(self, name, limit=TEXT_LIMIT):
+        """A staged (already redacted) text file, or "" when it isn't there."""
+        if name not in self.artifacts or self.artifacts[name]["kind"] != "text":
+            return ""
+        with self._open_artifact(name) as stream:
+            return stream.read(limit).decode("utf-8", errors="replace")
+
+    def issue(self):
+        """The bug template's fields (.github/ISSUE_TEMPLATE/bug_report.yml), filled
+        from the description and the collected evidence, to paste in a new issue.
+        Only what the report already holds: nothing is collected for it."""
+        description = self.description
+
+        def answer(*keys):
+            text = "\n\n".join(str(description[key]).strip() for key in keys if str(description.get(key) or "").strip())
+            return text or "_Not described._"
+
+        packages = self.staged_text("system/packages.txt")
+        vela = next((line for line in packages.splitlines() if re.match(r"vela(?:-git)?\b", line)), "")
+        build = self.build or {}
+        version = vela or (f"vela-report {build['version']}" + (f" ({build['source_commit']})"
+                           if build.get("source_commit") else "") if build.get("version") else "Unknown")
+
+        platform = []
+        release = dict(re.findall(r'^(\w+)="?([^"\n]*)"?$', self.staged_text("system/os-release.txt"), re.M))
+        if release.get("PRETTY_NAME"):
+            platform.append(f"- Distribution: {release['PRETTY_NAME']}")
+        try:
+            runtime = json.loads(self.staged_text("system/runtime.json") or "{}")
+        except ValueError:
+            runtime = {}
+        if runtime.get("kernel"):
+            platform.append(f"- Kernel: {runtime['kernel']} ({runtime.get('architecture', 'unknown')})")
+        vulkan = self.staged_text("system/vulkan-summary.txt")
+        devices = re.findall(r"deviceName\s*=\s*(.+)", vulkan)
+        drivers = re.findall(r"driverInfo\s*=\s*(.+)", vulkan)
+        for index, device in enumerate(devices):
+            driver = drivers[index].strip() if index < len(drivers) else ""
+            platform.append(f"- GPU: {device.strip()}" + (f", {driver}" if driver else ""))
+        if not devices:
+            for line in self.staged_text("system/pci-graphics.txt").splitlines():
+                if re.search(r"VGA compatible|3D controller|Display controller", line):
+                    platform.append("- GPU: " + line.split(": ", 1)[-1].strip())
+        try:
+            state = json.loads(self.staged_text("session/runtime-state.json") or "{}").get("state", {})
+        except ValueError:
+            state = {}
+        for output in state.get("outputs", []):
+            mode = (f"{output.get('modeWidth')}x{output.get('modeHeight')}" if output.get("modeWidth")
+                    else f"{output.get('w')}x{output.get('h')}")
+            refresh = output.get("refreshMhz")
+            platform.append(f"- Display {output.get('name')}: {mode}" + (f"@{refresh / 1000:g}" if refresh else "")
+                            + f", scale {output.get('scale')}" + (", adaptive sync" if output.get("adaptiveSync") else ""))
+        if runtime.get("reporting_desktop"):
+            platform.append(f"- Reported from: {runtime['reporting_desktop']} "
+                            f"({runtime.get('reporting_session_type', 'unknown')} session)")
+        if not platform:
+            platform.append("_Not collected._")
+
+        text = ["### What happened?", "", answer("title", "what_happened"), "",
+                "Expected: " + (str(description.get("expected") or "").strip() or "not described."), "",
+                "### Steps to reproduce", "", answer("steps"), "",
+                "### Vela commit or package version", "", version, "",
+                "### Hardware and software", "", *platform, "",
+                "### Logs and evidence (review before sharing)", "",
+                f"Created with vela-report (report {self.id}): {len(self.artifacts)} files, "
+                f"see report.md in the archive. Attach the archive only after reviewing it.", ""]
+        return self.redactor.text("\n".join(text))
+
     def summary(self):
         return {"report_id": self.id, "results": self.redactor.value(self.results),
                 "artifacts": self.redactor.value(self.artifacts),
@@ -418,6 +490,7 @@ class Report:
                 with zipfile.ZipFile(stream, "w", compression=zipfile.ZIP_DEFLATED) as archive:
                     archive.writestr("report.md", self.markdown())
                     archive.writestr("manifest.json", json.dumps(self.manifest(), indent=2) + "\n")
+                    archive.writestr("issue.md", self.issue())
                     for name in self.artifacts:
                         with self._open_artifact(name) as source, archive.open(name, "w") as target:
                             shutil.copyfileobj(source, target)

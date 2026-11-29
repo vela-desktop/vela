@@ -22,6 +22,6 @@ with tempfile.TemporaryDirectory() as directory:
         manifest = json.loads(archive.read("manifest.json"))
         assert manifest["description"]["title"] == "GUI smoke test"
         assert not manifest["artifacts"]
-        assert set(archive.namelist()) == {"report.md", "manifest.json"}
+        assert set(archive.namelist()) == {"report.md", "manifest.json", "issue.md"}
     assert output.stat().st_mode & 0o777 == 0o600
 print("GUI review/export smoke check passed.")

@@ -3,6 +3,7 @@
 
 import argparse
 import contextlib
+import dataclasses
 import datetime as dt
 import hashlib
 import io
@@ -10,6 +11,7 @@ import json
 import os
 from pathlib import Path
 import pty
+import re
 import select
 import stat
 import subprocess
@@ -106,7 +108,7 @@ class ReportingTests(unittest.TestCase):
         self.report.remove_collection("logs")
         self.assertFalse((self.report.directory / "logs/a.txt").exists())
         with self.export() as archive:
-            self.assertEqual(set(archive.namelist()), {"report.md", "manifest.json"})
+            self.assertEqual(set(archive.namelist()), {"report.md", "manifest.json", "issue.md"})
             data = b"".join(archive.read(name) for name in archive.namelist())
             self.assertNotIn(b"unique-", data)
             self.assertNotIn(b"also-excluded", data)
@@ -398,6 +400,186 @@ class ReportingTests(unittest.TestCase):
         self.assertIn("fe80::1", text)
         # Exported copies are redacted again: tokens stay as they are.
         self.assertEqual(redactor.text(text), text)
+
+    def test_categories_propose_their_collections_and_never_sensitive_ones(self):
+        self.assertLessEqual({"graphics", "runtime", "displays"}, collectors.recommended("Display"))
+        self.assertIn("audio", collectors.recommended("Audio"))
+        self.assertLessEqual({"bluetooth", "kernel_journal"}, collectors.recommended("Bluetooth"))
+        self.assertLessEqual({"screen_sharing", "audio", "runtime"}, collectors.recommended("Screen sharing"))
+        self.assertIn("updates", collectors.recommended("Installation/update"))
+        for category in collectors.CATEGORIES:
+            self.assertFalse(collectors.recommended(category) & (collectors.SENSITIVE | {"brightness"}), category)
+        sensitive = {c["id"] for c in discover(self.environment)["collections"] if c["sensitive"]}
+        self.assertEqual(sensitive, {"vendor", "backtraces"})
+        # The graphical frontend lists the same categories, in the same order.
+        gui = (Path(__file__).resolve().parents[1] / "gui" / "main.cpp").read_text()
+        listed = re.search(r"category->addItems\(\{(.*?)\}\);", gui, re.S)[1]
+        self.assertEqual(re.findall(r'"([^"]+)"', listed), collectors.CATEGORIES)
+
+    def test_displays_from_the_kernel_without_serial_numbers(self):
+        drm = self.root / "sys" / "class" / "drm"
+        connector = drm / "card1-DP-3"
+        connector.mkdir(parents=True)
+        (drm / "card1").mkdir()  # the card itself is not a connector
+        (connector / "status").write_text("connected\n")
+        (connector / "enabled").write_text("enabled\n")
+        (connector / "modes").write_text("2560x1440\n1920x1080\n")
+        edid = bytearray(128)
+        edid[0:8] = b"\x00\xff\xff\xff\xff\xff\xff\x00"
+        edid[8:10] = (((ord("X") - 64) << 10) | ((ord("M") - 64) << 5) | (ord("I") - 64)).to_bytes(2, "big")
+        edid[10:12] = (0x3FA7).to_bytes(2, "little")
+        edid[12:16] = b"\x12\x34\x56\x78"  # the serial number
+        edid[17] = 33
+        edid[54:72] = b"\x00\x00\x00\xfc\x00" + b"Mi Monitor\n   "
+        edid[72:90] = b"\x00\x00\x00\xff\x00" + b"SERIAL123456\n"
+        (connector / "edid").write_bytes(bytes(edid))
+        environment = dataclasses.replace(self.environment, sys=self.root / "sys")
+        report = Report(environment)
+        self.addCleanup(report.close)
+        self.assertEqual(Collector(report).displays().status, "collected")
+        exported = json.loads(report.preview("system/displays.json"))
+        monitor = exported["connectors"][0]
+        self.assertEqual((monitor["name"], monitor["status"], monitor["modes"]), ("DP-3", "connected",
+                                                                                  ["2560x1440", "1920x1080"]))
+        self.assertEqual(monitor["monitor"], {"make": "XMI", "product": "3fa7", "year": 2023, "name": "Mi Monitor"})
+        self.assertNotIn("SERIAL", json.dumps(exported))
+        self.assertNotIn("305419896", json.dumps(exported))
+        self.assertEqual(len(exported["connectors"]), 1)
+
+    def test_audio_keeps_devices_when_the_journal_window_is_unknown(self):
+        calls = []
+
+        def runner(args, **kwargs):
+            calls.append(args)
+            return Result("collected", "Audio\n ├─ Sinks:\n │  *   47. Speakers [vol: 0.40]\n")
+
+        self.report.context = {"boot": "auto"}  # no log, no time: no journal window
+        result = Collector(self.report, runner).audio()
+        self.assertEqual(calls, [["wpctl", "status"]])
+        self.assertEqual(result.status, "partial")
+        self.assertIn("Speakers", self.report.preview("system/wpctl-status.txt"))
+
+    def test_bluetooth_device_addresses_become_tokens(self):
+        outputs = {"show": "Controller AA:BB:CC:DD:EE:01 (public)\n\tPowered: yes\n",
+                   "devices": "Device 11:22:33:44:55:66 Headphones\n", "list": "0: hci0: Bluetooth\n\tSoft blocked: no\n"}
+
+        def runner(args, **kwargs):
+            return Result("collected", outputs.get(args[-1], "journal 11:22:33:44:55:66 connected\n"))
+
+        self.report.context = {"boot": "a" * 32, "incident_time": "2026-10-08T13:20:00+02:00"}
+        self.assertEqual(Collector(self.report, runner).bluetooth().status, "collected")
+        devices = self.report.preview("system/bluetooth-devices.txt")
+        journal = self.report.preview("logs/bluetooth-journal.txt")
+        self.assertNotIn("11:22:33", devices + journal)
+        self.assertIn("Headphones", devices)
+        # The same device is the same token in every file.
+        token = re.search(r"<mac-\d+>", devices)[0]
+        self.assertIn(token, journal)
+        self.assertIn("Soft blocked: no", self.report.preview("system/rfkill.txt"))
+
+    def test_screen_sharing_names_apps_and_outputs_never_windows(self):
+        state = {"clients": [{"pid": 4242, "binary": "xdg-desktop-portal-vela", "app_id": "org.chromium.Chromium",
+                              "window": "toplevel-7", "portal": True, "title": "private call",
+                              "targets": [{"type": "output", "name": "DP-3", "make": "XMI", "model": "Mi Monitor",
+                                           "description": "XMI Mi Monitor (DP-3)"},
+                                          {"type": "window", "id": "toplevel-9", "title": "secret document"}]}]}
+        connection = unittest.mock.MagicMock()
+        connection.__enter__.return_value = connection
+        connection.recv.return_value = (json.dumps(state) + "\n").encode()
+        info = argparse.Namespace(st_mode=stat.S_IFSOCK, st_uid=os.getuid())
+        share = self.root / "share"
+        (share / "xdg-desktop-portal" / "portals").mkdir(parents=True)
+        (share / "xdg-desktop-portal" / "portals" / "vela.portal").write_text("[portal]\n")
+        (share / "xdg-desktop-portal" / "vela-portals.conf").write_text("[preferred]\ndefault=vela;gtk\n")
+        environment = dataclasses.replace(self.environment, share=share)
+        report = Report(environment)
+        self.addCleanup(report.close)
+        report.context = {"socket": "/fixture/socket", "boot": "auto"}
+        with patch("vela_report.collectors.Path.lstat", return_value=info), \
+                patch("vela_report.collectors.socket.socket", return_value=connection):
+            Collector(report, lambda *a, **k: Result("collected", "")).screen_sharing()
+        connection.sendall.assert_called_once_with(b"watch capture\n")
+        exported = report.preview("session/capture-state.json")
+        self.assertIn("org.chromium.Chromium", exported)
+        self.assertIn("Mi Monitor", exported)
+        for private in ("private call", "secret document", "toplevel-", "4242"):
+            self.assertNotIn(private, exported)
+        self.assertIn("vela.portal", report.preview("system/portals.json"))
+        self.assertIn("default=vela;gtk", report.preview("config/portals-system-vela-portals.conf"))
+
+    def test_updates_state_is_collected_from_the_account(self):
+        state = self.home / ".local" / "state" / "vela-update"
+        state.mkdir(parents=True)
+        (state / "check.json").write_text('{"status": "error", "error": {"code": "network"}}\n')
+        self.assertEqual(Collector(self.report).updates().status, "collected")
+        self.assertIn('"network"', self.report.preview("updates/check.json"))
+        empty = Report(dataclasses.replace(self.environment, home=self.root / "nobody"))
+        self.addCleanup(empty.close)
+        self.assertEqual(Collector(empty).updates().status, "unavailable")
+
+    def test_backtraces_keep_the_stack_and_drop_what_identifies_the_machine(self):
+        info = ("           PID: 4242 (vela-shell)\n"
+                "        Signal: 11 (SEGV)\n"
+                "  Command Line: /usr/bin/vela-shell --secret-argument\n"
+                "    Executable: /usr/bin/vela-shell\n"
+                " Control Group: /user.slice/private.scope\n"
+                "    Machine ID: f14b6ea3462b450daf0bfe55d777c6d7\n"
+                "      Hostname: private-host-name\n"
+                "       Storage: /var/lib/systemd/coredump/core.vela-shell.zst (present)\n"
+                "       Message: Process 4242 (vela-shell) of user 1000 dumped core.\n"
+                "                \n"
+                "                Stack trace of thread 4242:\n"
+                "                #0  0x00007f83558b61b2 vela_crash (vela-shell + 0x1234)\n")
+        calls = []
+
+        def runner(args, **kwargs):
+            calls.append(args)
+            return Result("collected", info)
+
+        self.report.context = {"boot": "a" * 32}
+        self.assertEqual(Collector(self.report, runner).backtraces().status, "collected")
+        self.assertIn("info", calls[0])
+        self.assertNotIn("dump", calls[0])
+        self.assertEqual(calls[0][calls[0].index("-n") + 1], "5")
+        self.assertIn("_BOOT_ID=" + "a" * 32, calls[0])
+        text = self.report.preview("crashes/backtraces.txt")
+        self.assertIn("#0  0x00007f83558b61b2 vela_crash (vela-shell + 0x1234)", text)
+        self.assertIn("Signal: 11 (SEGV)", text)
+        for private in ("secret-argument", "private.scope", "f14b6ea3", "private-host-name", "core.vela-shell"):
+            self.assertNotIn(private, text)
+
+    def test_issue_text_fills_the_bug_template_from_the_report(self):
+        self.report.description = {"title": "Panel flickers", "what_happened": "The taskbar flickers.",
+                                   "expected": "A steady taskbar.", "steps": "1. Open Firefox"}
+        self.report.add_text("version", "system/packages.txt", "vela 0.2.0-1\nqt6-base 6.12.1-1\n")
+        self.report.add_text("system", "system/os-release.txt", 'NAME="Fixture"\nPRETTY_NAME="Fixture Linux"\n')
+        self.report.add_json("system", "system/runtime.json", {"kernel": "7.3.6", "architecture": "x86_64",
+                                                               "reporting_desktop": "Vela"})
+        self.report.add_text("graphics", "system/vulkan-summary.txt",
+                             "GPU0:\n\tdeviceName         = AMD Radeon RX 9070 XT\n\tdriverInfo         = Mesa 26.3.1\n")
+        self.report.add_json("runtime", "session/runtime-state.json", {"state": {"outputs": [
+            {"name": "DP-3", "modeWidth": 2560, "modeHeight": 1440, "refreshMhz": 179952, "scale": 1.25,
+             "adaptiveSync": True}]}})
+        text = self.report.preview("issue.md")
+        for expected in ("### What happened?", "The taskbar flickers.", "Expected: A steady taskbar.",
+                         "### Steps to reproduce", "1. Open Firefox", "### Vela commit or package version",
+                         "vela 0.2.0-1", "Fixture Linux", "7.3.6", "AMD Radeon RX 9070 XT, Mesa 26.3.1",
+                         "DP-3: 2560x1440@179.952, scale 1.25, adaptive sync", self.report.id):
+            self.assertIn(expected, text)
+        # In the archive too, redacted like everything else.
+        self.report.description["steps"] = f"open {self.home}/private.txt"
+        with self.export() as archive:
+            issue = archive.read("issue.md").decode()
+        self.assertIn("<home>/private.txt", issue)
+        self.assertNotIn(str(self.home), issue)
+
+    def test_issue_text_without_evidence_says_so(self):
+        report = Report(self.environment, {"version": "0.2.0", "source_commit": "abc123"})
+        self.addCleanup(report.close)
+        text = report.issue()
+        self.assertIn("vela-report 0.2.0 (abc123)", text)
+        self.assertIn("_Not collected._", text)
+        self.assertIn("_Not described._", text)
 
     def test_discovery_distinguishes_supervisor_and_retained_sessions(self):
         self.fake_process(pid=123)
@@ -853,7 +1035,8 @@ class ReportingTests(unittest.TestCase):
     def test_cancel_plan_does_not_collect_and_cleans_staging(self):
         options = argparse.Namespace(description_file=None, state_dir=None, log=None,
                                      incident_time=None, boot="0", duration=60, output=None)
-        answers = ["test", "7", ".", ".", ".", "", "", "1", "no", "", "0", "no", "no"]
+        other = str(collectors.CATEGORIES.index("Other") + 1)
+        answers = ["test", other, ".", ".", ".", "", "", "1", "no", "", "0", "no", "no"]
         staged = self.report.directory
         with patch("vela_report.cli.Report", return_value=self.report), \
                 patch("builtins.input", side_effect=answers), contextlib.redirect_stdout(io.StringIO()), \
@@ -914,7 +1097,8 @@ class ReportingTests(unittest.TestCase):
                                    stdin=secondary, stdout=secondary, stderr=secondary, env=environment)
         os.close(secondary)
         # Explicitly customize and refuse every collection, then review and export.
-        answers = ["TTY incident", "7", ".", ".", ".", "", "", "1", "no", "", "0", "yes"]
+        answers = ["TTY incident", str(collectors.CATEGORIES.index("Other") + 1), ".", ".", ".", "", "", "1", "no",
+                   "", "0", "yes"]
         answers += ["no"] * (len(collectors.SPECS) - 1)  # vendor tool is unavailable
         answers += ["yes", "view 1", "export", "", "yes"]
         os.write(primary, ("\n".join(answers) + "\n").encode())

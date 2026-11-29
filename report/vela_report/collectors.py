@@ -15,7 +15,8 @@ import time
 
 from .core import LOG_LIMIT, Result, TEXT_LIMIT, read_regular, run_command, timestamp
 
-CATEGORIES = ["Crash", "Freeze", "Rendering", "Performance", "Input", "Installation/update", "Other"]
+CATEGORIES = ["Crash", "Freeze", "Rendering", "Performance", "Input", "Display", "Audio", "Bluetooth",
+              "Screen sharing", "Installation/update", "Other"]
 SPECS = [
     ("version", "Vela version", "Package versions and executable build IDs identify regressions and test builds.",
      "Executable paths and package information.", 10),
@@ -39,9 +40,34 @@ SPECS = [
      "Executable paths and identifiers; core memory is excluded.", 10),
     ("brightness", "Display brightness", "Each display's bus and one read of its brightness show why a slider is missing or wrong.",
      "Connector and monitor names, I2C bus numbers and the bytes of brightness replies. Only reads; nothing is sent to change the displays.", 15),
+    ("displays", "Connected displays", "Each connector's state, modes and monitor model, as the kernel sees them now, "
+     "help with missing, black or wrongly sized screens.",
+     "Monitor make, model and name; serial numbers are not read.", 2),
+    ("audio", "Audio devices and streams", "PipeWire and WirePlumber's devices, defaults and the apps playing sound, "
+     "with their journal, help with silence, wrong devices and crackling.",
+     "Device names and the names of apps playing sound; no media titles or recordings.", 10),
+    ("bluetooth", "Bluetooth adapter and devices", "The adapter's state, paired devices, rfkill blocks and the Bluetooth "
+     "service's journal help with pairing and connection failures.",
+     "Device names, which can include people's names; hardware addresses become tokens.", 10),
+    ("screen_sharing", "Screen sharing state", "Which apps capture which outputs or windows, the installed desktop "
+     "portals and their configuration help when sharing shows nothing or the wrong thing.",
+     "App identifiers and output names; no window titles or screen contents.", 5),
+    ("updates", "Vela updates", "The last update check and installation, with their channel and error, "
+     "help with failed updates.", "Package versions, the update source and error messages.", 2),
+    ("backtraces", "Crash stack traces", "The functions each thread ran when a Vela process crashed, as systemd-coredump "
+     "recorded them, can show where it failed.",
+     "Function and library names; command lines, host names and core memory are left out. "
+     "Excluded by default: review them before sharing.", 10),
     ("vendor", "Generate NVIDIA diagnostic report", "NVIDIA's tool provides driver-specific evidence for NVIDIA hardware.",
      "Sensitive, unredacted vendor archive; may need permissions. No automatic elevation.", 120),
 ]
+# Collections never proposed by a category: each needs its own choice.
+SENSITIVE = {"vendor", "backtraces"}
+# What a crash's `coredumpctl info` keeps: where and how it failed, never its
+# command line, host, machine or storage.
+BACKTRACE_FIELDS = {"PID", "TID", "Signal", "Timestamp", "Executable", "Boot ID", "Package", "Message"}
+CAPTURE_CLIENT_FIELDS = {"binary", "app_id", "portal"}
+CAPTURE_TARGET_FIELDS = {"type", "name", "make", "model"}
 PROGRAMS = {"vela-compositor", "vela-shell", "vela-files", "vela-settings", "vela-lock",
             "vela-polkit-agent", "vela-polkit-prompt", "vela-bluetooth", "vela-update-daemon",
             "vela-terminal", "Xwayland", "firefox"}
@@ -93,6 +119,18 @@ def recommended(category):
         result.add("resources")
     if category == "Input":
         result |= {"session_journal", "kernel_journal"}
+    # Not the brightness probe: it opens every display's bus, so it stays a
+    # choice of its own.
+    if category == "Display":
+        result |= {"graphics", "runtime", "displays"}
+    if category == "Audio":
+        result |= {"audio", "session_journal"}
+    if category == "Bluetooth":
+        result |= {"bluetooth", "session_journal", "kernel_journal"}
+    if category == "Screen sharing":
+        result |= {"runtime", "screen_sharing", "audio", "session_journal"}
+    if category == "Installation/update":
+        result.add("updates")
     return result
 
 
@@ -155,7 +193,7 @@ def discover(environment, state_dir=None):
                 pass
     return {"processes": sorted(processes, key=lambda p: p["pid"]), "logs": logs, "sockets": sockets,
             "collections": [{"id": k, "title": title, "help": help_text, "privacy": privacy,
-                             "seconds": seconds, "sensitive": k == "vendor"} for k, title, help_text, privacy, seconds in SPECS],
+                             "seconds": seconds, "sensitive": k in SENSITIVE} for k, title, help_text, privacy, seconds in SPECS],
             "categories": CATEGORIES, "default_state_dir": str(environment.state_dir()),
             "recommendations": {category: sorted(recommended(category)) for category in CATEGORIES},
             "vendor_available": bool(shutil.which("nvidia-bug-report.sh"))}
@@ -210,6 +248,35 @@ def query_brightness(path, uid):
     fields = {"name", "description", "mechanism", "state", "value", "pending", "refused", "max", "seq"}
     return {"outputs": [{key: value for key, value in output.items() if key in fields}
                         for output in state.get("outputs", [])]}
+
+
+def query_capture(path, uid):
+    """Who captures what, from the first line of "watch capture"."""
+    state = query(path, uid, "watch capture")
+    clients = []
+    for client in state.get("clients", []):
+        if not isinstance(client, dict):
+            continue
+        entry = {key: value for key, value in client.items() if key in CAPTURE_CLIENT_FIELDS}
+        entry["targets"] = [{key: value for key, value in target.items() if key in CAPTURE_TARGET_FIELDS}
+                            for target in client.get("targets", []) if isinstance(target, dict)]
+        clients.append(entry)
+    return {"clients": clients}
+
+
+def edid_identity(data):
+    """A monitor's make, product code, year and name from its EDID; never its serial."""
+    if len(data) < 128 or data[:8] != b"\x00\xff\xff\xff\xff\xff\xff\x00":
+        return None
+    packed = (data[8] << 8) | data[9]
+    make = "".join(chr(64 + ((packed >> shift) & 31)) for shift in (10, 5, 0))
+    identity = {"make": make if make.isalpha() else None,
+                "product": f"{data[10] | (data[11] << 8):04x}", "year": 1990 + data[17] if data[17] else None}
+    for offset in (54, 72, 90, 108):
+        block = data[offset:offset + 18]
+        if block[:3] == b"\x00\x00\x00" and block[3] == 0xFC:
+            identity["name"] = block[5:18].split(b"\n")[0].decode("ascii", "replace").strip()
+    return identity
 
 
 def resource_sample(environment, identity):
@@ -601,7 +668,8 @@ class Collector:
                                  ["journalctl", "-k", "--no-pager", "--reverse", "--output=short-iso-precise",
                                   *self.journal_args()])
 
-    def crashes(self):
+    def coredump_matches(self):
+        """The incident's window and matches for coredumpctl, or a Result saying why not."""
         args = self.journal_args()
         # coredumpctl has no --boot option: restrict matches by the selected boot when resolvable.
         boot = args[1]
@@ -618,13 +686,145 @@ class Collector:
                          and match.group(1) == index), "")
         if not re.fullmatch(r"[0-9a-fA-F]{32}", boot or ""):
             return Result("unavailable", reason="The selected boot could not be resolved. Select its explicit boot ID.")
+        return args[2:], ["_BOOT_ID=" + boot, "COREDUMP_UID=" + str(self.environment.uid),
+                          *["COREDUMP_COMM=" + p for p in CRASH_COMMS]]
+
+    def crashes(self):
+        matches = self.coredump_matches()
+        if isinstance(matches, Result):
+            return matches
+        window, filters = matches
         result = self.command_file("crashes", "crashes/metadata.txt",
-                    ["coredumpctl", "--no-pager", *args[2:], "list", "_BOOT_ID=" + boot,
-                     "COREDUMP_UID=" + str(self.environment.uid),
-                     *["COREDUMP_COMM=" + p for p in CRASH_COMMS]])
+                                   ["coredumpctl", "--no-pager", *window, "list", *filters])
         if result.returncode == 1 and result.output.strip() == "No coredumps found.":
             return Result("collected", result.output, "No coredumps in the selected incident boot/window.", 1)
         return result
+
+    def backtraces(self):
+        """The last five crashes' stack traces, without what identifies the machine or the command."""
+        matches = self.coredump_matches()
+        if isinstance(matches, Result):
+            return matches
+        window, filters = matches
+        args = ["coredumpctl", "--no-pager", "-n", "5", *window, "info", *filters]
+        result = self.run(args, timeout=30)
+        if result.returncode == 1 and "No coredumps found" in result.output:
+            return Result("collected", reason="No coredumps in the selected incident boot/window.")
+        kept, field = [], None
+        for line in result.output.splitlines():
+            header = re.match(r"^\s{0,16}([A-Z][A-Za-z ]{0,20}): ", line)
+            if header:
+                field = header[1]
+            elif line.strip() and not line.startswith(" " * 8):
+                field = None  # not part of a field coredumpctl wrote
+            if field in BACKTRACE_FIELDS or (not line.strip() and field == "Message"):
+                kept.append(line)
+            elif not line.strip():
+                kept.append("")
+        text = re.sub(r"\n{3,}", "\n\n", "\n".join(kept)).strip() + "\n"
+        if text.strip():
+            self.report.add_text("backtraces", "crashes/backtraces.txt", text, source="command: " + " ".join(args),
+                                 metadata={"captured_at": timestamp(), "returncode": result.returncode,
+                                           "fields": sorted(BACKTRACE_FIELDS), "status": result.status})
+        return Result(result.status, reason=result.reason)
+
+    def displays(self):
+        """The kernel's connectors now: not the incident's, which may have changed since."""
+        connectors = []
+        root = self.environment.sys / "class/drm"
+        try:
+            entries = sorted(path for path in root.iterdir() if re.fullmatch(r"card\d+-.+", path.name))
+        except OSError:
+            return Result("unavailable", reason="No DRM connectors are visible.")
+        for path in entries:
+            connector = {"name": path.name.split("-", 1)[1], "card": path.name.split("-", 1)[0]}
+            for field in ("status", "enabled", "dpms"):
+                try:
+                    connector[field] = (path / field).read_text().strip()
+                except OSError:
+                    pass
+            try:
+                # One line per refresh rate: each size once, in the kernel's order.
+                connector["modes"] = list(dict.fromkeys((path / "modes").read_text().split()))[:12]
+            except OSError:
+                pass
+            try:
+                connector["monitor"] = edid_identity((path / "edid").read_bytes()[:256])
+            except OSError:
+                pass
+            connectors.append(connector)
+        if not connectors:
+            return Result("unavailable", reason="No DRM connectors are visible.")
+        self.report.add_json("displays", "system/displays.json",
+                             {"scope": "kernel connectors at collection time, not the incident's",
+                              "connectors": connectors})
+        return Result("collected")
+
+    def journal_file(self, collection, name, args):
+        """A service's journal for the incident window; a missing window or boot is a partial result."""
+        try:
+            return self.command_file(collection, name, [*args, *self.journal_args()])
+        except IncidentBootUnavailable as error:
+            return Result("unavailable", reason=str(error))
+        except ValueError as error:
+            return Result("failed", reason=self.report.redactor.text(str(error)))
+
+    def audio(self):
+        results = [self.command_file("audio", "system/wpctl-status.txt", ["wpctl", "status"])]
+        results.append(self.journal_file("audio", "logs/audio-journal.txt",
+                                         ["journalctl", "--user", "--no-pager", "--reverse",
+                                          "--output=short-iso-precise", "-u", "pipewire.service",
+                                          "-u", "wireplumber.service", "-u", "pipewire-pulse.service"]))
+        return combine(results, "Some audio sources are unavailable.")
+
+    def bluetooth(self):
+        results = [self.command_file("bluetooth", "system/bluetooth-adapter.txt", ["bluetoothctl", "show"]),
+                   self.command_file("bluetooth", "system/bluetooth-devices.txt", ["bluetoothctl", "devices"]),
+                   self.command_file("bluetooth", "system/rfkill.txt", ["rfkill", "list"])]
+        results.append(self.journal_file("bluetooth", "logs/bluetooth-journal.txt",
+                                         ["journalctl", "--no-pager", "--reverse", "--output=short-iso-precise",
+                                          "-u", "bluetooth.service"]))
+        return combine(results, "Some Bluetooth sources are unavailable.")
+
+    def screen_sharing(self):
+        results = []
+        path = self.report.context.get("socket")
+        if path:
+            try:
+                self.report.add_json("screen_sharing", "session/capture-state.json",
+                                     {"scope": "live selected Vela instance at collection time",
+                                      "captured_at": timestamp(),
+                                      "state": query_capture(path, self.environment.uid)})
+                results.append(Result("collected"))
+            except (OSError, ValueError) as error:
+                results.append(Result("failed", reason=self.report.redactor.text(str(error))))
+        else:
+            results.append(Result("unavailable", reason="No live Vela command socket was selected."))
+        # Which portal backends exist and which one each interface uses.
+        portals = self.environment.share / "xdg-desktop-portal"
+        try:
+            installed = sorted(p.name for p in (portals / "portals").glob("*.portal"))
+            self.report.add_json("screen_sharing", "system/portals.json",
+                                 {"installed": installed, "captured_at": timestamp()})
+            results.append(Result("collected"))
+        except OSError:
+            results.append(Result("unavailable", reason="No desktop portals are installed."))
+        for directory, prefix in ((portals, "system"), (self.environment.xdg("XDG_CONFIG_HOME", ".config")
+                                                         / "xdg-desktop-portal", "user")):
+            for conf in sorted(directory.glob("*portals.conf")) if directory.is_dir() else []:
+                results.append(self.file("screen_sharing", conf, f"config/portals-{prefix}-{conf.name}"))
+        results.append(self.journal_file("screen_sharing", "logs/portal-journal.txt",
+                                         ["journalctl", "--user", "--no-pager", "--reverse",
+                                          "--output=short-iso-precise", "-u", "xdg-desktop-portal.service"]))
+        return combine(results, "Some screen sharing sources are unavailable.")
+
+    def updates(self):
+        state = self.environment.xdg("XDG_STATE_HOME", ".local/state") / "vela-update"
+        results = [self.file("updates", state / name, "updates/" + name)
+                   for name in ("check.json", "install.json", "run.json")]
+        if all(r.status == "unavailable" for r in results):
+            return Result("unavailable", reason="No update was checked or installed with this account.")
+        return Result("collected") if any(r.status == "collected" for r in results) else results[0]
 
     def resources(self, progress):
         identities = self.report.context.get("processes", [])

@@ -43,7 +43,7 @@ body:
     id: evidence
     attributes:
       label: Logs and evidence (review before sharing)
-      description: Use vela-report when possible. Remove usernames, paths, tokens and personal details from all shared files.
+      description: Use vela-report when possible; the issue.md in its archive (Copy issue text in its window) fills in this form. Remove usernames, paths, tokens and personal details from all shared files.
     validations:
       required: false
   - type: textarea

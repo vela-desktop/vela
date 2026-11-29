@@ -1,6 +1,7 @@
 # Vela Report
 
-> **Status:** Implemented. **Checked:** 17 November 2026, `d784004`.
+> **Status:** Implemented. **Checked:** 29 November 2026, headless; the post-crash
+> notification and the new collections are still to be tried in a real session.
 >
 > **Remaining:** nothing; the current implementation's boundaries are recorded below.
 
@@ -63,7 +64,19 @@ one explicitly chosen retained log, current configuration (including custom
 shortcuts and the updates source) and an environment allowlist, title-free
 Vela runtime state, the displays' brightness probe, bounded journals,
 current-user crash metadata, resource samples, and separately selected NVIDIA
-reports or attachments.
+reports or attachments. Problem-specific collections cover connected displays
+(the kernel's connectors and each monitor's make, model and name, never its
+serial), audio (`wpctl status` and the PipeWire/WirePlumber journal), Bluetooth
+(`bluetoothctl show` and `devices`, `rfkill list`, the bluetooth.service
+journal), screen sharing (who captures which output, the installed portals and
+their configuration, the portal's journal) and updates (vela-update's last
+check, installation and run). Crash stack traces from systemd-coredump are a
+sensitive collection of their own, never proposed by a category.
+
+Every archive also holds `issue.md`: the fields of the GitHub bug template
+filled from the description and the collected evidence (Vela's package, the
+distribution, kernel, GPU and driver, each display's mode, refresh and scale).
+The GUI copies it with **Copy issue text**; the CLI shows it with `view`.
 
 Package queries ask each database for the release and development package
 (`vela`, which pacman also resolves for `vela-git`) and the runtime pieces Vela
@@ -196,7 +209,8 @@ explicit collection plan.
 Ask for:
 
 1. A short title and the kind of problem: crash, freeze, rendering, performance,
-   input, installation/update, or other.
+   input, display, audio, Bluetooth, screen sharing, installation/update, or
+   other.
 2. What happened and what the user expected.
 3. Steps to reproduce it, including the applications or actions involved.
 4. Whether it happens every time, occasionally, or only once so far.
@@ -287,7 +301,13 @@ issue creation or account login belongs in this workflow.
 | Crash metadata | Available executable identity, signal, crash time and stored dump availability. Helps locate a crash without exporting process memory. | Recommended for crashes. |
 | Vendor diagnostics | A separately selected GPU vendor report, such as an NVIDIA bug report. Adds driver-specific evidence. | Optional; offered for the matching hardware. |
 | Screenshot or recording | A user-selected image or video of the affected session. Makes visible defects easier to understand. | Excluded by default. |
-| Core dump and derived debugging output | Selected process memory and explicitly requested backtrace data. Can reveal the exact crash location, but may expose application data. | Excluded by default; separate consent. |
+| Connected displays | The kernel's connectors now: state, sizes and each monitor's make, product code, year and name from its EDID. The serial number is never read. Not the incident's connectors when they changed since. | Recommended for display problems. |
+| Audio | `wpctl status`: PipeWire's devices, defaults and the apps playing sound; the PipeWire, WirePlumber and pipewire-pulse journal for the incident window. No media titles. | Recommended for audio and screen sharing. |
+| Bluetooth | The adapter (`bluetoothctl show`), paired devices (`bluetoothctl devices`), `rfkill list` and the bluetooth.service journal. Device names can include people's names; hardware addresses become `<mac-N>` tokens. | Recommended for Bluetooth problems. |
+| Screen sharing | From the live instance's `watch capture`: each capturing client's binary, app ID and portal flag, and its targets' type, name, make and model, never window titles or IDs. The installed portals, their `*portals.conf` files and the portal's journal. | Recommended for screen sharing. |
+| Updates | vela-update's `check.json`, `install.json` and `run.json` from `$XDG_STATE_HOME/vela-update`. | Recommended for installation/update problems. |
+| Crash stack traces | `coredumpctl info` for the last five Vela crashes of the incident's boot and window, keeping only PID, TID, signal, time, executable, boot ID, package and the stack trace: never the command line, cgroup, units, host name, machine ID or storage path. | Excluded by default; separate consent in both frontends. |
+| Core dump and derived debugging output | Selected process memory and explicitly requested backtrace data. Can reveal the exact crash location, but may expose application data. | Excluded by default; separate consent. Only as an attachment. |
 | Additional attachments | Specific files the user selects and describes. Allows evidence the standard collectors cannot obtain. | Explicit selection only. |
 
 Never substitute current host output information for unavailable historical
@@ -477,19 +497,31 @@ Example layout, with only selected and available collections present:
 vela-report-<timestamp>-<report-id>.zip
   report.md
   manifest.json
+  issue.md
   system/
     reporter-version.json
     packages.txt
     runtime.json
     os-release.txt
     pci-graphics.txt
+    vulkan-summary.txt
     nvidia-smi.txt
+    displays.json
+    wpctl-status.txt
+    bluetooth-adapter.txt
+    bluetooth-devices.txt
+    rfkill.txt
+    portals.json
   session/
     runtime-state.json
+    capture-state.json
   logs/
     vela.log
     session-journal.txt
     kernel-journal.txt
+    audio-journal.txt
+    bluetooth-journal.txt
+    portal-journal.txt
   config/
     vela.conf
     outputs.conf
@@ -497,6 +529,10 @@ vela-report-<timestamp>-<report-id>.zip
     resources.jsonl
   crashes/
     metadata.txt
+    backtraces.txt
+  updates/
+    check.json
+    install.json
   vendor/
     <selected vendor report>
   attachments/

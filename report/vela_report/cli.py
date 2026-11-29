@@ -100,7 +100,7 @@ def review(report, output=None):
         summary = report.summary()
         for key, result in summary["results"].items():
             print(display(f"  {key}: {result['status']} — {result.get('reason', '')}"))
-        names = ["report.md", "manifest.json", *report.artifacts]
+        names = ["report.md", "manifest.json", "issue.md", *report.artifacts]
         for index, name in enumerate(names, 1):
             item = report.artifacts.get(name, {})
             print(f"  {index}. {name} ({item.get('size', 'generated')} bytes)" +
@@ -126,7 +126,7 @@ def review(report, output=None):
                 elif name in report.artifacts:
                     report.remove(name)
                 else:
-                    print("The report and manifest are required. Remove a collection instead.")
+                    print("The report, manifest and issue text are generated. Remove a collection instead.")
             except (ValueError, KeyError):
                 print("Choose a valid file number.")
         elif action[0] == "exclude" and len(action) == 2:
@@ -149,7 +149,8 @@ def review(report, output=None):
                 print(display(f"Export failed: {error}. You can choose another path or cancel."))
                 continue
             print(display(f"Report created: {result['path']} ({result['size']} bytes).\n"
-                          "You can send this file to the Vela maintainer. Nothing was uploaded."))
+                          "You can send this file to the Vela maintainer. Nothing was uploaded.\n"
+                          "issue.md in the archive (view it here first) has the text for a GitHub issue."))
             return 0
         else:
             print("Choose a listed review command.")
@@ -205,6 +206,11 @@ def interactive(options, build):
                 print(f"\n{title}\n{help_text}\nPrivacy: {privacy}")
                 if yes(f"Include {title}?", key in defaults):
                     selected.add(key)
+        if "backtraces" in selected:
+            print("Stack traces name the functions and libraries each crashed Vela process was running. "
+                  "Command lines, host names and core memory are left out; review them before sharing.")
+            if not yes("Include crash stack traces?", False):
+                selected.remove("backtraces")
         if "vendor" in selected:
             print("NVIDIA's report is unredacted and may contain additional system details. "
                   "It runs as your user; inaccessible data will be missing. You can instead attach an existing report.")
