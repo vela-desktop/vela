@@ -7,6 +7,8 @@ import Vela.Controls
 // System > About: the device and the system, like Windows 11.
 Page {
     id: page
+    // Settings' system actions, named once: qmllint can check page.system.
+    readonly property var system: System
 
     Item {
         width: parent.width
@@ -101,18 +103,31 @@ Page {
     CardGroup {
         title: qsTr("Related settings")
         LinkCard {
-            visible: System.available("system")
+            visible: page.system.available("system")
             icon: "hwinfo"
             title: qsTr("Detailed system information")
             description: qsTr("Hardware, drivers, firmware")
-            onClicked: System.trigger("system")
+            onClicked: page.system.trigger("system")
         }
         LinkCard {
-            visible: System.available("task-manager")
+            visible: page.system.available("task-manager")
             icon: "utilities-system-monitor"
             title: qsTr("Task manager")
             description: qsTr("Processes, performance, CPU and memory usage")
-            onClicked: System.trigger("task-manager")
+            onClicked: page.system.trigger("task-manager")
+        }
+    }
+
+    // Vela Report (docs/reporting.md): guided, and nothing leaves the PC
+    // unless the user sends the archive.
+    CardGroup {
+        title: qsTr("Support")
+        visible: page.system.hasReport()
+        LinkCard {
+            icon: "tools-report-bug"
+            title: qsTr("Report a problem")
+            description: qsTr("Create a diagnostic report to send to Vela's developers")
+            onClicked: page.system.openReport()
         }
     }
 

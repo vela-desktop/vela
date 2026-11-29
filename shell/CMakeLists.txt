@@ -64,6 +64,8 @@ qt_add_executable(vela-shell
     src/bluetoothprompts.h
     src/updatenotices.cpp
     src/updatenotices.h
+    src/crashnotices.cpp
+    src/crashnotices.h
     src/network.cpp
     src/network.h
     src/notifications.cpp
@@ -578,6 +580,16 @@ if(VELA_BUILD_TOOLS)
     add_test(NAME shell-notification-limits COMMAND vela-notification-limits-test)
     set_tests_properties(shell-notification-limits PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
+
+    # After a failure Vela recovered from: a report offered once, unlocked
+    # (docs/post-crash-notification.md).
+    qt_add_executable(vela-crash-notices-test tests/crashnotices.cpp src/crashnotices.cpp src/crashnotices.h
+        src/notifications.cpp src/notifications.h)
+    target_include_directories(vela-crash-notices-test PRIVATE ${PROJECT_SOURCE_DIR}/common/tests src)
+    target_compile_options(vela-crash-notices-test PRIVATE -Wall -Wextra)
+    target_link_libraries(vela-crash-notices-test PRIVATE Qt6::DBus Qt6::Gui Qt6::Quick Qt6::Test)
+    add_test(NAME shell-crash-notices COMMAND vela-crash-notices-test)
+    set_tests_properties(shell-crash-notices PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     # "image-data" from the bus: refused when it doesn't hold its own rows.
     qt_add_executable(vela-notification-image-test tests/notification_image.cpp src/notifications.cpp

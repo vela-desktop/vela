@@ -862,6 +862,25 @@ class ReportingTests(unittest.TestCase):
         collector.assert_not_called()
         self.assertFalse(staged.exists())
 
+    def test_title_category_and_running_session_prefill_the_questions(self):
+        options = argparse.Namespace(description_file=None, state_dir=None, log=None, incident_time=None,
+                                     boot="0", duration=60, output=None, title="Vela's shell stopped",
+                                     category="Crash", still_running=True)
+        # Enter keeps every prefilled answer; Crash also proposes live state
+        # (no instance), and the plan is accepted.
+        answers = ["", "", ".", ".", ".", "", "", "1", "", "", "0", "no", "1", "yes"]
+        with patch("vela_report.cli.Report", return_value=self.report), \
+                patch("builtins.input", side_effect=answers), contextlib.redirect_stdout(io.StringIO()), \
+                patch("vela_report.cli.Collector") as collector, patch("vela_report.cli.review", return_value=0):
+            self.assertEqual(cli.interactive(options, {}), 0)
+        selected, context, description = collector.return_value.collect.call_args.args
+        self.assertEqual(description["title"], "Vela's shell stopped")
+        self.assertEqual(description["category"], "Crash")
+        self.assertEqual(context["live_during_incident"], "yes")
+        self.assertIn("crashes", selected)
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            cli.main(["--cli", "--category", "Not a category"])
+
     def test_terminal_previews_escape_control_sequences(self):
         self.assertEqual(cli.display("\x1b[2Jerror=24\x00"), "[0x1b][2Jerror=24[0x00]")
 

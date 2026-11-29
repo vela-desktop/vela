@@ -34,6 +34,7 @@
 #include "switcher.h"
 #include "text.h"
 #include "icons.h"
+#include "incident.h"
 #include "util.h"
 #include "view.h"
 #include "workspace.h"
@@ -496,6 +497,15 @@ void vela_server_destroy(struct vela_server *server)
     // We are shutting down: the shell and the agent going away must not be
     // relaunched.
     vela_shell_stop(server);
+    if (!server->supervised && server->socket_name[0]) {
+        // A direct launch has no supervisor to clear the session's record
+        // of a shell failure (incident.h).
+        int runtime_fd = vela_runtime_dir_open(getenv("XDG_RUNTIME_DIR"));
+        vela_incident_remove_at(runtime_fd, server->socket_name);
+        if (runtime_fd >= 0) {
+            close(runtime_fd);
+        }
+    }
     vela_child_stop(&server->polkit_agent);
     vela_child_stop(&server->bluetooth);
     vela_child_stop(&server->updates);

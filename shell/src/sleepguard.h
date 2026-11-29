@@ -43,6 +43,10 @@ public:
 
     bool canSuspend() const { return m_canSuspend; }
     bool canHibernate() const { return m_canHibernate; }
+    // The compositor said the session is unlocked. False while that isn't
+    // known (not connected yet, or the connection was lost): what waits for
+    // an unlocked session (CrashNotices) waits then too.
+    bool unlocked() const { return m_unlocked; }
     // Asks again, asynchronously; abilitiesChanged() when the answers differ.
     Q_INVOKABLE void refresh();
     // Interactive: polkit may ask. failed() if logind or polkit refuses.
@@ -60,6 +64,7 @@ signals:
     void failed(const QString& action, const QString& reason);
     // The delay was let go, after the lock was confirmed or at the limit.
     void delayReleased(bool confirmed);
+    void unlockedChanged();
 
 private slots:
     void onPrepareForSleep(bool starting);
@@ -70,6 +75,7 @@ private:
     void call(const QString& method, const QString& action);
     void connectToCompositor();
     void readLockState();
+    void setUnlocked(bool unlocked);
 
     QDBusConnection m_bus;
     std::function<void()> m_lock;
@@ -80,6 +86,7 @@ private:
     bool m_canSuspend = false;
     bool m_canHibernate = false;
     bool m_hidden = false; // the compositor says the desktop is hidden
+    bool m_unlocked = false;
     // "lock-state" asked: the lines before its answer may be from before an
     // unlock, so they don't count.
     bool m_awaitingState = false;

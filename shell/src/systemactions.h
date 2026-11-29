@@ -38,6 +38,10 @@ public:
     // opens it; false when Settings isn't there.
     bool openSettingsPage(const QString& page) const;
     bool hasVelaSettings() const;
+    // Vela Report (docs/reporting.md) with these arguments, as an array:
+    // nothing reaches a shell. False when it isn't installed or can't start.
+    Q_INVOKABLE bool openReport(const QStringList& arguments = {}) const;
+    Q_INVOKABLE bool hasReport() const;
     // A shortcut beside Start's Power button (docs/start-menu.md §7.2), by
     // its id (startshortcuts.h): {name, icon}, empty when it can't be opened
     // here (its folder or program missing).

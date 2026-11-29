@@ -720,6 +720,83 @@ class Shell(unittest.TestCase):
         self.assertNotIn("restarting it", log)
 
 
+def boot_id():
+    with open("/proc/sys/kernel/random/boot_id") as boot:
+        return boot.read().strip().replace("-", "")
+
+
+class PostCrashRecord(unittest.TestCase):
+    """What a failure Vela recovered from leaves for the next shell
+    (compositor/src/incident.h, docs/post-crash-notification.md): written
+    before the restart, one per session, gone when the session ends."""
+
+    @staticmethod
+    def path(vela):
+        return os.path.join(vela.env.get("XDG_RUNTIME_DIR", "/tmp"), f"vela-incident-{vela.display}")
+
+    def record(self, vela, timeout=10):
+        deadline = time.monotonic() + timeout * TIME_SCALE
+        while not os.path.exists(self.path(vela)):
+            self.assertLess(time.monotonic(), deadline, "no incident record")
+            time.sleep(0.05)
+        info = os.lstat(self.path(vela))
+        self.assertEqual(info.st_mode & 0o777, 0o600)
+        with open(self.path(vela)) as record:
+            lines = record.read().splitlines()
+        self.assertEqual(lines[0], "vela-incident 1")
+        return dict(line.split("=", 1) for line in lines[1:])
+
+    def test_shell_failure_is_recorded_and_cleared_at_exit(self):
+        with tempfile.TemporaryDirectory() as directory:
+            once = os.path.join(directory, "crashed")
+            # Killed once, then it stays: Vela recovered.
+            startup = f"sh -c 'if [ ! -e {once} ]; then touch {once}; kill -KILL $$; fi; exec sleep 600'"
+            with Session(startup=startup) as vela:
+                vela.wait_for_log('exited (signal Killed): restarting it')
+                record = self.record(vela)
+                self.assertEqual(record["component"], "shell")
+                self.assertEqual(record["reason"], "signal Killed")
+                self.assertEqual(record["count"], "1")
+                self.assertEqual(record["boot"], boot_id())
+                self.assertRegex(record["time"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d$")
+                self.assertEqual(record["first"], record["time"])
+                path = self.path(vela)
+            # A direct launch: the compositor clears it at the end.
+            self.assertFalse(os.path.exists(path))
+
+    def test_repeated_failures_make_one_record(self):
+        with Session(startup="sh -c 'exit 3'") as vela:
+            vela.wait_for_log("keeps exiting (code 3): not restarting it")
+            record = self.record(vela)
+            # Three exits, two restarts: the last isn't followed by a shell
+            # that could tell it.
+            self.assertEqual(record["count"], "2")
+            self.assertEqual(record["reason"], "code 3")
+
+    def test_clean_exit_records_nothing(self):
+        with Session(startup="sh -c 'exit 0'") as vela:
+            vela.wait_for_log('exited (code 0)')
+            time.sleep(0.5)
+            self.assertFalse(os.path.exists(self.path(vela)))
+
+    def test_compositor_failure_is_recorded_and_sign_out_clears_it(self):
+        with Session(supervise=True) as vela:
+            first = child_compositor(vela.process.pid)
+            self.assertIsNotNone(first)
+            os.kill(first, signal.SIGKILL)
+            vela.wait_for_log("vela-supervise: restarting it")
+            record = self.record(vela)
+            self.assertEqual(record["component"], "compositor")
+            self.assertEqual(record["reason"], "signal Killed")
+            vela.wait_for(lambda s: s["outputs"], timeout=15, reconnect=True)
+            second = child_compositor(vela.process.pid)
+            self.assertNotIn(second, (None, first))
+            path = self.path(vela)
+            os.kill(second, signal.SIGTERM) # "Sign out"
+            self.assertEqual(vela.process.wait(timeout=20), 0)
+            self.assertFalse(os.path.exists(path))
+
+
 class CommandSocket(unittest.TestCase):
     def test_invalid_line_is_discarded_and_the_next_question_survives(self):
         with Session() as vela, socket.socket(socket.AF_UNIX) as client:

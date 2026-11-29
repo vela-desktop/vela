@@ -197,10 +197,13 @@ private:
     {
         auto *page = new QWidget;
         auto *form = new QFormLayout(page);
-        title = new QLineEdit;
+        // --title and --category prefill, as after a crash Vela recovered from
+        // (docs/post-crash-notification.md); the user can change both.
+        title = new QLineEdit(options.value("title").toString());
         category = new QComboBox;
         category->addItems({"Crash", "Freeze", "Rendering", "Performance", "Input", "Installation/update", "Other"});
         category->setCurrentText("Other");
+        category->setCurrentText(options.value("category").toString("Other"));
         happened = new QPlainTextEdit;
         expected = new QPlainTextEdit;
         steps = new QPlainTextEdit;
@@ -215,6 +218,7 @@ private:
         boot = new QLineEdit(options.value("boot").toString("auto"));
         live = new QComboBox;
         live->addItems({"I don't know", "Yes", "No"});
+        if (options.value("still_running").toBool()) live->setCurrentText("Yes");
         form->addRow("Short title", title);
         form->addRow("Problem category", category);
         form->addRow("What happened?", happened);

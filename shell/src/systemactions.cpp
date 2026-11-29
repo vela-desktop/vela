@@ -253,6 +253,21 @@ bool SystemActions::hasVelaSettings() const
     return !velaSettings().isEmpty();
 }
 
+bool SystemActions::openReport(const QStringList& arguments) const
+{
+    const QString program = velaTool(QStringLiteral("vela-report"), QStringLiteral("report"));
+    if (program.isEmpty()) {
+        return false;
+    }
+    qInfo("vela-shell: opening Vela Report");
+    return vela::process::startDetached(program, arguments, QDir::homePath());
+}
+
+bool SystemActions::hasReport() const
+{
+    return !velaTool(QStringLiteral("vela-report"), QStringLiteral("report")).isEmpty();
+}
+
 namespace {
 
 // A folder's shortcut: the xdg user directory, if it is there.

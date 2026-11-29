@@ -365,6 +365,48 @@
     </message>
 </context>
 <context>
+    <name>CrashNotices</name>
+    <message>
+        <source>The display server stopped and was restarted. Apps that couldn&apos;t reconnect were closed.</source>
+        <translation>Il server grafico si è fermato ed è stato riavviato. Le app che non sono riuscite a riconnettersi sono state chiuse.</translation>
+    </message>
+    <message>
+        <source>The taskbar and desktop stopped and were restarted.</source>
+        <translation>La barra delle applicazioni e il desktop si sono fermati e sono stati riavviati.</translation>
+    </message>
+    <message numerus="yes">
+        <source>It happened %n times.</source>
+        <translation>
+            <numerusform>È successo %n volta.</numerusform>
+            <numerusform>È successo %n volte.</numerusform>
+        </translation>
+    </message>
+    <message>
+        <source>You can help improve Vela by creating a diagnostic report.</source>
+        <translation>Puoi aiutare a migliorare Vela creando un report diagnostico.</translation>
+    </message>
+    <message>
+        <source>Create report</source>
+        <translation>Crea report</translation>
+    </message>
+    <message>
+        <source>You can help improve Vela by reporting it at github.com/vela-desktop/vela/issues.</source>
+        <translation>Puoi aiutare a migliorare Vela segnalandolo su github.com/vela-desktop/vela/issues.</translation>
+    </message>
+    <message>
+        <source>Vela recovered from an error</source>
+        <translation>Vela si è ripresa da un errore</translation>
+    </message>
+    <message>
+        <source>Couldn&apos;t open Vela Report</source>
+        <translation>Impossibile aprire Vela Report</translation>
+    </message>
+    <message>
+        <source>Run vela-report in a terminal to create the report.</source>
+        <translation>Esegui vela-report in un terminale per creare il report.</translation>
+    </message>
+</context>
+<context>
     <name>Desktop</name>
     <message>
         <source>Couldn&apos;t start “%1”.</source>
@@ -1378,6 +1420,14 @@
     <message>
         <source>device name hostname</source>
         <translation>nome dispositivo hostname</translation>
+    </message>
+    <message>
+        <source>Report a problem</source>
+        <translation>Segnala un problema</translation>
+    </message>
+    <message>
+        <source>bug crash freeze report problem diagnostic issue support help logs</source>
+        <translation>bug crash blocco freeze segnala problema diagnostica errore supporto aiuto log report</translation>
     </message>
     <message>
         <source>update upgrade new version install check release channel beta experimental</source>

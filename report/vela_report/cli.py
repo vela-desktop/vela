@@ -159,7 +159,9 @@ def interactive(options, build):
     report = Report(build=build)
     try:
         print("Vela Report\nCreate a local diagnostic ZIP with the evidence you choose.\n" + PRIVACY)
-        report.description = description()
+        # Prefilled, as after a crash Vela recovered from; still asked.
+        prefill = {key: getattr(options, key, None) for key in ("title", "category")}
+        report.description = description({key: value for key, value in prefill.items() if value})
         if options.description_file:
             text, _ = read_regular(Path(options.description_file).expanduser())
             report.description["additional_description"] = text
@@ -173,8 +175,9 @@ def interactive(options, build):
         else:
             index = choose("Which Vela session are you reporting?", labels, 1 if info["logs"] else 0)
             log_path = ask("Incident log path") if index == len(labels) - 1 else paths[index]
+        running = "yes" if getattr(options, "still_running", False) else "I don't know"
         context = {"log_path": log_path, "live_during_incident": ask("Is the affected Vela session still running?",
-                                                                     "I don't know")}
+                                                                     running)}
         while True:
             incident = ask("Incident time: ISO date/time with timezone, or empty if unknown",
                            options.incident_time or "")
@@ -310,6 +313,10 @@ def main(argv=None, gui_path=None, build=None):
     parser.add_argument("--log", help="Select an incident log file explicitly.")
     parser.add_argument("--description-file", help="Include a text description file in the reviewed report.")
     parser.add_argument("--incident-time", help="Incident ISO timestamp including its timezone offset.")
+    parser.add_argument("--title", help="Prefill the report's short title.")
+    parser.add_argument("--category", choices=CATEGORIES, help="Prefill the kind of problem.")
+    parser.add_argument("--still-running", action="store_true",
+                        help="Prefill that the affected Vela session is still running.")
     parser.add_argument("--boot", default="auto", help="Journal boot: auto matches the selected session; also accepts 0, a negative index, or a boot ID.")
     parser.add_argument("--duration", type=int, default=60, help="Resource recording duration (1–300 seconds).")
     parser.add_argument("--minutes-before", type=int, default=10, help="Journal window before the incident (0–120 minutes).")

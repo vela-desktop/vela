@@ -19,6 +19,7 @@
 #include "bluetooth/bluetooth.h"
 #include "bluetoothprompts.h"
 #include "updatenotices.h"
+#include "crashnotices.h"
 #include "updates/updates.h"
 #include "brightness.h"
 #include "clipboard.h"
@@ -724,6 +725,17 @@ int main(int argc, char* argv[])
     UpdateNotices updateNotices(
         &updates, &notifications, [&system] { system.trigger(QStringLiteral("updates-settings")); },
         [&shell] { shell.logout(); });
+    // Vela recovered from an unexpected failure: a report, if the user wants
+    // one (docs/post-crash-notification.md), once the session is unlocked.
+    std::function<bool(const QStringList&)> openReport;
+    if (system.hasReport()) {
+        openReport = [&system](const QStringList& arguments) { return system.openReport(arguments); };
+    }
+    CrashNotices crashNotices(&notifications, CrashNotices::sessionRecord(), openReport, CrashNotices::sessionLog(),
+        CrashNotices::currentBoot());
+    QObject::connect(&power, &SleepGuard::unlockedChanged, &crashNotices,
+        [&power, &crashNotices] { crashNotices.setUnlocked(power.unlocked()); });
+    crashNotices.setUnlocked(power.unlocked());
     SystemStatus status(&bluetooth);
     Brightness brightness; // every output's, the compositor's (docs/brightness.md §9)
     // Who shares the screen (docs/screen-sharing.md §5): apps named as in Start.

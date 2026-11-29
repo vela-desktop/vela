@@ -27,9 +27,16 @@ then ask before exporting. Nothing is uploaded. Text redaction is best effort;
 binary attachments and NVIDIA archives require separate review.
 
 Additional options are `--state-dir`, `--description-file`, `--duration`
-(1–300 seconds), `--minutes-before` and `--minutes-after` (0–120 minutes).
-Run `vela-report --help` for details. Options prefill the guided workflow;
-they do not bypass collection or export confirmation.
+(1–300 seconds), `--minutes-before` and `--minutes-after` (0–120 minutes),
+`--title`, `--category` and `--still-running`. Run `vela-report --help` for
+details. Options prefill the guided workflow; they do not bypass collection
+or export confirmation.
+
+Besides the application menu, Vela opens the reporter from Settings › System ›
+About › Report a problem, and from the notification shown after Vela recovered
+from a compositor or shell failure, which prefills the incident's time, the
+Crash category, a title and, when it is certainly the failure's, the session
+log ([post-crash notification](post-crash-notification.md)).
 
 The installed desktop entry is **Vela Report**. Python 3.13 or newer is the
 only CLI dependency. The normal build includes the Qt Widgets frontend; a
