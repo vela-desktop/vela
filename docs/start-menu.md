@@ -175,9 +175,11 @@ opens every day before Firefox, but "fire" still puts Firefox first.
 Settings > Start gets **"Remember which apps I use"** (on by default) and a
 **"Clear"** button. Turned off, nothing is recorded, `app-usage` is
 removed and the ordering is by tier and name only. "Clear" writes the time
-it was pressed (`start/usageClearedAt`); the shell forgets every launch
-recorded before it, and writes the file at once, also when it reads a
-file from before the clear. Neither touches `known-apps` (§5.6), which
+it was pressed (`start/usageClearedAt`, one more if the last press was in
+the same second). A running shell takes every new value as a press and
+forgets every launch until then, whatever the clock says; starting, it
+forgets the launches in the file from before that time. Either way it
+writes the file at once. Neither touches `known-apps` (§5.6), which
 says nothing about use.
 
 ### 4.3 The results
@@ -481,9 +483,14 @@ Sign out, Restart, Shut down.
   the shell keeps a `watch lock` connection to the compositor
   ([sleepguard.h](../shell/src/sleepguard.h)), whose line says
   `{"locked":true,"hidden":true}` once the lock is engaged and every
-  output has rendered its black backdrop
-  ([lock.h](../compositor/src/lock.h)). Already locked when the computer
-  sleeps (Super+L before closing the lid), the delay goes at once. The
+  output has rendered its black backdrop, one plugged in while locked
+  included ([lock.h](../compositor/src/lock.h)). What the shell last
+  heard may be older than an unlock still on its way, so on
+  `PrepareForSleep` it asks `lock-state` on the same connection, whose
+  answer (`{"answer":"lock","state":{…}}`) comes after every older line,
+  and only that answer and what follows count. Already locked when the
+  computer sleeps (Super+L before closing the lid), the answer lets the
+  delay go at once. The
   guarantee is the compositor's: once it is locked, the desktop is hidden
   behind its black backdrop whether or not `vela-lock` is up, and stays
   hidden if `vela-lock` crashes ([security-model.md](security-model.md)).

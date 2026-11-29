@@ -8,6 +8,8 @@
 //   ctest --test-dir build -R searchresults      (or build/shell/vela-searchresults-test)
 
 #include "appmodel.h"
+#include "appusage.h"
+#include "knownapps.h"
 #include "searchresults.h"
 
 #include <QAbstractItemModelTester>
@@ -140,6 +142,51 @@ private slots:
         QVERIFY(results.activate(0));
         QVERIFY(!results.activate(1));
         QVERIFY(!results.activate(-1));
+    }
+
+    // Launching records the use, which can reorder the results on the way:
+    // the app launched is the one that stops being new.
+    void activateKeepsTheRowItLaunched()
+    {
+        QTemporaryDir state;
+        QVERIFY(install("kate.desktop", "Kate"));
+        KnownApps known(state.filePath(QStringLiteral("known-apps")));
+        AppUsage usage(state.filePath(QStringLiteral("app-usage")));
+        AppModel apps;
+        apps.setKnownApps(&known);
+        apps.setUsage(&usage);
+        apps.reload(); // the first catalogue: nothing new
+        QVERIFY(install("files.desktop", "Files"));
+        QVERIFY(install("firefox.desktop", "Firefox"));
+        apps.reload();
+        QVERIFY(known.isNew(QStringLiteral("files.desktop")));
+        QVERIFY(known.isNew(QStringLiteral("firefox.desktop")));
+        SearchResults results(&apps);
+        results.setQuery(QStringLiteral("fi"));
+        QCOMPARE(titles(results), (QStringList { "Files", "Firefox" }));
+        QVERIFY(results.activate(1));
+        QCOMPARE(titles(results), (QStringList { "Firefox", "Files" })); // used: first now
+        QVERIFY(!known.isNew(QStringLiteral("firefox.desktop")));
+        QVERIFY(known.isNew(QStringLiteral("files.desktop")));
+    }
+
+    // Two apps of the same name: their second line (§5.5) tells them apart
+    // among the results too.
+    void sameNameAppsToldApart()
+    {
+        QVERIFY(install("a-same.desktop", "Same"));
+        QVERIFY(install("b-same.desktop", "Same"));
+        AppModel apps;
+        apps.reload();
+        SearchResults results(&apps);
+        results.setQuery(QStringLiteral("same"));
+        QCOMPARE(results.rowCount(), 2);
+        QStringList subtitles;
+        for (int r = 0; r < results.rowCount(); ++r) {
+            subtitles.append(results.data(results.index(r), SearchResults::SubtitleRole).toString());
+        }
+        subtitles.sort();
+        QCOMPARE(subtitles, (QStringList { "a-same.desktop", "b-same.desktop" }));
     }
 
     // An app installed, renamed or removed while Start shows results.

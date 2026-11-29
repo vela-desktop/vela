@@ -15,6 +15,7 @@
 #include <QDir>
 #include <QFile>
 #include <QSignalSpy>
+#include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -187,6 +188,34 @@ private slots:
         apps.setLetter({});
         QCOMPARE(apps.rowCount(), 3);
         QCOMPARE(resets.count(), 1); // the reload's only
+
+        // Another letter's last app hidden while one is chosen: the rows
+        // stay, the alphabet follows.
+        apps.setLetter(QStringLiteral("A"));
+        alphabet.clear();
+        apps.setHidden({ QStringLiteral("kate.desktop"), QStringLiteral("7zip.desktop") });
+        QCOMPARE(names(apps), (QStringList { "Alacritty", "Ark" }));
+        QVERIFY(alphabet.count() >= 1);
+        QCOMPARE(apps.letters().size(), 1);
+    }
+
+    // §5.3: each letter is one group, even where the collator sorts a
+    // letter apart from the one it is listed under (Swedish: "å" after
+    // "z", listed under A).
+    void oneGroupPerLetter()
+    {
+        const QLocale before;
+        const auto restore = qScopeGuard([&before] { QLocale::setDefault(before); });
+        QLocale::setDefault(QLocale(QLocale::Swedish, QLocale::Sweden));
+        QVERIFY(install("alfa.desktop", "Alfa"));
+        QVERIFY(install("zulu.desktop", "Zulu"));
+        QVERIFY(install("angstrom.desktop", "Ångström"));
+        QVERIFY(install("one.desktop", "1Password"));
+        AppModel apps;
+        apps.reload();
+        QCOMPARE(names(apps), (QStringList { "1Password", "Alfa", "Ångström", "Zulu" }));
+        QCOMPARE(column(apps, AppModel::FirstOfLetterRole), (QStringList { "true", "true", "false", "true" }));
+        QCOMPARE(apps.letters().size(), 3);
     }
 
     // §5.4: a hidden app leaves All apps and the search, not the catalogue;

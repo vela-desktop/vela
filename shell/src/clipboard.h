@@ -56,8 +56,8 @@ public:
     Q_INVOKABLE void clear(); // everything but pinned items
 
     // On the clipboard (and in the history, if on).
-    // False when the compositor offers no data control (the text is still
-    // in the history).
+    // False when the compositor offers no data control (the text still
+    // goes into the history, when the history is on).
     bool copyText(const QString& text);
     void copyImage(const QImage& image);
 

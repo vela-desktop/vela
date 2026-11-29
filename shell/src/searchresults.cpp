@@ -107,7 +107,9 @@ bool SearchResults::activate(int row)
     if (row < 0 || row >= m_rows.size()) {
         return false;
     }
-    const Row& r = m_rows.at(row);
+    // A copy: launching records the use, which can reorder m_rows before
+    // the launch is done with the row.
+    const Row r = m_rows.at(row);
     switch (r.group) {
     case Group::Apps: return m_apps->launchId(r.id);
     case Group::Settings: return m_openSettings && m_openSettings(r.target);
@@ -354,9 +356,9 @@ void SearchResults::rebuild()
         appRows.reserve(count);
         for (int r = 0; r < count; ++r) {
             const QModelIndex index = m_apps->index(r);
-            appRows.append(
-                { Group::Apps, index.data(AppModel::IdRole).toString(), index.data(AppModel::NameRole).toString(),
-                    QString(), index.data(AppModel::IconRole).toString(), m_apps->tierAt(r), QString() });
+            appRows.append({ Group::Apps, index.data(AppModel::IdRole).toString(),
+                index.data(AppModel::NameRole).toString(), index.data(AppModel::SecondLineRole).toString(),
+                index.data(AppModel::IconRole).toString(), m_apps->tierAt(r), QString() });
         }
     }
     QList<Row> rows = ordered({ calculatorRows, appRows, windowRowList, settingRows });

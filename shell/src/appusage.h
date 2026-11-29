@@ -42,8 +42,9 @@ public:
     bool enabled() const { return m_enabled; }
     void setEnabled(bool enabled);
 
-    // "Clear" in Settings writes the time it was pressed: launches recorded
-    // before it are forgotten (also those read from the file later).
+    // "Clear" in Settings writes the time it was pressed. The first value
+    // (the shell starting) forgets the launches before that time; any other
+    // value after it is a new press, which forgets every launch until now.
     void setClearedAt(qint64 seconds);
 
     void record(const QString& desktopId);
@@ -83,6 +84,7 @@ private:
     QHash<QString, Use> m_uses;
     QTimer m_writeTimer;
     qint64 m_clearedAt = 0;
+    bool m_clearSeen = false; // setClearedAt was called
     bool m_enabled = true;
     bool m_dirty = false;
 };

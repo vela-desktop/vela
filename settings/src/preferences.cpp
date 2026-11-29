@@ -1706,7 +1706,14 @@ void Preferences::setRememberAppUsage(bool on)
 
 void Preferences::clearAppUsage()
 {
-    setShell(QStringLiteral("start/usageClearedAt"), QDateTime::currentSecsSinceEpoch());
+    // A new value for every press, which the shell takes as a new request
+    // (AppUsage::setClearedAt): the time, or one more than the last if that
+    // was this same second. A clock turned back still gives a new value.
+    QSettings current = shellSettings();
+    current.sync();
+    const qint64 last = current.value(QStringLiteral("start/usageClearedAt"), 0).toLongLong();
+    const qint64 now = QDateTime::currentSecsSinceEpoch();
+    setShell(QStringLiteral("start/usageClearedAt"), now == last ? now + 1 : now);
 }
 
 void Preferences::setStartIcon(const QString& kind, const QString& picture)

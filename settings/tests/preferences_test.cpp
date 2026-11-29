@@ -605,6 +605,10 @@ private slots:
         const qint64 before = QDateTime::currentSecsSinceEpoch();
         prefs.clearAppUsage();
         QVERIFY(saved(QStringLiteral("start/usageClearedAt")).toLongLong() >= before);
+        // Pressed again at once: still a new request.
+        const qint64 first = saved(QStringLiteral("start/usageClearedAt")).toLongLong();
+        prefs.clearAppUsage();
+        QVERIFY(saved(QStringLiteral("start/usageClearedAt")).toLongLong() != first);
         prefs.setRememberAppUsage(false);
         QCOMPARE(saved(QStringLiteral("start/rememberUsage")).toBool(), false);
         Preferences again;

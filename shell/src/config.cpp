@@ -112,16 +112,28 @@ bool Config::setTaskbarTrayShown(const QStringList& keys)
 
 bool Config::setStartHidden(const QString& desktopId, bool hidden)
 {
-    if (desktopId.isEmpty() || m_startHidden.contains(desktopId) == hidden) {
+    if (desktopId.isEmpty()) {
         return true;
     }
-    QStringList list = m_startHidden;
+    // From the file, not m_startHidden: Settings may have shown an app
+    // again since the last reload, and that must not come back.
+    QSettings settings;
+    settings.sync();
+    QStringList list = settings.value(QStringLiteral("start/hidden")).toStringList();
+    list.removeAll(QString());
+    list.removeDuplicates();
+    if (list.contains(desktopId) == hidden) {
+        if (list != m_startHidden) {
+            m_startHidden = list;
+            emit startHiddenChanged();
+        }
+        return true;
+    }
     if (hidden) {
         list.append(desktopId);
     } else {
         list.removeAll(desktopId);
     }
-    QSettings settings;
     if (list.isEmpty()) {
         settings.remove(QStringLiteral("start/hidden")); // not an @Invalid() empty list
     } else {

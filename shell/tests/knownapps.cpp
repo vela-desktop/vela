@@ -104,15 +104,19 @@ private slots:
         QVERIFY(!known.isNew(QStringLiteral("a.desktop")));
         QVERIFY(!known.isNew(QStringLiteral("b.desktop"))); // a bad number: known, not new
         QVERIFY(known.isNew(QStringLiteral("c.desktop")));
-        known.update(ids({ "a.desktop", "b.desktop", "c.desktop", "e.desktop" }));
+        known.update(ids({ "a.desktop", "b.desktop", "c.desktop", "d.desktop", "e.desktop" }));
+        QVERIFY(!known.isNew(QStringLiteral("b.desktop"))); // still known after the update
         QVERIFY(known.isNew(QStringLiteral("e.desktop")));
         QVERIFY(known.isNew(QStringLiteral("c.desktop")));
+        // Three fields: not a record, so d.desktop is found as a new app.
+        QVERIFY(known.isNew(QStringLiteral("d.desktop")));
         known.flush();
         QFile written(path);
         QVERIFY(written.open(QIODevice::ReadOnly));
         const QByteArray text = written.readAll();
         QVERIFY(!text.contains("bad/id"));
-        QVERIFY(!text.contains("d.desktop"));
+        QVERIFY(text.contains("d.desktop\t0\n"));
+        QVERIFY(!text.contains("d.desktop\t1"));
         QVERIFY(text.contains("e.desktop\t0\n"));
 
         // Too large: ignored, as if it weren't there.

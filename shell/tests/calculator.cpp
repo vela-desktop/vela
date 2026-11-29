@@ -60,6 +60,9 @@ private slots:
         QTest::newRow("function without parentheses") << "ln 1 + log 100" << "2";
         QTest::newRow("degrees") << "sin 30" << "0.5";
         QTest::newRow("cos") << "cos(60)*2" << "1";
+        QTest::newRow("power of a function") << "sin(30)^2" << "0.25";
+        QTest::newRow("percent of a function") << "sqrt(2500)%" << "0.5";
+        QTest::newRow("negative argument") << "sqrt(-(-16))^3" << "64";
         QTest::newRow("constants") << "2*pi" << "6.28318530718";
         QTest::newRow("e") << "e^1+0" << "2.71828182846";
         QTest::newRow("leading point") << ".5*2" << "1";
@@ -107,6 +110,8 @@ private slots:
         QTest::newRow("log of zero") << "ln 0";
         QTest::newRow("overflow") << "10^400";
         QTest::newRow("infinity times zero") << "10^400*0";
+        QTest::newRow("undefined power hidden by a division") << "1/(0^-1)";
+        QTest::newRow("root of a negative as a power") << "(-8)^(1/3)";
         QTest::newRow("tan 90") << "tan 90";
         QTest::newRow("unknown function") << "foo(2)";
         QTest::newRow("implicit multiplication") << "2pi";
@@ -146,6 +151,7 @@ private slots:
         QTest::newRow("bits and bytes") << "8 Mb in MB" << "1 MB";
         QTest::newRow("kibibytes") << "1 MiB in KiB" << "1024 KiB";
         QTest::newRow("asked with =") << "=1 km in m" << "1000 m";
+        QTest::newRow("larger than the amount's unit allows") << "10^300 PB in TB" << "1e+303 TB";
     }
 
     void conversions()

@@ -633,6 +633,8 @@ int main(int argc, char* argv[])
         results.windowsChanged();
     });
     QObject::connect(&workspaces, &Workspaces::changed, &results, &SearchResults::windowsChanged);
+    // A window's app name and icon come from the catalogue.
+    QObject::connect(&apps, &AppModel::catalogRevisionChanged, &results, &SearchResults::windowsChanged);
     LauncherEntry launcherEntry;
     WindowCapture capture;
     NotificationServer notifications;

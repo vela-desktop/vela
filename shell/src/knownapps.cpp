@@ -146,7 +146,6 @@ void KnownApps::flush()
     if (!m_dirty) {
         return;
     }
-    m_dirty = false;
     QByteArray text = "# The apps Vela's Start menu has seen; a number: how many times Start was\n"
                       "# opened since the app appeared, while it is labelled New.\n";
     QStringList ids = m_known.keys();
@@ -161,7 +160,9 @@ void KnownApps::flush()
     }
     QDir().mkpath(QFileInfo(m_path).absolutePath());
     QSaveFile file(m_path);
-    if (!file.open(QIODevice::WriteOnly) || file.write(text) != text.size() || !file.commit()) {
+    // Still to do if it fails: the exit's flush tries again.
+    m_dirty = !file.open(QIODevice::WriteOnly) || file.write(text) != text.size() || !file.commit();
+    if (m_dirty) {
         qWarning("vela-shell: can't write %s: %s", qPrintable(m_path), qPrintable(file.errorString()));
     }
 }

@@ -314,13 +314,16 @@ private:
     }
 
     // Right-associative, and a sign may follow: 2^3^2 is 512, 2^-3 is 0.125.
+    // An undefined power fails here, before another operation can hide it:
+    // 1/(0^-1) is no answer, not 0.
     double power()
     {
         const double base = postfix();
         if (!m_failed && peek() == u'^') {
             ++m_pos;
             ++m_operations;
-            return std::pow(base, unary());
+            const double value = std::pow(base, unary());
+            return std::isfinite(value) ? value : fail();
         }
         return base;
     }
@@ -408,6 +411,8 @@ private:
             return std::numbers::e;
         }
         // Functions take what follows, with or without parentheses: "ln 2".
+        // In parentheses the argument ends at their close, and what follows
+        // applies to the result: sin(30)^2 is 0.25.
         using Function = double (*)(double, bool*);
         static const std::pair<const char*, Function> functions[] = {
             { "sqrt",
@@ -454,7 +459,7 @@ private:
                 if (m_failed) {
                     return 0;
                 }
-                const double argument = unary();
+                const double argument = peek() == u'(' ? primary() : unary();
                 if (m_failed) {
                     return 0;
                 }
@@ -541,8 +546,11 @@ std::optional<Answer> conversion(QStringView query, const QLocale& locale)
         if (!amount) {
             return std::nullopt;
         }
-        const double base = *amount * from->factor + from->offset;
-        const double value = (base - to->offset) / to->factor;
+        // Without offsets (all but temperatures) by the ratio, so that a
+        // representable answer doesn't overflow on the way: 10^300 PB in TB.
+        const double value = from->offset == 0 && to->offset == 0
+            ? *amount * (from->factor / to->factor)
+            : (*amount * from->factor + from->offset - to->offset) / to->factor;
         if (!std::isfinite(value)) {
             return std::nullopt;
         }

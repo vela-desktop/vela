@@ -393,6 +393,18 @@ private slots:
         apps.setQuery(QString());
         QCOMPARE(visibleIds(apps), byName);
 
+        // A shortcut elsewhere (the desktop) counts for its app, renamed
+        // too; another program under an app's file name counts for nothing.
+        const QString desktop = state.filePath(QStringLiteral("Desktop"));
+        QVERIFY(writeDesktop(desktop + QStringLiteral("/Web.desktop"), entry("Firefox")));
+        QVERIFY(writeDesktop(desktop + QStringLiteral("/fire.desktop"),
+            "[Desktop Entry]\nType=Application\nName=Fire\nExec=true --other\n"));
+        const double firefox = usage.score(QStringLiteral("firefox.desktop"));
+        QVERIFY(apps.launchDesktopFile(desktop + QStringLiteral("/Web.desktop")));
+        QCOMPARE(usage.score(QStringLiteral("firefox.desktop")), firefox + 1);
+        QVERIFY(apps.launchDesktopFile(desktop + QStringLiteral("/fire.desktop")));
+        QCOMPARE(usage.score(QStringLiteral("fire.desktop")), 0.0);
+
         QVERIFY(!apps.launchId(QStringLiteral("missing.desktop")));
         QCOMPARE(usage.score(QStringLiteral("missing.desktop")), 0.0);
 

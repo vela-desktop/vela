@@ -341,6 +341,18 @@ private slots:
         QVERIFY(config.startHidden().isEmpty());
         settings.sync();
         QVERIFY(!settings.contains(QStringLiteral("start/hidden")));
+
+        // Settings shows an app again, and the shell hides another before
+        // it rereads the file: the app shown stays shown.
+        write("[start]\nhidden=ark.desktop, kate.desktop\n");
+        QVERIFY(hidden.wait(3000));
+        write("[start]\nhidden=kate.desktop\n");
+        QVERIFY(config.setStartHidden(QStringLiteral("firefox.desktop"), true));
+        settings.sync();
+        QCOMPARE(settings.value(QStringLiteral("start/hidden")).toStringList(),
+            (QStringList { QStringLiteral("kate.desktop"), QStringLiteral("firefox.desktop") }));
+        QCOMPARE(
+            config.startHidden(), (QStringList { QStringLiteral("kate.desktop"), QStringLiteral("firefox.desktop") }));
     }
 
     void findsTheLogoOnceTheIconThemeIsSet()

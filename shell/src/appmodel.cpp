@@ -364,7 +364,23 @@ void AppModel::reload()
     QCollator collator;
     collator.setCaseSensitivity(Qt::CaseInsensitive);
     collator.setNumericMode(true);
+    // By letter first, then by name: the collator may sort a letter apart
+    // from the one it is listed under (Swedish puts "å" after "z", under
+    // A here), and each letter must stay one group. "#" first, "…" last.
+    const auto rank = [](const QString& letter) {
+        return letter == QLatin1String("#") ? 0 : letter == QStringLiteral("…") ? 2 : 1;
+    };
     std::sort(entries.begin(), entries.end(), [&](const Entry& a, const Entry& b) {
+        if (a.letter != b.letter) {
+            const int ra = rank(a.letter);
+            const int rb = rank(b.letter);
+            if (ra != rb) {
+                return ra < rb;
+            }
+            if (const int byLetter = collator.compare(a.letter, b.letter); byLetter != 0) {
+                return byLetter < 0;
+            }
+        }
         return collator.compare(a.name, b.name) < 0;
     });
 
@@ -475,6 +491,11 @@ void AppModel::applyFilter(bool catalogue)
     QList<int> visible = filteredIndices(&tiers);
     m_visibleTiers = std::move(tiers);
     if (visible == m_visible) {
+        // A letter chosen keeps the rows, but another letter may have gone
+        // or come back (an app hidden or shown): the alphabet follows.
+        if (catalogue && m_query.trimmed().isEmpty()) {
+            emit lettersChanged();
+        }
         if (letterDropped) {
             emit letterChanged();
         }
@@ -1000,7 +1021,19 @@ bool AppModel::launchDesktopFile(const QString& path) const
     if (!launchEntry(entry)) {
         return false;
     }
-    noteLaunch(QFileInfo(path).fileName()); // a shortcut to an app of the catalogue counts for it
+    // A shortcut to an app of the catalogue counts for it: its file name and
+    // command line, or, renamed, its name and command line. Another program
+    // under an app's file name counts for nothing.
+    const auto sameProgram = [&entry](const Entry& e) { return e.rawExec == entry.rawExec; };
+    const Entry* app = find(QFileInfo(path).fileName());
+    if (!app || !sameProgram(*app)) {
+        const auto it = std::find_if(
+            m_all.cbegin(), m_all.cend(), [&](const Entry& e) { return e.name == entry.name && sameProgram(e); });
+        app = it != m_all.cend() ? &*it : nullptr;
+    }
+    if (app) {
+        noteLaunch(app->id);
+    }
     return true;
 }
 

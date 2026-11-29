@@ -151,12 +151,22 @@ void AppUsage::setEnabled(bool enabled)
 
 void AppUsage::setClearedAt(qint64 seconds)
 {
-    if (seconds <= m_clearedAt) {
-        return;
+    if (m_clearSeen && seconds == m_clearedAt) {
+        return; // the same request again (another key of the file changed)
     }
+    const bool atStart = !m_clearSeen;
+    m_clearSeen = true;
     m_clearedAt = seconds;
     const qsizetype before = m_uses.size();
-    m_uses.removeIf([seconds](const auto& it) { return it.value().last < seconds; });
+    if (atStart) {
+        // The last request, perhaps made while the shell wasn't running:
+        // what the file has from before it goes.
+        m_uses.removeIf([seconds](const auto& it) { return it.value().last < seconds; });
+    } else {
+        // Pressed now: everything until now goes, whatever the clock says
+        // (turned back, or the same second as a launch).
+        m_uses.clear();
+    }
     if (m_uses.size() != before) {
         // Asked for in Settings: on disk at once.
         m_dirty = true;
@@ -189,10 +199,10 @@ void AppUsage::flush()
     if (!m_dirty || !m_enabled) {
         return;
     }
-    m_dirty = false;
     m_uses.removeIf([this](const auto& it) { return score(it.key()) < forgotten; });
     if (m_uses.isEmpty()) {
-        QFile::remove(m_path);
+        // Still to do if it couldn't go: the exit's flush tries again.
+        m_dirty = QFile::exists(m_path) && !QFile::remove(m_path);
         return;
     }
     QByteArray text = "# How often and how recently each app was started (Vela, Start's search).\n"
@@ -203,7 +213,9 @@ void AppUsage::flush()
     }
     QDir().mkpath(QFileInfo(m_path).absolutePath());
     QSaveFile file(m_path);
-    if (!file.open(QIODevice::WriteOnly) || file.write(text) != text.size() || !file.commit()) {
+    // Still to do if it fails: the exit's flush tries again.
+    m_dirty = !file.open(QIODevice::WriteOnly) || file.write(text) != text.size() || !file.commit();
+    if (m_dirty) {
         qWarning("vela-shell: can't write %s: %s", qPrintable(m_path), qPrintable(file.errorString()));
     }
 }

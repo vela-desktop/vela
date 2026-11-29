@@ -164,34 +164,45 @@ private slots:
         QCOMPARE(usage.score(QStringLiteral("kate.desktop")), 1.0);
     }
 
+    // "Clear" while the shell runs forgets every launch until then, even
+    // one in the same second or with the clock turned back; the same value
+    // again (another key of the file changed) does nothing.
     void clearForgetsWhatCameBefore()
     {
         AppUsage usage(path(), clock());
+        usage.setClearedAt(0); // the shell starting: never cleared
         usage.record(QStringLiteral("before.desktop"));
         usage.flush();
-        m_now += 60;
-        usage.setClearedAt(m_now); // "Clear" pressed
+        const qint64 pressed = m_now; // the launch's second
+        usage.setClearedAt(pressed);
         QCOMPARE(usage.score(QStringLiteral("before.desktop")), 0.0);
         QVERIFY(!QFile::exists(path())); // on disk at once
         m_now += 60;
         usage.record(QStringLiteral("after.desktop"));
-        usage.setClearedAt(start); // an older time changes nothing
+        usage.setClearedAt(pressed);
         QCOMPARE(usage.score(QStringLiteral("after.desktop")), 1.0);
+        usage.setClearedAt(start - day); // pressed again, the clock turned back
+        QCOMPARE(usage.score(QStringLiteral("after.desktop")), 0.0);
     }
 
     // A file from before "Clear" (the shell wasn't running): read, then
-    // cleared when the configuration arrives.
+    // cleared when the configuration arrives, and written back without the
+    // older launches only.
     void clearAppliesToTheFile()
     {
         QVERIFY(QDir().mkpath(QFileInfo(path()).absolutePath()));
         QVERIFY(write(path(),
             "2\t" + QByteArray::number(start - day) + "\tbefore.desktop\n1\t" + QByteArray::number(start)
                 + "\tafter.desktop\n"));
-        AppUsage usage(path(), clock());
-        usage.setClearedAt(start - 60);
-        QCOMPARE(usage.score(QStringLiteral("before.desktop")), 0.0);
-        QCOMPARE(usage.score(QStringLiteral("after.desktop")), 1.0);
-        QVERIFY(!read(path()).contains("before.desktop"));
+        {
+            AppUsage usage(path(), clock());
+            usage.setClearedAt(start - 60);
+            QCOMPARE(usage.score(QStringLiteral("before.desktop")), 0.0);
+            QCOMPARE(usage.score(QStringLiteral("after.desktop")), 1.0);
+        }
+        const AppUsage reopened(path(), clock());
+        QCOMPARE(reopened.score(QStringLiteral("before.desktop")), 0.0);
+        QCOMPARE(reopened.score(QStringLiteral("after.desktop")), 1.0);
     }
 
     void damagedLinesAreSkipped()

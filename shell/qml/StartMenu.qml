@@ -71,6 +71,14 @@ Window {
         }
         close()
     }
+    // Tells a screen reader, politely: Accessible.announce is Qt 6.8's, and
+    // the shell builds with older Qt too.
+    function announce(text) {
+        if (typeof search.Accessible.announce === "function") {
+            search.Accessible.announce(text, Accessible.Polite)
+        }
+    }
+
     // How a letter of All apps is chosen and let go (§5.3,
     // shell/src/startletters.h); the alphabet itself always works.
     readonly property bool letterByListLetter: Config.startLetterFilter.indexOf("listLetter") >= 0
@@ -98,10 +106,10 @@ Window {
             if (part === "list" && grid.count > 0) {
                 select("list", 0)
             }
-            search.Accessible.announce(qsTr("Apps starting with %1").arg(letter), Accessible.Polite)
+            announce(qsTr("Apps starting with %1").arg(letter))
             return
         }
-        search.Accessible.announce(qsTr("All apps"), Accessible.Polite)
+        announce(qsTr("All apps"))
         // After the pins come back (onShowPinnedChanged's own callLater).
         const row = Apps.rowForLetter(before)
         Qt.callLater(() => {
@@ -197,7 +205,7 @@ Window {
             return false
         }
         if (powerButton.choice) {
-            search.Accessible.announce(qsTr("%1, %2 of %3").arg(powerButton.choice.text).arg(entries.indexOf(powerButton.choice) + 1).arg(entries.length), Accessible.Polite)
+            announce(qsTr("%1, %2 of %3").arg(powerButton.choice.text).arg(entries.indexOf(powerButton.choice) + 1).arg(entries.length))
         }
         return true
     }
@@ -495,7 +503,7 @@ Window {
             count = footerItems.length
         }
         if (name !== "") {
-            search.Accessible.announce(qsTr("%1, %2, %3 of %4").arg(name).arg(kind).arg(index + 1).arg(count), Accessible.Polite)
+            announce(qsTr("%1, %2, %3 of %4").arg(name).arg(kind).arg(index + 1).arg(count))
         }
     }
 
