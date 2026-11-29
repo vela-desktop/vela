@@ -49,7 +49,7 @@ QStringList titles(const SearchResults& results)
 
 Row row(Group group, const QString& id, int tier)
 {
-    return { group, id, id, QString(), QString(), tier };
+    return { group, id, id, QString(), QString(), tier, QString() };
 }
 
 QStringList ids(const QList<Row>& rows)
@@ -166,6 +166,62 @@ private slots:
         QVERIFY(QFile::remove(applications() + QStringLiteral("/files.desktop")));
         apps.reload();
         QCOMPARE(titles(results), (QStringList { "Firefox Nightly" }));
+    }
+
+    // Settings pages (§4.4): by title and keywords, with where they are,
+    // opened by their page's id; none without Settings.
+    void settingsPages()
+    {
+        QVERIFY(install("redshift.desktop", "Redshift"));
+        AppModel apps;
+        apps.reload();
+        SearchResults results(&apps);
+        QAbstractItemModelTester tester(&results, QAbstractItemModelTester::FailureReportingMode::QtTest);
+        results.setQuery(QStringLiteral("night light"));
+        QCOMPARE(results.rowCount(), 0); // no Settings to open
+
+        QStringList opened;
+        results.setSettingsOpener([&opened](const QString& page) {
+            opened.append(page);
+            return true;
+        });
+        QCOMPARE(results.rowCount(), 1);
+        const QModelIndex night = results.index(0);
+        QCOMPARE(night.data(SearchResults::KindRole).toString(), QStringLiteral("setting"));
+        QCOMPARE(night.data(SearchResults::TitleRole).toString(), QStringLiteral("Night light"));
+        QCOMPARE(night.data(SearchResults::SubtitleRole).toString(), QStringLiteral("System › Display"));
+        QCOMPARE(night.data(SearchResults::IconRole).toString(), QStringLiteral("redshift-status-on"));
+        QVERIFY(results.activate(0));
+        QCOMPARE(opened, (QStringList { "night-light" }));
+
+        // A setting on a page: the page in its place.
+        results.setQuery(QStringLiteral("refresh rate"));
+        QVERIFY(results.rowCount() >= 1);
+        QCOMPARE(results.index(0).data(SearchResults::TitleRole).toString(), QStringLiteral("Refresh rate"));
+        QCOMPARE(results.index(0).data(SearchResults::SubtitleRole).toString(), QStringLiteral("System › Display"));
+
+        // By a keyword, after the app whose name matches as well.
+        results.setQuery(QStringLiteral("redsh"));
+        QCOMPARE(titles(results), (QStringList { "Redshift" }));
+        results.setQuery(QStringLiteral("evening"));
+        QCOMPARE(titles(results), (QStringList { "Night light" }));
+
+        // Nothing approximate: a typo finds no setting.
+        results.setQuery(QStringLiteral("nigth light"));
+        QCOMPARE(results.rowCount(), 0);
+
+        // At most five, the strongest first.
+        results.setQuery(QStringLiteral("keyboard"));
+        QCOMPARE(results.rowCount(), SearchResults::maxSettings);
+        QCOMPARE(results.index(0).data(SearchResults::TitleRole).toString(), QStringLiteral("Keyboard"));
+
+        // Never a page that needs something chosen first.
+        for (const char* query : { "properties", "apps" }) {
+            results.setQuery(QString::fromLatin1(query));
+            for (int r = 0; r < results.rowCount(); ++r) {
+                QVERIFY(results.index(r).data(SearchResults::TitleRole).toString() != QLatin1String("Properties"));
+            }
+        }
     }
 };
 

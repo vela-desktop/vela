@@ -37,6 +37,14 @@ target_compile_options(vela-kdeconfig PRIVATE -Wall -Wextra)
 target_link_libraries(vela-kdeconfig PUBLIC Qt6::Core PRIVATE Qt6::DBus)
 set_target_properties(vela-kdeconfig PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
+# The pages of Settings and what its search finds there, shared by Settings
+# and Start's search (docs/start-menu.md §4.4). Its texts are translated in
+# both programs, from their own context.
+add_library(vela-settings-catalog STATIC src/settingscatalog.cpp src/settingscatalog.h)
+target_include_directories(vela-settings-catalog PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_compile_options(vela-settings-catalog PRIVATE -Wall -Wextra)
+target_link_libraries(vela-settings-catalog PUBLIC Qt6::Core)
+
 # Explicit Qt Quick text policy, independent from the Vela.Controls module.
 add_library(vela-rendering STATIC src/renderingpolicy.cpp)
 target_include_directories(vela-rendering PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -262,6 +270,15 @@ if(VELA_BUILD_TOOLS)
     target_link_libraries(vela-color-test PRIVATE vela-color Qt6::Test)
     add_test(NAME color COMMAND vela-color-test)
     set_tests_properties(color PROPERTIES TIMEOUT 60)
+
+    # Settings' pages shared with Start's search, against Settings' files.
+    qt_add_executable(vela-settingscatalog-test tests/settingscatalog.cpp)
+    target_compile_options(vela-settingscatalog-test PRIVATE -Wall -Wextra)
+    target_compile_definitions(vela-settingscatalog-test PRIVATE
+        SETTINGS_PAGES_DIR="${PROJECT_SOURCE_DIR}/settings/qml/pages")
+    target_link_libraries(vela-settingscatalog-test PRIVATE vela-settings-catalog Qt6::Test)
+    add_test(NAME settingscatalog COMMAND vela-settingscatalog-test)
+    set_tests_properties(settingscatalog PROPERTIES TIMEOUT 30)
 
     # KDE's configuration files without KDE; the D-Bus messages on a bus of
     # its own.

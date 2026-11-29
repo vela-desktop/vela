@@ -5,6 +5,7 @@
 
 #include "appmodel.h"
 #include "listdiff.h"
+#include "settingscatalog.h"
 
 #include <algorithm>
 #include <limits>
@@ -108,8 +109,78 @@ bool SearchResults::activate(int row)
     const Row& r = m_rows.at(row);
     switch (r.group) {
     case Group::Apps: return m_apps->launchId(r.id);
+    case Group::Settings: return m_openSettings && m_openSettings(r.target);
     default: return false;
     }
+}
+
+void SearchResults::setSettingsOpener(std::function<bool(const QString&)> open)
+{
+    m_openSettings = std::move(open);
+    rebuild();
+}
+
+void SearchResults::retranslate()
+{
+    m_settingsPrepared = false;
+    m_settings.clear();
+    rebuild();
+}
+
+void SearchResults::prepareSettings()
+{
+    if (m_settingsPrepared) {
+        return;
+    }
+    m_settingsPrepared = true;
+    int index = 0;
+    for (const SettingsCatalog::Entry& entry : SettingsCatalog::entries()) {
+        const SettingsCatalog::Page* page = SettingsCatalog::page(QLatin1StringView(entry.page));
+        const int id = index++;
+        if (!page || !page->searchable) {
+            continue;
+        }
+        SettingsItem item;
+        item.id = QString::number(id);
+        item.page = QString::fromLatin1(entry.page);
+        item.title = SettingsCatalog::translate(entry.text);
+        // "Night light — System › Display": where it is, down to its page
+        // unless the entry is the page itself.
+        const QString pageTitle = SettingsCatalog::translate(page->title);
+        const QString location = SettingsCatalog::location(item.page);
+        if (item.title == pageTitle) {
+            item.location = location;
+        } else {
+            item.location = location.isEmpty() ? pageTitle : location + QStringLiteral(" › ") + pageTitle;
+        }
+        item.icon = QString::fromLatin1(page->icon);
+        item.fields = AppSearch::prepare(item.title, {}, SettingsCatalog::translate(entry.keywords), {}, {});
+        m_settings.append(std::move(item));
+    }
+}
+
+QList<SearchResults::Row> SearchResults::settingsRows(const AppSearch::Query& query)
+{
+    if (!m_openSettings || query.isEmpty()) {
+        return {};
+    }
+    prepareSettings();
+    // The title by its name's tiers and as a substring, the keywords by the
+    // start of a word (§4.4); nothing approximate.
+    QList<Row> rows;
+    for (const SettingsItem& item : std::as_const(m_settings)) {
+        const int tier = AppSearch::tier(item.fields, query);
+        if (tier == AppSearch::NoMatch || tier == AppSearch::CommandPrefix || tier > AppSearch::TagPrefix) {
+            continue;
+        }
+        rows.append({ Group::Settings, item.id, item.title, item.location, item.icon, tier, item.page });
+    }
+    // By tier, then in the catalogue's order.
+    std::stable_sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) { return a.tier < b.tier; });
+    if (rows.size() > maxSettings) {
+        rows.resize(maxSettings);
+    }
+    return rows;
 }
 
 QList<SearchResults::Row> SearchResults::ordered(const QList<QList<Row>>& groups)
@@ -157,17 +228,20 @@ int SearchResults::keyOf(const Row& row)
 void SearchResults::rebuild()
 {
     QList<Row> appRows;
+    QList<Row> settingRows;
     if (!m_query.trimmed().isEmpty()) {
+        const AppSearch::Query query(m_query);
+        settingRows = settingsRows(query);
         const int count = m_apps->rowCount();
         appRows.reserve(count);
         for (int r = 0; r < count; ++r) {
             const QModelIndex index = m_apps->index(r);
             appRows.append(
                 { Group::Apps, index.data(AppModel::IdRole).toString(), index.data(AppModel::NameRole).toString(),
-                    QString(), index.data(AppModel::IconRole).toString(), m_apps->tierAt(r) });
+                    QString(), index.data(AppModel::IconRole).toString(), m_apps->tierAt(r), QString() });
         }
     }
-    QList<Row> rows = ordered({ appRows });
+    QList<Row> rows = ordered({ appRows, settingRows });
 
     QList<int> keys;
     keys.reserve(rows.size());
@@ -213,8 +287,8 @@ void SearchResults::rebuild()
         for (int r = 0; r < rows.size(); ++r) {
             const Row& now = rows.at(r);
             Row& was = m_rows[r];
-            if (was.title != now.title || was.subtitle != now.subtitle || was.icon != now.icon
-                || was.tier != now.tier) {
+            if (was.title != now.title || was.subtitle != now.subtitle || was.icon != now.icon || was.tier != now.tier
+                || was.target != now.target) {
                 was = now;
                 emit dataChanged(index(r), index(r));
             }

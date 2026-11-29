@@ -3,10 +3,14 @@
 
 #pragma once
 
+#include "appsearch.h"
+
 #include <QAbstractListModel>
 #include <QHash>
 #include <QList>
 #include <QString>
+
+#include <functional>
 
 class AppModel;
 
@@ -26,9 +30,9 @@ class SearchResults : public QAbstractListModel {
 
 public:
     enum Role {
-        KindRole = Qt::UserRole + 1, // "app" (later "window", "setting", "calculator")
+        KindRole = Qt::UserRole + 1, // "app", "window", "setting" or "calculator"
         GroupRole, // the same names, for the view's sections
-        ResultIdRole, // an app's desktop id
+        ResultIdRole, // an app's desktop id, a Settings page's id
         TitleRole,
         SubtitleRole,
         IconRole,
@@ -44,7 +48,11 @@ public:
         QString subtitle;
         QString icon;
         int tier = 0;
+        QString target; // what activating it opens: a Settings page
     };
+
+    // At most this many rows of Settings (§4.3).
+    static constexpr int maxSettings = 5;
 
     explicit SearchResults(AppModel* apps, QObject* parent = nullptr);
 
@@ -56,8 +64,18 @@ public:
     void setQuery(const QString& query);
     int count() const { return static_cast<int>(m_rows.size()); }
 
-    // Does what the row says: launches the app. False if it couldn't.
+    // Does what the row says: launches the app, opens the Settings page.
+    // False if it couldn't.
     Q_INVOKABLE bool activate(int row);
+
+    // Settings pages (§4.4), opened by their id: without it, no Settings
+    // rows (Vela's Settings isn't installed).
+    void setSettingsOpener(std::function<bool(const QString& page)> open);
+    // The language changed: the Settings rows are prepared again in it.
+    void retranslate();
+
+    // The Settings rows for a query, strongest first (exposed for tests).
+    QList<Row> settingsRows(const AppSearch::Query& query);
 
     // The groups in the order §4.3 gives them, for rows already sorted
     // within each group (exposed for tests).
@@ -68,8 +86,18 @@ signals:
     void countChanged();
 
 private:
+    struct SettingsItem {
+        QString id; // the entry's own id, for the view
+        QString page;
+        QString title;
+        QString location;
+        QString icon;
+        AppSearch::Fields fields;
+    };
+
     void rebuild();
     int keyOf(const Row& row);
+    void prepareSettings();
 
     AppModel* m_apps;
     QString m_query;
@@ -77,4 +105,7 @@ private:
     QList<int> m_keys; // a distinct number per row, for listdiff.h
     QHash<QString, int> m_keyIds; // group and id -> its number
     bool m_settingQuery = false;
+    std::function<bool(const QString&)> m_openSettings;
+    QList<SettingsItem> m_settings; // prepared at the first search
+    bool m_settingsPrepared = false;
 };

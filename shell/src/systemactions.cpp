@@ -238,6 +238,21 @@ bool SystemActions::trigger(const QString& name) const
     return !cmd.isEmpty() && spawn(cmd);
 }
 
+bool SystemActions::openSettingsPage(const QString& page) const
+{
+    const QString program = velaSettings();
+    if (program.isEmpty()) {
+        return false;
+    }
+    qInfo("vela-shell: opening Settings at %s", qPrintable(page));
+    return vela::process::startDetached(program, { QStringLiteral("--page"), page }, QDir::homePath());
+}
+
+bool SystemActions::hasVelaSettings() const
+{
+    return !velaSettings().isEmpty();
+}
+
 bool SystemActions::isLaptop() const
 {
     const QDir supplies(QStringLiteral("/sys/class/power_supply"));

@@ -71,6 +71,7 @@ qt_add_executable(vela-settings
     src/keyboardpreview.h
     src/preferences.cpp
     src/preferences.h
+    src/settingspages.h
     src/trayicons.cpp
     src/trayicons.h
     ${PROJECT_SOURCE_DIR}/compositor/src/color.c # night light's temperature, read as the compositor does
@@ -191,6 +192,7 @@ qt_add_resources(vela-settings "images"
     BASE ${PROJECT_SOURCE_DIR}
     FILES ${PROJECT_SOURCE_DIR}/images/vela_splash_169.svg)
 target_link_libraries(vela-settings PRIVATE vela-alloc
+    vela-settings-catalog # Settings' pages (common/src/settingscatalog.h)
     vela-shortcuts # the matcher and Vela's shortcut table (common/shortcuts)
     vela-terminal-lookup # Default apps > Terminal (common/terminal)
     vela-settings-inhibit # keyboard-shortcuts-inhibit, while recording
@@ -222,7 +224,7 @@ install(FILES vela-settings.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applica
 # shell/src/language.h). After changing texts:
 #   cmake --build build --target update_translations
 find_package(Qt6 6.7 REQUIRED COMPONENTS LinguistTools)
-qt_add_translations(TARGETS vela-settings SOURCE_TARGETS vela-settings vela-displays vela-controls vela-bluetooth-client vela-bluetooth-ui vela-updates-client
+qt_add_translations(TARGETS vela-settings SOURCE_TARGETS vela-settings-catalog vela-settings vela-displays vela-controls vela-bluetooth-client vela-bluetooth-ui vela-updates-client
     TS_FILES i18n/vela-settings_it.ts i18n/vela-settings_pt.ts
     RESOURCE_PREFIX /i18n
     LUPDATE_TARGET vela-settings_lupdate

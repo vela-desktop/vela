@@ -199,6 +199,7 @@ qt_add_qml_module(vela-shell
 
 target_compile_options(vela-shell PRIVATE -Wall -Wextra)
 target_link_libraries(vela-shell PRIVATE vela-alloc
+    vela-settings-catalog # Settings' pages (common/src/settingscatalog.h)
     vela-shortcuts # custom shortcuts' file (common/shortcuts/custom.h)
     Qt6::DBus
     Qt6::Gui
@@ -304,7 +305,7 @@ if(VELA_BUILD_TOOLS)
         src/desktopexec.h src/listdiff.h src/mimeapps.h)
     target_include_directories(vela-searchresults-test PRIVATE src)
     target_compile_options(vela-searchresults-test PRIVATE -Wall -Wextra)
-    target_link_libraries(vela-searchresults-test PRIVATE vela-process Qt6::Core Qt6::Test)
+    target_link_libraries(vela-searchresults-test PRIVATE vela-process vela-settings-catalog Qt6::Core Qt6::Test)
     add_test(NAME shell-searchresults COMMAND vela-searchresults-test)
 
     qt_add_executable(vela-listdiff-test tests/listdiff.cpp src/listdiff.h)
@@ -590,7 +591,7 @@ endif()
 # shell/src/language.h). After changing texts:
 #   cmake --build build --target update_translations
 find_package(Qt6 6.7 REQUIRED COMPONENTS LinguistTools)
-qt_add_translations(TARGETS vela-shell SOURCE_TARGETS vela-shell vela-bluetooth-client vela-bluetooth-ui
+qt_add_translations(TARGETS vela-shell SOURCE_TARGETS vela-settings-catalog vela-shell vela-bluetooth-client vela-bluetooth-ui
     TS_FILES i18n/vela-shell_it.ts i18n/vela-shell_pt.ts
     RESOURCE_PREFIX /i18n
     LUPDATE_TARGET vela-shell_lupdate

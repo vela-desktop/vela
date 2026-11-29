@@ -33,6 +33,10 @@ public:
     // taskbar-settings, personalize, updates-settings.
     Q_INVOKABLE bool available(const QString& name) const;
     Q_INVOKABLE bool trigger(const QString& name) const;
+    // Vela's Settings at a page (`vela-settings --page`), as Start's search
+    // opens it; false when Settings isn't there.
+    bool openSettingsPage(const QString& page) const;
+    bool hasVelaSettings() const;
     // A laptop (a battery that isn't a mouse's or the like).
     Q_INVOKABLE bool isLaptop() const;
 

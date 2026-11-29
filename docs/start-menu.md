@@ -210,19 +210,25 @@ found", and the placeholder becomes "Search apps, settings and windows".
 
 ### 4.4 Settings pages
 
-A catalogue of Settings pages, shared by Settings and the shell, gives for
-each page its id (the one `vela-settings --page` accepts), its title, the
-title of its parent page and a list of keywords ("Display": resolution,
-scale, refresh rate, rotation, HDR; "Night light": blue light, warm,
-evening). A row shows the page's icon, its title and its parent ("Night
-light — System › Display"); Enter runs `vela-settings --page <id>` with
-an activation token, as the taskbar already does for "Display settings".
+A catalogue of Settings, shared by Settings and the shell
+([settingscatalog.h](../common/src/settingscatalog.h)), gives each page
+its id (the one `vela-settings --page` accepts, whose help lists them
+from the same table), its title, its parent page and its icon; and the
+entries that Settings' own search box finds, a page or a setting on it,
+each with its keywords ("Display": resolution, scale, refresh rate,
+orientation; "Night light": blue, warm, evening). A row shows the entry,
+and where it is: "Night light — System › Display", "Refresh rate —
+System › Display". Enter runs `vela-settings --page <id>`, as the
+taskbar's "Display settings" does; without Vela's Settings installed
+there are no Settings rows. Pages that need something chosen first (a
+sound device's properties, an app in Default apps) are never offered.
 
-Matching uses the tiers of §4.1 on the title (tiers 1–4 and 7) and on the
-keywords (tier 6). The titles and keywords are translated; they live in
-one source file with its own translation context, compiled into both
-programs, so that the shell never says a page's name differently from
-Settings.
+Matching uses the tiers of §4.1: the entry's title by tiers 1–4 and 6, a
+keyword by tier 7; nothing approximate (tiers 8–10), so that a typo finds
+apps rather than settings. The texts are translated in their own
+context, `SettingsCatalog`, compiled into both programs, so the shell
+never names a page differently from Settings; the shell prepares them
+when they are first searched and again when the language changes.
 
 ### 4.5 Open windows
 

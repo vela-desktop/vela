@@ -503,27 +503,31 @@ int main(int argc, char* argv[])
     DesktopModel* desktopModel = nullptr;
     vela::audio::Audio* audioModel = nullptr;
     ScreenSharing* sharingModel = nullptr;
+    SearchResults* resultsModel = nullptr;
     vela::language::install(QStringLiteral("vela-shell"),
-        [&qmlEngine, &appModel, &desktopModel, &audioModel, &sharingModel] {
-        if (appModel) {
-            appModel->reload(); // app names in the new language (Name[en], Name[it])
-        }
-        if (audioModel && appModel) {
-            audioModel->setAppResolver(audioAppResolver(*appModel)); // the mixers' and screen sharing's apps
-        }
-        if (sharingModel) {
-            sharingModel->refresh(); // who shares what, in the new language
-        }
-        if (desktopModel) {
-            desktopModel->refresh(); // the Recycle Bin
-        }
-        if (qmlEngine) {
-            // Dates follow too: bindings that read Qt.uiLanguage (the
-            // calendar's day and month names) are evaluated again.
-            qmlEngine->setUiLanguage(QLocale().bcp47Name());
-            qmlEngine->retranslate();
-        }
-    });
+        [&qmlEngine, &appModel, &desktopModel, &audioModel, &sharingModel, &resultsModel] {
+            if (appModel) {
+                appModel->reload(); // app names in the new language (Name[en], Name[it])
+            }
+            if (audioModel && appModel) {
+                audioModel->setAppResolver(audioAppResolver(*appModel)); // the mixers' and screen sharing's apps
+            }
+            if (sharingModel) {
+                sharingModel->refresh(); // who shares what, in the new language
+            }
+            if (desktopModel) {
+                desktopModel->refresh(); // the Recycle Bin
+            }
+            if (qmlEngine) {
+                // Dates follow too: bindings that read Qt.uiLanguage (the
+                // calendar's day and month names) are evaluated again.
+                qmlEngine->setUiLanguage(QLocale().bcp47Name());
+                qmlEngine->retranslate();
+            }
+            if (resultsModel) {
+                resultsModel->retranslate(); // Settings' rows in the new language
+            }
+        });
 
     // "vela-shell --toggle-start": handy for shortcuts and scripts.
     const QStringList args = QGuiApplication::arguments();
@@ -560,6 +564,7 @@ int main(int argc, char* argv[])
     apps.setUsage(&usage);
     apps.reload();
     SearchResults results(&apps); // Start's search (docs/start-menu.md §4.3)
+    resultsModel = &results;
 
     ShellController shell;
     shell.setPreferredPrimaryOutput(config.primaryOutput());
@@ -605,6 +610,9 @@ int main(int argc, char* argv[])
     TrayModel tray;
     tray.start();
     SystemActions system;
+    if (system.hasVelaSettings()) {
+        results.setSettingsOpener([&system](const QString& page) { return system.openSettingsPage(page); });
+    }
     // Use the QML caller's output; keyboard focus can change when a menu closes.
     QObject::connect(&shell, &ShellController::settingsRequested, &system, [&system] { system.trigger(QStringLiteral("settings")); });
     QObject::connect(&shell, &ShellController::filesRequested, &system, [&system] { system.trigger(QStringLiteral("files")); });
