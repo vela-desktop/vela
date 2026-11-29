@@ -8,10 +8,8 @@ shortcuts beside Power; and a menu that the keyboard reaches entirely. As in
 the [taskbar's pass](taskbar.md), Windows is one reference among KDE Plasma,
 GNOME, macOS and COSMIC, never the rule.
 
-> **Status:** Draft in PR #334 (29 November 2026). Most of the design
-> reflects the decisions of §2; the details of the list (§5.3) and where
-> windows go among the results (§4.3) are still open (§14). Nothing is
-> implemented yet.
+> **Status:** Draft in PR #334 (29 November 2026): every decision of §2
+> is taken. Nothing is implemented yet.
 
 ## 1. Goals
 
@@ -48,7 +46,9 @@ GNOME, macOS and COSMIC, never the rule.
 | 12 | "Hide from Start" removes an app from Start entirely, search included; Settings brings it back (§5.4). |
 | 13 | Apps installed recently are labelled "New" (§5.6). |
 | 14 | The shortcuts beside Power are Settings and Files by default (§7.2). |
-| 15 | No folders of pins, no badges on Start's tiles, no "Update and restart", no clickable avatar (§12). |
+| 15 | In the list, a letter marks the first app of its group in a column on the left; the alphabet on the side swells in a wave under the pointer; the pins stay a grid of icons above the list (§5.3). |
+| 16 | Open windows come in their own group after the apps among the results; Enter on an app always launches it (§4.3). |
+| 17 | No folders of pins, no badges on Start's tiles, no "Update and restart", no clickable avatar (§12). |
 
 ## 3. The Start menu today
 
@@ -139,8 +139,9 @@ rows like those of §5.3, in groups:
 
 1. **Calculator** (§4.6), one row, only when the query is a calculation.
 2. **Apps**, every match.
-3. **Windows** (§4.5), at most five rows. Where they go relative to the
-   apps is still open (§14).
+3. **Windows** (§4.5), at most five rows. They always come after the
+   apps, even when a title matches better than any app's name: Enter on
+   the first result does the same kind of thing for the same query.
 4. **Settings** (§4.4), at most five rows.
 
 The first row of the first group is selected, so Enter does what the
@@ -228,9 +229,6 @@ B is the decision; it is the only layout of "All apps", not one choice
 among several.
 
 ### 5.3 The list
-
-> **Open:** the details of this section (icon size, the wave, inline
-> letters, the pins above) are proposals; see §14.
 
 - **A row** is the app's icon (32) and its name in full, at the body size
   plus one step, on one line, cut at the end only if it doesn't fit the
@@ -446,12 +444,3 @@ test is checked to fail with the feature removed.
 Real session, by hand: Hibernate on a machine that supports it; Lock;
 screen reader (Orca) following the selection; two displays with Start on
 each.
-
-## 14. Open questions
-
-1. §5.3, the list: icon size and row height; the wave on the alphabet;
-   the letter in a column on the left rather than heading rows; the pins
-   staying a grid of tiles above the list.
-2. §4.3, open windows among the results: after the apps, under their
-   app's row, mixed by strength, or replacing the app's action when it
-   is running.
