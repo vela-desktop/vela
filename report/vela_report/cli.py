@@ -309,6 +309,17 @@ def worker(build):
     return 0
 
 
+def gui_ready(helper):
+    """Whether the graphical helper is there and its toolkit starts."""
+    if not helper or not Path(helper).is_file():
+        return False
+    try:
+        return subprocess.run([helper, "--probe"], stdout=subprocess.DEVNULL,
+                              stderr=subprocess.DEVNULL, timeout=10).returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
 def main(argv=None, gui_path=None, build=None):
     parser = argparse.ArgumentParser(description="Create a reviewed local Vela diagnostic ZIP. Nothing is uploaded.")
     frontend = parser.add_mutually_exclusive_group()
@@ -327,6 +338,8 @@ def main(argv=None, gui_path=None, build=None):
     parser.add_argument("--duration", type=int, default=60, help="Resource recording duration (1–300 seconds).")
     parser.add_argument("--minutes-before", type=int, default=10, help="Journal window before the incident (0–120 minutes).")
     parser.add_argument("--minutes-after", type=int, default=5, help="Journal window after the incident (0–120 minutes).")
+    parser.add_argument("--probe", action="store_true",
+                        help="Only check: exit 0 if the graphical interface can start here, 2 if not.")
     parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     options = parser.parse_args(argv)
     if not 1 <= options.duration <= 300:
@@ -339,11 +352,13 @@ def main(argv=None, gui_path=None, build=None):
         return worker(build)
     graphical = bool(os.environ.get("DISPLAY") or os.environ.get("WAYLAND_DISPLAY"))
     helper = gui_path or os.environ.get("VELA_REPORT_GUI", "")
+    if options.probe:
+        # Vela asks before opening the reporter: this launcher starts even
+        # where its window can't (no helper, no display).
+        return 0 if not options.cli and gui_ready(helper) else 2
     if not options.cli and (options.gui or graphical) and helper and Path(helper).is_file():
         try:
-            probe = subprocess.run([helper, "--probe"], stdout=subprocess.DEVNULL,
-                                   stderr=subprocess.DEVNULL, timeout=10)
-            if probe.returncode == 0:
+            if gui_ready(helper):
                 env = dict(os.environ, PYTHONPATH=str(Path(__file__).resolve().parent.parent),
                            VELA_REPORT_BUILD=json.dumps(build))
                 process = subprocess.Popen([helper, "--python", sys.executable, "--options-json",

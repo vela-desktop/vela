@@ -188,6 +188,7 @@ Entry points:
 vela-report                          # guided interface; graphical if available
 vela-report --cli                    # complete guided text interface
 vela-report --gui                    # explicitly request the graphical interface
+vela-report --gui --probe            # only check: 0 if the window can open, 2 if not
 vela-report --output ./vela-bug.zip   # choose the archive location
 ```
 
@@ -195,7 +196,9 @@ Automatic mode checks whether a graphical frontend can actually start, rather
 than relying only on desktop environment variables. If it cannot, use the CLI
 when an interactive terminal is available. An explicit `--gui` failure should
 explain how to run `--cli`. Never collect with implied consent because a
-frontend failed.
+frontend failed. Vela's shell and Settings ask `--probe` first, in the
+background, so that a window that can't open is said instead of nothing
+happening.
 
 Without an interactive terminal or a usable graphical frontend, show how to
 start an interactive report and exit. Do not silently select defaults. An

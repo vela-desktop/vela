@@ -87,16 +87,24 @@ session, and the reporter is never opened by itself.
   The title is English for the maintainer, like the rest of the report; the
   user can change every prefilled answer. `--log <path>` is added only when
   `$XDG_STATE_HOME/vela/vela.log` starts with `vela-session`'s line for the
-  incident's boot and a start before the first failure; otherwise the reporter
-  selects the incident as usual. A reporter that is not installed leaves the
-  notification without an action and a short manual hint (the issue tracker);
-  one that cannot start is said in a second notification.
+  incident's boot, its session (`pid=` equal to the record's `session`) and a
+  start before the first failure; otherwise the reporter selects the incident
+  as usual. A nested or direct launch shares that log path with another
+  session, never its PID. A reporter that is not installed leaves the
+  notification without an action and a short manual hint (the issue tracker).
+  Before starting it, the shell asks `vela-report --gui --probe` in the
+  background whether its window can open (the launcher exists even in a build
+  without the window, and only says so on stderr); when it can't, a second
+  notification says to run it in a terminal.
 - **Consent is unchanged.** Clicking the action opens the guided workflow:
   collection plan, review, redaction and export confirmation as always. No
   automatic collection, archive, upload or privileged operation.
 
 Settings › System › About also offers **Report a problem** (Support), which
-opens the reporter without prefilled answers; Settings' search finds it.
+opens the reporter without prefilled answers; Settings' search finds it. The
+card is always there, so that the search never leads to a page without it:
+disabled when Vela Report isn't installed, and saying to run it in a terminal
+when its window can't open.
 
 Only recovery within the same session is in scope. After a terminal crash or
 a logout, the standalone reporter remains the way to report. Cross-login

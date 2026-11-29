@@ -257,9 +257,14 @@ void CrashNotices::onAction(uint id, const QString& action)
     // The click opens the guided reporter; collecting is still the user's
     // choice there.
     if (!m_openReport(reportArguments(*m_incident, verifiedLog(m_log, *m_incident)))) {
-        m_notifications->Notify(QStringLiteral("Vela"), 0, QStringLiteral("tools-report-bug"),
-            tr("Couldn't open Vela Report"), tr("Run vela-report in a terminal to create the report."), {}, {}, 8000);
+        reportFailed();
     }
+}
+
+void CrashNotices::reportFailed()
+{
+    m_notifications->Notify(QStringLiteral("Vela"), 0, QStringLiteral("tools-report-bug"),
+        tr("Couldn't open Vela Report"), tr("Run vela-report in a terminal to create the report."), {}, {}, 8000);
 }
 
 void CrashNotices::onNotificationClosed(uint id, uint)

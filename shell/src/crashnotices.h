@@ -47,7 +47,8 @@ public:
     };
 
     // `record`: the session's record; `openReport` starts vela-report with
-    // these arguments (false if it couldn't), empty when it isn't installed;
+    // these arguments (false if it couldn't, or reportFailed() later), empty
+    // when it isn't installed;
     // `log`: the session's log ($XDG_STATE_HOME/vela/vela.log); `boot`: this
     // boot's ID.
     CrashNotices(NotificationServer* notifications, QString record, std::function<bool(const QStringList&)> openReport,
@@ -73,6 +74,10 @@ public:
 
     // The notification, 0 if none (the tests').
     uint notification() const { return m_notification; }
+
+public Q_SLOTS:
+    // Vela Report couldn't open its window: said in a notification.
+    void reportFailed();
 
 private Q_SLOTS:
     void onAction(uint id, const QString& action);

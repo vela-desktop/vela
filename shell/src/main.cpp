@@ -733,6 +733,7 @@ int main(int argc, char* argv[])
     }
     CrashNotices crashNotices(&notifications, CrashNotices::sessionRecord(), openReport, CrashNotices::sessionLog(),
         CrashNotices::currentBoot());
+    QObject::connect(&system, &SystemActions::reportFailed, &crashNotices, &CrashNotices::reportFailed);
     QObject::connect(&power, &SleepGuard::unlockedChanged, &crashNotices,
         [&power, &crashNotices] { crashNotices.setUnlocked(power.unlocked()); });
     crashNotices.setUnlocked(power.unlocked());

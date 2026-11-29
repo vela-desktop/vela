@@ -591,6 +591,16 @@ if(VELA_BUILD_TOOLS)
     add_test(NAME shell-crash-notices COMMAND vela-crash-notices-test)
     set_tests_properties(shell-crash-notices PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+    # Vela Report's window that can't open is said (the build's launcher,
+    # report/vela-report, beside this one's directory).
+    qt_add_executable(vela-report-launch-test tests/reportlaunch.cpp src/systemactions.cpp src/systemactions.h
+        src/velatool.h)
+    target_include_directories(vela-report-launch-test PRIVATE src)
+    target_compile_options(vela-report-launch-test PRIVATE -Wall -Wextra)
+    target_link_libraries(vela-report-launch-test PRIVATE vela-process Qt6::DBus Qt6::Test)
+    add_test(NAME shell-report-launch COMMAND vela-report-launch-test)
+    set_tests_properties(shell-report-launch PROPERTIES TIMEOUT 60)
+
     # "image-data" from the bus: refused when it doesn't hold its own rows.
     qt_add_executable(vela-notification-image-test tests/notification_image.cpp src/notifications.cpp
         src/notifications.h)

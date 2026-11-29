@@ -148,6 +148,14 @@ Specifiche sistema
         <source>Create a diagnostic report to send to Vela&apos;s developers</source>
         <translation>Crea un report diagnostico da inviare agli sviluppatori di Vela</translation>
     </message>
+    <message>
+        <source>Vela Report isn&apos;t installed</source>
+        <translation>Vela Report non è installato</translation>
+    </message>
+    <message>
+        <source>Couldn&apos;t open Vela Report. Run vela-report in a terminal to create the report.</source>
+        <translation>Impossibile aprire Vela Report. Esegui vela-report in un terminale per creare il report.</translation>
+    </message>
 </context>
 <context>
     <name>AccentCard</name>

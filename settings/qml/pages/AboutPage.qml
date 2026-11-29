@@ -120,14 +120,30 @@ Page {
 
     // Vela Report (docs/reporting.md): guided, and nothing leaves the PC
     // unless the user sends the archive.
+    // Always there, so that Settings' and Start's search ("Report a problem")
+    // never lead to a page without it.
     CardGroup {
         title: qsTr("Support")
-        visible: page.system.hasReport()
         LinkCard {
+            id: reportCard
+            readonly property bool installed: page.system.hasReport()
+            // Its window couldn't open (a build without it): said here.
+            property bool failed: false
+            clickable: installed
+            chevron: installed
             icon: "tools-report-bug"
             title: qsTr("Report a problem")
-            description: qsTr("Create a diagnostic report to send to Vela's developers")
-            onClicked: page.system.openReport()
+            description: !installed ? qsTr("Vela Report isn't installed")
+                : failed ? qsTr("Couldn't open Vela Report. Run vela-report in a terminal to create the report.")
+                         : qsTr("Create a diagnostic report to send to Vela's developers")
+            onClicked: {
+                failed = false
+                page.system.openReport()
+            }
+            Connections {
+                target: page.system
+                function onReportFailed() { reportCard.failed = true }
+            }
         }
     }
 

@@ -1096,6 +1096,23 @@ class ReportingTests(unittest.TestCase):
                 self.assertEqual(cli.main(["--gui"], gui_path=str(helper)), 2)
             self.assertEqual(interactive.call_count, 1)
 
+    def test_probe_only_says_whether_the_window_can_open(self):
+        helper = self.root / "helper"
+        with patch("vela_report.cli.subprocess.Popen") as started, \
+                patch("vela_report.cli.interactive") as interactive:
+            # No helper (a build without the GUI): nothing is run.
+            self.assertEqual(cli.main(["--gui", "--probe"], gui_path=str(helper)), 2)
+            helper.write_text("fixture")
+            ready = subprocess.CompletedProcess([], 0)
+            with patch("vela_report.cli.subprocess.run", return_value=ready) as probe:
+                self.assertEqual(cli.main(["--gui", "--probe"], gui_path=str(helper)), 0)
+                probe.assert_called_once()
+            failing = subprocess.CompletedProcess([], 1)
+            with patch("vela_report.cli.subprocess.run", return_value=failing):
+                self.assertEqual(cli.main(["--gui", "--probe"], gui_path=str(helper)), 2)
+            started.assert_not_called()
+            interactive.assert_not_called()
+
     def test_pure_cli_end_to_end_without_display_or_vela(self):
         output = self.root / "cli-report.zip"
         environment = dict(os.environ, HOME=str(self.home), XDG_STATE_HOME=str(self.home / "state"),
