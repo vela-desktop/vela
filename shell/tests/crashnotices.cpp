@@ -127,7 +127,9 @@ private slots:
 
     void createReportOpensTheGuidedReporter()
     {
-        write(path(), record(QStringLiteral("shell"), 2));
+        // One record, written and expected: two would differ across a second.
+        const QByteArray text = record(QStringLiteral("shell"), 2);
+        write(path(), text);
         NotificationServer server;
         CrashNotices notices(&server, path(), opener(), log(), boot());
         notices.setUnlocked(true);
@@ -136,14 +138,16 @@ private slots:
         QCOMPARE(opened.value(0), QStringLiteral("--gui"));
         const qsizetype time = opened.indexOf(QStringLiteral("--incident-time"));
         QVERIFY(time > 0);
-        const auto incident = CrashNotices::parse(record(QStringLiteral("shell"), 2));
+        const auto incident = CrashNotices::parse(text);
         QVERIFY(incident);
         QCOMPARE(opened.value(time + 1), incident->first); // the first failure
         QCOMPARE(opened.value(opened.indexOf(QStringLiteral("--category")) + 1), QStringLiteral("Crash"));
         QCOMPARE(opened.value(opened.indexOf(QStringLiteral("--title")) + 1),
             QStringLiteral("Vela's shell stopped unexpectedly (signal Segmentation fault, 2 times)"));
         QVERIFY(opened.contains(QStringLiteral("--still-running")));
-        QVERIFY(!opened.contains(QStringLiteral("--log"))); // no log: not guessed
+        // No log: not guessed, and the reporter doesn't preselect one either.
+        QVERIFY(!opened.contains(QStringLiteral("--log")));
+        QVERIFY(opened.contains(QStringLiteral("--no-log")));
     }
 
     void theLogOnlyWhenItIsTheFailures()
@@ -164,7 +168,9 @@ private slots:
         write(log(), header + " pid=4242\nlater\n");
         QCOMPARE(incident->session, 4242);
         QCOMPARE(CrashNotices::verifiedLog(log(), *incident), QFileInfo(log()).absoluteFilePath());
-        QVERIFY(CrashNotices::reportArguments(*incident, log()).contains(QStringLiteral("--log")));
+        const QStringList arguments = CrashNotices::reportArguments(*incident, log());
+        QVERIFY(arguments.contains(QStringLiteral("--log")));
+        QVERIFY(!arguments.contains(QStringLiteral("--no-log")));
 
         // Another boot's log, or a session that started after the failure.
         auto other = *incident;

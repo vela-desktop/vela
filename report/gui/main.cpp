@@ -389,8 +389,10 @@ private:
     void collect()
     {
         if (!smokeOutput.isEmpty()) {
-            request({{"action", "collect"}, {"selected", QJsonArray{}},
-                     {"context", QJsonObject{}}, {"description", QJsonObject{{"title", "GUI smoke test"}}}});
+            // Nothing collected; the log the window preselected goes in the manifest.
+            request({ { "action", "collect" }, { "selected", QJsonArray {} },
+                { "context", QJsonObject { { "log_path", logPath->text() } } },
+                { "description", QJsonObject { { "title", "GUI smoke test" } } } });
             return;
         }
         if (!incident->text().isEmpty()) {
@@ -527,7 +529,9 @@ private:
                 logs->addItem(log.value("label").toString() + " — " + log.value("modified").toString(),
                               log.value("path").toVariant());
             }
-            if (logs->count() > 1 && logPath->text().isEmpty())
+            // --no-log: after a crash with no verified log, the newest may
+            // be another session's (docs/post-crash-notification.md).
+            if (logs->count() > 1 && logPath->text().isEmpty() && !options.value("no_log").toBool())
                 logs->setCurrentIndex(1);
             for (const auto &value : result.value("sockets").toArray())
                 sockets->addItem(value.toString(), value.toString());

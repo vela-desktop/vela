@@ -88,9 +88,10 @@ session, and the reporter is never opened by itself.
   user can change every prefilled answer. `--log <path>` is added only when
   `$XDG_STATE_HOME/vela/vela.log` starts with `vela-session`'s line for the
   incident's boot, its session (`pid=` equal to the record's `session`) and a
-  start before the first failure; otherwise the reporter selects the incident
-  as usual. A nested or direct launch shares that log path with another
-  session, never its PID. A reporter that is not installed leaves the
+  start before the first failure; otherwise `--no-log` is added and the
+  reporter preselects no retained log (the newest may be another session's),
+  which the user can still choose. A nested or direct launch shares that log
+  path with another session, never its PID. A reporter that is not installed leaves the
   notification without an action and a short manual hint (the issue tracker).
   Before starting it, the shell asks `vela-report --gui --probe` in the
   background whether its window can open (the launcher exists even in a build
@@ -124,9 +125,10 @@ notifications and a persistent crash history are deferred.
 - The shell tells a record only when unlocked, once; stale, malformed,
   readable-by-others, symlinked and half-told records are dropped; the action
   passes the incident's first time, the category, the title, `--still-running`
-  and only a verified log; a missing or failing reporter is said
+  and only a verified log, else `--no-log`; a missing or failing reporter is said
   (`shell/tests/crashnotices.cpp`, `shell/tests/sleepguard_test.cpp`).
-- The reporter accepts the prefill (`report/tests/test_reporting.py`).
+- The reporter accepts the prefill, and `--no-log` preselects no log in both
+  interfaces (`report/tests/test_reporting.py`, `report/tests/gui_smoke.py`).
 - Checked by hand in a headless supervised session: a compositor killed while
   the screen was locked showed only the lock until it unlocked, then the
   notification; a killed shell showed it in the notification center; "Create

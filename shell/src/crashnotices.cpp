@@ -162,7 +162,11 @@ QStringList CrashNotices::reportArguments(const Incident& incident, const QStrin
     QStringList arguments { QStringLiteral("--gui"), QStringLiteral("--incident-time"), incident.first,
         QStringLiteral("--category"), QStringLiteral("Crash"), QStringLiteral("--title"), title,
         QStringLiteral("--still-running") };
-    if (!log.isEmpty()) {
+    // Without a verified log the reporter must not preselect the newest one:
+    // it may be another session's.
+    if (log.isEmpty()) {
+        arguments << QStringLiteral("--no-log");
+    } else {
         arguments << QStringLiteral("--log") << log;
     }
     return arguments;

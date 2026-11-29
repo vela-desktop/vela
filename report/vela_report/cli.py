@@ -174,7 +174,9 @@ def interactive(options, build):
         if options.log:
             log_path = str(Path(options.log).expanduser().absolute())
         else:
-            index = choose("Which Vela session are you reporting?", labels, 1 if info["logs"] else 0)
+            # After a crash with no verified log, the newest may be another session's.
+            preselect = 1 if info["logs"] and not getattr(options, "no_log", False) else 0
+            index = choose("Which Vela session are you reporting?", labels, preselect)
             log_path = ask("Incident log path") if index == len(labels) - 1 else paths[index]
         running = "yes" if getattr(options, "still_running", False) else "I don't know"
         context = {"log_path": log_path, "live_during_incident": ask("Is the affected Vela session still running?",
@@ -327,7 +329,10 @@ def main(argv=None, gui_path=None, build=None):
     frontend.add_argument("--gui", action="store_true", help="Use the standalone graphical interface.")
     parser.add_argument("--output", help="Destination ZIP path; existing files require confirmation.")
     parser.add_argument("--state-dir", help="Directory containing retained vela.log and vela.log.old.")
-    parser.add_argument("--log", help="Select an incident log file explicitly.")
+    logs = parser.add_mutually_exclusive_group()
+    logs.add_argument("--log", help="Select an incident log file explicitly.")
+    logs.add_argument("--no-log", action="store_true",
+                      help="Preselect no retained log: none is known to be the incident's.")
     parser.add_argument("--description-file", help="Include a text description file in the reviewed report.")
     parser.add_argument("--incident-time", help="Incident ISO timestamp including its timezone offset.")
     parser.add_argument("--title", help="Prefill the report's short title.")

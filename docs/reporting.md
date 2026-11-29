@@ -29,7 +29,8 @@ binary attachments and NVIDIA archives require separate review.
 
 Additional options are `--state-dir`, `--description-file`, `--duration`
 (1–300 seconds), `--minutes-before` and `--minutes-after` (0–120 minutes),
-`--title`, `--category` and `--still-running`. Run `vela-report --help` for
+`--title`, `--category`, `--still-running` and `--no-log` (no retained log
+is preselected). Run `vela-report --help` for
 details. Options prefill the guided workflow; they do not bypass collection
 or export confirmation.
 

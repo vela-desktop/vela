@@ -1074,6 +1074,31 @@ class ReportingTests(unittest.TestCase):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             cli.main(["--cli", "--category", "Not a category"])
 
+    def test_no_log_preselects_no_retained_log(self):
+        info = {"logs": [{"path": "/state/vela.log", "label": "Current session log", "modified": "now",
+                          "bytes": 1}], "sockets": [], "processes": [], "vendor_available": False}
+        defaults = []
+
+        def first_choice(prompt, choices, default=0):
+            if not prompt.startswith("Which Vela session"):
+                return default
+            defaults.append(default)
+            raise KeyboardInterrupt
+
+        for no_log, expected in ((False, 1), (True, 0)):
+            options = argparse.Namespace(description_file=None, state_dir=None, log=None, no_log=no_log,
+                                         incident_time=None, boot="auto", duration=60, output=None,
+                                         title="Vela's shell stopped", category="Crash")
+            with patch("vela_report.cli.Report", return_value=self.report), \
+                    patch("vela_report.cli.discover", return_value=info), \
+                    patch("vela_report.cli.choose", side_effect=first_choice), \
+                    patch("builtins.input", return_value="."), \
+                    contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(cli.interactive(options, {}), 130)
+            self.assertEqual(defaults.pop(), expected)
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            cli.main(["--cli", "--log", "/state/vela.log", "--no-log"])
+
     def test_terminal_previews_escape_control_sequences(self):
         self.assertEqual(cli.display("\x1b[2Jerror=24\x00"), "[0x1b][2Jerror=24[0x00]")
 
