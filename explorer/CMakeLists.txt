@@ -37,6 +37,8 @@ add_library(vela-files-core OBJECT
     ${SHELL_SRC}/appmodel.h
     ${SHELL_SRC}/appsearch.cpp
     ${SHELL_SRC}/appsearch.h
+    ${SHELL_SRC}/appusage.cpp
+    ${SHELL_SRC}/appusage.h
     ${SHELL_SRC}/filethumbnails.cpp
     ${SHELL_SRC}/filethumbnails.h
     ${SHELL_SRC}/iconprovider.h

@@ -81,6 +81,8 @@ qt_add_executable(vela-settings
     ${SHELL_SRC}/appmodel.h
     ${SHELL_SRC}/appsearch.cpp
     ${SHELL_SRC}/appsearch.h
+    ${SHELL_SRC}/appusage.cpp
+    ${SHELL_SRC}/appusage.h
     ${SHELL_SRC}/audioapps.h
     ${SHELL_SRC}/iconprovider.h
     ${SHELL_SRC}/mica.h

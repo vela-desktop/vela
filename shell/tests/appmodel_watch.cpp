@@ -6,6 +6,7 @@
 // manually calling reload() after its initial scan.
 
 #include "appmodel.h"
+#include "appusage.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -50,6 +51,15 @@ bool writeDesktop(const QString& path, const QByteArray& text)
 QByteArray entry(const QByteArray& name, const QByteArray& extra = {})
 {
     return "[Desktop Entry]\nType=Application\nName=" + name + "\nExec=true\n" + extra;
+}
+
+QStringList visibleIds(const AppModel& apps)
+{
+    QStringList ids;
+    for (int row = 0; row < apps.rowCount(); ++row) {
+        ids.append(apps.data(apps.index(row), AppModel::IdRole).toString());
+    }
+    return ids;
 }
 
 } // namespace
@@ -343,6 +353,52 @@ private slots:
                 parent, QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner));
             QCOMPARE(nowhere, QString());
         }
+    }
+
+    // Usage orders matches of the same tier, never across tiers
+    // (docs/start-menu.md §4.2); launches through the model are recorded,
+    // and uninstalled apps forgotten.
+    void usageOrdersWithinATier()
+    {
+        QTemporaryDir state;
+        qint64 now = 1'800'000'000;
+        AppUsage usage(state.filePath(QStringLiteral("app-usage")), [&now] { return now; });
+        for (const QByteArray& name : { QByteArray("Fire"), QByteArray("Firefox"), QByteArray("Firewall") }) {
+            QVERIFY(writeDesktop(
+                userApplications() + u'/' + QString::fromLatin1(name.toLower()) + ".desktop", entry(name)));
+        }
+        AppModel apps;
+        apps.setUsage(&usage);
+        apps.reload();
+        apps.setQuery(QStringLiteral("fire"));
+        const QStringList byName { "fire.desktop", "firefox.desktop", "firewall.desktop" };
+        QCOMPARE(visibleIds(apps), byName);
+
+        QVERIFY(apps.launchId(QStringLiteral("firewall.desktop")));
+        QCOMPARE(usage.score(QStringLiteral("firewall.desktop")), 1.0);
+        // Among the names starting with "fire", the one used first; "Fire",
+        // the exact name, stays above it.
+        QCOMPARE(visibleIds(apps), (QStringList { "fire.desktop", "firewall.desktop", "firefox.desktop" }));
+        QVERIFY(apps.launch(2)); // Firefox, from the search: now used as much
+        QCOMPARE(visibleIds(apps), byName);
+        now += 14 * 24 * 3600;
+        QVERIFY(apps.launchId(QStringLiteral("firefox.desktop"))); // and once more, two weeks later
+        QCOMPARE(visibleIds(apps), byName);
+        QVERIFY(apps.launchId(QStringLiteral("firewall.desktop")));
+        QVERIFY(apps.launchId(QStringLiteral("firewall.desktop"))); // 2 + 1/2 against 1 + 1/2
+        QCOMPARE(visibleIds(apps), (QStringList { "fire.desktop", "firewall.desktop", "firefox.desktop" }));
+
+        // All apps stay by name.
+        apps.setQuery(QString());
+        QCOMPARE(visibleIds(apps), byName);
+
+        QVERIFY(!apps.launchId(QStringLiteral("missing.desktop")));
+        QCOMPARE(usage.score(QStringLiteral("missing.desktop")), 0.0);
+
+        QVERIFY(QFile::remove(userApplications() + QStringLiteral("/firewall.desktop")));
+        apps.reload();
+        QCOMPARE(usage.score(QStringLiteral("firewall.desktop")), 0.0);
+        QVERIFY(usage.score(QStringLiteral("firefox.desktop")) > 0);
     }
 
     void symlinkedRootReplacementReattachesNestedWatches()

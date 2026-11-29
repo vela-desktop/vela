@@ -17,6 +17,8 @@
 #include <QUrl>
 #include <QVariantMap>
 
+class AppUsage;
+
 // The list of installed applications, read from the standard .desktop files
 // (the same ones KDE, GNOME and the rest of the Linux world use).
 class AppModel : public QAbstractListModel {
@@ -74,6 +76,9 @@ public:
     int catalogRevision() const { return m_catalogRevision; }
 
     Q_INVOKABLE void reload();
+    // Orders matches of the same tier by use (docs/start-menu.md §4.2) and
+    // records the launches made through this model. Only the shell sets it.
+    void setUsage(AppUsage* usage);
     Q_INVOKABLE bool launch(int row);
     Q_INVOKABLE bool launchId(const QString& id);
     // A single app's data by id (for the icons pinned to the taskbar).
@@ -119,6 +124,10 @@ signals:
 
 private:
     QList<int> filteredIndices() const;
+    // m_rank from m_usage, for the apps in m_all.
+    void updateRanks();
+    // A launch of an app of the catalogue, for m_usage.
+    void noteLaunch(const QString& id) const;
     void applyFilter();
     // Keep file and directory watches in sync after installs, removals and
     // atomic replacements. Missing XDG directories are watched via their
@@ -134,6 +143,8 @@ private:
     QMap<QString, Entry> m_taskbarLaunchers;
     QList<Entry> m_all; // sorted by name
     QList<int> m_visible; // indexes in m_all matching the search
+    AppUsage* m_usage = nullptr;
+    QList<double> m_rank; // AppUsage::rank() of each app in m_all; empty without m_usage
     QString m_query;
     QFileSystemWatcher m_watcher;
     QTimer m_reloadTimer;

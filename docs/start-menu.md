@@ -12,8 +12,9 @@ GNOME, macOS and COSMIC, never the rule.
 > **Status:** Draft in PR #334 (29 November 2026): every decision of §2
 > is taken, and a first review's findings are folded in (§4.1, §4.2,
 > §4.3, §4.6, §5.5, §6, §7, §8, §9). Stage 1 in progress: matching
-> (§4.1) is implemented; 5,000 apps take 0.6 ms per key (95th percentile,
-> development machine).
+> (§4.1) and usage (§4.2, the shell side; Settings' switch and "Clear" come
+> with §10) are implemented; 5,000 apps take 0.6 ms per key (95th
+> percentile, development machine).
 
 ## 1. Goals
 
@@ -140,8 +141,11 @@ match half the catalogue.
 
 ### 4.2 Usage
 
-The shell counts launches per desktop id: from Start (tiles, search,
-jump list entries), from the taskbar and from Super+1…9. Each app keeps a
+The shell counts launches per desktop id: every app of the catalogue it
+starts, from Start (tiles, search, jump list entries), the taskbar,
+Super+1…9, custom shortcuts, and shortcuts or files opened from the
+desktop. Apps started by other programs (Files, a terminal) aren't seen
+and don't count. Each app keeps a
 **frecency** score: every launch adds 1, and the score halves every 14
 days (stored as the score and the time it was last brought up to date, so
 nothing grows over time). The file is
@@ -152,7 +156,14 @@ dropped once its score falls below 0.05.
 The file is read once, when the shell starts. A launch updates the score
 in memory; the file is written atomically (`QSaveFile`) at most once
 every 10 seconds after a launch, and when the shell exits, never while
-the user types.
+the user types. A file larger than 1 MiB is ignored, lines that don't
+parse are skipped, and at most 4,096 apps are kept (the one used least
+makes room).
+
+Since every score halves at the same rate, the order of two apps doesn't
+change while neither is launched: the model sorts by
+log2(score) + time / half-life, computed once per app when the usage
+changes, not per key.
 
 Results are ordered by tier, then by frecency, then by name. Frecency never
 lifts an app over a stronger tier: "fi" puts the File manager the user
@@ -160,8 +171,11 @@ opens every day before Firefox, but "fire" still puts Firefox first.
 
 Settings > Start gets **"Remember which apps I use"** (on by default) and a
 **"Clear"** button. Turned off, nothing is recorded, `app-usage` is
-removed and the ordering is by tier and name only. It doesn't touch
-`known-apps` (§5.6), which says nothing about use.
+removed and the ordering is by tier and name only. "Clear" writes the time
+it was pressed (`start/usageClearedAt`); the shell forgets every launch
+recorded before it, and writes the file at once, also when it reads a
+file from before the clear. Neither touches `known-apps` (§5.6), which
+says nothing about use.
 
 ### 4.3 The results
 
@@ -540,6 +554,7 @@ In `vela.conf` (preferences Settings writes):
 | `start/showPinned` | bool | `true` |
 | `start/shortcuts` | ids among `settings`, `files`, `documents`, `downloads`, `pictures`, `music`, `videos`, `home`, `trash` | `settings, files` |
 | `start/rememberUsage` | bool | `true` |
+| `start/usageClearedAt` | seconds since the epoch | `0` |
 
 In `$XDG_STATE_HOME/vela/app-usage`: the frecency of §4.2 and the known
 ids of §5.6.

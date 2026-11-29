@@ -89,6 +89,10 @@ public:
     QString primaryOutput() const { return m_primaryOutput; }
     bool showDesktopCorner() const { return m_showDesktopCorner; }
     bool clipboardHistory() const { return m_clipboardHistory; }
+    // Start's usage ranking (docs/start-menu.md §4.2): on, and the time
+    // "Clear" was last pressed (seconds since the epoch, 0 never).
+    bool rememberAppUsage() const { return m_rememberAppUsage; }
+    qint64 appUsageClearedAt() const { return m_appUsageClearedAt; }
     bool startPinned() const { return m_startPinned; }
     QString startIconSource() const { return m_startIconSource; }
     int startIconRevision() const { return m_startIconRevision; }
@@ -126,6 +130,7 @@ signals:
     void batteryChanged();
     void themeChanged();
     void clipboardChanged();
+    void appUsageChanged();
     void startChanged();
     void clockChanged();
     void desktopIconsChanged(bool shown);
@@ -154,6 +159,8 @@ private:
     bool m_taskbarAllScreens = true;
     bool m_showDesktopCorner = true;
     bool m_clipboardHistory = false;
+    bool m_rememberAppUsage = true;
+    qint64 m_appUsageClearedAt = 0;
     bool m_startPinned = true;
     QString m_startIconSource;
     int m_startIconRevision = 0;

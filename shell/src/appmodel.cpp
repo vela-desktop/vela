@@ -3,6 +3,7 @@
 
 #include "processlaunch.h"
 #include "appmodel.h"
+#include "appusage.h"
 #include "desktopexec.h"
 #include "mimeapps.h"
 #include "velatool.h"
@@ -364,10 +365,20 @@ void AppModel::reload()
     beginResetModel();
     m_all = std::move(entries);
     loadTaskbarLaunchers();
+    updateRanks();
     m_visible = filteredIndices();
     endResetModel();
     if (previousCount != count()) {
         emit countChanged();
+    }
+    // Uninstalled apps leave the usage; not on an empty catalogue, which
+    // more likely means unreadable directories than no apps at all.
+    if (m_usage && !m_all.isEmpty()) {
+        QSet<QString> installed;
+        for (const Entry& e : std::as_const(m_all)) {
+            installed.insert(e.id);
+        }
+        m_usage->keepOnly(installed);
     }
     ++m_catalogRevision;
     emit catalogRevisionChanged();
@@ -397,19 +408,25 @@ QList<int> AppModel::filteredIndices() const
             visible.append(i);
         }
     } else {
-        // By tier (docs/start-menu.md §4.1), then by name: m_all is sorted
-        // by name and the sort is stable.
+        // By tier (docs/start-menu.md §4.1), then by use (§4.2), then by
+        // name: m_all is sorted by name and the sort is stable.
         const AppSearch::Query query(q);
-        QList<QPair<int, int>> scored; // (tier, index)
+        struct Match {
+            int tier;
+            double rank;
+            int index;
+        };
+        QList<Match> matches;
         for (int i = 0; i < m_all.size(); ++i) {
             if (const int tier = AppSearch::tier(m_all.at(i).search, query); tier != AppSearch::NoMatch) {
-                scored.append({ tier, i });
+                matches.append({ tier, m_rank.value(i), i });
             }
         }
-        std::stable_sort(scored.begin(), scored.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
-        visible.reserve(scored.size());
-        for (const auto& [tier, index] : scored) {
-            visible.append(index);
+        std::stable_sort(matches.begin(), matches.end(),
+            [](const Match& a, const Match& b) { return a.tier != b.tier ? a.tier < b.tier : a.rank > b.rank; });
+        visible.reserve(matches.size());
+        for (const Match& match : std::as_const(matches)) {
+            visible.append(match.index);
         }
     }
 
@@ -459,18 +476,64 @@ QHash<int, QByteArray> AppModel::roleNames() const
     };
 }
 
+void AppModel::setUsage(AppUsage* usage)
+{
+    if (m_usage) {
+        disconnect(m_usage, nullptr, this, nullptr);
+    }
+    m_usage = usage;
+    if (m_usage) {
+        connect(m_usage, &AppUsage::changed, this, [this] {
+            updateRanks();
+            if (!m_query.trimmed().isEmpty()) {
+                applyFilter();
+            }
+        });
+    }
+    updateRanks();
+    applyFilter();
+}
+
+void AppModel::updateRanks()
+{
+    m_rank.clear();
+    if (!m_usage) {
+        return;
+    }
+    m_rank.reserve(m_all.size());
+    for (const Entry& e : std::as_const(m_all)) {
+        m_rank.append(m_usage->rank(e.id));
+    }
+}
+
+void AppModel::noteLaunch(const QString& id) const
+{
+    if (m_usage && std::any_of(m_all.cbegin(), m_all.cend(), [&id](const Entry& e) { return e.id == id; })) {
+        m_usage->record(id);
+    }
+}
+
 bool AppModel::launch(int row)
 {
     if (row < 0 || row >= m_visible.size()) {
         return false;
     }
-    return launchEntry(m_all.at(m_visible.at(row)));
+    const Entry& e = m_all.at(m_visible.at(row));
+    if (!launchEntry(e)) {
+        return false;
+    }
+    noteLaunch(e.id);
+    return true;
 }
 
 bool AppModel::launchId(const QString& id)
 {
     const Entry* e = find(id);
-    return e && launchEntry(*e);
+    if (!e || !launchEntry(*e)) {
+        return false;
+    }
+    noteLaunch(id);
+    return true;
 }
 
 QVariantMap AppModel::entry(const QString& id) const
@@ -555,7 +618,11 @@ bool AppModel::launchAction(const QString& id, const QString& actionId)
         if (a.id == actionId) {
             Entry copy = *e;
             copy.rawExec = a.exec;
-            return launchEntry(copy);
+            if (!launchEntry(copy)) {
+                return false;
+            }
+            noteLaunch(id);
+            return true;
         }
     }
     return false;
@@ -569,7 +636,11 @@ bool AppModel::launchWithFile(const QString& id, const QString& url)
     }
     // The file takes the place of the field codes (%f, %u...); if the app has
     // none, it goes at the end of the arguments (see launchEntry).
-    return launchEntry(*e, { QUrl(url) });
+    if (!launchEntry(*e, { QUrl(url) })) {
+        return false;
+    }
+    noteLaunch(id);
+    return true;
 }
 
 // The default app for a file type, from mimeapps.list (mimeapps.h).
@@ -625,7 +696,11 @@ bool AppModel::launchDesktopFile(const QString& path) const
     if (!parseDesktopFile(path, localeKeys, entry)) {
         return false;
     }
-    return launchEntry(entry);
+    if (!launchEntry(entry)) {
+        return false;
+    }
+    noteLaunch(QFileInfo(path).fileName()); // a shortcut to an app of the catalogue counts for it
+    return true;
 }
 
 QString AppModel::idForDesktopFile(const QString& path) const

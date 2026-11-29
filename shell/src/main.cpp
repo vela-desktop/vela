@@ -11,6 +11,7 @@
 #include "renderingpolicy.h"
 #include "accessibility.h"
 #include "appmodel.h"
+#include "appusage.h"
 #include "audio.h"
 #include "audioapps.h"
 #include "batterynotices.h"
@@ -543,8 +544,19 @@ int main(int argc, char* argv[])
 
     Config config;
 
+    // Before the model, which keeps a pointer to it, so that it's destroyed
+    // after (and writes what's left when the shell exits).
+    AppUsage usage;
+    const auto applyUsageConfig = [&config, &usage] {
+        usage.setEnabled(config.rememberAppUsage());
+        usage.setClearedAt(config.appUsageClearedAt());
+    };
+    applyUsageConfig();
+    QObject::connect(&config, &Config::appUsageChanged, &usage, applyUsageConfig);
+
     AppModel apps;
     appModel = &apps;
+    apps.setUsage(&usage);
     apps.reload();
 
     ShellController shell;

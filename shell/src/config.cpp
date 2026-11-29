@@ -228,6 +228,14 @@ void Config::reload()
         emit clipboardChanged();
     }
 
+    const bool rememberUsage = settings.value(QStringLiteral("start/rememberUsage"), true).toBool();
+    const qint64 usageClearedAt = settings.value(QStringLiteral("start/usageClearedAt"), 0).toLongLong();
+    if (rememberUsage != m_rememberAppUsage || usageClearedAt != m_appUsageClearedAt) {
+        m_rememberAppUsage = rememberUsage;
+        m_appUsageClearedAt = usageClearedAt;
+        emit appUsageChanged();
+    }
+
     const bool desktopIcons = settings.value(QStringLiteral("desktop/showIcons"), true).toBool();
     if (desktopIcons != m_showDesktopIcons) {
         m_showDesktopIcons = desktopIcons;
