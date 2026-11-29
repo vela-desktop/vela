@@ -9,6 +9,7 @@
 #include "clockformat.h"
 #include "defaults.h"
 #include "starticon.h"
+#include "startshortcuts.h"
 
 #include <QDir>
 #include <QFileInfo>
@@ -120,7 +121,11 @@ bool Config::setStartHidden(const QString& desktopId, bool hidden)
         list.removeAll(desktopId);
     }
     QSettings settings;
-    settings.setValue(QStringLiteral("start/hidden"), list);
+    if (list.isEmpty()) {
+        settings.remove(QStringLiteral("start/hidden")); // not an @Invalid() empty list
+    } else {
+        settings.setValue(QStringLiteral("start/hidden"), list);
+    }
     settings.sync();
     if (settings.status() != QSettings::NoError) {
         return false;
@@ -219,7 +224,18 @@ void Config::reload()
     // The same picture, changed in place: a new image under the same name.
     const bool repainted = m_pictureTouched && !startIconSource.isEmpty() && startIconSource == m_startIconSource;
     m_pictureTouched = false;
-    if (startPinned != m_startPinned || startIconSource != m_startIconSource || repainted) {
+    // The shortcuts beside Power, in the fixed order whatever the file says.
+    const QStringList chosen =
+        settings.value(QStringLiteral("start/shortcuts"), vela::start::defaultShortcuts()).toStringList();
+    QStringList startShortcuts;
+    for (const QString& id : vela::start::shortcutIds()) {
+        if (chosen.contains(id)) {
+            startShortcuts.append(id);
+        }
+    }
+    if (startPinned != m_startPinned || startIconSource != m_startIconSource || repainted
+        || startShortcuts != m_startShortcuts) {
+        m_startShortcuts = startShortcuts;
         m_startPinned = startPinned;
         m_startIconSource = startIconSource;
         m_startIconRevision += repainted ? 1 : 0;

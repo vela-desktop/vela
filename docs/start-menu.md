@@ -9,13 +9,14 @@ making Start any slower to open or to answer a key. As in
 the [taskbar's pass](taskbar.md), Windows is one reference among KDE Plasma,
 GNOME, macOS and COSMIC, never the rule.
 
-> **Status:** Draft in PR #334 (29 November 2026): every decision of §2
-> is taken, and a first review's findings are folded in (§4.1, §4.2,
-> §4.3, §4.6, §5.5, §6, §7, §8, §9). Stage 1 in progress: matching
-> (§4.1), usage (§4.2, the shell side; Settings' switch and "Clear" come
-> with §10), the model's updates by difference (§9.2) and the results in
-> groups (§4.3, with the apps' group so far) are implemented; 5,000 apps
-> take 0.6 ms per key (95th percentile, development machine).
+> **Status:** Implemented in PR #334 (29 November 2026), every stage of
+> §12: the search with Settings pages, windows and the calculator; All
+> apps as a list with its alphabet, hiding, same-name lines and "New";
+> pins by dragging; Lock and Hibernate, the lock confirmed before sleep,
+> the shortcuts beside Power, the keyboard of §8 and the Settings page.
+> 5,000 apps take 0.6 ms per key (95th percentile, development machine).
+> Left for the real session (§14): Hibernate on a machine that supports
+> it, Orca reading the announcements, two displays.
 
 ## 1. Goals
 
@@ -442,10 +443,13 @@ Sign out, Restart, Shut down.
 - **Locking first:** Hibernate goes through the same path as Sleep. logind
   announces the sleep (`PrepareForSleep`), the shell asks the compositor
   to lock, and holds logind's delay inhibitor until the compositor
-  confirms the locked state, instead of today's fixed 700 ms: the `lock`
-  command gets a reply, as some commands of the compositor's channel
-  already do, once the lock is engaged and its backdrop presented on
-  every output. The
+  confirms that the desktop is hidden, instead of the old fixed 700 ms:
+  the shell keeps a `watch lock` connection to the compositor
+  ([sleepguard.h](../shell/src/sleepguard.h)), whose line says
+  `{"locked":true,"hidden":true}` once the lock is engaged and every
+  output has rendered its black backdrop
+  ([lock.h](../compositor/src/lock.h)). Already locked when the computer
+  sleeps (Super+L before closing the lid), the delay goes at once. The
   guarantee is the compositor's: once it is locked, the desktop is hidden
   behind its black backdrop whether or not `vela-lock` is up, and stays
   hidden if `vela-lock` crashes ([security-model.md](security-model.md)).
@@ -468,7 +472,10 @@ language); Settings and Files open the apps. Each button has a tooltip and
 an accessible name. When they don't fit (many shortcuts, a large font,
 a narrow style) the user's name is cut first, down to its initial; then
 the shortcuts that still don't fit move, from the end, into a "…" button
-that opens them as a menu.
+that opens them as a menu. Folders open in Vela Files (else in the
+default file manager); a shortcut whose folder or program is missing is
+left out. The shortcuts' names and icons are worked out when the choice
+changes, not when Start opens.
 
 ## 8. Keyboard and accessibility
 
@@ -495,7 +502,11 @@ composing (`inputMethodComposing`), every key goes to it, arrows and
 Enter included.
 
 In the Power menu the arrows move through the entries, Enter activates,
-Esc goes back to the Power button.
+Esc goes back to the Power button. Left and Right stay with the text in
+the results and the list (there they would move the cursor), and move
+the selection among the pins and in the footer. The rules are one pure
+function, [startkeys.js](../shell/qml/startkeys.js), tested row by row;
+the search field hands every key to Start before the text gets it.
 
 **Screen readers.** Tiles, rows, the alphabet's letters and buttons get
 `Accessible.role` and `Accessible.name` (with the second line of §5.5 as
@@ -570,12 +581,15 @@ figure (§14).
 
 ## 10. Settings > Personalization > Start
 
-1. Start button icon (today).
-2. Show pinned apps (today).
+1. Start button icon.
+2. Show pinned apps.
 3. **Shortcuts beside Power** (§7.2): the toggles.
-4. **Hidden apps** (§5.4): the list, with "Show".
+4. **Hidden apps** (§5.4): the list, with "Show"; an app no longer
+   installed says so.
 5. **Remember which apps I use**, with "Clear" (§4.2).
-6. Style (today).
+6. Style.
+
+Each is also an entry of Settings' search, and so of Start's (§4.4).
 
 ## 11. Configuration
 

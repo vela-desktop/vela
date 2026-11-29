@@ -3571,6 +3571,30 @@ Especificações do sistema
             <source>animations speed slow fast duration</source>
             <translation>animações velocidade lenta rápida duração</translation>
         </message>
+        <message>
+            <source>Shortcuts beside Power</source>
+            <translation>Atalhos ao lado de Energia</translation>
+        </message>
+        <message>
+            <source>start menu shortcuts folders documents downloads files settings power</source>
+            <translation>menu iniciar atalhos pastas documentos downloads arquivos configurações energia</translation>
+        </message>
+        <message>
+            <source>Hidden apps</source>
+            <translation>Apps ocultos</translation>
+        </message>
+        <message>
+            <source>start menu hide hidden apps show again</source>
+            <translation>menu iniciar ocultar ocultos apps mostrar de novo</translation>
+        </message>
+        <message>
+            <source>Remember which apps I use</source>
+            <translation>Lembrar quais apps eu uso</translation>
+        </message>
+        <message>
+            <source>start menu search history usage recent frequent clear</source>
+            <translation>menu iniciar pesquisa histórico uso recentes frequentes limpar</translation>
+        </message>
     </context>
     <context>
         <name>SoundDevicePage</name>
@@ -3982,6 +4006,129 @@ Especificações do sistema
         <message>
             <source>Style</source>
             <translation>Estilo</translation>
+        </message>
+        <message>
+            <source>Settings</source>
+            <translation>Configurações</translation>
+        </message>
+        <message>
+            <source>Files</source>
+            <translation>Arquivos</translation>
+        </message>
+        <message>
+            <source>Documents</source>
+            <translation>Documentos</translation>
+        </message>
+        <message>
+            <source>Downloads</source>
+            <translation>Downloads</translation>
+        </message>
+        <message>
+            <source>Pictures</source>
+            <translation>Imagens</translation>
+        </message>
+        <message>
+            <source>Music</source>
+            <translation>Músicas</translation>
+        </message>
+        <message>
+            <source>Videos</source>
+            <translation>Vídeos</translation>
+        </message>
+        <message>
+            <source>Home folder</source>
+            <translation>Pasta pessoal</translation>
+        </message>
+        <message>
+            <source>Recycle Bin</source>
+            <translation>Lixeira</translation>
+        </message>
+        <message>
+            <source>Shortcuts beside Power</source>
+            <translation>Atalhos ao lado de Energia</translation>
+        </message>
+        <message>
+            <source>Hidden apps</source>
+            <translation>Apps ocultos</translation>
+        </message>
+        <message>
+            <source>No apps are hidden</source>
+            <translation>Nenhum app está oculto</translation>
+        </message>
+        <message>
+            <source>“Hide from Start” in an app&apos;s menu takes it out of Start, search included</source>
+            <translation>“Ocultar do Iniciar” no menu de um app o tira do Iniciar, pesquisa incluída</translation>
+        </message>
+        <message>
+            <source>Not installed</source>
+            <translation>Não instalado</translation>
+        </message>
+        <message>
+            <source>Show</source>
+            <translation>Mostrar</translation>
+        </message>
+        <message>
+            <source>Search</source>
+            <translation>Pesquisa</translation>
+        </message>
+        <message>
+            <source>Remember which apps I use</source>
+            <translation>Lembrar quais apps eu uso</translation>
+        </message>
+        <message>
+            <source>Among equal matches, the apps you open most come first. Kept on this computer only</source>
+            <translation>Entre resultados iguais, os apps que você mais abre vêm primeiro. Fica só neste computador</translation>
+        </message>
+        <message>
+            <source>Clear the history</source>
+            <translation>Limpar o histórico</translation>
+        </message>
+        <message>
+            <source>Start forgets the apps you have opened until now</source>
+            <translation>O Iniciar esquece os apps que você abriu até agora</translation>
+        </message>
+        <message>
+            <source>Clear</source>
+            <translation>Limpar</translation>
+        </message>
+    </context>
+    <context>
+        <name>StartShortcuts</name>
+        <message>
+            <source>Settings</source>
+            <translation>Configurações</translation>
+        </message>
+        <message>
+            <source>Files</source>
+            <translation>Arquivos</translation>
+        </message>
+        <message>
+            <source>Documents</source>
+            <translation>Documentos</translation>
+        </message>
+        <message>
+            <source>Downloads</source>
+            <translation>Downloads</translation>
+        </message>
+        <message>
+            <source>Pictures</source>
+            <translation>Imagens</translation>
+        </message>
+        <message>
+            <source>Music</source>
+            <translation>Músicas</translation>
+        </message>
+        <message>
+            <source>Videos</source>
+            <translation>Vídeos</translation>
+        </message>
+        <message>
+            <source>Home folder</source>
+            <translation>Pasta pessoal</translation>
+        </message>
+        <message>
+            <source>Recycle Bin</source>
+            <translation>Lixeira</translation>
         </message>
     </context>
     <context>

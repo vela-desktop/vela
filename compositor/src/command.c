@@ -62,8 +62,8 @@ struct topic {
 };
 
 static const struct topic topics[] = {
-    { "brightness", vela_brightness_json },
-    { "capture", vela_capture_json }, // docs/screen-sharing.md §4.1
+    { "brightness", vela_brightness_json }, { "capture", vela_capture_json }, // docs/screen-sharing.md §4.1
+    { "lock", vela_lock_json }, // docs/start-menu.md §7.1
 };
 #define TOPICS ((int)(sizeof(topics) / sizeof(topics[0])))
 

@@ -1743,6 +1743,30 @@
         <source>animations speed slow fast duration</source>
         <translation>animazioni velocità lente veloci durata</translation>
     </message>
+    <message>
+        <source>Shortcuts beside Power</source>
+        <translation>Scorciatoie accanto ad Alimentazione</translation>
+    </message>
+    <message>
+        <source>start menu shortcuts folders documents downloads files settings power</source>
+        <translation>menu start scorciatoie cartelle documenti download file impostazioni alimentazione</translation>
+    </message>
+    <message>
+        <source>Hidden apps</source>
+        <translation>App nascoste</translation>
+    </message>
+    <message>
+        <source>start menu hide hidden apps show again</source>
+        <translation>menu start nascondi nascoste app mostra di nuovo</translation>
+    </message>
+    <message>
+        <source>Remember which apps I use</source>
+        <translation>Ricorda le app che uso</translation>
+    </message>
+    <message>
+        <source>start menu search history usage recent frequent clear</source>
+        <translation>menu start ricerca cronologia uso recenti frequenti cancella</translation>
+    </message>
 </context>
 <context>
     <name>Shell</name>
@@ -1757,6 +1781,14 @@
     <message>
         <source>File Explorer closed before this transfer finished.</source>
         <translation>Esplora file è stato chiuso prima del completamento del trasferimento.</translation>
+    </message>
+    <message>
+        <source>Couldn&apos;t hibernate</source>
+        <translation>Impossibile ibernare</translation>
+    </message>
+    <message>
+        <source>Couldn&apos;t sleep</source>
+        <translation>Impossibile sospendere</translation>
     </message>
 </context>
 <context>
@@ -1949,6 +1981,89 @@
     <message>
         <source>&amp;Hide from Start</source>
         <translation>&amp;Nascondi da Start</translation>
+    </message>
+    <message>
+        <source>pinned app</source>
+        <translation>app aggiunta</translation>
+    </message>
+    <message>
+        <source>app</source>
+        <translation>app</translation>
+    </message>
+    <message>
+        <source>window</source>
+        <translation>finestra</translation>
+    </message>
+    <message>
+        <source>setting</source>
+        <translation>impostazione</translation>
+    </message>
+    <message>
+        <source>result</source>
+        <translation>risultato</translation>
+    </message>
+    <message>
+        <source>button</source>
+        <translation>pulsante</translation>
+    </message>
+    <message>
+        <source>%1, %2, %3 of %4</source>
+        <translation>%1, %2, %3 di %4</translation>
+    </message>
+    <message>
+        <source>%1, %2 of %3</source>
+        <translation>%1, %2 di %3</translation>
+    </message>
+    <message>
+        <source>More shortcuts</source>
+        <translation>Altre scorciatoie</translation>
+    </message>
+    <message>
+        <source>Lock</source>
+        <translation>Blocca</translation>
+    </message>
+    <message>
+        <source>Hibernate</source>
+        <translation>Iberna</translation>
+    </message>
+</context>
+<context>
+    <name>StartShortcuts</name>
+    <message>
+        <source>Settings</source>
+        <translation>Impostazioni</translation>
+    </message>
+    <message>
+        <source>Files</source>
+        <translation>File</translation>
+    </message>
+    <message>
+        <source>Documents</source>
+        <translation>Documenti</translation>
+    </message>
+    <message>
+        <source>Downloads</source>
+        <translation>Download</translation>
+    </message>
+    <message>
+        <source>Pictures</source>
+        <translation>Immagini</translation>
+    </message>
+    <message>
+        <source>Music</source>
+        <translation>Musica</translation>
+    </message>
+    <message>
+        <source>Videos</source>
+        <translation>Video</translation>
+    </message>
+    <message>
+        <source>Home folder</source>
+        <translation>Cartella home</translation>
+    </message>
+    <message>
+        <source>Recycle Bin</source>
+        <translation>Cestino</translation>
     </message>
 </context>
 <context>

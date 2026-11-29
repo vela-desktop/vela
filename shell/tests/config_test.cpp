@@ -301,6 +301,36 @@ private slots:
         QCOMPARE(config.startIconSource(), home().filePath(QStringLiteral("data/icons/test-logo.svg")));
     }
 
+    // The shortcuts beside Power (§7.2) in their fixed order, whatever the
+    // file says; the apps hidden from Start, saved at once and followed when
+    // Settings shows one again (§5.4).
+    void followsStartShortcutsAndHiddenApps()
+    {
+        Config config;
+        QCOMPARE(config.startShortcuts(), (QStringList { QStringLiteral("settings"), QStringLiteral("files") }));
+        QSignalSpy start(&config, &Config::startChanged);
+        write("[start]\nshortcuts=trash, nonsense, documents\n");
+        QVERIFY(start.wait(3000));
+        QCOMPARE(config.startShortcuts(), (QStringList { QStringLiteral("documents"), QStringLiteral("trash") }));
+
+        QSignalSpy hidden(&config, &Config::startHiddenChanged);
+        QVERIFY(config.setStartHidden(QStringLiteral("ark.desktop"), true));
+        QCOMPARE(hidden.count(), 1);
+        QCOMPARE(config.startHidden(), QStringList { QStringLiteral("ark.desktop") });
+        QSettings settings(confPath(), QSettings::IniFormat);
+        QCOMPARE(settings.value(QStringLiteral("start/hidden")).toStringList(),
+            QStringList { QStringLiteral("ark.desktop") });
+        QVERIFY(config.setStartHidden(QStringLiteral("ark.desktop"), true)); // already: nothing
+        QCOMPARE(hidden.count(), 1);
+        write("[start]\nhidden=kate.desktop\n");
+        QVERIFY(hidden.wait(3000));
+        QCOMPARE(config.startHidden(), QStringList { QStringLiteral("kate.desktop") });
+        QVERIFY(config.setStartHidden(QStringLiteral("kate.desktop"), false));
+        QVERIFY(config.startHidden().isEmpty());
+        settings.sync();
+        QVERIFY(!settings.contains(QStringLiteral("start/hidden")));
+    }
+
     void findsTheLogoOnceTheIconThemeIsSet()
     {
         // Vela.Controls sets the icon theme after Config starts (main.cpp):

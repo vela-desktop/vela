@@ -34,13 +34,17 @@ Window {
     // From the catalogue shared with Start's search (common/src/
     // settingscatalog.h): id -> {title, parent, file, icon}, the titles in the
     // user's language (Qt.uiLanguage: again when it changes).
+    // A text of the catalogue in the user's language; `language` only makes
+    // the binding that asks depend on it.
+    function catalogText(text, language) {
+        return qsTranslate("SettingsCatalog", text)
+    }
     readonly property var pages: {
-        Qt.uiLanguage
         const out = {}
         const raw = Catalog.pages
         for (const id in raw) {
             const page = raw[id]
-            out[id] = { title: qsTranslate("SettingsCatalog", page.title), parent: page.parent, file: page.file, icon: page.icon }
+            out[id] = { title: catalogText(page.title, Qt.uiLanguage), parent: page.parent, file: page.file, icon: page.icon }
         }
         return out
     }
@@ -180,15 +184,12 @@ Window {
     }
 
     // --- search: "Find a setting" ---
-    readonly property var searchIndex: {
-        Qt.uiLanguage
-        return Catalog.entries.map(e => ({
-            page: e.page,
-            reveal: e.reveal !== "" ? e.reveal : undefined,
-            text: qsTranslate("SettingsCatalog", e.text),
-            keys: qsTranslate("SettingsCatalog", e.keys)
-        }))
-    }
+    readonly property var searchIndex: Catalog.entries.map(e => ({
+        page: e.page,
+        reveal: e.reveal !== "" ? e.reveal : undefined,
+        text: catalogText(e.text, Qt.uiLanguage),
+        keys: catalogText(e.keys, Qt.uiLanguage)
+    }))
     readonly property var searchResults: {
         const q = search.text.trim().toLowerCase()
         if (q === "") {

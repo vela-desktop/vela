@@ -3610,6 +3610,30 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
         <source>animations speed slow fast duration</source>
         <translation>animazioni velocità lente veloci durata</translation>
     </message>
+    <message>
+        <source>Shortcuts beside Power</source>
+        <translation>Scorciatoie accanto ad Alimentazione</translation>
+    </message>
+    <message>
+        <source>start menu shortcuts folders documents downloads files settings power</source>
+        <translation>menu start scorciatoie cartelle documenti download file impostazioni alimentazione</translation>
+    </message>
+    <message>
+        <source>Hidden apps</source>
+        <translation>App nascoste</translation>
+    </message>
+    <message>
+        <source>start menu hide hidden apps show again</source>
+        <translation>menu start nascondi nascoste app mostra di nuovo</translation>
+    </message>
+    <message>
+        <source>Remember which apps I use</source>
+        <translation>Ricorda le app che uso</translation>
+    </message>
+    <message>
+        <source>start menu search history usage recent frequent clear</source>
+        <translation>menu start ricerca cronologia uso recenti frequenti cancella</translation>
+    </message>
 </context>
 <context>
     <name>SoundDevicePage</name>
@@ -4021,6 +4045,129 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
     <message>
         <source>Style</source>
         <translation>Stile</translation>
+    </message>
+    <message>
+        <source>Settings</source>
+        <translation>Impostazioni</translation>
+    </message>
+    <message>
+        <source>Files</source>
+        <translation>File</translation>
+    </message>
+    <message>
+        <source>Documents</source>
+        <translation>Documenti</translation>
+    </message>
+    <message>
+        <source>Downloads</source>
+        <translation>Download</translation>
+    </message>
+    <message>
+        <source>Pictures</source>
+        <translation>Immagini</translation>
+    </message>
+    <message>
+        <source>Music</source>
+        <translation>Musica</translation>
+    </message>
+    <message>
+        <source>Videos</source>
+        <translation>Video</translation>
+    </message>
+    <message>
+        <source>Home folder</source>
+        <translation>Cartella home</translation>
+    </message>
+    <message>
+        <source>Recycle Bin</source>
+        <translation>Cestino</translation>
+    </message>
+    <message>
+        <source>Shortcuts beside Power</source>
+        <translation>Scorciatoie accanto ad Alimentazione</translation>
+    </message>
+    <message>
+        <source>Hidden apps</source>
+        <translation>App nascoste</translation>
+    </message>
+    <message>
+        <source>No apps are hidden</source>
+        <translation>Nessuna app è nascosta</translation>
+    </message>
+    <message>
+        <source>“Hide from Start” in an app&apos;s menu takes it out of Start, search included</source>
+        <translation>«Nascondi da Start» nel menù di un&apos;app la toglie da Start, ricerca compresa</translation>
+    </message>
+    <message>
+        <source>Not installed</source>
+        <translation>Non installata</translation>
+    </message>
+    <message>
+        <source>Show</source>
+        <translation>Mostra</translation>
+    </message>
+    <message>
+        <source>Search</source>
+        <translation>Ricerca</translation>
+    </message>
+    <message>
+        <source>Remember which apps I use</source>
+        <translation>Ricorda le app che uso</translation>
+    </message>
+    <message>
+        <source>Among equal matches, the apps you open most come first. Kept on this computer only</source>
+        <translation>A parità di corrispondenza, le app che apri più spesso vengono prima. Resta solo su questo computer</translation>
+    </message>
+    <message>
+        <source>Clear the history</source>
+        <translation>Cancella la cronologia</translation>
+    </message>
+    <message>
+        <source>Start forgets the apps you have opened until now</source>
+        <translation>Start dimentica le app che hai aperto finora</translation>
+    </message>
+    <message>
+        <source>Clear</source>
+        <translation>Cancella</translation>
+    </message>
+</context>
+<context>
+    <name>StartShortcuts</name>
+    <message>
+        <source>Settings</source>
+        <translation>Impostazioni</translation>
+    </message>
+    <message>
+        <source>Files</source>
+        <translation>File</translation>
+    </message>
+    <message>
+        <source>Documents</source>
+        <translation>Documenti</translation>
+    </message>
+    <message>
+        <source>Downloads</source>
+        <translation>Download</translation>
+    </message>
+    <message>
+        <source>Pictures</source>
+        <translation>Immagini</translation>
+    </message>
+    <message>
+        <source>Music</source>
+        <translation>Musica</translation>
+    </message>
+    <message>
+        <source>Videos</source>
+        <translation>Video</translation>
+    </message>
+    <message>
+        <source>Home folder</source>
+        <translation>Cartella home</translation>
+    </message>
+    <message>
+        <source>Recycle Bin</source>
+        <translation>Cestino</translation>
     </message>
 </context>
 <context>

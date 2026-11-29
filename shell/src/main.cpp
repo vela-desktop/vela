@@ -39,6 +39,7 @@
 #include "network.h"
 #include "notifications.h"
 #include "searchresults.h"
+#include "sleepguard.h"
 #include "servicemenus.h"
 #include "shellcontroller.h"
 #include "shortcutrunner.h"
@@ -588,7 +589,9 @@ int main(int argc, char* argv[])
     accessibility.query();
     Network network;
     shell.listen();
-    shell.watchSleep();
+    // Sleep and hibernation, locked first (docs/start-menu.md §7.1).
+    SleepGuard power(QDBusConnection::systemBus(), [&shell] { shell.lock(); });
+    power.start();
 
     ForeignToplevelManager windows;
     TaskbarModel tasks(&apps, &windows);
@@ -643,6 +646,15 @@ int main(int argc, char* argv[])
             notifications.Notify(QStringLiteral("Vela Files"), 0,
                 QStringLiteral("system-file-manager"), summary,
                 error.isEmpty() ? title : error, {}, {}, 6000);
+        });
+    // Sleep or hibernation refused by logind or polkit: said, with the reason.
+    QObject::connect(
+        &power, &SleepGuard::failed, &notifications, [&notifications](const QString& action, const QString& reason) {
+            const QString summary = action == QLatin1String("hibernate")
+                ? QCoreApplication::translate("Shell", "Couldn't hibernate")
+                : QCoreApplication::translate("Shell", "Couldn't sleep");
+            notifications.Notify(
+                QStringLiteral("Vela"), 0, QStringLiteral("system-suspend"), summary, reason, {}, {}, 8000);
         });
     notifications.setDoNotDisturb(config.doNotDisturb());
     QObject::connect(&config, &Config::doNotDisturbChanged, &notifications, &NotificationServer::setDoNotDisturb);
@@ -839,6 +851,7 @@ int main(int argc, char* argv[])
     engine.rootContext()->setContextProperty(QStringLiteral("Apps"), &apps);
     engine.rootContext()->setContextProperty(QStringLiteral("Results"), &results);
     engine.rootContext()->setContextProperty(QStringLiteral("Shell"), &shell);
+    engine.rootContext()->setContextProperty(QStringLiteral("Power"), &power);
     engine.rootContext()->setContextProperty(QStringLiteral("Config"), &config);
     engine.rootContext()->setContextProperty(QStringLiteral("Desktops"), &workspaces);
     engine.rootContext()->setContextProperty(QStringLiteral("Tasks"), &tasks);

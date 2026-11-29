@@ -7,7 +7,7 @@ import QtQuick
 import QtQuick.Shapes
 import QtQuick.Effects
 import Vela.Controls
-import "tiles.js" as Tiles
+import "startkeys.js" as StartKeys
 
 // The Start menu: search at the top, all apps below, user at the bottom. It
 // opens rising from behind the taskbar and leaves the same way; it closes on
@@ -42,8 +42,6 @@ Window {
     readonly property real panelHeight: Math.min(style.height - 32, usableHeight - 44)
     height: Math.min(bar.pad("top", edges, gap, room) + panelHeight + bar.pad("bottom", edges, gap, room), usableHeight)
     color: "transparent"
-    // Asked of logind only once: can the computer suspend?
-    readonly property bool canSuspend: Shell.canSuspend()
     // Text in the search: the results replace the pins and all apps.
     readonly property bool searching: search.text.trim().length > 0
 
@@ -73,25 +71,120 @@ Window {
         }
         close()
     }
+    // The shortcuts beside Power (§7.2) that can be opened here, in their
+    // order: [{id, name, icon}]. Asked when the choice changes, not on open.
+    readonly property var shortcutsAvailable: Config.startShortcuts.map(id => {
+        const info = System.startShortcut(id)
+        return info.name ? { id: id, name: info.name, icon: info.icon } : null
+    }).filter(s => s !== null)
+    // Room between the avatar and Power, for the name and the shortcuts
+    // (40 each, 4 apart).
+    readonly property real footerRoom: footer.width - 32 - 32 - 12 - 24 - 40 - 8
+    readonly property int shortcutsShown: {
+        const n = shortcutsAvailable.length
+        return n * 44 <= footerRoom ? n : Math.max(0, Math.floor((footerRoom - 44) / 44))
+    }
+    readonly property bool overflowShown: shortcutsShown < shortcutsAvailable.length
+    readonly property real nameWidth: Math.max(0, footerRoom - (shortcutsShown + (overflowShown ? 1 : 0)) * 44 - 4)
+    // The footer's items for the keyboard: the shortcuts shown, "…", Power.
+    readonly property var footerItems: {
+        const out = []
+        for (let i = 0; i < shortcutsShown; ++i) {
+            const s = shortcutsAvailable[i]
+            out.push({ name: s.name, activate: () => root.openShortcut(s.id) })
+        }
+        if (overflowShown) {
+            out.push({ name: qsTr("More shortcuts"), activate: () => root.openMoreShortcuts() })
+        }
+        out.push({ name: qsTr("Power"), activate: () => { powerButton.menuOpen = !powerButton.menuOpen } })
+        return out
+    }
+    function openShortcut(id) {
+        if (System.openStartShortcut(id)) {
+            close()
+        }
+    }
+    function openMoreShortcuts() {
+        const p = screenPoint(moreShortcuts, 0, 0)
+        Menus.open(shortcutsAvailable.slice(shortcutsShown).map(s => ({
+            text: s.name.replace(/&/g, "&&"), icon: s.icon, action: () => root.openShortcut(s.id)
+        })), p.x, p.y, { screen: root.screen ? root.screen.name : Shell.primaryScreen })
+    }
+
+    // The Power menu with the keyboard: the arrows through its entries,
+    // Enter activates, Esc goes back to the button.
+    function handlePowerMenuKey(event) {
+        const entries = []
+        for (let i = 0; i < powerEntries.children.length; ++i) {
+            const e = powerEntries.children[i]
+            if (e.visible && e.text !== undefined) {
+                entries.push(e)
+            }
+        }
+        const at = entries.indexOf(powerButton.choice)
+        switch (event.key) {
+        case Qt.Key_Escape:
+            powerButton.menuOpen = false
+            select("footer", footerItems.length - 1)
+            return true
+        case Qt.Key_Up:
+            powerButton.choice = entries[at <= 0 ? entries.length - 1 : at - 1]
+            break
+        case Qt.Key_Down:
+        case Qt.Key_Tab:
+            powerButton.choice = entries[(at + 1) % entries.length]
+            break
+        case Qt.Key_Home:
+            powerButton.choice = entries[0]
+            break
+        case Qt.Key_End:
+            powerButton.choice = entries[entries.length - 1]
+            break
+        case Qt.Key_Return:
+        case Qt.Key_Enter:
+        case Qt.Key_Space:
+            if (powerButton.choice) {
+                const chosen = powerButton.choice
+                powerButton.menuOpen = false
+                chosen.clicked()
+            }
+            return true
+        default:
+            return false
+        }
+        if (powerButton.choice) {
+            search.Accessible.announce(qsTr("%1, %2 of %3").arg(powerButton.choice.text).arg(entries.indexOf(powerButton.choice) + 1).arg(entries.length), Accessible.Polite)
+        }
+        return true
+    }
+
     // Unless Settings > Start hides them: then all apps come first.
     readonly property bool showPinned: Config.startPinned && search.text.length === 0 && pinned.length > 0
 
-    // The keyboard's tile: a pinned one (`pinnedSelection`, its index) or the
-    // grid's current app (-1). Shown once a key moves it, or at once among
-    // search results.
+    // The keyboard's selection (docs/start-menu.md §8): the part it is in
+    // ("search", "pins", "list", "results", "footer", startkeys.js) and its
+    // place there: `pinnedSelection`, the list's and the results'
+    // currentIndex, `footerSelection`. In the list and the pins it shows once
+    // a key moves it; among the results at once, on the first.
+    property string part: "search"
     property int pinnedSelection: -1
+    property int footerSelection: -1
     property bool selecting: false
-    readonly property bool selectionShown: selecting || search.text.length > 0
-    onPinnedChanged: pinnedSelection = Math.min(pinnedSelection, pinned.length - 1)
+    readonly property bool selectionShown: selecting || part === "results"
+    onPinnedChanged: {
+        pinnedSelection = Math.min(pinnedSelection, pinned.length - 1)
+        if (part === "pins" && pinnedSelection < 0)
+            part = "search"
+    }
     // Pins hidden while one is selected (Settings > Start, Start open): the
     // selection moves to the first of all apps, so Enter never launches a
     // tile that isn't there.
     onShowPinnedChanged: {
-        if (!showPinned && pinnedSelection >= 0) {
+        if (!showPinned && part === "pins") {
             if (grid.count > 0)
-                select(0, 0)
+                select("list", 0)
             else
-                pinnedSelection = -1
+                select("search", 0)
         }
         // Changing the header's height can leave the list at the old content
         // offset, with restored pins above the viewport. Reposition after
@@ -99,7 +192,7 @@ Window {
         // selection is active in all apps, keep it visible instead: otherwise
         // Enter could launch a tile outside the viewport.
         Qt.callLater(() => {
-            if (selecting && pinnedSelection < 0 && grid.currentIndex >= 0)
+            if (part === "list" && grid.currentIndex >= 0)
                 grid.positionViewAtIndex(grid.currentIndex, ListView.Contain)
             else
                 grid.positionViewAtBeginning()
@@ -163,8 +256,8 @@ Window {
     function openCalculatorMenu(item, x, y, row) {
         const p = screenPoint(item, x, y)
         Menus.open([
-            { key: "start.calculator", text: qsTr("&Copy"), icon: "edit-copy", action: () => root.activateResult(row) },
-            { key: "start.calculator", text: qsTr("Copy &expression"), icon: "edit-copy", action: () => { if (Results.copyExpression(row)) root.close() } }
+            { text: qsTr("&Copy"), icon: "edit-copy", action: () => root.activateResult(row) },
+            { text: qsTr("Copy &expression"), icon: "edit-copy", action: () => { if (Results.copyExpression(row)) root.close() } }
         ], p.x, p.y, { screen: root.screen ? root.screen.name : Shell.primaryScreen })
     }
 
@@ -189,6 +282,9 @@ Window {
         default property alias glyph: glyphSlot.data
         width: parent ? parent.width : 0
         height: 36
+        highlighted: powerButton.choice === entry
+        Accessible.role: Accessible.MenuItem
+        Accessible.name: text
         outerRadius: Theme.radiusOverlay // 4 inside the power menu
         outerGap: 4
 
@@ -224,6 +320,7 @@ Window {
             resetSelection()
             Menus.placeOnTargetScreen(root) // the output of the taskbar it opens from
             Apps.startOpened() // "New" lasts a few openings (§5.6)
+            Power.refresh() // asked again, asynchronously (§7.1)
         }
         visible = true
         Shell.startMenuOpen = true
@@ -254,11 +351,12 @@ Window {
     }
 
     // ---------------------------------------------------- keyboard selection --
-    // The keys go through sections of tiles in rows of six: the pinned ones
-    // (when shown), then all apps (tiles.js).
+    // The keys through the menu's parts (startkeys.js, docs/start-menu.md §8).
 
     function resetSelection() {
+        part = searching ? "results" : "search"
         pinnedSelection = -1
+        footerSelection = -1
         selecting = false
         grid.currentIndex = 0
         grid.positionViewAtBeginning()
@@ -266,76 +364,223 @@ Window {
         results.positionViewAtBeginning()
     }
 
-    function sections() {
-        return showPinned ? [pinned.length, grid.count] : [grid.count]
+    // What startkeys.js needs to know of the menu.
+    function keyState() {
+        return {
+            part: part,
+            index: part === "pins" ? pinnedSelection : part === "list" ? grid.currentIndex
+                 : part === "results" ? results.currentIndex : part === "footer" ? footerSelection : 0,
+            pins: showPinned ? pinned.length : 0,
+            list: searching ? 0 : grid.count,
+            results: searching ? results.count : 0,
+            footer: footerItems.length,
+            columns: 6,
+            searching: searching,
+            page: Math.max(1, Math.floor(grid.height / 48) - 1)
+        }
     }
 
-    function select(section, index) {
-        if (showPinned && section === 0) {
-            pinnedSelection = index
-            const tile = grid.headerItem ? grid.headerItem.tileAt(index) : null
-            if (tile) {
-                const top = tile.mapToItem(grid.contentItem, 0, 0).y
-                if (top < grid.contentY) {
-                    grid.contentY = top
-                } else if (top + tile.height > grid.contentY + grid.height) {
-                    grid.contentY = top + tile.height - grid.height
-                }
+    // Keeps an item of the list's header (a pinned tile) in sight.
+    function revealPin(index) {
+        const tile = grid.headerItem ? grid.headerItem.tileAt(index) : null
+        if (tile) {
+            const top = tile.mapToItem(grid.contentItem, 0, 0).y
+            if (top < grid.contentY) {
+                grid.contentY = top
+            } else if (top + tile.height > grid.contentY + grid.height) {
+                grid.contentY = top + tile.height - grid.height
             }
-        } else {
-            pinnedSelection = -1
+        }
+    }
+
+    function select(to, index) {
+        part = to
+        selecting = to !== "search"
+        pinnedSelection = to === "pins" ? index : -1
+        footerSelection = to === "footer" ? index : -1
+        if (to === "pins") {
+            revealPin(index)
+        } else if (to === "list") {
             grid.currentIndex = index
             grid.positionViewAtIndex(index, ListView.Contain)
-        }
-    }
-
-    function move(direction) {
-        // The results are one list: up and down (left and right stay in
-        // the text).
-        if (searching) {
-            if (results.count === 0) {
-                return
-            }
-            selecting = true
-            const step = direction === "up" || direction === "left" ? -1 : 1
-            results.currentIndex = Math.max(0, Math.min(results.count - 1, results.currentIndex + step))
-            if (results.currentIndex === 0) {
+        } else if (to === "results") {
+            results.currentIndex = index
+            if (index === 0) {
                 results.positionViewAtBeginning() // with its group's heading
             } else {
-                results.positionViewAtIndex(results.currentIndex, ListView.Contain)
+                results.positionViewAtIndex(index, ListView.Contain)
             }
-            return
         }
-        const counts = sections()
-        if (counts.every(n => n === 0)) {
-            return
-        }
-        // The first key shows where the selection is, on the first tile.
-        if (!selectionShown) {
-            selecting = true
-            select(counts.findIndex(n => n > 0), 0)
-            return
-        }
-        const section = pinnedSelection >= 0 ? 0 : counts.length - 1
-        const index = pinnedSelection >= 0 ? pinnedSelection : Math.max(0, grid.currentIndex)
-        selecting = true
-        const to = Tiles.next(counts, section, index, direction, showPinned ? [6, 1] : [1])
-        select(to.section, to.index)
+        announceSelection()
     }
 
-    function launchSelection() {
-        if (!selectionShown) {
-            return
+    // A screen reader says what the selection is on: its name, its kind and
+    // its place ("Kate, app, 3 of 12"), since the keyboard's focus stays in
+    // the search field.
+    function announceSelection() {
+        let name = ""
+        let kind = ""
+        let index = 0
+        let count = 0
+        if (part === "pins" && pinnedSelection >= 0) {
+            name = pinned[pinnedSelection].name
+            kind = qsTr("pinned app")
+            index = pinnedSelection
+            count = pinned.length
+        } else if (part === "list") {
+            const row = grid.itemAtIndex(grid.currentIndex)
+            name = row ? row.name : ""
+            kind = qsTr("app")
+            index = grid.currentIndex
+            count = grid.count
+        } else if (part === "results") {
+            const row = results.itemAtIndex(results.currentIndex)
+            name = row ? row.title : ""
+            kind = !row ? "" : row.kind === "window" ? qsTr("window") : row.kind === "setting" ? qsTr("setting")
+                : row.kind === "calculator" ? qsTr("result") : qsTr("app")
+            index = results.currentIndex
+            count = results.count
+        } else if (part === "footer" && footerSelection >= 0) {
+            name = footerItems[footerSelection].name
+            kind = qsTr("button")
+            index = footerSelection
+            count = footerItems.length
         }
-        if (searching) {
-            activateResult(results.currentIndex)
-        } else if (pinnedSelection >= 0) {
+        if (name !== "") {
+            search.Accessible.announce(qsTr("%1, %2, %3 of %4").arg(name).arg(kind).arg(index + 1).arg(count), Accessible.Polite)
+        }
+    }
+
+    function activateSelection() {
+        if (part === "pins" && pinnedSelection >= 0) {
             if (Apps.launchId(pinned[pinnedSelection].id)) {
                 close()
             }
-        } else {
+        } else if (part === "list") {
             launch(grid.currentIndex)
+        } else if (part === "results" || (part === "search" && searching)) {
+            if (results.count > 0) {
+                activateResult(results.currentIndex)
+            }
+        } else if (part === "footer" && footerSelection >= 0) {
+            footerItems[footerSelection].activate()
         }
+    }
+
+    // The menu key, Shift+F10: the selection's menu, at it.
+    function openSelectionMenu() {
+        if (part === "pins" && pinnedSelection >= 0) {
+            const tile = grid.headerItem ? grid.headerItem.tileAt(pinnedSelection) : null
+            if (tile) {
+                openAppMenu(tile, tile.width / 2, tile.height / 2, pinned[pinnedSelection].id, true)
+            }
+        } else if (part === "list") {
+            const row = grid.itemAtIndex(grid.currentIndex)
+            if (row) {
+                openAppMenu(row, 48, row.height / 2, row.appId, false)
+            }
+        } else if (part === "results") {
+            const row = results.itemAtIndex(results.currentIndex)
+            if (row && row.kind === "app") {
+                openAppMenu(row, 48, row.height / 2, row.resultId, false)
+            } else if (row && row.kind === "calculator") {
+                openCalculatorMenu(row, 48, row.height / 2, results.currentIndex)
+            }
+        }
+    }
+
+    // Alt+Shift+arrows: the selected pin one place on (§6).
+    function movePinByKey(direction) {
+        const to = StartKeys.movedPin(pinnedSelection, pinned.length, 6, direction)
+        if (to < 0) {
+            return
+        }
+        const ids = pinned.map(p => p.id)
+        const id = ids.splice(pinnedSelection, 1)[0]
+        ids.splice(to, 0, id)
+        Shell.moveStartPin(id, to + 1 < ids.length ? ids[to + 1] : "")
+        select("pins", to)
+    }
+
+    readonly property var keyNames: ({
+        [Qt.Key_Up]: "up", [Qt.Key_Down]: "down", [Qt.Key_Left]: "left", [Qt.Key_Right]: "right",
+        [Qt.Key_Tab]: "tab", [Qt.Key_Backtab]: "backtab", [Qt.Key_Home]: "home", [Qt.Key_End]: "end",
+        [Qt.Key_PageUp]: "pageup", [Qt.Key_PageDown]: "pagedown"
+    })
+
+    // Every key the search field gets, before it: what isn't the selection's
+    // stays with the text (Ctrl+A, Shift+arrows, the clipboard, undo).
+    function handleKey(event) {
+        // An input method composing takes every key, arrows and Enter too.
+        if (search.inputMethodComposing) {
+            return
+        }
+        const noText = search.text.length === 0
+        const shift = (event.modifiers & Qt.ShiftModifier) !== 0
+        const alt = (event.modifiers & Qt.AltModifier) !== 0
+        const ctrl = (event.modifiers & Qt.ControlModifier) !== 0
+        if (powerButton.menuOpen && handlePowerMenuKey(event)) {
+            event.accepted = true
+            return
+        }
+        switch (event.key) {
+        case Qt.Key_Escape:
+            close()
+            event.accepted = true
+            return
+        case Qt.Key_Return:
+        case Qt.Key_Enter:
+            activateSelection()
+            event.accepted = true
+            return
+        case Qt.Key_Space:
+            if (noText && part !== "search") {
+                activateSelection()
+                event.accepted = true
+            }
+            return
+        case Qt.Key_Menu:
+        case Qt.Key_F10:
+            // The selection's menu; in the field, the text's.
+            if ((event.key === Qt.Key_Menu || shift) && part !== "search") {
+                openSelectionMenu()
+                event.accepted = true
+            }
+            return
+        }
+        const name = keyNames[event.key]
+        if (alt && shift && part === "pins" && name !== undefined) {
+            movePinByKey(name)
+            event.accepted = true
+            return
+        }
+        // Alt+letter: the first app of that letter (the keyboard's alphabet).
+        if (alt && !shift && !ctrl && noText && event.key >= Qt.Key_A && event.key <= Qt.Key_Z) {
+            const row = Apps.rowForLetter(String.fromCharCode(event.key))
+            if (row >= 0) {
+                select("list", row)
+                grid.positionViewAtIndex(row, ListView.Beginning)
+            }
+            event.accepted = true
+            return
+        }
+        if (name === undefined || ctrl || alt || (shift && name !== "backtab")) {
+            return
+        }
+        // Left and right move through the text unless the selection is in
+        // the pins or the footer; Home and End while there is text.
+        if ((name === "left" || name === "right") && !noText && part !== "footer") {
+            return
+        }
+        if ((name === "home" || name === "end") && !noText) {
+            return
+        }
+        const to = StartKeys.next(keyState(), name)
+        if (to !== null) {
+            select(to.part, to.index)
+        }
+        // Tab never leaves the menu, even with nothing to go to.
+        event.accepted = to !== null || name === "tab" || name === "backtab" || name === "up" || name === "down"
     }
 
     Connections {
@@ -441,18 +686,11 @@ Window {
                         root.resetSelection()
                     }
 
-                    // The keyboard stays in the search; the arrows move the
-                    // selection, left and right only while there is no text
-                    // to move through.
-                    Keys.onEscapePressed: root.close()
-                    Keys.onReturnPressed: root.launchSelection()
-                    Keys.onEnterPressed: root.launchSelection()
-                    Keys.onDownPressed: root.move("down")
-                    Keys.onUpPressed: root.move("up")
-                    Keys.onTabPressed: root.move("right")
-                    Keys.onBacktabPressed: root.move("left")
-                    Keys.onLeftPressed: event => text.length > 0 ? event.accepted = false : root.move("left")
-                    Keys.onRightPressed: event => text.length > 0 ? event.accepted = false : root.move("right")
+                    // The keyboard stays in the search; the keys that move
+                    // the selection are taken before the text gets them
+                    // (handleKey, docs/start-menu.md §8).
+                    activeFocusOnTab: false
+                    onKeyPressed: event => root.handleKey(event)
                 }
             }
 
@@ -494,7 +732,7 @@ Window {
                     id: appRow
                     width: ListView.view.width
                     styleVariant: root.expressive ? "expressive" : ""
-                    current: root.selectionShown && root.pinnedSelection < 0 && index === grid.currentIndex
+                    current: root.selecting && root.part === "list" && index === grid.currentIndex
                     launcherUrl: Apps.desktopUrl(appRow.appId)
                     onLauncherDropped: root.launcherCopied()
                     onClicked: root.launch(index)
@@ -578,7 +816,7 @@ Window {
                                 secondLine: modelData.secondLine
                                 pinId: modelData.id
                                 opacity: dragging ? 0.5 : 1
-                                current: root.selectionShown && root.pinnedSelection === index
+                                current: root.selecting && root.part === "pins" && root.pinnedSelection === index
                                 containerRadius: root.expressive ? Theme.shapeExtraLarge : 0
                                 expressive: root.expressive
                                 launcherUrl: Apps.desktopUrl(modelData.id)
@@ -724,7 +962,7 @@ Window {
                     id: resultRow
                     width: ListView.view.width
                     styleVariant: root.expressive ? "expressive" : ""
-                    current: root.selectionShown && ListView.isCurrentItem
+                    current: root.part === "results" && ListView.isCurrentItem
                     launcherUrl: kind === "app" ? Apps.desktopUrl(resultId) : ""
                     onClicked: root.activateResult(index)
                     onLauncherDropped: root.close()
@@ -783,9 +1021,14 @@ Window {
                 }
             }
 
-            // --- footer: user ---
+            // --- footer: user, shortcuts, Power ---
+            // The shortcuts chosen in Settings (docs/start-menu.md §7.2) sit
+            // between the user's name and Power; when they don't fit the name
+            // is cut first, down to the initial, then the last ones go into
+            // "…".
             Rectangle {
                 id: footer
+                objectName: "startFooter"
                 anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
                 height: 60
                 color: "transparent"
@@ -797,6 +1040,7 @@ Window {
                 }
 
                 Row {
+                    id: user
                     anchors { left: parent.left; leftMargin: 32; verticalCenter: parent.verticalCenter }
                     spacing: 12
 
@@ -806,6 +1050,8 @@ Window {
                         radius: 16
                         // Expressive: M3's avatar in primary container.
                         color: root.expressive ? Theme.primaryContainer : Theme.accent
+                        Accessible.role: Accessible.StaticText
+                        Accessible.name: Shell.userName
                         Text {
                             anchors.centerIn: parent
                             text: Shell.userInitial
@@ -815,17 +1061,100 @@ Window {
                         }
                     }
                     Text {
+                        objectName: "startUserName"
                         anchors.verticalCenter: parent.verticalCenter
+                        width: Math.min(implicitWidth, root.nameWidth)
+                        visible: width >= 24
                         text: Shell.userName
                         color: Theme.text
                         font.pixelSize: Theme.fontBody
+                        elide: Text.ElideRight
                     }
                 }
 
-                // Power, where Windows has its button: sleep, sign out (closes
-                // Vela, not the computer), restart, shut down.
+                component FooterButton: Button {
+                    id: footerButton
+                    property string iconName
+                    property bool selected: false
+                    width: 40
+                    height: 40
+                    padding: 0
+                    subtle: true
+                    Accessible.role: Accessible.Button
+                    contentItem: Item {
+                        Icon {
+                            anchors.centerIn: parent
+                            name: footerButton.iconName
+                        }
+                    }
+                    FocusRing { visible: footerButton.selected }
+
+                    // Its name, above it, after a moment under the pointer.
+                    Rectangle {
+                        objectName: "footerTip"
+                        visible: tipDelay.shown && footerButton.hovered && footerButton.Accessible.name !== ""
+                        anchors { horizontalCenter: parent.horizontalCenter; bottom: parent.top; bottomMargin: 6 }
+                        width: tipText.implicitWidth + 16
+                        height: tipText.implicitHeight + 8
+                        radius: Theme.radiusOverlay
+                        color: Theme.popup
+                        border.width: 1
+                        border.color: Theme.stroke
+                        z: 2
+                        Text {
+                            id: tipText
+                            anchors.centerIn: parent
+                            text: footerButton.Accessible.name
+                            color: Theme.text
+                            font.pixelSize: Theme.fontCaption
+                        }
+                    }
+                    Timer {
+                        id: tipDelay
+                        property bool shown: false
+                        interval: 500
+                        running: footerButton.hovered
+                        onRunningChanged: if (!running) shown = false
+                        onTriggered: shown = true
+                    }
+                }
+
+                Row {
+                    id: shortcuts
+                    objectName: "startShortcuts"
+                    anchors { right: powerButton.left; rightMargin: 4; verticalCenter: parent.verticalCenter }
+                    spacing: 4
+                    layoutDirection: Qt.LeftToRight
+
+                    Repeater {
+                        model: root.shortcutsShown
+                        delegate: FooterButton {
+                            required property int index
+                            readonly property var shortcut: root.shortcutsAvailable[index]
+                            objectName: "startShortcut:" + shortcut.id
+                            iconName: shortcut.icon
+                            selected: root.part === "footer" && root.footerSelection === index
+                            Accessible.name: shortcut.name
+                            onClicked: root.openShortcut(shortcut.id)
+                        }
+                    }
+                    FooterButton {
+                        id: moreShortcuts
+                        objectName: "startMoreShortcuts"
+                        visible: root.overflowShown
+                        iconName: "overflow-menu"
+                        selected: root.part === "footer" && root.footerSelection === root.shortcutsShown
+                        Accessible.name: qsTr("More shortcuts")
+                        onClicked: root.openMoreShortcuts()
+                    }
+                }
+
+                // Power, where Windows has its button: lock, sleep,
+                // hibernate, sign out (closes Vela, not the computer),
+                // restart, shut down (§7.1).
                 Button {
                     id: powerButton
+                    objectName: "startPower"
                     anchors { right: parent.right; rightMargin: 24; verticalCenter: parent.verticalCenter }
                     // In the panel's corner, 24 from its side (10 from below).
                     outerRadius: panel.radius
@@ -836,8 +1165,14 @@ Window {
                     subtle: true
                     checked: menuOpen
                     property bool menuOpen: false
+                    // The entry the keyboard is on while the menu is open.
+                    property Item choice: null
+                    onMenuOpenChanged: choice = null
+                    Accessible.role: Accessible.ButtonMenu
                     Accessible.name: qsTr("Power")
                     onClicked: menuOpen = !menuOpen
+
+                    FocusRing { visible: root.part === "footer" && root.footerSelection === root.footerItems.length - 1 && !powerButton.menuOpen }
 
                     // The power symbol: a circle open at the top and a bar.
                     contentItem: Item {
@@ -868,6 +1203,7 @@ Window {
 
                     Rectangle {
                         id: powerMenu
+                        objectName: "powerMenu"
                         anchors { right: parent.right; bottom: parent.top; bottomMargin: 8 }
                         width: 200
                         height: powerEntries.implicitHeight + 8
@@ -878,6 +1214,8 @@ Window {
                         opacity: powerButton.menuOpen ? 1 : 0
                         visible: opacity > 0
                         Behavior on opacity { Eased { duration: Theme.fast } }
+                        Accessible.role: Accessible.PopupMenu
+                        Accessible.name: qsTr("Power")
 
                         Column {
                             id: powerEntries
@@ -886,12 +1224,27 @@ Window {
                             width: parent.width - 8
 
                             PowerEntry {
-                                icon.name: "system-suspend"
-                                text: qsTr("Sleep")
-                                visible: root.canSuspend
-                                onClicked: { root.close(); Shell.suspend() }
+                                objectName: "powerLock"
+                                icon.name: "system-lock-screen"
+                                text: qsTr("Lock")
+                                onClicked: { root.close(); Shell.lock() }
                             }
                             PowerEntry {
+                                objectName: "powerSleep"
+                                icon.name: "system-suspend"
+                                text: qsTr("Sleep")
+                                visible: Power.canSuspend
+                                onClicked: { root.close(); Power.suspend() }
+                            }
+                            PowerEntry {
+                                objectName: "powerHibernate"
+                                icon.name: "system-suspend-hibernate"
+                                text: qsTr("Hibernate")
+                                visible: Power.canHibernate
+                                onClicked: { root.close(); Power.hibernate() }
+                            }
+                            PowerEntry {
+                                objectName: "powerSignOut"
                                 text: qsTr("Sign out")
                                 onClicked: Shell.logout()
 
@@ -925,11 +1278,13 @@ Window {
                                 }
                             }
                             PowerEntry {
+                                objectName: "powerRestart"
                                 icon.name: "system-reboot"
                                 text: qsTr("Restart")
                                 onClicked: Shell.reboot()
                             }
                             PowerEntry {
+                                objectName: "powerShutDown"
                                 icon.name: "system-shutdown"
                                 text: qsTr("Shut down")
                                 onClicked: Shell.powerOff()

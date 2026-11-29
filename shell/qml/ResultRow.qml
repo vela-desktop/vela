@@ -32,6 +32,7 @@ ListItem {
     Accessible.role: Accessible.ListItem
     Accessible.name: title
     Accessible.description: subtitle
+    Accessible.selected: current
 
     Drag.active: launcherDrag.active
     Drag.dragType: Drag.Automatic

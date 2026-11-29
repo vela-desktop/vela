@@ -73,6 +73,8 @@ qt_add_executable(vela-shell
     src/shellcontroller.h
     src/searchresults.cpp
     src/searchresults.h
+    src/sleepguard.cpp
+    src/sleepguard.h
     src/servicemenus.cpp
     src/servicemenus.h
     src/systemactions.cpp
@@ -143,7 +145,7 @@ set(VELA_QML_FILES
     qml/TaskbarApps.qml
     qml/StartMenu.qml
     qml/GlassEdge.qml
-    qml/tiles.js
+    qml/startkeys.js
     qml/AppTile.qml
     qml/ResultRow.qml
     qml/AppRow.qml
@@ -267,6 +269,16 @@ if(VELA_BUILD_TOOLS)
         target_link_libraries(vela-tray-test PRIVATE Qt6::DBus Qt6::Quick Qt6::Test)
         add_test(NAME shell-tray COMMAND ${DBUS_RUN_SESSION_EXECUTABLE} -- $<TARGET_FILE:vela-tray-test>)
         set_tests_properties(shell-tray PROPERTIES TIMEOUT 30 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
+        # Lock before sleep (docs/start-menu.md §7.1), a fake logind on the
+        # private bus and a fake compositor socket.
+        qt_add_executable(vela-sleepguard-test tests/sleepguard_test.cpp src/sleepguard.cpp src/sleepguard.h
+            src/compositorsocket.h)
+        target_include_directories(vela-sleepguard-test PRIVATE src)
+        target_compile_options(vela-sleepguard-test PRIVATE -Wall -Wextra)
+        target_link_libraries(vela-sleepguard-test PRIVATE Qt6::DBus Qt6::Network Qt6::Test)
+        add_test(NAME shell-sleepguard COMMAND ${DBUS_RUN_SESSION_EXECUTABLE} -- $<TARGET_FILE:vela-sleepguard-test>)
+        set_tests_properties(shell-sleepguard PROPERTIES TIMEOUT 60 ENVIRONMENT "VELA_TEST_PRIVATE_BUS=1")
     endif()
 
     # Battery notifications (docs/battery-notifications.md §9): the policy

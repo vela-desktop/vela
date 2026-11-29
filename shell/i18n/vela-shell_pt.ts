@@ -1743,6 +1743,30 @@
             <source>animations speed slow fast duration</source>
             <translation>animações velocidade lenta rápida duração</translation>
         </message>
+        <message>
+            <source>Shortcuts beside Power</source>
+            <translation>Atalhos ao lado de Energia</translation>
+        </message>
+        <message>
+            <source>start menu shortcuts folders documents downloads files settings power</source>
+            <translation>menu iniciar atalhos pastas documentos downloads arquivos configurações energia</translation>
+        </message>
+        <message>
+            <source>Hidden apps</source>
+            <translation>Apps ocultos</translation>
+        </message>
+        <message>
+            <source>start menu hide hidden apps show again</source>
+            <translation>menu iniciar ocultar ocultos apps mostrar de novo</translation>
+        </message>
+        <message>
+            <source>Remember which apps I use</source>
+            <translation>Lembrar quais apps eu uso</translation>
+        </message>
+        <message>
+            <source>start menu search history usage recent frequent clear</source>
+            <translation>menu iniciar pesquisa histórico uso recentes frequentes limpar</translation>
+        </message>
     </context>
     <context>
         <name>Shell</name>
@@ -1757,6 +1781,14 @@
         <message>
             <source>File Explorer closed before this transfer finished.</source>
             <translation>O Explorador de Arquivos foi fechado antes do término desta transferência.</translation>
+        </message>
+        <message>
+            <source>Couldn&apos;t hibernate</source>
+            <translation>Não foi possível hibernar</translation>
+        </message>
+        <message>
+            <source>Couldn&apos;t sleep</source>
+            <translation>Não foi possível suspender</translation>
         </message>
     </context>
     <context>
@@ -1949,6 +1981,89 @@
         <message>
             <source>&amp;Hide from Start</source>
             <translation>&amp;Ocultar do Iniciar</translation>
+        </message>
+        <message>
+            <source>pinned app</source>
+            <translation>app fixado</translation>
+        </message>
+        <message>
+            <source>app</source>
+            <translation>app</translation>
+        </message>
+        <message>
+            <source>window</source>
+            <translation>janela</translation>
+        </message>
+        <message>
+            <source>setting</source>
+            <translation>configuração</translation>
+        </message>
+        <message>
+            <source>result</source>
+            <translation>resultado</translation>
+        </message>
+        <message>
+            <source>button</source>
+            <translation>botão</translation>
+        </message>
+        <message>
+            <source>%1, %2, %3 of %4</source>
+            <translation>%1, %2, %3 de %4</translation>
+        </message>
+        <message>
+            <source>%1, %2 of %3</source>
+            <translation>%1, %2 de %3</translation>
+        </message>
+        <message>
+            <source>More shortcuts</source>
+            <translation>Mais atalhos</translation>
+        </message>
+        <message>
+            <source>Lock</source>
+            <translation>Bloquear</translation>
+        </message>
+        <message>
+            <source>Hibernate</source>
+            <translation>Hibernar</translation>
+        </message>
+    </context>
+    <context>
+        <name>StartShortcuts</name>
+        <message>
+            <source>Settings</source>
+            <translation>Configurações</translation>
+        </message>
+        <message>
+            <source>Files</source>
+            <translation>Arquivos</translation>
+        </message>
+        <message>
+            <source>Documents</source>
+            <translation>Documentos</translation>
+        </message>
+        <message>
+            <source>Downloads</source>
+            <translation>Downloads</translation>
+        </message>
+        <message>
+            <source>Pictures</source>
+            <translation>Imagens</translation>
+        </message>
+        <message>
+            <source>Music</source>
+            <translation>Músicas</translation>
+        </message>
+        <message>
+            <source>Videos</source>
+            <translation>Vídeos</translation>
+        </message>
+        <message>
+            <source>Home folder</source>
+            <translation>Pasta pessoal</translation>
+        </message>
+        <message>
+            <source>Recycle Bin</source>
+            <translation>Lixeira</translation>
         </message>
     </context>
     <context>

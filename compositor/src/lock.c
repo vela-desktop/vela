@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "lock.h"
+#include "buffer.h"
+#include "command.h"
 #include "alloc/alloc.h"
 #include "lock_retry_policy.h"
 #include "lock_state.h"
@@ -109,6 +111,41 @@ static void lock_reserve_fatal_waiting(struct vela_lock *lock)
         lock->fatal_waiting = vela_grow(lock->fatal_waiting, &lock->fatal_waiting_capacity,
             outputs, sizeof(*lock->fatal_waiting));
     }
+    if (outputs > lock->hidden_waiting_capacity) {
+        lock->hidden_waiting =
+            vela_grow(lock->hidden_waiting, &lock->hidden_waiting_capacity, outputs, sizeof(*lock->hidden_waiting));
+    }
+}
+
+// "watch lock" learns that the desktop is hidden, or shown again.
+static void lock_set_hidden(struct vela_lock *lock, bool hidden)
+{
+    if (lock->hidden != hidden) {
+        lock->hidden = hidden;
+        vela_commands_notify(lock->server, "lock");
+    }
+}
+
+// From the moment the lock engages: wait for every active output to render
+// the black backdrop (vela_lock_output_rendered).
+static void lock_track_hidden(struct vela_lock *lock)
+{
+    lock->hidden_waiting_count = 0;
+    struct vela_output *output;
+    wl_list_for_each(output, &lock->server->outputs, link)
+    {
+        if (output->wlr->enabled && lock->hidden_waiting_count < lock->hidden_waiting_capacity) {
+            lock->hidden_waiting[lock->hidden_waiting_count++] = output;
+            vela_output_schedule_frame(output);
+        }
+    }
+    lock_set_hidden(lock, lock->hidden_waiting_count == 0);
+}
+
+void vela_lock_json(struct vela_server *server, struct vela_buffer *json)
+{
+    vela_buffer_appendf(json, "{\"locked\":%s,\"hidden\":%s}", server->locked ? "true" : "false",
+        server->locked && server->lock->hidden ? "true" : "false");
 }
 
 // The fatal path itself allocates nothing (docs/memory-allocation-policy.md,
@@ -432,6 +469,8 @@ static void handle_unlock(struct wl_listener *listener, void *data)
     set_desktop_enabled(server, true);
     vela_node_set_enabled(&server->layers.lock->node, false);
     clear_backdrop(lock);
+    lock->hidden_waiting_count = 0;
+    lock_set_hidden(lock, false);
     wlr_seat_keyboard_clear_focus(server->seat);
     wlr_seat_pointer_clear_focus(server->seat);
     vela_focus_refocus(server);
@@ -859,6 +898,7 @@ void vela_lock_destroy(struct vela_lock *lock)
     vela_node_destroy(&lock->backdrop_tree->node);
     free(lock->backdrop);
     free(lock->waiting);
+    free(lock->hidden_waiting);
     wl_list_remove(&lock->new_lock.link);
     wl_list_remove(&lock->new_inhibitor.link);
     wl_list_remove(&lock->new_surface.link);
@@ -925,6 +965,7 @@ void vela_lock_engage(struct vela_lock *lock)
     vela_input_constrain(server->input, NULL);
     vela_input_set_cursor_name(server, "default");
     vela_lock_update_layout(lock);
+    lock_track_hidden(lock);
     vela_scene_changed(server->scene);
     wlr_log(WLR_INFO, "Screen locked");
     if (marker_failed) {
@@ -982,6 +1023,18 @@ void vela_lock_output_rendered(struct vela_lock *lock, struct vela_output *outpu
                 }
             }
             break;
+        }
+    }
+    if (lock->hidden_waiting_count > 0) {
+        int still = 0;
+        for (int i = 0; i < lock->hidden_waiting_count; ++i) {
+            if (lock->hidden_waiting[i] != output) {
+                lock->hidden_waiting[still++] = lock->hidden_waiting[i];
+            }
+        }
+        lock->hidden_waiting_count = still;
+        if (still == 0 && lock->server->locked) {
+            lock_set_hidden(lock, true);
         }
     }
     if (!lock->lock || lock->waiting_count == 0) {

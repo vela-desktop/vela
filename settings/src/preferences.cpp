@@ -42,6 +42,7 @@ extern "C" {
 #include <QLockFile>
 #include <QProcess>
 #include <QSaveFile>
+#include <QDateTime>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QTextStream>
@@ -466,6 +467,18 @@ void Preferences::loadShell(const QSettings& settings)
         emit menusChanged();
     }
     m_startPinned = settings.value(QStringLiteral("start/showPinned"), true).toBool();
+    const QStringList chosen =
+        settings.value(QStringLiteral("start/shortcuts"), vela::start::defaultShortcuts()).toStringList();
+    m_startShortcuts.clear();
+    for (const QString& id : vela::start::shortcutIds()) {
+        if (chosen.contains(id)) {
+            m_startShortcuts.append(id);
+        }
+    }
+    m_startHidden = settings.value(QStringLiteral("start/hidden")).toStringList();
+    m_startHidden.removeAll(QString());
+    m_startHidden.removeDuplicates();
+    m_rememberAppUsage = settings.value(QStringLiteral("start/rememberUsage"), true).toBool();
     const vela::start::Icon startIcon = vela::start::icon(settings);
     m_startIcon = startIcon.kind;
     m_startIconSource = startIcon.source;
@@ -1617,6 +1630,55 @@ void Preferences::setStartPinned(bool on)
         }
         emit startChanged();
     }
+}
+
+void Preferences::setStartShortcut(const QString& id, bool on)
+{
+    if (!vela::start::shortcutIds().contains(id) || m_startShortcuts.contains(id) == on) {
+        return;
+    }
+    QStringList list;
+    for (const QString& known : vela::start::shortcutIds()) {
+        if (known == id ? on : m_startShortcuts.contains(known)) {
+            list.append(known);
+        }
+    }
+    if (setShell(QStringLiteral("start/shortcuts"), list)) {
+        m_startShortcuts = list;
+    }
+    emit startChanged();
+}
+
+void Preferences::showInStart(const QString& desktopId)
+{
+    QStringList list = m_startHidden;
+    if (list.removeAll(desktopId) == 0) {
+        return;
+    }
+    // None left: no key at all, rather than an empty list QSettings can only
+    // write as @Invalid().
+    const bool saved = list.isEmpty()
+        ? saveShell([](QSettings& staged) { staged.remove(QStringLiteral("start/hidden")); })
+        : setShell(QStringLiteral("start/hidden"), list);
+    if (saved) {
+        m_startHidden = list;
+    }
+    emit startChanged();
+}
+
+void Preferences::setRememberAppUsage(bool on)
+{
+    if (on != m_rememberAppUsage) {
+        if (setShell(QStringLiteral("start/rememberUsage"), on)) {
+            m_rememberAppUsage = on;
+        }
+        emit startChanged();
+    }
+}
+
+void Preferences::clearAppUsage()
+{
+    setShell(QStringLiteral("start/usageClearedAt"), QDateTime::currentSecsSinceEpoch());
 }
 
 void Preferences::setStartIcon(const QString& kind, const QString& picture)

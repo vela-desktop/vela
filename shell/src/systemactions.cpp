@@ -253,6 +253,84 @@ bool SystemActions::hasVelaSettings() const
     return !velaSettings().isEmpty();
 }
 
+namespace {
+
+// A folder's shortcut: the xdg user directory, if it is there.
+QString shortcutFolder(const QString& id)
+{
+    static const QHash<QString, QStandardPaths::StandardLocation> locations {
+        { QStringLiteral("documents"), QStandardPaths::DocumentsLocation },
+        { QStringLiteral("downloads"), QStandardPaths::DownloadLocation },
+        { QStringLiteral("pictures"), QStandardPaths::PicturesLocation },
+        { QStringLiteral("music"), QStandardPaths::MusicLocation },
+        { QStringLiteral("videos"), QStandardPaths::MoviesLocation },
+        { QStringLiteral("home"), QStandardPaths::HomeLocation },
+    };
+    QString folder;
+    if (const auto it = locations.constFind(id); it != locations.cend()) {
+        folder = QStandardPaths::writableLocation(*it);
+        // A user directory set to the home folder isn't one of its own.
+        if (id != QLatin1String("home") && QDir(folder) == QDir::home()) {
+            return {};
+        }
+    } else if (id == QLatin1String("trash")) {
+        folder = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + QStringLiteral("/Trash/files");
+        QDir().mkpath(folder); // an empty Recycle Bin still opens
+    }
+    return QFileInfo(folder).isDir() ? folder : QString();
+}
+
+} // namespace
+
+QVariantMap SystemActions::startShortcut(const QString& id) const
+{
+    struct Known {
+        const char* id;
+        const char* name;
+        const char* icon;
+    };
+    static const Known known[] = {
+        { "settings", QT_TRANSLATE_NOOP("StartShortcuts", "Settings"), "preferences-system" },
+        { "files", QT_TRANSLATE_NOOP("StartShortcuts", "Files"), "system-file-manager" },
+        { "documents", QT_TRANSLATE_NOOP("StartShortcuts", "Documents"), "folder-documents" },
+        { "downloads", QT_TRANSLATE_NOOP("StartShortcuts", "Downloads"), "folder-download" },
+        { "pictures", QT_TRANSLATE_NOOP("StartShortcuts", "Pictures"), "folder-pictures" },
+        { "music", QT_TRANSLATE_NOOP("StartShortcuts", "Music"), "folder-music" },
+        { "videos", QT_TRANSLATE_NOOP("StartShortcuts", "Videos"), "folder-videos" },
+        { "home", QT_TRANSLATE_NOOP("StartShortcuts", "Home folder"), "user-home" },
+        { "trash", QT_TRANSLATE_NOOP("StartShortcuts", "Recycle Bin"), "user-trash" },
+    };
+    for (const Known& k : known) {
+        if (id != QLatin1String(k.id)) {
+            continue;
+        }
+        const bool there = id == QLatin1String("settings") ? available(QStringLiteral("settings"))
+            : id == QLatin1String("files")                 ? !velaFilesExecutable().isEmpty()
+                                                           : !shortcutFolder(id).isEmpty();
+        if (!there) {
+            return {};
+        }
+        return { { QStringLiteral("name"), QCoreApplication::translate("StartShortcuts", k.name) },
+            { QStringLiteral("icon"), QString::fromLatin1(k.icon) } };
+    }
+    return {};
+}
+
+bool SystemActions::openStartShortcut(const QString& id) const
+{
+    if (id == QLatin1String("settings") || id == QLatin1String("files")) {
+        return trigger(id);
+    }
+    const QString folder = shortcutFolder(id);
+    if (folder.isEmpty()) {
+        return false;
+    }
+    // In Vela Files, else in the default file manager.
+    const QString files = velaFilesExecutable();
+    return files.isEmpty() ? vela::process::startDetached(QStringLiteral("xdg-open"), { folder })
+                           : vela::process::startDetached(files, { folder }, QDir::homePath());
+}
+
 bool SystemActions::isLaptop() const
 {
     const QDir supplies(QStringLiteral("/sys/class/power_supply"));

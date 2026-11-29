@@ -4,6 +4,7 @@
 """Trust boundaries of a running compositor: the command socket and the
 screen lock (docs/security-model.md)."""
 
+import json
 import os
 import socket
 import stat
@@ -86,6 +87,27 @@ class Lock(unittest.TestCase):
             self.assertIsNone(state["focused"])
             image = vela.pixels()
             self.assertEqual(image.at(image.width // 2, image.height // 2), (0, 0, 0))
+
+    def test_watch_lock_says_when_the_desktop_is_hidden(self):
+        # The shell holds logind's sleep delay until this line says hidden
+        # (docs/start-menu.md §7.1): only once every output has shown the
+        # black backdrop, whether or not the locker is up.
+        with Session(env={"VELA_LOCK": "exit 1"}) as vela:
+            vela.open_window()
+            with socket.socket(socket.AF_UNIX) as watcher:
+                watcher.connect(vela.socket_path)
+                watcher.settimeout(5)
+                watcher.sendall(b"watch lock\n")
+                reader = watcher.makefile("rb")
+                self.assertEqual(json.loads(reader.readline()), {"locked": False, "hidden": False})
+                vela.command("lock")
+                state = json.loads(reader.readline())
+                while not state["hidden"]:
+                    self.assertTrue(state["locked"])
+                    state = json.loads(reader.readline())
+                self.assertEqual(state, {"locked": True, "hidden": True})
+                image = vela.pixels()
+                self.assertEqual(image.at(image.width // 2, image.height // 2), (0, 0, 0))
 
     def test_unlocked_session_still_accepts_a_client_lock(self):
         # Nothing to bypass while unlocked: a client (swaylock, say) may lock,

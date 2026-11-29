@@ -9,12 +9,12 @@
       "Quick.property-changes-parsed": 22,
       "comma": 1,
       "confusing-expression-statement": 32,
-      "id-shadows-member": 12,
+      "id-shadows-member": 10,
       "import": 14,
       "incompatible-type": 1,
-      "missing-property": 269,
+      "missing-property": 248,
       "property-override": 1,
-      "unqualified": 2016,
+      "unqualified": 1996,
       "unresolved-type": 1
     }
   }
