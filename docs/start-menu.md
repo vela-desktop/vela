@@ -4,27 +4,32 @@ Design of the second pass on Vela's Start menu: a search that finds what is
 meant and also reaches Settings pages, open windows and quick calculations;
 an "All apps" view that stays readable with a hundred apps; pins reordered
 by dragging; Lock and Hibernate among the power entries; folder and app
-shortcuts beside Power; and a menu that the keyboard reaches entirely. As in
+shortcuts beside Power; and a menu that the keyboard reaches entirely; all of it without
+making Start any slower to open or to answer a key. As in
 the [taskbar's pass](taskbar.md), Windows is one reference among KDE Plasma,
 GNOME, macOS and COSMIC, never the rule.
 
 > **Status:** Draft in PR #334 (29 November 2026): every decision of §2
-> is taken. Nothing is implemented yet.
+> is taken, and a first review's findings are folded in (§4.1, §4.2,
+> §4.3, §4.6, §5.5, §6, §7, §8, §9). Nothing is implemented yet.
 
 ## 1. Goals
 
-1. **Typing finds it.** A typo, a missing accent, an acronym or the
+1. **Instant, always.** Start opens and answers each key within the next
+   frame, with a thousand apps as with fifty; every feature below has
+   to fit the budgets of §9, or it waits.
+2. **Typing finds it.** A typo, a missing accent, an acronym or the
    program's command name still lead to the app; the apps used most come
    first among equal matches.
-2. **One box for the everyday.** The same search opens a Settings page,
+3. **One box for the everyday.** The same search opens a Settings page,
    brings forward an open window and answers `12*7` or `5 km in mi`,
    without becoming a file indexer.
-3. **A hundred apps stay readable.** "All apps" can be scanned and
+4. **A hundred apps stay readable.** "All apps" can be scanned and
    jumped through, two apps never look the same, and the user removes the
    clutter they don't want.
-4. **The keyboard reaches everything.** Every tile, shortcut and power
+5. **The keyboard reaches everything.** Every tile, shortcut and power
    entry, with names that a screen reader can say.
-5. **The user decides.** Usage history, shortcuts and hidden apps are
+6. **The user decides.** Usage history, shortcuts and hidden apps are
    choices in Settings > Personalization > Start, each with a default that
    suits most people.
 
@@ -32,12 +37,12 @@ GNOME, macOS and COSMIC, never the rule.
 
 | # | Decision |
 |---|---|
-| 1 | Search matches ignoring case and accents, tolerates one typo, matches initials and the command name, and stops matching inside the whole `Exec=` line (§4.1). |
+| 1 | Search matches ignoring case and accents, matches substrings, initials and the command name, tolerates one typo, and stops matching inside the whole `Exec=` line (§4.1). |
 | 2 | Among results of equal strength, the apps launched more often and more recently come first. The history stays on the computer and can be turned off and cleared (§4.2). |
 | 3 | Settings pages are found by name and keywords and opened at that page (§4.4). |
 | 4 | Open windows are found by app name and title, and Enter brings the window forward (§4.5). |
 | 5 | Arithmetic and unit conversions are answered in the results; Enter copies the answer (§4.6). |
-| 6 | Files are **not** searched, not even recent ones (§12). |
+| 6 | Files are **not** searched, not even recent ones (§13). |
 | 7 | Pinned tiles are reordered by dragging; an app dragged from "All apps" onto the pins is pinned where it is dropped (§6). |
 | 8 | Lock is always among the power entries, Hibernate when logind allows it (§7.1). |
 | 9 | Shortcuts to folders and to Settings or Files sit beside Power, chosen in Settings (§7.2). |
@@ -48,7 +53,8 @@ GNOME, macOS and COSMIC, never the rule.
 | 14 | The shortcuts beside Power are Settings and Files by default (§7.2). |
 | 15 | In the list, a letter marks the first app of its group in a column on the left; the alphabet on the side swells in a wave under the pointer; the pins stay a grid of icons above the list (§5.3). |
 | 16 | Open windows come in their own group after the apps among the results; Enter on an app always launches it (§4.3). |
-| 17 | No folders of pins, no badges on Start's tiles, no "Update and restart", no clickable avatar (§12). |
+| 17 | Start stays instant: the budgets of §9 are requirements, measured in CI, not wishes. |
+| 18 | No folders of pins, no badges on Start's tiles, no "Update and restart", no clickable avatar (§13). |
 
 ## 3. The Start menu today
 
@@ -85,11 +91,20 @@ whose menu offers Sleep, Sign out, Restart and Shut down.
 ### 4.1 Matching
 
 Each app's searchable text is prepared once, when the catalogue loads: the
-name, `GenericName=`, `Keywords=`, `Comment=`, and the **command name**
-(the file name of the first word of `Exec=`, without its path or
-arguments: `btop`, `gimp`, `code`). All of it is folded to lower case and
-stripped of accents (NFD, then without the combining marks); so is the
-query, so "eclair", "ÉCLAIR" and "éclair" are the same. The whole `Exec=`
+name, `GenericName=`, `Keywords=`, `Comment=`, and the **command name**.
+The command name comes from the arguments that `DesktopExec::split()`
+already gives the launcher (no second `Exec=` parser): the file name of
+the program, without its path, after skipping the usual wrappers:
+
+- `env`, with its options and `NAME=value` assignments;
+- `flatpak run`: the value of `--command=` if there is one, else the last
+  part of the app id, in lower case (`org.gimp.GIMP` → `gimp`);
+- `snap run` and `/snap/bin/…`: the snap's name;
+- an AppImage: the file name without `.AppImage` and a trailing version.
+
+All of it is folded to lower case and stripped of accents (NFD, then
+without the combining marks); so is the query, so "eclair", "ÉCLAIR" and
+"éclair" are the same. The whole `Exec=`
 line stops being searched: its paths and flags only added noise.
 
 A match is given a **tier**; an app takes its best tier over all its
@@ -102,14 +117,20 @@ fields.
 | 3 | A word of the name starts with it | "code" → Visual Studio Code |
 | 4 | The initials of the name's words start with it | "vsc" → Visual Studio Code |
 | 5 | The command name starts with it | "btop" → btop++, "code" |
-| 6 | A word of `GenericName=` or `Keywords=` starts with it | "browser" → Firefox |
-| 7 | The name, with one typo (a letter missing, extra, wrong, or two swapped), queries of 4 letters or more | "firfox" → Firefox |
-| 8 | The letters appear in order in the name | "flx" → Flatpak Explorer |
-| 9 | A word of `Comment=` starts with it | "spreadsheet" → LibreOffice Calc |
+| 6 | The name or the command name contains it, queries of 3 letters or more | "top" → btop++, "office" → LibreOffice |
+| 7 | A word of `GenericName=` or `Keywords=` starts with it | "browser" → Firefox |
+| 8 | The name, with one typo (a letter missing, extra, wrong, or two swapped), queries of 4 letters or more | "firfox" → Firefox |
+| 9 | The letters appear in order in the name | "flx" → Flatpak Explorer |
+| 10 | A word of `Comment=` starts with it | "spreadsheet" → LibreOffice Calc |
+
+An exact substring (tier 6) always ranks above an approximate match
+(tiers 8 and 9). The typo check is a Damerau–Levenshtein distance bounded
+at 1, against each word of the name, that gives up at the second
+difference: it never builds a full distance matrix.
 
 A query of several words matches when every word matches somewhere
 (name, generic name, keywords or comment), and takes the weakest tier of
-its words. Tier 8 needs at least three letters and the letters close
+its words. Tier 9 needs at least three letters and the letters close
 enough together (a gap of at most three between two of them), so that
 two-letter queries don't match half the catalogue.
 
@@ -124,25 +145,37 @@ nothing grows over time). The file is
 installed are dropped when the catalogue reloads, and an app's line is
 dropped once its score falls below 0.05.
 
+The file is read once, when the shell starts. A launch updates the score
+in memory; the file is written atomically (`QSaveFile`) at most once
+every 10 seconds after a launch, and when the shell exits, never while
+the user types.
+
 Results are ordered by tier, then by frecency, then by name. Frecency never
 lifts an app over a stronger tier: "fi" puts the File manager the user
 opens every day before Firefox, but "fire" still puts Firefox first.
 
 Settings > Start gets **"Remember which apps I use"** (on by default) and a
-**"Clear"** button. Turned off, nothing is recorded, the file is removed
-and the ordering is by tier and name only.
+**"Clear"** button. Turned off, nothing is recorded, `app-usage` is
+removed and the ordering is by tier and name only. It doesn't touch
+`known-apps` (§5.6), which says nothing about use.
 
 ### 4.3 The results
 
 While there is text, the pins and "All apps" give way to the **results**,
 rows like those of §5.3, in groups:
 
-1. **Calculator** (§4.6), one row, only when the query is a calculation.
-2. **Apps**, every match.
-3. **Windows** (§4.5), at most five rows. They always come after the
-   apps, even when a title matches better than any app's name: Enter on
-   the first result does the same kind of thing for the same query.
-4. **Settings** (§4.4), at most five rows.
+- **Calculator** (§4.6), one row, first, only when the query is a
+  calculation.
+- **Apps**, every match.
+- **Windows** (§4.5), at most five rows, always right after the apps,
+  even when a title matches better than any app's name.
+- **Settings** (§4.4), at most five rows.
+
+Apps (with their windows) and Settings are ordered by the best tier in
+each group: an exact Settings page ("night light", tier 1) comes before
+apps that only match approximately; on equal tiers, apps come first. The
+order depends only on the query and the installed apps, so the same
+query always puts the same kind of result first.
 
 The first row of the first group is selected, so Enter does what the
 first result says. Up and Down go through all the groups; an app row's
@@ -190,13 +223,34 @@ operator, or starts with `=`; a bare number is not a calculation.
   word also in the user's language ("in", "a").
 - **No currencies:** they need rates from the network.
 
-The row shows the expression and the result, formatted for the locale
-with at most 12 significant digits. Enter copies the result as text to the
+The rules, where calculators disagree:
+
+| Input | Result | Rule |
+|---|---|---|
+| `2^3^2` | 512 | `^` is right-associative |
+| `-2^2` | -4 | `^` binds tighter than unary minus |
+| `2^-3` | 0.125 | a sign is allowed after `^` |
+| `10%3` | 1 | `%` between two operands is the remainder |
+| `50*20%` | 10 | `%` with no operand after it divides by 100 |
+| `1,5+2` | 3,5 (Italian) | the locale's decimal separator; `.` too |
+| `1.000+1` | 2 (Italian too) | no thousands separators: `.` is always decimal |
+| `1/0`, `sqrt(-1)`, `ln 0` | no row | an undefined result shows nothing, as an unfinished expression does |
+| `10^400` | no row | overflow, infinity and NaN show nothing |
+| `0 °C in °F` | 32 °F | offsets for temperatures, not only factors |
+| `1 GiB in GB` | 1.073741824 GB | binary and decimal prefixes |
+| `8 Mb in MB` | 1 MB | unit symbols are case-sensitive (`b` bit, `B` byte, `m` metre, `M` mega); unit names are not |
+
+Arithmetic is done in `double`; the result is shown rounded to 12
+significant digits, so `0.1+0.2` shows 0.3.
+
+The row shows the expression and the result, formatted for the locale. Enter copies the result as text to the
 clipboard and closes Start; the row's menu also offers "Copy expression".
 
 The expression is parsed by a small recursive-descent parser in C++ with
 fixed limits (256 characters, 64 levels of nesting). It is never handed to
-a JavaScript or shell interpreter.
+a JavaScript or shell interpreter. It has no dependency on the shell, so
+Run (Super+R) or a future calculator can reuse it. A query that has no
+digit or no operator never reaches the parser.
 
 ## 5. All apps
 
@@ -250,6 +304,13 @@ among several.
   that scrolls away with the list.
 - The wheel and the touchpad scroll as usual; Page Up/Down move a
   screen.
+- In a right-to-left language the layout mirrors: the letters on the
+  right, the alphabet on the left.
+- **Cost:** the wave moves at most the alphabet's ~28 letters, by
+  transform (scale and x), never by layout; the list doesn't relayout
+  while the pointer moves along it. Rows are plain items, text and an
+  icon from the shell's icon cache: no `Shape`, no layer, no effect per
+  row.
 
 ### 5.4 Hiding apps
 
@@ -272,8 +333,10 @@ shows a second, dimmed line: the first of these that differs between them:
 1. `GenericName=` ("Web Browser" against "Web Browser (Nightly)");
 2. the origin: "Flatpak", "Snap", "AppImage", "Web app" (a desktop file
    that runs a browser with `--app=`) or nothing for the system package;
-3. the command name.
+3. the command name;
+4. the desktop id, as a last resort, since it is unique.
 
+Apps are never merged by name; the same desktop id is never listed twice.
 The same rule replaces today's pin de-duplication by name, which hides
 the second app outright; a pinned tile shows the line in its tooltip.
 
@@ -282,9 +345,10 @@ the second app outright; a pinned tile shows the line in its tooltip.
 An app that appears while the shell runs, or since the last time Start was
 opened, gets a small "New" label at the end of its row (and a dot on its
 letter in the alphabet), until it is launched or Start has been opened
-three times since. The known ids are kept in
-`$XDG_STATE_HOME/vela/app-usage` with the usage, so the first start after
-an update doesn't mark every app as new.
+three times since. The known ids are kept in their own file,
+`$XDG_STATE_HOME/vela/known-apps`, written like `app-usage` (§4.2), so
+turning off usage doesn't reset them and the first start after an update
+doesn't mark every app as new.
 
 ## 6. Reordering pins
 
@@ -297,8 +361,13 @@ the list goes back where it was.
 The same drag still carries `text/uri-list` for the desktop and the
 taskbar. Inside Start the drag also carries
 `application/x-vela-start-pin` with the desktop id; the pinned grid's drop
-area reacts only to that type, so a file dragged from Files into Start
-pins nothing. Dragging out of the panel's edge, Start stays open until the
+area reacts only to that type **and** to a drag whose source is a tile of
+this Start menu (`drag.source`, which is only set for drags inside the
+shell's process): another app can offer the same type, but never pins or
+moves anything. On drop the id must still be in the catalogue (an app
+uninstalled during the drag is ignored); dropping an app already pinned
+moves its pin rather than adding a second one; a cancelled drag (Esc, a
+drop outside every target) leaves the order as it was. Dragging out of the panel's edge, Start stays open until the
 drop, as today, and closes when the launcher is copied.
 
 With the keyboard (§8), Alt+Shift+arrows move the selected pin one place;
@@ -313,9 +382,27 @@ Sign out, Restart, Shut down.
 
 - **Lock** is always there and does what Super+L does.
 - **Hibernate** shows when logind's `CanHibernate` answers `yes` or
-  `challenge`, asked once when Start is created, like `CanSuspend`. It
-  takes the same path as Sleep: the lock screen first, logind's sleep
-  delay held until it is up, then `Hibernate`.
+  `challenge`.
+- **Asking logind:** `CanSuspend` and `CanHibernate` are asked
+  asynchronously each time Start opens, never with a blocking call (today
+  `CanSuspend` blocks once, when the shell starts); the entries follow
+  the answers, which arrive long before the Power menu can be opened.
+- **Locking first:** Hibernate goes through the same path as Sleep. logind
+  announces the sleep (`PrepareForSleep`), the shell asks the compositor
+  to lock, and holds logind's delay inhibitor until the compositor
+  confirms the locked state, instead of today's fixed 700 ms: the `lock`
+  command gets a reply, as some commands of the compositor's channel
+  already do, once the lock is engaged and its backdrop presented on
+  every output. The
+  guarantee is the compositor's: once it is locked, the desktop is hidden
+  behind its black backdrop whether or not `vela-lock` is up, and stays
+  hidden if `vela-lock` crashes ([security-model.md](security-model.md)).
+  If no confirmation comes, the delay is released at logind's limit
+  (`InhibitDelayMaxSec`), as logind would do anyway. Sleep gains the same
+  confirmation.
+- **Errors:** the call is interactive, so polkit may ask; if logind or
+  polkit refuses, or the call fails, the shell shows a notification
+  ("Couldn't hibernate") with the reason logind gave.
 
 ### 7.2 Shortcuts beside Power
 
@@ -326,8 +413,10 @@ chooses in Settings > Start > "Shortcuts beside Power": **Settings**,
 off by default except Settings and Files. Folders open in the default file
 manager (the xdg user directories, so the names follow the user's
 language); Settings and Files open the apps. Each button has a tooltip and
-an accessible name. With every shortcut on, the user's name is cut before
-the buttons are.
+an accessible name. When they don't fit (many shortcuts, a large font,
+a narrow style) the user's name is cut first, down to its initial; then
+the shortcuts that still don't fit move, from the end, into a "…" button
+that opens them as a menu.
 
 ## 8. Keyboard and accessibility
 
@@ -343,19 +432,86 @@ as today.
 | Enter, Space (with no text) | Activate: launch, open, copy, open the Power menu |
 | Menu key, Shift+F10 | The selected tile's menu, at the tile |
 | Alt+Shift+arrows | Move the selected pin (§6) |
-| Home / End | First / last item of the part |
+| Home / End (with no text) | First / last item of the part; with text they move the cursor |
 | Page Up / Page Down | A screen of the list |
 | Alt+letter (with no text) | The first app of that letter (the keyboard's alphabet; typing a letter alone searches) |
 | Esc | Close the Power menu if open, else Start |
 
-In the Power menu the arrows move through the entries, Enter activates,
-Esc goes back to the Power button. Tiles, rows, the alphabet's letters and buttons get
-`Accessible.role` and `Accessible.name` (with the second line of §5.5 as
-the description); the selected item takes the accessibility focus, so a
-screen reader follows the selection although the keyboard focus stays in
-the search field.
+Everything else stays with the text field: Ctrl+A, Shift+arrows and the
+other selection keys, the clipboard, undo. While an input method is
+composing (`inputMethodComposing`), every key goes to it, arrows and
+Enter included.
 
-## 9. Settings > Personalization > Start
+In the Power menu the arrows move through the entries, Enter activates,
+Esc goes back to the Power button.
+
+**Screen readers.** Tiles, rows, the alphabet's letters and buttons get
+`Accessible.role` and `Accessible.name` (with the second line of §5.5 as
+the description), and the selected one reports itself selected. A role
+and a name don't make Orca speak a selection that the keyboard focus
+doesn't follow, so each selection change also sends an announcement
+(`Accessible.announce`, Qt 6.8 or later, polite): the name, the kind
+("app", "window", "setting", "result") and the position ("3 of 12").
+Whether Orca reads it as expected is one of the real-session checks of
+§14.
+
+## 9. Speed
+
+Start is opened dozens of times a day and judged by how fast it answers.
+Nothing in this design may make it slower to open or to react to a key
+than it is on `main` today.
+
+### 9.1 Budgets
+
+| Measure | Budget |
+|---|---|
+| Search (match, rank, groups) for one key, 1,000 apps | ≤ 1 ms, 95th percentile |
+| The same, 5,000 apps | ≤ 4 ms, 95th percentile |
+| A key to the frame that shows its results | the next frame, with no frame missed at 180 Hz |
+| Super to Start's first frame | no slower than `main`, A/B as in [performance.md](performance.md) |
+| Synchronous file or D-Bus calls while opening or typing | none |
+| Loading the catalogue (shell start, an app installed) | at most 10% slower than `main` |
+| Shell memory at rest | at most 1 MiB more than `main`, measured as in [shell-memory.md](shell-memory.md) |
+| New processes or daemons | none |
+
+The search times are those of the development machine of
+[performance.md](performance.md) (Ryzen 9 9950X); CI checks a ceiling
+several times higher, against a regression rather than the absolute
+figure (§14).
+
+### 9.2 How it stays within them
+
+- **The work is done before the key.** Every app's text is folded, split
+  into words and given its initials and command name when the catalogue
+  loads; a key folds only the query. Window titles are folded when they
+  change; the Settings catalogue when it is first searched and when the
+  language changes.
+- **Search is C++,** on the shell's thread: at a fraction of a millisecond
+  a worker thread would cost more than it saves. QML only shows the
+  results.
+- **No debounce:** the results follow every key. A delay would be latency
+  added on purpose.
+- **Cheap checks first:** a tier is tried only if a stronger one failed,
+  the typo distance gives up at the second difference, and the
+  calculator's parser runs only when the query has a digit and an
+  operator.
+- **The model changes, it isn't rebuilt.** Today every key resets the
+  whole model (`applyFilter`), so the view destroys and recreates every
+  delegate. The results model compares the new list with the old one and
+  sends moves, insertions and removals, so rows that stay keep their
+  delegates.
+- **Light rows** (§5.3), created only for what is visible: the list is a
+  `ListView`; whether it reuses delegates (`reuseItems`) is decided by
+  measurement, keeping in mind the delegates that Qt 6.12.1's pool left
+  behind in tests ([#325](https://github.com/vela-desktop/vela/pull/325)).
+- **Nothing is read from disk on open or while typing.** `app-usage` and
+  `known-apps` are read when the shell starts and written later, in
+  batches (§4.2); the Settings catalogue is compiled in; logind is asked
+  asynchronously (§7.1).
+- **Windows come from memory:** the taskbar's window list, which the
+  shell already keeps; a key asks the compositor nothing.
+
+## 10. Settings > Personalization > Start
 
 1. Start button icon (today).
 2. Show pinned apps (today).
@@ -364,7 +520,7 @@ the search field.
 5. **Remember which apps I use**, with "Clear" (§4.2).
 6. Style (today).
 
-## 10. Configuration
+## 11. Configuration
 
 In `vela-shell.conf` (the shell's own state):
 
@@ -384,7 +540,7 @@ In `vela.conf` (preferences Settings writes):
 In `$XDG_STATE_HOME/vela/app-usage`: the frecency of §4.2 and the known
 ids of §5.6.
 
-## 11. Stages
+## 12. Stages
 
 All in PR #334, one commit per group.
 
@@ -392,10 +548,10 @@ All in PR #334, one commit per group.
    list; Settings pages; windows; calculator and conversions.
 2. **All apps and pins** (§5, §6): the list and its alphabet, hiding,
    same-name lines, "New"; dragging pins.
-3. **Footer and keyboard** (§7, §8, §9): Lock and Hibernate, shortcuts,
+3. **Footer and keyboard** (§7, §8, §10): Lock and Hibernate, shortcuts,
    complete keyboard navigation and accessibility, the Settings page.
 
-## 12. Not in scope
+## 13. Not in scope
 
 - **File search**, recent files included: they stay in Files and in each
   app's jump list.
@@ -407,22 +563,34 @@ All in PR #334, one commit per group.
 - **Currency conversion**, and any search that needs the network.
 - A resizable or full-screen Start menu.
 
-## 13. Tests
+## 14. Tests
 
 Unit tests (`shell/tests`):
 
 - folding and every tier of §4.1, with a counter-example per tier (what
-  must not match); several-word queries; tier 8's limits;
+  must not match); several-word queries; tier 9's limits; the command
+  name behind `env`, `flatpak run`, `snap run` and AppImages;
 - frecency: halving over time, ordering within a tier never across tiers,
-  cleanup of uninstalled apps, turning it off removes the file;
-- the calculator: precedence, unary minus, `%`, locale separators,
-  unfinished expressions, limits, every unit family and both data
-  conventions; fuzzing the parser with random input;
+  cleanup of uninstalled apps; turning it off removes `app-usage` and
+  keeps `known-apps`; "Clear"; writes batched and atomic, none while
+  typing;
+- the calculator: every row of §4.6's table, unfinished expressions,
+  limits, every unit family, both data conventions and case-sensitive
+  symbols; fuzzing the parser with random input;
 - the Settings catalogue: every id is one that `vela-settings --page`
   accepts, every page of Settings is in it;
-- same-name lines (§5.5) and the origin detection;
-- the letter of an app for the list and the alphabet, `#` and non-Latin
-  names.
+- same-name lines (§5.5), the origin detection, the desktop id as the
+  last resort;
+- the results model: a key that keeps rows sends moves, not a reset;
+- the letter of an app for the list and the alphabet, `#`, CJK and
+  right-to-left names;
+- the order of groups (§4.3) for the same query is always the same.
+
+Benchmarks (`QBENCHMARK`, a synthetic catalogue of 1,000 and 5,000 apps
+with real-world names): the search per key, the catalogue's load. CI
+fails above a ceiling several times the budgets of §9.1; the budgets
+themselves are checked on the development machine before the PR leaves
+draft, together with the A/B of opening Start and of the shell's memory.
 
 QML tests (`shell/tests`, Qt Quick Test):
 
@@ -431,7 +599,20 @@ QML tests (`shell/tests`, Qt Quick Test):
   the letter, the wave stays still with reduced motion; Alt+letter;
 - dragging a pin within the grid, from All apps, out to the taskbar's drop
   type, and a foreign `text/uri-list` that pins nothing;
-- the keyboard table of §8, row by row, including the Power menu;
+- the keyboard table of §8, row by row, including the Power menu; Home,
+  End, Ctrl+A and Shift+arrows in the text; keys during an input
+  method's composition;
+- a drag with the right type from another source pins nothing; a
+  cancelled drag; dropping an existing pin; an app uninstalled during
+  the drag;
+- the catalogue changing while Start is open (an app installed, removed,
+  renamed), with the selection kept or moved to a row that exists;
+- a language switch while Start is open: Settings rows and headings
+  follow;
+- every Start style, the scales 100%, 125% and 150%, and a large font:
+  footer overflow, the alphabet fitting, rows not cut;
+- existing `start/pinned` lists keep working, including pins that
+  today's de-duplication by name hid;
 - hiding: the app leaves the list, the pins and the search,
   "Show" brings it back.
 
@@ -441,6 +622,11 @@ on another desktop, drag a pin, open the Power menu with the keyboard
 (without activating its entries: they act on the real computer). Each
 test is checked to fail with the feature removed.
 
-Real session, by hand: Hibernate on a machine that supports it; Lock;
-screen reader (Orca) following the selection; two displays with Start on
-each.
+Lock before sleep, with a fake logind on a private bus: the inhibitor
+is released when the compositor confirms the lock, at the limit without
+an answer, and the screen is locked even when `vela-lock` fails to
+start.
+
+Real session, by hand: Hibernate on a machine that supports it, and
+refused by polkit; Lock; Orca reading the selection's announcements; two
+displays with Start on each.
