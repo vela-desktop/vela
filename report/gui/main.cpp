@@ -35,6 +35,7 @@
 #include <QTimer>
 #include <QVBoxLayout>
 #include <csignal>
+#include <utility>
 #include <unistd.h>
 
 static volatile std::sig_atomic_t interrupted = 0;
@@ -512,6 +513,8 @@ private:
         progress->hide();
         stop->hide();
         if (event == "error") {
+            // The issue text didn't come: the next preview isn't it.
+            copyIssue = false;
             fail(message.value("message").toString());
             return;
         }
@@ -585,8 +588,8 @@ private:
                 request({{"action", "preview"}, {"name", "report.md"}});
         } else if (action == "preview") {
             preview->setPlainText(result.value("text").toString());
-            if (copyIssue) {
-                copyIssue = false;
+            // Only issue.md's own answer: never a log in its place.
+            if (std::exchange(copyIssue, false) && result.value("name").toString() == "issue.md") {
                 QGuiApplication::clipboard()->setText(result.value("text").toString());
                 status->setText("Issue text copied. Review it, and the archive, before posting.");
             }

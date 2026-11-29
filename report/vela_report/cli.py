@@ -282,7 +282,7 @@ def worker(build):
                     result = Collector(report).collect(request["selected"], request["context"],
                               request["description"], progress=lambda message: send({"event": "progress", "message": message}))
                 elif action == "preview":
-                    result = {"text": report.preview(request["name"])}
+                    result = {"name": request["name"], "text": report.preview(request["name"])}
                 elif action == "remove":
                     report.remove(request["name"])
                     result = report.summary()

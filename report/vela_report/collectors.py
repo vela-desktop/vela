@@ -802,12 +802,16 @@ class Collector:
             results.append(Result("unavailable", reason="No live Vela command socket was selected."))
         # Which portal backends exist and which one each interface uses.
         portals = self.environment.share / "xdg-desktop-portal"
+        # glob() of a missing directory is empty, not an error.
         try:
             installed = sorted(p.name for p in (portals / "portals").glob("*.portal"))
+        except OSError:
+            installed = []
+        if installed:
             self.report.add_json("screen_sharing", "system/portals.json",
                                  {"installed": installed, "captured_at": timestamp()})
             results.append(Result("collected"))
-        except OSError:
+        else:
             results.append(Result("unavailable", reason="No desktop portals are installed."))
         for directory, prefix in ((portals, "system"), (self.environment.xdg("XDG_CONFIG_HOME", ".config")
                                                          / "xdg-desktop-portal", "user")):

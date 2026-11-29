@@ -507,6 +507,16 @@ class ReportingTests(unittest.TestCase):
         self.assertIn("vela.portal", report.preview("system/portals.json"))
         self.assertIn("default=vela;gtk", report.preview("config/portals-system-vela-portals.conf"))
 
+    def test_no_desktop_portals_is_said_not_collected(self):
+        share = self.root / "share-without-portals"
+        share.mkdir()
+        report = Report(dataclasses.replace(self.environment, share=share))
+        self.addCleanup(report.close)
+        report.context = {"boot": "auto"}
+        result = Collector(report, lambda *a, **k: Result("collected", "")).screen_sharing()
+        self.assertNotIn("system/portals.json", report.artifacts)
+        self.assertNotEqual(result.status, "collected")
+
     def test_updates_state_is_collected_from_the_account(self):
         state = self.home / ".local" / "state" / "vela-update"
         state.mkdir(parents=True)
