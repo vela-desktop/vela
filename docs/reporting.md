@@ -50,11 +50,29 @@ the read-only Vela socket has a two-second timeout, and the NVIDIA tool has a
 final sample. Stopping recording retains available samples.
 
 Current evidence includes package versions and executable build IDs,
-distribution/kernel information, PCI graphics and NVIDIA driver queries,
-one explicitly chosen retained log, current configuration and an environment
-allowlist, title-free Vela runtime state, the displays' brightness probe, bounded journals, current-user crash
-metadata, resource samples, and separately selected NVIDIA reports or
-attachments. Other-desktop and older-boot reports keep incident selectors
+distribution/kernel information, PCI graphics, the Vulkan summary
+(`vulkaninfo --summary`, device UUIDs redacted) and NVIDIA driver queries,
+one explicitly chosen retained log, current configuration (including custom
+shortcuts and the updates source) and an environment allowlist, title-free
+Vela runtime state, the displays' brightness probe, bounded journals,
+current-user crash metadata, resource samples, and separately selected NVIDIA
+reports or attachments.
+
+Package queries ask each database for the release and development package
+(`vela`, which pacman also resolves for `vela-git`) and the runtime pieces Vela
+depends on: wlroots, Qt, Wayland, Mesa and Vulkan drivers, Xwayland, PipeWire,
+WirePlumber and BlueZ. A package that is not installed is listed under "Not
+installed" and does not fail the collection; no Vela package at all is reported
+as partial, since Vela may be built from source.
+
+Every session process is covered: the compositor and its supervisor, shell,
+Files, Settings, lock screen, polkit agent and prompt, the Bluetooth and update
+daemons, the terminal and Xwayland. Journal and crash filters use the kernel's
+15-byte process names (`vela-update-dae`).
+
+Live runtime state adds, per output, the mode in pixels, its refresh rate in
+mHz, adaptive sync, transform and the scanout/tearing flags, and the renderer's
+numeric readback and upload counters. Window titles are never exported. Other-desktop and older-boot reports keep incident selectors
 separate from current machine information. A full installed Vela commit is
 not inferred from the reporter build; unavailable identity is recorded as
 unknown. Previous boot indices are resolved from accessible journal metadata.
@@ -383,8 +401,10 @@ known files and an allowlist of relevant variables; application command lines
 are excluded by default.
 
 Apply best-effort redaction to collected text copies: replace the user's home
-path, user and host names, hardware serials and recognized secrets where
-practical. Keep replacements consistent within a report so that related
+path, user and host names, hardware serials and UUID fields, hardware (MAC)
+addresses and recognized secrets where practical. Each MAC address becomes the
+same `<mac-N>` token in every file of a report, including BlueZ object paths
+(`dev_AA_BB_…`), so one device's events can still be followed. Keep replacements consistent within a report so that related
 events can still be correlated. Do not alter the original files.
 
 Explain that free-form logs, descriptions and attachments can contain personal

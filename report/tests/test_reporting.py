@@ -306,6 +306,99 @@ class ReportingTests(unittest.TestCase):
         self.assertIn("nvidia", text)
         self.assertNotIn("Private NIC", text)
 
+    def test_missing_packages_are_listed_not_a_failed_collection(self):
+        output = ("vela 0.2.0-1\nqt6-base 6.12.1-1\n"
+                  "error: package 'nvidia-utils' was not found\nerror: package 'bluez' was not found\n")
+        calls = []
+
+        def runner(args, **kwargs):
+            calls.append(args)
+            return Result("failed", output, "Command exited with status 1.", 1)
+
+        with patch("vela_report.collectors.shutil.which", side_effect=lambda n: "/usr/bin/pacman" if n == "pacman" else None):
+            result = Collector(self.report, runner).packages()
+        self.assertEqual(result.status, "collected")
+        # The release package: pacman resolves "vela" to vela or vela-git.
+        self.assertIn("vela", calls[0])
+        self.assertNotIn("vela-git", calls[0])
+        text = self.report.preview("system/packages.txt")
+        self.assertIn("vela 0.2.0-1", text)
+        self.assertIn("Not installed: nvidia-utils, bluez", text)
+        self.assertNotIn("error:", text)
+        self.assertEqual(self.report.artifacts["system/packages.txt"]["metadata"]["not_installed"],
+                         ["nvidia-utils", "bluez"])
+
+    def test_rpm_without_a_vela_package_says_so(self):
+        output = "package vela is not installed\npackage vela-git is not installed\nwlroots-0.20.0-1.fc44.x86_64\n"
+        with patch("vela_report.collectors.shutil.which", side_effect=lambda n: "/usr/bin/rpm" if n == "rpm" else None):
+            result = Collector(self.report, lambda *a, **k: Result("failed", output, "", 2)).packages()
+        self.assertEqual(result.status, "partial")
+        self.assertIn("built from source", result.reason)
+        self.assertIn("Not installed: vela, vela-git", self.report.preview("system/packages.txt"))
+
+    def test_journal_and_crashes_cover_every_session_process(self):
+        boot = "a" * 32
+        self.report.context = {"boot": boot}
+        calls = []
+
+        def runner(args, **kwargs):
+            calls.append(args)
+            return Result("collected", "x")
+
+        Collector(self.report, runner).session_journal()
+        Collector(self.report, runner).crashes()
+        for name in ("vela-bluetooth", "vela-update-dae", "vela-terminal"):
+            self.assertIn("_COMM=" + name, calls[0])
+            self.assertIn("COREDUMP_COMM=" + name, calls[1])
+        self.assertIn("_COMM=Xwayland", calls[0])
+        # The kernel's 15 bytes: a longer name would never match.
+        self.assertTrue(all(len(arg.partition("=")[2]) <= 15 for arg in calls[0] + calls[1] if "COMM=" in arg))
+        self.fake_process(pid=200)
+        (self.proc / "200" / "exe").unlink()
+        (self.proc / "200" / "exe").symlink_to("/usr/lib/vela/vela-update-daemon")
+        self.assertIn("vela-update-daemon", [p["role"] for p in discover(self.environment)["processes"]])
+
+    def test_config_includes_shortcuts_and_updates(self):
+        config = self.environment.config_dir()
+        config.mkdir(parents=True)
+        (config / "shortcuts.conf").write_text("Super+T=vela-terminal\n")
+        (config / "updates.conf").write_text("channel=beta\n")
+        Collector(self.report).config()
+        self.assertIn("vela-terminal", self.report.preview("config/shortcuts.conf"))
+        self.assertIn("channel=beta", self.report.preview("config/updates.conf"))
+
+    def test_vulkan_summary_is_collected_without_device_uuids(self):
+        summary = ("GPU0:\n\tdriverName         = radv\n\tdriverInfo         = Mesa 26.3.1\n"
+                   "\tdeviceUUID         = 00000000-0300-0000-0000-000000000000\n"
+                   "\tdriverUUID         = 414d442d-4d45-5341-2d44-525600000000\n")
+        calls = []
+
+        def runner(args, **kwargs):
+            calls.append(args)
+            return Result("collected", summary if args[0] == "vulkaninfo" else "")
+
+        with patch("vela_report.collectors.shutil.which", side_effect=lambda n: "/usr/bin/vulkaninfo" if n == "vulkaninfo" else None):
+            Collector(self.report, runner).graphics()
+        self.assertIn(["vulkaninfo", "--summary"], calls)
+        text = self.report.preview("system/vulkan-summary.txt")
+        self.assertIn("Mesa 26.3.1", text)
+        self.assertNotIn("414d442d", text)
+        self.assertNotIn("00000000-0300", text)
+
+    def test_hardware_addresses_become_consistent_tokens(self):
+        redactor = Redactor(home="/home/alice", user="alice", host="private-host")
+        text = redactor.text("connect AA:BB:CC:DD:EE:0F failed\n/org/bluez/hci0/dev_AA_BB_CC_DD_EE_0F\n"
+                             "other 11:22:33:44:55:66 at 13:20:00.123456 fe80::1\n")
+        self.assertNotIn("AA:BB", text)
+        self.assertNotIn("AA_BB", text)
+        self.assertNotIn("11:22", text)
+        self.assertEqual(text.count("<mac-1>"), 2)
+        self.assertIn("<mac-2>", text)
+        self.assertIn("13:20:00.123456", text)
+        self.assertIn("fe80::1", text)
+        # Exported copies are redacted again: tokens stay as they are.
+        self.assertEqual(redactor.text(text), text)
+
     def test_discovery_distinguishes_supervisor_and_retained_sessions(self):
         self.fake_process(pid=123)
         self.fake_process(pid=124, supervisor=True)
@@ -703,8 +796,10 @@ class ReportingTests(unittest.TestCase):
         self.assertLess(time.monotonic() - before, 2)
 
     def test_runtime_socket_uses_read_only_command_and_omits_titles(self):
-        state = {"workspace": 1, "outputs": [{"name": "DP-1", "scale": 1.25, "serial": "secret"}],
+        state = {"workspace": 1, "outputs": [{"name": "DP-1", "scale": 1.25, "serial": "secret", "refreshMhz": 179952,
+                                              "modeWidth": 2560, "adaptiveSync": True, "scanout": False}],
                  "windows": [{"app": "firefox", "title": "private document", "x": 10}],
+                 "readback": {"pending": 0, "failed": 2, "note": "private"},
                  "unexpected": "private"}
         connection = unittest.mock.MagicMock()
         connection.__enter__.return_value = connection
@@ -716,6 +811,9 @@ class ReportingTests(unittest.TestCase):
         connection.sendall.assert_called_once_with(b"state\n")
         self.assertNotIn("title", result["windows"][0])
         self.assertNotIn("serial", result["outputs"][0])
+        self.assertEqual(result["outputs"][0]["refreshMhz"], 179952)
+        self.assertTrue(result["outputs"][0]["adaptiveSync"])
+        self.assertEqual(result["readback"], {"pending": 0, "failed": 2})
         self.assertNotIn("private", json.dumps(result))
 
     def test_brightness_probes_the_displays_and_asks_the_compositor(self):

@@ -43,7 +43,34 @@ SPECS = [
      "Sensitive, unredacted vendor archive; may need permissions. No automatic elevation.", 120),
 ]
 PROGRAMS = {"vela-compositor", "vela-shell", "vela-files", "vela-settings", "vela-lock",
-            "vela-polkit-agent", "vela-polkit-prompt", "Xwayland", "firefox"}
+            "vela-polkit-agent", "vela-polkit-prompt", "vela-bluetooth", "vela-update-daemon",
+            "vela-terminal", "Xwayland", "firefox"}
+# The kernel keeps 15 bytes of a process name (_COMM, COREDUMP_COMM):
+# "vela-update-daemon" is "vela-update-dae" in the journal.
+JOURNAL_COMMS = ("vela-compositor", "vela-shell", "vela-polkit-age", "vela-polkit-pro", "vela-files",
+                 "vela-settings", "vela-lock", "vela-bluetooth", "vela-update-dae", "vela-terminal",
+                 "Xwayland")
+CRASH_COMMS = ("vela-compositor", "vela-shell", "vela-files", "vela-settings", "vela-lock",
+               "vela-polkit-age", "vela-polkit-pro", "vela-bluetooth", "vela-update-dae", "vela-terminal")
+# Each package database's own names. A package that isn't installed is
+# evidence too ("not installed"), never a failed collection.
+PACKAGES = {
+    # pacman -Q resolves a provider: "vela" answers for vela and vela-git.
+    "pacman": ("pacman", ["-Q"], ["vela", "wlroots0.20", "qt6-base", "qt6-wayland", "qt6-declarative", "wayland",
+                                  "mesa", "libdrm", "vulkan-icd-loader", "vulkan-radeon", "vulkan-intel",
+                                  "nvidia-utils", "egl-wayland", "layer-shell-qt", "xorg-xwayland", "pipewire",
+                                  "wireplumber", "bluez", "systemd-libs"],
+               r"error: package '([^']+)' was not found"),
+    "rpm": ("rpm", ["-q"], ["vela", "vela-git", "wlroots", "qt6-qtbase", "qt6-qtwayland", "qt6-qtdeclarative",
+                            "wayland", "mesa-libEGL", "mesa-vulkan-drivers", "vulkan-loader", "libdrm",
+                            "xorg-x11-server-Xwayland", "pipewire", "wireplumber", "bluez"],
+            r"package (\S+) is not installed"),
+    "dpkg-query": ("dpkg-query", ["-W"], ["vela", "libwlroots*", "libqt6core*", "qt6-wayland", "libwayland*",
+                                          "libdrm*", "mesa-vulkan-drivers", "libvulkan1", "xwayland", "pipewire",
+                                          "wireplumber", "bluez"],
+                   r"dpkg-query: no packages found matching (\S+)"),
+}
+CONFIG_FILES = ("vela.conf", "outputs.conf", "schermi.conf", "desktop.conf", "shortcuts.conf", "updates.conf")
 OVERRIDES = [
     "VELA_SCALE", "VELA_OUTPUT_SIZE", "VELA_VRR", "VELA_TEARING", "VELA_SCANOUT",
     "VELA_READY_WAIT", "VELA_LATCH", "VELA_LATCH_MARGIN", "VELA_REALTIME", "VELA_SCREEN_OFF",
@@ -154,13 +181,22 @@ def query(path, uid, line):
     return json.loads(data.split(b"\n", 1)[0])
 
 
+STATE_OUTPUT_FIELDS = {"name", "x", "y", "w", "h", "scale", "transform", "enabled", "powered", "frames", "missed",
+                       "scanout", "tearing", "deliveredScanout", "deliveredTearing", "scanoutFeedback",
+                       "modeWidth", "modeHeight", "refreshMhz", "adaptiveSync"}
+
+
 def query_state(path, uid):
     state = query(path, uid, "state")
     # Never export window titles, including when the socket supplies unexpected fields.
     fields = {"locked", "workspace", "workspaces", "held"}
     result = {key: value for key, value in state.items() if key in fields}
-    result["outputs"] = [{key: value for key, value in output.items()
-                          if key in {"name", "x", "y", "w", "h", "scale", "enabled", "powered", "frames", "missed"}}
+    # The renderer's counters: numbers only, whatever else the socket adds.
+    for group in ("readback", "upload"):
+        if isinstance(state.get(group), dict):
+            result[group] = {key: value for key, value in state[group].items()
+                             if isinstance(value, (int, float)) and not isinstance(value, bool)}
+    result["outputs"] = [{key: value for key, value in output.items() if key in STATE_OUTPUT_FIELDS}
                          for output in state.get("outputs", [])]
     result["windows"] = [{key: value for key, value in window.items()
                            if key in {"app", "x", "y", "w", "h", "output", "workspace", "sticky",
@@ -280,22 +316,35 @@ class Collector:
         except (OSError, ValueError):
             return Result("failed", reason="Source is not a readable regular file; symlinks are not followed.")
 
+    def packages(self):
+        """Installed versions; a package that isn't installed is listed, not a failure."""
+        database = next((PACKAGES[name] for name in ("pacman", "dpkg-query", "rpm") if shutil.which(name)), None)
+        if database is None:
+            return Result("unavailable", reason="No supported package database found.")
+        program, options, names, missing_pattern = database
+        args = [program, *options, *names]
+        result = self.run(args, timeout=10)
+        lines = result.output.splitlines()
+        missing = [match[1] for line in lines if (match := re.fullmatch(missing_pattern, line.strip()))]
+        installed = [line for line in lines if line.strip() and not re.fullmatch(missing_pattern, line.strip())]
+        status, reason = result.status, result.reason
+        # The query exits non-zero when anything asked for is absent: every
+        # other line still answers.
+        if status == "failed" and missing and installed:
+            status, reason = "collected", ""
+        if installed or missing:
+            text = "\n".join(installed) + "\n"
+            if missing:
+                text += "\nNot installed: " + ", ".join(missing) + "\n"
+            self.report.add_text("version", "system/packages.txt", text, source="command: " + " ".join(args),
+                                 metadata={"captured_at": timestamp(), "timeout_seconds": 10,
+                                           "returncode": result.returncode, "not_installed": missing})
+        if not re.search(r"^vela(?:-git)?\b", "\n".join(installed), re.M) and status == "collected":
+            return Result("partial", reason="No Vela package is installed; Vela may be built from source.")
+        return Result(status, reason=reason)
+
     def version(self):
-        results = []
-        packages = ["vela-git", "wlroots0.20", "qt6-base", "qt6-wayland", "wayland", "mesa",
-                    "libdrm", "vulkan-icd-loader", "egl-wayland", "layer-shell-qt"]
-        if shutil.which("pacman"):
-            args = ["pacman", "-Q", *packages]
-        elif shutil.which("dpkg-query"):
-            args = ["dpkg-query", "-W", "vela", "libwlroots*", "libqt6core*", "libwayland*", "libdrm*"]
-        elif shutil.which("rpm"):
-            args = ["rpm", "-q", "vela", "wlroots", "qt6-qtbase", "wayland", "mesa-libEGL", "libdrm"]
-        else:
-            args = None
-        if args:
-            results.append(self.command_file("version", "system/packages.txt", args))
-        else:
-            results.append(Result("unavailable", reason="No supported package database found."))
+        results = [self.packages()]
         for program in ("vela-compositor", "vela-shell"):
             executable = shutil.which(program)
             if executable:
@@ -330,6 +379,11 @@ class Collector:
                                  metadata={"captured_at": timestamp(), "returncode": pci.returncode})
         results = [pci if pci.status != "collected" or graphics else
                    Result("unavailable", reason="No PCI graphics device was reported.")]
+        # Vela renders only with Vulkan: the driver, its version and the
+        # layers that load into every Vulkan client.
+        if shutil.which("vulkaninfo"):
+            results.append(self.command_file("graphics", "system/vulkan-summary.txt",
+                                             ["vulkaninfo", "--summary"], timeout=10))
         if shutil.which("nvidia-smi"):
             results.append(self.command_file("graphics", "system/nvidia-smi.txt",
                            ["nvidia-smi", "--query-gpu=name,driver_version,pci.bus_id,memory.total,"
@@ -424,7 +478,7 @@ class Collector:
 
     def config(self):
         results = [self.file("config", self.environment.config_dir() / name, "config/" + name)
-                   for name in ("vela.conf", "outputs.conf", "schermi.conf", "desktop.conf")]
+                   for name in CONFIG_FILES]
         overrides = {key: self.environment.env[key] for key in OVERRIDES if key in self.environment.env}
         self.report.add_json("config", "config/current-overrides.json",
                              {"scope": "reporting environment, not historical incident configuration",
@@ -540,9 +594,7 @@ class Collector:
     def session_journal(self):
         return self.command_file("session_journal", "logs/session-journal.txt",
                     ["journalctl", "--user", "--no-pager", "--reverse", "--output=short-iso-precise",
-                     *self.journal_args(),
-                     *["_COMM=" + p for p in ("vela-compositor", "vela-shell", "vela-polkit-age",
-                                               "vela-polkit-pro", "vela-files", "vela-settings", "vela-lock")]])
+                     *self.journal_args(), *["_COMM=" + p for p in JOURNAL_COMMS]])
 
     def kernel_journal(self):
         return self.command_file("kernel_journal", "logs/kernel-journal.txt",
@@ -569,8 +621,7 @@ class Collector:
         result = self.command_file("crashes", "crashes/metadata.txt",
                     ["coredumpctl", "--no-pager", *args[2:], "list", "_BOOT_ID=" + boot,
                      "COREDUMP_UID=" + str(self.environment.uid),
-                     *["COREDUMP_COMM=" + p for p in ("vela-compositor", "vela-shell", "vela-files",
-                                                       "vela-settings", "vela-lock")]])
+                     *["COREDUMP_COMM=" + p for p in CRASH_COMMS]])
         if result.returncode == 1 and result.output.strip() == "No coredumps found.":
             return Result("collected", result.output, "No coredumps in the selected incident boot/window.", 1)
         return result

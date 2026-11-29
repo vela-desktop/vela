@@ -41,6 +41,15 @@ class Redactor:
         self.home = str(home or Path.home())
         self.user = user if user is not None else getpass.getuser()
         self.host = host if host is not None else socket.gethostname()
+        self.macs = {}
+
+    def mac(self, match):
+        """The same address is the same token in every file of a report, so
+        a device's events still line up; the address itself never leaves."""
+        key = re.sub(r"[:_-]", "", match[0]).lower()
+        if key not in self.macs:
+            self.macs[key] = f"<mac-{len(self.macs) + 1}>"
+        return self.macs[key]
 
     def text(self, value):
         text = str(value)
@@ -56,8 +65,12 @@ class Redactor:
                       r"(\s*[:=]\s*)([^\n,;]+)", r"\1\2<redacted>", text)
         text = re.sub(r"(?i)\bBearer\s+[A-Za-z0-9._~+/=-]+", "Bearer <redacted>", text)
         text = re.sub(r"(https?://)[^/\s:@]+:[^/\s@]+@", r"\1<redacted>@", text)
-        text = re.sub(r"(?im)^(\s*(?:serial(?: number)?|uuid)\s*[:=]\s*).+$",
+        text = re.sub(r"(?im)^(\s*(?:serial(?: number)?|\w*uuid)\s*[:=]\s*).+$",
                       r"\1<redacted>", text)
+        # Bluetooth and network hardware addresses, also as BlueZ writes them
+        # in object paths (dev_AA_BB_CC_DD_EE_FF).
+        text = re.sub(r"(?<![0-9A-Za-z])[0-9A-Fa-f]{2}([:_-])[0-9A-Fa-f]{2}(?:\1[0-9A-Fa-f]{2}){4}(?![0-9A-Za-z])",
+                      self.mac, text)
         return text
 
     def value(self, value):
@@ -360,7 +373,8 @@ class Report:
             "limits": {"text_bytes": TEXT_LIMIT, "log_bytes": LOG_LIMIT, "attachment_bytes": ATTACHMENT_LIMIT,
                        "evidence_bytes": ARCHIVE_LIMIT},
             "redaction": {"applied": ["home path", "user and host names", "recognized secret assignments",
-                                    "basic serial/UUID fields", "credentials in HTTP URLs"],
+                                    "basic serial/UUID fields", "credentials in HTTP URLs",
+                                    "hardware (MAC) addresses, as consistent per-report tokens"],
                           "limitations": "Best effort; review free-form text and binary attachments. "
                                          "No original-value mapping is exported."}})
 
