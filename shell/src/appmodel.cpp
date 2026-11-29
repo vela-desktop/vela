@@ -149,9 +149,12 @@ bool parseDesktopEntry(QIODevice& file, const QString& path, const QStringList& 
     entry.icon = values.value(QStringLiteral("Icon"));
     entry.rawExec = unescape(values.value(QStringLiteral("Exec")));
     entry.exec = cleanExec(entry.rawExec);
+    QString command;
     if (const DesktopExec::Parsed parsed = DesktopExec::split(entry.rawExec); parsed.ok) {
         entry.program = parsed.arguments.first().section(u'/', -1);
+        command = AppSearch::commandName(parsed.arguments);
     }
+    entry.search = AppSearch::prepare(entry.name, entry.genericName, entry.keywords, entry.comment, command);
     entry.workDir = unescape(values.value(QStringLiteral("Path")));
     entry.path = path;
     // The app's actions (the jump list "tasks"), in the given order.
@@ -394,35 +397,18 @@ QList<int> AppModel::filteredIndices() const
             visible.append(i);
         }
     } else {
-        // A simple score: first those starting with the searched text, then
-        // those with a word starting that way, then matches in descriptions
-        // and keywords.
-        QList<QPair<int, int>> scored; // (score, index)
+        // By tier (docs/start-menu.md §4.1), then by name: m_all is sorted
+        // by name and the sort is stable.
+        const AppSearch::Query query(q);
+        QList<QPair<int, int>> scored; // (tier, index)
         for (int i = 0; i < m_all.size(); ++i) {
-            const Entry& e = m_all.at(i);
-            int score = 0;
-            if (e.name.startsWith(q, Qt::CaseInsensitive)) {
-                score = 100;
-            } else if (e.name.contains(QStringLiteral(" ") + q, Qt::CaseInsensitive)) {
-                score = 80;
-            } else if (e.name.contains(q, Qt::CaseInsensitive)) {
-                score = 60;
-            } else if (e.genericName.contains(q, Qt::CaseInsensitive)
-                || e.keywords.contains(q, Qt::CaseInsensitive)) {
-                score = 40;
-            } else if (e.comment.contains(q, Qt::CaseInsensitive)
-                || e.exec.contains(q, Qt::CaseInsensitive)) {
-                score = 20;
-            }
-            if (score > 0) {
-                scored.append({ score, i });
+            if (const int tier = AppSearch::tier(m_all.at(i).search, query); tier != AppSearch::NoMatch) {
+                scored.append({ tier, i });
             }
         }
-        std::stable_sort(scored.begin(), scored.end(), [](const auto& a, const auto& b) {
-            return a.first > b.first;
-        });
+        std::stable_sort(scored.begin(), scored.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
         visible.reserve(scored.size());
-        for (const auto& [score, index] : scored) {
+        for (const auto& [tier, index] : scored) {
             visible.append(index);
         }
     }

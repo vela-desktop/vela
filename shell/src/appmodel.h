@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include "appsearch.h"
+
 #include <QAbstractListModel>
 #include <QFileSystemWatcher>
 #include <QHash>
@@ -57,6 +59,7 @@ public:
         QString wmClass; // StartupWMClass: its windows' app_id, if different from the id
         bool terminal = false; // runs inside a terminal
         bool terminalEmulator = false; // offers a terminal
+        AppSearch::Fields search; // prepared for Start's search
     };
 
     explicit AppModel(QObject* parent = nullptr);

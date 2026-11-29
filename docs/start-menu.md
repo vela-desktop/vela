@@ -11,7 +11,9 @@ GNOME, macOS and COSMIC, never the rule.
 
 > **Status:** Draft in PR #334 (29 November 2026): every decision of §2
 > is taken, and a first review's findings are folded in (§4.1, §4.2,
-> §4.3, §4.6, §5.5, §6, §7, §8, §9). Nothing is implemented yet.
+> §4.3, §4.6, §5.5, §6, §7, §8, §9). Stage 1 in progress: matching
+> (§4.1) is implemented; 5,000 apps take 0.6 ms per key (95th percentile,
+> development machine).
 
 ## 1. Goals
 
@@ -100,6 +102,7 @@ the program, without its path, after skipping the usual wrappers:
 - `flatpak run`: the value of `--command=` if there is one, else the last
   part of the app id, in lower case (`org.gimp.GIMP` → `gimp`);
 - `snap run` and `/snap/bin/…`: the snap's name;
+- `sh -c` (and `bash`, `dash`, `zsh`): the first word of the command;
 - an AppImage: the file name without `.AppImage` and a trailing version.
 
 All of it is folded to lower case and stripped of accents (NFD, then
@@ -120,7 +123,7 @@ fields.
 | 6 | The name or the command name contains it, queries of 3 letters or more | "top" → btop++, "office" → LibreOffice |
 | 7 | A word of `GenericName=` or `Keywords=` starts with it | "browser" → Firefox |
 | 8 | The name, with one typo (a letter missing, extra, wrong, or two swapped), queries of 4 letters or more | "firfox" → Firefox |
-| 9 | The letters appear in order in the name | "flx" → Flatpak Explorer |
+| 9 | The letters appear in order in the name | "thndr" → Thunderbird |
 | 10 | A word of `Comment=` starts with it | "spreadsheet" → LibreOffice Calc |
 
 An exact substring (tier 6) always ranks above an approximate match
@@ -130,9 +133,10 @@ difference: it never builds a full distance matrix.
 
 A query of several words matches when every word matches somewhere
 (name, generic name, keywords or comment), and takes the weakest tier of
-its words. Tier 9 needs at least three letters and the letters close
-enough together (a gap of at most three between two of them), so that
-two-letter queries don't match half the catalogue.
+its words. Tier 9 needs at least three letters, the first at the start
+of a word and each of the others at most three letters after the
+previous one or at the start of a word, so that short queries don't
+match half the catalogue.
 
 ### 4.2 Usage
 

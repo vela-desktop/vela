@@ -15,6 +15,8 @@ qt_add_executable(vela-shell
     src/accessibility.h
     src/appmodel.cpp
     src/appmodel.h
+    src/appsearch.cpp
+    src/appsearch.h
     src/audioapps.h
     src/batteryalerts.cpp
     src/batteryalerts.h
@@ -279,6 +281,12 @@ if(VELA_BUILD_TOOLS)
     target_link_libraries(vela-executable-file-test PRIVATE Qt6::Core Qt6::Test)
     add_test(NAME shell-executable-file COMMAND vela-executable-file-test)
 
+    qt_add_executable(vela-appsearch-test tests/appsearch.cpp src/appsearch.cpp src/appsearch.h src/desktopexec.h)
+    target_include_directories(vela-appsearch-test PRIVATE src)
+    target_compile_options(vela-appsearch-test PRIVATE -Wall -Wextra)
+    target_link_libraries(vela-appsearch-test PRIVATE Qt6::Core Qt6::Test)
+    add_test(NAME shell-appsearch COMMAND vela-appsearch-test)
+
     qt_add_executable(vela-desktopexec-test tests/desktopexec.cpp src/desktopexec.h)
     target_include_directories(vela-desktopexec-test PRIVATE src)
     target_compile_options(vela-desktopexec-test PRIVATE -Wall -Wextra)
@@ -373,7 +381,7 @@ if(VELA_BUILD_TOOLS)
     if(DBUS_RUN_SESSION_EXECUTABLE)
         qt_add_executable(vela-taskbarmodel-test tests/taskbarmodel_test.cpp
             src/taskbarmodel.cpp src/taskbarmodel.h src/foreigntoplevels.cpp src/foreigntoplevels.h
-            src/appmodel.cpp src/appmodel.h src/desktopexec.h src/mimeapps.h
+            src/appmodel.cpp src/appmodel.h src/appsearch.cpp src/appsearch.h src/desktopexec.h src/mimeapps.h
             src/config.cpp src/config.h src/batterysettings.h src/clockformat.h src/starticon.h src/defaults.h
             src/launcherentry.cpp src/launcherentry.h src/workspaces.cpp src/workspaces.h
             ${PROJECT_SOURCE_DIR}/common/tests/privatehome.h)
@@ -438,7 +446,8 @@ if(VELA_BUILD_TOOLS)
     add_test(NAME shell-tool-path COMMAND vela-tool-path-test)
 
     qt_add_executable(vela-appmodel-watch-test
-        tests/appmodel_watch.cpp src/appmodel.cpp src/appmodel.h src/desktopexec.h src/mimeapps.h)
+        tests/appmodel_watch.cpp src/appmodel.cpp src/appmodel.h src/appsearch.cpp src/appsearch.h src/desktopexec.h
+        src/mimeapps.h)
     target_include_directories(vela-appmodel-watch-test PRIVATE src)
     target_compile_options(vela-appmodel-watch-test PRIVATE -Wall -Wextra)
     target_link_libraries(vela-appmodel-watch-test PRIVATE vela-process Qt6::Core Qt6::Test)

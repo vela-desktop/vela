@@ -79,6 +79,8 @@ qt_add_executable(vela-settings
     ${PROJECT_SOURCE_DIR}/compositor/src/legacy_names.h
     ${SHELL_SRC}/appmodel.cpp
     ${SHELL_SRC}/appmodel.h
+    ${SHELL_SRC}/appsearch.cpp
+    ${SHELL_SRC}/appsearch.h
     ${SHELL_SRC}/audioapps.h
     ${SHELL_SRC}/iconprovider.h
     ${SHELL_SRC}/mica.h
