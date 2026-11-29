@@ -126,6 +126,24 @@ static void lock_set_hidden(struct vela_lock *lock, bool hidden)
     }
 }
 
+// "watch lock" learns the new state whatever it is: `locked` changed even
+// when `hidden` stays false.
+static void lock_publish(struct vela_lock *lock, bool hidden)
+{
+    lock->hidden = hidden;
+    vela_commands_notify(lock->server, "lock");
+}
+
+static bool lock_hidden_waits_for(const struct vela_lock *lock, const struct vela_output *output)
+{
+    for (int i = 0; i < lock->hidden_waiting_count; ++i) {
+        if (lock->hidden_waiting[i] == output) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // From the moment the lock engages: wait for every active output to render
 // the black backdrop (vela_lock_output_rendered).
 static void lock_track_hidden(struct vela_lock *lock)
@@ -134,12 +152,39 @@ static void lock_track_hidden(struct vela_lock *lock)
     struct vela_output *output;
     wl_list_for_each(output, &lock->server->outputs, link)
     {
+        output->lock_shown = false;
         if (output->wlr->enabled && lock->hidden_waiting_count < lock->hidden_waiting_capacity) {
             lock->hidden_waiting[lock->hidden_waiting_count++] = output;
             vela_output_schedule_frame(output);
         }
     }
-    lock_set_hidden(lock, lock->hidden_waiting_count == 0);
+    lock_publish(lock, lock->hidden_waiting_count == 0);
+}
+
+// An output enabled while locked (plugged in, turned on) is waited for too:
+// the desktop isn't hidden, even if it was, until it has drawn the black
+// backdrop. One turned off must draw it again when it comes back.
+static void lock_track_new_outputs(struct vela_lock *lock)
+{
+    bool added = false;
+    struct vela_output *output;
+    wl_list_for_each(output, &lock->server->outputs, link)
+    {
+        if (!output->wlr->enabled) {
+            output->lock_shown = false;
+            continue;
+        }
+        if (output->lock_shown || lock_hidden_waits_for(lock, output)
+            || lock->hidden_waiting_count >= lock->hidden_waiting_capacity) {
+            continue;
+        }
+        lock->hidden_waiting[lock->hidden_waiting_count++] = output;
+        vela_output_schedule_frame(output);
+        added = true;
+    }
+    if (added) {
+        lock_set_hidden(lock, false);
+    }
 }
 
 void vela_lock_json(struct vela_server *server, struct vela_buffer *json)
@@ -470,7 +515,7 @@ static void handle_unlock(struct wl_listener *listener, void *data)
     vela_node_set_enabled(&server->layers.lock->node, false);
     clear_backdrop(lock);
     lock->hidden_waiting_count = 0;
-    lock_set_hidden(lock, false);
+    lock_publish(lock, false);
     wlr_seat_keyboard_clear_focus(server->seat);
     wlr_seat_pointer_clear_focus(server->seat);
     vela_focus_refocus(server);
@@ -1025,6 +1070,9 @@ void vela_lock_output_rendered(struct vela_lock *lock, struct vela_output *outpu
             break;
         }
     }
+    if (lock->server->locked) {
+        output->lock_shown = true;
+    }
     if (lock->hidden_waiting_count > 0) {
         int still = 0;
         for (int i = 0; i < lock->hidden_waiting_count; ++i) {
@@ -1084,6 +1132,7 @@ void vela_lock_update_layout(struct vela_lock *lock)
             }
         }
     }
+    lock_track_new_outputs(lock);
     // Defer the hit test: a layout-change callback may precede wlroots'
     // output-removal cursor warp, and a click must work without motion.
     if (!lock->pointer_retarget_idle) {

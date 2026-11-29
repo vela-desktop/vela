@@ -46,11 +46,15 @@ SleepGuard::SleepGuard(
     m_retry.setSingleShot(true);
     m_retry.setInterval(1000);
     connect(&m_retry, &QTimer::timeout, this, &SleepGuard::connectToCompositor);
-    connect(&m_socket, &QLocalSocket::connected, this, [this] { m_socket.write("watch lock\n"); });
+    connect(&m_socket, &QLocalSocket::connected, this, [this] {
+        m_awaitingState = false; // a new connection's first line is the state now
+        m_socket.write("watch lock\n");
+    });
     connect(&m_socket, &QLocalSocket::readyRead, this, &SleepGuard::readLockState);
     connect(&m_socket, &QLocalSocket::disconnected, this, [this] {
         m_buffer.clear();
         m_hidden = false; // nothing it said holds any more
+        m_awaitingState = false;
         m_retry.start();
     });
     connect(&m_socket, &QLocalSocket::errorOccurred, this, [this] { m_retry.start(); });
@@ -176,9 +180,15 @@ void SleepGuard::onPrepareForSleep(bool starting)
     if (m_lock) {
         m_lock();
     }
-    if (m_hidden) {
-        releaseDelay(true); // already locked and hidden
-    } else if (m_delay.isValid()) {
+    // What we last heard may be from before an unlock still on its way:
+    // asked again, and only the answer and what follows it count. Already
+    // locked and hidden, the answer lets go at once.
+    m_hidden = false;
+    if (m_socket.state() == QLocalSocket::ConnectedState) {
+        m_awaitingState = true;
+        m_socket.write("lock-state\n");
+    }
+    if (m_delay.isValid()) {
         m_limit.start();
     }
 }
@@ -193,21 +203,28 @@ void SleepGuard::connectToCompositor()
 void SleepGuard::readLockState()
 {
     m_buffer += m_socket.readAll();
-    // Every line is the whole state: only the newest matters.
-    const qsizetype end = m_buffer.lastIndexOf('\n');
-    if (end < 0) {
-        if (m_buffer.size() > 4096) {
-            m_buffer.clear(); // not a line we know
+    if (!m_buffer.contains('\n') && m_buffer.size() > 4096) {
+        m_buffer.clear(); // not a line we know
+        return;
+    }
+    // In order: the answer to "lock-state" sorts the lines from before it
+    // from those after.
+    qsizetype end;
+    while ((end = m_buffer.indexOf('\n')) >= 0) {
+        const QJsonDocument document = QJsonDocument::fromJson(m_buffer.first(end));
+        m_buffer.remove(0, end + 1);
+        if (!document.isObject()) {
+            continue;
         }
-        return;
+        QJsonObject state = document.object();
+        if (state.value(QStringLiteral("answer")).toString() == QLatin1String("lock")) {
+            state = state.value(QStringLiteral("state")).toObject();
+            m_awaitingState = false;
+        } else if (m_awaitingState) {
+            continue;
+        }
+        m_hidden = state.value(QStringLiteral("hidden")).toBool();
     }
-    const qsizetype start = m_buffer.lastIndexOf('\n', end - 1) + 1;
-    const QJsonDocument document = QJsonDocument::fromJson(m_buffer.mid(start, end - start));
-    m_buffer.remove(0, end + 1);
-    if (!document.isObject()) {
-        return;
-    }
-    m_hidden = document.object().value(QStringLiteral("hidden")).toBool();
     if (m_hidden && m_sleeping) {
         releaseDelay(true);
     }

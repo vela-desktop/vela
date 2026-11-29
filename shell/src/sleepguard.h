@@ -80,6 +80,9 @@ private:
     bool m_canSuspend = false;
     bool m_canHibernate = false;
     bool m_hidden = false; // the compositor says the desktop is hidden
+    // "lock-state" asked: the lines before its answer may be from before an
+    // unlock, so they don't count.
+    bool m_awaitingState = false;
     QTimer m_limit; // logind's InhibitDelayMaxUSec, less a margin
     QLocalSocket m_socket; // "watch lock"
     QByteArray m_buffer;

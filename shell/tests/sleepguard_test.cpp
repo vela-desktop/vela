@@ -103,7 +103,8 @@ private:
     }
 };
 
-// The compositor's command socket: "watch lock" gets the lock's state.
+// The compositor's command socket: "watch lock" gets the lock's state, and
+// every change; "lock-state" the state now, as an answer, unless held back.
 class FakeCompositor : public QObject {
     Q_OBJECT
 
@@ -115,24 +116,44 @@ public:
         connect(&server, &QLocalServer::newConnection, this, [this] {
             while (QLocalSocket* socket = server.nextPendingConnection()) {
                 connect(socket, &QLocalSocket::readyRead, this, [this, socket] {
-                    if (socket->readAll().contains("watch lock")) {
+                    const QByteArray text = socket->readAll();
+                    if (text.contains("watch lock")) {
                         watcher = socket;
                         send(false);
+                    }
+                    if (text.contains("lock-state")) {
+                        ++asked;
+                        if (answering) {
+                            answer();
+                        }
                     }
                 });
             }
         });
     }
+    static QByteArray line(bool hidden)
+    {
+        return hidden ? "{\"locked\":true,\"hidden\":true}" : "{\"locked\":false,\"hidden\":false}";
+    }
     void send(bool hidden)
     {
+        this->hidden = hidden;
+        write(line(hidden) + '\n');
+    }
+    void answer() { write("{\"answer\":\"lock\",\"state\":" + line(hidden) + "}\n"); }
+    void write(const QByteArray& text)
+    {
         if (watcher) {
-            watcher->write(hidden ? "{\"locked\":true,\"hidden\":true}\n" : "{\"locked\":false,\"hidden\":false}\n");
+            watcher->write(text);
             watcher->flush();
         }
     }
 
     QLocalServer server;
     QPointer<QLocalSocket> watcher;
+    bool hidden = false;
+    bool answering = true;
+    int asked = 0;
 };
 
 class SleepGuardTest : public QObject {
@@ -237,6 +258,36 @@ private slots:
         compositor.send(true);
         QTRY_VERIFY(guard.desktopHidden());
         emit logind.PrepareForSleep(true);
+        QTRY_COMPARE(released.count(), 1);
+        QCOMPARE(released.at(0).at(0).toBool(), true);
+        emit logind.PrepareForSleep(false);
+    }
+
+    // What the guard last heard (hidden, from an earlier lock) may be older
+    // than an unlock still on its way: it asks again, and nothing before the
+    // answer lets go.
+    void staleHiddenDoesNotLetGo()
+    {
+        FakeCompositor compositor(socketPath);
+        compositor.answering = false;
+        SleepGuard guard(QDBusConnection::sessionBus(), [] {}, socketPath);
+        QSignalSpy released(&guard, &SleepGuard::delayReleased);
+        guard.start();
+        QTRY_VERIFY(guard.holdingDelay());
+        QTRY_VERIFY(compositor.watcher);
+        compositor.send(true); // the earlier lock
+        QTRY_VERIFY(guard.desktopHidden());
+        compositor.hidden = false; // unlocked since, not yet heard
+
+        emit logind.PrepareForSleep(true);
+        QTRY_COMPARE(compositor.asked, 1);
+        compositor.write(FakeCompositor::line(true) + '\n'); // a line from before the question
+        QTest::qWait(100);
+        QCOMPARE(released.count(), 0);
+        compositor.answer(); // unlocked
+        QTest::qWait(100);
+        QCOMPARE(released.count(), 0);
+        compositor.send(true); // the new lock, hidden
         QTRY_COMPARE(released.count(), 1);
         QCOMPARE(released.at(0).at(0).toBool(), true);
         emit logind.PrepareForSleep(false);

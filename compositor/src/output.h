@@ -78,6 +78,8 @@ struct vela_output {
     struct vela_nested *nested;
     // Its brightness (brightness.h); NULL: none to drive.
     struct vela_brightness_output *brightness;
+    // Locked: it has drawn a frame with the black backdrop (lock.c).
+    bool lock_shown;
     // From the scene to this output's pixels (scene/frame.h).
     struct vela_output_frame *frame;
     struct vela_frame_clock clock;
