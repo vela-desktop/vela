@@ -174,7 +174,16 @@ void SystemStatus::refreshBattery()
     m_batteryPercent = int(std::lround(dbusGet(system, service, path, device, QStringLiteral("Percentage")).toDouble()));
     const uint state = dbusGet(system, service, path, device, QStringLiteral("State")).toUInt();
     m_batteryCharging = state == 1 || state == 4; // charging, charged
+    m_batteryCharged = state == 4;
     emit batteryChanged();
+}
+
+QString SystemStatus::batteryState() const
+{
+    if (m_batteryCharged) {
+        return QStringLiteral("charged");
+    }
+    return m_batteryCharging ? QStringLiteral("charging") : QStringLiteral("discharging");
 }
 
 // ---------------------------------------------------------- power profiles --
