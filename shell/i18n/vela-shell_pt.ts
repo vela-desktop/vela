@@ -1212,8 +1212,24 @@
             <translation>Pesquisar aplicativos</translation>
         </message>
         <message>
-            <source>Results</source>
-            <translation>Resultados</translation>
+            <source>Apps</source>
+            <translation>Aplicativos</translation>
+        </message>
+        <message>
+            <source>Windows</source>
+            <translation>Janelas</translation>
+        </message>
+        <message>
+            <source>Settings</source>
+            <translation>Configurações</translation>
+        </message>
+        <message>
+            <source>Calculator</source>
+            <translation>Calculadora</translation>
+        </message>
+        <message>
+            <source>No results</source>
+            <translation>Nenhum resultado</translation>
         </message>
         <message>
             <source>Pinned</source>

@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Brando Giuffrida
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtQuick.Shapes
 import QtQuick.Effects
@@ -21,6 +23,7 @@ Window {
     property bool atLeft: false
     // A Start menu style (Styles.startMenu): its size, corners and tint.
     readonly property QtObject style: Styles.startMenu
+    readonly property bool expressive: style.expressive
     readonly property real gap: 12 // from the taskbar
     // With a style, the blur is rounded like the panel (the compositor makes
     // it glass from 4% alpha: the shadow in the corners must stay out).
@@ -41,6 +44,8 @@ Window {
     color: "transparent"
     // Asked of logind only once: can the computer suspend?
     readonly property bool canSuspend: Shell.canSuspend()
+    // Text in the search: the results replace the pins and all apps.
+    readonly property bool searching: search.text.trim().length > 0
 
     // The apps pinned to Start, installed, without duplicates (the same app as
     // a package and as a Flatpak).
@@ -120,8 +125,9 @@ Window {
             ? { key: "start.taskbar", text: qsTr("Unpin from &taskbar"), icon: "window-unpin", action: () => Tasks.unpin(id) }
             : { key: "start.taskbar", text: qsTr("Pin to &taskbar"), icon: "window-pin", action: () => Tasks.pin(id) }
         const desktop = { key: "start.desktop", text: qsTr("Add to &desktop"), icon: "user-desktop-symbolic", action: () => root.addToDesktop(id) }
-        const folder = { key: "start.location", text: qsTr("Open file &location"), icon: "document-open-folder", action: () => { System.showInFolder(Apps.desktopFile(id)); root.close() } }
-        const uninstall = { key: "start.uninstall", text: qsTr("&Uninstall"), icon: "edit-delete", enabled: System.canUninstall(Apps.desktopFile(id)), action: () => { System.uninstall(Apps.desktopFile(id)); root.close() } }
+        const launcher = Apps.desktopFile(id)
+        const folder = { key: "start.location", text: qsTr("Open file &location"), icon: "document-open-folder", action: () => { System.showInFolder(launcher); root.close() } }
+        const uninstall = { key: "start.uninstall", text: qsTr("&Uninstall"), icon: "edit-delete", enabled: System.canUninstall(launcher), action: () => { System.uninstall(launcher); root.close() } }
         // The same flat menu for a pinned tile and for all apps; a pinned
         // tile can also move to the front.
         entries.push(inStart
@@ -189,7 +195,7 @@ Window {
         // turns back from where it is, as it was.
         if (!motion.closing) {
             powerButton.menuOpen = false
-            Apps.query = ""
+            Results.query = ""
             search.text = ""
             notice.hide()
             resetSelection()
@@ -216,6 +222,13 @@ Window {
         }
     }
 
+    // A search result: what it says (SearchResults::activate).
+    function activateResult(row) {
+        if (Results.activate(row)) {
+            close()
+        }
+    }
+
     // ---------------------------------------------------- keyboard selection --
     // The keys go through sections of tiles in rows of six: the pinned ones
     // (when shown), then all apps (tiles.js).
@@ -225,6 +238,8 @@ Window {
         selecting = false
         grid.currentIndex = 0
         grid.positionViewAtBeginning()
+        results.currentIndex = 0
+        results.positionViewAtBeginning()
     }
 
     function sections() {
@@ -251,6 +266,22 @@ Window {
     }
 
     function move(direction) {
+        // The results are one list: up and down (left and right stay in
+        // the text).
+        if (searching) {
+            if (results.count === 0) {
+                return
+            }
+            selecting = true
+            const step = direction === "up" || direction === "left" ? -1 : 1
+            results.currentIndex = Math.max(0, Math.min(results.count - 1, results.currentIndex + step))
+            if (results.currentIndex === 0) {
+                results.positionViewAtBeginning() // with its group's heading
+            } else {
+                results.positionViewAtIndex(results.currentIndex, ListView.Contain)
+            }
+            return
+        }
         const counts = sections()
         if (counts.every(n => n === 0)) {
             return
@@ -272,7 +303,9 @@ Window {
         if (!selectionShown) {
             return
         }
-        if (pinnedSelection >= 0) {
+        if (searching) {
+            activateResult(results.currentIndex)
+        } else if (pinnedSelection >= 0) {
             if (Apps.launchId(pinned[pinnedSelection].id)) {
                 close()
             }
@@ -349,7 +382,7 @@ Window {
             anchors.fill: parent
             radius: root.style.radius
             color: root.style.surface
-            border.width: root.style.expressive ? 0 : 1 // M3's surfaces have no outline
+            border.width: root.expressive ? 0 : 1 // M3's surfaces have no outline
             border.color: Theme.stroke
 
             // --- search ---
@@ -358,12 +391,12 @@ Window {
             // text 24 from its ends, Vela's choice.
             Rectangle {
                 id: searchBox
-                readonly property int textMargin: root.style.expressive ? 24 : 18
+                readonly property int textMargin: root.expressive ? 24 : 18
                 anchors { top: parent.top; left: parent.left; right: parent.right; margins: 24 }
-                height: root.style.expressive ? 56 : 38
+                height: root.expressive ? 56 : 38
                 radius: height / 2
-                color: root.style.expressive ? Theme.surfaceContainerHigh : Theme.control
-                border.width: search.activeFocus && !root.style.expressive ? 1 : 0
+                color: root.expressive ? Theme.surfaceContainerHigh : Theme.control
+                border.width: search.activeFocus && !root.expressive ? 1 : 0
                 border.color: Theme.accent
 
                 Text {
@@ -380,7 +413,7 @@ Window {
                     mapToScreen: (x, y) => root.screenPoint(search, x, y)
 
                     onTextChanged: {
-                        Apps.query = text
+                        Results.query = text
                         root.resetSelection()
                     }
 
@@ -402,10 +435,11 @@ Window {
             Text {
                 id: sectionTitle
                 anchors { top: searchBox.bottom; left: parent.left; topMargin: 20; leftMargin: 32 }
-                text: search.text.length > 0 ? qsTr("Results") : root.showPinned ? qsTr("Pinned") : qsTr("All apps")
+                visible: !root.searching
+                text: root.showPinned ? qsTr("Pinned") : qsTr("All apps")
                 color: Theme.text
                 font.pixelSize: Theme.fontBody
-                font.weight: root.style.expressive ? Theme.weightEmphasis : Font.DemiBold
+                font.weight: root.expressive ? Theme.weightEmphasis : Font.DemiBold
             }
 
             // --- app grid ---
@@ -417,7 +451,10 @@ Window {
                     topMargin: 10; leftMargin: 20; rightMargin: 20; bottomMargin: 8
                 }
                 clip: true
-                model: Apps
+                // Detached while searching: hidden, it would still follow
+                // every key.
+                model: root.searching ? null : Apps
+                visible: !root.searching
                 cellWidth: Math.floor(width / 6)
                 cellHeight: root.style.cellHeight
                 keyNavigationWraps: true
@@ -430,7 +467,7 @@ Window {
                     width: grid.cellWidth
                     height: grid.cellHeight
                     current: root.selectionShown && root.pinnedSelection < 0 && index === grid.currentIndex
-                    expressive: root.style.expressive
+                    expressive: root.expressive
                     launcherUrl: Apps.desktopUrl(tile.appId)
                     onLauncherDropped: root.close()
                     onActivated: root.launch(index)
@@ -452,7 +489,7 @@ Window {
                     // choices.
                     TonalSurface {
                         objectName: "pinnedContainer"
-                        visible: root.style.expressive
+                        visible: root.expressive
                         anchors.fill: pinnedGrid
                         level: "high"
                         radius: Theme.shapeExtraLarge
@@ -475,8 +512,8 @@ Window {
                                 iconName: modelData.iconName
                                 comment: ""
                                 current: root.selectionShown && root.pinnedSelection === index
-                                containerRadius: root.style.expressive ? Theme.shapeExtraLarge : 0
-                                expressive: root.style.expressive
+                                containerRadius: root.expressive ? Theme.shapeExtraLarge : 0
+                                expressive: root.expressive
                                 launcherUrl: Apps.desktopUrl(modelData.id)
                                 onLauncherDropped: root.close()
                                 onActivated: {
@@ -494,7 +531,7 @@ Window {
                         text: qsTr("All apps")
                         color: Theme.text
                         font.pixelSize: Theme.fontBody
-                        font.weight: root.style.expressive ? Theme.weightEmphasis : Font.DemiBold
+                        font.weight: root.expressive ? Theme.weightEmphasis : Font.DemiBold
                     }
                 }
 
@@ -502,6 +539,62 @@ Window {
                     anchors.centerIn: parent
                     visible: grid.count === 0
                     text: qsTr("No apps found")
+                    color: Theme.textSecondary
+                    font.pixelSize: Theme.fontBody
+                }
+            }
+
+            // --- search results ---
+            // In groups (docs/start-menu.md §4.3), each under its heading.
+            ListView {
+                id: results
+                objectName: "searchResults"
+                anchors {
+                    top: searchBox.bottom; bottom: footer.top
+                    left: parent.left; right: parent.right
+                    topMargin: 12; leftMargin: 20; rightMargin: 20; bottomMargin: 8
+                }
+                visible: root.searching
+                clip: true
+                model: Results
+                boundsBehavior: Flickable.StopAtBounds
+                highlightFollowsCurrentItem: false
+                section.property: "group"
+                section.criteria: ViewSection.FullString
+                section.delegate: Text {
+                    required property string section
+                    width: ListView.view ? ListView.view.width : 0
+                    height: implicitHeight + 16
+                    leftPadding: 12
+                    topPadding: 8
+                    text: section === "app" ? qsTr("Apps")
+                        : section === "window" ? qsTr("Windows")
+                        : section === "setting" ? qsTr("Settings")
+                        : qsTr("Calculator")
+                    color: Theme.text
+                    font.pixelSize: Theme.fontBody
+                    font.weight: root.expressive ? Theme.weightEmphasis : Font.DemiBold
+                }
+
+                delegate: ResultRow {
+                    id: resultRow
+                    width: ListView.view.width
+                    styleVariant: root.expressive ? "expressive" : ""
+                    current: root.selectionShown && ListView.isCurrentItem
+                    launcherUrl: kind === "app" ? Apps.desktopUrl(resultId) : ""
+                    onClicked: root.activateResult(index)
+                    onLauncherDropped: root.close()
+                    onContextRequested: (x, y) => {
+                        if (kind === "app") {
+                            root.openAppMenu(resultRow, x, y, resultId, false)
+                        }
+                    }
+                }
+
+                Text {
+                    anchors.centerIn: parent
+                    visible: results.count === 0
+                    text: qsTr("No results")
                     color: Theme.textSecondary
                     font.pixelSize: Theme.fontBody
                 }
@@ -566,11 +659,11 @@ Window {
                         height: 32
                         radius: 16
                         // Expressive: M3's avatar in primary container.
-                        color: root.style.expressive ? Theme.primaryContainer : Theme.accent
+                        color: root.expressive ? Theme.primaryContainer : Theme.accent
                         Text {
                             anchors.centerIn: parent
                             text: Shell.userInitial
-                            color: root.style.expressive ? Theme.primaryContainerText : "white"
+                            color: root.expressive ? Theme.primaryContainerText : "white"
                             font.pixelSize: Theme.fontBody
                             font.weight: Font.DemiBold
                         }

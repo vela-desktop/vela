@@ -37,6 +37,7 @@
 #include "themefile.h"
 #include "network.h"
 #include "notifications.h"
+#include "searchresults.h"
 #include "servicemenus.h"
 #include "shellcontroller.h"
 #include "shortcutrunner.h"
@@ -558,6 +559,7 @@ int main(int argc, char* argv[])
     appModel = &apps;
     apps.setUsage(&usage);
     apps.reload();
+    SearchResults results(&apps); // Start's search (docs/start-menu.md §4.3)
 
     ShellController shell;
     shell.setPreferredPrimaryOutput(config.primaryOutput());
@@ -771,6 +773,7 @@ int main(int argc, char* argv[])
     engine.addImageProvider(QStringLiteral("snip"), new SnipImageProvider(&snip));
     QObject::connect(&shell, &ShellController::snipRequested, &snip, &Snip::start);
     engine.rootContext()->setContextProperty(QStringLiteral("Apps"), &apps);
+    engine.rootContext()->setContextProperty(QStringLiteral("Results"), &results);
     engine.rootContext()->setContextProperty(QStringLiteral("Shell"), &shell);
     engine.rootContext()->setContextProperty(QStringLiteral("Config"), &config);
     engine.rootContext()->setContextProperty(QStringLiteral("Desktops"), &workspaces);

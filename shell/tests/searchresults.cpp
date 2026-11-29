@@ -1,0 +1,185 @@
+// SPDX-FileCopyrightText: 2026 Brando Giuffrida
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// Tests of Start's search results (searchresults.h, docs/start-menu.md
+// §4.3): the order of the groups, the apps' rows following AppModel without
+// resets, activation, and the catalogue changing while Start is open.
+//
+//   ctest --test-dir build -R searchresults      (or build/shell/vela-searchresults-test)
+
+#include "appmodel.h"
+#include "searchresults.h"
+
+#include <QAbstractItemModelTester>
+#include <QCoreApplication>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QSignalSpy>
+#include <QTemporaryDir>
+#include <QTest>
+
+using Group = SearchResults::Group;
+using Row = SearchResults::Row;
+
+namespace {
+
+QString applications()
+{
+    return qEnvironmentVariable("XDG_DATA_HOME") + QStringLiteral("/applications");
+}
+
+bool install(const QString& id, const QByteArray& name)
+{
+    QDir().mkpath(applications());
+    QFile file(applications() + u'/' + id);
+    const QByteArray text =
+        "[Desktop Entry]\nType=Application\nName=" + name + "\nExec=true\nIcon=" + id.toUtf8() + "\n";
+    return file.open(QIODevice::WriteOnly | QIODevice::Truncate) && file.write(text) == text.size();
+}
+
+QStringList titles(const SearchResults& results)
+{
+    QStringList out;
+    for (int r = 0; r < results.rowCount(); ++r) {
+        out.append(results.data(results.index(r), SearchResults::TitleRole).toString());
+    }
+    return out;
+}
+
+Row row(Group group, const QString& id, int tier)
+{
+    return { group, id, id, QString(), QString(), tier };
+}
+
+QStringList ids(const QList<Row>& rows)
+{
+    QStringList out;
+    for (const Row& r : rows) {
+        out.append(r.id);
+    }
+    return out;
+}
+
+} // namespace
+
+class SearchResultsTest : public QObject {
+    Q_OBJECT
+
+private slots:
+    void init() { QDir(applications()).removeRecursively(); }
+
+    void groupOrder()
+    {
+        const QList<Row> apps { row(Group::Apps, "redshift", 8) };
+        const QList<Row> windows { row(Group::Windows, "display-window", 6) };
+        const QList<Row> settings { row(Group::Settings, "night-light", 1) };
+        const QList<Row> calculator { row(Group::Calculator, "=", 0) };
+
+        // An exact Settings page before apps that match only approximately;
+        // the windows stay right after the apps.
+        QCOMPARE(ids(SearchResults::ordered({ apps, windows, settings })),
+            (QStringList { "night-light", "redshift", "display-window" }));
+        // On equal tiers, the apps first.
+        const QList<Row> exactApp { row(Group::Apps, "kate", 1) };
+        QCOMPARE(ids(SearchResults::ordered({ settings, exactApp })), (QStringList { "kate", "night-light" }));
+        // A better window doesn't move the apps' block ahead.
+        QCOMPARE(ids(SearchResults::ordered(
+                     { { row(Group::Settings, "s", 3) }, { row(Group::Apps, "a", 5), row(Group::Windows, "w", 1) } })),
+            (QStringList { "s", "a", "w" }));
+        // Without apps, the windows place the block.
+        QCOMPARE(ids(SearchResults::ordered({ { row(Group::Settings, "s", 3), row(Group::Windows, "w", 1) } })),
+            (QStringList { "w", "s" }));
+        // The calculator always first.
+        QCOMPARE(ids(SearchResults::ordered({ exactApp, calculator })), (QStringList { "=", "kate" }));
+        QVERIFY(SearchResults::ordered({}).isEmpty());
+    }
+
+    void appsFollowTheQueryWithoutResets()
+    {
+        QVERIFY(install("files.desktop", "Files"));
+        QVERIFY(install("firefox.desktop", "Firefox"));
+        QVERIFY(install("firewall.desktop", "Firewall"));
+        QVERIFY(install("kate.desktop", "Kate"));
+        AppModel apps;
+        apps.reload();
+        SearchResults results(&apps);
+        QAbstractItemModelTester tester(&results, QAbstractItemModelTester::FailureReportingMode::QtTest);
+        QSignalSpy resets(&results, &QAbstractItemModel::modelReset);
+        QSignalSpy counts(&results, &SearchResults::countChanged);
+
+        QCOMPARE(results.rowCount(), 0); // no text, no results
+        results.setQuery(QStringLiteral("f"));
+        QCOMPARE(apps.query(), QStringLiteral("f"));
+        QCOMPARE(titles(results), (QStringList { "Files", "Firefox", "Firewall" }));
+        const QModelIndex first = results.index(0);
+        QCOMPARE(first.data(SearchResults::KindRole).toString(), QStringLiteral("app"));
+        QCOMPARE(first.data(SearchResults::GroupRole).toString(), QStringLiteral("app"));
+        QCOMPARE(first.data(SearchResults::ResultIdRole).toString(), QStringLiteral("files.desktop"));
+        QCOMPARE(first.data(SearchResults::IconRole).toString(), QStringLiteral("files.desktop"));
+        results.setQuery(QStringLiteral("fir"));
+        QCOMPARE(titles(results), (QStringList { "Firefox", "Firewall" }));
+        results.setQuery(QStringLiteral("zzz"));
+        QCOMPARE(results.rowCount(), 0);
+        results.setQuery(QStringLiteral("kat"));
+        QCOMPARE(titles(results), (QStringList { "Kate" }));
+        results.setQuery(QStringLiteral("   ")); // spaces only: nothing to look for
+        QCOMPARE(results.rowCount(), 0);
+        QCOMPARE(resets.count(), 0);
+        QCOMPARE(counts.count(), 5);
+    }
+
+    void activateLaunches()
+    {
+        QVERIFY(install("kate.desktop", "Kate"));
+        AppModel apps;
+        apps.reload();
+        SearchResults results(&apps);
+        results.setQuery(QStringLiteral("kate"));
+        QCOMPARE(results.rowCount(), 1);
+        QVERIFY(results.activate(0));
+        QVERIFY(!results.activate(1));
+        QVERIFY(!results.activate(-1));
+    }
+
+    // An app installed, renamed or removed while Start shows results.
+    void catalogueChangesWhileOpen()
+    {
+        QVERIFY(install("firefox.desktop", "Firefox"));
+        AppModel apps;
+        apps.reload();
+        SearchResults results(&apps);
+        QAbstractItemModelTester tester(&results, QAbstractItemModelTester::FailureReportingMode::QtTest);
+        results.setQuery(QStringLiteral("fi"));
+        QCOMPARE(titles(results), (QStringList { "Firefox" }));
+
+        QVERIFY(install("files.desktop", "Files"));
+        apps.reload();
+        QCOMPARE(titles(results), (QStringList { "Files", "Firefox" }));
+
+        QSignalSpy changed(&results, &QAbstractItemModel::dataChanged);
+        QVERIFY(install("firefox.desktop", "Firefox Nightly"));
+        apps.reload();
+        QCOMPARE(titles(results), (QStringList { "Files", "Firefox Nightly" }));
+        QCOMPARE(changed.count(), 1);
+
+        QVERIFY(QFile::remove(applications() + QStringLiteral("/files.desktop")));
+        apps.reload();
+        QCOMPARE(titles(results), (QStringList { "Firefox Nightly" }));
+    }
+};
+
+int main(int argc, char* argv[])
+{
+    QTemporaryDir sandbox;
+    if (!sandbox.isValid()) {
+        return 1;
+    }
+    qputenv("XDG_DATA_HOME", QFile::encodeName(sandbox.filePath(QStringLiteral("user"))));
+    qputenv("XDG_DATA_DIRS", QFile::encodeName(sandbox.filePath(QStringLiteral("system"))));
+    QCoreApplication app(argc, argv);
+    SearchResultsTest test;
+    return QTest::qExec(&test, argc, argv);
+}
+
+#include "searchresults.moc"

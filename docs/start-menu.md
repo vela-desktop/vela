@@ -13,8 +13,9 @@ GNOME, macOS and COSMIC, never the rule.
 > is taken, and a first review's findings are folded in (§4.1, §4.2,
 > §4.3, §4.6, §5.5, §6, §7, §8, §9). Stage 1 in progress: matching
 > (§4.1), usage (§4.2, the shell side; Settings' switch and "Clear" come
-> with §10) and the model's updates by difference (§9.2) are implemented;
-> 5,000 apps take 0.6 ms per key (95th percentile, development machine).
+> with §10), the model's updates by difference (§9.2) and the results in
+> groups (§4.3, with the apps' group so far) are implemented; 5,000 apps
+> take 0.6 ms per key (95th percentile, development machine).
 
 ## 1. Goals
 
@@ -197,7 +198,14 @@ query always puts the same kind of result first.
 
 The first row of the first group is selected, so Enter does what the
 first result says. Up and Down go through all the groups; an app row's
-menu keeps its jump list. "No results" replaces "No apps
+menu keeps its jump list, and an app's row can be dragged out as its
+launcher, like a tile.
+
+`SearchResults` (`shell/src/searchresults.h`) is the list the view shows:
+it takes the apps `AppModel` matches for the query, in their order, adds
+the other groups as they come, orders the groups and, like `AppModel`,
+changes by difference. Each group is a section of one `ListView`, so the
+keyboard and the view's recycling cover every result. "No results" replaces "No apps
 found", and the placeholder becomes "Search apps, settings and windows".
 
 ### 4.4 Settings pages
@@ -520,6 +528,9 @@ figure (§14).
   runs, so rows that stay keep their delegates: one more letter usually
   costs a single removal. Past 32 steps (a list turned upside down) a
   reset costs less than the signals, and is used instead.
+- **One view at a time:** while there is text, the "All apps" grid is
+  detached from its model, so it doesn't follow the keys behind the
+  results.
 - **Light rows** (§5.3), created only for what is visible: the list is a
   `ListView`; whether it reuses delegates (`reuseItems`) is decided by
   measurement, keeping in mind the delegates that Qt 6.12.1's pool left

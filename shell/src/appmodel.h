@@ -73,6 +73,9 @@ public:
     QString query() const { return m_query; }
     void setQuery(const QString& query);
     int count() const { return static_cast<int>(m_visible.size()); }
+    // How well the app at `row` matches the query (AppSearch::Tier); 0
+    // without a query.
+    int tierAt(int row) const { return m_visibleTiers.value(row); }
     int catalogRevision() const { return m_catalogRevision; }
 
     Q_INVOKABLE void reload();
@@ -123,7 +126,9 @@ signals:
     void catalogRevisionChanged();
 
 private:
-    QList<int> filteredIndices() const;
+    // The apps matching the query, in order; `tiers` gets each one's tier
+    // (AppSearch::Tier), in the same order.
+    QList<int> filteredIndices(QList<int>* tiers = nullptr) const;
     // m_rank from m_usage, for the apps in m_all.
     void updateRanks();
     // A launch of an app of the catalogue, for m_usage.
@@ -143,6 +148,7 @@ private:
     QMap<QString, Entry> m_taskbarLaunchers;
     QList<Entry> m_all; // sorted by name
     QList<int> m_visible; // indexes in m_all matching the search
+    QList<int> m_visibleTiers; // their tiers, row by row
     AppUsage* m_usage = nullptr;
     QList<double> m_rank; // AppUsage::rank() of each app in m_all; empty without m_usage
     QString m_query;

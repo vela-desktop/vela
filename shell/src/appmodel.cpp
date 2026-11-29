@@ -367,7 +367,7 @@ void AppModel::reload()
     m_all = std::move(entries);
     loadTaskbarLaunchers();
     updateRanks();
-    m_visible = filteredIndices();
+    m_visible = filteredIndices(&m_visibleTiers);
     endResetModel();
     if (previousCount != count()) {
         emit countChanged();
@@ -398,10 +398,13 @@ void AppModel::setQuery(const QString& query)
     applyFilter();
 }
 
-QList<int> AppModel::filteredIndices() const
+QList<int> AppModel::filteredIndices(QList<int>* tiers) const
 {
     const QString q = m_query.trimmed();
     QList<int> visible;
+    if (tiers) {
+        tiers->clear();
+    }
 
     if (q.isEmpty()) {
         visible.reserve(m_all.size());
@@ -429,6 +432,13 @@ QList<int> AppModel::filteredIndices() const
         for (const Match& match : std::as_const(matches)) {
             visible.append(match.index);
         }
+        if (tiers) {
+            tiers->clear();
+            tiers->reserve(matches.size());
+            for (const Match& match : std::as_const(matches)) {
+                tiers->append(match.tier);
+            }
+        }
     }
 
     return visible;
@@ -436,7 +446,9 @@ QList<int> AppModel::filteredIndices() const
 
 void AppModel::applyFilter()
 {
-    QList<int> visible = filteredIndices();
+    QList<int> tiers;
+    QList<int> visible = filteredIndices(&tiers);
+    m_visibleTiers = std::move(tiers);
     if (visible == m_visible) {
         return;
     }

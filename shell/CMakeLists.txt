@@ -67,6 +67,8 @@ qt_add_executable(vela-shell
     src/upowerbatteries.h
     src/shellcontroller.cpp
     src/shellcontroller.h
+    src/searchresults.cpp
+    src/searchresults.h
     src/servicemenus.cpp
     src/servicemenus.h
     src/systemactions.cpp
@@ -139,6 +141,7 @@ set(VELA_QML_FILES
     qml/GlassEdge.qml
     qml/tiles.js
     qml/AppTile.qml
+    qml/ResultRow.qml
     qml/Switcher.qml
     qml/Wallpaper.qml
     qml/NotificationPopups.qml
@@ -295,6 +298,14 @@ if(VELA_BUILD_TOOLS)
     target_compile_options(vela-appusage-test PRIVATE -Wall -Wextra)
     target_link_libraries(vela-appusage-test PRIVATE Qt6::Core Qt6::Test)
     add_test(NAME shell-appusage COMMAND vela-appusage-test)
+
+    qt_add_executable(vela-searchresults-test tests/searchresults.cpp src/searchresults.cpp src/searchresults.h
+        src/appmodel.cpp src/appmodel.h src/appsearch.cpp src/appsearch.h src/appusage.cpp src/appusage.h
+        src/desktopexec.h src/listdiff.h src/mimeapps.h)
+    target_include_directories(vela-searchresults-test PRIVATE src)
+    target_compile_options(vela-searchresults-test PRIVATE -Wall -Wextra)
+    target_link_libraries(vela-searchresults-test PRIVATE vela-process Qt6::Core Qt6::Test)
+    add_test(NAME shell-searchresults COMMAND vela-searchresults-test)
 
     qt_add_executable(vela-listdiff-test tests/listdiff.cpp src/listdiff.h)
     target_include_directories(vela-listdiff-test PRIVATE src)

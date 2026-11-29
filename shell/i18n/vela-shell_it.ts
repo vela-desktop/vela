@@ -1212,10 +1212,6 @@
         <translation>Cerca app</translation>
     </message>
     <message>
-        <source>Results</source>
-        <translation>Risultati</translation>
-    </message>
-    <message>
         <source>Pinned</source>
         <translation>Aggiunte</translation>
     </message>
@@ -1226,6 +1222,26 @@
     <message>
         <source>No apps found</source>
         <translation>Nessuna app trovata</translation>
+    </message>
+    <message>
+        <source>Apps</source>
+        <translation>App</translation>
+    </message>
+    <message>
+        <source>Windows</source>
+        <translation>Finestre</translation>
+    </message>
+    <message>
+        <source>Settings</source>
+        <translation>Impostazioni</translation>
+    </message>
+    <message>
+        <source>Calculator</source>
+        <translation>Calcolatrice</translation>
+    </message>
+    <message>
+        <source>No results</source>
+        <translation>Nessun risultato</translation>
     </message>
     <message>
         <source>Power</source>
