@@ -27,15 +27,25 @@ using namespace vela::test;
 
 namespace {
 
-const QString boot = QStringLiteral("0123abcd0123abcd0123abcd0123abcd");
+QString boot()
+{
+    return QStringLiteral("0123abcd0123abcd0123abcd0123abcd");
+}
 
+// As incident.c writes it: always a numeric offset, "+00:00" in UTC too
+// (Qt's ISODate would write "Z" there, which a record never holds).
 QString iso(const QDateTime& when)
 {
-    return when.toOffsetFromUtc(when.offsetFromUtc()).toString(Qt::ISODate);
+    const int minutes = when.offsetFromUtc() / 60;
+    return when.toString(QStringLiteral("yyyy-MM-ddTHH:mm:ss"))
+        + QStringLiteral("%1%2:%3")
+              .arg(minutes < 0 ? u'-' : u'+')
+              .arg(qAbs(minutes) / 60, 2, 10, QLatin1Char('0'))
+              .arg(qAbs(minutes) % 60, 2, 10, QLatin1Char('0'));
 }
 
 QByteArray record(const QString& component = QStringLiteral("compositor"), int count = 1,
-    const QDateTime& when = QDateTime::currentDateTime(), const QString& recordBoot = boot)
+    const QDateTime& when = QDateTime::currentDateTime(), const QString& recordBoot = boot())
 {
     return QStringLiteral("vela-incident 1\nid=%1\ncomponent=%2\nreason=signal Segmentation fault\ntime=%3\n"
                           "first=%4\ncount=%5\nboot=%6\n")
@@ -91,7 +101,7 @@ private slots:
     {
         write(path(), record());
         NotificationServer server;
-        CrashNotices notices(&server, path(), opener(), log(), boot);
+        CrashNotices notices(&server, path(), opener(), log(), boot());
         notices.setUnlocked(false); // locked: the desktop isn't shown, nor is this
         QCOMPARE(server.count(), 0);
         QVERIFY(QFile::exists(path()));
@@ -119,7 +129,7 @@ private slots:
     {
         write(path(), record(QStringLiteral("shell"), 2));
         NotificationServer server;
-        CrashNotices notices(&server, path(), opener(), log(), boot);
+        CrashNotices notices(&server, path(), opener(), log(), boot());
         notices.setUnlocked(true);
         QVERIFY(popup(server, NotificationServer::BodyRole).toString().contains(QStringLiteral("2 times")));
         server.invoke(notices.notification(), QStringLiteral("report"));
@@ -173,7 +183,7 @@ private slots:
     {
         write(path(), record());
         NotificationServer server;
-        CrashNotices notices(&server, path(), {}, log(), boot);
+        CrashNotices notices(&server, path(), {}, log(), boot());
         notices.setUnlocked(true);
         QCOMPARE(server.count(), 1);
         QVERIFY(popup(server, NotificationServer::ActionsRole).toList().isEmpty());
@@ -185,12 +195,22 @@ private slots:
         write(path(), record());
         openSucceeds = false;
         NotificationServer server;
-        CrashNotices notices(&server, path(), opener(), log(), boot);
+        CrashNotices notices(&server, path(), opener(), log(), boot());
         notices.setUnlocked(true);
         server.invoke(notices.notification(), QStringLiteral("report"));
         QVERIFY(!opened.isEmpty());
         QCOMPARE(
             popup(server, NotificationServer::SummaryRole).toString(), QStringLiteral("Couldn't open Vela Report"));
+    }
+
+    // CI runs in UTC: incident.c's "+00:00" is a valid offset.
+    void utcRecordsAreValid()
+    {
+        QByteArray text = record();
+        text.replace(iso(QDateTime::currentDateTime()).right(6).toLatin1(), "+00:00");
+        QVERIFY(text.contains("+00:00"));
+        QVERIFY(CrashNotices::parse(text));
+        QVERIFY(!CrashNotices::parse(QByteArray(text).replace("+00:00", "Z")));
     }
 
     void neverToldWhatShouldntBe_data()
@@ -208,7 +228,12 @@ private slots:
         QTest::newRow("newer version") << record().replace("vela-incident 1", "vela-incident 2") << 0600;
         QTest::newRow("count 0") << record(QStringLiteral("shell"), 0) << 0600;
         QTest::newRow("reason with markup") << record().replace("signal Segmentation fault", "<b>\x01</b>") << 0600;
-        QTest::newRow("time without offset") << record().replace(QByteArray("+"), QByteArray("x")) << 0600;
+        // Either sign: west of Greenwich the offset is "-05:00".
+        QTest::newRow("time without offset")
+            << QString::fromLatin1(record())
+                   .replace(QRegularExpression(QStringLiteral("[+-]\\d\\d:\\d\\d\\n")), QStringLiteral("\n"))
+                   .toLatin1()
+            << 0600;
         QTest::newRow("too long") << record() + QByteArray(1100, 'x') << 0600;
     }
 
@@ -218,7 +243,7 @@ private slots:
         QFETCH(int, mode);
         write(path(), text, mode);
         NotificationServer server;
-        CrashNotices notices(&server, path(), opener(), log(), boot);
+        CrashNotices notices(&server, path(), opener(), log(), boot());
         notices.setUnlocked(true);
         QCOMPARE(server.count(), 0);
         // Dropped: the next shell won't look at it again.
@@ -233,7 +258,7 @@ private slots:
         write(path() + QStringLiteral(".taken"), record());
         {
             NotificationServer server;
-            CrashNotices notices(&server, path(), opener(), log(), boot);
+            CrashNotices notices(&server, path(), opener(), log(), boot());
             notices.setUnlocked(true);
             QCOMPARE(server.count(), 0);
             QVERIFY(!QFile::exists(path() + QStringLiteral(".taken")));
@@ -241,7 +266,7 @@ private slots:
         write(path() + QStringLiteral(".taken"), record());
         write(path(), record(QStringLiteral("shell")));
         NotificationServer server;
-        CrashNotices notices(&server, path(), opener(), log(), boot);
+        CrashNotices notices(&server, path(), opener(), log(), boot());
         notices.setUnlocked(true);
         QCOMPARE(server.count(), 1);
         QVERIFY(popup(server, NotificationServer::BodyRole).toString().contains(QStringLiteral("taskbar")));
@@ -253,7 +278,7 @@ private slots:
         write(outside, record());
         QVERIFY(QFile::link(outside, path()));
         NotificationServer server;
-        CrashNotices notices(&server, path(), opener(), log(), boot);
+        CrashNotices notices(&server, path(), opener(), log(), boot());
         notices.setUnlocked(true);
         QCOMPARE(server.count(), 0);
         QVERIFY(QFile::exists(outside)); // its target untouched
@@ -262,10 +287,10 @@ private slots:
     void nothingToTell()
     {
         NotificationServer server;
-        CrashNotices notices(&server, path(), opener(), log(), boot);
+        CrashNotices notices(&server, path(), opener(), log(), boot());
         notices.setUnlocked(true);
         QCOMPARE(server.count(), 0);
-        CrashNotices nowhere(&server, QString(), opener(), log(), boot);
+        CrashNotices nowhere(&server, QString(), opener(), log(), boot());
         nowhere.setUnlocked(true);
         QCOMPARE(server.count(), 0);
     }
@@ -275,7 +300,7 @@ private slots:
         qputenv("XDG_RUNTIME_DIR", "/run/user/1000");
         qputenv("WAYLAND_DISPLAY", "wayland-1");
         QCOMPARE(CrashNotices::sessionRecord(), QStringLiteral("/run/user/1000/vela-incident-wayland-1"));
-        for (const char* display : { "", "..", "/tmp/wayland-1", "a/b" }) {
+        for (const char* display : { "", "..", "/run/wayland-1", "a/b" }) {
             qputenv("WAYLAND_DISPLAY", display);
             QVERIFY2(CrashNotices::sessionRecord().isEmpty(), display);
         }

@@ -111,7 +111,8 @@ std::optional<CrashNotices::Incident> CrashNotices::parse(const QByteArray& text
         return std::nullopt;
     }
     QHash<QString, QString> fields;
-    for (const QByteArray& line : text.mid(16).split('\n')) {
+    const QList<QByteArray> lines = text.mid(16).split('\n');
+    for (const QByteArray& line : lines) {
         const qsizetype equals = line.indexOf('=');
         if (equals > 0) {
             fields.insert(QString::fromLatin1(line.first(equals)), QString::fromLatin1(line.mid(equals + 1)));
