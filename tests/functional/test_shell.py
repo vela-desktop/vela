@@ -2672,5 +2672,36 @@ class ExpressiveShell(RealShell):
         self.check_desktop()
         self.assert_clean_log()
 
+class StartLetters(RealShell):
+    """A letter of Start's All apps keeps only its apps (docs/start-menu.md
+    §5.3), here from the keyboard's way: End then reaches the letter's last
+    app, not the list's; the first Esc lets go and Start stays open, the
+    next closes it."""
+
+    shell_settings = "[start]\nletterFilter=keyboard, escape\n"
+    open_panel = ExpressiveShell.open_panel
+
+    def test_a_letter_keeps_only_its_apps(self):
+        applications = os.path.join(self.vela.env["XDG_DATA_HOME"], "applications")
+        os.makedirs(applications, exist_ok=True)
+        marker = os.path.join(self.vela.directory, "launched-letter-probe")
+        # Last among the Q's; Zulu, after it among all apps, must not be
+        # what End reaches.
+        with open(os.path.join(applications, "vela-letter-probe.desktop"), "w") as file:
+            file.write(f"[Desktop Entry]\nType=Application\nName=Qzzzz Letter Probe\nExec=/usr/bin/touch {marker}\n")
+        with open(os.path.join(applications, "vela-letter-after.desktop"), "w") as file:
+            file.write("[Desktop Entry]\nType=Application\nName=Zzzzz Letter Probe\nExec=/usr/bin/true\n")
+        with self.input_session() as send:
+            self.open_panel(send, "super", "vela-start-menu")
+            send("key", "alt+q", "sleep", 400, "key", "Escape", "sleep", 400)
+            self.assertTrue(self.mapped(self.vela.state(), "vela-start-menu"), "the first Esc closed Start")
+            send("key", "Escape")
+            self.vela.wait_for(lambda s: not self.mapped(s, "vela-start-menu"), timeout=5, what="Start closed")
+            self.open_panel(send, "super", "vela-start-menu")
+            send("key", "alt+q", "sleep", 400, "key", "End", "sleep", 300, "key", "Return")
+            self.vela.wait_for(lambda _: os.path.exists(marker), timeout=8, read_state=False,
+                               what="the letter's last app launched")
+            self.vela.wait_for(lambda s: not self.mapped(s, "vela-start-menu"), timeout=5, what="Start closed")
+
 if __name__ == "__main__":
     unittest.main()

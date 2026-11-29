@@ -74,6 +74,7 @@ Page {
             { keys: ["start.front"], text: qsTr("Move to front"), icon: "go-top" },
             { keys: ["start.taskbar"], text: qsTr("Pin to taskbar"), icon: "window-pin" },
             { keys: ["start.desktop"], text: qsTr("Add to desktop"), icon: "user-desktop-symbolic" },
+            { keys: ["start.hide"], text: qsTr("Hide from Start"), icon: "view-hidden" },
             { keys: ["start.location"], text: qsTr("Open file location"), icon: "document-open-folder" },
             { keys: ["start.uninstall"], text: qsTr("Uninstall"), icon: "edit-delete" }
         ] },

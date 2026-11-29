@@ -5,7 +5,6 @@
 
 #include <QColor>
 #include <QDateTime>
-#include <QDBusUnixFileDescriptor>
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QPointer>
@@ -103,6 +102,10 @@ public:
     Q_INVOKABLE void pinToStart(const QString& id);
     Q_INVOKABLE void unpinFromStart(const QString& id);
     Q_INVOKABLE void moveStartPinToFront(const QString& id);
+    // A pin dragged within the pinned apps, or an app dragged there from
+    // All apps (docs/start-menu.md §6): before `beforeId` (at the end when
+    // empty or not pinned); an app already pinned moves.
+    Q_INVOKABLE void moveStartPin(const QString& id, const QString& beforeId);
 
     // The window menu: an action (restore, move, resize, minimize, maximize,
     // close) on the window with that identifier, or on "active".
@@ -118,14 +121,10 @@ public:
     // wallpaper-color), also left in the cache for Style and the lock
     // screen; invalid if it can't be read or has no color for one.
     QColor wallpaperColor(const QString& wallpaper) const;
-    // Locks the screen before the computer suspends.
-    void watchSleep();
     // The computer, through systemd-logind (polkit asks for the password if
     // needed).
-    Q_INVOKABLE void suspend();
     Q_INVOKABLE void reboot();
     Q_INVOKABLE void powerOff();
-    Q_INVOKABLE bool canSuspend() const;
 
 signals:
     void toggleStartRequested();
@@ -189,18 +188,15 @@ signals:
         bool resizable, bool keyboard);
 
 private Q_SLOTS:
-    void onPrepareForSleep(bool starting);
 
 private:
     QString m_preferredPrimaryOutput;
     // The display the compositor says the user is on (activeScreen).
     QString m_activeScreen;
     void handleCommand(const QByteArray& command);
-    void takeSleepDelay();
     void startChooser(QLocalSocket* socket);
     QPointer<QLocalSocket> m_chooser; // the portal waiting for the choice
     void saveStartPins();
-    QDBusUnixFileDescriptor m_sleepDelay; // while it's open, logind waits before suspending
 
     QLocalServer m_server;
     bool m_startMenuOpen = false;

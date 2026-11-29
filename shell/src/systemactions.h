@@ -4,6 +4,7 @@
 #pragma once
 
 #include <QObject>
+#include <QVariantMap>
 #include <QString>
 #include <QStringList>
 
@@ -33,6 +34,15 @@ public:
     // taskbar-settings, personalize, updates-settings.
     Q_INVOKABLE bool available(const QString& name) const;
     Q_INVOKABLE bool trigger(const QString& name) const;
+    // Vela's Settings at a page (`vela-settings --page`), as Start's search
+    // opens it; false when Settings isn't there.
+    bool openSettingsPage(const QString& page) const;
+    bool hasVelaSettings() const;
+    // A shortcut beside Start's Power button (docs/start-menu.md §7.2), by
+    // its id (startshortcuts.h): {name, icon}, empty when it can't be opened
+    // here (its folder or program missing).
+    Q_INVOKABLE QVariantMap startShortcut(const QString& id) const;
+    Q_INVOKABLE bool openStartShortcut(const QString& id) const;
     // A laptop (a battery that isn't a mouse's or the like).
     Q_INVOKABLE bool isLaptop() const;
 

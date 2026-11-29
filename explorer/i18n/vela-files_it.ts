@@ -53,6 +53,13 @@
     </message>
 </context>
 <context>
+    <name>AppModel</name>
+    <message>
+        <source>Web app</source>
+        <translation>App web</translation>
+    </message>
+</context>
+<context>
     <name>CommandBar</name>
     <message>
         <source>New</source>
@@ -753,6 +760,45 @@
     <message>
         <source>first 64 KB</source>
         <translation>primi 64 KB</translation>
+    </message>
+</context>
+<context>
+    <name>StartShortcuts</name>
+    <message>
+        <source>Settings</source>
+        <translation>Impostazioni</translation>
+    </message>
+    <message>
+        <source>Files</source>
+        <translation>File</translation>
+    </message>
+    <message>
+        <source>Documents</source>
+        <translation>Documenti</translation>
+    </message>
+    <message>
+        <source>Downloads</source>
+        <translation>Download</translation>
+    </message>
+    <message>
+        <source>Pictures</source>
+        <translation>Immagini</translation>
+    </message>
+    <message>
+        <source>Music</source>
+        <translation>Musica</translation>
+    </message>
+    <message>
+        <source>Videos</source>
+        <translation>Video</translation>
+    </message>
+    <message>
+        <source>Home folder</source>
+        <translation>Cartella home</translation>
+    </message>
+    <message>
+        <source>Recycle Bin</source>
+        <translation>Cestino</translation>
     </message>
 </context>
 <context>
