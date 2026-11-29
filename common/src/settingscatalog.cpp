@@ -174,6 +174,8 @@ constexpr std::array entryList {
         QT_TRANSLATE_NOOP("SettingsCatalog", "start menu pinned apps pins show hide") },
     Entry { "start", "", QT_TRANSLATE_NOOP("SettingsCatalog", "Shortcuts beside Power"),
         QT_TRANSLATE_NOOP("SettingsCatalog", "start menu shortcuts folders documents downloads files settings power") },
+    Entry { "start", "", QT_TRANSLATE_NOOP("SettingsCatalog", "Letters of All apps"),
+        QT_TRANSLATE_NOOP("SettingsCatalog", "start menu all apps letter alphabet filter wheel swipe keyboard") },
     Entry { "start", "", QT_TRANSLATE_NOOP("SettingsCatalog", "Hidden apps"),
         QT_TRANSLATE_NOOP("SettingsCatalog", "start menu hide hidden apps show again") },
     Entry { "start", "", QT_TRANSLATE_NOOP("SettingsCatalog", "Remember which apps I use"),

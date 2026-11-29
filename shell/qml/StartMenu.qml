@@ -71,6 +71,50 @@ Window {
         }
         close()
     }
+    // How a letter of All apps is chosen and let go (§5.3,
+    // shell/src/startletters.h); the alphabet itself always works.
+    readonly property bool letterByListLetter: Config.startLetterFilter.indexOf("listLetter") >= 0
+    readonly property bool letterByWheel: Config.startLetterFilter.indexOf("wheel") >= 0
+    readonly property bool letterBySwipe: Config.startLetterFilter.indexOf("swipe") >= 0
+    readonly property bool letterByKeys: Config.startLetterFilter.indexOf("keyboard") >= 0
+    readonly property bool letterChip: Config.startLetterFilter.indexOf("chip") >= 0
+    readonly property bool letterClickAgain: Config.startLetterFilter.indexOf("clickAgain") >= 0
+    readonly property bool letterEscape: Config.startLetterFilter.indexOf("escape") >= 0
+    readonly property bool letterResetOnOpen: Config.startLetterFilter.indexOf("resetOnOpen") >= 0
+    // All apps keeps only the apps of `letter`, or all of them again for "":
+    // the list starts from the top of the letter; let go, it stays on that
+    // letter among all apps. The keyboard's selection, in the list, follows.
+    function chooseLetter(letter) {
+        const before = Apps.letter
+        if (letter === before) {
+            return
+        }
+        Apps.letter = letter
+        if (Apps.letter !== letter) {
+            return // a letter without apps
+        }
+        if (letter !== "") {
+            grid.positionViewAtBeginning()
+            if (part === "list" && grid.count > 0) {
+                select("list", 0)
+            }
+            search.Accessible.announce(qsTr("Apps starting with %1").arg(letter), Accessible.Polite)
+            return
+        }
+        search.Accessible.announce(qsTr("All apps"), Accessible.Polite)
+        // After the pins come back (onShowPinnedChanged's own callLater).
+        const row = Apps.rowForLetter(before)
+        Qt.callLater(() => {
+            if (row < 0) {
+                return
+            }
+            if (part === "list") {
+                select("list", row)
+            }
+            grid.positionViewAtIndex(row, ListView.Beginning)
+        })
+    }
+
     // The shortcuts beside Power (§7.2) that can be opened here, in their
     // order: [{id, name, icon}]. Asked when the choice changes, not on open.
     readonly property var shortcutsAvailable: Config.startShortcuts.map(id => {
@@ -159,7 +203,8 @@ Window {
     }
 
     // Unless Settings > Start hides them: then all apps come first.
-    readonly property bool showPinned: Config.startPinned && search.text.length === 0 && pinned.length > 0
+    // A letter chosen (§5.3) keeps only its apps: no pins either.
+    readonly property bool showPinned: Config.startPinned && search.text.length === 0 && pinned.length > 0 && Apps.letter === ""
 
     // The keyboard's selection (docs/start-menu.md §8): the part it is in
     // ("search", "pins", "list", "results", "footer", startkeys.js) and its
@@ -317,6 +362,9 @@ Window {
             Results.query = ""
             search.text = ""
             notice.hide()
+            if (letterResetOnOpen) {
+                Apps.letter = ""
+            }
             resetSelection()
             Menus.placeOnTargetScreen(root) // the output of the taskbar it opens from
             Apps.startOpened() // "New" lasts a few openings (§5.6)
@@ -525,8 +573,19 @@ Window {
         }
         switch (event.key) {
         case Qt.Key_Escape:
-            close()
+            // A letter chosen goes first (§5.3), then Start.
+            if (letterEscape && noText && Apps.letter !== "") {
+                chooseLetter("")
+            } else {
+                close()
+            }
             event.accepted = true
+            return
+        case Qt.Key_Backspace:
+            if (letterByKeys && noText && Apps.letter !== "") {
+                chooseLetter("")
+                event.accepted = true
+            }
             return
         case Qt.Key_Return:
         case Qt.Key_Enter:
@@ -554,13 +613,30 @@ Window {
             event.accepted = true
             return
         }
-        // Alt+letter: the first app of that letter (the keyboard's alphabet).
+        // Alt+letter, the keyboard's alphabet: only that letter's apps
+        // (§5.3), or, without, the first of them among all apps.
         if (alt && !shift && !ctrl && noText && event.key >= Qt.Key_A && event.key <= Qt.Key_Z) {
-            const row = Apps.rowForLetter(String.fromCharCode(event.key))
-            if (row >= 0) {
-                select("list", row)
-                grid.positionViewAtIndex(row, ListView.Beginning)
+            const letter = String.fromCharCode(event.key)
+            if (letterByKeys) {
+                chooseLetter(letter)
+                if (Apps.letter === letter && grid.count > 0) {
+                    select("list", 0)
+                }
+            } else if (Apps.letters.some(l => l.letter === letter)) {
+                chooseLetter("")
+                const row = Apps.rowForLetter(letter)
+                Qt.callLater(() => {
+                    select("list", row)
+                    grid.positionViewAtIndex(row, ListView.Beginning)
+                })
             }
+            event.accepted = true
+            return
+        }
+        // Alt+Left and Alt+Right: the letter before or after, mirrored
+        // right to left as the swipe.
+        if (letterByKeys && alt && !shift && !ctrl && noText && (name === "left" || name === "right")) {
+            alphabet.stepLetter((name === "right") !== (root.LayoutMirroring.enabled) ? 1 : -1)
             event.accepted = true
             return
         }
@@ -704,6 +780,53 @@ Window {
                 color: Theme.text
                 font.pixelSize: Theme.fontBody
                 font.weight: root.expressive ? Theme.weightEmphasis : Font.DemiBold
+
+                // With the chip, the title lets go of the letter too.
+                TapHandler {
+                    enabled: letterChipButton.visible
+                    cursorShape: Qt.PointingHandCursor
+                    onTapped: root.chooseLetter("")
+                }
+            }
+            // The letter chosen (§5.3), "R ×": a click lets go.
+            Fill {
+                id: letterChipButton
+                objectName: "letterChip"
+                anchors { left: sectionTitle.right; leftMargin: 8; verticalCenter: sectionTitle.verticalCenter }
+                visible: !root.searching && root.letterChip && Apps.letter !== ""
+                height: 24
+                width: chipRow.implicitWidth + 20
+                radius: height / 2
+                color: chipMouse.containsMouse ? Theme.accentFillHover : Theme.accentFill
+                Accessible.role: Accessible.Button
+                Accessible.name: qsTr("Show all apps")
+                Accessible.onPressAction: root.chooseLetter("")
+
+                Row {
+                    id: chipRow
+                    anchors.centerIn: parent
+                    spacing: 6
+                    Text {
+                        anchors.verticalCenter: parent.verticalCenter
+                        text: Apps.letter
+                        color: Theme.accentText
+                        font.pixelSize: Theme.fontCaption
+                        font.weight: Font.Bold
+                    }
+                    Icon {
+                        anchors.verticalCenter: parent.verticalCenter
+                        name: "window-close"
+                        size: 12
+                        onAccent: true
+                    }
+                }
+                MouseArea {
+                    id: chipMouse
+                    anchors.fill: parent
+                    hoverEnabled: true
+                    cursorShape: Qt.PointingHandCursor
+                    onClicked: root.chooseLetter("")
+                }
             }
 
             // --- all apps ---
@@ -734,6 +857,11 @@ Window {
                     styleVariant: root.expressive ? "expressive" : ""
                     current: root.selecting && root.part === "list" && index === grid.currentIndex
                     launcherUrl: Apps.desktopUrl(appRow.appId)
+                    // A click on its letter keeps only that letter's apps
+                    // (§5.3); on the letter chosen, all again.
+                    letterChosen: Apps.letter !== ""
+                    letterClickable: root.letterByListLetter && (Apps.letter === "" || root.letterClickAgain)
+                    onLetterClicked: root.chooseLetter(Apps.letter === "" ? appRow.letter : "")
                     onLauncherDropped: root.launcherCopied()
                     onClicked: root.launch(index)
                     onContextRequested: (x, y) => root.openAppMenu(appRow, x, y, appRow.appId, false)
@@ -899,8 +1027,46 @@ Window {
                 }
             }
 
-            // Hovering it scrolls the list to a letter; leaving without a
-            // click puts the list back where it was.
+            // A sideways swipe over the list, a letter chosen (§5.3): the
+            // letter after (fingers to the left, with natural scrolling) or
+            // before, once a swipe. Up and down go on to the list.
+            MouseArea {
+                id: swipe
+                objectName: "letterSwipe"
+                anchors.fill: grid
+                acceptedButtons: Qt.NoButton
+                enabled: root.letterBySwipe && Apps.letter !== "" && !root.searching
+                // The swipe's way so far, in eighths of a degree; spent once
+                // it chose, until the swipe (and its glide) ends.
+                property real swept: 0
+                property bool spent: false
+                onWheel: wheel => {
+                    if (Math.abs(wheel.angleDelta.x) <= Math.abs(wheel.angleDelta.y)) {
+                        wheel.accepted = false
+                        return
+                    }
+                    swipeEnd.restart()
+                    if (!spent) {
+                        swept += wheel.angleDelta.x
+                        // 40 pixels of a touchpad (Qt: 12 units each).
+                        if (Math.abs(swept) >= 480) {
+                            spent = true
+                            alphabet.stepLetter((swept < 0) !== root.LayoutMirroring.enabled ? 1 : -1)
+                        }
+                    }
+                }
+                Timer {
+                    id: swipeEnd
+                    interval: 250
+                    onTriggered: {
+                        swipe.swept = 0
+                        swipe.spent = false
+                    }
+                }
+            }
+
+            // Under the pointer it swells; a press keeps only a letter's
+            // apps (chooseLetter).
             Alphabet {
                 id: alphabet
                 objectName: "alphabet"
@@ -908,21 +1074,14 @@ Window {
                 width: implicitWidth
                 visible: !root.searching && grid.count > 0
                 letters: root.searching ? [] : Apps.letters
-                property real savedY: NaN
-                onRowRequested: row => {
-                    if (isNaN(savedY)) {
-                        savedY = grid.contentY
-                    }
-                    grid.positionViewAtIndex(row, ListView.Beginning)
-                    if (kept) {
-                        savedY = NaN
-                    }
-                }
-                onReleased: {
-                    if (!isNaN(savedY)) {
-                        grid.contentY = savedY
-                    }
-                    savedY = NaN
+                current: Apps.letter
+                clickAgain: root.letterClickAgain
+                wheelSteps: root.letterByWheel
+                onChosen: letter => root.chooseLetter(letter)
+                onScrollRequested: delta => {
+                    const top = grid.originY
+                    const bottom = Math.max(top, grid.originY + grid.contentHeight - grid.height)
+                    grid.contentY = Math.max(top, Math.min(bottom, grid.contentY - delta))
                 }
             }
 

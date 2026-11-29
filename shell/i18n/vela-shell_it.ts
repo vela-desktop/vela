@@ -1767,6 +1767,14 @@
         <source>start menu search history usage recent frequent clear</source>
         <translation>menu start ricerca cronologia uso recenti frequenti cancella</translation>
     </message>
+    <message>
+        <source>Letters of All apps</source>
+        <translation>Lettere di Tutte le app</translation>
+    </message>
+    <message>
+        <source>start menu all apps letter alphabet filter wheel swipe keyboard</source>
+        <translation>menu start tutte le app lettera alfabeto filtro rotella scorrimento tastiera</translation>
+    </message>
 </context>
 <context>
     <name>Shell</name>
@@ -2025,6 +2033,14 @@
     <message>
         <source>Hibernate</source>
         <translation>Iberna</translation>
+    </message>
+    <message>
+        <source>Apps starting with %1</source>
+        <translation>App che iniziano per %1</translation>
+    </message>
+    <message>
+        <source>Show all apps</source>
+        <translation>Mostra tutte le app</translation>
     </message>
 </context>
 <context>

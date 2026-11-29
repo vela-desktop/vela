@@ -100,7 +100,7 @@ private slots:
     }
 
     // §5.3: each row's letter, shown on the first of its group; the
-    // alphabet lists the letters with their first row.
+    // alphabet lists the letters.
     void lettersAndAlphabet()
     {
         QVERIFY(install("7zip.desktop", "7-Zip"));
@@ -119,14 +119,74 @@ private slots:
         QVariantList letters = apps.letters();
         QCOMPARE(letters.size(), 4);
         QCOMPARE(letters.at(1).toMap().value("letter").toString(), QStringLiteral("A"));
-        QCOMPARE(letters.at(1).toMap().value("row").toInt(), 1);
-        QCOMPARE(letters.at(2).toMap().value("row").toInt(), 3);
+        QCOMPARE(letters.at(2).toMap().value("letter").toString(), QStringLiteral("E"));
         QCOMPARE(apps.rowForLetter(QStringLiteral("E")), 3);
         QCOMPARE(apps.rowForLetter(QStringLiteral("Z")), -1);
         // While searching there is no alphabet.
         apps.setQuery(QStringLiteral("a"));
         QVERIFY(apps.letters().isEmpty());
         QCOMPARE(apps.rowForLetter(QStringLiteral("A")), -1);
+    }
+
+    // §5.3: a letter chosen narrows All apps to its apps, by removing rows
+    // (the ones that stay keep their delegates), and keeps the alphabet
+    // whole; the search ignores it; it lets go by itself when its last app
+    // goes.
+    void letterChosen()
+    {
+        QVERIFY(install("7zip.desktop", "7-Zip"));
+        QVERIFY(install("ark.desktop", "Ark"));
+        QVERIFY(install("alacritty.desktop", "Alacritty"));
+        QVERIFY(install("emacs.desktop", "Emacs"));
+        QVERIFY(install("kate.desktop", "Kate"));
+        AppModel apps;
+        apps.reload();
+        QAbstractItemModelTester tester(&apps, QAbstractItemModelTester::FailureReportingMode::QtTest);
+        QSignalSpy resets(&apps, &QAbstractItemModel::modelReset);
+        QSignalSpy removed(&apps, &QAbstractItemModel::rowsRemoved);
+        QSignalSpy chosen(&apps, &AppModel::letterChanged);
+        QSignalSpy alphabet(&apps, &AppModel::lettersChanged);
+
+        apps.setLetter(QStringLiteral("A"));
+        QCOMPARE(apps.letter(), QStringLiteral("A"));
+        QCOMPARE(chosen.count(), 1);
+        QCOMPARE(names(apps), (QStringList { "Alacritty", "Ark" }));
+        QCOMPARE(column(apps, AppModel::FirstOfLetterRole), (QStringList { "true", "false" }));
+        QCOMPARE(removed.count(), 2); // before and after the A's
+        QCOMPARE(apps.letters().size(), 4);
+        QCOMPARE(alphabet.count(), 0);
+        QCOMPARE(apps.rowForLetter(QStringLiteral("A")), 0);
+
+        apps.setLetter(QStringLiteral("K"));
+        QCOMPARE(names(apps), (QStringList { "Kate" }));
+        // A letter without apps isn't taken.
+        apps.setLetter(QStringLiteral("Z"));
+        QCOMPARE(apps.letter(), QStringLiteral("K"));
+        QCOMPARE(chosen.count(), 2);
+
+        // The search looks through every app, and the letter comes back
+        // after it.
+        apps.setQuery(QStringLiteral("emacs"));
+        QCOMPARE(names(apps), (QStringList { "Emacs" }));
+        apps.setQuery({});
+        QCOMPARE(names(apps), (QStringList { "Kate" }));
+
+        // Its last app hidden: all apps again.
+        apps.setHidden({ QStringLiteral("kate.desktop") });
+        QCOMPARE(apps.letter(), QString());
+        QCOMPARE(chosen.count(), 3);
+        QCOMPARE(names(apps), (QStringList { "7-Zip", "Alacritty", "Ark", "Emacs" }));
+        // Or uninstalled.
+        apps.setLetter(QStringLiteral("E"));
+        QVERIFY(QFile::remove(applications() + QStringLiteral("/emacs.desktop")));
+        apps.reload();
+        QCOMPARE(apps.letter(), QString());
+        QCOMPARE(apps.rowCount(), 3);
+
+        apps.setLetter(QStringLiteral("#"));
+        apps.setLetter({});
+        QCOMPARE(apps.rowCount(), 3);
+        QCOMPARE(resets.count(), 1); // the reload's only
     }
 
     // §5.4: a hidden app leaves All apps and the search, not the catalogue;

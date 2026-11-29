@@ -475,6 +475,14 @@ void Preferences::loadShell(const QSettings& settings)
             m_startShortcuts.append(id);
         }
     }
+    const QStringList letterChosen =
+        settings.value(QStringLiteral("start/letterFilter"), vela::start::defaultLetterFilter()).toStringList();
+    m_startLetterFilter.clear();
+    for (const QString& id : vela::start::letterFilterIds()) {
+        if (letterChosen.contains(id)) {
+            m_startLetterFilter.append(id);
+        }
+    }
     m_startHidden = settings.value(QStringLiteral("start/hidden")).toStringList();
     m_startHidden.removeAll(QString());
     m_startHidden.removeDuplicates();
@@ -1645,6 +1653,26 @@ void Preferences::setStartShortcut(const QString& id, bool on)
     }
     if (setShell(QStringLiteral("start/shortcuts"), list)) {
         m_startShortcuts = list;
+    }
+    emit startChanged();
+}
+
+void Preferences::setStartLetterOption(const QString& id, bool on)
+{
+    if (!vela::start::letterFilterIds().contains(id) || m_startLetterFilter.contains(id) == on) {
+        return;
+    }
+    QStringList list;
+    for (const QString& known : vela::start::letterFilterIds()) {
+        if (known == id ? on : m_startLetterFilter.contains(known)) {
+            list.append(known);
+        }
+    }
+    // All off is written as "none", which no option is: QSettings writes an
+    // empty list as @Invalid().
+    const QStringList saved = list.isEmpty() ? QStringList { QStringLiteral("none") } : list;
+    if (setShell(QStringLiteral("start/letterFilter"), saved)) {
+        m_startLetterFilter = list;
     }
     emit startChanged();
 }

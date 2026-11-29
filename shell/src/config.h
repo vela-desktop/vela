@@ -65,6 +65,9 @@ class Config : public QObject {
     Q_PROPERTY(QStringList startHidden READ startHidden NOTIFY startHiddenChanged)
     // start/shortcuts: the buttons beside Power (§7.2), in their fixed order.
     Q_PROPERTY(QStringList startShortcuts READ startShortcuts NOTIFY startChanged)
+    // start/letterFilter: how a letter of All apps is chosen and let go
+    // (startletters.h), in their fixed order.
+    Q_PROPERTY(QStringList startLetterFilter READ startLetterFilter NOTIFY startChanged)
     // Clipboard history (Win+V).
     Q_PROPERTY(bool clipboardHistory READ clipboardHistory NOTIFY clipboardChanged)
     // "Choose your mode": "dark" or "light", for the shell (taskbar, menus,
@@ -104,6 +107,7 @@ public:
     bool startPinned() const { return m_startPinned; }
     QStringList startHidden() const { return m_startHidden; }
     QStringList startShortcuts() const { return m_startShortcuts; }
+    QStringList startLetterFilter() const { return m_startLetterFilter; }
     QString startIconSource() const { return m_startIconSource; }
     int startIconRevision() const { return m_startIconRevision; }
     bool clockDate() const { return m_clockDate; }
@@ -175,6 +179,7 @@ private:
     bool m_startPinned = true;
     QStringList m_startHidden;
     QStringList m_startShortcuts; // set by reload()
+    QStringList m_startLetterFilter; // set by reload()
     QString m_startIconSource;
     int m_startIconRevision = 0;
     // The picture chosen for Start, watched: deleted, the sail; changed, reloaded.

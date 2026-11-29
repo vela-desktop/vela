@@ -5,8 +5,8 @@ import QtQuick
 import Vela.Controls
 
 // Personalization > Start (docs/start-menu.md §10): the Start button's icon
-// and what the Start menu shows, the shortcuts beside its Power button, the
-// apps hidden from it, the usage history its search learns from, then its
+// and what the Start menu shows, the shortcuts beside its Power button, how
+// a letter of All apps is chosen and let go, the apps hidden from it, the usage history its search learns from, then its
 // style (startmenu-style= in vela.conf, over the theme), whose gallery shows
 // at once.
 Page {
@@ -49,6 +49,59 @@ Page {
                     objectName: "startShortcut:" + shortcutCard.modelData.id
                     checked: Prefs.startShortcuts.indexOf(shortcutCard.modelData.id) >= 0
                     onToggled: Prefs.setStartShortcut(shortcutCard.modelData.id, checked)
+                }
+            }
+        }
+    }
+
+    // The ids of shell/src/startletters.h, in their order: first the ways
+    // to a letter, then the ways back. The alphabet itself always works.
+    Repeater {
+        model: [
+            {
+                title: qsTr("Choosing a letter"),
+                options: [
+                    { id: "listLetter", icon: "format-text-bold", title: qsTr("Click a letter in the list"),
+                      description: qsTr("The letter beside the first app of each group shows only its apps") },
+                    { id: "wheel", icon: "input-mouse", title: qsTr("Wheel over the alphabet"),
+                      description: qsTr("Goes to the letter before or after the one chosen") },
+                    { id: "swipe", icon: "input-touchpad", title: qsTr("Swipe sideways over the list"),
+                      description: qsTr("With two fingers on the touchpad, to the letter before or after") },
+                    { id: "keyboard", icon: "input-keyboard", title: qsTr("Keyboard"),
+                      description: qsTr("Alt+letter chooses it, Alt+Left and Alt+Right go to the one before or after, Backspace shows all apps") }
+                ]
+            },
+            {
+                title: qsTr("Back to all apps"),
+                options: [
+                    { id: "chip", icon: "window-close", title: qsTr("The letter beside the title"),
+                      description: qsTr("Shows the letter chosen; clicking it or the title shows all apps") },
+                    { id: "clickAgain", icon: "edit-undo", title: qsTr("Click the letter again"),
+                      description: qsTr("In the alphabet or in the list") },
+                    { id: "escape", icon: "go-previous", title: qsTr("Esc"),
+                      description: qsTr("The first Esc shows all apps, the next one closes Start") },
+                    { id: "resetOnOpen", icon: "view-refresh", title: qsTr("When Start opens again"),
+                      description: qsTr("Start always opens on all apps") }
+                ]
+            }
+        ]
+        delegate: CardGroup {
+            id: letterGroup
+            required property var modelData
+            title: modelData.title
+            Repeater {
+                model: letterGroup.modelData.options
+                delegate: Card {
+                    id: letterCard
+                    required property var modelData
+                    icon: modelData.icon
+                    title: modelData.title
+                    description: modelData.description
+                    trailing: Switch {
+                        objectName: "startLetter:" + letterCard.modelData.id
+                        checked: Prefs.startLetterFilter.indexOf(letterCard.modelData.id) >= 0
+                        onToggled: Prefs.setStartLetterOption(letterCard.modelData.id, checked)
+                    }
                 }
             }
         }

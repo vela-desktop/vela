@@ -6,6 +6,7 @@
 #include "defaults.h"
 #include "kdeconfig.h"
 #include "starticon.h"
+#include "startletters.h"
 #include "startshortcuts.h"
 
 #include <QColor>
@@ -111,6 +112,9 @@ class Preferences : public QObject {
     // start/shortcuts: the buttons beside Start's Power (docs/start-menu.md
     // §7.2), in their fixed order.
     Q_PROPERTY(QStringList startShortcuts READ startShortcuts NOTIFY startChanged)
+    // start/letterFilter: how a letter of Start's All apps is chosen and let
+    // go (shell/src/startletters.h), in their fixed order.
+    Q_PROPERTY(QStringList startLetterFilter READ startLetterFilter NOTIFY startChanged)
     // start/hidden: the apps "Hide from Start" took out of Start (§5.4).
     Q_PROPERTY(QStringList startHidden READ startHidden NOTIFY startChanged)
     // start/rememberUsage: Start orders its matches by use (§4.2).
@@ -326,7 +330,9 @@ public:
     bool startPinned() const { return m_startPinned; }
     void setStartPinned(bool on);
     QStringList startShortcuts() const { return m_startShortcuts; }
+    QStringList startLetterFilter() const { return m_startLetterFilter; }
     Q_INVOKABLE void setStartShortcut(const QString& id, bool on);
+    Q_INVOKABLE void setStartLetterOption(const QString& id, bool on);
     QStringList startHidden() const { return m_startHidden; }
     // "Show": the app back in Start.
     Q_INVOKABLE void showInStart(const QString& desktopId);
@@ -612,6 +618,7 @@ private:
     QStringList m_hiddenMenuEntries;
     bool m_startPinned = true;
     QStringList m_startShortcuts;
+    QStringList m_startLetterFilter;
     QStringList m_startHidden;
     bool m_rememberAppUsage = true;
     QString m_startIcon = QStringLiteral("vela");

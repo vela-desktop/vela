@@ -576,6 +576,24 @@ private slots:
         QCOMPARE(prefs.startShortcuts(), chosen);
         QCOMPARE(saved(QStringLiteral("start/shortcuts")).toStringList(), chosen);
 
+        // The ways to a letter of All apps: all but the keyboard's, then
+        // as chosen, in their fixed order; all off is still a choice.
+        QCOMPARE(prefs.startLetterFilter(), vela::start::defaultLetterFilter());
+        prefs.setStartLetterOption(QStringLiteral("keyboard"), true);
+        prefs.setStartLetterOption(QStringLiteral("swipe"), false);
+        prefs.setStartLetterOption(QStringLiteral("nonsense"), true);
+        QStringList ways = vela::start::letterFilterIds();
+        ways.removeAll(QStringLiteral("swipe"));
+        QCOMPARE(prefs.startLetterFilter(), ways);
+        QCOMPARE(saved(QStringLiteral("start/letterFilter")).toStringList(), ways);
+        for (const QString& id : vela::start::letterFilterIds()) {
+            prefs.setStartLetterOption(id, false);
+        }
+        QVERIFY(prefs.startLetterFilter().isEmpty());
+        QVERIFY(Preferences().startLetterFilter().isEmpty());
+        prefs.setStartLetterOption(QStringLiteral("chip"), true);
+        QCOMPARE(Preferences().startLetterFilter(), QStringList { QStringLiteral("chip") });
+
         QCOMPARE(prefs.startHidden(), (QStringList { QStringLiteral("a.desktop"), QStringLiteral("b.desktop") }));
         prefs.showInStart(QStringLiteral("a.desktop"));
         QCOMPARE(saved(QStringLiteral("start/hidden")).toStringList(), QStringList { QStringLiteral("b.desktop") });

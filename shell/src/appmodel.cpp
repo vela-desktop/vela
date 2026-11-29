@@ -374,8 +374,12 @@ void AppModel::reload()
     loadTaskbarLaunchers();
     updateRanks();
     updateSecondLines();
+    const bool letterDropped = dropVanishedLetter();
     m_visible = filteredIndices(&m_visibleTiers);
     endResetModel();
+    if (letterDropped) {
+        emit letterChanged();
+    }
     if (previousCount != count()) {
         emit countChanged();
     }
@@ -423,7 +427,8 @@ QList<int> AppModel::filteredIndices(QList<int>* tiers) const
     if (q.isEmpty()) {
         visible.reserve(m_all.size());
         for (int i = 0; i < m_all.size(); ++i) {
-            if (!m_hidden.contains(m_all.at(i).id)) {
+            const Entry& e = m_all.at(i);
+            if (!m_hidden.contains(e.id) && (m_letter.isEmpty() || e.letter == m_letter)) {
                 visible.append(i);
             }
         }
@@ -463,12 +468,16 @@ QList<int> AppModel::filteredIndices(QList<int>* tiers) const
     return visible;
 }
 
-void AppModel::applyFilter()
+void AppModel::applyFilter(bool catalogue)
 {
+    const bool letterDropped = dropVanishedLetter();
     QList<int> tiers;
     QList<int> visible = filteredIndices(&tiers);
     m_visibleTiers = std::move(tiers);
     if (visible == m_visible) {
+        if (letterDropped) {
+            emit letterChanged();
+        }
         return;
     }
     const int previousCount = count();
@@ -507,11 +516,14 @@ void AppModel::applyFilter()
     if (count() != previousCount) {
         emit countChanged();
     }
-    if (m_query.trimmed().isEmpty()) {
+    if (catalogue && m_query.trimmed().isEmpty()) {
         // "All apps" changed (an app hidden or shown): the letters shown
         // and the alphabet follow.
         refreshRows({ FirstOfLetterRole });
         emit lettersChanged();
+    }
+    if (letterDropped) {
+        emit letterChanged();
     }
 }
 
@@ -697,14 +709,16 @@ QVariantList AppModel::letters() const
     }
     struct Letter {
         QString letter;
-        int row = 0;
         bool isNew = false;
     };
+    // From all apps, not the rows: a letter chosen keeps the others.
     QList<Letter> letters;
-    for (int row = 0; row < m_visible.size(); ++row) {
-        const Entry& e = m_all.at(m_visible.at(row));
+    for (const Entry& e : std::as_const(m_all)) {
+        if (m_hidden.contains(e.id)) {
+            continue;
+        }
         if (letters.isEmpty() || letters.last().letter != e.letter) {
-            letters.append({ e.letter, row, false });
+            letters.append({ e.letter, false });
         }
         if (m_known && m_known->isNew(e.id)) {
             letters.last().isNew = true;
@@ -713,10 +727,34 @@ QVariantList AppModel::letters() const
     QVariantList out;
     out.reserve(letters.size());
     for (const Letter& l : std::as_const(letters)) {
-        out.append(QVariantMap { { QStringLiteral("letter"), l.letter }, { QStringLiteral("row"), l.row },
-            { QStringLiteral("isNew"), l.isNew } });
+        out.append(QVariantMap { { QStringLiteral("letter"), l.letter }, { QStringLiteral("isNew"), l.isNew } });
     }
     return out;
+}
+
+void AppModel::setLetter(const QString& letter)
+{
+    if (letter == m_letter || (!letter.isEmpty() && !hasLetter(letter))) {
+        return;
+    }
+    m_letter = letter;
+    applyFilter(false);
+    emit letterChanged();
+}
+
+bool AppModel::hasLetter(const QString& letter) const
+{
+    return std::any_of(
+        m_all.cbegin(), m_all.cend(), [&](const Entry& e) { return e.letter == letter && !m_hidden.contains(e.id); });
+}
+
+bool AppModel::dropVanishedLetter()
+{
+    if (m_letter.isEmpty() || hasLetter(m_letter)) {
+        return false;
+    }
+    m_letter.clear();
+    return true;
 }
 
 int AppModel::rowForLetter(const QString& letter) const

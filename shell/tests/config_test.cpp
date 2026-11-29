@@ -312,6 +312,18 @@ private slots:
         write("[start]\nshortcuts=trash, nonsense, documents\n");
         QVERIFY(start.wait(3000));
         QCOMPARE(config.startShortcuts(), (QStringList { QStringLiteral("documents"), QStringLiteral("trash") }));
+        // The ways to a letter of All apps (§5.3): all but the keyboard's
+        // until the file says, then in their fixed order.
+        QCOMPARE(config.startLetterFilter(),
+            (QStringList { QStringLiteral("listLetter"), QStringLiteral("wheel"), QStringLiteral("swipe"),
+                QStringLiteral("chip"), QStringLiteral("clickAgain"), QStringLiteral("escape"),
+                QStringLiteral("resetOnOpen") }));
+        write("[start]\nshortcuts=trash, nonsense, documents\nletterFilter=escape, keyboard, nonsense\n");
+        QVERIFY(start.wait(3000));
+        QCOMPARE(config.startLetterFilter(), (QStringList { QStringLiteral("keyboard"), QStringLiteral("escape") }));
+        write("[start]\nshortcuts=trash, nonsense, documents\nletterFilter=none\n");
+        QVERIFY(start.wait(3000));
+        QVERIFY(config.startLetterFilter().isEmpty());
 
         QSignalSpy hidden(&config, &Config::startHiddenChanged);
         QVERIFY(config.setStartHidden(QStringLiteral("ark.desktop"), true));

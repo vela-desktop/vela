@@ -9,6 +9,7 @@
 #include "clockformat.h"
 #include "defaults.h"
 #include "starticon.h"
+#include "startletters.h"
 #include "startshortcuts.h"
 
 #include <QDir>
@@ -233,9 +234,18 @@ void Config::reload()
             startShortcuts.append(id);
         }
     }
+    const QStringList letterChosen =
+        settings.value(QStringLiteral("start/letterFilter"), vela::start::defaultLetterFilter()).toStringList();
+    QStringList startLetterFilter;
+    for (const QString& id : vela::start::letterFilterIds()) {
+        if (letterChosen.contains(id)) {
+            startLetterFilter.append(id);
+        }
+    }
     if (startPinned != m_startPinned || startIconSource != m_startIconSource || repainted
-        || startShortcuts != m_startShortcuts) {
+        || startShortcuts != m_startShortcuts || startLetterFilter != m_startLetterFilter) {
         m_startShortcuts = startShortcuts;
+        m_startLetterFilter = startLetterFilter;
         m_startPinned = startPinned;
         m_startIconSource = startIconSource;
         m_startIconRevision += repainted ? 1 : 0;

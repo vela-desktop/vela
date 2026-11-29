@@ -29,8 +29,13 @@ class AppModel : public QAbstractListModel {
     // Changes even when an installed app is renamed or replaced without changing count.
     Q_PROPERTY(int catalogRevision READ catalogRevision NOTIFY catalogRevisionChanged)
     // The letters of "All apps" (docs/start-menu.md §5.3), for its alphabet:
-    // [{letter, row, isNew}], in the list's order, without a query.
+    // [{letter, isNew}], in the list's order, without a query, whatever
+    // letter is chosen.
     Q_PROPERTY(QVariantList letters READ letters NOTIFY lettersChanged)
+    // The letter "All apps" is narrowed to (§5.3): only its apps are rows
+    // while there is no query; "" for all. A letter without apps isn't
+    // taken, and one whose last app goes lets go by itself.
+    Q_PROPERTY(QString letter READ letter WRITE setLetter NOTIFY letterChanged)
 
 public:
     enum Role {
@@ -99,6 +104,8 @@ public:
     // Start was opened: a new app is new for a few openings only.
     Q_INVOKABLE void startOpened();
     QVariantList letters() const;
+    QString letter() const { return m_letter; }
+    void setLetter(const QString& letter);
     // The first row of a letter of the alphabet; -1 if none.
     Q_INVOKABLE int rowForLetter(const QString& letter) const;
     // The group of a name in "All apps": its first letter without accents,
@@ -153,6 +160,7 @@ signals:
     void countChanged();
     void catalogRevisionChanged();
     void lettersChanged();
+    void letterChanged();
 
 private:
     // The apps matching the query, in order; `tiers` gets each one's tier
@@ -162,7 +170,14 @@ private:
     void updateRanks();
     // A launch of an app of the catalogue, for m_usage and m_known.
     void noteLaunch(const QString& id) const;
-    void applyFilter();
+    // `catalogue`: what "All apps" holds may have changed, not only the
+    // letter chosen; its letters follow.
+    void applyFilter(bool catalogue = true);
+    // An app of that letter is in "All apps" (not hidden).
+    bool hasLetter(const QString& letter) const;
+    // The letter chosen has no apps left: all apps again. True if it went;
+    // letterChanged is the caller's, once the rows are right.
+    bool dropVanishedLetter();
     // Entry::secondLine for the apps that aren't hidden (§5.5).
     void updateSecondLines();
     // Rows whose letter, second line or label may have changed.
@@ -187,6 +202,7 @@ private:
     QSet<QString> m_hidden;
     QList<double> m_rank; // AppUsage::rank() of each app in m_all; empty without m_usage
     QString m_query;
+    QString m_letter;
     QFileSystemWatcher m_watcher;
     QTimer m_reloadTimer;
     // Retry failed watch registrations at most once per 10 seconds.

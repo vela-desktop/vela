@@ -3634,6 +3634,14 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
         <source>start menu search history usage recent frequent clear</source>
         <translation>menu start ricerca cronologia uso recenti frequenti cancella</translation>
     </message>
+    <message>
+        <source>Letters of All apps</source>
+        <translation>Lettere di Tutte le app</translation>
+    </message>
+    <message>
+        <source>start menu all apps letter alphabet filter wheel swipe keyboard</source>
+        <translation>menu start tutte le app lettera alfabeto filtro rotella scorrimento tastiera</translation>
+    </message>
 </context>
 <context>
     <name>SoundDevicePage</name>
@@ -4129,6 +4137,78 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
     <message>
         <source>Clear</source>
         <translation>Cancella</translation>
+    </message>
+    <message>
+        <source>Choosing a letter</source>
+        <translation>Scegliere una lettera</translation>
+    </message>
+    <message>
+        <source>Click a letter in the list</source>
+        <translation>Clic su una lettera della lista</translation>
+    </message>
+    <message>
+        <source>The letter beside the first app of each group shows only its apps</source>
+        <translation>La lettera accanto alla prima app di ogni gruppo mostra solo le sue app</translation>
+    </message>
+    <message>
+        <source>Wheel over the alphabet</source>
+        <translation>Rotella sull&apos;alfabeto</translation>
+    </message>
+    <message>
+        <source>Goes to the letter before or after the one chosen</source>
+        <translation>Passa alla lettera prima o dopo quella scelta</translation>
+    </message>
+    <message>
+        <source>Swipe sideways over the list</source>
+        <translation>Scorrimento laterale sulla lista</translation>
+    </message>
+    <message>
+        <source>With two fingers on the touchpad, to the letter before or after</source>
+        <translation>Con due dita sul touchpad, alla lettera prima o dopo</translation>
+    </message>
+    <message>
+        <source>Keyboard</source>
+        <translation>Tastiera</translation>
+    </message>
+    <message>
+        <source>Alt+letter chooses it, Alt+Left and Alt+Right go to the one before or after, Backspace shows all apps</source>
+        <translation>Alt+lettera la sceglie, Alt+Sinistra e Alt+Destra passano a quella prima o dopo, Backspace mostra tutte le app</translation>
+    </message>
+    <message>
+        <source>Back to all apps</source>
+        <translation>Tornare a tutte le app</translation>
+    </message>
+    <message>
+        <source>The letter beside the title</source>
+        <translation>La lettera accanto al titolo</translation>
+    </message>
+    <message>
+        <source>Shows the letter chosen; clicking it or the title shows all apps</source>
+        <translation>Mostra la lettera scelta; un clic su di essa o sul titolo mostra tutte le app</translation>
+    </message>
+    <message>
+        <source>Click the letter again</source>
+        <translation>Un altro clic sulla lettera</translation>
+    </message>
+    <message>
+        <source>In the alphabet or in the list</source>
+        <translation>Nell&apos;alfabeto o nella lista</translation>
+    </message>
+    <message>
+        <source>Esc</source>
+        <translation>Esc</translation>
+    </message>
+    <message>
+        <source>The first Esc shows all apps, the next one closes Start</source>
+        <translation>Il primo Esc mostra tutte le app, il successivo chiude Start</translation>
+    </message>
+    <message>
+        <source>When Start opens again</source>
+        <translation>Alla riapertura di Start</translation>
+    </message>
+    <message>
+        <source>Start always opens on all apps</source>
+        <translation>Start si apre sempre su tutte le app</translation>
     </message>
 </context>
 <context>

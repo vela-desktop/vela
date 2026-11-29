@@ -60,6 +60,7 @@ GNOME, macOS and COSMIC, never the rule.
 | 16 | Open windows come in their own group after the apps among the results; Enter on an app always launches it (§4.3). |
 | 17 | Start stays instant: the budgets of §9 are requirements, measured in CI, not wishes. |
 | 18 | No folders of pins, no badges on Start's tiles, no "Update and restart", no clickable avatar (§13). |
+| 19 | Choosing a letter narrows "All apps" to that letter's apps; hovering the alphabet only swells it. Each other way to choose a letter and to let go is a switch in Settings, all on by default but the keyboard's (§5.3). |
 
 ## 3. The Start menu today
 
@@ -342,10 +343,43 @@ among several.
 - **The alphabet** runs down the right edge of the list, every letter
   that has apps (`#` first), sized to fit the list's height. Hovering it,
   the letters near the pointer swell and push out to the left in a wave,
-  the one under the pointer the most, and the list scrolls to that letter
-  while the pointer moves; a click (or a drag along it) keeps that
-  position. With reduced motion (`Theme.motion` 0) the letters don't
-  move, only the one under the pointer is highlighted.
+  the one under the pointer the most, on a pale accent pill, the cursor
+  a pointing hand; nothing else moves, so a pointer crossing the edge on
+  its way elsewhere doesn't shake the list. With reduced motion
+  (`Theme.motion` 0) the letters don't move, only the pill marks the
+  one under the pointer.
+- **Choosing a letter** narrows the list to that letter's apps, the pins
+  hidden, the list at its top (`AppModel.letter`; the rows of the other
+  letters leave by difference, §9.2, so the letter's own keep their
+  delegates). The letter chosen sits on a filled accent pill, in the
+  alphabet and beside its first app. The search still looks through
+  every app, and the letter comes back once the text is cleared; a
+  letter whose last app is hidden or uninstalled lets go by itself.
+  A press on the alphabet chooses the letter under it, and a drag along
+  it chooses each letter it passes. The other ways, each a switch in
+  Settings > Start (`start/letterFilter`, §11), on by default unless
+  said:
+  - a click on the letter beside the first app of a group, on its own
+    pill under the pointer (`listLetter`);
+  - the wheel over the alphabet, a letter chosen: a notch a letter, a
+    touchpad's 30 pixels a letter (`wheel`); with no letter chosen it
+    scrolls the list;
+  - a sideways swipe over the list, a letter chosen: the letter after
+    when the content would go left (fingers to the left with natural
+    scrolling), before the other way, once a swipe, mirrored right to
+    left (`swipe`); up and down still scroll the list;
+  - the keyboard, **off** by default (`keyboard`): Alt+letter chooses
+    it, Alt+Left and Alt+Right go to the one before or after, Backspace
+    with no text lets go. Off, Alt+letter selects the first app of that
+    letter among all apps, as before.
+- **Letting go**, back to all apps on the letter that was chosen, the
+  pins above again; each also a switch, all on by default:
+  - a chip beside the title, "R ×", a click on it or on the title
+    (`chip`);
+  - a click on the letter chosen, in the alphabet or beside its first
+    app (`clickAgain`);
+  - the first Esc with no text; the next closes Start (`escape`);
+  - Start opening again: it always opens on all apps (`resetOnOpen`).
 - **The pins** stay above the list as today's grid of tiles, in a group
   that scrolls away with the list.
 - The wheel and the touchpad scroll as usual; Page Up/Down move a
@@ -493,8 +527,10 @@ as today.
 | Alt+Shift+arrows | Move the selected pin (§6) |
 | Home / End (with no text) | First / last item of the part; with text they move the cursor |
 | Page Up / Page Down | A screen of the list |
-| Alt+letter (with no text) | The first app of that letter (the keyboard's alphabet; typing a letter alone searches) |
-| Esc | Close the Power menu if open, else Start |
+| Alt+letter (with no text) | The first app of that letter (the keyboard's alphabet; typing a letter alone searches); with the keyboard's way of §5.3, only that letter's apps |
+| Alt+Left / Alt+Right (with no text) | With the keyboard's way of §5.3: the letter before / after |
+| Backspace (with no text) | With the keyboard's way of §5.3: all apps again |
+| Esc | Close the Power menu if open; else let go of the letter chosen (§5.3); else close Start |
 
 Everything else stays with the text field: Ctrl+A, Shift+arrows and the
 other selection keys, the clipboard, undo. While an input method is
@@ -584,10 +620,12 @@ figure (§14).
 1. Start button icon.
 2. Show pinned apps.
 3. **Shortcuts beside Power** (§7.2): the toggles.
-4. **Hidden apps** (§5.4): the list, with "Show"; an app no longer
+4. **Choosing a letter** and **Back to all apps** (§5.3): a toggle for
+   each way.
+5. **Hidden apps** (§5.4): the list, with "Show"; an app no longer
    installed says so.
-5. **Remember which apps I use**, with "Clear" (§4.2).
-6. Style.
+6. **Remember which apps I use**, with "Clear" (§4.2).
+7. Style.
 
 Each is also an entry of Settings' search, and so of Start's (§4.4).
 
@@ -602,6 +640,7 @@ follows Settings' changes as it does for every other key):
 | `start/hidden` | desktop ids | empty |
 | `start/showPinned` | bool | `true` |
 | `start/shortcuts` | ids among `settings`, `files`, `documents`, `downloads`, `pictures`, `music`, `videos`, `home`, `trash` | `settings, files` |
+| `start/letterFilter` | ids among `listLetter`, `wheel`, `swipe`, `keyboard`, `chip`, `clickAgain`, `escape`, `resetOnOpen` (§5.3); `none` for none | all but `keyboard` |
 | `start/rememberUsage` | bool | `true` |
 | `start/usageClearedAt` | seconds since the epoch | `0` |
 
@@ -665,8 +704,12 @@ draft, together with the A/B of opening Start and of the shell's memory.
 QML tests (`shell/tests`, Qt Quick Test):
 
 - results groups and their order, Enter on the first row of each kind;
-- the alphabet: only letters with apps, hovering and clicking scroll to
-  the letter, the wave stays still with reduced motion; Alt+letter;
+- the alphabet: only letters with apps, hovering chooses nothing, a
+  press and a drag choose, a click on the letter chosen lets go only
+  when asked, the wheel steps between letters (a touchpad slower), the
+  wave stays still with reduced motion; a row's letter as a button;
+  the model narrowed to a letter by removals, the search ignoring it,
+  the letter let go when its last app goes; Alt+letter;
 - dragging a pin within the grid, from All apps, out to the taskbar's drop
   type, and a foreign `text/uri-list` that pins nothing;
 - the keyboard table of §8, row by row, including the Power menu; Home,

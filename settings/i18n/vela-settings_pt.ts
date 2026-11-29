@@ -3595,6 +3595,14 @@ Especificações do sistema
             <source>start menu search history usage recent frequent clear</source>
             <translation>menu iniciar pesquisa histórico uso recentes frequentes limpar</translation>
         </message>
+        <message>
+            <source>Letters of All apps</source>
+            <translation>Letras de Todos os aplicativos</translation>
+        </message>
+        <message>
+            <source>start menu all apps letter alphabet filter wheel swipe keyboard</source>
+            <translation>menu iniciar todos os aplicativos letra alfabeto filtro roda deslizar teclado</translation>
+        </message>
     </context>
     <context>
         <name>SoundDevicePage</name>
@@ -4090,6 +4098,78 @@ Especificações do sistema
         <message>
             <source>Clear</source>
             <translation>Limpar</translation>
+        </message>
+        <message>
+            <source>Choosing a letter</source>
+            <translation>Escolher uma letra</translation>
+        </message>
+        <message>
+            <source>Click a letter in the list</source>
+            <translation>Clicar em uma letra da lista</translation>
+        </message>
+        <message>
+            <source>The letter beside the first app of each group shows only its apps</source>
+            <translation>A letra ao lado do primeiro aplicativo de cada grupo mostra só os aplicativos dela</translation>
+        </message>
+        <message>
+            <source>Wheel over the alphabet</source>
+            <translation>Roda do mouse sobre o alfabeto</translation>
+        </message>
+        <message>
+            <source>Goes to the letter before or after the one chosen</source>
+            <translation>Vai para a letra anterior ou seguinte à escolhida</translation>
+        </message>
+        <message>
+            <source>Swipe sideways over the list</source>
+            <translation>Deslizar para os lados sobre a lista</translation>
+        </message>
+        <message>
+            <source>With two fingers on the touchpad, to the letter before or after</source>
+            <translation>Com dois dedos no touchpad, para a letra anterior ou seguinte</translation>
+        </message>
+        <message>
+            <source>Keyboard</source>
+            <translation>Teclado</translation>
+        </message>
+        <message>
+            <source>Alt+letter chooses it, Alt+Left and Alt+Right go to the one before or after, Backspace shows all apps</source>
+            <translation>Alt+letra a escolhe, Alt+Esquerda e Alt+Direita vão para a anterior ou a seguinte, Backspace mostra todos os aplicativos</translation>
+        </message>
+        <message>
+            <source>Back to all apps</source>
+            <translation>Voltar a todos os aplicativos</translation>
+        </message>
+        <message>
+            <source>The letter beside the title</source>
+            <translation>A letra ao lado do título</translation>
+        </message>
+        <message>
+            <source>Shows the letter chosen; clicking it or the title shows all apps</source>
+            <translation>Mostra a letra escolhida; clicar nela ou no título mostra todos os aplicativos</translation>
+        </message>
+        <message>
+            <source>Click the letter again</source>
+            <translation>Clicar de novo na letra</translation>
+        </message>
+        <message>
+            <source>In the alphabet or in the list</source>
+            <translation>No alfabeto ou na lista</translation>
+        </message>
+        <message>
+            <source>Esc</source>
+            <translation>Esc</translation>
+        </message>
+        <message>
+            <source>The first Esc shows all apps, the next one closes Start</source>
+            <translation>O primeiro Esc mostra todos os aplicativos, o seguinte fecha o Iniciar</translation>
+        </message>
+        <message>
+            <source>When Start opens again</source>
+            <translation>Quando o Iniciar abrir de novo</translation>
+        </message>
+        <message>
+            <source>Start always opens on all apps</source>
+            <translation>O Iniciar sempre abre em todos os aplicativos</translation>
         </message>
     </context>
     <context>

@@ -9,7 +9,9 @@ import Vela.Controls
 // only), the icon (32), the name in full a step above the body size, the
 // line that tells it from an app of the same name (§5.5), and "New" (§5.6).
 // A click launches it; the right button asks for its menu; it can be
-// dragged out as its launcher, or onto the pinned apps (§6).
+// dragged out as its launcher, or onto the pinned apps (§6). When
+// `letterClickable`, the letter is a button of its own (letterClicked), on a
+// pill under the pointer, filled when it's the letter chosen.
 ListItem {
     id: row
 
@@ -24,10 +26,14 @@ ListItem {
     // The keyboard's row (Start's selection).
     property bool current: false
     property url launcherUrl
+    property bool letterClickable: false
+    // All apps keeps only this row's letter.
+    property bool letterChosen: false
     // While dragged: Start's pinned apps take it (application/x-vela-start-pin).
     readonly property bool dragging: launcherDrag.active
     signal contextRequested(real x, real y) // in the row's coordinates
     signal launcherDropped()
+    signal letterClicked()
 
     height: secondLine !== "" ? 56 : 48
     checked: current
@@ -60,16 +66,41 @@ ListItem {
     }
 
     contentItem: Item {
-        Text {
+        Item {
             id: letterColumn
-            objectName: "appRowLetter"
             width: 28
+            height: 28
             anchors.verticalCenter: parent.verticalCenter
-            horizontalAlignment: Text.AlignHCenter
-            text: row.firstOfLetter ? row.letter : ""
-            color: Theme.textSecondary
-            font.pixelSize: Theme.fontBody
-            font.weight: Font.DemiBold
+            readonly property bool button: row.letterClickable && row.firstOfLetter
+
+            Rectangle {
+                objectName: "appRowLetterPill"
+                anchors.fill: parent
+                radius: width / 2
+                visible: row.firstOfLetter && (row.letterChosen || (letterColumn.button && letterMouse.containsMouse))
+                color: row.letterChosen ? Theme.accentFill : Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, 0.18)
+            }
+            Text {
+                objectName: "appRowLetter"
+                anchors.fill: parent
+                horizontalAlignment: Text.AlignHCenter
+                verticalAlignment: Text.AlignVCenter
+                text: row.firstOfLetter ? row.letter : ""
+                color: row.letterChosen ? Theme.accentText
+                    : letterColumn.button && letterMouse.containsMouse ? Theme.accent : Theme.textSecondary
+                font.pixelSize: Theme.fontBody
+                font.weight: Font.DemiBold
+            }
+            // Over the row: a click here is the letter's, not a launch.
+            MouseArea {
+                id: letterMouse
+                objectName: "appRowLetterButton"
+                anchors.fill: parent
+                enabled: letterColumn.button
+                hoverEnabled: true
+                cursorShape: Qt.PointingHandCursor
+                onClicked: row.letterClicked()
+            }
         }
         Icon {
             id: icon
