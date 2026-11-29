@@ -2852,6 +2852,10 @@ Especificações do sistema
             <translation>Carregando</translation>
         </message>
         <message>
+            <source>Fully charged</source>
+            <translation>Carga completa</translation>
+        </message>
+        <message>
             <source>On battery</source>
             <translation>Na bateria</translation>
         </message>

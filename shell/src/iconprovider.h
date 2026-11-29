@@ -161,12 +161,28 @@ inline void applyIconTheme(bool light)
     }
 }
 
+// "a|b|c": the first of these names that the icon theme has itself, else the
+// last. Themes name some icons in their own way (batteryicon.h); exact names
+// only, because QIcon::fromTheme would also take a shorter one ("battery-020"
+// would be Adwaita's plain "battery").
+inline QString firstThemeIcon(const QString& names)
+{
+    const QStringList list = names.split(u'|', Qt::SkipEmptyParts);
+    for (const QString& name : list) {
+        if (QIcon::hasThemeIcon(name)) {
+            return name;
+        }
+    }
+    return list.isEmpty() ? QString() : list.constLast();
+}
+
 // Makes the system theme's icons available to QML:
 //   Image { source: "image://icon/" + encodeURIComponent("org.kde.dolphin")
 //           sourceSize: Qt.size(width, height) }
-// Accepts both theme icon names and absolute paths. The sourceSize is the
-// logical size it's shown at: Qt multiplies it by the output scale and here
-// it's drawn at exactly those pixels.
+// Accepts theme icon names, lists of them ("a|b|c", firstThemeIcon()) and
+// absolute paths. The sourceSize is the logical size it's shown at: Qt
+// multiplies it by the output scale and here it's drawn at exactly those
+// pixels.
 //
 // Two modes: "icon" uses the theme's drawing for that size (command icons,
 // monochrome and crisp when small); "fileicon" always uses the colored
@@ -215,6 +231,9 @@ public:
             }
         }
 
+        if (!name.startsWith(u'/') && name.contains(u'|')) {
+            name = firstThemeIcon(name);
+        }
         QIcon icon = name.startsWith(u'/') ? QIcon(name) : QIcon::fromTheme(name);
         if (icon.isNull()) {
             icon = QIcon::fromTheme(QStringLiteral("application-x-executable"));

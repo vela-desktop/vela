@@ -47,7 +47,7 @@ qt_add_executable(vela-bluetooth-shell-test shell.cpp children.h fakebluez.h har
     ${PROJECT_SOURCE_DIR}/shell/src/systemstatus.h)
 set_target_properties(vela-bluetooth-shell-test PROPERTIES AUTOMOC ON)
 target_include_directories(vela-bluetooth-shell-test PRIVATE ${PROJECT_SOURCE_DIR}/shell/src
-    ${PROJECT_SOURCE_DIR}/common/tests)
+    ${PROJECT_SOURCE_DIR}/common/src ${PROJECT_SOURCE_DIR}/common/tests)
 target_compile_options(vela-bluetooth-shell-test PRIVATE -Wall -Wextra)
 target_compile_definitions(vela-bluetooth-shell-test PRIVATE
     VELA_BLUETOOTH_DAEMON="$<TARGET_FILE:vela-bluetooth-testing>")
