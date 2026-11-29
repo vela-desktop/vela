@@ -8,9 +8,10 @@ shortcuts beside Power; and a menu that the keyboard reaches entirely. As in
 the [taskbar's pass](taskbar.md), Windows is one reference among KDE Plasma,
 GNOME, macOS and COSMIC, never the rule.
 
-> **Status:** Draft in PR #334 (29 November 2026). The search, pins, footer
-> and keyboard parts reflect the decisions of §2; "All apps" (§5) is still
-> being discussed. Nothing is implemented yet.
+> **Status:** Draft in PR #334 (29 November 2026). Most of the design
+> reflects the decisions of §2; the details of the list (§5.3) and where
+> windows go among the results (§4.3) are still open (§14). Nothing is
+> implemented yet.
 
 ## 1. Goals
 
@@ -43,7 +44,11 @@ GNOME, macOS and COSMIC, never the rule.
 | 8 | Lock is always among the power entries, Hibernate when logind allows it (§7.1). |
 | 9 | Shortcuts to folders and to Settings or Files sit beside Power, chosen in Settings (§7.2). |
 | 10 | The keyboard reaches every part of the menu, power menu included (§8). |
-| 11 | No folders of pins, no badges on Start's tiles, no "Update and restart", no clickable avatar (§12). |
+| 11 | "All apps" is a list with an alphabet along its side, after Niagara Launcher; there is no grid to choose instead (§5). |
+| 12 | "Hide from Start" removes an app from Start entirely, search included; Settings brings it back (§5.4). |
+| 13 | Apps installed recently are labelled "New" (§5.6). |
+| 14 | The shortcuts beside Power are Settings and Files by default (§7.2). |
+| 15 | No folders of pins, no badges on Start's tiles, no "Update and restart", no clickable avatar (§12). |
 
 ## 3. The Start menu today
 
@@ -129,17 +134,18 @@ and the ordering is by tier and name only.
 
 ### 4.3 The results
 
-While there is text, the grid gives way to a **list of results in
-groups**, in this order:
+While there is text, the pins and "All apps" give way to the **results**,
+rows like those of §5.3, in groups:
 
 1. **Calculator** (§4.6), one row, only when the query is a calculation.
-2. **Apps**, as today's tiles in rows of six, every match.
-3. **Windows** (§4.5), at most five rows.
+2. **Apps**, every match.
+3. **Windows** (§4.5), at most five rows. Where they go relative to the
+   apps is still open (§14).
 4. **Settings** (§4.4), at most five rows.
 
 The first row of the first group is selected, so Enter does what the
-first result says. The arrows go through all the groups in reading order;
-an app tile's menu keeps its jump list. "No results" replaces "No apps
+first result says. Up and Down go through all the groups; an app row's
+menu keeps its jump list. "No results" replaces "No apps
 found", and the placeholder becomes "Search apps, settings and windows".
 
 ### 4.4 Settings pages
@@ -193,8 +199,10 @@ a JavaScript or shell interpreter.
 
 ## 5. All apps
 
-> **Open.** The options below are under discussion; §5.3 is a proposal, not
-> a decision yet.
+"All apps" becomes a **list**, after Niagara Launcher's: one app per row,
+names in full, an alphabet along the side to jump through it. Icons are
+recognized faster, but names are read faster than a grid of six is scanned,
+and a list has room for the full name and for what tells two apps apart.
 
 ### 5.1 What goes wrong today
 
@@ -211,46 +219,56 @@ a JavaScript or shell interpreter.
 
 | Option | Seen in | For | Against |
 |---|---|---|---|
-| **A. Grid with letter headings**, a heading opens an alphabet to jump to a letter | Windows 11, Android | Keeps the icons (fast to recognize); the alphabet makes 150 apps three clicks away | Headings break the six-column rhythm into short rows; the alphabet is one more overlay |
-| **B. List**, icon, name and a second line (`GenericName=` or `Comment=`), with letter headings | Kickoff (KDE), Windows 10 | Full names on two lines; the second line tells apps apart; denser | Weaker for recognizing icons; looks more "technical" |
-| **C. Categories** from `Categories=` (Internet, Office, Graphics, Games, Development, System…), as tabs or a side column | Kickoff, Cinnamon, Xfce's Whisker | Grouping by purpose; useful when the name is forgotten | Many launchers are miscategorized or in several categories; an app's place is unpredictable; KDE puts half its apps in "System" |
-| **D. Pages of icons**, swiped or scrolled sideways | GNOME, macOS Launchpad | Stable positions to learn by heart | Unordered after the first install, needs folders to stay tidy (excluded in §2) |
-| **E. Grid as today, grid by category, list** as a choice in Settings | — | Each user picks | Three layouts to design, test and keep consistent in every theme |
+| A. Grid with letter headings and an alphabet to jump | Windows 11, Android | Keeps large icons | Headings break the six columns into short rows; names stay cut |
+| **B. List with an alphabet** | Niagara Launcher, Kickoff (KDE) | Full names, room for a second line, the alphabet always in sight | Smaller icons |
+| C. Categories from `Categories=` | Kickoff, Cinnamon, Whisker | Grouping by purpose | Launchers are often miscategorized; an app's place is unpredictable |
+| D. Pages of icons | GNOME, macOS Launchpad | Positions learned by heart | Needs folders to stay tidy (excluded in §2) |
 
-### 5.3 Proposal
+B is the decision; it is the only layout of "All apps", not one choice
+among several.
 
-- **The grid stays the default and gains letter headings** (option A).
-  Each letter is a heading the width of the grid, with the apps under it
-  in rows of six; digits and symbols go under `#`, non-Latin initials
-  under their own letter when the collator gives one, else under `…`.
-- **A click on a heading opens the alphabet** in place of the grid: every
-  letter in a grid, those without apps dimmed and inert; a click scrolls to
-  that letter. Esc or a click on the same heading goes back. With the
-  keyboard, the headings are stops for Up/Down like a row of tiles.
-- **A list view** (option B) is the only alternative, in Settings > Start
-  ("Grid" or "List"), sharing the headings and the alphabet. It is the
-  answer for whoever prefers names to icons; categories (C) and pages (D)
-  are not offered.
-- **Names on two lines** in the grid, cut in the middle of the second
-  ("Esploratore Avahi per… SSH") rather than at the end, and a tooltip
-  with the full name and `Comment=` after the usual delay.
+### 5.3 The list
+
+> **Open:** the details of this section (icon size, the wave, inline
+> letters, the pins above) are proposals; see §14.
+
+- **A row** is the app's icon (32) and its name in full, at the body size
+  plus one step, on one line, cut at the end only if it doesn't fit the
+  panel's width; the second line of §5.5 when it has one. Rows are 48
+  high (56 with a second line), with the theme's list highlight.
+- **Groups by letter:** the first app of each letter carries the letter in
+  a narrow column on the left, the others leave it empty; no full-width
+  heading rows, so the list stays one continuous column. Digits and
+  symbols go under `#`, non-Latin initials under their own letter when
+  the collator gives one, else under `…`.
+- **The alphabet** runs down the right edge of the list, every letter
+  that has apps (`#` first), sized to fit the list's height. Hovering it,
+  the letters near the pointer swell and push out to the left in a wave,
+  the one under the pointer the most, and the list scrolls to that letter
+  while the pointer moves; a click (or a drag along it) keeps that
+  position. With reduced motion (`Theme.motion` 0) the letters don't
+  move, only the one under the pointer is highlighted.
+- **The pins** stay above the list as today's grid of tiles, in a group
+  that scrolls away with the list.
+- The wheel and the touchpad scroll as usual; Page Up/Down move a
+  screen.
 
 ### 5.4 Hiding apps
 
-A tile's menu gets **"Hide from Start"** (key `start.hide`, so it can itself
-be hidden in Settings > Personalization > Context menus). The app leaves
-"All apps" and the pins; it is **still found by search** but placed after
-the visible apps whatever its tier, so hiding never makes an app
-unreachable and still keeps it out of the way. Settings > Start lists the
-hidden apps with "Show" beside each. The list is `start/hidden` in
-`vela-shell.conf`, by desktop id.
+A row's menu gets **"Hide from Start"** (key `start.hide`, so it can itself
+be hidden in Settings > Personalization > Context menus). A hidden app
+**leaves Start entirely**: "All apps", the pins and the search results. It
+comes back from Settings > Start, which lists the hidden apps with "Show"
+beside each. The list is `start/hidden` in `vela-shell.conf`, by desktop
+id.
 
 Hidden is not uninstalled and doesn't touch the `.desktop` file: other
-desktops, and Vela's own taskbar, still see the app.
+desktops and Vela's taskbar (pins, running windows) still see the app, and
+Run (Super+R) still starts its command.
 
 ### 5.5 Two apps with the same name
 
-When two visible apps have the same name after folding (§4.1), each tile
+When two visible apps have the same name after folding (§4.1), each row
 shows a second, dimmed line: the first of these that differs between them:
 
 1. `GenericName=` ("Web Browser" against "Web Browser (Nightly)");
@@ -259,23 +277,24 @@ shows a second, dimmed line: the first of these that differs between them:
 3. the command name.
 
 The same rule replaces today's pin de-duplication by name, which hides
-the second app outright.
+the second app outright; a pinned tile shows the line in its tooltip.
 
 ### 5.6 New apps
 
 An app that appears while the shell runs, or since the last time Start was
-opened, gets a small "New" label on its tile and its letter heading,
-until it is launched or Start has been opened three times since. The
-known ids are kept in `$XDG_STATE_HOME/vela/app-usage` with the usage, so
-the first start after an update doesn't mark every app as new.
+opened, gets a small "New" label at the end of its row (and a dot on its
+letter in the alphabet), until it is launched or Start has been opened
+three times since. The known ids are kept in
+`$XDG_STATE_HOME/vela/app-usage` with the usage, so the first start after
+an update doesn't mark every app as new.
 
 ## 6. Reordering pins
 
 A pinned tile dragged within the pinned grid moves there: the other tiles
 make room as the pointer passes, sliding with the theme's motion, and the
-order is saved on drop (`Shell.moveStartPin(id, index)`). A tile from "All
+order is saved on drop (`Shell.moveStartPin(id, index)`). A row from "All
 apps" dropped among the pins is pinned at that place; a pin dropped on
-"All apps" goes back where it was.
+the list goes back where it was.
 
 The same drag still carries `text/uri-list` for the desktop and the
 taskbar. Inside Start the drag also carries
@@ -320,18 +339,19 @@ as today.
 
 | Key | Effect |
 |---|---|
-| Arrows | Move through tiles, letter headings and result rows; Up from the first row goes to the search field, Down from the last tile to the footer |
+| Arrows | Left/Right/Up/Down through the pinned tiles, Up/Down through the list and the results; Up from the first item goes to the search field, Down from the last row to the footer |
 | Tab / Shift+Tab | Next / previous part: search, pins, All apps (or results), footer shortcuts, Power |
 | Left/Right in the footer | Between the shortcuts and Power |
-| Enter, Space (with no text) | Activate: launch, open, copy, open the alphabet or the Power menu |
+| Enter, Space (with no text) | Activate: launch, open, copy, open the Power menu |
 | Menu key, Shift+F10 | The selected tile's menu, at the tile |
 | Alt+Shift+arrows | Move the selected pin (§6) |
 | Home / End | First / last item of the part |
-| Page Up / Page Down | A screen of All apps |
-| Esc | Close the open overlay (alphabet, Power menu), else Start |
+| Page Up / Page Down | A screen of the list |
+| Alt+letter (with no text) | The first app of that letter (the keyboard's alphabet; typing a letter alone searches) |
+| Esc | Close the Power menu if open, else Start |
 
 In the Power menu the arrows move through the entries, Enter activates,
-Esc goes back to the Power button. Tiles, rows, headings and buttons get
+Esc goes back to the Power button. Tiles, rows, the alphabet's letters and buttons get
 `Accessible.role` and `Accessible.name` (with the second line of §5.5 as
 the description); the selected item takes the accessibility focus, so a
 screen reader follows the selection although the keyboard focus stays in
@@ -341,11 +361,10 @@ the search field.
 
 1. Start button icon (today).
 2. Show pinned apps (today).
-3. All apps: **Grid / List** (§5.3).
-4. **Shortcuts beside Power** (§7.2): the toggles.
-5. **Hidden apps** (§5.4): the list, with "Show".
-6. **Remember which apps I use**, with "Clear" (§4.2).
-7. Style (today).
+3. **Shortcuts beside Power** (§7.2): the toggles.
+4. **Hidden apps** (§5.4): the list, with "Show".
+5. **Remember which apps I use**, with "Clear" (§4.2).
+6. Style (today).
 
 ## 10. Configuration
 
@@ -361,7 +380,6 @@ In `vela.conf` (preferences Settings writes):
 | Key | Values | Default |
 |---|---|---|
 | `start/showPinned` | bool | `true` |
-| `start/allAppsView` | `grid`, `list` | `grid` |
 | `start/shortcuts` | ids among `settings`, `files`, `documents`, `downloads`, `pictures`, `music`, `videos`, `home`, `trash` | `settings, files` |
 | `start/rememberUsage` | bool | `true` |
 
@@ -374,8 +392,8 @@ All in PR #334, one commit per group.
 
 1. **Search** (§4): folding, tiers and command name; usage; the results
    list; Settings pages; windows; calculator and conversions.
-2. **All apps and pins** (§5, §6): headings and alphabet, list view, two
-   lines and tooltips, hiding, same-name lines, "New"; dragging pins.
+2. **All apps and pins** (§5, §6): the list and its alphabet, hiding,
+   same-name lines, "New"; dragging pins.
 3. **Footer and keyboard** (§7, §8, §9): Lock and Hibernate, shortcuts,
    complete keyboard navigation and accessibility, the Settings page.
 
@@ -405,16 +423,18 @@ Unit tests (`shell/tests`):
 - the Settings catalogue: every id is one that `vela-settings --page`
   accepts, every page of Settings is in it;
 - same-name lines (§5.5) and the origin detection;
-- the letter of an app for headings, `#` and non-Latin names.
+- the letter of an app for the list and the alphabet, `#` and non-Latin
+  names.
 
 QML tests (`shell/tests`, Qt Quick Test):
 
 - results groups and their order, Enter on the first row of each kind;
-- the alphabet: dimmed letters, a click scrolls, Esc goes back;
+- the alphabet: only letters with apps, hovering and clicking scroll to
+  the letter, the wave stays still with reduced motion; Alt+letter;
 - dragging a pin within the grid, from All apps, out to the taskbar's drop
   type, and a foreign `text/uri-list` that pins nothing;
 - the keyboard table of §8, row by row, including the Power menu;
-- hiding: the app leaves the grid and the pins, stays last in search,
+- hiding: the app leaves the list, the pins and the search,
   "Show" brings it back.
 
 Headless (`scripts/run-headless.sh` with `vela-input` and `vela-shot`):
@@ -429,11 +449,9 @@ each.
 
 ## 14. Open questions
 
-1. §5: grid with headings and alphabet as the default, list as the only
-   alternative? Or list by default, or categories after all?
-2. §5.4: should hidden apps still be found by search (proposed), or vanish
-   completely?
-3. §5.6: is the "New" label wanted?
-4. §7.2: the default shortcuts (proposed: Settings and Files).
-5. §4.3: windows after apps (proposed), or before when an open window
-   matches more strongly than any app?
+1. §5.3, the list: icon size and row height; the wave on the alphabet;
+   the letter in a column on the left rather than heading rows; the pins
+   staying a grid of tiles above the list.
+2. §4.3, open windows among the results: after the apps, under their
+   app's row, mixed by strength, or replacing the app's action when it
+   is running.
