@@ -9,6 +9,7 @@
 
 #include "appsearch.h"
 #include "desktopexec.h"
+#include "undervalgrind.h"
 
 #include <QElapsedTimer>
 #include <QRandomGenerator>
@@ -33,6 +34,24 @@ Fields fields(const App& app)
     const DesktopExec::Parsed parsed = DesktopExec::split(app.exec);
     return prepare(
         app.name, app.genericName, app.keywords, app.comment, parsed.ok ? commandName(parsed.arguments) : QString());
+}
+
+// Sanitizers, Valgrind and unoptimized builds slow the search tens of times
+// (43 ms per key under ASan and UBSan in CI): there the time is printed,
+// not checked.
+bool instrumented()
+{
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__) || !defined(__OPTIMIZE__)
+    return true;
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer) || __has_feature(memory_sanitizer)
+    return true;
+#else
+    return VELA_UNDER_VALGRIND();
+#endif
+#else
+    return VELA_UNDER_VALGRIND();
+#endif
 }
 
 int tierOf(const App& app, const QString& typed)
@@ -260,6 +279,9 @@ private slots:
         std::sort(perKey.begin(), perKey.end());
         const qint64 p95 = perKey.at(perKey.size() * 95 / 100);
         qInfo("5,000 apps: median %.2f ms, p95 %.2f ms per key", perKey.at(perKey.size() / 2) / 1e6, p95 / 1e6);
+        if (instrumented()) {
+            QSKIP("an instrumented build: the time is not the search's");
+        }
         QVERIFY2(p95 < qint64(40) * 1000 * 1000, "a key takes more than ten times its budget");
     }
 

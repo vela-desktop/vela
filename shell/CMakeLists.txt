@@ -288,7 +288,7 @@ if(VELA_BUILD_TOOLS)
     add_test(NAME shell-executable-file COMMAND vela-executable-file-test)
 
     qt_add_executable(vela-appsearch-test tests/appsearch.cpp src/appsearch.cpp src/appsearch.h src/desktopexec.h)
-    target_include_directories(vela-appsearch-test PRIVATE src)
+    target_include_directories(vela-appsearch-test PRIVATE src ${PROJECT_SOURCE_DIR}/common/tests)
     target_compile_options(vela-appsearch-test PRIVATE -Wall -Wextra)
     target_link_libraries(vela-appsearch-test PRIVATE Qt6::Core Qt6::Test)
     add_test(NAME shell-appsearch COMMAND vela-appsearch-test)
