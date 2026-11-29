@@ -308,7 +308,7 @@ issue creation or account login belongs in this workflow.
 | Connected displays | The kernel's connectors now: state, sizes and each monitor's make, product code, year and name from its EDID. The serial number is never read. Not the incident's connectors when they changed since. | Recommended for display problems. |
 | Audio | `wpctl status`: PipeWire's devices, defaults and the apps playing sound; the PipeWire, WirePlumber and pipewire-pulse journal for the incident window. No media titles. | Recommended for audio and screen sharing. |
 | Bluetooth | The adapter (`bluetoothctl show`), paired devices (`bluetoothctl devices`), `rfkill list` and the bluetooth.service journal. Device names can include people's names; hardware addresses become `<mac-N>` tokens. | Recommended for Bluetooth problems. |
-| Screen sharing | From the live instance's `watch capture`: each capturing client's binary, app ID and portal flag, and its targets' type, name, make and model, never window titles or IDs. The installed portals, their `*portals.conf` files and the portal's journal. | Recommended for screen sharing. |
+| Screen sharing | From the live instance's `watch capture`: each capturing client's binary, app ID and portal flag, and its targets' type, name, make and model, never window titles or IDs. The installed portals, every `*portals.conf` the portal reads (the user's, `$XDG_CONFIG_DIRS` or `/etc/xdg`, `/etc` and the shipped ones, each named apart) and the portal's journal. | Recommended for screen sharing. |
 | Updates | vela-update's `check.json`, `install.json` and `run.json` from `$XDG_STATE_HOME/vela-update`. | Recommended for installation/update problems. |
 | Crash stack traces | `coredumpctl info` for the last five Vela crashes of the incident's boot and window, keeping only PID, TID, signal, time, executable, boot ID, package and the stack trace: never the command line, cgroup, units, host name, machine ID or storage path. | Excluded by default; separate consent in both frontends. |
 | Core dump and derived debugging output | Selected process memory and explicitly requested backtrace data. Can reveal the exact crash location, but may expose application data. | Excluded by default; separate consent. Only as an attachment. |
@@ -529,6 +529,7 @@ vela-report-<timestamp>-<report-id>.zip
   config/
     vela.conf
     outputs.conf
+    portals-<user|admin|etc|system>-<name>
   samples/
     resources.jsonl
   crashes/

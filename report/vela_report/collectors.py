@@ -813,8 +813,7 @@ class Collector:
             results.append(Result("collected"))
         else:
             results.append(Result("unavailable", reason="No desktop portals are installed."))
-        for directory, prefix in ((portals, "system"), (self.environment.xdg("XDG_CONFIG_HOME", ".config")
-                                                         / "xdg-desktop-portal", "user")):
+        for directory, prefix in self.portal_config_dirs(portals):
             for conf in sorted(directory.glob("*portals.conf")) if directory.is_dir() else []:
                 results.append(self.file("screen_sharing", conf, f"config/portals-{prefix}-{conf.name}"))
         results.append(self.journal_file("screen_sharing", "logs/portal-journal.txt",
@@ -822,13 +821,39 @@ class Collector:
                                           "--output=short-iso-precise", "-u", "xdg-desktop-portal.service"]))
         return combine(results, "Some screen sharing sources are unavailable.")
 
+    def portal_config_dirs(self, shipped):
+        """Every place xdg-desktop-portal reads portals.conf from, each named apart.
+
+        Its search order: the user's, $XDG_CONFIG_DIRS (/etc/xdg), /etc, then
+        the shipped one. An administrator's override can be what picks the
+        backend that fails, so it is collected too."""
+        env = self.environment
+        dirs = [(env.xdg("XDG_CONFIG_HOME", ".config") / "xdg-desktop-portal", "user")]
+        config_dirs = [d for d in env.env.get("XDG_CONFIG_DIRS", "").split(":") if d.startswith("/")]
+        for index, base in enumerate(config_dirs or [str(env.etc / "xdg")]):
+            dirs.append((Path(base) / "xdg-desktop-portal", "admin" if index == 0 else f"admin{index + 1}"))
+        dirs += [(env.etc / "xdg-desktop-portal", "etc"), (shipped, "system")]
+        seen, unique = set(), []
+        for directory, prefix in dirs:
+            if directory not in seen:
+                seen.add(directory)
+                unique.append((directory, prefix))
+        return unique
+
     def updates(self):
         state = self.environment.xdg("XDG_STATE_HOME", ".local/state") / "vela-update"
         results = [self.file("updates", state / name, "updates/" + name)
                    for name in ("check.json", "install.json", "run.json")]
-        if all(r.status == "unavailable" for r in results):
+        # A file never written is ordinary (a check without an install);
+        # one that couldn't be read completely is not.
+        present = [r for r in results if r.status != "unavailable"]
+        if not present:
             return Result("unavailable", reason="No update was checked or installed with this account.")
-        return Result("collected") if any(r.status == "collected" for r in results) else results[0]
+        if all(r.status == "collected" for r in present):
+            return Result("collected")
+        if any(r.status == "collected" for r in present):
+            return Result("partial", reason="Some update state files could not be read completely.")
+        return next(r for r in present if r.status != "collected")
 
     def resources(self, progress):
         identities = self.report.context.get("processes", [])

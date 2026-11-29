@@ -507,6 +507,38 @@ class ReportingTests(unittest.TestCase):
         self.assertIn("vela.portal", report.preview("system/portals.json"))
         self.assertIn("default=vela;gtk", report.preview("config/portals-system-vela-portals.conf"))
 
+    def test_administrator_portal_overrides_are_collected_apart(self):
+        share = self.root / "share"
+        (share / "xdg-desktop-portal").mkdir(parents=True)
+        (share / "xdg-desktop-portal" / "portals.conf").write_text("[preferred]\ndefault=vela\n")
+        (self.etc / "xdg" / "xdg-desktop-portal").mkdir(parents=True)
+        (self.etc / "xdg" / "xdg-desktop-portal" / "portals.conf").write_text("[preferred]\ndefault=gnome\n")
+        (self.etc / "xdg-desktop-portal").mkdir()
+        (self.etc / "xdg-desktop-portal" / "portals.conf").write_text("[preferred]\ndefault=kde\n")
+        user = self.home / ".config" / "xdg-desktop-portal"
+        user.mkdir(parents=True)
+        (user / "portals.conf").write_text("[preferred]\ndefault=wlr\n")
+        report = Report(dataclasses.replace(self.environment, share=share))
+        self.addCleanup(report.close)
+        report.context = {"boot": "auto"}
+        Collector(report, lambda *a, **k: Result("collected", "")).screen_sharing()
+        for name, backend in (("system", "vela"), ("admin", "gnome"), ("etc", "kde"), ("user", "wlr")):
+            self.assertIn(f"default={backend}", report.preview(f"config/portals-{name}-portals.conf"))
+        # $XDG_CONFIG_DIRS replaces /etc/xdg, each of its entries named apart.
+        first, second = self.root / "cfg1", self.root / "cfg2"
+        for base, backend in ((first, "one"), (second, "two")):
+            (base / "xdg-desktop-portal").mkdir(parents=True)
+            (base / "xdg-desktop-portal" / "portals.conf").write_text(f"[preferred]\ndefault={backend}\n")
+        report = Report(dataclasses.replace(self.environment, share=share, env={
+            **self.environment.env, "XDG_CONFIG_DIRS": f"{first}:{second}"}))
+        self.addCleanup(report.close)
+        report.context = {"boot": "auto"}
+        Collector(report, lambda *a, **k: Result("collected", "")).screen_sharing()
+        self.assertIn("default=one", report.preview("config/portals-admin-portals.conf"))
+        self.assertIn("default=two", report.preview("config/portals-admin2-portals.conf"))
+        self.assertNotIn("default=gnome", "".join(report.preview(name) for name in report.artifacts
+                                                    if name.startswith("config/portals-")))
+
     def test_no_desktop_portals_is_said_not_collected(self):
         share = self.root / "share-without-portals"
         share.mkdir()
@@ -526,6 +558,18 @@ class ReportingTests(unittest.TestCase):
         empty = Report(dataclasses.replace(self.environment, home=self.root / "nobody"))
         self.addCleanup(empty.close)
         self.assertEqual(Collector(empty).updates().status, "unavailable")
+
+    def test_an_unreadable_update_state_file_makes_the_updates_partial(self):
+        state = self.home / ".local" / "state" / "vela-update"
+        state.mkdir(parents=True)
+        (state / "check.json").write_text('{"status": "ok"}\n')
+        (state / "install.json").mkdir()  # not a regular file: failed, not absent
+        result = Collector(self.report).updates()
+        self.assertEqual(result.status, "partial")
+        self.assertIn("could not be read", result.reason)
+        (state / "install.json").rmdir()
+        (state / "install.json").write_text('{"status": "ok"}\n')
+        self.assertEqual(Collector(self.report).updates().status, "collected")
 
     def test_backtraces_keep_the_stack_and_drop_what_identifies_the_machine(self):
         info = ("           PID: 4242 (vela-shell)\n"
@@ -1098,6 +1142,32 @@ class ReportingTests(unittest.TestCase):
             self.assertEqual(defaults.pop(), expected)
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
             cli.main(["--cli", "--log", "/state/vela.log", "--no-log"])
+
+    def test_screen_sharing_alone_still_offers_the_live_instance(self):
+        info = {"logs": [], "sockets": ["/run/vela/command"], "processes": [], "vendor_available": False}
+        prompts = []
+
+        def choice(prompt, choices, default=0):
+            prompts.append(prompt)
+            if prompt.startswith("Select the live Vela instance"):
+                raise KeyboardInterrupt
+            return default
+
+        def answer(prompt=""):
+            # Defaults for questions and the unknown incident time, text for the rest.
+            return "" if "(yes/no)" in prompt or "Incident time" in prompt else "."
+
+        options = argparse.Namespace(description_file=None, state_dir=None, log=None, incident_time=None,
+                                     boot="auto", duration=60, output=None, title="Capture fails",
+                                     category="Screen sharing")
+        with patch("vela_report.cli.Report", return_value=self.report), \
+                patch("vela_report.cli.discover", return_value=info), \
+                patch("vela_report.cli.recommended", return_value={"screen_sharing"}), \
+                patch("vela_report.cli.choose", side_effect=choice), \
+                patch("builtins.input", side_effect=answer), \
+                contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(cli.interactive(options, {}), 130)
+        self.assertTrue(prompts[-1].startswith("Select the live Vela instance"))
 
     def test_terminal_previews_escape_control_sequences(self):
         self.assertEqual(cli.display("\x1b[2Jerror=24\x00"), "[0x1b][2Jerror=24[0x00]")
