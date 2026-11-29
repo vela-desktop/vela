@@ -17,9 +17,9 @@
 
 namespace {
 
-const QString service = QStringLiteral("org.freedesktop.login1");
-const QString path = QStringLiteral("/org/freedesktop/login1");
-const QString manager = QStringLiteral("org.freedesktop.login1.Manager");
+constexpr QLatin1StringView service("org.freedesktop.login1");
+constexpr QLatin1StringView path("/org/freedesktop/login1");
+constexpr QLatin1StringView manager("org.freedesktop.login1.Manager");
 
 // logind's default InhibitDelayMaxSec.
 constexpr int defaultLimitMs = 5000;

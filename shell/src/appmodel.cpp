@@ -625,29 +625,32 @@ void AppModel::updateSecondLines()
     }
     // The first of these that tells them all apart; the desktop id always
     // does.
-    using Field = QString (*)(const Entry&);
-    static const Field fields[] = {
-        [](const Entry& e) { return e.genericName; },
-        [](const Entry& e) { return e.origin; },
-        [](const Entry& e) { return e.search.command; },
+    constexpr int idField = 3;
+    const auto field = [](const Entry& e, int which) -> const QString& {
+        switch (which) {
+        case 0: return e.genericName;
+        case 1: return e.origin;
+        case 2: return e.search.command;
+        default: return e.id;
+        }
     };
     for (const QList<int>& same : std::as_const(byName)) {
         if (same.size() < 2) {
             continue;
         }
-        Field chosen = [](const Entry& e) { return e.id; };
-        for (const Field field : fields) {
+        int chosen = idField;
+        for (int which = 0; which < idField; ++which) {
             QSet<QString> values;
             for (const int i : same) {
-                values.insert(field(m_all.at(i)));
+                values.insert(field(m_all.at(i), which));
             }
             if (values.size() == same.size()) {
-                chosen = field;
+                chosen = which;
                 break;
             }
         }
         for (const int i : same) {
-            m_all[i].secondLine = chosen(m_all.at(i));
+            m_all[i].secondLine = field(m_all.at(i), chosen);
         }
     }
 }
@@ -694,8 +697,8 @@ QVariantList AppModel::letters() const
     }
     struct Letter {
         QString letter;
-        int row;
-        bool isNew;
+        int row = 0;
+        bool isNew = false;
     };
     QList<Letter> letters;
     for (int row = 0; row < m_visible.size(); ++row) {

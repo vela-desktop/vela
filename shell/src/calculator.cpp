@@ -119,7 +119,7 @@ const Unit units[] = {
 
 // The table's words, split once.
 struct UnitWords {
-    const Unit* unit;
+    const Unit* unit = nullptr;
     QStringList symbols;
     QStringList names;
 };
@@ -564,7 +564,8 @@ QStringList connectors()
     //: The words that may join two units in Start's search ("5 km in mi"),
     //: separated by |. English's "in" and "to" always work too.
     const QString local = QCoreApplication::translate("Calculator", "in|to");
-    for (const QString& word : local.split(u'|', Qt::SkipEmptyParts)) {
+    const QStringList localWords = local.split(u'|', Qt::SkipEmptyParts);
+    for (const QString& word : localWords) {
         if (!words.contains(word.trimmed(), Qt::CaseInsensitive)) {
             words.append(word.trimmed());
         }

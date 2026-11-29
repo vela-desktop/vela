@@ -80,7 +80,7 @@ private slots:
         const auto pick = [&] {
             QList<int> keys(60);
             std::iota(keys.begin(), keys.end(), 0);
-            std::shuffle(keys.begin(), keys.end(), random);
+            std::shuffle(keys.begin(), keys.end(), random); // NOSONAR(cpp:S2245)
             keys.resize(random.bounded(61));
             if (random.bounded(2)) {
                 std::sort(keys.begin(), keys.end()); // in order, like a search narrowing

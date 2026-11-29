@@ -29,9 +29,9 @@
 
 namespace {
 
-const QString service = QStringLiteral("org.freedesktop.login1");
-const QString path = QStringLiteral("/org/freedesktop/login1");
-const QString managerInterface = QStringLiteral("org.freedesktop.login1.Manager");
+constexpr QLatin1StringView service("org.freedesktop.login1");
+constexpr QLatin1StringView path("/org/freedesktop/login1");
+constexpr QLatin1StringView managerInterface("org.freedesktop.login1.Manager");
 
 } // namespace
 
@@ -40,7 +40,7 @@ const QString managerInterface = QStringLiteral("org.freedesktop.login1.Manager"
 class FakeLogind : public QObject {
     Q_OBJECT
     Q_CLASSINFO("D-Bus Interface", "org.freedesktop.login1.Manager")
-    Q_PROPERTY(qulonglong InhibitDelayMaxUSec READ inhibitDelayMaxUSec)
+    Q_PROPERTY(qulonglong InhibitDelayMaxUSec READ inhibitDelayMaxUSec CONSTANT)
 
 public:
     QString canSuspend = QStringLiteral("yes");

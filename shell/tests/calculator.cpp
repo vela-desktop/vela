@@ -18,10 +18,19 @@ using Calculator::evaluate;
 
 namespace {
 
-const QLocale english(QLocale::English, QLocale::UnitedStates);
-const QLocale italian(QLocale::Italian, QLocale::Italy);
+const QLocale& english()
+{
+    static const QLocale locale(QLocale::English, QLocale::UnitedStates);
+    return locale;
+}
 
-QString answer(const QString& query, const QLocale& locale = english)
+const QLocale& italian()
+{
+    static const QLocale locale(QLocale::Italian, QLocale::Italy);
+    return locale;
+}
+
+QString answer(const QString& query, const QLocale& locale = english())
 {
     const std::optional<Calculator::Answer> a = evaluate(query, locale);
     return a ? a->text : QStringLiteral("<none>");
@@ -71,12 +80,12 @@ private slots:
     // The locale's decimal separator, "." always too; never thousands.
     void locales()
     {
-        QCOMPARE(answer(QStringLiteral("1,5+2"), italian), QStringLiteral("3,5"));
-        QCOMPARE(answer(QStringLiteral("1.5+2"), italian), QStringLiteral("3,5"));
-        QCOMPARE(answer(QStringLiteral("1.000+1"), italian), QStringLiteral("2"));
-        QCOMPARE(answer(QStringLiteral("1,5+2"), english), QStringLiteral("<none>"));
-        QCOMPARE(answer(QStringLiteral("1000*1000"), english), QStringLiteral("1000000")); // no grouping
-        QCOMPARE(answer(QStringLiteral("5 km in mi"), italian), QStringLiteral("3,10685596119 mi"));
+        QCOMPARE(answer(QStringLiteral("1,5+2"), italian()), QStringLiteral("3,5"));
+        QCOMPARE(answer(QStringLiteral("1.5+2"), italian()), QStringLiteral("3,5"));
+        QCOMPARE(answer(QStringLiteral("1.000+1"), italian()), QStringLiteral("2"));
+        QCOMPARE(answer(QStringLiteral("1,5+2"), english()), QStringLiteral("<none>"));
+        QCOMPARE(answer(QStringLiteral("1000*1000"), english()), QStringLiteral("1000000")); // no grouping
+        QCOMPARE(answer(QStringLiteral("5 km in mi"), italian()), QStringLiteral("3,10685596119 mi"));
     }
 
     void nothing_data()
@@ -162,12 +171,12 @@ private slots:
 
     void expression()
     {
-        const std::optional<Calculator::Answer> a = evaluate(QStringLiteral("  12 *  7 "), english);
+        const std::optional<Calculator::Answer> a = evaluate(QStringLiteral("  12 *  7 "), english());
         QVERIFY(a);
         QCOMPARE(a->expression, QStringLiteral("12 * 7"));
         QCOMPARE(a->number, QStringLiteral("84"));
         QCOMPARE(a->value, 84.0);
-        const std::optional<Calculator::Answer> c = evaluate(QStringLiteral("0 °C in °F"), english);
+        const std::optional<Calculator::Answer> c = evaluate(QStringLiteral("0 °C in °F"), english());
         QVERIFY(c);
         QCOMPARE(c->number, QStringLiteral("32"));
         QCOMPARE(c->expression, QStringLiteral("0 °C in °F"));
@@ -186,8 +195,8 @@ private slots:
         while (longest.size() + 2 <= Calculator::maxLength) {
             longest += QStringLiteral("+1");
         }
-        QVERIFY(evaluate(longest, english));
-        QVERIFY(!evaluate(longest + QStringLiteral("+1"), english));
+        QVERIFY(evaluate(longest, english()));
+        QVERIFY(!evaluate(longest + QStringLiteral("+1"), english()));
         QVERIFY(!Calculator::looksLikeCalculation(longest + QStringLiteral("+1")));
     }
 
@@ -213,7 +222,7 @@ private slots:
             for (int j = 0; j < length; ++j) {
                 text.append(alphabet.at(int(random.bounded(qsizetype(alphabet.size())))));
             }
-            for (const QLocale& locale : { english, italian }) {
+            for (const QLocale& locale : { english(), italian() }) {
                 if (const std::optional<Calculator::Answer> a = evaluate(text, locale)) {
                     QVERIFY2(std::isfinite(a->value), qPrintable(text));
                     QVERIFY2(!a->text.isEmpty(), qPrintable(text));

@@ -24,7 +24,8 @@ private slots:
         const QDir dir(QStringLiteral(SETTINGS_PAGES_DIR));
         QVERIFY(dir.exists());
         QSet<QString> files;
-        for (const QString& file : dir.entryList({ QStringLiteral("*Page.qml") }, QDir::Files)) {
+        const QStringList pageFiles = dir.entryList({ QStringLiteral("*Page.qml") }, QDir::Files);
+        for (const QString& file : pageFiles) {
             files.insert(file);
         }
         QSet<QString> listed;
@@ -52,8 +53,7 @@ private slots:
         QSet<QString> searched;
         for (const SettingsCatalog::Entry& entry : SettingsCatalog::entries()) {
             const SettingsCatalog::Page* page = SettingsCatalog::page(QLatin1StringView(entry.page));
-            QVERIFY2(page, entry.page);
-            QVERIFY2(page->searchable, entry.page);
+            QVERIFY2(page && page->searchable, entry.page);
             QVERIFY2(*entry.text, entry.page);
             searched.insert(QString::fromLatin1(entry.page));
         }
