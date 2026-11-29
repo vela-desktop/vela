@@ -60,6 +60,9 @@ class Config : public QObject {
     Q_PROPERTY(int startIconRevision READ startIconRevision NOTIFY startChanged)
     // The apps pinned to Start, above all apps (start/showPinned).
     Q_PROPERTY(bool startPinned READ startPinned NOTIFY startChanged)
+    // start/hidden: the apps "Hide from Start" took out of Start
+    // (docs/start-menu.md §5.4), by desktop id.
+    Q_PROPERTY(QStringList startHidden READ startHidden NOTIFY startHiddenChanged)
     // Clipboard history (Win+V).
     Q_PROPERTY(bool clipboardHistory READ clipboardHistory NOTIFY clipboardChanged)
     // "Choose your mode": "dark" or "light", for the shell (taskbar, menus,
@@ -81,6 +84,9 @@ public:
     QStringList taskbarTrayShown() const { return m_taskbarTrayShown; }
     // Saves taskbar/trayShown; taskbarChanged follows once written.
     Q_INVOKABLE bool setTaskbarTrayShown(const QStringList& keys);
+    // Hides an app from Start, or shows it again; false if it couldn't be
+    // saved.
+    Q_INVOKABLE bool setStartHidden(const QString& desktopId, bool hidden);
     bool taskbarAttention() const { return m_taskbarAttention; }
     bool taskbarBadges() const { return m_taskbarBadges; }
     bool taskbarProgress() const { return m_taskbarProgress; }
@@ -94,6 +100,7 @@ public:
     bool rememberAppUsage() const { return m_rememberAppUsage; }
     qint64 appUsageClearedAt() const { return m_appUsageClearedAt; }
     bool startPinned() const { return m_startPinned; }
+    QStringList startHidden() const { return m_startHidden; }
     QString startIconSource() const { return m_startIconSource; }
     int startIconRevision() const { return m_startIconRevision; }
     bool clockDate() const { return m_clockDate; }
@@ -131,6 +138,7 @@ signals:
     void themeChanged();
     void clipboardChanged();
     void appUsageChanged();
+    void startHiddenChanged();
     void startChanged();
     void clockChanged();
     void desktopIconsChanged(bool shown);
@@ -162,6 +170,7 @@ private:
     bool m_rememberAppUsage = true;
     qint64 m_appUsageClearedAt = 0;
     bool m_startPinned = true;
+    QStringList m_startHidden;
     QString m_startIconSource;
     int m_startIconRevision = 0;
     // The picture chosen for Start, watched: deleted, the sail; changed, reloaded.

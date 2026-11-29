@@ -1,0 +1,250 @@
+// SPDX-FileCopyrightText: 2026 Brando Giuffrida
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// Tests of what Start's "All apps" asks of AppModel (docs/start-menu.md §5):
+// the letter of each app and the alphabet, apps hidden from Start, the line
+// that tells two apps of the same name apart, and the "New" labels.
+//
+//   ctest --test-dir build -R appmodel-start
+
+#include "appmodel.h"
+#include "knownapps.h"
+
+#include <QAbstractItemModelTester>
+#include <QCoreApplication>
+#include <QDir>
+#include <QFile>
+#include <QSignalSpy>
+#include <QTemporaryDir>
+#include <QTest>
+
+namespace {
+
+QString applications()
+{
+    return qEnvironmentVariable("XDG_DATA_HOME") + QStringLiteral("/applications");
+}
+
+bool install(const QString& id, const QByteArray& name, const QByteArray& extra = {})
+{
+    QDir().mkpath(applications());
+    QFile file(applications() + u'/' + id);
+    const QByteArray text = "[Desktop Entry]\nType=Application\nName=" + name + "\n" + extra
+        + (extra.contains("Exec=") ? "" : "Exec=true\n");
+    return file.open(QIODevice::WriteOnly | QIODevice::Truncate) && file.write(text) == text.size();
+}
+
+QStringList column(const AppModel& apps, int role)
+{
+    QStringList out;
+    for (int r = 0; r < apps.rowCount(); ++r) {
+        out.append(apps.index(r).data(role).toString());
+    }
+    return out;
+}
+
+QStringList names(const AppModel& apps)
+{
+    return column(apps, AppModel::NameRole);
+}
+
+} // namespace
+
+class AppModelStartTest : public QObject {
+    Q_OBJECT
+
+private slots:
+    void init() { QDir(applications()).removeRecursively(); }
+
+    void letterOf_data()
+    {
+        QTest::addColumn<QString>("name");
+        QTest::addColumn<QString>("letter");
+        QTest::newRow("latin") << "firefox" << "F";
+        QTest::newRow("accent") << "Éclair" << "E";
+        QTest::newRow("digit") << "7-Zip" << "#";
+        QTest::newRow("punctuation first") << "[Beta] Tool" << "B";
+        QTest::newRow("only symbols") << "+++" << "#";
+        QTest::newRow("cyrillic") << "жук" << "Ж";
+        QTest::newRow("greek") << "άλφα" << "Α";
+        QTest::newRow("chinese") << "微信" << "…";
+        QTest::newRow("arabic, right to left") << "متصفح" << "…";
+        QTest::newRow("hebrew, right to left") << "דפדפן" << "…";
+        QTest::newRow("empty") << "" << "#";
+        QTest::newRow("spaces") << "  kate" << "K";
+    }
+
+    void letterOf()
+    {
+        QFETCH(QString, name);
+        QFETCH(QString, letter);
+        QCOMPARE(AppModel::letterOf(name), letter);
+    }
+
+    void origin()
+    {
+        QCOMPARE(
+            AppModel::originOf("/var/lib/flatpak/exports/share/applications/org.gimp.GIMP.desktop", {}, false, false),
+            QStringLiteral("Flatpak"));
+        QCOMPARE(AppModel::originOf("/x.desktop", { "/usr/bin/flatpak", "run", "org.gimp.GIMP" }, false, false),
+            QStringLiteral("Flatpak"));
+        QCOMPARE(AppModel::originOf("/x.desktop", { "gimp" }, true, false), QStringLiteral("Flatpak"));
+        QCOMPARE(AppModel::originOf("/var/lib/snapd/desktop/applications/vlc_vlc.desktop", {}, false, false),
+            QStringLiteral("Snap"));
+        QCOMPARE(AppModel::originOf("/x.desktop", { "/snap/bin/vlc" }, false, false), QStringLiteral("Snap"));
+        QCOMPARE(AppModel::originOf("/x.desktop", { "/opt/Cursor-0.42.AppImage" }, false, false),
+            QStringLiteral("AppImage"));
+        QCOMPARE(AppModel::originOf("/x.desktop", { "chromium", "--app=https://example.org" }, false, false),
+            QStringLiteral("Web app"));
+        QCOMPARE(AppModel::originOf("/usr/share/applications/gimp.desktop", { "gimp" }, false, false), QString());
+    }
+
+    // §5.3: each row's letter, shown on the first of its group; the
+    // alphabet lists the letters with their first row.
+    void lettersAndAlphabet()
+    {
+        QVERIFY(install("7zip.desktop", "7-Zip"));
+        QVERIFY(install("ark.desktop", "Ark"));
+        QVERIFY(install("alacritty.desktop", "Alacritty"));
+        QVERIFY(install("eclair.desktop", "Éclair"));
+        QVERIFY(install("emacs.desktop", "Emacs"));
+        QVERIFY(install("kate.desktop", "Kate"));
+        AppModel apps;
+        apps.reload();
+        QAbstractItemModelTester tester(&apps, QAbstractItemModelTester::FailureReportingMode::QtTest);
+        QCOMPARE(names(apps), (QStringList { "7-Zip", "Alacritty", "Ark", "Éclair", "Emacs", "Kate" }));
+        QCOMPARE(column(apps, AppModel::LetterRole), (QStringList { "#", "A", "A", "E", "E", "K" }));
+        QCOMPARE(column(apps, AppModel::FirstOfLetterRole),
+            (QStringList { "true", "true", "false", "true", "false", "true" }));
+        QVariantList letters = apps.letters();
+        QCOMPARE(letters.size(), 4);
+        QCOMPARE(letters.at(1).toMap().value("letter").toString(), QStringLiteral("A"));
+        QCOMPARE(letters.at(1).toMap().value("row").toInt(), 1);
+        QCOMPARE(letters.at(2).toMap().value("row").toInt(), 3);
+        QCOMPARE(apps.rowForLetter(QStringLiteral("E")), 3);
+        QCOMPARE(apps.rowForLetter(QStringLiteral("Z")), -1);
+        // While searching there is no alphabet.
+        apps.setQuery(QStringLiteral("a"));
+        QVERIFY(apps.letters().isEmpty());
+        QCOMPARE(apps.rowForLetter(QStringLiteral("A")), -1);
+    }
+
+    // §5.4: a hidden app leaves All apps and the search, not the catalogue;
+    // the letters follow.
+    void hidden()
+    {
+        QVERIFY(install("avahi-discover.desktop", "Avahi Zeroconf Browser"));
+        QVERIFY(install("ark.desktop", "Ark"));
+        QVERIFY(install("kate.desktop", "Kate"));
+        AppModel apps;
+        apps.reload();
+        QAbstractItemModelTester tester(&apps, QAbstractItemModelTester::FailureReportingMode::QtTest);
+        QSignalSpy letters(&apps, &AppModel::lettersChanged);
+        QSignalSpy resets(&apps, &QAbstractItemModel::modelReset);
+        apps.setHidden({ QStringLiteral("ark.desktop") });
+        QCOMPARE(names(apps), (QStringList { "Avahi Zeroconf Browser", "Kate" }));
+        QVERIFY(apps.isHidden(QStringLiteral("ark.desktop")));
+        QCOMPARE(column(apps, AppModel::FirstOfLetterRole), (QStringList { "true", "true" }));
+        QVERIFY(letters.count() >= 1);
+        apps.setQuery(QStringLiteral("ark"));
+        QCOMPARE(apps.rowCount(), 0); // not found either
+        QVERIFY(!apps.entry(QStringLiteral("ark.desktop")).isEmpty()); // still in the catalogue
+        apps.setQuery({});
+        apps.setHidden({ QStringLiteral("avahi-discover.desktop") });
+        QCOMPARE(names(apps), (QStringList { "Ark", "Kate" }));
+        QCOMPARE(column(apps, AppModel::FirstOfLetterRole), (QStringList { "true", "true" }));
+        apps.setHidden({});
+        QCOMPARE(apps.rowCount(), 3);
+        QCOMPARE(column(apps, AppModel::FirstOfLetterRole), (QStringList { "true", "false", "true" }));
+        QCOMPARE(resets.count(), 0);
+    }
+
+    // §5.5: the first of generic name, origin, command, id that tells them
+    // apart; nothing for a name nobody else has, or when the other is hidden.
+    void secondLines()
+    {
+        QVERIFY(install("firefox.desktop", "Firefox", "GenericName=Web Browser\nExec=firefox\n"));
+        QVERIFY(
+            install("firefox-nightly.desktop", "Firefox", "GenericName=Web Browser (Nightly)\nExec=firefox-nightly\n"));
+        QVERIFY(install("gimp.desktop", "GIMP", "Exec=gimp\n"));
+        QVERIFY(install("org.gimp.GIMP.desktop", "GIMP", "Exec=flatpak run org.gimp.GIMP\n"));
+        QVERIFY(install("code.desktop", "Code", "Exec=code\n"));
+        QVERIFY(install("code-oss.desktop", "Code", "Exec=code-oss\n"));
+        QVERIFY(install("a-same.desktop", "Same", "Exec=same\n"));
+        QVERIFY(install("b-same.desktop", "Same", "Exec=same\n"));
+        QVERIFY(install("kate.desktop", "Kate"));
+        AppModel apps;
+        apps.reload();
+        QHash<QString, QString> line;
+        for (int r = 0; r < apps.rowCount(); ++r) {
+            line.insert(apps.index(r).data(AppModel::IdRole).toString(),
+                apps.index(r).data(AppModel::SecondLineRole).toString());
+        }
+        QCOMPARE(line.value("firefox.desktop"), QStringLiteral("Web Browser"));
+        QCOMPARE(line.value("firefox-nightly.desktop"), QStringLiteral("Web Browser (Nightly)"));
+        QCOMPARE(line.value("org.gimp.GIMP.desktop"), QStringLiteral("Flatpak"));
+        QCOMPARE(line.value("gimp.desktop"), QString()); // the system package says nothing
+        QCOMPARE(line.value("code.desktop"), QStringLiteral("code"));
+        QCOMPARE(line.value("code-oss.desktop"), QStringLiteral("code-oss"));
+        QCOMPARE(line.value("a-same.desktop"), QStringLiteral("a-same.desktop"));
+        QCOMPARE(line.value("b-same.desktop"), QStringLiteral("b-same.desktop"));
+        QCOMPARE(line.value("kate.desktop"), QString());
+        QCOMPARE(apps.entry(QStringLiteral("firefox.desktop")).value("secondLine").toString(),
+            QStringLiteral("Web Browser"));
+        // Its twin hidden: nothing to tell apart.
+        QSignalSpy changed(&apps, &QAbstractItemModel::dataChanged);
+        apps.setHidden({ QStringLiteral("firefox-nightly.desktop") });
+        QVERIFY(changed.count() >= 1);
+        QCOMPARE(apps.entry(QStringLiteral("firefox.desktop")).value("secondLine").toString(), QString());
+    }
+
+    // §5.6: an app that appears is new until launched or Start has been
+    // opened three times; nothing is new the very first time.
+    void newApps()
+    {
+        QTemporaryDir state;
+        QVERIFY(install("kate.desktop", "Kate"));
+        KnownApps known(state.filePath(QStringLiteral("known-apps")));
+        AppModel apps;
+        apps.setKnownApps(&known);
+        apps.reload();
+        QCOMPARE(column(apps, AppModel::NewRole), (QStringList { "false" }));
+
+        QVERIFY(install("gimp.desktop", "GIMP"));
+        QVERIFY(install("zed.desktop", "Zed"));
+        apps.reload();
+        QCOMPARE(names(apps), (QStringList { "GIMP", "Kate", "Zed" }));
+        QCOMPARE(column(apps, AppModel::NewRole), (QStringList { "true", "false", "true" }));
+        const QVariantList letters = apps.letters();
+        QCOMPARE(letters.at(0).toMap().value("isNew").toBool(), true);
+        QCOMPARE(letters.at(1).toMap().value("isNew").toBool(), false);
+
+        // Launched: no longer new.
+        QSignalSpy changed(&apps, &QAbstractItemModel::dataChanged);
+        QVERIFY(apps.launchId(QStringLiteral("zed.desktop")));
+        QCOMPARE(column(apps, AppModel::NewRole), (QStringList { "true", "false", "false" }));
+        QVERIFY(changed.count() >= 1);
+        // Start opened three times.
+        apps.startOpened();
+        apps.startOpened();
+        QCOMPARE(column(apps, AppModel::NewRole), (QStringList { "true", "false", "false" }));
+        apps.startOpened();
+        QCOMPARE(column(apps, AppModel::NewRole), (QStringList { "false", "false", "false" }));
+    }
+};
+
+int main(int argc, char* argv[])
+{
+    QTemporaryDir sandbox;
+    if (!sandbox.isValid()) {
+        return 1;
+    }
+    qputenv("XDG_DATA_HOME", QFile::encodeName(sandbox.filePath(QStringLiteral("user"))));
+    qputenv("XDG_DATA_DIRS", QFile::encodeName(sandbox.filePath(QStringLiteral("system"))));
+    QLocale::setDefault(QLocale(QLocale::English, QLocale::UnitedStates));
+    QCoreApplication app(argc, argv);
+    AppModelStartTest test;
+    return QTest::qExec(&test, argc, argv);
+}
+
+#include "appmodel_start.moc"

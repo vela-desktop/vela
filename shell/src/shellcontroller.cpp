@@ -611,6 +611,21 @@ void ShellController::moveStartPinToFront(const QString& id)
     }
 }
 
+void ShellController::moveStartPin(const QString& id, const QString& beforeId)
+{
+    if (id.isEmpty() || id == beforeId) {
+        return;
+    }
+    QStringList pins = m_startPins;
+    pins.removeAll(id);
+    const qsizetype at = beforeId.isEmpty() ? -1 : pins.indexOf(beforeId);
+    pins.insert(at < 0 ? pins.size() : at, id);
+    if (pins != m_startPins) {
+        m_startPins = pins;
+        saveStartPins();
+    }
+}
+
 void ShellController::windowAction(const QString& window, const QString& action)
 {
     sendToCompositor("window " + window.toLatin1() + ' ' + action.toLatin1());

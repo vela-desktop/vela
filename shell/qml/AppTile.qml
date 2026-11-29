@@ -14,13 +14,25 @@ Item {
     required property string comment
     property bool current: false
     property url launcherUrl
+    // A pinned tile: its desktop id, for reordering by dragging inside Start
+    // (docs/start-menu.md §6); what tells it from a pin of the same name
+    // (§5.5), under the name.
+    property string pinId
+    property string secondLine
+    readonly property bool dragging: launcherDrag.active
     signal launcherDropped()
+
+    Accessible.role: Accessible.Button
+    Accessible.name: name
+    Accessible.description: secondLine
+    Accessible.selected: current
 
     Drag.active: launcherDrag.active
     Drag.dragType: Drag.Automatic
     Drag.supportedActions: Qt.CopyAction
     Drag.proposedAction: Qt.CopyAction
-    Drag.mimeData: ({ "text/uri-list": launcherUrl.toString() })
+    Drag.mimeData: pinId !== "" ? { "text/uri-list": launcherUrl.toString(), "application/x-vela-start-pin": pinId }
+                                : { "text/uri-list": launcherUrl.toString() }
     Drag.onDragFinished: action => { if (action === Qt.CopyAction) root.launcherDropped() }
 
     DragHandler {
@@ -83,7 +95,17 @@ Item {
             font.pixelSize: Theme.fontCaption
             horizontalAlignment: Text.AlignHCenter
             wrapMode: Text.Wrap
-            maximumLineCount: 2
+            maximumLineCount: root.secondLine !== "" ? 1 : 2
+            elide: Text.ElideRight
+        }
+        Text {
+            objectName: "appTileSecondLine"
+            width: parent.width
+            visible: root.secondLine !== ""
+            text: root.secondLine
+            color: Theme.textSecondary
+            font.pixelSize: Theme.fontCaption - 1
+            horizontalAlignment: Text.AlignHCenter
             elide: Text.ElideRight
         }
     }

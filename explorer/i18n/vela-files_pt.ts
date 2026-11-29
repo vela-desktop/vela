@@ -53,6 +53,13 @@
         </message>
     </context>
     <context>
+        <name>AppModel</name>
+        <message>
+            <source>Web app</source>
+            <translation>App da web</translation>
+        </message>
+    </context>
+    <context>
         <name>CommandBar</name>
         <message>
             <source>New</source>

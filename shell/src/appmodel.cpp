@@ -5,6 +5,7 @@
 #include "appmodel.h"
 #include "appusage.h"
 #include "desktopexec.h"
+#include "knownapps.h"
 #include "listdiff.h"
 #include "mimeapps.h"
 #include "velatool.h"
@@ -152,10 +153,15 @@ bool parseDesktopEntry(QIODevice& file, const QString& path, const QStringList& 
     entry.rawExec = unescape(values.value(QStringLiteral("Exec")));
     entry.exec = cleanExec(entry.rawExec);
     QString command;
+    QStringList arguments;
     if (const DesktopExec::Parsed parsed = DesktopExec::split(entry.rawExec); parsed.ok) {
         entry.program = parsed.arguments.first().section(u'/', -1);
         command = AppSearch::commandName(parsed.arguments);
+        arguments = parsed.arguments;
     }
+    entry.origin = AppModel::originOf(path, arguments, values.contains(QStringLiteral("X-Flatpak")),
+        values.contains(QStringLiteral("X-SnapInstanceName")));
+    entry.letter = AppModel::letterOf(entry.name);
     entry.search = AppSearch::prepare(entry.name, entry.genericName, entry.keywords, entry.comment, command);
     entry.workDir = unescape(values.value(QStringLiteral("Path")));
     entry.path = path;
@@ -367,20 +373,28 @@ void AppModel::reload()
     m_all = std::move(entries);
     loadTaskbarLaunchers();
     updateRanks();
+    updateSecondLines();
     m_visible = filteredIndices(&m_visibleTiers);
     endResetModel();
     if (previousCount != count()) {
         emit countChanged();
     }
     // Uninstalled apps leave the usage; not on an empty catalogue, which
-    // more likely means unreadable directories than no apps at all.
-    if (m_usage && !m_all.isEmpty()) {
+    // more likely means unreadable directories than no apps at all. New ones
+    // are labelled (§5.6).
+    if (!m_all.isEmpty()) {
         QSet<QString> installed;
         for (const Entry& e : std::as_const(m_all)) {
             installed.insert(e.id);
         }
-        m_usage->keepOnly(installed);
+        if (m_usage) {
+            m_usage->keepOnly(installed);
+        }
+        if (m_known) {
+            m_known->update(installed);
+        }
     }
+    emit lettersChanged();
     ++m_catalogRevision;
     emit catalogRevisionChanged();
 
@@ -409,7 +423,9 @@ QList<int> AppModel::filteredIndices(QList<int>* tiers) const
     if (q.isEmpty()) {
         visible.reserve(m_all.size());
         for (int i = 0; i < m_all.size(); ++i) {
-            visible.append(i);
+            if (!m_hidden.contains(m_all.at(i).id)) {
+                visible.append(i);
+            }
         }
     } else {
         // By tier (docs/start-menu.md §4.1), then by use (§4.2), then by
@@ -422,6 +438,9 @@ QList<int> AppModel::filteredIndices(QList<int>* tiers) const
         };
         QList<Match> matches;
         for (int i = 0; i < m_all.size(); ++i) {
+            if (m_hidden.contains(m_all.at(i).id)) {
+                continue; // hidden from Start, search included (§5.4)
+            }
             if (const int tier = AppSearch::tier(m_all.at(i).search, query); tier != AppSearch::NoMatch) {
                 matches.append({ tier, m_rank.value(i), i });
             }
@@ -488,6 +507,19 @@ void AppModel::applyFilter()
     if (count() != previousCount) {
         emit countChanged();
     }
+    if (m_query.trimmed().isEmpty()) {
+        // "All apps" changed (an app hidden or shown): the letters shown
+        // and the alphabet follow.
+        refreshRows({ FirstOfLetterRole });
+        emit lettersChanged();
+    }
+}
+
+void AppModel::refreshRows(const QList<int>& roles)
+{
+    if (!m_visible.isEmpty()) {
+        emit dataChanged(index(0), index(int(m_visible.size()) - 1), roles);
+    }
 }
 
 int AppModel::rowCount(const QModelIndex& parent) const
@@ -507,6 +539,10 @@ QVariant AppModel::data(const QModelIndex& index, int role) const
     case NameRole: return e.name;
     case IconRole: return e.icon;
     case CommentRole: return e.comment.isEmpty() ? e.genericName : e.comment;
+    case LetterRole: return e.letter;
+    case FirstOfLetterRole: return index.row() == 0 || m_all.at(m_visible.at(index.row() - 1)).letter != e.letter;
+    case SecondLineRole: return e.secondLine;
+    case NewRole: return m_known && m_known->isNew(e.id);
     default: return {};
     }
 }
@@ -518,7 +554,179 @@ QHash<int, QByteArray> AppModel::roleNames() const
         { NameRole, "name" },
         { IconRole, "iconName" },
         { CommentRole, "comment" },
+        { LetterRole, "letter" },
+        { FirstOfLetterRole, "firstOfLetter" },
+        { SecondLineRole, "secondLine" },
+        { NewRole, "isNew" },
     };
+}
+
+QString AppModel::letterOf(const QString& name)
+{
+    // From the first letter or digit, as the collator sorts it ("[Beta]
+    // App" with the B's).
+    QString trimmed = name.trimmed();
+    const qsizetype start = std::find_if(trimmed.cbegin(), trimmed.cend(), [](QChar c) {
+        return c.isLetterOrNumber() || c.isSurrogate();
+    }) - trimmed.cbegin();
+    trimmed.remove(0, start);
+    if (trimmed.isEmpty()) {
+        return QStringLiteral("#");
+    }
+    // The first character, whole (a surrogate pair), without its accents.
+    const QString folded = AppSearch::fold(QStringView(trimmed).first(trimmed.front().isHighSurrogate() ? 2 : 1));
+    const QList<uint> code = folded.toUcs4();
+    if (code.isEmpty() || !QChar::isLetter(code.front())) {
+        return QStringLiteral("#");
+    }
+    const char32_t c = code.front();
+    const char32_t upper = QChar::toUpper(c);
+    // Folded, a letter with case is lower: "é" -> "E", "ж" -> "Ж".
+    if (upper == c) {
+        return QStringLiteral("…");
+    }
+    return QString::fromUcs4(&upper, 1);
+}
+
+QString AppModel::originOf(const QString& path, const QStringList& arguments, bool flatpakKey, bool snapKey)
+{
+    const QString program = arguments.value(0).section(u'/', -1);
+    const auto runs = [&](const char* tool) {
+        return program == QLatin1String(tool) && arguments.value(1) == QLatin1String("run");
+    };
+    if (flatpakKey || path.contains(QLatin1String("/flatpak/exports/")) || runs("flatpak")) {
+        return QStringLiteral("Flatpak");
+    }
+    if (snapKey || path.contains(QLatin1String("/snapd/desktop/")) || runs("snap")
+        || arguments.value(0).startsWith(QLatin1String("/snap/bin/"))) {
+        return QStringLiteral("Snap");
+    }
+    if (program.endsWith(QLatin1String(".appimage"), Qt::CaseInsensitive)) {
+        return QStringLiteral("AppImage");
+    }
+    // A browser started on a site as an app (Chromium's and Edge's web apps).
+    if (std::any_of(arguments.cbegin(), arguments.cend(), [](const QString& a) {
+            return a.startsWith(QLatin1String("--app=")) || a.startsWith(QLatin1String("--app-id="));
+        })) {
+        return QCoreApplication::translate("AppModel", "Web app");
+    }
+    return {};
+}
+
+void AppModel::updateSecondLines()
+{
+    // The visible apps by name, folded: those that share one get a line.
+    QHash<QString, QList<int>> byName;
+    for (int i = 0; i < m_all.size(); ++i) {
+        m_all[i].secondLine.clear();
+        if (!m_hidden.contains(m_all.at(i).id)) {
+            byName[m_all.at(i).search.name].append(i);
+        }
+    }
+    // The first of these that tells them all apart; the desktop id always
+    // does.
+    using Field = QString (*)(const Entry&);
+    static const Field fields[] = {
+        [](const Entry& e) { return e.genericName; },
+        [](const Entry& e) { return e.origin; },
+        [](const Entry& e) { return e.search.command; },
+    };
+    for (const QList<int>& same : std::as_const(byName)) {
+        if (same.size() < 2) {
+            continue;
+        }
+        Field chosen = [](const Entry& e) { return e.id; };
+        for (const Field field : fields) {
+            QSet<QString> values;
+            for (const int i : same) {
+                values.insert(field(m_all.at(i)));
+            }
+            if (values.size() == same.size()) {
+                chosen = field;
+                break;
+            }
+        }
+        for (const int i : same) {
+            m_all[i].secondLine = chosen(m_all.at(i));
+        }
+    }
+}
+
+void AppModel::setHidden(const QStringList& ids)
+{
+    QSet<QString> hidden(ids.cbegin(), ids.cend());
+    if (hidden == m_hidden) {
+        return;
+    }
+    m_hidden = std::move(hidden);
+    updateSecondLines();
+    applyFilter();
+    refreshRows({ SecondLineRole });
+    ++m_catalogRevision; // the pins follow (entry() and isHidden() aren't observable)
+    emit catalogRevisionChanged();
+}
+
+void AppModel::setKnownApps(KnownApps* known)
+{
+    if (m_known) {
+        disconnect(m_known, nullptr, this, nullptr);
+    }
+    m_known = known;
+    if (m_known) {
+        connect(m_known, &KnownApps::changed, this, [this] {
+            refreshRows({ NewRole });
+            emit lettersChanged();
+        });
+    }
+}
+
+void AppModel::startOpened()
+{
+    if (m_known) {
+        m_known->startOpened();
+    }
+}
+
+QVariantList AppModel::letters() const
+{
+    if (!m_query.trimmed().isEmpty()) {
+        return {};
+    }
+    struct Letter {
+        QString letter;
+        int row;
+        bool isNew;
+    };
+    QList<Letter> letters;
+    for (int row = 0; row < m_visible.size(); ++row) {
+        const Entry& e = m_all.at(m_visible.at(row));
+        if (letters.isEmpty() || letters.last().letter != e.letter) {
+            letters.append({ e.letter, row, false });
+        }
+        if (m_known && m_known->isNew(e.id)) {
+            letters.last().isNew = true;
+        }
+    }
+    QVariantList out;
+    out.reserve(letters.size());
+    for (const Letter& l : std::as_const(letters)) {
+        out.append(QVariantMap { { QStringLiteral("letter"), l.letter }, { QStringLiteral("row"), l.row },
+            { QStringLiteral("isNew"), l.isNew } });
+    }
+    return out;
+}
+
+int AppModel::rowForLetter(const QString& letter) const
+{
+    if (!m_query.trimmed().isEmpty()) {
+        return -1;
+    }
+    for (int row = 0; row < m_visible.size(); ++row) {
+        if (m_all.at(m_visible.at(row)).letter == letter) {
+            return row;
+        }
+    }
+    return -1;
 }
 
 void AppModel::setUsage(AppUsage* usage)
@@ -553,8 +761,14 @@ void AppModel::updateRanks()
 
 void AppModel::noteLaunch(const QString& id) const
 {
-    if (m_usage && std::any_of(m_all.cbegin(), m_all.cend(), [&id](const Entry& e) { return e.id == id; })) {
+    if (!std::any_of(m_all.cbegin(), m_all.cend(), [&id](const Entry& e) { return e.id == id; })) {
+        return;
+    }
+    if (m_usage) {
         m_usage->record(id);
+    }
+    if (m_known) {
+        m_known->launched(id); // no longer new
     }
 }
 
@@ -584,7 +798,8 @@ bool AppModel::launchId(const QString& id)
 QVariantMap AppModel::entry(const QString& id) const
 {
     if (const Entry* e = find(id)) {
-        return { { QStringLiteral("name"), e->name }, { QStringLiteral("iconName"), e->icon } };
+        return { { QStringLiteral("name"), e->name }, { QStringLiteral("iconName"), e->icon },
+            { QStringLiteral("secondLine"), e->secondLine } };
     }
     return {};
 }

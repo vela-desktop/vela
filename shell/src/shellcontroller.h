@@ -103,6 +103,10 @@ public:
     Q_INVOKABLE void pinToStart(const QString& id);
     Q_INVOKABLE void unpinFromStart(const QString& id);
     Q_INVOKABLE void moveStartPinToFront(const QString& id);
+    // A pin dragged within the pinned apps, or an app dragged there from
+    // All apps (docs/start-menu.md §6): before `beforeId` (at the end when
+    // empty or not pinned); an app already pinned moves.
+    Q_INVOKABLE void moveStartPin(const QString& id, const QString& beforeId);
 
     // The window menu: an action (restore, move, resize, minimize, maximize,
     // close) on the window with that identifier, or on "active".

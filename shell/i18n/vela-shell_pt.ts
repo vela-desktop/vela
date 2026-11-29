@@ -2,6 +2,31 @@
 <!DOCTYPE TS>
 <TS version="2.1" language="pt_BR" sourcelanguage="en">
     <context>
+        <name>Alphabet</name>
+        <message>
+            <source>Alphabet</source>
+            <translation>Alfabeto</translation>
+        </message>
+    </context>
+    <context>
+        <name>AppModel</name>
+        <message>
+            <source>Web app</source>
+            <translation>App da web</translation>
+        </message>
+    </context>
+    <context>
+        <name>AppRow</name>
+        <message>
+            <source>%1, new</source>
+            <translation>%1, novo</translation>
+        </message>
+        <message>
+            <source>New</source>
+            <translation>Novo</translation>
+        </message>
+    </context>
+    <context>
         <name>BatteryNotices</name>
         <message>
             <source>Mouse</source>
@@ -1920,6 +1945,10 @@
         <message>
             <source>Copy &amp;expression</source>
             <translation>Copiar &amp;expressão</translation>
+        </message>
+        <message>
+            <source>&amp;Hide from Start</source>
+            <translation>&amp;Ocultar do Iniciar</translation>
         </message>
     </context>
     <context>

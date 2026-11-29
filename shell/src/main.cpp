@@ -12,6 +12,7 @@
 #include "accessibility.h"
 #include "appmodel.h"
 #include "appusage.h"
+#include "knownapps.h"
 #include "audio.h"
 #include "audioapps.h"
 #include "batterynotices.h"
@@ -560,9 +561,17 @@ int main(int argc, char* argv[])
     applyUsageConfig();
     QObject::connect(&config, &Config::appUsageChanged, &usage, applyUsageConfig);
 
+    // The apps already seen, for Start's "New" labels (§5.6); before the
+    // model too, for the same reason.
+    KnownApps knownApps;
+
     AppModel apps;
     appModel = &apps;
     apps.setUsage(&usage);
+    apps.setKnownApps(&knownApps);
+    apps.setHidden(config.startHidden());
+    QObject::connect(
+        &config, &Config::startHiddenChanged, &apps, [&apps, &config] { apps.setHidden(config.startHidden()); });
     apps.reload();
     SearchResults results(&apps); // Start's search (docs/start-menu.md §4.3)
     resultsModel = &results;

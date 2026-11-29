@@ -18,6 +18,7 @@
 #include <QVariantMap>
 
 class AppUsage;
+class KnownApps;
 
 // The list of installed applications, read from the standard .desktop files
 // (the same ones KDE, GNOME and the rest of the Linux world use).
@@ -27,6 +28,9 @@ class AppModel : public QAbstractListModel {
     Q_PROPERTY(int count READ count NOTIFY countChanged)
     // Changes even when an installed app is renamed or replaced without changing count.
     Q_PROPERTY(int catalogRevision READ catalogRevision NOTIFY catalogRevisionChanged)
+    // The letters of "All apps" (docs/start-menu.md §5.3), for its alphabet:
+    // [{letter, row, isNew}], in the list's order, without a query.
+    Q_PROPERTY(QVariantList letters READ letters NOTIFY lettersChanged)
 
 public:
     enum Role {
@@ -34,6 +38,10 @@ public:
         NameRole,
         IconRole,
         CommentRole,
+        LetterRole, // its group in "All apps": "A", "#", "…"
+        FirstOfLetterRole, // the first row of its letter: the letter is shown
+        SecondLineRole, // what tells it from another app of the same name (§5.5)
+        NewRole, // labelled "New" (§5.6)
     };
 
     // An action declared by the app ([Desktop Action ...]): "New window"...
@@ -62,6 +70,9 @@ public:
         bool terminal = false; // runs inside a terminal
         bool terminalEmulator = false; // offers a terminal
         AppSearch::Fields search; // prepared for Start's search
+        QString origin; // "Flatpak", "Snap", "AppImage", "Web app"; empty for a system package
+        QString letter; // letterOf(name)
+        QString secondLine; // set when another visible app has the same name
     };
 
     explicit AppModel(QObject* parent = nullptr);
@@ -79,6 +90,23 @@ public:
     int catalogRevision() const { return m_catalogRevision; }
 
     Q_INVOKABLE void reload();
+    // "Hide from Start" (§5.4): these apps leave the rows (All apps and the
+    // search), not the catalogue (the taskbar, Run).
+    void setHidden(const QStringList& ids);
+    Q_INVOKABLE bool isHidden(const QString& id) const { return m_hidden.contains(id); }
+    // The apps seen before, for the "New" labels (§5.6).
+    void setKnownApps(KnownApps* known);
+    // Start was opened: a new app is new for a few openings only.
+    Q_INVOKABLE void startOpened();
+    QVariantList letters() const;
+    // The first row of a letter of the alphabet; -1 if none.
+    Q_INVOKABLE int rowForLetter(const QString& letter) const;
+    // The group of a name in "All apps": its first letter without accents,
+    // in upper case; "#" for a digit or a symbol; "…" for a script without
+    // letter case (Chinese, Arabic...).
+    static QString letterOf(const QString& name);
+    // Where a launcher comes from (§5.5), by its file and its command line.
+    static QString originOf(const QString& path, const QStringList& arguments, bool flatpakKey, bool snapKey);
     // Orders matches of the same tier by use (docs/start-menu.md §4.2) and
     // records the launches made through this model. Only the shell sets it.
     void setUsage(AppUsage* usage);
@@ -124,6 +152,7 @@ signals:
     void queryChanged();
     void countChanged();
     void catalogRevisionChanged();
+    void lettersChanged();
 
 private:
     // The apps matching the query, in order; `tiers` gets each one's tier
@@ -131,9 +160,13 @@ private:
     QList<int> filteredIndices(QList<int>* tiers = nullptr) const;
     // m_rank from m_usage, for the apps in m_all.
     void updateRanks();
-    // A launch of an app of the catalogue, for m_usage.
+    // A launch of an app of the catalogue, for m_usage and m_known.
     void noteLaunch(const QString& id) const;
     void applyFilter();
+    // Entry::secondLine for the apps that aren't hidden (§5.5).
+    void updateSecondLines();
+    // Rows whose letter, second line or label may have changed.
+    void refreshRows(const QList<int>& roles);
     // Keep file and directory watches in sync after installs, removals and
     // atomic replacements. Missing XDG directories are watched via their
     // nearest existing parent until the directory is created.
@@ -150,6 +183,8 @@ private:
     QList<int> m_visible; // indexes in m_all matching the search
     QList<int> m_visibleTiers; // their tiers, row by row
     AppUsage* m_usage = nullptr;
+    KnownApps* m_known = nullptr;
+    QSet<QString> m_hidden;
     QList<double> m_rank; // AppUsage::rank() of each app in m_all; empty without m_usage
     QString m_query;
     QFileSystemWatcher m_watcher;

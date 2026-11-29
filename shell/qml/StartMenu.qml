@@ -47,21 +47,31 @@ Window {
     // Text in the search: the results replace the pins and all apps.
     readonly property bool searching: search.text.trim().length > 0
 
-    // The apps pinned to Start, installed, without duplicates (the same app as
-    // a package and as a Flatpak).
+    // The apps pinned to Start that are installed and not hidden from it
+    // (docs/start-menu.md §5.4). Two of the same name (the same app as a
+    // package and as a Flatpak) both stay, each with the line that tells it
+    // apart (§5.5).
     readonly property var pinned: {
         // entry(id) is not observable: depend explicitly on catalogue changes.
         Apps.catalogRevision
-        const seen = {}
         const out = []
         for (const id of Shell.startPins) {
             const e = Apps.entry(id)
-            if (e.name && !seen[e.name]) {
-                seen[e.name] = true
-                out.push({ id: id, name: e.name, iconName: e.iconName })
+            if (e.name && !Apps.isHidden(id)) {
+                out.push({ id: id, name: e.name, iconName: e.iconName, secondLine: e.secondLine })
             }
         }
         return out
+    }
+    // A pin dropped among the pins (§6): the drag's copy isn't a launcher
+    // copied out, and Start stays open.
+    property bool pinDropped: false
+    function launcherCopied() {
+        if (pinDropped) {
+            pinDropped = false
+            return
+        }
+        close()
     }
     // Unless Settings > Start hides them: then all apps come first.
     readonly property bool showPinned: Config.startPinned && search.text.length === 0 && pinned.length > 0
@@ -83,14 +93,14 @@ Window {
             else
                 pinnedSelection = -1
         }
-        // Changing the header's height can leave GridView at the old content
+        // Changing the header's height can leave the list at the old content
         // offset, with restored pins above the viewport. Reposition after
         // the header and delegates have completed their layout. If a keyboard
         // selection is active in all apps, keep it visible instead: otherwise
         // Enter could launch a tile outside the viewport.
         Qt.callLater(() => {
             if (selecting && pinnedSelection < 0 && grid.currentIndex >= 0)
-                grid.positionViewAtIndex(grid.currentIndex, GridView.Contain)
+                grid.positionViewAtIndex(grid.currentIndex, ListView.Contain)
             else
                 grid.positionViewAtBeginning()
         })
@@ -136,7 +146,10 @@ Window {
         if (pinnedTile) {
             entries.push({ key: "start.front", text: qsTr("Move to &front"), icon: "go-top", enabled: Shell.startPins.indexOf(id) > 0, action: () => Shell.moveStartPinToFront(id) })
         }
-        entries.push(taskbar, desktop, { separator: true }, folder, uninstall)
+        // Out of Start altogether, search included (§5.4); Settings > Start
+        // brings it back.
+        const hide = { key: "start.hide", text: qsTr("&Hide from Start"), icon: "view-hidden", action: () => Config.setStartHidden(id, true) }
+        entries.push(taskbar, desktop, hide, { separator: true }, folder, uninstall)
         return entries
     }
 
@@ -210,6 +223,7 @@ Window {
             notice.hide()
             resetSelection()
             Menus.placeOnTargetScreen(root) // the output of the taskbar it opens from
+            Apps.startOpened() // "New" lasts a few openings (§5.6)
         }
         visible = true
         Shell.startMenuOpen = true
@@ -271,7 +285,7 @@ Window {
         } else {
             pinnedSelection = -1
             grid.currentIndex = index
-            grid.positionViewAtIndex(index, GridView.Contain)
+            grid.positionViewAtIndex(index, ListView.Contain)
         }
     }
 
@@ -305,7 +319,7 @@ Window {
         const section = pinnedSelection >= 0 ? 0 : counts.length - 1
         const index = pinnedSelection >= 0 ? pinnedSelection : Math.max(0, grid.currentIndex)
         selecting = true
-        const to = Tiles.next(counts, section, index, direction, 6)
+        const to = Tiles.next(counts, section, index, direction, showPinned ? [6, 1] : [1])
         select(to.section, to.index)
     }
 
@@ -446,48 +460,51 @@ Window {
                 id: sectionTitle
                 anchors { top: searchBox.bottom; left: parent.left; topMargin: 20; leftMargin: 32 }
                 visible: !root.searching
-                text: root.showPinned ? qsTr("Pinned") : qsTr("All apps")
+                // "All apps" once the pinned apps have scrolled away.
+                text: root.showPinned && (!grid.headerItem || grid.contentY < grid.headerItem.y + grid.headerItem.height - 40)
+                    ? qsTr("Pinned") : qsTr("All apps")
                 color: Theme.text
                 font.pixelSize: Theme.fontBody
                 font.weight: root.expressive ? Theme.weightEmphasis : Font.DemiBold
             }
 
-            // --- app grid ---
-            GridView {
+            // --- all apps ---
+            // A list with an alphabet along its side (docs/start-menu.md
+            // §5.3), the pinned apps above it in a group that scrolls away
+            // with it.
+            ListView {
                 id: grid
+                objectName: "allApps"
                 anchors {
                     top: sectionTitle.bottom; bottom: footer.top
-                    left: parent.left; right: parent.right
-                    topMargin: 10; leftMargin: 20; rightMargin: 20; bottomMargin: 8
+                    left: parent.left; right: alphabet.left
+                    topMargin: 10; leftMargin: 20; rightMargin: 4; bottomMargin: 8
                 }
                 clip: true
                 // Detached while searching: hidden, it would still follow
                 // every key.
                 model: root.searching ? null : Apps
                 visible: !root.searching
-                cellWidth: Math.floor(width / 6)
-                cellHeight: root.style.cellHeight
-                keyNavigationWraps: true
                 boundsBehavior: Flickable.StopAtBounds
                 highlightFollowsCurrentItem: false
+                // A pin dragged here goes back where it was (§6): nothing to
+                // take.
 
-                delegate: AppTile {
-                    id: tile
-                    required property string appId
-                    width: grid.cellWidth
-                    height: grid.cellHeight
+                delegate: AppRow {
+                    id: appRow
+                    width: ListView.view.width
+                    styleVariant: root.expressive ? "expressive" : ""
                     current: root.selectionShown && root.pinnedSelection < 0 && index === grid.currentIndex
-                    expressive: root.expressive
-                    launcherUrl: Apps.desktopUrl(tile.appId)
-                    onLauncherDropped: root.close()
-                    onActivated: root.launch(index)
-                    onContextRequested: (x, y) => root.openAppMenu(tile, x, y, tile.appId, false)
+                    launcherUrl: Apps.desktopUrl(appRow.appId)
+                    onLauncherDropped: root.launcherCopied()
+                    onClicked: root.launch(index)
+                    onContextRequested: (x, y) => root.openAppMenu(appRow, x, y, appRow.appId, false)
                 }
 
                 // Above all apps, those pinned to Start.
                 header: Item {
                     width: grid.width
-                    height: root.showPinned ? pinnedGrid.height + allTitle.height + 24 : 0
+                    height: root.showPinned ? pinnedArea.height + allTitle.height + 24 : 0
                     visible: root.showPinned
                     function tileAt(index) {
                         return pinnedTiles.itemAt(index)
@@ -500,14 +517,46 @@ Window {
                     TonalSurface {
                         objectName: "pinnedContainer"
                         visible: root.expressive
-                        anchors.fill: pinnedGrid
+                        anchors.fill: pinnedArea
                         level: "high"
                         radius: Theme.shapeExtraLarge
                     }
 
-                    Grid {
-                        id: pinnedGrid
-                        columns: 6
+                    // Six columns. While a pin or an app from the list is
+                    // dragged over them (§6), the tiles make room where it
+                    // would land, sliding with the theme's motion.
+                    Item {
+                        id: pinnedArea
+                        objectName: "pinnedGrid"
+                        readonly property real cellWidth: Math.floor(grid.width / 6)
+                        readonly property real cellHeight: root.style.cellHeight
+                        // Where the dragged app would land, and the pin it
+                        // comes from (-1 for an app from the list).
+                        property int dropSlot: -1
+                        property int dragFrom: -1
+                        readonly property int slots: root.pinned.length + (dropSlot >= 0 && dragFrom < 0 ? 1 : 0)
+                        width: cellWidth * 6
+                        height: Math.ceil(Math.max(1, slots) / 6) * cellHeight
+
+                        function slotOf(index) {
+                            if (dropSlot < 0) {
+                                return index
+                            }
+                            if (dragFrom >= 0) {
+                                if (index === dragFrom) {
+                                    return dropSlot
+                                }
+                                const s = index > dragFrom ? index - 1 : index
+                                return s >= dropSlot ? s + 1 : s
+                            }
+                            return index >= dropSlot ? index + 1 : index
+                        }
+                        function slotAt(x, y) {
+                            const last = root.pinned.length - (dragFrom >= 0 ? 1 : 0)
+                            const column = Math.max(0, Math.min(5, Math.floor(x / cellWidth)))
+                            const row = Math.max(0, Math.floor(y / cellHeight))
+                            return Math.min(row * 6 + column, last)
+                        }
 
                         Repeater {
                             id: pinnedTiles
@@ -516,16 +565,24 @@ Window {
                             delegate: AppTile {
                                 id: pinnedTile
                                 required property var modelData
-                                width: grid.cellWidth
-                                height: grid.cellHeight
+                                readonly property int slot: pinnedArea.slotOf(index)
+                                x: (slot % 6) * pinnedArea.cellWidth
+                                y: Math.floor(slot / 6) * pinnedArea.cellHeight
+                                width: pinnedArea.cellWidth
+                                height: pinnedArea.cellHeight
+                                Behavior on x { enabled: pinnedArea.dropSlot >= 0; Eased {} }
+                                Behavior on y { enabled: pinnedArea.dropSlot >= 0; Eased {} }
                                 name: modelData.name
                                 iconName: modelData.iconName
                                 comment: ""
+                                secondLine: modelData.secondLine
+                                pinId: modelData.id
+                                opacity: dragging ? 0.5 : 1
                                 current: root.selectionShown && root.pinnedSelection === index
                                 containerRadius: root.expressive ? Theme.shapeExtraLarge : 0
                                 expressive: root.expressive
                                 launcherUrl: Apps.desktopUrl(modelData.id)
-                                onLauncherDropped: root.close()
+                                onLauncherDropped: root.launcherCopied()
                                 onActivated: {
                                     if (Apps.launchId(modelData.id)) {
                                         root.close()
@@ -534,10 +591,60 @@ Window {
                                 onContextRequested: (x, y) => root.openAppMenu(pinnedTile, x, y, modelData.id, true)
                             }
                         }
+
+                        // Only a drag of this Start menu's own tiles and rows
+                        // (drag.source is set inside the shell only): another
+                        // app offering the same type pins nothing.
+                        DropArea {
+                            objectName: "pinDropArea"
+                            anchors.fill: parent
+                            keys: ["application/x-vela-start-pin"]
+                            function own(drag) {
+                                return drag.source !== null && drag.source.Window.window === root
+                                    && (drag.source.pinId !== undefined || drag.source.appId !== undefined)
+                            }
+                            function draggedId(drag) {
+                                return drag.source.pinId !== undefined && drag.source.pinId !== "" ? drag.source.pinId : drag.source.appId
+                            }
+                            function follow(drag) {
+                                const id = draggedId(drag)
+                                pinnedArea.dragFrom = root.pinned.findIndex(p => p.id === id)
+                                pinnedArea.dropSlot = pinnedArea.slotAt(drag.x, drag.y)
+                            }
+                            onEntered: drag => {
+                                if (!own(drag)) {
+                                    drag.accepted = false
+                                    return
+                                }
+                                follow(drag)
+                            }
+                            onPositionChanged: drag => follow(drag)
+                            onExited: {
+                                pinnedArea.dropSlot = -1
+                                pinnedArea.dragFrom = -1
+                            }
+                            onDropped: drop => {
+                                const slot = pinnedArea.dropSlot
+                                pinnedArea.dropSlot = -1
+                                pinnedArea.dragFrom = -1
+                                if (!own(drop)) {
+                                    return
+                                }
+                                const id = draggedId(drop)
+                                // Uninstalled while dragged: nothing to pin.
+                                if (Apps.entry(id).name === undefined) {
+                                    return
+                                }
+                                const others = root.pinned.map(p => p.id).filter(p => p !== id)
+                                root.pinDropped = true
+                                Shell.moveStartPin(id, slot >= 0 && slot < others.length ? others[slot] : "")
+                                drop.accept(Qt.CopyAction)
+                            }
+                        }
                     }
                     Text {
                         id: allTitle
-                        anchors { top: pinnedGrid.bottom; topMargin: 16; left: parent.left; leftMargin: 12 }
+                        anchors { top: pinnedArea.bottom; topMargin: 16; left: parent.left; leftMargin: 12 }
                         text: qsTr("All apps")
                         color: Theme.text
                         font.pixelSize: Theme.fontBody
@@ -551,6 +658,33 @@ Window {
                     text: qsTr("No apps found")
                     color: Theme.textSecondary
                     font.pixelSize: Theme.fontBody
+                }
+            }
+
+            // Hovering it scrolls the list to a letter; leaving without a
+            // click puts the list back where it was.
+            Alphabet {
+                id: alphabet
+                objectName: "alphabet"
+                anchors { top: grid.top; bottom: grid.bottom; right: parent.right; rightMargin: 12 }
+                width: implicitWidth
+                visible: !root.searching && grid.count > 0
+                letters: root.searching ? [] : Apps.letters
+                property real savedY: NaN
+                onRowRequested: row => {
+                    if (isNaN(savedY)) {
+                        savedY = grid.contentY
+                    }
+                    grid.positionViewAtIndex(row, ListView.Beginning)
+                    if (kept) {
+                        savedY = NaN
+                    }
+                }
+                onReleased: {
+                    if (!isNaN(savedY)) {
+                        grid.contentY = savedY
+                    }
+                    savedY = NaN
                 }
             }
 

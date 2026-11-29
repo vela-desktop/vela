@@ -50,6 +50,19 @@ TestCase {
         compare(go([18], 0, 4, "up"), [0, 16])
     }
 
+    // Start's pinned apps in six columns above the list of all apps, in one.
+    function test_columns_per_section() {
+        const go2 = (counts, section, index, direction) => {
+            const to = Tiles.next(counts, section, index, direction, [6, 1])
+            return [to.section, to.index]
+        }
+        compare(go2([8, 20], 0, 3, "down"), [1, 0], "from any pinned column to the first row")
+        compare(go2([8, 20], 1, 0, "down"), [1, 1], "down the list")
+        compare(go2([8, 20], 1, 5, "up"), [1, 4], "up the list")
+        compare(go2([8, 20], 1, 0, "up"), [0, 6], "from the list to the pins' last row")
+        compare(go2([8, 20], 1, 19, "down"), [0, 0], "round to the pins")
+    }
+
     function test_empty_sections_are_skipped() {
         compare(go([0, 5], 1, 2, "down"), [1, 2])
         compare(go([8, 0], 0, 7, "down"), [0, 1])

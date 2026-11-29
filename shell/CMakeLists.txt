@@ -19,6 +19,8 @@ qt_add_executable(vela-shell
     src/appsearch.h
     src/appusage.cpp
     src/appusage.h
+    src/knownapps.cpp
+    src/knownapps.h
     src/audioapps.h
     src/batteryalerts.cpp
     src/batteryalerts.h
@@ -144,6 +146,8 @@ set(VELA_QML_FILES
     qml/tiles.js
     qml/AppTile.qml
     qml/ResultRow.qml
+    qml/AppRow.qml
+    qml/Alphabet.qml
     qml/Switcher.qml
     qml/Wallpaper.qml
     qml/NotificationPopups.qml
@@ -302,9 +306,16 @@ if(VELA_BUILD_TOOLS)
     target_link_libraries(vela-appusage-test PRIVATE Qt6::Core Qt6::Test)
     add_test(NAME shell-appusage COMMAND vela-appusage-test)
 
+    qt_add_executable(vela-knownapps-test tests/knownapps.cpp src/knownapps.cpp src/knownapps.h src/appusage.cpp
+        src/appusage.h)
+    target_include_directories(vela-knownapps-test PRIVATE src)
+    target_compile_options(vela-knownapps-test PRIVATE -Wall -Wextra)
+    target_link_libraries(vela-knownapps-test PRIVATE Qt6::Core Qt6::Test)
+    add_test(NAME shell-knownapps COMMAND vela-knownapps-test)
+
     qt_add_executable(vela-searchresults-test tests/searchresults.cpp src/searchresults.cpp src/searchresults.h
         src/calculator.cpp src/calculator.h
-        src/appmodel.cpp src/appmodel.h src/appsearch.cpp src/appsearch.h src/appusage.cpp src/appusage.h
+        src/appmodel.cpp src/appmodel.h src/appsearch.cpp src/appsearch.h src/appusage.cpp src/appusage.h src/knownapps.cpp src/knownapps.h
         src/desktopexec.h src/listdiff.h src/mimeapps.h)
     target_include_directories(vela-searchresults-test PRIVATE src)
     target_compile_options(vela-searchresults-test PRIVATE -Wall -Wextra)
@@ -316,6 +327,14 @@ if(VELA_BUILD_TOOLS)
     target_compile_options(vela-calculator-test PRIVATE -Wall -Wextra)
     target_link_libraries(vela-calculator-test PRIVATE Qt6::Core Qt6::Test)
     add_test(NAME shell-calculator COMMAND vela-calculator-test)
+
+    qt_add_executable(vela-appmodel-start-test tests/appmodel_start.cpp src/appmodel.cpp src/appmodel.h
+        src/appsearch.cpp src/appsearch.h src/appusage.cpp src/appusage.h src/knownapps.cpp src/knownapps.h
+        src/desktopexec.h src/listdiff.h src/mimeapps.h)
+    target_include_directories(vela-appmodel-start-test PRIVATE src)
+    target_compile_options(vela-appmodel-start-test PRIVATE -Wall -Wextra)
+    target_link_libraries(vela-appmodel-start-test PRIVATE vela-process Qt6::Core Qt6::Test)
+    add_test(NAME shell-appmodel-start COMMAND vela-appmodel-start-test)
 
     qt_add_executable(vela-listdiff-test tests/listdiff.cpp src/listdiff.h)
     target_include_directories(vela-listdiff-test PRIVATE src)
@@ -417,7 +436,7 @@ if(VELA_BUILD_TOOLS)
     if(DBUS_RUN_SESSION_EXECUTABLE)
         qt_add_executable(vela-taskbarmodel-test tests/taskbarmodel_test.cpp
             src/taskbarmodel.cpp src/taskbarmodel.h src/foreigntoplevels.cpp src/foreigntoplevels.h
-            src/appmodel.cpp src/appmodel.h src/appsearch.cpp src/appsearch.h src/appusage.cpp src/appusage.h
+            src/appmodel.cpp src/appmodel.h src/appsearch.cpp src/appsearch.h src/appusage.cpp src/appusage.h src/knownapps.cpp src/knownapps.h
             src/desktopexec.h src/mimeapps.h
             src/config.cpp src/config.h src/batterysettings.h src/clockformat.h src/starticon.h src/defaults.h
             src/launcherentry.cpp src/launcherentry.h src/workspaces.cpp src/workspaces.h
@@ -484,7 +503,7 @@ if(VELA_BUILD_TOOLS)
 
     qt_add_executable(vela-appmodel-watch-test
         tests/appmodel_watch.cpp src/appmodel.cpp src/appmodel.h src/appsearch.cpp src/appsearch.h src/appusage.cpp
-        src/appusage.h src/desktopexec.h src/mimeapps.h)
+        src/appusage.h src/knownapps.cpp src/knownapps.h src/desktopexec.h src/mimeapps.h)
     target_include_directories(vela-appmodel-watch-test PRIVATE src)
     target_compile_options(vela-appmodel-watch-test PRIVATE -Wall -Wextra)
     target_link_libraries(vela-appmodel-watch-test PRIVATE vela-process Qt6::Core Qt6::Test)

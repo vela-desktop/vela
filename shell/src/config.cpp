@@ -108,6 +108,29 @@ bool Config::setTaskbarTrayShown(const QStringList& keys)
     return true;
 }
 
+bool Config::setStartHidden(const QString& desktopId, bool hidden)
+{
+    if (desktopId.isEmpty() || m_startHidden.contains(desktopId) == hidden) {
+        return true;
+    }
+    QStringList list = m_startHidden;
+    if (hidden) {
+        list.append(desktopId);
+    } else {
+        list.removeAll(desktopId);
+    }
+    QSettings settings;
+    settings.setValue(QStringLiteral("start/hidden"), list);
+    settings.sync();
+    if (settings.status() != QSettings::NoError) {
+        return false;
+    }
+    // At once: the app leaves Start while it is open.
+    m_startHidden = list;
+    emit startHiddenChanged();
+    return true;
+}
+
 void Config::reload()
 {
     QSettings settings;
@@ -226,6 +249,14 @@ void Config::reload()
     if (clipboard != m_clipboardHistory) {
         m_clipboardHistory = clipboard;
         emit clipboardChanged();
+    }
+
+    QStringList startHidden = settings.value(QStringLiteral("start/hidden")).toStringList();
+    startHidden.removeAll(QString());
+    startHidden.removeDuplicates();
+    if (startHidden != m_startHidden) {
+        m_startHidden = startHidden;
+        emit startHiddenChanged();
     }
 
     const bool rememberUsage = settings.value(QStringLiteral("start/rememberUsage"), true).toBool();

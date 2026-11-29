@@ -329,8 +329,8 @@ among several.
 
 ### 5.3 The list
 
-- **A row** is the app's icon (32) and its name in full, at the body size
-  plus one step, on one line, cut at the end only if it doesn't fit the
+- **A row** is the app's icon (32) and its name in full, a pixel above
+  the body size, on one line, cut at the end only if it doesn't fit the
   panel's width; the second line of §5.5 when it has one. Rows are 48
   high (56 with a second line), with the theme's list highlight.
 - **Groups by letter:** the first app of each letter carries the letter in
@@ -382,8 +382,10 @@ shows a second, dimmed line: the first of these that differs between them:
 4. the desktop id, as a last resort, since it is unique.
 
 Apps are never merged by name; the same desktop id is never listed twice.
-The same rule replaces today's pin de-duplication by name, which hides
-the second app outright; a pinned tile shows the line in its tooltip.
+The same rule replaces the old pin de-duplication by name, which hid the
+second app outright; a pinned tile shows the line under its name, in
+place of the name's second line. The lines are worked out when the
+catalogue loads and when an app is hidden or shown, never per row.
 
 ### 5.6 New apps
 
@@ -399,7 +401,9 @@ doesn't mark every app as new.
 
 A pinned tile dragged within the pinned grid moves there: the other tiles
 make room as the pointer passes, sliding with the theme's motion, and the
-order is saved on drop (`Shell.moveStartPin(id, index)`). A row from "All
+order is saved on drop (`Shell.moveStartPin(id, beforeId)`: before the
+pin it lands in front of, at the end when there is none, so pins hidden
+or not installed keep their place in the saved list). A row from "All
 apps" dropped among the pins is pinned at that place; a pin dropped on
 the list goes back where it was.
 
@@ -412,8 +416,11 @@ shell's process): another app can offer the same type, but never pins or
 moves anything. On drop the id must still be in the catalogue (an app
 uninstalled during the drag is ignored); dropping an app already pinned
 moves its pin rather than adding a second one; a cancelled drag (Esc, a
-drop outside every target) leaves the order as it was. Dragging out of the panel's edge, Start stays open until the
-drop, as today, and closes when the launcher is copied.
+drop outside every target) leaves the order as it was. A drop among
+the pins doesn't close Start; dragging out of the panel's edge, Start
+stays open until the drop, as before, and closes when the launcher is
+copied. The drag only ever offers to copy: a file manager must never be
+offered to move a launcher.
 
 With the keyboard (§8), Alt+Shift+arrows move the selected pin one place;
 the tile menu keeps "Move to front".
@@ -572,24 +579,20 @@ figure (§14).
 
 ## 11. Configuration
 
-In `vela-shell.conf` (the shell's own state):
+In `vela-shell.conf`, which the shell and Settings both write (the shell
+follows Settings' changes as it does for every other key):
 
 | Key | Values | Default |
 |---|---|---|
 | `start/pinned` | desktop ids, in order | today's |
 | `start/hidden` | desktop ids | empty |
-
-In `vela.conf` (preferences Settings writes):
-
-| Key | Values | Default |
-|---|---|---|
 | `start/showPinned` | bool | `true` |
 | `start/shortcuts` | ids among `settings`, `files`, `documents`, `downloads`, `pictures`, `music`, `videos`, `home`, `trash` | `settings, files` |
 | `start/rememberUsage` | bool | `true` |
 | `start/usageClearedAt` | seconds since the epoch | `0` |
 
-In `$XDG_STATE_HOME/vela/app-usage`: the frecency of §4.2 and the known
-ids of §5.6.
+In `$XDG_STATE_HOME/vela/`: `app-usage`, the frecency of §4.2, and
+`known-apps`, the ids of §5.6.
 
 ## 12. Stages
 

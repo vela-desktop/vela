@@ -466,6 +466,13 @@ Especificações do sistema
         </message>
     </context>
     <context>
+        <name>AppModel</name>
+        <message>
+            <source>Web app</source>
+            <translation>App da web</translation>
+        </message>
+    </context>
+    <context>
         <name>AppsPage</name>
         <message>
             <source>Installed apps</source>
@@ -1138,6 +1145,10 @@ Especificações do sistema
         <message>
             <source>Show all</source>
             <translation>Mostrar tudo</translation>
+        </message>
+        <message>
+            <source>Hide from Start</source>
+            <translation>Ocultar do Iniciar</translation>
         </message>
     </context>
     <context>
