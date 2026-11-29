@@ -229,11 +229,9 @@ private slots:
         QTest::newRow("count 0") << record(QStringLiteral("shell"), 0) << 0600;
         QTest::newRow("reason with markup") << record().replace("signal Segmentation fault", "<b>\x01</b>") << 0600;
         // Either sign: west of Greenwich the offset is "-05:00".
+        static const QRegularExpression offset(QStringLiteral("[+-]\\d\\d:\\d\\d\\n"));
         QTest::newRow("time without offset")
-            << QString::fromLatin1(record())
-                   .replace(QRegularExpression(QStringLiteral("[+-]\\d\\d:\\d\\d\\n")), QStringLiteral("\n"))
-                   .toLatin1()
-            << 0600;
+            << QString::fromLatin1(record()).replace(offset, QStringLiteral("\n")).toLatin1() << 0600;
         QTest::newRow("too long") << record() + QByteArray(1100, 'x') << 0600;
     }
 
