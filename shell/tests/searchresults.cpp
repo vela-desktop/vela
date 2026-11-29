@@ -223,6 +223,72 @@ private slots:
             }
         }
     }
+
+    // Open windows (§4.5): by the app's name and a word of the title,
+    // after the apps, at most five; activating brings the window forward.
+    void windows()
+    {
+        QVERIFY(install("firefox.desktop", "Firefox"));
+        AppModel apps;
+        apps.reload();
+        SearchResults results(&apps);
+        QAbstractItemModelTester tester(&results, QAbstractItemModelTester::FailureReportingMode::QtTest);
+        QList<SearchResults::Window> open {
+            { "w1", "Release notes — Mozilla Firefox", "Firefox", "firefox", "" },
+            { "w2", "~/Projects/vela", "Konsole", "konsole", "Desktop 2" },
+            { "w3", "Éclair recipe.odt", "LibreOffice Writer", "writer", "" },
+        };
+        QStringList activated;
+        results.setWindowSource([&open] { return open; },
+            [&activated](const QString& id) {
+                activated.append(id);
+                return true;
+            });
+
+        // The app launches, its window comes right after it.
+        results.setQuery(QStringLiteral("firefox"));
+        QCOMPARE(titles(results), (QStringList { "Firefox", "Release notes — Mozilla Firefox" }));
+        QCOMPARE(results.index(1).data(SearchResults::KindRole).toString(), QStringLiteral("window"));
+        QCOMPARE(results.index(1).data(SearchResults::SubtitleRole).toString(), QStringLiteral("Firefox"));
+        QVERIFY(results.activate(1));
+        QCOMPARE(activated, (QStringList { "w1" }));
+
+        // By the app's name and initials; the desktop when not the current.
+        results.setQuery(QStringLiteral("kons"));
+        QCOMPARE(titles(results), (QStringList { "~/Projects/vela" }));
+        QCOMPARE(results.index(0).data(SearchResults::SubtitleRole).toString(), QStringLiteral("Konsole — Desktop 2"));
+        results.setQuery(QStringLiteral("low"));
+        QCOMPARE(titles(results), (QStringList { "Éclair recipe.odt" }));
+
+        // A word of the title, folded; inside a word from three letters.
+        results.setQuery(QStringLiteral("eclair"));
+        QCOMPARE(titles(results), (QStringList { "Éclair recipe.odt" }));
+        results.setQuery(QStringLiteral("ojects"));
+        QCOMPARE(titles(results), (QStringList { "~/Projects/vela" }));
+        results.setQuery(QStringLiteral("je"));
+        QCOMPARE(results.rowCount(), 0);
+        // Every word must match; nothing approximate.
+        results.setQuery(QStringLiteral("release mozilla"));
+        QCOMPARE(titles(results), (QStringList { "Release notes — Mozilla Firefox" }));
+        results.setQuery(QStringLiteral("release konsole"));
+        QCOMPARE(results.rowCount(), 0);
+        results.setQuery(QStringLiteral("konsoel"));
+        QCOMPARE(results.rowCount(), 0);
+
+        // A window renamed or opened while Start shows results; at most five.
+        QSignalSpy resets(&results, &QAbstractItemModel::modelReset);
+        results.setQuery(QStringLiteral("vela"));
+        QCOMPARE(titles(results), (QStringList { "~/Projects/vela" }));
+        open[1].title = QStringLiteral("~/Projects/sail");
+        results.windowsChanged();
+        QCOMPARE(results.rowCount(), 0);
+        for (int i = 0; i < 7; ++i) {
+            open.append({ QStringLiteral("v%1").arg(i), QStringLiteral("vela %1").arg(i), "Kate", "kate", "" });
+        }
+        results.windowsChanged();
+        QCOMPARE(results.rowCount(), SearchResults::maxWindows);
+        QCOMPARE(resets.count(), 0);
+    }
 };
 
 int main(int argc, char* argv[])

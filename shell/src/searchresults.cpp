@@ -110,6 +110,7 @@ bool SearchResults::activate(int row)
     switch (r.group) {
     case Group::Apps: return m_apps->launchId(r.id);
     case Group::Settings: return m_openSettings && m_openSettings(r.target);
+    case Group::Windows: return m_activateWindow && m_activateWindow(r.target);
     default: return false;
     }
 }
@@ -225,13 +226,88 @@ int SearchResults::keyOf(const Row& row)
     return key;
 }
 
+void SearchResults::setWindowSource(std::function<QList<Window>()> list, std::function<bool(const QString&)> activate)
+{
+    m_windows = std::move(list);
+    m_activateWindow = std::move(activate);
+    m_preparedWindows.clear();
+    rebuild();
+}
+
+void SearchResults::windowsChanged()
+{
+    if (!m_query.trimmed().isEmpty()) {
+        rebuild();
+    }
+}
+
+QList<SearchResults::Row> SearchResults::windowRows(const AppSearch::Query& query)
+{
+    if (!m_windows || query.isEmpty()) {
+        return {};
+    }
+    const QList<Window> windows = m_windows();
+    QHash<QString, PreparedWindow> prepared;
+    prepared.reserve(windows.size());
+    QList<Row> rows;
+    for (const Window& window : windows) {
+        PreparedWindow p = m_preparedWindows.value(window.id);
+        if (p.title != window.title || p.appName != window.appName || p.foldedTitle.isNull()) {
+            p.title = window.title;
+            p.appName = window.appName;
+            p.app = AppSearch::prepare(window.appName, {}, {}, {}, {});
+            p.foldedTitle = AppSearch::fold(window.title);
+            p.titleWords = AppSearch::words(window.title);
+        }
+        // Each word by the app's name (its tiers 1-4) or by the title (a
+        // word of it starting so, or containing it from three letters),
+        // and the weakest word decides.
+        int weakest = AppSearch::NoMatch;
+        for (const QString& word : query.words) {
+            int t = AppSearch::tier(p.app, AppSearch::Query(word));
+            if (t > AppSearch::Initials) {
+                t = AppSearch::NoMatch;
+            }
+            if (t == AppSearch::NoMatch) {
+                const bool inTitle = std::any_of(p.titleWords.cbegin(), p.titleWords.cend(), [&word](const QString& w) {
+                    return w.startsWith(word);
+                }) || (word.size() >= 3 && p.foldedTitle.contains(word));
+                t = inTitle ? AppSearch::Substring : AppSearch::NoMatch;
+            }
+            if (t == AppSearch::NoMatch) {
+                weakest = AppSearch::NoMatch;
+                break;
+            }
+            weakest = std::max(weakest, t);
+        }
+        if (weakest != AppSearch::NoMatch) {
+            QString subtitle = window.appName;
+            if (!window.desktop.isEmpty()) {
+                subtitle = subtitle.isEmpty() ? window.desktop : subtitle + QStringLiteral(" — ") + window.desktop;
+            }
+            rows.append({ Group::Windows, window.id, window.title.isEmpty() ? window.appName : window.title, subtitle,
+                window.icon, weakest, window.id });
+        }
+        prepared.insert(window.id, std::move(p));
+    }
+    m_preparedWindows = std::move(prepared); // closed windows forgotten
+    // By tier, then in the order the windows opened.
+    std::stable_sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) { return a.tier < b.tier; });
+    if (rows.size() > maxWindows) {
+        rows.resize(maxWindows);
+    }
+    return rows;
+}
+
 void SearchResults::rebuild()
 {
     QList<Row> appRows;
     QList<Row> settingRows;
+    QList<Row> windowRowList;
     if (!m_query.trimmed().isEmpty()) {
         const AppSearch::Query query(m_query);
         settingRows = settingsRows(query);
+        windowRowList = windowRows(query);
         const int count = m_apps->rowCount();
         appRows.reserve(count);
         for (int r = 0; r < count; ++r) {
@@ -241,7 +317,7 @@ void SearchResults::rebuild()
                     QString(), index.data(AppModel::IconRole).toString(), m_apps->tierAt(r), QString() });
         }
     }
-    QList<Row> rows = ordered({ appRows, settingRows });
+    QList<Row> rows = ordered({ appRows, windowRowList, settingRows });
 
     QList<int> keys;
     keys.reserve(rows.size());

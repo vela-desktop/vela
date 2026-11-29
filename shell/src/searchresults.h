@@ -48,11 +48,21 @@ public:
         QString subtitle;
         QString icon;
         int tier = 0;
-        QString target; // what activating it opens: a Settings page
+        QString target; // what activating it opens: a Settings page, a window
     };
 
-    // At most this many rows of Settings (§4.3).
+    // An open window, as the taskbar knows it (§4.5).
+    struct Window {
+        QString id; // its identifier, for activating it
+        QString title;
+        QString appName;
+        QString icon;
+        QString desktop; // the name of its desktop when it isn't the current one
+    };
+
+    // At most this many rows of Settings and of windows (§4.3).
     static constexpr int maxSettings = 5;
+    static constexpr int maxWindows = 5;
 
     explicit SearchResults(AppModel* apps, QObject* parent = nullptr);
 
@@ -77,6 +87,15 @@ public:
     // The Settings rows for a query, strongest first (exposed for tests).
     QList<Row> settingsRows(const AppSearch::Query& query);
 
+    // The open windows, and how to bring one forward: without them, no
+    // Windows rows.
+    void setWindowSource(std::function<QList<Window>()> list, std::function<bool(const QString& id)> activate);
+    // A window opened, closed, was renamed or moved to another desktop: the
+    // rows follow while there is a query.
+    Q_SLOT void windowsChanged();
+
+    QList<Row> windowRows(const AppSearch::Query& query);
+
     // The groups in the order §4.3 gives them, for rows already sorted
     // within each group (exposed for tests).
     static QList<Row> ordered(const QList<QList<Row>>& groups);
@@ -95,6 +114,15 @@ private:
         AppSearch::Fields fields;
     };
 
+    // A window's text, folded when it changes, not per key.
+    struct PreparedWindow {
+        QString title;
+        QString appName;
+        AppSearch::Fields app;
+        QString foldedTitle;
+        QStringList titleWords;
+    };
+
     void rebuild();
     int keyOf(const Row& row);
     void prepareSettings();
@@ -108,4 +136,7 @@ private:
     std::function<bool(const QString&)> m_openSettings;
     QList<SettingsItem> m_settings; // prepared at the first search
     bool m_settingsPrepared = false;
+    std::function<QList<Window>()> m_windows;
+    std::function<bool(const QString&)> m_activateWindow;
+    QHash<QString, PreparedWindow> m_preparedWindows; // by id
 };

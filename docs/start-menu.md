@@ -232,13 +232,19 @@ when they are first searched and again when the language changes.
 
 ### 4.5 Open windows
 
-The windows the taskbar knows about (every desktop, every display) match by
-app name (tiers 1–4) and by a word of their title (tier 6). A row shows
-the app's icon, the title, and the desktop when it isn't the current one;
-Enter activates the window the same way a click on its preview does, and
-switches desktop when needed. An app's tile in "Apps" still launches a new
-instance: the row in "Windows" is how to get back to the one already open.
-Vela's own panels and the Start menu are never listed.
+The windows the taskbar knows about (every desktop, every display) match
+by app name (tiers 1–4) and by their title (tier 6: a word of it starts
+with the query, or, from three letters, it contains the query); with
+several words, each must match one or the other. Dialogs are left out:
+their window is the one to find. A row shows the app's icon, the title,
+the app's name and the desktop when it isn't the current one ("Konsole —
+Desktop 2"); Enter activates the window the same way a click on its
+preview does, and the compositor switches desktop when needed. An app's
+row in "Apps" still launches a new instance: the row in "Windows" is how
+to get back to the one already open. Vela's own panels and the Start
+menu are never listed. Titles are folded when they change, not per key;
+a window opened, closed or renamed while Start shows results updates
+them by difference.
 
 ### 4.6 Calculator and conversions
 

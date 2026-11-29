@@ -582,6 +582,44 @@ int main(int argc, char* argv[])
 
     ForeignToplevelManager windows;
     TaskbarModel tasks(&apps, &windows);
+    // Start's search finds the open windows (docs/start-menu.md §4.5): from
+    // the list the taskbar already has, never asking the compositor per key.
+    // A window not identified yet goes by its address.
+    const auto windowKey = [](const ForeignToplevel* window) {
+        return window->identifier.isEmpty() ? QString::number(quintptr(window), 16) : window->identifier;
+    };
+    results.setWindowSource(
+        [&windows, &apps, &workspaces, windowKey] {
+            QList<SearchResults::Window> out;
+            for (const ForeignToplevel* window : windows.windows()) {
+                if (window->parentWindow) {
+                    continue; // a dialog: its window is the one to find
+                }
+                const QString desktopId = apps.findDesktopId(window->appId);
+                const int desktop = workspaces.workspaceOf(window->identifier);
+                out.append({ windowKey(window), window->title,
+                    desktopId.isEmpty() ? window->appId : apps.name(desktopId), apps.iconForAppId(window->appId),
+                    desktop >= 0 && desktop != workspaces.current() ? workspaces.names().value(desktop) : QString() });
+            }
+            return out;
+        },
+        [&windows, windowKey](const QString& id) {
+            for (ForeignToplevel* window : windows.windows()) {
+                if (windowKey(window) == id) {
+                    window->requestActivate(); // the compositor switches desktop if needed
+                    return true;
+                }
+            }
+            return false;
+        });
+    QObject::connect(&windows, &ForeignToplevelManager::windowsChanged, &results, [&windows, &results] {
+        for (ForeignToplevel* window : windows.windows()) {
+            QObject::connect(
+                window, &ForeignToplevel::changed, &results, &SearchResults::windowsChanged, Qt::UniqueConnection);
+        }
+        results.windowsChanged();
+    });
+    QObject::connect(&workspaces, &Workspaces::changed, &results, &SearchResults::windowsChanged);
     LauncherEntry launcherEntry;
     WindowCapture capture;
     NotificationServer notifications;
