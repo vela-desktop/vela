@@ -8,6 +8,7 @@
 #include "appmodel.h"
 #include "appusage.h"
 
+#include <QAbstractItemModelTester>
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
@@ -399,6 +400,39 @@ private slots:
         apps.reload();
         QCOMPARE(usage.score(QStringLiteral("firewall.desktop")), 0.0);
         QVERIFY(usage.score(QStringLiteral("firefox.desktop")) > 0);
+    }
+
+    // Typing tells the views which rows went, came or moved: a reset would
+    // make them destroy and recreate every delegate (docs/start-menu.md
+    // §9.2). Many changes at once still reset, which costs less.
+    void typingUpdatesRowsWithoutReset()
+    {
+        for (const QByteArray& name : { QByteArray("Files"), QByteArray("Firefox"), QByteArray("Firewall"),
+                 QByteArray("Kate"), QByteArray("Konsole"), QByteArray("Krita") }) {
+            QVERIFY(writeDesktop(
+                userApplications() + u'/' + QString::fromLatin1(name.toLower()) + ".desktop", entry(name)));
+        }
+        AppModel apps;
+        apps.reload();
+        QAbstractItemModelTester tester(&apps, QAbstractItemModelTester::FailureReportingMode::QtTest);
+        QSignalSpy resets(&apps, &QAbstractItemModel::modelReset);
+        QSignalSpy removed(&apps, &QAbstractItemModel::rowsRemoved);
+        QSignalSpy inserted(&apps, &QAbstractItemModel::rowsInserted);
+        QSignalSpy counts(&apps, &AppModel::countChanged);
+
+        apps.setQuery(QStringLiteral("f"));
+        QCOMPARE(visibleIds(apps), (QStringList { "files.desktop", "firefox.desktop", "firewall.desktop" }));
+        apps.setQuery(QStringLiteral("fir"));
+        QCOMPARE(visibleIds(apps), (QStringList { "firefox.desktop", "firewall.desktop" }));
+        apps.setQuery(QStringLiteral("f"));
+        QCOMPARE(visibleIds(apps), (QStringList { "files.desktop", "firefox.desktop", "firewall.desktop" }));
+        apps.setQuery(QStringLiteral("f")); // the same text: nothing at all
+        apps.setQuery(QString());
+        QCOMPARE(apps.rowCount(), 6);
+        QCOMPARE(resets.count(), 0);
+        QCOMPARE(removed.count(), 2); // Kate, Konsole, Krita; then Files
+        QCOMPARE(inserted.count(), 2); // Files; then the K's
+        QCOMPARE(counts.count(), 4);
     }
 
     void symlinkedRootReplacementReattachesNestedWatches()

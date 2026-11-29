@@ -5,6 +5,7 @@
 #include "appmodel.h"
 #include "appusage.h"
 #include "desktopexec.h"
+#include "listdiff.h"
 #include "mimeapps.h"
 #include "velatool.h"
 
@@ -439,10 +440,42 @@ void AppModel::applyFilter()
     if (visible == m_visible) {
         return;
     }
-    beginResetModel();
-    m_visible = std::move(visible);
-    endResetModel();
-    emit countChanged();
+    const int previousCount = count();
+    // Rows that stay keep their delegates (docs/start-menu.md §9.2); past
+    // this many steps a reset costs less than the signals.
+    constexpr int maxSteps = 32;
+    QList<ListDiff::Step> steps;
+    if (!ListDiff::plan(m_visible, visible, steps, maxSteps)) {
+        beginResetModel();
+        m_visible = std::move(visible);
+        endResetModel();
+    } else {
+        for (const ListDiff::Step& step : std::as_const(steps)) {
+            switch (step.kind) {
+            case ListDiff::Step::Remove:
+                beginRemoveRows({}, step.first, step.last);
+                m_visible.remove(step.first, step.last - step.first + 1);
+                endRemoveRows();
+                break;
+            case ListDiff::Step::Insert:
+                beginInsertRows({}, step.first, step.last);
+                m_visible.insert(step.first, step.last - step.first + 1, 0);
+                std::copy(
+                    visible.cbegin() + step.first, visible.cbegin() + step.last + 1, m_visible.begin() + step.first);
+                endInsertRows();
+                break;
+            case ListDiff::Step::Move:
+                beginMoveRows({}, step.first, step.first, {}, step.last);
+                m_visible.move(step.first, step.last);
+                endMoveRows();
+                break;
+            }
+        }
+        Q_ASSERT(m_visible == visible);
+    }
+    if (count() != previousCount) {
+        emit countChanged();
+    }
 }
 
 int AppModel::rowCount(const QModelIndex& parent) const

@@ -12,9 +12,9 @@ GNOME, macOS and COSMIC, never the rule.
 > **Status:** Draft in PR #334 (29 November 2026): every decision of §2
 > is taken, and a first review's findings are folded in (§4.1, §4.2,
 > §4.3, §4.6, §5.5, §6, §7, §8, §9). Stage 1 in progress: matching
-> (§4.1) and usage (§4.2, the shell side; Settings' switch and "Clear" come
-> with §10) are implemented; 5,000 apps take 0.6 ms per key (95th
-> percentile, development machine).
+> (§4.1), usage (§4.2, the shell side; Settings' switch and "Clear" come
+> with §10) and the model's updates by difference (§9.2) are implemented;
+> 5,000 apps take 0.6 ms per key (95th percentile, development machine).
 
 ## 1. Goals
 
@@ -513,11 +513,13 @@ figure (§14).
   the typo distance gives up at the second difference, and the
   calculator's parser runs only when the query has a digit and an
   operator.
-- **The model changes, it isn't rebuilt.** Today every key resets the
-  whole model (`applyFilter`), so the view destroys and recreates every
-  delegate. The results model compares the new list with the old one and
-  sends moves, insertions and removals, so rows that stay keep their
-  delegates.
+- **The model changes, it isn't rebuilt.** Before, every key reset the
+  whole model (`applyFilter`), so the view destroyed and recreated every
+  delegate. The model now compares the new list with the old one
+  (`listdiff.h`) and sends removals in ranges, moves and insertions in
+  runs, so rows that stay keep their delegates: one more letter usually
+  costs a single removal. Past 32 steps (a list turned upside down) a
+  reset costs less than the signals, and is used instead.
 - **Light rows** (§5.3), created only for what is visible: the list is a
   `ListView`; whether it reuses delegates (`reuseItems`) is decided by
   measurement, keeping in mind the delegates that Qt 6.12.1's pool left
@@ -600,7 +602,9 @@ Unit tests (`shell/tests`):
   accepts, every page of Settings is in it;
 - same-name lines (§5.5), the origin detection, the desktop id as the
   last resort;
-- the results model: a key that keeps rows sends moves, not a reset;
+- the results model: typing and deleting send removals and insertions,
+  never a reset, checked by `QAbstractItemModelTester`; the plan of
+  `listdiff.h` on hand-picked and 5,000 random pairs of lists;
 - the letter of an app for the list and the alphabet, `#`, CJK and
   right-to-left names;
 - the order of groups (§4.3) for the same query is always the same.

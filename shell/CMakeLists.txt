@@ -52,6 +52,7 @@ qt_add_executable(vela-shell
     src/jumplists.cpp
     src/jumplists.h
     src/links.h
+    src/listdiff.h
     src/mediakeys.cpp
     src/mediakeys.h
     src/asyncprocess.h
@@ -294,6 +295,12 @@ if(VELA_BUILD_TOOLS)
     target_compile_options(vela-appusage-test PRIVATE -Wall -Wextra)
     target_link_libraries(vela-appusage-test PRIVATE Qt6::Core Qt6::Test)
     add_test(NAME shell-appusage COMMAND vela-appusage-test)
+
+    qt_add_executable(vela-listdiff-test tests/listdiff.cpp src/listdiff.h)
+    target_include_directories(vela-listdiff-test PRIVATE src)
+    target_compile_options(vela-listdiff-test PRIVATE -Wall -Wextra)
+    target_link_libraries(vela-listdiff-test PRIVATE Qt6::Core Qt6::Test)
+    add_test(NAME shell-listdiff COMMAND vela-listdiff-test)
 
     qt_add_executable(vela-desktopexec-test tests/desktopexec.cpp src/desktopexec.h)
     target_include_directories(vela-desktopexec-test PRIVATE src)
