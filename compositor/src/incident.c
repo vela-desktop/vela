@@ -166,8 +166,8 @@ static bool write_all(int fd, const char *text, size_t length)
     return true;
 }
 
-bool vela_incident_record_at(
-    int runtime_fd, const char *display, const char *component, const char *reason, time_t now, const char *boot)
+bool vela_incident_record_at(int runtime_fd, const char *display, const char *component, const char *reason, time_t now,
+    const char *boot, long session)
 {
     char name[96];
     if (runtime_fd < 0 || !component || (strcmp(component, "compositor") != 0 && strcmp(component, "shell") != 0)
@@ -201,8 +201,8 @@ bool vela_incident_record_at(
 
     char record[VELA_INCIDENT_MAX];
     int n = snprintf(record, sizeof(record),
-        "vela-incident 1\nid=%s\ncomponent=%s\nreason=%s\ntime=%s\nfirst=%s\ncount=%d\nboot=%s\n", pending.id,
-        component, clean, when, pending.first, count, boot_text);
+        "vela-incident 1\nid=%s\ncomponent=%s\nreason=%s\ntime=%s\nfirst=%s\ncount=%d\nboot=%s\nsession=%ld\n",
+        pending.id, component, clean, when, pending.first, count, boot_text, session > 0 ? session : 0L);
     if (n <= 0 || (size_t)n >= sizeof(record)) {
         return false;
     }
@@ -235,13 +235,13 @@ bool vela_incident_record_at(
     return true;
 }
 
-bool vela_incident_record(const char *display, const char *component, const char *reason)
+bool vela_incident_record(const char *display, const char *component, const char *reason, long session)
 {
     int runtime_fd = vela_runtime_dir_open(getenv("XDG_RUNTIME_DIR"));
     if (runtime_fd < 0) {
         return false;
     }
-    bool ok = vela_incident_record_at(runtime_fd, display, component, reason, time(NULL), NULL);
+    bool ok = vela_incident_record_at(runtime_fd, display, component, reason, time(NULL), NULL, session);
     close(runtime_fd);
     return ok;
 }

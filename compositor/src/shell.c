@@ -79,9 +79,15 @@ bool vela_shell_send(struct vela_server *server, const char *line)
 static void shell_restarting(struct vela_child *child, const char *reason)
 {
     struct vela_server *server = wl_container_of(child, server, shell);
-    bool recorded = server->runtime_dir_fd >= 0
-        ? vela_incident_record_at(server->runtime_dir_fd, server->socket_name, "shell", reason, time(NULL), NULL)
-        : vela_incident_record(server->socket_name, "shell", reason);
+    // The supervisor is our parent, and vela-session's PID (incident.h).
+    const long session = server->supervised ? (long)getppid() : 0;
+    bool recorded;
+    if (server->runtime_dir_fd >= 0) {
+        recorded = vela_incident_record_at(
+            server->runtime_dir_fd, server->socket_name, "shell", reason, time(NULL), NULL, session);
+    } else {
+        recorded = vela_incident_record(server->socket_name, "shell", reason, session);
+    }
     if (!recorded) {
         wlr_log(WLR_INFO, "Can't record the shell's failure for a report");
     }

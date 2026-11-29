@@ -760,9 +760,42 @@ class PostCrashRecord(unittest.TestCase):
                 self.assertEqual(record["boot"], boot_id())
                 self.assertRegex(record["time"], r"^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d$")
                 self.assertEqual(record["first"], record["time"])
+                # No supervisor, so no vela-session whose log it could name.
+                self.assertEqual(record["session"], "0")
                 path = self.path(vela)
             # A direct launch: the compositor clears it at the end.
             self.assertFalse(os.path.exists(path))
+
+    def test_supervised_shell_failure_names_the_supervisor(self):
+        with tempfile.TemporaryDirectory() as directory:
+            once = os.path.join(directory, "crashed")
+            startup = f"sh -c 'if [ ! -e {once} ]; then touch {once}; kill -KILL $$; fi; exec sleep 600'"
+            with Session(supervise=True, startup=startup) as vela:
+                vela.wait_for_log('exited (signal Killed): restarting it')
+                record = self.record(vela)
+                self.assertEqual(record["component"], "shell")
+                # vela-session execs the supervisor: its log names this PID.
+                self.assertEqual(record["session"], str(vela.process.pid))
+
+    def test_a_record_left_on_the_socket_is_cleared_when_a_session_starts(self):
+        # A session killed before cleaning up left records; a private
+        # runtime directory, so no real session's record is touched.
+        for supervise in (False, True):
+            with self.subTest(supervise=supervise), tempfile.TemporaryDirectory() as runtime:
+                os.chmod(runtime, 0o700)
+                stale = "vela-incident 1\nid=" + "ab" * 16 + "\ncomponent=shell\nreason=code 1\n"
+                for n in range(10):
+                    for suffix in ("", ".taken"):
+                        path = os.path.join(runtime, f"vela-incident-wayland-{n}{suffix}")
+                        with open(os.open(path, os.O_WRONLY | os.O_CREAT, 0o600), "w") as record:
+                            record.write(stale)
+                with Session(supervise=supervise, env={"XDG_RUNTIME_DIR": runtime}) as vela:
+                    own = os.path.join(runtime, f"vela-incident-{vela.display}")
+                    self.assertFalse(os.path.exists(own))
+                    self.assertFalse(os.path.exists(own + ".taken"))
+                    # Other sockets' records are theirs.
+                    others = [n for n in os.listdir(runtime) if n.startswith("vela-incident-")]
+                    self.assertEqual(len(others), 18)
 
     def test_repeated_failures_make_one_record(self):
         with Session(startup="sh -c 'exit 3'") as vela:
@@ -788,6 +821,7 @@ class PostCrashRecord(unittest.TestCase):
             record = self.record(vela)
             self.assertEqual(record["component"], "compositor")
             self.assertEqual(record["reason"], "signal Killed")
+            self.assertEqual(record["session"], str(vela.process.pid))
             vela.wait_for(lambda s: s["outputs"], timeout=15, reconnect=True)
             second = child_compositor(vela.process.pid)
             self.assertNotIn(second, (None, first))

@@ -470,7 +470,7 @@ class Collector:
         self.report.add_text("logs", "logs/vela.log", data, path, metadata)
         session = {"last_log_write": dt.datetime.fromtimestamp(
             metadata["mtime_ns"] / 1e9, dt.UTC).isoformat()}
-        header = re.search(r"^vela-session: started_at=(\S+) boot_id=([0-9a-fA-F-]{36})$", data, re.M)
+        header = re.search(r"^vela-session: started_at=(\S+) boot_id=([0-9a-fA-F-]{36})(?: pid=\d+)?$", data, re.M)
         if header:
             # Log contents are untrusted: accept only a valid timestamp and UUID.
             try:

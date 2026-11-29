@@ -43,6 +43,7 @@ public:
         QString first; // the first one not told yet
         int count = 1;
         QString boot; // 32 hex digits, or "unknown"
+        qint64 session = 0; // vela-session's PID (the supervisor's), 0 without one
     };
 
     // `record`: the session's record; `openReport` starts vela-report with
@@ -62,8 +63,9 @@ public:
     static std::optional<Incident> parse(const QByteArray& text);
     // What vela-report is started with for `incident`; `log` only if not empty.
     static QStringList reportArguments(const Incident& incident, const QString& log);
-    // `log` when its session started in the incident's boot before the
-    // failure (vela-session's first line), else empty: never a guess.
+    // `log` when its session is the incident's (vela-session's first line:
+    // the supervisor's PID) and started in its boot before the failure, else
+    // empty: never a guess.
     static QString verifiedLog(const QString& log, const Incident& incident);
 
     // Told only once the compositor says the session is unlocked.

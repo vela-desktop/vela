@@ -48,7 +48,7 @@ QByteArray record(const QString& component = QStringLiteral("compositor"), int c
     const QDateTime& when = QDateTime::currentDateTime(), const QString& recordBoot = boot())
 {
     return QStringLiteral("vela-incident 1\nid=%1\ncomponent=%2\nreason=signal Segmentation fault\ntime=%3\n"
-                          "first=%4\ncount=%5\nboot=%6\n")
+                          "first=%4\ncount=%5\nboot=%6\nsession=4242\n")
         .arg(QStringLiteral("ab").repeated(16), component, iso(when), iso(when.addSecs(-30)))
         .arg(count)
         .arg(recordBoot)
@@ -157,10 +157,12 @@ private slots:
                                  .arg(minutes < 0 ? u'-' : u'+')
                                  .arg(qAbs(minutes) / 60, 2, 10, QLatin1Char('0'))
                                  .arg(qAbs(minutes) % 60, 2, 10, QLatin1Char('0'));
-        write(log(),
-            QStringLiteral("vela-session: started_at=%1%2 boot_id=0123abcd-0123-abcd-0123-abcd0123abcd\nlater\n")
+        const QByteArray header =
+            QStringLiteral("vela-session: started_at=%1%2 boot_id=0123abcd-0123-abcd-0123-abcd0123abcd")
                 .arg(before.toString(QStringLiteral("yyyy-MM-ddTHH:mm:ss")), zone)
-                .toLatin1());
+                .toLatin1();
+        write(log(), header + " pid=4242\nlater\n");
+        QCOMPARE(incident->session, 4242);
         QCOMPARE(CrashNotices::verifiedLog(log(), *incident), QFileInfo(log()).absoluteFilePath());
         QVERIFY(CrashNotices::reportArguments(*incident, log()).contains(QStringLiteral("--log")));
 
@@ -171,6 +173,21 @@ private slots:
         auto earlier = *incident;
         earlier.first = iso(before.addSecs(-60));
         QVERIFY(CrashNotices::verifiedLog(log(), earlier).isEmpty());
+        // Another session's log in the same boot (a nested or direct launch
+        // shares XDG_STATE_HOME), or a record without a supervisor.
+        auto nested = *incident;
+        nested.session = 4243;
+        QVERIFY(CrashNotices::verifiedLog(log(), nested).isEmpty());
+        const auto unsupervised = CrashNotices::parse(record().replace("session=4242\n", "session=0\n"));
+        QVERIFY(unsupervised);
+        QVERIFY(CrashNotices::verifiedLog(log(), *unsupervised).isEmpty());
+        const auto older = CrashNotices::parse(record().replace("session=4242\n", ""));
+        QVERIFY(older);
+        QVERIFY(CrashNotices::verifiedLog(log(), *older).isEmpty());
+        // A log from before vela-session named its PID.
+        write(log(), header + "\nlater\n");
+        QVERIFY(CrashNotices::verifiedLog(log(), *incident).isEmpty());
+        write(log(), header + " pid=4242\nlater\n");
         // A log without vela-session's line, or a symlink to one.
         const QString alias = dir.filePath(QStringLiteral("alias.log"));
         QVERIFY(QFile::link(log(), alias));

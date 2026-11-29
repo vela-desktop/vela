@@ -59,6 +59,7 @@ session, and the reporter is never opened by itself.
   first=2026-11-29T14:02:40+01:00    the first one not told yet
   count=2
   boot=<boot ID, 32 hex digits, or "unknown">
+  session=<vela-session's PID, 0 without a supervisor>
   ```
 
   The reason is the exit status in printable ASCII only. A failure while a
@@ -66,7 +67,10 @@ session, and the reporter is never opened by itself.
   component, reason and time). Failing to record is logged and changes
   nothing about the recovery. The supervisor removes the record when the
   session ends; a compositor launched without a supervisor removes it at its
-  own exit.
+  own exit. Both also remove one left on their socket when they start: a
+  session killed before cleaning up must not be told in the next one.
+  `session` is the supervisor's PID, which is vela-session's (it execs the
+  supervisor); the compositor writes its parent's for a shell failure.
 - **The shell** (`shell/src/crashnotices.cpp`) takes the record once the
   compositor says the session is unlocked ("watch lock", through
   `SleepGuard::unlocked()`; unknown counts as locked). It renames the record to
@@ -106,7 +110,9 @@ notifications and a persistent crash history are deferred.
   compositor; `compositor/tests/incident_test.cpp`;
   `compositor/tests/process_test.c` for the `restarting` hook).
 - A clean exit records nothing; sign-out of a supervised session and the exit
-  of a direct launch remove the record.
+  of a direct launch remove the record, and a session that starts removes one
+  left on its socket; records name the supervisor's PID, 0 in a direct
+  launch.
 - The shell tells a record only when unlocked, once; stale, malformed,
   readable-by-others, symlinked and half-told records are dropped; the action
   passes the incident's first time, the category, the title, `--still-running`

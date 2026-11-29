@@ -269,6 +269,9 @@ int vela_supervise(int argc, char **argv)
         return 1;
     }
     say("socket %s; starting the compositor", socket.name);
+    // A session on this socket that ended without cleaning up (killed) may
+    // have left its record: not this session's failure.
+    vela_incident_remove_at(runtime_fd, socket.name);
 
     // The compositor: the same program, with the same arguments except
     // --supervise, plus the shared lock state. Built here, before any fork:
@@ -395,7 +398,7 @@ int vela_supervise(int argc, char **argv)
         // Before the restart: the next compositor's shell offers a report
         // (docs/post-crash-notification.md). Failing to record changes
         // nothing about the recovery.
-        if (!vela_incident_record_at(runtime_fd, socket.name, "compositor", reason, time(NULL), NULL)) {
+        if (!vela_incident_record_at(runtime_fd, socket.name, "compositor", reason, time(NULL), NULL, (long)getpid())) {
             say("can't record the failure for a report");
         }
         say("restarting it");

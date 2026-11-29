@@ -125,6 +125,8 @@ std::optional<CrashNotices::Incident> CrashNotices::parse(const QByteArray& text
     incident.time = fields.value(QStringLiteral("time"));
     incident.first = fields.value(QStringLiteral("first"));
     incident.boot = fields.value(QStringLiteral("boot"));
+    // Absent from a record without a supervisor's PID: no log is attached.
+    incident.session = fields.value(QStringLiteral("session")).toLongLong();
     bool counted = false;
     incident.count = fields.value(QStringLiteral("count")).toInt(&counted);
 
@@ -133,7 +135,7 @@ std::optional<CrashNotices::Incident> CrashNotices::parse(const QByteArray& text
     if (!id.match(incident.id).hasMatch() || (incident.component != u"compositor" && incident.component != u"shell")
         || !reason.match(incident.reason).hasMatch() || !isoTime(incident.time).isValid()
         || !isoTime(incident.first).isValid() || !counted || incident.count < 1 || incident.count > 999
-        || (incident.boot != u"unknown" && !id.match(incident.boot).hasMatch())) {
+        || (incident.boot != u"unknown" && !id.match(incident.boot).hasMatch()) || incident.session < 0) {
         return std::nullopt;
     }
     return incident;
@@ -169,22 +171,25 @@ QStringList CrashNotices::reportArguments(const Incident& incident, const QStrin
 QString CrashNotices::verifiedLog(const QString& log, const Incident& incident)
 {
     const QFileInfo info(log);
-    if (log.isEmpty() || !info.isFile() || info.isSymLink() || incident.boot == u"unknown") {
+    if (log.isEmpty() || !info.isFile() || info.isSymLink() || incident.boot == u"unknown" || incident.session <= 0) {
         return {};
     }
     QFile file(log);
     if (!file.open(QIODevice::ReadOnly)) {
         return {};
     }
-    // vela-session.in's first line.
+    // vela-session.in's first line. Its pid is the supervisor's, written in
+    // the record: a nested or direct launch shares XDG_STATE_HOME with
+    // another session's log, never its PID.
     static const QRegularExpression header(
-        QStringLiteral("^vela-session: started_at=(\\S+) boot_id=([0-9a-fA-F-]{36})$"));
+        QStringLiteral("^vela-session: started_at=(\\S+) boot_id=([0-9a-fA-F-]{36}) pid=([1-9][0-9]{0,9})$"));
     const QRegularExpressionMatch match = header.match(QString::fromLatin1(file.readLine(256)).trimmed());
     if (!match.hasMatch()) {
         return {};
     }
     const QDateTime started = isoTime(match.captured(1));
-    if (!started.isValid() || bootId(match.captured(2)) != incident.boot || started > isoTime(incident.first)) {
+    if (!started.isValid() || bootId(match.captured(2)) != incident.boot || started > isoTime(incident.first)
+        || match.captured(3).toLongLong() != incident.session) {
         return {};
     }
     return info.absoluteFilePath();
