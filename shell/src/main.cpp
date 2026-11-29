@@ -11,6 +11,8 @@
 #include "renderingpolicy.h"
 #include "accessibility.h"
 #include "appmodel.h"
+#include "appusage.h"
+#include "knownapps.h"
 #include "audio.h"
 #include "audioapps.h"
 #include "batterynotices.h"
@@ -36,6 +38,8 @@
 #include "themefile.h"
 #include "network.h"
 #include "notifications.h"
+#include "searchresults.h"
+#include "sleepguard.h"
 #include "servicemenus.h"
 #include "shellcontroller.h"
 #include "shortcutrunner.h"
@@ -57,6 +61,7 @@
 #include <LayerShellQt/Window>
 
 #include <QCoreApplication>
+#include <QClipboard>
 #include <QGuiApplication>
 #include <QIcon>
 #include <QLocale>
@@ -501,27 +506,31 @@ int main(int argc, char* argv[])
     DesktopModel* desktopModel = nullptr;
     vela::audio::Audio* audioModel = nullptr;
     ScreenSharing* sharingModel = nullptr;
+    SearchResults* resultsModel = nullptr;
     vela::language::install(QStringLiteral("vela-shell"),
-        [&qmlEngine, &appModel, &desktopModel, &audioModel, &sharingModel] {
-        if (appModel) {
-            appModel->reload(); // app names in the new language (Name[en], Name[it])
-        }
-        if (audioModel && appModel) {
-            audioModel->setAppResolver(audioAppResolver(*appModel)); // the mixers' and screen sharing's apps
-        }
-        if (sharingModel) {
-            sharingModel->refresh(); // who shares what, in the new language
-        }
-        if (desktopModel) {
-            desktopModel->refresh(); // the Recycle Bin
-        }
-        if (qmlEngine) {
-            // Dates follow too: bindings that read Qt.uiLanguage (the
-            // calendar's day and month names) are evaluated again.
-            qmlEngine->setUiLanguage(QLocale().bcp47Name());
-            qmlEngine->retranslate();
-        }
-    });
+        [&qmlEngine, &appModel, &desktopModel, &audioModel, &sharingModel, &resultsModel] {
+            if (appModel) {
+                appModel->reload(); // app names in the new language (Name[en], Name[it])
+            }
+            if (audioModel && appModel) {
+                audioModel->setAppResolver(audioAppResolver(*appModel)); // the mixers' and screen sharing's apps
+            }
+            if (sharingModel) {
+                sharingModel->refresh(); // who shares what, in the new language
+            }
+            if (desktopModel) {
+                desktopModel->refresh(); // the Recycle Bin
+            }
+            if (qmlEngine) {
+                // Dates follow too: bindings that read Qt.uiLanguage (the
+                // calendar's day and month names) are evaluated again.
+                qmlEngine->setUiLanguage(QLocale().bcp47Name());
+                qmlEngine->retranslate();
+            }
+            if (resultsModel) {
+                resultsModel->retranslate(); // Settings' rows in the new language
+            }
+        });
 
     // "vela-shell --toggle-start": handy for shortcuts and scripts.
     const QStringList args = QGuiApplication::arguments();
@@ -543,9 +552,30 @@ int main(int argc, char* argv[])
 
     Config config;
 
+    // Before the model, which keeps a pointer to it, so that it's destroyed
+    // after (and writes what's left when the shell exits).
+    AppUsage usage;
+    const auto applyUsageConfig = [&config, &usage] {
+        usage.setEnabled(config.rememberAppUsage());
+        usage.setClearedAt(config.appUsageClearedAt());
+    };
+    applyUsageConfig();
+    QObject::connect(&config, &Config::appUsageChanged, &usage, applyUsageConfig);
+
+    // The apps already seen, for Start's "New" labels (§5.6); before the
+    // model too, for the same reason.
+    KnownApps knownApps;
+
     AppModel apps;
     appModel = &apps;
+    apps.setUsage(&usage);
+    apps.setKnownApps(&knownApps);
+    apps.setHidden(config.startHidden());
+    QObject::connect(
+        &config, &Config::startHiddenChanged, &apps, [&apps, &config] { apps.setHidden(config.startHidden()); });
     apps.reload();
+    SearchResults results(&apps); // Start's search (docs/start-menu.md §4.3)
+    resultsModel = &results;
 
     ShellController shell;
     shell.setPreferredPrimaryOutput(config.primaryOutput());
@@ -559,10 +589,52 @@ int main(int argc, char* argv[])
     accessibility.query();
     Network network;
     shell.listen();
-    shell.watchSleep();
+    // Sleep and hibernation, locked first (docs/start-menu.md §7.1).
+    SleepGuard power(QDBusConnection::systemBus(), [&shell] { shell.lock(); });
+    power.start();
 
     ForeignToplevelManager windows;
     TaskbarModel tasks(&apps, &windows);
+    // Start's search finds the open windows (docs/start-menu.md §4.5): from
+    // the list the taskbar already has, never asking the compositor per key.
+    // A window not identified yet goes by its address.
+    const auto windowKey = [](const ForeignToplevel* window) {
+        return window->identifier.isEmpty() ? QString::number(quintptr(window), 16) : window->identifier;
+    };
+    results.setWindowSource(
+        [&windows, &apps, &workspaces, windowKey] {
+            QList<SearchResults::Window> out;
+            for (const ForeignToplevel* window : windows.windows()) {
+                if (window->parentWindow) {
+                    continue; // a dialog: its window is the one to find
+                }
+                const QString desktopId = apps.findDesktopId(window->appId);
+                const int desktop = workspaces.workspaceOf(window->identifier);
+                out.append({ windowKey(window), window->title,
+                    desktopId.isEmpty() ? window->appId : apps.name(desktopId), apps.iconForAppId(window->appId),
+                    desktop >= 0 && desktop != workspaces.current() ? workspaces.names().value(desktop) : QString() });
+            }
+            return out;
+        },
+        [&windows, windowKey](const QString& id) {
+            for (ForeignToplevel* window : windows.windows()) {
+                if (windowKey(window) == id) {
+                    window->requestActivate(); // the compositor switches desktop if needed
+                    return true;
+                }
+            }
+            return false;
+        });
+    QObject::connect(&windows, &ForeignToplevelManager::windowsChanged, &results, [&windows, &results] {
+        for (ForeignToplevel* window : windows.windows()) {
+            QObject::connect(
+                window, &ForeignToplevel::changed, &results, &SearchResults::windowsChanged, Qt::UniqueConnection);
+        }
+        results.windowsChanged();
+    });
+    QObject::connect(&workspaces, &Workspaces::changed, &results, &SearchResults::windowsChanged);
+    // A window's app name and icon come from the catalogue.
+    QObject::connect(&apps, &AppModel::catalogRevisionChanged, &results, &SearchResults::windowsChanged);
     LauncherEntry launcherEntry;
     WindowCapture capture;
     NotificationServer notifications;
@@ -576,6 +648,15 @@ int main(int argc, char* argv[])
             notifications.Notify(QStringLiteral("Vela Files"), 0,
                 QStringLiteral("system-file-manager"), summary,
                 error.isEmpty() ? title : error, {}, {}, 6000);
+        });
+    // Sleep or hibernation refused by logind or polkit: said, with the reason.
+    QObject::connect(
+        &power, &SleepGuard::failed, &notifications, [&notifications](const QString& action, const QString& reason) {
+            const QString summary = action == QLatin1String("hibernate")
+                ? QCoreApplication::translate("Shell", "Couldn't hibernate")
+                : QCoreApplication::translate("Shell", "Couldn't sleep");
+            notifications.Notify(
+                QStringLiteral("Vela"), 0, QStringLiteral("system-suspend"), summary, reason, {}, {}, 8000);
         });
     notifications.setDoNotDisturb(config.doNotDisturb());
     QObject::connect(&config, &Config::doNotDisturbChanged, &notifications, &NotificationServer::setDoNotDisturb);
@@ -591,6 +672,9 @@ int main(int argc, char* argv[])
     TrayModel tray;
     tray.start();
     SystemActions system;
+    if (system.hasVelaSettings()) {
+        results.setSettingsOpener([&system](const QString& page) { return system.openSettingsPage(page); });
+    }
     // Use the QML caller's output; keyboard focus can change when a menu closes.
     QObject::connect(&shell, &ShellController::settingsRequested, &system, [&system] { system.trigger(QStringLiteral("settings")); });
     QObject::connect(&shell, &ShellController::filesRequested, &system, [&system] { system.trigger(QStringLiteral("files")); });
@@ -609,6 +693,14 @@ int main(int argc, char* argv[])
     FileProperties properties;
     FileActions fileActions;
     Clipboard clipboard;
+    // The calculator's answers (Start's search): through data control, or
+    // as Start, which has the keyboard, when the compositor has none.
+    results.setClipboard([&clipboard](const QString& text) {
+        if (!clipboard.copyText(text)) {
+            QGuiApplication::clipboard()->setText(text);
+        }
+        return true;
+    });
     QObject::connect(&shell, &ShellController::clipboardClearRequested, &clipboard, &Clipboard::clear);
     // History turned on or off from Settings (vela-shell.conf).
     QObject::connect(&config, &Config::clipboardChanged, &clipboard,
@@ -759,7 +851,9 @@ int main(int argc, char* argv[])
     engine.addImageProvider(QStringLiteral("snip"), new SnipImageProvider(&snip));
     QObject::connect(&shell, &ShellController::snipRequested, &snip, &Snip::start);
     engine.rootContext()->setContextProperty(QStringLiteral("Apps"), &apps);
+    engine.rootContext()->setContextProperty(QStringLiteral("Results"), &results);
     engine.rootContext()->setContextProperty(QStringLiteral("Shell"), &shell);
+    engine.rootContext()->setContextProperty(QStringLiteral("Power"), &power);
     engine.rootContext()->setContextProperty(QStringLiteral("Config"), &config);
     engine.rootContext()->setContextProperty(QStringLiteral("Desktops"), &workspaces);
     engine.rootContext()->setContextProperty(QStringLiteral("Tasks"), &tasks);

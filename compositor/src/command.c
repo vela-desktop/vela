@@ -62,8 +62,8 @@ struct topic {
 };
 
 static const struct topic topics[] = {
-    { "brightness", vela_brightness_json },
-    { "capture", vela_capture_json }, // docs/screen-sharing.md §4.1
+    { "brightness", vela_brightness_json }, { "capture", vela_capture_json }, // docs/screen-sharing.md §4.1
+    { "lock", vela_lock_json }, // docs/start-menu.md §7.1
 };
 #define TOPICS ((int)(sizeof(topics) / sizeof(topics[0])))
 
@@ -310,6 +310,12 @@ static bool answer(struct client *client, const char *line)
             server->scene->allow_scanout ? "true" : "false");
     } else if (strcmp(line, "brightness") == 0) {
         vela_brightness_json(server, &reply);
+    } else if (strcmp(line, "lock-state") == 0) {
+        // The lock's state now, told from the "watch lock" lines a watcher
+        // may still have to read: SleepGuard trusts none from before it.
+        vela_buffer_append(&reply, "{\"answer\":\"lock\",\"state\":");
+        vela_lock_json(server, &reply);
+        vela_buffer_append(&reply, "}");
     } else if (strcmp(line, "caffeine status") == 0) {
         vela_buffer_append(&reply, server->lock->caffeine ? "on" : "off");
     } else if (starts_with(line, "caffeine-set ")) {

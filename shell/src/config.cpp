@@ -9,6 +9,8 @@
 #include "clockformat.h"
 #include "defaults.h"
 #include "starticon.h"
+#include "startletters.h"
+#include "startshortcuts.h"
 
 #include <QDir>
 #include <QFileInfo>
@@ -108,6 +110,45 @@ bool Config::setTaskbarTrayShown(const QStringList& keys)
     return true;
 }
 
+bool Config::setStartHidden(const QString& desktopId, bool hidden)
+{
+    if (desktopId.isEmpty()) {
+        return true;
+    }
+    // From the file, not m_startHidden: Settings may have shown an app
+    // again since the last reload, and that must not come back.
+    QSettings settings;
+    settings.sync();
+    QStringList list = settings.value(QStringLiteral("start/hidden")).toStringList();
+    list.removeAll(QString());
+    list.removeDuplicates();
+    if (list.contains(desktopId) == hidden) {
+        if (list != m_startHidden) {
+            m_startHidden = list;
+            emit startHiddenChanged();
+        }
+        return true;
+    }
+    if (hidden) {
+        list.append(desktopId);
+    } else {
+        list.removeAll(desktopId);
+    }
+    if (list.isEmpty()) {
+        settings.remove(QStringLiteral("start/hidden")); // not an @Invalid() empty list
+    } else {
+        settings.setValue(QStringLiteral("start/hidden"), list);
+    }
+    settings.sync();
+    if (settings.status() != QSettings::NoError) {
+        return false;
+    }
+    // At once: the app leaves Start while it is open.
+    m_startHidden = list;
+    emit startHiddenChanged();
+    return true;
+}
+
 void Config::reload()
 {
     QSettings settings;
@@ -196,7 +237,27 @@ void Config::reload()
     // The same picture, changed in place: a new image under the same name.
     const bool repainted = m_pictureTouched && !startIconSource.isEmpty() && startIconSource == m_startIconSource;
     m_pictureTouched = false;
-    if (startPinned != m_startPinned || startIconSource != m_startIconSource || repainted) {
+    // The shortcuts beside Power, in the fixed order whatever the file says.
+    const QStringList chosen =
+        settings.value(QStringLiteral("start/shortcuts"), vela::start::defaultShortcuts()).toStringList();
+    QStringList startShortcuts;
+    for (const QString& id : vela::start::shortcutIds()) {
+        if (chosen.contains(id)) {
+            startShortcuts.append(id);
+        }
+    }
+    const QStringList letterChosen =
+        settings.value(QStringLiteral("start/letterFilter"), vela::start::defaultLetterFilter()).toStringList();
+    QStringList startLetterFilter;
+    for (const QString& id : vela::start::letterFilterIds()) {
+        if (letterChosen.contains(id)) {
+            startLetterFilter.append(id);
+        }
+    }
+    if (startPinned != m_startPinned || startIconSource != m_startIconSource || repainted
+        || startShortcuts != m_startShortcuts || startLetterFilter != m_startLetterFilter) {
+        m_startShortcuts = startShortcuts;
+        m_startLetterFilter = startLetterFilter;
         m_startPinned = startPinned;
         m_startIconSource = startIconSource;
         m_startIconRevision += repainted ? 1 : 0;
@@ -226,6 +287,22 @@ void Config::reload()
     if (clipboard != m_clipboardHistory) {
         m_clipboardHistory = clipboard;
         emit clipboardChanged();
+    }
+
+    QStringList startHidden = settings.value(QStringLiteral("start/hidden")).toStringList();
+    startHidden.removeAll(QString());
+    startHidden.removeDuplicates();
+    if (startHidden != m_startHidden) {
+        m_startHidden = startHidden;
+        emit startHiddenChanged();
+    }
+
+    const bool rememberUsage = settings.value(QStringLiteral("start/rememberUsage"), true).toBool();
+    const qint64 usageClearedAt = settings.value(QStringLiteral("start/usageClearedAt"), 0).toLongLong();
+    if (rememberUsage != m_rememberAppUsage || usageClearedAt != m_appUsageClearedAt) {
+        m_rememberAppUsage = rememberUsage;
+        m_appUsageClearedAt = usageClearedAt;
+        emit appUsageChanged();
     }
 
     const bool desktopIcons = settings.value(QStringLiteral("desktop/showIcons"), true).toBool();

@@ -6,6 +6,8 @@
 #include "defaults.h"
 #include "kdeconfig.h"
 #include "starticon.h"
+#include "startletters.h"
+#include "startshortcuts.h"
 
 #include <QColor>
 #include <QFileSystemWatcher>
@@ -107,6 +109,16 @@ class Preferences : public QObject {
     Q_PROPERTY(QString distributionLogo READ distributionLogo NOTIFY startChanged)
     // start/showPinned: the apps pinned to Start above all apps.
     Q_PROPERTY(bool startPinned READ startPinned WRITE setStartPinned NOTIFY startChanged)
+    // start/shortcuts: the buttons beside Start's Power (docs/start-menu.md
+    // §7.2), in their fixed order.
+    Q_PROPERTY(QStringList startShortcuts READ startShortcuts NOTIFY startChanged)
+    // start/letterFilter: how a letter of Start's All apps is chosen and let
+    // go (shell/src/startletters.h), in their fixed order.
+    Q_PROPERTY(QStringList startLetterFilter READ startLetterFilter NOTIFY startChanged)
+    // start/hidden: the apps "Hide from Start" took out of Start (§5.4).
+    Q_PROPERTY(QStringList startHidden READ startHidden NOTIFY startChanged)
+    // start/rememberUsage: Start orders its matches by use (§4.2).
+    Q_PROPERTY(bool rememberAppUsage READ rememberAppUsage WRITE setRememberAppUsage NOTIFY startChanged)
     // desktop/showIcons, which the desktop's own menu sets too.
     Q_PROPERTY(bool desktopIcons READ desktopIcons WRITE setDesktopIcons NOTIFY desktopChanged)
     // menus/hidden: the keys of the context menu entries the user hid
@@ -317,6 +329,17 @@ public:
     void refreshStartIcon();
     bool startPinned() const { return m_startPinned; }
     void setStartPinned(bool on);
+    QStringList startShortcuts() const { return m_startShortcuts; }
+    QStringList startLetterFilter() const { return m_startLetterFilter; }
+    Q_INVOKABLE void setStartShortcut(const QString& id, bool on);
+    Q_INVOKABLE void setStartLetterOption(const QString& id, bool on);
+    QStringList startHidden() const { return m_startHidden; }
+    // "Show": the app back in Start.
+    Q_INVOKABLE void showInStart(const QString& desktopId);
+    bool rememberAppUsage() const { return m_rememberAppUsage; }
+    void setRememberAppUsage(bool on);
+    // "Clear": Start forgets the launches made until now (start/usageClearedAt).
+    Q_INVOKABLE void clearAppUsage();
     bool desktopIcons() const { return m_desktopIcons; }
     void setDesktopIcons(bool on);
     QStringList hiddenMenuEntries() const { return m_hiddenMenuEntries; }
@@ -594,6 +617,10 @@ private:
     bool m_desktopIcons = true;
     QStringList m_hiddenMenuEntries;
     bool m_startPinned = true;
+    QStringList m_startShortcuts;
+    QStringList m_startLetterFilter;
+    QStringList m_startHidden;
+    bool m_rememberAppUsage = true;
     QString m_startIcon = QStringLiteral("vela");
     QString m_startIconSource;
     vela::start::Distribution m_distribution = vela::start::distribution();

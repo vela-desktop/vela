@@ -2,6 +2,31 @@
 <!DOCTYPE TS>
 <TS version="2.1" language="it_IT" sourcelanguage="en">
 <context>
+    <name>Alphabet</name>
+    <message>
+        <source>Alphabet</source>
+        <translation>Alfabeto</translation>
+    </message>
+</context>
+<context>
+    <name>AppModel</name>
+    <message>
+        <source>Web app</source>
+        <translation>App web</translation>
+    </message>
+</context>
+<context>
+    <name>AppRow</name>
+    <message>
+        <source>%1, new</source>
+        <translation>%1, nuova</translation>
+    </message>
+    <message>
+        <source>New</source>
+        <translation>Nuova</translation>
+    </message>
+</context>
+<context>
     <name>BatteryNotices</name>
     <message>
         <source>Mouse</source>
@@ -258,6 +283,13 @@
     <message>
         <source>Cancel</source>
         <translation>Annulla</translation>
+    </message>
+</context>
+<context>
+    <name>Calculator</name>
+    <message>
+        <source>in|to</source>
+        <translation>in|a</translation>
     </message>
 </context>
 <context>
@@ -1074,6 +1106,677 @@
     </message>
 </context>
 <context>
+    <name>SettingsCatalog</name>
+    <message>
+        <source>Home</source>
+        <translation>Home</translation>
+    </message>
+    <message>
+        <source>System</source>
+        <translation>Sistema</translation>
+    </message>
+    <message>
+        <source>Display</source>
+        <translation>Schermo</translation>
+    </message>
+    <message>
+        <source>Sound</source>
+        <translation>Audio</translation>
+    </message>
+    <message>
+        <source>Properties</source>
+        <translation>Proprietà</translation>
+    </message>
+    <message>
+        <source>Volume mixer</source>
+        <translation>Mixer volume</translation>
+    </message>
+    <message>
+        <source>Notifications</source>
+        <translation>Notifiche</translation>
+    </message>
+    <message>
+        <source>Power</source>
+        <translation>Alimentazione</translation>
+    </message>
+    <message>
+        <source>About</source>
+        <translation>Informazioni</translation>
+    </message>
+    <message>
+        <source>Updates</source>
+        <translation>Aggiornamenti</translation>
+    </message>
+    <message>
+        <source>Bluetooth &amp; devices</source>
+        <translation>Bluetooth e dispositivi</translation>
+    </message>
+    <message>
+        <source>Network &amp; internet</source>
+        <translation>Rete e Internet</translation>
+    </message>
+    <message>
+        <source>Personalization</source>
+        <translation>Personalizzazione</translation>
+    </message>
+    <message>
+        <source>Background</source>
+        <translation>Sfondo</translation>
+    </message>
+    <message>
+        <source>Colors</source>
+        <translation>Colori</translation>
+    </message>
+    <message>
+        <source>Themes</source>
+        <translation>Temi</translation>
+    </message>
+    <message>
+        <source>Taskbar</source>
+        <translation>Barra delle applicazioni</translation>
+    </message>
+    <message>
+        <source>Start</source>
+        <translation>Start</translation>
+    </message>
+    <message>
+        <source>Context menu</source>
+        <translation>Menù contestuale</translation>
+    </message>
+    <message>
+        <source>Apps</source>
+        <translation>App</translation>
+    </message>
+    <message>
+        <source>Installed apps</source>
+        <translation>App installate</translation>
+    </message>
+    <message>
+        <source>Default apps</source>
+        <translation>App predefinite</translation>
+    </message>
+    <message>
+        <source>Time &amp; language</source>
+        <translation>Ora e lingua</translation>
+    </message>
+    <message>
+        <source>Date &amp; time</source>
+        <translation>Data e ora</translation>
+    </message>
+    <message>
+        <source>Keyboard</source>
+        <translation>Tastiera</translation>
+    </message>
+    <message>
+        <source>Layouts</source>
+        <translation>Layout</translation>
+    </message>
+    <message>
+        <source>Typing</source>
+        <translation>Digitazione</translation>
+    </message>
+    <message>
+        <source>Custom shortcuts</source>
+        <translation>Scorciatoie personalizzate</translation>
+    </message>
+    <message>
+        <source>Mouse</source>
+        <translation>Mouse</translation>
+    </message>
+    <message>
+        <source>Touchpad</source>
+        <translation>Touchpad</translation>
+    </message>
+    <message>
+        <source>Clipboard</source>
+        <translation>Appunti</translation>
+    </message>
+    <message>
+        <source>Night light</source>
+        <translation>Luce notturna</translation>
+    </message>
+    <message>
+        <source>Accessibility</source>
+        <translation>Accessibilità</translation>
+    </message>
+    <message>
+        <source>system computer pc device</source>
+        <translation>sistema computer pc dispositivo</translation>
+    </message>
+    <message>
+        <source>resolution scale refresh rate hz orientation monitor multiple displays arrangement</source>
+        <translation>risoluzione scala frequenza aggiornamento hz orientamento monitor più schermi disposizione</translation>
+    </message>
+    <message>
+        <source>Change the screen resolution</source>
+        <translation>Modifica la risoluzione dello schermo</translation>
+    </message>
+    <message>
+        <source>resolution</source>
+        <translation>risoluzione</translation>
+    </message>
+    <message>
+        <source>Change the scale</source>
+        <translation>Modifica la scala</translation>
+    </message>
+    <message>
+        <source>scale size text dpi zoom</source>
+        <translation>scala dimensione testo dpi zoom</translation>
+    </message>
+    <message>
+        <source>Refresh rate</source>
+        <translation>Frequenza di aggiornamento</translation>
+    </message>
+    <message>
+        <source>hz refresh rate frequency</source>
+        <translation>hz refresh frequenza</translation>
+    </message>
+    <message>
+        <source>Change the brightness</source>
+        <translation>Cambia la luminosità</translation>
+    </message>
+    <message>
+        <source>brightness backlight dim bright monitor ddc</source>
+        <translation>luminosità retroilluminazione scuro luminoso monitor schermo ddc</translation>
+    </message>
+    <message>
+        <source>volume speakers headphones microphone output input sound</source>
+        <translation>volume altoparlanti cuffie microfono uscita ingresso suono</translation>
+    </message>
+    <message>
+        <source>Choose your output device</source>
+        <translation>Scegli il dispositivo di output</translation>
+    </message>
+    <message>
+        <source>output speakers headphones</source>
+        <translation>uscita altoparlanti cuffie</translation>
+    </message>
+    <message>
+        <source>Microphone</source>
+        <translation>Microfono</translation>
+    </message>
+    <message>
+        <source>input recording level test</source>
+        <translation>ingresso input registrazione livello prova test</translation>
+    </message>
+    <message>
+        <source>app volume apps sound output input per app mixer reset</source>
+        <translation>app volume applicazioni audio uscita ingresso output input per app mixer ripristina reimposta</translation>
+    </message>
+    <message>
+        <source>Sample rate</source>
+        <translation>Frequenza di campionamento</translation>
+    </message>
+    <message>
+        <source>sample rate hz khz format bit depth quality resampling bit-perfect</source>
+        <translation>frequenza campionamento hz khz formato bit profondità qualità ricampionamento conversione bit-perfect</translation>
+    </message>
+    <message>
+        <source>Restart audio</source>
+        <translation>Riavvia l&apos;audio</translation>
+    </message>
+    <message>
+        <source>restart audio sound stuck pipewire wireplumber reset</source>
+        <translation>riavvia audio suono bloccato pipewire wireplumber ripristina</translation>
+    </message>
+    <message>
+        <source>do not disturb alerts</source>
+        <translation>non disturbare avvisi</translation>
+    </message>
+    <message>
+        <source>Do not disturb</source>
+        <translation>Non disturbare</translation>
+    </message>
+    <message>
+        <source>silent notifications</source>
+        <translation>silenzioso notifiche</translation>
+    </message>
+    <message>
+        <source>Do not disturb while my screen is shared</source>
+        <translation>Non disturbare mentre lo schermo è condiviso</translation>
+    </message>
+    <message>
+        <source>screen sharing share record recording presentation call meeting notifications silent do not disturb automatic</source>
+        <translation>condivisione schermo condividere registrare registrazione presentazione chiamata riunione notifiche silenzioso non disturbare automatico</translation>
+    </message>
+    <message>
+        <source>Show the number of notifications</source>
+        <translation>Mostra il numero di notifiche</translation>
+    </message>
+    <message>
+        <source>notifications count number badge unread taskbar clock</source>
+        <translation>notifiche conteggio numero contatore non lette barra applicazioni orologio</translation>
+    </message>
+    <message>
+        <source>screen off sleep idle battery energy saver lock</source>
+        <translation>schermo spento sospensione inattività batteria risparmio energia blocco</translation>
+    </message>
+    <message>
+        <source>Turn off the screen after</source>
+        <translation>Spegni lo schermo dopo</translation>
+    </message>
+    <message>
+        <source>idle timeout</source>
+        <translation>inattività timeout</translation>
+    </message>
+    <message>
+        <source>Power mode</source>
+        <translation>Modalità di risparmio energia</translation>
+    </message>
+    <message>
+        <source>profile performance balanced</source>
+        <translation>profilo prestazioni bilanciato</translation>
+    </message>
+    <message>
+        <source>specifications processor ram memory pc name rename version kernel graphics card</source>
+        <translation>specifiche processore ram memoria nome pc rinomina versione kernel scheda video</translation>
+    </message>
+    <message>
+        <source>Rename this PC</source>
+        <translation>Rinomina questo PC</translation>
+    </message>
+    <message>
+        <source>device name hostname</source>
+        <translation>nome dispositivo hostname</translation>
+    </message>
+    <message>
+        <source>update upgrade new version install check release channel beta experimental</source>
+        <translation>aggiornamento aggiornare aggiorna nuova versione installa controlla release canale beta sperimentale update</translation>
+    </message>
+    <message>
+        <source>Check for updates</source>
+        <translation>Controlla aggiornamenti</translation>
+    </message>
+    <message>
+        <source>update check new version</source>
+        <translation>aggiornamento controlla verifica nuova versione update</translation>
+    </message>
+    <message>
+        <source>Update channel</source>
+        <translation>Canale di aggiornamento</translation>
+    </message>
+    <message>
+        <source>beta experimental channel branch commit development</source>
+        <translation>beta sperimentale canale branch commit sviluppo</translation>
+    </message>
+    <message>
+        <source>Bluetooth</source>
+        <translation>Bluetooth</translation>
+    </message>
+    <message>
+        <source>devices headphones mouse keyboard pair add</source>
+        <translation>dispositivi cuffie mouse tastiera associa aggiungi</translation>
+    </message>
+    <message>
+        <source>Add device</source>
+        <translation>Aggiungi dispositivo</translation>
+    </message>
+    <message>
+        <source>pair bluetooth new</source>
+        <translation>associa bluetooth nuovo</translation>
+    </message>
+    <message>
+        <source>wifi wi-fi ethernet cable ip dns connection</source>
+        <translation>wifi wi-fi ethernet cavo ip dns connessione</translation>
+    </message>
+    <message>
+        <source>Wi-Fi</source>
+        <translation>Wi-Fi</translation>
+    </message>
+    <message>
+        <source>wireless network password</source>
+        <translation>wireless rete senza fili password</translation>
+    </message>
+    <message>
+        <source>theme appearance</source>
+        <translation>tema aspetto</translation>
+    </message>
+    <message>
+        <source>picture desktop photo wallpaper</source>
+        <translation>immagine desktop foto wallpaper</translation>
+    </message>
+    <message>
+        <source>Show desktop icons</source>
+        <translation>Mostra le icone del desktop</translation>
+    </message>
+    <message>
+        <source>desktop icons files folders show hide</source>
+        <translation>desktop icone file cartelle mostra nascondi</translation>
+    </message>
+    <message>
+        <source>accent color theme dark light mode</source>
+        <translation>accento colore principale tema scuro chiaro modalità</translation>
+    </message>
+    <message>
+        <source>Custom color</source>
+        <translation>Colore personalizzato</translation>
+    </message>
+    <message>
+        <source>accent custom color picker hex code rgb</source>
+        <translation>colore principale accento personalizzato selettore esadecimale codice rgb</translation>
+    </message>
+    <message>
+        <source>Choose your mode</source>
+        <translation>Scegli la modalità</translation>
+    </message>
+    <message>
+        <source>dark light theme apps mode</source>
+        <translation>scuro chiaro dark light tema app</translation>
+    </message>
+    <message>
+        <source>theme palette colors corners radius rounded reset system font fonts cursor pointer size icon icons</source>
+        <translation>tema tavolozza colori angoli raggio arrotondati reimposta sistema font carattere caratteri cursore puntatore dimensione grandezza icona icone</translation>
+    </message>
+    <message>
+        <source>taskbar alignment left center end task</source>
+        <translation>taskbar allineamento sinistra centro termina attività</translation>
+    </message>
+    <message>
+        <source>Show seconds</source>
+        <translation>Mostra i secondi</translation>
+    </message>
+    <message>
+        <source>taskbar clock seconds time</source>
+        <translation>barra applicazioni orologio secondi ora</translation>
+    </message>
+    <message>
+        <source>Show the date</source>
+        <translation>Mostra la data</translation>
+    </message>
+    <message>
+        <source>taskbar clock date day show hide</source>
+        <translation>barra applicazioni orologio data giorno mostra nascondi</translation>
+    </message>
+    <message>
+        <source>Taskbar style</source>
+        <translation>Stile della barra delle applicazioni</translation>
+    </message>
+    <message>
+        <source>taskbar style look pill floating dock</source>
+        <translation>barra delle applicazioni stile aspetto pillola mobile dock</translation>
+    </message>
+    <message>
+        <source>Quick settings style</source>
+        <translation>Stile delle impostazioni rapide</translation>
+    </message>
+    <message>
+        <source>quick settings notification center style look</source>
+        <translation>impostazioni rapide centro notifiche stile aspetto</translation>
+    </message>
+    <message>
+        <source>Start menu style</source>
+        <translation>Stile del menu Start</translation>
+    </message>
+    <message>
+        <source>start menu style look size corners</source>
+        <translation>menu start stile aspetto dimensioni angoli</translation>
+    </message>
+    <message>
+        <source>Start button icon</source>
+        <translation>Icona del pulsante Start</translation>
+    </message>
+    <message>
+        <source>start button icon logo distribution picture image sail</source>
+        <translation>pulsante start icona logo distribuzione immagine foto vela</translation>
+    </message>
+    <message>
+        <source>Show pinned apps</source>
+        <translation>Mostra le app aggiunte</translation>
+    </message>
+    <message>
+        <source>start menu pinned apps pins show hide</source>
+        <translation>start menu app aggiunte fissate mostra nascondi</translation>
+    </message>
+    <message>
+        <source>right click right-click menu entries items hide show service menus</source>
+        <translation>clic destro tasto destro right-click menù menu contestuale voci nascondi mostra service menu</translation>
+    </message>
+    <message>
+        <source>programs applications</source>
+        <translation>programmi applicazioni</translation>
+    </message>
+    <message>
+        <source>uninstall remove programs</source>
+        <translation>disinstalla rimuovi programmi</translation>
+    </message>
+    <message>
+        <source>browser mail player open with default</source>
+        <translation>browser posta lettore apri con predefinito</translation>
+    </message>
+    <message>
+        <source>Choose the app for a file type</source>
+        <translation>Scegli l&apos;app per un tipo di file</translation>
+    </message>
+    <message>
+        <source>pdf mp3 video music photos images extension file type link mailto archives zip documents</source>
+        <translation>pdf mp3 video musica foto immagini estensione tipo di file collegamento mailto archivi zip documenti</translation>
+    </message>
+    <message>
+        <source>Default browser</source>
+        <translation>Browser predefinito</translation>
+    </message>
+    <message>
+        <source>web browser firefox chrome brave internet</source>
+        <translation>browser web firefox chrome brave internet</translation>
+    </message>
+    <message>
+        <source>clock time zone sync ntp</source>
+        <translation>orologio fuso orario sincronizza ntp</translation>
+    </message>
+    <message>
+        <source>Time format</source>
+        <translation>Formato dell&apos;ora</translation>
+    </message>
+    <message>
+        <source>clock 24-hour 12-hour am pm time format hours</source>
+        <translation>orologio 24 ore 12 ore am pm formato ora ore</translation>
+    </message>
+    <message>
+        <source>Language</source>
+        <translation>Lingua</translation>
+    </message>
+    <message>
+        <source>language english italian italiano inglese translation</source>
+        <translation>lingua inglese italiano english language traduzione</translation>
+    </message>
+    <message>
+        <source>keyboard keys typing</source>
+        <translation>tastiera tasti digitazione</translation>
+    </message>
+    <message>
+        <source>Keyboard layout</source>
+        <translation>Layout di tastiera</translation>
+    </message>
+    <message>
+        <source>layout language input keyboard add win+space switch</source>
+        <translation>layout lingua input tastiera aggiungi win+spazio cambia</translation>
+    </message>
+    <message>
+        <source>Key repeat</source>
+        <translation>Ripetizione dei tasti</translation>
+    </message>
+    <message>
+        <source>key repeat delay rate typing hold</source>
+        <translation>ripetizione tasti ritardo velocità digitazione tenere premuto</translation>
+    </message>
+    <message>
+        <source>Caps Lock key</source>
+        <translation>Tasto Bloc Maiusc</translation>
+    </message>
+    <message>
+        <source>caps lock ctrl escape esc backspace disable remap</source>
+        <translation>bloc maiusc caps lock ctrl esc backspace disattiva rimappa</translation>
+    </message>
+    <message>
+        <source>Compose key</source>
+        <translation>Tasto Compose</translation>
+    </message>
+    <message>
+        <source>compose accents special characters right alt menu</source>
+        <translation>compose accenti caratteri speciali alt destro menu</translation>
+    </message>
+    <message>
+        <source>Swap Ctrl, Alt and Win</source>
+        <translation>Scambia Ctrl, Alt e Win</translation>
+    </message>
+    <message>
+        <source>swap ctrl alt win mac keyboard command option modifiers</source>
+        <translation>scambia ctrl alt win tastiera mac command option modificatori</translation>
+    </message>
+    <message>
+        <source>Numeric keypad</source>
+        <translation>Tastierino numerico</translation>
+    </message>
+    <message>
+        <source>numeric keypad numpad digits num lock</source>
+        <translation>tastierino numerico cifre bloc num num lock</translation>
+    </message>
+    <message>
+        <source>Num Lock at startup</source>
+        <translation>Bloc Num all&apos;avvio</translation>
+    </message>
+    <message>
+        <source>num lock numlock numpad startup login on off</source>
+        <translation>bloc num num lock tastierino avvio accesso acceso spento</translation>
+    </message>
+    <message>
+        <source>Show Caps Lock on screen</source>
+        <translation>Mostra Bloc Maiusc sullo schermo</translation>
+    </message>
+    <message>
+        <source>caps lock on screen display osd indicator notification</source>
+        <translation>bloc maiusc schermo indicatore avviso osd caps lock</translation>
+    </message>
+    <message>
+        <source>custom shortcuts keyboard combination hotkey launch app command link file</source>
+        <translation>scorciatoie personalizzate tastiera combinazione tasti rapidi avvia app comando link file</translation>
+    </message>
+    <message>
+        <source>pointer speed primary button left-handed wheel scrolling lines acceleration precision</source>
+        <translation>puntatore velocità pulsante principale mancino rotellina scorrimento righe accelerazione precisione</translation>
+    </message>
+    <message>
+        <source>tap click gestures fingers scrolling laptop trackpad</source>
+        <translation>tocco clic gesti dita scorrimento portatile trackpad</translation>
+    </message>
+    <message>
+        <source>Touchpad gestures</source>
+        <translation>Gesti del touchpad</translation>
+    </message>
+    <message>
+        <source>three fingers four fingers switch desktops apps</source>
+        <translation>tre dita quattro dita cambia desktop app</translation>
+    </message>
+    <message>
+        <source>clipboard history win+v copy paste</source>
+        <translation>cronologia appunti win+v copia incolla</translation>
+    </message>
+    <message>
+        <source>Snipping Tool</source>
+        <translation>Strumento di cattura</translation>
+    </message>
+    <message>
+        <source>screenshot capture print screen snip</source>
+        <translation>screenshot cattura stamp schermata ritaglio</translation>
+    </message>
+    <message>
+        <source>night warm colors blue evening schedule sunset</source>
+        <translation>notte colori caldi blu sera pianifica tramonto</translation>
+    </message>
+    <message>
+        <source>Tearing in games</source>
+        <translation>Tearing nei giochi</translation>
+    </message>
+    <message>
+        <source>games tearing latency full screen vsync</source>
+        <translation>giochi tearing latenza schermo intero vsync</translation>
+    </message>
+    <message>
+        <source>Direct scanout</source>
+        <translation>Scanout diretto</translation>
+    </message>
+    <message>
+        <source>direct scanout black screen glitch game full screen flicker</source>
+        <translation>scanout diretto schermo nero glitch gioco schermo intero sfarfallio</translation>
+    </message>
+    <message>
+        <source>low vision color blindness</source>
+        <translation>ipovedenti daltonismo</translation>
+    </message>
+    <message>
+        <source>Magnifier</source>
+        <translation>Lente di ingrandimento</translation>
+    </message>
+    <message>
+        <source>zoom magnify magnifier</source>
+        <translation>zoom ingrandire magnifier</translation>
+    </message>
+    <message>
+        <source>Color filters</source>
+        <translation>Filtri colore</translation>
+    </message>
+    <message>
+        <source>grayscale color blindness deuteranopia protanopia tritanopia</source>
+        <translation>scala di grigi daltonismo deuteranopia protanopia tritanopia</translation>
+    </message>
+    <message>
+        <source>Sticky keys</source>
+        <translation>Tasti permanenti</translation>
+    </message>
+    <message>
+        <source>sticky keys shift ctrl alt keyboard</source>
+        <translation>sticky keys maiusc ctrl alt tastiera</translation>
+    </message>
+    <message>
+        <source>Animation effects</source>
+        <translation>Effetti di animazione</translation>
+    </message>
+    <message>
+        <source>animations motion reduce movement visual effects</source>
+        <translation>animazioni movimento ridurre effetti visivi</translation>
+    </message>
+    <message>
+        <source>Animation duration</source>
+        <translation>Durata delle animazioni</translation>
+    </message>
+    <message>
+        <source>animations speed slow fast duration</source>
+        <translation>animazioni velocità lente veloci durata</translation>
+    </message>
+    <message>
+        <source>Shortcuts beside Power</source>
+        <translation>Scorciatoie accanto ad Alimentazione</translation>
+    </message>
+    <message>
+        <source>start menu shortcuts folders documents downloads files settings power</source>
+        <translation>menu start scorciatoie cartelle documenti download file impostazioni alimentazione</translation>
+    </message>
+    <message>
+        <source>Hidden apps</source>
+        <translation>App nascoste</translation>
+    </message>
+    <message>
+        <source>start menu hide hidden apps show again</source>
+        <translation>menu start nascondi nascoste app mostra di nuovo</translation>
+    </message>
+    <message>
+        <source>Remember which apps I use</source>
+        <translation>Ricorda le app che uso</translation>
+    </message>
+    <message>
+        <source>start menu search history usage recent frequent clear</source>
+        <translation>menu start ricerca cronologia uso recenti frequenti cancella</translation>
+    </message>
+    <message>
+        <source>Letters of All apps</source>
+        <translation>Lettere di Tutte le app</translation>
+    </message>
+    <message>
+        <source>start menu all apps letter alphabet filter wheel swipe keyboard</source>
+        <translation>menu start tutte le app lettera alfabeto filtro rotella scorrimento tastiera</translation>
+    </message>
+</context>
+<context>
     <name>Shell</name>
     <message>
         <source>File transfer complete</source>
@@ -1086,6 +1789,14 @@
     <message>
         <source>File Explorer closed before this transfer finished.</source>
         <translation>Esplora file è stato chiuso prima del completamento del trasferimento.</translation>
+    </message>
+    <message>
+        <source>Couldn&apos;t hibernate</source>
+        <translation>Impossibile ibernare</translation>
+    </message>
+    <message>
+        <source>Couldn&apos;t sleep</source>
+        <translation>Impossibile sospendere</translation>
     </message>
 </context>
 <context>
@@ -1208,14 +1919,6 @@
         <translation>Impossibile trovare l&apos;avviatore di questa applicazione.</translation>
     </message>
     <message>
-        <source>Search apps</source>
-        <translation>Cerca app</translation>
-    </message>
-    <message>
-        <source>Results</source>
-        <translation>Risultati</translation>
-    </message>
-    <message>
         <source>Pinned</source>
         <translation>Aggiunte</translation>
     </message>
@@ -1226,6 +1929,26 @@
     <message>
         <source>No apps found</source>
         <translation>Nessuna app trovata</translation>
+    </message>
+    <message>
+        <source>Apps</source>
+        <translation>App</translation>
+    </message>
+    <message>
+        <source>Windows</source>
+        <translation>Finestre</translation>
+    </message>
+    <message>
+        <source>Settings</source>
+        <translation>Impostazioni</translation>
+    </message>
+    <message>
+        <source>Calculator</source>
+        <translation>Calcolatrice</translation>
+    </message>
+    <message>
+        <source>No results</source>
+        <translation>Nessun risultato</translation>
     </message>
     <message>
         <source>Power</source>
@@ -1246,6 +1969,117 @@
     <message>
         <source>Shut down</source>
         <translation>Arresta</translation>
+    </message>
+    <message>
+        <source>Search apps, settings and windows</source>
+        <translation>Cerca app, impostazioni e finestre</translation>
+    </message>
+    <message>
+        <source>Search apps and windows</source>
+        <translation>Cerca app e finestre</translation>
+    </message>
+    <message>
+        <source>&amp;Copy</source>
+        <translation>&amp;Copia</translation>
+    </message>
+    <message>
+        <source>Copy &amp;expression</source>
+        <translation>Copia &amp;espressione</translation>
+    </message>
+    <message>
+        <source>&amp;Hide from Start</source>
+        <translation>&amp;Nascondi da Start</translation>
+    </message>
+    <message>
+        <source>pinned app</source>
+        <translation>app aggiunta</translation>
+    </message>
+    <message>
+        <source>app</source>
+        <translation>app</translation>
+    </message>
+    <message>
+        <source>window</source>
+        <translation>finestra</translation>
+    </message>
+    <message>
+        <source>setting</source>
+        <translation>impostazione</translation>
+    </message>
+    <message>
+        <source>result</source>
+        <translation>risultato</translation>
+    </message>
+    <message>
+        <source>button</source>
+        <translation>pulsante</translation>
+    </message>
+    <message>
+        <source>%1, %2, %3 of %4</source>
+        <translation>%1, %2, %3 di %4</translation>
+    </message>
+    <message>
+        <source>%1, %2 of %3</source>
+        <translation>%1, %2 di %3</translation>
+    </message>
+    <message>
+        <source>More shortcuts</source>
+        <translation>Altre scorciatoie</translation>
+    </message>
+    <message>
+        <source>Lock</source>
+        <translation>Blocca</translation>
+    </message>
+    <message>
+        <source>Hibernate</source>
+        <translation>Iberna</translation>
+    </message>
+    <message>
+        <source>Apps starting with %1</source>
+        <translation>App che iniziano per %1</translation>
+    </message>
+    <message>
+        <source>Show all apps</source>
+        <translation>Mostra tutte le app</translation>
+    </message>
+</context>
+<context>
+    <name>StartShortcuts</name>
+    <message>
+        <source>Settings</source>
+        <translation>Impostazioni</translation>
+    </message>
+    <message>
+        <source>Files</source>
+        <translation>File</translation>
+    </message>
+    <message>
+        <source>Documents</source>
+        <translation>Documenti</translation>
+    </message>
+    <message>
+        <source>Downloads</source>
+        <translation>Download</translation>
+    </message>
+    <message>
+        <source>Pictures</source>
+        <translation>Immagini</translation>
+    </message>
+    <message>
+        <source>Music</source>
+        <translation>Musica</translation>
+    </message>
+    <message>
+        <source>Videos</source>
+        <translation>Video</translation>
+    </message>
+    <message>
+        <source>Home folder</source>
+        <translation>Cartella home</translation>
+    </message>
+    <message>
+        <source>Recycle Bin</source>
+        <translation>Cestino</translation>
     </message>
 </context>
 <context>

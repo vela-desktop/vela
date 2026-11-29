@@ -35,6 +35,12 @@ add_library(vela-files-core OBJECT
     ${PROJECT_SOURCE_DIR}/common/filetransferrequest.h # its notification's title is translated here
     ${SHELL_SRC}/appmodel.cpp
     ${SHELL_SRC}/appmodel.h
+    ${SHELL_SRC}/appsearch.cpp
+    ${SHELL_SRC}/appsearch.h
+    ${SHELL_SRC}/appusage.cpp
+    ${SHELL_SRC}/appusage.h
+    ${SHELL_SRC}/knownapps.cpp
+    ${SHELL_SRC}/knownapps.h
     ${SHELL_SRC}/filethumbnails.cpp
     ${SHELL_SRC}/filethumbnails.h
     ${SHELL_SRC}/iconprovider.h

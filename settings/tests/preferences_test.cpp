@@ -45,6 +45,7 @@
 #include <QtQml/qqmlextensionplugin.h>
 #include <QSettings>
 #include <QScopeGuard>
+#include <QDateTime>
 #include <QSignalSpy>
 #include <QStandardPaths>
 #include <QtEndian>
@@ -557,6 +558,62 @@ private slots:
         QVERIFY(!saved(QStringLiteral("menus/hidden")).isValid());
         QVERIFY(prefs.hiddenMenuEntries().isEmpty());
         QCOMPARE(saved(QStringLiteral("appearance/appTheme")).toString(), QStringLiteral("dark"));
+    }
+
+    // Personalization > Start (docs/start-menu.md §10): the shortcuts beside
+    // Power in their fixed order, the hidden apps shown again, the usage
+    // history turned off and cleared.
+    void startMenuSettings()
+    {
+        write("[appearance]\nappTheme=dark\n[start]\nhidden=a.desktop, b.desktop\n");
+        Preferences prefs;
+        QCOMPARE(prefs.startShortcuts(), (QStringList { QStringLiteral("settings"), QStringLiteral("files") }));
+        prefs.setStartShortcut(QStringLiteral("trash"), true);
+        prefs.setStartShortcut(QStringLiteral("documents"), true);
+        prefs.setStartShortcut(QStringLiteral("files"), false);
+        prefs.setStartShortcut(QStringLiteral("nonsense"), true);
+        const QStringList chosen { QStringLiteral("settings"), QStringLiteral("documents"), QStringLiteral("trash") };
+        QCOMPARE(prefs.startShortcuts(), chosen);
+        QCOMPARE(saved(QStringLiteral("start/shortcuts")).toStringList(), chosen);
+
+        // The ways to a letter of All apps: all but the keyboard's, then
+        // as chosen, in their fixed order; all off is still a choice.
+        QCOMPARE(prefs.startLetterFilter(), vela::start::defaultLetterFilter());
+        prefs.setStartLetterOption(QStringLiteral("keyboard"), true);
+        prefs.setStartLetterOption(QStringLiteral("swipe"), false);
+        prefs.setStartLetterOption(QStringLiteral("nonsense"), true);
+        QStringList ways = vela::start::letterFilterIds();
+        ways.removeAll(QStringLiteral("swipe"));
+        QCOMPARE(prefs.startLetterFilter(), ways);
+        QCOMPARE(saved(QStringLiteral("start/letterFilter")).toStringList(), ways);
+        for (const QString& id : vela::start::letterFilterIds()) {
+            prefs.setStartLetterOption(id, false);
+        }
+        QVERIFY(prefs.startLetterFilter().isEmpty());
+        QVERIFY(Preferences().startLetterFilter().isEmpty());
+        prefs.setStartLetterOption(QStringLiteral("chip"), true);
+        QCOMPARE(Preferences().startLetterFilter(), QStringList { QStringLiteral("chip") });
+
+        QCOMPARE(prefs.startHidden(), (QStringList { QStringLiteral("a.desktop"), QStringLiteral("b.desktop") }));
+        prefs.showInStart(QStringLiteral("a.desktop"));
+        QCOMPARE(saved(QStringLiteral("start/hidden")).toStringList(), QStringList { QStringLiteral("b.desktop") });
+        prefs.showInStart(QStringLiteral("b.desktop"));
+        QVERIFY(prefs.startHidden().isEmpty());
+        QVERIFY(!saved(QStringLiteral("start/hidden")).isValid()); // no key, not an empty list
+
+        QVERIFY(prefs.rememberAppUsage());
+        const qint64 before = QDateTime::currentSecsSinceEpoch();
+        prefs.clearAppUsage();
+        QVERIFY(saved(QStringLiteral("start/usageClearedAt")).toLongLong() >= before);
+        // Pressed again at once: still a new request.
+        const qint64 first = saved(QStringLiteral("start/usageClearedAt")).toLongLong();
+        prefs.clearAppUsage();
+        QVERIFY(saved(QStringLiteral("start/usageClearedAt")).toLongLong() != first);
+        prefs.setRememberAppUsage(false);
+        QCOMPARE(saved(QStringLiteral("start/rememberUsage")).toBool(), false);
+        Preferences again;
+        QVERIFY(!again.rememberAppUsage());
+        QCOMPARE(again.startShortcuts(), chosen);
     }
 
     void findsTheLogoOnceTheIconThemeIsSet()

@@ -22,7 +22,6 @@
 #include <QDBusConnection>
 #include <QDBusInterface>
 #include <QDBusReply>
-#include <QDBusUnixFileDescriptor>
 #include <QLocalSocket>
 #include <QTimer>
 #include <QStandardPaths>
@@ -214,11 +213,6 @@ void callLogin1(const char* method)
 
 } // namespace
 
-void ShellController::suspend()
-{
-    callLogin1("Suspend");
-}
-
 void ShellController::reboot()
 {
     callLogin1("Reboot");
@@ -227,48 +221,6 @@ void ShellController::reboot()
 void ShellController::powerOff()
 {
     callLogin1("PowerOff");
-}
-
-// Before suspending, the screen locks: on wakeup the desktop is never exposed.
-// logind waits as long as we keep the "delay" open.
-void ShellController::watchSleep()
-{
-    QDBusConnection::systemBus().connect(QStringLiteral("org.freedesktop.login1"),
-        QStringLiteral("/org/freedesktop/login1"), QStringLiteral("org.freedesktop.login1.Manager"),
-        QStringLiteral("PrepareForSleep"), this, SLOT(onPrepareForSleep(bool)));
-    takeSleepDelay();
-}
-
-void ShellController::takeSleepDelay()
-{
-    if (m_sleepDelay.isValid()) {
-        return;
-    }
-    QDBusInterface manager = login1();
-    const QDBusReply<QDBusUnixFileDescriptor> reply = manager.call(QStringLiteral("Inhibit"), QStringLiteral("sleep"),
-        QStringLiteral("Vela"), QCoreApplication::translate("Session", "Lock the screen before suspending"), QStringLiteral("delay"));
-    if (reply.isValid()) {
-        m_sleepDelay = reply.value();
-    }
-}
-
-void ShellController::onPrepareForSleep(bool starting)
-{
-    if (!starting) {
-        takeSleepDelay(); // woken up: ready for next time
-        return;
-    }
-    lock();
-    // A moment for the lock screen to appear, then suspending is allowed
-    // (closing the delay).
-    QTimer::singleShot(700, this, [this] { m_sleepDelay = QDBusUnixFileDescriptor(); });
-}
-
-bool ShellController::canSuspend() const
-{
-    QDBusInterface manager = login1();
-    const QDBusReply<QString> reply = manager.call(QStringLiteral("CanSuspend"));
-    return reply.isValid() && reply.value() != QLatin1String("no") && reply.value() != QLatin1String("na");
 }
 
 bool ShellController::listen()
@@ -607,6 +559,21 @@ void ShellController::moveStartPinToFront(const QString& id)
 {
     if (m_startPins.removeAll(id) > 0) {
         m_startPins.prepend(id);
+        saveStartPins();
+    }
+}
+
+void ShellController::moveStartPin(const QString& id, const QString& beforeId)
+{
+    if (id.isEmpty() || id == beforeId) {
+        return;
+    }
+    QStringList pins = m_startPins;
+    pins.removeAll(id);
+    const qsizetype at = beforeId.isEmpty() ? -1 : pins.indexOf(beforeId);
+    pins.insert(at < 0 ? pins.size() : at, id);
+    if (pins != m_startPins) {
+        m_startPins = pins;
         saveStartPins();
     }
 }

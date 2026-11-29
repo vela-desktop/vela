@@ -33,6 +33,7 @@ Each design document opens with a status header (see [below](#status-headers)).
   - [Theme system](theme-system.md): themes, styles and their contract.
   - [System appearance](system-appearance.md): the system font, icon theme and cursor theme shared with KDE and Qt apps, without KDE.
   - [Taskbar](taskbar.md): which windows a button counts, attention, Super+1…9, the tray's drawer, drag and drop, badges, the taskbar on any edge.
+  - [Start menu](start-menu.md): a search that also finds Settings pages, windows and calculations, a readable All apps, pins reordered by dragging, the footer and the keyboard.
   - [The C core](c-core.md): the compositor's rewrite from C++ to C and the rules the C code follows.
   - [Host allocation policy](memory-allocation-policy.md): how C code obtains memory and fails when it cannot.
   - [Compositor security model](security-model.md): trust boundaries, privileged protocols and the lock across crashes.
