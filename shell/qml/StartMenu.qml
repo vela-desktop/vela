@@ -145,6 +145,16 @@ Window {
         Menus.open(appMenu(id, pinnedTile), p.x, p.y, { screen: root.screen ? root.screen.name : Shell.primaryScreen })
     }
 
+    // The calculator's row (docs/start-menu.md §4.6): the answer, or what
+    // was typed, to the clipboard.
+    function openCalculatorMenu(item, x, y, row) {
+        const p = screenPoint(item, x, y)
+        Menus.open([
+            { key: "start.calculator", text: qsTr("&Copy"), icon: "edit-copy", action: () => root.activateResult(row) },
+            { key: "start.calculator", text: qsTr("Copy &expression"), icon: "edit-copy", action: () => { if (Results.copyExpression(row)) root.close() } }
+        ], p.x, p.y, { screen: root.screen ? root.screen.name : Shell.primaryScreen })
+    }
+
     // A shortcut to the app's launcher on the desktop. Start closes once it
     // is there; a failure is said here, and Start stays.
     function addToDesktop(id) {
@@ -402,7 +412,7 @@ Window {
                 Text {
                     anchors { left: parent.left; leftMargin: searchBox.textMargin; verticalCenter: parent.verticalCenter }
                     visible: search.text.length === 0
-                    text: qsTr("Search apps")
+                    text: Results.searchesSettings ? qsTr("Search apps, settings and windows") : qsTr("Search apps and windows")
                     color: Theme.textSecondary
                     font.pixelSize: Theme.fontBody
                 }
@@ -587,6 +597,8 @@ Window {
                     onContextRequested: (x, y) => {
                         if (kind === "app") {
                             root.openAppMenu(resultRow, x, y, resultId, false)
+                        } else if (kind === "calculator") {
+                            root.openCalculatorMenu(resultRow, x, y, index)
                         }
                     }
                 }

@@ -22,6 +22,8 @@ qt_add_executable(vela-shell
     src/audioapps.h
     src/batteryalerts.cpp
     src/batteryalerts.h
+    src/calculator.cpp
+    src/calculator.h
     src/batterynotices.cpp
     src/batterynotices.h
     src/batterysettings.h
@@ -301,12 +303,19 @@ if(VELA_BUILD_TOOLS)
     add_test(NAME shell-appusage COMMAND vela-appusage-test)
 
     qt_add_executable(vela-searchresults-test tests/searchresults.cpp src/searchresults.cpp src/searchresults.h
+        src/calculator.cpp src/calculator.h
         src/appmodel.cpp src/appmodel.h src/appsearch.cpp src/appsearch.h src/appusage.cpp src/appusage.h
         src/desktopexec.h src/listdiff.h src/mimeapps.h)
     target_include_directories(vela-searchresults-test PRIVATE src)
     target_compile_options(vela-searchresults-test PRIVATE -Wall -Wextra)
     target_link_libraries(vela-searchresults-test PRIVATE vela-process vela-settings-catalog Qt6::Core Qt6::Test)
     add_test(NAME shell-searchresults COMMAND vela-searchresults-test)
+
+    qt_add_executable(vela-calculator-test tests/calculator.cpp src/calculator.cpp src/calculator.h)
+    target_include_directories(vela-calculator-test PRIVATE src)
+    target_compile_options(vela-calculator-test PRIVATE -Wall -Wextra)
+    target_link_libraries(vela-calculator-test PRIVATE Qt6::Core Qt6::Test)
+    add_test(NAME shell-calculator COMMAND vela-calculator-test)
 
     qt_add_executable(vela-listdiff-test tests/listdiff.cpp src/listdiff.h)
     target_include_directories(vela-listdiff-test PRIVATE src)

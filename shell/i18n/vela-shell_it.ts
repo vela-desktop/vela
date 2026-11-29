@@ -261,6 +261,13 @@
     </message>
 </context>
 <context>
+    <name>Calculator</name>
+    <message>
+        <source>in|to</source>
+        <translation>in|a</translation>
+    </message>
+</context>
+<context>
     <name>CapsLockOsd</name>
     <message>
         <source>Caps Lock on</source>
@@ -1847,10 +1854,6 @@
         <translation>Impossibile trovare l&apos;avviatore di questa applicazione.</translation>
     </message>
     <message>
-        <source>Search apps</source>
-        <translation>Cerca app</translation>
-    </message>
-    <message>
         <source>Pinned</source>
         <translation>Aggiunte</translation>
     </message>
@@ -1901,6 +1904,22 @@
     <message>
         <source>Shut down</source>
         <translation>Arresta</translation>
+    </message>
+    <message>
+        <source>Search apps, settings and windows</source>
+        <translation>Cerca app, impostazioni e finestre</translation>
+    </message>
+    <message>
+        <source>Search apps and windows</source>
+        <translation>Cerca app e finestre</translation>
+    </message>
+    <message>
+        <source>&amp;Copy</source>
+        <translation>&amp;Copia</translation>
+    </message>
+    <message>
+        <source>Copy &amp;expression</source>
+        <translation>Copia &amp;espressione</translation>
     </message>
 </context>
 <context>

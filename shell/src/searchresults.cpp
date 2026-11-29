@@ -4,6 +4,7 @@
 #include "searchresults.h"
 
 #include "appmodel.h"
+#include "calculator.h"
 #include "listdiff.h"
 #include "settingscatalog.h"
 
@@ -111,14 +112,29 @@ bool SearchResults::activate(int row)
     case Group::Apps: return m_apps->launchId(r.id);
     case Group::Settings: return m_openSettings && m_openSettings(r.target);
     case Group::Windows: return m_activateWindow && m_activateWindow(r.target);
+    case Group::Calculator: return m_copy && m_copy(r.target);
     default: return false;
     }
+}
+
+bool SearchResults::copyExpression(int row)
+{
+    if (row < 0 || row >= m_rows.size() || m_rows.at(row).group != Group::Calculator || !m_copy) {
+        return false;
+    }
+    return m_copy(m_rows.at(row).id);
+}
+
+void SearchResults::setClipboard(std::function<bool(const QString&)> copy)
+{
+    m_copy = std::move(copy);
 }
 
 void SearchResults::setSettingsOpener(std::function<bool(const QString&)> open)
 {
     m_openSettings = std::move(open);
     rebuild();
+    emit sourcesChanged();
 }
 
 void SearchResults::retranslate()
@@ -231,11 +247,13 @@ void SearchResults::setWindowSource(std::function<QList<Window>()> list, std::fu
     m_windows = std::move(list);
     m_activateWindow = std::move(activate);
     m_preparedWindows.clear();
+    m_windowsDirty = true;
     rebuild();
 }
 
 void SearchResults::windowsChanged()
 {
+    m_windowsDirty = true;
     if (!m_query.trimmed().isEmpty()) {
         rebuild();
     }
@@ -246,25 +264,41 @@ QList<SearchResults::Row> SearchResults::windowRows(const AppSearch::Query& quer
     if (!m_windows || query.isEmpty()) {
         return {};
     }
-    const QList<Window> windows = m_windows();
-    QHash<QString, PreparedWindow> prepared;
-    prepared.reserve(windows.size());
-    QList<Row> rows;
-    for (const Window& window : windows) {
-        PreparedWindow p = m_preparedWindows.value(window.id);
-        if (p.title != window.title || p.appName != window.appName || p.foldedTitle.isNull()) {
-            p.title = window.title;
-            p.appName = window.appName;
-            p.app = AppSearch::prepare(window.appName, {}, {}, {}, {});
-            p.foldedTitle = AppSearch::fold(window.title);
-            p.titleWords = AppSearch::words(window.title);
+    if (m_windowsDirty) {
+        // The list again, and the text of the windows that changed folded:
+        // a key only reads what is prepared here.
+        m_windowList = m_windows();
+        m_windowsDirty = false;
+        QHash<QString, PreparedWindow> prepared;
+        prepared.reserve(m_windowList.size());
+        for (const Window& window : std::as_const(m_windowList)) {
+            PreparedWindow p = m_preparedWindows.value(window.id);
+            if (p.title != window.title || p.appName != window.appName || p.foldedTitle.isNull()) {
+                p.title = window.title;
+                p.appName = window.appName;
+                p.app = AppSearch::prepare(window.appName, {}, {}, {}, {});
+                p.foldedTitle = AppSearch::fold(window.title);
+                p.titleWords = AppSearch::words(window.title);
+            }
+            prepared.insert(window.id, std::move(p));
         }
+        m_preparedWindows = std::move(prepared); // closed windows forgotten
+    }
+    QList<AppSearch::Query> words; // each word alone, for the app's name
+    words.reserve(query.words.size());
+    for (const QString& word : query.words) {
+        words.append(AppSearch::Query(word));
+    }
+    QList<Row> rows;
+    for (const Window& window : std::as_const(m_windowList)) {
+        const PreparedWindow& p = *m_preparedWindows.constFind(window.id);
         // Each word by the app's name (its tiers 1-4) or by the title (a
         // word of it starting so, or containing it from three letters),
         // and the weakest word decides.
         int weakest = AppSearch::NoMatch;
-        for (const QString& word : query.words) {
-            int t = AppSearch::tier(p.app, AppSearch::Query(word));
+        for (const AppSearch::Query& alone : std::as_const(words)) {
+            const QString& word = alone.text;
+            int t = AppSearch::tier(p.app, alone);
             if (t > AppSearch::Initials) {
                 t = AppSearch::NoMatch;
             }
@@ -281,16 +315,15 @@ QList<SearchResults::Row> SearchResults::windowRows(const AppSearch::Query& quer
             weakest = std::max(weakest, t);
         }
         if (weakest != AppSearch::NoMatch) {
-            QString subtitle = window.appName;
+            const QString title = window.title.isEmpty() ? window.appName : window.title;
+            // The app's name, unless the title already says it.
+            QString subtitle = window.appName == title ? QString() : window.appName;
             if (!window.desktop.isEmpty()) {
                 subtitle = subtitle.isEmpty() ? window.desktop : subtitle + QStringLiteral(" — ") + window.desktop;
             }
-            rows.append({ Group::Windows, window.id, window.title.isEmpty() ? window.appName : window.title, subtitle,
-                window.icon, weakest, window.id });
+            rows.append({ Group::Windows, window.id, title, subtitle, window.icon, weakest, window.id });
         }
-        prepared.insert(window.id, std::move(p));
     }
-    m_preparedWindows = std::move(prepared); // closed windows forgotten
     // By tier, then in the order the windows opened.
     std::stable_sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) { return a.tier < b.tier; });
     if (rows.size() > maxWindows) {
@@ -304,7 +337,16 @@ void SearchResults::rebuild()
     QList<Row> appRows;
     QList<Row> settingRows;
     QList<Row> windowRowList;
+    QList<Row> calculatorRows;
     if (!m_query.trimmed().isEmpty()) {
+        // The calculator first, when the query is a calculation (§4.6): its
+        // expression is the row's id, so that a key that changes the
+        // expression changes the row.
+        if (const std::optional<Calculator::Answer> answer = Calculator::evaluate(m_query)) {
+            calculatorRows.append(
+                { Group::Calculator, answer->expression, answer->text, answer->expression + QStringLiteral(" ="),
+                    QStringLiteral("accessories-calculator"), 0, answer->number });
+        }
         const AppSearch::Query query(m_query);
         settingRows = settingsRows(query);
         windowRowList = windowRows(query);
@@ -317,7 +359,7 @@ void SearchResults::rebuild()
                     QString(), index.data(AppModel::IconRole).toString(), m_apps->tierAt(r), QString() });
         }
     }
-    QList<Row> rows = ordered({ appRows, windowRowList, settingRows });
+    QList<Row> rows = ordered({ calculatorRows, appRows, windowRowList, settingRows });
 
     QList<int> keys;
     keys.reserve(rows.size());

@@ -261,6 +261,13 @@
         </message>
     </context>
     <context>
+        <name>Calculator</name>
+        <message>
+            <source>in|to</source>
+            <translation>em|para</translation>
+        </message>
+    </context>
+    <context>
         <name>CapsLockOsd</name>
         <message>
             <source>Caps Lock on</source>
@@ -1847,10 +1854,6 @@
             <translation>Não foi possível encontrar o iniciador deste aplicativo.</translation>
         </message>
         <message>
-            <source>Search apps</source>
-            <translation>Pesquisar aplicativos</translation>
-        </message>
-        <message>
             <source>Apps</source>
             <translation>Aplicativos</translation>
         </message>
@@ -1901,6 +1904,22 @@
         <message>
             <source>Shut down</source>
             <translation>Desligar</translation>
+        </message>
+        <message>
+            <source>Search apps, settings and windows</source>
+            <translation>Pesquisar apps, configurações e janelas</translation>
+        </message>
+        <message>
+            <source>Search apps and windows</source>
+            <translation>Pesquisar apps e janelas</translation>
+        </message>
+        <message>
+            <source>&amp;Copy</source>
+            <translation>&amp;Copiar</translation>
+        </message>
+        <message>
+            <source>Copy &amp;expression</source>
+            <translation>Copiar &amp;expressão</translation>
         </message>
     </context>
     <context>

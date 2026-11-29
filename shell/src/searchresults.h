@@ -27,6 +27,8 @@ class SearchResults : public QAbstractListModel {
     Q_OBJECT
     Q_PROPERTY(QString query READ query WRITE setQuery NOTIFY queryChanged)
     Q_PROPERTY(int count READ count NOTIFY countChanged)
+    // Settings pages are among the results (Vela's Settings is installed).
+    Q_PROPERTY(bool searchesSettings READ searchesSettings NOTIFY sourcesChanged)
 
 public:
     enum Role {
@@ -48,7 +50,7 @@ public:
         QString subtitle;
         QString icon;
         int tier = 0;
-        QString target; // what activating it opens: a Settings page, a window
+        QString target; // what activating it opens or copies: a Settings page, a window, a result
     };
 
     // An open window, as the taskbar knows it (§4.5).
@@ -74,9 +76,16 @@ public:
     void setQuery(const QString& query);
     int count() const { return static_cast<int>(m_rows.size()); }
 
-    // Does what the row says: launches the app, opens the Settings page.
-    // False if it couldn't.
+    // Does what the row says: launches the app, opens the Settings page,
+    // brings the window forward, copies the result. False if it couldn't.
     Q_INVOKABLE bool activate(int row);
+    // The calculator row's menu: "Copy expression".
+    Q_INVOKABLE bool copyExpression(int row);
+
+    bool searchesSettings() const { return bool(m_openSettings); }
+
+    // How the calculator's answers go to the clipboard (§4.6).
+    void setClipboard(std::function<bool(const QString& text)> copy);
 
     // Settings pages (§4.4), opened by their id: without it, no Settings
     // rows (Vela's Settings isn't installed).
@@ -103,6 +112,7 @@ public:
 signals:
     void queryChanged();
     void countChanged();
+    void sourcesChanged();
 
 private:
     struct SettingsItem {
@@ -138,5 +148,8 @@ private:
     bool m_settingsPrepared = false;
     std::function<QList<Window>()> m_windows;
     std::function<bool(const QString&)> m_activateWindow;
+    std::function<bool(const QString&)> m_copy;
+    QList<Window> m_windowList; // asked again only when the windows change
+    bool m_windowsDirty = true;
     QHash<QString, PreparedWindow> m_preparedWindows; // by id
 };

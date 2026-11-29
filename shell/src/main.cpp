@@ -59,6 +59,7 @@
 #include <LayerShellQt/Window>
 
 #include <QCoreApplication>
+#include <QClipboard>
 #include <QGuiApplication>
 #include <QIcon>
 #include <QLocale>
@@ -669,6 +670,14 @@ int main(int argc, char* argv[])
     FileProperties properties;
     FileActions fileActions;
     Clipboard clipboard;
+    // The calculator's answers (Start's search): through data control, or
+    // as Start, which has the keyboard, when the compositor has none.
+    results.setClipboard([&clipboard](const QString& text) {
+        if (!clipboard.copyText(text)) {
+            QGuiApplication::clipboard()->setText(text);
+        }
+        return true;
+    });
     QObject::connect(&shell, &ShellController::clipboardClearRequested, &clipboard, &Clipboard::clear);
     // History turned on or off from Settings (vela-shell.conf).
     QObject::connect(&config, &Config::clipboardChanged, &clipboard,

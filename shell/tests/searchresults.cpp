@@ -259,6 +259,14 @@ private slots:
         QCOMPARE(results.index(0).data(SearchResults::SubtitleRole).toString(), QStringLiteral("Konsole — Desktop 2"));
         results.setQuery(QStringLiteral("low"));
         QCOMPARE(titles(results), (QStringList { "Éclair recipe.odt" }));
+        // A title that is the app's name isn't said twice.
+        open.append({ "w4", "Settings", "Settings", "settings", "" });
+        results.windowsChanged();
+        results.setQuery(QStringLiteral("settings"));
+        QCOMPARE(titles(results), (QStringList { "Settings" }));
+        QCOMPARE(results.index(0).data(SearchResults::SubtitleRole).toString(), QString());
+        open.removeLast();
+        results.windowsChanged();
 
         // A word of the title, folded; inside a word from three letters.
         results.setQuery(QStringLiteral("eclair"));
@@ -289,6 +297,47 @@ private slots:
         QCOMPARE(results.rowCount(), SearchResults::maxWindows);
         QCOMPARE(resets.count(), 0);
     }
+
+    // The calculator (§4.6): one row, first; Enter copies the result, the
+    // menu the expression.
+    void calculator()
+    {
+        QVERIFY(install("calc.desktop", "Calc 2"));
+        AppModel apps;
+        apps.reload();
+        SearchResults results(&apps);
+        QAbstractItemModelTester tester(&results, QAbstractItemModelTester::FailureReportingMode::QtTest);
+        QStringList copied;
+        results.setClipboard([&copied](const QString& text) {
+            copied.append(text);
+            return true;
+        });
+        results.setQuery(QStringLiteral("12*7"));
+        QCOMPARE(titles(results), (QStringList { "84" }));
+        const QModelIndex row = results.index(0);
+        QCOMPARE(row.data(SearchResults::KindRole).toString(), QStringLiteral("calculator"));
+        QCOMPARE(row.data(SearchResults::SubtitleRole).toString(), QStringLiteral("12*7 ="));
+        QVERIFY(results.activate(0));
+        QVERIFY(results.copyExpression(0));
+        QCOMPARE(copied, (QStringList { "84", "12*7" }));
+
+        // A conversion: the unit shown, the number copied.
+        results.setQuery(QStringLiteral("1 GiB in GB"));
+        QCOMPARE(titles(results), (QStringList { "1.073741824 GB" }));
+        QVERIFY(results.activate(0));
+        QCOMPARE(copied.last(), QStringLiteral("1.073741824"));
+
+        // Before apps that match too; nothing while it's unfinished.
+        results.setQuery(QStringLiteral("calc 2"));
+        QCOMPARE(titles(results), (QStringList { "Calc 2" }));
+        results.setQuery(QStringLiteral("2+2"));
+        QCOMPARE(titles(results), (QStringList { "4" }));
+        results.setQuery(QStringLiteral("2+2*("));
+        QCOMPARE(results.rowCount(), 0);
+        QVERIFY(!results.copyExpression(0));
+        results.setQuery(QStringLiteral("kate"));
+        QVERIFY(!results.copyExpression(0));
+    }
 };
 
 int main(int argc, char* argv[])
@@ -300,6 +349,7 @@ int main(int argc, char* argv[])
     qputenv("XDG_DATA_HOME", QFile::encodeName(sandbox.filePath(QStringLiteral("user"))));
     qputenv("XDG_DATA_DIRS", QFile::encodeName(sandbox.filePath(QStringLiteral("system"))));
     QCoreApplication app(argc, argv);
+    QLocale::setDefault(QLocale(QLocale::English, QLocale::UnitedStates)); // the calculator's numbers
     SearchResultsTest test;
     return QTest::qExec(&test, argc, argv);
 }

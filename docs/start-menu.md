@@ -279,16 +279,23 @@ The rules, where calculators disagree:
 | `8 Mb in MB` | 1 MB | unit symbols are case-sensitive (`b` bit, `B` byte, `m` metre, `M` mega); unit names are not |
 
 Arithmetic is done in `double`; the result is shown rounded to 12
-significant digits, so `0.1+0.2` shows 0.3.
+significant digits, so `0.1+0.2` shows 0.3, and whole numbers below
+10^15 in full (`2^40` is 1099511627776). Without `=`, a bare number
+(`42`, `-5`) is not answered.
 
-The row shows the expression and the result, formatted for the locale. Enter copies the result as text to the
-clipboard and closes Start; the row's menu also offers "Copy expression".
+The row shows the result, formatted for the locale (with the target unit
+of a conversion), over the expression. Enter copies the number as text
+to the clipboard and closes Start; the row's menu also offers "Copy
+expression". The words between two units are "in" and "to", and those of
+the user's language (a translatable list: "in|a" in Italian).
 
-The expression is parsed by a small recursive-descent parser in C++ with
-fixed limits (256 characters, 64 levels of nesting). It is never handed to
-a JavaScript or shell interpreter. It has no dependency on the shell, so
-Run (Super+R) or a future calculator can reuse it. A query that has no
-digit or no operator never reaches the parser.
+The expression is parsed by a small recursive-descent parser in C++
+([calculator.h](../shell/src/calculator.h)) with fixed limits (256
+characters, 64 levels of parentheses, signs and functions). It is never
+handed to a JavaScript or shell interpreter. It has no dependency on the
+shell, so Run (Super+R) or a future calculator can reuse it. A query
+that has no digit, or neither an operator, a letter nor a space after
+it, never reaches the parser.
 
 ## 5. All apps
 

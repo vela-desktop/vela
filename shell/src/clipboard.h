@@ -56,7 +56,9 @@ public:
     Q_INVOKABLE void clear(); // everything but pinned items
 
     // On the clipboard (and in the history, if on).
-    void copyText(const QString& text);
+    // False when the compositor offers no data control (the text is still
+    // in the history).
+    bool copyText(const QString& text);
     void copyImage(const QImage& image);
 
     QImage image(int id, const QSize& requested) const;
@@ -81,7 +83,7 @@ private:
     friend struct ClipboardCallbacks;
 
     void add(Item item);
-    void setSelection(const Item& item);
+    bool setSelection(const Item& item);
     void readOffer(Offer* offer); // in the clipboard thread
     void savePinned() const;
     void loadPinned();
