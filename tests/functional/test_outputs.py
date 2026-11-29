@@ -53,6 +53,17 @@ class Outputs(unittest.TestCase):
         child = next(w["id"] for w in state.windows if w["id"] != parent)
         return state, child
 
+    def test_state_reports_each_outputs_mode_and_refresh(self):
+        # For Vela Report's live state (docs/reporting.md §5).
+        self.add_second()
+        outputs = {o["name"]: o for o in self.vela.state()["outputs"]}
+        for name in ("HEADLESS-1", "HEADLESS-2"):
+            self.assertEqual((outputs[name]["modeWidth"], outputs[name]["modeHeight"]), (1920, 1080))
+            self.assertFalse(outputs[name]["adaptiveSync"])
+        self.assertEqual(outputs["HEADLESS-1"]["refreshMhz"], 60000) # 1920x1080@60
+        self.assertEqual(outputs["HEADLESS-2"]["refreshMhz"], 0) # added without a refresh rate
+        self.assertEqual(outputs["HEADLESS-2"]["w"], 1280) # logical, at 1.5
+
     def test_transient_follows_parent_not_cursor_and_uses_output_scale(self):
         state = self.add_second()
         second = next(o for o in state["outputs"] if o["name"] == "HEADLESS-2")

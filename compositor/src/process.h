@@ -35,13 +35,16 @@ void vela_spawn(const char *command);
 //
 // With `exited` set, the owner decides instead: the child is never relaunched
 // here, and `exited` gets its wait status (vela-brightness, whose socket is
-// made anew for each process).
+// made anew for each process). `restarting`, when set, hears an abnormal
+// exit just before the relaunch, with its reason ("signal ...", "code N"):
+// the shell's is recorded for the next shell (incident.h).
 struct vela_child {
     const char *name; // for the log
     int death_signal; // sent to the child when the compositor dies
     int final_exit_code; // besides 0, an exit that means "don't relaunch me" (-1: none)
     int keep_fd; // an fd the child keeps across exec (-1: none)
     void (*exited)(struct vela_child *child, int status);
+    void (*restarting)(struct vela_child *child, const char *reason);
     struct wl_event_loop *loop;
     char *command; // NULL: none
     pid_t pid;

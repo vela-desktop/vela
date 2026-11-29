@@ -126,6 +126,8 @@ constexpr std::array entryList {
             "SettingsCatalog", "specifications processor ram memory pc name rename version kernel graphics card") },
     Entry { "about", "", QT_TRANSLATE_NOOP("SettingsCatalog", "Rename this PC"),
         QT_TRANSLATE_NOOP("SettingsCatalog", "device name hostname") },
+    Entry { "about", "", QT_TRANSLATE_NOOP("SettingsCatalog", "Report a problem"),
+        QT_TRANSLATE_NOOP("SettingsCatalog", "bug crash freeze report problem diagnostic issue support help logs") },
     Entry { "updates", "", QT_TRANSLATE_NOOP("SettingsCatalog", "Updates"),
         QT_TRANSLATE_NOOP(
             "SettingsCatalog", "update upgrade new version install check release channel beta experimental") },

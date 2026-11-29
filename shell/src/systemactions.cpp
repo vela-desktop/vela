@@ -14,6 +14,7 @@
 #include <QHash>
 #include <QProcess>
 #include <QStandardPaths>
+#include <QTimer>
 #include <QUrl>
 #include <QtDebug>
 
@@ -251,6 +252,56 @@ bool SystemActions::openSettingsPage(const QString& page) const
 bool SystemActions::hasVelaSettings() const
 {
     return !velaSettings().isEmpty();
+}
+
+bool SystemActions::openReport(const QStringList& arguments)
+{
+    const QString program = velaTool(QStringLiteral("vela-report"), QStringLiteral("report"));
+    if (program.isEmpty()) {
+        return false;
+    }
+    QStringList window = arguments;
+    if (!window.contains(QLatin1String("--gui"))) {
+        window.prepend(QStringLiteral("--gui"));
+    }
+    // The launcher starts even where its window can't (no helper, no
+    // display) and only says so on stderr: ask it first, in the background.
+    auto* probe = new vela::process::ExternalProcess(this);
+    probe->setProgram(program);
+    probe->setArguments({ QStringLiteral("--gui"), QStringLiteral("--probe") });
+    probe->setWorkingDirectory(QDir::homePath());
+    probe->setStandardOutputFile(QProcess::nullDevice());
+    probe->setStandardErrorFile(QProcess::nullDevice());
+    const auto failed = [this, probe] {
+        probe->deleteLater();
+        qWarning("vela-shell: Vela Report can't open its window");
+        Q_EMIT reportFailed();
+    };
+    connect(probe, &QProcess::finished, this, [probe, program, window, failed](int code, QProcess::ExitStatus status) {
+        if (status != QProcess::NormalExit || code != 0) {
+            failed();
+            return;
+        }
+        probe->deleteLater();
+        qInfo("vela-shell: opening Vela Report");
+        if (!vela::process::startDetached(program, window, QDir::homePath())) {
+            failed();
+        }
+    });
+    connect(probe, &QProcess::errorOccurred, this, [failed](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart) {
+            failed();
+        }
+    });
+    // Its own probe has 10 s; a launcher stuck past that is killed (finished).
+    QTimer::singleShot(20000, probe, [probe] { probe->kill(); });
+    probe->start();
+    return true;
+}
+
+bool SystemActions::hasReport() const
+{
+    return !velaTool(QStringLiteral("vela-report"), QStringLiteral("report")).isEmpty();
 }
 
 namespace {

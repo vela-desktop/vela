@@ -136,6 +136,26 @@ Specifiche sistema
         <source>Close</source>
         <translation>Chiudi</translation>
     </message>
+    <message>
+        <source>Support</source>
+        <translation>Supporto</translation>
+    </message>
+    <message>
+        <source>Report a problem</source>
+        <translation>Segnala un problema</translation>
+    </message>
+    <message>
+        <source>Create a diagnostic report to send to Vela&apos;s developers</source>
+        <translation>Crea un report diagnostico da inviare agli sviluppatori di Vela</translation>
+    </message>
+    <message>
+        <source>Vela Report isn&apos;t installed</source>
+        <translation>Vela Report non è installato</translation>
+    </message>
+    <message>
+        <source>Couldn&apos;t open Vela Report. Run vela-report in a terminal to create the report.</source>
+        <translation>Impossibile aprire Vela Report. Esegui vela-report in un terminale per creare il report.</translation>
+    </message>
 </context>
 <context>
     <name>AccentCard</name>
@@ -3249,6 +3269,14 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
     <message>
         <source>device name hostname</source>
         <translation>nome dispositivo hostname</translation>
+    </message>
+    <message>
+        <source>Report a problem</source>
+        <translation>Segnala un problema</translation>
+    </message>
+    <message>
+        <source>bug crash freeze report problem diagnostic issue support help logs</source>
+        <translation>bug crash blocco freeze segnala problema diagnostica errore supporto aiuto log report</translation>
     </message>
     <message>
         <source>update upgrade new version install check release channel beta experimental</source>

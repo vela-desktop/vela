@@ -293,6 +293,29 @@ private slots:
         emit logind.PrepareForSleep(false);
     }
 
+    // CrashNotices waits for this: unknown until the compositor says, and
+    // unknown again when the connection goes.
+    void unlockedOnlyWhenTheCompositorSaysSo()
+    {
+        SleepGuard guard(QDBusConnection::sessionBus(), [] {}, socketPath);
+        QSignalSpy changed(&guard, &SleepGuard::unlockedChanged);
+        {
+            FakeCompositor compositor(socketPath);
+            guard.start();
+            QVERIFY(!guard.unlocked());
+            QTRY_VERIFY(guard.unlocked()); // "watch lock": unlocked
+            compositor.send(true);
+            QTRY_VERIFY(!guard.unlocked());
+            compositor.write("{\"hidden\":false}\n"); // no "locked": not an unlock
+            QTest::qWait(100);
+            QVERIFY(!guard.unlocked());
+            compositor.send(false);
+            QTRY_VERIFY(guard.unlocked());
+        }
+        QTRY_VERIFY(!guard.unlocked()); // the compositor went away
+        QCOMPARE(changed.count(), 4);
+    }
+
     void sleepHibernateAndRefusals()
     {
         FakeCompositor compositor(socketPath);

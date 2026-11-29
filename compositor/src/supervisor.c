@@ -26,6 +26,7 @@
 #include "supervisor_children.h"
 #include "error_screen.h"
 #include "diagnostics.h"
+#include "incident.h"
 #include "lock_state.h"
 #include "path_security.h"
 #include "supervisor_child.h"
@@ -268,6 +269,9 @@ int vela_supervise(int argc, char **argv)
         return 1;
     }
     say("socket %s; starting the compositor", socket.name);
+    // A session on this socket that ended without cleaning up (killed) may
+    // have left its record: not this session's failure.
+    vela_incident_remove_at(runtime_fd, socket.name);
 
     // The compositor: the same program, with the same arguments except
     // --supervise, plus the shared lock state. Built here, before any fork:
@@ -365,12 +369,16 @@ int vela_supervise(int argc, char **argv)
             exit_code = VELA_EXIT_LOCK_UNSAFE;
             break;
         }
+        char reason[96];
         if (WIFSIGNALED(status)) {
             say("the compositor crashed (%s)", strsignal(WTERMSIG(status)));
+            snprintf(reason, sizeof(reason), "signal %s", strsignal(WTERMSIG(status)));
         } else if (WIFEXITED(status) && WEXITSTATUS(status) == VELA_EXIT_DEVICE_LOST) {
             say("GPU device lost: attempting bounded compositor restart");
+            snprintf(reason, sizeof(reason), "GPU device lost");
         } else {
             say("the compositor exited with an error (code %d)", WEXITSTATUS(status));
+            snprintf(reason, sizeof(reason), "code %d", WEXITSTATUS(status));
         }
         // Only the crashes of the last minute are kept.
         double t = now_seconds();
@@ -387,6 +395,12 @@ int vela_supervise(int argc, char **argv)
             exit_code = 1;
             break;
         }
+        // Before the restart: the next compositor's shell offers a report
+        // (docs/post-crash-notification.md). Failing to record changes
+        // nothing about the recovery.
+        if (!vela_incident_record_at(runtime_fd, socket.name, "compositor", reason, time(NULL), NULL, (long)getpid())) {
+            say("can't record the failure for a report");
+        }
         say("restarting it");
     }
     free(arguments);
@@ -401,6 +415,7 @@ int vela_supervise(int argc, char **argv)
         run_and_wait(hook, "stop");
     }
     vela_lock_marker_remove_at(runtime_fd, socket.name);
+    vela_incident_remove_at(runtime_fd, socket.name);
     unlinkat(runtime_fd, socket.path, 0);
     close(socket.fd);
     unlinkat(runtime_fd, socket.lock_path, 0);

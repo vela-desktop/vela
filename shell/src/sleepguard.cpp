@@ -54,6 +54,7 @@ SleepGuard::SleepGuard(
     connect(&m_socket, &QLocalSocket::disconnected, this, [this] {
         m_buffer.clear();
         m_hidden = false; // nothing it said holds any more
+        setUnlocked(false);
         m_awaitingState = false;
         m_retry.start();
     });
@@ -224,8 +225,18 @@ void SleepGuard::readLockState()
             continue;
         }
         m_hidden = state.value(QStringLiteral("hidden")).toBool();
+        const QJsonValue locked = state.value(QStringLiteral("locked"));
+        setUnlocked(locked.isBool() && !locked.toBool());
     }
     if (m_hidden && m_sleeping) {
         releaseDelay(true);
+    }
+}
+
+void SleepGuard::setUnlocked(bool unlocked)
+{
+    if (unlocked != m_unlocked) {
+        m_unlocked = unlocked;
+        Q_EMIT unlockedChanged();
     }
 }

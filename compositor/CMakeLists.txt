@@ -131,6 +131,7 @@ add_library(vela-pure STATIC
     src/kde_config.c
     src/geometry.c
     src/icon_cache.c
+    src/incident.c
     src/keymap_options.c
     src/legacy_names.c
     src/lock_keys.c
@@ -742,6 +743,7 @@ with PrivateBus() as bus: subprocess.run([sys.argv[1], bus.address], check=True,
             tests/output_config_test.cpp
             tests/output_key_test.cpp
             tests/path_security_test.cpp
+            tests/incident_test.cpp
             tests/security_policy_test.cpp
             tests/lock_state_test.cpp
             tests/supervisor_child_test.cpp

@@ -5,6 +5,7 @@
 
 #include "alloc/alloc.h"
 #include "focus.h"
+#include "incident.h"
 #include "output.h"
 #include "process.h"
 #include "server.h"
@@ -18,6 +19,7 @@
 #include <sys/wait.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <time.h>
 #include <sys/un.h>
 #include <unistd.h>
 #include <wayland-server-core.h>
@@ -72,8 +74,28 @@ bool vela_shell_send(struct vela_server *server, const char *line)
 
 // -------------------------------------------------------------- supervision --
 
+// The shell failed and is about to start again: the next one offers a report
+// (docs/post-crash-notification.md). Never in the way of the restart.
+static void shell_restarting(struct vela_child *child, const char *reason)
+{
+    struct vela_server *server = wl_container_of(child, server, shell);
+    // The supervisor is our parent, and vela-session's PID (incident.h).
+    const long session = server->supervised ? (long)getppid() : 0;
+    bool recorded;
+    if (server->runtime_dir_fd >= 0) {
+        recorded = vela_incident_record_at(
+            server->runtime_dir_fd, server->socket_name, "shell", reason, time(NULL), NULL, session);
+    } else {
+        recorded = vela_incident_record(server->socket_name, "shell", reason, session);
+    }
+    if (!recorded) {
+        wlr_log(WLR_INFO, "Can't record the shell's failure for a report");
+    }
+}
+
 void vela_shell_start(struct vela_server *server, const char *command)
 {
+    server->shell.restarting = shell_restarting;
     vela_child_start(&server->shell, server->loop, command);
 }
 

@@ -15,6 +15,7 @@
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/resource.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -76,10 +77,25 @@ static void an_unwatched_child_is_reaped(struct wl_event_loop *loop, int free_fd
     vela_child_stop(&child);
 }
 
-static void restart_policy(struct wl_event_loop *loop, const char *command, int expected_starts)
+// What `restarting` heard: the shell's failure is recorded for a report
+// (incident.h) only when it is restarted, never for a clean exit.
+static int restarts;
+static char restart_reason[64];
+
+static void restarting(struct vela_child *child, const char *reason)
+{
+    assert(child->pid == -1); // the failed process is gone, the new one not started yet
+    ++restarts;
+    snprintf(restart_reason, sizeof(restart_reason), "%s", reason);
+}
+
+static void restart_policy(struct wl_event_loop *loop, const char *command, int expected_starts, const char *reason)
 {
     struct vela_child child;
     vela_child_init(&child, "restart-policy", SIGTERM, 42);
+    child.restarting = restarting;
+    restarts = 0;
+    restart_reason[0] = '\0';
     assert(vela_child_start(&child, loop, command));
     int starts = 0;
     while (child.source) {
@@ -91,6 +107,10 @@ static void restart_policy(struct wl_event_loop *loop, const char *command, int 
         assert(starts <= expected_starts);
     }
     assert(starts == expected_starts && child.pidfd == -1 && !child.command);
+    // Every start but the first was a restart; the last failure, after which
+    // it isn't restarted, isn't one.
+    assert(restarts == expected_starts - 1);
+    assert(strcmp(restart_reason, reason) == 0);
     vela_child_stop(&child);
 }
 
@@ -101,10 +121,10 @@ int main(void)
     exit_reaches_the_callback(loop);
     an_unwatched_child_is_reaped(loop, 0);
     an_unwatched_child_is_reaped(loop, 1);
-    restart_policy(loop, "exit 0", 1);
-    restart_policy(loop, "exit 42", 1);
-    restart_policy(loop, "exit 1", 3);
-    restart_policy(loop, "kill -TERM $$", 3);
+    restart_policy(loop, "exit 0", 1, "");
+    restart_policy(loop, "exit 42", 1, "");
+    restart_policy(loop, "exit 1", 3, "code 1");
+    restart_policy(loop, "kill -TERM $$", 3, "signal Terminated");
     wl_event_loop_destroy(loop);
     puts("process: ok");
     return 0;
