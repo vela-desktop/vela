@@ -15,7 +15,7 @@
 // icon or as its index.theme, is refused without waiting for a writer (an
 // alarm fails the test instead of hanging it), and so is a device. Files
 // over VELA_ICON_FILE_MAX bytes and PNGs over VELA_ICON_PNG_SIDE_MAX pixels a
-// side are not drawn.
+// side are not drawn, and neither are empty, foreign or truncated PNGs.
 //
 // Without librsvg nothing is ever drawn: the cases that need an icon found
 // are skipped, the others run on misses alone.
@@ -464,7 +464,8 @@ static void write_png(const char *path, int width, int height, uint32_t color)
     cairo_surface_destroy(surface);
 }
 
-// A .desktop file's absolute Icon= is still followed, to regular files only.
+// A .desktop file's absolute Icon= is still followed, to regular files only;
+// an empty, foreign or truncated PNG draws nothing.
 static void test_desktop_absolute_icon(void)
 {
     make_dir("data/applications");
@@ -482,6 +483,17 @@ static void test_desktop_absolute_icon(void)
     make_fifo(path);
     write_desktop("vela-icons-test-fifo", path);
     write_desktop("vela-icons-test-device", "/dev/zero");
+    // An empty file, text that is no PNG, and a PNG cut after its header.
+    CHECK(snprintf(path, sizeof(path), "%s/outside/empty.png", root) < (int)sizeof(path));
+    write_text(path, "");
+    write_desktop("vela-icons-test-empty", path);
+    CHECK(snprintf(path, sizeof(path), "%s/outside/text.png", root) < (int)sizeof(path));
+    write_text(path, "not a PNG, though long enough to hold a header\n");
+    write_desktop("vela-icons-test-text", path);
+    CHECK(snprintf(path, sizeof(path), "%s/outside/cut.png", root) < (int)sizeof(path));
+    write_png(path, 32, 32, BLUE);
+    CHECK(truncate(path, 40) == 0);
+    write_desktop("vela-icons-test-cut", path);
 
     struct vela_icons *icons = vela_icons_create();
     struct vela_image image;
@@ -493,6 +505,10 @@ static void test_desktop_absolute_icon(void)
     vela_image_finish(&image);
     CHECK(!vela_icons_app(icons, "vela-icons-test-fifo", 16, &image));
     CHECK(!vela_icons_app(icons, "vela-icons-test-device", 16, &image));
+    CHECK(!vela_icons_app(icons, "vela-icons-test-empty", 16, &image));
+    CHECK(!vela_icons_app(icons, "vela-icons-test-text", 16, &image));
+    CHECK(!vela_icons_app(icons, "vela-icons-test-cut", 16, &image));
+    CHECK(!image.pixels);
     vela_icons_destroy(icons);
 }
 

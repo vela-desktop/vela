@@ -528,7 +528,13 @@ static unsigned char *read_icon_file(const char *path, size_t *length)
         if (n < 0 && errno == EINTR) {
             continue;
         }
-        if (n <= 0) {
+        if (n < 0) {
+            // An error after part of the file: never a shorter icon.
+            close(fd);
+            free(data);
+            return NULL;
+        }
+        if (n == 0) {
             break;
         }
         used += (size_t)n;
