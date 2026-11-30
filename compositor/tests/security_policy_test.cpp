@@ -59,6 +59,17 @@ TEST(SecurityPolicy, PeerSandbox)
     close(pair[1]);
 }
 
+TEST(SecurityPolicy, SnapCgroup)
+{
+    EXPECT_TRUE(vela_snap_cgroup_line(
+        "0::/user.slice/user-1000.slice/user@1000.service/app.slice/snap.firefox.firefox-12.scope\n"));
+    EXPECT_TRUE(vela_snap_cgroup_line("5:devices:/snap.chromium.chromium-42.scope"));
+    EXPECT_FALSE(
+        vela_snap_cgroup_line("0::/user.slice/user-1000.slice/user@1000.service/app.slice/app-snapper.scope\n"));
+    EXPECT_FALSE(vela_snap_cgroup_line("0::/user.slice/app.slice/vela-shell.service\n"));
+    EXPECT_FALSE(vela_snap_cgroup_line(nullptr));
+}
+
 TEST(SecurityPolicy, SystemPromptName)
 {
     for (const char *name : { "pinentry", "org.gnupg.pinentry-qt", "kwalletd6", "org.kde.ksecretd",

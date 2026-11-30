@@ -24,18 +24,24 @@ bool vela_global_privileged(const char *interface);
 // backend).
 bool vela_command_test_only(const char *line);
 
-// Whether the process at the other end of a Unix socket runs in a Flatpak
-// sandbox, for sandboxes that don't use wp_security_context_v1 (older
-// Flatpak). `pid` is the peer's SO_PEERCRED pid. The peer's identity is tied
-// to the connection with SO_PEERPIDFD (Linux 6.5): without it, unknown.
+// Whether the process at the other end of a Unix socket runs in a Flatpak or
+// Snap sandbox, for sandboxes that don't use wp_security_context_v1. `pid` is
+// the peer's SO_PEERCRED pid. The peer's identity is tied to the connection
+// with SO_PEERPIDFD (Linux 6.5): without it, unknown.
 enum vela_sandbox {
-    VELA_SANDBOX_NONE, // verified: its root has no /.flatpak-info
+    VELA_SANDBOX_NONE, // verified: no Flatpak marker or Snap cgroup
     VELA_SANDBOX_FLATPAK,
+    VELA_SANDBOX_SNAP,
     // Not established: the peer is gone, outside our pid namespace, has no
     // pidfd, or its root can't be inspected (non-dumpable). Callers deny.
     VELA_SANDBOX_UNKNOWN,
 };
 enum vela_sandbox vela_peer_sandbox(int socket_fd, pid_t pid);
+
+// A line from /proc/PID/cgroup contains a Snap systemd scope component.
+// Kept separate so parsers of the kernel-provided file can be tested without
+// putting the test process itself in a Snap cgroup.
+bool vela_snap_cgroup_line(const char *line);
 
 // System credential prompts (KWallet and ksecretd, KDE's polkit agent,
 // pinentry, GNOME's keyring prompt) stay above full-screen windows and take

@@ -118,6 +118,47 @@ static bool pidfd_alive(int pidfd)
     return ready == 0;
 }
 
+bool vela_snap_cgroup_line(const char *line)
+{
+    if (!line) {
+        return false;
+    }
+    // systemd names Snap scopes snap.<snap>.<app>-<id>.scope. Match a path
+    // component, not an arbitrary substring such as app-snapper.scope.
+    for (const char *part = strchr(line, '/'); part; part = strchr(part + 1, '/')) {
+        if (strncmp(part + 1, "snap.", 5) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static enum vela_sandbox cgroup_sandbox(pid_t pid)
+{
+    char path[64];
+    int written = snprintf(path, sizeof(path), "/proc/%ld/cgroup", (long)pid);
+    if (written <= 0 || (size_t)written >= sizeof(path)) {
+        return VELA_SANDBOX_UNKNOWN;
+    }
+    FILE *file = fopen(path, "re");
+    if (!file) {
+        return VELA_SANDBOX_UNKNOWN;
+    }
+    enum vela_sandbox result = VELA_SANDBOX_NONE;
+    char line[4096];
+    while (fgets(line, sizeof(line), file)) {
+        if (vela_snap_cgroup_line(line)) {
+            result = VELA_SANDBOX_SNAP;
+            break;
+        }
+    }
+    if (ferror(file)) {
+        result = VELA_SANDBOX_UNKNOWN;
+    }
+    fclose(file);
+    return result;
+}
+
 enum vela_sandbox vela_peer_sandbox(int socket_fd, pid_t pid)
 {
     if (pid <= 0) {
@@ -146,7 +187,10 @@ enum vela_sandbox vela_peer_sandbox(int socket_fd, pid_t pid)
             result = VELA_SANDBOX_FLATPAK;
             close(marker);
         } else if (errno == ENOENT) {
-            result = VELA_SANDBOX_NONE; // positively absent
+            // A strict Snap has no Flatpak marker, but its systemd cgroup is
+            // snap.<snap>.<app>-<id>.scope. It must not become a trusted host
+            // client merely because the first marker is absent.
+            result = cgroup_sandbox(pid);
         }
         close(root);
     }

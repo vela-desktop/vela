@@ -10,6 +10,11 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- Snap apps now stay behind the same compositor security boundary as Flatpak
+  apps: they cannot use session-wide screen capture, clipboard, window,
+  output, desktop or command-socket privileges merely by connecting through
+  the regular Wayland socket.
+
 - Settings → Personalization → Themes chooses the system font, the icon theme
   and the cursor theme and size, shared with KDE and Qt apps, or goes back to
   the system's default. The choices of KDE's settings and of a Plasma Global

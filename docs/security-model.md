@@ -75,10 +75,10 @@ These globals are withheld from sandboxed clients and from Xwayland
 | Minting sandbox sockets | `wp_security_context_manager_v1` |
 
 A client is sandboxed when it connected through a `wp_security_context_v1`
-socket (Flatpak 1.15 and later create one per app) or, for older sandboxes,
-when its process has `/.flatpak-info` in its root. Only a client positively
-verified to be outside a sandbox counts as unsandboxed. These cases count as
-sandboxed:
+socket (Flatpak 1.15 and later create one per app), when its process has
+`/.flatpak-info` in its root, or when its cgroup contains a `snap.` scope.
+Only a client positively verified to be outside a sandbox counts as
+unsandboxed. These cases count as sandboxed:
 
 - the peer's process can't be inspected, for example a non-dumpable process
   whose `/proc/<pid>/root` is unreadable;
