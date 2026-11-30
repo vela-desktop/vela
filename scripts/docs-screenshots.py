@@ -311,11 +311,13 @@ def grab(desktop, region=None):
         return shot.convert("RGB")
 
 
-def crop_around(desktop, layer, width, height):
-    """A width x height region of the output centered on a layer, kept inside."""
+def crop_around(desktop, layer, width, height, bottom=False):
+    """A width x height region of the output centered on a layer or a
+    window, kept inside; bottom: down to the bottom of the output, the
+    taskbar included."""
     output = desktop.vela.state().output
     x = layer["x"] + layer["w"] // 2 - width // 2
-    y = layer["y"] + layer["h"] // 2 - height // 2
+    y = output["h"] - height if bottom else layer["y"] + layer["h"] // 2 - height // 2
     x = max(0, min(x, output["w"] - width))
     y = max(0, min(y, output["h"] - height))
     return (x, y, width, height)
@@ -445,9 +447,72 @@ def shot_panels(desktop, pictures):
     save(desktop, "panels", image=sheet)
 
 
+# The pictures of what 0.2 adds: one size, two to a row in features.md.
+NEW = (1200, 840)
+
+
+def link_themes(desktop):
+    """This checkout's themes and styles in the session's own
+    ~/.config/vela/themes/, which wins over an installed Vela's (as
+    theme-pictures.py does)."""
+    themes = ROOT / "themes"
+    target = Path(desktop.vela.env["XDG_CONFIG_HOME"]) / "vela" / "themes"
+    target.mkdir(parents=True, exist_ok=True)
+    for theme in themes.glob("*.conf"):
+        (target / theme.name).symlink_to(theme)
+    for surface in ("taskbar", "startmenu", "notifications"):
+        (target / surface).symlink_to(themes / surface)
+
+
+def shot_themes(desktop, pictures):
+    link_themes(desktop)
+    window = settings(desktop, "themes")
+    center(desktop, window)
+    park_pointer(desktop)
+    save(desktop, "themes", crop_around(desktop, desktop.vela.state().window(window), *NEW))
+
+
+def shot_keyboard(desktop, pictures):
+    """Adding a layout: Settings draws it before it is added."""
+    window = settings(desktop, "keyboard-layouts")
+    center(desktop, window)
+    w = desktop.vela.state().window(window)
+    # "Add a keyboard" at the right of the first row, then the search; the
+    # Italian group is the fourth result, and choosing it draws its layout.
+    desktop.vela.input("move", w["x"] + w["w"] - 60, w["y"] + 188, "sleep", "300", "click", "left",
+                       "sleep", "1500", "sleep", "250", "type", "Italian", "sleep", "1200",
+                       "move", w["x"] + 350, w["y"] + 432, "sleep", "300", "click", "left", "sleep", "1500")
+    park_pointer(desktop)
+    save(desktop, "keyboard", crop_around(desktop, w, *NEW))
+
+
+def shot_start_search(desktop, pictures):
+    center(desktop, files(desktop, pictures))
+    park_pointer(desktop)
+    with desktop.vela.input_session() as send:
+        layer = open_layer(desktop, send, "super", "vela-start-menu")
+        send("sleep", "250", "type", "pic", "sleep", "1500")
+        save(desktop, "start-search", crop_around(desktop, layer, *NEW, bottom=True))
+        send("key", "Escape")
+
+
+def shot_expressive(desktop, pictures):
+    link_themes(desktop)
+    Path(desktop.vela.config_path()).write_text("theme=vela-expressive\n")
+    desktop.vela.command("reload-config")
+    time.sleep(2.5) # the shell reads it, the wallpaper's palette applied
+    center(desktop, files(desktop, pictures))
+    park_pointer(desktop)
+    with desktop.vela.input_session() as send:
+        layer = open_layer(desktop, send, "super+a", "vela-quick-settings")
+        save(desktop, "expressive", crop_around(desktop, layer, *NEW, bottom=True))
+        send("key", "Escape")
+
+
 SHOTS = {"files": shot_files, "snap": shot_snap, "task-view": shot_task_view, "alt-tab": shot_alt_tab,
          "light": shot_light, "lock": shot_lock, "start": shot_start, "context-menu": shot_context_menu,
-         "snap-layouts": shot_snap_layouts, "panels": shot_panels}
+         "snap-layouts": shot_snap_layouts, "panels": shot_panels, "themes": shot_themes,
+         "expressive": shot_expressive, "start-search": shot_start_search, "keyboard": shot_keyboard}
 
 
 def main():

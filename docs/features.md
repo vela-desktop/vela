@@ -31,6 +31,19 @@ changes as the desktop evolves. For the complete key reference see
 </tr>
 </table>
 
+**New in 0.2** (on `main` and the Experimental channel)
+
+<table>
+<tr>
+<td width="50%" valign="top"><img src="screenshots/themes.webp" alt="Settings, Personalization, Themes: a gallery of four themes with previews"><br><sub><b>Themes</b> in one click, with previews and Undo, and a style for each surface on its own page.</sub></td>
+<td width="50%" valign="top"><img src="screenshots/expressive.webp" alt="Quick settings in Vela Expressive, with tonal pill-shaped tiles above a floating taskbar"><br><sub><b>Vela Expressive</b>: tonal colors from the wallpaper, round shapes and its own quick settings.</sub></td>
+</tr>
+<tr>
+<td width="50%" valign="top"><img src="screenshots/start-search.webp" alt="Start searching for pic: an open File Explorer window and three Settings pages"><br><sub><b>Start search</b> finds open windows and Settings pages as well as apps, and forgives accents and typos.</sub></td>
+<td width="50%" valign="top"><img src="screenshots/keyboard.webp" alt="Adding a keyboard layout in Settings: the Italian layout drawn key by key"><br><sub><b>Keyboard layouts</b> drawn key by key before you add them, with a field to try them.</sub></td>
+</tr>
+</table>
+
 **Theme details** (on the Experimental channel)
 
 <table>
