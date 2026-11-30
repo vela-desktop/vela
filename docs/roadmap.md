@@ -31,6 +31,14 @@ Distinguish **merged on main**, **candidate for 0.2**, and
   distribution logo or a custom image, and visibility options for pinned
   Start apps and desktop icons
   ([#216](https://github.com/vela-desktop/vela/pull/216)).
+- **System appearance:** the system font, the icon theme and the cursor
+  theme and size, chosen in Settings and shared with KDE and Qt apps, with
+  or without Plasma; choices made in KDE's settings or a Plasma Global Theme
+  apply in Vela too. Based on
+  [#312](https://github.com/vela-desktop/vela/pull/312) by
+  [@Madvith-d](https://github.com/Madvith-d)
+  ([#330](https://github.com/vela-desktop/vela/pull/330),
+  [design](system-appearance.md)).
 - **Vela Expressive:** optional shared controls and motion, a palette that
   can follow the wallpaper, a themed lock screen, independent Start and Quick
   Settings styles, and notifications grouped by app. Quick Settings tile
@@ -39,7 +47,10 @@ Distinguish **merged on main**, **candidate for 0.2**, and
   [#248](https://github.com/vela-desktop/vela/pull/248)).
 - **Battery and screen sharing:** low and critical battery alerts for PCs
   and peripherals, with a configurable low threshold for the PC
-  ([#215](https://github.com/vela-desktop/vela/pull/215)). The sharing
+  ([#215](https://github.com/vela-desktop/vela/pull/215)). The battery icon
+  shows the battery's charge
+  ([#332](https://github.com/vela-desktop/vela/pull/332), fixing
+  [#331](https://github.com/vela-desktop/vela/issues/331)). The sharing
   indicator identifies the app and the screen or window being captured.
   Optional automatic Do Not Disturb holds back ordinary popups during
   sharing or recording
@@ -53,6 +64,13 @@ Distinguish **merged on main**, **candidate for 0.2**, and
   desktops, and can be turned off. In app mode, Shift launches a new
   instance and Alt opens the jump list
   ([#299](https://github.com/vela-desktop/vela/pull/299)).
+- **Start menu:** a search that forgives accents and typos and also finds
+  Settings pages, open windows and calculations; All apps as a list with an
+  alphabet, apps hidden from Start and "New" labels; pins reordered by
+  dragging; Lock and Hibernate in the power menu and folder shortcuts
+  beside it; and every part reachable from the keyboard
+  ([#334](https://github.com/vela-desktop/vela/pull/334),
+  [design](start-menu.md)).
 - **Desktop and Files menus:** app-provided actions appear directly in the
   main menu, with per-menu visibility controls in Settings. Start uses the
   same menu for pinned apps and the full app list. The window menu can move
@@ -76,6 +94,20 @@ Distinguish **merged on main**, **candidate for 0.2**, and
   lid with an external display connected turns the built-in panel off and
   reopening it restores the panel's settings; suspending on lid close
   follows logind ([#302](https://github.com/vela-desktop/vela/pull/302)).
+  Start, the volume indicator and the other panels opened from the keyboard
+  appear on the display in use, not always on the main one
+  ([#320](https://github.com/vela-desktop/vela/pull/320)).
+- **Title bars:** a title's letters keep all their ink (a "j" lost its
+  tail), never spill over the app, and move with the window to the pixel
+  ([#316](https://github.com/vela-desktop/vela/pull/316),
+  [Fontreal findings](font-rendering-improvements.md)).
+- **Vela Report:** after a crash Vela recovered from, a notification
+  offers a report with the time and category filled in. Settings > System >
+  About opens it too. Reports gain Display, Audio, Bluetooth and Screen
+  sharing categories, crash backtraces behind their own confirmation, and
+  issue text to paste on GitHub
+  ([#335](https://github.com/vela-desktop/vela/pull/335),
+  [design](reporting.md), [post-crash notification](post-crash-notification.md)).
 - **Keyboard:** a Keyboard section in Settings with every layout the
   system has, named in Vela's language, drawn and tried by typing before it
   is added; what Caps Lock does, a Compose key and swapped modifiers; Num
@@ -114,7 +146,12 @@ Distinguish **merged on main**, **candidate for 0.2**, and
   the headless test desktop went from 101.9 to 97.3 MiB, and clipboard
   history with 25 pinned screenshots from 248.7 to 116.7 MiB, with the same
   frame times ([#285](https://github.com/vela-desktop/vela/pull/285),
-  [measurements](shell-memory.md)).
+  [measurements](shell-memory.md)). A panel hidden for 10 seconds gives its
+  graphics memory back: with five panels opened once, the shell holds
+  202.8 MiB of VRAM instead of 598.8
+  ([#322](https://github.com/vela-desktop/vela/pull/322),
+  [#329](https://github.com/vela-desktop/vela/pull/329),
+  [design](shell-graphics-memory.md)).
 - **Reliability and CI:** stricter handling of notification images and
   markup, tighter rules for privileged system prompts, and parser fuzz
   tests in CI
@@ -124,7 +161,12 @@ Distinguish **merged on main**, **candidate for 0.2**, and
   [#294](https://github.com/vela-desktop/vela/pull/294)). A compositor audit
   fixed child supervision, ordered IPC replies to slow clients, locker
   cleanup and blur dithering
-  ([#321](https://github.com/vela-desktop/vela/pull/321)).
+  ([#321](https://github.com/vela-desktop/vela/pull/321)). Static analysis
+  covers every C, C++ and QML file in a native and a Qt lane, each check
+  held to a ceiling of findings
+  ([#327](https://github.com/vela-desktop/vela/pull/327),
+  [design](ci-lanes.md)), and both lanes run under Valgrind Memcheck every
+  night ([#324](https://github.com/vela-desktop/vela/pull/324)).
 - **Packaging:** the Fedora and Ubuntu packages require the wlr portal
   backend that screenshots and screen sharing use
   ([#313](https://github.com/vela-desktop/vela/pull/313)); the Ubuntu
@@ -156,9 +198,10 @@ Distinguish **merged on main**, **candidate for 0.2**, and
 - Finish the desktop configuration fix
   [#235](https://github.com/vela-desktop/vela/pull/235) /
   [#236](https://github.com/vela-desktop/vela/issues/236).
-- Optionally evaluate taskbar auto-hide and Start file/settings search from
-  the [backlog](#next--not-yet-assigned-to-a-release) if the work is scoped
-  and well tested.
+- Optionally evaluate taskbar auto-hide and Start file search from the
+  [backlog](#next--not-yet-assigned-to-a-release) if the work is scoped and
+  well tested. Start's search already finds Settings pages
+  ([#334](https://github.com/vela-desktop/vela/pull/334)).
 
 **Release gate:** decide the final shortlist, freeze user-facing work and
 validate the exact candidate commit with required AMD/NVIDIA GPU suites,
@@ -166,7 +209,10 @@ real Wayland login sessions, security/lock/crash recovery, keyrings,
 themes, packaging and updater tests. Exercise the taskbar with physical
 multi-monitor setups and apps that publish badges and progress. Close and
 reopen a physical laptop lid with and without an external display, checking
-suspend and resume to the lock screen. Investigate
+suspend and resume to the lock screen. In a real DRM session, recover
+from a compositor and a shell crash and follow the report notification,
+change the system font, icons and cursor, and check title text at
+fractional scales. Investigate
 [Ubuntu GPU failures #197](https://github.com/vela-desktop/vela/issues/197).
 Follow the signed-tag rehearsal and
 [release process](release-channels.md). There is **no fixed ship date**.
@@ -311,10 +357,10 @@ provisional targets.
 | Window rules, remembering position/size, cross-monitor/desktop shortcuts and picture-in-picture | Unscheduled |
 | Super+P projection menu, mirroring and improved VRR/animation policy | Unscheduled; physical display validation required |
 | External touchscreen-to-output mapping beyond initial #94 scope | Unscheduled |
-| Start file/settings search and taskbar auto-hide | Unscheduled; optional 0.2 candidates |
+| Start file search and taskbar auto-hide | Unscheduled; optional 0.2 candidates; Settings pages in Start's search merged via #334 |
 | Brightness key OSD | Unscheduled; emoji picker, keyboard backlight and shortcut editor proposed for 0.3 |
 | Fullscreen-aware DND and broader grouped notifications beyond Expressive | Unscheduled; screen-sharing DND and Expressive grouping already implemented |
-| Screenshot annotations, Files batch rename, post-crash notification leading to vela-report | Unscheduled |
+| Screenshot annotations, Files batch rename | Unscheduled; the post-crash notification leading to Vela Report merged via #335 |
 | Voluntary project support: a localized Support Vela link in Settings > System > About, and on a welcome page if one is introduced, to the project's support page | Proposed for 0.3, outside the 0.2 feature freeze; never a donation prompt at login, recurring notifications or supporter-only features |
 | Further Ubuntu updater and package integration validation | Continuous |
 | More Wayland protocols (fifo, commit-timing, xdg-foreign, xdg-toplevel-icon, xdg-dialog) | Evaluate individually; security-context support already merged via #258 |

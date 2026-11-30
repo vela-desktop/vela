@@ -20,7 +20,8 @@ under "Unreleased" in the pull request that makes a user-visible change.
 - The shell uses less memory: clipboard images keep a preview sized for the
   screen, large notification images are scaled down, and tray icons and
   hidden panels hold less. Clipboard history keeps its scroll position and
-  selection when the history changes.
+  selection when the history changes. A panel hidden for 10 seconds gives
+  its graphics memory back.
 
 - Settings → Personalization → Themes chooses the system font, the icon theme
   and the cursor theme and size, shared with KDE and Qt apps, or goes back to
@@ -37,6 +38,30 @@ under "Unreleased" in the pull request that makes a user-visible change.
   you are working on (the focused window's, else the pointer's), not always on
   the main one. With a video fullscreen on a second monitor, the volume keys
   seemed to do nothing: the indicator was appearing on the other screen.
+
+- Start's search ignores accents and case, forgives a typo, matches initials
+  and command names, learns which apps you open (Settings > Start can clear
+  it) and also finds Settings pages, open windows, calculations and unit
+  conversions. All apps is a list with an alphabet along its side, where
+  apps can be hidden from Start, apps with the same name are told apart and
+  new apps are labeled. Pins are reordered by dragging. The power menu adds
+  Lock and Hibernate, and shortcuts to Settings, Files and your folders sit
+  beside it. Every part of Start can be reached from the keyboard.
+
+- After a crash Vela recovered from, a notification offers to create a
+  report, with the time and category filled in. Vela Report is also in
+  Settings > System > About. Reports have Display, Audio, Bluetooth and
+  Screen sharing categories, can include crash stack traces after a separate
+  confirmation, and come with issue text to paste on GitHub. On Beta
+  installs, reports include Vela's version, which they missed.
+
+- The battery icon in the taskbar, Quick Settings and Settings shows the
+  battery's charge; it always looked nearly full. Settings > Power says
+  "Fully charged" instead of "Charging" for a full battery on its charger.
+
+- Window titles keep all their letters' ink (a title starting with "j" lost
+  its tail), stay inside the title bar with fonts taller than it, and move
+  with the window to the pixel at fractional scales.
 
 - Large compositor state replies now reach slower IPC clients in full. The
   lock screen can finish a clean unlock and works from build paths containing

@@ -13,10 +13,11 @@ In the table, *branches* means `main` and the `release/**` maintenance branches.
 
 | Workflow | What it checks | When it runs |
 |---|---|---|
-| [Build](../.github/workflows/build.yml) | Arch build and CTest, a `qmllint` report (not blocking), Arch and Fedora packages with clean-install smoke tests, `packaging/tests`; on Beta and rehearsal tags, an upgrade from the previous Beta before anything is published | Pull requests, pushes to branches, `v0.*` tags (Beta publication), `rehearsal/v0.*` tags (a draft release, [rehearsal](release-automation.md)), manual |
+| [Build](../.github/workflows/build.yml) | Arch build and CTest, Arch and Fedora packages with clean-install smoke tests, `packaging/tests`; on Beta and rehearsal tags, an upgrade from the previous Beta before anything is published | Pull requests, pushes to branches, `v0.*` tags (Beta publication), `rehearsal/v0.*` tags (a draft release, [rehearsal](release-automation.md)), manual |
 | [Ubuntu 26.10 build](../.github/workflows/ubuntu.yml) | Full source build and the non-GPU CTest suite; installs the DEB on a clean system | Pull requests, pushes to branches, manual; Build calls it on `v0.*` and `rehearsal/v0.*` tags |
-| [Static Analysis](../.github/workflows/static-analysis.yml) | ShellCheck on every tracked shell script, `.clang-format` on the changed C/C++ lines (clang-format 18), Clang Static Analyzer, cppcheck and clang-tidy | Pull requests, manual |
+| [Static Analysis](../.github/workflows/static-analysis.yml) | ShellCheck on every tracked shell script, `.clang-format` on the changed C/C++ lines (clang-format 18); the Clang Static Analyzer, cppcheck, Clazy and `qmllint` over every first-party file in the native and Qt lanes, each check held to a ceiling ([lanes](ci-lanes.md)) | Pull requests, manual |
 | [Sanitizer Tests](../.github/workflows/sanitizers.yml) | ASan and UBSan on the CPU-only suites | Pull requests, pushes to branches (cache), manual |
+| [Valgrind Memcheck](../.github/workflows/valgrind.yml) | Each CPU lane's tests under Memcheck ([lanes](ci-lanes.md#stage-3-memcheck-per-lane)) | Nightly, pull requests that change the Memcheck scripts or the lanes, manual |
 | [Fuzzing](../.github/workflows/fuzz.yml) | libFuzzer on the `vela.conf`, `.desktop` and DDC/CI parsers ([testing](testing.md#fuzzing)) | Pull requests that touch the parsers (one minute per target), nightly (ten minutes), manual |
 | [Python checks](../.github/workflows/ruff.yml) | Ruff, and the CPU Python suites on Python 3.13 | Pull requests, pushes to branches, manual |
 | [Documentation checks](../.github/workflows/documentation.yml) | `scripts/check-docs.py`: links, anchors, and build dependencies that drift from the docs | Pull requests that touch the documentation, manual |

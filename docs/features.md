@@ -67,7 +67,10 @@ changes as the desktop evolves. For the complete key reference see
   into a drawer, one by one. Drag a launcher to pin it, or hover a dragged
   file over an app to bring its window forward. The bar sits on any edge
   of the screen.
-- **App launcher**: instant search, pinned apps, keyboard navigation, and a Super+X power-user menu.
+- **[Start](start-menu.md)**: a search that forgives accents and typos and also finds
+  Settings pages, open windows and calculations; All apps with an alphabet along its side;
+  pins you reorder by dragging; Lock, Hibernate and folder shortcuts beside Power; every
+  part reachable from the keyboard. Also a Super+X power-user menu.
 - **Quick settings** (Super+A): Wi-Fi network picker, Bluetooth, airplane mode, power
   mode, Night light, accessibility, brightness, volume and battery, and a sound page
   (Super+Ctrl+V) to pick the output, see Bluetooth headsets' charge, and set each app's
@@ -133,7 +136,9 @@ changes as the desktop evolves. For the complete key reference see
   ([design](updates.md)).
 - **Personalization**: themes in one click with previews and Undo, a style for each
   surface on its own page, wallpaper, an accent from the wallpaper or any HEX color, the
-  taskbar (position, filters, badges, tray icons), Start (its icon and pinned apps),
+  taskbar (position, filters, badges, tray icons), Start (its icon, pinned apps,
+  shortcuts beside Power and hidden apps), the [system font, icon theme and
+  cursor](system-appearance.md) shared with KDE and Qt apps,
   desktop icons, the clock (date, seconds, 12 or 24 hours) and which entries the context
   menus show.
 - **Apps**: installed and default apps, the terminal included. **Time and language**:
@@ -178,6 +183,8 @@ changes as the desktop evolves. For the complete key reference see
   as with KWin. If the screen was locked, Vela comes back **locked**. Three crashes in a
   minute end the session cleanly.
 - If the shell crashes, the compositor restarts it, and your windows stay open.
+- After either recovery, a notification offers a [Vela Report](reporting.md) with the
+  time of the failure filled in ([design](post-crash-notification.md)).
 - A **secure lock screen** (`ext-session-lock-v1`): if the locker dies, the screen stays
   black and locked, and the locker is restarted.
 - **GPU resets are handled.** If the Vulkan device is lost, the compositor stops
