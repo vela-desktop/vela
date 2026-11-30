@@ -63,12 +63,16 @@ bool vela_client_sandboxed(struct vela_server *server, const struct wl_client *c
     trust->sandboxed = sandbox != VELA_SANDBOX_NONE;
     trust->destroy.notify = handle_client_destroy;
     wl_client_add_destroy_listener(mutable_client, &trust->destroy);
-    if (sandbox == VELA_SANDBOX_FLATPAK) {
-        wlr_log(WLR_INFO, "Client (process %d) is a Flatpak app without a security context: "
-            "privileged protocols withheld", (int)pid);
+    if (sandbox == VELA_SANDBOX_FLATPAK || sandbox == VELA_SANDBOX_SNAP) {
+        wlr_log(WLR_INFO,
+            "Client (process %d) is a sandboxed app without a security context: "
+            "privileged protocols withheld",
+            (int)pid);
     } else if (sandbox == VELA_SANDBOX_UNKNOWN) {
-        wlr_log(WLR_INFO, "Client (process %d) can't be verified as unsandboxed: "
-            "privileged protocols withheld", (int)pid);
+        wlr_log(WLR_INFO,
+            "Client (process %d) can't be verified as unsandboxed: "
+            "privileged protocols withheld",
+            (int)pid);
     }
     return trust->sandboxed;
 }

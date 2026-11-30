@@ -14,7 +14,7 @@ vulnerability, follow [SECURITY.md](../SECURITY.md).
 | Peer | Trust |
 |---|---|
 | Processes of the session user, outside any sandbox | Full: the shell, Settings, the CLI, screenshot tools, the screen-sharing portal. Wayland cannot tell these apart. |
-| Sandboxed clients (Flatpak, or any sandbox using `wp_security_context_v1`) | Ordinary windows only: no privileged protocols, no command socket. |
+| Sandboxed clients (Flatpak, strict or devmode Snap, or any sandbox using `wp_security_context_v1`) | Ordinary windows only: no privileged protocols, no command socket. |
 | Xwayland | Ordinary windows only: X11 apps capture the screen through the portal. |
 | Other users | None. |
 
@@ -52,7 +52,7 @@ size limit: it comes from the icon theme the user chose, not from a client.
   pre-existing file with that name is replaced only if it is a socket owned by
   the user;
 - every connection is checked with `SO_PEERCRED`: another user's process, or a
-  process inside a Flatpak sandbox, is refused;
+  process inside a Flatpak or Snap sandbox, is refused;
 - at most 32 connections are open at once;
 - `test-output`, `test-power`, `test-shell` and `test-title-line-box` exist
   only for the functional tests: they are refused unless the compositor runs on the headless backend,
@@ -75,10 +75,17 @@ These globals are withheld from sandboxed clients and from Xwayland
 | Minting sandbox sockets | `wp_security_context_manager_v1` |
 
 A client is sandboxed when it connected through a `wp_security_context_v1`
-socket (Flatpak 1.15 and later create one per app) or, for older sandboxes,
-when its process has `/.flatpak-info` in its root. Only a client positively
-verified to be outside a sandbox counts as unsandboxed. These cases count as
-sandboxed:
+socket (Flatpak 1.15 and later create one per app), when its process has
+`/.flatpak-info` in its root, or when it is a strict or devmode Snap. A Snap is
+recognized by its AppArmor label (`snap.<snap>.<app>`) or, where AppArmor is
+not active, by its root: snap-confine makes the base snap the app's root, a
+read-only filesystem with the base's `/meta/snap.yaml`, which counts only when
+that root is not the compositor's own (Ubuntu Core boots from a base snap
+too). The `snap.*` systemd scope is not used: classic snaps, which are not
+sandboxed, run in one too, and so does every program they start, such as
+`grim` or `wl-copy` in the terminal of a classic-snap editor. Only a client
+positively verified to be outside a sandbox counts as unsandboxed. These
+cases count as sandboxed:
 
 - the peer's process can't be inspected, for example a non-dumpable process
   whose `/proc/<pid>/root` is unreadable;
