@@ -17,6 +17,7 @@ Every document in this directory, grouped by what it is for. The
 
 ## Releases and distribution
 
+- [Release history](release-history.md) covers what shipped in each Beta series and how it was validated.
 - [Release channels](release-channels.md): Beta and Experimental, and the maintainer release process.
 - [Release automation](release-automation.md): rehearsal tags and the `release.py` commands for Beta releases.
 - [Package provenance](package-provenance.md): how packages are built, signed and verified.
@@ -29,14 +30,15 @@ Each design document opens with a status header (see [below](#status-headers)).
 - **Compositor and rendering**
   - [Renderer](renderer.md): Vela's own scene and Vulkan renderer, frame timing, effects and title bar.
   - [Font rendering](font-rendering-improvements.md): the title bar's text, what reviewing Fontreal taught us, and the measured changes.
+  - [The C core](c-core.md): the compositor's rewrite from C++ to C and the rules the C code follows.
+  - [Host allocation policy](memory-allocation-policy.md): how C code obtains memory and fails when it cannot.
+  - [Compositor security model](security-model.md): trust boundaries, privileged protocols and the lock across crashes.
+- **Shell and appearance**
   - [Visual coherence](visual-coherence.md): one look and one motion across the compositor, the shell and Vela's apps.
   - [Theme system](theme-system.md): themes, styles and their contract.
   - [System appearance](system-appearance.md): the system font, icon theme and cursor theme shared with KDE and Qt apps, without KDE.
   - [Taskbar](taskbar.md): which windows a button counts, attention, Super+1…9, the tray's drawer, drag and drop, badges, the taskbar on any edge.
   - [Start menu](start-menu.md): a search that also finds Settings pages, windows and calculations, a readable All apps, pins reordered by dragging, the footer and the keyboard.
-  - [The C core](c-core.md): the compositor's rewrite from C++ to C and the rules the C code follows.
-  - [Host allocation policy](memory-allocation-policy.md): how C code obtains memory and fails when it cannot.
-  - [Compositor security model](security-model.md): trust boundaries, privileged protocols and the lock across crashes.
 - **Desktop services**
   - [Audio](audio.md): PipeWire and WirePlumber, `vela-audio`, the shell and Settings.
   - [Bluetooth](bluetooth.md): `vela-bluetooth`, its agent and the UI.
@@ -45,6 +47,7 @@ Each design document opens with a status header (see [below](#status-headers)).
   - [Screen sharing](screen-sharing.md): the indicator and Do not disturb while sharing.
   - [Authorization prompt](polkit-agent.md): Vela's polkit agent and dialog.
   - [Updates](updates.md): the update daemon, Settings page and notifications.
+  - [Post-crash notification](post-crash-notification.md): a report offered after Vela recovers from a crash.
   - [Keyboard](keyboard.md): the Keyboard settings, the layout picker and its preview, key behavior, Num Lock and Caps Lock, custom shortcuts, the terminal.
 
 ## Change notes
@@ -69,8 +72,9 @@ the current behavior.
 - [CI lanes](ci-lanes.md): native and Qt lanes, every analyser over all of its lane, and finding ceilings.
 - [Code quality integrations](code-quality-integrations.md): labeler, Codecov, SonarQube Cloud and DCO.
 
-The repository root also has the [contribution guide](../CONTRIBUTING.md), the
-[security policy](../SECURITY.md) and the [contributors](../CONTRIBUTORS.md).
+The repository root also has the [changelog](../CHANGELOG.md), the
+[contribution guide](../CONTRIBUTING.md), the [code of conduct](../CODE_OF_CONDUCT.md),
+the [security policy](../SECURITY.md) and the [contributors](../CONTRIBUTORS.md).
 
 ## Status headers
 

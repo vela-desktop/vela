@@ -422,17 +422,20 @@ Page {
     }
 
     // One level's character on a key of the drawing: the level it would
-    // type now full, the others dimmed.
+    // type now full, the others dimmed. Only a letter's capital is large:
+    // the AltGr pair beside it is stacked in the cap's height like any
+    // other key's, and two large glyphs there would overlap.
     component Glyph: Text {
         property var keyData
         property real unit
         property int level
         property color ink
         readonly property bool now: keyData.level === level
-        font.pixelSize: Math.max(8, unit * (keyData.letter ? 0.42 : 0.32))
+        readonly property bool capital: keyData.letter && level === 1
+        font.pixelSize: Math.max(8, unit * (capital ? 0.42 : 0.32))
         color: ink
         opacity: now || keyData.pressed ? 1 : 0.55
-        font.weight: now && !keyData.letter ? Font.DemiBold : Font.Normal
+        font.weight: now && !capital ? Font.DemiBold : Font.Normal
         textFormat: Text.PlainText
     }
 

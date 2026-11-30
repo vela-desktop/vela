@@ -83,7 +83,7 @@ whose menu offers Sleep, Sign out, Restart and Shut down.
   `text/uri-list`.
 - **All apps** is a flat grid. With 150 apps it is long to scroll, two
   names cut at the same point look identical ("Esploratore Avahi per
-  ser…" twice in [the screenshot](screenshots/start.webp)), and
+  ser…" twice in [the 0.1 screenshot](https://github.com/vela-desktop/vela/blob/42c8a07f/docs/screenshots/start.webp)), and
   launchers that a desktop installs for itself (Avahi browsers, KDE's
   menu editor, a second file manager) can't be removed from it.
 - **Power** has no Lock, though the shell can lock (`Shell.lock()`, used by

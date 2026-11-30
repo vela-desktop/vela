@@ -43,8 +43,9 @@ constexpr std::array pageList {
         "preferences-desktop-theme", true },
     Page { "taskbar", QT_TRANSLATE_NOOP("SettingsCatalog", "Taskbar"), "personalization", "TaskbarPage.qml",
         "preferences-system-windows", true },
-    Page { "start", QT_TRANSLATE_NOOP("SettingsCatalog", "Start"), "personalization", "StartPage.qml", "start-here",
-        true },
+    // Breeze has no plain start-here, only its KDE logo (firstThemeIcon()).
+    Page { "start", QT_TRANSLATE_NOOP("SettingsCatalog", "Start"), "personalization", "StartPage.qml",
+        "start-here|start-here-kde", true },
     Page { "context-menu", QT_TRANSLATE_NOOP("SettingsCatalog", "Context menu"), "personalization",
         "ContextMenuPage.qml", "application-menu", true },
     Page { "apps", QT_TRANSLATE_NOOP("SettingsCatalog", "Apps"), "", "AppsPage.qml",
