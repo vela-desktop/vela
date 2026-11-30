@@ -300,9 +300,13 @@ static void load_desktop_entries(struct vela_icons *icons)
 // The app_id comes from the client, which chooses it freely: it is only ever
 // an icon name, one file name component, never a path. An absolute path is
 // accepted only from a .desktop file's Icon= (docs/security-model.md). NULL
-// when the app_id cannot be an icon name either.
+// when the app_id is not one component: then it matches nothing, not even a
+// .desktop file's StartupWMClass.
 static const char *icon_name(struct vela_icons *icons, const char *app_id)
 {
+    if (!vela_path_component_safe(app_id)) {
+        return NULL;
+    }
     if (!icons->desktop_loaded) {
         load_desktop_entries(icons);
     }
@@ -325,10 +329,7 @@ static const char *icon_name(struct vela_icons *icons, const char *app_id)
             icon = icons->by_id.items[i].icon;
         }
     }
-    if (icon) {
-        return icon;
-    }
-    return vela_path_component_safe(app_id) ? app_id : NULL;
+    return icon ? icon : app_id;
 }
 
 // The directories of an icon theme (index.theme): name, size, whether

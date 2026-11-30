@@ -31,10 +31,13 @@ void vela_icons_destroy(struct vela_icons *icons);
 // name component looked up in the icon theme, never a path. Only a .desktop
 // file's Icon= may give an absolute path. Every icon file and index.theme is
 // opened nonblocking and must be a regular file (a FIFO or a device is
-// refused without waiting on it), at most VELA_ICON_FILE_MAX bytes; a PNG may
-// declare at most VELA_ICON_PNG_SIDE_MAX pixels a side. On a desktop with
-// Breeze, hicolor and /usr/share/pixmaps, the largest icon file is about
-// 0.5 MiB and the largest PNG 1024 pixels a side (docs/security-model.md).
+// refused without waiting on it). An icon file is read only up to
+// VELA_ICON_FILE_MAX bytes, and a PNG may declare at most
+// VELA_ICON_PNG_SIDE_MAX pixels a side; index.theme, which comes from the
+// icon theme the user chose and not from a client, has no size limit. On a
+// desktop with Breeze, hicolor and /usr/share/pixmaps, the largest icon file
+// is about 0.5 MiB and the largest PNG 1024 pixels a side
+// (docs/security-model.md).
 #define VELA_ICON_FILE_MAX (8u * 1024u * 1024u)
 #define VELA_ICON_PNG_SIDE_MAX 4096u
 

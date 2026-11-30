@@ -465,7 +465,8 @@ static void write_png(const char *path, int width, int height, uint32_t color)
 }
 
 // A .desktop file's absolute Icon= is still followed, to regular files only;
-// an empty, foreign or truncated PNG draws nothing.
+// an empty, foreign or truncated PNG draws nothing. An app_id with a '/'
+// matches no StartupWMClass.
 static void test_desktop_absolute_icon(void)
 {
     make_dir("data/applications");
@@ -476,6 +477,26 @@ static void test_desktop_absolute_icon(void)
         "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\">"
         "<rect width=\"16\" height=\"16\" fill=\"#00ff00\"/></svg>\n");
     write_desktop("vela-icons-test-absolute", path);
+    // The same icon by X11 class: a class with a '/' is no app_id, so it
+    // matches nothing; the one without matches.
+    char desktop[PATH_MAX];
+    char text[2 * PATH_MAX];
+    CHECK(snprintf(desktop, sizeof(desktop), "%s/data/applications/vela-icons-test-slash.desktop", root)
+        < (int)sizeof(desktop));
+    CHECK(snprintf(text, sizeof(text),
+              "[Desktop Entry]\nType=Application\nName=Slash\nIcon=%s\n"
+              "StartupWMClass=sub/vela-icons-test.class\n",
+              path)
+        < (int)sizeof(text));
+    write_text(desktop, text);
+    CHECK(snprintf(desktop, sizeof(desktop), "%s/data/applications/vela-icons-test-class.desktop", root)
+        < (int)sizeof(desktop));
+    CHECK(snprintf(text, sizeof(text),
+              "[Desktop Entry]\nType=Application\nName=Class\nIcon=%s\n"
+              "StartupWMClass=vela-icons-test.class\n",
+              path)
+        < (int)sizeof(text));
+    write_text(desktop, text);
     CHECK(snprintf(path, sizeof(path), "%s/outside/absolute.png", root) < (int)sizeof(path));
     write_png(path, 32, 32, BLUE);
     write_desktop("vela-icons-test-png", path);
@@ -498,6 +519,10 @@ static void test_desktop_absolute_icon(void)
     struct vela_icons *icons = vela_icons_create();
     struct vela_image image;
     CHECK(vela_icons_app(icons, "vela-icons-test-absolute", 16, &image));
+    CHECK(filled(&image, 16, GREEN));
+    vela_image_finish(&image);
+    CHECK(!vela_icons_app(icons, "sub/vela-icons-test.class", 16, &image));
+    CHECK(vela_icons_app(icons, "vela-icons-test.class", 16, &image));
     CHECK(filled(&image, 16, GREEN));
     vela_image_finish(&image);
     CHECK(vela_icons_app(icons, "vela-icons-test-png", 16, &image));
