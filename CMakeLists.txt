@@ -22,6 +22,15 @@ endif()
 
 include(GNUInstallDirs)
 
+# Resolve dynamic symbols before starting an executable and make the complete
+# relocation table read-only. Distribution toolchains often add these flags,
+# but release artifacts built directly with CMake need the same protection.
+include(CheckLinkerFlag)
+check_linker_flag(C "LINKER:-z,relro,-z,now" VELA_LINKER_FULL_RELRO)
+if(VELA_LINKER_FULL_RELRO)
+    add_link_options("LINKER:-z,relro,-z,now")
+endif()
+
 option(VELA_BUILD_CAPTURE_TOOLS "Build the lightweight screen-dump CLI separately from the GPU test tools" OFF)
 option(VELA_BUILD_GPU_TEST_TOOLS "Build GPU-intensive test clients (only relevant when VELA_BUILD_TOOLS=ON)" ON)
 
