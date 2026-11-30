@@ -14,13 +14,15 @@ In the table, *branches* means `main` and the `release/**` maintenance branches.
 | Workflow | What it checks | When it runs |
 |---|---|---|
 | [Build](../.github/workflows/build.yml) | Arch build and CTest, Arch and Fedora packages with clean-install smoke tests, `packaging/tests`; on Beta and rehearsal tags, an upgrade from the previous Beta before anything is published | Pull requests, pushes to branches, `v0.*` tags (Beta publication), `rehearsal/v0.*` tags (a draft release, [rehearsal](release-automation.md)), manual |
+| [Fedora Build](../.github/workflows/fedora.yml) | Fedora build and test, the Fedora package; gates public releases | Called by Build; manual |
+| [Standalone Package Test](../.github/workflows/package-smoke.yml) | The Arch package installed in a fresh container ([below](#standalone-package-test-manual-only)) | Manual |
 | [Ubuntu 26.10 build](../.github/workflows/ubuntu.yml) | Full source build and the non-GPU CTest suite; installs the DEB on a clean system | Pull requests, pushes to branches, manual; Build calls it on `v0.*` and `rehearsal/v0.*` tags |
-| [Static Analysis](../.github/workflows/static-analysis.yml) | ShellCheck on every tracked shell script, `.clang-format` on the changed C/C++ lines (clang-format 18); the Clang Static Analyzer, cppcheck, Clazy and `qmllint` over every first-party file in the native and Qt lanes, each check held to a ceiling ([lanes](ci-lanes.md)) | Pull requests, manual |
+| [Static Analysis](../.github/workflows/static-analysis.yml) | ShellCheck on every tracked shell script, `.clang-format` on the changed C/C++ lines (clang-format 18); the Clang Static Analyzer, cppcheck, Clazy and `qmllint` over every first-party file in the native and Qt lanes, each check held to a ceiling ([lanes](ci-lanes.md)) | Pull requests, pushes to branches, manual |
 | [Sanitizer Tests](../.github/workflows/sanitizers.yml) | ASan and UBSan on the CPU-only suites | Pull requests, pushes to branches (cache), manual |
 | [Valgrind Memcheck](../.github/workflows/valgrind.yml) | Each CPU lane's tests under Memcheck ([lanes](ci-lanes.md#stage-3-memcheck-per-lane)) | Nightly, pull requests that change the Memcheck scripts or the lanes, manual |
 | [Fuzzing](../.github/workflows/fuzz.yml) | libFuzzer on the `vela.conf`, `.desktop` and DDC/CI parsers ([testing](testing.md#fuzzing)) | Pull requests that touch the parsers (one minute per target), nightly (ten minutes), manual |
 | [Python checks](../.github/workflows/ruff.yml) | Ruff, and the CPU Python suites on Python 3.13 | Pull requests, pushes to branches, manual |
-| [Documentation checks](../.github/workflows/documentation.yml) | `scripts/check-docs.py`: links, anchors, and build dependencies that drift from the docs | Pull requests that touch the documentation, manual |
+| [Documentation checks](../.github/workflows/documentation.yml) | `scripts/check-docs.py`: links, anchors, and build dependencies that drift from the docs | Pull requests that touch `README.md`, `CONTRIBUTING.md`, `SECURITY.md`, `docs/**`, `scripts/check-docs.py`, or the Documentation, Build and Fedora workflows; manual |
 | [CodeQL](../.github/workflows/codeql.yml) | C/C++, Python and GitHub Actions | Pull requests, pushes to branches, weekly, manual |
 | [OSV dependency scan](../.github/workflows/osv-scanner.yml) | Known vulnerable dependencies | Pull requests, pushes to branches, weekly, manual |
 | [GitHub Actions security](../.github/workflows/zizmor.yml) | zizmor on the workflows | Changes under `.github/`, weekly, manual |
@@ -29,6 +31,9 @@ In the table, *branches* means `main` and the `release/**` maintenance branches.
 | GPU CI ([AMD](../.github/workflows/gpu-amd.yml), [NVIDIA](../.github/workflows/gpu-nvidia.yml), [Intel](../.github/workflows/gpu-intel.yml)) | Functional and sharpness suites on real GPUs ([policy](#gpu-ci-policy)) | Manual |
 | [NVIDIA CI image](../.github/workflows/nvidia-ci-image.yml) | Rebuilds and checks the digest-pinned image the NVIDIA runs use ([below](#manual-real-gpu-ci-rented-nvidia-on-vastai)) | Weekly, image changes pushed to branches (with a preflight on pull requests), manual |
 | [Beta update check](../.github/workflows/beta-update-check.yml) | Once the Beta is public, the previous Beta's updater finds it and installs it in clean Arch, Fedora and Ubuntu containers, as users do | After Build publishes a Beta, manual |
+| [Distribution metrics](../.github/workflows/distribution-metrics.yml) | Collects GitHub traffic and download statistics ([details](distribution-metrics.md)); on pull requests, only the collector tests | Daily, pull requests that change the collector or its docs, manual |
+| [Path-aware branch freshness](../.github/workflows/branch-freshness.yml) | Whether an open pull request must update its branch from `main`; `docs/` changes are exempt ([policy](README.md#repository-policy)) | Pull requests to `main`, pushes to `main`, manual |
+| [Branch freshness regression tests](../.github/workflows/branch-freshness-tests.yml) | The freshness check's own tests | Pull requests that change the freshness check or its tests, manual |
 
 Codecov, SonarQube Cloud, the labeler and DCO are described in
 [code quality integrations](code-quality-integrations.md).
