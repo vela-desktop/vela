@@ -218,20 +218,20 @@ class Interaction(unittest.TestCase):
     def test_keyboard_move_and_cancel(self):
         window = self.vela.open_window(300, 200, decorated=True)
         x, y, _, _ = self.frame(window)
-        self.vela.command("window active move")
+        self.vela.keyboard_interaction("move")
         self.vela.keys("Right", "Right", "Right", "Down", "Return")
         self.vela.wait_for(lambda s: s.window(window)["x"] == x + 30, what="moved 30 to the right")
         self.assertEqual(self.frame(window)[1], y + 10)
         # Esc: back to how it was.
-        self.vela.command("window active move")
+        self.vela.keyboard_interaction("move")
         self.vela.keys("Left", "Left", "Escape")
-        time.sleep(0.2)
+        self.vela.wait_for(lambda s: s["keyboardInteraction"] is None, what="the move over")
         self.assertEqual(self.vela.state().window(window)["x"], x + 30)
 
     def test_keyboard_resize(self):
         window = self.vela.open_window(300, 200, decorated=True)
         _, _, w, _ = self.frame(window)
-        self.vela.command("window active resize")
+        self.vela.keyboard_interaction("resize")
         # The first key chooses the edge, the next ones move it (Ctrl: by one
         # unit).
         self.vela.keys("Right", "Right", "Right", "ctrl+Right", "Return")

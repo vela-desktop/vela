@@ -404,8 +404,7 @@ class DamageFailure(unittest.TestCase):
                         # animation whose later frames would damage the lost
                         # area again. Return ends it, so the pointer moved
                         # below no longer drags the window.
-                        vela.command("window active move")
-                        time.sleep(0.1 * TIME_SCALE)
+                        vela.keyboard_interaction("move")
                         before = vela.state().window(window)["x"]
                         recovered = self.recoveries(vela)
                         self.arm(vela, operation, skip, case)
