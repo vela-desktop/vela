@@ -14,7 +14,7 @@ vulnerability, follow [SECURITY.md](../SECURITY.md).
 | Peer | Trust |
 |---|---|
 | Processes of the session user, outside any sandbox | Full: the shell, Settings, the CLI, screenshot tools, the screen-sharing portal. Wayland cannot tell these apart. |
-| Sandboxed clients (Flatpak, or any sandbox using `wp_security_context_v1`) | Ordinary windows only: no privileged protocols, no command socket. |
+| Sandboxed clients (Flatpak, strict or devmode Snap, or any sandbox using `wp_security_context_v1`) | Ordinary windows only: no privileged protocols, no command socket. |
 | Xwayland | Ordinary windows only: X11 apps capture the screen through the portal. |
 | Other users | None. |
 
@@ -28,6 +28,20 @@ duplicate separators and `.` components remain supported for dotfile managers.
 The final inode must be a regular file; a FIFO is opened nonblocking and
 rejected without waiting for a writer. Read descriptors are close-on-exec.
 
+The title bar icon (`compositor/src/icons.c`) follows the same rules. Any
+client chooses its own `app_id` (or X11 class), so the `app_id` is only ever
+an icon name: one path component looked up in the icon theme, never a path.
+An absolute path or one with a `/` finds no icon, and matches no `.desktop`
+file either, not even through `StartupWMClass`. Only a `.desktop` file's
+`Icon=` may name an absolute file. Every icon file and `index.theme` is opened
+as above, so a FIFO or a device there is refused at once instead of the
+compositor's main thread waiting for a writer. Regular files are still read
+synchronously, as all icon and configuration files are. The icon is read
+whole into memory, at most 8 MiB, and decoded from there: librsvg gets no
+base file, so an SVG cannot make it open other files, and a PNG whose header
+declares more than 4096 pixels on a side is not decoded. `index.theme` has no
+size limit: it comes from the icon theme the user chose, not from a client.
+
 ## Command socket
 
 `$XDG_RUNTIME_DIR/vela-$WAYLAND_DISPLAY.sock` acts on the whole session
@@ -38,7 +52,7 @@ rejected without waiting for a writer. Read descriptors are close-on-exec.
   pre-existing file with that name is replaced only if it is a socket owned by
   the user;
 - every connection is checked with `SO_PEERCRED`: another user's process, or a
-  process inside a Flatpak sandbox, is refused;
+  process inside a Flatpak or Snap sandbox, is refused;
 - at most 32 connections are open at once;
 - `test-output`, `test-power`, `test-shell` and `test-title-line-box` exist
   only for the functional tests: they are refused unless the compositor runs on the headless backend,
@@ -61,10 +75,17 @@ These globals are withheld from sandboxed clients and from Xwayland
 | Minting sandbox sockets | `wp_security_context_manager_v1` |
 
 A client is sandboxed when it connected through a `wp_security_context_v1`
-socket (Flatpak 1.15 and later create one per app) or, for older sandboxes,
-when its process has `/.flatpak-info` in its root. Only a client positively
-verified to be outside a sandbox counts as unsandboxed. These cases count as
-sandboxed:
+socket (Flatpak 1.15 and later create one per app), when its process has
+`/.flatpak-info` in its root, or when it is a strict or devmode Snap. A Snap is
+recognized by its AppArmor label (`snap.<snap>.<app>`) or, where AppArmor is
+not active, by its root: snap-confine makes the base snap the app's root, a
+read-only filesystem with the base's `/meta/snap.yaml`, which counts only when
+that root is not the compositor's own (Ubuntu Core boots from a base snap
+too). The `snap.*` systemd scope is not used: classic snaps, which are not
+sandboxed, run in one too, and so does every program they start, such as
+`grim` or `wl-copy` in the terminal of a classic-snap editor. Only a client
+positively verified to be outside a sandbox counts as unsandboxed. These
+cases count as sandboxed:
 
 - the peer's process can't be inspected, for example a non-dumpable process
   whose `/proc/<pid>/root` is unreadable;

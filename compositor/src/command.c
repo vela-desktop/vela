@@ -890,7 +890,7 @@ static bool peer_allowed(struct vela_server *server, int fd)
     enum vela_sandbox sandbox = vela_peer_sandbox(fd, peer.pid);
     if (sandbox != VELA_SANDBOX_NONE) {
         wlr_log(WLR_ERROR, "Command socket: refused a %s peer (process %d)",
-            sandbox == VELA_SANDBOX_FLATPAK ? "sandboxed" : "unverifiable", (int)peer.pid);
+            sandbox == VELA_SANDBOX_UNKNOWN ? "unverifiable" : "sandboxed", (int)peer.pid);
         return false;
     }
     if (server->commands->client_count >= MAX_CLIENTS) {
