@@ -29,7 +29,7 @@ bool vela_command_test_only(const char *line);
 // the peer's SO_PEERCRED pid. The peer's identity is tied to the connection
 // with SO_PEERPIDFD (Linux 6.5): without it, unknown.
 enum vela_sandbox {
-    VELA_SANDBOX_NONE, // verified: no Flatpak marker or Snap cgroup
+    VELA_SANDBOX_NONE, // verified: no Flatpak marker, not a strict Snap
     VELA_SANDBOX_FLATPAK,
     VELA_SANDBOX_SNAP,
     // Not established: the peer is gone, outside our pid namespace, has no
@@ -38,10 +38,15 @@ enum vela_sandbox {
 };
 enum vela_sandbox vela_peer_sandbox(int socket_fd, pid_t pid);
 
-// A line from /proc/PID/cgroup contains a Snap systemd scope component.
-// Kept separate so parsers of the kernel-provided file can be tested without
-// putting the test process itself in a Snap cgroup.
-bool vela_snap_cgroup_line(const char *line);
+// What a process's root (an O_PATH descriptor of /proc/PID/root) and its
+// AppArmor label (NULL: none) say about its sandbox: /.flatpak-info, a Snap
+// label, or a base snap as a root other than `host`, the compositor's own.
+// Classic snaps aren't sandboxed and count as NONE. Kept apart from
+// vela_peer_sandbox() so the tests can hand it directories of their own.
+enum vela_sandbox vela_root_sandbox(int root, int host, const char *label);
+
+// An AppArmor label that snap-confine gives a strict or devmode Snap.
+bool vela_snap_apparmor_label(const char *label);
 
 // System credential prompts (KWallet and ksecretd, KDE's polkit agent,
 // pinentry, GNOME's keyring prompt) stay above full-screen windows and take

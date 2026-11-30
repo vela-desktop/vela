@@ -8,8 +8,13 @@ extern "C" {
 #include <gtest/gtest.h>
 #include <cstdint>
 #include <csignal>
+#include <cstdio>
+#include <cstdlib>
 #include <cstring>
+#include <fcntl.h>
+#include <string>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -48,8 +53,17 @@ TEST(SecurityPolicy, PeerSandbox)
 {
     int pair[2];
     ASSERT_EQ(socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, pair), 0);
-    // The peer of a socketpair is this very process.
-    if (access("/.flatpak-info", F_OK) != 0) {
+    // The peer of a socketpair is this very process: unsandboxed, unless
+    // the tests themselves run in a Flatpak or a strict Snap.
+    char label[256] = {};
+    FILE *file = fopen("/proc/self/attr/apparmor/current", "re");
+    if (file) {
+        if (!fgets(label, sizeof(label), file)) {
+            label[0] = '\0';
+        }
+        fclose(file);
+    }
+    if (access("/.flatpak-info", F_OK) != 0 && !vela_snap_apparmor_label(label)) {
         EXPECT_EQ(vela_peer_sandbox(pair[0], getpid()), VELA_SANDBOX_NONE);
     }
     // Outside our pid namespace, or no pid: never trusted.
@@ -59,15 +73,99 @@ TEST(SecurityPolicy, PeerSandbox)
     close(pair[1]);
 }
 
-TEST(SecurityPolicy, SnapCgroup)
+TEST(SecurityPolicy, SnapApparmorLabel)
 {
-    EXPECT_TRUE(vela_snap_cgroup_line(
-        "0::/user.slice/user-1000.slice/user@1000.service/app.slice/snap.firefox.firefox-12.scope\n"));
-    EXPECT_TRUE(vela_snap_cgroup_line("5:devices:/snap.chromium.chromium-42.scope"));
-    EXPECT_FALSE(
-        vela_snap_cgroup_line("0::/user.slice/user-1000.slice/user@1000.service/app.slice/app-snapper.scope\n"));
-    EXPECT_FALSE(vela_snap_cgroup_line("0::/user.slice/app.slice/vela-shell.service\n"));
-    EXPECT_FALSE(vela_snap_cgroup_line(nullptr));
+    for (const char *label : { "snap.firefox.firefox (enforce)\n", "snap.chromium.hook.configure (enforce)",
+             "snap.hello-world.hello-world (complain)\n" }) {
+        EXPECT_TRUE(vela_snap_apparmor_label(label)) << label;
+    }
+    // A classic snap, snapd's own helpers, other programs, other LSMs.
+    for (const char *label : { "unconfined\n", "snap-update-ns.firefox (enforce)", "/usr/bin/snap-confine (enforce)",
+             "firefox (enforce)", "unconfined_u:unconfined_r:unconfined_t:s0-s0:c0.c1023", "" }) {
+        EXPECT_FALSE(vela_snap_apparmor_label(label)) << label;
+    }
+    EXPECT_FALSE(vela_snap_apparmor_label(nullptr));
+}
+
+namespace {
+
+// A directory standing in for a peer's root, removed with what it holds.
+struct FakeRoot {
+    std::string path;
+    int fd = -1;
+
+    FakeRoot()
+    {
+        const char *tmp = std::getenv("TMPDIR");
+        std::string pattern = std::string(tmp && *tmp ? tmp : "/tmp") + "/vela-root-XXXXXX";
+        if (mkdtemp(pattern.data())) {
+            path = pattern;
+            fd = open(path.c_str(), O_PATH | O_DIRECTORY | O_CLOEXEC);
+        }
+    }
+    ~FakeRoot()
+    {
+        if (fd >= 0) {
+            close(fd);
+        }
+        for (const char *name : { "/.flatpak-info", "/meta/snap.yaml", "/meta" }) {
+            unlink((path + name).c_str());
+            rmdir((path + name).c_str());
+        }
+        rmdir(path.c_str());
+    }
+    void file(const char *name) const
+    {
+        int created = open((path + "/" + name).c_str(), O_WRONLY | O_CREAT | O_CLOEXEC, 0600);
+        ASSERT_GE(created, 0) << name;
+        close(created);
+    }
+};
+
+} // namespace
+
+TEST(SecurityPolicy, RootSandbox)
+{
+    int host = open("/", O_PATH | O_DIRECTORY | O_CLOEXEC);
+    ASSERT_GE(host, 0);
+    {
+        FakeRoot root;
+        ASSERT_GE(root.fd, 0);
+        // Another root without a marker: a container, a classic snap's
+        // program in a chroot. Only the label can make it a Snap.
+        EXPECT_EQ(vela_root_sandbox(root.fd, host, nullptr), VELA_SANDBOX_NONE);
+        EXPECT_EQ(vela_root_sandbox(root.fd, host, "unconfined\n"), VELA_SANDBOX_NONE);
+        EXPECT_EQ(vela_root_sandbox(root.fd, host, "snap.firefox.firefox (enforce)\n"), VELA_SANDBOX_SNAP);
+    }
+    {
+        // A base snap as the root: a strict snap without AppArmor.
+        FakeRoot root;
+        ASSERT_GE(root.fd, 0);
+        ASSERT_EQ(mkdir((root.path + "/meta").c_str(), 0700), 0);
+        root.file("meta/snap.yaml");
+        EXPECT_EQ(vela_root_sandbox(root.fd, host, nullptr), VELA_SANDBOX_SNAP);
+        EXPECT_EQ(vela_root_sandbox(root.fd, host, "unconfined\n"), VELA_SANDBOX_SNAP);
+        // The same root as the compositor's: the host itself is a base snap
+        // (Ubuntu Core), and its programs aren't sandboxed.
+        EXPECT_EQ(vela_root_sandbox(root.fd, root.fd, nullptr), VELA_SANDBOX_NONE);
+    }
+    {
+        FakeRoot root;
+        ASSERT_GE(root.fd, 0);
+        root.file(".flatpak-info");
+        EXPECT_EQ(vela_root_sandbox(root.fd, host, nullptr), VELA_SANDBOX_FLATPAK);
+    }
+    {
+        // A planted symlink is never followed: unknown, not unsandboxed.
+        FakeRoot root;
+        ASSERT_GE(root.fd, 0);
+        ASSERT_EQ(symlink("/nonexistent", (root.path + "/.flatpak-info").c_str()), 0);
+        EXPECT_EQ(vela_root_sandbox(root.fd, host, nullptr), VELA_SANDBOX_UNKNOWN);
+    }
+    if (access("/.flatpak-info", F_OK) != 0) {
+        EXPECT_EQ(vela_root_sandbox(host, host, nullptr), VELA_SANDBOX_NONE);
+    }
+    close(host);
 }
 
 TEST(SecurityPolicy, SystemPromptName)
