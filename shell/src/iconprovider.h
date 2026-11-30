@@ -270,7 +270,8 @@ private:
     static int drawingSize(const QIcon& icon, int extent)
     {
         int larger = 0;
-        for (const QSize& available : icon.availableSizes()) {
+        const QList<QSize> sizes = icon.availableSizes();
+        for (const QSize& available : sizes) {
             const int side = std::max(available.width(), available.height());
             if (side == extent) {
                 return extent;

@@ -294,9 +294,9 @@ private slots:
         const QString name = QStringLiteral("vela-hidpi-places");
         const QString theme = m_dir.filePath(QStringLiteral("data/icons/") + name);
         struct Directory {
-            const char* path;
-            int size;
-            int scale;
+            const char* path = nullptr;
+            int size = 0;
+            int scale = 1;
             QColor color;
         };
         const QColor small(Qt::white), colored32(30, 30, 200), colored48(30, 200, 30);
