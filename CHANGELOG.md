@@ -29,6 +29,16 @@ under "Unreleased" in the pull request that makes a user-visible change.
   connecting through the regular Wayland socket. Classic snaps are not
   sandboxed and keep them, as do the programs they start.
 
+- An app can no longer freeze the session through the name it gives its
+  window. Title bars take that name only as an icon name, never as a path to
+  a file, and refuse icon files that would make the compositor wait (a FIFO,
+  a device), are larger than 8 MiB or are drawn over 4096 pixels on a side.
+
+- File and folder icons in Files and on the desktop stay colored at sizes
+  between the icon theme's own: with Breeze, Files' Quick access tiles and
+  the desktop's small icons at 125% showed the monochrome icons meant for
+  menus.
+
 - Settings → Personalization → Themes chooses the system font, the icon theme
   and the cursor theme and size, shared with KDE and Qt apps, or goes back to
   the system's default. The choices of KDE's settings and of a Plasma Global

@@ -38,7 +38,9 @@ Distinguish **merged on main**, **candidate for 0.2**, and
   [#312](https://github.com/vela-desktop/vela/pull/312) by
   [@Madvith-d](https://github.com/Madvith-d)
   ([#330](https://github.com/vela-desktop/vela/pull/330),
-  [design](system-appearance.md)).
+  [design](system-appearance.md)). File icons stay colored between the
+  icon theme's sizes ([#340](https://github.com/vela-desktop/vela/pull/340),
+  fixing [#336](https://github.com/vela-desktop/vela/issues/336)).
 - **Vela Expressive:** optional shared controls and motion, a palette that
   can follow the wallpaper, a themed lock screen, independent Start and Quick
   Settings styles, and notifications grouped by app. Quick Settings tile
@@ -161,7 +163,13 @@ Distinguish **merged on main**, **candidate for 0.2**, and
   [#294](https://github.com/vela-desktop/vela/pull/294)). A compositor audit
   fixed child supervision, ordered IPC replies to slow clients, locker
   cleanup and blur dithering
-  ([#321](https://github.com/vela-desktop/vela/pull/321)). Static analysis
+  ([#321](https://github.com/vela-desktop/vela/pull/321)). Strict and
+  devmode Snap apps get no privileged Wayland protocols and no command
+  socket, like Flatpak apps, and direct CMake builds link with full RELRO
+  ([#342](https://github.com/vela-desktop/vela/pull/342)); a window's
+  `app_id` is only ever an icon name, so a client can't make the compositor
+  wait on a FIFO ([#341](https://github.com/vela-desktop/vela/pull/341),
+  [security model](security-model.md)). Static analysis
   covers every C, C++ and QML file in a native and a Qt lane, each check
   held to a ceiling of findings
   ([#327](https://github.com/vela-desktop/vela/pull/327),
