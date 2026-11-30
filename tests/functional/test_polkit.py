@@ -264,7 +264,7 @@ class PromptTests(unittest.TestCase):
     def test_keyboard_move_ends_when_the_dialog_appears(self):
         window = self.vela.open_window(300, 200, decorated=True)
         x = self.vela.state().window(window)["x"]
-        self.vela.command("window active move")
+        self.vela.keyboard_interaction("move")
         self.vela.keys("Right", "Right")
         self.vela.wait_for(lambda s: s.window(window)["x"] == x + 20, what="moving by keyboard")
         # vela-input's virtual keyboard has just gone: the seat loses its only
@@ -288,6 +288,7 @@ class PromptTests(unittest.TestCase):
         self.vela.command("window active move")
         type_and_enter(self.vela, PASSWORD)
         self.assertEqual(prompt.read_line(), "response " + PASSWORD)
+        self.assertIsNone(self.vela.state()["keyboardInteraction"])
 
 
 class PromptKeyboardReplugged(unittest.TestCase):

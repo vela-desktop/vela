@@ -607,6 +607,13 @@ class Session:
         self.wait_for(lambda s: s["focused"] == window, what="the new window focused")
         return window
 
+    def keyboard_interaction(self, mode, window="active"):
+        """Starts keyboard Move or Size ("move" or "resize") from the window
+        menu's command and waits until it's on. The command's socket is not
+        the keyboard's: arrow keys sent before it lands reach the window."""
+        self.command(f"window {window} {mode}")
+        self.wait_for(lambda s: s["keyboardInteraction"] == mode, what=f"keyboard {mode} started")
+
     def close_window(self, window):
         """Closes the window from the window menu's command and waits until
         it's gone."""

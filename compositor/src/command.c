@@ -12,6 +12,7 @@
 #include "decoration.h"
 #include "input.h"
 #include "icons.h"
+#include "interact.h"
 #include "layer.h"
 #include "lock.h"
 #include "output.h"
@@ -169,6 +170,14 @@ static void state_json(struct vela_server *server, struct vela_buffer *json)
     } else {
         vela_buffer_append(json, "null");
     }
+    // Keyboard Move/Size from the window menu: the command that starts it
+    // and the arrow keys come through different sockets, so tests wait for
+    // it here before pressing them.
+    const struct vela_interaction *interaction = server->interaction;
+    vela_buffer_appendf(json, ",\"keyboardInteraction\":%s",
+        !interaction->keyboard.view                          ? "null"
+            : interaction->keyboard.mode == VELA_CURSOR_MOVE ? "\"move\""
+                                                             : "\"resize\"");
     vela_buffer_appendf(json, ",\"held\":%llu,\"outputs\":[", (unsigned long long)server->ready.held_total);
     bool first = true;
     struct vela_output *output;
