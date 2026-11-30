@@ -1,8 +1,8 @@
 # The C core
 
-> **Status:** Implemented. **Checked:** 17 November 2026, `d784004`.
+> **Status:** Implemented. **Checked:** 20 November 2026, `215337ef`.
 >
-> **Remaining:** the input paths ported line by line in step 9 of §4 (gestures, wheel lines, touchpad settings, pointer constraints, paste and keyboard layouts) need a check by hand on real hardware.
+> **Remaining:** nothing. The input paths ported line by line in step 9 of §4 were checked by hand on real hardware (AMD, NVIDIA and Intel) by 11 October 2026.
 
 The compositor has been rewritten in plain C, one subsystem at a time, with
 the behavior that users and tests can observe left exactly as it is. This
@@ -50,7 +50,7 @@ supervisor.cpp  a separate process holding the Wayland socket; restarts the
          compositor after a crash, locked if it was locked
 ```
 
-Ownership and lifecycle today:
+Ownership and lifecycle at the time:
 
 - Most objects are created with `new` from a wlroots signal and destroy
   themselves (`delete this`) on the matching destroy signal; `Listener`
@@ -108,16 +108,25 @@ uninstrumented code (wlroots or Mesa).
 - No global state except the process-wide pieces that are truly unique (the
   supervisor's and the server's signal flags); the server is passed
   explicitly.
-- Allocations are visible: fixed arrays where the size is known, `calloc`
-  where it is not, freed in the matching destroy function. No hidden
-  allocation in hot paths (the frame loop reuses its arrays).
-- No macros where a function works; no callbacks where a direct call works.
+- Allocations are visible: fixed arrays where the size is known, the
+  `common/alloc` helpers (`VELA_NEW`, `vela_grow`, `vela_strdup`...) where it
+  is not, freed in the matching destroy function; what happens when memory
+  runs out is in the [host allocation policy](memory-allocation-policy.md).
+  No hidden allocation in hot paths (the frame loop reuses its arrays).
+- No macros where a function works (the allocation helpers are macros only
+  where a function can't do it: the type's size, and the file and line that
+  a failed allocation reports); no callbacks where a direct call works.
   Lists are `wl_list`, arrays are plain arrays with a count and a capacity.
 - Comments, logs and messages are in English.
 - The GoogleTest suites remain the specification: they include the C headers
   inside `extern "C"` and keep their names and assertions.
 
 ## 3. Target layout
+
+The layout the migration aimed for. Modules added since (brightness,
+Bluetooth, capture watching, output arrangement and preview, security
+policy...) are in the development guide's
+[project layout](development.md#project-layout).
 
 ```text
 compositor/src/
@@ -180,7 +189,7 @@ step.
 | 6 | Scene: nodes, surface state, effects, ready commits, capture | medium | functional, `test_ready` | done |
 | 7 | Frame: flatten, occlusion, damage, scanout, feedback, night light | high | functional, sharpness, damage debug | done: A/B identical with blur, color filter, night light, magnifier at 100% and 125%; new `test_layers` (partial redraw equals full redraw); CPU equal |
 | 8 | Outputs: frame cycle, virtual vblank, late latching, VRR, hotplug, nested | high | frame clock tests, `test_outputs` | done: `output.c`, `nested.c`; `test_outputs` no longer needs wlr-randr (`tools/vela-randr`) and gains a scale/position case; A/B identical at 100–200% with blur, filters, night light, magnifier; CPU equal idle and dragging |
-| 9 | Input and seat, accessibility | high | `test_windows`, manual | done: `input.c`, `keyboard.c`, `a11y.c`, `shell.c`; new `test_accessibility` (quick settings and vela.conf, night light schedule, sticky keys, Super alone opens Start, magnifier keys) through a fake shell socket; A/B identical; CPU equal. Gestures, wheel lines, touchpad settings, pointer constraints, paste and keyboard layouts are ported line by line and need a manual check on real hardware |
+| 9 | Input and seat, accessibility | high | `test_windows`, manual | done: `input.c`, `keyboard.c`, `a11y.c`, `shell.c`; new `test_accessibility` (quick settings and vela.conf, night light schedule, sticky keys, Super alone opens Start, magnifier keys) through a fake shell socket; A/B identical; CPU equal. Gestures, wheel lines, touchpad settings, pointer constraints, paste and keyboard layouts are ported line by line and were checked by hand on real hardware (AMD, NVIDIA and Intel) by 11 October 2026 |
 | 10 | Views, layers, decorations, snapshots, snap, workspaces | high | `test_windows`, sharpness | done: `view.c`, `xwayland.c`, `popup.c`, `layer.c`, `decoration.c`, `snapshot.c`, `workspace.c`, `snap.c`, `focus.c`, `interact.c`, `bindings.c`, `switcher.c`, `lock.c` (lock and idle moved here early: it only needed the focus); new tests for popups (`vela-pattern --popup`), X11 windows and menus (`tools/vela-x11`, `test_x11`), and pointer/keyboard interaction (`test_interaction`); A/B identical at 100–200% including light theme, wallpaper tint and hovered buttons; CPU equal |
 | 11 | Command socket and state, session, shell supervision, output configuration, server; the god object is gone | high | `test_session`, everything | done: `server.c`, `command.c`, `session.c`, `output_manager.c`, shell supervision in `shell.c`; new `test_session.Shell` (a shell that keeps crashing is given up, one that exits cleanly is not restarted) and unit tests for the text buffer and the desktop names; the last C++ files are gone and the compositor links with the C linker; A/B identical at 100–200%; CPU equal idle and dragging |
 
@@ -202,8 +211,8 @@ During steps 5–11 the remaining C++ called the C modules through their
 headers; where a C module had to call code that was still C++, the function
 was declared in the C header and implemented, temporarily, in C++ with C
 linkage. Those implementations moved to C with their subsystem. After step
-11 `compositor/src` is about 22,000 lines of C and no C++; only the
-GoogleTest suites are C++.
+11 `compositor/src` was about 22,000 lines of C and no C++ (about 36,000 in
+November 2026); only the GoogleTest suites are C++.
 
 ## 5. Bugs found along the way, and their fixes
 
