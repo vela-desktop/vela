@@ -412,7 +412,8 @@ for the rest (the lock screen, notification times). A small D-Bus service on
 the private bus stands in for NetworkManager, power-profiles-daemon and
 Vela's Bluetooth service, so Quick Settings shows its Wi-Fi, Bluetooth and
 power tiles; it needs dbus-python. The desktop menu also lists the KDE
-service menus installed on the machine that runs the script.
+service menus installed on the machine that runs the script, and Settings'
+Home page shows its name: no shot opens that page.
 `expressive-clock.webp` is a montage of two lock screens and is not made
 here.
 

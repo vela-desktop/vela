@@ -12,8 +12,9 @@ for the GPU and driver combinations tested so far.
 
 Vela 0.2 need not wait for touch, pen or the on-screen keyboard.
 Those projects are substantial and now provisionally target 0.3.
-Distinguish **merged on main**, **candidate for 0.2**, and
-**shipped in a tagged Beta**: these are not interchangeable statuses.
+Everything merged into `main` ships in the 0.2 Beta; until then it is on
+the Experimental channel. Work still in a pull request is only a
+**candidate** for 0.2.
 
 **0.2 features already merged into `main`:**
 

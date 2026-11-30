@@ -10,28 +10,30 @@ changes as the desktop evolves. For the complete key reference see
 
 <table>
 <tr>
-<td width="50%"><img src="screenshots/snap.webp" alt="File manager and Settings snapped side by side"><br><sub><b>Snap</b>: windows side by side with Super+arrows or by dragging to an edge or corner.</sub></td>
-<td width="50%"><img src="screenshots/task-view.webp" alt="Task View with two virtual desktops"><br><sub><b>Task View</b> (Super+Tab): live window previews and virtual desktops.</sub></td>
+<td width="50%" valign="top"><img src="screenshots/snap.webp" alt="File manager and Settings snapped side by side"><br><sub><b>Snap</b>: windows side by side with Super+arrows or by dragging to an edge or corner.</sub></td>
+<td width="50%" valign="top"><img src="screenshots/task-view.webp" alt="Task View with two virtual desktops"><br><sub><b>Task View</b> (Super+Tab): live window previews and virtual desktops.</sub></td>
 </tr>
 <tr>
-<td width="50%"><img src="screenshots/files.webp" alt="The Vela file manager showing a Pictures folder"><br><sub><b>Files</b>: tabs, breadcrumbs, thumbnails and previews; first frame in about 100 ms.</sub></td>
-<td width="50%"><img src="screenshots/alt-tab.webp" alt="Alt+Tab switcher with window previews"><br><sub><b>Alt+Tab</b> with previews, minimized windows included.</sub></td>
+<td width="50%" valign="top"><img src="screenshots/start.webp" alt="The Start menu: pinned apps above the list of all apps, with its alphabet"><br><sub><b>Start</b> (Super): pinned apps, and all apps in a list with an alphabet to jump through it.</sub></td>
+<td width="50%" valign="top"><img src="screenshots/alt-tab.webp" alt="Alt+Tab switcher with the previews of three windows"><br><sub><b>Alt+Tab</b> with previews, minimized windows included.</sub></td>
 </tr>
 <tr>
-<td width="50%"><img src="screenshots/light.webp" alt="Vela in light mode"><br><sub><b>Light and dark</b> modes for the shell and for apps, switched instantly.</sub></td>
-<td width="50%"><img src="screenshots/lock.webp" alt="The Vela lock screen"><br><sub><b>Lock screen</b>: built on ext-session-lock, so a crash never reveals the desktop.</sub></td>
+<td width="50%" valign="top"><img src="screenshots/light.webp" alt="Vela in light mode: the file manager and Quick Settings"><br><sub><b>Light and dark</b> modes for the shell and for apps, switched instantly.</sub></td>
+<td width="50%" valign="top"><img src="screenshots/lock.webp" alt="The Vela lock screen"><br><sub><b>Lock screen</b>: built on ext-session-lock, so a crash never reveals the desktop.</sub></td>
 </tr>
 </table>
 
 <table>
 <tr>
-<td width="34%" valign="top"><img src="screenshots/snap-layouts.webp" alt="Snap layouts flyout over the maximize button"><br><sub><b>Snap layouts</b>: hover the maximize button or press Super+Z.</sub></td>
-<td width="33%" valign="top"><img src="screenshots/context-menu.webp" alt="Vela desktop context menu"><br><sub><b>Context menus</b> with KDE service menus right in the menu, and the entries you don't use hidden from Settings.</sub></td>
-<td width="33%" valign="top"><img src="screenshots/panels.webp" alt="Quick settings and the notification center"><br><sub><b>Quick settings</b> (Super+A) and the <b>notification center</b> (Super+N).</sub></td>
+<td width="60%" rowspan="2" valign="top"><img src="screenshots/panels.webp" alt="Quick settings and the notification center"><br><sub><b>Quick settings</b> (Super+A) and the <b>notification center</b> (Super+N).</sub></td>
+<td width="40%" valign="top"><img src="screenshots/snap-layouts.webp" alt="Snap layouts flyout over the maximize button"><br><sub><b>Snap layouts</b>: hover the maximize button or press Super+Z.</sub></td>
+</tr>
+<tr>
+<td width="40%" valign="top"><img src="screenshots/context-menu.webp" alt="Vela desktop context menu"><br><sub><b>Context menus</b> with KDE service menus right in the menu, and the entries you don't use hidden from Settings.</sub></td>
 </tr>
 </table>
 
-**New in 0.2** (on `main` and the Experimental channel)
+**New in 0.2** (on `main` and the Experimental channel until the 0.2 Beta)
 
 <table>
 <tr>
@@ -39,12 +41,10 @@ changes as the desktop evolves. For the complete key reference see
 <td width="50%" valign="top"><img src="screenshots/expressive.webp" alt="Quick settings in Vela Expressive, with tonal pill-shaped tiles above a floating taskbar"><br><sub><b>Vela Expressive</b>: tonal colors from the wallpaper, round shapes and its own quick settings.</sub></td>
 </tr>
 <tr>
-<td width="50%" valign="top"><img src="screenshots/start-search.webp" alt="Start searching for pic: an open File Explorer window and three Settings pages"><br><sub><b>Start search</b> finds open windows and Settings pages as well as apps, and forgives accents and typos.</sub></td>
+<td width="50%" valign="top"><img src="screenshots/start-search.webp" alt="Start searching for doc: an app, an open File Explorer window and three Settings pages"><br><sub><b>Start search</b> finds open windows and Settings pages as well as apps, and forgives accents and typos.</sub></td>
 <td width="50%" valign="top"><img src="screenshots/keyboard.webp" alt="Adding a keyboard layout in Settings: the Italian layout drawn key by key"><br><sub><b>Keyboard layouts</b> drawn key by key before you add them, with a field to try them.</sub></td>
 </tr>
 </table>
-
-**Theme details** (on the Experimental channel)
 
 <table>
 <tr>

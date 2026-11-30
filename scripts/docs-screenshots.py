@@ -229,6 +229,13 @@ def fake_services():
     del names # owned until here
 
 
+def half_volume(desktop):
+    """The speakers at 60%: a full slider reads as a bar without a track."""
+    subprocess.run(["wpctl", "set-volume", "@DEFAULT_AUDIO_SINK@", "0.6"], env=desktop.qt_env,
+                   check=True, capture_output=True, timeout=5)
+    time.sleep(0.5)
+
+
 def start_fake_services(desktop):
     python = "/usr/bin/python3" if os.path.exists("/usr/bin/python3") else sys.executable
     env = dict(desktop.vela.client_env)
@@ -250,6 +257,11 @@ def files(desktop, folder):
     return window
 
 
+def home(desktop):
+    """Alex's home folder: Desktop, Documents, Downloads... as folders."""
+    return files(desktop, desktop.private_home)
+
+
 def settings(desktop, page):
     window = desktop.open_app("settings/vela-settings", "--page", page, user="Alex")
     if window is None:
@@ -267,6 +279,17 @@ def drag_title(desktop, window, x, y):
                        "sleep", "50", "move", sx + dx // 2, sy + dy // 2, "sleep", "50",
                        "move", sx + dx, sy + dy, "sleep", "100", "up", "sleep", "500")
     desktop.vela.wait_still(window)
+
+
+def cascade(desktop, openers, x=160, y=36, step=(130, 92)):
+    """Opens the windows from the back one to the front one, each moved down
+    and right of the one before as soon as it opens (a later window would
+    cover the title bar to drag), its own title bar in view."""
+    windows = []
+    for i, opener in enumerate(openers):
+        windows.append(opener())
+        drag_title(desktop, windows[-1], x + i * step[0], y + i * step[1])
+    return windows
 
 
 def center(desktop, window):
@@ -332,10 +355,14 @@ def shot_files(desktop, pictures):
 
 
 def shot_light(desktop, pictures):
+    """An app and the shell in light mode: Files and Quick Settings."""
     shell_conf(desktop, "[appearance]\nappTheme=light\nshellTheme=light\n")
-    center(desktop, files(desktop, pictures))
+    center(desktop, home(desktop))
     park_pointer(desktop)
-    save(desktop, "light")
+    with desktop.vela.input_session() as send:
+        open_layer(desktop, send, "super+a", "vela-quick-settings")
+        save(desktop, "light")
+        send("key", "Escape")
 
 
 def shot_snap(desktop, pictures):
@@ -355,8 +382,9 @@ def shot_snap(desktop, pictures):
 
 
 def shot_task_view(desktop, pictures):
-    settings(desktop, "colors")
-    files(desktop, pictures)
+    # Not Settings' Home: it shows the computer's name.
+    settings(desktop, "personalization")
+    files(desktop, pictures.parent / "Documents")
     desktop.vela.command("workspace new")
     desktop.vela.wait_for(lambda s: s["workspaces"] >= 2, what="a second desktop")
     park_pointer(desktop)
@@ -367,8 +395,11 @@ def shot_task_view(desktop, pictures):
 
 
 def shot_alt_tab(desktop, pictures):
-    settings(desktop, "colors")
-    files(desktop, pictures)
+    """Three windows in a cascade, so the ones behind the switcher read as
+    windows and not as a stray edge."""
+    cascade(desktop, (lambda: settings(desktop, "background"),
+                      lambda: files(desktop, pictures.parent / "Documents"),
+                      lambda: home(desktop)))
     park_pointer(desktop)
     with desktop.vela.input_session() as send:
         send("keydown", "alt", "key", "Tab", "sleep", "1500")
@@ -377,7 +408,6 @@ def shot_alt_tab(desktop, pictures):
 
 
 def shot_start(desktop, pictures):
-    center(desktop, files(desktop, pictures))
     park_pointer(desktop)
     with desktop.vela.input_session() as send:
         open_layer(desktop, send, "super", "vela-start-menu")
@@ -437,13 +467,16 @@ def shot_panels(desktop, pictures):
             send("key", "Escape")
             desktop.vela.wait_for(lambda s, n=namespace: not desktop.layer(s, n), timeout=10, what=f"{namespace} closed")
             time.sleep(0.6)
+    # Two pictures of the same corner: a light line between them, as in
+    # expressive-clock.webp, rather than a seam in the wallpaper.
     top = max(0, min(layer["y"] for layer, _ in shots) - 24)
     pieces = [image.crop((max(0, layer["x"] - 24), top, image.width, image.height)) for layer, image in shots]
-    sheet = Image.new("RGB", (sum(p.width for p in pieces), pieces[0].height))
+    line = 2
+    sheet = Image.new("RGB", (sum(p.width for p in pieces) + line, pieces[0].height), (250, 250, 250))
     x = 0
     for piece in pieces:
         sheet.paste(piece, (x, 0))
-        x += piece.width
+        x += piece.width + line
     save(desktop, "panels", image=sheet)
 
 
@@ -479,19 +512,24 @@ def shot_keyboard(desktop, pictures):
     w = desktop.vela.state().window(window)
     # "Add a keyboard" at the right of the first row, then the search; the
     # Italian group is the fourth result, and choosing it draws its layout.
+    # The list scrolled down to it: the English and EurKEY groups before
+    # it only match because they type Italian too.
     desktop.vela.input("move", w["x"] + w["w"] - 60, w["y"] + 188, "sleep", "300", "click", "left",
                        "sleep", "1500", "sleep", "250", "type", "Italian", "sleep", "1200",
-                       "move", w["x"] + 350, w["y"] + 432, "sleep", "300", "click", "left", "sleep", "1500")
+                       "move", w["x"] + 350, w["y"] + 432, "sleep", "300", "click", "left", "sleep", "1500",
+                       "move", w["x"] + 500, w["y"] + 320, "sleep", "300", "move", w["x"] + 502, w["y"] + 322,
+                       "sleep", "300", "scroll", "6", "sleep", "1000")
     park_pointer(desktop)
     save(desktop, "keyboard", crop_around(desktop, w, *NEW))
 
 
 def shot_start_search(desktop, pictures):
-    center(desktop, files(desktop, pictures))
+    """"doc": an app, an open window and a Settings page."""
+    center(desktop, files(desktop, pictures.parent / "Documents"))
     park_pointer(desktop)
     with desktop.vela.input_session() as send:
         layer = open_layer(desktop, send, "super", "vela-start-menu")
-        send("sleep", "250", "type", "pic", "sleep", "1500")
+        send("sleep", "250", "type", "doc", "sleep", "1500")
         save(desktop, "start-search", crop_around(desktop, layer, *NEW, bottom=True))
         send("key", "Escape")
 
@@ -543,6 +581,7 @@ def main():
         with core.Desktop(Path(build), Still()) as desktop:
             pictures = demo_home(desktop)
             start_fake_services(desktop)
+            half_volume(desktop)
             SHOTS[name](desktop, pictures)
     return 0
 
