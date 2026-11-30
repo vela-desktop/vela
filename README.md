@@ -14,8 +14,8 @@ renderer, a Qt Quick shell, a file manager and a settings app, designed together
 [![License: GPL v3+](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
 
 [Website](https://velade.org) · [Get Vela](#get-vela) · [Features](docs/features.md) ·
-[What's new](CHANGELOG.md) · [How it works](#how-it-works) ·
-[Documentation](#documentation) · [Community](#community) · [Roadmap](docs/roadmap.md)
+[What's new](CHANGELOG.md) · [How it works](#how-it-works) · [Documentation](#documentation) ·
+[Community](#community) · [Support Vela](#support-vela) · [Roadmap](docs/roadmap.md)
 
 <br>
 
@@ -148,6 +148,17 @@ Join the [Vela Desktop community on Matrix](https://matrix.to/#/#vela:velade.org
 for discussions, support, announcements and development. Open the Space Lobby to
 browse and join the rooms you're interested in. An account from any federated
 Matrix homeserver works; no `velade.org` account is required.
+
+## Support Vela
+
+Vela is free and open-source software. Voluntary financial support helps fund
+continued development, testing hardware, CI and project infrastructure. Every
+feature remains available to everyone, whether or not they contribute financially.
+
+[GitHub Sponsors](https://github.com/sponsors/BrandoDev) ·
+[Patreon](https://www.patreon.com/c/velade) ·
+[Liberapay](https://liberapay.com/Vela) ·
+[Buy Me a Coffee](https://buymeacoffee.com/velade)
 
 ## Documentation
 

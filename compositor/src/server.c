@@ -34,6 +34,7 @@
 #include "switcher.h"
 #include "text.h"
 #include "icons.h"
+#include "incident.h"
 #include "util.h"
 #include "view.h"
 #include "workspace.h"
@@ -392,6 +393,16 @@ bool vela_server_start(struct vela_server *server, const char *startup_command)
     // On a direct launch there is no supervisor to run the final stop hook.
     server->supervised = supervised;
     snprintf(server->socket_name, sizeof(server->socket_name), "%s", socket);
+    if (!supervised) {
+        // A direct launch that crashed before vela_server_destroy() may have
+        // left its record on this socket: not this session's failure. The
+        // supervisor clears it once for the whole session (incident.h).
+        int runtime_fd = vela_runtime_dir_open(getenv("XDG_RUNTIME_DIR"));
+        vela_incident_remove_at(runtime_fd, server->socket_name);
+        if (runtime_fd >= 0) {
+            close(runtime_fd);
+        }
+    }
 
     // It was locked when the previous compositor went down: start locked,
     // black screen until vela-lock shows up. With the shared page, only a
@@ -452,7 +463,7 @@ bool vela_server_start(struct vela_server *server, const char *startup_command)
 
     vela_commands_listen(server);
     if (server->session) {
-        vela_session_run_hook("start");
+        vela_session_run_hook("start", vela_input_cursor(server->input));
     }
 
     wlr_log(WLR_INFO, "Vela running on WAYLAND_DISPLAY=%s%s", socket,
@@ -496,6 +507,15 @@ void vela_server_destroy(struct vela_server *server)
     // We are shutting down: the shell and the agent going away must not be
     // relaunched.
     vela_shell_stop(server);
+    if (!server->supervised && server->socket_name[0]) {
+        // A direct launch has no supervisor to clear the session's record
+        // of a shell failure (incident.h).
+        int runtime_fd = vela_runtime_dir_open(getenv("XDG_RUNTIME_DIR"));
+        vela_incident_remove_at(runtime_fd, server->socket_name);
+        if (runtime_fd >= 0) {
+            close(runtime_fd);
+        }
+    }
     vela_child_stop(&server->polkit_agent);
     vela_child_stop(&server->bluetooth);
     vela_child_stop(&server->updates);
@@ -507,7 +527,7 @@ void vela_server_destroy(struct vela_server *server)
     // even on a terminal renderer failure.
     if (vela_session_should_stop(server->session != NULL, server->supervised,
             vela_vulkan_terminal_failure(server->vulkan))) {
-        vela_session_run_hook("stop");
+        vela_session_run_hook("stop", NULL);
     }
     vela_xwayland_finish(server); // X11 windows before the Wayland clients
 

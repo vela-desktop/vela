@@ -218,7 +218,7 @@ static bool poll_initial_state(struct vela_view *view, xcb_connection_t *connect
     return false;
 }
 
-static void publish_dpi(struct vela_server *server);
+static void publish_resources(struct vela_server *server);
 
 // The root's resources changed (xrdb): read them, without waiting.
 static void request_resources(struct vela_server *server)
@@ -258,7 +258,8 @@ static bool poll_resources(struct vela_server *server, xcb_connection_t *connect
                 (size_t)xcb_get_property_value_length(reply)));
     if (!error && !set) {
         server->xwayland_dpi = 0;
-        publish_dpi(server);
+        server->xwayland_cursor_pixels = 0;
+        publish_resources(server);
     }
     free(reply);
     free(error);
@@ -981,27 +982,42 @@ static void wake_window_manager(struct vela_server *server)
 }
 
 // X11 apps scale themselves (§3.9): Xft.dpi in the root's resources, read
-// when they start. Appended, not replaced: what xrdb added stays, and the
-// last value wins. Written at the window manager's start, before Xwayland
-// accepts the other clients, when the largest scale changes and when someone
-// replaces the resources without Xft.dpi (request_resources).
-static void publish_dpi(struct vela_server *server)
+// when they start, and so is the pointer they draw with libXcursor
+// (Xcursor.theme, Xcursor.size in the root's pixels): the theme and size
+// chosen for Vela's (docs/system-appearance.md §6). Appended, not replaced:
+// what xrdb added stays, and the last value wins. Written at the window
+// manager's start, before Xwayland accepts the other clients, when the
+// largest scale or the cursor changes and when someone replaces the
+// resources without Xft.dpi (request_resources).
+static void publish_resources(struct vela_server *server)
 {
     xcb_connection_t *connection = wlr_xwayland_get_xwm_connection(server->xwayland);
-    int dpi = vela_x11_root_dpi(server->x11_root);
-    if (!connection || xcb_connection_has_error(connection) || dpi == server->xwayland_dpi) {
+    if (!connection || xcb_connection_has_error(connection)) {
         return;
     }
-    char line[32];
-    // Starting a line of its own even if the last one has no newline: empty
-    // lines are ignored.
-    int length = snprintf(line, sizeof(line), "\nXft.dpi:\t%d\n", dpi);
+    const int dpi = vela_x11_root_dpi(server->x11_root);
+    const struct vela_cursor_config *cursor = vela_input_cursor(server->input);
+    const char *theme = cursor->theme[0] ? cursor->theme : "default";
+    const int pixels = vela_x11_cursor_pixels(cursor->size, dpi);
+    const bool new_dpi = dpi != server->xwayland_dpi;
+    const bool new_cursor =
+        pixels != server->xwayland_cursor_pixels || strcmp(theme, server->xwayland_cursor_theme) != 0;
+    if (!new_dpi && !new_cursor) {
+        return;
+    }
+    char lines[sizeof(server->xwayland_cursor_theme) + 96];
+    int length = vela_x11_resources_lines(lines, sizeof(lines), dpi, new_dpi, new_cursor ? theme : NULL, cursor->size);
+    if (length < 0) {
+        return;
+    }
     xcb_screen_t *screen = xcb_setup_roots_iterator(xcb_get_setup(connection)).data;
-    xcb_change_property(connection, XCB_PROP_MODE_APPEND, screen->root, XCB_ATOM_RESOURCE_MANAGER, XCB_ATOM_STRING,
-        8, (uint32_t)length, line);
+    xcb_change_property(connection, XCB_PROP_MODE_APPEND, screen->root, XCB_ATOM_RESOURCE_MANAGER, XCB_ATOM_STRING, 8,
+        (uint32_t)length, lines);
     xcb_flush(connection);
     server->xwayland_dpi = dpi;
-    wlr_log(WLR_INFO, "Xwayland: Xft.dpi %d", dpi);
+    server->xwayland_cursor_pixels = pixels;
+    snprintf(server->xwayland_cursor_theme, sizeof(server->xwayland_cursor_theme), "%s", theme);
+    wlr_log(WLR_INFO, "Xwayland: Xft.dpi %d, Xcursor %s at %d", dpi, theme, pixels);
 }
 
 // Xwayland has given an X window its Wayland surface: the pairing message
@@ -1012,23 +1028,34 @@ static void handle_shell_surface(struct wl_listener *listener, void *data)
     wake_window_manager(server);
 }
 
+void vela_xwayland_reload_cursor(struct vela_server *server)
+{
+    if (!server->xwayland) {
+        return;
+    }
+    publish_resources(server); // for the X11 apps started from now on
+    if (!wlr_xcursor_manager_load(server->cursor_manager, 1.0f)) {
+        return;
+    }
+    struct wlr_xcursor *xcursor = wlr_xcursor_manager_get_xcursor(server->cursor_manager, "default", 1.0f);
+    if (xcursor) {
+        struct wlr_xcursor_image *image = xcursor->images[0];
+        wlr_xwayland_set_cursor(server->xwayland, wlr_xcursor_image_get_buffer(image), (int32_t)image->hotspot_x,
+            (int32_t)image->hotspot_y);
+    }
+}
+
 static void handle_ready(struct wl_listener *listener, void *data)
 {
     struct vela_server *server = wl_container_of(listener, server, xwayland_ready);
     // A new X server (the first, or one restarted): empty resources.
     server->xwayland_dpi = 0;
+    server->xwayland_cursor_pixels = 0;
     server->xwayland_resources_pending = false;
-    publish_dpi(server);
+    publish_resources(server);
     wlr_xwayland_set_seat(server->xwayland, server->seat);
     // The cursor for X11 windows until the app picks one.
-    if (wlr_xcursor_manager_load(server->cursor_manager, 1.0f)) {
-        struct wlr_xcursor *xcursor = wlr_xcursor_manager_get_xcursor(server->cursor_manager, "default", 1.0f);
-        if (xcursor) {
-            struct wlr_xcursor_image *image = xcursor->images[0];
-            wlr_xwayland_set_cursor(server->xwayland, wlr_xcursor_image_get_buffer(image), (int32_t)image->hotspot_x,
-                (int32_t)image->hotspot_y);
-        }
-    }
+    vela_xwayland_reload_cursor(server);
     // The atom is asked for once, here: later a reply could keep us waiting
     // on an Xwayland that is itself waiting on us.
     xcb_connection_t *connection = wlr_xwayland_get_xwm_connection(server->xwayland);
@@ -1119,7 +1146,7 @@ void vela_xwayland_sync(struct vela_server *server)
     if (!server->xwayland) {
         return;
     }
-    publish_dpi(server);
+    publish_resources(server);
     struct vela_view *view;
     wl_list_for_each (view, &server->views, link) {
         if (view->x11) {
@@ -1143,6 +1170,10 @@ void vela_xwayland_finish(struct vela_server *server)
 }
 
 void vela_xwayland_sync(struct vela_server *server)
+{
+}
+
+void vela_xwayland_reload_cursor(struct vela_server *server)
 {
 }
 

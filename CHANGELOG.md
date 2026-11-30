@@ -22,6 +22,22 @@ under "Unreleased" in the pull request that makes a user-visible change.
   hidden panels hold less. Clipboard history keeps its scroll position and
   selection when the history changes.
 
+- Settings → Personalization → Themes chooses the system font, the icon theme
+  and the cursor theme and size, shared with KDE and Qt apps, or goes back to
+  the system's default. The choices of KDE's settings and of a Plasma Global
+  Theme now apply in Vela too. They apply at once: title bars, the pointer,
+  Vela's apps and running KDE apps; GTK 3 and X11 apps get the cursor too.
+  They also work without Plasma or kwriteconfig6. Switching between light and
+  dark no longer replaces the chosen icon theme with its dark variant in KDE's
+  settings. Based on work by Madvith-d.
+
+- The volume indicator, Start and the other panels opened from the keyboard
+  (Quick Settings, the notification center, Task View, the clipboard, Alt+Tab,
+  the Win+X menu, the Caps Lock and desktop displays) appear on the display
+  you are working on (the focused window's, else the pointer's), not always on
+  the main one. With a video fullscreen on a second monitor, the volume keys
+  seemed to do nothing: the indicator was appearing on the other screen.
+
 - Large compositor state replies now reach slower IPC clients in full. The
   lock screen can finish a clean unlock and works from build paths containing
   an apostrophe. Dark blurred panels use finer dithering.

@@ -30,6 +30,7 @@
 #include "levelmeter.h"
 #include "network.h"
 #include "preferences.h"
+#include "settingspages.h"
 #include "trayicons.h"
 #include "servicemenus.h"
 #include "systemactions.h"
@@ -145,14 +146,14 @@ int main(int argc, char* argv[])
     QCommandLineParser parser;
     parser.setApplicationDescription(QStringLiteral("Vela Settings"));
     parser.addHelpOption();
+    // Every page of the catalogue (common/src/settingscatalog.h), as Start's
+    // search opens them.
+    QStringList pageIds;
+    for (const SettingsCatalog::Page& page : SettingsCatalog::pages()) {
+        pageIds.append(QString::fromLatin1(page.id));
+    }
     const QCommandLineOption pageOption(QStringLiteral("page"),
-        QStringLiteral("The page to open: home, system, display, sound, volume-mixer, notifications, power, about, "
-                       "updates, bluetooth, network, personalization, background, colors, themes, taskbar, start, "
-                       "apps, installed-apps, default-apps, time-language, datetime, keyboard, keyboard-layouts, "
-                       "keyboard-typing, keyboard-shortcuts, "
-                       "mouse, touchpad, "
-                       "clipboard, night-light, accessibility."),
-        QStringLiteral("name"));
+        QStringLiteral("The page to open: %1.").arg(pageIds.join(QStringLiteral(", "))), QStringLiteral("name"));
     parser.addOption(pageOption);
     parser.process(app);
     const QString page = parser.value(pageOption);
@@ -230,6 +231,8 @@ int main(int argc, char* argv[])
     engine.addImageProvider(QStringLiteral("fileicon"), new IconProvider(32));
     QQmlContext* context = engine.rootContext();
     context->setContextProperty(QStringLiteral("Router"), &router);
+    SettingsPages catalog; // the pages and the search index, shared with Start
+    context->setContextProperty(QStringLiteral("Catalog"), &catalog);
     context->setContextProperty(QStringLiteral("Apps"), &apps);
     context->setContextProperty(QStringLiteral("System"), &system);
     context->setContextProperty(QStringLiteral("Prefs"), &preferences);

@@ -5,6 +5,7 @@
 #include "alloc/alloc.h"
 #include "config.h"
 #include "icon_cache.h"
+#include "kde_config.h"
 
 #include "util.h"
 #include "path_security.h"
@@ -154,19 +155,6 @@ static void data_dirs(struct strings *dirs)
     strings_split(dirs, system && *system ? system : "/usr/local/share:/usr/share", ':');
 }
 
-static void kdeglobals_path(char *out, size_t size)
-{
-    const char *config = getenv("XDG_CONFIG_HOME");
-    const char *home = getenv("HOME");
-    if (config && *config) {
-        snprintf(out, size, "%s/kdeglobals", config);
-    } else if (home) {
-        snprintf(out, size, "%s/.config/kdeglobals", home);
-    } else {
-        out[0] = '\0';
-    }
-}
-
 struct vela_icons *vela_icons_create(void)
 {
     struct vela_icons *icons = VELA_NEW(struct vela_icons);
@@ -174,17 +162,23 @@ struct vela_icons *vela_icons_create(void)
     struct strings dirs = { 0 };
     data_dirs(&dirs);
     char path[PATH_MAX];
+    // ~/.icons first, as the icon theme specification orders them: Settings
+    // offers the themes installed there too.
+    const char *home = getenv("HOME");
+    if (home && *home == '/' && snprintf(path, sizeof(path), "%s/.icons", home) < (int)sizeof(path)) {
+        strings_push(&icons->icon_dirs, path);
+    }
     for (int i = 0; i < dirs.count; ++i) {
         snprintf(path, sizeof(path), "%s/icons", dirs.items[i]);
         strings_push(&icons->icon_dirs, path);
     }
     strings_free(&dirs);
 
-    // The theme chosen in KDE ([Icons] Theme in kdeglobals), otherwise Breeze.
+    // The theme chosen in KDE ([Icons] Theme in kdeglobals, a Global
+    // Theme's or the system's included: kde_config.h), otherwise Breeze.
     static const char *const theme_key[] = { "Theme" };
     char theme[1][256];
-    kdeglobals_path(path, sizeof(path));
-    vela_ini_read(path, "Icons", theme_key, theme, 1);
+    vela_kde_read("kdeglobals", "Icons", theme_key, theme, 1);
     // The chain: the theme, those it inherits (Inherits), finally hicolor.
     struct strings pending = { 0 };
     strings_push(&pending, vela_path_component_safe(theme[0]) ? theme[0] : "breeze");

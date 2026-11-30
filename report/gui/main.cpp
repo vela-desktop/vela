@@ -4,6 +4,7 @@
 #include "alloc/new_handler.h"
 #include <QApplication>
 #include <QCheckBox>
+#include <QClipboard>
 #include <QCloseEvent>
 #include <QComboBox>
 #include <QDateTime>
@@ -34,6 +35,7 @@
 #include <QTimer>
 #include <QVBoxLayout>
 #include <csignal>
+#include <utility>
 #include <unistd.h>
 
 static volatile std::sig_atomic_t interrupted = 0;
@@ -151,6 +153,7 @@ private:
     QProcess worker;
     QByteArray buffer;
     QJsonObject options, discovered, summary;
+    bool copyIssue = false; // the next preview is issue.md, for the clipboard
     QString smokeOutput;
     bool busy = false, closing = false, exported = false;
     QTabWidget *tabs = nullptr;
@@ -197,10 +200,14 @@ private:
     {
         auto *page = new QWidget;
         auto *form = new QFormLayout(page);
-        title = new QLineEdit;
+        // --title and --category prefill, as after a crash Vela recovered from
+        // (docs/post-crash-notification.md); the user can change both.
+        title = new QLineEdit(options.value("title").toString());
         category = new QComboBox;
-        category->addItems({"Crash", "Freeze", "Rendering", "Performance", "Input", "Installation/update", "Other"});
+        category->addItems({ "Crash", "Freeze", "Rendering", "Performance", "Input", "Display", "Audio", "Bluetooth",
+            "Screen sharing", "Installation/update", "Other" });
         category->setCurrentText("Other");
+        category->setCurrentText(options.value("category").toString("Other"));
         happened = new QPlainTextEdit;
         expected = new QPlainTextEdit;
         steps = new QPlainTextEdit;
@@ -215,6 +222,7 @@ private:
         boot = new QLineEdit(options.value("boot").toString("auto"));
         live = new QComboBox;
         live->addItems({"I don't know", "Yes", "No"});
+        if (options.value("still_running").toBool()) live->setCurrentText("Yes");
         form->addRow("Short title", title);
         form->addRow("Problem category", category);
         form->addRow("What happened?", happened);
@@ -307,7 +315,7 @@ private:
         connect(remove, &QPushButton::clicked, this, [this] {
             if (files->currentItem()) {
                 const auto name = files->currentItem()->data(Qt::UserRole).toString();
-                if (name != "report.md" && name != "manifest.json")
+                if (name != "report.md" && name != "manifest.json" && name != "issue.md")
                     request({{"action", "remove"}, {"name", name}});
             }
         });
@@ -315,6 +323,14 @@ private:
         auto *attach = new QPushButton("Add attachment…");
         connect(attach, &QPushButton::clicked, this, [this] { addAttachment(); });
         actions->addWidget(attach);
+        // The bug template's fields, filled from the report, for a new issue.
+        auto* issue = new QPushButton("Copy issue text");
+        issue->setToolTip("Copy the text of a GitHub issue, filled from this report. Review it before posting.");
+        connect(issue, &QPushButton::clicked, this, [this] {
+            copyIssue = true;
+            request({ { "action", "preview" }, { "name", "issue.md" } });
+        });
+        actions->addWidget(issue);
         auto *edit = new QPushButton("Update description");
         connect(edit, &QPushButton::clicked, this, [this] {
             request({{"action", "edit"}, {"description", description()}});
@@ -373,8 +389,10 @@ private:
     void collect()
     {
         if (!smokeOutput.isEmpty()) {
-            request({{"action", "collect"}, {"selected", QJsonArray{}},
-                     {"context", QJsonObject{}}, {"description", QJsonObject{{"title", "GUI smoke test"}}}});
+            // Nothing collected; the log the window preselected goes in the manifest.
+            request({ { "action", "collect" }, { "selected", QJsonArray {} },
+                { "context", QJsonObject { { "log_path", logPath->text() } } },
+                { "description", QJsonObject { { "title", "GUI smoke test" } } } });
             return;
         }
         if (!incident->text().isEmpty()) {
@@ -460,7 +478,7 @@ private:
         files->blockSignals(true);
         files->clear();
         const auto artifacts = result.value("artifacts").toObject();
-        for (const auto &name : QStringList{"report.md", "manifest.json"} + artifacts.keys()) {
+        for (const auto& name : QStringList { "report.md", "manifest.json", "issue.md" } + artifacts.keys()) {
             const auto item = artifacts.value(name).toObject();
             auto *row = new QListWidgetItem(name + (item.isEmpty() ? "" :
                 QStringLiteral(" — %1 bytes%2").arg(item.value("size").toInteger()).arg(
@@ -497,6 +515,8 @@ private:
         progress->hide();
         stop->hide();
         if (event == "error") {
+            // The issue text didn't come: the next preview isn't it.
+            copyIssue = false;
             fail(message.value("message").toString());
             return;
         }
@@ -509,7 +529,9 @@ private:
                 logs->addItem(log.value("label").toString() + " — " + log.value("modified").toString(),
                               log.value("path").toVariant());
             }
-            if (logs->count() > 1 && logPath->text().isEmpty())
+            // --no-log: after a crash with no verified log, the newest may
+            // be another session's (docs/post-crash-notification.md).
+            if (logs->count() > 1 && logPath->text().isEmpty() && !options.value("no_log").toBool())
                 logs->setCurrentIndex(1);
             for (const auto &value : result.value("sockets").toArray())
                 sockets->addItem(value.toString(), value.toString());
@@ -530,6 +552,19 @@ private:
                 choices->addWidget(paragraph(spec.value("help").toString() +
                     "\nPrivacy: " + spec.value("privacy").toString()));
                 collections[id] = check;
+                if (id == "backtraces") {
+                    connect(check, &QCheckBox::toggled, this, [this, check](bool checked) {
+                        if (checked
+                            && QMessageBox::question(this, "Crash stack traces",
+                                   "Include the stack traces of crashed Vela processes? They name functions and "
+                                   "libraries; "
+                                   "command lines, host names and core memory are left out. Review them before "
+                                   "sharing.",
+                                   QMessageBox::Yes | QMessageBox::No, QMessageBox::No)
+                                != QMessageBox::Yes)
+                            check->setChecked(false);
+                    });
+                }
                 if (id == "vendor") {
                     check->setEnabled(result.value("vendor_available").toBool());
                     connect(check, &QCheckBox::toggled, this, [this, check](bool checked) {
@@ -557,6 +592,11 @@ private:
                 request({{"action", "preview"}, {"name", "report.md"}});
         } else if (action == "preview") {
             preview->setPlainText(result.value("text").toString());
+            // Only issue.md's own answer: never a log in its place.
+            if (std::exchange(copyIssue, false) && result.value("name").toString() == "issue.md") {
+                QGuiApplication::clipboard()->setText(result.value("text").toString());
+                status->setText("Issue text copied. Review it, and the archive, before posting.");
+            }
             if (!smokeOutput.isEmpty())
                 request({{"action", "export"}, {"path", smokeOutput}});
         } else if (action == "export") {

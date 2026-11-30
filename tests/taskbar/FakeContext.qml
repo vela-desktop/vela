@@ -92,6 +92,7 @@ QtObject {
         property string networkIconName: ""
         property bool batteryPresent: false
         property bool batteryCharging: false
+        property string batteryIconName: ""
     }
     property QtObject notifications: QtObject {
         property bool automaticDoNotDisturb: false

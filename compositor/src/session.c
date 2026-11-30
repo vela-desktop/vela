@@ -4,6 +4,8 @@
 #include "session.h"
 
 #include "alloc/alloc.h"
+#include "cursor_config.h"
+#include "kde_config.h"
 #include "supervisor.h"
 #include "util.h"
 
@@ -41,9 +43,18 @@ void vela_session_set_environment(void)
     }
     setenv("XDG_SESSION_DESKTOP", "vela", 0);
     setenv("XDG_SESSION_TYPE", "wayland", 1); // from a console it's "tty"
+    // KDE apps with a Global Theme's choices (~/.config/kdedefaults), as
+    // inside Plasma, whose session puts them first in XDG_CONFIG_DIRS
+    // (docs/system-appearance.md §2).
+    char *config_dirs =
+        vela_kde_session_config_dirs(getenv("XDG_CONFIG_HOME"), getenv("HOME"), getenv("XDG_CONFIG_DIRS"));
+    if (config_dirs) {
+        setenv("XDG_CONFIG_DIRS", config_dirs, 1);
+        free(config_dirs);
+    }
     // Qt and KDE apps with the theme chosen in KDE (style, colors, fonts,
     // icons), as inside Plasma.
-    if (access("/usr/lib/qt6/plugins/platformthemes/KDEPlasmaPlatformTheme6.so", F_OK) == 0) {
+    if (vela_kde_platform_theme_installed(getenv("QT_PLUGIN_PATH"))) {
         setenv("QT_QPA_PLATFORMTHEME", "kde", 0);
     }
     // KDE's application menu: without it, Dolphin and the others don't know
@@ -53,20 +64,30 @@ void vela_session_set_environment(void)
     }
 }
 
-void vela_session_run_hook(const char *action)
+void vela_session_run_hook(const char *action, const struct vela_cursor_config *cursor)
 {
     char hook[PATH_MAX];
     if (!vela_session_hook_path(hook, sizeof(hook))) {
         wlr_log(WLR_INFO, "Session: vela-session-env not found, no systemd integration");
         return;
     }
+    // Built before fork(): the child only calls what is safe there.
+    extern char **environ;
+    char *owned[2] = { NULL, NULL };
+    char **environment = cursor ? vela_cursor_environment(environ, cursor, owned) : environ;
+    char *const arguments[] = { hook, (char *)action, NULL };
     pid_t pid = fork();
     if (pid == 0) {
         sigset_t none;
         sigemptyset(&none);
         sigprocmask(SIG_SETMASK, &none, NULL);
-        execl(hook, hook, action, (char *)NULL);
+        execve(hook, arguments, environment);
         _exit(127);
+    }
+    if (cursor) {
+        free(owned[0]);
+        free(owned[1]);
+        free(environment);
     }
     if (pid > 0) {
         int status = 0;

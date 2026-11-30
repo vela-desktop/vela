@@ -315,6 +315,7 @@ provisional targets.
 | Brightness key OSD | Unscheduled; emoji picker, keyboard backlight and shortcut editor proposed for 0.3 |
 | Fullscreen-aware DND and broader grouped notifications beyond Expressive | Unscheduled; screen-sharing DND and Expressive grouping already implemented |
 | Screenshot annotations, Files batch rename, post-crash notification leading to vela-report | Unscheduled |
+| Voluntary project support: a localized Support Vela link in Settings > System > About, and on a welcome page if one is introduced, to the project's support page | Proposed for 0.3, outside the 0.2 feature freeze; never a donation prompt at login, recurring notifications or supporter-only features |
 | Further Ubuntu updater and package integration validation | Continuous |
 | More Wayland protocols (fifo, commit-timing, xdg-foreign, xdg-toplevel-icon, xdg-dialog) | Evaluate individually; security-context support already merged via #258 |
 | Live blur behind compositor title bars | Unscheduled; a cache for unchanged blurred backgrounds was rejected ([visual coherence §9](visual-coherence.md#9-rejected)) |

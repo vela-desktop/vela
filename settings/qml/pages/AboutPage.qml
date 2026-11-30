@@ -7,6 +7,8 @@ import Vela.Controls
 // System > About: the device and the system, like Windows 11.
 Page {
     id: page
+    // Settings' system actions, named once: qmllint can check page.system.
+    readonly property var system: System
 
     Item {
         width: parent.width
@@ -101,18 +103,47 @@ Page {
     CardGroup {
         title: qsTr("Related settings")
         LinkCard {
-            visible: System.available("system")
+            visible: page.system.available("system")
             icon: "hwinfo"
             title: qsTr("Detailed system information")
             description: qsTr("Hardware, drivers, firmware")
-            onClicked: System.trigger("system")
+            onClicked: page.system.trigger("system")
         }
         LinkCard {
-            visible: System.available("task-manager")
+            visible: page.system.available("task-manager")
             icon: "utilities-system-monitor"
             title: qsTr("Task manager")
             description: qsTr("Processes, performance, CPU and memory usage")
-            onClicked: System.trigger("task-manager")
+            onClicked: page.system.trigger("task-manager")
+        }
+    }
+
+    // Vela Report (docs/reporting.md): guided, and nothing leaves the PC
+    // unless the user sends the archive.
+    // Always there, so that Settings' and Start's search ("Report a problem")
+    // never lead to a page without it.
+    CardGroup {
+        title: qsTr("Support")
+        LinkCard {
+            id: reportCard
+            readonly property bool installed: page.system.hasReport()
+            // Its window couldn't open (a build without it): said here.
+            property bool failed: false
+            clickable: installed
+            chevron: installed
+            icon: "tools-report-bug"
+            title: qsTr("Report a problem")
+            description: !installed ? qsTr("Vela Report isn't installed")
+                : failed ? qsTr("Couldn't open Vela Report. Run vela-report in a terminal to create the report.")
+                         : qsTr("Create a diagnostic report to send to Vela's developers")
+            onClicked: {
+                failed = false
+                page.system.openReport()
+            }
+            Connections {
+                target: page.system
+                function onReportFailed() { reportCard.failed = true }
+            }
         }
     }
 

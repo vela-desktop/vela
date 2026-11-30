@@ -4,6 +4,7 @@
 """Trust boundaries of a running compositor: the command socket and the
 screen lock (docs/security-model.md)."""
 
+import json
 import os
 import socket
 import stat
@@ -86,6 +87,41 @@ class Lock(unittest.TestCase):
             self.assertIsNone(state["focused"])
             image = vela.pixels()
             self.assertEqual(image.at(image.width // 2, image.height // 2), (0, 0, 0))
+
+    def test_watch_lock_says_when_the_desktop_is_hidden(self):
+        # The shell holds logind's sleep delay until this line says hidden
+        # (docs/start-menu.md §7.1): only once every output has shown the
+        # black backdrop, whether or not the locker is up, one plugged in
+        # while locked included.
+        with Session(env={"VELA_LOCK": "exit 1"}) as vela:
+            vela.open_window()
+            with socket.socket(socket.AF_UNIX) as watcher:
+                watcher.connect(vela.socket_path)
+                watcher.settimeout(5)
+                watcher.sendall(b"watch lock\n")
+                reader = watcher.makefile("rb")
+                self.assertEqual(json.loads(reader.readline()), {"locked": False, "hidden": False})
+                vela.command("lock")
+                # Locked is said at once, before the outputs turn black.
+                self.assertEqual(json.loads(reader.readline()), {"locked": True, "hidden": False})
+                self.assertEqual(json.loads(reader.readline()), {"locked": True, "hidden": True})
+                image = vela.pixels()
+                self.assertEqual(image.at(image.width // 2, image.height // 2), (0, 0, 0))
+                # "lock-state" answers with the state now, told apart from
+                # the watched lines.
+                watcher.sendall(b"lock-state\n")
+                self.assertEqual(json.loads(reader.readline()),
+                                 {"answer": "lock", "state": {"locked": True, "hidden": True}})
+                # An output plugged in while locked: not hidden until it has
+                # drawn the black backdrop too. Hidden false, then true again
+                # (a headless output draws at once: the watcher may see only
+                # the last); without the output waited for, no line at all.
+                vela.command("test-output add 1280x720")
+                state = json.loads(reader.readline())
+                while not state["hidden"]:
+                    self.assertTrue(state["locked"])
+                    state = json.loads(reader.readline())
+                self.assertEqual(state, {"locked": True, "hidden": True})
 
     def test_unlocked_session_still_accepts_a_client_lock(self):
         # Nothing to bypass while unlocked: a client (swaylock, say) may lock,

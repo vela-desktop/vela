@@ -34,10 +34,11 @@ TEST(SecurityPolicy, PrivilegedGlobals)
 TEST(SecurityPolicy, TestOnlyCommands)
 {
     for (const char *line : { "test-output add 1920x1080", "test-output remove HEADLESS-2", "test-power off",
-             "test-power on", "test-shell 1234", "test-power" }) {
+             "test-power on", "test-shell 1234", "test-power", "test-title-line-box on" }) {
         EXPECT_TRUE(vela_command_test_only(line)) << line;
     }
-    for (const char *line : { "state", "lock", "test-outputs", "test-powerful", "", "window active close" }) {
+    for (const char *line :
+        { "state", "lock", "test-outputs", "test-powerful", "test-title-line-boxes", "", "window active close" }) {
         EXPECT_FALSE(vela_command_test_only(line)) << line;
     }
     EXPECT_FALSE(vela_command_test_only(nullptr));
@@ -186,7 +187,12 @@ TEST(SecurityPolicy, PeerGoneBeforeInspectionIsUnknown)
     message.msg_controllen = sizeof(control);
     ASSERT_EQ(recvmsg(pair[0], &message, 0), 1);
     int socket_fd = -1;
-    memcpy(&socket_fd, CMSG_DATA(CMSG_FIRSTHDR(&message)), sizeof(int));
+    const cmsghdr *header = CMSG_FIRSTHDR(&message);
+    if (!header) {
+        ADD_FAILURE() << "no descriptor in the message";
+        return;
+    }
+    memcpy(&socket_fd, CMSG_DATA(header), sizeof(int));
     int status = 0;
     ASSERT_EQ(waitpid(child, &status, 0), child);
     // Its credentials outlive it; its process does not.

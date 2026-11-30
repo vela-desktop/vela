@@ -41,7 +41,7 @@ xvfb-run -a env LIBGL_ALWAYS_SOFTWARE=1 ctest --test-dir build -L '^rhi$' --outp
 | **Package updater** (`packaging-update`) | Public HTTPS defaults in both the updater and PKGBUILD, first run and cached fetches, migration of saved SSH URLs and old mirrors, local sources, branch/commit selection, exact CI artifacts, download fallback and failed fetch/build/install handling. Uses real Git repositories with simulated package tools. | No |
 | **Test infrastructure** (`functional-harness`) | Unexpected compositor exits, explicit intentional failure status, failed startup cleanup, reaping clients, a private bus activating nothing by default and stopping what it was given to activate (also a service ignoring SIGTERM) without passing it the host's display, all five PNG filters with known pixels, and exact bounds of changed pixels. | No |
 | **Scripts and documentation** (`script-tests`, `documentation`, `shared-values`, `qml-motion`) | Distribution metrics, API failures without partial writes, offline Markdown links/anchors and build dependency lists; the motion durations and curve written in both `motion.h` and `Theme.qml` agreeing ([visual coherence](visual-coherence.md#64-one-duration-scale-written-twice-and-checked-d10)); QML durations that aren't `Theme` tokens and state colors or backgrounds' opacities that don't fade, failing ([§6.11](visual-coherence.md#611-keeping-it-so)). | No |
-| **Functional** (`functional`) | Opening and manipulating windows (Wayland and X11), menus (popups and X11 override-redirect menus) kept where they belong, resizing from the invisible borders (not where a game or a menu covers them), the pointer at rest following windows that open under it (X11 ones rising as they open), close above it or go fullscreen over a border (a pointer an app locked stays with it), keyboard Move/Resize, the window menu, drag-to-edge snap with Snap Assist, snap layouts and snap groups, snap, maximize/restore, minimize/Alt+Tab, virtual desktops, Vela's title bar (text, buttons, double click, the shell's Mica colors and accent, the buttons' fading hover, no seam with Settings' content), every window animation from every trigger (with the app's images in its snapshots), the shell's panels entering animated (Start, Quick Settings, Notification Center, Task View, captured at 300% duration), dialogs and panels leaving animated and menus and Task View at once, the exit, shadow room and blur during the slide of Start, Quick Settings, Notification Center and clipboard, Quick Settings' page heights, animation durations following `animation-duration`, shell layers (reserved space, live blur, Vela's acrylic only on `vela-` surfaces and a plain blur for other clients), partial redraws identical to full redraws, output hotplug, per-output scale and position set like Settings does, accessibility quick settings (night light and its schedule, color filters, magnifier, sticky keys), Super alone opening Start, the media and volume keys (held volume keys repeat), the mouse's side buttons as Back and Forward in Vela's apps (File Explorer, also with the focus elsewhere or on an inactive window), lock/unlock, screen power, compositor crash recovery, a shell that crashes (restarted, then given up) or exits cleanly (left alone), and an app whose GPU finishes 150 ms late (explicit and implicit sync) without a missed vblank, and the polkit agent (below). | Yes |
+| **Functional** (`functional`) | Opening and manipulating windows (Wayland and X11), menus (popups and X11 override-redirect menus) kept where they belong, resizing from the invisible borders (not where a game or a menu covers them), the pointer at rest following windows that open under it (X11 ones rising as they open), close above it or go fullscreen over a border (a pointer an app locked stays with it), keyboard Move/Resize, the window menu, drag-to-edge snap with Snap Assist, snap layouts and snap groups, snap, maximize/restore, minimize/Alt+Tab, virtual desktops, Vela's title bar (text, buttons, double click, the shell's Mica colors and accent, the buttons' fading hover, no seam with Settings' content), every window animation from every trigger (with the app's images in its snapshots), the shell's panels entering animated (Start, Quick Settings, Notification Center, Task View, captured at 300% duration), dialogs and panels leaving animated and menus and Task View at once, hidden panels giving their graphics back 10 s after they close (not while open or reopened) and looking the same reopened, the exit, shadow room and blur during the slide of Start, Quick Settings, Notification Center and clipboard, Quick Settings' page heights, animation durations following `animation-duration`, shell layers (reserved space, live blur, Vela's acrylic only on `vela-` surfaces and a plain blur for other clients), partial redraws identical to full redraws, output hotplug, per-output scale and position set like Settings does, accessibility quick settings (night light and its schedule, color filters, magnifier, sticky keys), Super alone opening Start, the media and volume keys (held volume keys repeat), the mouse's side buttons as Back and Forward in Vela's apps (File Explorer, also with the focus elsewhere or on an inactive window), lock/unlock, screen power, compositor crash recovery, a shell that crashes (restarted, then given up) or exits cleanly (left alone), and an app whose GPU finishes 150 ms late (explicit and implicit sync) without a missed vblank, and the polkit agent (below). | Yes |
 | **Audio** (`audio-*`) | The private PipeWire and WirePlumber the audio tests run on ([audio](audio.md#11-tests)): fake devices, defaults, streams following the default output, recording, levels, restarts and isolation from the user's audio. On it, the `vela-audio` library: the model, changes from outside, the volume's grid and 100% cap, balance, values shown at once and the server winning, microphone actions shown only once confirmed, apps grouped by program with their volume, mute, output and input, devices appearing, PipeWire and WirePlumber restarts; a Bluetooth headset's battery from a fake `vela-bluetooth`, matched by address. The shell's sound keys on it: volume keys, the microphone key whose indicator waits for the server, the wheel on a taskbar button. | No |
 | **Bluetooth** (`bluetooth.*`, `bluetooth-daemon`, `bluetooth-client`, `bluetooth-shell`) | GoogleTest: BlueZ's errors in plain words, an Add's steps, rfkill switches on a fake `/sys` (the adapter's own, platform ones, the event written), the sandbox checks on a fake `/proc`, Vela's executables, device types and names. Then the real `vela-bluetooth` against a fake BlueZ and a fake logind on private buses ([Bluetooth](bluetooth.md#11-tests)): the model and a `bluetoothd` restart, the adapter in use and the one remembered, every operation and each early ending, Cancel, one Add at a time, power with retries and refusals, only the adapter's own rfkill switch unblocked, hard blocks, a platform switch with no adapter, the agent and every kind of question, the session in the background or locked, search leases (each way one ends, the Discoverable filter only when nobody else searches, "still visible" and "Stop being visible", an Add suspending discovery, restarts three times a minute), `dbus-send` unable to draw Vela's questions; after each case, no operation, question or lease left open and no adapter-wide setting written. On the same daemon: the client library (`Vela.Bluetooth`), and the shell's side: questions as the dialog or a notification with its actions, Settings handing a question over, the "still visible" notification and airplane mode. | No |
 | **Polkit agent / GoogleTest** (`polkit.*`) | The agent's queue, cancellations by polkit and by the user, a crashed dialog counting as "No", retries after a wrong password, sessions that fail by themselves, identity order and choice, the dialog protocol. | No |
@@ -312,6 +312,78 @@ compare frame pacing and glyph-cache/GPU memory use to the previous revision.
 Record monitor, scale, driver, Qt version, and measurement method. This manual
 hardware check is distinct from the automated Mesa regression.
 
+### Compositor text
+
+```sh
+ctest --test-dir build -R '^compositor\.text$' --output-on-failure
+build/compositor/vela-text-test compositor/tests/fonts --capture-dir /tmp/vela-title-text
+```
+
+`compositor.text` (CPU) measures the title bar's text (`compositor/src/text.c`)
+against the renderer it replaced, `legacy_render`: the old drawing line for
+line, with the parts that didn't change taken from `text.c`, which the test
+includes. It uses the Noto Sans subsets in `compositor/tests/fonts`, so
+it needs no installed fonts. Every check measures both renderers. The old one
+must show the defect, so the measurement can see it, and the new one must beat
+it by a wide margin:
+
+- **Pixels**: 23 titles, including stem-heavy ones like "File", "Ill" and
+  "Il1", regular and italic, 8–16 pt, 100–300%, whole and cut with an ellipsis.
+  Inside the old image, every pixel must be the old one, so stems keep their
+  contrast. A title whose ink stays in its line box must make the old image
+  exactly, the same size, so a stretched copy samples it the same. Some titles
+  must gain ink the old renderer cut.
+- **Ink**: single glyphs leaving the line box on every side, regular and
+  italic, keep all their coverage. A title starting with "j" keeps its tail,
+  and marks stacked above a letter are kept.
+- **Margins**: whole steps of the caller's margin, the smallest that hold the
+  ink, with the same ink relative to the line box.
+- **Resizing**: a width inside the range `vela_text_fits` reports makes the
+  identical image, and the first width outside it makes a different one. A
+  resize therefore draws the title the fewest times possible, once per
+  distinct image, instead of on every frame.
+- **Bitmap glyphs**: a BDF font written by the test renders exactly its set
+  pixels. The old renderer read past the end of 1-bit bitmaps, so it isn't run
+  on them; the test checks that precondition instead.
+
+The test prints the before and after figures. `--capture-dir` writes both
+renderers' images as PGM, to inspect at their native size.
+`compositor.Geometry.WholePixelUnitsKeepTheLineBoxOnItsPixels` checks that the
+image's margin keeps the line box on its pixels at every window position, also
+partly off the output's left edge; moving it by the exact fraction instead
+would not. `compositor.Geometry.WholePixelMovesAcrossTheOutputEdge` checks that
+a rectangle moved by whole pixels moves by as many across that edge, which
+`lround` breaks. `compositor.Geometry.CropBox` and `CropFollowsTheBarsPixels`
+check the scene's crop: whole pixels come off a 1:1 image and it stays 1:1,
+and a title image taller than its bar ends exactly on the bar's pixels at every
+position and scale. In `functional-decorations` (GPU), using
+`vela-pattern --title`:
+
+- `TitleFollowsTheWidth` narrows and widens a real window at 100% and 125% and
+  checks that the bar never shows a stale title.
+- `TitleLettersStayPut` opens the same window titled with and without marks
+  stacked above a letter, and checks that the letters below the marks are the
+  same pixels at 100–225%, so the margin doesn't move the line box.
+- `BarImagesAtEveryPosition` also drags a window whose title has ink outside
+  its line box, and checks that its pixels are the same at every position.
+- `TitleStaysInTheBar` titles a window with dots stacked below a letter at
+  100–150%. The app's first rows under the title must keep their pixels, and a
+  click right under the title must reach the app.
+- `TitleAsBefore` compares the bar's final pixels with the same window under
+  `test-title-line-box on`, which draws titles as before: the line box and a
+  column, uncropped. "Files" on a 100% output, in a window mostly on a 150%
+  output, must be identical, and "jupyter-lab"'s letters within 8 levels. With
+  an 18 pt font, taller than the bar, at 125% and 175% and four positions,
+  "File – È pronto" must be identical inside the bar.
+- `TitleAcrossTheOutputEdge` drags a window titled "jupyter-lab" partly off
+  the output's left edge at 125% and 150%. Between positions, the title's
+  pixels must move by exactly the window's move.
+
+Before merging changes to the title text, look at titles in a real session at
+100%, 125% and 150%, in both palettes, active and inactive, including titles
+that start with "j" or carry accents, and resize a window across a title's
+width ([font rendering](font-rendering-improvements.md)).
+
 ## GPU requirements
 
 `tests/functional/test_output_rotation.py` exercises mixed landscape/portrait
@@ -420,6 +492,7 @@ test-output add 2560x1440
 test-output remove HEADLESS-2
 test-power off
 test-power on
+test-title-line-box on
 reload-config
 ```
 
@@ -487,9 +560,12 @@ The test exercises normal, snapped, maximized and restored window states so frac
 
 The compositor tells the Qt shell what to show (Start, Alt+Tab, the window menu,
 accessibility state) with one line per message on
-`$XDG_RUNTIME_DIR/vela-shell-$WAYLAND_DISPLAY.sock`. In the harness,
-`vela.fake_shell()` listens on that socket and collects the lines, so scenarios can
-assert on them without the real shell:
+`$XDG_RUNTIME_DIR/vela-shell-$WAYLAND_DISPLAY.sock`. Each line starts with the
+display in use, `active-output <name>\t<command>` (an empty name when there is no
+output; [taskbar §11.3](taskbar.md#113-what-opens-from-it)). In the harness,
+`vela.fake_shell()` listens on that socket and collects the lines, each split into
+`active-output <name>` followed by the command, so scenarios can assert on them
+without the real shell:
 
 ```python
 shell = vela.fake_shell()
@@ -564,10 +640,12 @@ compositor synchronization and a 100 Hz output. The custom shortcut test checks
 that the shell renders with Vulkan while the launched process inherits the original
 Qt backend settings. The suite checks repeated Super
 toggles, reopening during the close animation, and the Wayland trace of each
-native surface lifetime: configure and ACK precede the first buffer, the hidden
-menu releases its native surface, and blur binds to the new surface on reopen.
-Run, Quick Settings, Notification Center and clipboard also reopen after
-native surface destruction. Quick Settings, Notification Center and clipboard
+reopening: within 10 s Start gets a new layer role on its kept surface,
+configured and ACKed before the first buffer, with its blur region sent again;
+Quick Settings, Notification Center and clipboard reopen the same way. Kept,
+Start and Quick Settings still open on the display in use: on another display
+on a new surface, with the old one destroyed. After 10 s hidden, a panel destroys its surface and releases its graphics
+([shell graphics memory](shell-graphics-memory.md)). Quick Settings, Notification Center and clipboard
 repeat Start's toggles; all four turn back when reopened during their exit,
 with the window never unmapped, and close on a click in their shadow's room
 but not on their own background. Between pages Quick Settings resizes its

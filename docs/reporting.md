@@ -1,6 +1,7 @@
 # Vela Report
 
-> **Status:** Implemented. **Checked:** 20 November 2026, `215337ef`.
+> **Status:** Implemented. **Checked:** 29 November 2026, headless; the post-crash
+> notification and the new collections are still to be tried in a real session.
 >
 > **Remaining:** nothing; the current implementation's boundaries are recorded below.
 
@@ -27,9 +28,17 @@ then ask before exporting. Nothing is uploaded. Text redaction is best effort;
 binary attachments and NVIDIA archives require separate review.
 
 Additional options are `--state-dir`, `--description-file`, `--duration`
-(1–300 seconds), `--minutes-before` and `--minutes-after` (0–120 minutes).
-Run `vela-report --help` for details. Options prefill the guided workflow;
-they do not bypass collection or export confirmation.
+(1–300 seconds), `--minutes-before` and `--minutes-after` (0–120 minutes),
+`--title`, `--category`, `--still-running` and `--no-log` (no retained log
+is preselected). Run `vela-report --help` for
+details. Options prefill the guided workflow; they do not bypass collection
+or export confirmation.
+
+Besides the application menu, Vela opens the reporter from Settings › System ›
+About › Report a problem, and from the notification shown after Vela recovered
+from a compositor or shell failure, which prefills the incident's time, the
+Crash category, a title and, when it is certainly the failure's, the session
+log ([post-crash notification](post-crash-notification.md)).
 
 The installed desktop entry is **Vela Report**. Python 3.13 or newer is the
 only CLI dependency. The normal build includes the Qt Widgets frontend; a
@@ -50,11 +59,41 @@ the read-only Vela socket has a two-second timeout, and the NVIDIA tool has a
 final sample. Stopping recording retains available samples.
 
 Current evidence includes package versions and executable build IDs,
-distribution/kernel information, PCI graphics and NVIDIA driver queries,
-one explicitly chosen retained log, current configuration and an environment
-allowlist, title-free Vela runtime state, the displays' brightness probe, bounded journals, current-user crash
-metadata, resource samples, and separately selected NVIDIA reports or
-attachments. Other-desktop and older-boot reports keep incident selectors
+distribution/kernel information, PCI graphics, the Vulkan summary
+(`vulkaninfo --summary`, device UUIDs redacted) and NVIDIA driver queries,
+one explicitly chosen retained log, current configuration (including custom
+shortcuts and the updates source) and an environment allowlist, title-free
+Vela runtime state, the displays' brightness probe, bounded journals,
+current-user crash metadata, resource samples, and separately selected NVIDIA
+reports or attachments. Problem-specific collections cover connected displays
+(the kernel's connectors and each monitor's make, model and name, never its
+serial), audio (`wpctl status` and the PipeWire/WirePlumber journal), Bluetooth
+(`bluetoothctl show` and `devices`, `rfkill list`, the bluetooth.service
+journal), screen sharing (who captures which output, the installed portals and
+their configuration, the portal's journal) and updates (vela-update's last
+check, installation and run). Crash stack traces from systemd-coredump are a
+sensitive collection of their own, never proposed by a category.
+
+Every archive also holds `issue.md`: the fields of the GitHub bug template
+filled from the description and the collected evidence (Vela's package, the
+distribution, kernel, GPU and driver, each display's mode, refresh and scale).
+The GUI copies it with **Copy issue text**; the CLI shows it with `view`.
+
+Package queries ask each database for the release and development package
+(`vela`, which pacman also resolves for `vela-git`) and the runtime pieces Vela
+depends on: wlroots, Qt, Wayland, Mesa and Vulkan drivers, Xwayland, PipeWire,
+WirePlumber and BlueZ. A package that is not installed is listed under "Not
+installed" and does not fail the collection; no Vela package at all is reported
+as partial, since Vela may be built from source.
+
+Every session process is covered: the compositor and its supervisor, shell,
+Files, Settings, lock screen, polkit agent and prompt, the Bluetooth and update
+daemons, the terminal and Xwayland. Journal and crash filters use the kernel's
+15-byte process names (`vela-update-dae`).
+
+Live runtime state adds, per output, the mode in pixels, its refresh rate in
+mHz, adaptive sync, transform and the scanout/tearing flags, and the renderer's
+numeric readback and upload counters. Window titles are never exported. Other-desktop and older-boot reports keep incident selectors
 separate from current machine information. A full installed Vela commit is
 not inferred from the reporter build; unavailable identity is recorded as
 unknown. Previous boot indices are resolved from accessible journal metadata.
@@ -150,6 +189,7 @@ Entry points:
 vela-report                          # guided interface; graphical if available
 vela-report --cli                    # complete guided text interface
 vela-report --gui                    # explicitly request the graphical interface
+vela-report --gui --probe            # only check: 0 if the window can open, 2 if not
 vela-report --output ./vela-bug.zip   # choose the archive location
 ```
 
@@ -157,7 +197,9 @@ Automatic mode checks whether a graphical frontend can actually start, rather
 than relying only on desktop environment variables. If it cannot, use the CLI
 when an interactive terminal is available. An explicit `--gui` failure should
 explain how to run `--cli`. Never collect with implied consent because a
-frontend failed.
+frontend failed. Vela's shell and Settings ask `--probe` first, in the
+background, so that a window that can't open is said instead of nothing
+happening.
 
 Without an interactive terminal or a usable graphical frontend, show how to
 start an interactive report and exit. Do not silently select defaults. An
@@ -171,7 +213,8 @@ explicit collection plan.
 Ask for:
 
 1. A short title and the kind of problem: crash, freeze, rendering, performance,
-   input, installation/update, or other.
+   input, display, audio, Bluetooth, screen sharing, installation/update, or
+   other.
 2. What happened and what the user expected.
 3. Steps to reproduce it, including the applications or actions involved.
 4. Whether it happens every time, occasionally, or only once so far.
@@ -262,7 +305,13 @@ issue creation or account login belongs in this workflow.
 | Crash metadata | Available executable identity, signal, crash time and stored dump availability. Helps locate a crash without exporting process memory. | Recommended for crashes. |
 | Vendor diagnostics | A separately selected GPU vendor report, such as an NVIDIA bug report. Adds driver-specific evidence. | Optional; offered for the matching hardware. |
 | Screenshot or recording | A user-selected image or video of the affected session. Makes visible defects easier to understand. | Excluded by default. |
-| Core dump and derived debugging output | Selected process memory and explicitly requested backtrace data. Can reveal the exact crash location, but may expose application data. | Excluded by default; separate consent. |
+| Connected displays | The kernel's connectors now: state, sizes and each monitor's make, product code, year and name from its EDID. The serial number is never read. Not the incident's connectors when they changed since. | Recommended for display problems. |
+| Audio | `wpctl status`: PipeWire's devices, defaults and the apps playing sound; the PipeWire, WirePlumber and pipewire-pulse journal for the incident window. No media titles. | Recommended for audio and screen sharing. |
+| Bluetooth | The adapter (`bluetoothctl show`), paired devices (`bluetoothctl devices`), `rfkill list` and the bluetooth.service journal. Device names can include people's names; hardware addresses become `<mac-N>` tokens. | Recommended for Bluetooth problems. |
+| Screen sharing | From the live instance's `watch capture`: each capturing client's binary, app ID and portal flag, and its targets' type, name, make and model, never window titles or IDs. The installed portals, every `*portals.conf` the portal reads (the user's, `$XDG_CONFIG_DIRS` or `/etc/xdg`, `/etc` and the shipped ones, each named apart) and the portal's journal. | Recommended for screen sharing. |
+| Updates | vela-update's `check.json`, `install.json` and `run.json` from `$XDG_STATE_HOME/vela-update`. | Recommended for installation/update problems. |
+| Crash stack traces | `coredumpctl info` for the last five Vela crashes of the incident's boot and window, keeping only PID, TID, signal, time, executable, boot ID, package and the stack trace: never the command line, cgroup, units, host name, machine ID or storage path. | Excluded by default; separate consent in both frontends. |
+| Core dump and derived debugging output | Selected process memory and explicitly requested backtrace data. Can reveal the exact crash location, but may expose application data. | Excluded by default; separate consent. Only as an attachment. |
 | Additional attachments | Specific files the user selects and describes. Allows evidence the standard collectors cannot obtain. | Explicit selection only. |
 
 Never substitute current host output information for unavailable historical
@@ -383,8 +432,10 @@ known files and an allowlist of relevant variables; application command lines
 are excluded by default.
 
 Apply best-effort redaction to collected text copies: replace the user's home
-path, user and host names, hardware serials and recognized secrets where
-practical. Keep replacements consistent within a report so that related
+path, user and host names, hardware serials and UUID fields, hardware (MAC)
+addresses and recognized secrets where practical. Each MAC address becomes the
+same `<mac-N>` token in every file of a report, including BlueZ object paths
+(`dev_AA_BB_…`), so one device's events can still be followed. Keep replacements consistent within a report so that related
 events can still be correlated. Do not alter the original files.
 
 Explain that free-form logs, descriptions and attachments can contain personal
@@ -450,26 +501,43 @@ Example layout, with only selected and available collections present:
 vela-report-<timestamp>-<report-id>.zip
   report.md
   manifest.json
+  issue.md
   system/
     reporter-version.json
     packages.txt
     runtime.json
     os-release.txt
     pci-graphics.txt
+    vulkan-summary.txt
     nvidia-smi.txt
+    displays.json
+    wpctl-status.txt
+    bluetooth-adapter.txt
+    bluetooth-devices.txt
+    rfkill.txt
+    portals.json
   session/
     runtime-state.json
+    capture-state.json
   logs/
     vela.log
     session-journal.txt
     kernel-journal.txt
+    audio-journal.txt
+    bluetooth-journal.txt
+    portal-journal.txt
   config/
     vela.conf
     outputs.conf
+    portals-<user|admin|etc|system>-<name>
   samples/
     resources.jsonl
   crashes/
     metadata.txt
+    backtraces.txt
+  updates/
+    check.json
+    install.json
   vendor/
     <selected vendor report>
   attachments/

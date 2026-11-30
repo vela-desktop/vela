@@ -143,10 +143,11 @@ struct ClipboardCallbacks {
     static void send(void* data, ext_data_control_source_v1*, const char* mimeType, int32_t fd)
     {
         auto* self = static_cast<Clipboard*>(data);
+        Q_ASSERT(self);
         QByteArray payload;
         {
             QMutexLocker lock(&self->m_mutex);
-            payload = QByteArray(mimeType) == "image/png" ? self->m_sourcePng : self->m_sourceText;
+            payload = qstrcmp(mimeType, "image/png") == 0 ? self->m_sourcePng : self->m_sourceText;
         }
         // In another thread: a large image doesn't stall the shell while the
         // app reads it.
@@ -428,10 +429,10 @@ void Clipboard::add(Item item)
     emit itemsChanged();
 }
 
-void Clipboard::setSelection(const Item& item)
+bool Clipboard::setSelection(const Item& item)
 {
     if (!m_manager || !m_device) {
-        return;
+        return false;
     }
     {
         QMutexLocker lock(&m_mutex);
@@ -450,6 +451,7 @@ void Clipboard::setSelection(const Item& item)
     m_ignoreNext = true;
     ext_data_control_device_v1_set_selection(m_device, source);
     flush();
+    return true;
 }
 
 void Clipboard::paste(int id)
@@ -506,12 +508,13 @@ void Clipboard::clear()
     emit itemsChanged();
 }
 
-void Clipboard::copyText(const QString& text)
+bool Clipboard::copyText(const QString& text)
 {
     Item item;
     item.text = text;
-    setSelection(item);
+    const bool set = setSelection(item);
     add(item);
+    return set;
 }
 
 void Clipboard::copyImage(const QImage& image)
