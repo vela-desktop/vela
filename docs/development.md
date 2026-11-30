@@ -391,6 +391,31 @@ Run the offline recorder regression tests with:
 python3 -m unittest discover -s scripts/tests -p 'test_record*.py' -v
 ```
 
+### Documentation screenshots
+
+`scripts/docs-screenshots.py` makes the pictures of the README and
+[features.md](features.md) in `docs/screenshots/` again, from the real
+compositor, shell, Files and Settings:
+
+```sh
+cmake --build build
+scripts/docs-screenshots.py --list
+scripts/docs-screenshots.py              # all of them
+scripts/docs-screenshots.py snap panels  # some
+```
+
+Each shot runs its own headless session with the same neutral data as the
+recordings (the user Alex, made-up apps and sound devices, a private D-Bus,
+English text), a home with made-up folders and pictures drawn by the script,
+and a fixed date and time: `VELA_STILL` for the shell's clock and libfaketime
+for the rest (the lock screen, notification times). A small D-Bus service on
+the private bus stands in for NetworkManager, power-profiles-daemon and
+Vela's Bluetooth service, so Quick Settings shows its Wi-Fi, Bluetooth and
+power tiles; it needs dbus-python. The desktop menu also lists the KDE
+service menus installed on the machine that runs the script.
+`expressive-clock.webp` is a montage of two lock screens and is not made
+here.
+
 ### Before/after videos
 
 `scripts/record-before-after.py` records the same scene on two builds and puts
