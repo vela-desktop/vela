@@ -39,6 +39,12 @@ under "Unreleased" in the pull request that makes a user-visible change.
   the desktop's small icons at 125% showed the monochrome icons meant for
   menus.
 
+- With Breeze, the Start entries of Settings and of Start's search, and the
+  volume mixer button of Vela Expressive's Quick Settings, show their icons
+  instead of a placeholder; and
+  the keyboard drawn before adding a layout no longer piles a letter key's
+  AltGr characters on top of each other.
+
 - Settings → Personalization → Themes chooses the system font, the icon theme
   and the cursor theme and size, shared with KDE and Qt apps, or goes back to
   the system's default. The choices of KDE's settings and of a Plasma Global

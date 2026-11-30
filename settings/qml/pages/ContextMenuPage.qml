@@ -78,7 +78,7 @@ Page {
             { keys: ["start.location"], text: qsTr("Open file location"), icon: "document-open-folder" },
             { keys: ["start.uninstall"], text: qsTr("Uninstall"), icon: "edit-delete" }
         ] },
-        { icon: "start-here", title: qsTr("Start button"), about: qsTr("A right click on Start, or Win+X"), entries: [
+        { icon: "start-here|start-here-kde", title: qsTr("Start button"), about: qsTr("A right click on Start, or Win+X"), entries: [
             { keys: ["winx.installedApps"], text: qsTr("Installed apps"), icon: "view-app-grid-symbolic" },
             { keys: ["winx.mobility"], text: qsTr("Mobility Center (laptops)"), icon: "computer-laptop-symbolic" },
             { keys: ["winx.power"], text: qsTr("Power options"), icon: "battery-profile-powersave-symbolic" },

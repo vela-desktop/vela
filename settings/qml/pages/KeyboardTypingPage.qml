@@ -136,7 +136,7 @@ Page {
             }
         }
         Card {
-            icon: "start-here"
+            icon: "start-here|start-here-kde"
             title: qsTr("Open Start with the Win key")
             description: qsTr("Pressing the Win key by itself opens Start; Win shortcuts work either way")
             trailing: Switch {

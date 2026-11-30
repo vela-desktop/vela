@@ -343,7 +343,7 @@ Window {
                 visible: Styles.quickSettings.flatFooter
                 x: 6
                 anchors.verticalCenter: parent.verticalCenter
-                name: "volume-mixer"
+                name: "view-media-equalizer" // as Settings' Volume mixer page
                 size: 20
             }
             Chevron {
