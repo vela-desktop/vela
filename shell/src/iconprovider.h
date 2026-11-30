@@ -243,12 +243,10 @@ public:
         // ratio 1, QIcon would multiply again by the output's integer scale
         // and the icon, shrunk on screen, would get blurry (especially at
         // fractional scales such as 125%).
-        QPixmap pixmap;
-        if (extent < m_designSize) {
-            pixmap = icon.pixmap(QSize(m_designSize, m_designSize), 1.0)
-                         .scaled(extent, extent, Qt::KeepAspectRatio, Qt::SmoothTransformation);
-        } else {
-            pixmap = icon.pixmap(QSize(extent, extent), 1.0);
+        const int drawn = m_designSize > 0 ? drawingSize(icon, std::max(extent, m_designSize)) : extent;
+        QPixmap pixmap = icon.pixmap(QSize(drawn, drawn), 1.0);
+        if (pixmap.width() > extent || pixmap.height() > extent) {
+            pixmap = pixmap.scaled(extent, extent, Qt::KeepAspectRatio, Qt::SmoothTransformation);
         }
         if (tint.isValid() && !pixmap.isNull()) {
             QPainter painter(&pixmap);
@@ -262,5 +260,27 @@ public:
     }
 
 private:
+    // The size a "fileicon" is drawn at before it's scaled down to `extent`:
+    // `extent` itself when the theme has a drawing of that size, else the
+    // smallest one larger than it (issue #336). Without an exact size, QIcon
+    // takes the nearest drawing counted in pixels, size times scale, and the
+    // HiDPI copies of the small sizes are the nearest ones between 32 and 64:
+    // Breeze's 22@2x is 44 pixels, so a folder asked at 40 (32 at 125%) came
+    // monochrome instead of from the colored 48.
+    static int drawingSize(const QIcon& icon, int extent)
+    {
+        int larger = 0;
+        for (const QSize& available : icon.availableSizes()) {
+            const int side = std::max(available.width(), available.height());
+            if (side == extent) {
+                return extent;
+            }
+            if (side > extent && (larger == 0 || side < larger)) {
+                larger = side;
+            }
+        }
+        return larger > 0 ? larger : extent;
+    }
+
     int m_designSize;
 };
