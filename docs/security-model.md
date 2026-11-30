@@ -28,6 +28,20 @@ duplicate separators and `.` components remain supported for dotfile managers.
 The final inode must be a regular file; a FIFO is opened nonblocking and
 rejected without waiting for a writer. Read descriptors are close-on-exec.
 
+The title bar icon (`compositor/src/icons.c`) follows the same rules. Any
+client chooses its own `app_id` (or X11 class), so the `app_id` is only ever
+an icon name: one path component looked up in the icon theme, never a path.
+An absolute path or one with a `/` finds no icon, and matches no `.desktop`
+file either, not even through `StartupWMClass`. Only a `.desktop` file's
+`Icon=` may name an absolute file. Every icon file and `index.theme` is opened
+as above, so a FIFO or a device there is refused at once instead of the
+compositor's main thread waiting for a writer. Regular files are still read
+synchronously, as all icon and configuration files are. The icon is read
+whole into memory, at most 8 MiB, and decoded from there: librsvg gets no
+base file, so an SVG cannot make it open other files, and a PNG whose header
+declares more than 4096 pixels on a side is not decoded. `index.theme` has no
+size limit: it comes from the icon theme the user chose, not from a client.
+
 ## Command socket
 
 `$XDG_RUNTIME_DIR/vela-$WAYLAND_DISPLAY.sock` acts on the whole session
