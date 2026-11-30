@@ -283,9 +283,10 @@ class PromptTests(unittest.TestCase):
         time.sleep(0.5)
         type_and_enter(self.vela, PASSWORD)
         self.assertEqual(prompt.read_line(), "response " + PASSWORD)
-        # Under the dialog, the window menu can't start another one.
+        # Under the dialog, the window menu can't start another one. It names
+        # the window: "active" is no window while the dialog has the keyboard.
         prompt.send("request 0 Password: ")
-        self.vela.command("window active move")
+        self.vela.command(f"window {window} move")
         type_and_enter(self.vela, PASSWORD)
         self.assertEqual(prompt.read_line(), "response " + PASSWORD)
         self.assertIsNone(self.vela.state()["keyboardInteraction"])
