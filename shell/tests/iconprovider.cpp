@@ -279,6 +279,83 @@ private slots:
         QCOMPARE(QIcon::themeName(), QStringLiteral("hicolor"));
     }
 
+    // "fileicon" (designSize 32) at sizes the theme has no drawing of: the
+    // colored drawing larger than it, scaled down, never the nearest one in
+    // pixels, which is a monochrome HiDPI copy of a small size, as in Breeze
+    // (issue #336: 22@2x is 44 pixels, nearer to 40 than 32 and 48 are).
+    void fileIconsBetweenSizesAreColored()
+    {
+        const auto originalPaths = QIcon::themeSearchPaths();
+        const auto originalTheme = QIcon::themeName();
+        const auto restore = qScopeGuard([&] {
+            QIcon::setThemeSearchPaths(originalPaths);
+            QIcon::setThemeName(originalTheme);
+        });
+        const QString name = QStringLiteral("vela-hidpi-places");
+        const QString theme = m_dir.filePath(QStringLiteral("data/icons/") + name);
+        struct Directory {
+            const char* path = nullptr;
+            int size = 0;
+            int scale = 1;
+            QColor color;
+        };
+        const QColor small(Qt::white), colored32(30, 30, 200), colored48(30, 200, 30);
+        const Directory directories[] {
+            { "places/16", 16, 1, small },
+            { "places/16@2x", 16, 2, small },
+            { "places/22", 22, 1, small },
+            { "places/22@2x", 22, 2, small },
+            { "places/32", 32, 1, colored32 },
+            { "places/48", 48, 1, colored48 },
+        };
+        QByteArray index = "[Icon Theme]\nName=Vela HiDPI places\nDirectories=";
+        for (const Directory& directory : directories) {
+            index += QByteArray(directory.path) + ',';
+        }
+        index += '\n';
+        for (const Directory& directory : directories) {
+            index += QByteArray("[") + directory.path + "]\nSize=" + QByteArray::number(directory.size)
+                + "\nScale=" + QByteArray::number(directory.scale) + "\nType=Fixed\nContext=Places\n";
+            const QString folder = theme + u'/' + QLatin1String(directory.path);
+            QVERIFY(QDir().mkpath(folder));
+            const int pixels = directory.size * directory.scale;
+            QImage image(pixels, pixels, QImage::Format_ARGB32);
+            image.fill(directory.color);
+            QVERIFY(image.save(folder + QStringLiteral("/vela-test-folder.png")));
+        }
+        QFile file(theme + QStringLiteral("/index.theme"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(index);
+        file.close();
+        QIcon::setThemeSearchPaths({ m_dir.filePath(QStringLiteral("data/icons")) });
+        QIcon::setThemeName(name);
+
+        IconProvider provider(32);
+        auto drawnAt = [&](int pixels) {
+            QSize size;
+            const QImage image =
+                provider.requestPixmap(QStringLiteral("v1/d/vela-test-folder"), &size, QSize(pixels, pixels)).toImage();
+            return std::pair { size, image.isNull() ? QColor() : image.pixelColor(pixels / 2, pixels / 2) };
+        };
+        // 36 and 40: 32 at 112.5% and 125%; 44: 22@2x itself in pixels.
+        for (const int pixels : { 33, 36, 40, 44, 47 }) {
+            QCOMPARE(drawnAt(pixels), std::pair(QSize(pixels, pixels), colored48));
+        }
+        QCOMPARE(drawnAt(48), std::pair(QSize(48, 48), colored48));
+        QCOMPARE(drawnAt(32), std::pair(QSize(32, 32), colored32));
+        // Below the design size: the 32 scaled down, as before.
+        QCOMPARE(drawnAt(16), std::pair(QSize(16, 16), colored32));
+        QCOMPARE(drawnAt(20), std::pair(QSize(20, 20), colored32));
+        // Larger than the theme's largest: its largest, as QIcon gives it.
+        QCOMPARE(drawnAt(64).second, colored48);
+        // "icon" (command icons) keeps the theme's own choice: at 40 the
+        // nearest in pixels, monochrome.
+        IconProvider commands;
+        const QImage command =
+            commands.requestPixmap(QStringLiteral("vela-test-folder"), nullptr, QSize(40, 40)).toImage();
+        QCOMPARE(command.pixelColor(command.width() / 2, command.height() / 2), small);
+    }
+
     // Settings offers the themes in ~/.icons too: QIcon must find them.
     void legacyHomeIcons()
     {
