@@ -12,8 +12,10 @@
 
 #include <ctype.h>
 #include <dirent.h>
+#include <errno.h>
 #include <limits.h>
 #include <stdbool.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/stat.h>
@@ -294,6 +296,11 @@ static void load_desktop_entries(struct vela_icons *icons)
 // then the X11 class, then the last part of a reverse-domain id (the first in
 // alphabetical order); finally the app_id itself, because the theme often has
 // an icon named after the app.
+//
+// The app_id comes from the client, which chooses it freely: it is only ever
+// an icon name, one file name component, never a path. An absolute path is
+// accepted only from a .desktop file's Icon= (docs/security-model.md). NULL
+// when the app_id cannot be an icon name either.
 static const char *icon_name(struct vela_icons *icons, const char *app_id)
 {
     if (!icons->desktop_loaded) {
@@ -318,7 +325,10 @@ static const char *icon_name(struct vela_icons *icons, const char *app_id)
             icon = icons->by_id.items[i].icon;
         }
     }
-    return icon ? icon : app_id;
+    if (icon) {
+        return icon;
+    }
+    return vela_path_component_safe(app_id) ? app_id : NULL;
 }
 
 // The directories of an icon theme (index.theme): name, size, whether
@@ -332,8 +342,15 @@ struct theme_dir {
 static int theme_dirs(const char *index, struct theme_dir **out)
 {
     *out = NULL;
-    FILE *file = fopen(index, "re");
+    // Like every metadata file: a FIFO or a device is refused without
+    // waiting on it (path_security.h).
+    int fd = vela_path_open_read(index);
+    if (fd < 0) {
+        return 0;
+    }
+    FILE *file = fdopen(fd, "r");
     if (!file) {
+        close(fd);
         return 0;
     }
     struct strings listed = { 0 };
@@ -419,7 +436,7 @@ static int theme_dirs(const char *index, struct theme_dir **out)
 // a tie, the SVG (drawn exactly at any size).
 static bool find_file(struct vela_icons *icons, const char *name, int size, char *out, size_t out_size)
 {
-    if (!*name) {
+    if (!name || !*name) {
         return false;
     }
     if (name[0] == '/') {
@@ -484,16 +501,95 @@ static bool find_file(struct vela_icons *icons, const char *name, int size, char
     return false;
 }
 
+#if VELA_HAVE_RSVG
+// The whole icon file, at most VELA_ICON_FILE_MAX bytes, in a buffer the
+// caller frees; NULL if it cannot be read, is not a regular file or is
+// larger. Opened like every metadata file (path_security.h): nonblocking, so
+// a FIFO is refused without waiting for a writer, and checked to be a
+// regular file before a byte is read. The decoders then work on this buffer
+// alone and never open a file themselves.
+static unsigned char *read_icon_file(const char *path, size_t *length)
+{
+    int fd = vela_path_open_read(path);
+    if (fd < 0) {
+        return NULL;
+    }
+    struct stat info;
+    if (fstat(fd, &info) != 0 || info.st_size < 0 || (uintmax_t)info.st_size > VELA_ICON_FILE_MAX) {
+        close(fd);
+        return NULL;
+    }
+    // One byte more than the limit, so a file that grew meanwhile is caught.
+    size_t capacity = (size_t)info.st_size + 1;
+    unsigned char *data = VELA_NEW_N(unsigned char, capacity);
+    size_t used = 0;
+    while (used < capacity) {
+        ssize_t n = read(fd, data + used, capacity - used);
+        if (n < 0 && errno == EINTR) {
+            continue;
+        }
+        if (n <= 0) {
+            break;
+        }
+        used += (size_t)n;
+    }
+    close(fd);
+    if (used == 0 || used > VELA_ICON_FILE_MAX || used == capacity) {
+        free(data);
+        return NULL;
+    }
+    *length = used;
+    return data;
+}
+
+// A PNG's size from its header (signature, then the IHDR chunk), before
+// Cairo allocates the image: a small file can declare a huge one.
+static bool png_size_acceptable(const unsigned char *data, size_t length)
+{
+    static const unsigned char signature[8] = { 0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n' };
+    if (length < 24 || memcmp(data, signature, 8) != 0 || memcmp(data + 12, "IHDR", 4) != 0) {
+        return false;
+    }
+    uint32_t width = (uint32_t)data[16] << 24 | (uint32_t)data[17] << 16 | (uint32_t)data[18] << 8 | data[19];
+    uint32_t height = (uint32_t)data[20] << 24 | (uint32_t)data[21] << 16 | (uint32_t)data[22] << 8 | data[23];
+    return width > 0 && height > 0 && width <= VELA_ICON_PNG_SIDE_MAX && height <= VELA_ICON_PNG_SIDE_MAX;
+}
+
+struct png_reader {
+    const unsigned char *data;
+    size_t length;
+    size_t offset;
+};
+
+static cairo_status_t read_png(void *closure, unsigned char *out, unsigned int count)
+{
+    struct png_reader *reader = closure;
+    if (count > reader->length - reader->offset) {
+        return CAIRO_STATUS_READ_ERROR;
+    }
+    memcpy(out, reader->data + reader->offset, count);
+    reader->offset += count;
+    return CAIRO_STATUS_SUCCESS;
+}
+#endif
+
 static void render(const char *path, int size, struct vela_image *image)
 {
 #if VELA_HAVE_RSVG
+    size_t file_length = 0;
+    unsigned char *file = read_icon_file(path, &file_length);
+    if (!file) {
+        return;
+    }
     cairo_surface_t *surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, size, size);
     cairo_t *cr = cairo_create(surface);
     bool ok = false;
     size_t length = strlen(path);
     if (length > 4 && strcmp(path + length - 4, ".svg") == 0) {
         GError *error = NULL;
-        RsvgHandle *handle = rsvg_handle_new_from_file(path, &error);
+        // From memory, without a base file: librsvg then loads no external
+        // file an SVG refers to (only data: URLs), so drawing opens nothing.
+        RsvgHandle *handle = rsvg_handle_new_from_data(file, file_length, &error);
         if (handle) {
             RsvgRectangle viewport = { 0, 0, (double)size, (double)size };
             ok = rsvg_handle_render_document(handle, cr, &viewport, &error);
@@ -502,8 +598,9 @@ static void render(const char *path, int size, struct vela_image *image)
         if (error) {
             g_error_free(error);
         }
-    } else {
-        cairo_surface_t *png = cairo_image_surface_create_from_png(path);
+    } else if (png_size_acceptable(file, file_length)) {
+        struct png_reader reader = { file, file_length, 0 };
+        cairo_surface_t *png = cairo_image_surface_create_from_png_stream(read_png, &reader);
         if (cairo_surface_status(png) == CAIRO_STATUS_SUCCESS) {
             int w = cairo_image_surface_get_width(png);
             int h = cairo_image_surface_get_height(png);
@@ -517,6 +614,7 @@ static void render(const char *path, int size, struct vela_image *image)
         }
         cairo_surface_destroy(png);
     }
+    free(file);
     cairo_destroy(cr);
     cairo_surface_flush(surface);
     if (ok) {
