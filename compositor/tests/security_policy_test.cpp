@@ -5,11 +5,12 @@ extern "C" {
 #include "security_policy.h"
 }
 
+#include "privatetemp.h"
+
 #include <gtest/gtest.h>
 #include <cstdint>
 #include <csignal>
 #include <cstdio>
-#include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
 #include <string>
@@ -89,19 +90,16 @@ TEST(SecurityPolicy, SnapApparmorLabel)
 
 namespace {
 
-// A directory standing in for a peer's root, removed with what it holds.
+// A directory standing in for a peer's root, private to this build (never
+// in a publicly writable one), removed with what it holds.
 struct FakeRoot {
     std::string path;
     int fd = -1;
 
     FakeRoot()
+        : path(vela::test::privateTempDirectory("vela-root"))
     {
-        const char *tmp = std::getenv("TMPDIR");
-        std::string pattern = std::string(tmp && *tmp ? tmp : "/tmp") + "/vela-root-XXXXXX";
-        if (mkdtemp(pattern.data())) {
-            path = pattern;
-            fd = open(path.c_str(), O_PATH | O_DIRECTORY | O_CLOEXEC);
-        }
+        fd = open(path.c_str(), O_PATH | O_DIRECTORY | O_CLOEXEC);
     }
     ~FakeRoot()
     {
