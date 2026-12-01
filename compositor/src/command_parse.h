@@ -1,0 +1,232 @@
+// SPDX-FileCopyrightText: 2026 Brando Giuffrida
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+#ifndef VELA_COMMAND_PARSE_H
+#define VELA_COMMAND_PARSE_H
+
+// Pure C17 framing and parsing for the compositor's Unix command socket
+// (compositor/src/command.c). Kept free of wlroots so both production code
+// and libFuzzer exercise the exact same parser.
+
+#include <stdbool.h>
+#include <stddef.h>
+
+#define VELA_COMMAND_MAX_LINE 4096 // a connection sending more is closed
+#define VELA_COMMAND_CAFFEINE_MAX_MINUTES 1440.0 // 24 hours; matches VELA_CAFFEINE_MAX_MINUTES
+
+struct vela_command_color {
+    float r;
+    float g;
+    float b;
+    float a;
+};
+
+enum vela_command_line_status {
+    VELA_COMMAND_LINE_NEED_MORE, // no '\n' yet
+    VELA_COMMAND_LINE_OK, // *line_out is a clean NUL-terminated line
+    VELA_COMMAND_LINE_MALFORMED, // contained embedded NUL; discarded
+};
+
+// Extract the next '\n'-delimited line from buffer[0..length), updating *used.
+// Replaces the terminating '\n' with '\0' in place.
+enum vela_command_line_status vela_command_next_line(char *buffer, size_t length, size_t *used, const char **line_out);
+
+// Parse "#rrggbb" as an opaque sRGB color in [0, 1].
+bool vela_command_parse_color(const char *text, struct vela_command_color *color);
+
+// Parse a decimal integer within [INT_MIN, INT_MAX] with no trailing garbage.
+bool vela_command_parse_int(const char *text, int *out);
+
+// Parse "on", "off" or "toggle" (anything else resolves to OFF, matching command.c).
+enum vela_command_toggle {
+    VELA_COMMAND_TOGGLE_OFF,
+    VELA_COMMAND_TOGGLE_ON,
+    VELA_COMMAND_TOGGLE_FLIP,
+};
+
+enum vela_command_toggle vela_command_parse_toggle(const char *text);
+
+// Parse "on", "off", "toggle", or "on <minutes>" (0 < minutes <= VELA_COMMAND_CAFFEINE_MAX_MINUTES).
+enum vela_caffeine_action {
+    VELA_CAFFEINE_INVALID,
+    VELA_CAFFEINE_ON,
+    VELA_CAFFEINE_OFF,
+    VELA_CAFFEINE_TOGGLE,
+    VELA_CAFFEINE_ON_FOR,
+};
+
+struct vela_caffeine_request {
+    enum vela_caffeine_action action;
+    double minutes;
+};
+
+bool vela_command_parse_caffeine(const char *arg, struct vela_caffeine_request *out);
+
+// mica <#active> <#inactive>
+struct vela_mica_args {
+    struct vela_command_color active;
+    struct vela_command_color inactive;
+};
+
+bool vela_command_parse_mica(const char *arguments, struct vela_mica_args *out);
+
+// theme <shell> <apps> [<accent>]
+struct vela_theme_args {
+    bool shell_light;
+    bool apps_light;
+    bool has_accent;
+    struct vela_command_color accent;
+};
+
+bool vela_command_parse_theme(const char *arguments, struct vela_theme_args *out);
+
+// blur-look <scope> <saturation> <strength> <tint> <glass>
+struct vela_blur_look_args {
+    char scope[48];
+    float saturation;
+    float strength;
+    float tint;
+    bool glass;
+};
+
+bool vela_command_parse_blur_look(const char *arguments, struct vela_blur_look_args *out);
+
+// workspace switch|close <n>, new [switch], rename <n> <name>, move <from> <to>
+enum vela_workspace_verb {
+    VELA_WORKSPACE_INVALID,
+    VELA_WORKSPACE_SWITCH,
+    VELA_WORKSPACE_NEW,
+    VELA_WORKSPACE_CLOSE,
+    VELA_WORKSPACE_RENAME,
+    VELA_WORKSPACE_MOVE,
+};
+
+struct vela_workspace_args {
+    enum vela_workspace_verb verb;
+    int a;
+    int b;
+    bool switch_to_new;
+    const char *name; // points into the input line for VELA_WORKSPACE_RENAME
+};
+
+bool vela_command_parse_workspace(const char *arguments, struct vela_workspace_args *out);
+
+// brightness <output> <value>
+struct vela_brightness_args {
+    char output[64];
+    double value;
+};
+
+bool vela_command_parse_brightness(const char *arguments, struct vela_brightness_args *out);
+
+// window <id|active> <action>
+enum vela_window_action_kind {
+    VELA_WINDOW_ACTION_UNKNOWN,
+    VELA_WINDOW_ACTION_ACTIVATE,
+    VELA_WINDOW_ACTION_RESTORE,
+    VELA_WINDOW_ACTION_MINIMIZE,
+    VELA_WINDOW_ACTION_MAXIMIZE,
+    VELA_WINDOW_ACTION_CLOSE,
+    VELA_WINDOW_ACTION_MOVE,
+    VELA_WINDOW_ACTION_RESIZE,
+    VELA_WINDOW_ACTION_SNAP_LEFT,
+    VELA_WINDOW_ACTION_SNAP_RIGHT,
+    VELA_WINDOW_ACTION_SNAP,
+    VELA_WINDOW_ACTION_ACTIVATE_GROUP,
+    VELA_WINDOW_ACTION_MOVE_TO,
+    VELA_WINDOW_ACTION_MOVE_TO_NEW,
+    VELA_WINDOW_ACTION_STICKY,
+    VELA_WINDOW_ACTION_UNSTICKY,
+    VELA_WINDOW_ACTION_APP_STICKY,
+    VELA_WINDOW_ACTION_APP_UNSTICKY,
+};
+
+struct vela_window_action_args {
+    enum vela_window_action_kind kind;
+    int snap_x0;
+    int snap_y0;
+    int snap_x1;
+    int snap_y1;
+    bool quiet;
+    bool has_origin;
+    char origin[128];
+    int workspace;
+};
+
+bool vela_command_parse_window_action(const char *action, struct vela_window_action_args *out);
+
+struct vela_window_args {
+    const char *id; // points into the input line
+    size_t id_length;
+    bool active;
+    const char *action; // points into the input line
+    struct vela_window_action_args parsed_action;
+};
+
+bool vela_command_parse_window(const char *arguments, struct vela_window_args *out);
+
+// Complete line classification across connection lines, queries, and commands.
+enum vela_command_kind {
+    VELA_CMD_EMPTY,
+    VELA_CMD_UNKNOWN,
+    VELA_CMD_WATCH,
+    VELA_CMD_BRIGHTNESS_LIVE,
+    VELA_CMD_QUERY_MODIFIERS,
+    VELA_CMD_QUERY_WORKSPACES,
+    VELA_CMD_QUERY_WINDOW_RECTS,
+    VELA_CMD_QUERY_STATE,
+    VELA_CMD_QUERY_SCANOUT_POLICY,
+    VELA_CMD_QUERY_BRIGHTNESS,
+    VELA_CMD_QUERY_LOCK_STATE,
+    VELA_CMD_QUERY_CAFFEINE_STATUS,
+    VELA_CMD_QUERY_ACCESSIBILITY,
+    VELA_CMD_CAFFEINE_SET,
+    VELA_CMD_LOGOUT,
+    VELA_CMD_MICA,
+    VELA_CMD_THEME,
+    VELA_CMD_BLUR_LOOK,
+    VELA_CMD_PASTE,
+    VELA_CMD_BRIGHTNESS_PROBE,
+    VELA_CMD_BRIGHTNESS,
+    VELA_CMD_RELOAD_CURSOR,
+    VELA_CMD_RELOAD_ICONS,
+    VELA_CMD_RELOAD_FONT,
+    VELA_CMD_WORKSPACE,
+    VELA_CMD_RELOAD_CONFIG,
+    VELA_CMD_NIGHT_LIGHT,
+    VELA_CMD_COLOR_FILTER,
+    VELA_CMD_MAGNIFIER,
+    VELA_CMD_STICKY_KEYS,
+    VELA_CMD_CAFFEINE,
+    VELA_CMD_SWITCHER_PICK,
+    VELA_CMD_TEST_SHELL,
+    VELA_CMD_TEST_OUTPUT,
+    VELA_CMD_TEST_TITLE_LINE_BOX,
+    VELA_CMD_TEST_POWER,
+    VELA_CMD_LOCK,
+    VELA_CMD_WINDOW,
+    VELA_CMD_END_TASK,
+};
+
+struct vela_command_parsed {
+    enum vela_command_kind kind;
+    bool valid; // false when the verb matched but its arguments were invalid
+    bool test_only;
+    union {
+        const char *text; // watch topic, brightness-probe output, test-shell, test-output, end-task
+        bool flag; // brightness-live, test-title-line-box, test-power
+        enum vela_command_toggle toggle; // night-light, color-filter, magnifier, sticky-keys
+        int index; // switcher-pick
+        struct vela_caffeine_request caffeine;
+        struct vela_mica_args mica;
+        struct vela_theme_args theme;
+        struct vela_blur_look_args blur_look;
+        struct vela_workspace_args workspace;
+        struct vela_brightness_args brightness;
+        struct vela_window_args window;
+    } data;
+};
+
+enum vela_command_kind vela_command_parse_line(const char *line, struct vela_command_parsed *out);
+
+#endif

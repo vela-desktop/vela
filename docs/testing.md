@@ -715,28 +715,35 @@ client cycle through 600 app ids with `vela-pattern --cycle-app-ids`.
 | `config` | `vela_config_read` (`compositor/src/config.c`) | `vela.conf` |
 | `ini` | `vela_ini_read`, `vela_desktop_conf_read` | `.desktop` files of installed apps, `desktop.conf` |
 | `ddc` | `vela_ddc_parse_reply`, `vela_ddc_parse_request` | DDC/CI bytes from a monitor |
+| `command` | `vela_command_next_line`, `vela_command_parse_line` (`compositor/src/command_parse.c`) | IPC lines on the compositor command socket |
+| `icons` | `vela_icon_theme_dirs_read`, `vela_icon_theme_chain_build`, `vela_icon_png_size_acceptable` (`compositor/src/icon_theme.c`) | Icon theme `index.theme`, PNG `IHDR` headers, client `app_id`s |
+| `notifications` | `sanitizeNotificationBody`, `decodeNotificationImage` (`shell/src/notification_parse.cpp`) | D-Bus notification markup and raw `image-data` payloads |
+| `themefile` | `vela::themes::read`, `taskbarLayout`, `blurLook` (`shell/src/themefile.h`) | Theme and surface-style `.conf` files |
+| `calculator` | `Calculator::looksLikeCalculation`, `Calculator::evaluate` (`shell/src/calculator.cpp`) | Start search arithmetic and unit-conversion queries |
 
 Each target also checks properties, not only crashes. For example, a DDC
-reply that parses re-encodes to one that parses the same. ctest replays each
-target over `fuzz/corpus/<target>` plus 5,000 seeded inputs
-(`fuzz-replay.<target>`, any compiler), so the sanitizer CI covers them too.
+reply that parses re-encodes to one that parses the same, sanitized
+notification markup keeps only allowlisted tags with balanced links inside the
+character bound, and parsed IPC/theme values stay finite and in range. ctest
+replays each target over `fuzz/corpus/<target>` plus 5,000 seeded inputs
+(`fuzz-replay.<target>`, any compiler), so the sanitizer CI covers both native
+and Qt targets too.
 Run the file-based targets from a writable working directory you control,
 with no control characters (such as tabs) in its path.
 They create a private fixture directory there and remove it on normal exit.
 For a libFuzzer run:
 
 ```sh
-sh fuzz/build.sh build-fuzz        # Clang with libFuzzer; no wlroots or Qt needed
+sh fuzz/build.sh build-fuzz        # Clang with libFuzzer; no wlroots needed (Qt6 Core/Gui for shell targets)
 build-fuzz/vela-fuzz-config -max_total_time=60 fuzz/corpus/config
 ```
 
 `-DVELA_BUILD_FUZZERS=ON` builds the same binaries with CMake when using
-Clang and `VELA_BUILD_COMPOSITOR=ON`.
+Clang and `VELA_BUILD_COMPOSITOR=ON` / `VELA_BUILD_SHELL=ON`.
 The [fuzzing workflow](../.github/workflows/fuzz.yml) runs each target for a
 minute on PRs that touch these parsers and for ten minutes every night. A
 crash's reproducer is uploaded as an artifact; it goes into the target's
-corpus with the fix. The notification image decoder (`shell/`) is Qt code
-and is covered by its unit tests instead.
+corpus with the fix.
 
 ## Frame-path allocations
 

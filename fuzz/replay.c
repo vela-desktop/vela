@@ -111,7 +111,7 @@ static uint64_t next(uint64_t *state)
 
 static void run_random(long count)
 {
-    static const char interesting[] = "=[]#\n\r\t \\\"'%$;:.-_/0123456789aAzZ\x6e\x6f\x51\x02\x10";
+    static const char interesting[] = "=[]#<>&()*+^\n\r\t \\\"'%$;:.-_/0123456789aAzZ\x6e\x6f\x51\x02\x10";
     uint64_t state = 0x9e3779b97f4a7c15ULL;
     uint8_t buffer[1024];
     for (long i = 0; i < count; ++i) {

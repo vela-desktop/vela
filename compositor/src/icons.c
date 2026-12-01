@@ -40,16 +40,6 @@ static void strings_push(struct strings *list, const char *text)
     list->items[list->count++] = vela_strdup(text);
 }
 
-static bool strings_contain(const struct strings *list, const char *text)
-{
-    for (int i = 0; i < list->count; ++i) {
-        if (strcmp(list->items[i], text) == 0) {
-            return true;
-        }
-    }
-    return false;
-}
-
 static void strings_free(struct strings *list)
 {
     for (int i = 0; i < list->count; ++i) {
@@ -182,32 +172,9 @@ struct vela_icons *vela_icons_create(void)
     char theme[1][256];
     vela_kde_read("kdeglobals", "Icons", theme_key, theme, 1);
     // The chain: the theme, those it inherits (Inherits), finally hicolor.
-    struct strings pending = { 0 };
-    strings_push(&pending, vela_path_component_safe(theme[0]) ? theme[0] : "breeze");
-    for (int next = 0; next < pending.count; ++next) {
-        const char *name = pending.items[next];
-        // A theme name is exactly one directory component. Inherited
-        // names from index.theme must not escape the selected icon roots.
-        if (!vela_path_component_safe(name)
-            || strings_contain(&icons->theme_chain, name)) {
-            continue;
-        }
-        strings_push(&icons->theme_chain, name);
-        for (int i = 0; i < icons->icon_dirs.count; ++i) {
-            snprintf(path, sizeof(path), "%s/%s/index.theme", icons->icon_dirs.items[i], name);
-            if (exists(path)) {
-                static const char *const inherits_key[] = { "Inherits" };
-                char inherits[1][256];
-                vela_ini_read(path, "Icon Theme", inherits_key, inherits, 1);
-                strings_split(&pending, inherits[0], ',');
-                break;
-            }
-        }
-    }
-    strings_free(&pending);
-    if (!strings_contain(&icons->theme_chain, "hicolor")) {
-        strings_push(&icons->theme_chain, "hicolor");
-    }
+    vela_icon_theme_chain_build((const char *const *)icons->icon_dirs.items, icons->icon_dirs.count, theme[0],
+        &icons->theme_chain.items, &icons->theme_chain.count);
+    icons->theme_chain.capacity = icons->theme_chain.count;
     return icons;
 }
 
@@ -332,106 +299,6 @@ static const char *icon_name(struct vela_icons *icons, const char *app_id)
     return icon ? icon : app_id;
 }
 
-// The directories of an icon theme (index.theme): name, size, whether
-// scalable. Directories says which ones count, each [directory] its sizes.
-struct theme_dir {
-    char name[256];
-    int size;
-    bool scalable;
-};
-
-static int theme_dirs(const char *index, struct theme_dir **out)
-{
-    *out = NULL;
-    // Like every metadata file: a FIFO or a device is refused without
-    // waiting on it (path_security.h).
-    int fd = vela_path_open_read(index);
-    if (fd < 0) {
-        return 0;
-    }
-    FILE *file = fdopen(fd, "r");
-    if (!file) {
-        close(fd);
-        return 0;
-    }
-    struct strings listed = { 0 };
-    struct theme_dir *dirs = NULL; // all sections, then only the listed ones
-    int count = 0;
-    int capacity = 0;
-    int current = -1; // the current section; -1: [Icon Theme] or none
-    bool in_theme = false;
-    char *line = NULL;
-    size_t line_capacity = 0;
-    ssize_t n = 0;
-    int status;
-    while ((status = vela_read_line(file, &line, &line_capacity, &n)) > 0) {
-        if (n > 0 && line[n - 1] == '\n') {
-            line[--n] = '\0';
-        }
-        if (line[0] == '[') {
-            in_theme = strcmp(line, "[Icon Theme]") == 0;
-            current = -1;
-            if (!in_theme && n >= 2 && line[n - 1] == ']') {
-                line[n - 1] = '\0';
-                for (int i = 0; i < count; ++i) {
-                    if (strcmp(dirs[i].name, line + 1) == 0) {
-                        current = i;
-                    }
-                }
-                if (current < 0) {
-                    dirs = vela_grow(dirs, &capacity, count + 1, sizeof(*dirs));
-                    current = count++;
-                    snprintf(dirs[current].name, sizeof(dirs[current].name), "%s", line + 1);
-                    dirs[current].size = 0;
-                    dirs[current].scalable = false;
-                }
-            }
-            continue;
-        }
-        char *eq = strchr(line, '=');
-        if (!eq) {
-            continue;
-        }
-        *eq = '\0';
-        const char *value = eq + 1;
-        if (in_theme && strcmp(line, "Directories") == 0) {
-            strings_free(&listed);
-            strings_split(&listed, value, ',');
-        } else if (current >= 0 && strcmp(line, "Size") == 0) {
-            dirs[current].size = atoi(value);
-        } else if (current >= 0 && strcmp(line, "Type") == 0) {
-            dirs[current].scalable = strcmp(value, "Scalable") == 0;
-        }
-    }
-    free(line);
-    fclose(file);
-    if (status < 0) {
-        // A partial index would list only some directories: treat it as no
-        // index, like a missing one.
-        strings_free(&listed);
-        free(dirs);
-        return 0;
-    }
-
-    // In the order of Directories; a directory without a section counts as 0,
-    // Threshold.
-    struct theme_dir *result = VELA_NEW_N(struct theme_dir, listed.count);
-    for (int i = 0; i < listed.count; ++i) {
-        snprintf(result[i].name, sizeof(result[i].name), "%s", listed.items[i]);
-        for (int d = 0; d < count; ++d) {
-            if (strcmp(dirs[d].name, listed.items[i]) == 0) {
-                result[i].size = dirs[d].size;
-                result[i].scalable = dirs[d].scalable;
-            }
-        }
-    }
-    int listed_count = listed.count;
-    strings_free(&listed);
-    free(dirs);
-    *out = result;
-    return listed_count;
-}
-
 // The file of icon `name` for `size` pixels, in `out`; false if there is none.
 // In the theme and those it inherits: the directory with the closest size; on
 // a tie, the SVG (drawn exactly at any size).
@@ -459,8 +326,8 @@ static bool find_file(struct vela_icons *icons, const char *name, int size, char
                 || !vela_format(path, sizeof(path), "%s/index.theme", root) || !exists(path)) {
                 continue;
             }
-            struct theme_dir *dirs = NULL;
-            int count = theme_dirs(path, &dirs);
+            struct vela_icon_theme_dir *dirs = NULL;
+            int count = vela_icon_theme_dirs_read(path, &dirs);
             for (int d = 0; d < count; ++d) {
                 // Theme subdirectories such as "48x48/apps" are valid;
                 // "." and ".." components are not.
@@ -473,11 +340,7 @@ static bool find_file(struct vela_icons *icons, const char *name, int size, char
                         || !exists(path)) {
                         continue;
                     }
-                    int score = dirs[d].scalable ? 0 : abs(dirs[d].size - size) * 2;
-                    if (dirs[d].size < size && !dirs[d].scalable) {
-                        score += 1000; // enlarging a small PNG: last choice
-                    }
-                    score = e == 0 ? (score > 0 ? score - 1 : 0) : score + 1;
+                    const int score = vela_icon_dir_score(&dirs[d], size, e == 0);
                     if (score < best_score) {
                         best_score = score;
                         snprintf(out, out_size, "%s", path);
@@ -549,19 +412,6 @@ static unsigned char *read_icon_file(const char *path, size_t *length)
     return data;
 }
 
-// A PNG's size from its header (signature, then the IHDR chunk), before
-// Cairo allocates the image: a small file can declare a huge one.
-static bool png_size_acceptable(const unsigned char *data, size_t length)
-{
-    static const unsigned char signature[8] = { 0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n' };
-    if (length < 24 || memcmp(data, signature, 8) != 0 || memcmp(data + 12, "IHDR", 4) != 0) {
-        return false;
-    }
-    uint32_t width = (uint32_t)data[16] << 24 | (uint32_t)data[17] << 16 | (uint32_t)data[18] << 8 | data[19];
-    uint32_t height = (uint32_t)data[20] << 24 | (uint32_t)data[21] << 16 | (uint32_t)data[22] << 8 | data[23];
-    return width > 0 && height > 0 && width <= VELA_ICON_PNG_SIDE_MAX && height <= VELA_ICON_PNG_SIDE_MAX;
-}
-
 struct png_reader {
     const unsigned char *data;
     size_t length;
@@ -605,7 +455,7 @@ static void render(const char *path, int size, struct vela_image *image)
         if (error) {
             g_error_free(error);
         }
-    } else if (png_size_acceptable(file, file_length)) {
+    } else if (vela_icon_png_size_acceptable(file, file_length)) {
         struct png_reader reader = { file, file_length, 0 };
         cairo_surface_t *png = cairo_image_surface_create_from_png_stream(read_png, &reader);
         if (cairo_surface_status(png) == CAIRO_STATUS_SUCCESS) {

@@ -1,0 +1,15 @@
+mica #zzzzzz #123
+theme onlyone
+blur-look * nan inf -inf 99999999999999999999
+brightness eDP-1 nan
+brightness  0.5
+caffeine on 99999
+caffeine on -5
+caffeine-set nope
+workspace switch 99999999999999999999
+workspace move 1
+switcher-pick 99999999999999999999
+window active snap -1 0 13 12 quiet
+window active move-to -99999999999999999999
+window noaction
+unknown-verb arg1 arg2

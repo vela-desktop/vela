@@ -38,8 +38,8 @@ option(VELA_BUILD_COMPOSITOR "Build the compositor (needs wlroots)" ON)
 option(VELA_BUILD_FUZZERS "Build libFuzzer fuzz targets (needs Clang)" OFF)
 option(VELA_BUILD_SHELL "Build the shell, Files and Settings (needs Qt 6 and LayerShellQt)" ON)
 option(VELA_BUILD_TOOLS "Build the test tools (vela-screen-dump, vela-windows, vela-input...) and the tests (ctest)" ON)
-if(VELA_BUILD_FUZZERS AND NOT VELA_BUILD_COMPOSITOR)
-    message(FATAL_ERROR "VELA_BUILD_FUZZERS requires VELA_BUILD_COMPOSITOR. For a standalone build, use sh fuzz/build.sh.")
+if(VELA_BUILD_FUZZERS AND NOT VELA_BUILD_COMPOSITOR AND NOT VELA_BUILD_SHELL)
+    message(FATAL_ERROR "VELA_BUILD_FUZZERS requires VELA_BUILD_COMPOSITOR or VELA_BUILD_SHELL. For a standalone build, use sh fuzz/build.sh.")
 endif()
 if(VELA_BUILD_TOOLS)
     enable_testing()
@@ -89,9 +89,6 @@ if(VELA_BUILD_COMPOSITOR)
     add_subdirectory(bluetooth)
     add_subdirectory(updates)
     add_subdirectory(session)
-    # Parsers of untrusted bytes: replayed in ctest, fuzzed with libFuzzer
-    # when VELA_BUILD_FUZZERS is on (docs/testing.md, "Fuzzing").
-    add_subdirectory(fuzz)
 endif()
 option(VELA_BUILD_POLKIT "Build the polkit agent (needs polkit-agent-1; the prompt also needs the shell's Qt)" ON)
 if(VELA_BUILD_SHELL OR VELA_BUILD_CAPTURE_TOOLS OR VELA_BUILD_TOOLS)
@@ -106,6 +103,11 @@ if(VELA_BUILD_SHELL)
     # Theme and style files and the styles' pictures (docs/configuration.md,
     # "Theme files"): theme= and the *-style= keys of vela.conf pick them.
     install(DIRECTORY themes/ DESTINATION ${CMAKE_INSTALL_DATADIR}/vela/themes FILES_MATCHING PATTERN "*.conf" PATTERN "*.png")
+endif()
+if(VELA_BUILD_COMPOSITOR OR VELA_BUILD_SHELL)
+    # Parsers of untrusted bytes: replayed in ctest, fuzzed with libFuzzer
+    # when VELA_BUILD_FUZZERS is on (docs/testing.md, "Fuzzing").
+    add_subdirectory(fuzz)
 endif()
 if(VELA_BUILD_POLKIT)
     add_subdirectory(polkit)

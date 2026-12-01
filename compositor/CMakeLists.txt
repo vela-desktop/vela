@@ -123,6 +123,7 @@ add_library(vela-pure STATIC
     src/brightness_model.c
     src/buffer.c
     src/color.c
+    src/command_parse.c
     src/config.c
     src/cursor_config.c
     src/desktop_conf.c
@@ -131,6 +132,7 @@ add_library(vela-pure STATIC
     src/kde_config.c
     src/geometry.c
     src/icon_cache.c
+    src/icon_theme.c
     src/incident.c
     src/keymap_options.c
     src/legacy_names.c
@@ -223,7 +225,10 @@ add_library(vela-compositor-objects OBJECT
 target_include_directories(vela-compositor-objects PRIVATE
     ${VELA_GENERATED_DIR} ${VELA_SHADER_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_compile_definitions(vela-compositor-objects PRIVATE WLR_USE_UNSTABLE
-    VELA_LIBEXECDIR="${CMAKE_INSTALL_FULL_LIBEXECDIR}")
+    VELA_LIBEXECDIR="${CMAKE_INSTALL_FULL_LIBEXECDIR}"
+    VELA_VERSION_MAJOR=${PROJECT_VERSION_MAJOR}
+    VELA_VERSION_MINOR=${PROJECT_VERSION_MINOR}
+    VELA_VERSION_PATCH=${PROJECT_VERSION_PATCH})
 # With Vulkan, structs are initialized naming only the fields needed (the
 # others are zero): the warning about omitted fields would be noise.
 target_compile_options(vela-compositor-objects PRIVATE -Wall -Wextra -Wno-unused-parameter
@@ -379,7 +384,10 @@ if(VELA_BUILD_TOOLS)
     # deterministic entry-point stubs, without opening a GPU or Wayland session.
     add_executable(vela-vulkan-device-init-test tests/vulkan_device_init_test.c src/render/formats.c)
     target_include_directories(vela-vulkan-device-init-test PRIVATE src)
-    target_compile_definitions(vela-vulkan-device-init-test PRIVATE WLR_USE_UNSTABLE)
+    target_compile_definitions(vela-vulkan-device-init-test PRIVATE WLR_USE_UNSTABLE
+        VELA_VERSION_MAJOR=${PROJECT_VERSION_MAJOR}
+        VELA_VERSION_MINOR=${PROJECT_VERSION_MINOR}
+        VELA_VERSION_PATCH=${PROJECT_VERSION_PATCH})
     target_compile_options(vela-vulkan-device-init-test PRIVATE -ffunction-sections -fdata-sections
         -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers)
     target_link_options(vela-vulkan-device-init-test PRIVATE -Wl,--gc-sections)

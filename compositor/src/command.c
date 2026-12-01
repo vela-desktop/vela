@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "command.h"
+#include "command_parse.h"
 
 #include "alloc/alloc.h"
 #include "a11y.h"
@@ -50,7 +51,9 @@
 #include <wlr/types/wlr_seat.h>
 #include <wlr/util/log.h>
 
-#define MAX_LINE 4096 // a connection sending more is closed
+#define MAX_LINE VELA_COMMAND_MAX_LINE // a connection sending more is closed
+_Static_assert(
+    VELA_COMMAND_CAFFEINE_MAX_MINUTES == VELA_CAFFEINE_MAX_MINUTES, "caffeine duration limit must match lock.h");
 // The shell, Settings, the CLI and a few watchers are a handful: a peer that
 // opens more only exhausts descriptors and memory.
 #define MAX_CLIENTS 32
@@ -108,26 +111,24 @@ static bool starts_with(const char *text, const char *prefix)
 // socket variant returns the authoritative resulting state to the shell.
 static bool set_caffeine_command(struct vela_server *server, const char *arg)
 {
-    if (starts_with(arg, "on ")) {
-        const char *value = arg + 3;
-        char *end = NULL;
-        errno = 0;
-        const double minutes = strtod(value, &end);
-        if (end == value || *end != '\0' || errno == ERANGE || !isfinite(minutes)
-            || minutes <= 0 || minutes > VELA_CAFFEINE_MAX_MINUTES) {
+    struct vela_caffeine_request request;
+    if (!vela_command_parse_caffeine(arg, &request)) {
+        if (starts_with(arg, "on ")) {
             wlr_log(WLR_ERROR, "Invalid caffeine duration (expected >0 to 1440 minutes)");
-            return false; // Never mutate existing state for invalid input.
+        } else {
+            wlr_log(WLR_ERROR, "Unknown caffeine command");
         }
-        if (!vela_lock_set_caffeine_for(server->lock, minutes)) {
+        return false; // Never mutate existing state for invalid input.
+    }
+    if (request.action == VELA_CAFFEINE_ON_FOR) {
+        if (!vela_lock_set_caffeine_for(server->lock, request.minutes)) {
             vela_a11y_announce(server->a11y); // Includes fail-closed timer errors.
             return false;
         }
-    } else if (strcmp(arg, "on") == 0 || strcmp(arg, "off") == 0 || strcmp(arg, "toggle") == 0) {
-        const bool on = strcmp(arg, "toggle") == 0 ? !server->lock->caffeine : strcmp(arg, "on") == 0;
-        vela_lock_set_caffeine(server->lock, on);
     } else {
-        wlr_log(WLR_ERROR, "Unknown caffeine command");
-        return false;
+        const bool on =
+            request.action == VELA_CAFFEINE_TOGGLE ? !server->lock->caffeine : request.action == VELA_CAFFEINE_ON;
+        vela_lock_set_caffeine(server->lock, on);
     }
     vela_a11y_announce(server->a11y);
     return true;
@@ -365,21 +366,9 @@ static void refresh_decorations(struct vela_server *server)
     }
 }
 
-// "#rrggbb" as an opaque color.
-static bool parse_color(const char *text, struct wlr_render_color *color)
+static struct wlr_render_color to_wlr_color(struct vela_command_color c)
 {
-    unsigned rgb = 0;
-    if (strlen(text) != 7 || text[0] != '#' || strspn(text + 1, "0123456789abcdefABCDEF") != 6
-        || sscanf(text, "#%6x", &rgb) != 1) {
-        return false;
-    }
-    *color = (struct wlr_render_color) {
-        ((rgb >> 16) & 0xff) / 255.0f,
-        ((rgb >> 8) & 0xff) / 255.0f,
-        (rgb & 0xff) / 255.0f,
-        1.0f,
-    };
-    return true;
+    return (struct wlr_render_color) { c.r, c.g, c.b, c.a };
 }
 
 static bool same_color(const struct wlr_render_color *a, const struct wlr_render_color *b)
@@ -391,14 +380,12 @@ static bool same_color(const struct wlr_render_color *a, const struct wlr_render
 // (shell/src/mica.h, micaFromTint) in the apps' mode.
 static void mica(struct vela_server *server, const char *arguments)
 {
-    char active_text[16] = "";
-    char inactive_text[16] = "";
-    struct wlr_render_color active;
-    struct wlr_render_color inactive;
-    if (sscanf(arguments, "%15s %15s", active_text, inactive_text) != 2 || !parse_color(active_text, &active)
-        || !parse_color(inactive_text, &inactive)) {
+    struct vela_mica_args args;
+    if (!vela_command_parse_mica(arguments, &args)) {
         return;
     }
+    const struct wlr_render_color active = to_wlr_color(args.active);
+    const struct wlr_render_color inactive = to_wlr_color(args.inactive);
     if (server->has_mica && same_color(&active, &server->mica_active)
         && same_color(&inactive, &server->mica_inactive)) {
         return;
@@ -416,21 +403,24 @@ static void mica(struct vela_server *server, const char *arguments)
 // Vela's own; glass 1: the panel has a style.
 static void blur_look(struct vela_server *server, const char *arguments)
 {
-    char scope[48] = "";
-    struct vela_blur_look look = VELA_BLUR_LOOK_DEFAULT;
-    int glass = 0;
-    if (sscanf(arguments, "%47s %f %f %f %d", scope, &look.saturation, &look.strength, &look.tint, &glass) != 5
-        || !isfinite(look.saturation) || !isfinite(look.strength) || !isfinite(look.tint)) {
+    struct vela_blur_look_args args;
+    if (!vela_command_parse_blur_look(arguments, &args)) {
         return;
     }
-    look.glass = glass != 0;
-    const struct vela_blur_look now = vela_scene_blur_look(server->scene, strcmp(scope, "*") == 0 ? NULL : scope);
+    const struct vela_blur_look look = {
+        .saturation = args.saturation,
+        .strength = args.strength,
+        .tint = args.tint,
+        .glass = args.glass,
+    };
+    const struct vela_blur_look now =
+        vela_scene_blur_look(server->scene, strcmp(args.scope, "*") == 0 ? NULL : args.scope);
     if (look.saturation == now.saturation && look.strength == now.strength && look.tint == now.tint
-        && look.glass == now.glass && vela_scene_has_blur_look(server->scene, scope)) {
+        && look.glass == now.glass && vela_scene_has_blur_look(server->scene, args.scope)) {
         return; // the shell sends the whole look again on every change
     }
-    if (!vela_scene_set_blur_look(server->scene, scope, look)) {
-        wlr_log(WLR_ERROR, "blur-look: no room for %s", scope);
+    if (!vela_scene_set_blur_look(server->scene, args.scope, look)) {
+        wlr_log(WLR_ERROR, "blur-look: no room for %s", args.scope);
         return;
     }
     struct vela_output *output;
@@ -444,16 +434,13 @@ static void blur_look(struct vela_server *server, const char *arguments)
 // default stays).
 static void theme(struct vela_server *server, const char *arguments)
 {
-    char shell_mode[16] = "";
-    char app_mode[16] = "";
-    char accent_text[16] = "";
-    if (sscanf(arguments, "%15s %15s %15s", shell_mode, app_mode, accent_text) < 2) {
+    struct vela_theme_args args;
+    if (!vela_command_parse_theme(arguments, &args)) {
         return;
     }
-    bool shell_light = strcmp(shell_mode, "light") == 0;
-    bool apps_light = strcmp(app_mode, "light") == 0;
-    struct wlr_render_color accent = server->accent;
-    parse_color(accent_text, &accent);
+    const bool shell_light = args.shell_light;
+    const bool apps_light = args.apps_light;
+    const struct wlr_render_color accent = args.has_accent ? to_wlr_color(args.accent) : server->accent;
     if (shell_light == server->light_shell && apps_light == server->light_apps
         && same_color(&accent, &server->accent)) {
         return;
@@ -477,59 +464,56 @@ static void theme(struct vela_server *server, const char *arguments)
 // <name>, workspace move <from> <to>: from Task View.
 static void workspace(struct vela_server *server, const char *line)
 {
-    char verb[16] = "";
-    int a = -1;
-    int b = -1;
-    int consumed = 0;
-    sscanf(line + 10, "%15s %n", verb, &consumed);
-    size_t skip = vela_min((int)strlen(line), 10 + consumed);
-    const char *rest = line + skip;
-    if (strcmp(verb, "switch") == 0 && sscanf(rest, "%d", &a) == 1) {
-        vela_workspaces_switch(server, a, true);
-    } else if (strcmp(verb, "new") == 0) {
+    struct vela_workspace_args args;
+    if (!vela_command_parse_workspace(line + 10, &args)) {
+        return;
+    }
+    switch (args.verb) {
+    case VELA_WORKSPACE_SWITCH: vela_workspaces_switch(server, args.a, true); break;
+    case VELA_WORKSPACE_NEW: {
         int index = vela_workspaces_add(server);
-        if (strcmp(rest, "switch") == 0) {
+        if (args.switch_to_new) {
             vela_workspaces_switch(server, index, true);
         }
-    } else if (strcmp(verb, "close") == 0 && sscanf(rest, "%d", &a) == 1) {
-        vela_workspaces_remove(server, a);
-    } else if (strcmp(verb, "rename") == 0 && sscanf(rest, "%d %n", &a, &consumed) >= 1) {
-        vela_workspaces_rename(server, a, rest + vela_min((int)strlen(rest), consumed));
-    } else if (strcmp(verb, "move") == 0 && sscanf(rest, "%d %d", &a, &b) == 2) {
-        vela_workspaces_move(server, a, b);
+        break;
+    }
+    case VELA_WORKSPACE_CLOSE: vela_workspaces_remove(server, args.a); break;
+    case VELA_WORKSPACE_RENAME: vela_workspaces_rename(server, args.a, args.name); break;
+    case VELA_WORKSPACE_MOVE: vela_workspaces_move(server, args.a, args.b); break;
+    case VELA_WORKSPACE_INVALID: break;
     }
 }
 
 // on, off or toggle.
 static bool wanted(const char *what, bool now)
 {
-    return strcmp(what, "toggle") == 0 ? !now : strcmp(what, "on") == 0;
+    const enum vela_command_toggle mode = vela_command_parse_toggle(what);
+    return mode == VELA_COMMAND_TOGGLE_FLIP ? !now : mode == VELA_COMMAND_TOGGLE_ON;
 }
 
 // window <ext-foreign-toplevel identifier | active> <action>: from the window
 // menu.
 static void window(struct vela_server *server, const char *line)
 {
-    const char *id = line + 7;
-    const char *space = strchr(id, ' ');
-    if (!space) {
+    struct vela_window_args args;
+    if (!vela_command_parse_window(line + 7, &args)) {
         return;
     }
-    size_t id_length = (size_t)(space - id);
     struct vela_view *target = NULL;
-    if (id_length == 6 && strncmp(id, "active", 6) == 0) {
+    if (args.active) {
         target = vela_views_focused(server);
     } else {
         struct vela_view *view;
         wl_list_for_each (view, &server->views, link) {
             const char *identifier = view->ext_handle ? view->ext_handle->identifier : NULL;
-            if (identifier && strlen(identifier) == id_length && strncmp(identifier, id, id_length) == 0) {
+            if (identifier && strlen(identifier) == args.id_length
+                && strncmp(identifier, args.id, args.id_length) == 0) {
                 target = view;
             }
         }
     }
     if (target && !server->locked) {
-        vela_window_action(server, target, space + 1);
+        vela_window_action(server, target, args.action);
     }
 }
 
@@ -561,17 +545,8 @@ static void end_task(struct vela_server *server, const char *app_id)
 // brightness <output> <value>, value from 0 to 1 (docs/brightness.md §7.2).
 static void brightness(struct vela_server *server, const char *arguments)
 {
-    const char *space = strrchr(arguments, ' ');
-    char name[64];
-    if (!space || space == arguments || (size_t)(space - arguments) >= sizeof(name)) {
-        return;
-    }
-    memcpy(name, arguments, (size_t)(space - arguments));
-    name[space - arguments] = '\0';
-    char *end = NULL;
-    errno = 0;
-    double value = strtod(space + 1, &end);
-    if (end == space + 1 || *end != '\0' || errno == ERANGE || !vela_brightness_set(server, name, value)) {
+    struct vela_brightness_args args;
+    if (!vela_command_parse_brightness(arguments, &args) || !vela_brightness_set(server, args.output, args.value)) {
         wlr_log(WLR_DEBUG, "Brightness: \"%s\" not applied", arguments);
     }
 }
@@ -635,7 +610,10 @@ static void run_command(struct vela_server *server, const char *line)
         (void)set_caffeine_command(server, line + 9);
     } else if (starts_with(line, "switcher-pick ")) {
         // A click on an Alt+Tab preview: switch to that window.
-        vela_switcher_pick(server, atoi(line + 14));
+        int index = 0;
+        if (vela_command_parse_int(line + 14, &index)) {
+            vela_switcher_pick(server, index);
+        }
     } else if (starts_with(line, "test-shell ")) {
         vela_capture_watch_test_shell(server->capture_watch, line + 11);
     } else if (starts_with(line, "test-output ")) {
@@ -853,14 +831,13 @@ static int handle_client(int fd, uint32_t mask, void *data)
     }
     size_t used = 0;
     while (!client->reply && used < client->length) {
-        char *line = client->buffer + used;
-        char *end = memchr(line, '\n', client->length - used);
-        if (!end) {
+        const char *line = NULL;
+        const enum vela_command_line_status status =
+            vela_command_next_line(client->buffer, client->length, &used, &line);
+        if (status == VELA_COMMAND_LINE_NEED_MORE) {
             break;
         }
-        *end = '\0';
-        used += (size_t)(end - line) + 1;
-        if (memchr(line, '\0', (size_t)(end - line))) {
+        if (status == VELA_COMMAND_LINE_MALFORMED) {
             continue; // discard the entire malformed line
         }
         if (connection_line(client, line) || answer(client, line)) {
