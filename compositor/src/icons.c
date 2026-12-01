@@ -54,13 +54,16 @@ static void strings_split(struct strings *list, const char *text, char separator
 {
     while (*text) {
         const char *end = strchr(text, separator);
-        size_t length = end ? (size_t)(end - text) : strlen(text);
+        const size_t length = end ? (size_t)(end - text) : strlen(text);
         if (length > 0) {
             char *item = vela_strndup(text, length);
             strings_push(list, item);
             free(item);
         }
-        text += length + (end ? 1 : 0);
+        if (!end) {
+            break;
+        }
+        text = end + 1;
     }
 }
 

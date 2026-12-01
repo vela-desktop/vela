@@ -73,7 +73,10 @@ static void string_list_split(struct string_list *list, const char *text, char s
             }
             free(item);
         }
-        text += length + (end ? 1 : 0);
+        if (!end) {
+            break;
+        }
+        text = end + 1;
     }
 }
 
