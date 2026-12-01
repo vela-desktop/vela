@@ -259,7 +259,7 @@ TEST(SupervisorMonitor, FlushesOnlyTrailingUnemittedSamplesInChronologicalOrder)
     EXPECT_FALSE(vela_supervisor_monitor_record(&monitor, 12 * kSec, &r, nullptr));
 
     // Only t=8, t=10, t=12 (strictly after the last emit at t=6) are flushed.
-    struct vela_resource_sample flushed[VELA_MONITOR_RING_CAPACITY] { };
+    struct vela_resource_sample flushed[VELA_MONITOR_RING_CAPACITY] {};
     const size_t n = vela_supervisor_monitor_take_unemitted(&monitor, flushed, VELA_MONITOR_RING_CAPACITY);
     ASSERT_EQ(n, 3u);
     EXPECT_EQ(flushed[0].elapsed_s, 8u);
@@ -289,7 +289,7 @@ TEST(SupervisorMonitor, RingWrapAroundKeepsNewestTrailingSamples)
     }
 
     // Request a smaller buffer than the ring: must return the newest 4 in order.
-    struct vela_resource_sample small[4] { };
+    struct vela_resource_sample small[4] {};
     const size_t got = vela_supervisor_monitor_take_unemitted(&monitor, small, 4);
     ASSERT_EQ(got, 4u);
     EXPECT_EQ(small[0].elapsed_s, (total - 3) * 2);
