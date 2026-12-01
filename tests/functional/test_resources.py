@@ -132,6 +132,19 @@ class DescriptorExhaustion(unittest.TestCase):
                           what="frames on the output without its timers")
 
 
+def voluntary_context_switches(pid):
+    with open(f"/proc/{pid}/status") as status:
+        for line in status:
+            if line.startswith("voluntary_ctxt_switches:"):
+                return int(line.split()[1])
+    raise AssertionError(f"voluntary_ctxt_switches missing for {pid}")
+
+
+def resource_samples_for_pid(log_text, pid):
+    pattern = re.compile(rf"vela-supervise: resources pid={pid} elapsed_s=(\d+)\b")
+    return [int(match[1]) for match in pattern.finditer(log_text)]
+
+
 class RetainedResources(unittest.TestCase):
     def test_supervisor_keeps_sampling_a_frozen_compositor(self):
         with Session(supervise=True) as vela:
@@ -144,7 +157,42 @@ class RetainedResources(unittest.TestCase):
                               timeout=5, read_state=False, what="resources while compositor is stopped")
             finally:
                 os.kill(pid, signal.SIGCONT)
-            vela.state() # the compositor responds after resuming
+            vela.state()  # the compositor responds after resuming
+
+    def test_supervisor_is_event_driven_and_flushes_ring_on_crash(self):
+        with Session(supervise=True) as vela:
+            line = vela.wait_for_log("vela-supervise: resources ")
+            pid = int(re.search(r"pid=(\d+)", line)[1])
+            supervisor_pid = vela.process.pid
+            # Let startup complete past the first 2 s post-init sample so the
+            # compositor settles to a steady baseline.
+            vela.state()
+            time.sleep(2.5)
+            before_samples = resource_samples_for_pid(vela.log_text(), pid)
+            switches_before = voluntary_context_switches(supervisor_pid)
+
+            # Wait over two 2 s sampling windows while idle: the supervisor must
+            # neither spin at 10 Hz nor spam vela.log with unchanged samples.
+            time.sleep(4.5)
+            switches_after = voluntary_context_switches(supervisor_pid)
+            steady_samples = resource_samples_for_pid(vela.log_text(), pid)
+            self.assertEqual(steady_samples, before_samples,
+                             f"steady idle session unexpectedly logged extra resource samples: {steady_samples}")
+            self.assertLess(switches_after - switches_before, 12,
+                            f"supervisor woke up too often while idle ({switches_after - switches_before} switches)")
+
+            # Crashing must flush the buffered quiet samples chronologically
+            # before the crash line, then recover.
+            os.kill(pid, signal.SIGSEGV)
+            vela.wait_for_log("vela-supervise: restarting it")
+            before_crash, sep, _ = vela.log_text().partition("vela-supervise: the compositor crashed")
+            self.assertTrue(sep, "expected crash line in supervisor log")
+            flushed_samples = resource_samples_for_pid(before_crash, pid)
+            self.assertGreater(len(flushed_samples), len(before_samples),
+                               f"expected buffered samples to flush on crash: {flushed_samples}")
+            self.assertEqual(flushed_samples, sorted(flushed_samples),
+                             f"flushed samples must stay chronological: {flushed_samples}")
+            vela.wait_for(lambda s: s["outputs"], what="restarted compositor responds", reconnect=True)
 
     def exercise_rendering(self, mode):
         with Session(supervise=True, nofile=1024, size="800x600@120",

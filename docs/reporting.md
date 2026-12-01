@@ -111,8 +111,13 @@ boot is never silently substituted. Without an incident time or log timestamp,
 an explicitly selected boot is queried in full, subject to the output cap.
 
 New `vela-session` logs include the start timestamp and boot ID. The supervisor
-records compositor FD counts and types, the open-file limit and resident memory
-every two seconds, even while the compositor is hung. These historical samples
+samples compositor FD counts and types, the open-file limit, resident memory and
+process state adaptively (every two seconds during startup, drift, FD pressure
+or stalls, backing off to 30 seconds while steady), even while the compositor is
+hung. To avoid unbounded session-log growth, it writes records on startup,
+significant FD/RSS drift, FD limit pressure, stalls (`T`/`t`/`D`), a five-minute
+heartbeat, and flushes its in-memory ring of trailing unlogged samples on an
+abnormal exit. These historical samples
 stay in the selected log across logout/reboot and are also exported as
 `logs/resource-history.jsonl`; the last 10000 samples are retained in that
 derived file. Excluding session logs removes the derived evidence too. Live
