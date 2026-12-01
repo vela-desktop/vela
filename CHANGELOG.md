@@ -10,6 +10,8 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+## 0.2.0 — 1 December 2026
+
 - Brazilian Portuguese: the shell, Files, Settings, the lock screen and the
   authorization prompt, chosen in Settings > Time and language or from the
   system's language. Thanks to @arthurlozano.
