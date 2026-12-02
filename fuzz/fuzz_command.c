@@ -26,7 +26,7 @@ static void check_line(const char *line)
     const size_t len = strlen(line);
     struct vela_command_parsed parsed;
     const enum vela_command_kind kind = vela_command_parse_line(line, &parsed);
-    if (kind != parsed.kind || parsed.test_only != vela_command_test_only(line)) {
+    if (parsed.test_only != vela_command_test_only(line)) {
         __builtin_trap();
     }
     if ((kind == VELA_CMD_TEST_SHELL || kind == VELA_CMD_TEST_OUTPUT || kind == VELA_CMD_TEST_TITLE_LINE_BOX

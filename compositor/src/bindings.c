@@ -192,13 +192,10 @@ void vela_window_menu_show(struct vela_server *server, struct vela_view *view, d
     vela_shell_send(server, line);
 }
 
-void vela_window_action(struct vela_server *server, struct vela_view *view, const char *action)
+void vela_window_action(
+    struct vela_server *server, struct vela_view *view, const struct vela_window_action_args *action)
 {
-    struct vela_window_action_args parsed;
-    if (!vela_command_parse_window_action(action, &parsed)) {
-        return;
-    }
-    switch (parsed.kind) {
+    switch (action->kind) {
     case VELA_WINDOW_ACTION_ACTIVATE:
         // From Task View: bring to front (on its desktop).
         if (view->minimized) {
@@ -227,25 +224,25 @@ void vela_window_action(struct vela_server *server, struct vela_view *view, cons
         // From Task View: "Snap left/right".
         vela_focus_view(server, view);
         vela_view_set_snap(
-            view, parsed.kind == VELA_WINDOW_ACTION_SNAP_LEFT ? vela_snap_left : vela_snap_right, NULL, true);
+            view, action->kind == VELA_WINDOW_ACTION_SNAP_LEFT ? vela_snap_left : vela_snap_right, NULL, true);
         break;
     case VELA_WINDOW_ACTION_SNAP: {
         // From snap layouts and Snap Assist: "snap x0 y0 x1 y1 [quiet
         // [window]]", in twelfths. From Snap Assist also the window it goes
         // next to: together they form a snap group.
-        const struct vela_snap tile = { parsed.snap_x0, parsed.snap_y0, parsed.snap_x1, parsed.snap_y1 };
+        const struct vela_snap tile = { action->snap_x0, action->snap_y0, action->snap_x1, action->snap_y1 };
         if (vela_snap_valid(tile)) {
             if (view->minimized) {
                 vela_view_set_minimized(view, false);
             }
             vela_focus_view(server, view);
             vela_view_set_snap(view, tile, NULL, true);
-            if (!parsed.quiet) {
+            if (!action->quiet) {
                 vela_snap_offer_assist(server, view);
-            } else if (parsed.has_origin) {
+            } else if (action->has_origin) {
                 struct vela_view *other;
                 wl_list_for_each (other, &server->views, link) {
-                    if (other->ext_handle && strcmp(parsed.origin, other->ext_handle->identifier) == 0) {
+                    if (other->ext_handle && strcmp(action->origin, other->ext_handle->identifier) == 0) {
                         vela_snap_join_group(server, view, other);
                     }
                 }
@@ -257,15 +254,15 @@ void vela_window_action(struct vela_server *server, struct vela_view *view, cons
         // The snap group from the taskbar: all its windows to the front.
         vela_snap_activate_group(server, view);
         break;
-    case VELA_WINDOW_ACTION_MOVE_TO: vela_workspaces_move_view(server, view, parsed.workspace); break;
+    case VELA_WINDOW_ACTION_MOVE_TO: vela_workspaces_move_view(server, view, action->workspace); break;
     case VELA_WINDOW_ACTION_MOVE_TO_NEW: vela_workspaces_move_view(server, view, vela_workspaces_add(server)); break;
     case VELA_WINDOW_ACTION_STICKY:
     case VELA_WINDOW_ACTION_UNSTICKY:
-        vela_workspaces_set_sticky(server, view, parsed.kind == VELA_WINDOW_ACTION_STICKY);
+        vela_workspaces_set_sticky(server, view, action->kind == VELA_WINDOW_ACTION_STICKY);
         break;
     case VELA_WINDOW_ACTION_APP_STICKY:
     case VELA_WINDOW_ACTION_APP_UNSTICKY:
-        vela_workspaces_set_app_sticky(server, vela_view_app_id(view), parsed.kind == VELA_WINDOW_ACTION_APP_STICKY);
+        vela_workspaces_set_app_sticky(server, vela_view_app_id(view), action->kind == VELA_WINDOW_ACTION_APP_STICKY);
         break;
     case VELA_WINDOW_ACTION_UNKNOWN: break;
     }

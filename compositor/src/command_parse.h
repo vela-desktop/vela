@@ -160,12 +160,14 @@ struct vela_window_args {
     size_t id_length;
     bool active;
     const char *action; // points into the input line
-    struct vela_window_action_args parsed_action;
+    struct vela_window_action_args parsed_action; // kind UNKNOWN: nothing to do
 };
 
 bool vela_command_parse_window(const char *arguments, struct vela_window_args *out);
 
-// Complete line classification across connection lines, queries, and commands.
+// Complete line classification across connection lines, queries, and commands:
+// command.c parses each socket line once with vela_command_parse_line and
+// dispatches on the result, so the fuzzer runs the compositor's own dispatcher.
 enum vela_command_kind {
     VELA_CMD_EMPTY,
     VELA_CMD_UNKNOWN,

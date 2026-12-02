@@ -742,6 +742,7 @@ with PrivateBus() as bus: subprocess.run([sys.argv[1], bus.address], check=True,
         add_executable(vela-compositor-tests
             tests/backlight_choice_test.cpp
             tests/brightness_model_test.cpp
+            tests/command_parse_test.cpp
             tests/frame_clock_test.cpp
             tests/motion_test.cpp
             tests/geometry_test.cpp
