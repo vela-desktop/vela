@@ -444,10 +444,19 @@ void testShmPool()
 
 int main()
 {
-    testSecretBuffer();
-    testPamConversation();
-    testAuthenticatorLifecycle();
-    testShmPool();
+    // An exception escaping a test case is a failure to report, not a crash.
+    try {
+        testSecretBuffer();
+        testPamConversation();
+        testAuthenticatorLifecycle();
+        testShmPool();
+    } catch (const std::exception& error) {
+        std::cerr << "lock security: unexpected exception: " << error.what() << "\n";
+        return 1;
+    } catch (...) {
+        std::cerr << "lock security: unexpected exception\n";
+        return 1;
+    }
     if (failures == 0) {
         std::cout << "lock security: all tests passed\n";
     }

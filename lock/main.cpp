@@ -42,6 +42,7 @@
 #include <QSvgRenderer>
 #include <QTimer>
 
+#include <fcntl.h>
 #include <pwd.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
@@ -686,9 +687,10 @@ void excludeSecretsFromCoreDumps()
     if (setrlimit(RLIMIT_CORE, &noCore) != 0) {
         fprintf(stderr, "vela-lock: cannot disable core dumps: %s\n", strerror(errno));
     }
-    FILE* filter = fopen("/proc/self/coredump_filter", "w");
-    bool filtered = filter && fputs("0", filter) != EOF;
-    if (filter && fclose(filter) != 0) {
+    // open() without O_CREAT: the proc file always exists, nothing is created.
+    const int filter = open("/proc/self/coredump_filter", O_WRONLY | O_CLOEXEC);
+    bool filtered = filter >= 0 && write(filter, "0", 1) == 1;
+    if (filter >= 0 && close(filter) != 0) {
         filtered = false;
     }
     if (!filtered) {

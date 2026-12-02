@@ -37,7 +37,8 @@ inline void freePamResponses(pam_response* replies, int count) noexcept
     }
     for (int i = 0; i < count; ++i) {
         if (replies[i].resp) {
-            wipeMemory(replies[i].resp, std::strlen(replies[i].resp));
+            // Each reply is a copy of a SecretBuffer: never longer than its capacity.
+            wipeMemory(replies[i].resp, ::strnlen(replies[i].resp, SecretBuffer::kMaxBytes + 1));
             std::free(replies[i].resp);
             replies[i].resp = nullptr;
         }
