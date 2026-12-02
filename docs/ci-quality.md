@@ -1,10 +1,42 @@
 # Additional CI quality checks
 
-The main Build workflow runs on pushes to `main`, pull requests and manual dispatch; it also invokes the Fedora build and test workflow to gate public releases.
-Sanitizer Tests and Static Analysis run separately on pull requests and manual dispatch;
-Standalone Package Test is now manual-only because Build already performs the
-same Arch package build and smoke test on PRs. Documentation-only PRs skip the
-expensive Build jobs after an inexpensive source-change check.
+Every workflow and when it runs is in the table below. Build also invokes the
+Fedora build and test workflow, which gates public releases. Standalone
+Package Test is manual-only, because Build already performs the same Arch
+package build and smoke test on pull requests. Documentation-only pull
+requests skip the expensive Build jobs after an inexpensive source-change
+check.
+
+## Checks at a glance
+
+In the table, *branches* means `main` and the `release/**` maintenance branches.
+
+| Workflow | What it checks | When it runs |
+|---|---|---|
+| [Build](../.github/workflows/build.yml) | Arch build and CTest, Arch and Fedora packages with clean-install smoke tests, `packaging/tests`; on Beta and rehearsal tags, an upgrade from the previous Beta before anything is published | Pull requests, pushes to branches, `v0.*` tags (Beta publication), `rehearsal/v0.*` tags (a draft release, [rehearsal](release-automation.md)), manual |
+| [Fedora Build](../.github/workflows/fedora.yml) | Fedora build and test, the Fedora package; gates public releases | Called by Build; manual |
+| [Standalone Package Test](../.github/workflows/package-smoke.yml) | The Arch package installed in a fresh container ([below](#standalone-package-test-manual-only)) | Manual |
+| [Ubuntu 26.10 build](../.github/workflows/ubuntu.yml) | Full source build and the non-GPU CTest suite; installs the DEB on a clean system | Pull requests, pushes to branches, manual; Build calls it on `v0.*` and `rehearsal/v0.*` tags |
+| [Static Analysis](../.github/workflows/static-analysis.yml) | ShellCheck on every tracked shell script, `.clang-format` on the changed C/C++ lines (clang-format 18); the Clang Static Analyzer, cppcheck, Clazy and `qmllint` over every first-party file in the native and Qt lanes, each check held to a ceiling ([lanes](ci-lanes.md)) | Pull requests, pushes to branches, manual |
+| [Sanitizer Tests](../.github/workflows/sanitizers.yml) | ASan and UBSan on the CPU-only suites | Pull requests, pushes to branches (cache), manual |
+| [Valgrind Memcheck](../.github/workflows/valgrind.yml) | Each CPU lane's tests under Memcheck ([lanes](ci-lanes.md#stage-3-memcheck-per-lane)) | Nightly, pull requests that change the Memcheck scripts or the lanes, manual |
+| [Fuzzing](../.github/workflows/fuzz.yml) | libFuzzer on the `vela.conf`, `.desktop` and DDC/CI parsers ([testing](testing.md#fuzzing)) | Pull requests that touch the parsers (one minute per target), nightly (ten minutes), manual |
+| [Python checks](../.github/workflows/ruff.yml) | Ruff, and the CPU Python suites on Python 3.13 | Pull requests, pushes to branches, manual |
+| [Documentation checks](../.github/workflows/documentation.yml) | `scripts/check-docs.py`: links, anchors, and build dependencies that drift from the docs | Pull requests that touch `README.md`, `CONTRIBUTING.md`, `SECURITY.md`, `docs/**`, `scripts/check-docs.py`, or the Documentation, Build and Fedora workflows; manual |
+| [CodeQL](../.github/workflows/codeql.yml) | C/C++, Python and GitHub Actions | Pull requests, pushes to branches, weekly, manual |
+| [OSV dependency scan](../.github/workflows/osv-scanner.yml) | Known vulnerable dependencies | Pull requests, pushes to branches, weekly, manual |
+| [GitHub Actions security](../.github/workflows/zizmor.yml) | zizmor on the workflows | Changes under `.github/`, weekly, manual |
+| [OpenSSF Scorecard](../.github/workflows/scorecard.yml) | Supply-chain practices | Pushes to `main`, weekly, manual |
+| [Code coverage](../.github/workflows/coverage.yml) | First-party coverage uploaded to Codecov ([below](#first-party-cpugpu-code-coverage)) | Pull requests, pushes to branches, manual |
+| GPU CI ([AMD](../.github/workflows/gpu-amd.yml), [NVIDIA](../.github/workflows/gpu-nvidia.yml), [Intel](../.github/workflows/gpu-intel.yml)) | Functional and sharpness suites on real GPUs ([policy](#gpu-ci-policy)) | Manual |
+| [NVIDIA CI image](../.github/workflows/nvidia-ci-image.yml) | Rebuilds and checks the digest-pinned image the NVIDIA runs use ([below](#manual-real-gpu-ci-rented-nvidia-on-vastai)) | Weekly, image changes pushed to branches (with a preflight on pull requests), manual |
+| [Beta update check](../.github/workflows/beta-update-check.yml) | Once the Beta is public, the previous Beta's updater finds it and installs it in clean Arch, Fedora and Ubuntu containers, as users do | After Build publishes a Beta, manual |
+| [Distribution metrics](../.github/workflows/distribution-metrics.yml) | Collects GitHub traffic and download statistics ([details](distribution-metrics.md)); on pull requests, only the collector tests | Daily, pull requests that change the collector or its docs, manual |
+| [Path-aware branch freshness](../.github/workflows/branch-freshness.yml) | Whether an open pull request must update its branch from `main`; `docs/` changes are exempt ([policy](README.md#repository-policy)) | Pull requests to `main`, pushes to `main`, manual |
+| [Branch freshness regression tests](../.github/workflows/branch-freshness-tests.yml) | The freshness check's own tests | Pull requests that change the freshness check or its tests, manual |
+
+Codecov, SonarQube Cloud, the labeler and DCO are described in
+[code quality integrations](code-quality-integrations.md).
 
 ## Package and updater contracts
 
@@ -24,15 +56,17 @@ a fresh container and check its runtime dependencies and files.
 
 ## Static analysis
 
-[Static Analysis](../.github/workflows/static-analysis.yml) builds Vela's C
-compositor using Clang Static Analyzer (scan-build --status-bugs) and checks
-CPU-independent C modules with cppcheck and clang-tidy. No GPU is necessary.
+[Static Analysis](../.github/workflows/static-analysis.yml) builds everything
+with Clang and analyses every first-party translation unit in two lanes: the
+Clang Static Analyzer (through clang-tidy) and cppcheck in both, Clazy and
+qmllint in the Qt lane. Each check's count of findings is held to a ceiling.
+See [CI lanes](ci-lanes.md). No GPU is necessary.
 
 ## Sanitizers
 
 [Sanitizer Tests](../.github/workflows/sanitizers.yml) builds with
-AddressSanitizer and UndefinedBehaviorSanitizer and runs CPU-only CTest
-suites. It deliberately excludes functional and sharpness tests, which
+AddressSanitizer and UndefinedBehaviorSanitizer and runs the CPU-only CTest
+suites one lane at a time (native, Qt, scripts), each with its own report. It deliberately excludes functional and sharpness tests, which
 need a real GPU exposing Vulkan 1.4 and a DRM render node.
 
 ## Standalone package test (manual only)
@@ -250,7 +284,9 @@ The organization runner group must permit access to the public
 Initial test machine: Intel Alder Lake-UP3 UHD Graphics (PCI `8086:46b3`),
 Mesa ANV 26.2.5 on CachyOS, 8 GB RAM and 256 GB UFS. Vulkan 1.4,
 the expected driver and the necessary DRM/dma-buf extensions have been
-verified manually. This does **not** yet establish a passing GPU CI baseline.
+verified manually. The full GPU suites first passed on it (27 of 27, none
+skipped) on `main` at `10e43095` on 15 November 2026, and again on
+`release/0.1` on 16 November.
 
 Install the [normal build dependencies](development.md#distribution-dependencies)
 plus `vulkan-intel`, `vulkan-tools`, `vulkan-validation-layers`,
@@ -289,8 +325,7 @@ iGPU. Optional coverage (`gpu-intel`) and promo smoke tests
 mirror AMD; the coverage upload is performed by a separate
 GitHub-hosted job, not the self-hosted runner.
 
-The first run establishes the baseline. Integrated Intel graphics
-previously exposed timing-sensitive `test_ready` failures because
+Integrated Intel graphics previously exposed timing-sensitive `test_ready` failures because
 the client and compositor share the GPU engine
 ([C core notes](c-core.md)); investigate rather than silently
 skip or loosen assertions. Headless CI does not certify physical

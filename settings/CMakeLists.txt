@@ -56,6 +56,7 @@ qt_add_executable(vela-settings
     src/main.cpp
     src/about.cpp
     src/about.h
+    src/systeminfo.h
     src/datetime.cpp
     src/datetime.h
     src/customshortcuts.cpp
@@ -70,6 +71,7 @@ qt_add_executable(vela-settings
     src/keyboardpreview.h
     src/preferences.cpp
     src/preferences.h
+    src/settingspages.h
     src/trayicons.cpp
     src/trayicons.h
     ${PROJECT_SOURCE_DIR}/compositor/src/color.c # night light's temperature, read as the compositor does
@@ -78,6 +80,12 @@ qt_add_executable(vela-settings
     ${PROJECT_SOURCE_DIR}/compositor/src/legacy_names.h
     ${SHELL_SRC}/appmodel.cpp
     ${SHELL_SRC}/appmodel.h
+    ${SHELL_SRC}/appsearch.cpp
+    ${SHELL_SRC}/appsearch.h
+    ${SHELL_SRC}/appusage.cpp
+    ${SHELL_SRC}/appusage.h
+    ${SHELL_SRC}/knownapps.cpp
+    ${SHELL_SRC}/knownapps.h
     ${SHELL_SRC}/audioapps.h
     ${SHELL_SRC}/iconprovider.h
     ${SHELL_SRC}/mica.h
@@ -126,6 +134,7 @@ set(SETTINGS_QML_FILES
     qml/ResetThemesCard.qml
     qml/ThemeInUseCard.qml
     qml/OwnThemesCard.qml
+    qml/CursorSizeField.qml
     qml/UndoBar.qml
     qml/Page.qml
     qml/pages/HomePage.qml
@@ -172,6 +181,8 @@ endforeach()
 qt_add_qml_module(vela-settings
     URI Vela.Settings
     VERSION 1.0
+    # Where Vela.Controls and Vela.Bluetooth.Ui are built, for qmllint.
+    IMPORT_PATH ${PROJECT_BINARY_DIR}/common ${PROJECT_BINARY_DIR}/common/bluetooth
     QML_FILES ${SETTINGS_QML_FILES})
 
 target_compile_options(vela-settings PRIVATE -Wall -Wextra)
@@ -183,6 +194,7 @@ qt_add_resources(vela-settings "images"
     BASE ${PROJECT_SOURCE_DIR}
     FILES ${PROJECT_SOURCE_DIR}/images/vela_splash_169.svg)
 target_link_libraries(vela-settings PRIVATE vela-alloc
+    vela-settings-catalog # Settings' pages (common/src/settingscatalog.h)
     vela-shortcuts # the matcher and Vela's shortcut table (common/shortcuts)
     vela-terminal-lookup # Default apps > Terminal (common/terminal)
     vela-settings-inhibit # keyboard-shortcuts-inhibit, while recording
@@ -214,7 +226,7 @@ install(FILES vela-settings.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applica
 # shell/src/language.h). After changing texts:
 #   cmake --build build --target update_translations
 find_package(Qt6 6.7 REQUIRED COMPONENTS LinguistTools)
-qt_add_translations(TARGETS vela-settings SOURCE_TARGETS vela-settings vela-displays vela-controls vela-bluetooth-client vela-bluetooth-ui vela-updates-client
+qt_add_translations(TARGETS vela-settings SOURCE_TARGETS vela-settings-catalog vela-settings vela-displays vela-controls vela-bluetooth-client vela-bluetooth-ui vela-updates-client
     TS_FILES i18n/vela-settings_it.ts i18n/vela-settings_pt.ts
     RESOURCE_PREFIX /i18n
     LUPDATE_TARGET vela-settings_lupdate
@@ -262,8 +274,19 @@ if(VELA_BUILD_TOOLS)
     target_compile_definitions(vela-preferences-test PRIVATE SETTINGS_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml")
     target_link_libraries(vela-preferences-test PRIVATE vela-theme-tokens vela-process vela-controls vela-controlsplugin
         Qt6::DBus Qt6::Gui Qt6::Network Qt6::Quick Qt6::Test)
-    add_test(NAME settings-preferences COMMAND vela-preferences-test)
-    set_tests_properties(settings-preferences PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    # KDE's change signals (icons, fonts, cursor) on a bus of its own, never
+    # to the apps of the session running the tests.
+    find_program(DBUS_RUN_SESSION_EXECUTABLE dbus-run-session)
+    # Without dbus-run-session: no bus at all, and the D-Bus parts skipped.
+    if(DBUS_RUN_SESSION_EXECUTABLE)
+        add_test(NAME settings-preferences
+            COMMAND ${DBUS_RUN_SESSION_EXECUTABLE} -- $<TARGET_FILE:vela-preferences-test>)
+        set_tests_properties(settings-preferences PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    else()
+        add_test(NAME settings-preferences COMMAND vela-preferences-test)
+        set_tests_properties(settings-preferences PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen;DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent")
+    endif()
 
     # Custom shortcuts: recording, refusals, the file (docs/keyboard.md §9).
     qt_add_executable(vela-customshortcuts-test tests/customshortcuts_test.cpp src/customshortcuts.cpp
@@ -273,6 +296,13 @@ if(VELA_BUILD_TOOLS)
     target_link_libraries(vela-customshortcuts-test PRIVATE vela-shortcuts vela-settings-inhibit Qt6::Gui
         Qt6::GuiPrivate Qt6::Test)
     add_test(NAME settings-customshortcuts COMMAND vela-customshortcuts-test)
+
+    # Settings > About's reading of the system files and of lspci.
+    qt_add_executable(vela-systeminfo-test tests/systeminfo_test.cpp src/systeminfo.h)
+    target_include_directories(vela-systeminfo-test PRIVATE src)
+    target_compile_options(vela-systeminfo-test PRIVATE -Wall -Wextra)
+    target_link_libraries(vela-systeminfo-test PRIVATE Qt6::Core Qt6::Test)
+    add_test(NAME settings-systeminfo COMMAND vela-systeminfo-test)
 
     # The keyboard layouts and where the layout in use comes from.
     qt_add_executable(vela-keyboardlayouts-test tests/keyboardlayouts_test.cpp src/keyboardlayouts.cpp src/keyboardlayouts.h)

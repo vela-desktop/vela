@@ -11,6 +11,8 @@
 #include "buffer.h"
 #include "decoration.h"
 #include "input.h"
+#include "icons.h"
+#include "interact.h"
 #include "layer.h"
 #include "lock.h"
 #include "output.h"
@@ -23,6 +25,7 @@
 #include "server.h"
 #include "snap.h"
 #include "switcher.h"
+#include "text.h"
 #include "util.h"
 #include "view.h"
 #include "workspace.h"
@@ -60,8 +63,8 @@ struct topic {
 };
 
 static const struct topic topics[] = {
-    { "brightness", vela_brightness_json },
-    { "capture", vela_capture_json }, // docs/screen-sharing.md §4.1
+    { "brightness", vela_brightness_json }, { "capture", vela_capture_json }, // docs/screen-sharing.md §4.1
+    { "lock", vela_lock_json }, // docs/start-menu.md §7.1
 };
 #define TOPICS ((int)(sizeof(topics) / sizeof(topics[0])))
 
@@ -90,7 +93,8 @@ struct vela_commands {
     char path[108];
     struct wl_list clients;
     int client_count;
-    // test-output, test-power and test-shell: only in a headless session
+    // test-output, test-power, test-shell and test-title-line-box: only in a
+    // headless session
     // started with VELA_TEST_COMMANDS=1 (the functional tests).
     bool test_commands;
 };
@@ -166,6 +170,14 @@ static void state_json(struct vela_server *server, struct vela_buffer *json)
     } else {
         vela_buffer_append(json, "null");
     }
+    // Keyboard Move/Size from the window menu: the command that starts it
+    // and the arrow keys come through different sockets, so tests wait for
+    // it here before pressing them.
+    const struct vela_interaction *interaction = server->interaction;
+    vela_buffer_appendf(json, ",\"keyboardInteraction\":%s",
+        !interaction->keyboard.view                          ? "null"
+            : interaction->keyboard.mode == VELA_CURSOR_MOVE ? "\"move\""
+                                                             : "\"resize\"");
     vela_buffer_appendf(json, ",\"held\":%llu,\"outputs\":[", (unsigned long long)server->ready.held_total);
     bool first = true;
     struct vela_output *output;
@@ -174,16 +186,20 @@ static void state_json(struct vela_server *server, struct vela_buffer *json)
         vela_buffer_append(json, first ? "{\"name\":" : ",{\"name\":");
         vela_buffer_append_json(json, output->wlr->name);
         vela_buffer_appendf(json,
-            ",\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d,\"scale\":%g,\"transform\":%d,\"enabled\":%s,\"powered\":%s,\"frames\":%llu,"
-            "\"missed\":%llu,\"scanout\":%s,\"tearing\":%s,\"deliveredScanout\":%s,\"deliveredTearing\":%s,\"scanoutFeedback\":%s}",
-            box.x, box.y, box.width, box.height, (double)output->wlr->scale, (int)output->wlr->transform, output->wlr->enabled ? t : f,
-            output->powered ? t : f, (unsigned long long)output->clock.frames_total,
-            (unsigned long long)output->clock.missed_total,
-            output->frame && output->frame->scanout ? t : f,
-            output->frame && output->frame->tearing ? t : f,
-            output->frame && output->frame->delivered.scanout ? t : f,
+            ",\"x\":%d,\"y\":%d,\"w\":%d,\"h\":%d,\"scale\":%g,\"transform\":%d,\"enabled\":%s,\"powered\":%s,"
+            "\"frames\":%llu,"
+            "\"missed\":%llu,\"scanout\":%s,\"tearing\":%s,\"deliveredScanout\":%s,\"deliveredTearing\":%s,"
+            "\"scanoutFeedback\":%s,"
+            "\"modeWidth\":%d,\"modeHeight\":%d,\"refreshMhz\":%d,\"adaptiveSync\":%s}",
+            box.x, box.y, box.width, box.height, (double)output->wlr->scale, (int)output->wlr->transform,
+            output->wlr->enabled ? t : f, output->powered ? t : f, (unsigned long long)output->clock.frames_total,
+            (unsigned long long)output->clock.missed_total, output->frame && output->frame->scanout ? t : f,
+            output->frame && output->frame->tearing ? t : f, output->frame && output->frame->delivered.scanout ? t : f,
             output->frame && output->frame->delivered.tearing ? t : f,
-            output->frame && output->frame->feedback_surface ? t : f);
+            output->frame && output->frame->feedback_surface ? t : f,
+            // The mode in pixels and its refresh, for Vela Report (docs/reporting.md §5).
+            output->wlr->width, output->wlr->height, output->wlr->refresh,
+            output->wlr->adaptive_sync_status == WLR_OUTPUT_ADAPTIVE_SYNC_ENABLED ? t : f);
         first = false;
     }
     vela_buffer_append(json, "],\"windows\":[");
@@ -307,6 +323,12 @@ static bool answer(struct client *client, const char *line)
             server->scene->allow_scanout ? "true" : "false");
     } else if (strcmp(line, "brightness") == 0) {
         vela_brightness_json(server, &reply);
+    } else if (strcmp(line, "lock-state") == 0) {
+        // The lock's state now, told from the "watch lock" lines a watcher
+        // may still have to read: SleepGuard trusts none from before it.
+        vela_buffer_append(&reply, "{\"answer\":\"lock\",\"state\":");
+        vela_lock_json(server, &reply);
+        vela_buffer_append(&reply, "}");
     } else if (strcmp(line, "caffeine status") == 0) {
         vela_buffer_append(&reply, server->lock->caffeine ? "on" : "off");
     } else if (starts_with(line, "caffeine-set ")) {
@@ -576,6 +598,17 @@ static void run_command(struct vela_server *server, const char *line)
         vela_brightness_probe(server, line + 17); // Settings is showing this output
     } else if (starts_with(line, "brightness ")) {
         brightness(server, line + 11);
+    } else if (strcmp(line, "reload-cursor") == 0) {
+        vela_input_reload_cursor(server->input);
+    } else if (strcmp(line, "reload-icons") == 0) {
+        vela_icons_destroy(server->icons);
+        server->icons = NULL;
+        vela_views_refresh_decoration_icons(server);
+    } else if (strcmp(line, "reload-font") == 0) {
+        vela_text_destroy(server->text);
+        server->text = NULL;
+        server->text_loaded = false;
+        vela_views_refresh_decoration_text(server);
     } else if (starts_with(line, "workspace ")) {
         workspace(server, line);
     } else if (strcmp(line, "reload-config") == 0) {
@@ -607,6 +640,10 @@ static void run_command(struct vela_server *server, const char *line)
         vela_capture_watch_test_shell(server->capture_watch, line + 11);
     } else if (starts_with(line, "test-output ")) {
         vela_test_output_command(server, line + 12);
+    } else if (strcmp(line, "test-title-line-box on") == 0 || strcmp(line, "test-title-line-box off") == 0) {
+        // For tests: titles drawn from now on keep only their line box and a
+        // column, uncropped, as before their ink was kept (decoration.c).
+        server->test_title_line_box = strcmp(line, "test-title-line-box on") == 0;
     } else if (strcmp(line, "test-power off") == 0 || strcmp(line, "test-power on") == 0) {
         // For tests: turns outputs off and on like inactivity does, headless
         // ones only (like test-output).
@@ -862,7 +899,7 @@ static bool peer_allowed(struct vela_server *server, int fd)
     enum vela_sandbox sandbox = vela_peer_sandbox(fd, peer.pid);
     if (sandbox != VELA_SANDBOX_NONE) {
         wlr_log(WLR_ERROR, "Command socket: refused a %s peer (process %d)",
-            sandbox == VELA_SANDBOX_FLATPAK ? "sandboxed" : "unverifiable", (int)peer.pid);
+            sandbox == VELA_SANDBOX_UNKNOWN ? "unverifiable" : "sandboxed", (int)peer.pid);
         return false;
     }
     if (server->commands->client_count >= MAX_CLIENTS) {

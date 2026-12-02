@@ -30,11 +30,11 @@ Page {
         LinkCard {
             icon: "preferences-desktop-theme"
             title: qsTr("Themes")
-            description: qsTr("Installed themes, your own, back to Vela's own look")
+            description: qsTr("Installed themes, your own, the system font, icons and cursor")
             onClicked: root.navigate("themes")
         }
         LinkCard {
-            icon: "start-here"
+            icon: "start-here|start-here-kde"
             title: qsTr("Start")
             description: qsTr("The Start button's icon, pinned apps, style of the Start menu")
             onClicked: root.navigate("start")

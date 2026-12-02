@@ -29,24 +29,6 @@ using vela::audio::LevelMeter;
 
 namespace {
 
-bool near(double a, double b)
-{
-    return std::abs(a - b) < 0.006;
-}
-
-bool near(const QList<double>& a, const QList<double>& b)
-{
-    if (a.size() != b.size()) {
-        return false;
-    }
-    for (qsizetype i = 0; i < a.size(); i++) {
-        if (!near(a[i], b[i])) {
-            return false;
-        }
-    }
-    return true;
-}
-
 QVariantMap find(const QVariantList& list, const QString& field, const QString& value)
 {
     for (const QVariant& item : list) {
@@ -393,7 +375,8 @@ private slots:
     void draggedSliderEndsOnTheLastValue()
     {
         QList<double> shown;
-        connect(audio.get(), &Audio::changed, this, [&] { shown.append(audio->volume()); });
+        QObject scope; // disconnects when `shown` goes away
+        connect(audio.get(), &Audio::changed, &scope, [&] { shown.append(audio->volume()); });
         for (int i = 1; i <= 20; i++) {
             audio->setVolume(QStringLiteral("output"), speakers, 1.0 - i * 0.02);
         }
@@ -756,20 +739,26 @@ private slots:
     }
 
     // A headset's battery is vela-bluetooth's, matched by its address, and
-    // followed as it changes.
+    // followed as it changes, with its icon at that charge (batteryicon.h).
     void bluetoothBattery()
     {
         daemon.setHeadset(QStringLiteral("AA:BB:CC:DD:EE:FF"), 73);
         QVERIFY(control(QStringLiteral("add-sink vela-test-headset FL FR api.bluez5.address=AA:BB:CC:DD:EE:FF")).startsWith(QLatin1String("ok")));
         QTRY_VERIFY(!output(QStringLiteral("vela-test-headset")).isEmpty());
         QTRY_COMPARE(output(QStringLiteral("vela-test-headset")).value("battery").toInt(), 73);
+        QCOMPARE(output(QStringLiteral("vela-test-headset")).value("batteryIcon").toString().section(u'|', 0, 0),
+            QStringLiteral("battery-070"));
         QCOMPARE(output(speakers).value("battery").toInt(), -1);
+        QCOMPARE(output(speakers).value("batteryIcon").toString(), QString());
 
         daemon.setHeadset(QStringLiteral("AA:BB:CC:DD:EE:FF"), 40);
         QTRY_COMPARE(output(QStringLiteral("vela-test-headset")).value("battery").toInt(), 40);
+        QCOMPARE(output(QStringLiteral("vela-test-headset")).value("batteryIcon").toString().section(u'|', 0, 0),
+            QStringLiteral("battery-040"));
         // It stops reporting it.
         daemon.setHeadset(QStringLiteral("AA:BB:CC:DD:EE:FF"), -1);
         QTRY_COMPARE(output(QStringLiteral("vela-test-headset")).value("battery").toInt(), -1);
+        QCOMPARE(output(QStringLiteral("vela-test-headset")).value("batteryIcon").toString(), QString());
         QCOMPARE(control(QStringLiteral("remove vela-test-headset")), QStringLiteral("ok"));
     }
 

@@ -148,6 +148,9 @@ static int handle_exit(int fd, uint32_t mask, void *data)
         wlr_log(WLR_ERROR, "%s \"%s\" keeps exiting (%s): not restarting it", child->name, command, reason);
     } else {
         wlr_log(WLR_ERROR, "%s \"%s\" exited (%s): restarting it", child->name, command, reason);
+        if (child->restarting) {
+            child->restarting(child, reason); // before the new process can look
+        }
         vela_child_start(child, child->loop, command);
     }
     free(command);

@@ -343,7 +343,7 @@ Window {
                 visible: Styles.quickSettings.flatFooter
                 x: 6
                 anchors.verticalCenter: parent.verticalCenter
-                name: "volume-mixer"
+                name: "view-media-equalizer" // as Settings' Volume mixer page
                 size: 20
             }
             Chevron {
@@ -987,9 +987,7 @@ Window {
                                         anchors { right: parent.right; rightMargin: 12; verticalCenter: parent.verticalCenter }
                                         spacing: 4
                                         Icon {
-                                            name: output.modelData.battery >= 90 ? "battery-full"
-                                                : output.modelData.battery >= 40 ? "battery-good"
-                                                : output.modelData.battery >= 15 ? "battery-low" : "battery-caution"
+                                            name: output.modelData.batteryIcon
                                             size: 16
                                         }
                                         Text {
@@ -1213,7 +1211,7 @@ Window {
                     anchors { left: parent.left; leftMargin: 16; verticalCenter: parent.verticalCenter }
                     spacing: 8
                     Icon {
-                        name: Status.batteryCharging ? "battery-good-charging" : "battery-good"
+                        name: Status.batteryIconName
                         size: 18
                     }
                     Text {

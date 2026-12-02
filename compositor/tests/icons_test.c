@@ -9,6 +9,14 @@
 // recently used entry survives and the oldest goes; a miss is remembered;
 // an app_id too long to have an icon is never remembered.
 //
+// The client's app_id is never a path (docs/security-model.md): an absolute
+// or multi-component app_id finds nothing, while a .desktop file's absolute
+// Icon= still works. A FIFO, whether as the app_id, as an Icon=, as a theme's
+// icon or as its index.theme, is refused without waiting for a writer (an
+// alarm fails the test instead of hanging it), and so is a device. Files
+// over VELA_ICON_FILE_MAX bytes and PNGs over VELA_ICON_PNG_SIDE_MAX pixels a
+// side are not drawn, and neither are empty, foreign or truncated PNGs.
+//
 // Without librsvg nothing is ever drawn: the cases that need an icon found
 // are skipped, the others run on misses alone.
 
@@ -18,12 +26,17 @@
 #include <fcntl.h>
 #include <ftw.h>
 #include <limits.h>
+#include <signal.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+
+#if VELA_HAVE_RSVG
+#include <cairo.h>
+#endif
 
 // CTest builds with NDEBUG in RelWithDebInfo, so assert() would skip checks.
 #define CHECK(expr) do { \
@@ -199,6 +212,65 @@ static void test_long_app_id(void)
 }
 
 #if VELA_HAVE_RSVG
+static void write_theme(const char *name, uint32_t color)
+{
+    char relative[PATH_MAX];
+    char path[PATH_MAX];
+    CHECK(snprintf(relative, sizeof(relative), "data/icons/%s", name) < (int)sizeof(relative));
+    make_dir(relative);
+    CHECK(snprintf(relative, sizeof(relative), "data/icons/%s/scalable", name) < (int)sizeof(relative));
+    make_dir(relative);
+    CHECK(snprintf(relative, sizeof(relative), "data/icons/%s/scalable/apps", name) < (int)sizeof(relative));
+    make_dir(relative);
+    CHECK(snprintf(path, sizeof(path), "%s/data/icons/%s/index.theme", root, name) < (int)sizeof(path));
+    write_text(path, "[Icon Theme]\nDirectories=scalable/apps\n\n[scalable/apps]\nSize=16\nType=Scalable\n");
+    CHECK(snprintf(apps_dir, sizeof(apps_dir), "%s/data/icons/%s/scalable/apps", root, name) < (int)sizeof(apps_dir));
+    write_icon("vela-icons-test.theme", color);
+}
+
+static void test_theme_reload(void)
+{
+    write_theme("vela-red", RED);
+    write_theme("vela-blue", BLUE);
+    char path[PATH_MAX];
+    CHECK(snprintf(path, sizeof(path), "%s/config/kdeglobals", root) < (int)sizeof(path));
+    write_text(path, "[Icons]\nTheme=vela-red\n");
+
+    struct vela_icons *icons = vela_icons_create();
+    struct vela_image image;
+    CHECK(vela_icons_app(icons, "vela-icons-test.theme", 16, &image));
+    CHECK(filled(&image, 16, RED));
+    vela_image_finish(&image);
+
+    write_text(path, "[Icons]\nTheme=vela-blue\n");
+    vela_icons_destroy(icons);
+    icons = vela_icons_create();
+    CHECK(vela_icons_app(icons, "vela-icons-test.theme", 16, &image));
+    CHECK(filled(&image, 16, BLUE));
+    vela_image_finish(&image);
+    vela_icons_destroy(icons);
+
+    // A theme in ~/.icons, the legacy place Settings offers too.
+    make_dir(".icons");
+    make_dir(".icons/vela-legacy");
+    make_dir(".icons/vela-legacy/scalable");
+    make_dir(".icons/vela-legacy/scalable/apps");
+    char index[PATH_MAX];
+    CHECK(snprintf(index, sizeof(index), "%s/.icons/vela-legacy/index.theme", root) < (int)sizeof(index));
+    write_text(index, "[Icon Theme]\nDirectories=scalable/apps\n\n[scalable/apps]\nSize=16\nType=Scalable\n");
+    CHECK(snprintf(apps_dir, sizeof(apps_dir), "%s/.icons/vela-legacy/scalable/apps", root) < (int)sizeof(apps_dir));
+    write_icon("vela-icons-test.legacy", GREEN);
+    write_text(path, "[Icons]\nTheme=vela-legacy\n");
+    icons = vela_icons_create();
+    CHECK(vela_icons_app(icons, "vela-icons-test.legacy", 16, &image));
+    CHECK(filled(&image, 16, GREEN));
+    vela_image_finish(&image);
+    vela_icons_destroy(icons);
+
+    write_text(path, "[Icons]\nTheme=hicolor\n");
+    CHECK(snprintf(apps_dir, sizeof(apps_dir), "%s/data/icons/hicolor/scalable/apps", root) < (int)sizeof(apps_dir));
+}
+
 // A title bar holds its icon while the entry it came from is evicted: the
 // held image is untouched, and the same request draws the icon again.
 static void test_held_icon_outlives_eviction(void)
@@ -279,6 +351,263 @@ static void test_recently_used_survives(void)
 }
 #endif
 
+// A FIFO nobody ever writes to: opening it for reading without O_NONBLOCK
+// would wait forever.
+static void make_fifo(const char *path)
+{
+    CHECK(mkfifo(path, 0600) == 0);
+}
+
+static void on_alarm(int signal_number)
+{
+    (void)signal_number;
+    static const char message[] = "FAILED: the icon loader blocked (on a FIFO?)\n";
+    ssize_t ignored = write(STDERR_FILENO, message, sizeof(message) - 1);
+    (void)ignored;
+    _exit(EXIT_FAILURE);
+}
+
+// The app_id is only ever an icon name. A FIFO named by an absolute app_id
+// is never opened, so the request returns at once, in every build.
+static void test_app_id_is_never_a_path(void)
+{
+    struct vela_icons *icons = vela_icons_create();
+    char path[PATH_MAX];
+    CHECK(snprintf(path, sizeof(path), "%s/client-fifo.png", root) < (int)sizeof(path));
+    make_fifo(path);
+    struct vela_image image;
+    CHECK(!vela_icons_app(icons, path, 16, &image));
+    CHECK(!image.pixels);
+#if VELA_HAVE_RSVG
+    // A real icon, named by its absolute path: still nothing.
+    CHECK(snprintf(path, sizeof(path), "%s/client-icon.svg", root) < (int)sizeof(path));
+    write_text(path,
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\">"
+        "<rect width=\"16\" height=\"16\" fill=\"#ff0000\"/></svg>\n");
+    CHECK(!vela_icons_app(icons, path, 16, &image));
+    path[strlen(path) - 4] = '\0'; // without the extension, as a theme name
+    CHECK(!vela_icons_app(icons, path, 16, &image));
+    // A theme icon in a subdirectory of an icon directory: an app_id with a
+    // '/' does not reach it, the same name without one does.
+    char dir[PATH_MAX];
+    CHECK(snprintf(dir, sizeof(dir), "%s/sub", apps_dir) < (int)sizeof(dir));
+    CHECK(mkdir(dir, 0700) == 0);
+    CHECK(snprintf(path, sizeof(path), "%s/vela-icons-test.nested.svg", dir) < (int)sizeof(path));
+    write_text(path,
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\">"
+        "<rect width=\"16\" height=\"16\" fill=\"#ff0000\"/></svg>\n");
+    CHECK(!vela_icons_app(icons, "sub/vela-icons-test.nested", 16, &image));
+    write_icon("vela-icons-test.flat", RED);
+    CHECK(vela_icons_app(icons, "vela-icons-test.flat", 16, &image));
+    CHECK(filled(&image, 16, RED));
+    vela_image_finish(&image);
+#endif
+    vela_icons_destroy(icons);
+}
+
+// A theme whose index.theme is a FIFO is skipped without waiting on it, and
+// the next theme in the chain (hicolor) answers.
+static void test_index_theme_fifo(void)
+{
+    make_dir("data/icons/vela-fifo");
+    char path[PATH_MAX];
+    CHECK(snprintf(path, sizeof(path), "%s/data/icons/vela-fifo/index.theme", root) < (int)sizeof(path));
+    make_fifo(path);
+    char kdeglobals[PATH_MAX];
+    CHECK(snprintf(kdeglobals, sizeof(kdeglobals), "%s/config/kdeglobals", root) < (int)sizeof(kdeglobals));
+    write_text(kdeglobals, "[Icons]\nTheme=vela-fifo\n");
+    write_icon("vela-icons-test.fallback", GREEN);
+
+    struct vela_icons *icons = vela_icons_create();
+    struct vela_image image;
+    bool ok = vela_icons_app(icons, "vela-icons-test.fallback", 16, &image);
+#if VELA_HAVE_RSVG
+    CHECK(ok && filled(&image, 16, GREEN));
+#else
+    CHECK(!ok);
+#endif
+    vela_image_finish(&image);
+    vela_icons_destroy(icons);
+    write_text(kdeglobals, "[Icons]\nTheme=hicolor\n");
+}
+
+#if VELA_HAVE_RSVG
+// The .desktop file of app `id`, with Icon=`icon`.
+static void write_desktop(const char *id, const char *icon)
+{
+    char path[PATH_MAX];
+    CHECK(snprintf(path, sizeof(path), "%s/data/applications/%s.desktop", root, id) < (int)sizeof(path));
+    char text[PATH_MAX + 128];
+    CHECK(snprintf(text, sizeof(text), "[Desktop Entry]\nType=Application\nName=%s\nIcon=%s\n", id, icon)
+        < (int)sizeof(text));
+    write_text(path, text);
+}
+
+// Whether the image is size x size and its middle pixel `color`: a PNG scaled
+// down with Cairo's filter may blend its edges with transparency.
+static bool centered(const struct vela_image *image, int size, uint32_t color)
+{
+    return image->pixels && image->width == size && image->height == size
+        && image->pixels[(size / 2) * size + size / 2] == color;
+}
+
+// A PNG of width x height pixels, opaque `color`.
+static void write_png(const char *path, int width, int height, uint32_t color)
+{
+    cairo_surface_t *surface = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, width, height);
+    CHECK(cairo_surface_status(surface) == CAIRO_STATUS_SUCCESS);
+    cairo_t *cr = cairo_create(surface);
+    cairo_set_source_rgb(cr, ((color >> 16) & 0xff) / 255.0, ((color >> 8) & 0xff) / 255.0, (color & 0xff) / 255.0);
+    cairo_paint(cr);
+    cairo_destroy(cr);
+    CHECK(cairo_surface_write_to_png(surface, path) == CAIRO_STATUS_SUCCESS);
+    cairo_surface_destroy(surface);
+}
+
+// A .desktop file's absolute Icon= is still followed, to regular files only;
+// an empty, foreign or truncated PNG draws nothing. An app_id with a '/'
+// matches no StartupWMClass.
+static void test_desktop_absolute_icon(void)
+{
+    make_dir("data/applications");
+    make_dir("outside");
+    char path[PATH_MAX];
+    CHECK(snprintf(path, sizeof(path), "%s/outside/absolute.svg", root) < (int)sizeof(path));
+    write_text(path,
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\">"
+        "<rect width=\"16\" height=\"16\" fill=\"#00ff00\"/></svg>\n");
+    write_desktop("vela-icons-test-absolute", path);
+    // The same icon by X11 class: a class with a '/' is no app_id, so it
+    // matches nothing; the one without matches.
+    char desktop[PATH_MAX];
+    char text[2 * PATH_MAX];
+    CHECK(snprintf(desktop, sizeof(desktop), "%s/data/applications/vela-icons-test-slash.desktop", root)
+        < (int)sizeof(desktop));
+    CHECK(snprintf(text, sizeof(text),
+              "[Desktop Entry]\nType=Application\nName=Slash\nIcon=%s\n"
+              "StartupWMClass=sub/vela-icons-test.class\n",
+              path)
+        < (int)sizeof(text));
+    write_text(desktop, text);
+    CHECK(snprintf(desktop, sizeof(desktop), "%s/data/applications/vela-icons-test-class.desktop", root)
+        < (int)sizeof(desktop));
+    CHECK(snprintf(text, sizeof(text),
+              "[Desktop Entry]\nType=Application\nName=Class\nIcon=%s\n"
+              "StartupWMClass=vela-icons-test.class\n",
+              path)
+        < (int)sizeof(text));
+    write_text(desktop, text);
+    CHECK(snprintf(path, sizeof(path), "%s/outside/absolute.png", root) < (int)sizeof(path));
+    write_png(path, 32, 32, BLUE);
+    write_desktop("vela-icons-test-png", path);
+    CHECK(snprintf(path, sizeof(path), "%s/outside/fifo.png", root) < (int)sizeof(path));
+    make_fifo(path);
+    write_desktop("vela-icons-test-fifo", path);
+    write_desktop("vela-icons-test-device", "/dev/zero");
+    // An empty file, text that is no PNG, and a PNG cut after its header.
+    CHECK(snprintf(path, sizeof(path), "%s/outside/empty.png", root) < (int)sizeof(path));
+    write_text(path, "");
+    write_desktop("vela-icons-test-empty", path);
+    CHECK(snprintf(path, sizeof(path), "%s/outside/text.png", root) < (int)sizeof(path));
+    write_text(path, "not a PNG, though long enough to hold a header\n");
+    write_desktop("vela-icons-test-text", path);
+    CHECK(snprintf(path, sizeof(path), "%s/outside/cut.png", root) < (int)sizeof(path));
+    write_png(path, 32, 32, BLUE);
+    CHECK(truncate(path, 40) == 0);
+    write_desktop("vela-icons-test-cut", path);
+
+    struct vela_icons *icons = vela_icons_create();
+    struct vela_image image;
+    CHECK(vela_icons_app(icons, "vela-icons-test-absolute", 16, &image));
+    CHECK(filled(&image, 16, GREEN));
+    vela_image_finish(&image);
+    CHECK(!vela_icons_app(icons, "sub/vela-icons-test.class", 16, &image));
+    CHECK(vela_icons_app(icons, "vela-icons-test.class", 16, &image));
+    CHECK(filled(&image, 16, GREEN));
+    vela_image_finish(&image);
+    CHECK(vela_icons_app(icons, "vela-icons-test-png", 16, &image));
+    CHECK(centered(&image, 16, BLUE));
+    vela_image_finish(&image);
+    CHECK(!vela_icons_app(icons, "vela-icons-test-fifo", 16, &image));
+    CHECK(!vela_icons_app(icons, "vela-icons-test-device", 16, &image));
+    CHECK(!vela_icons_app(icons, "vela-icons-test-empty", 16, &image));
+    CHECK(!vela_icons_app(icons, "vela-icons-test-text", 16, &image));
+    CHECK(!vela_icons_app(icons, "vela-icons-test-cut", 16, &image));
+    CHECK(!image.pixels);
+    vela_icons_destroy(icons);
+}
+
+// A FIFO in the icon theme, where a real icon would be, is refused without
+// waiting on it; an SVG that refers to it is drawn without opening it.
+static void test_theme_icon_fifo(void)
+{
+    char path[PATH_MAX];
+    CHECK(snprintf(path, sizeof(path), "%s/vela-icons-test.fifo.svg", apps_dir) < (int)sizeof(path));
+    make_fifo(path);
+    struct vela_icons *icons = vela_icons_create();
+    struct vela_image image;
+    CHECK(!vela_icons_app(icons, "vela-icons-test.fifo", 16, &image));
+    CHECK(snprintf(path, sizeof(path), "%s/vela-icons-test.refers.svg", apps_dir) < (int)sizeof(path));
+    write_text(path,
+        "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" "
+        "width=\"16\" height=\"16\"><rect width=\"16\" height=\"16\" fill=\"#00ff00\"/>"
+        "<image width=\"16\" height=\"16\" xlink:href=\"vela-icons-test.fifo.svg\"/></svg>\n");
+    CHECK(vela_icons_app(icons, "vela-icons-test.refers", 16, &image));
+    CHECK(filled(&image, 16, GREEN));
+    vela_image_finish(&image);
+    vela_icons_destroy(icons);
+}
+
+// Files over VELA_ICON_FILE_MAX bytes and PNGs over VELA_ICON_PNG_SIDE_MAX
+// pixels a side are not drawn; just within the limits, they are.
+static void test_limits(void)
+{
+    char path[PATH_MAX];
+    // An SVG one byte over the limit, padded with a comment.
+    static const char head[] = "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"16\" height=\"16\">"
+                               "<rect width=\"16\" height=\"16\" fill=\"#ff0000\"/><!--";
+    static const char tail[] = "--></svg>\n";
+    size_t length = VELA_ICON_FILE_MAX + 1;
+    char *svg = malloc(length + 1);
+    CHECK(svg);
+    memset(svg, ' ', length);
+    memcpy(svg, head, sizeof(head) - 1);
+    memcpy(svg + length - (sizeof(tail) - 1), tail, sizeof(tail) - 1);
+    svg[length] = '\0';
+    CHECK(snprintf(path, sizeof(path), "%s/vela-icons-test.huge.svg", apps_dir) < (int)sizeof(path));
+    write_text(path, svg);
+    // The same drawing at the limit exactly is drawn.
+    memmove(svg + length - 1 - (sizeof(tail) - 1), tail, sizeof(tail));
+    CHECK(strlen(svg) == VELA_ICON_FILE_MAX);
+    CHECK(snprintf(path, sizeof(path), "%s/vela-icons-test.big.svg", apps_dir) < (int)sizeof(path));
+    write_text(path, svg);
+    free(svg);
+
+    CHECK(snprintf(path, sizeof(path), "%s/outside/wide.png", root) < (int)sizeof(path));
+    write_png(path, (int)VELA_ICON_PNG_SIDE_MAX + 1, 1, RED);
+    write_desktop("vela-icons-test-wide", path);
+    CHECK(snprintf(path, sizeof(path), "%s/outside/tall.png", root) < (int)sizeof(path));
+    write_png(path, 1, (int)VELA_ICON_PNG_SIDE_MAX + 1, RED);
+    write_desktop("vela-icons-test-tall", path);
+    CHECK(snprintf(path, sizeof(path), "%s/outside/side.png", root) < (int)sizeof(path));
+    write_png(path, (int)VELA_ICON_PNG_SIDE_MAX, (int)VELA_ICON_PNG_SIDE_MAX, YELLOW);
+    write_desktop("vela-icons-test-side", path);
+
+    struct vela_icons *icons = vela_icons_create();
+    struct vela_image image;
+    CHECK(!vela_icons_app(icons, "vela-icons-test.huge", 16, &image));
+    CHECK(vela_icons_app(icons, "vela-icons-test.big", 16, &image));
+    CHECK(filled(&image, 16, RED));
+    vela_image_finish(&image);
+    CHECK(!vela_icons_app(icons, "vela-icons-test-wide", 16, &image));
+    CHECK(!vela_icons_app(icons, "vela-icons-test-tall", 16, &image));
+    CHECK(vela_icons_app(icons, "vela-icons-test-side", 16, &image));
+    CHECK(centered(&image, 16, YELLOW));
+    vela_image_finish(&image);
+    vela_icons_destroy(icons);
+}
+#endif
+
 static int remove_entry(const char *path, const struct stat *info, int type, struct FTW *walk)
 {
     (void)info;
@@ -288,6 +617,10 @@ static int remove_entry(const char *path, const struct stat *info, int type, str
 
 int main(void)
 {
+    // Every request below returns in milliseconds; one that waits on a FIFO
+    // fails the test here instead of hanging CTest until its timeout.
+    CHECK(signal(SIGALRM, on_alarm) != SIG_ERR);
+    alarm(120); // room for Valgrind (VELA_TEST_TIMEOUT_SCALE)
     // A private directory under the test's own working directory (the build
     // tree), never in a publicly writable one. Every place icons.c reads is
     // inside it: the user's and the system's themes and .desktop files, and
@@ -304,6 +637,9 @@ int main(void)
     CHECK(setenv("XDG_DATA_DIRS", path, 1) == 0);
     CHECK(snprintf(path, sizeof(path), "%s/config", root) < (int)sizeof(path));
     CHECK(setenv("XDG_CONFIG_HOME", path, 1) == 0);
+    // Never the machine's /etc/xdg/kdeglobals.
+    CHECK(snprintf(path, sizeof(path), "%s/system-config", root) < (int)sizeof(path));
+    CHECK(setenv("XDG_CONFIG_DIRS", path, 1) == 0);
     make_dir("config");
     make_dir("system");
     make_dir("data");
@@ -320,8 +656,16 @@ int main(void)
     test_miss_is_remembered();
     test_long_app_id();
 #if VELA_HAVE_RSVG
+    test_theme_reload();
     test_held_icon_outlives_eviction();
     test_recently_used_survives();
+#endif
+    test_app_id_is_never_a_path();
+    test_index_theme_fifo();
+#if VELA_HAVE_RSVG
+    test_desktop_absolute_icon();
+    test_theme_icon_fifo();
+    test_limits();
 #endif
 
     CHECK(nftw(root, remove_entry, 8, FTW_DEPTH | FTW_PHYS) == 0);

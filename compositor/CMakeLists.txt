@@ -124,11 +124,14 @@ add_library(vela-pure STATIC
     src/buffer.c
     src/color.c
     src/config.c
+    src/cursor_config.c
     src/desktop_conf.c
     src/diagnostics.c
     src/frame_clock.c
+    src/kde_config.c
     src/geometry.c
     src/icon_cache.c
+    src/incident.c
     src/keymap_options.c
     src/legacy_names.c
     src/lock_keys.c
@@ -355,6 +358,17 @@ if(VELA_BUILD_TOOLS)
     add_test(NAME compositor.icons COMMAND vela-icons-test
         WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
 
+    # The title text (text.c) against the renderer it replaced, on the Noto
+    # Sans subsets in tests/fonts: the old pixels kept, ink outside the line
+    # box, margins, the widths a title stays the same at, bitmap glyphs
+    # (docs/font-rendering-improvements.md).
+    add_executable(vela-text-test tests/text_test.c) # includes src/text.c
+    target_link_libraries(vela-text-test PRIVATE vela-pure PkgConfig::FONTS PkgConfig::WLROOTS)
+    target_compile_options(vela-text-test PRIVATE -Wall -Wextra -Werror)
+    set_target_properties(vela-text-test PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON)
+    add_test(NAME compositor.text COMMAND vela-text-test ${CMAKE_CURRENT_SOURCE_DIR}/tests/fonts
+        WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR})
+
     add_executable(vela-device-loss-policy-test tests/device_loss_policy_test.c)
     target_include_directories(vela-device-loss-policy-test PRIVATE src)
     set_target_properties(vela-device-loss-policy-test PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON)
@@ -394,6 +408,20 @@ if(VELA_BUILD_TOOLS)
     target_compile_options(vela-cursor-policy-test PRIVATE -Wall -Wextra -Werror)
     set_target_properties(vela-cursor-policy-test PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON)
     add_test(NAME compositor.cursor-policy COMMAND vela-cursor-policy-test)
+
+    # Real focus selection and Unix socket framing, without a renderer/GPU.
+    add_executable(vela-shell-ipc-test tests/shell_ipc_test.c src/focus.c src/shell.c
+        ${VELA_PROTOCOL_HEADERS})
+    target_include_directories(vela-shell-ipc-test PRIVATE src ${VELA_GENERATED_DIR})
+    target_compile_definitions(vela-shell-ipc-test PRIVATE WLR_USE_UNSTABLE)
+    target_compile_options(vela-shell-ipc-test PRIVATE -ffunction-sections -fdata-sections
+        -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers)
+    target_link_options(vela-shell-ipc-test PRIVATE -Wl,--gc-sections)
+    target_link_libraries(vela-shell-ipc-test PRIVATE vela-pure PkgConfig::WLROOTS
+        PkgConfig::WAYLAND_SERVER PkgConfig::VULKAN PkgConfig::LIBDRM PkgConfig::PIXMAN)
+    set_target_properties(vela-shell-ipc-test PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON)
+    add_test(NAME compositor.shell-ipc COMMAND vela-shell-ipc-test)
+    set_tests_properties(compositor.shell-ipc PROPERTIES TIMEOUT 10)
 
     # Exercise the actual display protocol and watchdog without Vulkan/DRM.
     add_executable(vela-display-test-server
@@ -451,7 +479,8 @@ if(VELA_BUILD_TOOLS)
     # (the test's own malloc). Not with ASan, whose allocator it would replace.
     if(NOT VELA_TEST_ASAN)
         add_executable(vela-damage-fallback-test tests/damage_fallback_test.c ${VELA_PROTOCOL_HEADERS})
-        target_include_directories(vela-damage-fallback-test PRIVATE src ${VELA_GENERATED_DIR})
+        target_include_directories(vela-damage-fallback-test PRIVATE src ${VELA_GENERATED_DIR}
+            ${PROJECT_SOURCE_DIR}/common/tests)
         target_compile_definitions(vela-damage-fallback-test PRIVATE WLR_USE_UNSTABLE)
         target_compile_options(vela-damage-fallback-test PRIVATE -ffunction-sections -fdata-sections
             -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -Wno-unused-function)
@@ -461,6 +490,7 @@ if(VELA_BUILD_TOOLS)
         set_target_properties(vela-damage-fallback-test PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON
             C_EXTENSIONS OFF)
         add_test(NAME compositor.damage-fallback COMMAND vela-damage-fallback-test)
+        set_tests_properties(compositor.damage-fallback PROPERTIES SKIP_RETURN_CODE 77)
     endif()
     target_link_options(vela-scene-diff-test PRIVATE -Wl,--wrap=calloc -Wl,--wrap=realloc -Wl,--wrap=free)
     add_test(NAME compositor.scene-diff COMMAND vela-scene-diff-test --test)
@@ -713,11 +743,14 @@ with PrivateBus() as bus: subprocess.run([sys.argv[1], bus.address], check=True,
             tests/output_config_test.cpp
             tests/output_key_test.cpp
             tests/path_security_test.cpp
+            tests/incident_test.cpp
             tests/security_policy_test.cpp
             tests/lock_state_test.cpp
             tests/supervisor_child_test.cpp
             tests/diagnostics_test.cpp
             tests/super_numbers_test.cpp
+            tests/cursor_config_test.cpp
+            tests/kde_config_test.cpp
             tests/shortcuts_test.cpp
             tests/keymap_options_test.cpp
             tests/lock_keys_test.cpp

@@ -60,6 +60,14 @@ class Config : public QObject {
     Q_PROPERTY(int startIconRevision READ startIconRevision NOTIFY startChanged)
     // The apps pinned to Start, above all apps (start/showPinned).
     Q_PROPERTY(bool startPinned READ startPinned NOTIFY startChanged)
+    // start/hidden: the apps "Hide from Start" took out of Start
+    // (docs/start-menu.md §5.4), by desktop id.
+    Q_PROPERTY(QStringList startHidden READ startHidden NOTIFY startHiddenChanged)
+    // start/shortcuts: the buttons beside Power (§7.2), in their fixed order.
+    Q_PROPERTY(QStringList startShortcuts READ startShortcuts NOTIFY startChanged)
+    // start/letterFilter: how a letter of All apps is chosen and let go
+    // (startletters.h), in their fixed order.
+    Q_PROPERTY(QStringList startLetterFilter READ startLetterFilter NOTIFY startChanged)
     // Clipboard history (Win+V).
     Q_PROPERTY(bool clipboardHistory READ clipboardHistory NOTIFY clipboardChanged)
     // "Choose your mode": "dark" or "light", for the shell (taskbar, menus,
@@ -81,6 +89,9 @@ public:
     QStringList taskbarTrayShown() const { return m_taskbarTrayShown; }
     // Saves taskbar/trayShown; taskbarChanged follows once written.
     Q_INVOKABLE bool setTaskbarTrayShown(const QStringList& keys);
+    // Hides an app from Start, or shows it again; false if it couldn't be
+    // saved.
+    Q_INVOKABLE bool setStartHidden(const QString& desktopId, bool hidden);
     bool taskbarAttention() const { return m_taskbarAttention; }
     bool taskbarBadges() const { return m_taskbarBadges; }
     bool taskbarProgress() const { return m_taskbarProgress; }
@@ -89,7 +100,14 @@ public:
     QString primaryOutput() const { return m_primaryOutput; }
     bool showDesktopCorner() const { return m_showDesktopCorner; }
     bool clipboardHistory() const { return m_clipboardHistory; }
+    // Start's usage ranking (docs/start-menu.md §4.2): on, and the time
+    // "Clear" was last pressed (seconds since the epoch, 0 never).
+    bool rememberAppUsage() const { return m_rememberAppUsage; }
+    qint64 appUsageClearedAt() const { return m_appUsageClearedAt; }
     bool startPinned() const { return m_startPinned; }
+    QStringList startHidden() const { return m_startHidden; }
+    QStringList startShortcuts() const { return m_startShortcuts; }
+    QStringList startLetterFilter() const { return m_startLetterFilter; }
     QString startIconSource() const { return m_startIconSource; }
     int startIconRevision() const { return m_startIconRevision; }
     bool clockDate() const { return m_clockDate; }
@@ -126,6 +144,8 @@ signals:
     void batteryChanged();
     void themeChanged();
     void clipboardChanged();
+    void appUsageChanged();
+    void startHiddenChanged();
     void startChanged();
     void clockChanged();
     void desktopIconsChanged(bool shown);
@@ -154,7 +174,12 @@ private:
     bool m_taskbarAllScreens = true;
     bool m_showDesktopCorner = true;
     bool m_clipboardHistory = false;
+    bool m_rememberAppUsage = true;
+    qint64 m_appUsageClearedAt = 0;
     bool m_startPinned = true;
+    QStringList m_startHidden;
+    QStringList m_startShortcuts; // set by reload()
+    QStringList m_startLetterFilter; // set by reload()
     QString m_startIconSource;
     int m_startIconRevision = 0;
     // The picture chosen for Start, watched: deleted, the sail; changed, reloaded.

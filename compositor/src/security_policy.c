@@ -6,10 +6,11 @@
 #include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
-#include <sys/syscall.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #ifndef SO_PEERPIDFD
@@ -65,7 +66,9 @@ static bool word(const char *line, const char *command)
 
 bool vela_command_test_only(const char *line)
 {
-    return line && (word(line, "test-output") || word(line, "test-power") || word(line, "test-shell"));
+    return line
+        && (word(line, "test-output") || word(line, "test-power") || word(line, "test-shell")
+            || word(line, "test-title-line-box"));
 }
 
 // The peer's process as a pidfd, bound by the kernel to the connection: -1
@@ -104,6 +107,88 @@ static long pidfd_pid(int pidfd)
     return pid;
 }
 
+// Whether a pidfd's process has not exited: the pidfd turns readable when it
+// does (Linux 5.3). A zombie counts as gone, and so does any error.
+static bool pidfd_alive(int pidfd)
+{
+    struct pollfd entry = { .fd = pidfd, .events = POLLIN };
+    int ready;
+    do {
+        ready = poll(&entry, 1, 0);
+    } while (ready < 0 && errno == EINTR);
+    return ready == 0;
+}
+
+bool vela_snap_apparmor_label(const char *label)
+{
+    // snap-confine runs a strict or devmode app as snap.<snap>.<app>, and its
+    // hooks as snap.<snap>.hook.<hook>. A classic snap is "unconfined", and
+    // snapd's own helpers are snap-confine or snap-update-ns.<snap>.
+    return label && strncmp(label, "snap.", 5) == 0;
+}
+
+// The AppArmor label of the process whose /proc directory is `proc`, into
+// `label`: false when there is none (AppArmor not active, another LSM).
+static bool apparmor_label(int proc, char *label, size_t size)
+{
+    // attr/apparmor/current (Linux 5.8) is AppArmor's own even when other
+    // LSMs are stacked; attr/current is the only one before that.
+    static const char *const paths[] = { "attr/apparmor/current", "attr/current" };
+    for (size_t i = 0; i < sizeof(paths) / sizeof(paths[0]); ++i) {
+        int fd = openat(proc, paths[i], O_RDONLY | O_CLOEXEC | O_NOCTTY);
+        if (fd < 0) {
+            continue;
+        }
+        ssize_t length;
+        do {
+            length = read(fd, label, size - 1);
+        } while (length < 0 && errno == EINTR);
+        close(fd);
+        if (length > 0) {
+            label[length] = '\0';
+            return true;
+        }
+    }
+    return false;
+}
+
+enum vela_sandbox vela_root_sandbox(int root, int host, const char *label)
+{
+    // Opened, not stat()ed: never follow a symlink planted in the sandbox.
+    int marker = openat(root, ".flatpak-info", O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NOCTTY | O_NONBLOCK);
+    if (marker >= 0) {
+        close(marker);
+        return VELA_SANDBOX_FLATPAK;
+    }
+    if (errno != ENOENT) {
+        return VELA_SANDBOX_UNKNOWN;
+    }
+    if (vela_snap_apparmor_label(label)) {
+        return VELA_SANDBOX_SNAP;
+    }
+    // Without AppArmor (Fedora, Arch) a strict snap has no label, but
+    // snap-confine still makes its base snap (core22, bare...) its root: a
+    // read-only squashfs with the base's own meta/snap.yaml, which the app
+    // can neither remove nor unmount. A classic snap keeps the host's root.
+    // Ubuntu Core boots from a base snap too, so only a root other than the
+    // compositor's own counts. The systemd scope snap.<snap>.<app>-<id> is no
+    // sign: classic snaps and every program they start live in one as well.
+    struct stat ours;
+    struct stat theirs;
+    if (fstat(host, &ours) != 0 || fstat(root, &theirs) != 0) {
+        return VELA_SANDBOX_UNKNOWN;
+    }
+    if (ours.st_dev == theirs.st_dev && ours.st_ino == theirs.st_ino) {
+        return VELA_SANDBOX_NONE;
+    }
+    int base = openat(root, "meta/snap.yaml", O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NOCTTY | O_NONBLOCK);
+    if (base >= 0) {
+        close(base);
+        return VELA_SANDBOX_SNAP;
+    }
+    return errno == ENOENT || errno == ENOTDIR ? VELA_SANDBOX_NONE : VELA_SANDBOX_UNKNOWN;
+}
+
 enum vela_sandbox vela_peer_sandbox(int socket_fd, pid_t pid)
 {
     if (pid <= 0) {
@@ -122,23 +207,24 @@ enum vela_sandbox vela_peer_sandbox(int socket_fd, pid_t pid)
     }
     enum vela_sandbox result = VELA_SANDBOX_UNKNOWN;
     char path[64];
-    int written = snprintf(path, sizeof(path), "/proc/%ld/root", (long)pid);
-    int root = written > 0 && (size_t)written < sizeof(path)
-        ? open(path, O_PATH | O_DIRECTORY | O_CLOEXEC) : -1;
+    int written = snprintf(path, sizeof(path), "/proc/%ld", (long)pid);
+    int proc = written > 0 && (size_t)written < sizeof(path) ? open(path, O_PATH | O_DIRECTORY | O_CLOEXEC) : -1;
+    int root = proc >= 0 ? openat(proc, "root", O_PATH | O_DIRECTORY | O_CLOEXEC) : -1;
+    int host = root >= 0 ? open("/", O_PATH | O_DIRECTORY | O_CLOEXEC) : -1;
+    if (host >= 0) {
+        char label[256];
+        result = vela_root_sandbox(root, host, apparmor_label(proc, label, sizeof(label)) ? label : NULL);
+        close(host);
+    }
     if (root >= 0) {
-        // Opened, not stat()ed: never follow a symlink planted in the sandbox.
-        int marker = openat(root, ".flatpak-info", O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NOCTTY | O_NONBLOCK);
-        if (marker >= 0) {
-            result = VELA_SANDBOX_FLATPAK;
-            close(marker);
-        } else if (errno == ENOENT) {
-            result = VELA_SANDBOX_NONE; // positively absent
-        }
         close(root);
+    }
+    if (proc >= 0) {
+        close(proc);
     }
     // Still alive after the inspection: the pid was the peer's all along. A
     // live process keeps its number, so /proc/<pid> was the peer's own.
-    if (syscall(SYS_pidfd_send_signal, pidfd, 0, NULL, 0) != 0) {
+    if (!pidfd_alive(pidfd)) {
         result = VELA_SANDBOX_UNKNOWN;
     }
     close(pidfd);
@@ -224,7 +310,7 @@ bool vela_peer_program(int socket_fd, pid_t pid, char *exe, size_t size)
         }
     }
     // Still alive afterwards: /proc/<pid> was the peer's all along.
-    if (ok && syscall(SYS_pidfd_send_signal, pidfd, 0, NULL, 0) != 0) {
+    if (ok && !pidfd_alive(pidfd)) {
         ok = false;
     }
     close(pidfd);

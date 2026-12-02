@@ -30,6 +30,7 @@
 #include "lock_retry_policy.h"
 #include <wayland-server-core.h>
 
+struct vela_buffer;
 struct vela_output;
 struct vela_rect_node;
 struct vela_server;
@@ -55,6 +56,14 @@ struct vela_lock {
     struct vela_output **waiting;
     int waiting_count;
     int waiting_capacity;
+    // The same from the moment the lock engages, lock program or not: once
+    // every output has rendered its black backdrop the desktop is hidden,
+    // and "watch lock" says so (the shell holds logind's sleep delay until
+    // then, docs/start-menu.md §7.1). Reserved like fatal_waiting.
+    struct vela_output **hidden_waiting;
+    int hidden_waiting_count;
+    int hidden_waiting_capacity;
+    bool hidden;
     struct wl_list exiting_launchers; // clean unlocks waiting for their clients to finish
     pid_t launcher_pid; // child process group for a pending locker launch
     // The Wayland connection handed to that launch (WAYLAND_SOCKET). While
@@ -103,6 +112,9 @@ void vela_lock_destroy(struct vela_lock *lock);
 // Win+L, inactivity, before suspend: starts vela-lock (VELA_LOCK picks
 // another).
 void vela_lock_screen(struct vela_lock *lock);
+// "watch lock": {"locked":…,"hidden":…}, hidden once every output has
+// rendered the black backdrop since the lock engaged.
+void vela_lock_json(struct vela_server *server, struct vela_buffer *json);
 // Hides everything but the lock layer (black until vela-lock shows up) and
 // tells the supervisor.
 void vela_lock_engage(struct vela_lock *lock);

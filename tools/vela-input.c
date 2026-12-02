@@ -325,12 +325,31 @@ static void pointerScroll(int steps)
     zwlr_virtual_pointer_v1_frame(pointer);
 }
 
+// A sideways swipe of two fingers on a touchpad: N moves of 10 pixels,
+// scrolling right if N > 0 (the fingers going left, with natural
+// scrolling), then the fingers lift.
+static void pointerSwipe(int steps)
+{
+    const int sign = steps < 0 ? -1 : 1;
+    for (int i = 0; i < steps * sign; ++i) {
+        zwlr_virtual_pointer_v1_axis_source(pointer, WL_POINTER_AXIS_SOURCE_FINGER);
+        zwlr_virtual_pointer_v1_axis(pointer, nowMs(), WL_POINTER_AXIS_HORIZONTAL_SCROLL, wl_fixed_from_int(10 * sign));
+        zwlr_virtual_pointer_v1_frame(pointer);
+        wl_display_roundtrip(display);
+        usleep(8000);
+    }
+    zwlr_virtual_pointer_v1_axis_source(pointer, WL_POINTER_AXIS_SOURCE_FINGER);
+    zwlr_virtual_pointer_v1_axis_stop(pointer, nowMs(), WL_POINTER_AXIS_HORIZONTAL_SCROLL);
+    zwlr_virtual_pointer_v1_frame(pointer);
+}
+
 static void usage(const char* program)
 {
     fprintf(stderr,
         "Usage: %s ACTION [ACTION...]\n"
         "  move X Y | down [left|right|middle|back|forward] | up [...] | click [...]\n"
-        "  key COMBO (e.g. super+Left) | keydown|keyup KEY | keycode EVDEV_CODE | type TEXT | scroll N | sleep MS\n"
+        "  key COMBO (e.g. super+Left) | keydown|keyup KEY | keycode EVDEV_CODE\n"
+        "  type TEXT | scroll N | swipe N | sleep MS\n"
         "  checkpoint: wait for stdin acknowledgement before continuing (functional tests)\n"
         "       %s -: tab-separated action lines from stdin, OK or ERROR after each\n",
         program, program);
@@ -342,6 +361,9 @@ static int runActions(int count, char** words)
     int ok = 1;
     for (int i = 0; i < count && ok; ++i) {
         const char* action = words[i];
+        if (!action) {
+            return 0;
+        }
         const char* arg1 = i + 1 < count ? words[i + 1] : NULL;
         const char* arg2 = i + 2 < count ? words[i + 2] : NULL;
 
@@ -383,6 +405,9 @@ static int runActions(int count, char** words)
             ++i;
         } else if (!strcmp(action, "scroll") && arg1) {
             pointerScroll(atoi(arg1));
+            ++i;
+        } else if (!strcmp(action, "swipe") && arg1) {
+            pointerSwipe(atoi(arg1));
             ++i;
         } else if (!strcmp(action, "type") && arg1) {
             ok = typeText(arg1);

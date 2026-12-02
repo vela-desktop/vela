@@ -12,7 +12,7 @@ import signal
 import time
 import unittest
 
-from harness import Session, tool
+from harness import Session, pattern_clicked, tool
 
 MAGENTA = (255, 0, 255)  # vela-pattern's menu (xdg-popup)
 GREEN = (0, 192, 0)  # vela-x11's menu (override-redirect)
@@ -64,13 +64,13 @@ class Interaction(unittest.TestCase):
         x, y, w, h = self.frame(window)
         grab_x, grab_y = x + w + 4, y + h // 2
         left, top = self.centered(200, 150)
-        log = self.client_log()
+        log = self.vela.next_client_log()
         self.vela.open_window(command=[tool("vela-pattern"), "--log-pointer", "--popup",
                                        f"{grab_x - 100 - left},{grab_y - 75 - top}", "200", "150"])
         self.vela.wait_for(lambda _: self.vela.pixels().at(grab_x, grab_y) == MAGENTA, what="the menu on the border",
                            read_state=False)
         self.drag_border(grab_x, grab_y)
-        self.wait_click(log, self.pattern_click("popup"))
+        self.wait_click(log, pattern_clicked("popup"))
         state = self.vela.state()
         self.assertEqual(state.window(window)["w"], w)
         self.assertNotEqual(state["focused"], window)
@@ -79,7 +79,7 @@ class Interaction(unittest.TestCase):
         # The window's own menu, past its right edge: the menu again.
         left, top = self.centered(300, 200, title_bar=32)
         grab_x, grab_y = left + 300 + 4, top + 100
-        log = self.client_log()
+        log = self.vela.next_client_log()
         window = self.vela.open_window(command=[tool("vela-pattern"), "--decorated", "--log-pointer", "--popup",
                                                 f"{grab_x - 100 - left},{grab_y - 75 - top}", "300", "200"])
         x, y, w, h = self.frame(window)
@@ -87,7 +87,7 @@ class Interaction(unittest.TestCase):
         self.vela.wait_for(lambda _: self.vela.pixels().at(grab_x, grab_y) == MAGENTA, what="the menu on the border",
                            read_state=False)
         self.drag_border(grab_x, grab_y)
-        self.wait_click(log, self.pattern_click("popup"))
+        self.wait_click(log, pattern_clicked("popup"))
         self.assertEqual(self.vela.state().window(window)["w"], w)
 
     def test_x11_menu_covers_the_border_below_it(self):
@@ -114,40 +114,21 @@ class Interaction(unittest.TestCase):
                                        env=dict(self.vela.client_env, DISPLAY=display))
         return window, clicks
 
-    def client_log(self):
-        """The log of the next client open_window() starts."""
-        return os.path.join(self.vela.directory, f"client-{len(self.vela.clients) + 1}.log")
-
     def pattern_clicks(self, width, height):
         """Opens vela-pattern logging its button events; (window, its log)."""
-        log = self.client_log()
+        log = self.vela.next_client_log()
         window = self.vela.open_window(command=[tool("vela-pattern"), "--log-pointer", str(width), str(height)])
         return window, log
 
     def wait_click(self, path, clicked):
         """Until `clicked(text)` of the file at `path` is true."""
-        def done(_):
-            try:
-                with open(path, encoding="utf-8", errors="replace") as f:
-                    return clicked(f.read())
-            except FileNotFoundError:
-                return False
-        self.vela.wait_for(done, read_state=False, what="the press and the release")
+        self.vela.wait_for_client_log(path, clicked, "the press and the release")
 
     def click_reaches(self, path, clicked):
         """A click where the pointer is, without moving it, reaches the app
         writing `path`."""
         self.vela.input("down", "sleep", "50", "up")
         self.wait_click(path, clicked)
-
-    @staticmethod
-    def pattern_click(surface="window"):
-        """vela-pattern's log has a press and a release of the left button on
-        `surface`."""
-        def clicked(text):
-            lines = text.splitlines()
-            return all(f"vela-pattern: pointer-button 272 {state} {surface}" in lines for state in (1, 0))
-        return clicked
 
     @staticmethod
     def x11_click(text):
@@ -170,14 +151,14 @@ class Interaction(unittest.TestCase):
             self.vela.input("move", *self.center(window), "down", "sleep", "50", "up")
         finally:
             client.send_signal(signal.SIGCONT)
-        self.wait_click(log, self.pattern_click())
+        self.wait_click(log, pattern_clicked())
 
     def test_pointer_follows_a_window_opening_under_it(self):
         below = self.vela.open_window(500, 400)
         self.vela.input("move", *self.center(below))
         window, log = self.pattern_clicks(300, 200)
         self.vela.wait_still(window)
-        self.click_reaches(log, self.pattern_click())
+        self.click_reaches(log, pattern_clicked())
 
     def test_pointer_follows_an_x11_window_opening_under_it(self):
         # Opening, it rises under the pointer: X11 places the click with
@@ -197,7 +178,7 @@ class Interaction(unittest.TestCase):
         # A game locking the pointer: what opens over it doesn't take the
         # pointer away, as moving the mouse wouldn't. Let go, the pointer goes
         # to what is there now.
-        log = self.client_log()
+        log = self.vela.next_client_log()
         game = self.vela.open_window(command=[tool("vela-pattern"), "--lock-pointer", "500", "400"])
         self.vela.wait_still(game)
         px, py = self.center(game)
@@ -207,7 +188,7 @@ class Interaction(unittest.TestCase):
         self.vela.wait_still(window)
         x, y, w, h = self.frame(window)
         self.assertTrue(x <= px < x + w and y <= py < y + h, "the window opens under the pointer")
-        self.click_reaches(log, self.pattern_click())
+        self.click_reaches(log, pattern_clicked())
         with open(log, encoding="utf-8") as f:
             self.assertNotIn("vela-pattern: pointer-unlocked", f.read().splitlines())
         with open(above, encoding="utf-8") as f:
@@ -216,7 +197,7 @@ class Interaction(unittest.TestCase):
         # A middle click: the game lets the pointer go.
         self.vela.input("click", "middle")
         self.wait_click(log, lambda text: "vela-pattern: pointer-released" in text.splitlines())
-        self.click_reaches(above, self.pattern_click())
+        self.click_reaches(above, pattern_clicked())
 
     def test_pointer_follows_a_window_closing_above(self):
         window, log = self.pattern_clicks(500, 400)
@@ -224,7 +205,7 @@ class Interaction(unittest.TestCase):
         self.vela.input("move", *self.center(above))
         self.vela.command(f"window {above} close")
         self.vela.wait_for(lambda s: not any(w["id"] == above for w in s.windows), what="the window closed")
-        self.click_reaches(log, self.pattern_click())
+        self.click_reaches(log, pattern_clicked())
 
     def test_pointer_follows_a_game_going_fullscreen_over_a_border(self):
         window = self.vela.open_window(300, 200, decorated=True)
@@ -237,20 +218,20 @@ class Interaction(unittest.TestCase):
     def test_keyboard_move_and_cancel(self):
         window = self.vela.open_window(300, 200, decorated=True)
         x, y, _, _ = self.frame(window)
-        self.vela.command("window active move")
+        self.vela.keyboard_interaction("move")
         self.vela.keys("Right", "Right", "Right", "Down", "Return")
         self.vela.wait_for(lambda s: s.window(window)["x"] == x + 30, what="moved 30 to the right")
         self.assertEqual(self.frame(window)[1], y + 10)
         # Esc: back to how it was.
-        self.vela.command("window active move")
+        self.vela.keyboard_interaction("move")
         self.vela.keys("Left", "Left", "Escape")
-        time.sleep(0.2)
+        self.vela.wait_for(lambda s: s["keyboardInteraction"] is None, what="the move over")
         self.assertEqual(self.vela.state().window(window)["x"], x + 30)
 
     def test_keyboard_resize(self):
         window = self.vela.open_window(300, 200, decorated=True)
         _, _, w, _ = self.frame(window)
-        self.vela.command("window active resize")
+        self.vela.keyboard_interaction("resize")
         # The first key chooses the edge, the next ones move it (Ctrl: by one
         # unit).
         self.vela.keys("Right", "Right", "Right", "ctrl+Right", "Return")
@@ -281,6 +262,46 @@ class Interaction(unittest.TestCase):
         self.vela.keys("XF86AudioLowerVolume")
         time.sleep(0.6)
         self.assertEqual(self.shell.received("volume down"), ["volume down"])
+
+    def test_the_shell_hears_which_display_the_user_is_on(self):
+        """Before its messages the compositor says which display the user is
+        working on (focus.c): the volume indicator, Start and quick settings
+        open there, on the focused window's display, not on the main one.
+        Every command carries its own snapshot, including after reconnect."""
+        self.vela.command("test-output add 1920x1080")
+        state = self.vela.wait_for(lambda s: len(s["outputs"]) == 2, what="two displays")
+        second = next(o for o in state["outputs"] if o["name"] == "HEADLESS-2")
+        self.shell.clear()
+        self.vela.input("move", second["x"] + 200, second["y"] + 200)
+        window = self.vela.open_window(300, 200)
+        self.vela.wait_for(lambda s: s["focused"] == window and s.window(window)["output"] == "HEADLESS-2",
+                           what="a window focused on the second display")
+        self.vela.keys("XF86AudioRaiseVolume")
+        self.shell.wait_for("volume up")
+        lines = self.shell.received()
+        self.assertIn("active-output HEADLESS-2", lines)
+        self.assertLess(lines.index("active-output HEADLESS-2"), lines.index("volume up"),
+                        "the display came after the command it belongs to")
+        # The snapshot must survive a missing receiver and a fresh shell.
+        self.shell.close()
+        self.vela.keys("XF86AudioLowerVolume")
+        self.shell = self.vela.fake_shell()
+        self.vela.keys("XF86AudioLowerVolume")
+        self.shell.wait_for("volume down")
+        lines = self.shell.received()
+        self.assertEqual(lines[lines.index("volume down") - 1], "active-output HEADLESS-2")
+
+        # Focus moves to the other output, even if the pointer moves back.
+        main = next(o for o in state["outputs"] if o["name"] == "HEADLESS-1")
+        self.vela.input("move", main["x"] + 200, main["y"] + 200)
+        other = self.vela.open_window(300, 200)
+        self.vela.wait_for(lambda s: s["focused"] == other and s.window(other)["output"] == "HEADLESS-1")
+        self.vela.input("move", second["x"] + 200, second["y"] + 200)
+        self.shell.clear()
+        self.vela.keys("XF86AudioRaiseVolume")
+        self.shell.wait_for("volume up")
+        lines = self.shell.received()
+        self.assertEqual(lines[lines.index("volume up") - 1], "active-output HEADLESS-1")
 
     def test_win_ctrl_v_opens_the_sound_page(self):
         self.vela.keys("super+ctrl+v")

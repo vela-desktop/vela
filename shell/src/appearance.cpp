@@ -8,13 +8,73 @@
 #include "language.h"
 #include "mica.h"
 #include "scheme.h"
+#include "systemfont.h"
 #include "themefile.h"
 #include "velaconf.h"
 
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QFont>
+#include <QGuiApplication>
+#include <QQuickItem>
+#include <QQuickWindow>
+#include <QSet>
 #include <QSettings>
+
+namespace {
+
+// Every text in `from`, the old system font, now in `to`: a Qt Quick text
+// keeps the font it was made with, so a new application font alone shows
+// only in what is made afterwards. Only the family changes (the size each
+// text binds stays its own), and a text with another family (a monospace
+// one) keeps it.
+void refamily(QObject* object, const QString& from, const QString& to)
+{
+    const QVariant value = object->property("font");
+    if (value.typeId() != QMetaType::QFont) {
+        return;
+    }
+    QFont font = value.value<QFont>();
+    if (font.family() == from) {
+        font.setFamily(to);
+        object->setProperty("font", font);
+    }
+}
+
+void refamilyWindows(const QString& from, const QString& to)
+{
+    QSet<QObject*> done;
+    const QWindowList windows = QGuiApplication::allWindows();
+    for (QWindow* window : windows) {
+        auto* quick = qobject_cast<QQuickWindow*>(window);
+        if (!quick) {
+            continue;
+        }
+        // What is shown (the visual tree), and what is made but not shown
+        // now (a closed popup's items, owned by the window).
+        QList<QQuickItem*> pending { quick->contentItem() };
+        pending += quick->findChildren<QQuickItem*>();
+        while (!pending.isEmpty()) {
+            QQuickItem* item = pending.takeLast();
+            if (!item || done.contains(item)) {
+                continue;
+            }
+            done.insert(item);
+            refamily(item, from, to);
+            pending += item->childItems();
+        }
+        const QList<QObject*> objects = quick->findChildren<QObject*>();
+        for (QObject* object : objects) {
+            if (!done.contains(object) && !qobject_cast<QQuickItem*>(object)) {
+                done.insert(object);
+                refamily(object, from, to); // a Popup's own font
+            }
+        }
+    }
+}
+
+} // namespace
 
 Appearance::Appearance(QObject* parent, Mode mode)
     : QObject(parent)
@@ -36,6 +96,8 @@ void Appearance::watch()
     // The chosen theme and styles and what they inherit too: editing one shows
     // at once.
     QStringList paths { shellConfig, wallpaperTintCachePath(), wallpaperColorCachePath(), vela::language::configPath() };
+    // KDE's icon theme and font, in kdeglobals or a Global Theme's defaults.
+    paths += vela::kde::configFiles(QStringLiteral("kdeglobals"));
     paths += m_loaded.files();
     for (const QString& path : std::as_const(paths)) {
         if (path.isEmpty()) {
@@ -105,8 +167,54 @@ QColor Appearance::schemeSource(bool light) const
     return vela::accent::schemeSource(m_theme, light, m_accentSource, m_chosenAccent, m_wallpaperColor);
 }
 
+void Appearance::applySystemFont()
+{
+    // What the platform gave, before Vela makes the font its own: the
+    // fallback (vela::fonts::defaultFamily()) and the family the open texts
+    // start in.
+    if (vela::fonts::platformFamily().isEmpty()) {
+        vela::fonts::platformFamily() = QGuiApplication::font().family();
+    }
+    if (m_textFamily.isEmpty()) {
+        m_textFamily = QGuiApplication::font().family();
+    }
+    // [General] font in kdeglobals (Settings', KDE's, a Global Theme's):
+    // Vela's apps take it as KDE's platform plugin would, also without it
+    // (docs/system-appearance.md §4). Without one, the platform's stays, or
+    // comes back once the choice is removed.
+    const std::optional<QString> value =
+        vela::kde::readConfig(QStringLiteral("kdeglobals"), QStringLiteral("General"), QStringLiteral("font"));
+    QString family;
+    if (value) {
+        QFont font;
+        if (*value == m_systemFont || !font.fromString(*value)) {
+            return;
+        }
+        m_systemFont = *value;
+        family = font.family();
+    } else {
+        if (m_systemFont.isEmpty()) {
+            return;
+        }
+        m_systemFont.clear();
+        family = vela::fonts::defaultFamily();
+    }
+    // The family only: Vela's sizes are its theme's.
+    QFont application = QGuiApplication::font();
+    application.setFamily(family);
+    application.setStyleName(QString());
+    QGuiApplication::setFont(application);
+    // From the family the texts really have: KDE's platform plugin may have
+    // changed the application's already (refreshFonts), not theirs.
+    if (m_textFamily != family) {
+        refamilyWindows(m_textFamily, family);
+        m_textFamily = family;
+    }
+}
+
 void Appearance::reload()
 {
+    applySystemFont();
     QSettings shell(QStringLiteral("Vela"), QStringLiteral("vela-shell"));
     shell.sync();
     // Apart from the look: it changes nothing else.
@@ -129,6 +237,10 @@ void Appearance::reload()
     const QColor mica = micaFromTint(tint, true, light);
     const QColor micaInactive = micaFromTint(tint, false, light);
     const vela::conf::Motion motion = vela::conf::motion(vela::conf::read(vela::language::configPath()));
+    // The icon theme chosen in Settings (or in KDE): a new one reloads the
+    // icons as a new mode does.
+    const QString iconTheme = configuredIconTheme();
+    const bool iconThemeChanged = iconTheme != m_iconTheme;
     vela::themes::Loaded loaded = vela::themes::loadConfigured(vela::language::configPath());
     const QStringList files = loaded.files();
     const bool filesChanged = files != m_loaded.files();
@@ -167,7 +279,8 @@ void Appearance::reload()
     const QColor otherSource = schemeSource(!light);
     const bool otherChanged = otherSource != m_otherTonalSource;
     m_otherTonalSource = otherSource;
-    if (light == m_light && accent == m_accent && mica == m_mica && micaInactive == m_micaInactive) {
+    if (light == m_light && accent == m_accent && mica == m_mica && micaInactive == m_micaInactive
+        && !iconThemeChanged) {
         // Only the theme, the palette, the wallpaper's color (Settings shows
         // it) or the motion: the icons stay as they are.
         if (themeChanged || tonalChanged || otherChanged || wallpaperChanged || motion.effects != m_animationEffects
@@ -185,6 +298,7 @@ void Appearance::reload()
     m_accent = accent;
     m_mica = mica;
     m_micaInactive = micaInactive;
+    m_iconTheme = iconTheme;
     applyIconTheme(light); // before QML asks for the icons
     const QString mode = light ? QStringLiteral("l/") : QStringLiteral("d/");
     if (first) {
@@ -195,10 +309,14 @@ void Appearance::reload()
     // The image://icon prefix a moment later, when the icon caches
     // (KIconLoader's too, which gets the D-Bus signal) are empty: only then
     // QML asks for the icons again.
-    QTimer::singleShot(300, this, [this, mode] {
+    QTimer::singleShot(300, this, [this, mode, iconThemeChanged] {
         if (mode != m_iconMode) {
             m_iconMode = mode;
             emit iconModeChanged();
+        }
+        if (iconThemeChanged) {
+            ++m_iconRevision;
+            emit iconRevisionChanged();
         }
     });
 }

@@ -4,7 +4,7 @@
 cmake_minimum_required(VERSION 3.22)
 
 project(vela
-    VERSION 0.2.0
+    VERSION 0.3.0
     DESCRIPTION "A modern, fluid and sharp desktop environment for Linux"
     LANGUAGES C CXX)
 
@@ -21,6 +21,15 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
 endif()
 
 include(GNUInstallDirs)
+
+# Resolve dynamic symbols before starting an executable and make the complete
+# relocation table read-only. Distribution toolchains often add these flags,
+# but release artifacts built directly with CMake need the same protection.
+include(CheckLinkerFlag)
+check_linker_flag(C "LINKER:-z,relro,-z,now" VELA_LINKER_FULL_RELRO)
+if(VELA_LINKER_FULL_RELRO)
+    add_link_options("LINKER:-z,relro,-z,now")
+endif()
 
 option(VELA_BUILD_CAPTURE_TOOLS "Build the lightweight screen-dump CLI separately from the GPU test tools" OFF)
 option(VELA_BUILD_GPU_TEST_TOOLS "Build GPU-intensive test clients (only relevant when VELA_BUILD_TOOLS=ON)" ON)
@@ -148,6 +157,30 @@ if(VELA_BUILD_TOOLS)
     # (docs/updates.md §10).
     if(TARGET vela-update-daemon-testing AND VELA_BUILD_SHELL)
         add_subdirectory(tests/updates)
+    endif()
+
+    # Memcheck runs a test tens of times slower: its workflow multiplies every
+    # declared TIMEOUT (docs/ci-lanes.md, "Stage 3").
+    set(VELA_TEST_TIMEOUT_SCALE 1 CACHE STRING "Multiply every declared test TIMEOUT by this")
+    if(NOT VELA_TEST_TIMEOUT_SCALE EQUAL 1)
+        if(CMAKE_VERSION VERSION_LESS 3.28)
+            message(FATAL_ERROR "VELA_TEST_TIMEOUT_SCALE needs CMake 3.28")
+        endif()
+        function(vela_scale_test_timeouts directory)
+            get_property(tests DIRECTORY ${directory} PROPERTY TESTS)
+            foreach(test IN LISTS tests)
+                get_test_property(${test} TIMEOUT DIRECTORY ${directory} timeout)
+                if(timeout)
+                    math(EXPR timeout "${timeout} * ${VELA_TEST_TIMEOUT_SCALE}")
+                    set_tests_properties(${test} DIRECTORY ${directory} PROPERTIES TIMEOUT ${timeout})
+                endif()
+            endforeach()
+            get_property(children DIRECTORY ${directory} PROPERTY SUBDIRECTORIES)
+            foreach(child IN LISTS children)
+                vela_scale_test_timeouts(${child})
+            endforeach()
+        endfunction()
+        vela_scale_test_timeouts(${PROJECT_SOURCE_DIR})
     endif()
 endif()
 

@@ -4,6 +4,7 @@
 #pragma once
 
 #include <QObject>
+#include <QVariantMap>
 #include <QString>
 #include <QStringList>
 
@@ -33,6 +34,21 @@ public:
     // taskbar-settings, personalize, updates-settings.
     Q_INVOKABLE bool available(const QString& name) const;
     Q_INVOKABLE bool trigger(const QString& name) const;
+    // Vela's Settings at a page (`vela-settings --page`), as Start's search
+    // opens it; false when Settings isn't there.
+    bool openSettingsPage(const QString& page) const;
+    bool hasVelaSettings() const;
+    // Vela Report's window (docs/reporting.md) with these arguments, as an
+    // array: nothing reaches a shell. False when it isn't installed; when its
+    // window can't open (a build without it, no display), reportFailed()
+    // follows instead, without waiting here.
+    Q_INVOKABLE bool openReport(const QStringList& arguments = {});
+    Q_INVOKABLE bool hasReport() const;
+    // A shortcut beside Start's Power button (docs/start-menu.md §7.2), by
+    // its id (startshortcuts.h): {name, icon}, empty when it can't be opened
+    // here (its folder or program missing).
+    Q_INVOKABLE QVariantMap startShortcut(const QString& id) const;
+    Q_INVOKABLE bool openStartShortcut(const QString& id) const;
     // A laptop (a battery that isn't a mouse's or the like).
     Q_INVOKABLE bool isLaptop() const;
 
@@ -48,6 +64,9 @@ public:
     // manager in a terminal, where it's confirmed like in Windows).
     Q_INVOKABLE bool canUninstall(const QString& desktopFile) const;
     Q_INVOKABLE void uninstall(const QString& desktopFile) const;
+
+Q_SIGNALS:
+    void reportFailed();
 
 private:
     QString command(const QString& name) const;

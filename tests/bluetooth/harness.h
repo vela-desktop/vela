@@ -11,7 +11,9 @@
 // class derives from it and calls setUp() and tearDown() from
 // initTestCase() and cleanupTestCase().
 
+#include "children.h"
 #include "fakebluez.h"
+#include "trust.h"
 
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>
@@ -49,6 +51,7 @@ protected:
         qDBusRegisterMetaType<FakeInterfaces>();
         qDBusRegisterMetaType<FakeObjects>();
         for (auto [process, address] : { std::pair { &m_systemBus, &systemAddress }, std::pair { &m_sessionBus, &sessionAddress } }) {
+            endWithThisTest(*process);
             process->start(QStringLiteral("dbus-daemon"), { QStringLiteral("--session"), QStringLiteral("--nofork"), QStringLiteral("--print-address=1") });
             if (!process->waitForStarted() || !process->waitForReadyRead()) {
                 return QStringLiteral("dbus-daemon is needed");
@@ -81,39 +84,22 @@ protected:
         if (started.isEmpty() && !started.wait(5000)) {
             return QStringLiteral("fake BlueZ thread did not start");
         }
-        fake = new FakeBluez;
-        fake->bus = QStringLiteral("fake-bluez");
-        fake->moveToThread(&fakeThread);
-        logind = new FakeLogind;
-        logind->bus = QStringLiteral("fake-logind");
-        logind->moveToThread(&fakeThread);
-        bool ok = false;
-        fake->run([&] {
-            QDBusConnection bluez = QDBusConnection::connectToBus(systemAddress, fake->bus);
-            ok = bluez.registerService(QStringLiteral("org.bluez"))
-                && bluez.registerVirtualObject(QStringLiteral("/"), fake, QDBusConnection::SubPath);
-            QDBusConnection login1 = QDBusConnection::connectToBus(systemAddress, logind->bus);
-            ok = ok && login1.registerService(QStringLiteral("org.freedesktop.login1"))
-                && login1.registerVirtualObject(QStringLiteral("/org/freedesktop/login1"), logind, QDBusConnection::SubPath);
-        });
-        return ok ? QString() : QStringLiteral("the fakes couldn't take their names");
+        return startFakes(fakeThread, systemAddress, fake, logind)
+            ? QString()
+            : QStringLiteral("the fakes couldn't take their names");
     }
 
     void tearDown()
     {
         stopDaemon();
         if (fake && logind && fakeThread.isRunning()) {
-            fake->run([this] {
-                QDBusConnection::disconnectFromBus(fake->bus);
-                QDBusConnection::disconnectFromBus(logind->bus);
-            });
-            QMetaObject::invokeMethod(fake, [this] { delete logind; delete fake; }, Qt::BlockingQueuedConnection);
+            stopFakes(fake, logind);
         } else {
             delete logind;
             delete fake;
+            fake = nullptr;
+            logind = nullptr;
         }
-        fake = nullptr;
-        logind = nullptr;
         if (fakeThread.isRunning()) {
             fakeThread.quit();
             fakeThread.wait();
@@ -153,8 +139,10 @@ protected:
         environment.insert(QStringLiteral("VELA_SYSFS"), home.filePath(QStringLiteral("sys")));
         environment.insert(QStringLiteral("XDG_CONFIG_HOME"), home.filePath(QStringLiteral("config")));
         environment.insert(QStringLiteral("XDG_SESSION_ID"), QStringLiteral("fake"));
+        trustThisTest(environment);
         daemon.setProcessEnvironment(environment);
         daemon.setProcessChannelMode(QProcess::ForwardedErrorChannel);
+        endWithThisTest(daemon);
         daemon.start(QStringLiteral(VELA_BLUETOOTH_DAEMON), {});
         if (!daemon.waitForStarted()) {
             qWarning() << "Could not start Bluetooth daemon:" << daemon.errorString();

@@ -14,6 +14,7 @@
 #include <QHash>
 #include <QProcess>
 #include <QStandardPaths>
+#include <QTimer>
 #include <QUrl>
 #include <QtDebug>
 
@@ -236,6 +237,149 @@ bool SystemActions::trigger(const QString& name) const
 {
     const QString cmd = command(name);
     return !cmd.isEmpty() && spawn(cmd);
+}
+
+bool SystemActions::openSettingsPage(const QString& page) const
+{
+    const QString program = velaSettings();
+    if (program.isEmpty()) {
+        return false;
+    }
+    qInfo("vela-shell: opening Settings at %s", qPrintable(page));
+    return vela::process::startDetached(program, { QStringLiteral("--page"), page }, QDir::homePath());
+}
+
+bool SystemActions::hasVelaSettings() const
+{
+    return !velaSettings().isEmpty();
+}
+
+bool SystemActions::openReport(const QStringList& arguments)
+{
+    const QString program = velaTool(QStringLiteral("vela-report"), QStringLiteral("report"));
+    if (program.isEmpty()) {
+        return false;
+    }
+    QStringList window = arguments;
+    if (!window.contains(QLatin1String("--gui"))) {
+        window.prepend(QStringLiteral("--gui"));
+    }
+    // The launcher starts even where its window can't (no helper, no
+    // display) and only says so on stderr: ask it first, in the background.
+    auto* probe = new vela::process::ExternalProcess(this);
+    probe->setProgram(program);
+    probe->setArguments({ QStringLiteral("--gui"), QStringLiteral("--probe") });
+    probe->setWorkingDirectory(QDir::homePath());
+    probe->setStandardOutputFile(QProcess::nullDevice());
+    probe->setStandardErrorFile(QProcess::nullDevice());
+    const auto failed = [this, probe] {
+        probe->deleteLater();
+        qWarning("vela-shell: Vela Report can't open its window");
+        Q_EMIT reportFailed();
+    };
+    connect(probe, &QProcess::finished, this, [probe, program, window, failed](int code, QProcess::ExitStatus status) {
+        if (status != QProcess::NormalExit || code != 0) {
+            failed();
+            return;
+        }
+        probe->deleteLater();
+        qInfo("vela-shell: opening Vela Report");
+        if (!vela::process::startDetached(program, window, QDir::homePath())) {
+            failed();
+        }
+    });
+    connect(probe, &QProcess::errorOccurred, this, [failed](QProcess::ProcessError error) {
+        if (error == QProcess::FailedToStart) {
+            failed();
+        }
+    });
+    // Its own probe has 10 s; a launcher stuck past that is killed (finished).
+    QTimer::singleShot(20000, probe, [probe] { probe->kill(); });
+    probe->start();
+    return true;
+}
+
+bool SystemActions::hasReport() const
+{
+    return !velaTool(QStringLiteral("vela-report"), QStringLiteral("report")).isEmpty();
+}
+
+namespace {
+
+// A folder's shortcut: the xdg user directory, if it is there.
+QString shortcutFolder(const QString& id)
+{
+    static const QHash<QString, QStandardPaths::StandardLocation> locations {
+        { QStringLiteral("documents"), QStandardPaths::DocumentsLocation },
+        { QStringLiteral("downloads"), QStandardPaths::DownloadLocation },
+        { QStringLiteral("pictures"), QStandardPaths::PicturesLocation },
+        { QStringLiteral("music"), QStandardPaths::MusicLocation },
+        { QStringLiteral("videos"), QStandardPaths::MoviesLocation },
+        { QStringLiteral("home"), QStandardPaths::HomeLocation },
+    };
+    QString folder;
+    if (const auto it = locations.constFind(id); it != locations.cend()) {
+        folder = QStandardPaths::writableLocation(*it);
+        // A user directory set to the home folder isn't one of its own.
+        if (id != QLatin1String("home") && QDir(folder) == QDir::home()) {
+            return {};
+        }
+    } else if (id == QLatin1String("trash")) {
+        folder = QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + QStringLiteral("/Trash/files");
+        QDir().mkpath(folder); // an empty Recycle Bin still opens
+    }
+    return QFileInfo(folder).isDir() ? folder : QString();
+}
+
+} // namespace
+
+QVariantMap SystemActions::startShortcut(const QString& id) const
+{
+    struct Known {
+        const char* id;
+        const char* name;
+        const char* icon;
+    };
+    static const Known known[] = {
+        { "settings", QT_TRANSLATE_NOOP("StartShortcuts", "Settings"), "preferences-system" },
+        { "files", QT_TRANSLATE_NOOP("StartShortcuts", "Files"), "system-file-manager" },
+        { "documents", QT_TRANSLATE_NOOP("StartShortcuts", "Documents"), "folder-documents" },
+        { "downloads", QT_TRANSLATE_NOOP("StartShortcuts", "Downloads"), "folder-download" },
+        { "pictures", QT_TRANSLATE_NOOP("StartShortcuts", "Pictures"), "folder-pictures" },
+        { "music", QT_TRANSLATE_NOOP("StartShortcuts", "Music"), "folder-music" },
+        { "videos", QT_TRANSLATE_NOOP("StartShortcuts", "Videos"), "folder-videos" },
+        { "home", QT_TRANSLATE_NOOP("StartShortcuts", "Home folder"), "user-home" },
+        { "trash", QT_TRANSLATE_NOOP("StartShortcuts", "Recycle Bin"), "user-trash" },
+    };
+    for (const Known& k : known) {
+        if (id != QLatin1String(k.id)) {
+            continue;
+        }
+        const bool there = id == QLatin1String("settings") ? available(QStringLiteral("settings"))
+            : id == QLatin1String("files")                 ? !velaFilesExecutable().isEmpty()
+                                                           : !shortcutFolder(id).isEmpty();
+        if (!there) {
+            return {};
+        }
+        return { { QStringLiteral("name"), QCoreApplication::translate("StartShortcuts", k.name) },
+            { QStringLiteral("icon"), QString::fromLatin1(k.icon) } };
+    }
+    return {};
+}
+
+bool SystemActions::openStartShortcut(const QString& id) const
+{
+    if (id == QLatin1String("settings") || id == QLatin1String("files")) {
+        return trigger(id);
+    }
+    const QString folder = shortcutFolder(id);
+    if (folder.isEmpty()) {
+        return false;
+    }
+    // In Vela Files, else in the default file manager.
+    const QString files = velaFilesExecutable();
+    return files.isEmpty() ? vela::process::startDetached(QStringLiteral("xdg-open"), { folder })
+                           : vela::process::startDetached(files, { folder }, QDir::homePath());
 }
 
 bool SystemActions::isLaptop() const

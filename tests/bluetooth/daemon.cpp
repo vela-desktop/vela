@@ -8,7 +8,9 @@
 // binary runs on two private buses, a fake /dev/rfkill and a fake /sys;
 // this test is the UI the test build trusts.
 
+#include "children.h"
 #include "fakebluez.h"
+#include "trust.h"
 
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>
@@ -296,6 +298,10 @@ class BluetoothDaemon : public QObject, protected QDBusContext {
         return indexes;
     }
 
+    // The last OperationChanged so far, empty before the first: QTRY_*
+    // reads it before the signal may have arrived (slow under Valgrind).
+    Operation lastOperation() const { return operations.isEmpty() ? Operation {} : operations.last(); }
+
     bool startDaemon(const QMap<QString, QString>& extra = {}, bool keepLog = false)
     {
         // The last test's signals may still be queued here (blocking calls
@@ -321,11 +327,13 @@ class BluetoothDaemon : public QObject, protected QDBusContext {
         if (restartWindowMs > 0) {
             environment.insert(QStringLiteral("VELA_BT_RESTART_WINDOW_MS"), QString::number(restartWindowMs));
         }
+        trustThisTest(environment);
         for (auto it = extra.begin(); it != extra.end(); ++it) {
             environment.insert(it.key(), it.value());
         }
         daemon.setProcessEnvironment(environment);
         daemon.setProcessChannelMode(keepLog ? QProcess::SeparateChannels : QProcess::ForwardedErrorChannel);
+        endWithThisTest(daemon);
         daemon.start(QStringLiteral(VELA_BLUETOOTH_DAEMON), {});
         if (!daemon.waitForStarted()) {
             return false;
@@ -370,21 +378,7 @@ class BluetoothDaemon : public QObject, protected QDBusContext {
         fake->run([this] {
             fake->calls.clear();
             fake->writes.clear();
-            fake->forgetAgents();
-            for (const QString& path : fake->devices.keys()) {
-                fake->removeDevice(path);
-            }
-            for (const QString& name : fake->adapters.keys()) {
-                fake->removeAdapter(name);
-            }
-            fake->addAdapter(hci0, { QStringLiteral("AA:AA:AA:AA:AA:00"), QStringLiteral("vela-pc") });
-            FakeBluez::Device mouseDevice;
-            mouseDevice.adapter = hci0;
-            mouseDevice.address = mouseAddress;
-            mouseDevice.alias = QStringLiteral("Mouse");
-            mouseDevice.icon = QStringLiteral("input-mouse");
-            mouseDevice.rssi = -50;
-            mouse = fake->addDevice(mouseDevice);
+            fake->resetToMouse(mouse);
             FakeBluez::Device headsetDevice;
             headsetDevice.adapter = hci0;
             headsetDevice.address = headsetAddress;
@@ -502,6 +496,7 @@ private slots:
         qDBusRegisterMetaType<FakeObjects>();
         qDBusRegisterMetaType<DeviceMap>();
         for (auto [bus, address] : { std::pair { &systemBus, &systemAddress }, std::pair { &sessionBus, &sessionAddress } }) {
+            endWithThisTest(*bus);
             bus->start(QStringLiteral("dbus-daemon"), { QStringLiteral("--session"), QStringLiteral("--nofork"), QStringLiteral("--print-address=1") });
             QVERIFY2(bus->waitForStarted() && bus->waitForReadyRead(), "dbus-daemon is needed");
             *address = QString::fromUtf8(bus->readAllStandardOutput().trimmed());
@@ -535,31 +530,12 @@ private slots:
         QVERIFY(QDir().mkpath(home.filePath(QStringLiteral("config"))));
 
         fakeThread.start();
-        fake = new FakeBluez;
-        fake->bus = QStringLiteral("fake-bluez");
-        fake->moveToThread(&fakeThread);
-        logind = new FakeLogind;
-        logind->bus = QStringLiteral("fake-logind");
-        logind->moveToThread(&fakeThread);
-        bool ok = false;
-        fake->run([&] {
-            QDBusConnection bluez = QDBusConnection::connectToBus(systemAddress, fake->bus);
-            ok = bluez.registerService(QStringLiteral("org.bluez"))
-                && bluez.registerVirtualObject(QStringLiteral("/"), fake, QDBusConnection::SubPath);
-            QDBusConnection login1 = QDBusConnection::connectToBus(systemAddress, logind->bus);
-            ok = ok && login1.registerService(QStringLiteral("org.freedesktop.login1"))
-                && login1.registerVirtualObject(QStringLiteral("/org/freedesktop/login1"), logind, QDBusConnection::SubPath);
-        });
-        QVERIFY(ok);
+        QVERIFY(startFakes(fakeThread, systemAddress, fake, logind));
     }
 
     void cleanupTestCase()
     {
-        fake->run([this] {
-            QDBusConnection::disconnectFromBus(fake->bus);
-            QDBusConnection::disconnectFromBus(logind->bus);
-        });
-        QMetaObject::invokeMethod(fake, [this] { delete logind; delete fake; }, Qt::BlockingQueuedConnection);
+        stopFakes(fake, logind);
         fakeThread.quit();
         fakeThread.wait();
         QDBusConnection::disconnectFromBus(QStringLiteral("client"));
@@ -808,6 +784,7 @@ private slots:
     {
         QProcess second;
         second.setProcessEnvironment(daemon.processEnvironment());
+        endWithThisTest(second);
         second.start(QStringLiteral(VELA_BLUETOOTH_DAEMON), {});
         QVERIFY(second.waitForFinished(5000));
         QCOMPARE(second.exitCode(), 2);
@@ -880,8 +857,8 @@ private slots:
         const QVariantMap entry = devices().value(mouse);
         QVERIFY(entry.value(QStringLiteral("connected")).toBool());
         QCOMPARE(entry.value(QStringLiteral("error")).toString(), QStringLiteral("not-trusted"));
-        QTRY_COMPARE(operations.last().state, QStringLiteral("done"));
-        QCOMPARE(operations.last().error, QStringLiteral("not-trusted"));
+        QTRY_COMPARE(lastOperation().state, QStringLiteral("done"));
+        QCOMPARE(lastOperation().error, QStringLiteral("not-trusted"));
     }
 
     void addThatCannotConnectStaysPaired()
@@ -905,8 +882,8 @@ private slots:
         QDBusPendingCall add = start(QStringLiteral("Add"), { object(mouse), false });
         QCOMPARE(errorOf(add), QStringLiteral("org.vela.Bluetooth.Error.Failed"));
         QCOMPARE(add.error().message(), QStringLiteral("Pairing was refused on the device."));
-        QTRY_COMPARE(operations.last().state, QStringLiteral("failed"));
-        QCOMPARE(operations.last().error, QStringLiteral("rejected"));
+        QTRY_COMPARE(lastOperation().state, QStringLiteral("failed"));
+        QCOMPARE(lastOperation().error, QStringLiteral("rejected"));
         QCOMPARE(devices().value(mouse).value(QStringLiteral("error")).toString(), QStringLiteral("rejected"));
     }
 
@@ -957,7 +934,7 @@ private slots:
         QTRY_VERIFY(fakeCalls().contains(QStringLiteral("Pair ") + mouse));
         fake->run([this] { fake->setPowered(hci0, false); });
         QCOMPARE(errorOf(add), QStringLiteral("org.vela.Bluetooth.Error.Failed"));
-        QTRY_COMPARE(operations.last().error, QStringLiteral("adapter-off"));
+        QTRY_COMPARE(lastOperation().error, QStringLiteral("adapter-off"));
         // While off, an Add fails at once.
         QCOMPARE(errorOf(start(QStringLiteral("Add"), { object(keyboard), false })), QStringLiteral("org.vela.Bluetooth.Error.Failed"));
         QVERIFY(!fakeCalls().contains(QStringLiteral("Pair ") + keyboard));
@@ -981,9 +958,9 @@ private slots:
         QCOMPARE(errorOf(call(QStringLiteral("Cancel"), { object(mouse) })), QString());
         QCOMPARE(errorOf(add), QStringLiteral("org.vela.Bluetooth.Error.Cancelled"));
         QTRY_VERIFY(fakeCalls().contains(QStringLiteral("CancelPairing ") + mouse));
-        QTRY_COMPARE(operations.last().state, QStringLiteral("cancelled"));
+        QTRY_COMPARE(lastOperation().state, QStringLiteral("cancelled"));
         // The user's own Cancel gives no message.
-        QVERIFY(operations.last().error.isEmpty());
+        QVERIFY(lastOperation().error.isEmpty());
         QVERIFY(!devices().value(mouse).contains(QStringLiteral("error")));
     }
 
@@ -1243,8 +1220,8 @@ private slots:
         QCOMPARE(answer(question.id, QStringLiteral("reject")), QString());
         QCOMPARE(errorOf(add), QStringLiteral("org.vela.Bluetooth.Error.Cancelled"));
         QTRY_VERIFY(agentLog().contains(QStringLiteral("RequestConfirmation ") + mouse + QStringLiteral(" -> org.bluez.Error.Rejected")));
-        QTRY_COMPARE(operations.last().state, QStringLiteral("cancelled"));
-        QVERIFY(operations.last().error.isEmpty());
+        QTRY_COMPARE(lastOperation().state, QStringLiteral("cancelled"));
+        QVERIFY(lastOperation().error.isEmpty());
         QTRY_COMPARE(closedReason(question.id), QStringLiteral("answered"));
         QVERIFY(!devices().value(mouse).value(QStringLiteral("paired")).toBool());
         QVERIFY(!devices().value(mouse).contains(QStringLiteral("error")));
@@ -1331,7 +1308,8 @@ private slots:
         const Asked question = nextQuestion(0);
         QCOMPARE(question.kind(), QStringLiteral("show-pin"));
         const QString pin = question.details.value(QStringLiteral("pin")).toString();
-        QVERIFY2(pin.size() == 6 && pin.toUInt() <= 999999 && pin.count(QRegularExpression(QStringLiteral("[0-9]"))) == 6, qPrintable(pin));
+        static const QRegularExpression digit(QStringLiteral("[0-9]"));
+        QVERIFY2(pin.size() == 6 && pin.toUInt() <= 999999 && pin.count(digit) == 6, qPrintable(pin));
         QCOMPARE(errorOf(add), QString());
         // The PIN BlueZ got is the one shown.
         QVERIFY(agentLog().contains(QStringLiteral("RequestPinCode ") + keyboard + QStringLiteral(" -> ") + pin));
