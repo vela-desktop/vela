@@ -36,6 +36,13 @@
 #include "vela-bench-corpus-content.h"
 
 struct CorpusState {
+    CorpusState(const QString &caseId, const QJsonObject &description, int family)
+        : caseId(caseId)
+        , description(description)
+        , family(family)
+    {
+    }
+
     const QString &caseId;
     const QJsonObject &description;
     int family;
