@@ -315,6 +315,9 @@ class ControlledConditions(unittest.TestCase):
     def test_only_native_setconfig_rejection_after_identity_validation_permits_restart(self):
         from unittest.mock import Mock
         marker = {"schema": 1, "event": "output-configuration-failed", "stage": "kscreen-set-config"}
+        saved = plasma()
+        fresh = plasma()
+        fresh[0]["x"] = 0
         cases = ((marker, 1, None, True), ({}, 1, None, False),
                  (dict(marker, stage="get-config"), 1, None, False),
                  (marker, 2, None, False), (marker, None, 8, False))
@@ -323,18 +326,45 @@ class ControlledConditions(unittest.TestCase):
                 def run(argv, **kwargs):
                     if "--apply" in argv:
                         raise HostOperationError(argv, code, json.dumps(failure), "driver rejected", timeout=timeout)
-                    return SimpleNamespace(stdout="1\n" if argv == ["fgconsole"] else encoded(plasma()))
+                    return SimpleNamespace(stdout="1\n" if argv == ["fgconsole"] else encoded(fresh))
                 host = SimpleNamespace(run=Mock(side_effect=run))
                 with patch("vela_bench.conditions.greeter_environment", return_value={"uid": 957, "gid": 957, "vt": 1, "environment": {}}), \
                         patch("vela_bench.conditions.output_identities", return_value={"DP-1": "original"}), \
                         patch("vela_bench.conditions.set_brightness"), patch("vela_bench.conditions.set_power"):
-                    result = restore_conditions(host, Layout(), {"outputs": plasma(), "output_identities": {"DP-1": "original"},
+                    result = restore_conditions(host, Layout(), {"outputs": saved, "output_identities": {"DP-1": "original"},
                         "brightness": {"value": 25}, "power_profile": "balanced"}, lambda: [])
                 self.assertEqual(result["status"], "failed")
                 self.assertEqual(result["output_restart_eligible"], eligible)
                 self.assertEqual(result["output_failed_operation"]["stderr"], "driver rejected")
-                self.assertEqual(result["outputs_requested"], plasma())
-                self.assertEqual(result["outputs_before"], plasma())
+                self.assertEqual(result["outputs_requested"], saved)
+                self.assertEqual(result["outputs_before"], fresh)
+
+    def test_restore_verifies_matching_layout_without_reapplying_duplicate_mode(self):
+        from unittest.mock import Mock
+        saved, fresh = plasma(), plasma()
+        fresh[0]["modes"] = [dict(saved[0]["modes"][0], id=mode_id) for mode_id in ("159", "161")]
+        fresh[0]["current_mode_id"] = "161"
+        reads = iter((encoded(fresh), encoded(saved)))
+
+        def run(argv, **kwargs):
+            if "--apply" in argv:
+                self.fail("An unchanged physical layout must not reach KScreen SetConfig")
+            if argv[0] == "chvt":
+                return SimpleNamespace(stdout="")
+            return SimpleNamespace(stdout="1\n" if argv == ["fgconsole"] else next(reads))
+
+        host = SimpleNamespace(run=Mock(side_effect=run))
+        identities = {"DP-1": "original", "HDMI-A-1": "original-hdmi"}
+        with patch("vela_bench.conditions.greeter_environment", return_value={"uid": 957, "gid": 957, "vt": 1, "environment": {}}), \
+                patch("vela_bench.conditions.output_identities", return_value=identities), \
+                patch("vela_bench.conditions.set_brightness"), patch("vela_bench.conditions.set_power"):
+            result = restore_conditions(host, Layout(), {"outputs": saved, "output_identities": identities,
+                                       "brightness": {"value": 25}, "power_profile": "balanced"}, lambda: [])
+        self.assertEqual(result["status"], "passed")
+        self.assertIs(result["output_apply_needed"], False)
+        self.assertEqual(result["outputs_before"], fresh)
+        self.assertEqual(result["outputs_after"], saved)
+        self.assertEqual(sum("--outputs" in call.args[0] for call in host.run.call_args_list), 2)
 
     def test_only_exhausted_output_announcement_permits_query_restart(self):
         for error, eligible in ((OutputsUnavailable('announcement deadline'), True),
@@ -354,17 +384,27 @@ class ControlledConditions(unittest.TestCase):
         from unittest.mock import Mock
         for changed in (False, True):
             with self.subTest(changed=changed):
-                host = SimpleNamespace(run=Mock(side_effect=lambda argv, **kwargs: SimpleNamespace(
-                    stdout="1\n" if argv == ["fgconsole"] else encoded(plasma()))))
+                saved, fresh = plasma(), plasma()
+                fresh[0]["x"] = 0
+                reads = iter((encoded(fresh), encoded(saved)))
+
+                def run(argv, **kwargs):
+                    if argv[0] == "chvt" or "--apply" in argv:
+                        return SimpleNamespace(stdout="")
+                    return SimpleNamespace(stdout="1\n" if argv == ["fgconsole"] else next(reads))
+
+                host = SimpleNamespace(run=Mock(side_effect=run))
                 with patch("vela_bench.conditions.greeter_environment", return_value={"uid": 957, "gid": 957, "vt": 1, "environment": {}}), \
                         patch("vela_bench.conditions.output_identities", side_effect=[{"DP-1": "original"},
                             {"DP-1": "replacement" if changed else "original"}]), \
                         patch("vela_bench.conditions.set_brightness"), patch("vela_bench.conditions.set_power"):
-                    result = restore_conditions(host, Layout(), {"outputs": plasma(), "output_identities": {"DP-1": "original"},
+                    result = restore_conditions(host, Layout(), {"outputs": saved, "output_identities": {"DP-1": "original"},
                         "brightness": {"value": 25}, "power_profile": "balanced"}, lambda: [])
                 self.assertEqual(result["status"], "failed" if changed else "passed")
+                self.assertIs(result["output_apply_needed"], True)
                 self.assertFalse(result.get("output_restart_eligible"))
-                self.assertEqual(result["outputs_after"], plasma())
+                self.assertEqual(result["outputs_after"], saved)
+                self.assertEqual(sum("--apply" in call.args[0] for call in host.run.call_args_list), 1)
 
     def test_read_only_probe_refuses_inactive_greeter_without_switching_vt(self):
         from unittest.mock import Mock

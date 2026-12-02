@@ -534,8 +534,16 @@ def restore_conditions(host, layout, snapshot, get_sessions):
                 restored["current_mode_id"] = modes[0]["id"]
             wanted.append(restored)
         result["outputs_requested"] = wanted
-        output_stage = "apply"
-        host.run(greeter_command(greeter, display_command(layout, "plasma", wanted)), timeout=8)
+        # A restarted greeter may already have the saved layout. Backend mode
+        # IDs can differ even when the physical mode is the same.
+        try:
+            compare_outputs(fresh, wanted, priorities=True)
+        except BenchError:
+            result["output_apply_needed"] = True
+            output_stage = "apply"
+            host.run(greeter_command(greeter, display_command(layout, "plasma", wanted)), timeout=8)
+        else:
+            result["output_apply_needed"] = False
         output_stage = "read-back"
         actual = normalized_outputs(host.run(greeter_command(greeter, display_command(layout, "plasma")), timeout=8).stdout, "plasma")
         result["outputs_after"] = actual

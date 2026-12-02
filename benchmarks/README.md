@@ -484,11 +484,12 @@ updates change fingerprints and require a new campaign.
 
 If a previous run reports `restoration: failed`, update the installed launcher
 and tools, then run `sudo scripts/vela-bench recover` from the TTY before starting
-a new campaign. Do not start a personal desktop during recovery. A native
-KScreen configuration rejection or an exhausted active-VT output-announcement
-deadline can trigger one recorded greeter restart;
-the original monitor identities, modes, layout, brightness and power profile
-must still pass verification. Both attempts and full bounded operation errors
+a new campaign. Do not start a personal desktop during recovery. If the greeter
+already has the saved physical layout, recovery verifies it with a second read
+and skips the KScreen write. A native KScreen configuration rejection or an
+exhausted active-VT output-announcement deadline can trigger one recorded greeter
+restart. The original monitor identities, modes, layout, brightness and power
+profile must still pass verification. Both attempts and full bounded operation errors
 are exported in `conditions-recovery.json`. This is a recovery measure, not a
 fix for the underlying KWin/amdgpu RA24 format incompatibility; another rejection
 still stops the campaign.
