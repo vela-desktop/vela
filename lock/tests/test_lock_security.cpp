@@ -5,6 +5,7 @@
 // worker lifecycle (pam_auth.h), and double-buffered SHM swapchain (shm_pool.h).
 // Pure C++20: runs without Qt, a Wayland server, or system PAM.
 
+#include "../coredump.h"
 #include "../pam_auth.h"
 #include "../secret.h"
 #include "../shm_pool.h"
@@ -24,6 +25,9 @@
 namespace {
 
 using vela::lock::Authenticator;
+using vela::lock::CoreDumpOps;
+using vela::lock::enforceNoDumps;
+using vela::lock::excludeSecretsFromCoreDumps;
 using vela::lock::freePamResponses;
 using vela::lock::pamConversation;
 using vela::lock::pamConversationWithAllocator;
@@ -440,6 +444,80 @@ void testShmPool()
     gFakeShm = nullptr;
 }
 
+struct FakeCoreDumpState {
+    bool failLimit = false;
+    bool failOpen = false;
+    bool failWrite = false;
+    bool failClose = false;
+    bool failUndumpable = false;
+    int openFds = 0;
+    int undumpableCalls = 0;
+    std::string written;
+};
+
+FakeCoreDumpState* gFakeDump = nullptr;
+
+CoreDumpOps fakeCoreDumpOps()
+{
+    CoreDumpOps ops;
+    ops.disableCoreLimit = [] { return gFakeDump->failLimit ? -1 : 0; };
+    ops.openFilter = [] {
+        if (gFakeDump->failOpen) {
+            return -1;
+        }
+        ++gFakeDump->openFds;
+        return 7;
+    };
+    ops.writeFilter = [](int, const char* data, size_t size) -> ssize_t {
+        if (gFakeDump->failWrite) {
+            return -1;
+        }
+        gFakeDump->written.append(data, size);
+        return ssize_t(size);
+    };
+    ops.closeFilter = [](int) {
+        --gFakeDump->openFds;
+        return gFakeDump->failClose ? -1 : 0;
+    };
+    ops.makeUndumpable = [] {
+        ++gFakeDump->undumpableCalls;
+        return gFakeDump->failUndumpable ? -1 : 0;
+    };
+    return ops;
+}
+
+void testCoreDumps()
+{
+    FakeCoreDumpState fake;
+    gFakeDump = &fake;
+    const CoreDumpOps ops = fakeCoreDumpOps();
+
+    const bool excluded = excludeSecretsFromCoreDumps(ops);
+    check(excluded && fake.written == "0" && fake.openFds == 0, "limit and empty filter both set");
+    check(enforceNoDumps(excluded, ops) && fake.undumpableCalls == 0,
+        "stays dumpable (its /proc readable) when both protections hold");
+
+    // Each protection failing on its own: no dump at all instead, never a
+    // locker that carries on with only half of them.
+    for (int failure = 0; failure < 4; ++failure) {
+        fake = {};
+        fake.failLimit = failure == 0;
+        fake.failOpen = failure == 1;
+        fake.failWrite = failure == 2;
+        fake.failClose = failure == 3;
+        const bool partial = excludeSecretsFromCoreDumps(ops);
+        check(!partial && fake.openFds == 0, "reports a failed protection and closes the filter");
+        check(enforceNoDumps(partial, ops) && fake.undumpableCalls == 1,
+            "falls back to no dumps at all when a protection fails");
+    }
+
+    fake = {};
+    fake.failOpen = true;
+    fake.failUndumpable = true;
+    check(!enforceNoDumps(excludeSecretsFromCoreDumps(ops), ops), "refuses to lock when even the fallback fails");
+    gFakeDump = nullptr;
+}
+
 } // namespace
 
 int main()
@@ -450,6 +528,7 @@ int main()
         testPamConversation();
         testAuthenticatorLifecycle();
         testShmPool();
+        testCoreDumps();
     } catch (const std::exception& error) {
         std::cerr << "lock security: unexpected exception: " << error.what() << "\n";
         return 1;

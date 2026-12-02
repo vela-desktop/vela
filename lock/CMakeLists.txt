@@ -29,7 +29,7 @@ foreach(xml
     list(APPEND LOCK_PROTOCOL_SOURCES ${header} ${code})
 endforeach()
 
-qt_add_executable(vela-lock main.cpp drawing.h look.h secret.h pam_auth.h shm_pool.h ${LOCK_PROTOCOL_SOURCES})
+qt_add_executable(vela-lock main.cpp coredump.h drawing.h look.h secret.h pam_auth.h shm_pool.h ${LOCK_PROTOCOL_SOURCES})
 # The shell's default wallpaper.
 qt_add_resources(vela-lock "images"
     PREFIX "/vela"

@@ -21,6 +21,7 @@
 #include "viewporter-client-protocol.h"
 
 #include "clockformat.h"
+#include "coredump.h"
 #include "defaults.h"
 #include "drawing.h"
 #include "language.h"
@@ -42,10 +43,8 @@
 #include <QSvgRenderer>
 #include <QTimer>
 
-#include <fcntl.h>
 #include <pwd.h>
 #include <sys/mman.h>
-#include <sys/resource.h>
 #include <unistd.h>
 #include <wayland-client.h>
 #include <xkbcommon/xkbcommon.h>
@@ -674,36 +673,12 @@ void onGlobalRemove(void* data, wl_registry*, uint32_t name)
 }
 const wl_registry_listener registryListener { onGlobal, onGlobalRemove };
 
-// Keeps an in-memory password out of core dumps without PR_SET_DUMPABLE=0
-// (which would stop the compositor from checking our /proc/<pid>/root for
-// ext-session-lock-v1). RLIMIT_CORE=0 stops dumps written to a file, but the
-// kernel ignores it when core_pattern pipes to a handler (fs/coredump.c), so
-// the dump filter also leaves out every anonymous and file-backed mapping:
-// heap and stacks hold the input buffer, the worker's copy and PAM's own
-// copies, and a dump keeps only registers and notes.
-void excludeSecretsFromCoreDumps()
-{
-    const rlimit noCore { 0, 0 };
-    if (setrlimit(RLIMIT_CORE, &noCore) != 0) {
-        fprintf(stderr, "vela-lock: cannot disable core dumps: %s\n", strerror(errno));
-    }
-    // open() without O_CREAT: the proc file always exists, nothing is created.
-    const int filter = open("/proc/self/coredump_filter", O_WRONLY | O_CLOEXEC);
-    bool filtered = filter >= 0 && write(filter, "0", 1) == 1;
-    if (filter >= 0 && close(filter) != 0) {
-        filtered = false;
-    }
-    if (!filtered) {
-        fprintf(stderr, "vela-lock: cannot set the core dump filter: %s\n", strerror(errno));
-    }
-}
-
 } // namespace
 
 int main(int argc, char* argv[])
 {
     vela::install_new_handler("vela-lock");
-    excludeSecretsFromCoreDumps();
+    const bool dumpsExcluded = vela::lock::excludeSecretsFromCoreDumps();
 
     // Qt only for fonts and images: no Qt window.
     qputenv("QT_QPA_PLATFORM", "offscreen");
@@ -741,6 +716,11 @@ int main(int argc, char* argv[])
     wl_display_roundtrip(session.display);
     if (!session.compositor || !session.shm || !session.lockManager) {
         fprintf(stderr, "vela-lock: the compositor doesn't offer ext-session-lock-v1\n");
+        return 1;
+    }
+    // The compositor has checked this connection: if the dump protections
+    // failed, dumps can now be disabled entirely. No password exists yet.
+    if (!vela::lock::enforceNoDumps(dumpsExcluded)) {
         return 1;
     }
 
