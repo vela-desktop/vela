@@ -37,7 +37,8 @@ int main(void)
         const double target = (double[]) { 1, 5, 150, 1000 }[i];
         struct Clock clock = { 0 };
         struct GpuCalibration result;
-        assert(gpu_calibrate(target, 50, measure, &clock, &result));
+        const bool calibrated = gpu_calibrate(target, 50, measure, &clock, &result);
+        assert(calibrated);
         assert(clock.calls > 5 && clock.calls <= 64);
         assert(clock.unchanged >= 3);
         assert(clock.work_ms >= fmin(500., 10. * target));
@@ -47,14 +48,18 @@ int main(void)
     for (int mode = 1; mode <= 7; ++mode) {
         struct Clock clock = { .mode = mode };
         struct GpuCalibration result;
-        assert(!gpu_calibrate(150, 50, measure, &clock, &result));
+        const bool calibrated = gpu_calibrate(150, 50, measure, &clock, &result);
+        assert(!calibrated);
         assert(clock.calls <= 64);
     }
     struct Clock clock = { 0 };
     struct GpuCalibration result;
-    assert(!gpu_calibrate(NAN, 50, measure, &clock, &result));
-    assert(!gpu_calibrate(0, 50, measure, &clock, &result));
-    assert(!gpu_calibrate(150, 0, measure, &clock, &result));
+    const bool nanTargetCalibrated = gpu_calibrate(NAN, 50, measure, &clock, &result);
+    assert(!nanTargetCalibrated);
+    const bool zeroTargetCalibrated = gpu_calibrate(0, 50, measure, &clock, &result);
+    assert(!zeroTargetCalibrated);
+    const bool zeroInitialCalibrated = gpu_calibrate(150, 0, measure, &clock, &result);
+    assert(!zeroInitialCalibrated);
     assert(clock.calls == 0);
     return 0;
 }

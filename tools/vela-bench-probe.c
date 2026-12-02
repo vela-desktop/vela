@@ -386,7 +386,7 @@ int main(int argc, char **argv)
     }
     printf("{\"event\":\"probe\",\"schema\":1,\"method\":\"%s\","
            "\"scope\":\"%s\",\"display_protocol\":\"wayland\",\"window_protocol\":\"xdg-shell\","
-           "\"buffer_backend\":\"wl_shm\",\"buffer_width\":%u,\"buffer_height\":%u,\"frames\":%u,\"delay_requested_"
+           "\"buffer_backend\":\"wl_shm\",\"buffer_width\":%d,\"buffer_height\":%d,\"frames\":%u,\"delay_requested_"
            "ms\":%u}\n",
         inputRequested ? "wayland-input-presentation-v1" : "wayland-presentation-v1",
         inputRequested ? "software-input-to-reported-presentation" : "diagnostic-client-only", WIDTH, HEIGHT, requested,
