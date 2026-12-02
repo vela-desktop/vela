@@ -131,6 +131,12 @@ struct LockSession {
     QString message;
     qint64 lastInputMs = 0;
     bool unlocked = false;
+    // The compositor sent `locked`: from then on only unlock_and_destroy may
+    // end the lock object (a plain destroy is a protocol error).
+    bool locked = false;
+    // The compositor sent `finished` and we answered it: the reply must reach
+    // it before we disconnect.
+    bool finishedAnswered = false;
 
     bool capsLock = false;
     // The Caps Lock display (docs/keyboard.md §8.3): the first modifiers event
@@ -161,7 +167,15 @@ struct LockSession {
         password.clear();
         screens.clear();
         if (lock) {
-            ext_session_lock_v1_destroy(lock);
+            if (locked) {
+                // Leaving without the user's password (a local error): never
+                // unlock, and never send destroy (a protocol error once
+                // locked). Disconnecting keeps the session locked, as the
+                // protocol requires for a client that goes away.
+                wl_proxy_destroy(reinterpret_cast<wl_proxy*>(lock));
+            } else {
+                ext_session_lock_v1_destroy(lock);
+            }
             lock = nullptr;
         }
         releaseKeyboard();
@@ -211,6 +225,13 @@ struct LockSession {
             xkb = nullptr;
         }
         if (display) {
+            // Requests sent last (the reply to `finished`, the destructors
+            // above) must reach the compositor before the socket closes.
+            if (finishedAnswered) {
+                wl_display_roundtrip(display);
+            } else {
+                wl_display_flush(display);
+            }
             wl_display_disconnect(display);
             display = nullptr;
         }
@@ -336,7 +357,12 @@ void LockSession::draw(Screen& screen)
         wp_viewport_set_destination(screen.viewport, screen.width, screen.height);
     }
     wl_surface_attach(screen.surface, slot->buffer, 0, 0);
-    wl_surface_damage_buffer(screen.surface, 0, 0, w, h);
+    if (wl_surface_get_version(screen.surface) >= WL_SURFACE_DAMAGE_BUFFER_SINCE_VERSION) {
+        wl_surface_damage_buffer(screen.surface, 0, 0, w, h);
+    } else {
+        // wl_surface before version 4: damage in surface coordinates, all of it.
+        wl_surface_damage(screen.surface, 0, 0, INT32_MAX, INT32_MAX);
+    }
     wl_surface_commit(screen.surface);
 }
 
@@ -568,13 +594,31 @@ void LockSession::createLockSurface(Screen& screen)
     ext_session_lock_surface_v1_add_listener(screen.lockSurface, &lockSurfaceListener, &screen);
 }
 
-void onLocked(void*, ext_session_lock_v1*) { }
+void onLocked(void* data, ext_session_lock_v1*)
+{
+    static_cast<LockSession*>(data)->locked = true;
+}
 void onFinished(void* data, ext_session_lock_v1*)
 {
     auto* session = static_cast<LockSession*>(data);
-    // The compositor didn't give us the lock (another program already has it).
-    if (!session->unlocked) {
+    if (session->unlocked || !session->lock) {
+        return;
+    }
+    // The compositor is done with this lock object and asks for the
+    // destructor that matches what it told us: unlock_and_destroy if it had
+    // sent `locked` (it unlocks, or lets another client take over: its
+    // policy, not our decision), destroy if the lock was never granted.
+    session->finishedAnswered = true;
+    if (session->locked) {
+        fprintf(stderr, "vela-lock: the compositor ended the lock\n");
+        ext_session_lock_v1_unlock_and_destroy(session->lock);
+        session->lock = nullptr;
+        QGuiApplication::quit();
+    } else {
+        // The compositor didn't give us the lock (another program already has it).
         fprintf(stderr, "vela-lock: the compositor refused the lock\n");
+        ext_session_lock_v1_destroy(session->lock);
+        session->lock = nullptr;
         QGuiApplication::exit(1);
     }
 }
@@ -681,6 +725,13 @@ int main(int argc, char* argv[])
         session.createLockSurface(*screen);
     }
     wl_display_roundtrip(session.display);
+    // `finished` usually comes right away (another locker holds the lock):
+    // QGuiApplication::exit() does nothing before the loop runs, so leave here.
+    if (session.finishedAnswered) {
+        const bool ended = session.locked;
+        session.cleanup();
+        return ended ? 0 : 1;
+    }
 
     // Wayland events inside Qt's loop.
     QSocketNotifier notifier(wl_display_get_fd(session.display), QSocketNotifier::Read);

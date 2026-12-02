@@ -10,6 +10,7 @@ the pixels of the surface they change against the same surface before.
 
 import os
 import resource
+import subprocess
 import tempfile
 import time
 import unittest
@@ -462,6 +463,19 @@ class LockClock(unittest.TestCase):
                 if "memfd:vela-lock" in target:
                     memfds.append(target)
             self.assertEqual(memfds, [], f"unexpected leaked memfd descriptors: {memfds}")
+
+    def test_a_second_lock_screen_is_refused_and_exits(self):
+        # The compositor answers a second locker with `finished` before
+        # `locked`: vela-lock destroys its lock object and leaves at once
+        # (exit 1), and the first lock holds.
+        with Session(size="1280x720@60", env={"VELA_LOCK": LOCK}) as vela:
+            vela.command("lock")
+            vela.wait_for(lambda s: s["locked"], what="locked")
+            second = subprocess.run([LOCK], env=vela.client_env, stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.PIPE, text=True, timeout=10 * TIME_SCALE)
+            self.assertEqual(second.returncode, 1, second.stderr)
+            self.assertIn("refused the lock", second.stderr)
+            self.assertTrue(vela.state()["locked"])
 
 
 if __name__ == "__main__":
