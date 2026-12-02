@@ -12,8 +12,8 @@
 // (fractional-scale-v1 + viewporter). Qt is used only for fonts and images
 // ("offscreen" platform); the Wayland connection is ours. The password is
 // held in a fixed, explicit_bzero-wiped buffer and checked with PAM (the
-// "vela-lock" service, or "login" if not installed) in a separate thread: a
-// failure makes you wait a few seconds.
+// "vela-lock" service, or "login" if not installed) on a managed, joinable
+// worker thread: a failure makes you wait a few seconds.
 
 #include "alloc/new_handler.h"
 #include "ext-session-lock-v1-client-protocol.h"
@@ -25,6 +25,7 @@
 #include "clockformat.h"
 #include "defaults.h"
 #include "language.h"
+#include "pam_auth.h"
 #include "secret.h"
 #include "velaconf.h"
 
@@ -45,7 +46,6 @@
 #include <QSvgRenderer>
 #include <QTimer>
 
-#include <security/pam_appl.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
 #include <unistd.h>
@@ -58,7 +58,6 @@
 #include <cstring>
 #include <memory>
 #include <string>
-#include <thread>
 #include <vector>
 
 namespace {
@@ -232,54 +231,8 @@ void redrawAll()
 
 // ----------------------------------------------------------------- PAM --
 
-int pamConversation(int count, const pam_message** messages, pam_response** responses, void* data)
-{
-    const auto* secret = static_cast<const vela::lock::SecretBuffer*>(data);
-    auto* replies = static_cast<pam_response*>(calloc(size_t(count), sizeof(pam_response)));
-    if (!replies) {
-        return PAM_BUF_ERR;
-    }
-    for (int i = 0; i < count; ++i) {
-        if (messages[i]->msg_style == PAM_PROMPT_ECHO_OFF || messages[i]->msg_style == PAM_PROMPT_ECHO_ON) {
-            replies[i].resp = strdup(secret->c_str());
-        }
-    }
-    *responses = replies;
-    return PAM_SUCCESS;
-}
-
-// In PAM's thread; the result goes back to the main thread.
-void authenticate(vela::lock::SecretBuffer secret)
-{
-    const char* service = access("/etc/pam.d/vela-lock", F_OK) == 0 ? "vela-lock" : "login";
-    const pam_conv conversation { pamConversation, &secret };
-    pam_handle_t* handle = nullptr;
-    const std::string user = userName.toStdString();
-    bool ok = pam_start(service, user.c_str(), &conversation, &handle) == PAM_SUCCESS
-        && pam_authenticate(handle, 0) == PAM_SUCCESS;
-    if (handle) {
-        if (ok) {
-            pam_setcred(handle, PAM_REFRESH_CRED);
-        }
-        pam_end(handle, ok ? PAM_SUCCESS : PAM_AUTH_ERR);
-    }
-    secret.clear();
-    QMetaObject::invokeMethod(
-        qApp,
-        [ok] {
-            if (ok) {
-                unlocked = true;
-                ext_session_lock_v1_unlock_and_destroy(lock);
-                wl_display_roundtrip(display);
-                QGuiApplication::quit();
-                return;
-            }
-            mode = Mode::Login;
-            message = QCoreApplication::translate("Lock", "The password is incorrect. Try again.");
-            redrawAll();
-        },
-        Qt::QueuedConnection);
-}
+// Stopped (and joined) at the end of main(), before Wayland goes away.
+vela::lock::Authenticator authenticator;
 
 void submit()
 {
@@ -290,7 +243,31 @@ void submit()
     message.clear();
     vela::lock::SecretBuffer secret = password.take();
     redrawAll();
-    std::thread(authenticate, std::move(secret)).detach();
+
+    // In PAM's thread; the result goes back to the main thread.
+    const bool started = authenticator.start(userName.toStdString(), std::move(secret), [](bool ok) {
+        QMetaObject::invokeMethod(
+            qApp,
+            [ok] {
+                if (ok) {
+                    unlocked = true;
+                    ext_session_lock_v1_unlock_and_destroy(lock);
+                    wl_display_roundtrip(display);
+                    QGuiApplication::quit();
+                    return;
+                }
+                mode = Mode::Login;
+                message = QCoreApplication::translate("Lock", "The password is incorrect. Try again.");
+                redrawAll();
+            },
+            Qt::QueuedConnection);
+    });
+    if (!started) {
+        fprintf(stderr, "vela-lock: failed to start PAM authentication\n");
+        mode = Mode::Login;
+        message = QCoreApplication::translate("Lock", "The password is incorrect. Try again.");
+        redrawAll();
+    }
 }
 
 // ------------------------------------------------------------- input --
@@ -650,6 +627,8 @@ int main(int argc, char* argv[])
     });
 
     const int result = app.exec();
+    // No PAM callback may run once Wayland is gone.
+    authenticator.shutdown();
     wl_display_disconnect(display);
     return unlocked ? 0 : result;
 }
