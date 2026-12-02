@@ -932,6 +932,17 @@ class ReportingTests(unittest.TestCase):
         self.assertNotIn("log_session", self.report.context)
         self.assertNotIn("logs/resource-history.jsonl", self.report.artifacts)
 
+    def test_resource_history_keeps_the_process_state(self):
+        source = self.home / "stall.log"
+        source.write_text("vela-supervise: resources pid=123 elapsed_s=2 fds=100 sync_file=75 dmabuf=3 eventfd=4 "
+                          "sockets=5 nofile=1024 rss_kib=2048 state=T\n"
+                          "vela-supervise: resources pid=123 elapsed_s=4 fds=100 sync_file=75 nofile=1024\n")
+        Collector(self.report).collect(["logs"], {"log_path": str(source)}, {})
+        samples = [json.loads(line) for line in self.report.preview("logs/resource-history.jsonl").splitlines()]
+        self.assertEqual(samples[0]["state"], "T")
+        self.assertEqual(samples[0]["rss_kib"], 2048)
+        self.assertNotIn("state", samples[1])
+
     def test_resource_history_survives_interleaved_wlroots_log_prefix(self):
         source = self.home / "flood.log"
         source.write_text("[00:00:12.000] [ERROR] vela-supervise: resources "
