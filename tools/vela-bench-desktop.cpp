@@ -221,10 +221,12 @@ static KScreen::ConfigPtr config()
 static QJsonObject outputs(const KScreen::ConfigPtr &config)
 {
     QJsonArray rows;
-    for (const auto &output : config->outputs()) {
+    const auto configOutputs = config->outputs();
+    for (const auto &output : configOutputs) {
         if (!output->isConnected()) continue;
         QJsonArray modes;
-        for (const auto &mode : output->modes()) {
+        const auto outputModes = output->modes();
+        for (const auto &mode : outputModes) {
             modes.append(QJsonObject { { "id", mode->id() }, { "width", mode->size().width() },
                 { "height", mode->size().height() }, { "refresh_mhz", qRound(mode->refreshRate() * 1000) },
                 { "preferred", output->preferredModes().contains(mode->id()) } });
@@ -245,17 +247,19 @@ static void apply(const KScreen::ConfigPtr &config, const QByteArray &raw)
     int enabled = 0;
     int lastPriority = 0;
     QSet<QString> connectors;
-    for (const auto &value : document.array()) {
+    const auto requestedOutputs = document.array();
+    for (const auto &value : requestedOutputs) {
         const auto wanted = value.toObject();
         const QString name = wanted["name"].toString();
         if (name.isEmpty() || connectors.contains(name)) fail("duplicate or empty configured connector");
         connectors.insert(name);
         if (wanted["enabled"].toBool()) lastPriority = qMax(lastPriority, wanted["priority"].toInt());
     }
-    for (const auto &value : document.array()) {
+    const auto configOutputs = config->outputs();
+    for (const auto &value : requestedOutputs) {
         const auto wanted = value.toObject();
         KScreen::OutputPtr output;
-        for (const auto &candidate : config->outputs()) {
+        for (const auto &candidate : configOutputs) {
             if (candidate->name() == wanted["name"].toString() && candidate->isConnected()) output = candidate;
         }
         if (!output) fail("configured connector is not connected");
@@ -270,7 +274,8 @@ static void apply(const KScreen::ConfigPtr &config, const QByteArray &raw)
         // Resolve the physical mode again inside this very apply operation;
         // even a query immediately before this process can have different IDs.
         QJsonObject physicalMode;
-        for (const auto &row : wanted["modes"].toArray()) {
+        const auto requestedModes = wanted["modes"].toArray();
+        for (const auto &row : requestedModes) {
             const auto mode = row.toObject();
             if (mode["id"].toString() == wanted["current_mode_id"].toString()) {
                 if (!physicalMode.isEmpty()) fail("ambiguous configured mode");
@@ -281,7 +286,8 @@ static void apply(const KScreen::ConfigPtr &config, const QByteArray &raw)
             || physicalMode["refresh_mhz"].toInt() <= 0)
             fail("invalid configured physical mode");
         QString modeId;
-        for (const auto &mode : output->modes()) {
+        const auto outputModes = output->modes();
+        for (const auto &mode : outputModes) {
             if (mode->size() == QSize(physicalMode["width"].toInt(), physicalMode["height"].toInt())
                 && qRound(mode->refreshRate() * 1000) == physicalMode["refresh_mhz"].toInt()) {
                 modeId = mode->id();
@@ -399,9 +405,10 @@ static QJsonObject workspaceState(const QString &target)
             "org.kde.KWin", "/VirtualDesktopManager", "org.freedesktop.DBus.Properties", "GetAll");
         message << QString("org.kde.KWin.VirtualDesktopManager");
         const auto reply = QDBusConnection::sessionBus().call(message, QDBus::Block, 3000);
-        if (reply.type() == QDBusMessage::ErrorMessage || reply.arguments().size() != 1)
+        const auto arguments = reply.arguments();
+        if (reply.type() == QDBusMessage::ErrorMessage || arguments.size() != 1)
             fail("KWin workspace properties unavailable");
-        const QVariantMap map = qdbus_cast<QVariantMap>(reply.arguments()[0]);
+        const QVariantMap map = qdbus_cast<QVariantMap>(arguments[0]);
         current = map.value("current").toString();
         const QDBusArgument desks = qvariant_cast<QDBusArgument>(map.value("desktops"));
         desks.beginArray();
@@ -434,7 +441,7 @@ static void workspace(const QString &target, const QString &operation)
             velaCommand("workspace new\n", false);
             bool created = false;
             for (int attempt = 0; attempt < 60; ++attempt) {
-                if (workspaceState(target)["count"].toInt() == 2) {
+                if (workspaceState(target).value("count").toInt() == 2) {
                     created = true;
                     break;
                 }

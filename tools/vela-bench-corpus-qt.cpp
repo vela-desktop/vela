@@ -35,12 +35,15 @@
 #endif
 #include "vela-bench-corpus-content.h"
 
-static QString caseId;
-static int family;
-static QJsonObject description;
-static QByteArray previous;
-static unsigned sequence;
-static xcb_connection_t *connection;
+struct CorpusState {
+    const QString &caseId;
+    const QJsonObject &description;
+    int family;
+    QByteArray previous {};
+    unsigned sequence = 0;
+    xcb_connection_t *connection = nullptr;
+};
+
 static quint64 now()
 {
     timespec t;
@@ -91,11 +94,11 @@ static QJsonObject describe()
 #endif
     return value;
 }
-static QJsonObject metadata(QWidget *window, int w, int h)
+static QJsonObject metadata(const CorpusState &state, QWidget *window, int w, int h)
 {
-    QJsonObject value = description;
+    QJsonObject value = state.description;
     value["event"] = "corpus-state";
-    value["case"] = caseId;
+    value["case"] = state.caseId;
     value["uid"] = qint64(getuid());
     value["pid"] = qint64(getpid());
     value["backend"] = QGuiApplication::platformName();
@@ -107,7 +110,7 @@ static QJsonObject metadata(QWidget *window, int w, int h)
     value["maximized"] = window->isMaximized();
     value["reported_scale"] = window->devicePixelRatioF();
     value["font_actual_family"] = QFontInfo(window->font()).family();
-    if (connection) {
+    if (auto *connection = state.connection) {
         const xcb_setup_t *setup = xcb_get_setup(connection);
         xcb_screen_t *screen = xcb_setup_roots_iterator(setup).data;
         auto *root = xcb_get_geometry_reply(connection, xcb_get_geometry(connection, screen->root), nullptr);
@@ -125,19 +128,20 @@ static QJsonObject metadata(QWidget *window, int w, int h)
     }
     return value;
 }
-static void publish(QJsonObject value)
+static void publish(CorpusState &state, QJsonObject value)
 {
     QByteArray identity = QJsonDocument(value).toJson(QJsonDocument::Compact);
-    if (identity == previous) return;
-    previous = identity;
-    value["sequence"] = qint64(++sequence);
+    if (identity == state.previous) return;
+    state.previous = identity;
+    value["sequence"] = qint64(++state.sequence);
     value["monotonic_ns"] = QString::number(now());
     output(value);
 }
 #ifndef CORPUS_WEB
 class Corpus : public QWidget {
 public:
-    Corpus()
+    explicit Corpus(CorpusState &state)
+        : m_state(state)
     {
         setAutoFillBackground(true);
         resize(CORPUS_WIDTH, CORPUS_HEIGHT);
@@ -175,13 +179,16 @@ public:
         painter.setRenderHint(QPainter::Antialiasing, false);
         for (int corner = 0; corner < 4; ++corner) {
             unsigned char rgb[3];
-            corpus_color(family, corner, rgb);
+            corpus_color(m_state.family, corner, rgb);
             painter.fillRect((corner % 2) ? width() - 24 : 8, (corner / 2) ? height() - 24 : 8, 16, 16,
                 QColor(rgb[0], rgb[1], rgb[2]));
         }
         painter.end();
-        publish(metadata(this, width(), height()));
+        publish(m_state, metadata(m_state, this, width(), height()));
     }
+
+private:
+    CorpusState &m_state;
 };
 #else
 class LocalRequests : public QWebEngineUrlRequestInterceptor {
@@ -200,7 +207,7 @@ static bool sandboxAvailable()
     int status = 0;
     return child > 0 && waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0;
 }
-static QString html()
+static QString html(int family)
 {
     QString page = QStringLiteral(
         "<!doctype html><meta charset=utf-8><meta http-equiv=Content-Security-Policy content=\"default-src 'none'; "
@@ -234,16 +241,17 @@ static QString html()
 #endif
 int main(int argc, char **argv)
 {
-    description = describe();
+    const auto description = describe();
     if (argc == 2 && QByteArray(argv[1]) == "--describe") {
         output(description);
         return 0;
     }
     if (getuid() == 0 || geteuid() == 0 || argc != 3 || QByteArray(argv[1]) != "--case") return 1;
-    caseId = QString::fromUtf8(argv[2]);
+    const QString caseId = QString::fromUtf8(argv[2]);
     if (!description["cases"].toArray().contains(caseId)) return 1;
-    family = caseId == "qt-wayland" ? 0 : caseId == "gtk-wayland" ? 1 : caseId == "browser-wayland" ? 2 : 3;
-    auto unsupported = [](const char *reason) {
+    const int family = caseId == "qt-wayland" ? 0 : caseId == "gtk-wayland" ? 1 : caseId == "browser-wayland" ? 2 : 3;
+    CorpusState state { caseId, description, family };
+    auto unsupported = [&caseId](const char *reason) {
         output(QJsonObject {
             { "event", "corpus-unsupported" }, { "schema", 1 }, { "case", caseId }, { "reason", reason } });
         return 77;
@@ -252,8 +260,8 @@ int main(int argc, char **argv)
         return unsupported("fixed-font-unavailable");
     if (caseId == "qt-xwayland") {
         if (qEnvironmentVariableIsEmpty("DISPLAY")) return unsupported("x11-display-unavailable");
-        connection = xcb_connect(nullptr, nullptr);
-        if (xcb_connection_has_error(connection)) return unsupported("x11-display-unreachable");
+        state.connection = xcb_connect(nullptr, nullptr);
+        if (xcb_connection_has_error(state.connection)) return unsupported("x11-display-unreachable");
     }
 #ifdef CORPUS_WEB
     if (!qEnvironmentVariableIsEmpty("QTWEBENGINE_DISABLE_SANDBOX")
@@ -287,26 +295,26 @@ int main(int argc, char **argv)
             [&](const QVariant &result) {
                 auto dom = QJsonDocument::fromJson(result.toString().toUtf8()).object();
                 if (!dom["ready"].toBool()) return;
-                auto value = metadata(&window, dom["width"].toInt(), dom["height"].toInt());
+                auto value = metadata(state, &window, dom["width"].toInt(), dom["height"].toInt());
                 value["dom"] = dom;
                 value["sandbox"] = "enabled";
                 value["page_requests"] = "inline-local-only";
-                publish(value);
+                publish(state, value);
             });
     });
     timer.start(100);
-    window.setHtml(html(), QUrl("qrc:/vela-corpus/index.html"));
+    window.setHtml(html(state.family), QUrl("qrc:/vela-corpus/index.html"));
 #else
-    Corpus window;
+    Corpus window(state);
     QTimer timer;
-    QObject::connect(
-        &timer, &QTimer::timeout, &window, [&] { publish(metadata(&window, window.width(), window.height())); });
+    QObject::connect(&timer, &QTimer::timeout, &window,
+        [&] { publish(state, metadata(state, &window, window.width(), window.height())); });
     timer.start(100);
 #endif
     window.setWindowTitle("Vela toolkit corpus — " + caseId);
     window.show();
     QTimer::singleShot(55000, &app, &QCoreApplication::quit);
     const int result = app.exec();
-    if (connection) xcb_disconnect(connection);
+    if (state.connection) xcb_disconnect(state.connection);
     return result;
 }
