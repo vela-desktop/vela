@@ -612,10 +612,15 @@ each uncached capture cost about three missed vblanks on the tested AMD GPU.
 `tests/functional/test_resources.py` runs both GPU and CPU synchronization
 under a 1024-descriptor limit, renders 1200 frames after warm-up, and checks
 the compositor's actual FD and sync_file counts for bounded growth. Its
-supervisor test stops the compositor with SIGSTOP and verifies that resource
-records continue in the session log before resuming it. The CPU-only tests
+supervisor tests stop the compositor with SIGSTOP to verify that resource
+records continue in the session log before resuming it, check that an idle
+session stays quiet without high-frequency wakeups, and confirm that buffered
+samples flush chronologically on a crash and, followed by a fresh `state=T`
+sample, when a stopped compositor does not answer SIGTERM or SIGINT within the
+one-second grace. The CPU-only tests
 also check interrupted fence waits, closing ownership, 2048 wait/close cycles,
-driver policy and read-only process sampling. Hosted CI cannot establish
+driver policy, adaptive monitor gating/ring flushing, the record format and
+read-only process sampling. Hosted CI cannot establish
 NVIDIA driver correctness; the GPU scenarios must also run on affected hardware.
 
 Reporter fixtures cover complete logs above the former 2 MiB cap, preserving

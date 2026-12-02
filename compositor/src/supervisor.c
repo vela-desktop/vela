@@ -14,28 +14,30 @@
 // If the screen was locked, the new compositor starts locked (black, and
 // vela-lock): a crash must never reveal the desktop. The lock state lives in a
 // sealed shared page (lock_state.h) that the compositor keeps up to date and
-// every restarted compositor reads, together with the lock marker file. If the compositor crashes
-// three times in a minute, the supervisor gives up and the session ends (back
-// to the login screen).
+// every restarted compositor reads, together with the lock marker file. If the
+// compositor crashes three times in a minute, the supervisor gives up and the
+// session ends (back to the login screen).
 //
 // The supervisor adopts the apps started in the session (subreaper): when the
 // session ends it closes those left, which would otherwise hang waiting for a
 // compositor that never comes back.
 
 #include "supervisor.h"
-#include "supervisor_children.h"
-#include "error_screen.h"
 #include "diagnostics.h"
+#include "error_screen.h"
 #include "incident.h"
 #include "lock_state.h"
 #include "path_security.h"
 #include "supervisor_child.h"
+#include "supervisor_children.h"
+#include "supervisor_monitor.h"
 
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
 #include <signal.h>
 #include <stdarg.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -48,27 +50,25 @@
 #include <time.h>
 #include <unistd.h>
 
-#define MAX_CRASHES 3 // within CRASH_WINDOW seconds: then give up
-#define CRASH_WINDOW 60.0
+#define MAX_CRASHES 3 // within CRASH_WINDOW_NS: then give up
+#define CRASH_WINDOW_NS (INT64_C(60) * VELA_MONITOR_NS_PER_SEC)
+#define NS_PER_MS INT64_C(1000000)
+// After the end of the session is requested, how long the compositor gets to
+// exit before the supervisor writes what it knows: a hung compositor may never
+// exit, and systemd's SIGKILL would take the unlogged samples with it.
+#define STOP_GRACE_NS (INT64_C(1) * VELA_MONITOR_NS_PER_SEC)
 
-// The only two pieces of global state: the signal handlers touch them.
-static volatile sig_atomic_t stop_requested;
-static volatile pid_t child_pid;
-
-static void on_terminate(int signal)
-{
-    stop_requested = 1;
-    if (child_pid > 0) {
-        kill(child_pid, signal);
-    }
-}
-
-// The supervisor is not a compositor. In particular SIGUSR1 requests a
-// renderer redraw, not a session shutdown. Use a handler (not SIG_IGN): the
-// forked child must regain SIG_DFL at exec before Wayland registers signalfd.
-static void on_compositor_redraw(int signal)
+// No-op handler (never SIG_IGN): blocked SIGCHLD is reliably queued for
+// sigtimedwait, and caught handlers reset to SIG_DFL across execv before
+// Wayland registers its own signalfd for SIGUSR1.
+static void on_noop_signal(int signal)
 {
     (void)signal;
+}
+
+static bool is_termination_signal(int signal)
+{
+    return signal == SIGTERM || signal == SIGINT || signal == SIGHUP;
 }
 
 static void say(const char *format, ...)
@@ -79,6 +79,90 @@ static void say(const char *format, ...)
     vfprintf(stderr, format, args);
     fputc('\n', stderr);
     va_end(args);
+}
+
+static void write_all(int fd, const char *data, size_t length)
+{
+    size_t written = 0;
+    while (written < length) {
+        ssize_t n = write(fd, data + written, length - written);
+        if (n < 0 && errno == EINTR) {
+            continue;
+        }
+        if (n <= 0) {
+            break;
+        }
+        written += (size_t)n;
+    }
+}
+
+static void emit_resource_sample(pid_t pid, const struct vela_resource_sample *sample)
+{
+    // A compact single-write record. No paths, window titles or app names.
+    char line[256];
+    size_t length = vela_resource_sample_format(line, sizeof(line), (long)pid, sample);
+    if (length > 0) {
+        write_all(STDERR_FILENO, line, length);
+    }
+}
+
+static void flush_unemitted_samples(pid_t pid, struct vela_supervisor_monitor *monitor)
+{
+    struct vela_resource_sample pending[VELA_MONITOR_RING_CAPACITY];
+    size_t count = vela_supervisor_monitor_take_unemitted(monitor, pending, VELA_MONITOR_RING_CAPACITY);
+    for (size_t i = 0; i < count; ++i) {
+        emit_resource_sample(pid, &pending[i]);
+    }
+}
+
+static int64_t now_ns(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (int64_t)t.tv_sec * VELA_MONITOR_NS_PER_SEC + (int64_t)t.tv_nsec;
+}
+
+// The compositor did not exit after the end of the session was requested: it
+// may be hung (not necessarily stopped, so no stall records). Write the
+// unlogged trail of the ring and one fresh sample before systemd kills us.
+static void log_unresponsive_stop(pid_t pid, struct vela_supervisor_monitor *monitor)
+{
+    say("the compositor has not exited %lld s after the end of the session was requested",
+        (long long)(STOP_GRACE_NS / VELA_MONITOR_NS_PER_SEC));
+    // The trail first: once a newer sample is emitted, older ones are not.
+    flush_unemitted_samples(pid, monitor);
+    struct vela_process_resources resources;
+    struct vela_resource_sample sample;
+    if (vela_process_resources(pid, &resources)
+        && vela_supervisor_monitor_record(monitor, now_ns(), &resources, &sample)) {
+        emit_resource_sample(pid, &sample);
+    }
+    flush_unemitted_samples(pid, monitor);
+}
+
+static struct timespec timespec_from_ns(int64_t ns)
+{
+    if (ns <= 0) {
+        return (struct timespec) { 0, 0 };
+    }
+    return (struct timespec) {
+        .tv_sec = (time_t)(ns / VELA_MONITOR_NS_PER_SEC),
+        .tv_nsec = (long)(ns % VELA_MONITOR_NS_PER_SEC),
+    };
+}
+
+static bool pending_termination(const sigset_t *term_mask)
+{
+    const struct timespec zero = { 0, 0 };
+    for (;;) {
+        int sig = sigtimedwait(term_mask, NULL, &zero);
+        if (sig > 0) {
+            return true;
+        }
+        if (errno != EINTR) {
+            return false;
+        }
+    }
 }
 
 // The Wayland socket, like wl_display_add_socket_auto: the first free
@@ -162,7 +246,7 @@ static void reap_all(void)
 
 // End of the session: the adopted apps left are closed (SIGTERM, and after two
 // seconds SIGKILL for those that didn't listen).
-static void close_children(void)
+static void close_children(const sigset_t *chld_mask)
 {
     // No heap allocations: even under severe OOM, session children should
     // receive SIGTERM and (after the grace period) SIGKILL before we exit.
@@ -175,30 +259,33 @@ static void close_children(void)
         return;
     }
     say("closing the remaining apps (%d)", count);
-    for (int round = 0; round < 20; ++round) {
-        usleep(100000);
+    int64_t deadline = now_ns() + INT64_C(2) * VELA_MONITOR_NS_PER_SEC;
+    for (;;) {
         reap_all();
         count = vela_supervisor_children(0);
         if (count <= 0) {
             break;
         }
+        int64_t remaining = deadline - now_ns();
+        if (remaining <= 0) {
+            break;
+        }
+        int64_t step = remaining < INT64_C(100) * NS_PER_MS ? remaining : INT64_C(100) * NS_PER_MS;
+        struct timespec pause = timespec_from_ns(step);
+        (void)sigtimedwait(chld_mask, NULL, &pause);
     }
     if (count < 0) {
         say("could not enumerate remaining session children");
         return;
     }
-    if (count > 0 && vela_supervisor_children(SIGKILL) < 0) {
-        say("could not enumerate session children for SIGKILL");
+    if (count > 0) {
+        if (vela_supervisor_children(SIGKILL) < 0) {
+            say("could not enumerate session children for SIGKILL");
+        }
+        struct timespec grace = timespec_from_ns(INT64_C(100) * NS_PER_MS);
+        (void)sigtimedwait(chld_mask, NULL, &grace);
+        reap_all();
     }
-    usleep(100000);
-    reap_all();
-}
-
-static double now_seconds(void)
-{
-    struct timespec t;
-    clock_gettime(CLOCK_MONOTONIC, &t);
-    return (double)t.tv_sec + (double)t.tv_nsec / 1e9;
 }
 
 bool vela_session_hook_path(char *out, size_t size)
@@ -220,15 +307,18 @@ bool vela_session_hook_path(char *out, size_t size)
 }
 
 // Starts `program` and waits for it to end (without leaving a zombie).
-static void run_and_wait(const char *program, const char *argument)
+static void run_and_wait(const char *program, const char *argument, const sigset_t *child_mask)
 {
     pid_t pid = fork();
     if (pid == 0) {
+        sigprocmask(SIG_SETMASK, child_mask, NULL);
+        signal(SIGUSR1, SIG_DFL);
+        signal(SIGCHLD, SIG_DFL);
         execl(program, program, argument, (char *)NULL);
         _exit(127);
     }
     if (pid > 0) {
-        waitpid(pid, NULL, 0);
+        while (waitpid(pid, NULL, 0) < 0 && errno == EINTR) { }
     }
 }
 
@@ -236,15 +326,38 @@ int vela_supervise(int argc, char **argv)
 {
     // Both processes execute vela-compositor. Give the supervisor its own
     // /proc/<pid>/comm so `pkill -x vela-compositor` never logs out the user.
-    // Keep a defensive SIGUSR1 handler for explicit PID/group signals.
-    struct sigaction redraw = { .sa_handler = on_compositor_redraw };
+    // Keep defensive no-op handlers for SIGUSR1 and SIGCHLD (never SIG_IGN)
+    // and handle signals synchronously via sigtimedwait so the wait loop sleeps
+    // without polling.
+    struct sigaction redraw = { .sa_handler = on_noop_signal };
     sigemptyset(&redraw.sa_mask);
     if (sigaction(SIGUSR1, &redraw, NULL) != 0) {
         say("can't install supervisor SIGUSR1 handler: %s", strerror(errno));
         return 1;
     }
+    struct sigaction child_action = { .sa_handler = on_noop_signal, .sa_flags = SA_NOCLDSTOP };
+    sigemptyset(&child_action.sa_mask);
+    if (sigaction(SIGCHLD, &child_action, NULL) != 0) {
+        say("can't install supervisor SIGCHLD handler: %s", strerror(errno));
+        return 1;
+    }
     if (prctl(PR_SET_NAME, "vela-supervise", 0, 0, 0) != 0) {
         say("can't set supervisor process name: %s", strerror(errno));
+        return 1;
+    }
+
+    sigset_t term_mask, chld_mask, wait_mask, saved_mask;
+    sigemptyset(&term_mask);
+    sigaddset(&term_mask, SIGTERM);
+    sigaddset(&term_mask, SIGINT);
+    sigaddset(&term_mask, SIGHUP);
+    sigemptyset(&chld_mask);
+    sigaddset(&chld_mask, SIGCHLD);
+    wait_mask = term_mask;
+    sigaddset(&wait_mask, SIGCHLD);
+    sigaddset(&wait_mask, SIGUSR1);
+    if (sigprocmask(SIG_BLOCK, &wait_mask, &saved_mask) != 0) {
+        say("can't block supervisor signals: %s", strerror(errno));
         return 1;
     }
 
@@ -261,9 +374,29 @@ int vela_supervise(int argc, char **argv)
         close(runtime_fd);
         return 1;
     }
+    // The compositor: the same program, with the same arguments except
+    // --supervise, plus the shared lock state. Built here, before socket
+    // creation and any fork: the restart child must not allocate.
+    char self[PATH_MAX] = { 0 };
+    if (readlink("/proc/self/exe", self, sizeof(self) - 1) <= 0) {
+        say("can't find my own executable");
+        close(lock_state_fd);
+        close(runtime_fd);
+        return 1;
+    }
+    char lock_state_argument[32];
+    char **arguments = vela_supervisor_arguments(argc, argv, self, lock_state_fd, lock_state_argument,
+        sizeof(lock_state_argument));
+    if (!arguments) {
+        say("can't build the compositor's arguments");
+        close(lock_state_fd);
+        close(runtime_fd);
+        return 1;
+    }
     struct wayland_socket socket = { 0 };
     if (!create_socket(runtime_fd, &socket)) {
         say("can't create the Wayland socket");
+        free(arguments);
         close(lock_state_fd);
         close(runtime_fd);
         return 1;
@@ -273,36 +406,15 @@ int vela_supervise(int argc, char **argv)
     // have left its record: not this session's failure.
     vela_incident_remove_at(runtime_fd, socket.name);
 
-    // The compositor: the same program, with the same arguments except
-    // --supervise, plus the shared lock state. Built here, before any fork:
-    // the restart child must not allocate.
-    char self[PATH_MAX] = { 0 };
-    if (readlink("/proc/self/exe", self, sizeof(self) - 1) <= 0) {
-        say("can't find my own executable");
-        return 1;
-    }
-    char lock_state_argument[32];
-    char **arguments = vela_supervisor_arguments(argc, argv, self, lock_state_fd, lock_state_argument,
-        sizeof(lock_state_argument));
-    if (!arguments) {
-        say("can't build the compositor's arguments");
-        return 1;
-    }
-
     // Apps started in the session (by the shell, with a double fork) stay our
     // children: at the end of the session we know whom to close.
     prctl(PR_SET_CHILD_SUBREAPER, 1);
 
-    struct sigaction action = { .sa_handler = on_terminate };
-    sigemptyset(&action.sa_mask);
-    sigaction(SIGTERM, &action, NULL);
-    sigaction(SIGINT, &action, NULL);
-    sigaction(SIGHUP, &action, NULL);
-
-    double crashes[MAX_CRASHES];
+    int64_t crashes[MAX_CRASHES];
     int crash_count = 0;
     int exit_code = 0;
-    for (bool restarted = false;; restarted = true) {
+    bool stop_requested = pending_termination(&term_mask);
+    for (bool restarted = false; !stop_requested; restarted = true) {
         pid_t pid = fork();
         if (pid < 0) {
             say("fork: %s", strerror(errno));
@@ -310,44 +422,88 @@ int vela_supervise(int argc, char **argv)
             break;
         }
         if (pid == 0) {
-            signal(SIGTERM, SIG_DFL);
-            signal(SIGINT, SIG_DFL);
-            signal(SIGHUP, SIG_DFL);
+            sigprocmask(SIG_SETMASK, &saved_mask, NULL);
+            signal(SIGUSR1, SIG_DFL);
+            signal(SIGCHLD, SIG_DFL);
             if (!vela_supervisor_prepare_child(socket.fd, socket.name, runtime_fd, lock_state_fd, restarted)) {
                 _exit(127);
             }
             execv(self, arguments);
             _exit(127);
         }
-        child_pid = pid;
-        // Adopted apps that end are reaped too: only the compositor matters.
+
+        // Wait synchronously for child exits, termination signals, or the next
+        // adaptive resource sample without periodic polling.
         int status = 0;
-        double started = now_seconds(), next_sample = started;
+        bool compositor_exited = false;
+        int64_t started = now_ns();
+        int64_t next_sample = started;
+        int64_t stop_deadline = 0; // set when a stop request is forwarded
+        struct vela_supervisor_monitor monitor;
+        vela_supervisor_monitor_init(&monitor, started);
         for (;;) {
-            pid_t done = waitpid(-1, &status, WNOHANG);
-            if (done == pid || (done < 0 && errno != EINTR)) {
+            // Reap the compositor and any adopted orphans first.
+            for (;;) {
+                pid_t done = waitpid(-1, &status, WNOHANG);
+                if (done == pid) {
+                    compositor_exited = true;
+                    break;
+                }
+                if (done < 0) {
+                    if (errno == EINTR) {
+                        continue;
+                    }
+                    compositor_exited = true;
+                    break;
+                }
+                if (done == 0) {
+                    break;
+                }
+            }
+            if (compositor_exited) {
                 break;
             }
-            double now = now_seconds();
+
+            int64_t now = now_ns();
+            if (stop_deadline && now >= stop_deadline) {
+                stop_deadline = 0;
+                log_unresponsive_stop(pid, &monitor);
+            }
             if (now >= next_sample) {
                 struct vela_process_resources resources;
                 if (vela_process_resources(pid, &resources)) {
-                    // A compact record. No paths, window titles or app names.
-                    fprintf(stderr, "vela-supervise: resources pid=%ld elapsed_s=%llu fds=%u "
-                        "sync_file=%u dmabuf=%u eventfd=%u sockets=%u nofile=%llu rss_kib=%llu\n",
-                        (long)pid, (unsigned long long)(now - started), resources.fds,
-                        resources.sync_file, resources.dmabuf, resources.eventfd,
-                        resources.sockets, resources.nofile, resources.rss_kib);
+                    struct vela_resource_sample sample;
+                    if (vela_supervisor_monitor_record(&monitor, now, &resources, &sample)) {
+                        emit_resource_sample(pid, &sample);
+                    }
                 }
-                next_sample = now + 2.0;
+                next_sample = now + vela_supervisor_monitor_next_delay_ns(&monitor);
             }
-            if (done <= 0) {
-                struct timespec pause = { .tv_nsec = 100000000 };
-                nanosleep(&pause, NULL);
+
+            int64_t wake = stop_deadline && stop_deadline < next_sample ? stop_deadline : next_sample;
+            int64_t remaining = wake - now_ns();
+            if (remaining <= 0) {
+                continue;
+            }
+            struct timespec timeout = timespec_from_ns(remaining);
+            int sig = sigtimedwait(&wait_mask, NULL, &timeout);
+            if (sig > 0) {
+                if (is_termination_signal(sig)) {
+                    if (!stop_requested) {
+                        stop_deadline = now_ns() + STOP_GRACE_NS;
+                    }
+                    stop_requested = true;
+                    kill(pid, sig);
+                }
+            } else if (errno != EAGAIN && errno != EINTR) {
+                struct timespec fallback = timespec_from_ns(VELA_MONITOR_FAST_NS);
+                nanosleep(&fallback, NULL);
             }
         }
-        child_pid = 0;
 
+        if (!stop_requested && pending_termination(&term_mask)) {
+            stop_requested = true;
+        }
         if (stop_requested) {
             // An unsafe-lock exit may have signalled an older supervisor to
             // prevent restart; preserve the dedicated status on new versions.
@@ -359,6 +515,8 @@ int vela_supervise(int argc, char **argv)
         if (WIFEXITED(status) && WEXITSTATUS(status) == 0) {
             break; // exited by itself: "Sign out" from the menu
         }
+        // Every abnormal exit writes the ring's unlogged trail before its own line.
+        flush_unemitted_samples(pid, &monitor);
         if (WIFEXITED(status) && WEXITSTATUS(status) == VELA_EXIT_UNSUPPORTED_GPU) {
             say("Vulkan 1.4 or required dmabuf support is unavailable; returning to login");
             exit_code = VELA_EXIT_UNSUPPORTED_GPU;
@@ -381,10 +539,10 @@ int vela_supervise(int argc, char **argv)
             snprintf(reason, sizeof(reason), "code %d", WEXITSTATUS(status));
         }
         // Only the crashes of the last minute are kept.
-        double t = now_seconds();
+        int64_t t = now_ns();
         int kept = 0;
         for (int i = 0; i < crash_count; ++i) {
-            if (t - crashes[i] <= CRASH_WINDOW) {
+            if (t - crashes[i] <= CRASH_WINDOW_NS) {
                 crashes[kept++] = crashes[i];
             }
         }
@@ -405,14 +563,14 @@ int vela_supervise(int argc, char **argv)
     }
     free(arguments);
 
-    close_children();
+    close_children(&chld_mask);
 
     // If the compositor couldn't do it (crash), the session is detached from
     // systemd; if it already did, nothing happens.
     char hook[PATH_MAX];
     if (vela_session_hook_path(hook, sizeof(hook))) {
         setenv("WAYLAND_DISPLAY", socket.name, 1);
-        run_and_wait(hook, "stop");
+        run_and_wait(hook, "stop", &saved_mask);
     }
     vela_lock_marker_remove_at(runtime_fd, socket.name);
     vela_incident_remove_at(runtime_fd, socket.name);
