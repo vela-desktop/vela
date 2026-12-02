@@ -9,6 +9,14 @@ find_package(LayerShellQt REQUIRED)
 
 qt_standard_project_setup(REQUIRES 6.5)
 
+# The notification body sanitizer and image-data decoder: Qt Core and Gui
+# only, linked by the shell and by every test that builds notifications.cpp
+# (fuzz/fuzz_notifications.cpp rebuilds it with libFuzzer's flags).
+add_library(vela-notification-parse STATIC src/notification_parse.cpp src/notification_parse.h)
+target_include_directories(vela-notification-parse PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_compile_options(vela-notification-parse PRIVATE -Wall -Wextra)
+target_link_libraries(vela-notification-parse PUBLIC Qt6::Core Qt6::Gui)
+
 qt_add_executable(vela-shell
     src/main.cpp
     src/accessibility.cpp
@@ -68,8 +76,6 @@ qt_add_executable(vela-shell
     src/crashnotices.h
     src/network.cpp
     src/network.h
-    src/notification_parse.cpp
-    src/notification_parse.h
     src/notifications.cpp
     src/upowerbatteries.cpp
     src/upowerbatteries.h
@@ -210,7 +216,7 @@ qt_add_qml_module(vela-shell
     QML_FILES ${VELA_QML_FILES})
 
 target_compile_options(vela-shell PRIVATE -Wall -Wextra)
-target_link_libraries(vela-shell PRIVATE vela-alloc
+target_link_libraries(vela-shell PRIVATE vela-notification-parse vela-alloc
     vela-settings-catalog # Settings' pages (common/src/settingscatalog.h)
     vela-shortcuts # custom shortcuts' file (common/shortcuts/custom.h)
     Qt6::DBus
@@ -297,11 +303,10 @@ if(VELA_BUILD_TOOLS)
     # notifications shown.
     qt_add_executable(vela-battery-notices-test tests/batterynotices.cpp
         src/batteryalerts.cpp src/batteryalerts.h src/batterynotices.cpp src/batterynotices.h
-        src/upowerbatteries.cpp src/upowerbatteries.h src/notification_parse.cpp src/notification_parse.h
-        src/notifications.cpp src/notifications.h)
+        src/upowerbatteries.cpp src/upowerbatteries.h src/notifications.cpp src/notifications.h)
     target_include_directories(vela-battery-notices-test PRIVATE src)
     target_compile_options(vela-battery-notices-test PRIVATE -Wall -Wextra)
-    target_link_libraries(vela-battery-notices-test PRIVATE Qt6::DBus Qt6::Gui Qt6::Quick Qt6::Test)
+    target_link_libraries(vela-battery-notices-test PRIVATE vela-notification-parse Qt6::DBus Qt6::Gui Qt6::Quick Qt6::Test)
     add_test(NAME shell-battery-notices COMMAND vela-battery-notices-test)
     set_tests_properties(shell-battery-notices PROPERTIES TIMEOUT 120 ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
@@ -566,20 +571,21 @@ if(VELA_BUILD_TOOLS)
     # The brightness model against a fake compositor socket (docs/brightness.md §9).
     find_package(Qt6 6.5 REQUIRED COMPONENTS Network)
     # Do not disturb by itself while the screen is shared (docs/screen-sharing.md §7).
-    qt_add_executable(vela-notification-silence-test tests/notification_silence.cpp src/notification_parse.cpp
-        src/notification_parse.h src/notifications.cpp src/notifications.h)
+    qt_add_executable(vela-notification-silence-test tests/notification_silence.cpp src/notifications.cpp
+        src/notifications.h)
     target_include_directories(vela-notification-silence-test PRIVATE ${PROJECT_SOURCE_DIR}/common/tests src)
     target_compile_options(vela-notification-silence-test PRIVATE -Wall -Wextra)
-    target_link_libraries(vela-notification-silence-test PRIVATE Qt6::DBus Qt6::Gui Qt6::Quick Qt6::Test)
+    target_link_libraries(vela-notification-silence-test PRIVATE vela-notification-parse Qt6::DBus Qt6::Gui Qt6::Quick Qt6::Test)
     add_test(NAME shell-notification-silence COMMAND vela-notification-silence-test)
     set_tests_properties(shell-notification-silence PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
     # What a client on the bus can make the shell show and keep.
-    qt_add_executable(vela-notification-limits-test tests/notification_limits.cpp src/notification_parse.cpp
-        src/notification_parse.h src/notifications.cpp src/notifications.h)
+    qt_add_executable(vela-notification-limits-test tests/notification_limits.cpp src/notifications.cpp
+        src/notifications.h)
     target_include_directories(vela-notification-limits-test PRIVATE ${PROJECT_SOURCE_DIR}/common/tests src)
     target_compile_options(vela-notification-limits-test PRIVATE -Wall -Wextra)
-    target_link_libraries(vela-notification-limits-test PRIVATE Qt6::DBus Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Test)
+    target_link_libraries(vela-notification-limits-test PRIVATE vela-notification-parse
+        Qt6::DBus Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Test)
     add_test(NAME shell-notification-limits COMMAND vela-notification-limits-test)
     set_tests_properties(shell-notification-limits PROPERTIES
         ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software")
@@ -587,10 +593,10 @@ if(VELA_BUILD_TOOLS)
     # After a failure Vela recovered from: a report offered once, unlocked
     # (docs/post-crash-notification.md).
     qt_add_executable(vela-crash-notices-test tests/crashnotices.cpp src/crashnotices.cpp src/crashnotices.h
-        src/notification_parse.cpp src/notification_parse.h src/notifications.cpp src/notifications.h)
+        src/notifications.cpp src/notifications.h)
     target_include_directories(vela-crash-notices-test PRIVATE ${PROJECT_SOURCE_DIR}/common/tests src)
     target_compile_options(vela-crash-notices-test PRIVATE -Wall -Wextra)
-    target_link_libraries(vela-crash-notices-test PRIVATE Qt6::DBus Qt6::Gui Qt6::Quick Qt6::Test)
+    target_link_libraries(vela-crash-notices-test PRIVATE vela-notification-parse Qt6::DBus Qt6::Gui Qt6::Quick Qt6::Test)
     add_test(NAME shell-crash-notices COMMAND vela-crash-notices-test)
     set_tests_properties(shell-crash-notices PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
@@ -605,11 +611,11 @@ if(VELA_BUILD_TOOLS)
     set_tests_properties(shell-report-launch PROPERTIES TIMEOUT 60)
 
     # "image-data" from the bus: refused when it doesn't hold its own rows.
-    qt_add_executable(vela-notification-image-test tests/notification_image.cpp src/notification_parse.cpp
-        src/notification_parse.h src/notifications.cpp src/notifications.h)
+    qt_add_executable(vela-notification-image-test tests/notification_image.cpp src/notifications.cpp
+        src/notifications.h)
     target_include_directories(vela-notification-image-test PRIVATE src)
     target_compile_options(vela-notification-image-test PRIVATE -Wall -Wextra)
-    target_link_libraries(vela-notification-image-test PRIVATE Qt6::DBus Qt6::Gui Qt6::Quick Qt6::Test)
+    target_link_libraries(vela-notification-image-test PRIVATE vela-notification-parse Qt6::DBus Qt6::Gui Qt6::Quick Qt6::Test)
     if(DBUS_RUN_SESSION_EXECUTABLE)
         add_test(NAME shell-notification-image COMMAND ${DBUS_RUN_SESSION_EXECUTABLE} -- $<TARGET_FILE:vela-notification-image-test>)
     else()

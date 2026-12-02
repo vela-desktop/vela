@@ -54,7 +54,8 @@ target_compile_options(vela-updates-shell-test PRIVATE -Wall -Wextra)
 target_compile_definitions(vela-updates-shell-test PRIVATE
     VELA_UPDATE_DAEMON="$<TARGET_FILE:vela-update-daemon-testing>"
     VELA_UPDATE_STATE="${PROJECT_SOURCE_DIR}/packaging/vela-update-state")
-target_link_libraries(vela-updates-shell-test PRIVATE vela-updates-client Qt6::DBus Qt6::Quick Qt6::Test)
+target_link_libraries(vela-updates-shell-test PRIVATE vela-notification-parse vela-updates-client
+    Qt6::DBus Qt6::Quick Qt6::Test)
 add_dependencies(vela-updates-shell-test vela-update-daemon-testing)
 add_test(NAME updates-shell COMMAND vela-updates-shell-test)
 set_tests_properties(updates-shell PROPERTIES TIMEOUT 120)
