@@ -9,6 +9,7 @@ the pixels of the surface they change against the same surface before.
 """
 
 import os
+import resource
 import tempfile
 import time
 import unittest
@@ -384,6 +385,83 @@ class LockClock(unittest.TestCase):
         tinted = [c for c in colors if c[2] - c[0] > 20]
         self.assertGreater(len(tinted), len(colors) // 2, f"the time isn't in primary: {colors[:8]}")
         self.assertLessEqual(self.lock_clock(12, size="300x700@60", theme=theme)[0], 300 * 0.9 + 2)
+
+
+    def test_the_lock_screen_reuses_buffers_across_typing_and_scale_change(self):
+        def lock_pid(compositor_pid):
+            try:
+                with open(f"/proc/{compositor_pid}/task/{compositor_pid}/children") as file:
+                    children = file.read().split()
+            except OSError:
+                return None
+            for child in children:
+                try:
+                    with open(f"/proc/{child}/comm") as file:
+                        if file.read().strip() == "vela-lock":
+                            return int(child)
+                except OSError:
+                    continue
+            return None
+
+        def mapped_buffers(pid):
+            """The inodes of the memfd buffers vela-lock keeps mapped."""
+            inodes = set()
+            with open(f"/proc/{pid}/maps") as file:
+                for line in file:
+                    fields = line.split(maxsplit=5)
+                    if len(fields) == 6 and fields[5].startswith("/memfd:vela-lock"):
+                        inodes.add(int(fields[4]))
+            return inodes
+
+        def type_and_settle(*keys):
+            vela.keys(*keys)
+            time.sleep(0.3 * TIME_SCALE)  # the compositor releases what it no longer shows
+
+        with Session(size="1280x720@60", env={"VELA_LOCK": LOCK}) as vela:
+            vela.command("lock")
+            output = vela.wait_for(lambda s: s["locked"], what="locked").output
+            vela.wait_for(lambda _: lock_pid(vela.process.pid) is not None, read_state=False, what="vela-lock process")
+            pid = lock_pid(vela.process.pid)
+            self.assertIsNotNone(pid)
+
+            # Core dumps must be disabled so typed passwords never land on disk.
+            self.assertEqual(resource.prlimit(pid, resource.RLIMIT_CORE), (0, 0))
+
+            # Typing redraws without submitting to PAM. Every frame drawing
+            # into a fresh memfd would leave nothing mapped between frames;
+            # the swapchain keeps the same buffers mapped across them.
+            type_and_settle("space", "a")
+            first = mapped_buffers(pid)
+            self.assertTrue(first, "no buffer stays mapped between frames: each frame allocates its own")
+            type_and_settle("b", "c", "BackSpace", "d", "Escape", "space", "e")
+            typed = mapped_buffers(pid)
+            self.assertTrue(first & typed, f"typing replaced every buffer: {first} then {typed}")
+            self.assertLessEqual(len(typed), 3, f"buffers pile up while typing: {typed}")
+
+            # A scale change resizes the buffers: the old ones are freed once
+            # the compositor releases them, and the new ones are reused again.
+            vela.randr("--output", output["name"], "--scale", "1.5")
+            vela.wait_for(lambda s: abs(s.output["scale"] - 1.5) < 0.01, what="scale updated while locked")
+            type_and_settle("a")
+            scaled = mapped_buffers(pid)
+            type_and_settle("BackSpace", "b", "Escape")
+            scaled_typed = mapped_buffers(pid)
+            self.assertFalse(typed & scaled_typed, f"buffers of the old size stay mapped: {typed & scaled_typed}")
+            self.assertTrue(scaled & scaled_typed, f"typing after the scale change replaced every buffer: "
+                            f"{scaled} then {scaled_typed}")
+            self.assertLessEqual(len(scaled_typed), 3, f"buffers pile up after the scale change: {scaled_typed}")
+
+            self.assertTrue(vela.state()["locked"])
+            self.assertEqual(lock_pid(vela.process.pid), pid, "vela-lock stayed alive without restarting")
+            memfds = []
+            for entry in os.listdir(f"/proc/{pid}/fd"):
+                try:
+                    target = os.readlink(f"/proc/{pid}/fd/{entry}")
+                except OSError:
+                    continue
+                if "memfd:vela-lock" in target:
+                    memfds.append(target)
+            self.assertEqual(memfds, [], f"unexpected leaked memfd descriptors: {memfds}")
 
 
 if __name__ == "__main__":

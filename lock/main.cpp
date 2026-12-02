@@ -8,8 +8,8 @@
 // Like Windows 11: first the big time and date over the wallpaper; a key or a
 // click shows the user and the password.
 //
-// It draws with QPainter into wl_shm buffers, at each output's exact scale
-// (fractional-scale-v1 + viewporter). Qt is used only for fonts and images
+// It draws with QPainter into reused double-buffered wl_shm buffers, at each
+// output's exact scale (fractional-scale-v1 + viewporter). Qt is used only for fonts and images
 // ("offscreen" platform); the Wayland connection is ours. The password is
 // held in a fixed, explicit_bzero-wiped buffer and checked with PAM (the
 // "vela-lock" service, or "login" if not installed) on a managed, joinable
@@ -27,6 +27,7 @@
 #include "language.h"
 #include "pam_auth.h"
 #include "secret.h"
+#include "shm_pool.h"
 #include "velaconf.h"
 
 #include <QCoreApplication>
@@ -78,6 +79,7 @@ struct Screen {
     QImage background; // wallpaper already scaled and darkened, for this size
     QImage backgroundBlurred;
     uint32_t blurredScale120 = 0; // blur radius depends on output scale, not only pixel dimensions
+    vela::lock::ShmPool buffers;
 };
 
 using vela::lock::Mode;
@@ -154,28 +156,21 @@ QImage wallpaperFor(int width, int height)
 
 // ------------------------------------------------------------ drawing --
 
-void onBufferRelease(void*, wl_buffer* buffer)
-{
-    wl_buffer_destroy(buffer);
-}
-const wl_buffer_listener bufferListener { onBufferRelease };
-
 void draw(Screen& screen)
 {
-    if (!screen.configured || screen.width <= 0 || screen.height <= 0) {
+    if (!screen.configured || screen.width <= 0 || screen.height <= 0 || !shm) {
         return;
     }
-    const int w = int((int64_t(screen.width) * screen.scale120 + 60) / 120);
-    const int h = int((int64_t(screen.height) * screen.scale120 + 60) / 120);
-    const int stride = w * 4;
-    const size_t size = size_t(stride) * size_t(h);
-    const int fd = memfd_create("vela-lock", MFD_CLOEXEC);
-    if (fd < 0 || ftruncate(fd, off_t(size)) < 0) {
+    const int64_t scaledW = (int64_t(screen.width) * screen.scale120 + 60) / 120;
+    const int64_t scaledH = (int64_t(screen.height) * screen.scale120 + 60) / 120;
+    if (scaledW <= 0 || scaledH <= 0 || scaledW > INT32_MAX / 4 || scaledH > INT32_MAX) {
         return;
     }
-    void* data = mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
-    if (data == MAP_FAILED) {
-        close(fd);
+    const int w = int(scaledW);
+    const int h = int(scaledH);
+    screen.buffers.setShm(shm);
+    vela::lock::ShmSlot* slot = screen.buffers.acquire(w, h);
+    if (!slot) {
         return;
     }
 
@@ -190,7 +185,7 @@ void draw(Screen& screen)
         screen.blurredScale120 = screen.scale120;
     }
     {
-        QImage image(static_cast<uchar*>(data), w, h, stride, QImage::Format_RGB32);
+        QImage image(static_cast<uchar*>(slot->data), w, h, slot->stride, QImage::Format_RGB32);
         vela::lock::Scene scene;
         scene.mode = mode;
         scene.now = QDateTime::currentDateTime();
@@ -205,18 +200,11 @@ void draw(Screen& screen)
         vela::lock::paint(image, screen.background, screen.backgroundBlurred, QSizeF(screen.width, screen.height),
             screen.scale120, look, scene);
     }
-    munmap(data, size);
-
-    wl_shm_pool* pool = wl_shm_create_pool(shm, fd, int32_t(size));
-    wl_buffer* buffer = wl_shm_pool_create_buffer(pool, 0, w, h, stride, WL_SHM_FORMAT_XRGB8888);
-    wl_buffer_add_listener(buffer, &bufferListener, nullptr);
-    wl_shm_pool_destroy(pool);
-    close(fd);
 
     if (screen.viewport) {
         wp_viewport_set_destination(screen.viewport, screen.width, screen.height);
     }
-    wl_surface_attach(screen.surface, buffer, 0, 0);
+    wl_surface_attach(screen.surface, slot->buffer, 0, 0);
     wl_surface_damage_buffer(screen.surface, 0, 0, w, h);
     wl_surface_commit(screen.surface);
 }
@@ -452,6 +440,7 @@ void createLockSurface(Screen& screen)
 
 void destroyScreen(Screen& screen)
 {
+    screen.buffers.destroyAll();
     if (screen.lockSurface) {
         ext_session_lock_surface_v1_destroy(screen.lockSurface);
     }
@@ -629,6 +618,10 @@ int main(int argc, char* argv[])
     const int result = app.exec();
     // No PAM callback may run once Wayland is gone.
     authenticator.shutdown();
+    // The buffers' wl_buffer proxies must go before the connection does.
+    for (auto& screen : screens) {
+        screen->buffers.destroyAll();
+    }
     wl_display_disconnect(display);
     return unlocked ? 0 : result;
 }

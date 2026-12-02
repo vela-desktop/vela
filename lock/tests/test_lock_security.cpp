@@ -1,20 +1,24 @@
 // SPDX-FileCopyrightText: 2026 Brando Giuffrida
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Unit tests for vela-lock's secret wiping (secret.h) and PAM conversation and
-// worker lifecycle (pam_auth.h).
+// Unit tests for vela-lock's secret wiping (secret.h), PAM conversation and
+// worker lifecycle (pam_auth.h), and double-buffered SHM swapchain (shm_pool.h).
 // Pure C++20: runs without Qt, a Wayland server, or system PAM.
 
 #include "../pam_auth.h"
 #include "../secret.h"
+#include "../shm_pool.h"
 
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
+#include <limits>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace {
 
@@ -23,6 +27,9 @@ using vela::lock::freePamResponses;
 using vela::lock::pamConversation;
 using vela::lock::pamConversationWithAllocator;
 using vela::lock::SecretBuffer;
+using vela::lock::ShmOps;
+using vela::lock::ShmPool;
+using vela::lock::ShmSlot;
 
 int failures = 0;
 
@@ -228,6 +235,126 @@ void testAuthenticatorLifecycle()
     }
 }
 
+struct FakeShmState {
+    int nextFd = 100;
+    int openFds = 0;
+    int createCalls = 0;
+    int destroyedBuffers = 0;
+    int unmappedCount = 0;
+    bool failTruncate = false;
+    bool failMap = false;
+    bool failBuffer = false;
+};
+
+FakeShmState* gFakeShm = nullptr;
+
+ShmOps fakeShmOps()
+{
+    ShmOps ops;
+    ops.createMemfd = [](const char*) -> int {
+        ++gFakeShm->createCalls;
+        ++gFakeShm->openFds;
+        return gFakeShm->nextFd++;
+    };
+    ops.truncateFd = [](int, off_t) -> int { return gFakeShm->failTruncate ? -1 : 0; };
+    ops.closeFd = [](int) -> int {
+        --gFakeShm->openFds;
+        return 0;
+    };
+    ops.mapMemory = [](size_t size, int) -> void* {
+        if (gFakeShm->failMap) {
+            return MAP_FAILED;
+        }
+        return ::mmap(nullptr, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    };
+    ops.unmapMemory = [](void* data, size_t size) -> int {
+        ++gFakeShm->unmappedCount;
+        return ::munmap(data, size);
+    };
+    ops.createBuffer = [](wl_shm*, int, int, int, int, int32_t, ShmSlot* slot) -> wl_buffer* {
+        if (gFakeShm->failBuffer) {
+            return nullptr;
+        }
+        return reinterpret_cast<wl_buffer*>(slot);
+    };
+    ops.destroyBuffer = [](wl_buffer*) { ++gFakeShm->destroyedBuffers; };
+    return ops;
+}
+
+void testShmPool()
+{
+    FakeShmState fake;
+    gFakeShm = &fake;
+    auto* fakeShm = reinterpret_cast<wl_shm*>(0x1234);
+
+    // 1. Double-buffered steady-state reuse and 3rd-frame transient fallback.
+    {
+        ShmPool pool(fakeShm, fakeShmOps());
+        ShmSlot* a = pool.acquire(100, 50);
+        check(a != nullptr && fake.createCalls == 1 && fake.openFds == 0,
+            "first acquire allocates slot 0 and closes memfd");
+        ShmSlot* b = pool.acquire(100, 50);
+        check(b != nullptr && b != a && fake.createCalls == 2 && fake.openFds == 0,
+            "second busy acquire allocates slot 1");
+
+        // Releasing slot 0 makes the next acquire reuse it with zero new allocations.
+        void* aData = a->data;
+        pool.onReleased(a);
+        ShmSlot* aAgain = pool.acquire(100, 50);
+        check(aAgain == a && aAgain->data == aData && fake.createCalls == 2,
+            "reuses released slot without allocating a new memfd/buffer");
+
+        // Both persistent slots are busy: third acquire creates a transient retired slot.
+        ShmSlot* c = pool.acquire(100, 50);
+        check(c != nullptr && c != a && c != b && c->retired && pool.retiredCount() == 1 && fake.createCalls == 3,
+            "allocates transient retired slot when both persistent slots are busy");
+        pool.onReleased(c);
+        check(pool.retiredCount() == 0 && fake.destroyedBuffers == 1 && fake.unmappedCount == 1,
+            "transient retired slot destroys itself immediately on release");
+
+        // Resize while slot 0 is busy and slot 1 is free: slot 0 retires, slot 1 is replaced.
+        pool.onReleased(b);
+        ShmSlot* resized = pool.acquire(200, 100);
+        check(resized != nullptr && resized->width == 200 && resized->height == 100, "allocates resized buffer");
+        check(pool.retiredCount() == 1, "old busy slot moved to retired list on resize");
+        pool.onReleased(aAgain);
+        check(pool.retiredCount() == 0, "old busy slot freed on release after resize");
+    }
+    check(fake.openFds == 0, "no leaked FDs after pool destruction");
+    check(fake.destroyedBuffers == fake.createCalls && fake.unmappedCount == fake.createCalls,
+        "every created buffer and mapping destroyed cleanly on teardown");
+
+    // 2. Failure paths: ftruncate/mmap/buffer creation must never leak FDs or mappings.
+    {
+        fake = FakeShmState {};
+        ShmPool pool(fakeShm, fakeShmOps());
+
+        fake.failTruncate = true;
+        check(pool.acquire(100, 50) == nullptr, "fails cleanly on ftruncate error");
+        check(fake.openFds == 0, "closes memfd when ftruncate fails (no FD leak)");
+
+        fake.failTruncate = false;
+        fake.failMap = true;
+        check(pool.acquire(100, 50) == nullptr, "fails cleanly on mmap error");
+        check(fake.openFds == 0, "closes memfd when mmap fails");
+
+        fake.failMap = false;
+        fake.failBuffer = true;
+        check(pool.acquire(100, 50) == nullptr, "fails cleanly on wl_buffer creation error");
+        check(fake.openFds == 0 && fake.unmappedCount == 1, "unmaps memory and closes memfd when createBuffer fails");
+
+        // Invalid and overflowing dimensions never even call memfd_create.
+        fake.failBuffer = false;
+        const int callsBefore = fake.createCalls;
+        check(pool.acquire(0, 100) == nullptr, "rejects zero width");
+        check(pool.acquire(100, -1) == nullptr, "rejects negative height");
+        check(pool.acquire(std::numeric_limits<int>::max(), 2) == nullptr, "rejects stride overflow");
+        check(pool.acquire(32768, 32768) == nullptr, "rejects int32 shm pool size overflow");
+        check(fake.createCalls == callsBefore, "overflow checks happen before memfd_create");
+    }
+    gFakeShm = nullptr;
+}
+
 } // namespace
 
 int main()
@@ -235,6 +362,7 @@ int main()
     testSecretBuffer();
     testPamConversation();
     testAuthenticatorLifecycle();
+    testShmPool();
     if (failures == 0) {
         std::cout << "lock security: all tests passed\n";
     }
