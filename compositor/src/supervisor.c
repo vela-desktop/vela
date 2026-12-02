@@ -53,6 +53,10 @@
 #define MAX_CRASHES 3 // within CRASH_WINDOW_NS: then give up
 #define CRASH_WINDOW_NS (INT64_C(60) * VELA_MONITOR_NS_PER_SEC)
 #define NS_PER_MS INT64_C(1000000)
+// After the end of the session is requested, how long the compositor gets to
+// exit before the supervisor writes what it knows: a hung compositor may never
+// exit, and systemd's SIGKILL would take the unlogged samples with it.
+#define STOP_GRACE_NS (INT64_C(1) * VELA_MONITOR_NS_PER_SEC)
 
 // No-op handler (never SIG_IGN): blocked SIGCHLD is reliably queued for
 // sigtimedwait, and caught handlers reset to SIG_DFL across execv before
@@ -96,15 +100,9 @@ static void emit_resource_sample(pid_t pid, const struct vela_resource_sample *s
 {
     // A compact single-write record. No paths, window titles or app names.
     char line[256];
-    int length = snprintf(line, sizeof(line),
-        "vela-supervise: resources pid=%ld elapsed_s=%llu fds=%u "
-        "sync_file=%u dmabuf=%u eventfd=%u sockets=%u nofile=%llu rss_kib=%llu\n",
-        (long)pid, (unsigned long long)sample->elapsed_s, sample->resources.fds, sample->resources.sync_file,
-        sample->resources.dmabuf, sample->resources.eventfd, sample->resources.sockets, sample->resources.nofile,
-        sample->resources.rss_kib);
+    size_t length = vela_resource_sample_format(line, sizeof(line), (long)pid, sample);
     if (length > 0) {
-        size_t count = (size_t)length < sizeof(line) ? (size_t)length : sizeof(line) - 1;
-        write_all(STDERR_FILENO, line, count);
+        write_all(STDERR_FILENO, line, length);
     }
 }
 
@@ -122,6 +120,24 @@ static int64_t now_ns(void)
     struct timespec t;
     clock_gettime(CLOCK_MONOTONIC, &t);
     return (int64_t)t.tv_sec * VELA_MONITOR_NS_PER_SEC + (int64_t)t.tv_nsec;
+}
+
+// The compositor did not exit after the end of the session was requested: it
+// may be hung (not necessarily stopped, so no stall records). Write the
+// unlogged trail of the ring and one fresh sample before systemd kills us.
+static void log_unresponsive_stop(pid_t pid, struct vela_supervisor_monitor *monitor)
+{
+    say("the compositor has not exited %lld s after the end of the session was requested",
+        (long long)(STOP_GRACE_NS / VELA_MONITOR_NS_PER_SEC));
+    // The trail first: once a newer sample is emitted, older ones are not.
+    flush_unemitted_samples(pid, monitor);
+    struct vela_process_resources resources;
+    struct vela_resource_sample sample;
+    if (vela_process_resources(pid, &resources)
+        && vela_supervisor_monitor_record(monitor, now_ns(), &resources, &sample)) {
+        emit_resource_sample(pid, &sample);
+    }
+    flush_unemitted_samples(pid, monitor);
 }
 
 static struct timespec timespec_from_ns(int64_t ns)
@@ -422,6 +438,7 @@ int vela_supervise(int argc, char **argv)
         bool compositor_exited = false;
         int64_t started = now_ns();
         int64_t next_sample = started;
+        int64_t stop_deadline = 0; // set when a stop request is forwarded
         struct vela_supervisor_monitor monitor;
         vela_supervisor_monitor_init(&monitor, started);
         for (;;) {
@@ -448,6 +465,10 @@ int vela_supervise(int argc, char **argv)
             }
 
             int64_t now = now_ns();
+            if (stop_deadline && now >= stop_deadline) {
+                stop_deadline = 0;
+                log_unresponsive_stop(pid, &monitor);
+            }
             if (now >= next_sample) {
                 struct vela_process_resources resources;
                 if (vela_process_resources(pid, &resources)) {
@@ -459,7 +480,8 @@ int vela_supervise(int argc, char **argv)
                 next_sample = now + vela_supervisor_monitor_next_delay_ns(&monitor);
             }
 
-            int64_t remaining = next_sample - now_ns();
+            int64_t wake = stop_deadline && stop_deadline < next_sample ? stop_deadline : next_sample;
+            int64_t remaining = wake - now_ns();
             if (remaining <= 0) {
                 continue;
             }
@@ -467,6 +489,9 @@ int vela_supervise(int argc, char **argv)
             int sig = sigtimedwait(&wait_mask, NULL, &timeout);
             if (sig > 0) {
                 if (is_termination_signal(sig)) {
+                    if (!stop_requested) {
+                        stop_deadline = now_ns() + STOP_GRACE_NS;
+                    }
                     stop_requested = true;
                     kill(pid, sig);
                 }

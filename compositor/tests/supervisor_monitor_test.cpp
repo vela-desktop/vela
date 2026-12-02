@@ -7,6 +7,8 @@ extern "C" {
 
 #include <gtest/gtest.h>
 
+#include <cstring>
+
 namespace {
 
 constexpr int64_t kSec = VELA_MONITOR_NS_PER_SEC;
@@ -310,4 +312,44 @@ TEST(SupervisorMonitor, HandlesNonMonotonicTimestampsAndZeroNofileSafely)
     EXPECT_EQ(sample.elapsed_s, 0u);
     EXPECT_FALSE(vela_supervisor_monitor_record(&monitor, 45 * kSec, &r, &sample));
     EXPECT_EQ(sample.elapsed_s, 0u);
+}
+
+TEST(SupervisorMonitor, FormatsTheRecordWithTheProcessState)
+{
+    struct vela_resource_sample sample { };
+    sample.elapsed_s = 42;
+    sample.resources = steady_resources();
+    sample.resources.state = 'T';
+    char line[256];
+    size_t length = vela_resource_sample_format(line, sizeof(line), 1234, &sample);
+    EXPECT_STREQ(line,
+        "vela-supervise: resources pid=1234 elapsed_s=42 fds=40 sync_file=4 dmabuf=8 eventfd=4 "
+        "sockets=12 nofile=1024 rss_kib=80000 state=T\n");
+    EXPECT_EQ(length, strlen(line));
+}
+
+TEST(SupervisorMonitor, FormatsTheRecordWithoutAnUnknownOrInvalidState)
+{
+    struct vela_resource_sample sample { };
+    sample.resources = steady_resources();
+    char line[256];
+    for (char state : { '\0', '?', ' ', '=' }) {
+        sample.resources.state = state;
+        size_t length = vela_resource_sample_format(line, sizeof(line), 7, &sample);
+        EXPECT_EQ(length, strlen(line));
+        EXPECT_EQ(strstr(line, "state="), nullptr) << line;
+        EXPECT_STREQ(line + length - strlen("rss_kib=80000\n"), "rss_kib=80000\n");
+    }
+}
+
+TEST(SupervisorMonitor, FormatTruncatesWithinTheBuffer)
+{
+    struct vela_resource_sample sample { };
+    sample.resources = steady_resources();
+    char line[16];
+    memset(line, 'x', sizeof(line));
+    EXPECT_EQ(vela_resource_sample_format(line, sizeof(line), 7, &sample), sizeof(line) - 1);
+    EXPECT_EQ(line[sizeof(line) - 1], '\0');
+    EXPECT_EQ(vela_resource_sample_format(nullptr, 8, 7, &sample), 0u);
+    EXPECT_EQ(vela_resource_sample_format(line, 0, 7, &sample), 0u);
 }

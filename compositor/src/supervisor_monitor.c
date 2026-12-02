@@ -3,6 +3,7 @@
 
 #include "supervisor_monitor.h"
 
+#include <stdio.h>
 #include <string.h>
 
 static const int64_t steady_intervals_ns[] = {
@@ -162,4 +163,27 @@ size_t vela_supervisor_monitor_take_unemitted(
         monitor->ring[idx].emitted = true;
     }
     return take;
+}
+
+size_t vela_resource_sample_format(char *out, size_t size, long pid, const struct vela_resource_sample *sample)
+{
+    if (!out || !size) {
+        return 0;
+    }
+    const struct vela_process_resources *r = &sample->resources;
+    // Only a letter: anything else from /proc would break the key=value record.
+    char state[sizeof(" state=X")] = "";
+    if ((r->state >= 'A' && r->state <= 'Z') || (r->state >= 'a' && r->state <= 'z')) {
+        snprintf(state, sizeof(state), " state=%c", r->state);
+    }
+    int length = snprintf(out, size,
+        "vela-supervise: resources pid=%ld elapsed_s=%llu fds=%u sync_file=%u dmabuf=%u eventfd=%u "
+        "sockets=%u nofile=%llu rss_kib=%llu%s\n",
+        pid, (unsigned long long)sample->elapsed_s, r->fds, r->sync_file, r->dmabuf, r->eventfd, r->sockets, r->nofile,
+        r->rss_kib, state);
+    if (length <= 0) {
+        out[0] = '\0';
+        return 0;
+    }
+    return (size_t)length < size ? (size_t)length : size - 1;
 }

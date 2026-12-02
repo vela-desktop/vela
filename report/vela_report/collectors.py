@@ -509,6 +509,10 @@ class Collector:
                 values = {key: int(value) for key, value in re.findall(r"([a-z_]+)=([0-9]{1,20})\b", record)
                           if key in keys}
                 if {"pid", "fds", "nofile", "sync_file"} <= values.keys():
+                    # The process state (/proc letter) explains stall records.
+                    state = re.search(r"\bstate=([A-Za-z])\b", record)
+                    if state:
+                        values["state"] = state[1]
                     samples.append(values)
                     sample_count += 1
         self.report.observations = [o for o in self.report.observations if not o.startswith("Session log:")]

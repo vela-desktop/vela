@@ -80,6 +80,13 @@ bool vela_supervisor_monitor_record(struct vela_supervisor_monitor *monitor, int
 // Delay in nanoseconds until the next /proc sample should be taken.
 int64_t vela_supervisor_monitor_next_delay_ns(const struct vela_supervisor_monitor *monitor);
 
+// Formats one `vela-supervise: resources ...` record (newline included) as
+// vela-report parses it (report/vela_report/collectors.py). The process state
+// is appended as `state=<letter>` when /proc reported one, so stall records
+// say why they were written. Returns the length written, truncated to
+// `size - 1`, or 0 when nothing could be written.
+size_t vela_resource_sample_format(char *out, size_t size, long pid, const struct vela_resource_sample *sample);
+
 // Copies up to `capacity` trailing unemitted samples strictly after the last
 // emitted sample into `out`, in chronological order, and marks them emitted.
 size_t vela_supervisor_monitor_take_unemitted(

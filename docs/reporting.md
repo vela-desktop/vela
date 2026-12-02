@@ -114,10 +114,15 @@ New `vela-session` logs include the start timestamp and boot ID. The supervisor
 samples compositor FD counts and types, the open-file limit, resident memory and
 process state adaptively (every two seconds during startup, drift, FD pressure
 or stalls, backing off to 30 seconds while steady), even while the compositor is
-hung. To avoid unbounded session-log growth, it writes records on startup,
-significant FD/RSS drift, FD limit pressure, stalls (`T`/`t`/`D`), a five-minute
-heartbeat, and flushes its in-memory ring of trailing unlogged samples on an
-abnormal exit. These historical samples
+hung; a steady session therefore notices a stall up to 30 seconds late. To keep
+the session log small, it writes records on startup, significant FD/RSS drift,
+FD limit pressure, stalls (`T`/`t`/`D`) and a five-minute heartbeat. Each record
+ends with the process state (`state=S`, `state=T`...), kept as `state` in the
+exported history. The in-memory ring of trailing unlogged samples is written on
+an abnormal exit, and also when the compositor has not exited one second after
+the end of the session was requested: a hung compositor may never exit, and
+systemd's SIGKILL would otherwise take that evidence with it. A fresh sample
+follows the ring in that case. These historical samples
 stay in the selected log across logout/reboot and are also exported as
 `logs/resource-history.jsonl`; the last 10000 samples are retained in that
 derived file. Excluding session logs removes the derived evidence too. Live

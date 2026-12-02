@@ -17,7 +17,7 @@ import tempfile
 import time
 import unittest
 
-from harness import BUILD, Session, tool
+from harness import BUILD, TIME_SCALE, Session, tool
 
 
 def descriptor_counts(pid):
@@ -140,6 +140,14 @@ def voluntary_context_switches(pid):
     raise AssertionError(f"voluntary_ctxt_switches missing for {pid}")
 
 
+def process_age(pid):
+    """Seconds since `pid` started, at the kernel's clock-tick resolution."""
+    with open(f"/proc/{pid}/stat") as stat:
+        start_ticks = int(stat.read().rpartition(")")[2].split()[19])
+    with open("/proc/uptime") as uptime:
+        return float(uptime.read().split()[0]) - start_ticks / os.sysconf("SC_CLK_TCK")
+
+
 def resource_samples_for_pid(log_text, pid):
     pattern = re.compile(rf"vela-supervise: resources pid={pid} elapsed_s=(\d+)\b")
     return [int(match[1]) for match in pattern.finditer(log_text)]
@@ -193,6 +201,41 @@ class RetainedResources(unittest.TestCase):
             self.assertEqual(flushed_samples, sorted(flushed_samples),
                              f"flushed samples must stay chronological: {flushed_samples}")
             vela.wait_for(lambda s: s["outputs"], what="restarted compositor responds", reconnect=True)
+
+    def test_supervisor_logs_a_compositor_that_does_not_exit_when_the_session_ends(self):
+        # A hung compositor never answers the end of the session, and systemd's
+        # SIGKILL would take the ring's unlogged samples with it. SIGSTOP stands
+        # in for the hang. Not SIGHUP: the compositor has no handler for it, so
+        # the forwarded SIGHUP ends even a stopped compositor (and its
+        # disposition depends on what the test runner inherited); the
+        # supervisor treats all three signals alike.
+        for ending in (signal.SIGTERM, signal.SIGINT):
+            with self.subTest(signal=ending.name), Session(supervise=True) as vela:
+                line = vela.wait_for_log("vela-supervise: resources ")
+                pid = int(re.search(r"pid=(\d+)", line)[1])
+                vela.state()
+                # Quiet warm-up samples (every 2 s from the compositor's start)
+                # stay in the ring, unlogged. Ask to stop halfway between two of
+                # them: the 1 s grace then ends 0.5 s before the next regular
+                # sample, so a state=T record right after the notice can only
+                # be the fresh sample taken for it.
+                time.sleep(max(0.0, 4.5 - process_age(pid)))
+                before = resource_samples_for_pid(vela.log_text(), pid)
+                os.kill(pid, signal.SIGSTOP)
+                try:
+                    os.kill(vela.process.pid, ending)
+                    marker = "vela-supervise: the compositor has not exited"
+                    vela.wait_for_log(marker, timeout=5)
+                    vela.wait_for(lambda _: "state=T" in vela.log_text().partition(marker)[2], timeout=0.3,
+                                  read_state=False, what="a fresh sample right after the notice")
+                finally:
+                    os.kill(pid, signal.SIGCONT)
+                self.assertEqual(vela.process.wait(10 * TIME_SCALE), 0)
+                after = resource_samples_for_pid(vela.log_text(), pid)
+                # The unlogged trail (at least one warm-up sample) plus the fresh one.
+                self.assertGreaterEqual(len(after), len(before) + 2,
+                                        f"expected the ring and a final sample: {before} -> {after}")
+                self.assertEqual(after, sorted(after), f"samples must stay chronological: {after}")
 
     def exercise_rendering(self, mode):
         with Session(supervise=True, nofile=1024, size="800x600@120",
