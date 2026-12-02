@@ -425,8 +425,12 @@ class LockClock(unittest.TestCase):
             pid = lock_pid(vela.process.pid)
             self.assertIsNotNone(pid)
 
-            # Core dumps must be disabled so typed passwords never land on disk.
+            # Core dumps must be disabled so typed passwords never land on disk:
+            # RLIMIT_CORE for dumps to a file, and an empty dump filter for
+            # core_pattern pipes, which ignore RLIMIT_CORE.
             self.assertEqual(resource.prlimit(pid, resource.RLIMIT_CORE), (0, 0))
+            with open(f"/proc/{pid}/coredump_filter") as file:
+                self.assertEqual(int(file.read(), 16), 0, "core dumps would still include memory")
 
             # Typing redraws without submitting to PAM. Every frame drawing
             # into a fresh memfd would leave nothing mapped between frames;

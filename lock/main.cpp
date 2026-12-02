@@ -669,16 +669,35 @@ void onGlobalRemove(void* data, wl_registry*, uint32_t name)
 }
 const wl_registry_listener registryListener { onGlobal, onGlobalRemove };
 
+// Keeps an in-memory password out of core dumps without PR_SET_DUMPABLE=0
+// (which would stop the compositor from checking our /proc/<pid>/root for
+// ext-session-lock-v1). RLIMIT_CORE=0 stops dumps written to a file, but the
+// kernel ignores it when core_pattern pipes to a handler (fs/coredump.c), so
+// the dump filter also leaves out every anonymous and file-backed mapping:
+// heap and stacks hold the input buffer, the worker's copy and PAM's own
+// copies, and a dump keeps only registers and notes.
+void excludeSecretsFromCoreDumps()
+{
+    const rlimit noCore { 0, 0 };
+    if (setrlimit(RLIMIT_CORE, &noCore) != 0) {
+        fprintf(stderr, "vela-lock: cannot disable core dumps: %s\n", strerror(errno));
+    }
+    FILE* filter = fopen("/proc/self/coredump_filter", "w");
+    bool filtered = filter && fputs("0", filter) != EOF;
+    if (filter && fclose(filter) != 0) {
+        filtered = false;
+    }
+    if (!filtered) {
+        fprintf(stderr, "vela-lock: cannot set the core dump filter: %s\n", strerror(errno));
+    }
+}
+
 } // namespace
 
 int main(int argc, char* argv[])
 {
     vela::install_new_handler("vela-lock");
-    // Prevent core dumps from writing an in-memory password to disk without
-    // setting PR_SET_DUMPABLE=0 (which would prevent the compositor from
-    // verifying our /proc/<pid>/root sandbox status for ext-session-lock-v1).
-    const rlimit noCore { 0, 0 };
-    (void)setrlimit(RLIMIT_CORE, &noCore);
+    excludeSecretsFromCoreDumps();
 
     // Qt only for fonts and images: no Qt window.
     qputenv("QT_QPA_PLATFORM", "offscreen");
