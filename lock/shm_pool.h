@@ -7,9 +7,15 @@
 //
 // Steady-state redraws (keystrokes, minute ticks, Caps Lock fade frames) reuse
 // an already-mapped free buffer without calling memfd_create/ftruncate/mmap or
-// creating a new wl_shm_pool. Busy buffers displaced by a resize or temporary
-// burst are retired and freed on wl_buffer.release, and every allocation error
-// closes its memfd without leaking descriptors.
+// creating a new wl_shm_pool. Busy buffers displaced by a resize are retired
+// and freed on wl_buffer.release, and every allocation error closes its memfd
+// without leaking descriptors.
+//
+// The number of buffers is bounded (kSlotCount persistent + kMaxRetired
+// retired): when none is free, acquire() returns nullptr and the pool calls
+// its available handler on the next wl_buffer.release, so the owner paints
+// its latest scene then. A compositor that withholds releases makes redraws
+// wait instead of piling up mappings.
 
 #include <sys/mman.h>
 #include <unistd.h>
@@ -19,6 +25,7 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <vector>
@@ -53,6 +60,8 @@ struct ShmOps {
 class ShmPool {
 public:
     static constexpr size_t kSlotCount = 2;
+    // Busy buffers of an old size still held by the compositor.
+    static constexpr size_t kMaxRetired = 2;
 
     explicit ShmPool(wl_shm* shm = nullptr, ShmOps ops = defaultOps())
         : m_shm(shm)
@@ -67,9 +76,14 @@ public:
 
     void setShm(wl_shm* shm) noexcept { m_shm = shm; }
 
+    // Called (once) on the first release after acquire() found every buffer
+    // busy: the owner redraws its latest scene from there.
+    void setAvailableHandler(std::function<void()> handler) { m_onAvailable = std::move(handler); }
+
     // Acquires a writable buffer of `width` x `height` (XRGB8888) and marks it
     // busy until onReleased() runs. Returns nullptr on invalid/overflowing
-    // dimensions or allocation failure.
+    // dimensions, on allocation failure, or when every buffer is busy (then
+    // waiting() is true until the next release).
     ShmSlot* acquire(int width, int height)
     {
         if (!m_shm || width <= 0 || height <= 0) {
@@ -93,15 +107,16 @@ public:
             }
         }
 
-        // 2. Retire any busy slot whose dimensions no longer match so it is
-        // freed once the compositor releases it.
+        // 2. Free any slot whose dimensions no longer match: at once if the
+        // compositor doesn't hold it, else retire it until its release (up to
+        // kMaxRetired; past that it stays and the redraw waits).
         for (auto& slot : m_slots) {
             if (slot && (slot->width != width || slot->height != height)) {
-                if (slot->busy) {
+                if (!slot->busy) {
+                    destroySlot(std::move(slot));
+                } else if (m_retired.size() < kMaxRetired) {
                     slot->retired = true;
                     m_retired.push_back(std::move(slot));
-                } else {
-                    destroySlot(std::move(slot));
                 }
             }
         }
@@ -118,18 +133,13 @@ public:
             }
         }
 
-        // 4. Both persistent slots are busy: allocate a one-shot retired slot
-        // that frees itself as soon as the compositor releases it.
-        auto transient = allocateSlot(width, height, stride, size);
-        if (!transient) {
-            return nullptr;
-        }
-        transient->busy = true;
-        transient->retired = true;
-        ShmSlot* raw = transient.get();
-        m_retired.push_back(std::move(transient));
-        return raw;
+        // 4. Every buffer is busy: wait for the compositor to release one
+        // (wl_buffer.release) instead of allocating another.
+        m_waiting = true;
+        return nullptr;
     }
+
+    bool waiting() const noexcept { return m_waiting; }
 
     // Releases a previously acquired slot if the caller decides not to commit.
     void cancel(ShmSlot* slot)
@@ -146,20 +156,27 @@ public:
             return;
         }
         slot->busy = false;
-        if (!slot->retired) {
-            return;
+        if (slot->retired) {
+            const auto it = std::find_if(m_retired.begin(), m_retired.end(),
+                [slot](const std::unique_ptr<ShmSlot>& entry) { return entry.get() == slot; });
+            if (it != m_retired.end()) {
+                auto owned = std::move(*it);
+                m_retired.erase(it);
+                destroySlot(std::move(owned));
+            }
         }
-        const auto it = std::find_if(m_retired.begin(), m_retired.end(),
-            [slot](const std::unique_ptr<ShmSlot>& entry) { return entry.get() == slot; });
-        if (it != m_retired.end()) {
-            auto owned = std::move(*it);
-            m_retired.erase(it);
-            destroySlot(std::move(owned));
+        // Last: the handler may acquire() again, and must see the freed slot.
+        if (m_waiting) {
+            m_waiting = false;
+            if (m_onAvailable) {
+                m_onAvailable();
+            }
         }
     }
 
     void destroyAll()
     {
+        m_waiting = false;
         for (auto& slot : m_slots) {
             if (slot) {
                 destroySlot(std::move(slot));
@@ -173,6 +190,13 @@ public:
     }
 
     size_t retiredCount() const noexcept { return m_retired.size(); }
+
+    // Mapped buffers, persistent and retired.
+    size_t bufferCount() const noexcept
+    {
+        return m_retired.size()
+            + size_t(std::count_if(m_slots.begin(), m_slots.end(), [](const auto& s) { return bool(s); }));
+    }
 
     static void onWaylandBufferRelease(void* data, wl_buffer*)
     {
@@ -264,6 +288,8 @@ private:
     ShmOps m_ops;
     std::array<std::unique_ptr<ShmSlot>, kSlotCount> m_slots {};
     std::vector<std::unique_ptr<ShmSlot>> m_retired;
+    std::function<void()> m_onAvailable;
+    bool m_waiting = false;
 };
 
 } // namespace vela::lock

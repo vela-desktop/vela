@@ -414,11 +414,26 @@ class LockClock(unittest.TestCase):
                         inodes.add(int(fields[4]))
             return inodes
 
+        def differs(image, other):
+            return (image.width, image.height) != (other.width, other.height) or image.changed_bounds(other)
+
         def type_and_settle(*keys):
+            """Types, then waits for vela-lock to show a new frame: each
+            sequence ends in a screen unlike the one before it (another dot
+            count, or the clock), so the mappings compared afterwards have
+            really drawn new frames."""
+            before = vela.pixels()
             vela.keys(*keys)
+            vela.wait_for(lambda _: differs(vela.pixels(), before), read_state=False,
+                          what=f"a new lock screen frame after {keys}")
             time.sleep(0.3 * TIME_SCALE)  # the compositor releases what it no longer shows
 
-        with Session(size="1280x720@60", env={"VELA_LOCK": LOCK}) as vela:
+        with Session(size="1280x720@60", env={"VELA_LOCK": LOCK}) as vela, vela.input_session() as send:
+            # One virtual keyboard for the whole scene: a new vela-input per
+            # keys() toggles the seat's keyboard, and keys sent while
+            # vela-lock is still redrawing (the new scale's wallpaper) reach
+            # the wl_keyboard it is about to release, and are lost.
+            vela.input = send
             vela.command("lock")
             output = vela.wait_for(lambda s: s["locked"], what="locked").output
             vela.wait_for(lambda _: lock_pid(vela.process.pid) is not None, read_state=False, what="vela-lock process")
@@ -435,21 +450,26 @@ class LockClock(unittest.TestCase):
             # Typing redraws without submitting to PAM. Every frame drawing
             # into a fresh memfd would leave nothing mapped between frames;
             # the swapchain keeps the same buffers mapped across them.
-            type_and_settle("space", "a")
+            type_and_settle("space", "a")  # one dot
             first = mapped_buffers(pid)
             self.assertTrue(first, "no buffer stays mapped between frames: each frame allocates its own")
-            type_and_settle("b", "c", "BackSpace", "d", "Escape", "space", "e")
+            type_and_settle("b", "c", "BackSpace", "d", "Escape", "space", "e", "f")  # two dots
             typed = mapped_buffers(pid)
             self.assertTrue(first & typed, f"typing replaced every buffer: {first} then {typed}")
             self.assertLessEqual(len(typed), 3, f"buffers pile up while typing: {typed}")
 
             # A scale change resizes the buffers: the old ones are freed once
             # the compositor releases them, and the new ones are reused again.
+            before_scale = vela.pixels()
             vela.randr("--output", output["name"], "--scale", "1.5")
             vela.wait_for(lambda s: abs(s.output["scale"] - 1.5) < 0.01, what="scale updated while locked")
-            type_and_settle("a")
+            # The resize frame first, so the next frames are typing's, not it.
+            vela.wait_for(lambda _: differs(vela.pixels(), before_scale), read_state=False,
+                          what="the lock screen redrawn at the new scale")
+            time.sleep(0.3 * TIME_SCALE)
+            type_and_settle("a")  # three dots
             scaled = mapped_buffers(pid)
-            type_and_settle("BackSpace", "b", "Escape")
+            type_and_settle("BackSpace", "b", "Escape")  # the clock
             scaled_typed = mapped_buffers(pid)
             self.assertFalse(typed & scaled_typed, f"buffers of the old size stay mapped: {typed & scaled_typed}")
             self.assertTrue(scaled & scaled_typed, f"typing after the scale change replaced every buffer: "

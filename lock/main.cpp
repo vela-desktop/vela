@@ -321,6 +321,8 @@ void LockSession::draw(Screen& screen)
     const int w = int(scaledW);
     const int h = int(scaledH);
     screen.buffers.setShm(shm);
+    // With every buffer still held by the compositor, the pool calls back on
+    // the next wl_buffer.release and this draws the scene as it is then.
     ShmSlot* slot = screen.buffers.acquire(w, h);
     if (!slot) {
         return;
@@ -652,6 +654,8 @@ void onGlobal(void* data, wl_registry* registry, uint32_t name, const char* inte
         screen->session = session;
         screen->name = name;
         screen->output = static_cast<wl_output*>(wl_registry_bind(registry, name, &wl_output_interface, 1));
+        Screen* raw = screen.get();
+        raw->buffers.setAvailableHandler([raw] { raw->session->draw(*raw); });
         session->createLockSurface(*screen); // output plugged in while locked
         session->screens.push_back(std::move(screen));
     }

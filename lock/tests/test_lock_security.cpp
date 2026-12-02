@@ -331,44 +331,85 @@ void testShmPool()
     gFakeShm = &fake;
     auto* fakeShm = reinterpret_cast<wl_shm*>(0x1234);
 
-    // 1. Double-buffered steady-state reuse and 3rd-frame transient fallback.
-    {
+    // 1. Double-buffered steady-state reuse; with both buffers busy the
+    // redraw waits for a release instead of allocating a third.
+    do {
         ShmPool pool(fakeShm, fakeShmOps());
+        int available = 0;
+        pool.setAvailableHandler([&] { ++available; });
         ShmSlot* a = pool.acquire(100, 50);
         check(a != nullptr && fake.createCalls == 1 && fake.openFds == 0,
             "first acquire allocates slot 0 and closes memfd");
         ShmSlot* b = pool.acquire(100, 50);
         check(b != nullptr && b != a && fake.createCalls == 2 && fake.openFds == 0,
             "second busy acquire allocates slot 1");
+        if (!a || !b) {
+            break; // the scenario below needs both slots
+        }
 
         // Releasing slot 0 makes the next acquire reuse it with zero new allocations.
         void* aData = a->data;
         pool.onReleased(a);
+        check(available == 0, "a release nobody waits for doesn't call the handler");
         ShmSlot* aAgain = pool.acquire(100, 50);
         check(aAgain == a && aAgain->data == aData && fake.createCalls == 2,
             "reuses released slot without allocating a new memfd/buffer");
 
-        // Both persistent slots are busy: third acquire creates a transient retired slot.
-        ShmSlot* c = pool.acquire(100, 50);
-        check(c != nullptr && c != a && c != b && c->retired && pool.retiredCount() == 1 && fake.createCalls == 3,
-            "allocates transient retired slot when both persistent slots are busy");
-        pool.onReleased(c);
-        check(pool.retiredCount() == 0 && fake.destroyedBuffers == 1 && fake.unmappedCount == 1,
-            "transient retired slot destroys itself immediately on release");
+        // Both persistent slots are busy: no third buffer, the redraw waits.
+        check(pool.acquire(100, 50) == nullptr && pool.waiting() && fake.createCalls == 2 && pool.bufferCount() == 2,
+            "doesn't allocate when both persistent slots are busy");
+        check(pool.acquire(100, 50) == nullptr && fake.createCalls == 2, "repeated redraws while busy coalesce");
+        pool.onReleased(b);
+        check(available == 1 && !pool.waiting(), "the next release calls the handler once");
+        pool.onReleased(b);
+        check(available == 1, "the handler runs once per wait");
 
         // Resize while slot 0 is busy and slot 1 is free: slot 0 retires, slot 1 is replaced.
-        pool.onReleased(b);
         ShmSlot* resized = pool.acquire(200, 100);
         check(resized != nullptr && resized->width == 200 && resized->height == 100, "allocates resized buffer");
         check(pool.retiredCount() == 1, "old busy slot moved to retired list on resize");
         pool.onReleased(aAgain);
         check(pool.retiredCount() == 0, "old busy slot freed on release after resize");
-    }
+    } while (false);
     check(fake.openFds == 0, "no leaked FDs after pool destruction");
     check(fake.destroyedBuffers == fake.createCalls && fake.unmappedCount == fake.createCalls,
         "every created buffer and mapping destroyed cleanly on teardown");
 
-    // 2. Failure paths: ftruncate/mmap/buffer creation must never leak FDs or mappings.
+    // 2. Resizes while the compositor withholds every release: at most
+    // kSlotCount + kMaxRetired buffers, then the redraw waits; a release
+    // paints the latest size from the handler.
+    do {
+        fake = FakeShmState {};
+        ShmPool pool(fakeShm, fakeShmOps());
+        int width = 100;
+        ShmSlot* painted = nullptr;
+        pool.setAvailableHandler([&] { painted = pool.acquire(width, 50); });
+        std::vector<ShmSlot*> held;
+        for (; width < 1000; width += 100) {
+            if (ShmSlot* slot = pool.acquire(width, 50)) {
+                held.push_back(slot);
+            }
+            if (ShmSlot* slot = pool.acquire(width, 50)) {
+                held.push_back(slot);
+            }
+            check(pool.bufferCount() <= ShmPool::kSlotCount + ShmPool::kMaxRetired,
+                "buffers stay bounded while releases stall");
+        }
+        width -= 100;
+        check(pool.waiting(), "a redraw waits for a release");
+        if (held.empty()) {
+            check(false, "the pool allocated buffers before stalling");
+            break;
+        }
+        pool.onReleased(held.front());
+        check(painted && painted->width == width, "the release paints the latest size");
+        check(pool.bufferCount() <= ShmPool::kSlotCount + ShmPool::kMaxRetired, "still bounded after the release");
+    } while (false);
+    check(fake.openFds == 0, "no leaked FDs after pool destruction");
+    check(fake.destroyedBuffers == fake.createCalls && fake.unmappedCount == fake.createCalls,
+        "every created buffer and mapping destroyed cleanly on teardown");
+
+    // 3. Failure paths: ftruncate/mmap/buffer creation must never leak FDs or mappings.
     {
         fake = FakeShmState {};
         ShmPool pool(fakeShm, fakeShmOps());
