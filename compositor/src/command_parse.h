@@ -12,7 +12,8 @@
 #include <stddef.h>
 
 #define VELA_COMMAND_MAX_LINE 4096 // a connection sending more is closed
-#define VELA_COMMAND_CAFFEINE_MAX_MINUTES 1440.0 // 24 hours; matches VELA_CAFFEINE_MAX_MINUTES
+// 24 hours; an integer, so command.c can _Static_assert it matches VELA_CAFFEINE_MAX_MINUTES
+#define VELA_COMMAND_CAFFEINE_MAX_MINUTES 1440
 
 struct vela_command_color {
     float r;
@@ -167,7 +168,9 @@ bool vela_command_parse_window(const char *arguments, struct vela_window_args *o
 
 // Complete line classification across connection lines, queries, and commands:
 // command.c parses each socket line once with vela_command_parse_line and
-// dispatches on the result, so the fuzzer runs the compositor's own dispatcher.
+// dispatches on the result. The fuzzer calls the same classifier, so it covers
+// the parsing the compositor relies on, not the handlers, their order, or
+// their side effects.
 enum vela_command_kind {
     VELA_CMD_EMPTY,
     VELA_CMD_UNKNOWN,
@@ -212,7 +215,11 @@ enum vela_command_kind {
 
 struct vela_command_parsed {
     enum vela_command_kind kind;
-    bool valid; // false when the verb matched but its arguments were invalid
+    // False when the verb matched but its arguments were invalid. For window
+    // commands it covers only the "window <id> <action>" shape: an action that
+    // is not recognized is still valid, with kind VELA_WINDOW_ACTION_UNKNOWN,
+    // and dispatching it does nothing.
+    bool valid;
     bool test_only;
     union {
         const char *text; // watch topic, brightness-probe output, test-shell, test-output, end-task
