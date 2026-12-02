@@ -11,8 +11,9 @@
 // It draws with QPainter into wl_shm buffers, at each output's exact scale
 // (fractional-scale-v1 + viewporter). Qt is used only for fonts and images
 // ("offscreen" platform); the Wayland connection is ours. The password is
-// checked with PAM (the "vela-lock" service, or "login" if not installed) in a
-// separate thread: a failure makes you wait a few seconds.
+// held in a fixed, explicit_bzero-wiped buffer and checked with PAM (the
+// "vela-lock" service, or "login" if not installed) in a separate thread: a
+// failure makes you wait a few seconds.
 
 #include "alloc/new_handler.h"
 #include "ext-session-lock-v1-client-protocol.h"
@@ -24,6 +25,7 @@
 #include "clockformat.h"
 #include "defaults.h"
 #include "language.h"
+#include "secret.h"
 #include "velaconf.h"
 
 #include <QCoreApplication>
@@ -45,6 +47,7 @@
 
 #include <security/pam_appl.h>
 #include <sys/mman.h>
+#include <sys/resource.h>
 #include <unistd.h>
 #include <pwd.h>
 #include <wayland-client.h>
@@ -97,7 +100,7 @@ xkb_keymap* keymap = nullptr;
 xkb_state* xkbState = nullptr;
 
 Mode mode = Mode::Clock;
-std::string password;
+vela::lock::SecretBuffer password;
 QString message;
 qint64 lastInputMs = 0;
 bool unlocked = false;
@@ -195,7 +198,7 @@ void draw(Screen& screen)
         scene.timeFormat = timeFormat;
         scene.displayName = displayName;
         scene.passwordEmpty = password.empty();
-        scene.passwordChars = vela::lock::passwordCharacters(password);
+        scene.passwordChars = vela::lock::passwordCharacters(password.view());
         scene.message = message;
         scene.capsLock = capsLock;
         scene.capsDisplay = capsDisplay;
@@ -231,7 +234,7 @@ void redrawAll()
 
 int pamConversation(int count, const pam_message** messages, pam_response** responses, void* data)
 {
-    const auto* secret = static_cast<const std::string*>(data);
+    const auto* secret = static_cast<const vela::lock::SecretBuffer*>(data);
     auto* replies = static_cast<pam_response*>(calloc(size_t(count), sizeof(pam_response)));
     if (!replies) {
         return PAM_BUF_ERR;
@@ -246,7 +249,7 @@ int pamConversation(int count, const pam_message** messages, pam_response** resp
 }
 
 // In PAM's thread; the result goes back to the main thread.
-void authenticate(std::string secret)
+void authenticate(vela::lock::SecretBuffer secret)
 {
     const char* service = access("/etc/pam.d/vela-lock", F_OK) == 0 ? "vela-lock" : "login";
     const pam_conv conversation { pamConversation, &secret };
@@ -260,7 +263,7 @@ void authenticate(std::string secret)
         }
         pam_end(handle, ok ? PAM_SUCCESS : PAM_AUTH_ERR);
     }
-    std::fill(secret.begin(), secret.end(), '\0');
+    secret.clear();
     QMetaObject::invokeMethod(
         qApp,
         [ok] {
@@ -285,8 +288,7 @@ void submit()
     }
     mode = Mode::Checking;
     message.clear();
-    std::string secret = std::move(password);
-    password.clear();
+    vela::lock::SecretBuffer secret = password.take();
     redrawAll();
     std::thread(authenticate, std::move(secret)).detach();
 }
@@ -352,33 +354,29 @@ void onKey(void*, wl_keyboard*, uint32_t, uint32_t, uint32_t key, uint32_t state
         submit();
         return;
     case XKB_KEY_Escape:
-        std::fill(password.begin(), password.end(), '\0');
         password.clear();
         message.clear();
         mode = Mode::Clock;
         redrawAll();
         return;
     case XKB_KEY_BackSpace:
-        // Removes the last whole UTF-8 character.
-        while (!password.empty()) {
-            const unsigned char last = static_cast<unsigned char>(password.back());
-            password.pop_back();
-            if ((last & 0xC0) != 0x80) {
-                break;
-            }
+        // Removes the last whole UTF-8 character and wipes its bytes.
+        if (password.popUtf8Char()) {
+            redrawAll();
         }
-        redrawAll();
         return;
     default:
         break;
     }
     char text[16] {};
     const int length = xkb_state_key_get_utf8(xkbState, code, text, sizeof(text));
-    if (length > 0 && static_cast<unsigned char>(text[0]) >= 0x20 && text[0] != 0x7f && password.size() < 512) {
-        password.append(text, size_t(length));
-        message.clear();
-        redrawAll();
+    if (length > 0 && size_t(length) < sizeof(text) && static_cast<unsigned char>(text[0]) >= 0x20 && text[0] != 0x7f) {
+        if (password.append(text, size_t(length))) {
+            message.clear();
+            redrawAll();
+        }
     }
+    vela::lock::wipeMemory(text, sizeof(text));
 }
 
 void onModifiers(void*, wl_keyboard*, uint32_t, uint32_t depressed, uint32_t latched, uint32_t locked, uint32_t group)
@@ -548,6 +546,11 @@ const wl_registry_listener registryListener { onGlobal, onGlobalRemove };
 int main(int argc, char* argv[])
 {
     vela::install_new_handler("vela-lock");
+    // Prevent core dumps from writing an in-memory password to disk without
+    // setting PR_SET_DUMPABLE=0 (which would prevent the compositor from
+    // verifying our /proc/<pid>/root sandbox status for ext-session-lock-v1).
+    const rlimit noCore { 0, 0 };
+    (void)setrlimit(RLIMIT_CORE, &noCore);
     // Qt only for fonts and images: no Qt window.
     qputenv("QT_QPA_PLATFORM", "offscreen");
     QGuiApplication app(argc, argv);
@@ -608,7 +611,6 @@ int main(int argc, char* argv[])
     QString shownMinute;
     QObject::connect(&tick, &QTimer::timeout, [&shownMinute] {
         if (mode == Mode::Login && QDateTime::currentMSecsSinceEpoch() - lastInputMs > 30000) {
-            std::fill(password.begin(), password.end(), '\0');
             password.clear();
             message.clear();
             mode = Mode::Clock;
