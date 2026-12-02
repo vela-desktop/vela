@@ -9,6 +9,7 @@ both synchronization paths beyond that limit and check actual /proc growth.
 
 import os
 import json
+import math
 import re
 import resource
 import signal
@@ -153,6 +154,34 @@ def resource_samples_for_pid(log_text, pid):
     return [int(match[1]) for match in pattern.finditer(log_text)]
 
 
+# The supervisor samples every 2 s from the compositor's start during its 15 s
+# warm-up (supervisor_monitor.h): sample n falls at n * 2 s of the compositor's
+# age, and a logged record says when as elapsed_s, floored. Its last warm-up
+# sample, at 14 s, keeps the fast cadence, so the next one still falls at 16 s.
+SAMPLE_INTERVAL_S = 2
+LAST_WARMUP_SAMPLE_S = 14
+
+
+def wait_for_quiet_samples(vela, pid, quiet):
+    """Wait until the newest logged resource sample is followed by `quiet`
+    regular samples the supervisor kept unlogged in its ring (no drift, no
+    stall), and return the logged samples. It returns half a second after a
+    regular sample, so the next one is 1.5 s away."""
+    while True:
+        logged = resource_samples_for_pid(vela.log_text(), pid)
+        assert logged, f"no resource sample logged for {pid}"
+        age = process_age(pid)
+        # The first instant half a second after a regular sample that is both
+        # still ahead and past the `quiet` samples after the newest record.
+        earliest = max(age, logged[-1] + quiet * SAMPLE_INTERVAL_S + 0.5)
+        target = math.ceil((earliest - 0.5) / SAMPLE_INTERVAL_S) * SAMPLE_INTERVAL_S + 0.5
+        if target > LAST_WARMUP_SAMPLE_S + 0.5:
+            raise AssertionError(f"resource samples kept changing during the warm-up: {logged}")
+        time.sleep(target - age)
+        if resource_samples_for_pid(vela.log_text(), pid) == logged:
+            return logged
+
+
 class RetainedResources(unittest.TestCase):
     def test_supervisor_keeps_sampling_a_frozen_compositor(self):
         with Session(supervise=True) as vela:
@@ -172,11 +201,11 @@ class RetainedResources(unittest.TestCase):
             line = vela.wait_for_log("vela-supervise: resources ")
             pid = int(re.search(r"pid=(\d+)", line)[1])
             supervisor_pid = vela.process.pid
-            # Let startup complete past the first 2 s post-init sample so the
-            # compositor settles to a steady baseline.
+            # A steady baseline: two regular samples in a row without drift
+            # since the newest record, so startup has settled and the ring
+            # holds a quiet trail for the crash below.
             vela.state()
-            time.sleep(2.5)
-            before_samples = resource_samples_for_pid(vela.log_text(), pid)
+            before_samples = wait_for_quiet_samples(vela, pid, quiet=2)
             switches_before = voluntary_context_switches(supervisor_pid)
 
             # Wait over two 2 s sampling windows while idle: the supervisor must
@@ -214,13 +243,12 @@ class RetainedResources(unittest.TestCase):
                 line = vela.wait_for_log("vela-supervise: resources ")
                 pid = int(re.search(r"pid=(\d+)", line)[1])
                 vela.state()
-                # Quiet warm-up samples (every 2 s from the compositor's start)
-                # stay in the ring, unlogged. Ask to stop halfway between two of
-                # them: the 1 s grace then ends 0.5 s before the next regular
-                # sample, so a state=T record right after the notice can only
-                # be the fresh sample taken for it.
-                time.sleep(max(0.0, 4.5 - process_age(pid)))
-                before = resource_samples_for_pid(vela.log_text(), pid)
+                # At least one quiet warm-up sample after the newest record
+                # stays in the ring, unlogged. Ask to stop half a second after a
+                # regular sample: the 1 s grace then ends 0.5 s before the next
+                # one, so a state=T record right after the notice can only be
+                # the fresh sample taken for it.
+                before = wait_for_quiet_samples(vela, pid, quiet=1)
                 os.kill(pid, signal.SIGSTOP)
                 try:
                     os.kill(vela.process.pid, ending)
