@@ -11,7 +11,8 @@
 //   copies before freeing on error.
 // - Authenticator runs PAM on a single joinable worker thread, wipes secrets on
 //   every exit path, and guarantees no completion callback runs after
-//   shutdown(). inFlight() turns false only after the callback has run.
+//   shutdown(). inFlight() turns false only after the callback has run; a
+//   callback that throws is contained and its result dropped (fail closed).
 
 #include "secret.h"
 
@@ -134,7 +135,14 @@ public:
                     // calls shutdown() must not lose the result.
                     std::lock_guard<std::mutex> lock(m_callbackMutex);
                     if (!m_shuttingDown.load(std::memory_order_acquire) && callback) {
-                        callback(ok);
+                        // A throwing callback must not escape the worker
+                        // (std::terminate). Its result is dropped: the lock
+                        // stays as it is, which fails closed.
+                        try {
+                            callback(ok);
+                        } catch (...) {
+                            m_callbackFailures.fetch_add(1, std::memory_order_relaxed);
+                        }
                     }
                     m_inFlight.store(false, std::memory_order_release);
                 });
@@ -146,6 +154,12 @@ public:
     }
 
     bool inFlight() const noexcept { return m_inFlight.load(std::memory_order_acquire); }
+
+    // True once shutdown() has begun: from then on no callback runs.
+    bool shuttingDown() const noexcept { return m_shuttingDown.load(std::memory_order_acquire); }
+
+    // Completion callbacks that threw (and whose result was dropped).
+    int callbackFailures() const noexcept { return m_callbackFailures.load(std::memory_order_relaxed); }
 
     void shutdown()
     {
@@ -197,6 +211,7 @@ private:
     std::thread m_worker;
     std::atomic<bool> m_inFlight { false };
     std::atomic<bool> m_shuttingDown { false };
+    std::atomic<int> m_callbackFailures { 0 };
     std::mutex m_callbackMutex;
 };
 

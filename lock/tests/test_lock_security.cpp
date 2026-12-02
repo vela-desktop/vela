@@ -16,6 +16,7 @@
 #include <cstring>
 #include <iostream>
 #include <limits>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
@@ -39,6 +40,20 @@ void check(bool condition, const std::string& description)
         std::cerr << "FAIL: " << description << '\n';
         ++failures;
     }
+}
+
+// Polls `condition` for up to two seconds: a test that waits on another
+// thread fails instead of hanging the suite.
+template <typename Condition> bool waitUntil(Condition condition)
+{
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (!condition()) {
+        if (std::chrono::steady_clock::now() > deadline) {
+            return false;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    return true;
 }
 
 bool allZero(const char* data, size_t size)
@@ -209,9 +224,15 @@ void testAuthenticatorLifecycle()
 
         SecretBuffer first;
         first.append("first", 5);
-        check(auth.start("bob", std::move(first), [&](bool) { callbackCalls.fetch_add(1); }), "starts slow auth");
-        while (!entered.load()) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        const bool started = auth.start("bob", std::move(first), [&](bool) { callbackCalls.fetch_add(1); });
+        check(started, "starts slow auth");
+        if (!started) {
+            return;
+        }
+        if (!waitUntil([&] { return entered.load(); })) {
+            check(false, "the worker enters the backend");
+            release.store(true);
+            return;
         }
 
         SecretBuffer second;
@@ -219,9 +240,11 @@ void testAuthenticatorLifecycle()
         check(!auth.start("bob", std::move(second), [&](bool) { callbackCalls.fetch_add(1); }),
             "rejects overlapping auth while in-flight");
 
-        // Release worker shortly after shutdown() begins waiting to join.
+        // Release the worker only once shutdown() has disabled callbacks (it
+        // then joins): its late result must be dropped, whatever the timing.
         std::thread releaser([&] {
-            std::this_thread::sleep_for(std::chrono::milliseconds(15));
+            const bool disabled = waitUntil([&] { return auth.shuttingDown(); });
+            check(disabled, "shutdown() disables callbacks before joining");
             release.store(true);
         });
         auth.shutdown();
@@ -232,6 +255,27 @@ void testAuthenticatorLifecycle()
         afterShutdown.append("late", 4);
         check(!auth.start("bob", std::move(afterShutdown), [&](bool) { callbackCalls.fetch_add(1); }),
             "rejects auth after shutdown");
+    }
+
+    // 4. A throwing completion callback is contained in the worker (no
+    // std::terminate), counted, and inFlight() still turns false.
+    {
+        Authenticator auth([](const std::string&, SecretBuffer&) { return true; });
+        SecretBuffer pass;
+        pass.append("pw", 2);
+        const bool started = auth.start("carol", std::move(pass), [](bool) { throw std::runtime_error("callback"); });
+        check(started, "starts auth with a throwing callback");
+        if (started) {
+            check(waitUntil([&] { return !auth.inFlight(); }), "inFlight() clears after a throwing callback");
+            check(auth.callbackFailures() == 1, "the throwing callback is counted, its result dropped");
+            SecretBuffer again;
+            again.append("pw", 2);
+            std::atomic<bool> ran { false };
+            check(auth.start("carol", std::move(again), [&](bool) { ran.store(true); }),
+                "starts again after a throwing callback");
+            check(waitUntil([&] { return ran.load(); }), "the next callback runs");
+        }
+        auth.shutdown();
     }
 }
 
