@@ -130,6 +130,7 @@ jobs:
           wayland wayland-protocols wlroots0.20 libxkbcommon pixman libinput libdrm mesa
           freetype2 harfbuzz fontconfig librsvg cairo zlib pam polkit
           qt6-base qt6-declarative qt6-svg qt6-wayland qt6-tools qt6-multimedia layer-shell-qt
+          gtk4 libkscreen
           hicolor-icon-theme pipewire wireplumber systemd-libs
 
       - &checkout
