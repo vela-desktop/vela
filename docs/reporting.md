@@ -119,7 +119,8 @@ the session log small, it writes records on startup, significant FD/RSS drift,
 FD limit pressure, stalls (`T`/`t`/`D`) and a five-minute heartbeat. Each record
 ends with the process state (`state=S`, `state=T`...), kept as `state` in the
 exported history. The in-memory ring of trailing unlogged samples is written on
-an abnormal exit, and also when the compositor has not exited one second after
+every abnormal exit (crash, error code, lost GPU device, unsupported GPU or
+unsafe lock state), and also when the compositor has not exited one second after
 the end of the session was requested: a hung compositor may never exit, and
 systemd's SIGKILL would otherwise take that evidence with it. A fresh sample
 follows the ring in that case. These historical samples
