@@ -1,0 +1,70 @@
+# SPDX-FileCopyrightText: 2026 Brando Giuffrida
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+"""Read-only host discovery. Never execute a desktop entry or a target binary."""
+
+import configparser
+import hashlib
+from pathlib import Path
+import shlex
+import shutil
+
+SESSION_FILES = {"vela": "vela.desktop", "plasma": "plasma.desktop"}
+COMPONENTS = {"vela": ("vela-compositor", "vela-shell"), "plasma": ("kwin_wayland", "plasmashell")}
+
+
+def file_hash(path):
+    try:
+        with open(path, "rb") as stream:  # NOSONAR S8707: hashes local operator inputs/validated installation paths.
+            return hashlib.file_digest(stream, "sha256").hexdigest()
+    except OSError:
+        return None
+
+
+def executable(name):
+    path = shutil.which(name)
+    if path is None:
+        return None
+    real = str(Path(path).resolve())
+    return {"path": real, "sha256": file_hash(real)}
+
+
+def sessions(directory=Path("/usr/share/wayland-sessions")):
+    found, rejected = {}, []
+    for target, filename in SESSION_FILES.items():
+        path = Path(directory) / filename
+        if not path.is_file():
+            continue
+        try:
+            parser = configparser.ConfigParser(interpolation=None, strict=True)
+            parser.optionxform = str
+            parser.read_string(path.read_text(encoding="utf-8"))
+            entry = parser["Desktop Entry"]
+            # Display-manager session entries (including Plasma's) commonly
+            # omit Type. An explicit incompatible type is still rejected.
+            if entry.get("Type", "Application") != "Application" or entry.get("Hidden", "false").lower() == "true":
+                raise ValueError("not a visible Application entry")
+            argv = shlex.split(entry["Exec"], posix=True)
+            # No expansion, shell evaluation or execution here. Field codes
+            # are deliberately unsupported until an adapter resolves them.
+            if not argv or any("%" in x for x in argv):
+                raise ValueError("unsupported Exec field codes")
+            identities, files = [], []
+            for name in dict.fromkeys([argv[0], entry.get("TryExec", argv[0])]):
+                identity = executable(name)
+                if identity is None:
+                    raise ValueError(f"executable unavailable: {name}")
+                identities.append(identity)
+            for name in dict.fromkeys(x for x in argv[1:] if x.startswith('/')):
+                argument = Path(name).resolve()
+                digest = file_hash(argument) if argument.is_file() else None
+                if digest is None:
+                    raise ValueError(f'session file argument unavailable: {name}')
+                files.append({'path': str(argument), 'sha256': digest})
+            found[target] = {"session_file": str(path), "session_sha256": file_hash(path), "argv": argv,
+                             "executables": identities, "files": files, "binary_source_revision": None,
+                             "components": {name: executable(name) for name in COMPONENTS[target]},
+                             "adapter_qualified": False}
+        except (OSError, ValueError, KeyError, configparser.Error) as exc:
+            rejected.append({"target": target, "reason": str(exc)})
+    return found, rejected
