@@ -127,6 +127,10 @@ public:
     bool deviceBatteryNotify() const { return m_deviceBatteryNotify; }
     QString shellTheme() const { return m_shellTheme; }
     QString appTheme() const { return m_appTheme; }
+    // "Choose your mode", as Settings' Colors page: the shell's and the
+    // apps' together, "dark" or "light". False if it couldn't be saved; KDE
+    // and GTK follow as Settings' choice does (Preferences::setAppTheme).
+    Q_INVOKABLE bool setThemes(const QString& theme);
     // Desktop icons shown (desktop/showIcons): the desktop's own menu writes
     // it too (DesktopModel), Settings > Background here. Only for C++:
     // QML asks Desktop.showIcons.
