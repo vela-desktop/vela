@@ -35,9 +35,8 @@ PILOT_SECONDS = 600
 RECOVERY_SECONDS = 300
 SAFE_ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C", "LANG": "C"}
 BASE_MODULES = ("__init__.py", "archive.py", "discovery.py", "host.py", "pilot.py")
-MODULES = ("__init__.py", "archive.py", "discovery.py", "host.py", "pilot.py", "diagnostics.py",
-           "conditions.py", "calibration.py", "qualification.py", "pixels.py", "desktop_pixels.py",
-           "input_isolation.py", "session_profile.py")
+MODULES = BASE_MODULES + ("model.py", "diagnostics.py", "conditions.py", "calibration.py", "qualification.py",
+                          "campaign.py", "pixels.py", "desktop_pixels.py", "input_isolation.py", "session_profile.py")
 INSTRUMENTS = ("vela-bench-probe", "vela-bench-desktop", "vela-screen-dump", "vela-bench-input")
 
 
@@ -359,17 +358,18 @@ def pending_account_creation(record, host, layout):
             or host.user() is not None or host.group() is not None):
         return False
     trusted(layout.base, directory=True)
-    preserved = {"setup.json", "mail", "pilots", "qualifications", "control.lock", "qualification.lock", "active.json"}
+    preserved = {"setup.json", "mail", "pilots", "qualifications", "campaigns",
+                 "control.lock", "qualification.lock", "campaign.lock", "active.json", "campaign-active.json"}
     names = {path.name for path in layout.base.iterdir()}
     if names - preserved:
         return False
-    for name in ("pilots", "qualifications"):
+    for name in ("pilots", "qualifications", "campaigns"):
         entry = layout.base / name
         if entry.exists() or entry.is_symlink():
             if entry.is_symlink() or not entry.is_dir():
                 return False
             trusted(entry, directory=True)
-    for name in ("control.lock", "qualification.lock", "active.json"):
+    for name in ("control.lock", "qualification.lock", "campaign.lock", "active.json", "campaign-active.json"):
         entry = layout.base / name
         if entry.exists() or entry.is_symlink():
             if entry.is_symlink() or not entry.is_file():
@@ -652,6 +652,17 @@ def reset_profile(host, record, layout=Layout()):
 
 
 @contextmanager
+def campaign_lock(layout):
+    path = layout.base / "campaign.lock"
+    with os.fdopen(os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600), "rb") as stream:
+        try:
+            fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise BenchError("Another calibration/qualification campaign is active") from exc
+        yield
+
+
+@contextmanager
 def qualification_lock(layout):
     path = layout.base / "qualification.lock"
     with os.fdopen(os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600), "rb") as stream:
@@ -800,7 +811,7 @@ def _update_launcher(host, layout, source=None, probe=None, tools_dir=None, *, p
     """Refresh owned code/home isolation, retaining the account, PAM and evidence."""
     trusted(layout.record)
     base_payload = launcher_payload(layout, source, probe, tools_dir)
-    with control_lock(layout), qualification_lock(layout):
+    with campaign_lock(layout), qualification_lock(layout), control_lock(layout):
         record = read_json(layout.record)
         if not isinstance(record, dict) or record.get("schema") != 1 or record.get("status") not in ("ready", "updating"):
             raise BenchError("Code update requires a completed owned setup")
@@ -844,7 +855,7 @@ def _uninstall(host, layout):
     else:
         record = load_setup(host, layout)
         owned_files = owned_installation_files(record, layout)
-    with control_lock(layout), qualification_lock(layout):
+    with campaign_lock(layout), qualification_lock(layout), control_lock(layout):
         require_workers_stopped(host)
         if (layout.base / "active.json").exists():
             from .pilot import state_directory, TERMINAL

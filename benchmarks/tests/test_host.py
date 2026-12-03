@@ -446,7 +446,7 @@ class HostOperations(unittest.TestCase):
     def test_previous_installation_upgrades_owned_supervision_and_new_modules_in_place(self):
         from vela_bench.discovery import file_hash
         record = self.setup_account()
-        for name in ("conditions.py", "calibration.py", "qualification.py"):
+        for name in ("model.py", "conditions.py", "calibration.py", "qualification.py", "campaign.py"):
             path = self.layout.helper.parent / "vela_bench" / name
             path.unlink()
             del record["files"][str(path)]

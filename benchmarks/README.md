@@ -1,21 +1,38 @@
-# Vela benchmark P0 session checks
+# Vela benchmark P0/P1 campaign core
 
-P0 checks whether a local machine can run isolated Vela and Plasma Wayland
-sessions, acquire input and presentation evidence, and restore the machine
-after normal exit, a worker crash or a hung benchmark session. It is an
-instrument qualification tool. Its timing samples describe the test client
-and the compositor protocol; they cannot establish optical latency,
-whole-desktop performance, or a Vela/Plasma ranking.
+The benchmark runner validates whether a local machine can run isolated Vela
+and Plasma Wayland sessions, acquire input and presentation evidence, and
+restore the machine after normal exit, a worker crash or a hung benchmark
+session (P0), and adds deterministic campaign planning, preflight archives,
+checkpoint/resume execution and offline static reports (P1). Its timing samples
+describe the fixed instrument controls only; performance measurement scenarios
+and Vela/Plasma rankings remain follow-up work.
 
-## Preview and setup
+## Preview, planning and setup
 
-Run these commands from the checkout. Previews do not change the host.
+Run these commands from the checkout. Previews, checks and plans do not change
+the host.
 
 ```sh
+scripts/vela-bench phases
+scripts/vela-bench check
+scripts/vela-bench plan --fast
+scripts/vela-bench run --phase check
 scripts/vela-bench setup --dry-run
 scripts/vela-bench session-test --dry-run
 scripts/vela-bench qualify --dry-run --target vela --target plasma
 ```
+
+`benchmarks/campaigns/default.toml` provides the default schema-1 campaign
+policy (primary output, native resolution, highest common fixed refresh,
+scale 1.0, 100% hardware brightness and performance power profile). `plan`
+schedules three independent repetitions per selected measurement phase and
+target by default, or one with `--fast`, rotating target order from the seed.
+Missing explicitly requested targets fail before takeover. `run --phase check`
+writes a private, hash-verified preflight archive and self-contained offline
+`report.html`; `status ARCHIVE`, `report ARCHIVE` and `compare LEFT RIGHT`
+validate archives and report metadata differences without claiming performance
+results.
 
 The standalone tool uses Python 3.11 or newer and systemd/logind on seat0.
 Setup requires the Arch-style `system-login` PAM stack with `pam_systemd`.
@@ -91,20 +108,45 @@ latest pilot again, pass a fresh parent directory with
 to overwrite an existing `pilot-RUN_ID` directory). Original evidence stays
 under `/var/lib/vela-benchmark/pilots/`.
 
-## Qualify P0
+## Qualify P0 and exercise P1 campaigns
 
 ```sh
 sudo scripts/vela-bench qualify --target vela --target plasma
+sudo scripts/vela-bench run --phase calibrate --target vela --target plasma
+sudo scripts/vela-bench run --exercise --phase motion --phase overhead --fast
 ```
 
-One confirmation runs four independent pilots per target. Two fresh-profile
-calibrations establish A/A repeatability. A deliberate worker crash and a hung
-reserved UID then exercise PID 1 recovery, including uinput cleanup. Each
-pilot retains its own evidence. The qualification stops on the first failed
-acceptance, cancellation or restoration error. The root-owned
-`/var/lib/vela-benchmark/qualifications/RUN_ID/summary.json` references the
-pilot IDs and records the checks and final result. Skip-free fixture tests
-and private compositor tests complement a physical TTY qualification.
+`qualify` runs four independent blocks per target under the resumable campaign
+executor (`--case all|calibration|crash|hang`, `--seed`, `--resume`,
+`--output`): two fresh-profile calibrations establish A/A repeatability,
+followed by a deliberate worker crash and a hung reserved UID that exercise
+PID 1 recovery and uinput cleanup.
+
+`run --exercise` executes scheduled measurement-phase slots (`responsiveness`,
+`motion`, `slow-apps`, `scaling`, `overhead`) using the fixed
+`p1-instrument-controls-v1` control workload — three complete repetitions per
+target by default, or one with `--fast`. Each block runs in a fresh isolated
+session after verifying immutable campaign bindings and frozen hardware
+conditions (`conditions.json`), and publishes a `block-workload.json` receipt
+only after all controls finish. Measurement scenarios are not executed by
+`--exercise`, and `run` without `--exercise` rejects unimplemented measurement
+phases before taking over the machine.
+
+Completed blocks are hash-verified and retained byte-for-byte by `--resume`;
+incomplete or failed attempts restart with fresh sessions and profiles, while
+changed installed versions, environment, selection, mode, seed or hardware
+conditions refuse resume. A failed block whose restoration, hardware state and
+reserved-UID teardown are fully verified is retained while later independent
+blocks continue; cancellation, incomplete recovery or integrity errors stop the
+campaign immediately.
+
+Finished campaigns export a hash-verified bundle under
+`benchmark-results/campaign-RUN_ID/` with `summary.json`, `manifest.json`,
+`report.html`, the campaign journal, attempt records and per-block raw evidence
+(`sudo scripts/vela-bench campaign-report --output NEW_PARENT` re-exports to a
+fresh parent directory). `scripts/vela-bench status` and `report` re-verify
+export hashes and re-audit raw pilot evidence offline. Skip-free fixture tests
+and private compositor tests complement a physical TTY run.
 
 After an interrupted or failed restoration, run
 `sudo scripts/vela-bench recover` from the local TTY before starting another
