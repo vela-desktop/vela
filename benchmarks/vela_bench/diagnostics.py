@@ -322,19 +322,19 @@ table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:.5rem;bo
                 ("summary.json", (json.dumps(result, indent=2, sort_keys=True, allow_nan=False) + "\n").encode("utf-8")),
                 ("report.html", document.encode("utf-8")),
             ):
-                fd = os.open(filename, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644, dir_fd=dir_fd)
+                fd = os.open(filename, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600, dir_fd=dir_fd)
                 with os.fdopen(fd, "wb") as stream:
                     stream.write(payload)
                     stream.flush()
-                    os.fchmod(stream.fileno(), 0o644)
+                    os.fchmod(stream.fileno(), 0o600)
                     os.fsync(stream.fileno())
-            os.fchmod(dir_fd, 0o755)
+            os.fchmod(dir_fd, 0o700)
             os.fsync(dir_fd)
         finally:
             os.close(dir_fd)
         if directory.exists() or directory.is_symlink():
             raise FileExistsError(f"Report directory already exists: {directory}")
-        os.rename(staging, directory)
+        os.rename(staging, directory)  # NOSONAR S8707: validated exclusive local report directory.
         published = True
     finally:
         if not published:

@@ -954,7 +954,6 @@ def quiesce_display_manager(host, directory, state, layout):
         with os.fdopen(fd, 'w', encoding='utf-8') as stream:
             stream.write(f'[Unit]\nConditionPathExists={start_condition}\n[Service]\nRestart=no\n')
             stream.flush()
-            os.fchmod(stream.fileno(), 0o644)
             os.fsync(stream.fileno())
         os.link(temporary, override)
         parent = os.open(override.parent, os.O_RDONLY | os.O_DIRECTORY)
