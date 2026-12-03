@@ -6,8 +6,12 @@
 import hashlib
 import html
 import json
+import os
 from pathlib import Path
+import re
+import shutil
 import statistics
+import tempfile
 
 from . import BenchError
 from .archive import atomic_json, decode_json, read_json
@@ -15,6 +19,8 @@ from .archive import atomic_json, decode_json, read_json
 SCENARIOS = {"baseline": 0, "client-delay": 40}
 FRAMES = 120
 PROBE_UNIT = "vela-benchmark-probe.service"
+MAX_PROBE_BYTES = 2 * 1024 * 1024
+MAX_PROBE_INT = (1 << 64) - 1
 
 
 def distribution(values):
@@ -31,7 +37,7 @@ def distribution(values):
 
 def parse_probe(raw, *, frames=FRAMES, delay=0, method="wayland-presentation-v1", scope="diagnostic-client-only"):
     """Validate bounded unprivileged output before deriving any statistics."""
-    if len(raw.encode("utf-8")) > 2 * 1024 * 1024 or not raw.endswith("\n"):
+    if len(raw.encode("utf-8")) > MAX_PROBE_BYTES or not raw.endswith("\n"):
         raise BenchError("Probe stream is oversized or truncated")
     try:
         rows = [decode_json(line) for line in raw.splitlines()]
@@ -41,7 +47,7 @@ def parse_probe(raw, *, frames=FRAMES, delay=0, method="wayland-presentation-v1"
         raise BenchError("Invalid probe records")
     def integer(row, key):
         value = row.get(key)
-        if type(value) is not int or value < 0:
+        if type(value) is not int or value < 0 or value > MAX_PROBE_INT:
             raise BenchError(f"Invalid probe integer: {key}")
         return value
     clocks, metadata, commits, feedback, final = [], [], {}, {}, []
@@ -184,8 +190,25 @@ def run_probe(host, record, directory, target, scenario, layout):
         outcome["status"] = "complete"
     except (BenchError, OSError) as exc:
         outcome["error"] = str(exc)
+    finally:
+        try:
+            stop_instrument(host, record, layout, "probe")
+        except (BenchError, OSError) as exc:
+            outcome["status"] = "failed"
+            outcome["error"] = outcome.get("error") or ("Probe stop failed: " + str(exc))
     atomic_json(prefix.with_suffix(".json"), outcome)
     return outcome
+
+
+def read_bounded_text(path, limit=MAX_PROBE_BYTES):
+    with Path(path).open("rb") as stream:
+        raw = stream.read(limit + 1)
+    if len(raw) > limit:
+        raise BenchError("Probe stream is oversized or truncated")
+    try:
+        return raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        raise BenchError(f"Invalid UTF-8 in {path}: {exc}") from exc
 
 
 def pilot_results(directory, state):
@@ -203,17 +226,24 @@ def pilot_results(directory, state):
             if not isinstance(row, dict) or row.get("target") != target or row.get("scenario") != scenario:
                 raise BenchError("Saved probe scenario identity changed")
             if row.get("status") == "complete":
-                raw = prefix.with_suffix(".jsonl").read_text(encoding="utf-8")
+                raw = read_bounded_text(prefix.with_suffix(".jsonl"))
                 metrics = parse_probe(raw, delay=delay)
                 if metrics != row.get("metrics"):
                     raise BenchError("Saved probe summary differs from raw evidence")
                 row["raw_jsonl"] = raw
             samples.append(row)
-    complete = bool(samples) and all(row["status"] == "complete" for row in samples)
-    logs = {name: read_json(directory / name) for name in
-            ("vela-session-log.json", "vela-session-exit.json", "plasma-session-exit.json",
-             "vela-session-stop.json", "plasma-session-stop.json", "display-manager-recovery.json",
-             "conditions-recovery.json", "greeter-user-release.json") if (directory / name).exists()}
+    complete = bool(samples) and all(row.get("status") == "complete" for row in samples)
+    logs = {}
+    for name in ("vela-session-log.json", "vela-session-exit.json", "plasma-session-exit.json",
+                 "vela-session-stop.json", "plasma-session-stop.json", "display-manager-recovery.json",
+                 "conditions-recovery.json", "greeter-user-release.json",
+                 "failed-operation.json", "input-isolation.json"):
+        path = directory / name
+        if path.exists():
+            try:
+                logs[name] = read_json(path)
+            except BenchError as exc:
+                logs[name] = {"status": "unreadable", "error": str(exc)}
     for target in order:
         path = directory / f"{target}-launch.stderr"
         if path.exists():
@@ -241,15 +271,13 @@ def pilot_results(directory, state):
 def export_report(parent, result):
     # Refuse reuse, even when an earlier export has the same run identity.
     run_id = result["run_id"]
-    import re
     if not isinstance(run_id, str) or not re.fullmatch(r"[0-9a-f]{32}", run_id):
         raise BenchError("Invalid diagnostic run identity")
     parent = Path(parent)
     parent.mkdir(parents=True, exist_ok=True)  # NOSONAR S8707: operator-selected local export parent, no agent/server.
     directory = parent / ("pilot-" + run_id)
-    directory.mkdir(mode=0o755)  # NOSONAR S8707: exclusive validated run name beneath the operator-selected export parent.
-    atomic_json(directory / "summary.json", result)
-    (directory / "summary.json").chmod(0o644)
+    if directory.exists() or directory.is_symlink():
+        raise FileExistsError(f"Report directory already exists: {directory}")
 
     def escape(value):
         return html.escape(str(value), quote=True)
@@ -271,7 +299,7 @@ table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:.5rem;bo
         document += f"<details><summary>{escape(name)}</summary><pre>{escape(json.dumps(evidence, indent=2))}</pre></details>"
     document += "<table><tr><th>Desktop</th><th>Scenario</th><th>Status</th><th>Presented / discarded</th><th>Submission → presentation p50 / p95 (ms)</th></tr>"
     for row in result["samples"]:
-        metrics = row.get("metrics", {})
+        metrics = row.get("metrics") or {}
         counts = f"{metrics['presented']} / {metrics['discarded']}" if metrics else "—"
         times = metrics.get("submission_to_presentation_ms")
         times = f"{times['p50']:.3f} / {times['p95']:.3f}" if times else "—"
@@ -283,6 +311,32 @@ table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:.5rem;bo
             document += f"<tr><td colspan='5'><pre>{escape(row['stderr'])}</pre></td></tr>"
     document += "</table><ul>" + "".join(f"<li>{escape(limit)}</li>" for limit in result["limits"]) + "</ul>"
     document += "<p>The JSON file retains validated raw feedback and diagnostic metadata.</p></html>\n"
-    (directory / "report.html").write_text(document, encoding="utf-8")
-    (directory / "report.html").chmod(0o644)
+    # Stage into a temporary directory and write through an O_NOFOLLOW dir_fd so
+    # partial write failures never reserve the final pilot-<run_id> pathname.
+    staging = Path(tempfile.mkdtemp(prefix=f".pilot-{run_id}.", dir=parent))
+    published = False
+    try:
+        dir_fd = os.open(staging, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW)
+        try:
+            for filename, payload in (
+                ("summary.json", (json.dumps(result, indent=2, sort_keys=True, allow_nan=False) + "\n").encode("utf-8")),
+                ("report.html", document.encode("utf-8")),
+            ):
+                fd = os.open(filename, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o644, dir_fd=dir_fd)
+                with os.fdopen(fd, "wb") as stream:
+                    stream.write(payload)
+                    stream.flush()
+                    os.fchmod(stream.fileno(), 0o644)
+                    os.fsync(stream.fileno())
+            os.fchmod(dir_fd, 0o755)
+            os.fsync(dir_fd)
+        finally:
+            os.close(dir_fd)
+        if directory.exists() or directory.is_symlink():
+            raise FileExistsError(f"Report directory already exists: {directory}")
+        os.rename(staging, directory)
+        published = True
+    finally:
+        if not published:
+            shutil.rmtree(staging, ignore_errors=True)
     return directory

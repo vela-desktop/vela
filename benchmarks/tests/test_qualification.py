@@ -123,15 +123,20 @@ class QualificationExecution(unittest.TestCase):
         stack.enter_context(redirect_stdout(io.StringIO()))
         self.begin = stack.enter_context(patch("vela_bench.pilot.begin", side_effect=self.run_pilot))
         self.audit = stack.enter_context(patch("vela_bench.qualification.audit_pilot", return_value={
-            "status": "passed", "calibration": {"input": {"metrics": {"injection_to_presentation_upper_ms": {"p50": 5}}}}
+            "status": "passed",
+            "checks": {"quiet_desktop_profile": True, "physical_input_released": True, "transparent_cursor_profile": True},
+            "calibration": {"input": {"metrics": {"injection_to_presentation_upper_ms": {"p50": 5}}}},
         }))
 
     def run_pilot(self, host, targets, *, run_id, fault, **options):
+        from vela_bench.input_isolation import POLICY as INPUT_POLICY
+        from vela_bench.session_profile import POLICY as PROFILE_POLICY
         pilot = self.layout.base / "pilots" / run_id
         pilot.mkdir()
         atomic_json(pilot / "state.json", {
             "launcher_files": self.tools,
-            "plan": {"targets": {"vela": {"identity": "fixture"}}, "autostart_inventory": []},
+            "plan": {"targets": {"vela": {"identity": "fixture"}}, "autostart_inventory": [],
+                     "desktop_profile_policy": PROFILE_POLICY, "input_policy": INPUT_POLICY},
             "conditions_snapshot": {"profile": {"primary": "DP-1", "mode": {"refresh_mhz": 60000}},
                                     "brightness": {}, "output_identities": {}, "power_sources": {}},
         })
@@ -147,6 +152,8 @@ class QualificationExecution(unittest.TestCase):
         self.assertEqual([call["fault"] for call in calls], [None, None, "crash", "hang"])
         self.assertEqual(len({call["run_id"] for call in calls}), 4)
         self.assertIsNone(calls[0]["expected_conditions"])
+        self.assertIsNotNone(calls[1]["expected_conditions"])
+        self.assertEqual(calls[1]["expected_conditions"]["primary"], "DP-1")
         self.assertTrue(all(call["expected_conditions"] == calls[1]["expected_conditions"] for call in calls[1:]))
         self.assertEqual(self.summary()["qualification"]["status"], "passed")
 
@@ -167,6 +174,34 @@ class QualificationExecution(unittest.TestCase):
         report = self.summary()
         self.assertEqual(report["stage"], "failed")
         self.assertEqual(report["blocks"][0]["audit"]["status"], "failed")
+
+    def test_repeatability_failure_stops_before_fault_pilots(self):
+        p50s = iter([5, 50])
+        self.audit.side_effect = lambda *args, **kwargs: {
+            "status": "passed",
+            "checks": {"quiet_desktop_profile": True, "physical_input_released": True, "transparent_cursor_profile": True},
+            "calibration": {"input": {"metrics": {"injection_to_presentation_upper_ms": {"p50": next(p50s)}}}},
+        }
+        self.assertEqual(qualify(None, ["vela"], assume_yes=True, layout=self.layout), 1)
+        self.assertEqual(self.begin.call_count, 2)
+        self.assertIn("repeatability", self.summary()["error"])
+
+    def test_fault_audit_rejects_wrong_crash_signal_and_unverified_hang(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            atomic_json(directory / "vela-session.json", {"fixture_hidden_from_both_trees": True, "graphical_session_target": "active"})
+            atomic_json(directory / "vela-conditions.json", {"status": "passed"})
+            base = {"stage": "failed", "result": "failed", "conditions_snapshot": {}, "conditions_restore": {"status": "passed"},
+                    "unit": FAULT_UNIT, "fault_uinput_cleanup": "passed"}
+            atomic_json(directory / "state.json", {**base, "fault_injected": "crash",
+                                                   "supervision": {"SERVICE_RESULT": "signal", "EXIT_STATUS": "TERM"}})
+            self.assertEqual(audit_pilot(directory, "vela", "crash")["status"], "failed")
+            atomic_json(directory / "state.json", {**base, "fault_injected": "hang",
+                                                   "supervision": {"SERVICE_RESULT": "timeout"}})
+            self.assertEqual(audit_pilot(directory, "vela", "hang")["status"], "failed")
+            atomic_json(directory / "state.json", {**base, "fault_injected": "hang", "fault_hang_verified": True,
+                                                   "supervision": {"SERVICE_RESULT": "timeout"}})
+            self.assertEqual(audit_pilot(directory, "vela", "hang")["status"], "passed")
 
 
 if __name__ == "__main__":

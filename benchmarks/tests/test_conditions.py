@@ -39,6 +39,11 @@ class ControlledConditions(unittest.TestCase):
         user = SimpleNamespace(pw_uid=uid, pw_gid=gid, pw_name=user_name, pw_dir="/var/lib/" + user_name)
         session = {"Id": "c4", "User": str(user.pw_uid), "VTNr": "1", "Class": "greeter", "Type": "wayland",
                    "Remote": "no", "Seat": "seat0", "State": "online"}
+        # Keep Unix socket paths short even if TMPDIR points into a long build tree.
+        if len(str(base / "run/user" / str(user.pw_uid) / "wayland-0")) > 96:
+            short = tempfile.TemporaryDirectory(prefix="vb-", dir="/tmp")
+            self.addCleanup(short.cleanup)
+            base = Path(short.name)
         run, proc = base / "run", base / "proc"
         runtime = run / "user" / str(user.pw_uid)
         runtime.mkdir(parents=True, mode=0o700)
@@ -216,6 +221,32 @@ class ControlledConditions(unittest.TestCase):
         rows[0]["modes"][0]["refresh_mhz"] = 75000
         with self.assertRaisesRegex(BenchError, "physical mode"):
             compare_outputs(rows, wanted)
+
+    def test_nonzero_origin_normalized_layout_and_compact_plasma_payload(self):
+        two_head = plasma()
+        two_head[0]["x"], two_head[0]["y"] = -800, 0
+        two_head[1]["x"], two_head[1]["y"] = 0, 0
+        shifted = copy.deepcopy(two_head)
+        shifted[0]["x"], shifted[0]["y"] = 0, 0
+        shifted[1]["x"], shifted[1]["y"] = 800, 0
+        compare_outputs(shifted, two_head, priorities=True)
+        shifted[1]["x"] = 801
+        with self.assertRaises(BenchError):
+            compare_outputs(shifted, two_head, priorities=True)
+        many_modes = copy.deepcopy(two_head)
+        for i in range(400):
+            many_modes[0]["modes"].append({"id": f"extra-{i}", "width": 1920, "height": 1080, "refresh_mhz": 60000 + i, "preferred": False})
+        cmd = display_command(Layout(), "plasma", many_modes)
+        self.assertLess(len(cmd[2]), 4096)
+
+    def test_malformed_output_rows_and_oversized_modes_fail_as_bench_error(self):
+        for raw in ("{not json", json.dumps({"backend": "libkscreen-wayland-v1", "outputs": [None]})):
+            with self.subTest(raw=raw), self.assertRaises(BenchError):
+                normalized_outputs(raw, "plasma")
+        oversized = plasma()
+        oversized[0]["modes"][0].update(width=6016, height=3384)
+        with self.assertRaisesRegex(BenchError, "16 MiPx"):
+            desired_profile(oversized)
 
     def test_invalid_connectors_cannot_become_command_options_or_paths(self):
         for name in ("--help", "../DP-1", "DP-1\n--off", "DP-1/other"):

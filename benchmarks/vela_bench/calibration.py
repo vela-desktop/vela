@@ -14,6 +14,7 @@ import resource
 import re
 import struct
 import subprocess
+import threading
 import time
 
 from . import BenchError
@@ -23,6 +24,7 @@ from .diagnostics import distribution, parse_probe, stop_instrument, user_comman
 
 INPUTS = 20
 CAPTURES = 12
+MAX_CAPTURE_STDOUT_BYTES = 192 * 1024 * 1024
 
 
 def require_uinput():
@@ -57,6 +59,10 @@ class Lines:
 
 
 def parse_input(rows, injections, *, count=INPUTS, delay=0):
+    if (not isinstance(rows, list) or not isinstance(injections, list)
+            or any(not isinstance(row, dict) for row in rows)
+            or any(not isinstance(row, dict) for row in injections)):
+        raise BenchError("Invalid input or injection evidence structure")
     ready = [row for row in rows if row.get("event") == "input-ready"]
     inputs = [row for row in rows if row.get("event") == "input"]
     if len(ready) != 1 or len(inputs) != count or len(injections) != count:
@@ -83,7 +89,7 @@ def parse_input(rows, injections, *, count=INPUTS, delay=0):
             raise BenchError("Input action identity mismatch")
         keys = (injection.get("before_monotonic_ns"), injection.get("after_monotonic_ns"),
                 received.get("received_monotonic_ns"), received.get("delivered_ms"))
-        if any(type(value) is not int or value < 0 for value in keys):
+        if any(type(value) is not int or value < 0 for value in keys) or keys[3] > 0xffffffff:
             raise BenchError("Invalid input clock values")
         before, after, delivered, delivered_ms = keys
         commit = commits[action]
@@ -151,50 +157,113 @@ def capture_worker(target, primary, layout, count=CAPTURES):
         path.unlink(missing_ok=True)
 
 
-def collect_capture(host, record, directory, target, profile, layout):
+def _validate_capture_row(row, index, directory, target, profile, backend, previous_end):
+    if not isinstance(row, dict) or type(row.get("index")) is not int or row.get("index") != index or row.get("backend") != backend or row.get("event") != "capture":
+        raise BenchError("Capture backend or sample identity changed")
+    if (row.get("width"), row.get("height")) != (profile["mode"]["width"], profile["mode"]["height"]):
+        raise BenchError("Capture geometry is not the requested physical output geometry")
+    try:
+        png = base64.b64decode(row.pop("png_base64"), validate=True)
+    except (ValueError, KeyError, TypeError) as exc:
+        raise BenchError("Invalid capture PNG encoding") from exc
+    if (len(png) > 12 * 1024 * 1024 or len(png) < 24 or png[:8] != b"\x89PNG\r\n\x1a\n"
+            or png[8:16] != b"\x00\x00\x00\rIHDR" or struct.unpack("!II", png[16:24]) != (row["width"], row["height"])):
+        raise BenchError("Capture PNG header/size does not match recorded geometry")
+    image = directory / f"{target}-capture-{index:02d}.png"
+    image.write_bytes(png)
+    row.update(image_file=image.name, image_sha256=hashlib.sha256(png).hexdigest())
+    for key in ("begin_monotonic_ns", "end_monotonic_ns"):
+        if not isinstance(row.get(key), str) or not row[key].isascii() or not row[key].isdigit():
+            raise BenchError("Invalid capture request/receipt clock")
+        row[key] = int(row[key])
+    if row["begin_monotonic_ns"] > row["end_monotonic_ns"] or row["begin_monotonic_ns"] < previous_end:
+        raise BenchError("Capture request/receipt intervals are reversed or overlapping")
+    markers = row.get("markers")
+    if not isinstance(markers, list) or len(markers) != 1 or not isinstance(markers[0], dict) or markers[0].get("marker") != "vela-frame-id-v2":
+        raise BenchError("Expected exactly one calibration marker in each output capture")
+    marker = markers[0]
+    if (any(type(marker.get(key)) is not int for key in ("frame", "x", "y"))
+            or not 0 <= marker["frame"] <= 0xffffffff or not 0 <= marker["x"] <= row["width"] - 608
+            or not 0 <= marker["y"] <= row["height"] - 32):
+        raise BenchError("Invalid calibration marker identity or geometry")
+    return row["end_monotonic_ns"]
+
+
+def collect_capture(host, record, directory, target, profile, layout, *, ready=None):
     command = user_command(record, layout, "capture", ["/usr/bin/python3", "-I", str(layout.helper),
                            "_capture", target, profile["primary"]], runtime_seconds=60)
-    result = host.run(command, check=False, timeout=65)
-    (directory / f"{target}-capture.stderr").write_text(result.stderr)
-    if result.returncode:
-        raise BenchError("Capture adapter failed: " + result.stderr[-1000:])
-    if len(result.stdout) > 192 * 1024 * 1024:
-        raise BenchError("Oversized capture evidence")
-    rows = [decode_json(line) for line in result.stdout.splitlines()]
-    if len(rows) != CAPTURES:
-        raise BenchError("Capture sample count mismatch")
     backend = "ext-image-copy-capture-v1" if target == "vela" else "kwin-screenshot2-v1"
+    rows = []
     previous_end = -1
-    for index, row in enumerate(rows):
-        if not isinstance(row, dict) or type(row.get("index")) is not int or row.get("index") != index or row.get("backend") != backend or row.get("event") != "capture":
-            raise BenchError("Capture backend or sample identity changed")
-        if (row.get("width"), row.get("height")) != (profile["mode"]["width"], profile["mode"]["height"]):
-            raise BenchError("Capture geometry is not the requested physical output geometry")
+    if hasattr(host, "spawn"):
+        stderr_path = directory / f"{target}-capture.stderr"
+        process = None
         try:
-            png = base64.b64decode(row.pop("png_base64"), validate=True)
-        except (ValueError, KeyError) as exc:
-            raise BenchError("Invalid capture PNG encoding") from exc
-        if len(png) > 12 * 1024 * 1024 or len(png) < 24 or png[:8] != b"\x89PNG\r\n\x1a\n" or struct.unpack("!II", png[16:24]) != (row["width"], row["height"]):
-            raise BenchError("Capture PNG header/size does not match recorded geometry")
-        image = directory / f"{target}-capture-{index:02d}.png"
-        image.write_bytes(png)
-        row.update(image_file=image.name, image_sha256=hashlib.sha256(png).hexdigest())
-        for key in ("begin_monotonic_ns", "end_monotonic_ns"):
-            if not isinstance(row.get(key), str) or not row[key].isdigit():
-                raise BenchError("Invalid capture request/receipt clock")
-            row[key] = int(row[key])
-        if row["begin_monotonic_ns"] > row["end_monotonic_ns"] or row["begin_monotonic_ns"] < previous_end:
-            raise BenchError("Capture request/receipt intervals are reversed or overlapping")
-        previous_end = row["end_monotonic_ns"]
-        markers = row.get("markers")
-        if not isinstance(markers, list) or len(markers) != 1 or not isinstance(markers[0], dict) or markers[0].get("marker") != "vela-frame-id-v2":
-            raise BenchError("Expected exactly one calibration marker in each output capture")
-        marker = markers[0]
-        if (any(type(marker.get(key)) is not int for key in ("frame", "x", "y"))
-                or not 0 <= marker["frame"] <= 0xffffffff or not 0 <= marker["x"] <= row["width"] - 608
-                or not 0 <= marker["y"] <= row["height"] - 32):
-            raise BenchError("Invalid calibration marker identity or geometry")
-    return rows
+            with stderr_path.open("wb") as errors:
+                process = host.spawn(command, errors)
+                deadline = time.monotonic() + 65
+                pending, total_bytes = b"", 0
+                while True:
+                    if time.monotonic() >= deadline:
+                        raise BenchError("Capture adapter deadline expired")
+                    ready_fds, _, _ = select.select([process.stdout], [], [], min(.1, max(0, deadline - time.monotonic())))
+                    if not ready_fds:
+                        continue
+                    chunk = os.read(process.stdout.fileno(), 65536)
+                    if not chunk:
+                        break
+                    total_bytes += len(chunk)
+                    if total_bytes > MAX_CAPTURE_STDOUT_BYTES:
+                        raise BenchError("Oversized capture evidence")
+                    pending += chunk
+                    while b"\n" in pending:
+                        raw_line, pending = pending.split(b"\n", 1)
+                        if len(rows) >= CAPTURES:
+                            raise BenchError("Capture sample count mismatch")
+                        try:
+                            row = decode_json(raw_line)
+                        except ValueError as exc:
+                            raise BenchError(f"Malformed capture record: {exc}") from exc
+                        previous_end = _validate_capture_row(row, len(rows), directory, target, profile, backend, previous_end)
+                        rows.append(row)
+                        if ready is not None and len(rows) == 1:
+                            ready.set()
+                    if len(pending) > 20 * 1024 * 1024:
+                        raise BenchError("Oversized capture evidence")
+                if pending:
+                    raise BenchError("Truncated capture stream")
+                remaining = max(0.1, deadline - time.monotonic())
+                if process.wait(timeout=remaining):
+                    detail = stderr_path.read_text(encoding="utf-8", errors="replace")[-1000:]
+                    raise BenchError("Capture adapter failed: " + detail)
+            if len(rows) != CAPTURES:
+                raise BenchError("Capture sample count mismatch")
+            return rows
+        finally:
+            if ready is not None:
+                ready.set()
+            if process is not None:
+                stop_process(process)
+    try:
+        result = host.run(command, check=False, timeout=65)
+        (directory / f"{target}-capture.stderr").write_text(result.stderr)
+        if result.returncode:
+            raise BenchError("Capture adapter failed: " + result.stderr[-1000:])
+        if len(result.stdout) > MAX_CAPTURE_STDOUT_BYTES:
+            raise BenchError("Oversized capture evidence")
+        try:
+            raw_rows = [decode_json(line) for line in result.stdout.splitlines()]
+        except ValueError as exc:
+            raise BenchError(f"Malformed capture record: {exc}") from exc
+        if len(raw_rows) != CAPTURES:
+            raise BenchError("Capture sample count mismatch")
+        for index, row in enumerate(raw_rows):
+            previous_end = _validate_capture_row(row, index, directory, target, profile, backend, previous_end)
+            rows.append(row)
+        return rows
+    finally:
+        if ready is not None:
+            ready.set()
 
 
 def stop_process(process):
@@ -217,7 +286,7 @@ def stop_process(process):
             stream.close()
 
 
-def run_input(host, record, directory, target, layout, health, *, delay=0, capture_profile=None):
+def run_input(host, record, directory, target, layout, health, *, delay=0, capture_profile=None, on_instrument=None):
     count = 5 if delay else INPUTS
     suffix = "-input-delay" if delay else "-input-capture" if capture_profile else "-input"
     prefix = directory / (target + suffix)
@@ -246,22 +315,36 @@ def run_input(host, record, directory, target, layout, health, *, delay=0, captu
                     or not re.fullmatch(r"/sys/devices/virtual/input/input[0-9]+", ready.get("sysfs", ""))):
                 raise BenchError("uinput device did not become ready")
             sysname = ready["sysfs"]
+            if on_instrument is not None:
+                on_instrument(sysname)
             time.sleep(1)  # udev/libinput device discovery, outside measurement.
             timeout = 20
             args = [str(layout.probe), "--inputs", str(count), "--delay-ms", str(delay), "--timeout", str(timeout)]
             if capture_profile:
                 args.append("--hold")
-            probe = host.spawn(user_command(record, layout, "calibration", args), errors)
+            probe = host.spawn(user_command(record, layout, "calibration", args,
+                                            runtime_seconds=60 if capture_profile else 25), errors)
             lines, deadline = Lines(probe), time.monotonic() + timeout + 2
             while lines.next(deadline).get("event") != "input-ready":
                 pass
             time.sleep(.5)  # Bounded window-animation settling, outside sampled actions.
             if capture_profile:
-                capture = pool.submit(collect_capture, host, record, directory, target, capture_profile, layout)
+                first_capture = threading.Event()
+                capture = pool.submit(collect_capture, host, record, directory, target, capture_profile, layout, ready=first_capture)
+                # Synchronize input actions against the first pre-action capture
+                # so cold capture startup cannot miss all transitions before --hold.
+                wait_deadline = time.monotonic() + 15
+                while not first_capture.wait(timeout=.2):
+                    health()
+                    if time.monotonic() >= wait_deadline:
+                        raise BenchError("Capture did not emit its initial pre-action frame before deadline")
+                if capture.done():
+                    capture.result()
             for action in range(1, count + 1):
                 health()
                 time.sleep(.08 + ((action * 7) % 20) / 1000)
                 injector.stdin.write(b"pulse\n")
+                injector.stdin.flush()
                 injection = injection_lines.next(deadline)
                 if injection.get("action_id") != action:
                     raise BenchError("uinput action identity mismatch")
@@ -285,9 +368,16 @@ def run_input(host, record, directory, target, layout, health, *, delay=0, captu
             if capture:
                 capture_rows = capture.result(timeout=65)
                 ids = {row["frame"] for row in input_rows if row.get("event") == "presented"}
+                commits = {row["frame"]: row for row in input_rows if row.get("event") == "commit"}
                 seen = [row["markers"][0].get("frame") for row in capture_rows]
                 if any(type(frame) is not int or frame not in ids for frame in seen) or len(set(seen)) < 3:
                     raise BenchError("Capture did not observe distinct matching presented frame IDs")
+                if any(a > b for a, b in zip(seen, seen[1:])):
+                    raise BenchError("Capture observed non-monotonic frame IDs")
+                for row in capture_rows:
+                    frame = row["markers"][0]["frame"]
+                    if row["end_monotonic_ns"] < commits[frame]["monotonic_ns"]:
+                        raise BenchError("Capture predates the commit of the frame it claims to show")
                 gaps = [b["begin_monotonic_ns"] - a["begin_monotonic_ns"] for a, b in zip(capture_rows, capture_rows[1:])]
                 metrics["capture"] = {"status": "passed", "backend": capture_rows[0]["backend"], "frames": capture_rows,
                     "distinct_visual_ids": len(set(seen)), "request_intervals_ms": distribution(gaps),
@@ -306,10 +396,15 @@ def run_input(host, record, directory, target, layout, health, *, delay=0, captu
                 stop_process(process)
             except (OSError, subprocess.TimeoutExpired) as exc:
                 outcome.update(status="failed", error="Instrument process cleanup failed: " + str(exc))
+        if capture is not None:
+            try:
+                stop_instrument(host, record, layout, "capture")
+            except (BenchError, OSError) as exc:
+                outcome.update(status="failed", error="Capture instrument stop failed: " + str(exc))
         pool.shutdown(wait=True, cancel_futures=True)
         try:
             stop_instrument(host, record, layout, "calibration")
-        except BenchError as exc:
+        except (BenchError, OSError) as exc:
             outcome.update(status="failed", error="Instrument stop failed: " + str(exc))
         outcome["uinput_cleanup"] = "passed" if sysname and not Path(sysname).exists() else "failed"
         if outcome["uinput_cleanup"] != "passed":

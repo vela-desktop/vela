@@ -28,6 +28,10 @@ packages, change password authentication, or grant sudoers or polkit access.
 sudo scripts/vela-bench setup
 ```
 
+`sudo scripts/vela-bench setup` runs the checkout's Python code as root before
+checking or refreshing the installed launcher. Run setup only from a trusted
+checkout and native build directory that other users cannot modify.
+
 For presentation, input and controlled display qualification, build and
 install the four native tools. The input helper uses libevdev, and the desktop
 adapter uses Qt 6 and KF6 Screen. Replace `build` with your configured build

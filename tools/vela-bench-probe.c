@@ -51,7 +51,22 @@ static struct Buffer buffers[BUFFERS];
 struct Feedback {
     uint32_t frame;
     uint64_t commitClockNs;
+    struct wp_presentation_feedback *object;
+    struct Feedback *next;
 };
+static struct Feedback *activeFeedback;
+
+static void removeFeedback(struct Feedback *target)
+{
+    struct Feedback **cursor = &activeFeedback;
+    while (*cursor) {
+        if (*cursor == target) {
+            *cursor = target->next;
+            return;
+        }
+        cursor = &(*cursor)->next;
+    }
+}
 
 static void fail(const char *message)
 {
@@ -129,6 +144,7 @@ static void didPresent(void *data, struct wp_presentation_feedback *feedback, ui
     ++presented;
     announceInputReady();
     --outstanding;
+    removeFeedback(record);
     wp_presentation_feedback_destroy(feedback);
     free(record);
 }
@@ -140,6 +156,7 @@ static void didDiscard(void *data, struct wp_presentation_feedback *feedback)
         now(CLOCK_MONOTONIC));
     ++discarded;
     --outstanding;
+    removeFeedback(record);
     wp_presentation_feedback_destroy(feedback);
     free(record);
 }
@@ -197,6 +214,9 @@ static void submit(void)
     }
     record->frame = id;
     struct wp_presentation_feedback *feedback = wp_presentation_feedback(presentation, surface);
+    record->object = feedback;
+    record->next = activeFeedback;
+    activeFeedback = record;
     wp_presentation_feedback_add_listener(feedback, &feedbackListener, record);
     frameCallback = wl_surface_frame(surface);
     wl_callback_add_listener(frameCallback, &frameListener, NULL);
@@ -263,11 +283,17 @@ static const struct wl_keyboard_listener keyboardListener = {
     .modifiers = modifiers,
 };
 static struct wl_keyboard *keyboard;
+static struct wl_seat *seats[16];
+static int seatCount;
 static void capabilities(void *data, struct wl_seat *seat, uint32_t caps)
 {
     if ((caps & WL_SEAT_CAPABILITY_KEYBOARD) && !keyboard) {
         keyboard = wl_seat_get_keyboard(seat);
         wl_keyboard_add_listener(keyboard, &keyboardListener, NULL);
+    } else if (!(caps & WL_SEAT_CAPABILITY_KEYBOARD) && keyboard) {
+        wl_keyboard_destroy(keyboard);
+        keyboard = NULL;
+        keyboardFocused = false;
     }
 }
 static const struct wl_seat_listener seatListener = { .capabilities = capabilities };
@@ -290,8 +316,9 @@ static void global(void *data, struct wl_registry *registry, uint32_t id, const 
     } else if (!strcmp(interface, "wp_presentation")) {
         presentation = wl_registry_bind(registry, id, &wp_presentation_interface, 1);
         wp_presentation_add_listener(presentation, &presentationListener, NULL);
-    } else if (inputRequested && !strcmp(interface, "wl_seat")) {
+    } else if (inputRequested && !strcmp(interface, "wl_seat") && seatCount < 16) {
         struct wl_seat *seat = wl_registry_bind(registry, id, &wl_seat_interface, 1);
+        seats[seatCount++] = seat;
         wl_seat_add_listener(seat, &seatListener, NULL);
     }
 }
@@ -384,6 +411,9 @@ int main(int argc, char **argv)
     if (!compositor || !shm || !wm || !presentation || !haveClock) {
         fail("requires wl_compositor v4, wl_shm, xdg-shell and presentation-time");
     }
+    if (inputRequested && !seatCount) {
+        fail("requires wl_seat for input calibration");
+    }
     printf("{\"event\":\"probe\",\"schema\":1,\"method\":\"%s\","
            "\"scope\":\"%s\",\"display_protocol\":\"wayland\",\"window_protocol\":\"xdg-shell\","
            "\"buffer_backend\":\"wl_shm\",\"buffer_width\":%d,\"buffer_height\":%d,\"frames\":%u,\"delay_requested_"
@@ -417,6 +447,9 @@ int main(int argc, char **argv)
     xdg_toplevel_set_min_size(toplevel, WIDTH, HEIGHT);
     xdg_toplevel_set_max_size(toplevel, WIDTH, HEIGHT);
     wl_surface_commit(surface);
+    // Give the hard SIGALRM failsafe slack beyond the graceful monotonic
+    // deadline so normal loop timeouts emit the incomplete summary cleanly.
+    alarm(timeoutSeconds + 2);
     const uint64_t deadline = now(CLOCK_MONOTONIC) + (uint64_t)timeoutSeconds * 1000000000ull;
     bool connectionError = false;
     while (running && (committed < requested || outstanding)) {
@@ -462,17 +495,58 @@ int main(int argc, char **argv)
     }
     // Keep the last fixture visible while capture finishes. Continue to
     // answer compositor pings; EOF on the private stdin pipe releases it.
+    // The measurement deadline has been satisfied; disarm the startup/loop alarm
+    // so slow valid capture batches are governed by stdin EOF and systemd.
+    alarm(0);
     while (complete && holdAfterSummary && running) {
-        if (wl_display_dispatch_pending(display) < 0) break;
+        bool holdError = false;
+        while (wl_display_prepare_read(display) != 0) {
+            if (wl_display_dispatch_pending(display) < 0) {
+                holdError = true;
+                break;
+            }
+        }
+        if (holdError) break;
+        const int flush = wl_display_flush(display);
+        if (flush < 0 && errno != EAGAIN) {
+            wl_display_cancel_read(display);
+            break;
+        }
         struct pollfd fds[] = { { .fd = STDIN_FILENO, .events = POLLIN },
-            { .fd = wl_display_get_fd(display), .events = POLLIN } };
-        if (wl_display_flush(display) < 0 && errno != EAGAIN) break;
+            { .fd = wl_display_get_fd(display), .events = POLLIN | (flush < 0 ? POLLOUT : 0) } };
         int result = poll(fds, 2, 100);
-        if (result < 0 && errno != EINTR) break;
-        if (fds[0].revents & (POLLIN | POLLHUP | POLLERR)) break;
-        if ((fds[1].revents & POLLIN) && wl_display_dispatch(display) < 0) break;
-        if (fds[1].revents & (POLLHUP | POLLERR)) break;
+        if (result > 0 && (fds[1].revents & POLLIN)) {
+            if (wl_display_read_events(display) < 0 || wl_display_dispatch_pending(display) < 0) break;
+        } else {
+            wl_display_cancel_read(display);
+            if (result < 0 && errno != EINTR) break;
+        }
+        if (result > 0) {
+            if (fds[0].revents & (POLLIN | POLLHUP | POLLERR | POLLNVAL)) break;
+            if (fds[1].revents & (POLLHUP | POLLERR | POLLNVAL)) break;
+        }
     }
+    while (activeFeedback) {
+        struct Feedback *record = activeFeedback;
+        activeFeedback = record->next;
+        wp_presentation_feedback_destroy(record->object);
+        free(record);
+    }
+    if (frameCallback) wl_callback_destroy(frameCallback);
+    if (keyboard) wl_keyboard_destroy(keyboard);
+    for (int i = 0; i < seatCount; ++i) wl_seat_destroy(seats[i]);
+    xdg_toplevel_destroy(toplevel);
+    xdg_surface_destroy(xdg);
+    wl_surface_destroy(surface);
+    for (int i = 0; i < BUFFERS; ++i) {
+        if (buffers[i].object) wl_buffer_destroy(buffers[i].object);
+        if (buffers[i].pixels && buffers[i].pixels != MAP_FAILED) munmap(buffers[i].pixels, WIDTH * HEIGHT * 4);
+    }
+    wp_presentation_destroy(presentation);
+    xdg_wm_base_destroy(wm);
+    wl_shm_destroy(shm);
+    wl_compositor_destroy(compositor);
+    wl_registry_destroy(registry);
     wl_display_disconnect(display);
     return complete ? 0 : 1;
 }

@@ -24,6 +24,7 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from vela_bench.calibration import Lines
 from vela_bench.conditions import compare_outputs, greeter_environment, normalized_outputs
 from vela_bench.desktop_pixels import evidence
 
@@ -143,12 +144,23 @@ def child(adapter, base):
     assert applied.returncode == 0, applied.stderr
     probe = adapter.parent / "vela-bench-probe"
     with subprocess.Popen([str(probe), "--frames", "120", "--delay-ms", "40", "--timeout", "8"],
-                          env=display_env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE) as process:
+                          env=display_env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0) as process:
         try:
-            time.sleep(.4)
-            captured = native("--capture", controlled[0]["name"], "1", env=display_env)
-            assert captured.returncode == 0, captured.stderr
-            row = json.loads(captured.stdout)
+            lines = Lines(process)
+            deadline = time.monotonic() + 5
+            while lines.next(deadline).get("event") != "presented":
+                pass
+            capture_deadline = time.monotonic() + 5
+            row = None
+            while time.monotonic() < capture_deadline:
+                captured = native("--capture", controlled[0]["name"], "1", env=display_env)
+                assert captured.returncode == 0, captured.stderr
+                candidate = json.loads(captured.stdout)
+                if len(candidate["markers"]) == 1 and candidate["markers"][0]["frame"] > 0:
+                    row = candidate
+                    break
+                time.sleep(.05)
+            assert row is not None, "probe marker did not appear in KWin capture before deadline"
             image = base / "probe.png"
             image.write_bytes(base64.b64decode(row["png_base64"], validate=True))
             assert row["backend"] == "kwin-screenshot2-v1", row["backend"]

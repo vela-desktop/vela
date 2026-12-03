@@ -35,7 +35,10 @@ class OutputsUnavailable(BenchError):
 
 
 def normalized_outputs(raw, adapter):
-    data = decode_json(raw)
+    try:
+        data = decode_json(raw)
+    except ValueError as exc:
+        raise BenchError(f"Malformed {adapter} output JSON: {exc}") from exc
     if adapter == "plasma":
         if not isinstance(data, dict) or data.get("backend") != "libkscreen-wayland-v1":
             raise BenchError("Unexpected Plasma output backend")
@@ -51,12 +54,25 @@ def normalized_outputs(raw, adapter):
         raise OutputsUnavailable(f"{adapter} output inventory is empty: compositor inactive or outputs not announced")
     result = []
     for row in rows:
+        if not isinstance(row, dict):
+            raise BenchError("Invalid output inventory entry")
         name = connector(row.get("name"))
         if adapter == "vela":
-            modes = [{"id": f"{mode['width']}x{mode['height']}@{mode['refresh']:.6f}",
-                      "width": mode["width"], "height": mode["height"], "refresh_mhz": round(mode["refresh"] * 1000),
-                      "preferred": mode.get("preferred") is True, "current": mode.get("current") is True}
-                     for mode in row.get("modes", [])]
+            raw_modes = row.get("modes", [])
+            if not isinstance(raw_modes, list):
+                raise BenchError("Missing display state")
+            modes = []
+            for mode in raw_modes:
+                if not isinstance(mode, dict):
+                    raise BenchError("Invalid advertised output mode")
+                width, height, refresh = mode.get("width"), mode.get("height"), mode.get("refresh")
+                if (type(width) is not int or type(height) is not int
+                        or not isinstance(refresh, (int, float)) or isinstance(refresh, bool)
+                        or not math.isfinite(refresh) or refresh <= 0):
+                    raise BenchError("Invalid advertised output mode")
+                modes.append({"id": f"{width}x{height}@{refresh:.6f}",
+                              "width": width, "height": height, "refresh_mhz": round(refresh * 1000),
+                              "preferred": mode.get("preferred") is True, "current": mode.get("current") is True})
             current = next((mode["id"] for mode in modes if mode["current"]), None)
             rotation = {"normal": 1, "90": 2, "180": 4, "270": 8,
                         "flipped": 16, "flipped-90": 32, "flipped-180": 64, "flipped-270": 128}.get(row.get("transform"))
@@ -69,8 +85,13 @@ def normalized_outputs(raw, adapter):
                 vrr = None
             else:
                 raise BenchError("Cannot verify Vela adaptive-sync state")
+            position = row.get("position")
+            if position is None:
+                position = {}
+            elif not isinstance(position, dict):
+                raise BenchError("Unverifiable current output state")
             item = {"name": name, "enabled": row.get("enabled"), "scale": row.get("scale", 1),
-                    "x": row.get("position", {}).get("x", 0), "y": row.get("position", {}).get("y", 0),
+                    "x": position.get("x", 0), "y": position.get("y", 0),
                     "rotation": rotation, "vrr": vrr, "priority": 0, "current_mode_id": current, "modes": modes}
         else:
             item = {key: row.get(key) for key in ("name", "enabled", "scale", "x", "y", "rotation", "vrr", "priority", "current_mode_id", "modes")}
@@ -118,6 +139,9 @@ def desired_profile(outputs, primary=None, fixed_mode=None):
     available = [mode for mode in modes if all(mode[key] == fixed_mode[key] for key in fixed_mode)]
     if not available:
         raise BenchError("Requested physical mode/refresh is unavailable; no alternate mode was selected")
+    if (fixed_mode["width"] > 8192 or fixed_mode["height"] > 8192
+            or fixed_mode["width"] * fixed_mode["height"] > 16777216):
+        raise BenchError("Selected display mode exceeds the bounded 8192x8192 / 16 MiPx capture limit")
     desired = []
     for original in outputs:
         item = dict(original, enabled=original["name"] == primary)
@@ -133,10 +157,24 @@ def compare_outputs(observed, wanted, *, priorities=False):
     actual = {row["name"]: row for row in observed}
     if set(actual) != {row["name"] for row in wanted}:
         raise BenchError("Connected output set changed")
+    enabled_wanted = [row for row in wanted if row["enabled"]]
+    min_x = min((row["x"] for row in enabled_wanted), default=0)
+    min_y = min((row["y"] for row in enabled_wanted), default=0)
+    # KScreen 6.4+ shifts connected enabled outputs so their minimum origin is
+    # (0, 0). Accept either exact saved coordinates or the uniformly shifted
+    # zero-origin equivalent when the saved layout had a nonzero minimum origin.
+    exact_positions = all(actual[row["name"]]["x"] == row["x"] and actual[row["name"]]["y"] == row["y"]
+                          for row in enabled_wanted)
+    normalized_positions = ((min_x != 0 or min_y != 0)
+                            and all(actual[row["name"]]["x"] == row["x"] - min_x
+                                    and actual[row["name"]]["y"] == row["y"] - min_y
+                                    for row in enabled_wanted))
     for row in wanted:
         current = actual[row["name"]]
-        keys = ("enabled", "scale", "x", "y", "rotation", "vrr") if row["enabled"] else ("enabled",)
+        keys = ("enabled", "scale", "rotation", "vrr") if row["enabled"] else ("enabled",)
         if any(current[key] != row[key] for key in keys):
+            raise BenchError(f"Output condition read-back mismatch: {row['name']}")
+        if row["enabled"] and not (exact_positions or normalized_positions):
             raise BenchError(f"Output condition read-back mismatch: {row['name']}")
         # Enabled priority 0 means the backend did not advertise an order.
         # Verify every known rank, and the disabled state independently.
@@ -151,8 +189,16 @@ def compare_outputs(observed, wanted, *, priorities=False):
 
 def display_command(layout, adapter, outputs=None):
     if adapter == "plasma":
-        return [str(layout.helper.parent / "vela-bench-desktop"), "--outputs"] if outputs is None else [
-            str(layout.helper.parent / "vela-bench-desktop"), "--apply", json.dumps(outputs, allow_nan=False)]
+        if outputs is None:
+            return [str(layout.helper.parent / "vela-bench-desktop"), "--outputs"]
+        # Strip non-selected modes so high-mode-count multi-monitor configs stay
+        # well under vela-bench-desktop's fixed 64 KiB JSON payload cap.
+        compact = []
+        for row in outputs:
+            modes = ([mode for mode in row["modes"] if mode["id"] == row["current_mode_id"]]
+                     if row["enabled"] else [])
+            compact.append(dict(row, modes=modes))
+        return [str(layout.helper.parent / "vela-bench-desktop"), "--apply", json.dumps(compact, allow_nan=False)]
     if adapter != "vela":
         raise BenchError("Unsupported display adapter")
     if outputs is None:
@@ -180,7 +226,10 @@ def greeter_environment(sessions, proc=Path("/proc"), *, host=None, run=Path("/r
     if (not re.fullmatch(r"[A-Za-z0-9_-]+", identity) or not session.get("User", "").isdigit()
             or not vt.isdigit() or not 1 <= int(vt) <= 63):
         raise BenchError("Invalid greeter session identity")
-    user = pwd.getpwuid(int(session["User"]))
+    try:
+        user = pwd.getpwuid(int(session["User"]))
+    except KeyError as exc:
+        raise BenchError("Greeter UID no longer resolves in NSS") from exc
     if user.pw_name not in ("plasmalogin", "sddm") or user.pw_uid == 0:
         raise BenchError("Greeter output adapter is currently qualified only for Plasma Login/SDDM")
     runtime = str(run / "user" / str(user.pw_uid))
@@ -226,6 +275,8 @@ def greeter_environment(sessions, proc=Path("/proc"), *, host=None, run=Path("/r
                 key, separator, value = line.partition("=")
                 if separator and key in ("WAYLAND_DISPLAY", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS"):
                     parsed = shlex.split(value)
+                    if key == "WAYLAND_DISPLAY" and not parsed:
+                        continue
                     if len(parsed) != 1:
                         raise BenchError("user manager returned a malformed display variable")
                     env[key] = parsed[0]
@@ -337,13 +388,26 @@ def brightness_snapshot(host, primary, sysfs=Path("/sys")):
     edid = hashlib.sha256(raw_edid).hexdigest()
     backlight_dir = sysfs / 'class/backlight'
     backlights = list(backlight_dir.iterdir()) if backlight_dir.exists() else []
-    if primary.startswith('eDP-') and len(backlights) == 1:
-        path = backlights[0]
-        value, maximum = int((path / 'brightness').read_text()), int((path / 'max_brightness').read_text())
-        if not re.fullmatch(r'[A-Za-z0-9_-]+', path.name) or not 0 <= value <= maximum or maximum <= 0:
-            raise BenchError('Invalid backlight brightness range')
-        return {'backend': 'sysfs-backlight', 'device': path.name, 'value': value, 'maximum': maximum,
-                'connector': physical.name, 'edid_sha256': edid}
+    if primary.startswith('eDP-') and backlights:
+        physical_real = physical.resolve()
+        bound = [item for item in backlights if (item / 'device').exists() and (item / 'device').resolve() == physical_real]
+        if len(bound) == 1:
+            selected = bound[0]
+        elif not bound and len(backlights) == 1 and not (backlights[0] / 'device').exists():
+            selected = backlights[0]
+        else:
+            selected = None
+        if selected is not None:
+            if not re.fullmatch(r'[A-Za-z0-9_-]+', selected.name):
+                raise BenchError('Invalid backlight brightness range')
+            try:
+                value, maximum = int((selected / 'brightness').read_text()), int((selected / 'max_brightness').read_text())
+            except ValueError as exc:
+                raise BenchError('Invalid backlight brightness value') from exc
+            if not 0 <= value <= maximum or maximum <= 0:
+                raise BenchError('Invalid backlight brightness range')
+            return {'backend': 'sysfs-backlight', 'device': selected.name, 'value': value, 'maximum': maximum,
+                    'connector': physical.name, 'edid_sha256': edid}
     ddc = physical / "ddc"
     endpoint = ddc.resolve() if ddc.exists() else None
     if endpoint is not None and re.fullmatch(r"i2c-[0-9]+", endpoint.name):
@@ -391,9 +455,14 @@ def set_brightness(host, snapshot, value, sysfs=Path("/sys"), *, retry_ddc_write
                 if not retry_ddc_write or not isinstance(exc, HostOperationError):
                     raise BenchError(failure) from exc
                 operation = exc.operation
-                message = f"DDC communication failed for monitor on bus /dev/i2c-{bus}"
-                output_lines = (operation["stdout"] + "\n" + operation["stderr"]).splitlines()
-                lost_communication = operation["returncode"] == 1 and message in output_lines
+                combined = operation["stdout"] + "\n" + operation["stderr"]
+                transient_markers = (
+                    f"DDC communication failed for monitor on bus /dev/i2c-{bus}",
+                    "Display not found",
+                    "Device or resource busy",
+                    "Display communication failed",
+                )
+                lost_communication = operation["returncode"] == 1 and any(marker in combined for marker in transient_markers)
                 if not lost_communication and operation["timeout_seconds"] is None:
                     raise BenchError(failure) from exc
                 # The monitor may have applied the absolute value before the
@@ -441,7 +510,7 @@ def power_sources(sysfs=Path("/sys")):
         try:
             if (path / "type").read_text().strip() in ("Mains", "USB", "USB_C", "USB_PD"):
                 result[path.name] = (path / "online").read_text().strip()
-        except FileNotFoundError:
+        except OSError:
             continue
     return result
 
@@ -451,26 +520,38 @@ def greeter_outputs(host, layout, greeter, *, activate=False):
         host.run(["chvt", str(greeter["vt"])], timeout=5)
     if host.run(["fgconsole"], timeout=5).stdout.strip() != str(greeter["vt"]):
         raise BenchError("Greeter output query requires its active VT; snapshot belongs after START in the supervised worker")
-    deadline = time.monotonic() + 8
+    now = time.monotonic()
+    deadline = now + 8
     while True:
+        remaining = deadline - now
         try:
-            raw = host.run(greeter_command(greeter, display_command(layout, "plasma")), timeout=8).stdout
+            raw = host.run(greeter_command(greeter, display_command(layout, "plasma")), timeout=min(8, max(0.1, remaining))).stdout
             return normalized_outputs(raw, "plasma")
         except OutputsUnavailable as exc:
-            if time.monotonic() >= deadline:
+            now = time.monotonic()
+            if now >= deadline:
                 raise OutputsUnavailable(f"Greeter snapshot on tty{greeter['vt']}: {exc}; output announcement deadline expired") from exc
-            time.sleep(.2)
+            time.sleep(min(.2, max(0.0, deadline - now)))
+            now = time.monotonic()
+            if now >= deadline:
+                raise OutputsUnavailable(f"Greeter snapshot on tty{greeter['vt']}: {exc}; output announcement deadline expired") from exc
 
 
 def snapshot_conditions(host, layout, sessions, *, activate=False):
     greeter = greeter_environment(sessions, host=host, desktop=layout.helper.parent / "vela-bench-desktop")
     outputs = greeter_outputs(host, layout, greeter, activate=activate)
     profile = desired_profile(outputs)
+    identities = output_identities(outputs)
+    brightness = brightness_snapshot(host, profile["primary"])
+    primary_identity = identities.get(profile["primary"])
+    if (not primary_identity or brightness.get("connector") != primary_identity["connector"]
+            or brightness.get("edid_sha256") != primary_identity["edid_sha256"]):
+        raise BenchError("Primary monitor identity changed between output and brightness snapshots")
     return {"schema": 1, "source": "declared-wayland-greeter", "outputs": outputs, "profile": profile,
             "greeter": {"uid": greeter['uid'], "gid": greeter['gid'],
                         "account": pwd.getpwuid(greeter['uid']).pw_name},
-            "output_identities": output_identities(outputs),
-            "brightness": brightness_snapshot(host, profile["primary"]), "power_profile": power_snapshot(host),
+            "output_identities": identities,
+            "brightness": brightness, "power_profile": power_snapshot(host),
             "power_sources": power_sources()}
 
 
@@ -502,6 +583,20 @@ def verify_conditions(host, record, layout, target, snapshot):
             "power_sources": snapshot["power_sources"]}
 
 
+def restore_non_output_conditions(host, snapshot):
+    """Restore brightness and power profile even when output restoration is withheld."""
+    result = {"status": "failed", "components": {"outputs": "withheld"}, "errors": []}
+    for name, operation in (("brightness", lambda: set_brightness(host, snapshot["brightness"], snapshot["brightness"]["value"], retry_ddc_write=True)),
+                            ("power_profile", lambda: set_power(host, snapshot["power_profile"]))):
+        try:
+            operation()
+            result["components"][name] = "passed"
+        except (BenchError, OSError, ValueError) as exc:
+            result["components"][name] = "failed"
+            result["errors"].append(f"{name} restoration: {exc}")
+    return result
+
+
 def restore_conditions(host, layout, snapshot, get_sessions):
     result = {"status": "failed", "components": {}, "errors": []}
     output_stage = "greeter-query"
@@ -509,10 +604,16 @@ def restore_conditions(host, layout, snapshot, get_sessions):
         deadline = time.monotonic() + 10
         while True:
             try:
-                greeter = greeter_environment(get_sessions(), host=host, desktop=layout.helper.parent / "vela-bench-desktop")
+                sessions_ = get_sessions()
+                if any((row.get("Type") in ("wayland", "x11") or row.get("State") == "opening")
+                       and row.get("Class") != "greeter"
+                       and not (row.get("State") == "closing" and row.get("Active") == "no")
+                       for row in sessions_):
+                    raise BenchError("A personal graphical session is active; refusing output restoration")
+                greeter = greeter_environment(sessions_, host=host, desktop=layout.helper.parent / "vela-bench-desktop")
                 break
-            except BenchError:
-                if time.monotonic() >= deadline:
+            except BenchError as exc:
+                if "personal graphical session" in str(exc) or time.monotonic() >= deadline:
                     raise
                 time.sleep(.25)
         fresh = greeter_outputs(host, layout, greeter, activate=True)
@@ -551,7 +652,7 @@ def restore_conditions(host, layout, snapshot, get_sessions):
             raise BenchError("Connected monitors changed during output restoration")
         compare_outputs(actual, wanted, priorities=True)
         result["components"]["outputs"] = "passed"
-    except (BenchError, OSError, StopIteration) as exc:
+    except (BenchError, OSError, ValueError, StopIteration) as exc:
         result["components"]["outputs"] = "failed"
         result["errors"].append("Output restoration: " + str(exc))
         result["output_failure_stage"] = output_stage
@@ -581,7 +682,7 @@ def restore_conditions(host, layout, snapshot, get_sessions):
         try:
             operation()
             result["components"][name] = "passed"
-        except (BenchError, OSError) as exc:
+        except (BenchError, OSError, ValueError) as exc:
             result["components"][name] = "failed"
             result["errors"].append(f"{name} restoration: {exc}")
     if not result["errors"]:

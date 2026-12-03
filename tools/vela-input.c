@@ -13,6 +13,7 @@
 //                            back, forward (the side buttons)
 //   key COMBINATION          such as super+Left, alt+F4, Return, super (alone)
 //   keydown|keyup KEY        holds / releases a key (such as alt for Alt+Tab)
+//   keycode EVDEV_CODE       presses and releases a raw Linux evdev keycode
 //   type TEXT                types text (us layout)
 //   scroll N                 the wheel: N notches, down if positive
 //   sleep MS                 waits

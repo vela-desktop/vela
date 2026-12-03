@@ -28,6 +28,9 @@ class BenchmarkPresentationProbe(unittest.TestCase):
             except subprocess.TimeoutExpired:
                 process.kill()
                 process.wait(timeout=3)
+        for stream in (process.stdin, process.stdout, process.stderr):
+            if stream is not None:
+                stream.close()
     def probe(self, session, frames, delay=0):
         result = subprocess.run([tool("vela-bench-probe"), "--frames", str(frames), "--delay-ms", str(delay),
                                  "--timeout", "5"], env=session.client_env, text=True, capture_output=True, timeout=8)
@@ -106,9 +109,12 @@ class BenchmarkPresentationProbe(unittest.TestCase):
     def test_capture_preserves_visual_frame_identity(self):
         with Session(size="800x600@60") as session:
             probe = subprocess.Popen([tool("vela-bench-probe"), "--frames", "120", "--delay-ms", "40", "--timeout", "10"],
-                env=session.client_env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+                env=session.client_env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)
             self.addCleanup(self.stop, probe)
-            time.sleep(.3)
+            lines = Lines(probe)
+            deadline = time.monotonic() + 5
+            while lines.next(deadline).get("event") != "presented":
+                pass
             with tempfile.TemporaryDirectory() as directory:
                 image = Path(directory) / "capture.png"
                 subprocess.run([tool("vela-screen-dump"), str(image)], env=session.client_env,

@@ -15,7 +15,7 @@ import sys
 sys.dont_write_bytecode = True
 if len(sys.argv) > 1 and sys.argv[1] == "_session":
     print(f"vela-benchmark-session: interpreter started pid={os.getpid()} uid={os.getuid()}", file=sys.stderr, flush=True)
-directory = Path(__file__).resolve().parent
+directory = Path(os.path.abspath(__file__)).parent
 MODULES = ("__init__.py", "archive.py", "discovery.py", "host.py", "pilot.py", "diagnostics.py",
            "conditions.py", "calibration.py", "qualification.py", "pixels.py", "desktop_pixels.py",
            "input_isolation.py", "session_profile.py")
@@ -25,7 +25,8 @@ MODULES = ("__init__.py", "archive.py", "discovery.py", "host.py", "pilot.py", "
 for source in (directory / "launcher.py", *(directory / "vela_bench" / name for name in MODULES)):
     for path in (source, *source.parents):
         info = path.lstat()
-        if stat.S_ISLNK(info.st_mode) or info.st_uid != 0 or info.st_mode & 0o022:
+        expected_kind = stat.S_ISREG(info.st_mode) if path == source else stat.S_ISDIR(info.st_mode)
+        if stat.S_ISLNK(info.st_mode) or not expected_kind or info.st_uid != 0 or info.st_mode & 0o022:
             sys.exit(f"vela-benchmark-launcher: untrusted installed code path: {path}")
 class SourceOnly(importlib.machinery.SourceFileLoader):
     def get_code(self, fullname):

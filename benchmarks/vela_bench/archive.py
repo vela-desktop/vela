@@ -18,6 +18,7 @@ def atomic_json(path, value):
     """Publish only a complete file, then persist its directory entry."""
     path = Path(path)
     fd, temporary = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
+    replaced = False
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
             json.dump(value, stream, indent=2, sort_keys=True, allow_nan=False)
@@ -27,13 +28,15 @@ def atomic_json(path, value):
         # This local CLI deliberately writes to the operator's chosen archive.
         # S8707 assumes an LLM/server boundary, which this program does not expose.
         os.replace(temporary, path)  # NOSONAR S8707: explicit local output path.
+        replaced = True
         directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)  # NOSONAR S8707: fsync that output's parent.
         try:
             os.fsync(directory)
         finally:
             os.close(directory)
     finally:
-        Path(temporary).unlink(missing_ok=True)
+        if not replaced:
+            Path(temporary).unlink(missing_ok=True)
 
 
 def decode_json(raw):
@@ -64,8 +67,16 @@ def read_json(path):
 
 
 def append_event(path, event):
+    path = Path(path)
+    existed = path.exists()
     record = {"monotonic_ns": time.monotonic_ns(), "wall_time": datetime.now(UTC).isoformat(), **event}
-    with Path(path).open("a", encoding="utf-8") as stream:  # NOSONAR S8707: local operator archive or reconstructed root-owned journal, no agent/server.
+    with path.open("a", encoding="utf-8") as stream:  # NOSONAR S8707: local operator archive or reconstructed root-owned journal, no agent/server.
         stream.write(json.dumps(record, allow_nan=False, sort_keys=True) + "\n")
         stream.flush()
         os.fsync(stream.fileno())
+    if not existed:
+        directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(directory)
+        finally:
+            os.close(directory)

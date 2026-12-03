@@ -109,8 +109,10 @@ class InputIsolation(unittest.TestCase):
 
     def test_hotplug_is_grabbed_and_invalidates_the_whole_block(self):
         self.guard.devices = {'event0': {}}
+        poller = Mock()
+        poller.poll.return_value = []
         with patch.object(isolation.os, 'kill') as kill, \
-                patch.object(isolation.select, 'select', return_value=([], [], [])), \
+                patch.object(isolation.select, 'poll', return_value=poller), \
                 patch.object(isolation.time, 'monotonic', side_effect=[0, 1, 1]), \
                 patch.object(isolation, 'input_devices', return_value={'event0': {}, 'event1': {'name': 'new'}}), \
                 patch.object(self.guard, 'grab') as grab:
@@ -120,6 +122,7 @@ class InputIsolation(unittest.TestCase):
         with self.assertRaisesRegex(BenchError, 'topology changed'):
             self.guard.check()
         self.assertEqual(self.guard.evidence()['status'], 'failed')
+        self.assertTrue(self.guard.evidence()['hotplug_events'])
 
     def test_physical_events_are_discarded_and_abort_chord_terminates_only_worker(self):
         self.guard.pressed[42] = set()
@@ -138,7 +141,7 @@ class InputIsolation(unittest.TestCase):
         descriptor = os.open('/dev/null', os.O_RDONLY)
         self.guard.fds['event0'] = descriptor
         self.guard.thread = Mock()
-        self.guard.thread.is_alive.return_value = True
+        self.guard.thread.is_alive.side_effect = [True, False, False]
         self.guard.check()
         self.guard.close()
         self.assertEqual(self.guard.evidence()['status'], 'released')
@@ -146,6 +149,31 @@ class InputIsolation(unittest.TestCase):
             self.guard.check()
         with self.assertRaises(OSError):
             os.fstat(descriptor)
+
+    def test_abort_chord_works_across_multiple_grabbed_keyboards(self):
+        self.guard.pressed[42] = set()
+        self.guard.pressed[43] = set()
+        def event(code, value=1):
+            return isolation.EVENT.pack(0, 0, 1, code, value)
+        with patch.object(isolation.os, 'kill') as kill:
+            self.guard.consume(42, event(29) + event(56))
+            kill.assert_not_called()
+            self.guard.consume(43, event(1))
+            kill.assert_called_once_with(os.getpid(), signal.SIGTERM)
+
+    def test_close_refuses_released_status_if_monitor_thread_remains_alive(self):
+        self.guard.thread = Mock()
+        self.guard.thread.is_alive.return_value = True
+        self.guard.close()
+        self.assertFalse(self.guard.released)
+        self.assertEqual(self.guard.evidence()['status'], 'failed')
+
+    def test_monitor_unexpected_exception_still_signals_sigusr2(self):
+        with patch.object(isolation.os, 'kill') as kill, \
+                patch.object(isolation.select, 'poll', side_effect=ValueError('fd out of range')):
+            self.guard.monitor()
+        kill.assert_called_once_with(os.getpid(), signal.SIGUSR2)
+        self.assertEqual(self.guard.evidence()['status'], 'failed')
 
 
 class InvisibleCursor(unittest.TestCase):

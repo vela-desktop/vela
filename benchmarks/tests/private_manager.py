@@ -75,13 +75,6 @@ class PrivateManager:
             if item.startswith('--unit='):
                 args[i] = '--unit=' + self.unit(item.removeprefix('--unit='))
         native = args[start:]
-        if self.layout and '_capture' in native:
-            at = native.index('_capture')
-            native = [sys.executable, str(Path(__file__).with_name('capture_entry.py')),
-                      str(self.layout.root), *native[at + 1:]]
-        if Path(native[0]).name == 'vela-bench-cpuload':
-            cpus = ','.join(map(str, sorted(os.sched_getaffinity(0))[:2]))
-            native = ['taskset', '-c', cpus, *native]
         # Set environment on this unit only. The control connection always uses
         # the real user bus; the native client uses its private compositor bus.
         settings = ['--setenv=' + key + '=' + value for key, value in self.environment.items()
