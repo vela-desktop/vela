@@ -115,6 +115,7 @@ class ReviewEvidence(unittest.TestCase):
         from test_calibration import samples
         from test_desktop_v2 import picture
         from vela_bench.calibration import parse_input
+        from vela_bench.diagnostics import distribution
         from vela_bench.qualification import calibration_evidence
         with tempfile.TemporaryDirectory() as temporary:
             root=Path(temporary)
@@ -125,10 +126,20 @@ class ReviewEvidence(unittest.TestCase):
                 if name=='input-capture':
                     frames=[]
                     for i in range(12):
+                        frame_id=1+i//4
+                        begin_ns=frame_id*100_000_000+(i%4)*10_000_000
+                        end_ns=begin_ns+5_000_000
                         path=root/f'vela-capture-{i:02d}.png'
-                        path.write_bytes(picture([80,80,640,360],identity=i%3+1))
-                        frames.append(dict(evidence(path),image_file=path.name,image_sha256=image_hash(path)))
-                    metrics['capture']={'status':'passed','scope':'coarse-output-state-observation','frames':frames}
+                        path.write_bytes(picture([80,80,640,360],identity=frame_id))
+                        frames.append(dict(evidence(path),backend='ext-image-copy-capture-v1',
+                                           begin_monotonic_ns=begin_ns,end_monotonic_ns=end_ns,
+                                           image_file=path.name,image_sha256=image_hash(path)))
+                    gaps=[b['begin_monotonic_ns']-a['begin_monotonic_ns'] for a,b in zip(frames,frames[1:])]
+                    receipts=[row['end_monotonic_ns']-row['begin_monotonic_ns'] for row in frames]
+                    metrics['capture']={'status':'passed','backend':'ext-image-copy-capture-v1',
+                                        'scope':'coarse-output-state-observation','frames':frames,
+                                        'distinct_visual_ids':3,'request_intervals_ms':distribution(gaps),
+                                        'request_receipt_ms':distribution(receipts)}
                 atomic_json(prefix.with_suffix('.json'),{'status':'passed','uinput_cleanup':'passed',
                     'session_accounting':{'status':'passed'},'metrics':metrics})
                 atomic_json(prefix.with_suffix('.injections.json'),injections)
@@ -150,7 +161,7 @@ class ReviewEvidence(unittest.TestCase):
             self.assertEqual(signum,signal.SIGUSR2)
             self.assertEqual(events[0]['status'],'failed')
             self.assertIn('device failed',events[0]['error'])
-        with patch.object(input_isolation.select,'select',side_effect=OSError('device failed')), \
+        with patch.object(input_isolation.select,'poll',side_effect=OSError('device failed')), \
                 patch.object(input_isolation.os,'kill',side_effect=killed) as kill:
             guard.monitor()
         kill.assert_called_once()

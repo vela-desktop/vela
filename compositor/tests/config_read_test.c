@@ -330,6 +330,11 @@ static void test_ini(void)
     no_getline_failure();
     CHECK(!values[0][0] && !values[1][0]); // not a mix
 
+    // CRLF line ends: the section header and the values lose the "\r" too.
+    write_file("app.desktop", "[Desktop Entry]\r\nName=Files\r\nIcon=folder\r\n");
+    CHECK(vela_ini_read(path, "Desktop Entry", keys, values, 2));
+    CHECK(strcmp(values[0], "Files") == 0 && strcmp(values[1], "folder") == 0);
+
     remove_file("app.desktop");
     CHECK(!vela_ini_read(path, "Desktop Entry", keys, values, 2));
     CHECK(!values[0][0] && !values[1][0]);

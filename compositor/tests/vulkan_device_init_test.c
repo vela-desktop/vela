@@ -12,6 +12,9 @@ static VkResult device_creation_result;
 static int device_creations, instance_destroys;
 static VkResult format_result;
 static VkExternalMemoryFeatureFlags external_features;
+static VkApplicationInfo captured_app_info;
+static char captured_app_name[64];
+static char captured_engine_name[64];
 
 void _wlr_log(enum wlr_log_importance importance, const char *format, ...) {}
 
@@ -24,6 +27,12 @@ VKAPI_ATTR VkResult VKAPI_CALL vkEnumerateInstanceVersion(uint32_t *version)
 VKAPI_ATTR VkResult VKAPI_CALL vkCreateInstance(const VkInstanceCreateInfo *info,
     const VkAllocationCallbacks *allocator, VkInstance *instance)
 {
+    assert(info && info->pApplicationInfo);
+    captured_app_info = *info->pApplicationInfo;
+    snprintf(captured_app_name, sizeof(captured_app_name), "%s",
+        info->pApplicationInfo->pApplicationName ? info->pApplicationInfo->pApplicationName : "");
+    snprintf(captured_engine_name, sizeof(captured_engine_name), "%s",
+        info->pApplicationInfo->pEngineName ? info->pApplicationInfo->pEngineName : "");
     *instance = (VkInstance)(uintptr_t)1;
     return VK_SUCCESS;
 }
@@ -192,9 +201,24 @@ static void export_capabilities(void)
     }
 }
 
+static void application_info(void)
+{
+    const uint32_t expected = VK_MAKE_API_VERSION(0, VELA_VERSION_MAJOR, VELA_VERSION_MINOR, VELA_VERSION_PATCH);
+    assert(strcmp(captured_app_name, "vela-compositor") == 0);
+    assert(strcmp(captured_engine_name, "vela") == 0);
+    assert(captured_app_info.applicationVersion == expected);
+    assert(captured_app_info.engineVersion == expected);
+    assert(VK_API_VERSION_VARIANT(captured_app_info.applicationVersion) == 0);
+    assert(VK_API_VERSION_MAJOR(captured_app_info.applicationVersion) == VELA_VERSION_MAJOR);
+    assert(VK_API_VERSION_MINOR(captured_app_info.applicationVersion) == VELA_VERSION_MINOR);
+    assert(VK_API_VERSION_PATCH(captured_app_info.applicationVersion) == VELA_VERSION_PATCH);
+    assert(captured_app_info.apiVersion == VK_API_VERSION_1_4);
+}
+
 int main(void)
 {
     failed_device_creation(VK_ERROR_DEVICE_LOST, true);
+    application_info();
     failed_device_creation(VK_ERROR_OUT_OF_HOST_MEMORY, false);
     failed_device_creation(VK_ERROR_OUT_OF_DEVICE_MEMORY, false);
     failed_device_creation(VK_ERROR_INITIALIZATION_FAILED, false);

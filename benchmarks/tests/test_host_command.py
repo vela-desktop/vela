@@ -46,17 +46,20 @@ class CommandDiagnostics(unittest.TestCase):
 from types import SimpleNamespace
 from unittest.mock import patch
 sys.path.insert(0, sys.argv[1])
-from vela_bench.pilot import launcher_main
+from vela_bench.pilot import approved_target_digest, launcher_main
 user = SimpleNamespace(pw_uid=os.getuid(), pw_name="vela-benchmark", pw_dir=sys.argv[2], pw_shell="/bin/sh")
 payload = "import json, os, sys; print(json.dumps({'uid':os.getuid(),'cwd':os.getcwd(),'home':os.environ['HOME'],'variables':sorted(os.environ)})); sys.exit(37)"
 entry = {"executables":[{"path":sys.executable}], "argv":[sys.executable,"-I","-c",payload]}
+if os.environ.get("USE_APPROVED") == "1":
+    os.environ["VELA_BENCH_APPROVED"] = approved_target_digest(entry)
 with patch("vela_bench.pilot.pwd.getpwnam", return_value=user), patch("vela_bench.pilot.resolve_targets", return_value={"vela":entry}):
     raise SystemExit(launcher_main(["_session","vela"]))
 '''
         with tempfile.TemporaryDirectory(prefix="vela-session-dispatch-") as home:
+            base_env = {"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "XDG_SESSION_ID": "fixture",
+                        "XDG_VTNR": "8", "XDG_SEAT": "seat0", "WAYLAND_DISPLAY": "foreign-fixture"}
             result = subprocess.run([sys.executable, "-I", "-c", child, str(Path(__file__).resolve().parents[1]), home],
-                env={"PATH": "/usr/bin:/bin", "LANG": "C.UTF-8", "XDG_SESSION_ID": "fixture",
-                     "XDG_VTNR": "8", "XDG_SEAT": "seat0", "WAYLAND_DISPLAY": "foreign-fixture"},
+                env={**base_env, "USE_APPROVED": "1"},
                 capture_output=True, text=True, timeout=5)
             self.assertEqual(result.returncode, 37, result.stderr)
             observed = json.loads(result.stdout)
@@ -64,8 +67,14 @@ with patch("vela_bench.pilot.pwd.getpwnam", return_value=user), patch("vela_benc
             self.assertEqual(observed["cwd"], home)
             self.assertEqual(observed["uid"], os.getuid())
             self.assertNotIn("WAYLAND_DISPLAY", observed["variables"])
+            self.assertNotIn("VELA_BENCH_APPROVED", observed["variables"])
             for stage in ('"stage": "entry"', "environment validated", "exec "):
                 self.assertIn(stage, result.stderr)
+            rejected = subprocess.run([sys.executable, "-I", "-c", child, str(Path(__file__).resolve().parents[1]), home],
+                env={**base_env, "VELA_BENCH_APPROVED": "0" * 64},
+                capture_output=True, text=True, timeout=5)
+            self.assertEqual(rejected.returncode, 2)
+            self.assertIn("changed after operator authorization", rejected.stderr)
 
     def test_stdout_only_failure_keeps_exit_code_and_message(self):
         command = ["/usr/bin/ddcutil", "--bus", "6", "getvcp", "10"]

@@ -13,6 +13,7 @@
 //                            back, forward (the side buttons)
 //   key COMBINATION          such as super+Left, alt+F4, Return, super (alone)
 //   keydown|keyup KEY        holds / releases a key (such as alt for Alt+Tab)
+//   keycode EVDEV_CODE       presses and releases a raw Linux evdev keycode
 //   type TEXT                types text (us layout)
 //   scroll N                 the wheel: N notches, down if positive
 //   sleep MS                 waits
@@ -212,7 +213,7 @@ static int keycodeFor(xkb_keysym_t sym, int* shift)
     return -1;
 }
 
-static void sendKey(int xkbCode, int pressed)
+static int sendKey(int xkbCode, int pressed)
 {
     zwp_virtual_keyboard_v1_key(keyboard, nowMs(), xkbCode - 8, // xkb -> evdev
         pressed ? WL_KEYBOARD_KEY_STATE_PRESSED : WL_KEYBOARD_KEY_STATE_RELEASED);
@@ -222,7 +223,7 @@ static void sendKey(int xkbCode, int pressed)
         xkb_state_serialize_mods(xkbState, XKB_STATE_MODS_LATCHED),
         xkb_state_serialize_mods(xkbState, XKB_STATE_MODS_LOCKED),
         xkb_state_serialize_layout(xkbState, XKB_STATE_LAYOUT_EFFECTIVE));
-    wl_display_roundtrip(display);
+    return wl_display_roundtrip(display) >= 0;
 }
 
 static xkb_keysym_t keysymFor(const char* name)
@@ -396,8 +397,7 @@ static int runActions(int count, char** words)
                 fprintf(stderr, "vela-input: invalid evdev keycode\n");
                 ok = 0;
             } else {
-                sendKey((int)code + 8, 1);
-                sendKey((int)code + 8, 0);
+                ok = sendKey((int)code + 8, 1) && sendKey((int)code + 8, 0);
             }
             ++i;
         } else if ((!strcmp(action, "keydown") || !strcmp(action, "keyup")) && arg1) {

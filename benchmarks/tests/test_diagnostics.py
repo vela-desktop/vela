@@ -104,6 +104,10 @@ class PresentationDiagnostics(unittest.TestCase):
                 parse_probe(raw, frames=3)
         with self.assertRaises(BenchError):
             parse_probe(encode(stream(delay=40)), frames=3, delay=0)
+        huge = stream()
+        huge[2]["delay_elapsed_ns"] = 10**400
+        with self.assertRaises(BenchError):
+            parse_probe(encode(huge), frames=3)
 
     def test_probe_runs_as_reserved_uid_through_its_user_manager(self):
         layout = Layout()
@@ -124,6 +128,11 @@ class PresentationDiagnostics(unittest.TestCase):
             record = {"uid": 1001, "gid": 1001, "files": {str(layout.probe): "probe hash"}}
             class Host:
                 def run(self, command, **kwargs):
+                    if "/usr/bin/systemctl" in command:
+                        if "stop" in command:
+                            return SimpleNamespace(stdout="", stderr="", returncode=0)
+                        return SimpleNamespace(stdout="inactive" if "--property=ActiveState" in command else "not-found",
+                                               stderr="", returncode=0)
                     return SimpleNamespace(stdout=encode(stream(120)), stderr="", returncode=0)
             outcome = run_probe(Host(), record, directory, "vela", "baseline", layout)
             self.assertEqual(outcome["status"], "complete")
@@ -139,6 +148,8 @@ class PresentationDiagnostics(unittest.TestCase):
                 pilot_results(directory, state)
             class FailedHost:
                 def run(self, command, **kwargs):
+                    if "/usr/bin/systemctl" in command:
+                        return SimpleNamespace(stdout="inactive", stderr="", returncode=0)
                     return SimpleNamespace(stdout='{"event":"clock"}\n', stderr="missing protocol", returncode=1)
             failure = run_probe(FailedHost(), record, directory, "plasma", "baseline", layout)
             self.assertEqual(failure["status"], "failed")

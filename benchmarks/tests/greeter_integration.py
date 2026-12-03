@@ -44,7 +44,7 @@ def release_case(class_, uid, gid, record, user):
         with PrivateManager() as manager, (directory / 'services.stderr').open('wb') as errors:
             # Independent units model the DM, its surviving logind/PAM scope,
             # and the KWin user service, respectively. No real login is touched.
-            for operation in ('probe', 'observation', 'scene'):
+            for operation in ('probe', 'display', 'capture'):
                 manager.spawn(user_command(record, layout, operation, ['/usr/bin/sleep', '60']), errors)
                 manager.wait(operation, 'active')
             class MappedHost:
@@ -53,10 +53,10 @@ def release_case(class_, uid, gid, record, user):
                         name = manager.unit('vela-benchmark-probe.service')
                         return manager.native(['systemctl', '--user', 'show', name, '--property=ActiveState', '--value'], **kwargs)
                     if command[:3] in (['systemctl', 'stop', 'session-c2.scope'], ['systemctl', 'show', 'session-c2.scope']):
-                        name = manager.unit('vela-benchmark-observation.service')
+                        name = manager.unit('vela-benchmark-display.service')
                         return manager.native(['systemctl', '--user', command[1], name, *command[3:]], **kwargs)
                     assert command == ['systemctl', 'stop', f'user@{uid}.service', f'user-runtime-dir@{uid}.service'], command
-                    name = manager.unit('vela-benchmark-scene.service')
+                    name = manager.unit('vela-benchmark-capture.service')
                     result = manager.native(['systemctl', '--user', 'stop', name], **kwargs)
                     runtime.rmdir()
                     return result
@@ -64,7 +64,7 @@ def release_case(class_, uid, gid, record, user):
                 def pids(self, target):
                     assert target == uid
                     pids = []
-                    for operation in ('scene', 'observation'):
+                    for operation in ('capture', 'display'):
                         name = manager.unit('vela-benchmark-' + operation + '.service')
                         pid = int(manager.native(['systemctl', '--user', 'show', name, '--property=MainPID', '--value']).stdout.strip())
                         if pid:
@@ -86,16 +86,16 @@ def release_case(class_, uid, gid, record, user):
                         assert 'unexpected session' in str(error), error
                     else:
                         raise AssertionError('Interactive session did not block takeover')
-                for operation in ('probe', 'scene', 'observation'):
+                for operation in ('probe', 'capture', 'display'):
                     manager.wait(operation, 'active')
                 with patch.object(pilot, 'logind_sessions', return_value=sessions):
                     pilot.greeter_release_preflight(MappedHost(), state)
                     stop_instrument(manager, record, layout, 'probe')
-                    manager.wait('scene', 'active')
-                    manager.wait('observation', 'active')
+                    manager.wait('capture', 'active')
+                    manager.wait('display', 'active')
                     pilot.stop_greeter_manager(MappedHost(), directory, state, layout)
-            manager.wait('scene', 'inactive')
-            manager.wait('observation', 'inactive')
+            manager.wait('capture', 'inactive')
+            manager.wait('display', 'inactive')
             receipt = read_json(directory / 'greeter-user-release.json')
             assert receipt['status'] == 'released'
             assert receipt['sessions'] == [{'Id': 'c2', 'Scope': 'session-c2.scope'}]

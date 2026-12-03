@@ -129,7 +129,7 @@ foreach(corpus_tool vela-bench-corpus-qt vela-bench-corpus-gtk vela-bench-corpus
         set_tests_properties(benchmark-${corpus_tool}-cli PROPERTIES TIMEOUT 30)
     endif()
 endforeach()
-if(KF6Screen_FOUND AND TARGET Qt6::DBus)
+if(TARGET KF6::Screen AND TARGET Qt6::Gui AND TARGET Qt6::DBus)
     find_program(BENCH_XWAYLAND NAMES Xwayland)
     if(VELA_BUILD_COMPOSITOR)
         if(TARGET vela-bench-corpus-qt AND TARGET vela-bench-corpus-gtk AND TARGET vela-bench-corpus-web AND BENCH_XWAYLAND)

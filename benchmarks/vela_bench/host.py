@@ -144,7 +144,7 @@ class Host:
                 for line in (directory / "status").read_text().splitlines():
                     if line.startswith("Uid:") and uid in map(int, line.split()[1:]):
                         found.append(int(directory.name))
-            except FileNotFoundError:
+            except (FileNotFoundError, ProcessLookupError):
                 pass
         return found
 
@@ -175,7 +175,8 @@ def unit_quote(value):
 
 def pilot_unit(layout, *, fault=False):
     return ("[Unit]\nDescription=Vela benchmark P0 session pilot\nAfter=systemd-logind.service\n"
-            "[Service]\nType=exec\nExecStart=/usr/bin/python3 -I " + unit_quote(layout.helper) + " _pilot\n"
+            "[Service]\nType=exec\nEnvironment=\"PATH=/usr/sbin:/usr/bin:/sbin:/bin\"\n"
+            "ExecStart=/usr/bin/python3 -I " + unit_quote(layout.helper) + " _pilot\n"
             "ExecStopPost=/usr/bin/python3 -I " + unit_quote(layout.helper) + " _recover\n"
             f"RuntimeMaxSec={90 if fault else PILOT_SECONDS}\nTimeoutStopSec={RECOVERY_SECONDS}\nKillMode=control-group\nRestart=no\nUMask=0077\n")
 
@@ -187,19 +188,42 @@ def require_workers_stopped(host):
             raise BenchError("Stop and restore the active pilot/qualification worker first")
 
 
+def _validate_home_path(value):
+    if not isinstance(value, str) or not value or "\x00" in value:
+        raise BenchError(f"Cannot isolate this nonstandard home layout: {value}")
+    path = Path(value)
+    if not path.is_absolute() or ".." in path.parts or os.path.normpath(value) != str(path):
+        raise BenchError(f"Cannot isolate this nonstandard home layout: {value}")
+    return path
+
+
+def _expanded_home_paths(value):
+    path = _validate_home_path(value)
+    results = [path]
+    if path.is_symlink() or os.path.realpath(path) != str(path):
+        try:
+            resolved = Path(os.path.realpath(path))
+        except OSError as exc:
+            raise BenchError(f"Cannot resolve personal home path: {value}") from exc
+        if resolved != path:
+            results.append(_validate_home_path(str(resolved)))
+    return results
+
+
 def isolation_properties(uid, layout, private_homes=()):
     """The same filesystem view for session children and user-manager services."""
     base = layout.base
     paths = ["/home", "/root"]
+    home_root, root_home = Path("/home"), Path("/root")
+    protected = (base, layout.helper, Path("/usr/bin"), Path("/etc"), Path("/run"),
+                 Path("/tmp"), Path("/var/tmp"))  # NOSONAR S5443: containment comparisons only, not temporary files.
     for value in private_homes:
-        path = Path(value)
-        # These constants protect namespace mounts; no file is opened in them.
-        protected = (base, layout.helper, Path("/usr/bin"), Path("/etc"), Path("/run"),
-                     Path("/tmp"), Path("/var/tmp"))  # NOSONAR S5443: containment comparisons only, not temporary files.
-        if not path.is_absolute() or any(path == item or path in item.parents for item in protected):
-            raise BenchError(f"Cannot isolate this nonstandard home layout: {path}")
-        if str(path) not in paths and not str(path).startswith(("/home/", "/root/")):
-            paths.append(str(path))
+        for path in _expanded_home_paths(value):
+            if any(path == item or path in item.parents for item in protected):
+                raise BenchError(f"Cannot isolate this nonstandard home layout: {path}")
+            covered = path in (home_root, root_home) or home_root in path.parents or root_home in path.parents
+            if str(path) not in paths and not covered:
+                paths.append(str(path))
     return {"ProtectHome": "tmpfs", "BindPaths": f"/run/user/{uid} {unit_quote(base / 'tmp')}:/tmp {unit_quote(base / 'var-tmp')}:/var/tmp",
             "InaccessiblePaths": " ".join("-" + unit_quote(path) for path in paths),
             "NoNewPrivileges": "yes"}
@@ -219,7 +243,8 @@ def setup_preview(layout=Layout()):
     return {"account": ACCOUNT, "home": str(layout.home), "password": "locked", "supplementary_groups": [],  # NOSONAR S2068: status label, never a credential.
             "launcher": str(layout.helper), "pam_service": "vela-benchmark", "linger": False,
             "persistent_resources": [str(layout.base), str(layout.helper.parent), "/etc/pam.d/vela-benchmark",
-                                     "/etc/systemd/system/vela-benchmark-pilot.service",
+                                     str(layout.path("etc/systemd/system") / PILOT_UNIT),
+                                     str(layout.path("etc/systemd/system") / FAULT_UNIT),
                                      "/etc/systemd/system/user@UID.service.d/70-vela-benchmark.conf"],
             "effects": ["Create one normal local account once", "Install or refresh owned fixed-operation launcher code",
                         "Apply home/runtime isolation to this UID's user manager only"],
@@ -229,7 +254,11 @@ def setup_preview(layout=Layout()):
 
 def personal_homes():
     limits = {"UID_MIN": 1000, "UID_MAX": 60000}
-    for line in Path("/etc/login.defs").read_text().splitlines():
+    try:
+        lines = Path("/etc/login.defs").read_text().splitlines()
+    except FileNotFoundError:
+        lines = []
+    for line in lines:
         fields = line.split()
         if len(fields) >= 2 and fields[0] in limits:
             limits[fields[0]] = int(fields[1])
@@ -238,10 +267,11 @@ def personal_homes():
 
 
 def require_current_home_isolation(record):
-    protected = [Path('/home'), Path('/root'), *(Path(name) for name in record.get('private_homes', []))]
-    if any(not any(Path(name) == root or root in Path(name).parents for root in protected)
-           for name in personal_homes()):
-        raise BenchError('Personal home inventory changed; rerun setup --update before starting benchmarks')
+    protected = [Path('/home'), Path('/root'), *(_validate_home_path(name) for name in record.get('private_homes', []))]
+    for name in personal_homes():
+        for path in _expanded_home_paths(name):
+            if not any(path == root or root in path.parents for root in protected):
+                raise BenchError('Personal home inventory changed; rerun setup --update before starting benchmarks')
 
 
 @contextmanager
@@ -329,9 +359,23 @@ def pending_account_creation(record, host, layout):
             or host.user() is not None or host.group() is not None):
         return False
     trusted(layout.base, directory=True)
+    preserved = {"setup.json", "mail", "pilots", "qualifications", "campaigns",
+                 "control.lock", "qualification.lock", "campaign.lock", "active.json", "campaign-active.json"}
     names = {path.name for path in layout.base.iterdir()}
-    if names - {"setup.json", "mail"}:
+    if names - preserved:
         return False
+    for name in ("pilots", "qualifications", "campaigns"):
+        entry = layout.base / name
+        if entry.exists() or entry.is_symlink():
+            if entry.is_symlink() or not entry.is_dir():
+                return False
+            trusted(entry, directory=True)
+    for name in ("control.lock", "qualification.lock", "campaign.lock", "active.json", "campaign-active.json"):
+        entry = layout.base / name
+        if entry.exists() or entry.is_symlink():
+            if entry.is_symlink() or not entry.is_file():
+                return False
+            trusted(entry)
     mail = layout.base / "mail"
     if mail.exists() or mail.is_symlink():
         if mail.is_symlink() or not mail.is_dir():
@@ -462,6 +506,9 @@ def _install(host, layout, source, pam_dir, private_homes, probe, tools_dir):
     properties = isolation_properties(user.pw_uid, layout, private_homes)
     record["created_dropin_directory"] = not dropin.parent.exists()
     dropin.parent.mkdir(parents=True, exist_ok=True)
+    if record["created_dropin_directory"]:
+        dropin.parent.chmod(0o755)
+    trusted(dropin.parent, directory=True)
     unit = "[Service]\n" + "".join(f"{key}={value}\n" for key, value in properties.items())
     pilot = pilot_unit(layout)
     for path, text in ((dropin, unit), (layout.path("etc/pam.d/vela-benchmark"), policy),
@@ -519,9 +566,17 @@ def release_session_unit(host, record):
 def stop_user(host, record, layout=Layout()):
     user = check_account(record, host, layout)
     unit = session_unit_info(host)
+    session_stop_timed_out = False
     if unit.get("LoadState") == "loaded":
         check_session_unit(unit, record)
-        host.run(["systemctl", "stop", SESSION_UNIT], timeout=15)
+        try:
+            host.run(["systemctl", "stop", SESSION_UNIT], timeout=15)
+        except HostOperationError as exc:
+            if exc.operation["timeout_seconds"] is None:
+                raise
+            # Continue UID teardown even if stopping the session unit timed out
+            # so reserved processes and runtime state are still cleared.
+            session_stop_timed_out = True
     elif unit.get("LoadState") != "not-found":
         raise BenchError("Cannot establish session unit ownership")
     known = host.run(["loginctl", "show-user", str(user.pw_uid)], check=False, timeout=5)
@@ -533,7 +588,36 @@ def stop_user(host, record, layout=Layout()):
         time.sleep(.1)
     if host.pids(user.pw_uid) or layout.path(f"run/user/{user.pw_uid}").exists():
         raise BenchError("Reserved UID still has processes/runtime state; profile reset and next session refused")
-    return release_session_unit(host, record)
+    release = release_session_unit(host, record)
+    if session_stop_timed_out:
+        release["session_stop_timed_out"] = True
+    return release
+
+
+def _mount_targets(layout=Layout()):
+    """Return kernel mount points from /proc/self/mountinfo (handles same-FS bind mounts)."""
+    mountinfo = layout.path("proc/self/mountinfo")
+    if not mountinfo.is_file():
+        return set()
+    targets = set()
+    try:
+        # Split strictly on b"\n" so Unicode line separators (e.g. U+2028) inside
+        # a mount root cannot split a record and hide a bind mount target.
+        for raw_line in mountinfo.read_bytes().split(b"\n"):
+            if not raw_line:
+                continue
+            fields = raw_line.split(b" ")
+            if len(fields) >= 5:
+                unescaped = re.sub(rb"\\([0-7]{3})", lambda m: bytes([int(m.group(1), 8)]), fields[4])
+                targets.add(Path(os.fsdecode(unescaped)))
+    except OSError:
+        return set()
+    return targets
+
+
+def _has_mount_at_or_below(path, mounts):
+    resolved = path.resolve()
+    return any(target == resolved or resolved in target.parents for target in mounts)
 
 
 def prepare_socket_directories(layout):
@@ -549,9 +633,10 @@ def reset_profile(host, record, layout=Layout()):
     user = check_account(record, host, layout)
     if host.pids(user.pw_uid) or layout.path(f"run/user/{user.pw_uid}").exists():
         raise BenchError("Cannot reset a live benchmark profile")
+    mounts = _mount_targets(layout)
     for name in ("home", "tmp", "var-tmp"):
         path = layout.base / name
-        if path.is_symlink() or (path.exists() and not path.is_dir()) or path.is_mount():
+        if path.is_symlink() or (path.exists() and not path.is_dir()) or path.is_mount() or (path.exists() and _has_mount_at_or_below(path, mounts)):
             raise BenchError(f"Unsafe profile root: {path}")
     for name in ("home", "tmp", "var-tmp"):
         path = layout.base / name
@@ -565,6 +650,17 @@ def reset_profile(host, record, layout=Layout()):
         path.mkdir(mode=0o700)
         os.chown(path, user.pw_uid, user.pw_gid)
     prepare_socket_directories(layout)
+
+
+@contextmanager
+def qualification_lock(layout):
+    path = layout.base / "qualification.lock"
+    with os.fdopen(os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600), "rb") as stream:
+        try:
+            fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise BenchError("Another P0 qualification is active") from exc
+        yield
 
 
 def control_lock(layout=Layout(), *, wait=False):
@@ -614,10 +710,10 @@ def launcher_payload(layout=Layout(), source=None, probe=None, tools_dir=None):
 
 def require_current_launcher(layout=Layout(), source=None):
     for name, data in launcher_payload(layout, source).items():
+        trusted(name)
         if file_hash(name) != hashlib.sha256(data).hexdigest():
             raise BenchError("Installed launcher code differs from this checkout. "
                              "Run sudo ./scripts/vela-bench setup before running benchmarks.")
-        trusted(name)
 
 
 def update_launcher(host, layout=Layout(), source=None, probe=None, tools_dir=None):
@@ -625,21 +721,92 @@ def update_launcher(host, layout=Layout(), source=None, probe=None, tools_dir=No
         return _update_launcher(host, layout, source, probe, tools_dir)
 
 
+def _apply_code_update(host, layout, record, base_payload, homes):
+    payload = dict(base_payload)
+    dropin = layout.path(f"etc/systemd/system/user@{record['uid']}.service.d/70-vela-benchmark.conf")
+    properties = isolation_properties(record['uid'], layout, homes)
+    payload[str(dropin)] = ('[Service]\n' + ''.join(f'{key}={value}\n' for key, value in properties.items())).encode()
+    after = {name: hashlib.sha256(data).hexdigest() for name, data in payload.items()}
+    # Derive optional module additions from the fixed installed payload.
+    # Use the installed payload as the source of truth for new files.
+    # Original core resources must still be present in the ownership record;
+    # existing unowned paths remain rejected by the checks below.
+    additions = {str(layout.helper.parent / "vela_bench" / name) for name in MODULES if name not in BASE_MODULES}
+    additions |= {str(layout.helper.parent / name) for name in INSTRUMENTS}
+    additions.add(str(layout.path("etc/systemd/system") / FAULT_UNIT))
+    if not isinstance(record.get("files"), dict) or payload.keys() - record["files"].keys() - additions:
+        raise BenchError("Installed code layout differs; code-only update refused")
+    update = record.get("code_update")
+    if record["status"] == "updating":
+        if (not isinstance(update, dict) or update.get("after") != after
+                or update.get('private_homes_after') != homes
+                or not isinstance(update.get("before"), dict) or update["before"].keys() != payload.keys()
+                or any(update["before"][name] != record["files"].get(name) for name in payload)):
+            raise BenchError("Interrupted update source/record changed; refusing to adopt uncertain files")
+    else:
+        update = {"before": {name: record["files"].get(name) for name in payload}, "after": after,
+                  'private_homes_after': homes}
+    for name in payload.keys() - record["files"].keys():
+        path = Path(name)
+        trusted(path.parent, directory=True)
+        if path.exists() or path.is_symlink():
+            if record["status"] != "updating":
+                raise BenchError(f"Unowned installed code path: {name}")
+            trusted(path)
+            if file_hash(path) != after[name]:
+                raise BenchError(f"Unowned installed code path: {name}")
+    for name, digest in record["files"].items():
+        trusted(name)
+        permitted = {digest}
+        if record["status"] == "updating" and name in payload:
+            permitted.add(after[name])
+        if file_hash(name) not in permitted:
+            raise BenchError(f"Installed benchmark resource changed: {name}")
+    if record["status"] == "ready" and update["before"] == after and record['private_homes'] == homes:
+        return record
+    record.update(status="updating", code_update=update)
+    atomic_json(layout.record, record)
+    for name, data in payload.items():
+        path = Path(name)
+        descriptor, temporary = tempfile.mkstemp(prefix=".code-update-", dir=path.parent)
+        replaced = False
+        try:
+            with os.fdopen(descriptor, "wb") as stream:
+                stream.write(data)
+                stream.flush()
+                os.fchmod(stream.fileno(), 0o755 if path.parent == layout.helper.parent else 0o644)
+                os.fsync(stream.fileno())
+            os.replace(temporary, path)
+            replaced = True
+            parent = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(parent)
+            finally:
+                os.close(parent)
+        finally:
+            if not replaced:
+                Path(temporary).unlink(missing_ok=True)
+    record["files"].update(after)
+    if any(update['before'][name] != after[name] for name in payload
+           if Path(name).is_relative_to(layout.path('etc/systemd/system'))):
+        host.run(["systemctl", "daemon-reload"])
+    record['private_homes'] = homes
+    record.pop("code_update")
+    record["status"] = "ready"
+    atomic_json(layout.record, record)
+    return record
+
+
 def _update_launcher(host, layout, source=None, probe=None, tools_dir=None, *, private_homes=()):
     """Refresh owned code/home isolation, retaining the account, PAM and evidence."""
     trusted(layout.record)
-    payload = launcher_payload(layout, source, probe, tools_dir)
-    with control_lock(layout):
+    base_payload = launcher_payload(layout, source, probe, tools_dir)
+    with control_lock(layout), qualification_lock(layout):
         record = read_json(layout.record)
         if not isinstance(record, dict) or record.get("schema") != 1 or record.get("status") not in ("ready", "updating"):
             raise BenchError("Code update requires a completed owned setup")
         check_account(record, host, layout)
         owned_installation_files(record, layout)
-        homes = list(dict.fromkeys([*record['private_homes'], *private_homes, *personal_homes()]))
-        dropin = layout.path(f"etc/systemd/system/user@{record['uid']}.service.d/70-vela-benchmark.conf")
-        properties = isolation_properties(record['uid'], layout, homes)
-        payload[str(dropin)] = ('[Service]\n' + ''.join(f'{key}={value}\n' for key,value in properties.items())).encode()
-        after = {name: hashlib.sha256(data).hexdigest() for name, data in payload.items()}
         require_workers_stopped(host)
         if host.pids(record["uid"]) or layout.path(f"run/user/{record['uid']}").exists():
             raise BenchError("Stop and restore the pilot before updating installed code")
@@ -650,69 +817,17 @@ def _update_launcher(host, layout, source=None, probe=None, tools_dir=None, *, p
             # retain the pending state and evidence for the upgraded recover.
             if read_json(state_directory(layout) / "state.json").get("stage") not in (*TERMINAL, "cleanup-failed"):
                 raise BenchError("Recover the unfinished pilot before updating installed code")
-        # Derive optional module additions from the fixed installed payload.
-        # A separate migration list missed desktop.py in the P2 → P3 upgrade.
-        # Original core resources must still be present in the ownership record;
-        # existing unowned paths remain rejected by the checks below.
-        additions = {str(layout.helper.parent / "vela_bench" / name) for name in MODULES if name not in BASE_MODULES}
-        additions |= {str(layout.helper.parent / name) for name in INSTRUMENTS}
-        additions.add(str(layout.path("etc/systemd/system") / FAULT_UNIT))
-        if not isinstance(record.get("files"), dict) or payload.keys() - record["files"].keys() - additions:
-            raise BenchError("Installed code layout differs; code-only update refused")
-        update = record.get("code_update")
+        fresh_homes = list(dict.fromkeys([*record['private_homes'], *private_homes, *personal_homes()]))
         if record["status"] == "updating":
-            if (not isinstance(update, dict) or update.get("after") != after
-                    or update.get('private_homes_after') != homes
-                    or not isinstance(update.get("before"), dict) or update["before"].keys() != payload.keys()
-                    or any(update["before"][name] != record["files"].get(name) for name in payload)):
+            update = record.get("code_update")
+            recorded_homes = update.get("private_homes_after") if isinstance(update, dict) else None
+            if not isinstance(recorded_homes, list):
                 raise BenchError("Interrupted update source/record changed; refusing to adopt uncertain files")
-        else:
-            update = {"before": {name: record["files"].get(name) for name in payload}, "after": after,
-                      'private_homes_after': homes}
-        for name in payload.keys() - record["files"].keys():
-            path = Path(name)
-            trusted(path.parent, directory=True)
-            if path.exists() or path.is_symlink():
-                if record["status"] != "updating" or file_hash(path) != after[name]:
-                    raise BenchError(f"Unowned installed code path: {name}")
-                trusted(path)
-        for name, digest in record["files"].items():
-            trusted(name)
-            permitted = {digest}
-            if record["status"] == "updating" and name in payload:
-                permitted.add(after[name])
-            if file_hash(name) not in permitted:
-                raise BenchError(f"Installed benchmark resource changed: {name}")
-        if record["status"] == "ready" and update["before"] == after and record['private_homes'] == homes:
-            return record
-        record.update(status="updating", code_update=update)
-        atomic_json(layout.record, record)
-        for name, data in payload.items():
-            path = Path(name)
-            descriptor, temporary = tempfile.mkstemp(prefix=".code-update-", dir=path.parent)
-            try:
-                with os.fdopen(descriptor, "wb") as stream:
-                    stream.write(data)
-                    stream.flush()
-                    os.fchmod(stream.fileno(), 0o755 if path.parent == layout.helper.parent else 0o644)
-                    os.fsync(stream.fileno())
-                os.replace(temporary, path)
-                parent = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
-                try:
-                    os.fsync(parent)
-                finally:
-                    os.close(parent)
-            finally:
-                Path(temporary).unlink(missing_ok=True)
-        record["files"].update(after)
-        if any(update['before'][name] != after[name] for name in payload
-               if Path(name).is_relative_to(layout.path('etc/systemd/system'))):
-            host.run(["systemctl", "daemon-reload"])
-        record['private_homes'] = homes
-        record.pop("code_update")
-        record["status"] = "ready"
-        atomic_json(layout.record, record)
-        return record
+            # Resume the interrupted update with its recorded home inventory
+            # before applying any newly added personal homes.
+            record = _apply_code_update(host, layout, record, base_payload, recorded_homes)
+            fresh_homes = list(dict.fromkeys([*record['private_homes'], *private_homes, *personal_homes()]))
+        return _apply_code_update(host, layout, record, base_payload, fresh_homes)
 
 
 def uninstall(host, layout=Layout()):
@@ -721,58 +836,95 @@ def uninstall(host, layout=Layout()):
 
 
 def _uninstall(host, layout):
-    record = load_setup(host, layout)
-    owned_files = owned_installation_files(record, layout)
-    with control_lock(layout):
+    trusted(layout.record)
+    initial = read_json(layout.record)
+    resuming = isinstance(initial, dict) and initial.get("schema") == 1 and initial.get("status") == "uninstalling"
+    if resuming:
+        record = initial
+        owned_files = owned_installation_files(record, layout)
+    else:
+        record = load_setup(host, layout)
+        owned_files = owned_installation_files(record, layout)
+    with control_lock(layout), qualification_lock(layout):
         require_workers_stopped(host)
         if (layout.base / "active.json").exists():
             from .pilot import state_directory, TERMINAL
             if read_json(state_directory(layout) / "state.json").get("stage") not in TERMINAL:
                 raise BenchError("An unrestored pilot remains; recover before uninstalling")
-        stop_user(host, record, layout)
-        reset_profile(host, record, layout)
-        # Validate every directory before removing the account. Untracked
-        # files in the code installation must not leave an avoidable partial
-        # removal after the NSS identity has already gone.
-        code_root = layout.helper.parent
-        expected = {Path(name) for name in record["files"] if Path(name).is_relative_to(code_root)}
-        expected_directories = {code_root / 'vela_bench'}
-        actual = set(code_root.rglob('*'))
-        if actual != expected | expected_directories:
-            raise BenchError("Untracked installed launcher files; inspect before uninstalling")
+        if not resuming:
+            stop_user(host, record, layout)
+            reset_profile(host, record, layout)
+            # Validate every directory and group before removing the account.
+            # Untracked files or group changes must not leave a partial removal
+            # after the NSS identity has already gone.
+            code_root = layout.helper.parent
+            expected = {Path(name) for name in record["files"] if Path(name).is_relative_to(code_root)}
+            expected_directories = {code_root / 'vela_bench'}
+            actual = set(code_root.rglob('*'))
+            if actual != expected | expected_directories:
+                raise BenchError("Untracked installed launcher files; inspect before uninstalling")
+            mail = layout.base / "mail"
+            if record.get("mail_directory"):
+                if record["mail_directory"] != str(mail):
+                    raise BenchError("Unexpected mailbox directory")
+                trusted(mail, directory=True)
+                for path in mail.iterdir():
+                    info = path.lstat()
+                    if path.name != ACCOUNT or not stat.S_ISREG(info.st_mode) or info.st_uid != record["uid"]:
+                        raise BenchError("Untracked mailbox contents; refusing removal")
+            group = host.group()
+            if group is not None and (group.gr_gid != record["gid"] or group.gr_mem):
+                raise BenchError("Owned primary group changed; refusing to delete it")
+            record["status"] = "uninstalling"
+            atomic_json(layout.record, record)
+        else:
+            if host.user() is not None:
+                stop_user(host, record, layout)
+                reset_profile(host, record, layout)
+            group = host.group()
+            if group is not None and (group.gr_gid != record["gid"] or group.gr_mem):
+                raise BenchError("Owned primary group changed; refusing to delete it")
         mail = layout.base / "mail"
-        if record.get("mail_directory"):
-            if record["mail_directory"] != str(mail):
-                raise BenchError("Unexpected mailbox directory")
-            trusted(mail, directory=True)
-            for path in mail.iterdir():
-                info = path.lstat()
-                if path.name != ACCOUNT or not stat.S_ISREG(info.st_mode) or info.st_uid != record["uid"]:
-                    raise BenchError("Untracked mailbox contents; refusing removal")
-        host.run(["userdel", ACCOUNT])
+        if host.user() is not None:
+            host.run(["userdel", ACCOUNT])
         group = host.group()
         if group is not None:
             if group.gr_gid != record["gid"] or group.gr_mem:
                 raise BenchError("Owned primary group changed; refusing to delete it")
             host.run(["groupdel", ACCOUNT])
         for name in (".X11-unix", ".ICE-unix"):
-            (layout.base / "tmp" / name).rmdir()
+            path = layout.base / "tmp" / name
+            if path.exists():
+                path.rmdir()
         for name in ("home", "tmp", "var-tmp"):
-            (layout.base / name).rmdir()
-        if record.get("mail_directory"):
+            path = layout.base / name
+            if path.exists():
+                path.rmdir()
+        if record.get("mail_directory") and mail.exists():
+            if record["mail_directory"] != str(mail):
+                raise BenchError("Unexpected mailbox directory")
+            trusted(mail, directory=True)
             (mail / ACCOUNT).unlink(missing_ok=True)
             mail.rmdir()
         for path in owned_files:
-            path.unlink()
+            if path.exists() or path.is_symlink():
+                trusted(path)
+                if file_hash(path) != record["files"][str(path)]:
+                    raise BenchError(f"Installed benchmark resource changed: {path}")
+                path.unlink()
         dropin_dir = layout.path(f"etc/systemd/system/user@{record['uid']}.service.d")
         if record.get("created_dropin_directory") and dropin_dir.exists() and not any(dropin_dir.iterdir()):
             dropin_dir.rmdir()
-        (layout.helper.parent / "vela_bench").rmdir()
-        layout.helper.parent.rmdir()
+        package_dir = layout.helper.parent / "vela_bench"
+        if package_dir.exists():
+            package_dir.rmdir()
+        if layout.helper.parent.exists():
+            layout.helper.parent.rmdir()
         for name in record.get("created_code_parents", []):
             path = Path(name)
             if path.is_dir() and not any(path.iterdir()):
                 path.rmdir()
+        host.run(["systemctl", "reset-failed", PILOT_UNIT, FAULT_UNIT], check=False)
         host.run(["systemctl", "daemon-reload"])
         record["status"] = "uninstalled"
         atomic_json(layout.record, record)

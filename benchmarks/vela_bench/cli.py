@@ -124,18 +124,62 @@ def print_plan(plan):
         print("Host-side checks only. No session takeover or settings changes.")
 
 
+def _export_as_operator(output, data, uid, gid):
+    read_fd, write_fd = os.pipe()
+    pid = os.fork()
+    if pid == 0:
+        os.close(read_fd)
+        try:
+            os.setgroups([])
+            os.setgid(gid)
+            os.setuid(uid)
+            directory = export_report(output, data)
+            payload = json.dumps({"directory": str(directory)}).encode("utf-8")
+            os.write(write_fd, payload)
+            os._exit(0)
+        except BaseException as exc:
+            try:
+                os.write(write_fd, json.dumps({"error": str(exc)}).encode("utf-8"))
+            except OSError:
+                pass
+            os._exit(1)
+    os.close(write_fd)
+    chunks = []
+    try:
+        while chunk := os.read(read_fd, 4096):
+            chunks.append(chunk)
+    finally:
+        os.close(read_fd)
+    _, status = os.waitpid(pid, 0)
+    raw = b"".join(chunks).decode("utf-8", errors="replace")
+    try:
+        parsed = json.loads(raw) if raw else {}
+    except ValueError:
+        parsed = {}
+    if not os.WIFEXITED(status) or os.WEXITSTATUS(status) != 0 or "directory" not in parsed:
+        raise BenchError(parsed.get("error") or "Operator report export failed")
+    return Path(parsed["directory"])
+
+
 def export_latest_pilot(helper, output):
     result = subprocess.run(["/usr/bin/python3", "-I", str(helper), "results"], env=SAFE_ENV,
                             text=True, capture_output=True, timeout=20)
     if result.returncode:
         raise BenchError(result.stderr.strip() or "Cannot inspect pilot results")
-    data = decode_json(result.stdout)
-    directory = export_report(output, data)
-    # Only derived output belongs to the operator; root evidence is unchanged.
+    try:
+        data = decode_json(result.stdout)
+    except ValueError as exc:
+        raise BenchError(f"Malformed pilot results JSON: {exc}") from exc
+    if not isinstance(data, dict):
+        raise BenchError("Malformed pilot results payload")
+    # Write derived reports as the invoking operator when invoked under sudo so
+    # root never mutates or chowns paths inside an operator-writable directory.
     uid, gid = os.environ.get("SUDO_UID", ""), os.environ.get("SUDO_GID", "")
-    if uid.isdigit() and gid.isdigit() and int(uid) > 0:
-        for path in (directory, *directory.iterdir()):
-            os.chown(path, int(uid), int(gid))  # NOSONAR S8707: only newly created exclusive export contents.
+    if (os.geteuid() == 0 and uid.isascii() and uid.isdigit() and gid.isascii() and gid.isdigit()
+            and int(uid) > 0 and int(gid) > 0):
+        directory = _export_as_operator(output, data, int(uid), int(gid))
+    else:
+        directory = export_report(output, data)
     diagnostics = ("not requested" if not data.get("diagnostics_requested") else
                    "complete" if data["diagnostics_complete"] else "incomplete")
     print(f"Pilot: {data['result']}; presentation diagnostics: {diagnostics}")
@@ -147,10 +191,15 @@ def export_latest_campaign(helper, output, *, as_json=False):
                             text=True, capture_output=True)
     if result.returncode:
         raise BenchError(result.stderr.strip() or "Cannot inspect calibration campaign")
-    data = decode_json(result.stdout)
+    try:
+        data = decode_json(result.stdout)
+    except ValueError as exc:
+        raise BenchError(f"Malformed campaign results JSON: {exc}") from exc
+    if not isinstance(data, dict):
+        raise BenchError("Malformed campaign results payload")
     directory = export_campaign(output, data)
     uid, gid = os.environ.get("SUDO_UID", ""), os.environ.get("SUDO_GID", "")
-    if uid.isdigit() and gid.isdigit() and int(uid) > 0:
+    if uid.isascii() and uid.isdigit() and gid.isascii() and gid.isdigit() and int(uid) > 0 and int(gid) > 0:
         for path in (directory, *directory.rglob("*")):
             os.chown(path, int(uid), int(gid))  # NOSONAR S8707: only newly created exclusive export contents.
     if as_json:
@@ -346,7 +395,8 @@ def main(argv=None):
         if args.command == "uninstall":
             if args.dry_run:
                 result = {"remove": setup_preview()["persistent_resources"][1:] +
-                          [str(Layout().base / name) for name in ("home", "tmp", "var-tmp")], "account": "vela-benchmark",
+                          [str(Layout().base / name) for name in ("home", "tmp", "var-tmp", "mail")],
+                          "account": "vela-benchmark", "group": "vela-benchmark",
                           "preserve": ["pilot evidence and ownership record under /var/lib/vela-benchmark",
                                        "benchmark result archives", "normal system logs"]}
             else:
@@ -384,7 +434,10 @@ def main(argv=None):
                     command.append('--vela-sync-test')
             status = subprocess.call(command, env=SAFE_ENV)  # NOSONAR S8705: fixed launcher/parser, shell-free local CLI.
             if args.command == "session-test" and status in (0, 1):
-                export_latest_pilot(helper, args.output)
+                try:
+                    export_latest_pilot(helper, args.output)
+                except (BenchError, OSError, subprocess.TimeoutExpired) as exc:
+                    print(f"vela-bench: automatic report export failed: {exc}", file=sys.stderr)
             return status
         if args.command == "phases":
             from .workloads import PHASES as AVAILABLE
@@ -453,7 +506,6 @@ def main(argv=None):
             print(json.dumps(result, indent=2) if args.json else result["reason"] + "\n" + json.dumps(result["differences"], indent=2))
             return 0
         if args.command in ("status", "report") and (args.archive / "manifest.json").exists():
-            from .archive import read_json
             manifest = read_json(args.archive / "manifest.json")
             if not isinstance(manifest, dict):
                 raise BenchError('Archive manifest must be a JSON object')

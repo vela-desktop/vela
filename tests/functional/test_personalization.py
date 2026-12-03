@@ -9,6 +9,9 @@ the pixels of the surface they change against the same surface before.
 """
 
 import os
+import resource
+import shlex
+import subprocess
 import tempfile
 import time
 import unittest
@@ -384,6 +387,150 @@ class LockClock(unittest.TestCase):
         tinted = [c for c in colors if c[2] - c[0] > 20]
         self.assertGreater(len(tinted), len(colors) // 2, f"the time isn't in primary: {colors[:8]}")
         self.assertLessEqual(self.lock_clock(12, size="300x700@60", theme=theme)[0], 300 * 0.9 + 2)
+
+
+    def test_the_lock_screen_reuses_buffers_across_typing_and_scale_change(self):
+        def lock_pid(compositor_pid):
+            try:
+                with open(f"/proc/{compositor_pid}/task/{compositor_pid}/children") as file:
+                    children = file.read().split()
+            except OSError:
+                return None
+            for child in children:
+                try:
+                    with open(f"/proc/{child}/comm") as file:
+                        if file.read().strip() == "vela-lock":
+                            return int(child)
+                except OSError:
+                    continue
+            return None
+
+        def mapped_buffers(compositor_pid):
+            """The inodes of vela-lock's memfd buffers, as the compositor maps
+            them for each wl_shm pool: vela-lock is non-dumpable, so its own
+            /proc/<pid>/maps is closed to us."""
+            inodes = set()
+            with open(f"/proc/{compositor_pid}/maps") as file:
+                for line in file:
+                    fields = line.split(maxsplit=5)
+                    if len(fields) == 6 and fields[5].startswith("/memfd:vela-lock"):
+                        inodes.add(int(fields[4]))
+            return inodes
+
+        def differs(image, other):
+            return (image.width, image.height) != (other.width, other.height) or image.changed_bounds(other)
+
+        def settled_frame(before, what):
+            """Waits for a screen unlike `before`, and then for it to stay
+            the same: a frame of the first keys alone keeps changing while
+            vela-lock handles the rest."""
+            last = [before]
+
+            def changed(_):
+                last[0] = vela.pixels()
+                return differs(last[0], before)
+
+            def steady(_):
+                time.sleep(0.25 * TIME_SCALE)
+                image = vela.pixels()
+                same = not differs(image, last[0])
+                last[0] = image
+                return same
+
+            vela.wait_for(changed, read_state=False, what=what)
+            vela.wait_for(steady, read_state=False, what=f"{what}, settled")
+            return last[0]
+
+        def type_and_settle(*keys):
+            """Types, then waits for vela-lock's frame after the last key:
+            each sequence ends in a screen unlike the one before it (another
+            dot count, or the clock), so the mappings compared afterwards
+            have really drawn new frames."""
+            before = vela.pixels()
+            vela.keys(*keys)
+            settled_frame(before, f"the lock screen frame after {keys}")
+            time.sleep(0.3 * TIME_SCALE)  # the compositor releases what it no longer shows
+
+        # exec: the compositor runs the locker through `sh -c`, and
+        # lock_pid() finds only its direct children.
+        with Session(size="1280x720@60", env={"VELA_LOCK": f"exec {shlex.quote(LOCK)}"}) as vela, \
+                vela.input_session() as send:
+            # One virtual keyboard for the whole scene: a new vela-input per
+            # keys() toggles the seat's keyboard, and keys sent while
+            # vela-lock is still redrawing (the new scale's wallpaper) reach
+            # the wl_keyboard it is about to release, and are lost.
+            vela.input = send
+            vela.command("lock")
+            output = vela.wait_for(lambda s: s["locked"], what="locked").output
+            vela.wait_for(lambda _: lock_pid(vela.process.pid) is not None, read_state=False, what="vela-lock process")
+            pid = lock_pid(vela.process.pid)
+            self.assertIsNotNone(pid)
+
+            # Core dumps must be disabled so typed passwords never land on disk:
+            # RLIMIT_CORE for dumps to a file, and an empty dump filter for
+            # core_pattern pipes, which ignore RLIMIT_CORE.
+            self.assertEqual(resource.prlimit(pid, resource.RLIMIT_CORE), (0, 0))
+            with open(f"/proc/{pid}/coredump_filter") as file:
+                self.assertEqual(int(file.read(), 16), 0, "core dumps would still include memory")
+            # And non-dumpable once the compositor has checked it: no dump at
+            # all (thread registers included), and no /proc access to its
+            # memory for other processes of the user.
+            if os.geteuid() != 0:
+                with self.assertRaises(PermissionError, msg="vela-lock is still dumpable"):
+                    with open(f"/proc/{pid}/maps") as file:
+                        file.read()
+            compositor = vela.process.pid
+
+            # Typing redraws without submitting to PAM. Every frame drawing
+            # into a fresh memfd would leave nothing mapped between frames;
+            # the swapchain keeps the same buffers mapped across them.
+            type_and_settle("space", "a")  # one dot
+            first = mapped_buffers(compositor)
+            self.assertTrue(first, "no buffer stays mapped between frames: each frame allocates its own")
+            type_and_settle("b", "c", "BackSpace", "d", "Escape", "space", "e", "f")  # two dots
+            typed = mapped_buffers(compositor)
+            self.assertTrue(first & typed, f"typing replaced every buffer: {first} then {typed}")
+            self.assertLessEqual(len(typed), 3, f"buffers pile up while typing: {typed}")
+
+            # A scale change resizes the buffers: the old ones are freed once
+            # the compositor releases them, and the new ones are reused again.
+            before_scale = vela.pixels()
+            vela.randr("--output", output["name"], "--scale", "1.5")
+            vela.wait_for(lambda s: abs(s.output["scale"] - 1.5) < 0.01, what="scale updated while locked")
+            # The resize frame first, so the next frames are typing's, not it.
+            settled_frame(before_scale, "the lock screen redrawn at the new scale")
+            time.sleep(0.3 * TIME_SCALE)
+            type_and_settle("a")  # three dots
+            scaled = mapped_buffers(compositor)
+            type_and_settle("BackSpace", "b", "c")  # four dots
+            type_and_settle("Escape")  # the clock: this frame is Escape's alone
+            # Buffers of the old size stay mapped until the compositor
+            # releases them; one that never goes still fails, by name.
+            vela.wait_for(lambda _: not (typed & mapped_buffers(compositor)), read_state=False,
+                          what="the old-size buffers freed after the scale change")
+            scaled_typed = mapped_buffers(compositor)
+            self.assertFalse(typed & scaled_typed, f"buffers of the old size stay mapped: {typed & scaled_typed}")
+            self.assertTrue(scaled & scaled_typed, f"typing after the scale change replaced every buffer: "
+                            f"{scaled} then {scaled_typed}")
+            self.assertLessEqual(len(scaled_typed), 3, f"buffers pile up after the scale change: {scaled_typed}")
+
+            self.assertTrue(vela.state()["locked"])
+            self.assertEqual(lock_pid(vela.process.pid), pid, "vela-lock stayed alive without restarting")
+            # Its descriptors are closed to us like its maps: that every
+            # memfd is closed once mapped is lock-security's (openFds).
+
+    def test_a_second_lock_screen_is_refused_and_exits(self):
+        # The compositor answers a second locker with `finished` before
+        # `locked`: vela-lock destroys its lock object and leaves at once
+        # (exit 1), and the first lock holds.
+        with Session(size="1280x720@60", env={"VELA_LOCK": LOCK}) as vela:
+            vela.command("lock")
+            vela.wait_for(lambda s: s["locked"], what="locked")
+            second = subprocess.run([LOCK], env=vela.client_env, stdout=subprocess.DEVNULL,
+                                    stderr=subprocess.PIPE, text=True, timeout=10 * TIME_SCALE)
+            self.assertEqual(second.returncode, 1, second.stderr)
+            self.assertIn("refused the lock", second.stderr)
+            self.assertTrue(vela.state()["locked"])
 
 
 if __name__ == "__main__":

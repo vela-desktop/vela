@@ -41,7 +41,7 @@ struct wlr_session_lock_manager_v1;
 struct wlr_session_lock_v1;
 
 #define VELA_LOCK_RESPAWNS 5 // at most, in one minute
-#define VELA_CAFFEINE_MAX_MINUTES 1440.0 // 24 hours; fits the event-loop timer
+#define VELA_CAFFEINE_MAX_MINUTES 1440 // 24 hours, an integer for _Static_assert; fits the event-loop timer
 
 struct vela_lock {
     struct vela_server *server;

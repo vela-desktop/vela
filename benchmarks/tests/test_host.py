@@ -130,6 +130,7 @@ class HostOperations(unittest.TestCase):
         patch("vela_bench.host.trusted").start()
         patch("vela_bench.pilot.trusted").start()
         patch("vela_bench.host.os.chown").start()
+        patch("vela_bench.host.personal_homes", return_value=["/home/operator"]).start()
         # Lifecycle tests use a fake host and never touch real evdev nodes.
         self.input_guard = patch("vela_bench.pilot.InputIsolation").start().return_value
         self.input_guard.error = None
@@ -1392,10 +1393,14 @@ class HostOperations(unittest.TestCase):
         from vela_bench.pilot import freeze_reserved_uid
         host = SimpleNamespace(pids=lambda uid: [101, 102, 103])
         with patch("vela_bench.pilot.os.pidfd_open", side_effect=[11, 12, ProcessLookupError()]), \
-                patch("vela_bench.pilot.Path.read_text", side_effect=["Uid:\t1240\t1240\t1240\t1240\n", "Uid:\t1240\t1000\t1240\t1240\n"]), \
+                patch("vela_bench.pilot.Path.read_text", side_effect=[
+                    "Uid:\t1240\t1240\t1240\t1240\n", "State:\tT (stopped)\n",
+                    "Uid:\t1240\t1000\t1240\t1240\n",
+                ]), \
                 patch("vela_bench.pilot.signal.pidfd_send_signal") as send, \
                 patch("vela_bench.pilot.os.close") as close:
-            freeze_reserved_uid(host, 1240)
+            stopped = freeze_reserved_uid(host, 1240)
+        self.assertEqual(stopped, [101])
         send.assert_called_once_with(11, signal.SIGSTOP)
         self.assertEqual([call.args[0] for call in close.call_args_list], [11, 12])
 
@@ -1461,6 +1466,77 @@ class HostOperations(unittest.TestCase):
         self.assertNotIn(["chvt", "2"], self.host.calls)
         self.assertEqual(read_json(directory / "state.json")["stage"], "failed")
 
+    def test_timeout_service_result_is_not_classified_as_operator_cancellation(self):
+        self.setup_account()
+        directory = self.pilot_state(result="pending")
+        with patch.dict(os.environ, {"SERVICE_RESULT": "timeout", "EXIT_CODE": "killed", "EXIT_STATUS": "TERM"}):
+            self.recover_without_fixture_io()
+        state = read_json(directory / "state.json")
+        self.assertFalse(state.get("operator_cancelled"))
+        self.assertEqual(state["stage"], "failed")
+
+    def test_reboot_clears_stale_fault_uinput_sysfs_check(self):
+        self.setup_account()
+        directory = self.pilot_state(result="pending")
+        state = read_json(directory / "state.json")
+        state.update(boot_id="old-boot-id", fault_uinput_sysfs="/sys/devices/virtual/input/input99")
+        atomic_json(directory / "state.json", state)
+        self.recover_without_fixture_io()
+        recovered = read_json(directory / "state.json")
+        self.assertEqual(recovered["fault_uinput_cleanup"], "not-applicable-reboot")
+        self.assertEqual(recovered["stage"], "failed")
+
+    def test_release_quiescence_thaws_frozen_unit_before_daemon_reload(self):
+        from vela_bench.pilot import release_display_manager_quiescence
+        self.setup_account()
+        directory = self.pilot_state()
+        state = read_json(directory / "state.json")
+        override = self.layout.path("run/systemd/system/plasmalogin.service.d/99-vela-benchmark-quiescence.conf")
+        override.parent.mkdir(parents=True, exist_ok=True)
+        condition = str(directory / "display-manager-start-blocked")
+        override.write_text(f"[Unit]\nConditionPathExists={condition}\n[Service]\nRestart=no\n")
+        state["display_manager_quiescence"] = {
+            "unit": "plasmalogin.service", "mask_requested": False, "status": "freezing",
+            "start_condition": condition, "restart_override_requested": True,
+            "created_override_directory": True, "stop_requested": False,
+        }
+        calls = []
+        def run(cmd, **kwargs):
+            calls.append(cmd)
+            if "--property=ActiveState" in cmd:
+                return SimpleNamespace(stdout="active\n", stderr="", returncode=0)
+            if "--property=FreezerState" in cmd:
+                return SimpleNamespace(stdout="running\n", stderr="", returncode=0)
+            return SimpleNamespace(stdout="", stderr="", returncode=0)
+        with patch.object(self.host, "run", side_effect=run), patch("vela_bench.pilot.trusted"):
+            release_display_manager_quiescence(self.host, directory, state, self.layout)
+        thaw_idx = next(i for i, cmd in enumerate(calls) if cmd[:2] == ["systemctl", "thaw"])
+        reload_idx = next(i for i, cmd in enumerate(calls) if cmd[:2] == ["systemctl", "daemon-reload"])
+        self.assertLess(thaw_idx, reload_idx)
+
+    def test_restore_display_manager_resets_rate_limit_after_quiesced_sigkill(self):
+        self.setup_account()
+        directory = self.pilot_state()
+        state = read_json(directory / "state.json")
+        state["display_manager_quiescence"] = {"stop_requested": True}
+        def reply(raw=""):
+            return SimpleNamespace(stdout=raw, returncode=0, stderr="")
+        responses = [reply("ActiveState=failed\nResult=signal\n"), BenchError("rate limited"),
+                     reply("ActiveState=failed\nResult=start-limit-hit\n"), reply(), reply()]
+        with patch.object(self.host, "run", side_effect=responses) as run:
+            restore_display_manager(self.host, directory, state)
+        self.assertTrue(any(call.args[0][:2] == ["systemctl", "reset-failed"] for call in run.call_args_list))
+
+    def test_uninstall_refuses_dirty_group_before_userdel(self):
+        self.setup_account()
+        original_group = self.host.group
+        def dirty_group():
+            grp_entry = original_group()
+            return SimpleNamespace(gr_gid=grp_entry.gr_gid, gr_mem=["other-user"])
+        with patch.object(self.host, "group", side_effect=dirty_group), \
+                self.assertRaisesRegex(BenchError, "Owned primary group changed"):
+            uninstall(self.host, self.layout)
+        self.assertIsNotNone(self.host.user())
 
 class Guards(unittest.TestCase):
     def test_user_manager_may_use_default_xdg_paths_but_not_a_foreign_home(self):
@@ -1497,11 +1573,11 @@ class Guards(unittest.TestCase):
                 env = desktop_environment(target, user, inherited)
                 self.assertEqual(env['XCURSOR_THEME'], 'vela-benchmark-invisible')
                 self.assertEqual(env['XCURSOR_PATH'], user.pw_dir + '/.icons')
-        self.assertEqual(env["HOME"], user.pw_dir)
-        self.assertEqual(env["XDG_RUNTIME_DIR"], "/run/user/1240")
-        for key in ("WAYLAND_DISPLAY", "DISPLAY", "SSH_AUTH_SOCK", "PYTHONPATH", "LD_PRELOAD"):
-            self.assertNotIn(key, env)
-        self.assertNotEqual(env["DBUS_SESSION_BUS_ADDRESS"], "personal")
+                self.assertEqual(env["HOME"], user.pw_dir)
+                self.assertEqual(env["XDG_RUNTIME_DIR"], "/run/user/1240")
+                for key in ("WAYLAND_DISPLAY", "DISPLAY", "SSH_AUTH_SOCK", "PYTHONPATH", "LD_PRELOAD"):
+                    self.assertNotIn(key, env)
+                self.assertNotEqual(env["DBUS_SESSION_BUS_ADDRESS"], "personal")
 
     def test_root_cannot_execute_desktop(self):
         user = SimpleNamespace(pw_uid=1240, pw_name=ACCOUNT)
@@ -1509,7 +1585,7 @@ class Guards(unittest.TestCase):
             desktop_environment("vela", user, {})
 
     def test_unsafe_private_home_layout_and_control_characters_rejected(self):
-        for path in ("/", "/var", "relative"):
+        for path in ("/", "/var", "relative", "/home/../srv/alice"):
             with self.subTest(path=path), self.assertRaises(BenchError):
                 isolation_properties(1240, Layout(), [path])
         with self.assertRaises(BenchError):
@@ -1534,6 +1610,25 @@ class Guards(unittest.TestCase):
         with patch("vela_bench.host.os.geteuid", return_value=1000), contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(main(["setup"]), 2)
 
+    def test_cli_automatic_export_failure_preserves_pilot_exit_code(self):
+        with patch("vela_bench.cli.require_root"), patch("vela_bench.cli.trusted"), \
+                patch("vela_bench.cli.require_current_launcher"), \
+                patch("vela_bench.cli.subprocess.call", return_value=1), \
+                patch("vela_bench.cli.export_latest_pilot", side_effect=OSError("disk full")), \
+                contextlib.redirect_stderr(io.StringIO()) as err:
+            self.assertEqual(main(["session-test", "--target", "vela"]), 1)
+        self.assertIn("automatic report export failed", err.getvalue())
+
+    def test_mountinfo_parser_handles_unicode_line_separators_and_desktop_exec_escapes(self):
+        from vela_bench.discovery import _split_desktop_exec
+        from vela_bench.host import _mount_targets
+        with tempfile.TemporaryDirectory() as temp:
+            layout = Layout(Path(temp))
+            mountinfo = layout.path("proc/self/mountinfo")
+            mountinfo.parent.mkdir(parents=True)
+            mountinfo.write_bytes(b"22 1 8:1 /src\xe2\x80\xa8dir /var/lib/vela-benchmark/home/mnt rw - ext4 /dev/sda1 rw\n")
+            self.assertIn(Path("/var/lib/vela-benchmark/home/mnt"), _mount_targets(layout))
+        self.assertEqual(_split_desktop_exec(r'/usr/bin/app "a\\\\b"'), ["/usr/bin/app", r"a\b"])
 
 if __name__ == "__main__":
     unittest.main()

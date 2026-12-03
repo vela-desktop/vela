@@ -66,13 +66,14 @@ class CommonInputCalibration(unittest.TestCase):
                 injections[0]["before_monotonic_ns"] = 999_000_000
             else:
                 next(row for row in rows if row["event"] == "input")["delivered_ms"] = 999
+                next(row for row in rows if row["event"] == "commit" and row["input_id"] == 1)["input_delivered_ms"] = 999
             with self.subTest(case=case), self.assertRaises(BenchError):
                 parse_input(rows, injections, count=3)
 
     def test_capture_rejects_lost_markers_wrong_backend_geometry_and_nonmonotonic_clocks(self):
         # The native decoder is covered by real headless PNG tests. This
         # fixture tests the coordinator's acceptance boundary, not PNG codecs.
-        png = b"\x89PNG\r\n\x1a\n" + b"\0" * 8 + struct.pack("!II", 800, 600)
+        png = b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR" + struct.pack("!II", 800, 600)
         original = [{"event": "capture", "backend": "kwin-screenshot2-v1", "index": index,
                      "width": 800, "height": 600, "begin_monotonic_ns": str(index * 100 + 1),
                      "end_monotonic_ns": str(index * 100 + 10), "png_base64": base64.b64encode(png).decode(),

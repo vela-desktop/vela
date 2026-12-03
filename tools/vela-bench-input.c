@@ -21,13 +21,15 @@ static unsigned long long now(void)
 }
 static int key(struct libevdev_uinput *input, unsigned code, int value)
 {
-    return libevdev_uinput_write_event(input, EV_KEY, code, value)
-        | libevdev_uinput_write_event(input, EV_SYN, SYN_REPORT, 0);
+    int result = libevdev_uinput_write_event(input, EV_KEY, code, value);
+    if (result != 0) return result;
+    return libevdev_uinput_write_event(input, EV_SYN, SYN_REPORT, 0);
 }
 static int pulse(struct libevdev_uinput *input, unsigned code)
 {
-    int result = key(input, code, 1);
-    return result | key(input, code, 0);
+    int press = key(input, code, 1);
+    int release = key(input, code, 0);
+    return press ? press : release;
 }
 static int point(const char *command, unsigned coordinates[2])
 {
@@ -198,6 +200,7 @@ int main(int argc, char **argv)
         printf("{\"event\":\"injected\",\"action_id\":%u,\"before_monotonic_ns\":%llu,\"after_monotonic_ns\":%llu}\n",
             count, before, after);
     }
+    if (ferror(stdin)) failed = 1;
     if (desktop) {
         key(input, BTN_LEFT, 0);
         key(input, KEY_LEFTMETA, 0);

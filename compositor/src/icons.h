@@ -10,6 +10,7 @@
 // nothing else exists, scaled down with a quality filter. Without librsvg
 // (optional) there are no icons.
 
+#include "icon_theme.h"
 #include "image.h"
 
 #include <stdbool.h>
@@ -39,7 +40,6 @@ void vela_icons_destroy(struct vela_icons *icons);
 // is about 0.5 MiB and the largest PNG 1024 pixels a side
 // (docs/security-model.md).
 #define VELA_ICON_FILE_MAX (8u * 1024u * 1024u)
-#define VELA_ICON_PNG_SIDE_MAX 4096u
 
 // The app's icon (Wayland app_id or X11 class), size x size pixels, copied
 // into `out`: true, and `out` belongs to the caller (vela_image_finish, or

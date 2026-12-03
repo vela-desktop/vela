@@ -322,6 +322,10 @@ private:
         if (!m_failed && peek() == u'^') {
             ++m_pos;
             ++m_operations;
+            const Depth depth(*this);
+            if (m_failed) {
+                return 0;
+            }
             const double value = std::pow(base, unary());
             return std::isfinite(value) ? value : fail();
         }

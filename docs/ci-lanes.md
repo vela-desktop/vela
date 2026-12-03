@@ -103,6 +103,10 @@ The exceptions, and why:
   LeakSanitizer's job.
 - **Clazy's `connect-not-normalized`.** clang-format puts back the spaces in
   `SLOT(f(A, B))`, and Qt normalizes the signature when it connects.
+- **Clazy and `-Werror`.** Clazy runs with `-Wno-error`. Its findings count
+  against the ceilings like the other tools' findings. In a target built
+  with `-Werror`, such as the fuzz replay targets, they would otherwise be
+  errors, and the run would fail as if Clazy could not analyse the file.
 - **cppcheck and system headers.** cppcheck reads each file with the
   definitions and project include paths of its compile command, but not
   system headers.

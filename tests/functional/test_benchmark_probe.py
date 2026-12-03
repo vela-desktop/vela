@@ -19,10 +19,10 @@ from harness import Session, tool
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "benchmarks"))
 from vela_bench.diagnostics import parse_probe
 from vela_bench.conditions import compare_outputs, desired_profile, display_command, normalized_outputs
+from vela_bench.desktop_pixels import evidence
 from vela_bench.host import Layout
-from vela_bench.measurements import motion_metrics, producer_metrics
+from vela_bench.measurements import input_metrics, motion_metrics, producer_metrics
 from vela_bench.calibration import Lines, run_input, stop_process
-from vela_bench.measurements import input_metrics
 
 
 class BenchmarkPresentationProbe(unittest.TestCase):
@@ -30,7 +30,6 @@ class BenchmarkPresentationProbe(unittest.TestCase):
         if not all(Path(tool(name)).is_file() for name in ('vela-bench-scene','vela-bench-desktop')):
             self.skipTest('optional native Qt desktop instruments unavailable')
         from vela_bench.desktop import SCENE
-        from vela_bench.desktop_pixels import evidence
         with Session(size='1024x768@60') as session,tempfile.TemporaryDirectory() as temporary:
             env=dict(session.client_env,QT_QPA_PLATFORM='wayland')
             scene=subprocess.Popen([tool('vela-bench-scene'),'--observe'],env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,bufsize=0)
@@ -197,7 +196,6 @@ finally:
                 self.assertTrue(metrics["measurement_window_covered"])
                 self.assertTrue(metrics["visible_updates_verified"])
                 self.assertFalse(metrics["physical_output_verified"])
-
     def stop(self, process):
         if process.poll() is None:
             process.terminate()
@@ -206,6 +204,9 @@ finally:
             except subprocess.TimeoutExpired:
                 process.kill()
                 process.wait(timeout=3)
+        for stream in (process.stdin, process.stdout, process.stderr):
+            if stream is not None:
+                stream.close()
     def probe(self, session, frames, delay=0):
         result = subprocess.run([tool("vela-bench-probe"), "--frames", str(frames), "--delay-ms", str(delay),
                                  "--timeout", "5"], env=session.client_env, text=True, capture_output=True, timeout=8)
@@ -281,33 +282,38 @@ finally:
             filtered = "".join(json.dumps(row) + "\n" for row in rows if row["event"] not in ("input", "input-ready"))
             parse_probe(filtered, frames=4, method="wayland-input-presentation-v1", scope="software-input-to-reported-presentation")
 
-    def test_output_adapter_readback_and_captured_visual_id(self):
-        if not shutil.which("wlr-randr") or not Path(tool("vela-bench-desktop")).is_file():
-            self.skipTest("optional wlr-randr/libkscreen adapter unavailable")
+    def test_capture_preserves_visual_frame_identity(self):
         with Session(size="800x600@60") as session:
-            inventory = subprocess.run(["/usr/bin/wlr-randr", "--json"], env=session.client_env,
-                                       check=True, capture_output=True, text=True, timeout=5)
-            outputs = normalized_outputs(inventory.stdout, "vela")
-            profile = desired_profile(outputs, outputs[0]["name"], {"width": 800, "height": 600, "refresh_mhz": 60000})
-            subprocess.run(display_command(Layout(), "vela", profile["outputs"]), env=session.client_env,
-                           check=True, capture_output=True, timeout=5)
-            observed = subprocess.run(["/usr/bin/wlr-randr", "--json"], env=session.client_env,
-                                     check=True, capture_output=True, text=True, timeout=5)
-            compare_outputs(normalized_outputs(observed.stdout, "vela"), profile["outputs"])
-            probe = subprocess.Popen([tool("vela-bench-probe"), "--frames", "120", "--delay-ms", "40", "--timeout", "10"],
-                env=session.client_env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
-            self.addCleanup(self.stop, probe)
-            time.sleep(.3)
-            with tempfile.TemporaryDirectory() as directory:
-                image = str(Path(directory) / "capture.png")
-                subprocess.run([tool("vela-screen-dump"), image], env=session.client_env,
+            if shutil.which("wlr-randr"):
+                inventory = subprocess.run(["/usr/bin/wlr-randr", "--json"], env=session.client_env,
+                                           check=True, capture_output=True, text=True, timeout=5)
+                outputs = normalized_outputs(inventory.stdout, "vela")
+                profile = desired_profile(outputs, outputs[0]["name"], {"width": 800, "height": 600, "refresh_mhz": 60000})
+                subprocess.run(display_command(Layout(), "vela", profile["outputs"]), env=session.client_env,
                                check=True, capture_output=True, timeout=5)
-                decoded = subprocess.run([tool("vela-bench-desktop"), "--analyze", image],
+                observed = subprocess.run(["/usr/bin/wlr-randr", "--json"], env=session.client_env,
                                          check=True, capture_output=True, text=True, timeout=5)
-                data = json.loads(decoded.stdout)
+                compare_outputs(normalized_outputs(observed.stdout, "vela"), profile["outputs"])
+            probe = subprocess.Popen([tool("vela-bench-probe"), "--frames", "120", "--delay-ms", "40", "--timeout", "10"],
+                env=session.client_env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)
+            self.addCleanup(self.stop, probe)
+            lines = Lines(probe)
+            deadline = time.monotonic() + 5
+            while lines.next(deadline).get("event") != "presented":
+                pass
+            with tempfile.TemporaryDirectory() as directory:
+                image = Path(directory) / "capture.png"
+                subprocess.run([tool("vela-screen-dump"), str(image)], env=session.client_env,
+                               check=True, capture_output=True, timeout=5)
+                data = evidence(image)
                 self.assertEqual((data["width"], data["height"]), (800, 600))
                 self.assertEqual(len(data["markers"]), 1)
                 self.assertGreater(data["markers"][0]["frame"], 0)
+                adapter = Path(tool("vela-bench-desktop"))
+                if adapter.is_file():
+                    decoded = subprocess.run([str(adapter), "--analyze", str(image)],
+                                             check=True, capture_output=True, text=True, timeout=5)
+                    self.assertEqual(json.loads(decoded.stdout)["markers"], data["markers"])
 
 
 if __name__ == "__main__":

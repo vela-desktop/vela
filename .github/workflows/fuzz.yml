@@ -12,16 +12,26 @@ on:
     paths:
       - 'fuzz/**'
       - 'CMakeLists.txt'
+      - 'compositor/src/command_parse.c'
       - 'compositor/src/config.c'
       - 'compositor/src/desktop_conf.c'
+      - 'compositor/src/icon_theme.c'
       - 'compositor/src/legacy_names.c'
       - 'compositor/src/path_security.c'
+      - 'compositor/src/security_policy.c'
       - 'compositor/src/util.c'
       - 'compositor/src/*.h'
       - 'brightness/src/ddc.c'
       - 'brightness/src/*.h'
       - 'common/alloc/alloc.c'
       - 'common/alloc/*.h'
+      - 'common/controls/Theme.qml'
+      - 'shell/qml/Styles.qml'
+      - 'shell/src/calculator.cpp'
+      - 'shell/src/calculator.h'
+      - 'shell/src/notification_parse.cpp'
+      - 'shell/src/notification_parse.h'
+      - 'shell/src/themefile.h'
       - '.github/workflows/fuzz.yml'
   schedule:
     - cron: '17 2 * * *'
@@ -46,17 +56,17 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        target: [config, ini, ddc]
+        target: [config, ini, ddc, command, icons, notifications, themefile, calculator]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - name: Install Clang and libFuzzer
+      - name: Install Clang, libFuzzer, and Qt6 Core/Gui
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y -q --no-install-recommends clang-18 libclang-rt-18-dev
+          sudo apt-get install -y -q --no-install-recommends clang-18 libclang-rt-18-dev qt6-base-dev pkgconf
       - name: Build
-        run: CC=clang-18 sh fuzz/build.sh build-fuzz
+        run: CC=clang-18 CXX=clang++-18 VELA_FUZZ_REQUIRE_QT=1 sh fuzz/build.sh build-fuzz
       - name: Fuzz ${{ matrix.target }}
         env:
           EVENT: ${{ github.event_name }}

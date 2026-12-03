@@ -31,7 +31,7 @@ xvfb-run -a env LIBGL_ALWAYS_SOFTWARE=1 ctest --test-dir build -L '^rhi$' --outp
 | Suite | What it covers | GPU required |
 |---|---|---:|
 | **Benchmark coordinator** (`benchmark-core`, Python 3.13+ via CTest) | Campaign validation, repetition/order policy, evidence integrity, offline reports, simulated account/profile/session lifecycle and recovery, owned launcher migration, input/presentation/capture validation, hardware identity/read-back, fault ownership, acceptance controls and calibration checkpoint/resume/export integrity. Optional static unit validation uses `systemd-analyze`; none of these tests creates real accounts or proves PAM/logind/VT correctness. See the [implementation guide](../benchmarks/README.md). | No |
-| **Benchmark probe CLI** (`benchmark-probe-cli`) | Invalid options, unavailable displays and a stalled-server startup deadline. | No |
+| **Benchmark probe CLI** (`benchmark-probe-cli`, optional `benchmark-input-cli`) | Invalid options, unavailable displays, a stalled-server startup deadline and Linux uinput instrument protocol validation. | No |
 | **Benchmark Plasma preflight** (`benchmark-plasma-integration`, when KWin and the native adapter are available) | A real private virtual KWin and D-Bus: missing `WAYLAND_DISPLAY`, socket PID/UID matching, rejection of foreign/ambiguous listeners, Python preflight and KScreen output query. NSS and the user-manager boundary are fixtures; physical greeter/VT/hardware qualification remains separate. | Yes |
 | **Benchmark presentation probe** (`functional-benchmark-probe`) | Standard presentation feedback, frame identity, clocks, a known client CPU delay, raw F24 fixture input, output apply/read-back and captured marker decoding in an isolated headless session. The fixture input transport does not qualify kernel uinput. This does not establish real-output benchmark validity. | Yes |
 | **Benchmark P4 controller** (`benchmark-p4-integration`) | The production scaling controller's complete 25-case matrix on isolated headless Vela: preferred-scale/configure and native buffer evidence, physical-pixel PNGs, offline pixel re-audit and restored scale 1. Input is a virtual-pointer/keyboard fixture; it does not qualify physical TTY/uinput. Pixel differences remain measured outcomes. P4 CPU tests cover PNG filters/CRC, UID-wide counters/PSS, PID lifetime, phase-specific no-capture execution and export tampering. | Yes |
@@ -725,28 +725,35 @@ client cycle through 600 app ids with `vela-pattern --cycle-app-ids`.
 | `config` | `vela_config_read` (`compositor/src/config.c`) | `vela.conf` |
 | `ini` | `vela_ini_read`, `vela_desktop_conf_read` | `.desktop` files of installed apps, `desktop.conf` |
 | `ddc` | `vela_ddc_parse_reply`, `vela_ddc_parse_request` | DDC/CI bytes from a monitor |
+| `command` | `vela_command_next_line`, `vela_command_parse_line` (`compositor/src/command_parse.c`) | IPC lines on the compositor command socket |
+| `icons` | `vela_icon_theme_dirs_read`, `vela_icon_theme_chain_build`, `vela_icon_png_size_acceptable` (`compositor/src/icon_theme.c`) | Icon theme `index.theme`, PNG `IHDR` headers, client `app_id`s |
+| `notifications` | `sanitizeNotificationBody`, `decodeNotificationImage` (`shell/src/notification_parse.cpp`) | D-Bus notification markup and raw `image-data` payloads |
+| `themefile` | `vela::themes::read`, `taskbarLayout`, `blurLook` (`shell/src/themefile.h`) | Theme and surface-style `.conf` files |
+| `calculator` | `Calculator::looksLikeCalculation`, `Calculator::evaluate` (`shell/src/calculator.cpp`) | Start search arithmetic and unit-conversion queries |
 
 Each target also checks properties, not only crashes. For example, a DDC
-reply that parses re-encodes to one that parses the same. ctest replays each
-target over `fuzz/corpus/<target>` plus 5,000 seeded inputs
-(`fuzz-replay.<target>`, any compiler), so the sanitizer CI covers them too.
+reply that parses re-encodes to one that parses the same, sanitized
+notification markup keeps only allowlisted tags with balanced links inside the
+character bound, and parsed IPC/theme values stay finite and in range. ctest
+replays each target over `fuzz/corpus/<target>` plus 5,000 seeded inputs
+(`fuzz-replay.<target>`, any compiler), so the sanitizer CI covers both native
+and Qt targets too.
 Run the file-based targets from a writable working directory you control,
 with no control characters (such as tabs) in its path.
 They create a private fixture directory there and remove it on normal exit.
 For a libFuzzer run:
 
 ```sh
-sh fuzz/build.sh build-fuzz        # Clang with libFuzzer; no wlroots or Qt needed
+sh fuzz/build.sh build-fuzz        # Clang with libFuzzer; no wlroots needed (Qt6 Core/Gui for shell targets)
 build-fuzz/vela-fuzz-config -max_total_time=60 fuzz/corpus/config
 ```
 
 `-DVELA_BUILD_FUZZERS=ON` builds the same binaries with CMake when using
-Clang and `VELA_BUILD_COMPOSITOR=ON`.
+Clang and `VELA_BUILD_COMPOSITOR=ON` / `VELA_BUILD_SHELL=ON`.
 The [fuzzing workflow](../.github/workflows/fuzz.yml) runs each target for a
 minute on PRs that touch these parsers and for ten minutes every night. A
 crash's reproducer is uploaded as an artifact; it goes into the target's
-corpus with the fix. The notification image decoder (`shell/`) is Qt code
-and is covered by its unit tests instead.
+corpus with the fix.
 
 ## Frame-path allocations
 

@@ -102,31 +102,45 @@ class PrivateManager:
     def wait(self, operation, wanted):
         name = self.unit('vela-benchmark-' + operation + '.service')
         deadline = time.monotonic() + 5
-        while time.monotonic() < deadline:
-            state = self.native(['systemctl', '--user', 'show', name, '--property=ActiveState', '--value']).stdout.strip()
-            if state == wanted:
+        state = None
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            state = self.native(['systemctl', '--user', 'show', name, '--property=ActiveState', '--value'],
+                                timeout=min(5, remaining)).stdout.strip()
+            if state == wanted and time.monotonic() <= deadline:
                 return
-            time.sleep(.02)
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                break
+            time.sleep(min(.02, remaining))
         raise RuntimeError(f'{name}: expected {wanted}, got {state}')
 
     def close(self):
         errors = []
-        for name in sorted(self.units):
-            self.native(['systemctl', '--user', 'stop', name], check=False)
-            self.native(['systemctl', '--user', 'reset-failed', name], check=False)
-            result = self.native(['systemctl', '--user', 'show', name, '--property=ActiveState', '--value'])
-            if result.stdout.strip() not in ('inactive', 'failed'):
-                errors.append(name)
-        for process in self.processes:
-            try:
-                process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                process.wait(timeout=3)
-                errors.append('transport ' + str(process.pid))
-            for stream in (process.stdin, process.stdout):
-                if stream and not stream.closed:
-                    stream.close()
+        try:
+            for name in sorted(self.units):
+                try:
+                    self.native(['systemctl', '--user', 'stop', name], check=False, timeout=10)
+                    self.native(['systemctl', '--user', 'reset-failed', name], check=False, timeout=5)
+                    result = self.native(['systemctl', '--user', 'show', name, '--property=ActiveState', '--value'],
+                                         check=False, timeout=5)
+                    if result.returncode or result.stdout.strip() not in ('inactive', 'failed'):
+                        errors.append(name)
+                except (OSError, subprocess.TimeoutExpired) as exc:
+                    errors.append(f'{name} ({exc})')
+        finally:
+            for process in self.processes:
+                try:
+                    process.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait(timeout=3)
+                    errors.append('transport ' + str(process.pid))
+                for stream in (process.stdin, process.stdout):
+                    if stream and not stream.closed:
+                        stream.close()
         if errors:
             raise RuntimeError('Private test cleanup failed: ' + ', '.join(errors))
 

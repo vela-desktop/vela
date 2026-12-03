@@ -133,7 +133,9 @@ bool vela_ini_read(const char *path, const char *section, const char *const *key
     ssize_t n = 0;
     int status;
     while ((status = vela_read_line(file, &line, &capacity, &n)) > 0) {
-        if (n > 0 && line[n - 1] == '\n') {
+        // CRLF files (written on Windows or by some theme tools) end each
+        // line with "\r\n": drop both, or "[Icon Theme]\r" is no section.
+        while (n > 0 && (line[n - 1] == '\n' || line[n - 1] == '\r')) {
             line[--n] = '\0';
         }
         if (line[0] == '[') {

@@ -11,6 +11,7 @@ The privileged launcher accepts only fixed operations, never shell commands.
 import argparse
 import array
 import fcntl
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -20,15 +21,16 @@ import shlex
 import signal
 import stat
 import sys
+import tempfile
 import time
 import uuid
 
 from . import BenchError
 from .archive import append_event, atomic_json, read_json
 from .discovery import sessions, file_hash
-from .host import require_current_home_isolation
+from .host import HostOperationError, require_current_home_isolation
 from .diagnostics import SCENARIOS, pilot_results, run_probe
-from .conditions import apply_conditions, restore_conditions, snapshot_conditions, verify_conditions
+from .conditions import apply_conditions, restore_conditions, restore_non_output_conditions, snapshot_conditions, verify_conditions
 from .input_isolation import InputIsolation, POLICY as INPUT_POLICY, cursor_environment, prepare_cursor_profile
 from .session_profile import POLICY as PROFILE_POLICY, autostart_inventory, prepare_profile
 from .calibration import capture_worker, prepare_fault_input, require_uinput, run_input
@@ -59,8 +61,16 @@ def logind_sessions(host):
         name = str(row["session"])
         if not re.fullmatch(r"[A-Za-z0-9_-]+", name):
             raise BenchError("Invalid logind session identity")
-        info = host.run(["loginctl", "show-session", name, "--all", "--no-pager"]).stdout
-        result.append(dict(properties(info), Id=name))
+        show = ["loginctl", "show-session", name, "--all", "--no-pager"]
+        reply = host.run(show, check=False)
+        if reply.returncode:
+            # Sessions can close between list-sessions and show-session
+            # (notably greeter scopes right after DM stop). Skip only if gone.
+            current = json.loads(host.run(["loginctl", "list-sessions", "--json=short", "--no-pager"]).stdout)
+            if any(str(item.get("session")) == name for item in current):
+                raise HostOperationError(show, reply.returncode, reply.stdout, reply.stderr)
+            continue
+        result.append(dict(properties(reply.stdout), Id=name))
     return result
 
 
@@ -146,7 +156,7 @@ def resolve_targets(requested=None, *, check_trust=True):
         for identity in descriptor.get("components", {}).values():
             if identity is not None:
                 trusted(identity["path"])
-    return {x: available[x] for x in ("vela", "plasma") if x in chosen}
+    return {x: available[x] for x in chosen}
 
 
 def preview(targets=None, seconds=30, presentation_probe=False, controlled=False, calibrate=False, vela_sync_test=False):
@@ -157,13 +167,14 @@ def preview(targets=None, seconds=30, presentation_probe=False, controlled=False
     runtime = vela_environment(vela_sync_test)
     if runtime and 'vela' not in selected:
         raise BenchError('--vela-sync-test requires the Vela target')
+    effective_probe = presentation_probe or calibrate
     return {"kind": "session-lifecycle-pilot", "targets": selected, "target_order": list(selected),
             **({'vela_sync_test': True, 'vela_runtime_environment': runtime} if runtime else {}),
             "input_policy": INPUT_POLICY,
             "desktop_profile_policy": PROFILE_POLICY,
-            "seconds_per_target": seconds, "presentation_probe": presentation_probe or calibrate,
+            "seconds_per_target": seconds, "presentation_probe": effective_probe,
             "controlled_conditions": controlled or calibrate, "instrument_calibration": calibrate,
-            "estimated_seconds": {"minimum": len(selected) * (seconds + (7 if presentation_probe else 0)) + 10,
+            "estimated_seconds": {"minimum": len(selected) * (seconds + (7 if effective_probe else 0)) + 10,
                                   "maximum": PILOT_SECONDS + RECOVERY_SECONDS},
             "privileged_path_validation": "deferred to live preflight",
             "requires": ["completed setup", "active local seat0 TTY", "no graphical user sessions", "unused VT"],
@@ -212,9 +223,46 @@ def create_fixture(state):
     sentinel.chmod(0o644)
 
 
+def _active_run_id(layout):
+    active = layout.base / "active.json"
+    if not active.exists():
+        return None
+    trusted(active)
+    pointer = read_json(active)
+    return pointer.get("run_id") if isinstance(pointer, dict) else None
+
+
+def _stop_owned_unit(host, layout, unit, run_id):
+    """Stop the pilot unit only while active.json still belongs to this run_id."""
+    if _active_run_id(layout) != run_id:
+        return False
+    host.run(["systemctl", "stop", unit], timeout=RECOVERY_SECONDS + 20)
+    return True
+
+
+def _print_terminal_status(directory, current, presentation_probe):
+    if current.get("error"):
+        print(current["error"], file=sys.stderr)
+    for error in current.get("cleanup_errors", []):
+        print(error, file=sys.stderr)
+    stage = current.get("stage")
+    restoration = "failed" if stage == "cleanup-failed" or current.get("cleanup_errors") else "complete"
+    print(f"Pilot result: {current.get('result')}; restoration: {restoration}.", flush=True)
+    if presentation_probe:
+        results = pilot_results(directory, current)
+        for row in results["samples"]:
+            metrics = row.get("metrics")
+            detail = (f"{metrics['presented']} presented, {metrics['discarded']} discarded; "
+                      f"submission → presentation p95 {metrics['submission_to_presentation_ms']['p95']:.3f} ms"
+                      if metrics else row.get("error", "no samples"))
+            print(f"  {row['target']}/{row['scenario']}: {row['status']}; {detail}", flush=True)
+        print("The coordinator will export the diagnostic report after restoration.", flush=True)
+    return 130 if current.get('operator_cancelled') else 0 if stage == "done" else 1
+
+
 def begin(host, targets=None, seconds=30, assume_yes=False, layout=Layout(), presentation_probe=False, controlled=False,
           calibrate=False, countdown=True, run_id=None, fault=None, campaign_run_id=None, campaign_block_id=None,
-          vela_sync_test=False):
+          vela_sync_test=False, expected_conditions=None):
     if campaign_run_id is not None and not re.fullmatch(r"[0-9a-f]{32}", campaign_run_id):
         raise BenchError("Invalid campaign identity for controlled pilot")
     record = load_setup(host, layout)
@@ -230,7 +278,7 @@ def begin(host, targets=None, seconds=30, assume_yes=False, layout=Layout(), pre
         request = block_request(layout, campaign_run_id, campaign_block_id, next(iter(plan["targets"])))
         if request.get('vela_runtime_environment', {}) != runtime_environment(plan, next(iter(plan['targets']))):
             raise BenchError('Pilot runtime flags differ from the immutable campaign')
-        if not calibrate and not (request["measurement_executed"] and request["block"]["phase"]=="overhead" and controlled and not presentation_probe):
+        if not calibrate and not (request["measurement_executed"] and request["block"]["phase"] == "overhead" and controlled and not presentation_probe):
             raise BenchError("Only resource blocks may omit input/capture calibration")
         if request["measurement_executed"] and request["block"]["phase"] == "slow-apps":
             producer = layout.helper.parent / "vela-slowgpu"
@@ -255,11 +303,11 @@ def begin(host, targets=None, seconds=30, assume_yes=False, layout=Layout(), pre
             trusted(path)
         if str(layout.helper.parent / "vela-bench-desktop") not in record["files"]:
             raise BenchError("Install controlled-session instruments first: setup --tools-dir BUILD/tools")
-    resource_interaction=bool(request and request['measurement_executed'] and request['block']['phase']=='overhead')
+    resource_interaction = bool(request and request['measurement_executed'] and request['block']['phase'] == 'overhead')
     if calibrate or fault or resource_interaction:
-        needed=list(("vela-bench-input", "vela-screen-dump") if calibrate else ("vela-bench-input",))
+        needed = list(("vela-bench-input", "vela-screen-dump") if calibrate else ("vela-bench-input",))
         if resource_interaction:
-            needed+=['vela-pattern','vela-bench-probe']
+            needed += ['vela-pattern', 'vela-bench-probe']
         for name in needed:
             path = layout.helper.parent / name
             if str(path) not in record["files"]:
@@ -317,6 +365,7 @@ def begin(host, targets=None, seconds=30, assume_yes=False, layout=Layout(), pre
                  "conditions_restore_required": False,
                  "campaign_run_id": campaign_run_id,
                  "campaign_block": request,
+                 "expected_conditions": expected_conditions,
                  "input_isolation_acquisition": "not-started",
                  "fault": fault, "unit": unit,
                  "display_manager_was_active": manager_state == "active", "restore_required": False,
@@ -346,42 +395,49 @@ def begin(host, targets=None, seconds=30, assume_yes=False, layout=Layout(), pre
                 last = progress
                 print(f"[{stage}] {progress[1]} {progress[2]}".rstrip(), flush=True)
             if stage in TERMINAL or stage == "cleanup-failed":
-                if current.get("error"):
-                    print(current["error"], file=sys.stderr)
-                for error in current.get("cleanup_errors", []):
-                    print(error, file=sys.stderr)
-                restoration = "failed" if stage == "cleanup-failed" or current.get("cleanup_errors") else "complete"
-                print(f"Pilot result: {current.get('result')}; restoration: {restoration}.", flush=True)
-                if presentation_probe:
-                    results = pilot_results(directory, current)
-                    for row in results["samples"]:
-                        metrics = row.get("metrics")
-                        detail = (f"{metrics['presented']} presented, {metrics['discarded']} discarded; "
-                                  f"submission → presentation p95 {metrics['submission_to_presentation_ms']['p95']:.3f} ms"
-                                  if metrics else row.get("error", "no samples"))
-                        print(f"  {row['target']}/{row['scenario']}: {row['status']}; {detail}", flush=True)
-                    print("The coordinator will export the diagnostic report after restoration.", flush=True)
-                return 130 if current.get('operator_cancelled') else 0 if stage == "done" else 1
+                return _print_terminal_status(directory, current, presentation_probe)
             if time.monotonic() >= deadline:
-                host.run(["systemctl", "stop", unit], timeout=RECOVERY_SECONDS + 20)
+                if _active_run_id(layout) != run_id:
+                    final = read_json(directory / "state.json")
+                    if final.get("stage") in TERMINAL or final.get("stage") == "cleanup-failed":
+                        return _print_terminal_status(directory, final, presentation_probe)
+                    raise BenchError("Pilot exceeded its supervision/recovery budget; ownership moved to a later run")
+                _stop_owned_unit(host, layout, unit, run_id)
                 raise BenchError("Pilot exceeded its supervision/recovery budget; inspect persistent evidence")
             if time.monotonic() - started_waiting > 2:
                 service = host.run(["systemctl", "show", unit, "--property=ActiveState", "--value"], timeout=5).stdout.strip()
                 if service in ("inactive", "failed"):
-                    recover(host, layout)
+                    # ExecStopPost may have published terminal state after our earlier read.
+                    recheck = read_json(directory / "state.json")
+                    if recheck.get("stage") in TERMINAL or recheck.get("stage") == "cleanup-failed":
+                        continue
+                    if _active_run_id(layout) == run_id:
+                        recover(host, layout, expected_run_id=run_id)
                     raise BenchError("Pilot unit ended before publishing completion; restoration was retried")
             time.sleep(.5)
     except KeyboardInterrupt:
-        host.run(["systemctl", "stop", unit], timeout=RECOVERY_SECONDS + 20)
+        if _stop_owned_unit(host, layout, unit, run_id):
+            try:
+                current = read_json(directory / "state.json")
+                if current.get("stage") == "cleanup-failed" or current.get("cleanup_errors"):
+                    for error in current.get("cleanup_errors", []):
+                        print(error, file=sys.stderr)
+            except (BenchError, OSError):
+                pass
         return 130
 
 
-def session_command(target, vt, record, layout=Layout(), *, directory=None, vela_sync_test=False):
+def approved_target_digest(descriptor):
+    """Canonical SHA-256 binding _session execve to begin()'s approved descriptor."""
+    return hashlib.sha256(json.dumps(descriptor, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
+
+
+def session_command(target, vt, record, layout=Layout(), *, directory=None, approved=None, vela_sync_test=False):
     if target not in ("vela", "plasma") or type(vt) is not int or not 1 <= vt <= 63:
         raise BenchError("Invalid fixed session operation")
     props = {"Description": "Vela benchmark P0 session " + record["account_tag"],
              "PAMName": "vela-benchmark", "TTYPath": f"/dev/tty{vt}", "StandardInput": "tty-fail",
-             "StandardOutput": "journal", "StandardError": "journal", "TTYReset": "yes", "TTYVHangup": "yes",
+             "StandardOutput": "journal", "StandardError": "journal", "TTYReset": "yes",
              "RemainAfterExit": "yes", "UMask": "0077",
              "RuntimeMaxSec": str(PILOT_SECONDS), "TimeoutStartSec": "45", "TimeoutStopSec": "10", "KillMode": "control-group",
              "WorkingDirectory": str(layout.home), **isolation_properties(record["uid"], layout, record["private_homes"])}
@@ -397,19 +453,22 @@ def session_command(target, vt, record, layout=Layout(), *, directory=None, vela
     # before the first poll, making a missing unit look like exit status 0.
     command = ["systemd-run", "--quiet", "--service-type=exec", "--unit=" + SESSION_UNIT, "--uid=" + ACCOUNT]
     command += [f"--property={key}={value}" for key, value in props.items()]
-    command += [f"--setenv={key}={value}" for key, value in {"XDG_SESSION_TYPE": "wayland", "XDG_SESSION_CLASS": "user",
-                 "XDG_SEAT": "seat0", "XDG_VTNR": str(vt), "XDG_SESSION_DESKTOP": target,
-                 "XDG_CURRENT_DESKTOP": "Vela:KDE" if target == "vela" else "KDE"}.items()]
+    session_env = {"XDG_SESSION_TYPE": "wayland", "XDG_SESSION_CLASS": "user",
+                   "XDG_SEAT": "seat0", "XDG_VTNR": str(vt), "XDG_SESSION_DESKTOP": target,
+                   "XDG_CURRENT_DESKTOP": "Vela:KDE" if target == "vela" else "KDE"}
+    if approved is not None:
+        session_env["VELA_BENCH_APPROVED"] = approved_target_digest(approved)
+    command += [f"--setenv={key}={value}" for key, value in session_env.items()]
     from .model import vela_environment
     if vela_environment(vela_sync_test) and target != 'vela':
         raise BenchError('Sync-test flags may only be applied to Vela')
     return command + ["/usr/bin/python3", "-I", str(layout.helper), "_session", target] + (['--vela-sync-test'] if vela_sync_test else [])
 
 
-def launch_session(host, target, vt, record, layout, directory, *, vela_sync_test=False):
-    began=int(time.time())-1
+def launch_session(host, target, vt, record, layout, directory, *, approved=None, vela_sync_test=False):
+    began = int(time.time()) - 1
     try:
-        host.run(session_command(target,vt,record,layout,directory=directory,vela_sync_test=vela_sync_test),timeout=50)
+        host.run(session_command(target, vt, record, layout, directory=directory, approved=approved, vela_sync_test=vela_sync_test), timeout=50)
     except BenchError as exc:
         evidence={'schema':1,'status':'failed','error':str(exc),'unit':SESSION_UNIT}
         for name,command in (
@@ -423,11 +482,16 @@ def launch_session(host, target, vt, record, layout, directory, *, vela_sync_tes
                     evidence[name+'_error']=getattr(result,'stderr','')[-1000:]
             except (BenchError,OSError) as diagnostic:
                 evidence[name+'_error']=str(diagnostic)
-        atomic_json(directory/f'{target}-launch-failure.json',evidence)
-        code=evidence.get('properties',{}).get('ExecMainStatus','unavailable')
-        detail=evidence.get('journal','').strip()
-        raise BenchError(f'{target} session launch failed (ExecMainStatus={code}): {exc}'
-                         + ('; session journal: '+detail if detail else '')) from exc
+        write_error = None
+        try:
+            atomic_json(directory / f'{target}-launch-failure.json', evidence)
+        except OSError as error:
+            write_error = str(error)
+        code = evidence.get('properties', {}).get('ExecMainStatus', 'unavailable')
+        detail = evidence.get('journal', '').strip()
+        suffix = ('; session journal: ' + detail if detail else '') + (
+            '; launch evidence write failed: ' + write_error if write_error else '')
+        raise BenchError(f'{target} session launch failed (ExecMainStatus={code}): {exc}' + suffix) from exc
 
 
 def reserve_vt(host, directory, state, layout=Layout()):
@@ -529,6 +593,7 @@ def verify_session(host, record, state, layout=Layout()):
 def freeze_reserved_uid(host, uid):
     # Open the pidfd before reading its credentials. Even if /proc/PID is
     # reused, signaling this fd cannot target the replacement process.
+    stopped = []
     for pid in host.pids(uid):
         try:
             fd = os.pidfd_open(pid)
@@ -537,10 +602,19 @@ def freeze_reserved_uid(host, uid):
                 uids = next(line.split()[1:] for line in status.splitlines() if line.startswith("Uid:"))
                 if set(map(int, uids)) == {uid}:
                     signal.pidfd_send_signal(fd, signal.SIGSTOP)
+                    deadline = time.monotonic() + 2
+                    while time.monotonic() < deadline:
+                        current = Path(f"/proc/{pid}/status").read_text()
+                        state_line = next((line for line in current.splitlines() if line.startswith("State:")), "")
+                        if state_line.split()[1:2] == ["T"]:
+                            stopped.append(pid)
+                            break
+                        time.sleep(.02)
             finally:
                 os.close(fd)
         except (ProcessLookupError, FileNotFoundError):
             pass
+    return stopped
 
 
 def preserve_session_log(directory, state, record, layout):
@@ -592,15 +666,21 @@ def preserve_session_stop(directory, state, evidence):
 def wait_session(host, record, state, directory, layout):
     deadline = time.monotonic() + 45
     last_error = "session not ready"
-    while time.monotonic() < deadline:
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
         try:
             return verify_session(host, record, state, layout)
         except (BenchError, OSError) as exc:
             last_error = str(exc)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
         unit = properties(host.run(["systemctl", "show", SESSION_UNIT, "--property=LoadState",
             "--property=ActiveState", "--property=SubState", "--property=Result", "--property=ExecMainCode", "--property=ExecMainStatus",
             "--property=MainPID", "--property=ExecStart", "--property=InvocationID"],
-            timeout=5, check=False).stdout)
+            timeout=min(5, remaining), check=False).stdout)
         if (unit.get("LoadState") == "not-found" or unit.get("ActiveState") in ("inactive", "failed")
                 or unit.get("SubState") == "exited"):
             known = unit.get("LoadState") != "not-found"
@@ -609,16 +689,21 @@ def wait_session(host, record, state, directory, layout):
             status = (f"code={unit.get('ExecMainCode')}, status={unit.get('ExecMainStatus')}, result={unit.get('Result')}"
                       if known else "unit disappeared; actual exit status unavailable")
             raise BenchError(f"{state['target']} session exited before readiness ({status}); {last_error}")
-        time.sleep(.5)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        time.sleep(min(.5, remaining))
     raise BenchError(f"Session readiness timed out: {last_error}")
 
 
-def observe_session(host, record, state, layout):
+def observe_session(host, record, state, layout, *, check=None):
     seconds = state["plan"]["seconds_per_target"]
     if type(seconds) is not int or not 5 <= seconds <= 120:
         raise BenchError("Pilot dwell time must be 5–120 seconds per desktop")
     deadline = time.monotonic() + seconds
     while time.monotonic() < deadline:
+        if check is not None:
+            check()
         verify_session(host, record, state, layout)
         time.sleep(1)
 
@@ -642,7 +727,7 @@ def worker(host, layout=Layout()):
             if request:
                 from .campaign import block_request
                 targets = list(state["plan"]["targets"])
-                resource_only = (request.get('measurement_executed') is True and request.get('block',{}).get('phase')=='overhead'
+                resource_only = (request.get('measurement_executed') is True and request.get('block', {}).get('phase') == 'overhead'
                                  and state['plan'].get('instrument_calibration') is False and state['plan'].get('presentation_probe') is False)
                 if (len(targets) != 1 or (not state["plan"].get("instrument_calibration") and not resource_only)
                         or not state["plan"].get("controlled_conditions") or state.get("fault")
@@ -665,13 +750,32 @@ def worker(host, layout=Layout()):
                 if state.get("campaign_run_id"):
                     from .campaign import freeze_conditions
                     freeze_conditions(layout, state["campaign_run_id"], snapshot)
+                if state.get("expected_conditions") is not None:
+                    from .qualification import condition_identity
+                    if condition_identity(snapshot) != state["expected_conditions"]:
+                        raise BenchError("Display or power conditions changed during qualification")
                 # Probing may take time on a resumed DRM compositor. Never
                 # stop a personal session that appeared during acquisition.
                 require_no_graphical_sessions(logind_sessions(host), after_authorization=True)
                 greeter_release_preflight(host, state)
-                update(directory, state, "takeover", conditions_restore_required=True)
+            live_dm_reply = host.run(["systemctl", "show", "display-manager.service", "--property=ActiveState", "--value"], check=False)
+            live_dm = live_dm_reply.stdout.strip()
+            if not state["display_manager_was_active"] and (live_dm_reply.returncode or live_dm not in ("inactive", "failed")):
+                raise BenchError(f"Display manager entered unexpected state ({live_dm or 'unknown'}) after authorization; refusing takeover")
             if state["display_manager_was_active"]:
+                if not (state.get("conditions_snapshot") or {}).get("greeter"):
+                    for row in logind_sessions(host):
+                        if row.get("Class") == "greeter" and row.get("Remote") == "no" and row.get("Seat") == "seat0":
+                            try:
+                                user = pwd.getpwuid(int(row["User"]))
+                            except (KeyError, ValueError, TypeError):
+                                continue
+                            if user.pw_name in ("plasmalogin", "sddm") and user.pw_uid > 0:
+                                state["greeter_identity"] = {"account": user.pw_name, "uid": user.pw_uid, "gid": user.pw_gid}
+                                break
                 quiesce_display_manager(host, directory, state, layout)
+            if state["plan"].get("controlled_conditions"):
+                update(directory, state, "takeover", conditions_restore_required=True)
             reserve_vt(host, directory, state, layout)
             update(directory, state, 'takeover', input_isolation_acquisition='acquiring')
             input_guard = InputIsolation(layout, on_failure=lambda evidence:
@@ -686,6 +790,8 @@ def worker(host, layout=Layout()):
                 identity = state["plan"]["targets"][target]
                 if resolve_targets([target])[target] != identity:
                     raise BenchError("Installed target identity changed after authorization")
+                if autostart_inventory(layout) != state['plan'].get('autostart_inventory', []):
+                    raise BenchError('System autostart entries changed before target preparation')
                 update(directory, state, "prepare", target=target)
                 stop_user(host, record, layout)
                 reset_profile(host, record, layout)
@@ -693,7 +799,7 @@ def worker(host, layout=Layout()):
                 atomic_json(directory / f"{target}-desktop-profile.json", profile)
                 cursor_profile = prepare_cursor_profile(layout, record)
                 atomic_json(directory / f"{target}-cursor-profile.json", cursor_profile)
-                if request and request["workload"] in ('p3-desktop-observation-v2','p3-desktop-observation-v3'):
+                if request and request["workload"] in ('p3-desktop-observation-v2', 'p3-desktop-observation-v3'):
                     from .desktop import prepare_scene
                     prepare_scene(layout, record)
                 marker = layout.home / ".pilot-profile"
@@ -702,9 +808,11 @@ def worker(host, layout=Layout()):
                 update(directory, state, "launch", target=target)
                 descriptor = os.open(directory / f"{target}-launch.stderr", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
                 os.close(descriptor)
+                if any(row.get("TTY") == f"tty{target_vt}" and row.get("State") != "closing" for row in logind_sessions(host)):
+                    raise BenchError(f"Target VT tty{target_vt} became occupied before launch")
                 host.run(["chvt", str(target_vt)])
                 options = {'vela_sync_test': True} if runtime_environment(state['plan'], target) else {}
-                launch_session(host,target,target_vt,record,layout,directory,**options)
+                launch_session(host, target, target_vt, record, layout, directory, approved=identity, **options)
                 evidence = wait_session(host, record, state, directory, layout)
                 atomic_json(directory / f"{target}-session.json", evidence)
                 if state.get("conditions_snapshot"):
@@ -713,22 +821,28 @@ def worker(host, layout=Layout()):
                     atomic_json(directory / f"{target}-conditions.json", observed)
                 if state.get("fault"):
                     fault_input, sysname = prepare_fault_input(host, layout, directory)
+                    input_guard.allow_instrument(sysname)
                     update(directory, state, "fault", target=target, fault_injected=state["fault"], fault_uinput_sysfs=sysname)
                     if state["fault"] == "crash":
                         os.kill(os.getpid(), signal.SIGKILL)
                         raise BenchError("Crash fixture unexpectedly returned")
-                    freeze_reserved_uid(host, record["uid"])
+                    frozen = freeze_reserved_uid(host, record["uid"])
+                    if not frozen:
+                        raise BenchError("Hang fault could not stop any reserved-UID process")
+                    update(directory, state, "fault", fault_hang_pids=frozen, fault_hang_verified=True)
                     while True:
                         signal.pause()  # PID 1's fixed 90-second worker deadline must recover it.
                 update(directory, state, "observe", target=target)
-                observe_session(host, record, state, layout)
+                observe_session(host, record, state, layout, check=input_guard.check)
                 if state["plan"].get("presentation_probe"):
                     for scenario in SCENARIOS:
+                        input_guard.check()
                         verify_session(host, record, state, layout)
                         update(directory, state, "probe", target=target, scenario=scenario)
                         outcome = run_probe(host, record, directory, target, scenario, layout)
                         if outcome["status"] != "complete":
                             diagnostic_failures.append(f"{target}/{scenario}: {outcome.get('error', 'failed')}")
+                        input_guard.check()
                         verify_session(host, record, state, layout)
                 if state.get("conditions_snapshot"):
                     verify_conditions(host, record, layout, target, state["conditions_snapshot"])
@@ -743,7 +857,8 @@ def worker(host, layout=Layout()):
                         update(directory, state, "calibrate", target=target, scenario=condition)
                         sample = run_input(host, record, directory, target, layout, health,
                             delay=40 if condition == "input-delay" else 0,
-                            capture_profile=state["conditions_snapshot"]["profile"] if condition == "input-capture" else None)
+                            capture_profile=state["conditions_snapshot"]["profile"] if condition == "input-capture" else None,
+                            on_instrument=input_guard.allow_instrument)
                         calibration.append(sample)
                         if sample["status"] != "passed" or sample["session_accounting"]["status"] != "passed":
                             diagnostic_failures.append(f"{target}/{condition}: {sample.get('error', 'session accounting unavailable')}")
@@ -759,13 +874,13 @@ def worker(host, layout=Layout()):
                     phase = request["block"]["phase"]
                     update(directory, state, "measure" if request["measurement_executed"] else "exercise", target=target, scenario=phase)
                     if request["measurement_executed"] and not diagnostic_failures:
-                        if request["workload"] in ('p3-desktop-observation-v2','p3-desktop-observation-v3'):
+                        if request["workload"] in ('p3-desktop-observation-v2', 'p3-desktop-observation-v3'):
                             from .desktop import run_observation as run_workload
                         else:
                             from .workloads import implementation
                             run_workload = implementation(phase).run_workload
-                        workload_record=(dict(record,corpus_inventory=request['corpus_inventory'])
-                                         if 'corpus_inventory' in request else record)
+                        workload_record = (dict(record, corpus_inventory=request['corpus_inventory'])
+                                           if 'corpus_inventory' in request else record)
                         measured = run_workload(host, workload_record, directory, target, layout,
                             state["conditions_snapshot"]["profile"], phase, health,
                             progress=lambda label: update(directory, state, "measure", target=target, scenario=phase + '/' + label))
@@ -833,7 +948,7 @@ def display_manager_start_condition(host, unit, path):
 
 def greeter_release_preflight(host, state):
     """Identify only the snapshotted greeter's login and service sessions."""
-    identity = (state.get('conditions_snapshot') or {}).get('greeter')
+    identity = (state.get('conditions_snapshot') or {}).get('greeter') or state.get('greeter_identity')
     if identity is None:
         return None, []  # Historical snapshots and uncontrolled diagnostics.
     if (not isinstance(identity, dict) or identity.get('account') not in ('plasmalogin', 'sddm')
@@ -934,8 +1049,22 @@ def quiesce_display_manager(host, directory, state, layout):
              'start_condition': str(start_condition),
              'restart_override_requested': True, 'created_override_directory': created_override_directory}
     update(directory, state, 'takeover', display_manager_quiescence=guard)
-    with override.open('x') as stream:
-        stream.write(f'[Unit]\nConditionPathExists={start_condition}\n[Service]\nRestart=no\n')
+    # Write the complete override to a temporary file and publish it atomically
+    # without overwriting an existing file so a crash cannot leave a 0-byte drop-in.
+    fd, temporary = tempfile.mkstemp(prefix='.quiescence-', dir=override.parent)
+    try:
+        with os.fdopen(fd, 'w', encoding='utf-8') as stream:
+            stream.write(f'[Unit]\nConditionPathExists={start_condition}\n[Service]\nRestart=no\n')
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.link(temporary, override)
+        parent = os.open(override.parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(parent)
+        finally:
+            os.close(parent)
+    finally:
+        Path(temporary).unlink(missing_ok=True)
     host.run(['systemctl', 'daemon-reload'])
     if host.run(['systemctl','show',unit,'--property=Restart','--value']).stdout.strip() != 'no':
         raise BenchError('Display-manager automatic restart could not be inhibited')
@@ -983,6 +1112,16 @@ def release_display_manager_quiescence(host, directory, state, layout):
         raise BenchError('Invalid owned display-manager quiescence unit')
     mask = layout.path('run/systemd/system') / unit
     override = mask.parent / (unit + '.d') / '99-vela-benchmark-quiescence.conf'
+    # Thaw before unlinking drop-ins and calling daemon-reload: reloading a
+    # frozen plasmalogin unit can make systemd lose its unit reference.
+    if not guard.get('mask_requested'):
+        active = host.run(['systemctl', 'show', unit, '--property=ActiveState', '--value']).stdout.strip()
+        if active in ('active', 'activating', 'reloading', 'deactivating'):
+            host.run(['systemctl', 'thaw', unit], timeout=15)
+            if guard.get('stop_requested'):
+                host.run(['systemctl', 'kill', '--kill-whom=all', '--signal=SIGCONT', unit], timeout=10)
+            if host.run(['systemctl', 'show', unit, '--property=FreezerState', '--value']).stdout.strip() != 'running':
+                raise BenchError('Display-manager authentication remained frozen during recovery')
     if guard.get('mask_requested') and (mask.exists() or mask.is_symlink()):
         if not mask.is_symlink() or os.readlink(mask) != '/dev/null' or mask.lstat().st_uid != os.geteuid():
             raise BenchError('Owned display-manager mask changed; refusing removal')
@@ -998,14 +1137,7 @@ def release_display_manager_quiescence(host, directory, state, layout):
         override.unlink()
         if guard.get('created_override_directory') and not any(override.parent.iterdir()):
             override.parent.rmdir()
-    host.run(['systemctl','daemon-reload'])
-    active = host.run(['systemctl','show',unit,'--property=ActiveState','--value']).stdout.strip()
-    if active in ('active','activating','reloading'):
-        host.run(['systemctl','thaw',unit], timeout=15)
-        if guard.get('stop_requested'):
-            host.run(['systemctl','kill','--kill-whom=all','--signal=SIGCONT',unit], timeout=10)
-        if host.run(['systemctl','show',unit,'--property=FreezerState','--value']).stdout.strip() != 'running':
-            raise BenchError('Display-manager authentication remained frozen during recovery')
+    host.run(['systemctl', 'daemon-reload'])
     guard['status'] = 'released'
     update(directory, state, 'restoring')
 
@@ -1031,16 +1163,22 @@ def restore_display_manager(host, directory, state):
             except BenchError as exc:
                 blocked = observe()
                 evidence.update(first_error=str(exc), blocked=blocked)
-                if (before != {"ActiveState": "inactive", "Result": "success"}
-                        or blocked.get("Result") != "start-limit-hit" or blocked.get("ActiveState") != "failed"
-                        or state.get("display_manager_rate_limit_reset")):
+                allowed_before = ({"ActiveState": "inactive", "Result": "success"},)
+                if (state.get("display_manager_quiescence") or {}).get("stop_requested"):
+                    allowed_before = (*allowed_before, {"ActiveState": "failed", "Result": "signal"})
+                reset_state = state.get("display_manager_rate_limit_reset")
+                resuming_pending = (reset_state == "pending"
+                                    and before == {"ActiveState": "failed", "Result": "start-limit-hit"})
+                if (not resuming_pending and (before not in allowed_before or reset_state)) or (
+                        blocked.get("Result") != "start-limit-hit" or blocked.get("ActiveState") != "failed"):
                     raise
-                # Persist the single retry before resetting this one service's
-                # transient counter. A second recovery cannot start a loop.
-                update(directory, state, "restoring", display_manager_rate_limit_reset=True)
+                # Persist pending before issuing reset-failed so an interruption
+                # before reset-failed can still resume once, then mark complete.
+                update(directory, state, "restoring", display_manager_rate_limit_reset="pending")
                 evidence["rate_limit_reset"] = True
                 atomic_json(path, evidence)
                 host.run(["systemctl", "reset-failed", "display-manager.service"], timeout=5)
+                update(directory, state, "restoring", display_manager_rate_limit_reset=True)
                 host.run(["systemctl", "start", "display-manager.service"], timeout=45)
         evidence["status"] = "passed"
     except BenchError as exc:
@@ -1104,6 +1242,9 @@ def restore_hardware_conditions(host, layout, directory, state, record):
             try:
                 restore_display_manager(host, directory, state)
                 evidence['display_manager_fallback'] = 'started'
+                if isinstance(state.get('greeter_user_release'), dict) and state['greeter_user_release'].get('status') == 'stopping':
+                    state['greeter_user_release']['status'] = 'fallback-restarted'
+                    update(directory, state, 'restoring')
             except (BenchError, OSError) as error:
                 evidence['display_manager_fallback'] = 'failed'
                 first['errors'].append('Display manager fallback: ' + str(error))
@@ -1135,17 +1276,20 @@ def preserve_input_release(directory, state):
     atomic_json(path, guard)
 
 
-def recover(host, layout=Layout()):
+def recover(host, layout=Layout(), *, expected_run_id=None):
     record = load_setup(host, layout)
     with control_lock(layout):
         directory = state_directory(layout)
+        if expected_run_id is not None and directory.name != expected_run_id:
+            return
         state = read_json(directory / "state.json")
         if state.get("stage") in TERMINAL:
             return
         errors = []
         if os.environ.get("SERVICE_RESULT"):
             state["supervision"] = {key: os.environ.get(key) for key in ("SERVICE_RESULT", "EXIT_CODE", "EXIT_STATUS")}
-            if not state.get('fault') and os.environ.get('EXIT_STATUS') in ('TERM', 'SIGTERM', '15'):
+            if (not state.get('fault') and os.environ.get('SERVICE_RESULT') != 'timeout'
+                    and os.environ.get('EXIT_STATUS') in ('TERM', 'SIGTERM', '15')):
                 state['operator_cancelled'] = True
         if state.get("result") == "pending":
             state.update(result="failed", error="Pilot interrupted before completing its declared work")
@@ -1154,6 +1298,8 @@ def recover(host, layout=Layout()):
             # display-manager snapshot to the new login environment.
             state.update(restore_required=False, masked_units=[], result="failed", error="Host rebooted during pilot")
             state.pop('display_manager_quiescence', None)
+            if state.pop('fault_uinput_sysfs', None):
+                state['fault_uinput_cleanup'] = 'not-applicable-reboot'
         update(directory, state, "restoring")
         # ExecStopPost runs after the worker and its children have exited.
         try:
@@ -1192,12 +1338,27 @@ def recover(host, layout=Layout()):
             errors.append(str(exc))
         if state.get("restore_required"):
             greeter_stopped = True
-            if state.get('greeter_user_release', {}).get('status') == 'stopping':
+            greeter_release = state.get('greeter_user_release') or {}
+            if greeter_release.get('status') == 'stopping':
                 try:
                     stop_greeter_manager(host, directory, state, layout)
                 except (BenchError, OSError) as exc:
                     errors.append(str(exc))
                     greeter_stopped = False
+            elif greeter_release.get('status') == 'fallback-restarted':
+                # The display manager was restarted after a failed greeter release;
+                # verify the old greeter scopes vanished without stopping the new DM.
+                for item in greeter_release.get('sessions', []):
+                    scope = item.get('Scope', '')
+                    if re.fullmatch(r'session-[A-Za-z0-9_-]+\.scope', scope):
+                        try:
+                            active = host.run(['systemctl', 'show', scope, '--property=ActiveState', '--value'], timeout=5, check=False).stdout.strip()
+                            if active not in ('inactive', 'failed', ''):
+                                errors.append(f'Previous greeter scope still active: {scope}')
+                                greeter_stopped = False
+                        except (BenchError, OSError) as exc:
+                            errors.append(str(exc))
+                            greeter_stopped = False
             try:
                 release_display_manager_quiescence(host, directory, state, layout)
             except (BenchError, OSError) as exc:
@@ -1207,25 +1368,52 @@ def recover(host, layout=Layout()):
                 if stopped:
                     try:
                         restore_display_manager(host, directory, state)
-                    except BenchError as exc:
+                        if (isinstance(state.get('greeter_user_release'), dict)
+                                and state['greeter_user_release'].get('status') == 'stopping'):
+                            state['greeter_user_release']['status'] = 'fallback-restarted'
+                            update(directory, state, 'restoring')
+                    except (BenchError, OSError) as exc:
                         errors.append(str(exc))
                 else:
                     errors.append("Display manager restart withheld: reserved UID was not fully stopped")
-            if stopped and greeter_stopped and state.get("conditions_snapshot") and state.get("conditions_restore_required", True):
-                state["conditions_restore"] = restore_hardware_conditions(host, layout, directory, state, record)
-                errors.extend(state["conditions_restore"]["errors"])
+            if state.get("conditions_snapshot") and state.get("conditions_restore_required", True):
+                if stopped and greeter_stopped:
+                    try:
+                        state["conditions_restore"] = restore_hardware_conditions(host, layout, directory, state, record)
+                        errors.extend(state["conditions_restore"]["errors"])
+                    except (BenchError, OSError, KeyError, ValueError) as exc:
+                        errors.append("Hardware restoration failed: " + str(exc))
+                else:
+                    try:
+                        partial = restore_non_output_conditions(host, state["conditions_snapshot"])
+                        state["conditions_restore"] = partial
+                        errors.extend(partial["errors"])
+                    except (BenchError, OSError, KeyError, ValueError) as exc:
+                        errors.append("Brightness/power restoration failed: " + str(exc))
             try:
                 observed = host.run(["systemctl", "show", "display-manager.service", "--property=ActiveState", "--value"], timeout=5, check=False).stdout.strip()
                 expected = "active" if state["display_manager_was_active"] else "inactive"
                 if observed != expected and not (expected == "inactive" and observed == "failed"):
                     errors.append(f"Display manager restoration mismatch: {observed}")
+            except (BenchError, OSError) as exc:
+                errors.append(str(exc))
+            try:
                 origin_vt = state.get("origin_vt")
                 if type(origin_vt) is not int or not 1 <= origin_vt <= 63:
                     raise BenchError("Invalid originating virtual terminal")
-                host.run(["chvt", str(origin_vt)], timeout=5)
-                if host.run(["fgconsole"], timeout=5).stdout.strip() != str(origin_vt):
+                restored_vt = False
+                vt_deadline = time.monotonic() + 2
+                while True:
+                    host.run(["chvt", str(origin_vt)], timeout=5)
+                    if host.run(["fgconsole"], timeout=5).stdout.strip() == str(origin_vt):
+                        restored_vt = True
+                        break
+                    if time.monotonic() >= vt_deadline:
+                        break
+                    time.sleep(.1)
+                if not restored_vt:
                     errors.append("Originating TTY was not restored")
-            except BenchError as exc:
+            except (BenchError, OSError) as exc:
                 errors.append(str(exc))
         masks = state.get("masked_units", [])
         if not isinstance(masks, list):
@@ -1243,7 +1431,7 @@ def recover(host, layout=Layout()):
                     if unit in masks:
                         try:
                             host.run(["systemctl", "unmask", "--runtime", unit], timeout=5)
-                        except BenchError as exc:
+                        except (BenchError, OSError) as exc:
                             errors.append(str(exc))
         stage = "cleanup-failed" if errors else "done" if state.get("result") == "passed" else "failed"
         update(directory, state, stage, cleanup_errors=errors)
@@ -1252,7 +1440,7 @@ def recover(host, layout=Layout()):
 
 
 def desktop_environment(target, user, inherited, *, vela_sync_test=False):
-    if os.getuid() != user.pw_uid or os.geteuid() != user.pw_uid or user.pw_name != ACCOUNT:
+    if os.getuid() != user.pw_uid or os.geteuid() != user.pw_uid or user.pw_uid == 0 or user.pw_name != ACCOUNT:
         raise BenchError("Desktop entry may only execute as the reserved unprivileged account")
     required = {"XDG_SESSION_ID", "XDG_SEAT", "XDG_VTNR"}
     if not required <= inherited.keys() or inherited["XDG_SEAT"] != "seat0":
@@ -1295,6 +1483,9 @@ def launcher_main(argv=None):
     capture.add_argument("target", choices=("vela", "plasma"))
     capture.add_argument("primary")
     capture.add_argument("--one", action="store_true")
+    qualify = sub.add_parser("qualify")
+    qualify.add_argument("--target", action="append", choices=("vela", "plasma"))
+    qualify.add_argument("--yes", action="store_true")
     campaign = sub.add_parser("campaign")
     campaign.add_argument("--case", choices=("calibrate", "all", "calibration", "crash", "hang", "observe"), default="calibrate")
     campaign.add_argument("--target", action="append", choices=("vela", "plasma"))
@@ -1312,11 +1503,11 @@ def launcher_main(argv=None):
     try:
         if args.command == "_resource-workload":
             user = pwd.getpwnam(ACCOUNT)
-            if os.getuid()!=user.pw_uid or os.geteuid()!=user.pw_uid or user.pw_uid==0:
+            if os.getuid() != user.pw_uid or os.geteuid() != user.pw_uid or user.pw_uid == 0:
                 raise BenchError("Local workload requires reserved unprivileged UID")
-            check_profile_environment(os.environ,user.pw_dir,f"/run/user/{user.pw_uid}")
+            check_profile_environment(os.environ, user.pw_dir, f"/run/user/{user.pw_uid}")
             from .resources import hash_client
-            print(json.dumps(hash_client()),flush=True)
+            print(json.dumps(hash_client()), flush=True)
             return 0
         if args.command == "_capture":
             user = pwd.getpwnam(ACCOUNT)
@@ -1332,6 +1523,9 @@ def launcher_main(argv=None):
             env = desktop_environment(args.target, user, os.environ, vela_sync_test=args.vela_sync_test)
             print("vela-benchmark-session: environment validated", file=sys.stderr, flush=True)
             descriptor = resolve_targets([args.target])[args.target]
+            expected_digest = os.environ.get("VELA_BENCH_APPROVED", "")
+            if not re.fullmatch(r"[0-9a-f]{64}", expected_digest) or approved_target_digest(descriptor) != expected_digest:
+                raise BenchError("Session target changed after operator authorization")
             os.chdir(user.pw_dir)
             print("vela-benchmark-session: exec " + descriptor["executables"][0]["path"], file=sys.stderr, flush=True)
             os.execve(descriptor["executables"][0]["path"], descriptor["argv"], env)
@@ -1345,6 +1539,9 @@ def launcher_main(argv=None):
             return execute(host, args.target, case=args.case, resume=args.resume, assume_yes=args.yes,
                            fast=args.fast, seed=args.seed, phases=args.phase, exercise=args.exercise,
                            vela_sync_test=args.vela_sync_test)
+        if args.command == "qualify":
+            from .qualification import qualify
+            return qualify(host, args.target, assume_yes=args.yes)
         if args.command == "results":
             load_setup(host)
             directory = state_directory()

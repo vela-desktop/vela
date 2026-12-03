@@ -168,18 +168,37 @@ def main():
         print(json.dumps({'private_user_units_only': True, 'physical_acceptance': False, 'cases': results}, indent=2))
     finally:
         # Do not kill a frozen unit: thaw/continue first, so PID 1 cannot retain
-        # stale freezer state after the final process exits.
-        ctl('thaw', name, check=False)
-        ctl('kill', '--kill-whom=all', '--signal=SIGCONT', name, check=False)
-        ctl('stop', name, check=False)
-        if unit.is_symlink():
-            assert os.readlink(unit) == '/dev/null'
-        unit.unlink(missing_ok=True)
-        actual_override.unlink(missing_ok=True)
-        if actual_override.parent.exists():
-            actual_override.parent.rmdir()
-        ctl('daemon-reload')
-        ctl('reset-failed', name, check=False)
+        # stale freezer state after the final process exits. Run every step even
+        # if an earlier command times out.
+        cleanup_errors = []
+        for step in (
+            lambda: ctl('thaw', name, check=False),
+            lambda: ctl('kill', '--kill-whom=all', '--signal=SIGCONT', name, check=False),
+            lambda: ctl('stop', name, check=False),
+        ):
+            try:
+                step()
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                cleanup_errors.append(str(exc))
+        try:
+            if unit.is_symlink():
+                assert os.readlink(unit) == '/dev/null'
+            unit.unlink(missing_ok=True)
+            actual_override.unlink(missing_ok=True)
+            if actual_override.parent.exists():
+                actual_override.parent.rmdir()
+        except OSError as exc:
+            cleanup_errors.append(str(exc))
+        for step in (
+            lambda: ctl('daemon-reload', check=False),
+            lambda: ctl('reset-failed', name, check=False),
+        ):
+            try:
+                step()
+            except (OSError, subprocess.TimeoutExpired) as exc:
+                cleanup_errors.append(str(exc))
+        if cleanup_errors:
+            raise RuntimeError('Quiescence integration cleanup failed: ' + '; '.join(cleanup_errors))
 
 
 if __name__ == '__main__':

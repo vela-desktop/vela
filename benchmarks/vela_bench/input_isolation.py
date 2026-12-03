@@ -7,18 +7,22 @@ descriptors (including SIGKILL) releases every grab in the kernel. Only the
 suite's future BUS_VIRTUAL instruments bypass the grabs. Hotplug invalidates
 the block, even if it is grabbed before the compositor observes any events.
 """
+import errno
 import fcntl
 import os
 from pathlib import Path
 import re
 import select
 import signal
+import socket
 import stat
 import struct
 import threading
 import time
 
 from . import BenchError
+
+NETLINK_KOBJECT_UEVENT = 15
 
 THEME = 'vela-benchmark-invisible'
 PARK_COMMAND = 'point 0 32768'
@@ -88,38 +92,66 @@ def prepare_cursor_profile(layout, record):
 
 
 def bitmap(path):
-    words = path.read_text().split()
-    bits = struct.calcsize('@L') * 8
-    return sum(int(word, 16) << (bits * i) for i, word in enumerate(reversed(words)))
+    try:
+        words = path.read_text().split()
+        bits = struct.calcsize('@L') * 8
+        return sum(int(word, 16) << (bits * i) for i, word in enumerate(reversed(words)))
+    except ValueError as exc:
+        raise BenchError('Malformed evdev capability bitmap') from exc
 
 
-def input_devices(layout, *, instruments=False):
+def input_devices(layout, *, instruments=False, allowed_instruments=()):
     root = layout.path('sys/class/input')
     if not root.is_dir():
         raise BenchError('Cannot enumerate evdev devices for input isolation')
-    devices = {}
-    for entry in sorted(root.glob('event*')):
-        if not re.fullmatch(r'event[0-9]+', entry.name):
-            continue
-        device = entry / 'device'
-        try:
-            events = bitmap(device / 'capabilities/ev')
-            # Ignore lid switches, accelerometers and power-only buttons.
-            keys = bitmap(device / 'capabilities/key') if events & 2 else 0
-            power_only = sum(1 << k for k in (116, 142, 143))
-            if not (events & 12 or keys & ~power_only):
+    allowed = {str(Path(item)) for item in allowed_instruments}
+    for attempt in range(2):
+        devices = {}
+        retry = False
+        for entry in sorted(root.glob('event*')):
+            if not re.fullmatch(r'event[0-9]+', entry.name):
                 continue
-            name = (device / 'name').read_text().strip()
-            virtual = device.resolve().is_relative_to(layout.path('sys/devices/virtual/input'))
-            if (instruments and virtual and name in INSTRUMENT_NAMES
-                    and (device / 'id/bustype').read_text().strip() == '0006'):
-                continue
-            major, minor = map(int, (entry / 'dev').read_text().split(':'))
-            devices[entry.name] = {'sysfs': str(device.resolve()), 'name': name,
-                                   'device_number': os.makedev(major, minor)}
-        except FileNotFoundError as exc:
-            raise BenchError('Input topology changed during enumeration') from exc
-    return devices
+            device = entry / 'device'
+            try:
+                resolved_device = device.resolve()
+                events = bitmap(device / 'capabilities/ev')
+                # Ignore lid switches, accelerometers and power-only buttons.
+                keys = bitmap(device / 'capabilities/key') if events & 2 else 0
+                power_only = sum(1 << k for k in (116, 142, 143))
+                if not (events & 12 or keys & ~power_only):
+                    continue
+                name = (device / 'name').read_text().strip()
+                virtual = resolved_device.is_relative_to(layout.path('sys/devices/virtual/input'))
+                if (instruments and virtual and name in INSTRUMENT_NAMES
+                        and (device / 'id/bustype').read_text().strip() == '0006'):
+                    continue
+                try:
+                    major, minor = map(int, (entry / 'dev').read_text().split(':'))
+                except ValueError as exc:
+                    raise BenchError('Malformed evdev device number') from exc
+                devices[entry.name] = {'sysfs': str(resolved_device), 'name': name,
+                                       'device_number': os.makedev(major, minor)}
+            except FileNotFoundError as exc:
+                # Owned uinput instruments tear down concurrently during calibration.
+                # Retry once when an owned instrument is registered; a real physical
+                # disconnect still changes the resulting topology and fails the block.
+                if instruments and allowed and attempt == 0:
+                    retry = True
+                    break
+                raise BenchError('Input topology changed during enumeration') from exc
+        if not retry:
+            return devices
+        time.sleep(.05)
+    raise BenchError('Input topology changed during enumeration')
+
+
+def _parse_uevent(packet):
+    fields = {}
+    for item in packet.split(b'\x00'):
+        if b'=' in item:
+            key, value = item.split(b'=', 1)
+            fields[key.decode('utf-8', errors='replace')] = value.decode('utf-8', errors='replace')
+    return fields
 
 
 class InputIsolation:
@@ -134,6 +166,61 @@ class InputIsolation:
         self.released = False
         self.discarded_events = 0
         self.pressed = {}
+        self.hotplug_events = []
+        self._lock = threading.Lock()
+        self._allowed_instruments = set()
+        self._wake_r = None
+        self._wake_w = None
+        self._uevent = None
+
+    def allow_instrument(self, sysfs_path):
+        if sysfs_path:
+            with self._lock:
+                self._allowed_instruments.add(str(sysfs_path))
+
+    def _open_uevent(self):
+        if self.layout.root != Path('/'):
+            return None
+        sock = socket.socket(socket.AF_NETLINK, socket.SOCK_RAW | socket.SOCK_NONBLOCK | socket.SOCK_CLOEXEC,
+                             NETLINK_KOBJECT_UEVENT)
+        try:
+            sock.bind((0, 1))
+        except OSError:
+            sock.close()
+            raise
+        return sock
+
+    def _drain_uevent(self):
+        if self._uevent is None:
+            return
+        while True:
+            try:
+                packet = self._uevent.recv(8192)
+            except BlockingIOError:
+                return
+            except OSError as exc:
+                if exc.errno == errno.ENOBUFS:
+                    raise BenchError('Input hotplug event stream overflowed; benchmark block invalidated') from exc
+                raise
+            fields = _parse_uevent(packet)
+            if fields.get('SUBSYSTEM') != 'input':
+                continue
+            action = fields.get('ACTION', '')
+            if action not in ('add', 'remove'):
+                continue
+            devpath = '/sys' + fields.get('DEVPATH', '')
+            with self._lock:
+                allowed = set(self._allowed_instruments)
+            if any(devpath == item or devpath.startswith(item + '/') for item in allowed):
+                continue
+            # Ignore our own BUS_VIRTUAL instrument name on initial add before
+            # allow_instrument() receives its sysfs path from uinput-ready.
+            name = fields.get('NAME', '').strip('"')
+            if action == 'add' and devpath.startswith('/sys/devices/virtual/input/') and name in INSTRUMENT_NAMES:
+                self.allow_instrument(devpath)
+                continue
+            self.hotplug_events.append({'action': action, 'devpath': devpath})
+            raise BenchError('Physical input hotplug event detected; benchmark block invalidated')
 
     def grab(self, name, identity):
         # Device names come only from the fixed sysfs enumeration. Verify the
@@ -151,14 +238,20 @@ class InputIsolation:
             fcntl.ioctl(fd, EVIOCGKEY, held)
             if any(held):
                 raise BenchError('Release all physical keys and buttons before starting')
+            with self._lock:
+                if self.stop.is_set():
+                    os.close(fd)
+                    return
+                self.fds[name] = fd
+                self.pressed[fd] = set()
         except BaseException:
             os.close(fd)
             raise
-        self.fds[name] = fd
-        self.pressed[fd] = set()
 
     def start(self):
         try:
+            self._wake_r, self._wake_w = os.pipe2(os.O_NONBLOCK | os.O_CLOEXEC)
+            self._uevent = self._open_uevent()
             self.devices = input_devices(self.layout)
             if any(d['name'] in INSTRUMENT_NAMES for d in self.devices.values()):
                 raise BenchError('A benchmark input instrument already exists before takeover')
@@ -166,6 +259,7 @@ class InputIsolation:
                 self.grab(name, identity)
             if input_devices(self.layout) != self.devices:
                 raise BenchError('Input topology changed during acquisition')
+            self._drain_uevent()
             self.thread = threading.Thread(target=self.monitor, name='benchmark-input-guard', daemon=True)
             self.thread.start()
         except BaseException:
@@ -186,7 +280,8 @@ class InputIsolation:
                 held.add(code)
             elif value == 0:
                 held.discard(code)
-            if 1 in held and held.intersection((29, 97)) and held.intersection((56, 100)):
+            all_held = set().union(*self.pressed.values())
+            if 1 in all_held and all_held.intersection((29, 97)) and all_held.intersection((56, 100)):
                 # PID 1 runs ExecStopPost on termination and releases grabs even
                 # if the worker is stuck inside a measurement subprocess.
                 os.kill(os.getpid(), signal.SIGTERM)
@@ -195,8 +290,28 @@ class InputIsolation:
         try:
             next_scan = time.monotonic() + .5
             while not self.stop.is_set():
-                ready, _, _ = select.select(list(self.fds.values()), [], [], .5)
-                for fd in ready:
+                poller = select.poll()
+                with self._lock:
+                    watched = list(self.fds.values())
+                for fd in watched:
+                    poller.register(fd, select.POLLIN)
+                if self._wake_r is not None:
+                    poller.register(self._wake_r, select.POLLIN)
+                uevent_fd = self._uevent.fileno() if self._uevent is not None else None
+                if uevent_fd is not None:
+                    poller.register(uevent_fd, select.POLLIN)
+                for fd, mask in poller.poll(500):
+                    if fd == self._wake_r:
+                        try:
+                            os.read(fd, 64)
+                        except BlockingIOError:
+                            pass
+                        continue
+                    if uevent_fd is not None and fd == uevent_fd:
+                        self._drain_uevent()
+                        continue
+                    if mask & (select.POLLHUP | select.POLLERR | select.POLLNVAL):
+                        raise BenchError('Physical input device disconnected')
                     try:
                         data = os.read(fd, EVENT.size * 256)
                     except BlockingIOError:
@@ -204,17 +319,23 @@ class InputIsolation:
                     if not data:
                         raise BenchError('Physical input device disconnected')
                     self.consume(fd, data)
-                if time.monotonic() < next_scan:
+                if self.stop.is_set() or time.monotonic() < next_scan:
                     continue
                 next_scan = time.monotonic() + .5
-                actual = input_devices(self.layout, instruments=True)
+                with self._lock:
+                    allowed = set(self._allowed_instruments)
+                actual = input_devices(self.layout, instruments=True, allowed_instruments=allowed)
                 if actual != self.devices:
                     # Best effort: block newly attached hardware too, but reject
                     # the entire block because delivery before this scan can race.
+                    self.hotplug_events.append({'action': 'topology-change',
+                                                'added': sorted(actual.keys() - self.devices.keys()),
+                                                'removed': sorted(self.devices.keys() - actual.keys())})
                     for name in actual.keys() - self.devices.keys():
-                        self.grab(name, actual[name])
+                        if not self.stop.is_set():
+                            self.grab(name, actual[name])
                     raise BenchError('Physical input topology changed; benchmark block invalidated')
-        except (OSError, BenchError) as exc:
+        except Exception as exc:
             self.error = str(exc)
             try:
                 if self.on_failure:
@@ -233,15 +354,33 @@ class InputIsolation:
 
     def close(self):
         self.stop.set()
+        if self._wake_w is not None:
+            try:
+                os.write(self._wake_w, b'x')
+            except OSError:
+                pass
         if self.thread is not None:
             self.thread.join(timeout=3)
-        for fd in self.fds.values():
-            os.close(fd)  # Kernel releases EVIOCGRAB, also on abnormal process exit.
-        self.fds.clear()
-        self.released = True
+            if self.thread.is_alive():
+                self.error = self.error or 'Physical input guard monitor did not stop cleanly'
+                return
+        with self._lock:
+            for fd in self.fds.values():
+                os.close(fd)  # Kernel releases EVIOCGRAB, also on abnormal process exit.
+            self.fds.clear()
+            self.pressed.clear()
+            if self._uevent is not None:
+                self._uevent.close()
+                self._uevent = None
+            for fd in (self._wake_r, self._wake_w):
+                if fd is not None:
+                    os.close(fd)
+            self._wake_r = self._wake_w = None
+            self.released = True
 
     def evidence(self):
         return {'policy': POLICY, 'devices': self.devices,
                 'status': 'failed' if self.error else 'released' if self.released else 'active',
                 'error': self.error, 'discarded_events': self.discarded_events,
+                'hotplug_events': list(self.hotplug_events),
                 'release_method': 'worker-owned-file-descriptors'}

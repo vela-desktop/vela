@@ -8,6 +8,7 @@ The user-manager environment and NSS identity are fixture boundaries. KWin,
 DBus ownership, Wayland peer credentials and KScreen queries are real.
 """
 
+import base64
 import json
 import copy
 import os
@@ -18,11 +19,16 @@ import socket
 import subprocess
 import sys
 import tempfile
+import select
+import time
 from types import SimpleNamespace
 from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from vela_bench.calibration import Lines
 from vela_bench.conditions import compare_outputs, greeter_environment, normalized_outputs
+from vela_bench.desktop_pixels import evidence
+from vela_bench.pixels import pattern_metrics
 
 
 def child(adapter, base):
@@ -31,8 +37,8 @@ def child(adapter, base):
     # Reproduce direct kwin_wayland: a live socket exists, but the manager
     # did not import WAYLAND_DISPLAY. The socket deliberately isn't wayland-0.
     clean = {key: value for key, value in inherited.items() if key not in ("WAYLAND_DISPLAY", "DISPLAY")}
-    def native(*arguments, env=clean):
-        return subprocess.run([str(adapter), *arguments], env=env, capture_output=True, text=True, timeout=12)
+    def native(*arguments, env=clean, timeout=12):
+        return subprocess.run([str(adapter), *arguments], env=env, capture_output=True, text=True, timeout=timeout)
     first = native("--resolve-wayland")
     if first.returncode:
         raise RuntimeError(first.stderr)
@@ -136,13 +142,47 @@ def child(adapter, base):
     assert unchanged.returncode == 0, unchanged.stderr
     compare_outputs(normalized_outputs(unchanged.stdout, "plasma"), arranged, priorities=True)
     checks["unavailable_physical_mode_refused_without_fallback"] = True
+    applied = native("--apply", json.dumps(controlled), env=display_env)
+    assert applied.returncode == 0, applied.stderr
+    probe = adapter.parent / "vela-bench-probe"
+    with subprocess.Popen([str(probe), "--frames", "120", "--delay-ms", "40", "--timeout", "8"],
+                          env=display_env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0) as process:
+        try:
+            lines = Lines(process)
+            deadline = time.monotonic() + 5
+            while lines.next(deadline).get("event") != "presented":
+                pass
+            capture_deadline = time.monotonic() + 5
+            row = None
+            while time.monotonic() < capture_deadline:
+                remaining = capture_deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                captured = native("--capture", controlled[0]["name"], "1", env=display_env, timeout=min(12, remaining))
+                assert captured.returncode == 0, captured.stderr
+                if time.monotonic() > capture_deadline:
+                    break
+                candidate = json.loads(captured.stdout)
+                if len(candidate["markers"]) == 1 and candidate["markers"][0]["frame"] > 0:
+                    row = candidate
+                    break
+                time.sleep(min(.05, max(0.0, capture_deadline - time.monotonic())))
+            assert row is not None, "probe marker did not appear in KWin capture before deadline"
+            image = base / "probe.png"
+            image.write_bytes(base64.b64decode(row["png_base64"], validate=True))
+            assert row["backend"] == "kwin-screenshot2-v1", row["backend"]
+            assert len(row["markers"]) == 1 and row["markers"][0]["frame"] > 0, row["markers"]
+            assert evidence(image)["markers"] == row["markers"]
+            checks["native_probe_identified_through_kwin_capture"] = True
+        finally:
+            process.terminate()
+            process.communicate(timeout=5)
     scene = adapter.parent / "vela-bench-scene"
     if scene.is_file():
         applied = native("--apply", json.dumps(controlled), env=display_env)
         assert applied.returncode == 0, applied.stderr
         process = subprocess.Popen([str(scene), "--scene"], env=display_env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         try:
-            import time
             time.sleep(.3)
             captured = native("--capture", controlled[0]["name"], "1", env=display_env)
             assert captured.returncode == 0, captured.stderr
@@ -155,39 +195,34 @@ def child(adapter, base):
             process.communicate(timeout=5)
     pattern = adapter.parent / 'vela-pattern'
     if pattern.is_file():
-        import base64
-        import select
-        import time
-        from vela_bench.calibration import Lines
-        from vela_bench.pixels import pattern_metrics
         scaled = copy.deepcopy(controlled)
         scaled[0]['scale'] = 1.25
-        applied = native('--apply',json.dumps(scaled),env=display_env)
+        applied = native('--apply', json.dumps(scaled), env=display_env)
         assert applied.returncode == 0, applied.stderr
-        compare_outputs(normalized_outputs(native('--outputs',env=display_env).stdout,'plasma'),scaled)
-        process = subprocess.Popen([str(pattern),'--benchmark','401','301'],env=display_env,
-                                   stdout=subprocess.PIPE,stderr=subprocess.PIPE,bufsize=0)
+        compare_outputs(normalized_outputs(native('--outputs', env=display_env).stdout, 'plasma'), scaled)
+        process = subprocess.Popen([str(pattern), '--benchmark', '401', '301'], env=display_env,
+                                   stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)
         try:
-            lines=Lines(process)
-            meta=lines.next(time.monotonic()+5)
+            lines = Lines(process)
+            meta = lines.next(time.monotonic() + 5)
             time.sleep(.3)
-            while lines.pending or select.select([process.stdout],[],[],.1)[0]:
-                meta=lines.next(time.monotonic()+5)
-            assert meta['scale120']==150 and meta['logical_width']==401,meta
-            captured=native('--capture',scaled[0]['name'],'1',env=display_env)
-            assert captured.returncode==0,captured.stderr
-            record=json.loads(captured.stdout)
-            path=base/'fractional-pattern.png'
-            path.write_bytes(base64.b64decode(record['png_base64'],validate=True))
-            metrics=pattern_metrics(path,meta,[800,600],1.25)
-            assert metrics['checked_pixels']>100000,metrics
-            checks['fractional_pattern_native_kwin_capture_and_scale_restore']=True
+            while lines.pending or select.select([process.stdout], [], [], .1)[0]:
+                meta = lines.next(time.monotonic() + 5)
+            assert meta['scale120'] == 150 and meta['logical_width'] == 401, meta
+            captured = native('--capture', scaled[0]['name'], '1', env=display_env)
+            assert captured.returncode == 0, captured.stderr
+            record = json.loads(captured.stdout)
+            path = base / 'fractional-pattern.png'
+            path.write_bytes(base64.b64decode(record['png_base64'], validate=True))
+            metrics = pattern_metrics(path, meta, [800, 600], 1.25)
+            assert metrics['checked_pixels'] > 100000, metrics
+            checks['fractional_pattern_native_kwin_capture_and_scale_restore'] = True
         finally:
             process.terminate()
             process.communicate(timeout=5)
-            applied=native('--apply',json.dumps(controlled),env=display_env)
-            assert applied.returncode==0,applied.stderr
-            compare_outputs(normalized_outputs(native('--outputs',env=display_env).stdout,'plasma'),controlled)
+            applied = native('--apply', json.dumps(controlled), env=display_env)
+            assert applied.returncode == 0, applied.stderr
+            compare_outputs(normalized_outputs(native('--outputs', env=display_env).stdout, 'plasma'), controlled)
     print("PLASMA_PREFLIGHT_EVIDENCE " + json.dumps({"schema": 1, "scope": "isolated-virtual-kwin-no-hardware-qualification",
            "checks": checks, "endpoint": found, "outputs": inventory}, sort_keys=True), flush=True)
 

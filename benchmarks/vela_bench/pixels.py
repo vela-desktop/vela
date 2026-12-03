@@ -57,38 +57,61 @@ def png_rgb(path):
     channels = 3 if color == 2 else 4
     stride = width * channels
     decoder = zlib.decompressobj()
-    decoded = decoder.decompress(compressed, (stride+1)*height+1)
+    try:
+        decoded = decoder.decompress(compressed, (stride+1)*height+1)
+    except zlib.error as exc:
+        raise BenchError(f'Invalid PNG zlib stream in {path}: {exc}') from exc
     if len(decoded) != (stride+1)*height or not decoder.eof or decoder.unused_data or decoder.unconsumed_tail:
         raise BenchError('PNG decompression length changed')
     previous, rgb = bytearray(stride), bytearray(width*height*3)
+    row_bytes = width * 3
     for y in range(height):
         begin = y * (stride+1)
         mode = decoded[begin]
         if mode > 4:
             raise BenchError('Unknown PNG filter')
         row = bytearray(decoded[begin+1:begin+1+stride])
-        if mode:
+        if mode == 1:
+            for x in range(channels, stride):
+                row[x] = (row[x] + row[x - channels]) & 255
+        elif mode == 2:
             for x in range(stride):
-                left = row[x-channels] if x >= channels else 0
+                row[x] = (row[x] + previous[x]) & 255
+        elif mode == 3:
+            for x in range(channels):
+                row[x] = (row[x] + (previous[x] >> 1)) & 255
+            for x in range(channels, stride):
+                row[x] = (row[x] + ((row[x - channels] + previous[x]) >> 1)) & 255
+        elif mode == 4:
+            for x in range(channels):
+                row[x] = (row[x] + previous[x]) & 255
+            for x in range(channels, stride):
+                left = row[x - channels]
                 up = previous[x]
-                corner = previous[x-channels] if x >= channels else 0
-                if mode == 1:
-                    value = left
-                elif mode == 2:
-                    value = up
-                elif mode == 3:
-                    value = (left+up)//2
+                corner = previous[x - channels]
+                pa = up - corner
+                if pa < 0:
+                    pa = -pa
+                pb = left - corner
+                if pb < 0:
+                    pb = -pb
+                pc = left + up - (corner << 1)
+                if pc < 0:
+                    pc = -pc
+                if pa <= pb and pa <= pc:
+                    predictor = left
+                elif pb <= pc:
+                    predictor = up
                 else:
-                    p = left+up-corner
-                    distances = (abs(p-left), abs(p-up), abs(p-corner))
-                    value = (left,up,corner)[distances.index(min(distances))]
-                row[x] = (row[x]+value) & 255
-        destination = y*width*3
+                    predictor = corner
+                row[x] = (row[x] + predictor) & 255
+        destination = y * row_bytes
         if channels == 3:
-            rgb[destination:destination+width*3] = row
+            rgb[destination:destination + row_bytes] = row
         else:
-            for component in range(3):
-                rgb[destination+component:destination+width*3:3]=row[component::4]
+            rgb[destination:destination + row_bytes:3] = row[0::4]
+            rgb[destination + 1:destination + row_bytes:3] = row[1::4]
+            rgb[destination + 2:destination + row_bytes:3] = row[2::4]
         previous = row
     return width, height, rgb
 
