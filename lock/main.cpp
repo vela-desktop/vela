@@ -281,12 +281,20 @@ struct LockSession {
     void redrawAll();
     void submit();
 
-    // The answer to `finished` leaves at once: cleanup() first waits for a
-    // PAM check still running, which can take seconds. A full socket
-    // (EAGAIN) is left to cleanup()'s roundtrip.
+    // The answer to `finished` reaches the compositor before anything waits
+    // for PAM (cleanup() joins a check still running, which can take
+    // seconds): a roundtrip sends it, waiting out a full socket, and returns
+    // once the compositor has handled it. On a queue of its own, it calls no
+    // listener of the session meanwhile.
     void flushFinishedReply() const
     {
-        if (display) {
+        if (!display) {
+            return;
+        }
+        if (wl_event_queue* queue = wl_display_create_queue(display)) {
+            wl_display_roundtrip_queue(display, queue);
+            wl_event_queue_destroy(queue);
+        } else {
             wl_display_flush(display);
         }
     }
@@ -678,7 +686,8 @@ void onGlobal(void* data, wl_registry* registry, uint32_t name, const char* inte
         raw->buffers.setAvailableHandler([raw] { raw->session->draw(*raw); });
         raw->allocationRetry.setSingleShot(true);
         raw->allocationRetry.setInterval(1000);
-        QObject::connect(&raw->allocationRetry, &QTimer::timeout, [raw] { raw->session->draw(*raw); });
+        QObject::connect(
+            &raw->allocationRetry, &QTimer::timeout, &raw->allocationRetry, [raw] { raw->session->draw(*raw); });
         session->createLockSurface(*screen); // output plugged in while locked
         session->screens.push_back(std::move(screen));
     }

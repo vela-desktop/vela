@@ -113,6 +113,8 @@ public:
 
     bool start(std::string user, SecretBuffer secret, Callback onFinished)
     {
+        // With shutdown(): once it has begun, no start() creates a worker.
+        std::lock_guard<std::mutex> state(m_stateMutex);
         if (m_shuttingDown.load(std::memory_order_acquire) || user.empty() || !m_backend) {
             secret.clear();
             return false;
@@ -169,6 +171,9 @@ public:
 
     void shutdown()
     {
+        // The worker never takes m_stateMutex: holding it while joining
+        // can't deadlock, and keeps a concurrent start() out until then.
+        std::lock_guard<std::mutex> state(m_stateMutex);
         {
             std::lock_guard<std::mutex> lock(m_callbackMutex);
             m_shuttingDown.store(true, std::memory_order_release);
@@ -214,6 +219,7 @@ public:
 
 private:
     Backend m_backend;
+    std::mutex m_stateMutex; // start() and shutdown(): m_worker and the shutdown check
     std::thread m_worker;
     std::atomic<bool> m_inFlight { false };
     std::atomic<bool> m_shuttingDown { false };

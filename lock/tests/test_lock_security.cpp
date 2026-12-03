@@ -298,6 +298,41 @@ void testAuthenticatorLifecycle()
         }
         auth.shutdown();
     }
+
+    // 5. start() racing shutdown() from another thread: once shutdown()
+    // returns, no worker runs and none starts (it would outlive the object).
+    {
+        int late = 0;
+        for (int round = 0; round < 200; ++round) {
+            std::atomic<int> running { 0 };
+            std::atomic<bool> stop { false };
+            Authenticator auth([&](const std::string&, SecretBuffer&) {
+                running.fetch_add(1);
+                std::this_thread::sleep_for(std::chrono::microseconds(200));
+                running.fetch_sub(1);
+                return false;
+            });
+            std::thread starter([&] {
+                while (!stop.load()) {
+                    SecretBuffer pass;
+                    pass.append("x", 1);
+                    auth.start("dave", std::move(pass), [](bool) {});
+                }
+            });
+            std::this_thread::sleep_for(std::chrono::microseconds(100 + round * 5));
+            auth.shutdown();
+            for (int i = 0; i < 20; ++i) {
+                if (running.load() != 0) {
+                    ++late;
+                    break;
+                }
+                std::this_thread::sleep_for(std::chrono::microseconds(50));
+            }
+            stop.store(true);
+            starter.join();
+        }
+        check(late == 0, "no worker runs or starts once shutdown() has returned");
+    }
 }
 
 struct FakeShmState {
@@ -415,6 +450,18 @@ void testShmPool()
         pool.onReleased(b);
         check(available == 0, "releases after that draw don't redraw the same scene again");
         pool.onReleased(resized);
+
+        // A wait, then a resize whose allocation fails: nothing waits for a
+        // release any more, so vela-lock's retry timer takes over.
+        ShmSlot* c = pool.acquire(120, 50);
+        ShmSlot* d = pool.acquire(120, 50);
+        check(c && d && pool.acquire(120, 50) == nullptr && pool.waiting(), "busy again: the redraw waits");
+        fake.failMap = true;
+        check(pool.acquire(140, 50) == nullptr && !pool.waiting(), "a failed allocation after a wait clears it");
+        fake.failMap = false;
+        pool.onReleased(c);
+        pool.onReleased(d);
+        check(available == 0, "and the releases then don't call the handler");
     } while (false);
     check(fake.openFds == 0, "no leaked FDs after pool destruction");
 

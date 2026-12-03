@@ -82,7 +82,7 @@ public:
 
     // Acquires a writable buffer of `width` x `height` (XRGB8888) and marks it
     // busy until onReleased() runs. Returns nullptr on invalid/overflowing
-    // dimensions, on allocation failure (waiting() stays false: no release
+    // dimensions, on allocation failure (waiting() is then false: no release
     // will retry it), or when every buffer is busy (then waiting() is true
     // until the next release, or until a later acquire() succeeds: that draw
     // already paints the latest scene).
@@ -129,6 +129,9 @@ public:
             if (!slot) {
                 slot = allocateSlot(width, height, stride, size);
                 if (!slot) {
+                    // No release retries a failed allocation (one may never
+                    // come): the owner retries it itself.
+                    m_waiting = false;
                     return nullptr;
                 }
                 slot->busy = true;
@@ -232,7 +235,12 @@ public:
             if (!buffer) {
                 return nullptr;
             }
-            wl_buffer_add_listener(buffer, &bufferListener, slot);
+            // Fails only on a proxy that already has a listener: never a
+            // new buffer, but a buffer without one would stay busy forever.
+            if (wl_buffer_add_listener(buffer, &bufferListener, slot) != 0) {
+                wl_buffer_destroy(buffer);
+                return nullptr;
+            }
             return buffer;
         };
         ops.destroyBuffer = [](wl_buffer* buffer) { wl_buffer_destroy(buffer); };

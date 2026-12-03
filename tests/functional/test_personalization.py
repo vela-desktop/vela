@@ -417,38 +417,38 @@ class LockClock(unittest.TestCase):
                         inodes.add(int(fields[4]))
             return inodes
 
-        def differs(image, other):
-            return (image.width, image.height) != (other.width, other.height) or image.changed_bounds(other)
+        def lock_scene(image, scale):
+            """What vela-lock shows, from where lock/drawing.h paints it:
+            ("login", the password's dot count) or ("clock", 0)."""
+            lw, lh = image.width / scale, image.height / scale
 
-        def settled_frame(before, what):
-            """Waits for a screen unlike `before`, and then for it to stay
-            the same: a frame of the first keys alone keeps changing while
-            vela-lock handles the rest."""
-            last = [before]
+            def white(x, y):
+                return min(image.at(min(int(x * scale), image.width - 1), min(int(y * scale), image.height - 1))) > 200
 
-            def changed(_):
-                last[0] = vela.pixels()
-                return differs(last[0], before)
+            # The field's middle: the avatar from 30% of the height, 150 tall,
+            # the name 20 below it, the field 60 below the name and 40 tall;
+            # dots of 7 from 14 inside the field, 12 apart.
+            middle = lh * 0.30 + 150 + 20 + 60 + 20
+            dots = 0
+            while dots < 32 and white(lw / 2 - 150 + 14 + 3.5 + 12 * dots, middle):
+                dots += 1
+            if dots:
+                return ("login", dots)
+            # The time, in the box from 12% of the height (lock/drawing.h).
+            top = lh * 0.12
+            text = sum(white(x, y) for y in range(int(top + 20), int(top + 100), 4) for x in range(0, int(lw), 2))
+            return ("clock", 0) if text > 20 else ("login", 0)
 
-            def steady(_):
-                time.sleep(0.25 * TIME_SCALE)
-                image = vela.pixels()
-                same = not differs(image, last[0])
-                last[0] = image
-                return same
+        def show(expected, what):
+            """Waits for vela-lock to show `expected`. Each step's sequence
+            ends in a state none of its keys shows before the last one, so
+            this is the frame after the last key."""
+            vela.wait_for(lambda _: lock_scene(vela.pixels(), scale) == expected, read_state=False,
+                          what=f"{what}: {expected}")
 
-            vela.wait_for(changed, read_state=False, what=what)
-            vela.wait_for(steady, read_state=False, what=f"{what}, settled")
-            return last[0]
-
-        def type_and_settle(*keys):
-            """Types, then waits for vela-lock's frame after the last key:
-            each sequence ends in a screen unlike the one before it (another
-            dot count, or the clock), so the mappings compared afterwards
-            have really drawn new frames."""
-            before = vela.pixels()
+        def type_and_show(keys, expected):
             vela.keys(*keys)
-            settled_frame(before, f"the lock screen frame after {keys}")
+            show(expected, f"the lock screen after {keys}")
             time.sleep(0.3 * TIME_SCALE)  # the compositor releases what it no longer shows
 
         # exec: the compositor runs the locker through `sh -c`, and
@@ -462,6 +462,7 @@ class LockClock(unittest.TestCase):
             vela.input = send
             vela.command("lock")
             output = vela.wait_for(lambda s: s["locked"], what="locked").output
+            scale = output["scale"]
             vela.wait_for(lambda _: lock_pid(vela.process.pid) is not None, read_state=False, what="vela-lock process")
             pid = lock_pid(vela.process.pid)
             self.assertIsNotNone(pid)
@@ -484,26 +485,27 @@ class LockClock(unittest.TestCase):
             # Typing redraws without submitting to PAM. Every frame drawing
             # into a fresh memfd would leave nothing mapped between frames;
             # the swapchain keeps the same buffers mapped across them.
-            type_and_settle("space", "a")  # one dot
+            type_and_show(["space", "a"], ("login", 1))
             first = mapped_buffers(compositor)
             self.assertTrue(first, "no buffer stays mapped between frames: each frame allocates its own")
-            type_and_settle("b", "c", "BackSpace", "d", "Escape", "space", "e", "f")  # two dots
+            type_and_show(["b", "c", "BackSpace", "d", "Escape", "space", "e", "f", "g", "h"], ("login", 4))
             typed = mapped_buffers(compositor)
             self.assertTrue(first & typed, f"typing replaced every buffer: {first} then {typed}")
             self.assertLessEqual(len(typed), 3, f"buffers pile up while typing: {typed}")
 
             # A scale change resizes the buffers: the old ones are freed once
             # the compositor releases them, and the new ones are reused again.
-            before_scale = vela.pixels()
             vela.randr("--output", output["name"], "--scale", "1.5")
-            vela.wait_for(lambda s: abs(s.output["scale"] - 1.5) < 0.01, what="scale updated while locked")
-            # The resize frame first, so the next frames are typing's, not it.
-            settled_frame(before_scale, "the lock screen redrawn at the new scale")
+            scale = vela.wait_for(lambda s: abs(s.output["scale"] - 1.5) < 0.01,
+                                  what="scale updated while locked").output["scale"]
+            # The resize frame first (the same four dots, where the new scale
+            # puts them), so the next frames are typing's, not it.
+            show(("login", 4), "the lock screen redrawn at the new scale")
             time.sleep(0.3 * TIME_SCALE)
-            type_and_settle("a")  # three dots
+            type_and_show(["a"], ("login", 5))
             scaled = mapped_buffers(compositor)
-            type_and_settle("BackSpace", "b", "c")  # four dots
-            type_and_settle("Escape")  # the clock: this frame is Escape's alone
+            type_and_show(["BackSpace", "b", "c"], ("login", 6))
+            type_and_show(["Escape"], ("clock", 0))
             # Buffers of the old size stay mapped until the compositor
             # releases them; one that never goes still fails, by name.
             vela.wait_for(lambda _: not (typed & mapped_buffers(compositor)), read_state=False,
