@@ -86,8 +86,10 @@ restoration even after worker crash or expiry of its runtime deadline.
 
 The coordinator writes `benchmark-results/pilot-RUN_ID/summary.json` and an
 offline HTML report. `--output` chooses the parent directory. To export the
-latest pilot again, use `sudo scripts/vela-bench pilot-report --output PARENT`.
-Original evidence stays under `/var/lib/vela-benchmark/pilots/`.
+latest pilot again, pass a fresh parent directory with
+`sudo scripts/vela-bench pilot-report --output NEW_PARENT` (re-export refuses
+to overwrite an existing `pilot-RUN_ID` directory). Original evidence stays
+under `/var/lib/vela-benchmark/pilots/`.
 
 ## Qualify P0
 

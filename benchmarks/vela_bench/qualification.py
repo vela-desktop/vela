@@ -112,7 +112,7 @@ def audit_pilot(directory, target, fault=None):
         if not isinstance(state, dict):
             raise BenchError("Invalid pilot state.json")
         restore_state = state.get("conditions_restore")
-        checks = {"restored": state.get("stage") in ("done", "failed") and not state.get("cleanup_errors"),
+        checks = {"restored": state.get("stage") in ("done", "failed") and state.get("cleanup_errors") == [],
                   "hardware_restored": isinstance(restore_state, dict) and restore_state.get("status") == "passed",
                   "conditions_requested": isinstance(state.get("conditions_snapshot"), dict)}
         session = read_json(directory / f"{target}-session.json")
@@ -171,8 +171,10 @@ def audit_pilot(directory, target, fault=None):
             snapshot = state.get("conditions_snapshot")
             expected_mode = (snapshot.get("profile", {}).get("mode")
                              if isinstance(snapshot, dict) and isinstance(snapshot.get("profile"), dict) else None)
-            if not (isinstance(expected_mode, dict) and "width" in expected_mode and "height" in expected_mode):
-                expected_mode = None
+            if (not isinstance(expected_mode, dict)
+                    or type(expected_mode.get("width")) is not int or expected_mode["width"] <= 0
+                    or type(expected_mode.get("height")) is not int or expected_mode["height"] <= 0):
+                raise BenchError("Missing controlled display mode geometry for capture audit")
             details["calibration"] = calibration_evidence(directory, target, expected_mode=expected_mode)
             checks["input_capture_sensitivity_accounting"] = True
     except (BenchError, OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
@@ -313,11 +315,13 @@ def qualify(host, targets, *, assume_yes=False, layout=Layout()):
                     atomic_json(summary_path, report)
                     if not interim["checks"].get(f"{target}/A-A-repeatability"):
                         raise BenchError(f"P0 A/A repeatability failed for {target}; stopping before fault pilots")
-            report["qualification"] = qualification_summary(blocks, selected)
-            passed = report["qualification"]["status"] == "passed"
-            report["stage"] = "done" if passed else "failed"
-            atomic_json(summary_path, report)
-            print(f"P0 qualification: {report['qualification']['status']}.", flush=True)
+            final_qualification = qualification_summary(blocks, selected)
+            passed = final_qualification["status"] == "passed"
+            final_stage = "done" if passed else "failed"
+            final_report = {**report, "qualification": final_qualification, "stage": final_stage}
+            atomic_json(summary_path, final_report)
+            report.update(qualification=final_qualification, stage=final_stage)
+            print(f"P0 qualification: {final_qualification['status']}.", flush=True)
             return 0 if passed else 1
         except KeyboardInterrupt:
             report["stage"] = "interrupted"

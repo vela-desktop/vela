@@ -33,6 +33,7 @@ static struct wl_surface *surface;
 static struct wl_callback *frameCallback;
 static uint32_t requested = 120, delayMs, timeoutSeconds = 30;
 static uint32_t committed, presented, discarded, outstanding;
+static uint64_t lastFeedbackNs;
 static clockid_t presentationClock;
 static bool haveClock, configured, frameReady = true;
 static uint32_t inputRequested, inputReceived, inputSubmitted, inputDeliveredMs;
@@ -137,10 +138,11 @@ static void didPresent(void *data, struct wp_presentation_feedback *feedback, ui
         fail("invalid presentation timestamp");
     }
     const uint64_t timestamp = seconds * 1000000000ull + nsec;
+    const uint64_t receivedNs = now(CLOCK_MONOTONIC);
+    lastFeedbackNs = receivedNs;
     printf("{\"event\":\"presented\",\"frame\":%u,\"presentation_ns\":%" PRIu64 ",\"commit_clock_ns\":%" PRIu64
            ",\"received_monotonic_ns\":%" PRIu64 ",\"refresh_ns\":%u,\"sequence\":%" PRIu64 ",\"flags\":%u}\n",
-        record->frame, timestamp, record->commitClockNs, now(CLOCK_MONOTONIC), refresh, (uint64_t)seqHi << 32 | seqLo,
-        flags);
+        record->frame, timestamp, record->commitClockNs, receivedNs, refresh, (uint64_t)seqHi << 32 | seqLo, flags);
     ++presented;
     announceInputReady();
     --outstanding;
@@ -152,8 +154,9 @@ static void didPresent(void *data, struct wp_presentation_feedback *feedback, ui
 static void didDiscard(void *data, struct wp_presentation_feedback *feedback)
 {
     struct Feedback *record = data;
-    printf("{\"event\":\"discarded\",\"frame\":%u,\"received_monotonic_ns\":%" PRIu64 "}\n", record->frame,
-        now(CLOCK_MONOTONIC));
+    const uint64_t receivedNs = now(CLOCK_MONOTONIC);
+    lastFeedbackNs = receivedNs;
+    printf("{\"event\":\"discarded\",\"frame\":%u,\"received_monotonic_ns\":%" PRIu64 "}\n", record->frame, receivedNs);
     ++discarded;
     --outstanding;
     removeFeedback(record);
@@ -283,16 +286,19 @@ static const struct wl_keyboard_listener keyboardListener = {
     .modifiers = modifiers,
 };
 static struct wl_keyboard *keyboard;
+static struct wl_seat *keyboardSeat;
 static struct wl_seat *seats[16];
 static int seatCount;
 static void capabilities(void *data, struct wl_seat *seat, uint32_t caps)
 {
     if ((caps & WL_SEAT_CAPABILITY_KEYBOARD) && !keyboard) {
         keyboard = wl_seat_get_keyboard(seat);
+        keyboardSeat = seat;
         wl_keyboard_add_listener(keyboard, &keyboardListener, NULL);
-    } else if (!(caps & WL_SEAT_CAPABILITY_KEYBOARD) && keyboard) {
+    } else if (!(caps & WL_SEAT_CAPABILITY_KEYBOARD) && keyboard && seat == keyboardSeat) {
         wl_keyboard_destroy(keyboard);
         keyboard = NULL;
+        keyboardSeat = NULL;
         keyboardFocused = false;
     }
 }
@@ -468,8 +474,15 @@ int main(int argc, char **argv)
             connectionError = true;
             break;
         }
+        const uint64_t current = now(CLOCK_MONOTONIC);
+        if (current >= deadline) {
+            wl_display_cancel_read(display);
+            break;
+        }
+        const uint64_t remainingMs = (deadline - current) / 1000000ull;
+        const int pollTimeout = remainingMs < 100 ? (int)remainingMs + 1 : 100;
         struct pollfd descriptor = { .fd = wl_display_get_fd(display), .events = POLLIN | (flush < 0 ? POLLOUT : 0) };
-        int result = poll(&descriptor, 1, 100);
+        int result = poll(&descriptor, 1, pollTimeout);
         if (result > 0 && descriptor.revents & POLLIN) {
             if (wl_display_read_events(display) < 0 || wl_display_dispatch_pending(display) < 0) {
                 connectionError = true;
@@ -486,7 +499,8 @@ int main(int argc, char **argv)
             break;
         }
     }
-    const bool complete = !connectionError && committed == requested && outstanding == 0 && presented > 0;
+    const bool complete =
+        !connectionError && committed == requested && outstanding == 0 && presented > 0 && lastFeedbackNs <= deadline;
     printf("{\"event\":\"summary\",\"complete\":%s,\"committed\":%u,\"presented\":%u,\"discarded\":%u}\n",
         complete ? "true" : "false", committed, presented, discarded);
     if (!complete) {
@@ -498,8 +512,8 @@ int main(int argc, char **argv)
     // The measurement deadline has been satisfied; disarm the startup/loop alarm
     // so slow valid capture batches are governed by stdin EOF and systemd.
     alarm(0);
+    bool holdError = false;
     while (complete && holdAfterSummary && running) {
-        bool holdError = false;
         while (wl_display_prepare_read(display) != 0) {
             if (wl_display_dispatch_pending(display) < 0) {
                 holdError = true;
@@ -510,20 +524,30 @@ int main(int argc, char **argv)
         const int flush = wl_display_flush(display);
         if (flush < 0 && errno != EAGAIN) {
             wl_display_cancel_read(display);
+            holdError = true;
             break;
         }
         struct pollfd fds[] = { { .fd = STDIN_FILENO, .events = POLLIN },
             { .fd = wl_display_get_fd(display), .events = POLLIN | (flush < 0 ? POLLOUT : 0) } };
         int result = poll(fds, 2, 100);
         if (result > 0 && (fds[1].revents & POLLIN)) {
-            if (wl_display_read_events(display) < 0 || wl_display_dispatch_pending(display) < 0) break;
+            if (wl_display_read_events(display) < 0 || wl_display_dispatch_pending(display) < 0) {
+                holdError = true;
+                break;
+            }
         } else {
             wl_display_cancel_read(display);
-            if (result < 0 && errno != EINTR) break;
+            if (result < 0 && errno != EINTR) {
+                holdError = true;
+                break;
+            }
         }
         if (result > 0) {
             if (fds[0].revents & (POLLIN | POLLHUP | POLLERR | POLLNVAL)) break;
-            if (fds[1].revents & (POLLHUP | POLLERR | POLLNVAL)) break;
+            if (fds[1].revents & (POLLHUP | POLLERR | POLLNVAL)) {
+                holdError = true;
+                break;
+            }
         }
     }
     while (activeFeedback) {
@@ -548,5 +572,5 @@ int main(int argc, char **argv)
     wl_compositor_destroy(compositor);
     wl_registry_destroy(registry);
     wl_display_disconnect(display);
-    return complete ? 0 : 1;
+    return (complete && !holdError) ? 0 : 1;
 }

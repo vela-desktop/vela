@@ -35,8 +35,8 @@ def child(adapter, base):
     # Reproduce direct kwin_wayland: a live socket exists, but the manager
     # did not import WAYLAND_DISPLAY. The socket deliberately isn't wayland-0.
     clean = {key: value for key, value in inherited.items() if key not in ("WAYLAND_DISPLAY", "DISPLAY")}
-    def native(*arguments, env=clean):
-        return subprocess.run([str(adapter), *arguments], env=env, capture_output=True, text=True, timeout=12)
+    def native(*arguments, env=clean, timeout=12):
+        return subprocess.run([str(adapter), *arguments], env=env, capture_output=True, text=True, timeout=timeout)
     first = native("--resolve-wayland")
     if first.returncode:
         raise RuntimeError(first.stderr)
@@ -153,13 +153,18 @@ def child(adapter, base):
             capture_deadline = time.monotonic() + 5
             row = None
             while time.monotonic() < capture_deadline:
-                captured = native("--capture", controlled[0]["name"], "1", env=display_env)
+                remaining = capture_deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                captured = native("--capture", controlled[0]["name"], "1", env=display_env, timeout=min(12, remaining))
                 assert captured.returncode == 0, captured.stderr
+                if time.monotonic() > capture_deadline:
+                    break
                 candidate = json.loads(captured.stdout)
                 if len(candidate["markers"]) == 1 and candidate["markers"][0]["frame"] > 0:
                     row = candidate
                     break
-                time.sleep(.05)
+                time.sleep(min(.05, max(0.0, capture_deadline - time.monotonic())))
             assert row is not None, "probe marker did not appear in KWin capture before deadline"
             image = base / "probe.png"
             image.write_bytes(base64.b64decode(row["png_base64"], validate=True))

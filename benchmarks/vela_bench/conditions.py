@@ -601,21 +601,27 @@ def restore_conditions(host, layout, snapshot, get_sessions):
     result = {"status": "failed", "components": {}, "errors": []}
     output_stage = "greeter-query"
     try:
+        def _reject_personal_sessions(sessions_):
+            if any((row.get("Type") in ("wayland", "x11") or row.get("State") == "opening")
+                   and row.get("Class") != "greeter"
+                   and not (row.get("State") == "closing" and row.get("Active") == "no")
+                   for row in sessions_):
+                raise BenchError("A personal graphical session is active; refusing output restoration")
+
         deadline = time.monotonic() + 10
         while True:
             try:
                 sessions_ = get_sessions()
-                if any((row.get("Type") in ("wayland", "x11") or row.get("State") == "opening")
-                       and row.get("Class") != "greeter"
-                       and not (row.get("State") == "closing" and row.get("Active") == "no")
-                       for row in sessions_):
-                    raise BenchError("A personal graphical session is active; refusing output restoration")
+                _reject_personal_sessions(sessions_)
                 greeter = greeter_environment(sessions_, host=host, desktop=layout.helper.parent / "vela-bench-desktop")
                 break
             except BenchError as exc:
                 if "personal graphical session" in str(exc) or time.monotonic() >= deadline:
                     raise
                 time.sleep(.25)
+        # Re-check immediately before switching VT to the greeter so a personal
+        # session admitted during greeter_environment lookup stops takeover.
+        _reject_personal_sessions(get_sessions())
         fresh = greeter_outputs(host, layout, greeter, activate=True)
         result["outputs_before"] = fresh
         output_stage = "identity-and-mode-validation"

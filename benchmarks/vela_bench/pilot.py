@@ -376,7 +376,7 @@ def begin(host, targets=None, seconds=30, assume_yes=False, layout=Layout(), pre
                     if recheck.get("stage") in TERMINAL or recheck.get("stage") == "cleanup-failed":
                         continue
                     if _active_run_id(layout) == run_id:
-                        recover(host, layout)
+                        recover(host, layout, expected_run_id=run_id)
                     raise BenchError("Pilot unit ended before publishing completion; restoration was retried")
             time.sleep(.5)
     except KeyboardInterrupt:
@@ -443,11 +443,16 @@ def launch_session(host, target, vt, record, layout, directory, *, approved=None
                     evidence[name+'_error']=getattr(result,'stderr','')[-1000:]
             except (BenchError,OSError) as diagnostic:
                 evidence[name+'_error']=str(diagnostic)
-        atomic_json(directory/f'{target}-launch-failure.json',evidence)
-        code=evidence.get('properties',{}).get('ExecMainStatus','unavailable')
-        detail=evidence.get('journal','').strip()
-        raise BenchError(f'{target} session launch failed (ExecMainStatus={code}): {exc}'
-                         + ('; session journal: '+detail if detail else '')) from exc
+        write_error = None
+        try:
+            atomic_json(directory / f'{target}-launch-failure.json', evidence)
+        except OSError as error:
+            write_error = str(error)
+        code = evidence.get('properties', {}).get('ExecMainStatus', 'unavailable')
+        detail = evidence.get('journal', '').strip()
+        suffix = ('; session journal: ' + detail if detail else '') + (
+            '; launch evidence write failed: ' + write_error if write_error else '')
+        raise BenchError(f'{target} session launch failed (ExecMainStatus={code}): {exc}' + suffix) from exc
 
 
 def reserve_vt(host, directory, state, layout=Layout()):
@@ -616,15 +621,21 @@ def preserve_session_stop(directory, state, evidence):
 def wait_session(host, record, state, directory, layout):
     deadline = time.monotonic() + 45
     last_error = "session not ready"
-    while time.monotonic() < deadline:
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
         try:
             return verify_session(host, record, state, layout)
         except (BenchError, OSError) as exc:
             last_error = str(exc)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
         unit = properties(host.run(["systemctl", "show", SESSION_UNIT, "--property=LoadState",
             "--property=ActiveState", "--property=SubState", "--property=Result", "--property=ExecMainCode", "--property=ExecMainStatus",
             "--property=MainPID", "--property=ExecStart", "--property=InvocationID"],
-            timeout=5, check=False).stdout)
+            timeout=min(5, remaining), check=False).stdout)
         if (unit.get("LoadState") == "not-found" or unit.get("ActiveState") in ("inactive", "failed")
                 or unit.get("SubState") == "exited"):
             known = unit.get("LoadState") != "not-found"
@@ -633,7 +644,10 @@ def wait_session(host, record, state, directory, layout):
             status = (f"code={unit.get('ExecMainCode')}, status={unit.get('ExecMainStatus')}, result={unit.get('Result')}"
                       if known else "unit disappeared; actual exit status unavailable")
             raise BenchError(f"{state['target']} session exited before readiness ({status}); {last_error}")
-        time.sleep(.5)
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            break
+        time.sleep(min(.5, remaining))
     raise BenchError(f"Session readiness timed out: {last_error}")
 
 
@@ -685,9 +699,10 @@ def worker(host, layout=Layout()):
                 # stop a personal session that appeared during acquisition.
                 require_no_graphical_sessions(logind_sessions(host), after_authorization=True)
                 greeter_release_preflight(host, state)
-            live_dm = host.run(["systemctl", "show", "display-manager.service", "--property=ActiveState", "--value"], check=False).stdout.strip()
-            if not state["display_manager_was_active"] and live_dm == "active":
-                raise BenchError("Display manager started after authorization; refusing takeover")
+            live_dm_reply = host.run(["systemctl", "show", "display-manager.service", "--property=ActiveState", "--value"], check=False)
+            live_dm = live_dm_reply.stdout.strip()
+            if not state["display_manager_was_active"] and (live_dm_reply.returncode or live_dm not in ("inactive", "failed")):
+                raise BenchError(f"Display manager entered unexpected state ({live_dm or 'unknown'}) after authorization; refusing takeover")
             if state["display_manager_was_active"]:
                 if not (state.get("conditions_snapshot") or {}).get("greeter"):
                     for row in logind_sessions(host):
@@ -716,6 +731,8 @@ def worker(host, layout=Layout()):
                 identity = state["plan"]["targets"][target]
                 if resolve_targets([target])[target] != identity:
                     raise BenchError("Installed target identity changed after authorization")
+                if autostart_inventory(layout) != state['plan'].get('autostart_inventory', []):
+                    raise BenchError('System autostart entries changed before target preparation')
                 update(directory, state, "prepare", target=target)
                 stop_user(host, record, layout)
                 reset_profile(host, record, layout)
@@ -1064,16 +1081,19 @@ def restore_display_manager(host, directory, state):
                 allowed_before = ({"ActiveState": "inactive", "Result": "success"},)
                 if (state.get("display_manager_quiescence") or {}).get("stop_requested"):
                     allowed_before = (*allowed_before, {"ActiveState": "failed", "Result": "signal"})
-                if (before not in allowed_before
-                        or blocked.get("Result") != "start-limit-hit" or blocked.get("ActiveState") != "failed"
-                        or state.get("display_manager_rate_limit_reset")):
+                reset_state = state.get("display_manager_rate_limit_reset")
+                resuming_pending = (reset_state == "pending"
+                                    and before == {"ActiveState": "failed", "Result": "start-limit-hit"})
+                if (not resuming_pending and (before not in allowed_before or reset_state)) or (
+                        blocked.get("Result") != "start-limit-hit" or blocked.get("ActiveState") != "failed"):
                     raise
-                # Persist the single retry before resetting this one service's
-                # transient counter. A second recovery cannot start a loop.
-                update(directory, state, "restoring", display_manager_rate_limit_reset=True)
+                # Persist pending before issuing reset-failed so an interruption
+                # before reset-failed can still resume once, then mark complete.
+                update(directory, state, "restoring", display_manager_rate_limit_reset="pending")
                 evidence["rate_limit_reset"] = True
                 atomic_json(path, evidence)
                 host.run(["systemctl", "reset-failed", "display-manager.service"], timeout=5)
+                update(directory, state, "restoring", display_manager_rate_limit_reset=True)
                 host.run(["systemctl", "start", "display-manager.service"], timeout=45)
         evidence["status"] = "passed"
     except BenchError as exc:
@@ -1171,10 +1191,12 @@ def preserve_input_release(directory, state):
     atomic_json(path, guard)
 
 
-def recover(host, layout=Layout()):
+def recover(host, layout=Layout(), *, expected_run_id=None):
     record = load_setup(host, layout)
     with control_lock(layout):
         directory = state_directory(layout)
+        if expected_run_id is not None and directory.name != expected_run_id:
+            return
         state = read_json(directory / "state.json")
         if state.get("stage") in TERMINAL:
             return
@@ -1261,6 +1283,10 @@ def recover(host, layout=Layout()):
                 if stopped:
                     try:
                         restore_display_manager(host, directory, state)
+                        if (isinstance(state.get('greeter_user_release'), dict)
+                                and state['greeter_user_release'].get('status') == 'stopping'):
+                            state['greeter_user_release']['status'] = 'fallback-restarted'
+                            update(directory, state, 'restoring')
                     except (BenchError, OSError) as exc:
                         errors.append(str(exc))
                 else:

@@ -43,8 +43,9 @@ def main():
                 host.wait('calibration', 'active')
                 stop_instrument(host, record, layout, 'calibration')
                 process.wait(timeout=5)
-            failed = host.run(user_command(record, layout, 'calibration', ['/usr/bin/false']), check=False)
-            assert failed.returncode != 0, 'Workload failure must retain its failure status'
+            failed = host.run(user_command(record, layout, 'calibration',
+                                           ['/usr/bin/python3', '-c', 'raise SystemExit(42)']), check=False)
+            assert failed.returncode == 42, f'Workload failure must preserve exit 42, got {failed.returncode}'
             stop_instrument(host, record, layout, 'calibration')
     print(json.dumps({'scope': 'real-systemd-private-user-units', 'physical_acceptance': False,
                       'cases': cases, 'live_instrument_stopped': True,

@@ -197,21 +197,33 @@ def _validate_home_path(value):
     return path
 
 
+def _expanded_home_paths(value):
+    path = _validate_home_path(value)
+    results = [path]
+    if path.is_symlink() or os.path.realpath(path) != str(path):
+        try:
+            resolved = Path(os.path.realpath(path))
+        except OSError as exc:
+            raise BenchError(f"Cannot resolve personal home path: {value}") from exc
+        if resolved != path:
+            results.append(_validate_home_path(str(resolved)))
+    return results
+
+
 def isolation_properties(uid, layout, private_homes=()):
     """The same filesystem view for session children and user-manager services."""
     base = layout.base
     paths = ["/home", "/root"]
     home_root, root_home = Path("/home"), Path("/root")
+    protected = (base, layout.helper, Path("/usr/bin"), Path("/etc"), Path("/run"),
+                 Path("/tmp"), Path("/var/tmp"))  # NOSONAR S5443: containment comparisons only, not temporary files.
     for value in private_homes:
-        path = _validate_home_path(value)
-        # These constants protect namespace mounts; no file is opened in them.
-        protected = (base, layout.helper, Path("/usr/bin"), Path("/etc"), Path("/run"),
-                     Path("/tmp"), Path("/var/tmp"))  # NOSONAR S5443: containment comparisons only, not temporary files.
-        if any(path == item or path in item.parents for item in protected):
-            raise BenchError(f"Cannot isolate this nonstandard home layout: {path}")
-        covered = path in (home_root, root_home) or home_root in path.parents or root_home in path.parents
-        if str(path) not in paths and not covered:
-            paths.append(str(path))
+        for path in _expanded_home_paths(value):
+            if any(path == item or path in item.parents for item in protected):
+                raise BenchError(f"Cannot isolate this nonstandard home layout: {path}")
+            covered = path in (home_root, root_home) or home_root in path.parents or root_home in path.parents
+            if str(path) not in paths and not covered:
+                paths.append(str(path))
     return {"ProtectHome": "tmpfs", "BindPaths": f"/run/user/{uid} {unit_quote(base / 'tmp')}:/tmp {unit_quote(base / 'var-tmp')}:/var/tmp",
             "InaccessiblePaths": " ".join("-" + unit_quote(path) for path in paths),
             "NoNewPrivileges": "yes"}
@@ -257,9 +269,9 @@ def personal_homes():
 def require_current_home_isolation(record):
     protected = [Path('/home'), Path('/root'), *(_validate_home_path(name) for name in record.get('private_homes', []))]
     for name in personal_homes():
-        path = _validate_home_path(name)
-        if not any(path == root or root in path.parents for root in protected):
-            raise BenchError('Personal home inventory changed; rerun setup --update before starting benchmarks')
+        for path in _expanded_home_paths(name):
+            if not any(path == root or root in path.parents for root in protected):
+                raise BenchError('Personal home inventory changed; rerun setup --update before starting benchmarks')
 
 
 @contextmanager
@@ -347,11 +359,11 @@ def pending_account_creation(record, host, layout):
             or host.user() is not None or host.group() is not None):
         return False
     trusted(layout.base, directory=True)
-    preserved = {"setup.json", "mail", "pilots", "control.lock", "qualification.lock", "active.json"}
+    preserved = {"setup.json", "mail", "pilots", "qualifications", "control.lock", "qualification.lock", "active.json"}
     names = {path.name for path in layout.base.iterdir()}
     if names - preserved:
         return False
-    for name in ("pilots",):
+    for name in ("pilots", "qualifications"):
         entry = layout.base / name
         if entry.exists() or entry.is_symlink():
             if entry.is_symlink() or not entry.is_dir():
@@ -588,11 +600,15 @@ def _mount_targets(layout=Layout()):
         return set()
     targets = set()
     try:
-        for line in mountinfo.read_text(encoding="utf-8").splitlines():
-            fields = line.split(" ")
+        # Split strictly on b"\n" so Unicode line separators (e.g. U+2028) inside
+        # a mount root cannot split a record and hide a bind mount target.
+        for raw_line in mountinfo.read_bytes().split(b"\n"):
+            if not raw_line:
+                continue
+            fields = raw_line.split(b" ")
             if len(fields) >= 5:
-                unescaped = re.sub(r"\\([0-7]{3})", lambda m: chr(int(m.group(1), 8)), fields[4])
-                targets.add(Path(unescaped))
+                unescaped = re.sub(rb"\\([0-7]{3})", lambda m: bytes([int(m.group(1), 8)]), fields[4])
+                targets.add(Path(os.fsdecode(unescaped)))
     except OSError:
         return set()
     return targets

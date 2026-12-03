@@ -175,6 +175,18 @@ class InputIsolation(unittest.TestCase):
         kill.assert_called_once_with(os.getpid(), signal.SIGUSR2)
         self.assertEqual(self.guard.evidence()['status'], 'failed')
 
+    def test_drain_uevent_allows_instrument_parent_and_child_in_same_batch(self):
+        parent_pkt = (b'add@/devices/virtual/input/input9\x00ACTION=add\x00SUBSYSTEM=input\x00'
+                      b'DEVPATH=/devices/virtual/input/input9\x00NAME="Vela benchmark calibration keyboard"\x00')
+        child_pkt = (b'add@/devices/virtual/input/input9/event12\x00ACTION=add\x00SUBSYSTEM=input\x00'
+                     b'DEVPATH=/devices/virtual/input/input9/event12\x00')
+        sock = Mock()
+        sock.recv.side_effect = [parent_pkt, child_pkt, BlockingIOError()]
+        self.guard._uevent = sock
+        self.guard._drain_uevent()
+        self.assertEqual(self.guard.hotplug_events, [])
+        self.assertIn('/sys/devices/virtual/input/input9', self.guard._allowed_instruments)
+
 
 class InvisibleCursor(unittest.TestCase):
     def test_profile_is_disposable_and_shared_by_both_desktops(self):

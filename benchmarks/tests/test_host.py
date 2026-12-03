@@ -130,6 +130,7 @@ class HostOperations(unittest.TestCase):
         patch("vela_bench.host.trusted").start()
         patch("vela_bench.pilot.trusted").start()
         patch("vela_bench.host.os.chown").start()
+        patch("vela_bench.host.personal_homes", return_value=["/home/operator"]).start()
         # Lifecycle tests use a fake host and never touch real evdev nodes.
         self.input_guard = patch("vela_bench.pilot.InputIsolation").start().return_value
         self.input_guard.error = None
@@ -1556,6 +1557,17 @@ class Guards(unittest.TestCase):
                 contextlib.redirect_stderr(io.StringIO()) as err:
             self.assertEqual(main(["session-test", "--target", "vela"]), 1)
         self.assertIn("automatic report export failed", err.getvalue())
+
+    def test_mountinfo_parser_handles_unicode_line_separators_and_desktop_exec_escapes(self):
+        from vela_bench.discovery import _split_desktop_exec
+        from vela_bench.host import _mount_targets
+        with tempfile.TemporaryDirectory() as temp:
+            layout = Layout(Path(temp))
+            mountinfo = layout.path("proc/self/mountinfo")
+            mountinfo.parent.mkdir(parents=True)
+            mountinfo.write_bytes(b"22 1 8:1 /src\xe2\x80\xa8dir /var/lib/vela-benchmark/home/mnt rw - ext4 /dev/sda1 rw\n")
+            self.assertIn(Path("/var/lib/vela-benchmark/home/mnt"), _mount_targets(layout))
+        self.assertEqual(_split_desktop_exec(r'/usr/bin/app "a\\\\b"'), ["/usr/bin/app", r"a\b"])
 
 
 if __name__ == "__main__":

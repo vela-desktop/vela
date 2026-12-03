@@ -66,6 +66,7 @@ class CommonInputCalibration(unittest.TestCase):
                 injections[0]["before_monotonic_ns"] = 999_000_000
             else:
                 next(row for row in rows if row["event"] == "input")["delivered_ms"] = 999
+                next(row for row in rows if row["event"] == "commit" and row["input_id"] == 1)["input_delivered_ms"] = 999
             with self.subTest(case=case), self.assertRaises(BenchError):
                 parse_input(rows, injections, count=3)
 

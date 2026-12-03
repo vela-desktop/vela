@@ -220,6 +220,7 @@ static void apply(const KScreen::ConfigPtr &config, const QByteArray &raw)
         const auto wanted = value.toObject();
         const QString name = wanted["name"].toString();
         if (name.isEmpty() || connectors.contains(name)) fail("duplicate or empty configured connector");
+        if (!wanted["enabled"].isBool()) fail("missing boolean enabled state");
         connectors.insert(name);
         if (wanted["enabled"].toBool()) {
             const int priority = wanted["priority"].toInt(-1);

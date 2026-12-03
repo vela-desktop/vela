@@ -336,6 +336,11 @@ table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:.5rem;bo
             raise FileExistsError(f"Report directory already exists: {directory}")
         os.rename(staging, directory)  # NOSONAR S8707: validated exclusive local report directory.
         published = True
+        parent_fd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY)
+        try:
+            os.fsync(parent_fd)
+        finally:
+            os.close(parent_fd)
     finally:
         if not published:
             shutil.rmtree(staging, ignore_errors=True)

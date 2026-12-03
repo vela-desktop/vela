@@ -6,7 +6,6 @@
 import configparser
 import hashlib
 from pathlib import Path
-import shlex
 import shutil
 
 SESSION_FILES = {"vela": "vela.desktop", "plasma": "plasma.desktop"}
@@ -30,6 +29,56 @@ def executable(name):
     return {"path": real, "sha256": file_hash(real)}
 
 
+def _decode_desktop_string(value):
+    """Decode Freedesktop Desktop Entry string escapes (\\s, \\n, \\t, \\r, \\\\)."""
+    out, i, length = [], 0, len(value)
+    escapes = {"s": " ", "n": "\n", "t": "\t", "r": "\r", "\\": "\\"}
+    while i < length:
+        if value[i] == "\\" and i + 1 < length and value[i + 1] in escapes:
+            out.append(escapes[value[i + 1]])
+            i += 2
+        else:
+            out.append(value[i])
+            i += 1
+    return "".join(out)
+
+
+def _split_desktop_exec(raw):
+    """Parse a Desktop Entry Exec value per the Freedesktop Desktop Entry Spec."""
+    decoded = _decode_desktop_string(raw)
+    argv, current, in_quotes = [], [], False
+    i, length = 0, len(decoded)
+    reserved = set('"`$\\')
+    while i < length:
+        ch = decoded[i]
+        if in_quotes:
+            if ch == '"':
+                in_quotes = False
+                i += 1
+            elif ch == "\\" and i + 1 < length and decoded[i + 1] in reserved:
+                current.append(decoded[i + 1])
+                i += 2
+            else:
+                current.append(ch)
+                i += 1
+        elif ch in " \t":
+            if current:
+                argv.append("".join(current))
+                current = []
+            i += 1
+        elif ch == '"':
+            in_quotes = True
+            i += 1
+        else:
+            current.append(ch)
+            i += 1
+    if in_quotes:
+        raise ValueError("unterminated quote in Exec")
+    if current:
+        argv.append("".join(current))
+    return argv
+
+
 def sessions(directory=Path("/usr/share/wayland-sessions")):
     found, rejected = {}, []
     for target, filename in SESSION_FILES.items():
@@ -45,7 +94,7 @@ def sessions(directory=Path("/usr/share/wayland-sessions")):
             # omit Type. An explicit incompatible type is still rejected.
             if entry.get("Type", "Application") != "Application" or entry.get("Hidden", "false").lower() == "true":
                 raise ValueError("not a visible Application entry")
-            argv = shlex.split(entry["Exec"], posix=True)
+            argv = _split_desktop_exec(entry["Exec"])
             # No expansion, shell evaluation or execution here. Field codes
             # are deliberately unsupported until an adapter resolves them.
             if not argv or any("%" in x for x in argv):

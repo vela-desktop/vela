@@ -39,8 +39,8 @@ class ControlledConditions(unittest.TestCase):
         user = SimpleNamespace(pw_uid=uid, pw_gid=gid, pw_name=user_name, pw_dir="/var/lib/" + user_name)
         session = {"Id": "c4", "User": str(user.pw_uid), "VTNr": "1", "Class": "greeter", "Type": "wayland",
                    "Remote": "no", "Seat": "seat0", "State": "online"}
-        # Keep Unix socket paths short even if TMPDIR points into a long build tree.
-        if len(str(base / "run/user" / str(user.pw_uid) / "wayland-0")) > 96:
+        # Keep Unix socket paths short even if TMPDIR points into a long or multibyte build tree.
+        if len(os.fsencode(base / "run/user" / str(user.pw_uid) / "wayland-0")) > 96:
             short = tempfile.TemporaryDirectory(prefix="vb-", dir="/tmp")
             self.addCleanup(short.cleanup)
             base = Path(short.name)

@@ -193,8 +193,6 @@ class InputIsolation:
     def _drain_uevent(self):
         if self._uevent is None:
             return
-        with self._lock:
-            allowed = set(self._allowed_instruments)
         while True:
             try:
                 packet = self._uevent.recv(8192)
@@ -211,6 +209,8 @@ class InputIsolation:
             if action not in ('add', 'remove'):
                 continue
             devpath = '/sys' + fields.get('DEVPATH', '')
+            with self._lock:
+                allowed = set(self._allowed_instruments)
             if any(devpath == item or devpath.startswith(item + '/') for item in allowed):
                 continue
             # Ignore our own BUS_VIRTUAL instrument name on initial add before

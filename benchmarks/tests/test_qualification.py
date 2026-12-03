@@ -23,7 +23,7 @@ class QualificationAcceptance(unittest.TestCase):
             directory = Path(temporary)
             inventory = [{'name': 'arch-update-tray.desktop', 'allowed': False},
                          {'name': 'kaccess.desktop', 'allowed': True}]
-            state = {'stage': 'failed', 'result': 'failed',
+            state = {'stage': 'failed', 'result': 'failed', 'cleanup_errors': [],
                 'conditions_snapshot': {}, 'conditions_restore': {'status': 'passed'},
                 'plan': {'desktop_profile_policy': POLICY, 'autostart_inventory': inventory},
                 'fault_injected': 'crash', 'unit': FAULT_UNIT, 'supervision': {'SERVICE_RESULT': 'signal'},
@@ -55,7 +55,7 @@ class QualificationAcceptance(unittest.TestCase):
             directory = Path(temporary)
             atomic_json(directory / 'vela-session.json', {'fixture_hidden_from_both_trees': True, 'graphical_session_target': 'active'})
             atomic_json(directory / 'vela-conditions.json', {'status': 'passed'})
-            atomic_json(directory / 'state.json', {'stage': 'failed', 'result': 'failed',
+            atomic_json(directory / 'state.json', {'stage': 'failed', 'result': 'failed', 'cleanup_errors': [],
                 'conditions_snapshot': {}, 'conditions_restore': {'status': 'passed'},
                 'plan': {'input_policy': POLICY}, 'fault_injected': 'crash', 'unit': FAULT_UNIT,
                 'supervision': {'SERVICE_RESULT': 'signal'}, 'fault_uinput_cleanup': 'passed'})
@@ -78,7 +78,8 @@ class QualificationAcceptance(unittest.TestCase):
             directory = Path(temporary)
             atomic_json(directory / "vela-session.json", {"fixture_hidden_from_both_trees": True, "graphical_session_target": "active"})
             atomic_json(directory / "vela-conditions.json", {"status": "passed"})
-            good = {"stage": "failed", "result": "failed", "conditions_snapshot": {}, "conditions_restore": {"status": "passed"},
+            good = {"stage": "failed", "result": "failed", "cleanup_errors": [],
+                    "conditions_snapshot": {}, "conditions_restore": {"status": "passed"},
                     "fault_injected": "crash", "unit": FAULT_UNIT, "supervision": {"SERVICE_RESULT": "signal"}, "fault_uinput_cleanup": "passed"}
             for case in ("good", "wrong-exit", "leaked-input", "restore-failed", "wrong-fault"):
                 state = copy.deepcopy(good)
@@ -191,7 +192,8 @@ class QualificationExecution(unittest.TestCase):
             directory = Path(temporary)
             atomic_json(directory / "vela-session.json", {"fixture_hidden_from_both_trees": True, "graphical_session_target": "active"})
             atomic_json(directory / "vela-conditions.json", {"status": "passed"})
-            base = {"stage": "failed", "result": "failed", "conditions_snapshot": {}, "conditions_restore": {"status": "passed"},
+            base = {"stage": "failed", "result": "failed", "cleanup_errors": [],
+                    "conditions_snapshot": {}, "conditions_restore": {"status": "passed"},
                     "unit": FAULT_UNIT, "fault_uinput_cleanup": "passed"}
             atomic_json(directory / "state.json", {**base, "fault_injected": "crash",
                                                    "supervision": {"SERVICE_RESULT": "signal", "EXIT_STATUS": "TERM"}})
@@ -202,6 +204,10 @@ class QualificationExecution(unittest.TestCase):
             atomic_json(directory / "state.json", {**base, "fault_injected": "hang", "fault_hang_verified": True,
                                                    "supervision": {"SERVICE_RESULT": "timeout"}})
             self.assertEqual(audit_pilot(directory, "vela", "hang")["status"], "passed")
+            missing_cleanup = {k: v for k, v in base.items() if k != "cleanup_errors"}
+            atomic_json(directory / "state.json", {**missing_cleanup, "fault_injected": "hang", "fault_hang_verified": True,
+                                                   "supervision": {"SERVICE_RESULT": "timeout"}})
+            self.assertEqual(audit_pilot(directory, "vela", "hang")["status"], "failed")
 
 
 if __name__ == "__main__":

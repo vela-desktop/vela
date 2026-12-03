@@ -88,6 +88,7 @@ int main(int argc, char **argv)
         printf("{\"event\":\"injected\",\"action_id\":%u,\"before_monotonic_ns\":%llu,\"after_monotonic_ns\":%llu}\n",
             count, before, after);
     }
+    if (ferror(stdin)) failed = 1;
     libevdev_uinput_destroy(input);
     libevdev_free(device);
     return failed;
