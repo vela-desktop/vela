@@ -113,9 +113,11 @@ if [[ $only != clang-tidy ]]; then
         # connect-not-normalized is off: clang-format puts back the spaces in
         # SLOT(f(A, B)), and Qt normalizes the signature when it connects.
         # One log per file: parallel writers to one file would interleave lines.
+        # -Wno-error: a target built with -Werror would turn Clazy's findings,
+        # which count against the ceilings, into a failure to analyse the file.
         rm -rf "$out/clazy" && mkdir "$out/clazy"
         awk '{ print NR, $0 }' "$out/files-cpp.txt" | CLAZY_OUT=$out xargs -P "$jobs" -L 1 sh -c \
-            'clazy-standalone -p "$CLAZY_OUT" --checks=level0,level1,no-connect-not-normalized "$1" > "$CLAZY_OUT/clazy/$0.log" 2>&1' \
+            'clazy-standalone -p "$CLAZY_OUT" --checks=level0,level1,no-connect-not-normalized --extra-arg=-Wno-error "$1" > "$CLAZY_OUT/clazy/$0.log" 2>&1' \
             || { cat "$out"/clazy/*.log | tail -50; exit 1; }
         cat "$out"/clazy/*.log > "$out/clazy.log"
         logs+=(--clazy "$out/clazy.log")
