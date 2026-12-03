@@ -146,6 +146,7 @@ add_library(vela-pure STATIC
     src/security_policy.c
     src/sun.c
     src/supervisor_child.c
+    src/supervisor_monitor.c
     src/sync.c
     src/util.c
     src/x11_space.c)
@@ -756,6 +757,7 @@ with PrivateBus() as bus: subprocess.run([sys.argv[1], bus.address], check=True,
             tests/security_policy_test.cpp
             tests/lock_state_test.cpp
             tests/supervisor_child_test.cpp
+            tests/supervisor_monitor_test.cpp
             tests/diagnostics_test.cpp
             tests/super_numbers_test.cpp
             tests/cursor_config_test.cpp
