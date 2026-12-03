@@ -12,6 +12,7 @@
 #include <QString>
 #include <QStringView>
 
+#include <algorithm>
 #include <cstring>
 
 namespace {
@@ -106,8 +107,9 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
     const QString again = sanitizeNotificationBody(sanitized);
     checkSanitizedMarkup(again);
 
-    // 2. Raw D-Bus image-data decoder: both untrusted raw header fields and
-    // bounded dimensions that reach the row-copy and scaling paths.
+    // 2. Raw D-Bus image-data decoder: untrusted raw header fields, bounded
+    // dimensions that reach the row copy, and a valid oversized image that
+    // reaches the scaling path.
     if (size >= 20) {
         const int width = readInt32(data);
         const int height = readInt32(data + 4);
@@ -123,6 +125,30 @@ int LLVMFuzzerTestOneInput(const uint8_t *data, size_t size)
         const int boundedStride = boundedWidth * boundedChannels + (data[3] % 16);
         checkDecodedImage(
             decodeNotificationImage(boundedWidth, boundedHeight, boundedStride, 8, boundedChannels, pixels));
+
+        // A valid image past the 448-pixel limit, so the scaling path runs on
+        // every input instead of waiting for a header and payload that agree.
+        // The long side stays at most 512 and the short one at most 32, which
+        // keeps the smooth scaling cheap per run.
+        const int longSide = 449 + (data[4] % 64);
+        const int shortSide = 1 + (data[5] % 32);
+        const bool wide = (data[6] & 1) != 0;
+        const int scaledWidth = wide ? longSide : shortSide;
+        const int scaledHeight = wide ? shortSide : longSide;
+        const int scaledChannels = (data[7] & 1) ? 4 : 3;
+        const int scaledStride = scaledWidth * scaledChannels + (data[8] % 16);
+        QByteArray scaledPixels(qsizetype(scaledStride) * scaledHeight, Qt::Uninitialized);
+        for (qsizetype i = 0; i < scaledPixels.size(); ++i) {
+            scaledPixels[i] = pixels.isEmpty() ? char(i) : pixels.at(i % pixels.size());
+        }
+        const QImage scaled =
+            decodeNotificationImage(scaledWidth, scaledHeight, scaledStride, 8, scaledChannels, scaledPixels);
+        checkDecodedImage(scaled);
+        // A valid image is never refused, and its long side becomes exactly
+        // the limit: anything else means the scaling branch was skipped.
+        if (scaled.isNull() || std::max(scaled.width(), scaled.height()) != 28 * 16) {
+            __builtin_trap();
+        }
     }
     return 0;
 }
