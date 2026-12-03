@@ -3,7 +3,6 @@
 """Fixed runtime mode, sanitized entry and immutable export profile boundaries."""
 import copy
 import json
-import os
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
@@ -45,17 +44,18 @@ class SyncProfile(unittest.TestCase):
                 vela_environment(value)
 
     def test_entry_uses_only_explicit_flags_and_drops_inherited_operator_values(self):
-        user = SimpleNamespace(pw_uid=os.getuid(), pw_name=ACCOUNT, pw_dir='/reserved', pw_shell='/bin/sh')
+        user = SimpleNamespace(pw_uid=1240, pw_name=ACCOUNT, pw_dir='/reserved', pw_shell='/bin/sh')
         inherited = {'XDG_SESSION_ID':'test', 'XDG_SEAT':'seat0', 'XDG_VTNR':'4',
                      'VELA_SCANOUT':'0', 'VELA_READY_WAIT':'0', 'LD_PRELOAD':'untrusted'}
-        for target in ('vela', 'plasma'):
-            normal = desktop_environment(target, user, inherited)
-            self.assertFalse(set(vela_environment(True)) & normal.keys())
-        active = desktop_environment('vela', user, dict(inherited, VELA_SCANOUT='1'), vela_sync_test=True)
-        self.assertTrue(all(active.get(key) == value for key,value in vela_environment(True).items()))
-        self.assertNotIn('LD_PRELOAD', active)
-        with self.assertRaisesRegex(BenchError, 'only be applied to Vela'):
-            desktop_environment('plasma', user, inherited, vela_sync_test=True)
+        with patch('vela_bench.pilot.os.getuid', return_value=1240), patch('vela_bench.pilot.os.geteuid', return_value=1240):
+            for target in ('vela', 'plasma'):
+                normal = desktop_environment(target, user, inherited)
+                self.assertFalse(set(vela_environment(True)) & normal.keys())
+            active = desktop_environment('vela', user, dict(inherited, VELA_SCANOUT='1'), vela_sync_test=True)
+            self.assertTrue(all(active.get(key) == value for key,value in vela_environment(True).items()))
+            self.assertNotIn('LD_PRELOAD', active)
+            with self.assertRaisesRegex(BenchError, 'only be applied to Vela'):
+                desktop_environment('plasma', user, inherited, vela_sync_test=True)
 
     def test_session_command_passes_fixed_entry_argument_and_refuses_plasma_flags(self):
         record = {'account_tag':'test', 'uid':1240, 'private_homes':[]}
