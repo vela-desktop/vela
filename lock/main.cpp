@@ -84,6 +84,9 @@ struct Screen {
     QImage backgroundBlurred;
     uint32_t blurredScale120 = 0; // blur radius depends on output scale, not only pixel dimensions
     ShmPool buffers;
+    // A buffer that couldn't be allocated: the scene is drawn again a
+    // second later, not only on the next key or clock tick.
+    QTimer allocationRetry;
 
     ~Screen()
     {
@@ -277,6 +280,16 @@ struct LockSession {
     void draw(Screen& screen);
     void redrawAll();
     void submit();
+
+    // The answer to `finished` leaves at once: cleanup() first waits for a
+    // PAM check still running, which can take seconds. A full socket
+    // (EAGAIN) is left to cleanup()'s roundtrip.
+    void flushFinishedReply() const
+    {
+        if (display) {
+            wl_display_flush(display);
+        }
+    }
     void createLockSurface(Screen& screen);
 };
 
@@ -323,10 +336,15 @@ void LockSession::draw(Screen& screen)
     screen.buffers.setShm(shm);
     // With every buffer still held by the compositor, the pool calls back on
     // the next wl_buffer.release and this draws the scene as it is then.
+    // Otherwise the allocation failed, and the retry timer draws it.
     ShmSlot* slot = screen.buffers.acquire(w, h);
     if (!slot) {
+        if (!screen.buffers.waiting()) {
+            screen.allocationRetry.start();
+        }
         return;
     }
+    screen.allocationRetry.stop();
 
     if (screen.background.size() != QSize(w, h)) {
         screen.background = wallpaperFor(w, h);
@@ -615,12 +633,14 @@ void onFinished(void* data, ext_session_lock_v1*)
         fprintf(stderr, "vela-lock: the compositor ended the lock\n");
         ext_session_lock_v1_unlock_and_destroy(session->lock);
         session->lock = nullptr;
+        session->flushFinishedReply();
         QGuiApplication::quit();
     } else {
         // The compositor didn't give us the lock (another program already has it).
         fprintf(stderr, "vela-lock: the compositor refused the lock\n");
         ext_session_lock_v1_destroy(session->lock);
         session->lock = nullptr;
+        session->flushFinishedReply();
         QGuiApplication::exit(1);
     }
 }
@@ -656,6 +676,9 @@ void onGlobal(void* data, wl_registry* registry, uint32_t name, const char* inte
         screen->output = static_cast<wl_output*>(wl_registry_bind(registry, name, &wl_output_interface, 1));
         Screen* raw = screen.get();
         raw->buffers.setAvailableHandler([raw] { raw->session->draw(*raw); });
+        raw->allocationRetry.setSingleShot(true);
+        raw->allocationRetry.setInterval(1000);
+        QObject::connect(&raw->allocationRetry, &QTimer::timeout, [raw] { raw->session->draw(*raw); });
         session->createLockSurface(*screen); // output plugged in while locked
         session->screens.push_back(std::move(screen));
     }
@@ -678,7 +701,7 @@ const wl_registry_listener registryListener { onGlobal, onGlobalRemove };
 int main(int argc, char* argv[])
 {
     vela::install_new_handler("vela-lock");
-    const bool dumpsExcluded = vela::lock::excludeSecretsFromCoreDumps();
+    vela::lock::limitCoreDumps();
 
     // Qt only for fonts and images: no Qt window.
     qputenv("QT_QPA_PLATFORM", "offscreen");
@@ -718,9 +741,9 @@ int main(int argc, char* argv[])
         fprintf(stderr, "vela-lock: the compositor doesn't offer ext-session-lock-v1\n");
         return 1;
     }
-    // The compositor has checked this connection: if the dump protections
-    // failed, dumps can now be disabled entirely. No password exists yet.
-    if (!vela::lock::enforceNoDumps(dumpsExcluded)) {
+    // The compositor has checked this connection: dumps can now be disabled
+    // entirely (lock/coredump.h). No password exists yet.
+    if (!vela::lock::makeUndumpable()) {
         return 1;
     }
 

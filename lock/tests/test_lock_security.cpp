@@ -26,9 +26,9 @@ namespace {
 
 using vela::lock::Authenticator;
 using vela::lock::CoreDumpOps;
-using vela::lock::enforceNoDumps;
-using vela::lock::excludeSecretsFromCoreDumps;
 using vela::lock::freePamResponses;
+using vela::lock::limitCoreDumps;
+using vela::lock::makeUndumpable;
 using vela::lock::pamConversation;
 using vela::lock::pamConversationWithAllocator;
 using vela::lock::SecretBuffer;
@@ -181,8 +181,8 @@ void testAuthenticatorLifecycle()
         check(pass.append("hunter2", 7), "build password");
         check(auth.start("alice", std::move(pass),
                   [&](bool ok) {
-                      // A slow callback: inFlight() must stay true until it
-                      // returns, or a shutdown() right after would drop it.
+                      // A slow callback: inFlight() is already false, and a
+                      // shutdown() meanwhile must wait for it, not drop it.
                       std::this_thread::sleep_for(std::chrono::milliseconds(20));
                       callbackOk.store(ok);
                       callbackCalls.fetch_add(1);
@@ -191,8 +191,8 @@ void testAuthenticatorLifecycle()
         while (auth.inFlight()) {
             std::this_thread::sleep_for(std::chrono::milliseconds(2));
         }
-        check(callbackCalls.load() == 1, "inFlight() stays true until the callback has run");
         auth.shutdown();
+        check(callbackCalls.load() == 1, "shutdown() after !inFlight() waits for the running callback");
         check(observedUser == "alice", "passes username by value");
         check(observedSecret == "hunter2", "passes secret to backend");
         check(callbackCalls.load() == 1 && callbackOk.load(), "invokes callback once with result");
@@ -246,11 +246,17 @@ void testAuthenticatorLifecycle()
 
         // Release the worker only once shutdown() has disabled callbacks (it
         // then joins): its late result must be dropped, whatever the timing.
-        std::thread releaser([&] {
-            const bool disabled = waitUntil([&] { return auth.shuttingDown(); });
-            check(disabled, "shutdown() disables callbacks before joining");
-            release.store(true);
-        });
+        std::thread releaser;
+        try {
+            releaser = std::thread([&] {
+                const bool disabled = waitUntil([&] { return auth.shuttingDown(); });
+                check(disabled, "shutdown() disables callbacks before joining");
+                release.store(true);
+            });
+        } catch (...) {
+            release.store(true); // or ~Authenticator joins a backend that never returns
+            throw;
+        }
         auth.shutdown();
         releaser.join();
         check(callbackCalls.load() == 0, "shutdown suppresses late completion callback");
@@ -264,20 +270,31 @@ void testAuthenticatorLifecycle()
     // 4. A throwing completion callback is contained in the worker (no
     // std::terminate), counted, and inFlight() still turns false.
     {
+        // Declared before auth: the worker may still store to them until
+        // auth is destroyed.
+        std::atomic<bool> ran { false };
+        std::atomic<int> busyInCallback { -1 };
         Authenticator auth([](const std::string&, SecretBuffer&) { return true; });
         SecretBuffer pass;
         pass.append("pw", 2);
         const bool started = auth.start("carol", std::move(pass), [](bool) { throw std::runtime_error("callback"); });
         check(started, "starts auth with a throwing callback");
         if (started) {
-            check(waitUntil([&] { return !auth.inFlight(); }), "inFlight() clears after a throwing callback");
-            check(auth.callbackFailures() == 1, "the throwing callback is counted, its result dropped");
+            check(waitUntil([&] { return auth.callbackFailures() == 1; }),
+                "the throwing callback is counted, its result dropped");
+            check(!auth.inFlight(), "inFlight() clears after a throwing callback");
             SecretBuffer again;
             again.append("pw", 2);
-            std::atomic<bool> ran { false };
-            check(auth.start("carol", std::move(again), [&](bool) { ran.store(true); }),
+            check(auth.start("carol", std::move(again),
+                      [&](bool) {
+                          busyInCallback.store(auth.inFlight() ? 1 : 0);
+                          ran.store(true);
+                      }),
                 "starts again after a throwing callback");
             check(waitUntil([&] { return ran.load(); }), "the next callback runs");
+            // The GUI accepts the next password as soon as the result
+            // arrives: start() must not still see the finished check.
+            check(busyInCallback.load() == 0, "inFlight() is already false when the callback runs");
         }
         auth.shutdown();
     }
@@ -379,7 +396,29 @@ void testShmPool()
     check(fake.destroyedBuffers == fake.createCalls && fake.unmappedCount == fake.createCalls,
         "every created buffer and mapping destroyed cleanly on teardown");
 
-    // 2. Resizes while the compositor withholds every release: at most
+    // 2. A wait that a later draw satisfies (a resize retires both busy
+    // slots and paints the latest scene) leaves no redraw pending.
+    do {
+        fake = FakeShmState {};
+        ShmPool pool(fakeShm, fakeShmOps());
+        int available = 0;
+        pool.setAvailableHandler([&] { ++available; });
+        ShmSlot* a = pool.acquire(100, 50);
+        ShmSlot* b = pool.acquire(100, 50);
+        check(a && b && pool.acquire(100, 50) == nullptr && pool.waiting(), "both slots busy: the redraw waits");
+        if (!a || !b) {
+            break;
+        }
+        ShmSlot* resized = pool.acquire(120, 50);
+        check(resized != nullptr && !pool.waiting(), "the resized draw clears the pending redraw");
+        pool.onReleased(a);
+        pool.onReleased(b);
+        check(available == 0, "releases after that draw don't redraw the same scene again");
+        pool.onReleased(resized);
+    } while (false);
+    check(fake.openFds == 0, "no leaked FDs after pool destruction");
+
+    // 3. Resizes while the compositor withholds every release: at most
     // kSlotCount + kMaxRetired buffers, then the redraw waits; a release
     // paints the latest size from the handler.
     do {
@@ -413,7 +452,7 @@ void testShmPool()
     check(fake.destroyedBuffers == fake.createCalls && fake.unmappedCount == fake.createCalls,
         "every created buffer and mapping destroyed cleanly on teardown");
 
-    // 3. Failure paths: ftruncate/mmap/buffer creation must never leak FDs or mappings.
+    // 4. Failure paths: ftruncate/mmap/buffer creation must never leak FDs or mappings.
     {
         fake = FakeShmState {};
         ShmPool pool(fakeShm, fakeShmOps());
@@ -431,6 +470,7 @@ void testShmPool()
         fake.failBuffer = true;
         check(pool.acquire(100, 50) == nullptr, "fails cleanly on wl_buffer creation error");
         check(fake.openFds == 0 && fake.unmappedCount == 1, "unmaps memory and closes memfd when createBuffer fails");
+        check(!pool.waiting(), "an allocation failure waits for no release: vela-lock retries it on a timer");
 
         // Invalid and overflowing dimensions never even call memfd_create.
         fake.failBuffer = false;
@@ -492,29 +532,25 @@ void testCoreDumps()
     gFakeDump = &fake;
     const CoreDumpOps ops = fakeCoreDumpOps();
 
-    const bool excluded = excludeSecretsFromCoreDumps(ops);
-    check(excluded && fake.written == "0" && fake.openFds == 0, "limit and empty filter both set");
-    check(enforceNoDumps(excluded, ops) && fake.undumpableCalls == 0,
-        "stays dumpable (its /proc readable) when both protections hold");
+    check(limitCoreDumps(ops) && fake.written == "0" && fake.openFds == 0, "limit and empty filter both set");
+    check(fake.undumpableCalls == 0, "stays dumpable until the compositor has checked it");
+    check(makeUndumpable(ops) && fake.undumpableCalls == 1, "non-dumpable before the lock");
 
-    // Each protection failing on its own: no dump at all instead, never a
-    // locker that carries on with only half of them.
+    // Each early protection failing on its own is reported, and closes the
+    // filter; non-dumpable still keeps the password out of dumps.
     for (int failure = 0; failure < 4; ++failure) {
         fake = {};
         fake.failLimit = failure == 0;
         fake.failOpen = failure == 1;
         fake.failWrite = failure == 2;
         fake.failClose = failure == 3;
-        const bool partial = excludeSecretsFromCoreDumps(ops);
-        check(!partial && fake.openFds == 0, "reports a failed protection and closes the filter");
-        check(enforceNoDumps(partial, ops) && fake.undumpableCalls == 1,
-            "falls back to no dumps at all when a protection fails");
+        check(!limitCoreDumps(ops) && fake.openFds == 0, "reports a failed protection and closes the filter");
+        check(makeUndumpable(ops), "non-dumpable whatever the early protections did");
     }
 
     fake = {};
-    fake.failOpen = true;
     fake.failUndumpable = true;
-    check(!enforceNoDumps(excludeSecretsFromCoreDumps(ops), ops), "refuses to lock when even the fallback fails");
+    check(limitCoreDumps(ops) && !makeUndumpable(ops), "refuses to lock when it can't become non-dumpable");
     gFakeDump = nullptr;
 }
 

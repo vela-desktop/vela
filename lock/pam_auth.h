@@ -11,8 +11,11 @@
 //   copies before freeing on error.
 // - Authenticator runs PAM on a single joinable worker thread, wipes secrets on
 //   every exit path, and guarantees no completion callback runs after
-//   shutdown(). inFlight() turns false only after the callback has run; a
-//   callback that throws is contained and its result dropped (fail closed).
+//   shutdown(). inFlight() turns false right before the callback runs, so a
+//   check the callback hands to another thread can start at once (not from
+//   the worker itself: start() joins it); shutdown() still waits for a
+//   callback that has begun. A callback that throws is contained and its
+//   result dropped (fail closed).
 
 #include "secret.h"
 
@@ -131,10 +134,13 @@ public:
                         ok = false;
                     }
                     secret.clear();
-                    // Clear inFlight only once the callback has run (or been
-                    // suppressed): a caller that sees !inFlight() and then
-                    // calls shutdown() must not lose the result.
+                    // inFlight clears before the callback, so whatever the
+                    // callback starts (the GUI accepting the next password)
+                    // finds the authenticator ready for start(). Under the
+                    // mutex: a caller that sees !inFlight() and then calls
+                    // shutdown() waits for the callback, and loses no result.
                     std::lock_guard<std::mutex> lock(m_callbackMutex);
+                    m_inFlight.store(false, std::memory_order_release);
                     if (!m_shuttingDown.load(std::memory_order_acquire) && callback) {
                         // A throwing callback must not escape the worker
                         // (std::terminate). Its result is dropped: the lock
@@ -145,7 +151,6 @@ public:
                             m_callbackFailures.fetch_add(1, std::memory_order_relaxed);
                         }
                     }
-                    m_inFlight.store(false, std::memory_order_release);
                 });
         } catch (...) {
             m_inFlight.store(false, std::memory_order_release);

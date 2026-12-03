@@ -82,8 +82,10 @@ public:
 
     // Acquires a writable buffer of `width` x `height` (XRGB8888) and marks it
     // busy until onReleased() runs. Returns nullptr on invalid/overflowing
-    // dimensions, on allocation failure, or when every buffer is busy (then
-    // waiting() is true until the next release).
+    // dimensions, on allocation failure (waiting() stays false: no release
+    // will retry it), or when every buffer is busy (then waiting() is true
+    // until the next release, or until a later acquire() succeeds: that draw
+    // already paints the latest scene).
     ShmSlot* acquire(int width, int height)
     {
         if (!m_shm || width <= 0 || height <= 0) {
@@ -103,6 +105,7 @@ public:
         for (auto& slot : m_slots) {
             if (slot && !slot->busy && slot->width == width && slot->height == height) {
                 slot->busy = true;
+                m_waiting = false; // every successful acquire clears it (the release that freed this slot already has)
                 return slot.get();
             }
         }
@@ -129,6 +132,7 @@ public:
                     return nullptr;
                 }
                 slot->busy = true;
+                m_waiting = false;
                 return slot.get();
             }
         }

@@ -5,18 +5,24 @@
 
 // Keeps the password vela-lock holds in memory out of core dumps.
 //
-// RLIMIT_CORE=0 stops dumps written to a file, but the kernel ignores it when
-// core_pattern pipes to a handler (fs/coredump.c), so an empty dump filter
-// also leaves out every anonymous and file-backed mapping: heap and stacks
-// hold the input buffer, the worker's copy and PAM's own copies, and a dump
-// keeps only registers and notes.
+// vela-lock ends up non-dumpable (PR_SET_DUMPABLE=0): with the default
+// fs.suid_dumpable=0 the kernel writes no dump at all, not even the thread
+// registers of the ELF notes, which no dump filter leaves out and which can
+// hold password bytes. Non-dumpable also keeps other processes of the user
+// from reading its memory through /proc or ptrace.
 //
-// Neither uses PR_SET_DUMPABLE=0, which would make /proc/<pid> root-owned
-// and stop the compositor from checking vela-lock's root before it offers
-// ext-session-lock-v1. If either fails, enforceNoDumps() falls back to it
-// once the compositor has decided (it decides once per connection, at the
-// first registry roundtrip); vela-lock reads no password before that. If even
-// the fallback fails, vela-lock must not lock.
+// It can't start that way: a non-dumpable /proc/<pid> belongs to root, and the
+// compositor checks vela-lock's root through it before it offers
+// ext-session-lock-v1. Vela's compositor decides once per connection, at the
+// first registry roundtrip, so makeUndumpable() runs right after that, before
+// vela-lock asks for the lock or reads a password. If it fails, vela-lock
+// must not lock.
+//
+// limitCoreDumps() runs first and covers fs.suid_dumpable=2, where a
+// non-dumpable process is still dumped (for root only): RLIMIT_CORE=0 stops
+// dumps written to a file, and an empty dump filter leaves every anonymous
+// and file-backed mapping out of dumps piped to a handler, which ignore
+// RLIMIT_CORE (fs/coredump.c).
 
 #include <fcntl.h>
 #include <sys/prctl.h>
@@ -52,11 +58,12 @@ inline CoreDumpOps systemCoreDumpOps()
     return ops;
 }
 
-// Both protections that keep /proc/<pid> readable by the compositor. Returns
-// whether both took effect.
-inline bool excludeSecretsFromCoreDumps(const CoreDumpOps& ops = systemCoreDumpOps())
+// Before connecting: the protections that keep /proc/<pid> readable by the
+// compositor. Returns whether both took effect; a failure is logged, and
+// makeUndumpable() still keeps dumps away with the default suid_dumpable.
+inline bool limitCoreDumps(const CoreDumpOps& ops = systemCoreDumpOps())
 {
-    bool limited = ops.disableCoreLimit() == 0;
+    const bool limited = ops.disableCoreLimit() == 0;
     if (!limited) {
         fprintf(stderr, "vela-lock: cannot disable core dumps: %s\n", strerror(errno));
     }
@@ -71,19 +78,14 @@ inline bool excludeSecretsFromCoreDumps(const CoreDumpOps& ops = systemCoreDumpO
     return limited && filtered;
 }
 
-// After the compositor's check: when the protections above didn't both take
-// effect, no dump at all. Returns false when the password could still reach
-// a dump, and vela-lock must then leave before it locks.
-inline bool enforceNoDumps(bool excluded, const CoreDumpOps& ops = systemCoreDumpOps())
+// After the compositor's check, before the lock. Returns false when the
+// password could still reach a dump: vela-lock must then leave.
+inline bool makeUndumpable(const CoreDumpOps& ops = systemCoreDumpOps())
 {
-    if (excluded) {
-        return true;
-    }
     if (ops.makeUndumpable() != 0) {
         fprintf(stderr, "vela-lock: cannot keep the password out of core dumps: %s\n", strerror(errno));
         return false;
     }
-    fprintf(stderr, "vela-lock: core dumps disabled entirely instead\n");
     return true;
 }
 
