@@ -336,7 +336,7 @@ table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:.5rem;bo
             raise FileExistsError(f"Report directory already exists: {directory}")
         os.rename(staging, directory)  # NOSONAR S8707: validated exclusive local report directory.
         published = True
-        parent_fd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY)
+        parent_fd = os.open(parent, os.O_RDONLY | os.O_DIRECTORY)  # NOSONAR S8707: fsync operator-selected local report parent.
         try:
             os.fsync(parent_fd)
         finally:
