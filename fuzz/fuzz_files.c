@@ -84,3 +84,8 @@ const char *vela_fuzz_config_file(const char *name, const uint8_t *data, size_t 
     }
     return path;
 }
+
+const char *vela_fuzz_config_home(void)
+{
+    return home;
+}

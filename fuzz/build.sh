@@ -2,27 +2,127 @@
 # SPDX-FileCopyrightText: 2026 Brando Giuffrida
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# Builds the libFuzzer targets straight from their sources, without the
-# project's dependencies (wlroots, Qt): what .github/workflows/fuzz.yml uses.
+# Builds the libFuzzer targets straight from their sources, without wlroots
+# (and optionally with Qt6Core/Qt6Gui for the shell parsers): what
+# .github/workflows/fuzz.yml uses.
 #   sh fuzz/build.sh [output directory]      (default: build-fuzz)
 # Then, for example: build-fuzz/vela-fuzz-config -max_total_time=60 fuzz/corpus/config
 set -eu
 root=$(CDPATH='' cd "$(dirname "$0")/.." && pwd)
 out=${1:-build-fuzz}
 cc=${CC:-clang}
+if [ -n "${CXX:-}" ]; then
+    cxx=$CXX
+else
+    case "$cc" in
+        *clang*) cxx=$(printf '%s\n' "$cc" | sed 's/clang\([^/]*\)$/clang++\1/') ;;
+        *) cxx=clang++ ;;
+    esac
+fi
 case "$out" in
     /*) ;;
     *) out=./$out ;;
 esac
 mkdir -p -- "$out"
 out=$(CDPATH='' cd -- "$out" && pwd)
-flags="-std=c17 -D_GNU_SOURCE -g -O1 -fno-omit-frame-pointer -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined"
+cflags="-std=c17 -D_GNU_SOURCE -g -O1 -fno-omit-frame-pointer -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined"
+cxxflags="-std=c++20 -fPIC -g -O1 -fno-omit-frame-pointer -fsanitize=fuzzer,address,undefined -fno-sanitize-recover=undefined"
 pure="compositor/src/config.c compositor/src/desktop_conf.c compositor/src/legacy_names.c compositor/src/path_security.c compositor/src/util.c common/alloc/alloc.c"
 cd "$root"
 # shellcheck disable=SC2086 # the flag and source lists are meant to split
-$cc $flags -Ifuzz -Icommon -Icompositor/src fuzz/fuzz_config.c fuzz/fuzz_files.c $pure -o "$out/vela-fuzz-config"
+$cc $cflags -Ifuzz -Icommon -Icompositor/src fuzz/fuzz_config.c fuzz/fuzz_files.c $pure -o "$out/vela-fuzz-config"
 # shellcheck disable=SC2086
-$cc $flags -Ifuzz -Icommon -Icompositor/src fuzz/fuzz_ini.c fuzz/fuzz_files.c $pure -o "$out/vela-fuzz-ini"
+$cc $cflags -Ifuzz -Icommon -Icompositor/src fuzz/fuzz_ini.c fuzz/fuzz_files.c $pure -o "$out/vela-fuzz-ini"
 # shellcheck disable=SC2086
-$cc $flags -Ifuzz -Icommon -Ibrightness/src fuzz/fuzz_ddc.c brightness/src/ddc.c -o "$out/vela-fuzz-ddc"
-echo "Built: $out/vela-fuzz-config $out/vela-fuzz-ini $out/vela-fuzz-ddc"
+$cc $cflags -Ifuzz -Icommon -Ibrightness/src fuzz/fuzz_ddc.c brightness/src/ddc.c -o "$out/vela-fuzz-ddc"
+# shellcheck disable=SC2086
+$cc $cflags -Ifuzz -Icommon -Icompositor/src fuzz/fuzz_command.c compositor/src/command_parse.c compositor/src/security_policy.c -lm -o "$out/vela-fuzz-command"
+# shellcheck disable=SC2086
+$cc $cflags -Ifuzz -Icommon -Icompositor/src fuzz/fuzz_icons.c fuzz/fuzz_files.c compositor/src/icon_theme.c $pure -o "$out/vela-fuzz-icons"
+built="$out/vela-fuzz-config $out/vela-fuzz-ini $out/vela-fuzz-ddc $out/vela-fuzz-command $out/vela-fuzz-icons"
+
+if command -v pkg-config >/dev/null 2>&1 && pkg-config --exists Qt6Core Qt6Gui; then
+    python3 - "$root" "$out/themetokens.h" <<'PY'
+import pathlib, re, sys
+root = pathlib.Path(sys.argv[1])
+out_path = pathlib.Path(sys.argv[2])
+tokens = []
+seen = set()
+
+def add(name, kind):
+    if name not in seen:
+        seen.add(name)
+        tokens.append((name, kind))
+
+theme_qml = (root / "common/controls/Theme.qml").read_text(encoding="utf-8")
+for line in theme_qml.splitlines():
+    if 'themed("' not in line:
+        continue
+    m = re.search(r'readonly property (color|int|real|bool|string) [A-Za-z0-9_]+: .*themed\("([A-Za-z0-9_-]+)"', line)
+    if not m:
+        raise SystemExit(f"Theme.qml: unrecognized themed() line: {line}")
+    prop, name = m.group(1), m.group(2)
+    add(name, "Color" if prop == "color" else "Variant" if prop == "string" else "Number")
+
+styles_qml = (root / "shell/qml/Styles.qml").read_text(encoding="utf-8")
+for line in styles_qml.splitlines():
+    if not re.search(r'themed\("|styles\.(size|flag)\("', line):
+        continue
+    m = re.search(r'styles\.(?:size|flag)\("([a-z0-9-]+)"', line)
+    if m:
+        add(m.group(1), "Number")
+        continue
+    m = re.search(r'readonly property color [A-Za-z0-9_]+: Theme\.themed\("([a-z0-9-]+)"', line)
+    if m:
+        add(m.group(1), "Color")
+        continue
+    m = re.search(r'readonly property real [A-Za-z0-9_]+: .*Theme\.themed\("([a-z0-9-]+)"', line)
+    if m:
+        add(m.group(1), "Number")
+        continue
+    m = re.search(r'readonly property string variant: Theme\.themed\("([a-z0-9-]+)"', line)
+    if m:
+        add(m.group(1), "Variant")
+        continue
+    raise SystemExit(f"Styles.qml: unrecognized token line: {line}")
+
+for name, kind in [
+    ("taskbar-variant", "Variant"),
+    ("taskbar-margin", "Number"),
+    ("taskbar-radius", "Number"),
+    ("taskbar-fit", "Number"),
+    ("taskbar-edge", "Number"),
+]:
+    add(name, kind)
+
+body = "".join(f'    {{ "{name}", TokenKind::{kind} }},\n' for name, kind in tokens)
+out_path.write_text(
+    "// Generated by fuzz/build.sh from Theme.qml and Styles.qml.\n"
+    "#pragma once\n"
+    "namespace vela::themes {\n"
+    "enum class TokenKind { Color, Number, Variant };\n"
+    "struct Token { const char* name; TokenKind kind; };\n"
+    f"inline constexpr Token tokens[] = {{\n{body}}};\n"
+    "} // namespace vela::themes\n",
+    encoding="utf-8",
+)
+PY
+    qt_core_cflags=$(pkg-config --cflags Qt6Core)
+    qt_core_libs=$(pkg-config --libs Qt6Core)
+    qt_gui_cflags=$(pkg-config --cflags Qt6Core Qt6Gui)
+    qt_gui_libs=$(pkg-config --libs Qt6Core Qt6Gui)
+    # shellcheck disable=SC2086
+    $cxx $cxxflags -Ifuzz -Ishell/src $qt_gui_cflags fuzz/fuzz_notifications.cpp shell/src/notification_parse.cpp $qt_gui_libs -o "$out/vela-fuzz-notifications"
+    # shellcheck disable=SC2086
+    $cxx $cxxflags -Ifuzz -Ishell/src "-I$out" $qt_gui_cflags fuzz/fuzz_themefile.cpp $qt_gui_libs -o "$out/vela-fuzz-themefile"
+    # shellcheck disable=SC2086
+    $cxx $cxxflags -Ifuzz -Ishell/src $qt_core_cflags fuzz/fuzz_calculator.cpp shell/src/calculator.cpp $qt_core_libs -o "$out/vela-fuzz-calculator"
+    built="$built $out/vela-fuzz-notifications $out/vela-fuzz-themefile $out/vela-fuzz-calculator"
+elif [ "${VELA_FUZZ_REQUIRE_QT:-0}" = "1" ]; then
+    echo "fuzz/build.sh: Qt6Core/Qt6Gui not found via pkg-config (install qt6-base-dev)" >&2
+    exit 1
+else
+    echo "Note: skipping Qt fuzz targets (notifications, themefile, calculator); Qt6Core/Qt6Gui not found via pkg-config" >&2
+fi
+
+echo "Built: $built"

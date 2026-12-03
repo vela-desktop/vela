@@ -1,0 +1,1 @@
+<b>Bold</b> <i>Italic</i> <u>Underline</u><br/>Visit <a href="https://example.com/?a=1&amp;b=2">docs</a> or <a href='mailto:user@example.com'>mail</a> &amp; &#x1F4EC;

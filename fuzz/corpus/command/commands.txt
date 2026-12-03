@@ -1,0 +1,39 @@
+watch brightness
+brightness-live on
+modifiers
+workspaces
+window-rects
+state
+scanout-policy
+brightness
+lock-state
+caffeine status
+accessibility
+caffeine-set on 30
+caffeine toggle
+mica #112233 #aabbcc
+theme dark light #3584e4
+blur-look * 1.2 0.8 0.15 1
+blur-look vela-taskbar -1 -1 -1 0
+brightness eDP-1 0.75
+brightness-probe DP-1
+workspace switch 1
+workspace new switch
+workspace rename 2 Main Desktop
+workspace move 2 0
+workspace close 2
+night-light toggle
+color-filter on
+magnifier off
+sticky-keys toggle
+switcher-pick 1
+window active snap 0 0 6 12 quiet top-1
+window top-1 move-to 2
+window active maximize
+end-task org.example.App
+reload-config
+test-output add 1920 1080
+test-power off
+test-title-line-box on
+lock
+logout

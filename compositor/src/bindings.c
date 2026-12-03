@@ -4,6 +4,7 @@
 #include "bindings.h"
 
 #include "a11y.h"
+#include "command_parse.h"
 #include "focus.h"
 #include "input.h"
 #include "interact.h"
@@ -191,21 +192,19 @@ void vela_window_menu_show(struct vela_server *server, struct vela_view *view, d
     vela_shell_send(server, line);
 }
 
-static bool starts_with(const char *text, const char *prefix)
+void vela_window_action(
+    struct vela_server *server, struct vela_view *view, const struct vela_window_action_args *action)
 {
-    return strncmp(text, prefix, strlen(prefix)) == 0;
-}
-
-void vela_window_action(struct vela_server *server, struct vela_view *view, const char *action)
-{
-    if (strcmp(action, "activate") == 0) {
+    switch (action->kind) {
+    case VELA_WINDOW_ACTION_ACTIVATE:
         // From Task View: bring to front (on its desktop).
         if (view->minimized) {
             vela_view_set_minimized(view, false);
         } else {
             vela_focus_view(server, view);
         }
-    } else if (strcmp(action, "restore") == 0) {
+        break;
+    case VELA_WINDOW_ACTION_RESTORE:
         if (view->minimized) {
             vela_view_set_minimized(view, false);
             vela_focus_view(server, view);
@@ -214,55 +213,57 @@ void vela_window_action(struct vela_server *server, struct vela_view *view, cons
         } else if (!vela_snap_is_none(view->snap)) {
             vela_view_set_snap(view, vela_snap_none, NULL, true);
         }
-    } else if (strcmp(action, "minimize") == 0) {
-        vela_view_set_minimized(view, true);
-    } else if (strcmp(action, "maximize") == 0) {
-        vela_view_set_maximized(view, true, true);
-    } else if (strcmp(action, "close") == 0) {
-        vela_view_close(view);
-    } else if (strcmp(action, "move") == 0) {
-        vela_interact_begin_keyboard(server, view, VELA_CURSOR_MOVE);
-    } else if (strcmp(action, "resize") == 0) {
-        vela_interact_begin_keyboard(server, view, VELA_CURSOR_RESIZE);
-    } else if (strcmp(action, "snap-left") == 0 || strcmp(action, "snap-right") == 0) {
+        break;
+    case VELA_WINDOW_ACTION_MINIMIZE: vela_view_set_minimized(view, true); break;
+    case VELA_WINDOW_ACTION_MAXIMIZE: vela_view_set_maximized(view, true, true); break;
+    case VELA_WINDOW_ACTION_CLOSE: vela_view_close(view); break;
+    case VELA_WINDOW_ACTION_MOVE: vela_interact_begin_keyboard(server, view, VELA_CURSOR_MOVE); break;
+    case VELA_WINDOW_ACTION_RESIZE: vela_interact_begin_keyboard(server, view, VELA_CURSOR_RESIZE); break;
+    case VELA_WINDOW_ACTION_SNAP_LEFT:
+    case VELA_WINDOW_ACTION_SNAP_RIGHT:
         // From Task View: "Snap left/right".
         vela_focus_view(server, view);
-        vela_view_set_snap(view, strcmp(action, "snap-left") == 0 ? vela_snap_left : vela_snap_right, NULL, true);
-    } else if (starts_with(action, "snap ")) {
+        vela_view_set_snap(
+            view, action->kind == VELA_WINDOW_ACTION_SNAP_LEFT ? vela_snap_left : vela_snap_right, NULL, true);
+        break;
+    case VELA_WINDOW_ACTION_SNAP: {
         // From snap layouts and Snap Assist: "snap x0 y0 x1 y1 [quiet
         // [window]]", in twelfths. From Snap Assist also the window it goes
         // next to: together they form a snap group.
-        struct vela_snap tile = vela_snap_none;
-        char quiet[8] = "";
-        char origin[128] = "";
-        int n = sscanf(action + 5, "%d %d %d %d %7s %127s", &tile.x0, &tile.y0, &tile.x1, &tile.y1, quiet, origin);
-        if (n >= 4 && vela_snap_valid(tile)) {
+        const struct vela_snap tile = { action->snap_x0, action->snap_y0, action->snap_x1, action->snap_y1 };
+        if (vela_snap_valid(tile)) {
             if (view->minimized) {
                 vela_view_set_minimized(view, false);
             }
             vela_focus_view(server, view);
             vela_view_set_snap(view, tile, NULL, true);
-            if (strcmp(quiet, "quiet") != 0) {
+            if (!action->quiet) {
                 vela_snap_offer_assist(server, view);
-            } else if (n >= 6) {
+            } else if (action->has_origin) {
                 struct vela_view *other;
                 wl_list_for_each (other, &server->views, link) {
-                    if (other->ext_handle && strcmp(origin, other->ext_handle->identifier) == 0) {
+                    if (other->ext_handle && strcmp(action->origin, other->ext_handle->identifier) == 0) {
                         vela_snap_join_group(server, view, other);
                     }
                 }
             }
         }
-    } else if (strcmp(action, "activate-group") == 0) {
+        break;
+    }
+    case VELA_WINDOW_ACTION_ACTIVATE_GROUP:
         // The snap group from the taskbar: all its windows to the front.
         vela_snap_activate_group(server, view);
-    } else if (starts_with(action, "move-to ")) {
-        vela_workspaces_move_view(server, view, atoi(action + 8));
-    } else if (strcmp(action, "move-to-new") == 0) {
-        vela_workspaces_move_view(server, view, vela_workspaces_add(server));
-    } else if (strcmp(action, "sticky") == 0 || strcmp(action, "unsticky") == 0) {
-        vela_workspaces_set_sticky(server, view, strcmp(action, "sticky") == 0);
-    } else if (strcmp(action, "app-sticky") == 0 || strcmp(action, "app-unsticky") == 0) {
-        vela_workspaces_set_app_sticky(server, vela_view_app_id(view), strcmp(action, "app-sticky") == 0);
+        break;
+    case VELA_WINDOW_ACTION_MOVE_TO: vela_workspaces_move_view(server, view, action->workspace); break;
+    case VELA_WINDOW_ACTION_MOVE_TO_NEW: vela_workspaces_move_view(server, view, vela_workspaces_add(server)); break;
+    case VELA_WINDOW_ACTION_STICKY:
+    case VELA_WINDOW_ACTION_UNSTICKY:
+        vela_workspaces_set_sticky(server, view, action->kind == VELA_WINDOW_ACTION_STICKY);
+        break;
+    case VELA_WINDOW_ACTION_APP_STICKY:
+    case VELA_WINDOW_ACTION_APP_UNSTICKY:
+        vela_workspaces_set_app_sticky(server, vela_view_app_id(view), action->kind == VELA_WINDOW_ACTION_APP_STICKY);
+        break;
+    case VELA_WINDOW_ACTION_UNKNOWN: break;
     }
 }

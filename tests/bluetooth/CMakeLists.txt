@@ -51,7 +51,8 @@ target_include_directories(vela-bluetooth-shell-test PRIVATE ${PROJECT_SOURCE_DI
 target_compile_options(vela-bluetooth-shell-test PRIVATE -Wall -Wextra)
 target_compile_definitions(vela-bluetooth-shell-test PRIVATE
     VELA_BLUETOOTH_DAEMON="$<TARGET_FILE:vela-bluetooth-testing>")
-target_link_libraries(vela-bluetooth-shell-test PRIVATE vela-bluetooth-client Qt6::DBus Qt6::Quick Qt6::Test)
+target_link_libraries(vela-bluetooth-shell-test PRIVATE vela-notification-parse vela-bluetooth-client
+    Qt6::DBus Qt6::Quick Qt6::Test)
 add_dependencies(vela-bluetooth-shell-test vela-bluetooth-testing)
 add_test(NAME bluetooth-shell COMMAND vela-bluetooth-shell-test)
 set_tests_properties(bluetooth-shell PROPERTIES TIMEOUT 120)

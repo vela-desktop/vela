@@ -99,12 +99,17 @@ static bool create_instance(struct vela_vulkan *vk)
         }
     }
 
+#if !defined(VELA_VERSION_MAJOR) || !defined(VELA_VERSION_MINOR) || !defined(VELA_VERSION_PATCH)
+#error "VELA_VERSION_MAJOR, VELA_VERSION_MINOR, and VELA_VERSION_PATCH must be defined"
+#endif
+
+    const uint32_t vela_version = VK_MAKE_API_VERSION(0, VELA_VERSION_MAJOR, VELA_VERSION_MINOR, VELA_VERSION_PATCH);
     const VkApplicationInfo app = {
         .sType = VK_STRUCTURE_TYPE_APPLICATION_INFO,
         .pApplicationName = "vela-compositor",
-        .applicationVersion = VK_MAKE_VERSION(0, 1, 0),
+        .applicationVersion = vela_version,
         .pEngineName = "vela",
-        .engineVersion = VK_MAKE_VERSION(0, 1, 0),
+        .engineVersion = vela_version,
         .apiVersion = VK_API_VERSION_1_4,
     };
     const VkInstanceCreateInfo info = {
