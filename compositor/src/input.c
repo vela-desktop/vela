@@ -23,6 +23,7 @@
 #include "shell.h"
 #include "custom.h"
 #include "super_numbers.h"
+#include "test_input.h"
 #include "touch.h"
 #include "util.h"
 
@@ -498,6 +499,12 @@ static void add_device(struct vela_input *input, struct wlr_input_device *device
     default:
         break;
     }
+    vela_input_update_capabilities(input);
+}
+
+void vela_input_add_test_device(struct vela_input *input, struct wlr_input_device *device, bool builtin)
+{
+    vela_touch_add_device(input->touch, device, builtin);
     vela_input_update_capabilities(input);
 }
 
@@ -1149,8 +1156,11 @@ void vela_input_destroy(struct vela_input *input)
     // wlroots checks that no listener stays attached to the objects it
     // destroys: keyboards, mice, touchscreens and pens are detached here,
     // before the backend.
+    // Touch first: the test devices then go without reaching it, as the
+    // interaction it would call is already gone.
     vela_touch_destroy(input->touch);
     input->touch = NULL;
+    vela_test_input_destroy(input->server);
     struct vela_keyboard *keyboard, *next_keyboard;
     wl_list_for_each_safe (keyboard, next_keyboard, &input->keyboards, link) {
         vela_keyboard_destroy(keyboard);

@@ -197,6 +197,7 @@ add_library(vela-compositor-objects OBJECT
     src/supervisor.c
     src/supervisor_children.c
     src/switcher.c
+    src/test_input.c
     src/text.c
     src/touch.c
     src/updates.c
