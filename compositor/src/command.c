@@ -141,8 +141,13 @@ static void state_json(struct vela_server *server, struct vela_buffer *json)
     const char *t = "true";
     const char *f = "false";
     struct vela_view *focused = vela_views_focused(server);
-    vela_buffer_appendf(json, "{\"locked\":%s,\"workspace\":%d,\"workspaces\":%d,\"focused\":",
-        server->locked ? t : f, server->workspaces->current, server->workspaces->count);
+    // The cursor hidden by a touch, and the seat advertising touch
+    // (docs/touch.md §5.1, §5.7).
+    vela_buffer_appendf(json,
+        "{\"locked\":%s,\"cursorHidden\":%s,\"touch\":%s,\"workspace\":%d,\"workspaces\":%d,\"focused\":",
+        server->locked ? t : f, server->input->cursor_hidden ? t : f,
+        (server->seat->capabilities & WL_SEAT_CAPABILITY_TOUCH) ? t : f, server->workspaces->current,
+        server->workspaces->count);
     struct vela_readback_stats readbacks = vela_renderer_readback_stats(server->renderer);
     // The private state socket exposes retention and terminal counts so GPU
     // lifecycle tests can prove they cancelled real in-flight work.

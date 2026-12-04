@@ -40,7 +40,14 @@ struct vela_interaction {
     struct {
         struct vela_view *view;
         uint32_t time_msec;
+        double x, y; // where, for a double tap (docs/touch.md §5.5)
     } last_title_click, last_icon_click;
+    // The press or release being handled comes from a finger (touch.c): the
+    // wider resize band, and double taps with their own time and distance
+    // (docs/touch.md §5.5).
+    bool touch;
+    uint32_t touch_double_tap_ms;
+    double touch_tolerance;
     // The title pressed: the drag starts only if the mouse really moves.
     struct {
         struct vela_view *view;
@@ -84,6 +91,14 @@ void vela_interact_cancel_keyboard(struct vela_server *server);
 void vela_interact_cancel_for_lock(struct vela_server *server);
 // Refresh the lock-surface pointer focus without synthesizing mouse movement.
 void vela_interact_retarget_lock_pointer(struct vela_server *server);
+
+// What a finger at (lx, ly) would touch is Vela's own: a title bar, or a
+// window's resize band, wider for touch (docs/touch.md §5.3, §5.5).
+bool vela_interact_touch_owned(struct vela_server *server, double lx, double ly);
+// A press is abandoned without a release (docs/touch.md, invariant 4): the
+// app's surface is left, its buttons are released for nobody, and a move or
+// resize in progress stops where it is.
+void vela_interact_abandon_press(struct vela_server *server, uint32_t time_msec);
 
 // The window goes away: forget it.
 void vela_interact_forget(struct vela_server *server, struct vela_view *view);

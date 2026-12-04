@@ -35,6 +35,7 @@
 #include "text.h"
 #include "icons.h"
 #include "incident.h"
+#include "touch.h"
 #include "util.h"
 #include "view.h"
 #include "workspace.h"
@@ -657,6 +658,7 @@ void vela_server_animate(struct vela_server *server, int64_t present_ns)
     running |= vela_snapshots_tick(server, now_ms, wall_ms);
     running |= vela_snap_tick_preview(server, now_ms);
     running |= vela_workspaces_tick(server, now_ms, wall_ms);
+    running |= vela_touch_tick(server->input ? server->input->touch : NULL, now_ms);
     // Publish the geometry this frame actually shows, including the last
     // opening frame. Once an animation retires there may be no later frame
     // to correct Xwayland's old position.
