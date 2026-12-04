@@ -23,6 +23,7 @@
 #include "shell.h"
 #include "custom.h"
 #include "super_numbers.h"
+#include "touch.h"
 #include "util.h"
 
 #include <math.h>
@@ -54,6 +55,9 @@
 #include <libinput.h>
 #include <wlr/backend/libinput.h>
 #include <wlr/types/wlr_switch.h>
+#ifdef VELA_HAVE_UDEV
+#include <libudev.h>
+#endif
 #ifdef VELA_HAVE_LOGIND
 #include <systemd/sd-bus.h>
 #endif
@@ -321,6 +325,7 @@ void vela_input_reload(struct vela_input *input)
         wlr_seat_set_keyboard(seat, seat->keyboard_state.keyboard); // the new layout to the apps
     }
     load_pointer_settings(input);
+    vela_touch_reload(input->touch);
 }
 
 bool vela_input_has_touchpad(const struct vela_input *input)
@@ -438,6 +443,42 @@ static void add_lid_switch(struct vela_input *input, struct wlr_input_device *de
 }
 #endif
 
+// udev marks the device as built in (docs/touch.md §5.2): systemd sets
+// ID_INTEGRATION=internal for I²C, SPI and platform devices and for USB
+// devices on a fixed port. The bus alone doesn't tell: many built-in
+// touchscreens are USB.
+static bool device_builtin(struct wlr_input_device *device)
+{
+#if WLR_HAS_LIBINPUT_BACKEND && defined(VELA_HAVE_UDEV)
+    if (!wlr_input_device_is_libinput(device)) {
+        return false;
+    }
+    struct udev_device *udev = libinput_device_get_udev_device(wlr_libinput_get_device_handle(device));
+    if (!udev) {
+        return false;
+    }
+    const char *integration = udev_device_get_property_value(udev, "ID_INTEGRATION");
+    bool builtin = integration && strcmp(integration, "internal") == 0;
+    udev_device_unref(udev);
+    return builtin;
+#else
+    (void)device;
+    return false;
+#endif
+}
+
+void vela_input_update_capabilities(struct vela_input *input)
+{
+    uint32_t caps = WL_SEAT_CAPABILITY_POINTER;
+    if (!wl_list_empty(&input->keyboards)) {
+        caps |= WL_SEAT_CAPABILITY_KEYBOARD;
+    }
+    if (vela_touch_has_touchscreen(input->touch)) {
+        caps |= WL_SEAT_CAPABILITY_TOUCH;
+    }
+    wlr_seat_set_capabilities(input->server->seat, caps);
+}
+
 static void add_device(struct vela_input *input, struct wlr_input_device *device)
 {
     struct vela_server *server = input->server;
@@ -449,17 +490,15 @@ static void add_device(struct vela_input *input, struct wlr_input_device *device
         add_pointer(input, device);
         wlr_cursor_attach_input_device(server->cursor, device);
         break;
+    case WLR_INPUT_DEVICE_TOUCH:
+    case WLR_INPUT_DEVICE_TABLET: vela_touch_add_device(input->touch, device, device_builtin(device)); break;
 #if WLR_HAS_LIBINPUT_BACKEND
     case WLR_INPUT_DEVICE_SWITCH: add_lid_switch(input, device); break;
 #endif
     default:
         break;
     }
-    uint32_t caps = WL_SEAT_CAPABILITY_POINTER;
-    if (!wl_list_empty(&input->keyboards)) {
-        caps |= WL_SEAT_CAPABILITY_KEYBOARD;
-    }
-    wlr_seat_set_capabilities(server->seat, caps);
+    vela_input_update_capabilities(input);
 }
 
 static void handle_new_input(struct wl_listener *listener, void *data)
@@ -596,6 +635,12 @@ static void handle_motion(struct wl_listener *listener, void *data)
     struct vela_server *server = input->server;
     struct wlr_pointer_motion_event *event = data;
     vela_lock_note_activity(server->lock);
+    // A finger or the pen holds the pointer: their drag goes on (docs/touch.md
+    // §5.3).
+    if (!vela_touch_admit_mouse_motion(input->touch)) {
+        return;
+    }
+    vela_input_show_cursor(input);
     // Raw motion goes to games even if the cursor doesn't move. The
     // accelerated motion is in the focused surface's coordinates, like
     // wl_pointer's: X11 pixels for an X11 window.
@@ -619,6 +664,10 @@ static void handle_motion_absolute(struct wl_listener *listener, void *data)
     struct vela_server *server = input->server;
     struct wlr_pointer_motion_absolute_event *event = data;
     vela_lock_note_activity(server->lock);
+    if (!vela_touch_admit_mouse_motion(input->touch)) {
+        return;
+    }
+    vela_input_show_cursor(input);
     double x = event->x;
     double y = event->y;
     // Nested: the backend divides by the buffer pixels, which with a host at a
@@ -647,7 +696,15 @@ static void handle_motion_absolute(struct wl_listener *listener, void *data)
 static void handle_button(struct wl_listener *listener, void *data)
 {
     struct vela_input *input = wl_container_of(listener, input, button);
-    vela_interact_button(input->server, data);
+    struct wlr_pointer_button_event *event = data;
+    // The pointer's owner (docs/touch.md, invariant 3): a button pressed
+    // while a finger or the pen holds the pointer is ignored, and so is its
+    // release.
+    if (!vela_touch_admit_mouse_button(input->touch, event->button, event->state == WL_POINTER_BUTTON_STATE_PRESSED)) {
+        vela_lock_note_activity(input->server->lock);
+        return;
+    }
+    vela_interact_button(input->server, event);
 }
 
 static void handle_axis(struct wl_listener *listener, void *data)
@@ -813,8 +870,8 @@ static void handle_request_set_primary_selection(struct wl_listener *listener, v
     wlr_seat_set_primary_selection(input->server->seat, event->source, event->serial);
 }
 
-// Dragging between apps: accepted only from whoever really holds the button on
-// its own surface (the click's serial).
+// Dragging between apps: accepted only from whoever really holds the button,
+// or the finger, on its own surface (the press's serial).
 static void handle_request_start_drag(struct wl_listener *listener, void *data)
 {
     struct vela_input *input = wl_container_of(listener, input, request_start_drag);
@@ -822,10 +879,18 @@ static void handle_request_start_drag(struct wl_listener *listener, void *data)
     struct wlr_seat *seat = input->server->seat;
     // Reject delayed client requests once the session is locked, even if
     // their pre-lock pointer serial is still considered valid by wlroots.
-    if (!input->server->locked
-        && wlr_seat_validate_pointer_grab_serial(seat, event->origin, event->serial)) {
+    struct wlr_touch_point *point = NULL;
+    if (input->server->locked) {
+        // Refused below.
+    } else if (wlr_seat_validate_pointer_grab_serial(seat, event->origin, event->serial)) {
         wlr_seat_start_pointer_drag(seat, event->drag, event->serial);
-    } else if (event->drag->source) {
+        return;
+    } else if (wlr_seat_validate_touch_grab_serial(seat, event->origin, event->serial, &point)) {
+        // Started by a finger on a wl_touch app (docs/touch.md §5.3).
+        wlr_seat_start_touch_drag(seat, event->drag, event->serial, point);
+        return;
+    }
+    if (event->drag->source) {
         wlr_data_source_destroy(event->drag->source);
     }
 }
@@ -871,6 +936,14 @@ void vela_input_update_drag_icon(struct vela_input *input)
     if (icon) {
         struct wlr_cursor *cursor = input->server->cursor;
         vela_node_set_position(&icon->tree->node, cursor->x + icon->dx, cursor->y + icon->dy);
+    }
+}
+
+void vela_input_update_drag_icon_at(struct vela_input *input, double lx, double ly)
+{
+    struct vela_drag_icon *icon = input->drag_icon;
+    if (icon) {
+        vela_node_set_position(&icon->tree->node, lx + icon->dx, ly + icon->dy);
     }
 }
 
@@ -999,6 +1072,7 @@ struct vela_input *vela_input_create(struct vela_server *server)
     wl_list_init(&input->lid_switches);
     wl_list_init(&input->keyboards);
     input->wheel_factor = 1.0;
+    input->touch = vela_touch_create(server);
     input->three_fingers = VELA_SWIPE_APP;
     input->four_fingers = VELA_SWIPE_DESKTOP;
     struct wl_display *display = server->display;
@@ -1073,7 +1147,10 @@ void vela_input_destroy(struct vela_input *input)
     input->custom = NULL;
     input->custom_count = 0;
     // wlroots checks that no listener stays attached to the objects it
-    // destroys: keyboards and mice are detached here, before the backend.
+    // destroys: keyboards, mice, touchscreens and pens are detached here,
+    // before the backend.
+    vela_touch_destroy(input->touch);
+    input->touch = NULL;
     struct vela_keyboard *keyboard, *next_keyboard;
     wl_list_for_each_safe (keyboard, next_keyboard, &input->keyboards, link) {
         vela_keyboard_destroy(keyboard);
@@ -1139,13 +1216,48 @@ void vela_input_destroy(struct vela_input *input)
 void vela_input_set_cursor_name(struct vela_server *server, const char *name)
 {
     server->input->cursor_name = name;
-    wlr_cursor_set_xcursor(server->cursor, server->cursor_manager, name);
+    if (!server->input->cursor_hidden) {
+        wlr_cursor_set_xcursor(server->cursor, server->cursor_manager, name);
+    }
 }
 
 void vela_input_set_cursor_surface(struct vela_server *server, struct wlr_surface *surface, int32_t x, int32_t y)
 {
     server->input->cursor_name = NULL;
-    wlr_cursor_set_surface(server->cursor, surface, x, y);
+    // While hidden, the app's image is asked for again when the cursor shows
+    // (vela_input_show_cursor()).
+    if (!server->input->cursor_hidden) {
+        wlr_cursor_set_surface(server->cursor, surface, x, y);
+    }
+}
+
+void vela_input_hide_cursor(struct vela_input *input)
+{
+    if (!input->cursor_hidden) {
+        input->cursor_hidden = true;
+        wlr_cursor_unset_image(input->server->cursor);
+    }
+}
+
+void vela_input_show_cursor(struct vela_input *input)
+{
+    if (!input->cursor_hidden) {
+        return;
+    }
+    input->cursor_hidden = false;
+    struct vela_server *server = input->server;
+    if (input->cursor_name) {
+        wlr_cursor_set_xcursor(server->cursor, server->cursor_manager, input->cursor_name);
+        return;
+    }
+    // An app's image: the app sets it when the pointer enters its surface.
+    // Only a pointer at rest is sent in again: a held button keeps its
+    // surface, and its image shows at the next enter.
+    if (server->seat->pointer_state.button_count == 0 && !server->seat->drag) {
+        wlr_seat_pointer_clear_focus(server->seat);
+        vela_interact_motion(server, (uint32_t)(vela_now_ns() / VELA_NS_PER_MS));
+        wlr_seat_pointer_notify_frame(server->seat);
+    }
 }
 
 void vela_input_reload_cursor(struct vela_input *input)
@@ -1157,7 +1269,7 @@ void vela_input_reload_cursor(struct vela_input *input)
     // only while it shows one of its cursors: that cursor again, from the new
     // theme, before the old one goes. An app's surface, or a hidden pointer,
     // holds none and stays as it is.
-    if (input->cursor_name) {
+    if (input->cursor_name && !input->cursor_hidden) {
         wlr_cursor_set_xcursor(server->cursor, server->cursor_manager, input->cursor_name);
     }
     vela_xwayland_reload_cursor(server); // X11 windows' default cursor, X11 apps' theme and size
