@@ -27,8 +27,14 @@ struct Config {
     {
         config.capacity = (int)lines.size();
         config.entries = (vela_config_entry *)calloc(lines.size() + 1, sizeof(vela_config_entry));
+        if (!config.entries) {
+            abort();
+        }
         for (const auto &[key, value] : lines) {
             char *block = (char *)malloc(key.size() + value.size() + 2);
+            if (!block) {
+                abort();
+            }
             memcpy(block, key.c_str(), key.size() + 1);
             memcpy(block + key.size() + 1, value.c_str(), value.size() + 1);
             config.entries[config.count].key = block;
