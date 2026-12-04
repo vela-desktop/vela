@@ -49,6 +49,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <wlr/backend.h>
+#include <wlr/backend/headless.h>
 #include <wlr/backend/multi.h>
 #include <wlr/backend/wayland.h>
 #include <wlr/config.h>
@@ -112,7 +113,12 @@ static void find_windowed(struct wlr_backend *child, void *data)
 static void handle_new_output(struct wl_listener *listener, void *data)
 {
     struct vela_server *server = wl_container_of(listener, server, new_output);
-    vela_output_create(server, data);
+    struct wlr_output *wlr = data;
+    if (server->test_output_name[0] && wlr_output_is_headless(wlr)) {
+        wlr_output_set_name(wlr, server->test_output_name); // before its global exists
+        server->test_output_name[0] = '\0';
+    }
+    vela_output_create(server, wlr);
 }
 
 static void rebase_pointer(void *data)

@@ -3,6 +3,7 @@
 
 #include "command.h"
 #include "command_parse.h"
+#include "test_input.h"
 
 #include "alloc/alloc.h"
 #include "a11y.h"
@@ -361,6 +362,18 @@ static bool answer(struct client *client, const char *line, const struct vela_co
         vela_buffer_append(&reply, json);
         break;
     }
+    case VELA_CMD_TEST_INPUT:
+        // test-touch, test-pen: answered once handled, so that a test's events
+        // arrive in the order it sends them (docs/touch.md §10).
+        if (!vela_commands_test_mode(server)) {
+            wlr_log(WLR_ERROR, "Refused a test-only command: start a headless compositor with VELA_TEST_COMMANDS=1");
+            vela_buffer_append(&reply, "{\"ok\":false,\"error\":\"test commands are off\"}");
+        } else if (!command->valid) {
+            vela_buffer_append(&reply, "{\"ok\":false,\"error\":\"invalid arguments\"}");
+        } else {
+            vela_test_input_command(server, &command->data.test_input, &reply);
+        }
+        break;
     default: return false;
     }
     vela_buffer_append(&reply, "\n");

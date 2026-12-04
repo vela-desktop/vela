@@ -177,6 +177,9 @@ struct vela_input {
 // Creates the seat, cursor and input protocols. VELA_DEBUG_INPUT=1 enables
 // virtual mice and keyboards (for tests: they let any program fake input).
 struct vela_input *vela_input_create(struct vela_server *server);
+// A device that appeared outside the backend (a test touchscreen or pen,
+// test_input.c). `builtin`: it stands for a built-in device.
+void vela_input_add_test_device(struct vela_input *input, struct wlr_input_device *device, bool builtin);
 // Before destroying cursor, backend and display.
 void vela_input_destroy(struct vela_input *input);
 

@@ -6,9 +6,11 @@ comes before the code. It lists where Vela is today, the decisions already
 taken, the invariants the code must keep, and the changes in the order they are
 made, with how each is verified.
 
-> **Status:** Proposed. **Checked:** 3 December 2026, `8a35b577`.
+> **Status:** Step 1 implemented in this pull request, with its tests.
+> **Checked:** 3 December 2026, `8a35b577`.
 >
-> **Remaining:** everything; step 1 is in progress in this pull request
+> **Remaining:** step 1's checks on real hardware (the Android tablet and the
+> 2-in-1 of §10) and its timings on real apps; steps 2 and 3
 > ([§11](#11-steps)). The open questions are in [§12](#12-open-questions).
 
 There is no reference machine with a touchscreen. Every behavior that can be
@@ -240,7 +242,12 @@ logic is not duplicated:
 Native touch is not on this table: it does not use the pointer.
 
 **Drag and drop** started by touch is accepted: `wlr_seat` validates touch
-serials, and the drag icon follows the finger.
+serials, and the drag icon follows the finger. A drag that a finger started
+on a `wl_touch` app offers the drop only to apps that bound `wl_touch`
+themselves: `wlr_seat` gives a touch point's focus to no other client. Every
+toolkit binds it when the seat has touch (Qt, GTK, Chromium, Firefox and
+Xwayland), so in practice this rules out only test clients. A drag from an
+app on the emulated pointer is a pointer drag and reaches every app.
 
 ### 5.4 The pen as a mouse
 
