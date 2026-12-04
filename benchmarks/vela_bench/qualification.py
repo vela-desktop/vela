@@ -17,11 +17,19 @@ from .desktop_pixels import evidence
 from .session_profile import LEGACY_POLICY, POLICY as PROFILE_POLICY, autostart_inventory
 
 
-def calibration_evidence(directory, target, *, expected_mode=None):
+def evidence_name(name, files):
+    if files is not None and name not in files:
+        raise BenchError(f"Evidence file is absent from the export manifest: {name}")
+    return name
+
+
+def calibration_evidence(directory, target, *, expected_mode=None, evidence_files=None):
     samples = {}
     expected_backend = "ext-image-copy-capture-v1" if target == "vela" else "kwin-screenshot2-v1"
     for name, count, delay in (("input", 20, 0), ("input-capture", 20, 0), ("input-delay", 5, 40)):
         prefix = directory / f"{target}-{name}"
+        for suffix in (".json", ".jsonl", ".injections.json"):
+            evidence_name(prefix.with_suffix(suffix).name, evidence_files)
         saved = read_json(prefix.with_suffix(".json"))
         if not isinstance(saved, dict):
             raise BenchError(f"Invalid calibration summary: {prefix.with_suffix('.json').name}")
@@ -60,6 +68,7 @@ def calibration_evidence(directory, target, *, expected_mode=None):
                 if row.get("backend") != expected_backend:
                     raise BenchError("Capture frame backend mismatch")
                 expected = f"{target}-capture-{index:02d}.png"
+                evidence_name(expected, evidence_files)
                 if row.get("image_file") != expected or image_hash(directory / expected) != row.get("image_sha256"):
                     raise BenchError("Capture image identity changed")
                 pixels = evidence(directory / expected)
@@ -101,21 +110,21 @@ def calibration_evidence(directory, target, *, expected_mode=None):
     return samples
 
 
-def audit_pilot(directory, target, fault=None):
+def audit_pilot(directory, target, fault=None, *, evidence_files=None):
     if fault not in (None, "crash", "hang"):
         raise BenchError("Invalid qualification fault category")
     directory = Path(directory)
     checks = {}
     details = {}
     try:
-        state = read_json(directory / "state.json")
+        state = read_json(directory / evidence_name("state.json", evidence_files))
         if not isinstance(state, dict):
             raise BenchError("Invalid pilot state.json")
         restore_state = state.get("conditions_restore")
         checks = {"restored": state.get("stage") in ("done", "failed") and state.get("cleanup_errors") == [],
                   "hardware_restored": isinstance(restore_state, dict) and restore_state.get("status") == "passed",
                   "conditions_requested": isinstance(state.get("conditions_snapshot"), dict)}
-        session = read_json(directory / f"{target}-session.json")
+        session = read_json(directory / evidence_name(f"{target}-session.json", evidence_files))
         if not isinstance(session, dict):
             raise BenchError(f"Invalid session evidence: {target}-session.json")
         checks["namespace_isolation"] = session.get("fixture_hidden_from_both_trees") is True
@@ -123,7 +132,7 @@ def audit_pilot(directory, target, fault=None):
         plan = state.get("plan") if isinstance(state.get("plan"), dict) else {}
         profile_policy = plan.get('desktop_profile_policy')
         if profile_policy:
-            profile = read_json(directory / f'{target}-desktop-profile.json')
+            profile = read_json(directory / evidence_name(f'{target}-desktop-profile.json', evidence_files))
             if not isinstance(profile, dict):
                 raise BenchError(f"Invalid profile evidence: {target}-desktop-profile.json")
             inventory = plan.get('autostart_inventory')
@@ -134,8 +143,8 @@ def audit_pilot(directory, target, fault=None):
                 and isinstance(inventory, list)
                 and profile.get('disabled_autostarts') == sorted({row['name'] for row in inventory if not row['allowed']}))
         if plan.get('input_policy'):
-            guard = read_json(directory / 'input-isolation.json')
-            cursor = read_json(directory / f'{target}-cursor-profile.json')
+            guard = read_json(directory / evidence_name('input-isolation.json', evidence_files))
+            cursor = read_json(directory / evidence_name(f'{target}-cursor-profile.json', evidence_files))
             if not isinstance(guard, dict) or not isinstance(cursor, dict):
                 raise BenchError("Invalid input isolation evidence")
             checks['physical_input_released'] = (guard.get('policy') == INPUT_POLICY
@@ -143,7 +152,7 @@ def audit_pilot(directory, target, fault=None):
                 and guard.get('acquisition_attempted') is not False
                 and guard.get('release_verified_after_worker_exit') is True)
             checks['transparent_cursor_profile'] = all(cursor.get(k) == v for k, v in INPUT_POLICY.items())
-        conditions = read_json(directory / f"{target}-conditions.json")
+        conditions = read_json(directory / evidence_name(f"{target}-conditions.json", evidence_files))
         if not isinstance(conditions, dict):
             raise BenchError(f"Invalid conditions evidence: {target}-conditions.json")
         checks["hardware_verified"] = conditions.get("status") == "passed"
@@ -163,6 +172,8 @@ def audit_pilot(directory, target, fault=None):
             checks["successful_run"] = state.get("stage") == "done" and state.get("result") == "passed"
             for scenario, delay in SCENARIOS.items():
                 prefix = directory / f"{target}-{scenario}"
+                for suffix in (".json", ".jsonl"):
+                    evidence_name(prefix.with_suffix(suffix).name, evidence_files)
                 saved = read_json(prefix.with_suffix(".json"))
                 if not isinstance(saved, dict):
                     raise BenchError(f"Invalid probe evidence: {prefix.with_suffix('.json').name}")
@@ -175,7 +186,9 @@ def audit_pilot(directory, target, fault=None):
                     or type(expected_mode.get("width")) is not int or expected_mode["width"] <= 0
                     or type(expected_mode.get("height")) is not int or expected_mode["height"] <= 0):
                 raise BenchError("Missing controlled display mode geometry for capture audit")
-            details["calibration"] = calibration_evidence(directory, target, expected_mode=expected_mode)
+            details["calibration"] = calibration_evidence(
+                directory, target, expected_mode=expected_mode, evidence_files=evidence_files,
+            )
             checks["input_capture_sensitivity_accounting"] = True
     except (BenchError, OSError, ValueError, KeyError, TypeError, AttributeError) as exc:
         checks["evidence_valid"] = False

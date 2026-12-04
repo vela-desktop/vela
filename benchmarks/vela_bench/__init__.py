@@ -4,6 +4,7 @@
 """Desktop benchmark orchestration, independent of the desktop under test."""
 
 VERSION = "0.1.0-dev"
+SCHEMA = 1
 
 
 class BenchError(Exception):

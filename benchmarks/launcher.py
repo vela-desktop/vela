@@ -16,9 +16,9 @@ sys.dont_write_bytecode = True
 if len(sys.argv) > 1 and sys.argv[1] == "_session":
     print(f"vela-benchmark-session: interpreter started pid={os.getpid()} uid={os.getuid()}", file=sys.stderr, flush=True)
 directory = Path(os.path.abspath(__file__)).parent
-MODULES = ("__init__.py", "archive.py", "discovery.py", "host.py", "pilot.py", "diagnostics.py",
-           "conditions.py", "calibration.py", "qualification.py", "pixels.py", "desktop_pixels.py",
-           "input_isolation.py", "session_profile.py")
+MODULES = ("__init__.py", "archive.py", "model.py", "discovery.py", "host.py", "pilot.py",
+           "diagnostics.py", "conditions.py", "calibration.py", "qualification.py", "campaign.py",
+           "pixels.py", "desktop_pixels.py", "input_isolation.py", "session_profile.py")
 # Check before importing privileged implementation code. A permissions change
 # on an installed module must not allow it to run before load_setup can reject
 # the installation. Python -I excludes operator PYTHONPATH/site packages.

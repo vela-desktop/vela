@@ -83,3 +83,20 @@ class VTReservation(unittest.TestCase):
             self.assertIsInstance(caught.exception.__cause__,HostOperationError)
             evidence=read_json(directory/'vela-launch-failure.json')
             self.assertEqual(evidence['properties']['ExecMainStatus'],'208')
+
+    def test_failed_pilot_is_not_replaced_by_a_missing_workload_receipt_error(self):
+        from unittest.mock import patch
+        from vela_bench.archive import atomic_json
+        from vela_bench.campaign import audit_block
+        with tempfile.TemporaryDirectory() as temporary:
+            source = Path(temporary)
+            atomic_json(source / 'state.json', {'error': 'session failed: 208/STDIN'})
+            with patch('vela_bench.campaign.audit_pilot', return_value={'status': 'failed', 'checks': {'successful_run': False}}):
+                audit = audit_block(
+                    source,
+                    {'id': 'motion-vela-r1', 'target': 'vela', 'phase': 'motion', 'fault': None},
+                    {'kind': 'execution-campaign', 'case': 'exercise', 'run_id': 'a' * 32},
+                    read_json(source / 'state.json'),
+                )
+            self.assertEqual(audit['status'], 'failed')
+            self.assertEqual(audit['error'], 'session failed: 208/STDIN')

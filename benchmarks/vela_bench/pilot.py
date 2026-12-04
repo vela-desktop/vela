@@ -26,7 +26,7 @@ import time
 import uuid
 
 from . import BenchError
-from .archive import append_event, atomic_json, read_json
+from .archive import append_event, atomic_json, durable_mkdir, read_json
 from .discovery import sessions, file_hash
 from .host import HostOperationError, require_current_home_isolation
 from .diagnostics import SCENARIOS, pilot_results, run_probe
@@ -248,12 +248,21 @@ def _print_terminal_status(directory, current, presentation_probe):
 
 
 def begin(host, targets=None, seconds=30, assume_yes=False, layout=Layout(), presentation_probe=False, controlled=False,
-          calibrate=False, countdown=True, run_id=None, fault=None, expected_conditions=None):
+          calibrate=False, countdown=True, run_id=None, fault=None, campaign_run_id=None, campaign_block_id=None,
+          expected_conditions=None):
+    if campaign_run_id is not None and not re.fullmatch(r"[0-9a-f]{32}", campaign_run_id):
+        raise BenchError("Invalid campaign identity for controlled pilot")
     record = load_setup(host, layout)
     require_current_home_isolation(record)
     presentation_probe, controlled = presentation_probe or calibrate, controlled or calibrate
     plan = preview(targets, seconds, presentation_probe, controlled, calibrate)
     plan['autostart_inventory'] = autostart_inventory(layout)
+    request = None
+    if campaign_block_id is not None:
+        from .campaign import block_request
+        if campaign_run_id is None or len(plan["targets"]) != 1 or fault or not calibrate:
+            raise BenchError("Campaign exercises require one target, fresh calibration and no fault")
+        request = block_request(layout, campaign_run_id, campaign_block_id, next(iter(plan["targets"])))
     if fault not in (None, "crash", "hang") or (fault and len(plan["targets"]) != 1):
         raise BenchError("Fault qualification selects exactly one desktop and a fixed fault")
     unit = FAULT_UNIT if fault else PILOT_UNIT
@@ -307,7 +316,7 @@ def begin(host, targets=None, seconds=30, assume_yes=False, layout=Layout(), pre
     for remaining in range(5 if countdown else 0, 0, -1):
         print(f"Starting in {remaining}s; Ctrl+C cancels.", flush=True)
         time.sleep(1)
-    with control_lock(layout):
+    with control_lock(layout, wait=campaign_run_id is not None):
         active = layout.base / "active.json"
         if active.exists():
             previous = read_json(state_directory(layout) / "state.json")
@@ -324,11 +333,13 @@ def begin(host, targets=None, seconds=30, assume_yes=False, layout=Layout(), pre
         if not re.fullmatch(r"[0-9a-f]{32}", run_id):
             raise BenchError("Invalid fixed pilot run identity")
         directory = layout.base / "pilots" / run_id
-        directory.mkdir(mode=0o700)
+        durable_mkdir(directory)
         state = {"schema": 1, "run_id": run_id, "plan": plan, **tty,
                  "launcher_files": dict(record["files"]),
                  "conditions_snapshot": conditions,
                  "conditions_restore_required": False,
+                 "campaign_run_id": campaign_run_id,
+                 "campaign_block": request,
                  "expected_conditions": expected_conditions,
                  "input_isolation_acquisition": "not-started",
                  "fault": fault, "unit": unit,
@@ -354,7 +365,7 @@ def begin(host, targets=None, seconds=30, assume_yes=False, layout=Layout(), pre
         while True:
             current = read_json(directory / "state.json")
             stage = current.get("stage")
-            progress = (stage, current.get("target", ""), current.get("scenario", "") if stage in ("probe", "calibrate") else "")
+            progress = (stage, current.get("target", ""), current.get("scenario", "") if stage in ("probe", "calibrate", "exercise") else "")
             if progress != last:
                 last = progress
                 print(f"[{stage}] {progress[1]} {progress[2]}".rstrip(), flush=True)
@@ -677,6 +688,14 @@ def worker(host, layout=Layout()):
             target_vt = state.get("target_vt")
             if type(target_vt) is not int or not 1 <= target_vt <= 63:
                 raise BenchError("Invalid launch virtual terminal")
+            request = state.get("campaign_block")
+            if request:
+                from .campaign import block_request
+                targets = list(state["plan"]["targets"])
+                if (len(targets) != 1 or not state["plan"].get("instrument_calibration")
+                        or not state["plan"].get("controlled_conditions") or state.get("fault")
+                        or request != block_request(layout, state["campaign_run_id"], request["block"]["id"], targets[0])):
+                    raise BenchError("Worker exercise request changed before takeover")
             require_no_graphical_sessions(logind_sessions(host), after_authorization=True)
             if autostart_inventory(layout) != state['plan'].get('autostart_inventory', []):
                 raise BenchError('System autostart entries changed after authorization')
@@ -691,6 +710,9 @@ def worker(host, layout=Layout()):
                 update(directory, state, "snapshot")
                 snapshot = snapshot_conditions(host, layout, logind_sessions(host), activate=True)
                 update(directory, state, "snapshot", conditions_snapshot=snapshot)
+                if state.get("campaign_run_id"):
+                    from .campaign import freeze_conditions
+                    freeze_conditions(layout, state["campaign_run_id"], snapshot)
                 if state.get("expected_conditions") is not None:
                     from .qualification import condition_identity
                     if condition_identity(snapshot) != state["expected_conditions"]:
@@ -807,6 +829,10 @@ def worker(host, layout=Layout()):
                     atomic_json(directory / f"{target}-calibration.json", {"schema": 1, "conditions": calibration,
                         "sensitivity_minimum_difference_ms": 25, "comparative_benchmark": False})
                     verify_conditions(host, record, layout, target, state["conditions_snapshot"])
+                if request:
+                    phase = request["block"]["phase"]
+                    update(directory, state, "exercise", target=target, scenario=phase)
+                    atomic_json(directory / "block-workload.json", dict(request, status="pending"))
                 update(directory, state, "teardown", target=target)
                 stopped = stop_user(host, record, layout)
                 preserve_session_stop(directory, state, stopped)
@@ -835,6 +861,10 @@ def worker(host, layout=Layout()):
             except BaseException as exc:
                 update(directory, state, 'restoring', result='failed', error=str(exc))
                 raise
+            finally:
+                if state.get("campaign_block"):
+                    atomic_json(directory / "block-workload.json", dict(state["campaign_block"],
+                                status="passed" if state.get("result") == "passed" else "failed"))
     # ExecStopPost owns cleanup, including when this process is killed.
 
 
@@ -1203,7 +1233,7 @@ def recover(host, layout=Layout(), *, expected_run_id=None):
         errors = []
         if os.environ.get("SERVICE_RESULT"):
             state["supervision"] = {key: os.environ.get(key) for key in ("SERVICE_RESULT", "EXIT_CODE", "EXIT_STATUS")}
-            if (not state.get('fault') and os.environ.get('SERVICE_RESULT') != 'timeout'
+            if (os.environ.get('SERVICE_RESULT') != 'timeout'
                     and os.environ.get('EXIT_STATUS') in ('TERM', 'SIGTERM', '15')):
                 state['operator_cancelled'] = True
         if state.get("result") == "pending":
@@ -1386,6 +1416,9 @@ def launcher_main(argv=None):
     live.add_argument("--calibrate", action="store_true")
     for name in ("recover", "_pilot", "_recover", "results"):
         sub.add_parser(name)
+    campaign_results = sub.add_parser("campaign-results")
+    campaign_results.add_argument("--run-id")
+    campaign_results.add_argument("--execution-id")
     child = sub.add_parser("_session")
     child.add_argument("target", choices=("vela", "plasma"))
     capture = sub.add_parser("_capture")
@@ -1394,6 +1427,19 @@ def launcher_main(argv=None):
     qualify = sub.add_parser("qualify")
     qualify.add_argument("--target", action="append", choices=("vela", "plasma"))
     qualify.add_argument("--yes", action="store_true")
+    campaign = sub.add_parser("campaign")
+    campaign.add_argument("--case", choices=("calibrate", "all", "calibration", "crash", "hang"), default="calibrate")
+    campaign.add_argument("--target", action="append", choices=("vela", "plasma"))
+    campaign_ids = campaign.add_mutually_exclusive_group()
+    campaign_ids.add_argument("--resume")
+    campaign_ids.add_argument("--run-id")
+    campaign.add_argument("--execution-id")
+    campaign.add_argument("--yes", action="store_true")
+    campaign.add_argument("--fast", action="store_true")
+    campaign.add_argument("--seed", type=int, default=0)
+    campaign.add_argument("--exercise", action="store_true")
+    from .model import MEASUREMENTS
+    campaign.add_argument("--phase", action="append", choices=MEASUREMENTS)
     args = parser.parse_args(argv)
     host = Host()
     try:
@@ -1418,6 +1464,15 @@ def launcher_main(argv=None):
             print("vela-benchmark-session: exec " + descriptor["executables"][0]["path"], file=sys.stderr, flush=True)
             os.execve(descriptor["executables"][0]["path"], descriptor["argv"], env)
         require_root()
+        if args.command in ("campaign", "campaign-results"):
+            from .campaign import execute, latest
+            if args.command == "campaign-results":
+                load_setup(host)
+                print(json.dumps(latest(run_id=args.run_id, execution_id=args.execution_id), allow_nan=False))
+                return 0
+            return execute(host, args.target, case=args.case, resume=args.resume, assume_yes=args.yes,
+                           fast=args.fast, seed=args.seed, phases=args.phase, exercise=args.exercise,
+                           run_id=args.run_id, execution_id=args.execution_id)
         if args.command == "qualify":
             from .qualification import qualify
             return qualify(host, args.target, assume_yes=args.yes)
