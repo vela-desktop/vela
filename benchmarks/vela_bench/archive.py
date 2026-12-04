@@ -19,7 +19,7 @@ from .model import MEASUREMENTS, fingerprint
 
 
 def sync_directory(path):
-    directory = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    directory = os.open(path, os.O_RDONLY | os.O_DIRECTORY)  # NOSONAR S8707: sync of a local archive or trusted state directory.
     try:
         os.fsync(directory)
     finally:
@@ -29,7 +29,7 @@ def sync_directory(path):
 def durable_mkdir(path, mode=0o700, *, parents=False, exist_ok=False):
     path = Path(path)
     try:
-        path.mkdir(mode=mode)
+        path.mkdir(mode=mode)  # NOSONAR S8707: local operator-selected output or a path derived from trusted state.
     except FileNotFoundError:
         if not parents:
             raise
@@ -43,7 +43,7 @@ def durable_mkdir(path, mode=0o700, *, parents=False, exist_ok=False):
 
 
 @contextmanager
-def atomic_writer(path, mode=0o600):
+def atomic_writer(path):
     """Write and sync a separate file before replacing the destination entry."""
     path = Path(path)
     fd, temporary = tempfile.mkstemp(prefix=f".{path.name}.", dir=path.parent)
@@ -51,7 +51,6 @@ def atomic_writer(path, mode=0o600):
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as stream:
             yield stream
-            os.fchmod(stream.fileno(), mode)
             stream.flush()
             os.fsync(stream.fileno())
         # This local CLI deliberately writes to the operator's chosen archive.
@@ -64,14 +63,14 @@ def atomic_writer(path, mode=0o600):
             Path(temporary).unlink(missing_ok=True)
 
 
-def atomic_json(path, value, *, mode=0o600):
-    with atomic_writer(path, mode) as stream:
+def atomic_json(path, value):
+    with atomic_writer(path) as stream:
         json.dump(value, stream, indent=2, sort_keys=True, allow_nan=False)
         stream.write("\n")
 
 
-def atomic_text(path, value, *, mode=0o600):
-    with atomic_writer(path, mode) as stream:
+def atomic_text(path, value):
+    with atomic_writer(path) as stream:
         stream.write(value)
 
 

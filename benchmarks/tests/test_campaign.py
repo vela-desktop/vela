@@ -109,6 +109,9 @@ class CalibrationCampaign(unittest.TestCase):
         ):
             directory = export_campaign_as_operator(out_root, data, os.getuid(), os.getgid(), self.layout)
             self.assertEqual(read_export(directory), data)
+            self.assertEqual(directory.stat().st_mode & 0o777, 0o700)
+            for path in directory.rglob("*"):
+                self.assertEqual(path.stat().st_mode & 0o777, 0o700 if path.is_dir() else 0o600)
             with self.assertRaisesRegex(BenchError, "File exists"):
                 export_campaign_as_operator(out_root, data, os.getuid(), os.getgid(), self.layout)
 

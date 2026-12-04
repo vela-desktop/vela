@@ -148,7 +148,7 @@ Finished campaigns export a hash-verified bundle under
 A resumed campaign exports to `campaign-RUN_ID-r2/` on the second invocation,
 and increments the suffix on later resumes. Earlier exports remain available.
 Raw evidence for prior attempts lives under `attempts/` alongside the attempt
-records. A published archive is complete and can be copied for offline use.
+records. The export is private to the operator and is published atomically.
 `sudo scripts/vela-bench campaign-report --run-id RUN_ID --output NEW_PARENT`
 re-exports the current checkpoint of a specific campaign. Omit `--run-id` to
 select the latest one. `scripts/vela-bench status` and `report` verify the

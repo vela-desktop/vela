@@ -767,7 +767,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere}img{max-width:100%}
                 document += f"<p><img src='{escape(image)}' alt='Original isolated-session calibration capture'></p>"
     document += "<p>Capture is calibrated for coarse state observations only; fine-grained desktop motion remains unsupported.</p>"
     document += "</html>\n"
-    atomic_text(directory / "report.html", document, mode=0o644)
+    atomic_text(directory / "report.html", document)
 
 
 def _pilot_entries(layout, run_id, prefix, accepted=None):
@@ -827,10 +827,10 @@ def row_from_plan(plan, block_id):
 
 
 def _finalize_export_directory(directory, data, hashes):
-    atomic_json(directory / "summary.json", data, mode=0o644)
+    atomic_json(directory / "summary.json", data)
     hashes["summary.json"] = checked_digest(file_hash(directory / "summary.json"))
     kind = "execution-campaign-export" if data["kind"] == "execution-campaign" else "calibration-campaign-export"
-    atomic_json(directory / "manifest.json", {"schema": 1, "kind": kind, "run_id": data["run_id"], "files": hashes}, mode=0o644)
+    atomic_json(directory / "manifest.json", {"schema": 1, "kind": kind, "run_id": data["run_id"], "files": hashes})
     render_export(directory, data)
 
 
@@ -849,7 +849,6 @@ def staged_export(parent, data):
     staging = Path(tempfile.mkdtemp(prefix=".campaign-", dir=parent))
     try:
         yield staging, destination
-        staging.chmod(0o755)
         sync_directory(staging)
         # Linux renameat2 with RENAME_NOREPLACE prevents a concurrent
         # publisher from replacing even an empty destination directory.
@@ -881,14 +880,14 @@ def _export_path(relative):
 
 def _write_evidence(directory, relative, chunks, expected):
     output = directory / _export_path(relative)
-    durable_mkdir(output.parent, mode=0o755, parents=True, exist_ok=True)
+    durable_mkdir(output.parent, parents=True, exist_ok=True)
     digest = hashlib.sha256()
-    with output.open("xb") as target:
+    fd = os.open(output, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    with os.fdopen(fd, "wb") as target:
         for chunk in chunks:
             digest.update(chunk)
             target.write(chunk)
         target.flush()
-        os.fchmod(target.fileno(), 0o644)
         os.fsync(target.fileno())
     sync_directory(output.parent)
     if digest.hexdigest() != expected:
