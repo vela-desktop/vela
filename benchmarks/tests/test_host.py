@@ -1362,6 +1362,15 @@ class HostOperations(unittest.TestCase):
         self.assertEqual(state['stage'], 'failed')
         self.assertEqual(state['cleanup_errors'], [])
 
+    def test_operator_can_cancel_a_hang_fault_before_its_timeout(self):
+        self.setup_account()
+        directory = self.pilot_state(result="pending")
+        state = read_json(directory / "state.json")
+        atomic_json(directory / "state.json", dict(state, fault="hang", fault_injected="hang"))
+        with patch.dict(os.environ, {"SERVICE_RESULT": "signal", "EXIT_CODE": "killed", "EXIT_STATUS": "TERM"}):
+            self.recover_without_fixture_io()
+        self.assertTrue(read_json(directory / "state.json")["operator_cancelled"])
+
     def test_vt_reservation_preserves_existing_masks(self):
         self.setup_account()
         directory = self.pilot_state()

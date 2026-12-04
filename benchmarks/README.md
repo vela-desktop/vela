@@ -138,15 +138,22 @@ changed installed versions, environment, selection, mode, seed or hardware
 conditions refuse resume. A failed block whose restoration, hardware state and
 reserved-UID teardown are fully verified is retained while later independent
 blocks continue; cancellation, incomplete recovery or integrity errors stop the
-campaign immediately.
+campaign immediately. Ctrl+Alt+Esc also stops fault qualification after
+supervised restoration. Campaign journals keep boot IDs so a resume can
+preserve the order of events across a restart.
 
 Finished campaigns export a hash-verified bundle under
 `benchmark-results/campaign-RUN_ID/` with `summary.json`, `manifest.json`,
-`report.html`, the campaign journal, attempt records and per-block raw evidence
-(`sudo scripts/vela-bench campaign-report --output NEW_PARENT` re-exports to a
-fresh parent directory). `scripts/vela-bench status` and `report` re-verify
-export hashes and re-audit raw pilot evidence offline. Skip-free fixture tests
-and private compositor tests complement a physical TTY run.
+`report.html`, the campaign journal, attempt records and raw pilot evidence.
+A resumed campaign exports to `campaign-RUN_ID-r2/` on the second invocation,
+and increments the suffix on later resumes. Earlier exports remain available.
+Raw evidence for prior attempts lives under `attempts/` alongside the attempt
+records. A published archive is complete and can be copied for offline use.
+`sudo scripts/vela-bench campaign-report --run-id RUN_ID --output NEW_PARENT`
+re-exports the current checkpoint of a specific campaign. Omit `--run-id` to
+select the latest one. `scripts/vela-bench status` and `report` verify the
+exported plan, journal, hashes and raw evidence for completed blocks. Skip-free
+fixture tests and private compositor tests complement a physical TTY run.
 
 After an interrupted or failed restoration, run
 `sudo scripts/vela-bench recover` from the local TTY before starting another

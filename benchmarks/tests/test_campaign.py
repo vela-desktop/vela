@@ -14,7 +14,7 @@ import unittest
 from unittest.mock import patch
 
 from vela_bench import BenchError
-from vela_bench.archive import atomic_json, read_json
+from vela_bench.archive import append_event, atomic_json, read_events, read_json
 from vela_bench.campaign import (
     blocks_for,
     condition_identity,
@@ -119,7 +119,11 @@ class CalibrationCampaign(unittest.TestCase):
         path = self.layout.base / "pilots" / options["run_id"]
         path.mkdir()
         freeze_conditions(self.layout, options["campaign_run_id"], self.snapshot)
-        atomic_json(path / "state.json", {"conditions_snapshot": self.snapshot})
+        atomic_json(path / "state.json", {
+            "conditions_snapshot": self.snapshot,
+            "run_id": options["run_id"],
+            "campaign_run_id": options["campaign_run_id"],
+        })
         (path / "sample.jsonl").write_text('{"sample":1}\n')
         return 0
 
@@ -144,6 +148,101 @@ class CalibrationCampaign(unittest.TestCase):
         self.assertTrue(result["selection_complete"])
         self.assertEqual(result["qualification"]["status"], "pending")
         self.assertFalse(result["full_suite_complete"])
+
+    def test_resume_across_boots_exports_new_checkpoint_and_preserves_partial_journal(self):
+        output = self.layout.path("exports")
+        with patch("vela_bench.archive.boot_id", return_value="first-boot"), patch("vela_bench.archive.time.monotonic_ns", return_value=200):
+            self.assertEqual(self.campaign(), 1)
+        first = latest(self.layout)
+        original = export_campaign(output, first, self.layout)
+        journal = self.layout.base / "campaigns" / first["run_id"] / "events.jsonl"
+        with journal.open("ab") as stream:
+            stream.write(b'{"unfinished":')
+        self.fail_plasma = False
+        with patch("vela_bench.archive.boot_id", return_value="second-boot"), patch("vela_bench.archive.time.monotonic_ns", return_value=100):
+            self.assertEqual(self.campaign(resume=first["run_id"]), 0)
+        complete = latest(self.layout)
+        resumed = export_campaign(output, complete, self.layout)
+        self.assertEqual(resumed.name, original.name + "-r2")
+        self.assertEqual(read_export(original), first)
+        self.assertEqual(read_export(resumed), complete)
+        events = read_events(resumed / "campaign-events.jsonl")
+        self.assertEqual({row["boot_id"] for row in events}, {"first-boot", "second-boot"})
+        fragment, = resumed.glob("campaign-events-interrupted-*.txt")
+        self.assertEqual(bytes.fromhex(fragment.read_text()), b'{"unfinished":')
+        with self.assertRaisesRegex(BenchError, "checkpoint changed"):
+            latest(self.layout, run_id=first["run_id"], execution_id=first["execution_id"])
+
+    def test_post_checkpoint_journal_failure_keeps_attempt_complete(self):
+        self.fail_plasma = False
+
+        def append(path, event, **options):
+            if event["event"] == "block-complete":
+                raise OSError("journal I/O fault")
+            return append_event(path, event, **options)
+
+        with patch("vela_bench.campaign.append_event", side_effect=append), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(self.campaign(), 1)
+        data = latest(self.layout)
+        block_dir = self.layout.base / "campaigns" / data["run_id"] / "blocks" / "calibrate-vela-r1"
+        complete = read_json(block_dir / "complete.json")
+        self.assertEqual(complete, read_json(block_dir / "attempt-0001.json"))
+        self.assertEqual(complete["status"], "complete")
+        self.assertEqual(self.campaign(resume=data["run_id"]), 0)
+        self.assertEqual(self.calls, ["vela", "plasma"])
+
+    def test_failed_export_leaves_no_published_archive_and_can_retry(self):
+        self.fail_plasma = False
+        self.campaign()
+        data = latest(self.layout)
+        output = self.layout.path("exports")
+        with patch("vela_bench.campaign._write_evidence", side_effect=OSError("disk full")):
+            with self.assertRaisesRegex(OSError, "disk full"):
+                export_campaign(output, data, self.layout)
+        self.assertEqual(list(output.iterdir()), [])
+        self.assertEqual(read_export(export_campaign(output, data, self.layout)), data)
+
+    def test_operator_export_failure_leaves_no_published_archive_and_can_retry(self):
+        self.fail_plasma = False
+        self.campaign()
+        data = latest(self.layout)
+        output = self.layout.path("exports")
+        with (
+            patch("vela_bench.campaign.os.setgroups"),
+            patch("vela_bench.campaign.os.setgid"),
+            patch("vela_bench.campaign.os.setuid"),
+        ):
+            with patch("vela_bench.campaign._write_evidence", side_effect=OSError("disk full")):
+                with self.assertRaisesRegex(BenchError, "disk full"):
+                    export_campaign_as_operator(output, data, os.getuid(), os.getgid(), self.layout)
+            self.assertEqual(list(output.iterdir()), [])
+            archive = export_campaign_as_operator(output, data, os.getuid(), os.getgid(), self.layout)
+        self.assertEqual(read_export(archive), data)
+
+    def test_results_can_inspect_the_requested_run_after_the_latest_pointer_moves(self):
+        self.fail_plasma = False
+        self.campaign()
+        first = latest(self.layout)
+        self.campaign()
+        self.assertNotEqual(latest(self.layout)["run_id"], first["run_id"])
+        self.assertEqual(latest(self.layout, run_id=first["run_id"], execution_id=first["execution_id"]), first)
+
+    def test_calibration_rejects_an_autostart_inventory_outside_the_campaign_plan(self):
+        self.fail_plasma = False
+        self.context.update(desktop_profile_policy={"revision": 1}, autostart_inventory=[])
+
+        def begin(host, targets, **options):
+            CalibrationCampaign.fake_begin(self, host, targets, **options)
+            path = self.layout.base / "pilots" / options["run_id"] / "state.json"
+            state = read_json(path)
+            state["plan"] = {"desktop_profile_policy": {"revision": 1}, "autostart_inventory": [{"name": "new.desktop"}]}
+            atomic_json(path, state)
+            return 0
+
+        self.begin.side_effect = begin
+        self.assertEqual(self.campaign(), 1)
+        self.assertFalse(latest(self.layout)["blocks"][0]["audit"]["checks"]["desktop_profile_binding"])
+        self.assertEqual(self.calls, ["vela"])
 
     def test_changed_completed_evidence_is_not_reused_or_overwritten(self):
         self.campaign()

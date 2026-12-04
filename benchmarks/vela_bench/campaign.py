@@ -3,6 +3,9 @@
 
 """Common durable block executor for qualification, calibration and P1 exercises."""
 
+from contextlib import contextmanager
+import ctypes
+import errno
 import hashlib
 import html
 import json
@@ -10,16 +13,20 @@ import os
 from pathlib import Path
 import re
 import shutil
+import sys
+import tempfile
 import time
 import uuid
 
 from . import BenchError
-from .archive import append_event, atomic_json, read_json
+from .archive import (
+    append_event, atomic_json, atomic_text, boot_id, durable_mkdir, read_events, read_json, resume_journal, sync_directory,
+)
 from .calibration import require_uinput
 from .discovery import discover, file_hash
-from .host import INSTRUMENTS, Layout, campaign_lock, load_setup, require_workers_stopped, trusted
+from .host import INSTRUMENTS, Layout, campaign_lock, load_setup, qualification_lock, require_workers_stopped, trusted
 from .model import MEASUREMENTS, fingerprint, load_campaign, make_plan
-from .qualification import audit_pilot, qualification_summary
+from .qualification import audit_pilot, evidence_name, qualification_summary
 
 
 def identity(value):
@@ -34,6 +41,12 @@ def block_identity(value):
         rf"(?:(?:{phases})-(?:vela|plasma)-r[1-3]|(?:crash|hang)-(?:vela|plasma))", value
     ):
         raise BenchError("Invalid fixed campaign block identity")
+    return value
+
+
+def checked_digest(value):
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value):
+        raise BenchError("Invalid or missing SHA-256 evidence digest")
     return value
 
 
@@ -87,10 +100,14 @@ def block_request(layout, run_id, block_id, target):
     plan, manifest = read_json(directory / "plan.json"), read_json(directory / "manifest.json")
     if (
         plan.get("run_id") != run_id
-        or plan.get("kind") != "execution-campaign"
-        or plan.get("case") != "exercise"
         or manifest.get("plan_fingerprint") != fingerprint(plan)
     ):
+        raise BenchError("Exercise request does not match its immutable campaign")
+    return exercise_request(plan, block_id, target)
+
+
+def exercise_request(plan, block_id, target):
+    if plan.get("kind") != "execution-campaign" or plan.get("case") != "exercise":
         raise BenchError("Exercise request does not match its immutable campaign")
     matches = [block for block in plan["blocks"] if block["id"] == block_identity(block_id)]
     workload = "p1-instrument-controls-v1"
@@ -104,7 +121,7 @@ def block_request(layout, run_id, block_id, target):
         raise BenchError("Exercise request does not identify one fixed instrument-control block")
     return {
         "schema": 1,
-        "campaign_run_id": run_id,
+        "campaign_run_id": plan["run_id"],
         "plan_fingerprint": fingerprint(plan),
         "block": matches[0],
         "workload": workload,
@@ -112,24 +129,26 @@ def block_request(layout, run_id, block_id, target):
     }
 
 
-def audit_block(source, block, plan, layout):
-    audit = audit_pilot(source, block["target"], block["fault"])
+def audit_block(source, block, plan, state, *, evidence_files=None):
+    audit = dict(audit_pilot(source, block["target"], block["fault"], evidence_files=evidence_files))
+    if audit["status"] != "passed":
+        audit["error"] = state.get("error") or audit.get("error") or "Pilot did not pass lifecycle/instrument acceptance"
+        return audit
+    checks = audit["checks"] = dict(audit.get("checks", {}))
+    context = plan["context"]
+    if "desktop_profile_policy" in context:
+        pilot_plan = state.get("plan", {})
+        checks["desktop_profile_binding"] = (
+            pilot_plan.get("desktop_profile_policy") == context["desktop_profile_policy"]
+            and pilot_plan.get("autostart_inventory") == context["autostart_inventory"]
+        )
     if plan["kind"] == "execution-campaign":
-        expected = block_request(layout, plan["run_id"], block["id"], block["target"])
-        state = read_json(source / "state.json")
-        if "desktop_profile_policy" in plan.get("context", {}):
-            audit["checks"]["desktop_profile_binding"] = (
-                state.get("plan", {}).get("desktop_profile_policy") == plan["context"]["desktop_profile_policy"]
-                and state.get("plan", {}).get("autostart_inventory") == plan["context"]["autostart_inventory"]
-            )
-        if audit["status"] != "passed":
-            audit["error"] = state.get("error") or audit.get("error") or "Pilot did not pass lifecycle/instrument acceptance"
-            return audit
-        receipt = read_json(source / "block-workload.json")
-        audit["checks"]["block_binding"] = state.get("campaign_block") == expected
-        audit["checks"]["fixed_workload_complete"] = receipt == dict(expected, status="passed")
+        expected = exercise_request(plan, block["id"], block["target"])
+        receipt = read_json(source / evidence_name("block-workload.json", evidence_files))
+        checks["block_binding"] = state.get("campaign_block") == expected
+        checks["fixed_workload_complete"] = receipt == dict(expected, status="passed")
         audit["method"] = expected["workload"]
-        audit["status"] = "passed" if all(audit["checks"].values()) else "failed"
+    audit["status"] = "passed" if all(checks.values()) else "failed"
     return audit
 
 
@@ -207,14 +226,17 @@ def verify_failed_block_restoration(host, layout, source, plan):
     state = read_json(source / "state.json")
     if state.get("operator_cancelled"):
         raise KeyboardInterrupt
+    restoration = state.get("conditions_restore")
+    hardware_restored = isinstance(restoration, dict) and restoration.get("status") == "passed"
+    hardware_unchanged = restoration is None and state.get("conditions_restore_required") is False
     if (
         state.get("stage") != "failed"
         or state.get("result") != "failed"
         or state.get("cleanup_errors") != []
-        or state.get("conditions_restore", {}).get("status") != "passed"
+        or not (hardware_restored or hardware_unchanged)
     ):
         raise BenchError("Failed block has no verified complete restoration")
-    if state.get("boot_id") != Path("/proc/sys/kernel/random/boot_id").read_text().strip():
+    if state.get("boot_id") != boot_id():
         raise BenchError("Host rebooted during the failed block")
     snapshot = state.get("conditions_snapshot")
     if not isinstance(snapshot, dict) or condition_identity(snapshot) != resolved_conditions(
@@ -243,7 +265,10 @@ def verify_failed_block_restoration(host, layout, source, plan):
     setup = load_setup(host, layout)
     if host.pids(setup["uid"]) or layout.path(f"run/user/{setup['uid']}").exists():
         raise BenchError("Reserved account still has live processes or runtime state")
-    return {"status": "allowed", "restoration": "verified", "reserved_uid_stopped": True}
+    return {
+        "status": "allowed", "restoration": "verified", "reserved_uid_stopped": True,
+        "hardware_restoration": "passed" if hardware_restored else "not-required",
+    }
 
 
 def resolved_conditions(directory, plan):
@@ -305,7 +330,7 @@ def completion(directory, block):
         if not re.fullmatch(r"[A-Za-z0-9_.-]+", name):
             raise BenchError("Unsafe completed-block evidence path")
         trusted(source / name)
-        if file_hash(source / name) != digest:
+        if file_hash(source / name) != checked_digest(digest):
             raise BenchError("Completed-block evidence changed; refusing resume")
     if not record.get("evidence") or record.get("audit", {}).get("status") != "passed":
         raise BenchError("Completed block has no accepted evidence")
@@ -366,6 +391,8 @@ def inspect_campaign(directory):
         "plan": plan,
         "resolved_conditions": conditions,
         "stage": manifest["stage"],
+        "revision": manifest.get("revision", 1),
+        "execution_id": manifest.get("execution_id"),
         "blocks": accepted,
         "qualification": qualification,
         "selection_complete": all(row["status"] == "complete" for row in accepted),
@@ -375,21 +402,25 @@ def inspect_campaign(directory):
         "performance_comparison_available": False,
     }
     if scheduled:
-        result.update(
-            execution_mode="exercise",
-            measurement_blocks_executed=0,
-            families={
-                name: (
-                    "exercised-not-measured"
-                    if all(b["status"] == "complete" for b in accepted if b.get("phase") == name)
-                    else "exercise-incomplete"
-                )
-                if name in plan["execution"]["phases"]
-                else "not-selected"
-                for name in MEASUREMENTS
-            },
-        )
+        result.update(exercise_coverage(plan, accepted))
     return result
+
+
+def exercise_coverage(plan, rows):
+    return {
+        "execution_mode": "exercise",
+        "measurement_blocks_executed": 0,
+        "families": {
+            name: (
+                "exercised-not-measured"
+                if all(row["status"] == "complete" for row in rows if row.get("phase") == name)
+                else "exercise-incomplete"
+            )
+            if name in plan["execution"]["phases"]
+            else "not-selected"
+            for name in MEASUREMENTS
+        },
+    }
 
 
 def require_campaign_instruments(layout, setup):
@@ -414,16 +445,23 @@ def execute(
     phases=None,
     exercise=False,
     layout=Layout(),
+    run_id=None,
+    execution_id=None,
 ):
     from .pilot import begin, resolve_targets, tty_preconditions
 
+    if resume is not None and run_id is not None:
+        raise BenchError("Select either a new campaign identity or a resume identity")
+    selected_id = resume if resume is not None else run_id
+    run_id = identity(selected_id if selected_id is not None else uuid.uuid4().hex)
+    execution_id = identity(execution_id if execution_id is not None else uuid.uuid4().hex)
     selected = list(resolve_targets(targets))
     tty_preconditions(host)
     require_workers_stopped(host)
     setup = load_setup(host, layout)
-    with campaign_lock(layout):
+    with campaign_lock(layout), qualification_lock(layout):
         root = layout.base / "campaigns"
-        root.mkdir(mode=0o700, exist_ok=True)
+        durable_mkdir(root, exist_ok=True)
         trusted(root, directory=True)
         current = context(host, layout, selected)
         selection = execution_selection(
@@ -437,16 +475,14 @@ def execute(
         )
         selection["failure_policy"] = "continue-after-verified-restoration-v1"
         require_campaign_instruments(layout, setup)
-        if resume:
-            directory = root / identity(resume)
+        directory = root / run_id
+        if resume is not None:
             previous = inspect_campaign(directory)
             plan = previous["plan"]
             if plan["context"] != current or any(plan.get(key) != value for key, value in selection.items()):
                 raise BenchError("Resume requires identical installed versions, host, account, selection and mode")
         else:
-            run_id = uuid.uuid4().hex
-            directory = root / run_id
-            directory.mkdir(mode=0o700)
+            durable_mkdir(directory)
             plan = {
                 "schema": 1,
                 "run_id": run_id,
@@ -456,8 +492,14 @@ def execute(
             }
             atomic_json(directory / "plan.json", plan)
             atomic_json(directory / "manifest.json", {"schema": 1, "plan_fingerprint": fingerprint(plan), "stage": "planned"})
-        atomic_json(layout.base / "campaign-active.json", {"run_id": plan["run_id"]})
-        pending = [block for block in plan["blocks"] if completion(directory, block) is None]
+        completed = {}
+        pending = []
+        for block in plan["blocks"]:
+            record = completion(directory, block)
+            if record is None:
+                pending.append(block)
+            else:
+                completed[block["id"]] = record
         print(f"Campaign {plan['run_id']}: {len(pending)} pending blocks; completed blocks are retained.", flush=True)
         nominal = sum(block.get("measurement_budget_seconds", 30) + block.get("preparation_budget_seconds", 60) for block in pending)
         print(
@@ -495,13 +537,25 @@ def execute(
             if not authorized:
                 raise BenchError("Campaign not authorized")
         manifest = read_json(directory / "manifest.json")
-        manifest["stage"] = "running"
+        revision = manifest.get("revision", 1) + 1 if resume is not None else 1
+        journal = directory / "events.jsonl"
+        if resume is not None:
+            resume_journal(journal)
+            for block_id, record in completed.items():
+                attempt_path = directory / "blocks" / block_id / f"attempt-{record['attempt']:04d}.json"
+                if not attempt_path.exists() or read_json(attempt_path) != record:
+                    atomic_json(attempt_path, record)
+        manifest.update(stage="running", revision=revision, execution_id=execution_id)
         manifest.pop("error", None)
         atomic_json(directory / "manifest.json", manifest)
+        atomic_json(layout.base / "campaign-active.json", {"run_id": run_id})
+        append_event(
+            journal, {"event": "campaign-resume" if resume is not None else "campaign-start", "revision": revision}, campaign=True,
+        )
         active_phase = None
         for block in pending:
             block_dir = directory / "blocks" / block["id"]
-            block_dir.mkdir(parents=True, exist_ok=True, mode=0o700)
+            durable_mkdir(block_dir, parents=True, exist_ok=True)
             attempts = max((int(path.stem.split("-")[-1]) for path in block_dir.glob("attempt-*.json")), default=0) + 1
             attempt = {"attempt": attempts, "block": block, "pilot_run_id": uuid.uuid4().hex, "status": "running"}
             attempt_path = block_dir / f"attempt-{attempts:04d}.json"
@@ -509,9 +563,9 @@ def execute(
             phase = block.get("phase", "qualify" if block["fault"] else "calibrate")
             if phase != active_phase:
                 active_phase = phase
-                append_event(directory / "events.jsonl", {"event": "phase-start", "phase": phase})
+                append_event(journal, {"event": "phase-start", "phase": phase}, campaign=True)
                 print(f"[phase {phase}]", flush=True)
-            append_event(directory / "events.jsonl", {"event": "block-start", **attempt})
+            append_event(journal, {"event": "block-start", **attempt}, campaign=True)
             print(f"[{block['id']}] fresh profile/session/calibration; attempt {attempts}", flush=True)
             source = layout.base / "pilots" / attempt["pilot_run_id"]
             try:
@@ -535,11 +589,11 @@ def execute(
                 )
                 if outcome == 130:
                     raise KeyboardInterrupt
-                audit = audit_block(source, block, plan, layout)
+                state = read_json(source / "state.json")
+                audit = audit_block(source, block, plan, state)
                 attempt["audit"] = audit
                 if audit["status"] != "passed":
                     raise BenchError(audit.get("error") or "Selected block did not pass its acceptance checks")
-                state = read_json(source / "state.json")
                 if condition_identity(state["conditions_snapshot"]) != resolved_conditions(directory, plan):
                     raise BenchError("Executed hardware condition differs from the immutable campaign condition")
                 evidence = {}
@@ -548,20 +602,9 @@ def execute(
                         trusted(path)
                         with path.open("rb") as stream:
                             os.fsync(stream.fileno())
-                        evidence[path.name] = file_hash(path)
-                source_fd = os.open(source, os.O_RDONLY | os.O_DIRECTORY)
-                try:
-                    os.fsync(source_fd)
-                finally:
-                    os.close(source_fd)
+                        evidence[path.name] = checked_digest(file_hash(path))
+                sync_directory(source)
                 attempt.update(status="complete", evidence=evidence, profile=state["conditions_snapshot"]["profile"])
-                atomic_json(block_dir / "complete.json", attempt)
-                atomic_json(attempt_path, attempt)
-                append_event(directory / "events.jsonl", {"event": "block-complete", "block_id": block["id"], "attempt": attempts})
-                print(f"Block passed: {block['id']}; acceptance checks and restoration verified.", flush=True)
-                remaining_phase = [row for row in plan["blocks"] if row.get("phase", "qualify" if row["fault"] else "calibrate") == phase]
-                if all(completion(directory, row) is not None for row in remaining_phase):
-                    append_event(directory / "events.jsonl", {"event": "phase-complete", "phase": phase})
             except (BenchError, OSError, ValueError, KeyboardInterrupt) as exc:
                 cancelled = isinstance(exc, KeyboardInterrupt)
                 continuation = None
@@ -582,17 +625,33 @@ def execute(
                 manifest.update(stage="running" if continuation else "interrupted", error=attempt["error"])
                 atomic_json(directory / "manifest.json", manifest)
                 append_event(
-                    directory / "events.jsonl",
+                    journal,
                     {"event": "block-interrupted" if cancelled else "block-failed", "block_id": block["id"], "error": attempt["error"]},
+                    campaign=True,
                 )
                 print(f"Block {attempt['status']}: {attempt['error']}. Resume ID: {plan['run_id']}", flush=True)
                 if continuation:
-                    append_event(directory / "events.jsonl", {"event": "continue-after-failure", "block_id": block["id"], **continuation})
+                    append_event(journal, {"event": "continue-after-failure", "block_id": block["id"], **continuation}, campaign=True)
                     print("Restoration verified; continuing with the next independent block.", flush=True)
                     continue
                 if attempt.get("continuation_blocked"):
                     print("Campaign stopped: " + attempt["continuation_blocked"], flush=True)
                 return 130 if cancelled else 1
+            # The completion record is the checkpoint. Later bookkeeping can
+            # fail independently, and export can recover the attempt from it.
+            atomic_json(block_dir / "complete.json", attempt)
+            try:
+                atomic_json(attempt_path, attempt)
+                append_event(journal, {"event": "block-complete", "block_id": block["id"], "attempt": attempts}, campaign=True)
+                remaining_phase = [row for row in plan["blocks"] if row.get("phase", "qualify" if row["fault"] else "calibrate") == phase]
+                if all(completion(directory, row) is not None for row in remaining_phase):
+                    append_event(journal, {"event": "phase-complete", "phase": phase}, campaign=True)
+            except OSError as exc:
+                manifest.update(stage="interrupted", error=f"Block checkpoint committed; campaign bookkeeping failed: {exc}")
+                atomic_json(directory / "manifest.json", manifest)
+                print(f"{manifest['error']}. Resume ID: {run_id}", file=sys.stderr, flush=True)
+                return 1
+            print(f"Block passed: {block['id']}; acceptance checks and restoration verified.", flush=True)
         result = inspect_campaign(directory)
         acceptable = result["selection_complete"]
         if case in ("all", "calibration"):
@@ -612,10 +671,15 @@ def execute(
         return 0 if acceptable else 1
 
 
-def latest(layout=Layout()):
-    pointer = layout.base / "campaign-active.json"
-    trusted(pointer)
-    return inspect_campaign(layout.base / "campaigns" / identity(read_json(pointer).get("run_id")))
+def latest(layout=Layout(), *, run_id=None, execution_id=None):
+    if run_id is None:
+        pointer = layout.base / "campaign-active.json"
+        trusted(pointer)
+        run_id = read_json(pointer).get("run_id")
+    data = inspect_campaign(layout.base / "campaigns" / identity(run_id))
+    if execution_id is not None and data["execution_id"] != identity(execution_id):
+        raise BenchError("Campaign checkpoint changed before export")
+    return data
 
 
 def render_export(directory, data):
@@ -703,78 +767,144 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere}img{max-width:100%}
                 document += f"<p><img src='{escape(image)}' alt='Original isolated-session calibration capture'></p>"
     document += "<p>Capture is calibrated for coarse state observations only; fine-grained desktop motion remains unsupported.</p>"
     document += "</html>\n"
-    (directory / "report.html").write_text(document, encoding="utf-8")  # NOSONAR S8707: derived HTML inside newly created local export directory.
+    atomic_text(directory / "report.html", document, mode=0o644)
+
+
+def _pilot_entries(layout, run_id, prefix, accepted=None):
+    source = layout.base / "pilots" / identity(run_id)
+    if accepted is None and not source.exists():
+        return
+    trusted(source, directory=True)
+    names = accepted if accepted is not None else sorted(path.name for path in source.iterdir())
+    for name in names:
+        if name in (".", "..") or not re.fullmatch(r"[A-Za-z0-9_.-]+", name):
+            raise BenchError("Unsafe pilot evidence filename")
+        path = source / name
+        trusted(path)
+        digest = checked_digest(accepted[name]) if accepted is not None else None
+        yield f"{prefix}/{name}", path, digest
 
 
 def _collect_evidence_entries(data, layout):
-    """Return validated (relative_path, source_path) pairs and required subdirs."""
-    subdirs = []
-    entries = []
     campaign = layout.base / "campaigns" / identity(data["run_id"])
-    if campaign.exists():
-        trusted(campaign, directory=True)
-        for name in ("events.jsonl", "plan.json", "conditions.json"):
-            if (campaign / name).exists():
-                trusted(campaign / name)
-                entries.append(("campaign-" + name, campaign / name))
-        subdirs.append("attempts")
-        for block in data["blocks"]:
-            source = campaign / "blocks" / block_identity(block["id"])
-            if not source.exists():
-                continue
-            trusted(source, directory=True)
-            for path in sorted(source.iterdir()):
-                if re.fullmatch(r"(?:attempt-[0-9]+|complete)\.json", path.name):
-                    trusted(path)
-                    entries.append((f"attempts/{block['id']}-{path.name}", path))
-    for block in data["blocks"]:
-        block_identity(block["id"])
-        if not block.get("pilot_run_id"):
+    trusted(campaign, directory=True)
+    for name in ("manifest.json", "plan.json", "events.jsonl", "conditions.json"):
+        path = campaign / name
+        if name in ("manifest.json", "plan.json") or path.exists():
+            trusted(path)
+            yield "campaign-" + name, path, None
+    for path in sorted(campaign.glob("events-interrupted-*.txt")):
+        trusted(path)
+        yield "campaign-" + path.name, path, None
+    for row in data["blocks"]:
+        block_id = block_identity(row["id"])
+        block_dir = campaign / "blocks" / block_id
+        if not block_dir.exists():
             continue
-        source = layout.base / "pilots" / identity(block["pilot_run_id"])
-        if not source.exists():
-            continue
-        trusted(source, directory=True)
-        subdirs.append(block["id"])
-        for path in sorted(source.iterdir()):
-            if not re.fullmatch(r"[A-Za-z0-9_.-]+", path.name) or path.suffix not in (".json", ".jsonl", ".png", ".stderr"):
+        trusted(block_dir, directory=True)
+        accepted = completion(campaign, row_from_plan(data["plan"], block_id))
+        if accepted and accepted["pilot_run_id"] != row.get("pilot_run_id"):
+            raise BenchError("Campaign checkpoint changed while collecting evidence")
+        for path in sorted(block_dir.iterdir()):
+            if not re.fullmatch(r"(?:attempt-[0-9]+|complete)\.json", path.name):
                 continue
             trusted(path)
-            entries.append((f"{block['id']}/{path.name}", path))
-    return subdirs, entries
+            yield f"attempts/{block_id}-{path.name}", path, None
+            if path.name != "complete.json":
+                attempt = read_json(path)
+                run_id = attempt["pilot_run_id"]
+                if run_id != row.get("pilot_run_id"):
+                    yield from _pilot_entries(layout, run_id, f"attempts/{block_id}-{path.stem}")
+        if row.get("pilot_run_id"):
+            yield from _pilot_entries(layout, row["pilot_run_id"], block_id, accepted["evidence"] if accepted else None)
+
+
+def row_from_plan(plan, block_id):
+    matches = [row for row in plan["blocks"] if row["id"] == block_id]
+    if len(matches) != 1:
+        raise BenchError("Export block does not match the campaign plan")
+    return matches[0]
 
 
 def _finalize_export_directory(directory, data, hashes):
-    atomic_json(directory / "summary.json", data)
-    (directory / "summary.json").chmod(0o644)
-    hashes["summary.json"] = file_hash(directory / "summary.json")
+    atomic_json(directory / "summary.json", data, mode=0o644)
+    hashes["summary.json"] = checked_digest(file_hash(directory / "summary.json"))
     kind = "execution-campaign-export" if data["kind"] == "execution-campaign" else "calibration-campaign-export"
-    atomic_json(directory / "manifest.json", {"schema": 1, "kind": kind, "run_id": data["run_id"], "files": hashes})
-    (directory / "manifest.json").chmod(0o644)
+    atomic_json(directory / "manifest.json", {"schema": 1, "kind": kind, "run_id": data["run_id"], "files": hashes}, mode=0o644)
     render_export(directory, data)
-    (directory / "report.html").chmod(0o644)
+
+
+@contextmanager
+def staged_export(parent, data):
+    """Publish a fully written archive with a single no-replace rename."""
+    parent = Path(parent)
+    durable_mkdir(parent, mode=0o755, parents=True, exist_ok=True)
+    revision = data.get("revision", 1)
+    if type(revision) is not int or revision < 1:
+        raise BenchError("Invalid campaign checkpoint revision")
+    suffix = f"-r{revision}" if revision > 1 else ""
+    destination = parent / ("campaign-" + identity(data["run_id"]) + suffix)
+    if os.path.lexists(destination):
+        raise FileExistsError(errno.EEXIST, os.strerror(errno.EEXIST), str(destination))
+    staging = Path(tempfile.mkdtemp(prefix=".campaign-", dir=parent))
+    try:
+        yield staging, destination
+        staging.chmod(0o755)
+        sync_directory(staging)
+        # Linux renameat2 with RENAME_NOREPLACE prevents a concurrent
+        # publisher from replacing even an empty destination directory.
+        rename = ctypes.CDLL(None, use_errno=True).renameat2
+        rename.argtypes = [ctypes.c_int, ctypes.c_char_p, ctypes.c_int, ctypes.c_char_p, ctypes.c_uint]
+        at_fdcwd, rename_noreplace = -100, 1
+        if rename(at_fdcwd, os.fsencode(staging), at_fdcwd, os.fsencode(destination), rename_noreplace):
+            error = ctypes.get_errno()
+            raise OSError(error, os.strerror(error), str(destination))
+        sync_directory(parent)
+    finally:
+        if staging.exists():
+            shutil.rmtree(staging)
+
+
+def _export_path(relative):
+    path = Path(relative)
+    if (
+        relative != path.as_posix()
+        or path.is_absolute()
+        or not path.parts
+        or len(path.parts) > 3
+        or (len(path.parts) == 3 and path.parts[0] != "attempts")
+        or any(part in (".", "..") or not re.fullmatch(r"[A-Za-z0-9_.-]+", part) for part in path.parts)
+    ):
+        raise BenchError("Unsafe exported evidence path")
+    return path
+
+
+def _write_evidence(directory, relative, chunks, expected):
+    output = directory / _export_path(relative)
+    durable_mkdir(output.parent, mode=0o755, parents=True, exist_ok=True)
+    digest = hashlib.sha256()
+    with output.open("xb") as target:
+        for chunk in chunks:
+            digest.update(chunk)
+            target.write(chunk)
+        target.flush()
+        os.fchmod(target.fileno(), 0o644)
+        os.fsync(target.fileno())
+    sync_directory(output.parent)
+    if digest.hexdigest() != expected:
+        raise BenchError("Source evidence changed during export")
+    return expected
 
 
 def export_campaign(parent, data, layout=Layout()):
-    parent = Path(parent)
-    parent.mkdir(parents=True, exist_ok=True)  # NOSONAR S8707: operator-selected local export parent, no agent/server.
-    directory = parent / ("campaign-" + identity(data["run_id"]))
-    directory.mkdir(mode=0o755)  # NOSONAR S8707: exclusive validated run name beneath the operator-selected export parent.
-    subdirs, entries = _collect_evidence_entries(data, layout)
-    for subdir in subdirs:
-        (directory / subdir).mkdir(mode=0o755)
-    hashes = {}
-    for relative, source in entries:
-        trusted(source)
-        before = file_hash(source)
-        output = directory / relative
-        shutil.copyfile(source, output)
-        output.chmod(0o644)
-        if file_hash(output) != before or file_hash(source) != before:
-            raise BenchError("Source evidence changed during export")
-        hashes[relative] = before
-    _finalize_export_directory(directory, data, hashes)
-    return directory
+    with staged_export(parent, data) as (directory, destination):
+        hashes = {}
+        for relative, source, expected in _collect_evidence_entries(data, layout):
+            expected = expected or checked_digest(file_hash(source))
+            with os.fdopen(os.open(source, os.O_RDONLY | os.O_NOFOLLOW), "rb") as stream:
+                hashes[relative] = _write_evidence(directory, relative, iter(lambda: stream.read(65536), b""), expected)
+        _finalize_export_directory(directory, data, hashes)
+    return destination
 
 
 def _write_exact(fd, chunk):
@@ -793,15 +923,16 @@ def _read_exact(stream, size):
     return data
 
 
-def _receive_operator_export(parent, data, subdirs, read_fd):
-    parent = Path(parent)
-    parent.mkdir(parents=True, exist_ok=True)  # NOSONAR S8707: operator-selected local export parent under operator UID.
-    directory = parent / ("campaign-" + identity(data["run_id"]))
-    directory.mkdir(mode=0o755)  # NOSONAR S8707: exclusive validated run name beneath operator-selected parent.
-    for subdir in subdirs:
-        (directory / subdir).mkdir(mode=0o755)
-    hashes = {}
-    with os.fdopen(read_fd, "rb") as stream:
+def _stream_chunks(stream, remaining):
+    while remaining:
+        chunk = _read_exact(stream, min(65536, remaining))
+        remaining -= len(chunk)
+        yield chunk
+
+
+def _receive_operator_export(parent, data, read_fd):
+    with os.fdopen(read_fd, "rb") as stream, staged_export(parent, data) as (directory, destination):
+        hashes = {}
         while True:
             header_line = stream.readline()
             if not header_line:
@@ -811,32 +942,16 @@ def _receive_operator_export(parent, data, subdirs, read_fd):
                 break
             relative = header["path"]
             size = header["size"]
-            expected = header["sha256"]
-            parts = Path(relative).parts
-            if Path(relative).is_absolute() or ".." in parts or len(parts) > 2 or any(
-                not re.fullmatch(r"[A-Za-z0-9_.-]+", part) for part in parts
-            ):
-                raise BenchError("Unsafe exported evidence path")
-            output = directory / relative
-            digest = hashlib.sha256()
-            remaining = size
-            with output.open("wb") as target:
-                while remaining:
-                    chunk = _read_exact(stream, min(65536, remaining))
-                    digest.update(chunk)
-                    target.write(chunk)
-                    remaining -= len(chunk)
-            output.chmod(0o644)
-            if digest.hexdigest() != expected:
-                raise BenchError("Source evidence changed during export")
-            hashes[relative] = expected
-    _finalize_export_directory(directory, data, hashes)
-    return directory
+            if type(size) is not int or size < 0:
+                raise BenchError("Invalid operator export stream size")
+            hashes[relative] = _write_evidence(directory, relative, _stream_chunks(stream, size), checked_digest(header["sha256"]))
+        _finalize_export_directory(directory, data, hashes)
+    return destination
 
 
 def export_campaign_as_operator(parent, data, uid, gid, layout=Layout()):
     """Stream root-owned evidence to a forked unprivileged child so root never touches output."""
-    subdirs, entries = _collect_evidence_entries(data, layout)
+    entries = list(_collect_evidence_entries(data, layout))
     data_r, data_w = os.pipe()
     res_r, res_w = os.pipe()
     pid = os.fork()
@@ -847,7 +962,7 @@ def export_campaign_as_operator(parent, data, uid, gid, layout=Layout()):
             os.setgroups([])
             os.setgid(gid)
             os.setuid(uid)
-            directory = _receive_operator_export(parent, data, subdirs, data_r)
+            directory = _receive_operator_export(parent, data, data_r)
             _write_exact(res_w, json.dumps({"directory": str(directory)}).encode("utf-8"))
             os._exit(0)
         except BaseException as exc:
@@ -860,9 +975,9 @@ def export_campaign_as_operator(parent, data, uid, gid, layout=Layout()):
     os.close(res_w)
     stream_error = None
     try:
-        for relative, source in entries:
+        for relative, source, expected in entries:
             trusted(source)
-            before = file_hash(source)
+            before = expected or checked_digest(file_hash(source))
             fd = os.open(source, os.O_RDONLY | os.O_NOFOLLOW)
             try:
                 size = os.fstat(fd).st_size
@@ -910,49 +1025,146 @@ def export_campaign_as_operator(parent, data, uid, gid, layout=Layout()):
     return Path(parsed["directory"])
 
 
+def _archived_file(directory, relative):
+    path = directory
+    for part in _export_path(relative).parts:
+        path = path / part
+        if path.is_symlink():
+            raise BenchError("Exported campaign evidence changed")
+    if not path.is_file():
+        raise BenchError("Exported campaign evidence changed")
+    return path
+
+
+def _read_export_evidence(directory, files, name):
+    return read_json(_archived_file(directory, evidence_name(name, files)))
+
+
+def _verify_export_plan(directory, files, data):
+    plan = _read_export_evidence(directory, files, "campaign-plan.json")
+    if plan != data["plan"] or plan.get("run_id") != data["run_id"] or plan.get("kind") != data["kind"]:
+        raise BenchError("Exported campaign plan differs from the accepted plan")
+    digest = fingerprint(plan)
+    if "revision" in data or "campaign-manifest.json" in files:
+        manifest = _read_export_evidence(directory, files, "campaign-manifest.json")
+        if (
+            manifest.get("plan_fingerprint") != digest
+            or manifest["stage"] != data["stage"]
+            or manifest.get("revision", 1) != data["revision"]
+            or manifest.get("execution_id") != data["execution_id"]
+        ):
+            raise BenchError("Exported campaign checkpoint differs from the accepted checkpoint")
+    conditions = data.get("resolved_conditions")
+    if conditions is not None or "campaign-conditions.json" in files:
+        record = _read_export_evidence(directory, files, "campaign-conditions.json")
+        if (
+            not isinstance(conditions, dict)
+            or record.get("schema") != 1
+            or record.get("plan_fingerprint") != digest
+            or record.get("conditions") != conditions
+            or record.get("conditions_fingerprint") != fingerprint(conditions)
+        ):
+            raise BenchError("Exported hardware conditions differ from the accepted resolution")
+    blocks = plan["blocks"]
+    rows = data["blocks"]
+    if (
+        not isinstance(blocks, list)
+        or not blocks
+        or not isinstance(rows, list)
+        or len(rows) != len(blocks)
+        or len({block_identity(block["id"]) for block in blocks}) != len(blocks)
+        or any(any(row.get(key) != value for key, value in block.items()) for row, block in zip(rows, blocks))
+    ):
+        raise BenchError("Exported result rows differ from the immutable schedule")
+    if plan["kind"] == "execution-campaign":
+        execution = plan["execution"]
+        phases = execution["phases"]
+        if (
+            not phases
+            or any(phase not in MEASUREMENTS for phase in phases)
+            or {block["phase"] for block in blocks} != set(phases)
+            or blocks != [dict(block, fault=None) for block in execution["blocks"]]
+        ):
+            raise BenchError("Exported exercise schedule changed")
+    return plan
+
+
+def _audit_export_block(directory, files, data, plan, block):
+    block_id = block_identity(block["id"])
+    complete = _read_export_evidence(directory, files, f"attempts/{block_id}-complete.json")
+    if (
+        complete.get("block") != row_from_plan(plan, block_id)
+        or complete.get("status") != "complete"
+        or any(complete.get(key) != block.get(key) for key in ("audit", "profile", "pilot_run_id"))
+        or not complete.get("evidence")
+        or any(files.get(f"{block_id}/{name}") != checked_digest(digest) for name, digest in complete["evidence"].items())
+    ):
+        raise BenchError("Exported result differs from the block completion record: " + block_id)
+    pilot_files = {name.removeprefix(block_id + "/") for name in files if name.startswith(block_id + "/")}
+    source = directory / block_id
+    state = _read_export_evidence(directory, files, f"{block_id}/state.json")
+    snapshot = state["conditions_snapshot"]
+    if snapshot["profile"] != block["profile"] or condition_identity(snapshot) != data["resolved_conditions"]:
+        raise BenchError("Exported block differs from the immutable hardware conditions: " + block_id)
+    if state.get("run_id") != identity(block["pilot_run_id"]) or state.get("campaign_run_id") != data["run_id"]:
+        raise BenchError("Exported pilot identity differs from the campaign block: " + block_id)
+    fresh = audit_block(source, block, plan, state, evidence_files=pilot_files)
+    saved = block["audit"]
+    checks = fresh.get("checks", {})
+    if "revision" not in data and data["kind"] == "calibration-campaign" and "desktop_profile_binding" not in saved.get("checks", {}):
+        checks = {key: value for key, value in checks.items() if key != "desktop_profile_binding"}
+    if (
+        fresh["status"] != "passed"
+        or saved.get("status") != "passed"
+        or checks != saved.get("checks", {})
+        or fresh.get("calibration") != saved.get("calibration")
+    ):
+        reason = fresh.get("error") or ", ".join(key for key, value in fresh.get("checks", {}).items() if not value)
+        raise BenchError("Exported lifecycle acceptance differs from raw pilot evidence: " + block_id + ": " + reason)
+    return dict(block, audit=fresh)
+
+
 def read_export(directory):
-    directory = Path(directory)
-    manifest = read_json(directory / "manifest.json")
+    try:
+        return _read_export(Path(directory))
+    except (AttributeError, KeyError, TypeError, ValueError) as exc:
+        raise BenchError(f"Malformed campaign export: {exc}") from exc
+
+
+def _read_export(directory):
+    manifest = read_json(_archived_file(directory, "manifest.json"))
     if manifest.get("kind") not in ("calibration-campaign-export", "execution-campaign-export") or manifest.get("schema") != 1:
         raise BenchError("Not a supported campaign export")
-    if "summary.json" not in manifest.get("files", {}):
-        raise BenchError("Export has no hashed summary")
-    for name, digest in manifest["files"].items():
-        relative = Path(name)
-        if relative.is_absolute() or ".." in relative.parts or len(relative.parts) > 2 or any(
-            not re.fullmatch(r"[A-Za-z0-9_.-]+", part) for part in relative.parts
-        ):
-            raise BenchError("Unsafe exported evidence path")
-        path = directory / relative
-        if path.is_symlink() or file_hash(path) != digest:
+    files = manifest["files"]
+    for name, digest in files.items():
+        expected = checked_digest(digest)
+        if file_hash(_archived_file(directory, name)) != expected:
             raise BenchError("Exported campaign evidence changed")
-    data = read_json(directory / "summary.json")
-    if data.get("run_id") != manifest.get("run_id") or data.get("full_suite_complete") is not False:
+    data = _read_export_evidence(directory, files, "summary.json")
+    if identity(data["run_id"]) != manifest.get("run_id") or data.get("full_suite_complete") is not False:
         raise BenchError("Exported campaign identity/coverage changed")
     if manifest["kind"] != data.get("kind", "") + "-export":
         raise BenchError("Exported campaign kind changed")
+    plan = _verify_export_plan(directory, files, data)
+    if "campaign-events.jsonl" in files:
+        read_events(_archived_file(directory, "campaign-events.jsonl"))
+    elif any(row["status"] != "not-run" for row in data["blocks"]):
+        raise BenchError("Exported campaign has no journal for its recorded blocks")
     if data.get("selection_complete") is not all(row["status"] == "complete" for row in data["blocks"]):
         raise BenchError("Exported selection acceptance changed")
     accepted = []
     for block in data["blocks"]:
-        if block.get("status") != "complete":
-            accepted.append(block)
-            continue
-        fresh = audit_pilot(directory / block_identity(block["id"]), block["target"], block.get("fault"))
-        saved = block.get("audit", {})
-        if (
-            fresh.get("status") != "passed"
-            or saved.get("status") != "passed"
-            or any(saved.get("checks", {}).get(key) != value for key, value in fresh.get("checks", {}).items())
-            or fresh.get("calibration") != saved.get("calibration")
-        ):
-            reason = fresh.get("error") or ", ".join(key for key, value in fresh.get("checks", {}).items() if not value)
-            raise BenchError("Exported lifecycle acceptance differs from raw pilot evidence: " + block["id"] + ": " + reason)
-        accepted.append(dict(block, audit=fresh))
+        if block["status"] not in ("complete", "failed", "interrupted", "running", "not-run"):
+            raise BenchError("Unknown exported block status")
+        accepted.append(_audit_export_block(directory, files, data, plan, block) if block["status"] == "complete" else block)
     if data["kind"] == "calibration-campaign":
-        qualification = qualification_summary(accepted, list(data["plan"]["context"]["targets"]))
+        qualification = qualification_summary(accepted, list(plan["context"]["targets"]))
         if qualification != data.get("qualification"):
             raise BenchError("Exported P0 qualification differs from raw pilot acceptance")
+    elif any(data.get(key) != value for key, value in exercise_coverage(plan, data["blocks"]).items()):
+        raise BenchError("Exported exercise coverage changed")
+    if data.get("performance_comparison_available") is not False:
+        raise BenchError("Exported campaign claims unavailable performance results")
     if "execution_complete" in data and data["execution_complete"] is not all(
         row["status"] in ("complete", "failed") for row in data["blocks"]
     ):
