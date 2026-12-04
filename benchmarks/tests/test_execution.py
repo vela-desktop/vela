@@ -15,6 +15,7 @@ from vela_bench import BenchError
 from vela_bench.archive import atomic_json, read_json, read_events
 from vela_bench.campaign import block_request, execute, export_campaign, latest, read_export
 from vela_bench.cli import main
+from vela_bench.discovery import file_hash
 from vela_bench.model import load_campaign, make_plan
 
 
@@ -102,9 +103,8 @@ class Execution(unittest.TestCase):
         self.assertTrue(any(row['event'] == 'continue-after-failure' for row in read_events(root / 'events.jsonl')))
         output = export_campaign(self.layout.path('exports'), data, self.layout)
         self.assertEqual(read_export(output), data)
-        self.assertEqual((output / 'motion-vela-r1/failed-capture.png').read_bytes(), b'original diagnostic fixture')
-        self.assertIn('synthetic covered corpus marker', (output / 'report.html').read_text())
-        from vela_bench.discovery import file_hash
+        self.assertEqual((output / "motion-vela-r1/failed-capture.png").read_bytes(), b"original diagnostic fixture")
+        self.assertIn("synthetic covered corpus marker", (output / "report.html").read_text())
         changed = copy.deepcopy(data)
         changed['failed_blocks'] = 0
         atomic_json(output / 'summary.json', changed)
@@ -126,8 +126,27 @@ class Execution(unittest.TestCase):
         self.assertEqual(self.campaign(phases=phases, fast=True, resume=data['run_id']), 0)
         self.assertEqual(self.calls, ['vela', 'plasma', 'vela', 'plasma', 'vela'])
         self.assertEqual(before, {path: path.read_bytes() for path in paths})
-        self.assertTrue(latest(self.layout)['selection_complete'])
-        self.assertEqual(latest(self.layout)['failed_blocks'], 0)
+        self.assertTrue(latest(self.layout)["selection_complete"])
+        self.assertEqual(latest(self.layout)["failed_blocks"], 0)
+        output = export_campaign(self.layout.path("exports"), latest(self.layout), self.layout)
+        retained = output / "attempts/motion-vela-r1-attempt-0001/failed-capture.png"
+        self.assertEqual(retained.read_bytes(), b"original diagnostic fixture")
+        self.assertTrue(read_export(output)["selection_complete"])
+
+    def test_early_failure_continues_if_hardware_changes_were_not_required(self):
+        self.use_recovered_failure()
+
+        def before_settings(state, source):
+            del state["conditions_restore"]
+            state["conditions_restore_required"] = False
+
+        self.alter_failed_state = before_settings
+        self.assertEqual(self.campaign(fast=True), 1)
+        data = latest(self.layout)
+        self.assertEqual(self.calls, ["vela", "plasma"])
+        root = self.layout.base / "campaigns" / data["run_id"]
+        attempt = read_json(root / "blocks/motion-vela-r1/attempt-0001.json")
+        self.assertEqual(attempt["continuation"]["hardware_restoration"], "not-required")
 
     def test_failure_before_input_acquisition_keeps_the_rest_of_the_schedule_running(self):
         from vela_bench.input_isolation import POLICY
@@ -322,6 +341,29 @@ class Execution(unittest.TestCase):
         self.assertTrue((output / 'attempts/motion-plasma-r1-attempt-0001.json').is_file())
         (output / 'motion-vela-r1/block-workload.json').write_text('{}')
         with self.assertRaisesRegex(BenchError, 'evidence changed'):
+            read_export(output)
+
+    def test_offline_export_requires_every_scheduled_result_and_accepted_receipt(self):
+        self.fail_plasma = False
+        self.campaign(fast=True)
+        data = latest(self.layout)
+        output = export_campaign(self.layout.path("exports"), data, self.layout)
+        summary_path, manifest_path = output / "summary.json", output / "manifest.json"
+        manifest = read_json(manifest_path)
+        atomic_json(summary_path, dict(data, blocks=[]))
+        atomic_json(manifest_path, dict(manifest, files=dict(manifest["files"], **{"summary.json": file_hash(summary_path)})))
+        with self.assertRaisesRegex(BenchError, "immutable schedule"):
+            read_export(output)
+        atomic_json(summary_path, data)
+        name = "motion-vela-r1/block-workload.json"
+        (output / name).unlink()
+        del manifest["files"][name]
+        atomic_json(manifest_path, manifest)
+        with self.assertRaisesRegex(BenchError, "completion record"):
+            read_export(output)
+        manifest["files"][name] = None
+        atomic_json(manifest_path, manifest)
+        with self.assertRaisesRegex(BenchError, "SHA-256"):
             read_export(output)
 
     def worker_fixture(self):

@@ -10,6 +10,9 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- The benchmark CLI adds campaign planning, resumable instrument checks and
+  offline reports with verified evidence and preserved export checkpoints.
+
 ## 0.2.0 — 1 December 2026
 
 - Brazilian Portuguese: the shell, Files, Settings, the lock screen and the

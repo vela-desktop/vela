@@ -346,7 +346,7 @@ class ResourceCampaign(unittest.TestCase):
 
     def test_v3_raw_resource_archive_remains_auditable_without_new_condition(self):
         import test_measurements
-        from vela_bench.campaign import latest,audit_block,export_campaign,read_export
+        from vela_bench.campaign import latest,audit_block,export_campaign
         from vela_bench.archive import read_json
         from vela_bench.platform_workloads import SPEC_V3
         test_measurements.MeasurementCampaign.run_campaign(self,phases=['overhead'])
@@ -365,13 +365,12 @@ class ResourceCampaign(unittest.TestCase):
         atomic_json(path,saved)
         self.assertEqual(audit_measurements(source,target,block['profile'],'overhead'),saved)
         plan=read_json(self.layout.base/'campaigns'/data['run_id']/'plan.json')
-        audit=audit_block(source,block,plan,self.layout)
+        audit=audit_block(source,block,plan,read_json(source / "state.json"))
         self.assertEqual(audit['status'],'failed')
         self.assertFalse(audit['checks']['measurement_method_binding'])
         data['blocks'][0]['audit']['measurements']=saved
-        output=export_campaign(self.layout.path('downgrade-export'),data,self.layout)
-        with self.assertRaisesRegex(BenchError,'lifecycle acceptance|method differs from its planned block'):
-            read_export(output)
+        with self.assertRaisesRegex(BenchError, 'evidence changed'):
+            export_campaign(self.layout.path('downgrade-export'), data, self.layout)
 
 
 class ResourceLifecycle(unittest.TestCase):

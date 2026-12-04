@@ -329,6 +329,19 @@ class ObservationCampaign(unittest.TestCase):
             return execute(self.host,assume_yes=True,layout=self.layout,case='observe',
                            **dict({'phases':['motion'],'fast':True},**options))
 
+    def rehash_desktop_evidence(self, directory, manifest, name):
+        from vela_bench.archive import read_json
+        from vela_bench.discovery import file_hash
+        block_id, evidence = name.split("/")
+        complete_name = f"attempts/{block_id}-complete.json"
+        complete = read_json(directory / complete_name)
+        digest = file_hash(directory / name)
+        complete["evidence"][evidence] = digest
+        atomic_json(directory / complete_name, complete)
+        manifest["files"][name] = digest
+        manifest["files"][complete_name] = file_hash(directory / complete_name)
+        atomic_json(directory / "manifest.json", manifest)
+
     def test_export_reaudits_observed_positions_and_keeps_coverage_partial(self):
         from vela_bench.campaign import latest,export_campaign,read_export
         self.assertEqual(self.run_campaign(),0)
@@ -344,21 +357,18 @@ class ObservationCampaign(unittest.TestCase):
         # Rehash the edited derived file: a fresh hash cannot substitute for
         # recomputing geometry from the recorded captures.
         from vela_bench.archive import read_json
-        from vela_bench.discovery import file_hash
         name='motion-vela-r1/vela-desktop.json'
         sample=read_json(output/name)
         sample['actions'][0]['metrics']['distance_pixels']=99999
         atomic_json(output/name,sample)
         manifest=read_json(output/'manifest.json')
-        manifest['files'][name]=file_hash(output/name)
-        atomic_json(output/'manifest.json',manifest)
+        self.rehash_desktop_evidence(output, manifest, name)
         with self.assertRaisesRegex(BenchError,'[Mm]etrics differ'):
             read_export(output)
 
     def test_v2_export_binds_method_and_uid_to_hashed_plan(self):
         from vela_bench.campaign import latest,export_campaign,read_export
         from vela_bench.archive import read_json
-        from vela_bench.discovery import file_hash
         self.assertEqual(self.run_campaign(),0)
         output=export_campaign(self.layout.path('exports'),latest(self.layout),self.layout)
         name='motion-vela-r1/vela-desktop.json'
@@ -368,9 +378,8 @@ class ObservationCampaign(unittest.TestCase):
             changed=dict(original,**{field:value})
             atomic_json(path,changed)
             manifest=read_json(output/'manifest.json')
-            manifest['files'][name]=file_hash(path)
-            atomic_json(output/'manifest.json',manifest)
-            with self.subTest(field=field),self.assertRaisesRegex(BenchError,'UID|method'):
+            self.rehash_desktop_evidence(output, manifest, name)
+            with self.subTest(field=field),self.assertRaisesRegex(BenchError,'UID|method|desktop_uid_binding'):
                 read_export(output)
 
     def test_old_native_capabilities_are_refused_before_takeover(self):

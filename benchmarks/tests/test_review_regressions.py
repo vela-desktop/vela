@@ -56,6 +56,7 @@ class ReviewCLI(unittest.TestCase):
         self.assertIs(worker.call_args.kwargs['stdout'],cli.sys.stderr)
         self.assertTrue(export.call_args.kwargs['as_json'])
         with tempfile.TemporaryDirectory() as temporary,contextlib.redirect_stdout(io.StringIO()) as output, \
+                patch.object(cli,'campaign_lock'), \
                 patch.object(cli.subprocess,'run',return_value=SimpleNamespace(returncode=0,stdout=json.dumps(
                     {'stage':'completed-with-failures','selection_complete':False}))), \
                 patch.object(cli,'export_campaign',return_value=Path(temporary)),patch.dict(os.environ,{'SUDO_UID':'','SUDO_GID':''}):

@@ -15,7 +15,7 @@ from vela_bench.host import Layout
 from test_core import host
 
 
-def complete(failed=False, case='measure', run_id='a'*32):
+def complete(failed=False, case='measure', run_id=None):
     return {'stage': 'completed-with-failures' if failed else 'done',
             'execution_complete': True, 'selection_complete': not failed,
             'plan': {'case':case}, 'run_id':run_id}
@@ -30,7 +30,7 @@ class RunAll(unittest.TestCase):
         (self.layout.base / 'active.json').write_text('{}')
         (self.layout.base / 'campaign-active.json').write_text(json.dumps({'run_id':'0'*32}))
         self.commands = []
-        self.statuses, self.results = [0, 0], [complete(), complete(case='observe',run_id='b'*32)]
+        self.statuses, self.results = [0, 0], [complete(), complete(case='observe')]
         self.recovery_status = 0
         self.native = SimpleNamespace(run=lambda *args, **kwargs: SimpleNamespace(stdout='2\n'))
         self.stack = contextlib.ExitStack()
@@ -59,11 +59,17 @@ class RunAll(unittest.TestCase):
             return self.recovery_status
         status=self.statuses.pop(0)
         if status in (0,1) and self.results and isinstance(self.results[0],dict):
-            (self.layout.base / 'campaign-active.json').write_text(json.dumps({'run_id':self.results[0]['run_id']}))
+            result = self.results[0]
+            result['run_id'] = result['run_id'] or command[command.index('--run-id') + 1]
+            result['execution_id'] = command[command.index('--execution-id') + 1]
+            (self.layout.base / 'campaign-active.json').write_text(json.dumps({'run_id': result['run_id']}))
         return status
 
     def result(self, command, **options):
-        self.assertEqual(command[-1], 'campaign-results')
+        self.assertEqual(command[3], 'campaign-results')
+        for flag in ('--run-id', '--execution-id'):
+            self.assertEqual(command[command.index(flag) + 1],
+                             self.commands[-1][self.commands[-1].index(flag) + 1])
         return SimpleNamespace(returncode=0, stdout=json.dumps(self.results.pop(0)))
 
     def invoke(self, *args):
@@ -117,7 +123,7 @@ class RunAll(unittest.TestCase):
 
     def test_completed_recovered_failures_do_not_skip_p3_or_become_success(self):
         self.statuses = [1,0]
-        self.results = [complete(True), complete(case='observe',run_id='b'*32)]
+        self.results = [complete(True), complete(case='observe')]
         self.assertEqual(self.invoke('--yes'), 1)
         self.assertEqual(len(self.commands), 3)
 

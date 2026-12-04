@@ -34,8 +34,8 @@ SESSION_UNIT = "vela-benchmark-session.service"
 PILOT_SECONDS = 600
 RECOVERY_SECONDS = 300
 SAFE_ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C", "LANG": "C"}
-BASE_MODULES = ("__init__.py", "archive.py", "model.py", "discovery.py", "host.py", "pilot.py")
-MODULES = BASE_MODULES + ("diagnostics.py", "conditions.py", "calibration.py", "qualification.py", "campaign.py", "measurements.py", "desktop.py", "workloads.py", "platform_workloads.py", "pixels.py", "resources.py", "interactions.py", "corpus.py", "contention.py", "desktop_legacy.py", "desktop_pixels.py", "input_isolation.py", "session_profile.py")
+BASE_MODULES = ("__init__.py", "archive.py", "discovery.py", "host.py", "pilot.py")
+MODULES = BASE_MODULES + ("model.py", "diagnostics.py", "conditions.py", "calibration.py", "qualification.py", "campaign.py", "measurements.py", "desktop.py", "workloads.py", "platform_workloads.py", "pixels.py", "resources.py", "interactions.py", "corpus.py", "contention.py", "desktop_legacy.py", "desktop_pixels.py", "input_isolation.py", "session_profile.py")
 INSTRUMENTS = ("vela-bench-probe", "vela-bench-desktop", "vela-screen-dump", "vela-bench-input", "vela-slowgpu",
                "vela-bench-scene", "vela-pattern", "vela-bench-corpus-qt", "vela-bench-corpus-gtk",
                "vela-bench-corpus-web", "vela-bench-cpuload")
@@ -653,6 +653,17 @@ def reset_profile(host, record, layout=Layout()):
 
 
 @contextmanager
+def campaign_lock(layout):
+    path = layout.base / "campaign.lock"
+    with os.fdopen(os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600), "rb") as stream:
+        try:
+            fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise BenchError("Another calibration/qualification campaign is active") from exc
+        yield
+
+
+@contextmanager
 def qualification_lock(layout):
     path = layout.base / "qualification.lock"
     with os.fdopen(os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600), "rb") as stream:
@@ -801,7 +812,7 @@ def _update_launcher(host, layout, source=None, probe=None, tools_dir=None, *, p
     """Refresh owned code/home isolation, retaining the account, PAM and evidence."""
     trusted(layout.record)
     base_payload = launcher_payload(layout, source, probe, tools_dir)
-    with control_lock(layout), qualification_lock(layout):
+    with campaign_lock(layout), qualification_lock(layout), control_lock(layout):
         record = read_json(layout.record)
         if not isinstance(record, dict) or record.get("schema") != 1 or record.get("status") not in ("ready", "updating"):
             raise BenchError("Code update requires a completed owned setup")
@@ -845,7 +856,7 @@ def _uninstall(host, layout):
     else:
         record = load_setup(host, layout)
         owned_files = owned_installation_files(record, layout)
-    with control_lock(layout), qualification_lock(layout):
+    with campaign_lock(layout), qualification_lock(layout), control_lock(layout):
         require_workers_stopped(host)
         if (layout.base / "active.json").exists():
             from .pilot import state_directory, TERMINAL

@@ -16,7 +16,7 @@ sys.dont_write_bytecode = True
 if len(sys.argv) > 1 and sys.argv[1] == "_session":
     print(f"vela-benchmark-session: interpreter started pid={os.getpid()} uid={os.getuid()}", file=sys.stderr, flush=True)
 directory = Path(os.path.abspath(__file__)).parent
-MODULES = ("__init__.py", "archive.py", "model.py", "discovery.py", "host.py", "pilot.py",
+MODULES = ("__init__.py", "archive.py", "discovery.py", "host.py", "pilot.py", "model.py",
            "diagnostics.py", "conditions.py", "calibration.py", "qualification.py", "campaign.py",
            "measurements.py", "desktop.py", "workloads.py", "platform_workloads.py", "pixels.py",
            "resources.py", "interactions.py", "corpus.py", "contention.py", "desktop_legacy.py",

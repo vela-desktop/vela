@@ -11,8 +11,8 @@ import unittest
 from unittest.mock import patch
 
 from vela_bench import BenchError
-from vela_bench.archive import atomic_json, create_check_archive, inspect_archive, read_events, read_json
-from vela_bench.cli import main
+from vela_bench.archive import atomic_json, create_check_archive, inspect_archive, read_events, read_json, sync_directory
+from vela_bench.cli import _sudo_operator_ids, main
 from vela_bench.discovery import power_sources, sessions
 from vela_bench.model import load_campaign, make_plan, MEASUREMENTS
 from vela_bench.report import compare_archives, render_report
@@ -168,6 +168,24 @@ class Archives(unittest.TestCase):
         self.assertEqual(summary["valid_measurement_repetitions"], 0)
         self.assertEqual(set(summary["families"].values()), {"not-selected"})
 
+    def test_preflight_persists_new_parent_entries(self):
+        output = self.root / "new" / "preflight"
+        with patch("vela_bench.archive.sync_directory", wraps=sync_directory) as sync:
+            directory = create_check_archive(output, self.plan, self.host)
+        self.assertIn(unittest.mock.call(self.root), sync.call_args_list)
+        self.assertIn(unittest.mock.call(output.parent), sync.call_args_list)
+        self.assertIn(unittest.mock.call(directory.parent), sync.call_args_list)
+
+    def test_report_replaces_existing_link_and_preserves_manifest(self):
+        manifest = self.directory / "manifest.json"
+        report = self.directory / "report.html"
+        before = manifest.read_bytes()
+        report.symlink_to(manifest.name)
+        render_report(self.directory)
+        self.assertEqual(manifest.read_bytes(), before)
+        self.assertFalse(report.is_symlink())
+        self.assertTrue(inspect_archive(self.directory)[2]["selection_complete"])
+
     def test_archive_is_private_and_never_reused(self):
         self.assertEqual(self.directory.stat().st_mode & 0o777, 0o700)
         other = create_check_archive(self.root, self.plan, self.host)
@@ -287,6 +305,56 @@ class CLI(unittest.TestCase):
             data = json.loads(output)
             self.assertTrue((Path(data["archive"]) / "report.html").is_file())
             self.assertFalse(data["summary"]["performance_results"])
+
+    def test_non_object_manifests_have_a_diagnostic_and_exit_two(self):
+        with tempfile.TemporaryDirectory() as temp:
+            archive = Path(temp) / "bad"
+            archive.mkdir()
+            (archive / "manifest.json").write_text("[]\n")
+            for command in ("status", "report"):
+                with self.subTest(command=command):
+                    code, _, error = self.invoke([command, str(archive)])
+                    self.assertEqual(code, 2)
+                    self.assertIn("JSON object", error)
+
+    def test_live_json_redirects_worker_output_and_emits_an_archive_object(self):
+        with tempfile.TemporaryDirectory() as temp:
+            exported = {"stage": "done", "selection_complete": True}
+
+            def fake_call(command, env=None, stdout=None):
+                self.assertIsNotNone(stdout)
+                for flag in ("--run-id", "--execution-id"):
+                    exported[flag[2:].replace("-", "_")] = command[command.index(flag) + 1]
+                return 0
+
+            def fake_results(command, **options):
+                for flag in ("--run-id", "--execution-id"):
+                    self.assertEqual(command[command.index(flag) + 1], exported[flag[2:].replace("-", "_")])
+                return unittest.mock.Mock(returncode=0, stdout=json.dumps(exported), stderr="")
+
+            with (
+                patch("vela_bench.cli.require_root"),
+                patch("vela_bench.cli.trusted"),
+                patch("vela_bench.cli.require_current_launcher"),
+                patch("vela_bench.cli.campaign_lock"),
+                patch("vela_bench.cli.subprocess.call", side_effect=fake_call),
+                patch(
+                    "vela_bench.cli.subprocess.run",
+                    side_effect=fake_results,
+                ),
+                patch("vela_bench.cli.export_campaign", return_value=Path(temp) / "campaign-a"),
+            ):
+                code, output, error = self.invoke(["run", "--exercise", "--fast", "--phase", "motion", "--output", temp, "--json"])
+            self.assertEqual(code, 0, error)
+            parsed = json.loads(output)
+            self.assertEqual(parsed["result"], "done")
+            self.assertTrue(parsed["selection_complete"])
+
+    def test_sudo_operator_with_primary_group_zero_uses_its_unprivileged_uid(self):
+        with patch("vela_bench.cli.os.geteuid", return_value=0), patch.dict(
+            "os.environ", {"SUDO_UID": "1000", "SUDO_GID": "0"},
+        ):
+            self.assertEqual(_sudo_operator_ids(), (1000, 0))
 
     def test_missing_explicit_target_is_error(self):
         code, _, error = self.invoke(["plan", "--target", "gnome"])

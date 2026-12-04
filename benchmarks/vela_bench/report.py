@@ -7,7 +7,7 @@ import html
 import json
 from pathlib import Path
 
-from .archive import atomic_json, inspect_archive
+from .archive import atomic_json, atomic_text, inspect_archive
 
 
 def render_report(directory):
@@ -37,7 +37,7 @@ table{border-collapse:collapse;width:100%}td,th{padding:.5rem;text-align:left;bo
         document += f"<h2>{escaped(title)}</h2><pre>{escaped(json.dumps(value, indent=2, sort_keys=True))}</pre>"
     document += "</html>\n"
     # Reports are derived output; they never modify the canonical evidence.
-    (directory / "report.html").write_text(document, encoding="utf-8")  # NOSONAR S8707: fixed derived filename in the operator-selected local archive, no agent/server.
+    atomic_text(directory / "report.html", document)
     return summary
 
 

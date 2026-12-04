@@ -89,11 +89,14 @@ class VTReservation(unittest.TestCase):
         from vela_bench.archive import atomic_json
         from vela_bench.campaign import audit_block
         with tempfile.TemporaryDirectory() as temporary:
-            source=Path(temporary)
-            atomic_json(source/'state.json',{'error':'session failed: 208/STDIN'})
-            with patch('vela_bench.campaign.audit_pilot',return_value={'status':'failed','checks':{'successful_run':False}}), \
-                 patch('vela_bench.campaign.block_request',return_value={}):
-                audit=audit_block(source,{'id':'scaling-vela-r1','target':'vela','phase':'scaling','fault':None},
-                                  {'kind':'execution-campaign','case':'measure','run_id':'a'*32},Layout(source))
-            self.assertEqual(audit['status'],'failed')
-            self.assertEqual(audit['error'],'session failed: 208/STDIN')
+            source = Path(temporary)
+            atomic_json(source / 'state.json', {'error': 'session failed: 208/STDIN'})
+            with patch('vela_bench.campaign.audit_pilot', return_value={'status': 'failed', 'checks': {'successful_run': False}}):
+                audit = audit_block(
+                    source,
+                    {'id': 'scaling-vela-r1', 'target': 'vela', 'phase': 'scaling', 'fault': None},
+                    {'kind': 'execution-campaign', 'case': 'measure', 'run_id': 'a' * 32},
+                    read_json(source / 'state.json'),
+                )
+            self.assertEqual(audit['status'], 'failed')
+            self.assertEqual(audit['error'], 'session failed: 208/STDIN')

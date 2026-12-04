@@ -433,7 +433,8 @@ Keep the same targets, case, seed, installed versions and host conditions.
 Completed blocks are hash-verified and preserved; incomplete blocks start
 again with new disposable state. Changing tools/desktops or editing completed
 evidence refuses resume. Root pilot evidence and previous attempts remain
-local. `recover` retries restoration of an interrupted pilot before another
+local. Campaign journals keep boot IDs to preserve event order across restarts.
+`recover` retries restoration of an interrupted pilot before another
 campaign can take over.
 
 P1 also executes the standalone calibration phase once per target:
@@ -1067,16 +1068,17 @@ CPU tests rather than a new real-TTY resume exercise. The P0 archive above
 separately establishes its physical crash/hang recovery evidence. These passes
 do not establish family measurements or support for additional platforms.
 
-An offline `report.html`, canonical `summary.json` and raw JSON/JSONL/PNG
-files, the campaign journal and attempt/completion records are automatically
-exported under `benchmark-results/campaign-ID/`,
-owned by the invoking operator. Original root evidence is unchanged. Recover
-an export with `sudo scripts/vela-bench campaign-report` (use a fresh
-`--output PATH` if that export already exists). Validate or regenerate it
-without root using `status PATH` and `report PATH`. Reports distinguish
-selection completion, P0 instrument qualification and the incomplete full
-five-family suite. A pass is scoped to the selected machine, versions and
-capabilities; mocks/headless traffic never produce hardware qualification.
+Finished campaigns publish a private export under
+`benchmark-results/campaign-RUN_ID/` with `summary.json`, `manifest.json`,
+`report.html`, the campaign journal, attempt records and raw pilot evidence.
+A resumed campaign publishes to `campaign-RUN_ID-r2/` on the second invocation,
+then increments the suffix on later resumes. Earlier exports remain available.
+Raw evidence from prior attempts is kept under `attempts/` alongside its records.
+`sudo scripts/vela-bench campaign-report --run-id RUN_ID --output NEW_PARENT`
+re-exports the current checkpoint of a specific campaign. Omit `--run-id` to
+select the latest one. Use `status PATH` and `report PATH` without root to verify
+the plan, journal, hashes and raw evidence for completed blocks. Reports
+distinguish selection completion, instrument qualification and suite coverage.
 
 To remove a completed setup:
 

@@ -8,15 +8,16 @@ import subprocess
 from pathlib import Path
 import sys
 import tomllib
+import uuid
 
 from . import BenchError, VERSION
 from .archive import create_check_archive, decode_json, inspect_archive, read_json
+from .campaign import blocks_for, export_campaign, export_campaign_as_operator, identity, read_export, render_export
 from .diagnostics import export_report
-from .campaign import blocks_for, export_campaign, identity, read_export, render_export
 from .discovery import discover
 from .model import load_campaign, make_plan, MEASUREMENTS, PHASES, TARGETS, vela_environment
 from .report import compare_archives, render_report
-from .host import Host, Layout, SAFE_ENV, install, load_setup, personal_homes, require_current_launcher, require_root, setup_preview, trusted, uninstall, update_launcher
+from .host import Host, Layout, SAFE_ENV, campaign_lock, install, load_setup, personal_homes, require_current_launcher, require_root, setup_preview, trusted, uninstall, update_launcher
 from .pilot import preview, tty_preconditions
 
 
@@ -71,7 +72,8 @@ def parser():
                              help='Vela only: VELA_SCANOUT=0 and VELA_READY_WAIT=0; archive as a distinct profile')
     campaign_report = commands.add_parser("campaign-report", help="Export the latest qualification/calibration campaign")
     campaign_report.add_argument("--output", type=Path, default=Path("benchmark-results"))
-    commands.add_parser("recover", help="Retry restoration of a stopped P0 pilot (root)")
+    campaign_report.add_argument("--run-id", help="Export a specific campaign instead of the latest one")
+    commands.add_parser("recover", help="Retry restoration of a stopped pilot (root)")
     removal = commands.add_parser("uninstall", help="Remove owned setup resources, preserving result evidence")
     removal.add_argument("--dry-run", action="store_true")
     phases = commands.add_parser("phases", help="List phase IDs, prerequisites and implementation status")
@@ -161,6 +163,20 @@ def _export_as_operator(output, data, uid, gid):
     return Path(parsed["directory"])
 
 
+def _sudo_operator_ids():
+    uid, gid = os.environ.get("SUDO_UID", ""), os.environ.get("SUDO_GID", "")
+    if (
+        os.geteuid() == 0
+        and uid.isascii()
+        and uid.isdigit()
+        and int(uid) > 0
+    ):
+        if not (gid.isascii() and gid.isdigit()):
+            raise BenchError("Invalid sudo operator group")
+        return int(uid), int(gid)
+    return None
+
+
 def export_latest_pilot(helper, output):
     result = subprocess.run(["/usr/bin/python3", "-I", str(helper), "results"], env=SAFE_ENV,
                             text=True, capture_output=True, timeout=20)
@@ -186,22 +202,33 @@ def export_latest_pilot(helper, output):
     print(f"Report: {directory / 'report.html'}")
 
 
-def export_latest_campaign(helper, output, *, as_json=False):
-    result = subprocess.run(["/usr/bin/python3", "-I", str(helper), "campaign-results"], env=SAFE_ENV,
-                            text=True, capture_output=True)
-    if result.returncode:
-        raise BenchError(result.stderr.strip() or "Cannot inspect calibration campaign")
-    try:
-        data = decode_json(result.stdout)
-    except ValueError as exc:
-        raise BenchError(f"Malformed campaign results JSON: {exc}") from exc
-    if not isinstance(data, dict):
-        raise BenchError("Malformed campaign results payload")
-    directory = export_campaign(output, data)
-    uid, gid = os.environ.get("SUDO_UID", ""), os.environ.get("SUDO_GID", "")
-    if uid.isascii() and uid.isdigit() and gid.isascii() and gid.isdigit() and int(uid) > 0 and int(gid) > 0:
-        for path in (directory, *directory.rglob("*")):
-            os.chown(path, int(uid), int(gid))  # NOSONAR S8707: only newly created exclusive export contents.
+def export_latest_campaign(helper, output, *, as_json=False, run_id=None, execution_id=None):
+    command = ["/usr/bin/python3", "-I", str(helper), "campaign-results"]
+    if run_id is not None:
+        command += ["--run-id", identity(run_id)]
+    if execution_id is not None:
+        command += ["--execution-id", identity(execution_id)]
+    # Keep a resume from changing the checkpoint between inspection and export.
+    with campaign_lock(Layout()):
+        result = subprocess.run(command, env=SAFE_ENV, text=True, capture_output=True, timeout=60)
+        if result.returncode:
+            raise BenchError(result.stderr.strip() or "Cannot inspect calibration campaign")
+        try:
+            data = decode_json(result.stdout)
+        except ValueError as exc:
+            raise BenchError(f"Malformed campaign results JSON: {exc}") from exc
+        if not isinstance(data, dict):
+            raise BenchError("Malformed campaign results payload")
+        if (
+            (run_id is not None and data.get("run_id") != run_id)
+            or (execution_id is not None and data.get("execution_id") != execution_id)
+        ):
+            raise BenchError("Campaign results do not match the requested checkpoint")
+        operator = _sudo_operator_ids()
+        if operator is not None:
+            directory = export_campaign_as_operator(output, data, *operator)
+        else:
+            directory = export_campaign(output, data)
     if as_json:
         print(json.dumps({'archive': str(directory), 'report': str(directory / 'report.html'),
                           'result': data['stage'], 'selection_complete': data['selection_complete']}))
@@ -215,13 +242,16 @@ def run_calibration_campaign(args, targets, case, seed=0, *, phases=None, exerci
     helper = Layout().helper
     trusted(helper)
     require_current_launcher()
-    command = ["/usr/bin/python3", "-I", str(helper), "campaign", "--case", case, "--seed", str(seed)]
+    execution_id = uuid.uuid4().hex
+    run_id = identity(args.resume) if args.resume is not None else uuid.uuid4().hex
+    command = [
+        "/usr/bin/python3", "-I", str(helper), "campaign", "--case", case, "--seed", str(seed),
+        "--execution-id", execution_id, "--resume" if args.resume is not None else "--run-id", run_id,
+    ]
     for target in targets:
         if target not in ("vela", "plasma"):
             raise BenchError("Calibration is currently implemented only for Vela/Plasma")
         command += ["--target", target]
-    if args.resume:
-        command += ["--resume", args.resume]
     if args.yes:
         command.append("--yes")
     if getattr(args, "fast", False):
@@ -237,7 +267,7 @@ def run_calibration_campaign(args, targets, case, seed=0, *, phases=None, exerci
     status = subprocess.call(command, env=SAFE_ENV, stdout=sys.stderr if as_json else None)  # NOSONAR S8705: explicit local administrator invocation.
     result = None
     if status in (0, 1):
-        result = export_latest_campaign(helper, args.output, as_json=as_json)
+        result = export_latest_campaign(helper, args.output, as_json=as_json, run_id=run_id, execution_id=execution_id)
     return (status, result) if with_result else status
 
 
@@ -367,7 +397,7 @@ def main(argv=None):
             require_root()
             trusted(Layout().helper)
             require_current_launcher()
-            export_latest_campaign(Layout().helper, args.output)
+            export_latest_campaign(Layout().helper, args.output, run_id=args.run_id)
             return 0
         if args.command == "setup":
             if args.dry_run:

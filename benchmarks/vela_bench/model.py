@@ -123,7 +123,7 @@ def make_plan(campaign, discovery, *, phases=None, targets=None, fast=False, exe
             for target in order:
                 measurement, preparation, deadline = (0, 60, 900) if exercise else BUDGETS[phase]
                 blocks.append({"id": f"{phase}-{target}-r{repetition}", "phase": phase, "target": target,
-                               "repetition": repetition, "requirements": PHASES[phase]["requirements"],
+                               "repetition": repetition, "requirements": list(PHASES[phase]["requirements"]),
                                "measurement_budget_seconds": measurement, "preparation_budget_seconds": preparation,
                                "deadline_seconds": deadline})
                 if exercise:

@@ -26,7 +26,7 @@ import time
 import uuid
 
 from . import BenchError
-from .archive import append_event, atomic_json, read_json
+from .archive import append_event, atomic_json, durable_mkdir, read_json
 from .discovery import sessions, file_hash
 from .host import HostOperationError, require_current_home_isolation
 from .diagnostics import SCENARIOS, pilot_results, run_probe
@@ -341,7 +341,7 @@ def begin(host, targets=None, seconds=30, assume_yes=False, layout=Layout(), pre
     for remaining in range(5 if countdown else 0, 0, -1):
         print(f"Starting in {remaining}s; Ctrl+C cancels.", flush=True)
         time.sleep(1)
-    with control_lock(layout):
+    with control_lock(layout, wait=campaign_run_id is not None):
         active = layout.base / "active.json"
         if active.exists():
             previous = read_json(state_directory(layout) / "state.json")
@@ -358,7 +358,7 @@ def begin(host, targets=None, seconds=30, assume_yes=False, layout=Layout(), pre
         if not re.fullmatch(r"[0-9a-f]{32}", run_id):
             raise BenchError("Invalid fixed pilot run identity")
         directory = layout.base / "pilots" / run_id
-        directory.mkdir(mode=0o700)
+        durable_mkdir(directory)
         state = {"schema": 1, "run_id": run_id, "plan": plan, **tty,
                  "launcher_files": dict(record["files"]),
                  "conditions_snapshot": conditions,
@@ -1288,7 +1288,7 @@ def recover(host, layout=Layout(), *, expected_run_id=None):
         errors = []
         if os.environ.get("SERVICE_RESULT"):
             state["supervision"] = {key: os.environ.get(key) for key in ("SERVICE_RESULT", "EXIT_CODE", "EXIT_STATUS")}
-            if (not state.get('fault') and os.environ.get('SERVICE_RESULT') != 'timeout'
+            if (os.environ.get('SERVICE_RESULT') != 'timeout'
                     and os.environ.get('EXIT_STATUS') in ('TERM', 'SIGTERM', '15')):
                 state['operator_cancelled'] = True
         if state.get("result") == "pending":
@@ -1474,8 +1474,11 @@ def launcher_main(argv=None):
     live.add_argument("--probe", action="store_true")
     live.add_argument("--conditions", action="store_true")
     live.add_argument("--calibrate", action="store_true")
-    for name in ("recover", "_pilot", "_recover", "results", "campaign-results"):
+    for name in ("recover", "_pilot", "_recover", "results"):
         sub.add_parser(name)
+    campaign_results = sub.add_parser("campaign-results")
+    campaign_results.add_argument("--run-id")
+    campaign_results.add_argument("--execution-id")
     child = sub.add_parser("_session")
     child.add_argument("target", choices=("vela", "plasma"))
     sub.add_parser("_resource-workload")
@@ -1489,7 +1492,10 @@ def launcher_main(argv=None):
     campaign = sub.add_parser("campaign")
     campaign.add_argument("--case", choices=("calibrate", "all", "calibration", "crash", "hang", "observe"), default="calibrate")
     campaign.add_argument("--target", action="append", choices=("vela", "plasma"))
-    campaign.add_argument("--resume")
+    campaign_ids = campaign.add_mutually_exclusive_group()
+    campaign_ids.add_argument("--resume")
+    campaign_ids.add_argument("--run-id")
+    campaign.add_argument("--execution-id")
     campaign.add_argument("--yes", action="store_true")
     campaign.add_argument("--fast", action="store_true")
     campaign.add_argument("--seed", type=int, default=0)
@@ -1534,11 +1540,11 @@ def launcher_main(argv=None):
             from .campaign import execute, latest
             if args.command == "campaign-results":
                 load_setup(host)
-                print(json.dumps(latest(), allow_nan=False))
+                print(json.dumps(latest(run_id=args.run_id, execution_id=args.execution_id), allow_nan=False))
                 return 0
             return execute(host, args.target, case=args.case, resume=args.resume, assume_yes=args.yes,
                            fast=args.fast, seed=args.seed, phases=args.phase, exercise=args.exercise,
-                           vela_sync_test=args.vela_sync_test)
+                           vela_sync_test=args.vela_sync_test, run_id=args.run_id, execution_id=args.execution_id)
         if args.command == "qualify":
             from .qualification import qualify
             return qualify(host, args.target, assume_yes=args.yes)
