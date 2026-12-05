@@ -775,8 +775,7 @@ static void handle_touch_down(struct wl_listener *listener, void *data)
         device->pair = true;
         device->pair_ids[0] = first->id;
         device->pair_ids[1] = finger->id;
-        vela_pair_begin(
-            &device->pair_state, device->press.time_msec, device->press.x, device->press.y, event->time_msec, lx, ly);
+        vela_pair_begin(&device->pair_state, device->press.time_msec, device->press.x, device->press.y, lx, ly);
         schedule_press(device);
         return;
     }

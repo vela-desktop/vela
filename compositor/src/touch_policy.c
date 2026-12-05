@@ -244,12 +244,11 @@ bool vela_touch_press_finished(const struct vela_touch_press *press)
 
 // ------------------------------------------------- two fingers at once --
 
-void vela_pair_begin(struct vela_pair *pair, uint32_t first_msec, double first_x, double first_y, uint32_t second_msec,
-    double second_x, double second_y)
+void vela_pair_begin(
+    struct vela_pair *pair, uint32_t first_msec, double first_x, double first_y, double second_x, double second_y)
 {
     memset(pair, 0, sizeof(*pair));
     pair->state = VELA_PAIR_WAITING;
-    pair->together = elapsed(first_msec, second_msec) <= VELA_TOUCH_WAIT_MS;
     pair->first_msec = first_msec;
     pair->start_x[0] = first_x;
     pair->start_y[0] = first_y;
@@ -301,7 +300,10 @@ bool vela_pair_end(struct vela_pair *pair, uint32_t now_msec, const struct vela_
         return false;
     }
     pair->state = VELA_PAIR_DONE;
-    return pair->together && elapsed(pair->first_msec, now_msec) < settings->hold_ms;
+    // However far apart the fingers came down: a hand puts two fingers down
+    // tens of milliseconds apart, and until the hold time nothing reached
+    // the app (§5.6).
+    return elapsed(pair->first_msec, now_msec) < settings->hold_ms;
 }
 
 bool vela_pair_cancel(struct vela_pair *pair)

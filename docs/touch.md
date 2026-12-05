@@ -323,10 +323,15 @@ does it:
   16 ms apart as a starting point. A frame groups events, it is not a display
   frame: the gap is what lets games that read the button state at intervals
   see the click.
-- **Two-finger tap = right click**, at once: two fingers put down together
-  (within the wait of §5.3) and lifted before the hold time without moving
-  past the tolerance. Press and hold stays too: it needs one hand and no
-  coordination, and it is the gesture people find without being told.
+- **Two-finger tap = right click**, at once: a second finger put down before
+  the first finger's press is decided, and both lifted before the hold time,
+  counted from the first finger down, without moving past the tolerance. The
+  second finger is not timed against the first: a hand puts two fingers down
+  tens of milliseconds apart, more than the wait of §5.3, and with press and
+  hold on the app has seen nothing yet. With `touch-hold=no` the press is
+  decided at the end of that wait, so there the fingers must come down within
+  it. Press and hold stays too: it needs one hand and no coordination, and it
+  is the gesture people find without being told.
 - **Two fingers moving together = scrolling**, sent as continuous axis events,
   in the touchscreen's natural direction.
 - **No hold for games.** While the surface under the finger holds a pointer
@@ -600,7 +605,8 @@ touch and gets the emulated pointer. The scenarios:
   nobody, and the next touch starts a new grab;
 - the cursor hidden on touch and shown again on mouse motion;
 - press and hold sending a right click only at touch up, a two-finger tap
-  sending one at once, and two-finger scrolling;
+  sending one at once (also with the second finger well after the first),
+  and two-finger scrolling;
 - on a surface holding a pointer constraint, the button going down at touch
   down;
 - a cancel from the device (palm rejection) during a native and an emulated

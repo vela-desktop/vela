@@ -159,6 +159,25 @@ class Touch(unittest.TestCase):
         self.wait_log(log, lambda t: "vela-pattern: pointer-button 273 0 window" in lines(t), "a right click")
         self.assertNotIn("vela-pattern: pointer-button 272 1 window", lines(self.log(log)))
 
+    def test_two_finger_tap_with_fingers_apart(self):
+        # A hand puts the second finger down well after the 40 ms wait; the
+        # tap still counts while both lift before the hold time (raised so
+        # that a slow machine stays within it).
+        window, log = self.pattern("--log-pointer")
+        self.write_config("touch-hold-time=2000")
+        self.vela.command("reload-config")
+        self.vela.touch("add", "screen")
+        x, y, w, h = self.frame(window)
+        self.vela.touch("screen", "down", 0, *self.at(x + 150, y + 100))
+        self.sleep(0.15)
+        self.vela.touch("screen", "down", 1, *self.at(x + 190, y + 100))
+        self.vela.touch("screen", "up", 0)
+        self.vela.touch("screen", "up", 1)
+        self.wait_log(log, lambda t: "vela-pattern: pointer-button 273 0 window" in lines(t), "a right click")
+        text = lines(self.log(log))
+        self.assertIn("vela-pattern: pointer-button-at 273 1 150.0 100.0", text)
+        self.assertNotIn("vela-pattern: pointer-button 272 1 window", text)
+
     def test_two_fingers_scroll(self):
         window, log = self.pattern("--log-pointer")
         self.vela.touch("add", "screen")

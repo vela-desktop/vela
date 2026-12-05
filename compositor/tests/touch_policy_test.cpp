@@ -349,41 +349,41 @@ TEST(EmulatedPress, TakeBackLeavesWithoutARelease)
 
 // ------------------------------------------------- two fingers at once --
 
-TEST(TwoFingers, TapTogetherIsARightClick)
+TEST(TwoFingers, TapIsARightClick)
 {
     auto s = settings();
     vela_pair pair;
-    vela_pair_begin(&pair, 1000, 100, 100, 1020, 140, 100);
-    EXPECT_TRUE(pair.together);
+    vela_pair_begin(&pair, 1000, 100, 100, 140, 100);
     EXPECT_FALSE(vela_pair_end(&pair, 1150, &s));
     EXPECT_TRUE(vela_pair_end(&pair, 1160, &s));
     EXPECT_EQ(pair.state, VELA_PAIR_DONE);
 }
 
-TEST(TwoFingers, NotTogetherNoTap)
+// Only the hold time counts, from the first finger down to the last finger
+// up: the second finger is not timed against the first (the tester's 2-in-1).
+TEST(TwoFingers, LiftedJustBeforeTheHoldTimeIsATap)
 {
     auto s = settings();
     vela_pair pair;
-    vela_pair_begin(&pair, 1000, 100, 100, 1100, 140, 100);
-    EXPECT_FALSE(pair.together);
-    EXPECT_FALSE(vela_pair_end(&pair, 1150, &s));
-    EXPECT_FALSE(vela_pair_end(&pair, 1160, &s));
+    vela_pair_begin(&pair, 1000, 100, 100, 140, 100);
+    EXPECT_FALSE(vela_pair_end(&pair, 1450, &s));
+    EXPECT_TRUE(vela_pair_end(&pair, 1000 + s.hold_ms - 1, &s));
 }
 
-TEST(TwoFingers, HeldTooLongNoTap)
+TEST(TwoFingers, LiftedAtTheHoldTimeNoTap)
 {
     auto s = settings();
     vela_pair pair;
-    vela_pair_begin(&pair, 1000, 100, 100, 1010, 140, 100);
-    vela_pair_end(&pair, 1400, &s);
-    EXPECT_FALSE(vela_pair_end(&pair, 1500, &s));
+    vela_pair_begin(&pair, 1000, 100, 100, 140, 100);
+    EXPECT_FALSE(vela_pair_end(&pair, 1450, &s));
+    EXPECT_FALSE(vela_pair_end(&pair, 1000 + s.hold_ms, &s));
 }
 
 TEST(TwoFingers, MovingTogetherScrolls)
 {
     auto s = settings();
     vela_pair pair;
-    vela_pair_begin(&pair, 1000, 100, 100, 1010, 140, 100);
+    vela_pair_begin(&pair, 1000, 100, 100, 140, 100);
     double dx = 0, dy = 0;
     EXPECT_FALSE(vela_pair_move(&pair, 0, 100, 105, 140, 100, &s, &dx, &dy)); // within the tolerance
     EXPECT_TRUE(vela_pair_move(&pair, 0, 100, 120, 140, 100, &s, &dx, &dy));
@@ -401,7 +401,7 @@ TEST(TwoFingers, OneFingerLeftMovingIsNoTap)
 {
     auto s = settings();
     vela_pair pair;
-    vela_pair_begin(&pair, 1000, 100, 100, 1010, 140, 100);
+    vela_pair_begin(&pair, 1000, 100, 100, 140, 100);
     vela_pair_end(&pair, 1100, &s);
     double dx = 0, dy = 0;
     EXPECT_FALSE(vela_pair_move(&pair, 1, 140, 150, 0, 0, &s, &dx, &dy));
@@ -412,7 +412,7 @@ TEST(TwoFingers, Cancel)
 {
     auto s = settings();
     vela_pair pair;
-    vela_pair_begin(&pair, 1000, 100, 100, 1010, 140, 100);
+    vela_pair_begin(&pair, 1000, 100, 100, 140, 100);
     double dx = 0, dy = 0;
     vela_pair_move(&pair, 0, 100, 140, 140, 140, &s, &dx, &dy);
     EXPECT_TRUE(vela_pair_cancel(&pair));

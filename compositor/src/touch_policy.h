@@ -188,24 +188,24 @@ enum vela_pair_state {
 
 struct vela_pair {
     enum vela_pair_state state;
-    bool together; // the second finger came within the wait of the first
     uint32_t first_msec; // when the first finger went down
     double start_x[2], start_y[2];
     double last_x, last_y; // the two fingers' midpoint last time
     int down; // fingers still down
 };
 
-// The second finger goes down `second_msec`; `first_*` are the first
-// finger's down time and position, `second_*` the second's.
-void vela_pair_begin(struct vela_pair *pair, uint32_t first_msec, double first_x, double first_y, uint32_t second_msec,
-    double second_x, double second_y);
+// The second finger goes down at (second_x, second_y), at any time before
+// the first finger's press was decided; `first_*` are the first finger's
+// down time and position.
+void vela_pair_begin(
+    struct vela_pair *pair, uint32_t first_msec, double first_x, double first_y, double second_x, double second_y);
 // Finger `index` (0 or 1) moved to (x, y), the other is at (other_x, other_y).
 // True while scrolling: *dx, *dy is the scroll since last time, in logical
 // pixels.
 bool vela_pair_move(struct vela_pair *pair, int index, double x, double y, double other_x, double other_y,
     const struct vela_touch_settings *settings, double *dx, double *dy);
 // A finger lifts at `now_msec`. True when that makes a two-finger tap: a
-// right click.
+// right click, both fingers up still and before the hold time.
 bool vela_pair_end(struct vela_pair *pair, uint32_t now_msec, const struct vela_touch_settings *settings);
 // True if the pair was scrolling: the scroll stops.
 bool vela_pair_cancel(struct vela_pair *pair);
