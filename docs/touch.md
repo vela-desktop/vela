@@ -249,6 +249,21 @@ toolkit binds it when the seat has touch (Qt, GTK, Chromium, Firefox and
 Xwayland), so in practice this rules out only test clients. A drag from an
 app on the emulated pointer is a pointer drag and reaches every app.
 
+**Moving and resizing by an app's own title bar.** Apps that draw their own
+bar (Firefox, Chromium and Electron apps, GTK) answer a finger on it with
+`xdg_toplevel.move` or `.resize` and the touch down's serial. Vela accepts
+the request when `wlr_seat` validates the serial for the only point on
+`wl_touch`, from the window's own client on that window. The app then gets
+`wl_touch.cancel` and the finger leaves `wl_touch`: it becomes the emulated
+pointer's first finger, already pressed, for the rest of the sequence, and
+drives the move or the resize exactly as a finger on Vela's bar does (§5.5),
+snapping included. The app never sees a pointer press, so it sees no release
+either. Other fingers of the device reach nobody until the last one lifts. A
+request with a pointer serial goes through the mouse's checks as before.
+Only Vela can do this part: holding a finger on such a bar, or on its
+Maximize button, means whatever the app does with a long touch, and Vela's
+window menu and snap layouts (§5.5) are not offered there.
+
 ### 5.4 The pen as a mouse
 
 The pen drives the emulated pointer, never `tablet-v2` (that is step 3):
@@ -578,6 +593,11 @@ touch and gets the emulated pointer. The scenarios:
   ended as locking ends it, nothing carried to another output;
 - dragging the title bar, double tap, press and hold for the window menu,
   resizing from the wider band;
+- an app with its own bar asking to move and to resize its window with a
+  touch serial (`vela-pattern --move-on-touch`, `--resize-on-touch`): the
+  window follows the finger, the app gets `wl_touch.cancel` and nothing more
+  of the finger, not even a pointer button, a second finger meanwhile reaches
+  nobody, and the next touch starts a new grab;
 - the cursor hidden on touch and shown again on mouse motion;
 - press and hold sending a right click only at touch up, a two-finger tap
   sending one at once, and two-finger scrolling;
