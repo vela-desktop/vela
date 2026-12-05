@@ -149,6 +149,7 @@ add_library(vela-pure STATIC
     src/supervisor_monitor.c
     src/sync.c
     src/touch_policy.c
+    src/touch_sequence.c
     src/util.c
     src/x11_space.c)
 target_include_directories(vela-pure PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -778,6 +779,7 @@ with PrivateBus() as bus: subprocess.run([sys.argv[1], bus.address], check=True,
             tests/sync_test.cpp
             tests/buffer_test.cpp
             tests/touch_policy_test.cpp
+            tests/touch_sequence_test.cpp
             tests/x11_space_test.cpp)
         target_compile_options(vela-compositor-tests PRIVATE -Wall -Wextra)
         target_include_directories(vela-compositor-tests PRIVATE ${PROJECT_SOURCE_DIR}/common/tests)

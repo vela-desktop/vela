@@ -9,7 +9,8 @@
 // over an emulated pointer, or to Vela's title bar (§5.3); the pen as a mouse
 // (§5.4); press and hold, the two-finger tap and two-finger scrolling (§5.6);
 // and the pointer's one owner shared with the mouse (invariant 3). The
-// decisions are touch_policy.c's; this applies them with wlroots.
+// decisions are touch_policy.c's and touch_sequence.c's; this applies them
+// with wlroots.
 //
 // Without touch or tablet devices nothing here listens or runs (invariant 6).
 

@@ -551,7 +551,13 @@ the keyboard comes second, with its tests.
 wlroots, so they run on CPU-only CI: the routing table of §5.3, the
 pointer-owner table, the emulated press's states (§5.6), the edge-zone and
 multi-finger recognizers, the device-to-output rules of §5.2, and the settings
-of §5.10 (ranges, unknown values, every edge action).
+of §5.10 (ranges, unknown values, every edge action). A device's whole
+sequence is pure too (`touch_sequence.c`): which finger drives the pointer,
+pairs and ignored fingers, the tap's release after its gap, taking back,
+adopting a finger from an app's own title bar, the pen's buttons. It reaches
+wlroots only through a table of calls, which the unit tests replace with a
+recorder, so each sequence of events is checked against what the seat would
+receive, in order.
 
 **Functional tests.** Two test commands on the command socket, `test-touch`
 and `test-pen`, refused outside headless test sessions (invariant 7), create
