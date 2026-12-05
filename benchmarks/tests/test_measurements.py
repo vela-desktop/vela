@@ -38,7 +38,7 @@ def motion_rows():
 
 def gpu_rows(mode='explicit', frames=10):
     rows = [{'event':'producer', 'schema':1, 'method':'delayed-gpu-acquire-v1', 'sync':mode, 'uid':1001,
-             'requested_delay_ms':150, 'contention_excluded':False, 'vendor_id':4098, 'device_id':1,
+             'requested_delay_ms':150, 'acquire_evidence':'pending-after-client-flush-v1', 'contention_excluded':False, 'vendor_id':4098, 'device_id':1,
              'drm_major':226, 'drm_minor':128, 'queue_family':0, 'timestamp_valid_bits':64, 'timestamp_period_ns':1, 'buffer_width':1024, 'buffer_height':640},
             {'event':'calibrated', 'iterations':1000, 'wall_duration_ms':150}]
     for frame in range(1,frames+1):
@@ -65,6 +65,15 @@ class Metrics(unittest.TestCase):
         with self.assertRaises(BenchError):
             input_metrics(broken,injections)
 
+    def test_input_feedback_must_arrive_before_the_next_injection(self):
+        from vela_bench.measurements import SPEC_V3
+        rows, injections = input_rows()
+        feedback = next(row for row in rows if row['event'] == 'presented' and row['frame'] == 105)
+        feedback['received_monotonic_ns'] = injections[-1]['before_monotonic_ns'] + 80_000_000
+        with self.assertRaisesRegex(BenchError, 'next injection'):
+            input_metrics(rows, injections)
+        self.assertEqual(input_metrics(rows, injections, method=SPEC_V3['version'])['actions'], 100)
+
     def test_bad_native_backend_and_warmup_counts_cannot_pass(self):
         rows,injections=input_rows()
         next(r for r in rows if r['event']=='probe')['display_protocol']='x11'
@@ -90,6 +99,17 @@ class Metrics(unittest.TestCase):
         self.assertEqual(result['presented'],599)
         self.assertEqual(result['gaps_over_1_5_refresh_periods'],1)
         self.assertIsNone(result['missed_kernel_vblanks'])
+
+    def test_motion_intervals_follow_frame_order_even_when_feedback_is_reordered(self):
+        _, rows = motion_rows()
+        first = next(i for i, row in enumerate(rows) if row['event'] == 'presented' and row['frame'] == 31)
+        moved = rows.pop(first)
+        second = next(i for i, row in enumerate(rows) if row['event'] == 'presented' and row['frame'] == 32)
+        moved['received_monotonic_ns'] = rows[second]['received_monotonic_ns'] + 1
+        rows.insert(second + 1, moved)
+        raw = ''.join(json.dumps(row) + '\n' for row in rows)
+        report = motion_metrics(raw, rows, {'mode': {'refresh_mhz': 60000}})
+        self.assertEqual(report['presentation_intervals_ms']['min'], 16)
 
     def test_motion_rejects_wrong_refresh_and_truncated_or_unordered_feedback(self):
         raw,rows=motion_rows()
@@ -131,6 +151,20 @@ class Metrics(unittest.TestCase):
                 rows[-1]['complete']=False
             with self.subTest(case=case),self.assertRaises(BenchError):
                 producer_metrics(rows,'explicit',window)
+
+    def test_current_producer_requires_startup_calibration_and_flushed_acquire(self):
+        from vela_bench.measurements import SPEC_V3
+        window = [400_000_000, 1_300_000_000]
+        rows = gpu_rows()
+        rows.insert(-1, rows.pop(1))
+        with self.assertRaisesRegex(BenchError, 'calibration before commits'):
+            producer_metrics(rows, 'explicit', window, uid=1001)
+        self.assertTrue(producer_metrics(rows, 'explicit', window, uid=1001,
+                                         method=SPEC_V3['version'])['measurement_window_covered'])
+        rows = gpu_rows()
+        rows[0].pop('acquire_evidence')
+        with self.assertRaisesRegex(BenchError, 'verified acquire evidence'):
+            producer_metrics(rows, 'explicit', window, uid=1001)
 
     def test_pairing_reports_absolute_deltas_without_claiming_no_contention(self):
         rows,inj=input_rows()
@@ -250,18 +284,33 @@ class MeasurementCampaign(unittest.TestCase):
         self.assertIn('P2 native-client measurements',text)
         self.assertIn('No p99',text)
         self.assertNotIn('Zero measurement blocks executed',text)
+        from vela_bench.archive import read_json
+        from vela_bench.discovery import file_hash
+        summary_file = output / 'summary.json'
+        summary = read_json(summary_file)
+        summary['families']['scaling'] = 'partial-client-only'
+        atomic_json(summary_file, summary)
+        manifest_file = output / 'manifest.json'
+        manifest = read_json(manifest_file)
+        manifest['files']['summary.json'] = file_hash(summary_file)
+        atomic_json(manifest_file, manifest)
+        with self.assertRaisesRegex(BenchError, 'measurement aggregation or coverage changed'):
+            read_export(output)
 
     def test_fast_and_normal_use_identical_scenario_specifications(self):
         from vela_bench.campaign import latest
-        self.run_campaign(fast=True,phases=['motion'])
+        self.assertEqual(self.run_campaign(fast=True, phases=['motion']), 0)
         fast=latest(self.layout)
         self.assertEqual(self.run_campaign(fast=False,phases=['motion']),0)
         normal=latest(self.layout)
         self.assertEqual(len(normal['blocks']),6)
         self.assertEqual(len(fast['blocks']),2)
-        for block in normal['blocks']:
-            self.assertEqual(block['measurement_spec'],SPEC)
-            self.assertEqual(block['audit']['measurements']['scenarios']['neutral']['motion']['submitted'],600)
+        for campaign in (fast, normal):
+            for block in campaign['blocks']:
+                audit = block['audit']['measurements']
+                self.assertEqual(block['measurement_spec'], SPEC)
+                self.assertEqual(audit['spec'], SPEC)
+                self.assertEqual(audit['scenarios']['neutral']['motion']['submitted'], 600)
 
     def test_missing_cpu_instrument_is_rejected_before_any_session(self):
         self.setup['files'][str(self.layout.helper.parent/'vela-slowgpu')]='fixture'
@@ -351,6 +400,55 @@ class SlowWorkload(unittest.TestCase):
                 self.assertEqual(result['status'], 'failed')
                 self.assertNotIn('metrics', result)
                 self.assertTrue((Path(tmp)/'vela-measure-explicit-motion.jsonl').exists())
+
+    def test_contender_reader_budget_and_evidence_survive_failed_unit_stop(self):
+        from itertools import count
+        from types import SimpleNamespace
+        import io
+        from test_contention import load_rows
+        from vela_bench.measurements import CONTENTION_TIMEOUT, run_contention
+        from vela_bench.host import Layout
+        emitted = load_rows('gpu')[:3]
+        deadlines = []
+        calls = []
+        process = SimpleNamespace(stdin=io.BytesIO(), stdout=None, stderr=None, poll=lambda: 0)
+
+        class BrokenProducer:
+            def __init__(self, process):
+                self.rows = iter(emitted)
+                self.records = []
+
+            def next(self, deadline):
+                deadlines.append(deadline)
+                if len(self.records) == len(emitted):
+                    raise BenchError('stream stopped')
+                row = next(self.rows)
+                self.records.append(row)
+                return row
+
+        def spawn(command, errors):
+            self.assertGreater(int(command[command.index('--timeout') + 1]), CONTENTION_TIMEOUT)
+            return process
+
+        def close_local(helper):
+            self.assertIs(helper, process)
+            calls.append('local')
+
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch('vela_bench.measurements.Lines', BrokenProducer),
+            patch('vela_bench.measurements.time.monotonic', side_effect=count()),
+            patch('vela_bench.measurements.stop_instrument', side_effect=BenchError('unit stop failed')),
+            patch('vela_bench.measurements.stop_process', side_effect=close_local),
+        ):
+            directory = Path(tmp)
+            with self.assertRaisesRegex(BenchError, 'unit stop failed'):
+                run_contention(SimpleNamespace(spawn=spawn), {'uid': 1001, 'gid': 1001}, directory,
+                               'vela', Layout(), 'gpu', lambda label: {}, {}, lambda: None, None)
+            self.assertGreater(deadlines[-1], 105)
+            self.assertEqual(calls, ['local'])
+            self.assertEqual([json.loads(line) for line in
+                              (directory / 'vela-contention-gpu.jsonl').read_text().splitlines()], emitted)
 
     def test_production_pairing_and_raw_audit_for_both_sync_modes(self):
         from types import SimpleNamespace

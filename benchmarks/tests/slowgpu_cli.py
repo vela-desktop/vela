@@ -21,7 +21,7 @@ class Failures(unittest.TestCase):
                      ['--json','--until-stdin-eof','--timeout','0'],['--json','--until-stdin-eof','--timeout','241']):
             with self.subTest(args=args):
                 result=subprocess.run([TOOL,*args],env={},capture_output=True,timeout=3)
-                self.assertNotEqual(result.returncode,0)
+                self.assertEqual(result.returncode, 2)
                 self.assertNotIn(b'no Wayland compositor',result.stderr)
 
     def test_extended_deadline_is_accepted_before_display_connection(self):

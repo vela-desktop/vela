@@ -436,6 +436,7 @@ class Execution(unittest.TestCase):
             'verify_conditions': {}, 'run_probe': {'return_value': {'status': 'complete'}},
             'observe_session': {},
             'preserve_session_log': {}, 'os.chown': {}, 'trusted': {},
+            'require_current_home_isolation': {},
         }
         with contextlib.ExitStack() as stack:
             stack.enter_context(patch('vela_bench.host.trusted'))
@@ -464,6 +465,7 @@ class Execution(unittest.TestCase):
         state['campaign_block']['block']['repetition'] = 99
         atomic_json(source / 'state.json', state)
         with patch('vela_bench.pilot.load_setup', return_value={}), patch('vela_bench.host.trusted'), patch('vela_bench.pilot.trusted'), \
+                patch('vela_bench.pilot.require_current_home_isolation'), \
                 patch('vela_bench.pilot.snapshot_conditions') as snapshot, \
                 patch('vela_bench.pilot.create_fixture') as fixture:
             with self.assertRaisesRegex(BenchError, 'request changed'):

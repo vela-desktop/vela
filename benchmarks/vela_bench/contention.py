@@ -12,6 +12,7 @@ SPEC={'cpu':{'method':'pinned-integer-contention-v1','worker_cap':32,'iterations
       'sample_period_ns':500_000_000,'maximum_sample_gap_ns':2_000_000_000,
       'capture':False,'controls':'fresh-input-and-motion-no-load-before-each-load',
       'saturation_claimed':False}
+MAX_IDLE_NS = 2_000_000_000
 
 
 def integer(row,key,minimum=0):
@@ -60,10 +61,11 @@ def ready(rows,kind,uid):
     return seen==set(range(len(meta['workers'])))
 
 
-def bounds(rows,window,keys):
+def bounds(rows, window, keys, *, verify_progress):
     if len(rows)<2:
         raise BenchError('Insufficient contention progress samples')
-    previous=None
+    previous = None
+    last_progress = None
     for index,row in enumerate(rows,1):
         if row.get('sequence')!=index:
             raise BenchError('Lost/reordered contention samples')
@@ -75,7 +77,13 @@ def bounds(rows,window,keys):
             for key in keys:
                 if integer(row,key)<previous[key]:
                     raise BenchError('Contention counter reset')
+            if verify_progress:
+                if row[keys[0]] > previous[keys[0]]:
+                    last_progress = stamp
+                elif min(stamp, window[1]) - max(last_progress, window[0]) > MAX_IDLE_NS:
+                    raise BenchError('Contention work stalled inside the measurement window')
         else:
+            last_progress = stamp
             for key in keys:
                 integer(row,key)
         previous=row
@@ -87,7 +95,7 @@ def bounds(rows,window,keys):
     return before,after,(after['monotonic_ns']-before['monotonic_ns'])/1e9
 
 
-def metrics(rows,kind,window,uid,*,capture=False):
+def metrics(rows, kind, window, uid, *, capture=False, verify_progress=True):
     meta=metadata(rows,kind,uid)
     if (len(window)!=2 or any(type(v) is not int or v<0 for v in window) or window[1]<=window[0]
             or rows[-1].get('event')!=kind+'-load-summary' or rows[-1].get('complete') is not True
@@ -107,7 +115,7 @@ def metrics(rows,kind,window,uid,*,capture=False):
             stream=[r for r in samples if r.get('worker')==identity['worker']]
             if any(any(r.get(k)!=v for k,v in identity.items()) or not re.fullmatch('[0-9a-f]{16}',r.get('checksum','')) for r in stream):
                 raise BenchError('CPU sample worker identity/checksum changed')
-            before,after,elapsed=bounds(stream,window,('chunks','cpu_time_ns'))
+            before,after,elapsed=bounds(stream, window, ('chunks', 'cpu_time_ns'), verify_progress=verify_progress)
             cpu=(after['cpu_time_ns']-before['cpu_time_ns'])/1e9
             chunks=after['chunks']-before['chunks']
             if not chunks>0 or not SPEC['cpu']['minimum_worker_cpu_fraction']<=cpu/elapsed<=1.05:
@@ -123,10 +131,30 @@ def metrics(rows,kind,window,uid,*,capture=False):
         if (len(calibration)!=1 or len(rows)!=len(samples)+3 or integer(calibration[0],'iterations',1)<1 or calibration[0].get('dispatches')!=1
                 or type(calibration[0].get('wall_duration_ms')) not in (int,float) or not 0<calibration[0]['wall_duration_ms']<5000):
             raise BenchError('GPU contention calibration or records changed')
-        before,after,elapsed=bounds(samples,window,('jobs','gpu_time_ns','last_submit_ns'))
+        if verify_progress:
+            check = calibration[0]
+            duration = check.get('gpu_duration_ms')
+            samples_count = check.get('samples')
+            if (rows[1] != check or check.get('clock') != 'gpu-timestamps'
+                    or type(samples_count) is not int or not 3 <= samples_count <= 64
+                    or not 1 <= check['iterations'] <= 1 << 30
+                    or type(duration) not in (int, float)
+                    or not .9 * SPEC['gpu']['target_job_ms'] <= duration <= 1.1 * SPEC['gpu']['target_job_ms']):
+                raise BenchError('GPU contention did not establish timestamp-calibrated work')
+        before,after,elapsed=bounds(samples, window, ('jobs', 'gpu_time_ns', 'last_submit_ns'),
+                                    verify_progress=verify_progress)
+        previous = None
         for row in samples:
-            if integer(row,'last_submit_ns')>row['monotonic_ns']:
+            submitted = integer(row, 'last_submit_ns')
+            if submitted > row['monotonic_ns']:
                 raise BenchError('GPU submission clock changed')
+            if verify_progress and previous is not None:
+                if row['jobs'] > previous['jobs']:
+                    if submitted < previous['monotonic_ns'] or submitted <= previous['last_submit_ns']:
+                        raise BenchError('GPU job advances without a new submission timestamp')
+                elif submitted != previous['last_submit_ns'] or row['gpu_time_ns'] != previous['gpu_time_ns']:
+                    raise BenchError('GPU load counters changed without a completed job')
+            previous = row
         jobs=after['jobs']-before['jobs']
         gpu=(after['gpu_time_ns']-before['gpu_time_ns'])/1e9
         if (jobs<5 or not SPEC['gpu']['minimum_timestamp_span_fraction']<=gpu/elapsed<=1.05

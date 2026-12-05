@@ -105,6 +105,17 @@ class SyncProfile(unittest.TestCase):
                 block = self.export(root,target,enabled)
                 self.assertTrue(self.reopen(root,block)['selection_complete'])
 
+    def test_normal_export_rejects_unlabelled_session_flags_and_accepts_legacy_absence(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            block = self.export(root, enabled=False)
+            path = root / block['id'] / 'vela-session.json'
+            atomic_json(path, {})
+            self.assertTrue(self.reopen(root, block)['selection_complete'])
+            atomic_json(path, {'vela_runtime_environment': vela_environment(True)})
+            with self.assertRaisesRegex(BenchError, 'runtime flags differ'):
+                self.reopen(root, block)
+
     def test_resigned_exports_cannot_hide_profile_or_lose_or_leak_flags(self):
         for case in ('summary-label', 'both-labels', 'pilot-label', 'live-flags', 'block-request', 'plasma-leak'):
             with self.subTest(case=case), tempfile.TemporaryDirectory() as temp:

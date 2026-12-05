@@ -40,7 +40,10 @@ static inline bool gpu_calibrate(double target_ms, uint32_t minimum, double (*me
         const double ratio = fmax(.25, fmin(4., target_ms / elapsed));
         const double scaled = (double)count * ratio;
         if (!isfinite(scaled) || scaled < minimum || scaled > maximum) return false;
-        const uint32_t next = (uint32_t)scaled;
+        // At a low iteration count, truncation can hide a useful upward
+        // step. Keep the existing estimate otherwise.
+        uint32_t next = (uint32_t)scaled;
+        if (next == count && scaled > count && count < maximum) ++next;
         if (next == count) return false;
         count = next;
     }

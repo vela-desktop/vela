@@ -15,7 +15,8 @@ def load_rows(kind='cpu',uid=1001):
                      workgroups=256,local_size=64,target_job_ms=5,timestamp_valid_bits=64,timestamp_period_ns=1)
     rows=[meta]
     if kind=='gpu':
-        rows.append({'event':'calibrated','iterations':1000,'dispatches':1,'wall_duration_ms':5.})
+        rows.append({'event':'calibrated','iterations':1000,'dispatches':1,'wall_duration_ms':5.,
+                     'clock':'gpu-timestamps','samples':12,'gpu_duration_ms':5.})
     for index in range(1,61):
         stamp=index*500_000_000
         if kind=='cpu':
@@ -104,6 +105,43 @@ class ContentionMetrics(unittest.TestCase):
             with self.subTest(failure=failure),self.assertRaises(BenchError):
                 contention.metrics(rows,'gpu',[1_100_000_000,12_200_000_000],1001)
 
+    def test_current_gpu_calibration_requires_timestamp_clock_sample_count_and_duration(self):
+        for key in ('clock', 'samples', 'gpu_duration_ms'):
+            rows = load_rows('gpu')
+            rows[1].pop(key)
+            with self.subTest(key=key), self.assertRaisesRegex(BenchError, 'timestamp-calibrated'):
+                contention.metrics(rows, 'gpu', [1_000_000_000, 2_000_000_000], 1001)
+            self.assertTrue(contention.metrics(rows, 'gpu', [1_000_000_000, 2_000_000_000],
+                                               1001, verify_progress=False)['window_covered'])
+
+    def test_gpu_counter_advances_require_fresh_submission_but_eof_can_repeat(self):
+        window = [1_000_000_000, 12_000_000_000]
+        rows = load_rows('gpu')
+        rows[4]['last_submit_ns'] = rows[3]['last_submit_ns']
+        with self.assertRaisesRegex(BenchError, 'new submission timestamp'):
+            contention.metrics(rows, 'gpu', window, 1001)
+        rows = load_rows('gpu')
+        last = rows[-2]
+        rows.insert(-1, dict(last, sequence=last['sequence'] + 1, monotonic_ns=30_050_000_000))
+        self.assertTrue(contention.metrics(rows, 'gpu', window, 1001)['window_covered'])
+
+    def test_sustained_idle_interval_fails_even_when_the_aggregate_is_high(self):
+        window = [1_000_000_000, 12_000_000_000]
+        for kind, keys in (('cpu', ('chunks', 'cpu_time_ns')), ('gpu', ('jobs', 'gpu_time_ns', 'last_submit_ns'))):
+            rows = load_rows(kind)
+            snapshots = {}
+            for row in rows:
+                if row.get('event') != kind + '-load-sample':
+                    continue
+                worker = row.get('worker')
+                if row['sequence'] == 6:
+                    snapshots[worker] = {key: row[key] for key in keys}
+                elif 6 < row['sequence'] < 13:
+                    row.update(snapshots[worker])
+            with self.subTest(kind=kind), self.assertRaisesRegex(BenchError, 'work stalled'):
+                contention.metrics(rows, kind, window, 1001)
+            self.assertTrue(contention.metrics(rows, kind, window, 1001, verify_progress=False)['window_covered'])
+
     def test_readiness_requires_every_cpu_worker_or_completed_gpu_work(self):
         rows=load_rows()
         self.assertFalse(contention.ready(rows[:2],'cpu',1001))
@@ -153,7 +191,7 @@ class P2CampaignBinding(unittest.TestCase):
         from types import SimpleNamespace
         from vela_bench.campaign import execute
         with contextlib.redirect_stdout(io.StringIO()):
-            return execute(SimpleNamespace(run=lambda *args,**kwargs:SimpleNamespace(stdout='--contention --timeout 1..240 gpu-timestamp-calibration-v1')),
+            return execute(SimpleNamespace(run=lambda *args,**kwargs:SimpleNamespace(stdout='--contention --timeout 1..240 gpu-timestamp-calibration-v1 pending-after-client-flush-v1')),
                 assume_yes=True,layout=self.layout,phases=['slow-apps'],fast=True,**options)
 
     def test_reserved_uid_and_method_binding_survive_export(self):

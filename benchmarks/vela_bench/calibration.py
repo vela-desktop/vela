@@ -23,6 +23,11 @@ from .conditions import connector
 from .diagnostics import distribution, parse_probe, stop_instrument, user_command
 
 INPUTS = 20
+MEASUREMENT_INPUT_TIMEOUT = 40
+UINPUT_READY_TIMEOUT = 5
+UINPUT_DISCOVERY_SECONDS = 1
+INPUT_PROBE_GRACE = 2
+INPUT_EXIT_GRACE = 3
 CAPTURES = 12
 MAX_CAPTURE_STDOUT_BYTES = 192 * 1024 * 1024
 
@@ -314,7 +319,7 @@ def run_input(host, record, directory, target, layout, health, *, delay=0, captu
         with prefix.with_suffix(".stderr").open("wb") as errors:
             injector = host.spawn([str(layout.helper.parent / "vela-bench-input")], errors)
             injection_lines = Lines(injector)
-            ready = injection_lines.next(time.monotonic() + 5)
+            ready = injection_lines.next(time.monotonic() + UINPUT_READY_TIMEOUT)
             if (ready.get("event") != "uinput-ready" or ready.get("method") != "linux-uinput-f24-v1"
                     or ready.get("clock") != "CLOCK_MONOTONIC"
                     or not re.fullmatch(r"/sys/devices/virtual/input/input[0-9]+", ready.get("sysfs", ""))):
@@ -322,14 +327,14 @@ def run_input(host, record, directory, target, layout, health, *, delay=0, captu
             sysname = ready["sysfs"]
             if on_instrument is not None:
                 on_instrument(sysname)
-            time.sleep(1)  # udev/libinput device discovery, outside measurement.
-            timeout = 40 if measurement_name else 20
+            time.sleep(UINPUT_DISCOVERY_SECONDS)  # udev/libinput device discovery, outside measurement.
+            timeout = MEASUREMENT_INPUT_TIMEOUT if measurement_name else 20
             args = [str(layout.probe), "--inputs", str(count), "--delay-ms", str(delay), "--timeout", str(timeout)]
             if capture_profile:
                 args.append("--hold")
             probe = host.spawn(user_command(record, layout, "calibration", args,
                                             runtime_seconds=60 if (measurement_name or capture_profile) else 25), errors)
-            lines, deadline = Lines(probe), time.monotonic() + timeout + 2
+            lines, deadline = Lines(probe), time.monotonic() + timeout + INPUT_PROBE_GRACE
             while lines.next(deadline).get("event") != "input-ready":
                 pass
             time.sleep(.5)  # Bounded window-animation settling, outside sampled actions.
@@ -390,7 +395,7 @@ def run_input(host, record, directory, target, layout, health, *, delay=0, captu
                     "scope": "coarse-output-state-observation", "fine_grained_motion_supported": False}
             if probe.stdin:
                 probe.stdin.close()
-            if probe.wait(timeout=3):
+            if probe.wait(timeout=INPUT_EXIT_GRACE):
                 raise BenchError("Input probe returned a failure status")
             outcome.update(status="passed", metrics=metrics)
     except (BenchError, OSError, ValueError, subprocess.TimeoutExpired) as exc:

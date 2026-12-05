@@ -178,10 +178,12 @@ phase, target and profile selections to resume an interrupted campaign.
 | `slow-apps` | A fresh control for each of four loads. Measures input and motion with an explicit or implicit 150 ms delayed GPU producer, pinned CPU contention or GPU compute contention. |
 
 The producer calibrates using Vulkan timestamps before exposing its surface.
-Preflight rejects older instruments that lack bounded timestamp calibration.
-Load evidence confirms measured timing windows, achieved work, device/UID
-identity and cleanup. The report retains independent block statistics and
-audits raw evidence. Its measurements cover native clients and software
+P2 v4 verifies that the exported acquire sync file is pending after the client
+flushes the Wayland commit. The compositor's processing time is outside this
+observation. Preflight rejects older helpers that lack the required evidence or
+contention deadline. Load evidence verifies measured windows, sustained work,
+device and UID identity, and cleanup. Offline reports retain independent block
+statistics and audit historical P2 evidence against its recorded revision. Its measurements cover native clients and software
 timestamps. Desktop interactions, optical latency and performance comparisons
 between archives are outside P2.
 

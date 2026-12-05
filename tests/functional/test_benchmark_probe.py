@@ -3,6 +3,7 @@
 
 """Real protocol traffic on an isolated headless compositor, not a DRM benchmark."""
 
+from concurrent.futures import ThreadPoolExecutor
 import json
 import os
 import shutil
@@ -79,28 +80,37 @@ finally:
         if not Path(tool("vela-slowgpu")).is_file():
             self.skipTest("optional Vulkan/GBM producer unavailable")
         for mode in ("explicit", "implicit"):
-            with self.subTest(mode=mode), Session(size="1280x720@60") as session:
+            with (self.subTest(mode=mode), Session(size="1280x720@60") as session,
+                  tempfile.TemporaryFile() as errors):
                 process = subprocess.Popen([tool("vela-slowgpu"), "150", "--json", "--until-stdin-eof",
                     *(["--implicit"] if mode == "implicit" else [])], env=session.client_env,
-                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)
+                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errors, bufsize=0)
                 self.addCleanup(self.stop, process)
                 # Bounded complete fixture, no input, seat or physical output changes.
                 lines = Lines(process)
                 while lines.next(time.monotonic() + 10).get('event') != 'producer-presented':
                     pass
-                begin = time.monotonic_ns()
-                # Implicit waits can delay foreground feedback by a full producer job.
-                foreground = subprocess.run([tool('vela-bench-probe'), '--frames', '120', '--timeout', '40'],
-                    env=session.client_env, capture_output=True, timeout=45)
+                def drain():
+                    deadline = time.monotonic() + 55
+                    while lines.next(deadline).get('event') != 'producer-summary':
+                        pass
+
+                with ThreadPoolExecutor(max_workers=1) as pool:
+                    reader = pool.submit(drain)
+                    try:
+                        begin = time.monotonic_ns()
+                        # Implicit waits can delay foreground feedback by a full producer job.
+                        foreground = subprocess.run([tool('vela-bench-probe'), '--frames', '120', '--timeout', '40'],
+                            env=session.client_env, capture_output=True, timeout=45)
+                        end = time.monotonic_ns()
+                        time.sleep(.3)
+                    finally:
+                        process.stdin.close()
+                    reader.result(timeout=8)
                 self.assertEqual(foreground.returncode, 0, foreground.stderr.decode())
-                end = time.monotonic_ns()
-                time.sleep(.3)
-                process.stdin.close()
-                process.stdin = None
-                output, errors = process.communicate(timeout=8)
-                self.assertEqual(process.returncode, 0, errors.decode() + output.decode())
-                output = ''.join(json.dumps(row)+'\n' for row in lines.records).encode() + lines.pending + output
-                rows = [json.loads(line) for line in output.splitlines()]
+                errors.seek(0)
+                self.assertEqual(process.wait(timeout=5), 0, errors.read().decode())
+                rows = lines.records
                 calibration = next(row for row in rows if row.get('event') == 'calibrated')
                 self.assertEqual(calibration['dispatches'], 50)
                 self.assertGreaterEqual(calibration['iterations'], calibration['dispatches'])

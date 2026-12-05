@@ -168,6 +168,22 @@ class PresentationDiagnostics(unittest.TestCase):
             self.assertIn("deadline", result["error"])
             self.assertNotIn("metrics", result)
 
+    def test_pilot_report_retains_the_authorized_sync_test_profile(self):
+        from vela_bench.model import vela_environment
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            flags = vela_environment(True)
+            state = {"run_id": "c" * 32, "stage": "done", "result": "passed",
+                     "plan": {"vela_sync_test": True, "vela_runtime_environment": flags}}
+            data = pilot_results(root, state)
+            directory = export_report(root, data)
+            saved = read_json(directory / "summary.json")
+            self.assertTrue(saved["vela_sync_test"])
+            self.assertEqual(saved["vela_runtime_environment"], flags)
+            document = (directory / "report.html").read_text()
+            self.assertIn("Vela sync-test profile", document)
+            self.assertIn("VELA_READY_WAIT=0", document)
+
     def test_report_escapes_errors_refuses_reuse_and_never_claims_a_desktop_ranking(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
