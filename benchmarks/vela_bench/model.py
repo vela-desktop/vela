@@ -33,8 +33,14 @@ BUDGETS = {
     "scaling": (360, 180, 900),
     "overhead": (270, 110, 660),
 }
-DEFAULT_DISPLAY = {"output": "primary", "resolution": "native", "refresh": "highest-common-fixed", "scale": 1.0,
-                   "brightness_percent": 100, "power_profile": "performance"}
+DEFAULT_DISPLAY = {
+    "output": "primary",
+    "resolution": "native",
+    "refresh": "highest-common-fixed",
+    "scale": 1.0,
+    "brightness_percent": 100,
+    "power_profile": "performance",
+}
 
 
 def vela_environment(sync_test=False):
@@ -72,8 +78,13 @@ def load_campaign(path=None):
     for key, value in display.items():
         if type(value) is not type(DEFAULT_DISPLAY[key]) or value != DEFAULT_DISPLAY[key]:
             raise BenchError(f"display.{key} currently requires {DEFAULT_DISPLAY[key]!r}")
-    return {"schema": SCHEMA, "targets": data.get("targets"), "phases": data.get("phases"),
-            "seed": seed, "display": dict(DEFAULT_DISPLAY, **display)}
+    return {
+        "schema": SCHEMA,
+        "targets": data.get("targets"),
+        "phases": data.get("phases"),
+        "seed": seed,
+        "display": dict(DEFAULT_DISPLAY, **display),
+    }
 
 
 def validate_names(label, names, choices):

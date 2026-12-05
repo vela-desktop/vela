@@ -230,8 +230,14 @@ def export_latest_campaign(helper, output, *, as_json=False, run_id=None, execut
         else:
             directory = export_campaign(output, data)
     if as_json:
-        print(json.dumps({'archive': str(directory), 'report': str(directory / 'report.html'),
-                          'result': data['stage'], 'selection_complete': data['selection_complete']}))
+        print(
+            json.dumps({
+                "archive": str(directory),
+                "report": str(directory / "report.html"),
+                "result": data["stage"],
+                "selection_complete": data["selection_complete"],
+            })
+        )
     else:
         print(f"Report: {directory / 'report.html'}")
     return data

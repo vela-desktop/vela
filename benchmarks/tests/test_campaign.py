@@ -58,22 +58,23 @@ class CalibrationCampaign(unittest.TestCase):
 
     def test_export_reaudits_lifecycle_and_rejects_rehashed_qualification_or_selection(self):
         from vela_bench.discovery import file_hash
-        self.fail_plasma=False
-        self.assertEqual(self.campaign(),0)
-        data=latest(self.layout)
-        directory=export_campaign(self.layout.path('review-export'),data,self.layout)
-        self.assertEqual(read_export(directory),data)
-        with patch('vela_bench.campaign.audit_pilot',return_value={'status':'failed','checks':{'successful_run':False}}):
-            with self.assertRaisesRegex(BenchError,'lifecycle acceptance'):
+
+        self.fail_plasma = False
+        self.assertEqual(self.campaign(), 0)
+        data = latest(self.layout)
+        directory = export_campaign(self.layout.path("review-export"), data, self.layout)
+        self.assertEqual(read_export(directory), data)
+        with patch("vela_bench.campaign.audit_pilot", return_value={"status": "failed", "checks": {"successful_run": False}}):
+            with self.assertRaisesRegex(BenchError, "lifecycle acceptance"):
                 read_export(directory)
-        for field,value in (('selection_complete',False),('qualification',dict(data['qualification'],status='passed'))):
-            changed=copy.deepcopy(data)
-            changed[field]=value
-            atomic_json(directory/'summary.json',changed)
-            manifest=read_json(directory/'manifest.json')
-            manifest['files']['summary.json']=file_hash(directory/'summary.json')
-            atomic_json(directory/'manifest.json',manifest)
-            with self.subTest(field=field),self.assertRaisesRegex(BenchError,'selection acceptance|P0 qualification'):
+        for field, value in (("selection_complete", False), ("qualification", dict(data["qualification"], status="passed"))):
+            changed = copy.deepcopy(data)
+            changed[field] = value
+            atomic_json(directory / "summary.json", changed)
+            manifest = read_json(directory / "manifest.json")
+            manifest["files"]["summary.json"] = file_hash(directory / "summary.json")
+            atomic_json(directory / "manifest.json", manifest)
+            with self.subTest(field=field), self.assertRaisesRegex(BenchError, "selection acceptance|P0 qualification"):
                 read_export(directory)
 
     def test_operator_streamed_export_round_trips_and_rejects_existing_directory(self):
@@ -282,8 +283,11 @@ class CalibrationCampaign(unittest.TestCase):
         self.assertEqual(self.calls, before)
 
     def test_cancel_before_start_never_probes_hardware_or_launches_a_worker(self):
-        with patch("builtins.input", return_value="CANCEL"), patch("vela_bench.pilot.snapshot_conditions") as snapshot, \
-                contextlib.redirect_stdout(io.StringIO()):
+        with (
+            patch("builtins.input", return_value="CANCEL"),
+            patch("vela_bench.pilot.snapshot_conditions") as snapshot,
+            contextlib.redirect_stdout(io.StringIO()),
+        ):
             with self.assertRaisesRegex(BenchError, "not authorized"):
                 execute(SimpleNamespace(), assume_yes=False, layout=self.layout)
         snapshot.assert_not_called()

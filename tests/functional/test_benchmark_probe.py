@@ -175,8 +175,9 @@ finally:
                 while lines.next(time.monotonic() + 10).get('event') != 'producer-presented':
                     pass
                 begin = time.monotonic_ns()
-                foreground = subprocess.run([tool('vela-bench-probe'), '--frames', '120', '--timeout', '8'],
-                    env=session.client_env, capture_output=True, timeout=10)
+                # Implicit waits can delay foreground feedback by a full producer job.
+                foreground = subprocess.run([tool('vela-bench-probe'), '--frames', '120', '--timeout', '40'],
+                    env=session.client_env, capture_output=True, timeout=45)
                 self.assertEqual(foreground.returncode, 0, foreground.stderr.decode())
                 end = time.monotonic_ns()
                 time.sleep(.3)

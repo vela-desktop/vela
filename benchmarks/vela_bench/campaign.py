@@ -38,7 +38,8 @@ def identity(value):
 def block_identity(value):
     phases = "|".join(("calibrate", *MEASUREMENTS))
     if not isinstance(value, str) or not re.fullmatch(
-            rf"(?:(?:{phases})-(?:vela|plasma)-r[1-3]|(?:crash|hang)-(?:vela|plasma))", value):
+        rf"(?:(?:{phases})-(?:vela|plasma)-r[1-3]|(?:crash|hang)-(?:vela|plasma))", value
+    ):
         raise BenchError("Invalid fixed campaign block identity")
     return value
 
@@ -190,10 +191,14 @@ def audit_block(source, block, plan, state, *, evidence_files=None):
 
 
 def blocks_for(targets, case, seed=0):
-    if (not isinstance(targets, list) or not targets or len(set(targets)) != len(targets)
-            or any(target not in ("vela", "plasma") for target in targets)):
+    if (
+        not isinstance(targets, list)
+        or not targets
+        or len(set(targets)) != len(targets)
+        or any(target not in ("vela", "plasma") for target in targets)
+    ):
         raise BenchError("Campaign requires installed Vela/Plasma targets once each")
-    if type(seed) is not int or not 0 <= seed <= 0xffffffff:
+    if type(seed) is not int or not 0 <= seed <= 0xFFFFFFFF:
         raise BenchError("Campaign seed is outside uint32 range")
     if case not in ("calibrate", "all", "calibration", "crash", "hang"):
         raise BenchError("Unknown fixed qualification selection")
@@ -202,7 +207,12 @@ def blocks_for(targets, case, seed=0):
         for repetition in range(1, 2 if case == "calibrate" else 3):
             offset = (seed + repetition - 1) % len(targets)
             for target in targets[offset:] + targets[:offset]:
-                blocks.append({"id": f"calibrate-{target}-r{repetition}", "target": target, "repetition": repetition, "fault": None})
+                blocks.append({
+                    "id": f"calibrate-{target}-r{repetition}",
+                    "target": target,
+                    "repetition": repetition,
+                    "fault": None,
+                })
     if case != "calibrate":
         for fault in ("crash", "hang"):
             if case not in ("all", fault):
@@ -226,10 +236,15 @@ def context(host, layout, targets):
 
 def condition_identity(snapshot):
     brightness = snapshot["brightness"]
-    return {"primary": snapshot["profile"]["primary"], "mode": snapshot["profile"]["mode"],
-            "output_identities": snapshot.get("output_identities"),
-            "brightness_endpoint": {key: brightness.get(key) for key in ("backend", "connector", "edid_sha256", "maximum", "bus", "device")},
-            "power_sources": snapshot["power_sources"]}
+    return {
+        "primary": snapshot["profile"]["primary"],
+        "mode": snapshot["profile"]["mode"],
+        "output_identities": snapshot.get("output_identities"),
+        "brightness_endpoint": {
+            key: brightness.get(key) for key in ("backend", "connector", "edid_sha256", "maximum", "bus", "device")
+        },
+        "power_sources": snapshot["power_sources"],
+    }
 
 
 def verify_failed_block_restoration(host, layout, source, plan):
@@ -294,9 +309,12 @@ def resolved_conditions(directory, plan):
     trusted(path)
     record = read_json(path)
     value = record.get("conditions")
-    if (record.get("schema") != 1 or not isinstance(value, dict)
-            or record.get("plan_fingerprint") != fingerprint(plan)
-            or record.get("conditions_fingerprint") != fingerprint(value)):
+    if (
+        record.get("schema") != 1
+        or not isinstance(value, dict)
+        or record.get("plan_fingerprint") != fingerprint(plan)
+        or record.get("conditions_fingerprint") != fingerprint(value)
+    ):
         raise BenchError("Resolved campaign conditions changed or belong to another plan")
     return value
 
@@ -316,8 +334,15 @@ def freeze_conditions(layout, run_id, snapshot):
     value = condition_identity(snapshot)
     previous = resolved_conditions(directory, plan)
     if previous is None:
-        atomic_json(directory / "conditions.json", {"schema": 1, "plan_fingerprint": fingerprint(plan),
-                    "conditions_fingerprint": fingerprint(value), "conditions": value})
+        atomic_json(
+            directory / "conditions.json",
+            {
+                "schema": 1,
+                "plan_fingerprint": fingerprint(plan),
+                "conditions_fingerprint": fingerprint(value),
+                "conditions": value,
+            },
+        )
     elif previous != value:
         raise BenchError("Hardware conditions differ from the immutable campaign resolution")
     return value
@@ -427,7 +452,11 @@ def exercise_coverage(plan, rows):
 
 def require_selection_instruments(host, layout, setup, current, selection):
     """Shared non-takeover instrument checks for single and combined campaigns."""
-    if selection["kind"] == "calibration-campaign" or selection["case"] == "exercise":
+    from .measurements import PHASES as neutral_phases
+    neutral = selection["case"] == "measure" and any(
+        phase in neutral_phases for phase in selection["execution"]["phases"]
+    )
+    if selection["kind"] == "calibration-campaign" or selection["case"] == "exercise" or neutral:
         for name in P0_INSTRUMENTS:
             path = layout.helper.parent / name
             if str(path) not in setup["files"]:
