@@ -89,7 +89,9 @@ TEST(CommandParse, TestTouch)
              "test-touch screen down 64 0 0", "test-touch screen down 1.5 0 0", "test-touch screen down 1 nan 0",
              "test-touch screen up", "test-touch screen cancel 1", "test-touch screen tilt 0 0",
              "test-touch screen  up 1", "test-touch screen up 1 ", "test-touch add 0123456789012345678901234567890123",
-             "test-touch screen down 1 0 0 0 0 0" }) {
+             "test-touch screen down 1 0 0 0 0 0", "test-touch screen down 1 0.5 2", "test-touch screen down 1 1x 0",
+             "test-touch screen down 1 abc 0", "test-touch screen down 1 1e999 0", "test-touch screen down 1 inf 0",
+             "test-touch screen remove 1", "test-touch bad/name up 1", "test-touch add bad.name" }) {
         parsed = parse(line);
         EXPECT_EQ(parsed.kind, line[10] ? VELA_CMD_TEST_INPUT : VELA_CMD_UNKNOWN) << line;
         EXPECT_FALSE(parsed.valid) << line;
@@ -123,9 +125,25 @@ TEST(CommandParse, TestPen)
 
     for (const char *line : { "test-pen pen down 1 0 0", "test-pen pen button 4 pressed", "test-pen pen button 1 held",
              "test-pen pen tool brush", "test-pen pen pressure 1.5", "test-pen pen tilt 91 0",
-             "test-pen pen rotation 361", "test-pen pen cancel", "test-pen pen in 0.5" }) {
+             "test-pen pen rotation 361", "test-pen pen cancel", "test-pen pen in 0.5", "test-pen pen button 1",
+             "test-pen pen button 1.5 pressed", "test-pen pen tool", "test-pen pen pressure", "test-pen pen distance",
+             "test-pen pen distance 2", "test-pen pen rotation", "test-pen pen tilt 0", "test-pen pen tilt 0 91",
+             "test-pen bad/name down" }) {
         EXPECT_FALSE(parse(line).valid) << line;
     }
+}
+
+TEST(CommandParse, TestInputNames)
+{
+    // Letters, digits, '-' and '_' only.
+    vela_command_parsed parsed = parse("test-touch add my-screen_2");
+    ASSERT_TRUE(parsed.valid);
+    EXPECT_STREQ(parsed.data.test_input.name, "my-screen_2");
+    EXPECT_TRUE(parse("test-touch my-screen_2 up 1").valid);
+    // No arguments at all.
+    vela_test_input input;
+    EXPECT_FALSE(vela_command_parse_test_input(nullptr, false, &input));
+    EXPECT_FALSE(vela_command_parse_test_input(nullptr, true, &input));
 }
 
 TEST(CommandParse, Caffeine)

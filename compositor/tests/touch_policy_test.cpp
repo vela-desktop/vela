@@ -221,6 +221,27 @@ TEST(PointerOwner, ResetForgetsTheButtons)
     EXPECT_TRUE(vela_pointer_owner_press(&owner, VELA_POINTER_SOURCE_MOUSE, BTN_LEFT));
 }
 
+TEST(PointerOwner, RepeatedPressChangesNothing)
+{
+    vela_pointer_owner owner {};
+    ASSERT_TRUE(vela_pointer_owner_press(&owner, VELA_POINTER_SOURCE_PEN, BTN_RIGHT));
+    EXPECT_TRUE(vela_pointer_owner_press(&owner, VELA_POINTER_SOURCE_PEN, BTN_RIGHT));
+    EXPECT_EQ(owner.count, 1);
+    EXPECT_TRUE(vela_pointer_owner_release(&owner, VELA_POINTER_SOURCE_PEN, BTN_RIGHT));
+    EXPECT_EQ(owner.count, 0);
+}
+
+TEST(PointerOwner, NoMoreButtonsThanItTracks)
+{
+    vela_pointer_owner owner {};
+    for (uint32_t i = 0; i < VELA_POINTER_OWNER_BUTTONS; ++i) {
+        ASSERT_TRUE(vela_pointer_owner_press(&owner, VELA_POINTER_SOURCE_MOUSE, BTN_MOUSE + i));
+    }
+    EXPECT_FALSE(vela_pointer_owner_press(&owner, VELA_POINTER_SOURCE_MOUSE, BTN_MOUSE + VELA_POINTER_OWNER_BUTTONS));
+    EXPECT_FALSE(vela_pointer_owner_release(&owner, VELA_POINTER_SOURCE_MOUSE, BTN_MOUSE + VELA_POINTER_OWNER_BUTTONS));
+    EXPECT_EQ(owner.count, VELA_POINTER_OWNER_BUTTONS);
+}
+
 // ---------------------------------------------------- the emulated press --
 
 TEST(EmulatedPress, TapIsDecidedAtTouchUp)
@@ -325,6 +346,9 @@ TEST(EmulatedPress, DeviceCancel)
     vela_touch_press_begin(&press, 0, 0, 0, true);
     // Palm rejection after the button is down can only release it.
     EXPECT_EQ(vela_touch_press_device_cancel(&press), VELA_TOUCH_PRESS_ACTION_RELEASE);
+    EXPECT_EQ(press.state, VELA_TOUCH_PRESS_RELEASED);
+    // Decided already: nothing more.
+    EXPECT_EQ(vela_touch_press_device_cancel(&press), VELA_TOUCH_PRESS_ACTION_NONE);
     EXPECT_EQ(press.state, VELA_TOUCH_PRESS_RELEASED);
 }
 
