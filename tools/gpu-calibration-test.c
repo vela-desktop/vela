@@ -55,7 +55,8 @@ int main(void)
     }
     struct Clock coarse = { .mode = 8 };
     struct GpuCalibration result;
-    assert(gpu_calibrate(1, 1, measure, &coarse, &result));
+    const bool coarseCalibrated = gpu_calibrate(1, 1, measure, &coarse, &result);
+    assert(coarseCalibrated);
     assert(result.iterations == 6 && coarse.unchanged >= 3);
 
     struct Clock clock = { 0 };
