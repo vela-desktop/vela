@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Brando Giuffrida
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import Vela.Controls
 
@@ -20,18 +22,25 @@ Item {
     property real typeWidth: 170
     property real sizeWidth: 100
     property real pathWidth: 260
+    // Which columns, without their widths: a new array here makes the
+    // Repeaters below rebuild their delegates, and the header's would drop
+    // the border being dragged at its first motion.
     readonly property var columns: {
-        const c = [{ key: 0, title: qsTr("Name"), width: nameWidth }]
-        if (searching) c.push({ key: -1, title: qsTr("Location"), width: pathWidth })
-        if (tab.isTrash) c.push({ key: -1, title: qsTr("Original location"), width: pathWidth })
-        c.push({ key: 1, title: qsTr("Date modified"), width: dateWidth })
-        c.push({ key: 2, title: qsTr("Type"), width: typeWidth })
-        c.push({ key: 3, title: qsTr("Size"), width: sizeWidth })
+        const c = [{ key: 0, title: qsTr("Name") }]
+        if (searching) c.push({ key: -1, title: qsTr("Location") })
+        if (tab.isTrash) c.push({ key: -1, title: qsTr("Original location") })
+        c.push({ key: 1, title: qsTr("Date modified") })
+        c.push({ key: 2, title: qsTr("Type") })
+        c.push({ key: 3, title: qsTr("Size") })
         return c
+    }
+    function columnWidth(key) {
+        return key === 0 ? nameWidth : key === 1 ? dateWidth : key === 2 ? typeWidth
+            : key === 3 ? sizeWidth : pathWidth
     }
     function columnX(index) {
         let x = 16
-        for (let i = 0; i < index; ++i) x += columns[i].width
+        for (let i = 0; i < index; ++i) x += columnWidth(columns[i].key)
         return x
     }
     function setColumnWidth(key, w) {
@@ -71,8 +80,10 @@ Item {
                 required property var modelData
                 required property int index
                 x: view.columnX(index)
-                width: modelData.width
+                width: view.columnWidth(modelData.key)
                 height: header.height
+                // The border's handle reaches into the next column: above it.
+                z: view.columns.length - index
                 Fill {
                     anchors { fill: parent; topMargin: 2; bottomMargin: 2 }
                     radius: Theme.radius
@@ -231,7 +242,7 @@ Item {
             Text {
                 visible: view.tab.renamingPath !== row.path
                 x: view.columnX(0) + 30
-                width: view.columns[0].width - 34
+                width: view.nameWidth - 34
                 anchors.verticalCenter: parent.verticalCenter
                 text: row.name
                 color: Theme.text
@@ -242,7 +253,7 @@ Item {
             Loader {
                 active: view.tab.renamingPath === row.path
                 x: view.columnX(0) + 26
-                width: view.columns[0].width - 30
+                width: view.nameWidth - 30
                 anchors.verticalCenter: parent.verticalCenter
                 sourceComponent: RenameField {
                     path: row.path
@@ -258,7 +269,7 @@ Item {
                     required property var modelData
                     required property int index
                     x: view.columnX(index + 1) + 8
-                    width: modelData.width - 16
+                    width: view.columnWidth(modelData.key) - 16
                     anchors.verticalCenter: parent.verticalCenter
                     text: modelData.key === 1 ? row.modifiedText : modelData.key === 2 ? row.type
                         : modelData.key === 3 ? row.sizeText
