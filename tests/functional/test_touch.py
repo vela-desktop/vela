@@ -589,6 +589,58 @@ class Touch(unittest.TestCase):
         self.vela.touch("screen", "up", 0)
         self.vela.wait_for(lambda s: s.window(window)["w"] == w + 100, what="100 wider")
 
+    def app_grab(self, option):
+        """A finger on an app that draws its own title bar and asks to move
+        or resize its window with the touch's serial: the app gets
+        wl_touch.cancel, then the finger drives the grab (§5.3). The frame
+        before, the frame after and the app's log."""
+        self.vela.touch("add", "screen")
+        window, log = self.pattern(option, "--log-pointer")
+        before = self.frame(window)
+        x, y, w, h = before
+        self.vela.touch("screen", "down", 0, *self.at(x + 100, y + 50))
+        self.wait_log(log, lambda t: "vela-pattern: touch-cancel" in lines(t), "the app's touch cancelled")
+        self.assertIn("vela-pattern: grab-requested", lines(self.log(log)))
+        # A second finger on the window meanwhile reaches nobody.
+        self.vela.touch("screen", "down", 1, *self.at(x + 250, y + 150))
+        for step in range(1, 5):
+            self.vela.touch("screen", "move", 0, *self.at(x + 100 + 15 * step, y + 50 + 10 * step))
+        self.vela.touch("screen", "up", 1)
+        self.vela.touch("screen", "up", 0)
+        return window, before, log
+
+    def assert_app_saw_no_more_of_the_finger(self, log):
+        text = lines(self.log(log))
+        after_cancel = text[text.index("vela-pattern: touch-cancel") + 1 :]
+        self.assertFalse([line for line in after_cancel if line.startswith("vela-pattern: touch-")])
+        # Neither a press nor the release reached it as the pointer.
+        self.assertFalse([line for line in text if line.startswith("vela-pattern: pointer-button")])
+
+    def test_app_moves_its_window_by_touch(self):
+        window, (x, y, w, h), log = self.app_grab("--move-on-touch")
+        state = self.vela.wait_for(lambda s: s.window(window)["x"] == x + 60, what="moved by the finger")
+        self.assertEqual(state.window(window)["y"], y + 40)
+        self.assertEqual((state.window(window)["w"], state.window(window)["h"]), (w, h))
+        self.vela.wait_still(window)
+        self.assert_app_saw_no_more_of_the_finger(log)
+        # The grab ended with the lift: the next touch reaches the app again,
+        # and its own request starts a new grab.
+        x, y, w, h = self.frame(window)
+        self.vela.touch("screen", "down", 1, *self.at(x + 30, y + 30))
+        self.wait_log(log, lambda t: lines(t).count("vela-pattern: touch-cancel") == 2, "the second grab")
+        # (The seat's own touch id: a new one.)
+        self.assertTrue([line for line in lines(self.log(log)) if line.endswith(" 30.0 30.0")])
+        self.vela.touch("screen", "move", 1, *self.at(x + 10, y + 20))
+        self.vela.touch("screen", "up", 1)
+        self.vela.wait_for(lambda s: s.window(window)["x"] == x - 20, what="moved again")
+
+    def test_app_resizes_its_window_by_touch(self):
+        window, (x, y, w, h), log = self.app_grab("--resize-on-touch")
+        state = self.vela.wait_for(lambda s: s.window(window)["w"] == w + 60, what="60 wider")
+        self.assertEqual(state.window(window)["h"], h + 40)
+        self.assertEqual((state.window(window)["x"], state.window(window)["y"]), (x, y))
+        self.assert_app_saw_no_more_of_the_finger(log)
+
     def test_builtin_device_goes_to_the_builtin_panel(self):
         window, log = self.pattern("--log-pointer")
         self.vela.command("test-output add 1280x720 eDP-1")

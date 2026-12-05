@@ -1219,6 +1219,71 @@ void vela_touch_add_device(struct vela_touch *touch, struct wlr_input_device *wl
     remap(touch);
 }
 
+// ------------------------------------------- moving a window by its app --
+
+// The finger on wl_touch whose seat point is `seat_id`, on any device.
+static struct finger *native_finger(struct vela_touch *touch, int32_t seat_id, struct vela_touch_device **device_out)
+{
+    struct vela_touch_device *device;
+    wl_list_for_each(device, &touch->devices, link)
+    {
+        for (int i = 0; i < FINGERS; ++i) {
+            struct finger *finger = &device->fingers[i];
+            if (finger->down && finger->native && !finger->ignored && finger->seat_id == seat_id) {
+                *device_out = device;
+                return finger;
+            }
+        }
+    }
+    return NULL;
+}
+
+bool vela_touch_begin_app_grab(struct vela_server *server, struct vela_view *view, struct wlr_seat_client *client,
+    uint32_t serial, int mode, uint32_t edges)
+{
+    struct vela_touch *touch = server->input->touch;
+    struct wlr_surface *surface = vela_view_surface(view);
+    struct wlr_touch_point *point = NULL;
+    if (!touch || server->locked || server->cursor_mode != VELA_CURSOR_PASSTHROUGH || !surface
+        || !wlr_seat_validate_touch_grab_serial(server->seat, NULL, serial, &point)) {
+        return false;
+    }
+    // Only the window's own client, for the finger it holds on that window.
+    if (point->client != client || !point->surface || wlr_surface_get_root_surface(point->surface) != surface) {
+        return false;
+    }
+    struct vela_touch_device *device = NULL;
+    struct finger *finger = native_finger(touch, point->touch_id, &device);
+    if (!finger || !vela_pointer_owner_motion(&touch->owner, VELA_POINTER_SOURCE_FINGER)) {
+        return false;
+    }
+    uint32_t time_msec = now_msec();
+    flush_release(touch);
+    wlr_cursor_warp_closest(server->cursor, NULL, finger->lx, finger->ly);
+    vela_interact_begin(server, view, mode, edges, true);
+    if (server->cursor_mode == VELA_CURSOR_PASSTHROUGH) {
+        return false; // a full-screen window: not moved
+    }
+    // The press is the finger's own and never reaches the app; the seat
+    // drops the release of a button it never saw pressed.
+    vela_pointer_owner_press(&touch->owner, VELA_POINTER_SOURCE_FINGER, BTN_LEFT);
+    touch->pointer_device = device;
+
+    // The app stops seeing the finger (the point goes away); from now on it
+    // drives the emulated pointer, already pressed, and lifting it ends the
+    // grab (§5.3).
+    native_cancel_client(touch, client);
+    finger->ignored = false;
+    finger->native = false;
+    device->route = VELA_TOUCH_ROUTE_VELA; // more fingers reach nobody
+    device->pair = false;
+    device->first_id = finger->id;
+    device->first_down = true;
+    vela_touch_press_begin(&device->press, finger->lx, finger->ly, time_msec, true);
+    schedule_press(device);
+    return true;
+}
+
 // ------------------------------------------------------ the mouse's side --
 
 bool vela_touch_admit_mouse_button(struct vela_touch *touch, uint32_t button, bool pressed)

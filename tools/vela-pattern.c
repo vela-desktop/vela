@@ -52,6 +52,11 @@
 // and logs "vela-pattern: drag-start", then "drag-target MIME" (or
 // "drag-target none"), "drag-dropped", "drag-finished" or "drag-cancelled".
 // Implies --log-pointer; with --log-touch a finger starts it on wl_touch.
+// --move-on-touch / --resize-on-touch: a finger touching the window asks the
+// compositor to move it (xdg_toplevel.move), or to resize it from its
+// bottom-right corner (xdg_toplevel.resize), with that touch's serial, as
+// apps drawing their own title bar do; logs "vela-pattern: grab-requested".
+// Implies --log-touch.
 // --drop-target: accepts text dropped on the window, logging
 // "vela-pattern: drop-enter X Y", "drop-leave" and "drop X Y" (surface
 // coordinates).
@@ -135,6 +140,7 @@ static int fullscreenParent;
 static int logPointer;
 static int logTouch;
 static int dragSource;
+static int grabOnTouch; // 1 move, 2 resize from the bottom-right corner
 static int dropTarget;
 static struct wl_data_device_manager *dataDeviceManager;
 static struct wl_data_device *dataDevice;
@@ -389,6 +395,14 @@ static void onTouchDown(void *data, struct wl_touch *touch, uint32_t serial, uin
 {
     fprintf(stderr, "vela-pattern: touch-down %d %.1f %.1f\n", id, wl_fixed_to_double(x), wl_fixed_to_double(y));
     startDrag(touched, serial);
+    if (grabOnTouch && touched == surface) {
+        if (grabOnTouch == 1) {
+            xdg_toplevel_move(toplevel, seat, serial);
+        } else {
+            xdg_toplevel_resize(toplevel, seat, serial, XDG_TOPLEVEL_RESIZE_EDGE_BOTTOM_RIGHT);
+        }
+        fprintf(stderr, "vela-pattern: grab-requested\n");
+    }
 }
 static void onTouchUp(void *data, struct wl_touch *touch, uint32_t serial, uint32_t time, int32_t id)
 {
@@ -822,6 +836,11 @@ int main(int argc, char** argv)
         } else if (!strcmp(argv[arg], "--log-pointer")) {
             logPointer = 1;
         } else if (!strcmp(argv[arg], "--log-touch")) {
+            logTouch = 1;
+        } else if (!strcmp(argv[arg], "--move-on-touch")) {
+            grabOnTouch = logTouch = 1;
+        } else if (!strcmp(argv[arg], "--resize-on-touch")) {
+            grabOnTouch = 2;
             logTouch = 1;
         } else if (!strcmp(argv[arg], "--drag-source")) {
             dragSource = logPointer = 1;
