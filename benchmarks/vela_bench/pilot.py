@@ -42,6 +42,14 @@ VT_GETSTATE, VT_OPENQRY = 0x5603, 0x5600
 TERMINAL = ("done", "failed", "cancelled")
 
 
+def runtime_environment(plan, target):
+    from .model import vela_environment
+    expected = vela_environment(plan.get('vela_sync_test', False))
+    if plan.get('vela_runtime_environment', {}) != expected:
+        raise BenchError('Vela runtime flags differ from the fixed sync-test profile')
+    return expected if target == 'vela' else {}
+
+
 def properties(text):
     return dict(line.split("=", 1) for line in text.splitlines() if "=" in line)
 
@@ -151,12 +159,17 @@ def resolve_targets(requested=None, *, check_trust=True):
     return {x: available[x] for x in chosen}
 
 
-def preview(targets=None, seconds=30, presentation_probe=False, controlled=False, calibrate=False):
+def preview(targets=None, seconds=30, presentation_probe=False, controlled=False, calibrate=False, vela_sync_test=False):
     if type(seconds) is not int or not 5 <= seconds <= 120:
         raise BenchError("Pilot dwell time must be 5–120 seconds per desktop")
     selected = resolve_targets(targets, check_trust=False)
+    from .model import vela_environment
+    runtime = vela_environment(vela_sync_test)
+    if runtime and 'vela' not in selected:
+        raise BenchError('--vela-sync-test requires the Vela target')
     effective_probe = presentation_probe or calibrate
     return {"kind": "session-lifecycle-pilot", "targets": selected, "target_order": list(selected),
+            **({'vela_sync_test': True, 'vela_runtime_environment': runtime} if runtime else {}),
             "input_policy": INPUT_POLICY,
             "desktop_profile_policy": PROFILE_POLICY,
             "seconds_per_target": seconds, "presentation_probe": effective_probe,
@@ -249,20 +262,29 @@ def _print_terminal_status(directory, current, presentation_probe):
 
 def begin(host, targets=None, seconds=30, assume_yes=False, layout=Layout(), presentation_probe=False, controlled=False,
           calibrate=False, countdown=True, run_id=None, fault=None, campaign_run_id=None, campaign_block_id=None,
-          expected_conditions=None):
+          vela_sync_test=False, expected_conditions=None):
     if campaign_run_id is not None and not re.fullmatch(r"[0-9a-f]{32}", campaign_run_id):
         raise BenchError("Invalid campaign identity for controlled pilot")
     record = load_setup(host, layout)
     require_current_home_isolation(record)
     presentation_probe, controlled = presentation_probe or calibrate, controlled or calibrate
-    plan = preview(targets, seconds, presentation_probe, controlled, calibrate)
+    plan = preview(targets, seconds, presentation_probe, controlled, calibrate, vela_sync_test=vela_sync_test)
     plan['autostart_inventory'] = autostart_inventory(layout)
     request = None
     if campaign_block_id is not None:
         from .campaign import block_request
-        if campaign_run_id is None or len(plan["targets"]) != 1 or fault or not calibrate:
+        if campaign_run_id is None or len(plan["targets"]) != 1 or fault:
             raise BenchError("Campaign exercises require one target, fresh calibration and no fault")
         request = block_request(layout, campaign_run_id, campaign_block_id, next(iter(plan["targets"])))
+        if request.get('vela_runtime_environment', {}) != runtime_environment(plan, next(iter(plan['targets']))):
+            raise BenchError('Pilot runtime flags differ from the immutable campaign')
+        if not calibrate and not (request["measurement_executed"] and request["block"]["phase"] == "overhead" and controlled and not presentation_probe):
+            raise BenchError("Only resource blocks may omit input/capture calibration")
+        if request["measurement_executed"] and request["block"]["phase"] == "slow-apps":
+            producer = layout.helper.parent / "vela-slowgpu"
+            if str(producer) not in record["files"]:
+                raise BenchError("Install the bounded GPU producer first: setup --tools-dir BUILD/tools")
+            trusted(producer)
     if fault not in (None, "crash", "hang") or (fault and len(plan["targets"]) != 1):
         raise BenchError("Fault qualification selects exactly one desktop and a fixed fault")
     unit = FAULT_UNIT if fault else PILOT_UNIT
@@ -281,12 +303,15 @@ def begin(host, targets=None, seconds=30, assume_yes=False, layout=Layout(), pre
             trusted(path)
         if str(layout.helper.parent / "vela-bench-desktop") not in record["files"]:
             raise BenchError("Install controlled-session instruments first: setup --tools-dir BUILD/tools")
-    if calibrate or fault:
-        needed = ("vela-bench-input", "vela-screen-dump") if calibrate else ("vela-bench-input",)
+    resource_interaction = bool(request and request['measurement_executed'] and request['block']['phase'] == 'overhead')
+    if calibrate or fault or resource_interaction:
+        needed = list(("vela-bench-input", "vela-screen-dump") if calibrate else ("vela-bench-input",))
+        if resource_interaction:
+            needed += ['vela-pattern', 'vela-bench-probe']
         for name in needed:
             path = layout.helper.parent / name
             if str(path) not in record["files"]:
-                raise BenchError("Install required input/capture instruments first: setup --tools-dir BUILD/tools")
+                raise BenchError("Install required input/resource instruments first: setup --tools-dir BUILD/tools")
             trusted(path)
         require_uinput()
     user = check_account(record, host, layout)
@@ -365,7 +390,7 @@ def begin(host, targets=None, seconds=30, assume_yes=False, layout=Layout(), pre
         while True:
             current = read_json(directory / "state.json")
             stage = current.get("stage")
-            progress = (stage, current.get("target", ""), current.get("scenario", "") if stage in ("probe", "calibrate", "exercise") else "")
+            progress = (stage, current.get("target", ""), current.get("scenario", "") if stage in ("probe", "calibrate", "measure", "exercise") else "")
             if progress != last:
                 last = progress
                 print(f"[{stage}] {progress[1]} {progress[2]}".rstrip(), flush=True)
@@ -407,7 +432,7 @@ def approved_target_digest(descriptor):
     return hashlib.sha256(json.dumps(descriptor, sort_keys=True, separators=(",", ":")).encode("utf-8")).hexdigest()
 
 
-def session_command(target, vt, record, layout=Layout(), *, directory=None, approved=None):
+def session_command(target, vt, record, layout=Layout(), *, directory=None, approved=None, vela_sync_test=False):
     if target not in ("vela", "plasma") or type(vt) is not int or not 1 <= vt <= 63:
         raise BenchError("Invalid fixed session operation")
     props = {"Description": "Vela benchmark P0 session " + record["account_tag"],
@@ -434,13 +459,16 @@ def session_command(target, vt, record, layout=Layout(), *, directory=None, appr
     if approved is not None:
         session_env["VELA_BENCH_APPROVED"] = approved_target_digest(approved)
     command += [f"--setenv={key}={value}" for key, value in session_env.items()]
-    return command + ["/usr/bin/python3", "-I", str(layout.helper), "_session", target]
+    from .model import vela_environment
+    if vela_environment(vela_sync_test) and target != 'vela':
+        raise BenchError('Sync-test flags may only be applied to Vela')
+    return command + ["/usr/bin/python3", "-I", str(layout.helper), "_session", target] + (['--vela-sync-test'] if vela_sync_test else [])
 
 
-def launch_session(host, target, vt, record, layout, directory, *, approved=None):
-    began=int(time.time())-1
+def launch_session(host, target, vt, record, layout, directory, *, approved=None, vela_sync_test=False):
+    began = int(time.time()) - 1
     try:
-        host.run(session_command(target,vt,record,layout,directory=directory,approved=approved),timeout=50)
+        host.run(session_command(target, vt, record, layout, directory=directory, approved=approved, vela_sync_test=vela_sync_test), timeout=50)
     except BenchError as exc:
         evidence={'schema':1,'status':'failed','error':str(exc),'unit':SESSION_UNIT}
         for name,command in (
@@ -546,6 +574,11 @@ def verify_session(host, record, state, layout=Layout()):
         raw = Path(f"/proc/{pid}/environ").read_bytes()
         environment = dict(item.decode("utf-8", errors="replace").split("=", 1) for item in raw.split(b"\0") if b"=" in item)
         check_profile_environment(environment, str(layout.home), str(runtime))
+        if pid == leader:
+            from .model import vela_environment
+            observed = {key: environment[key] for key in vela_environment(True) if key in environment}
+            if observed != runtime_environment(state.get('plan', {}), state.get('target')):
+                raise BenchError('Live session runtime flags differ from the authorized profile')
     bus = f"unix:path={runtime}/bus"
     query = host.run(["setpriv", f"--reuid={uid}", f"--regid={record['gid']}", "--clear-groups", "busctl",
                       "--address=" + bus, "get-property", "org.freedesktop.systemd1",
@@ -553,6 +586,7 @@ def verify_session(host, record, state, layout=Layout()):
     if shlex.split(query.stdout) != ["s", "active"]:
         raise BenchError("The full graphical session target is not active")
     return {"session": session, "manager_sessions": managers, "user_manager_pid": int(manager), "runtime": str(runtime),
+            "vela_runtime_environment": observed,
             "fixture_hidden_from_both_trees": True, "graphical_session_target": "active"}
 
 
@@ -685,6 +719,7 @@ def worker(host, layout=Layout()):
         input_guard = None
         try:
             require_current_home_isolation(record)
+            runtime_environment(state.get('plan', {}), 'vela')
             target_vt = state.get("target_vt")
             if type(target_vt) is not int or not 1 <= target_vt <= 63:
                 raise BenchError("Invalid launch virtual terminal")
@@ -692,7 +727,9 @@ def worker(host, layout=Layout()):
             if request:
                 from .campaign import block_request
                 targets = list(state["plan"]["targets"])
-                if (len(targets) != 1 or not state["plan"].get("instrument_calibration")
+                resource_only = (request.get('measurement_executed') is True and request.get('block', {}).get('phase') == 'overhead'
+                                 and state['plan'].get('instrument_calibration') is False and state['plan'].get('presentation_probe') is False)
+                if (len(targets) != 1 or (not state["plan"].get("instrument_calibration") and not resource_only)
                         or not state["plan"].get("controlled_conditions") or state.get("fault")
                         or request != block_request(layout, state["campaign_run_id"], request["block"]["id"], targets[0])):
                     raise BenchError("Worker exercise request changed before takeover")
@@ -762,6 +799,9 @@ def worker(host, layout=Layout()):
                 atomic_json(directory / f"{target}-desktop-profile.json", profile)
                 cursor_profile = prepare_cursor_profile(layout, record)
                 atomic_json(directory / f"{target}-cursor-profile.json", cursor_profile)
+                if request and request["workload"] in ('p3-desktop-observation-v2', 'p3-desktop-observation-v3'):
+                    from .desktop import prepare_scene
+                    prepare_scene(layout, record)
                 marker = layout.home / ".pilot-profile"
                 marker.write_text(target + "\n")
                 os.chown(marker, record["uid"], record["gid"])
@@ -771,7 +811,8 @@ def worker(host, layout=Layout()):
                 if any(row.get("TTY") == f"tty{target_vt}" and row.get("State") != "closing" for row in logind_sessions(host)):
                     raise BenchError(f"Target VT tty{target_vt} became occupied before launch")
                 host.run(["chvt", str(target_vt)])
-                launch_session(host, target, target_vt, record, layout, directory, approved=identity)
+                options = {'vela_sync_test': True} if runtime_environment(state['plan'], target) else {}
+                launch_session(host, target, target_vt, record, layout, directory, approved=identity, **options)
                 evidence = wait_session(host, record, state, directory, layout)
                 atomic_json(directory / f"{target}-session.json", evidence)
                 if state.get("conditions_snapshot"):
@@ -831,8 +872,22 @@ def worker(host, layout=Layout()):
                     verify_conditions(host, record, layout, target, state["conditions_snapshot"])
                 if request:
                     phase = request["block"]["phase"]
-                    update(directory, state, "exercise", target=target, scenario=phase)
-                    atomic_json(directory / "block-workload.json", dict(request, status="pending"))
+                    update(directory, state, "measure" if request["measurement_executed"] else "exercise", target=target, scenario=phase)
+                    if request["measurement_executed"] and not diagnostic_failures:
+                        if request["workload"] in ('p3-desktop-observation-v2', 'p3-desktop-observation-v3'):
+                            from .desktop import run_observation as run_workload
+                        else:
+                            from .workloads import implementation
+                            run_workload = implementation(phase).run_workload
+                        workload_record = (dict(record, corpus_inventory=request['corpus_inventory'])
+                                           if 'corpus_inventory' in request else record)
+                        measured = run_workload(host, workload_record, directory, target, layout,
+                            state["conditions_snapshot"]["profile"], phase, health,
+                            progress=lambda label: update(directory, state, "measure", target=target, scenario=phase + '/' + label))
+                        if measured["status"] != "passed":
+                            diagnostic_failures.append(f"{target}/{phase}: " + "; ".join(measured["failures"]))
+                        verify_conditions(host, record, layout, target, state["conditions_snapshot"])
+                    atomic_json(directory / "block-workload.json", dict(request, status='pending'))
                 update(directory, state, "teardown", target=target)
                 stopped = stop_user(host, record, layout)
                 preserve_session_stop(directory, state, stopped)
@@ -862,9 +917,9 @@ def worker(host, layout=Layout()):
                 update(directory, state, 'restoring', result='failed', error=str(exc))
                 raise
             finally:
-                if state.get("campaign_block"):
-                    atomic_json(directory / "block-workload.json", dict(state["campaign_block"],
-                                status="passed" if state.get("result") == "passed" else "failed"))
+                if state.get('campaign_block'):
+                    atomic_json(directory / 'block-workload.json', dict(state['campaign_block'],
+                                status='passed' if state.get('result') == 'passed' else 'failed'))
     # ExecStopPost owns cleanup, including when this process is killed.
 
 
@@ -1384,7 +1439,7 @@ def recover(host, layout=Layout(), *, expected_run_id=None):
             raise BenchError("Pilot restoration failed: " + "; ".join(errors))
 
 
-def desktop_environment(target, user, inherited):
+def desktop_environment(target, user, inherited, *, vela_sync_test=False):
     if os.getuid() != user.pw_uid or os.geteuid() != user.pw_uid or user.pw_uid == 0 or user.pw_name != ACCOUNT:
         raise BenchError("Desktop entry may only execute as the reserved unprivileged account")
     required = {"XDG_SESSION_ID", "XDG_SEAT", "XDG_VTNR"}
@@ -1401,6 +1456,11 @@ def desktop_environment(target, user, inherited):
                    "XDG_CURRENT_DESKTOP": "Vela:KDE" if target == "vela" else "KDE"}
     environment.update({key: inherited[key] for key in required})
     environment.update(cursor_environment(Path(user.pw_dir)))
+    from .model import vela_environment
+    flags = vela_environment(vela_sync_test)
+    if flags and target != 'vela':
+        raise BenchError('Sync-test flags may only be applied to Vela')
+    environment.update(flags)
     return environment
 
 
@@ -1421,14 +1481,16 @@ def launcher_main(argv=None):
     campaign_results.add_argument("--execution-id")
     child = sub.add_parser("_session")
     child.add_argument("target", choices=("vela", "plasma"))
+    sub.add_parser("_resource-workload")
     capture = sub.add_parser("_capture")
     capture.add_argument("target", choices=("vela", "plasma"))
     capture.add_argument("primary")
+    capture.add_argument("--one", action="store_true")
     qualify = sub.add_parser("qualify")
     qualify.add_argument("--target", action="append", choices=("vela", "plasma"))
     qualify.add_argument("--yes", action="store_true")
     campaign = sub.add_parser("campaign")
-    campaign.add_argument("--case", choices=("calibrate", "all", "calibration", "crash", "hang"), default="calibrate")
+    campaign.add_argument("--case", choices=("calibrate", "all", "calibration", "crash", "hang", "observe"), default="calibrate")
     campaign.add_argument("--target", action="append", choices=("vela", "plasma"))
     campaign_ids = campaign.add_mutually_exclusive_group()
     campaign_ids.add_argument("--resume")
@@ -1440,21 +1502,31 @@ def launcher_main(argv=None):
     campaign.add_argument("--exercise", action="store_true")
     from .model import MEASUREMENTS
     campaign.add_argument("--phase", action="append", choices=MEASUREMENTS)
+    for command in (live, campaign, child):
+        command.add_argument('--vela-sync-test', action='store_true')
     args = parser.parse_args(argv)
     host = Host()
     try:
+        if args.command == "_resource-workload":
+            user = pwd.getpwnam(ACCOUNT)
+            if os.getuid() != user.pw_uid or os.geteuid() != user.pw_uid or user.pw_uid == 0:
+                raise BenchError("Local workload requires reserved unprivileged UID")
+            check_profile_environment(os.environ, user.pw_dir, f"/run/user/{user.pw_uid}")
+            from .resources import hash_client
+            print(json.dumps(hash_client()), flush=True)
+            return 0
         if args.command == "_capture":
             user = pwd.getpwnam(ACCOUNT)
             if os.getuid() != user.pw_uid or os.geteuid() != user.pw_uid or user.pw_uid == 0:
                 raise BenchError("Capture may only run as the reserved unprivileged account")
             check_profile_environment(os.environ, user.pw_dir, f"/run/user/{user.pw_uid}")
-            capture_worker(args.target, args.primary, Layout())
+            capture_worker(args.target, args.primary, Layout(), count=1 if args.one else 12)
             return 0
         if args.command == "_session":
             print("vela-benchmark-session: " + json.dumps({"stage": "entry", "pid": os.getpid(),
                   "uid": os.getuid(), "euid": os.geteuid(), "target": args.target}), file=sys.stderr, flush=True)
             user = pwd.getpwnam(ACCOUNT)
-            env = desktop_environment(args.target, user, os.environ)
+            env = desktop_environment(args.target, user, os.environ, vela_sync_test=args.vela_sync_test)
             print("vela-benchmark-session: environment validated", file=sys.stderr, flush=True)
             descriptor = resolve_targets([args.target])[args.target]
             expected_digest = os.environ.get("VELA_BENCH_APPROVED", "")
@@ -1472,7 +1544,7 @@ def launcher_main(argv=None):
                 return 0
             return execute(host, args.target, case=args.case, resume=args.resume, assume_yes=args.yes,
                            fast=args.fast, seed=args.seed, phases=args.phase, exercise=args.exercise,
-                           run_id=args.run_id, execution_id=args.execution_id)
+                           vela_sync_test=args.vela_sync_test, run_id=args.run_id, execution_id=args.execution_id)
         if args.command == "qualify":
             from .qualification import qualify
             return qualify(host, args.target, assume_yes=args.yes)
@@ -1483,7 +1555,7 @@ def launcher_main(argv=None):
             return 0
         if args.command == "session-test":
             return begin(host, args.target, args.seconds, args.yes, presentation_probe=args.probe,
-                         controlled=args.conditions, calibrate=args.calibrate)
+                         controlled=args.conditions, calibrate=args.calibrate, vela_sync_test=args.vela_sync_test)
         if args.command == "_pilot":
             return worker(host) or 0
         if args.command == "recover":

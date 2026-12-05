@@ -149,14 +149,9 @@ def power_sources(sysroot):
     for path in sorted((Path(sysroot) / "class/power_supply").glob("*")):
         kind, scope = read(path / "type"), read(path / "scope")
         eligible = kind == "Battery" and scope == "System"
-        found.append({
-            "name": path.name,
-            "type": kind,
-            "scope": scope,
-            "status": read(path / "status"),
-            "whole_system_candidate": eligible,
-            "reason": "requires live discharge/counter validation" if eligible else "not a verified system battery",
-        })
+        found.append({"name": path.name, "type": kind, "scope": scope, "status": read(path / "status"),
+                      "whole_system_candidate": eligible,
+                      "reason": "requires live discharge/counter validation" if eligible else "not a verified system battery"})
     return found
 
 
@@ -172,14 +167,8 @@ def package_inventory():
         if command is None:
             continue
         try:
-            result = subprocess.run(
-                [command, *flags, *packages],
-                capture_output=True,
-                text=True,
-                timeout=8,
-                env=dict(os.environ, LC_ALL="C"),
-                check=False,
-            )
+            result = subprocess.run([command, *flags, *packages], capture_output=True, text=True, timeout=8,
+                                    env=dict(os.environ, LC_ALL="C"), check=False)
         except (OSError, subprocess.TimeoutExpired) as exc:
             return {"manager": name, "status": "unavailable", "reason": str(exc)}
         versions = {}
@@ -187,12 +176,8 @@ def package_inventory():
             parts = line.split()
             if len(parts) == 2 and parts[0] in packages:
                 versions[parts[0]] = parts[1]
-        return {
-            "manager": name,
-            "status": "observed",
-            "versions": versions,
-            "missing": [x for x in packages if x not in versions],
-        }
+        return {"manager": name, "status": "observed", "versions": versions,
+                "missing": [x for x in packages if x not in versions]}
     return {"manager": None, "status": "unsupported"}
 
 
@@ -205,49 +190,29 @@ def discover(*, sysroot=Path("/sys"), procroot=Path("/proc"), session_dir=Path("
         if not path.name[4:].isdigit():
             continue
         device = path / "device"
-        gpu.append({
-            "card": path.name,
-            "vendor": read(device / "vendor"),
-            "device": read(device / "device"),
-            "driver": (device / "driver").resolve().name if (device / "driver").exists() else None,
-        })
+        gpu.append({"card": path.name, "vendor": read(device / "vendor"), "device": read(device / "device"),
+                    "driver": (device / "driver").resolve().name if (device / "driver").exists() else None})
     connectors = []
     for path in sorted((Path(sysroot) / "class/drm").glob("card*-*")):
         if (path / "status").is_file():
-            connectors.append({
-                "name": path.name,
-                "status": read(path / "status"),
-                "edid_sha256": file_hash(path / "edid"),
-                "modes": (read(path / "modes") or "").splitlines(),
-            })
+            connectors.append({"name": path.name, "status": read(path / "status"), "edid_sha256": file_hash(path / "edid"),
+                               "modes": (read(path / "modes") or "").splitlines()})
     # DRM sysfs modes do not establish the active mode, primary output, refresh
     # or scale. Those are intentionally unresolved before adapter launch.
-    environment = {
-        "kernel": platform.release(),
-        "architecture": platform.machine(),
-        "os": platform.freedesktop_os_release(),
-        "cpu": {"model": model, "logical_cpus": os.cpu_count()},
-        "gpu": gpu,
-        "connectors": connectors,
-        "packages": package_inventory(),
-    }
+    environment = {"kernel": platform.release(), "architecture": platform.machine(), "os": platform.freedesktop_os_release(),
+                   "cpu": {"model": model, "logical_cpus": os.cpu_count()}, "gpu": gpu,
+                   "connectors": connectors, "packages": package_inventory()}
     module_dir = Path(__file__).parent
     suite_sources = {p.name: file_hash(p) for p in sorted(module_dir.glob("*.py"))}
-    return {
-        "environment": environment,
-        "targets": targets,
-        "rejected_sessions": rejected,
-        "power_sources": power_sources(sysroot),
-        "tools": {name: shutil.which(name) for name in TOOLS},
-        "operator": {"session_type": os.environ.get("XDG_SESSION_TYPE"), "stdin_is_tty": os.isatty(0)},
-        "display_verification": "pending real-session adapter",
-        "suite": {"version": VERSION, "sources": suite_sources},
-        "live_execution_available": False,
-        "calibration_execution_available": True,
-        "campaign_exercise_available": True,
-        "limitations": [
-            "P1 schedules fixed calibration and --exercise control blocks only; performance measurement scenarios remain follow-up work.",
-            "No active display, brightness or power-profile changes are made by discovery.",
-            "Planning budgets are provisional; they are not measured durations.",
-        ],
-    }
+    return {"environment": environment, "targets": targets, "rejected_sessions": rejected,
+            "power_sources": power_sources(sysroot), "tools": {name: shutil.which(name) for name in TOOLS},
+            "operator": {"session_type": os.environ.get("XDG_SESSION_TYPE"), "stdin_is_tty": os.isatty(0)},
+            "display_verification": "pending real-session adapter", "suite": {"version": VERSION, "sources": suite_sources},
+            "live_execution_available": False,
+            "calibration_execution_available": True,
+            "campaign_exercise_available": True,
+            "neutral_client_measurements_available": ["responsiveness", "motion", "slow-apps"],
+            "platform_measurements_available": ["scaling", "overhead"],
+            "limitations": ["Historical P0/P1 and P2/P3 fast acceptance covers the initial Vela/Plasma setup. Current P4 pattern/resources need physical acceptance; full family coverage remains incomplete.",
+                            "No active display, brightness or power-profile changes are made by discovery.",
+                            "Planning budgets are provisional; they are not measured durations."]}

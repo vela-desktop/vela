@@ -286,10 +286,15 @@ def stop_process(process):
             stream.close()
 
 
-def run_input(host, record, directory, target, layout, health, *, delay=0, capture_profile=None, on_instrument=None):
-    count = 5 if delay else INPUTS
-    suffix = "-input-delay" if delay else "-input-capture" if capture_profile else "-input"
-    prefix = directory / (target + suffix)
+def run_input(host, record, directory, target, layout, health, *, delay=0, capture_profile=None,
+              measurement_name=None, on_instrument=None):
+    if measurement_name not in (None, "measure-input", "measure-explicit-control-input", "measure-implicit-control-input", "measure-explicit-input", "measure-implicit-input", "measure-cpu-control-input", "measure-cpu-input", "measure-gpu-control-input", "measure-gpu-input"):
+        raise BenchError("Unknown fixed input measurement")
+    count = 105 if measurement_name else (5 if delay else INPUTS)
+    if measurement_name and (delay or capture_profile):
+        raise BenchError("Neutral input measurements require fixed no-delay, capture-off conditions")
+    prefix = directory / (target + "-" + measurement_name if measurement_name else
+                          target + ("-input-delay" if delay else "-input-capture" if capture_profile else "-input"))
     injector = probe = None
     pool, capture = ThreadPoolExecutor(max_workers=1), None
     outcome = {"status": "failed", "target": target, "method": "linux-uinput-f24-to-wayland-presentation-v1"}
@@ -318,12 +323,12 @@ def run_input(host, record, directory, target, layout, health, *, delay=0, captu
             if on_instrument is not None:
                 on_instrument(sysname)
             time.sleep(1)  # udev/libinput device discovery, outside measurement.
-            timeout = 20
+            timeout = 40 if measurement_name else 20
             args = [str(layout.probe), "--inputs", str(count), "--delay-ms", str(delay), "--timeout", str(timeout)]
             if capture_profile:
                 args.append("--hold")
             probe = host.spawn(user_command(record, layout, "calibration", args,
-                                            runtime_seconds=60 if capture_profile else 25), errors)
+                                            runtime_seconds=60 if (measurement_name or capture_profile) else 25), errors)
             lines, deadline = Lines(probe), time.monotonic() + timeout + 2
             while lines.next(deadline).get("event") != "input-ready":
                 pass

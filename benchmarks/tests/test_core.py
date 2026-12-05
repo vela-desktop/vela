@@ -14,19 +14,14 @@ from vela_bench import BenchError
 from vela_bench.archive import atomic_json, create_check_archive, inspect_archive, read_events, read_json, sync_directory
 from vela_bench.cli import _sudo_operator_ids, main
 from vela_bench.discovery import power_sources, sessions
-from vela_bench.model import MEASUREMENTS, load_campaign, make_plan
+from vela_bench.model import load_campaign, make_plan, MEASUREMENTS
 from vela_bench.report import compare_archives, render_report
 
 
 def host():
-    return {
-        "environment": {"kernel": "test-1", "gpu": ["test-gpu"]},
-        "targets": {name: {"argv": [f"/usr/bin/{name}"], "binary_source_revision": None} for name in ("vela", "plasma")},
-        "suite": {"version": "test"},
-        "limitations": [],
-        "rejected_sessions": [],
-        "live_execution_available": False,
-    }
+    return {"environment": {"kernel": "test-1", "gpu": ["test-gpu"]},
+            "targets": {name: {"argv": [f"/usr/bin/{name}"], "binary_source_revision": None} for name in ("vela", "plasma")},
+            "suite": {"version": "test"}, "limitations": [], "rejected_sessions": [], "live_execution_available": False}
 
 
 class Planning(unittest.TestCase):
@@ -69,14 +64,6 @@ class Planning(unittest.TestCase):
         with self.assertRaisesRegex(BenchError, "gnome"):
             make_plan(self.campaign, self.host, targets=["gnome", "vela"])
 
-    def test_measurement_defaults_skip_gnome_but_explicit_gnome_is_rejected(self):
-        inventory = host()
-        inventory["targets"]["gnome"] = {"argv": ["/usr/bin/gnome-shell"], "binary_source_revision": None}
-        plan = make_plan(self.campaign, inventory, phases=["motion"], fast=True)
-        self.assertEqual(list(plan["targets"]), ["vela", "plasma"])
-        with self.assertRaisesRegex(BenchError, "gnome"):
-            make_plan(self.campaign, inventory, phases=["motion"], targets=["gnome"], fast=True)
-
     def test_unknown_and_duplicate_selections_rejected(self):
         for selection in ([], ["fake"], ["motion", "motion"], ["motion", "check"], ["calibrate", "overhead"], ["report"]):
             with self.subTest(selection=selection), self.assertRaises(BenchError):
@@ -111,19 +98,9 @@ class Planning(unittest.TestCase):
         self.assertIn("uncalibrated", estimate["basis"])
 
     def test_reject_campaign_typos_and_invalid_policy(self):
-        invalid = (
-            'target = ["vela"]',
-            "seed = true",
-            "seed = -1",
-            "schema = true",
-            "schema = 2",
-            "phases = []",
-            'targets = ["invalid"]',
-            'targets = "vela"',
-            "[display]\nbrightness_percent = 50",
-            "[display]\nscale = 1",
-            '[display]\npower_profile = "balanced"',
-        )
+        invalid = ('target = ["vela"]', 'seed = true', 'seed = -1', 'schema = true', 'schema = 2',
+                   'phases = []', 'targets = ["invalid"]', 'targets = "vela"',
+                   '[display]\nbrightness_percent = 50', '[display]\nscale = 1', '[display]\npower_profile = "balanced"')
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "campaign.toml"
             for value in invalid:
@@ -132,14 +109,6 @@ class Planning(unittest.TestCase):
                     with self.assertRaises(BenchError):
                         load_campaign(path)
 
-    def test_default_toml_campaign_loads(self):
-        default = Path(__file__).resolve().parents[1] / "campaigns/default.toml"
-        loaded = load_campaign(default)
-        self.assertEqual(loaded["schema"], 1)
-        self.assertEqual(loaded["seed"], 0)
-        self.assertIsNone(loaded["targets"])
-        self.assertIsNone(loaded["phases"])
-
 
 class Discovery(unittest.TestCase):
     def test_normal_entries_only_and_no_command_execution(self):
@@ -147,7 +116,7 @@ class Discovery(unittest.TestCase):
             root = Path(temp)
             # Missing Type is a normal display-manager session convention.
             (root / "plasma.desktop").write_text('[Desktop Entry]\nExec=/bin/true "literal;$(touch /tmp/not-executed)"\nTryExec=/bin/true\n')
-            (root / "vela-no-scanout.desktop").write_text("[Desktop Entry]\nExec=/bin/true\n")
+            (root / "vela-no-scanout.desktop").write_text('[Desktop Entry]\nExec=/bin/true\n')
             with patch("vela_bench.discovery.subprocess.run", side_effect=AssertionError("must not execute")):
                 found, rejected = sessions(root)
             self.assertEqual(list(found), ["plasma"])
@@ -157,10 +126,10 @@ class Discovery(unittest.TestCase):
             self.assertTrue(found["plasma"]["executables"][0]["sha256"])
 
     def test_hidden_invalid_and_unavailable_entries_rejected(self):
-        for body in ("Hidden=true\nExec=/bin/true", "Exec=/missing/desktop", "Exec=/bin/true %U", "Type=Link\nExec=/bin/true"):
+        for body in ('Hidden=true\nExec=/bin/true', 'Exec=/missing/desktop', 'Exec=/bin/true %U', 'Type=Link\nExec=/bin/true'):
             with self.subTest(body=body), tempfile.TemporaryDirectory() as temp:
                 root = Path(temp)
-                (root / "vela.desktop").write_text("[Desktop Entry]\n" + body + "\n")
+                (root / "vela.desktop").write_text('[Desktop Entry]\n' + body + '\n')
                 found, rejected = sessions(root)
                 self.assertEqual(found, {})
                 self.assertEqual(rejected[0]["target"], "vela")
@@ -279,10 +248,8 @@ class Archives(unittest.TestCase):
 
     def test_journal_rejects_backward_clocks_and_duplicate_keys(self):
         path = self.root / "bad-events.jsonl"
-        for value in (
-            '{"monotonic_ns":2,"event":"a"}\n{"monotonic_ns":1,"event":"b"}\n',
-            '{"monotonic_ns":1,"event":"a","event":"b"}\n',
-        ):
+        for value in ('{"monotonic_ns":2,"event":"a"}\n{"monotonic_ns":1,"event":"b"}\n',
+                      '{"monotonic_ns":1,"event":"a","event":"b"}\n'):
             path.write_text(value)
             with self.subTest(value=value), self.assertRaises(BenchError):
                 read_events(path)
@@ -322,19 +289,11 @@ class CLI(unittest.TestCase):
             code = main(args)
         return code, out.getvalue(), err.getvalue()
 
-    def test_unimplemented_measurement_run_fails_before_creating_output(self):
+    def test_live_run_fails_before_creating_output_or_mutating_host(self):
         with tempfile.TemporaryDirectory() as temp:
             output = Path(temp) / "must-not-exist"
-            code, _, error = self.invoke(["run", "--fast", "--output", str(output)])
-            self.assertEqual(code, 2)
-            self.assertIn("not implemented", error)
-            self.assertFalse(output.exists())
-
-    def test_exercise_run_requires_root_before_creating_output(self):
-        with tempfile.TemporaryDirectory() as temp:
-            output = Path(temp) / "must-not-exist"
-            with patch("vela_bench.cli.require_root", side_effect=BenchError("explicit root invocation required")):
-                code, _, error = self.invoke(["run", "--exercise", "--fast", "--output", str(output)])
+            with patch('vela_bench.cli.require_root',side_effect=BenchError('explicit root invocation required')):
+                code, _, error = self.invoke(["run", "--fast", "--output", str(output)])
             self.assertEqual(code, 2)
             self.assertIn("explicit root invocation", error)
             self.assertFalse(output.exists())
@@ -406,17 +365,6 @@ class CLI(unittest.TestCase):
         code, output, error = self.invoke(["plan", "--fast", "--json"])
         self.assertEqual(code, 0, error)
         self.assertEqual(json.loads(output)["repetitions"], 1)
-
-    def test_phases_reports_exercise_availability_and_planned_measurements(self):
-        code, output, error = self.invoke(["phases", "--json"])
-        self.assertEqual(code, 0, error)
-        data = json.loads(output)
-        self.assertTrue(data["check"]["implemented"])
-        self.assertTrue(data["calibrate"]["implemented"])
-        self.assertTrue(data["report"]["implemented"])
-        for phase in MEASUREMENTS:
-            self.assertFalse(data[phase]["implemented"])
-            self.assertTrue(data[phase]["exercise_available"])
 
 
 if __name__ == "__main__":

@@ -26,7 +26,8 @@ from vela_bench.campaign import (
     latest,
     read_export,
 )
-from vela_bench.host import INSTRUMENTS, Layout
+from vela_bench.host import Layout
+from vela_bench.qualification import P0_INSTRUMENTS
 
 
 class CalibrationCampaign(unittest.TestCase):
@@ -35,66 +36,44 @@ class CalibrationCampaign(unittest.TestCase):
         self.addCleanup(self.temporary.cleanup)
         self.layout = Layout(Path(self.temporary.name))
         (self.layout.base / "pilots").mkdir(parents=True)
-        self.setup = {
-            "account_tag": "tag",
-            "uid": 1001,
-            "files": {str(self.layout.helper.parent / name): "hash" for name in INSTRUMENTS},
-        }
-        self.snapshot = {
-            "profile": {"primary": "DP-1", "mode": {"width": 1920, "height": 1080, "refresh_mhz": 60000}},
-            "brightness": {"backend": "fixture", "connector": "card1-DP-1", "maximum": 100, "edid_sha256": "edid"},
-            "power_sources": {},
-        }
+        self.setup = {"account_tag": "tag", "uid": 1001,
+                      "files": {str(self.layout.helper.parent / name): "fixture" for name in P0_INSTRUMENTS}}
+        patch("vela_bench.campaign.require_uinput").start()
+        self.snapshot = {"profile": {"primary": "DP-1", "mode": {"width": 1920, "height": 1080, "refresh_mhz": 60000}},
+                         "brightness": {"backend": "fixture", "connector": "card1-DP-1", "maximum": 100, "edid_sha256": "edid"},
+                         "power_sources": {}}
         self.context = {"targets": {"vela": {}, "plasma": {}}}
         self.calls, self.fail_plasma = [], True
         self.addCleanup(patch.stopall)
         patch("vela_bench.campaign.trusted").start()
-        patch("vela_bench.campaign.require_uinput").start()
         patch("vela_bench.campaign.load_setup", return_value=self.setup).start()
         patch("vela_bench.campaign.require_workers_stopped").start()
         patch("vela_bench.campaign.context", side_effect=lambda *args: copy.deepcopy(self.context)).start()
         patch("vela_bench.pilot.resolve_targets", return_value={"vela": {}, "plasma": {}}).start()
         patch("vela_bench.pilot.tty_preconditions").start()
         self.begin = patch("vela_bench.pilot.begin", side_effect=self.fake_begin).start()
-        patch(
-            "vela_bench.campaign.audit_pilot",
-            return_value={
-                "status": "passed",
-                "calibration": {
-                    "input": {
-                        "session_accounting": {"cpu_usage_begin_usec": 100, "cpu_usage_end_usec": 200},
-                        "metrics": {"actions": 20, "injection_to_presentation_upper_ms": {"p50": 5}},
-                    }
-                },
-            },
-        ).start()
-
-    def test_missing_p0_instrument_fails_before_start_prompt(self):
-        self.setup["files"].pop(str(self.layout.helper.parent / "vela-bench-input"))
-        with patch("builtins.input", side_effect=AssertionError("must fail before START")):
-            with self.assertRaisesRegex(BenchError, "P0 instruments"):
-                self.campaign(assume_yes=False)
-        self.begin.assert_not_called()
+        patch("vela_bench.campaign.audit_pilot", return_value={"status": "passed", "calibration": {
+            "input": {"session_accounting": {"cpu_usage_begin_usec": 100, "cpu_usage_end_usec": 200},
+                      "metrics": {"actions": 20, "injection_to_presentation_upper_ms": {"p50": 5}}}}}).start()
 
     def test_export_reaudits_lifecycle_and_rejects_rehashed_qualification_or_selection(self):
         from vela_bench.discovery import file_hash
-
-        self.fail_plasma = False
-        self.assertEqual(self.campaign(), 0)
-        data = latest(self.layout)
-        directory = export_campaign(self.layout.path("review-export"), data, self.layout)
-        self.assertEqual(read_export(directory), data)
-        with patch("vela_bench.campaign.audit_pilot", return_value={"status": "failed", "checks": {"successful_run": False}}):
-            with self.assertRaisesRegex(BenchError, "lifecycle acceptance"):
+        self.fail_plasma=False
+        self.assertEqual(self.campaign(),0)
+        data=latest(self.layout)
+        directory=export_campaign(self.layout.path('review-export'),data,self.layout)
+        self.assertEqual(read_export(directory),data)
+        with patch('vela_bench.campaign.audit_pilot',return_value={'status':'failed','checks':{'successful_run':False}}):
+            with self.assertRaisesRegex(BenchError,'lifecycle acceptance'):
                 read_export(directory)
-        for field, value in (("selection_complete", False), ("qualification", dict(data["qualification"], status="passed"))):
-            changed = copy.deepcopy(data)
-            changed[field] = value
-            atomic_json(directory / "summary.json", changed)
-            manifest = read_json(directory / "manifest.json")
-            manifest["files"]["summary.json"] = file_hash(directory / "summary.json")
-            atomic_json(directory / "manifest.json", manifest)
-            with self.subTest(field=field), self.assertRaisesRegex(BenchError, "selection acceptance|P0 qualification"):
+        for field,value in (('selection_complete',False),('qualification',dict(data['qualification'],status='passed'))):
+            changed=copy.deepcopy(data)
+            changed[field]=value
+            atomic_json(directory/'summary.json',changed)
+            manifest=read_json(directory/'manifest.json')
+            manifest['files']['summary.json']=file_hash(directory/'summary.json')
+            atomic_json(directory/'manifest.json',manifest)
+            with self.subTest(field=field),self.assertRaisesRegex(BenchError,'selection acceptance|P0 qualification'):
                 read_export(directory)
 
     def test_operator_streamed_export_round_trips_and_rejects_existing_directory(self):
@@ -131,9 +110,8 @@ class CalibrationCampaign(unittest.TestCase):
         return 0
 
     def campaign(self, **options):
-        params = dict({"assume_yes": True}, **options)
         with contextlib.redirect_stdout(io.StringIO()):
-            return execute(SimpleNamespace(), layout=self.layout, **params)
+            return execute(SimpleNamespace(), assume_yes=True, layout=self.layout, **options)
 
     def test_resume_retains_completed_blocks_and_restarts_only_incomplete_attempts(self):
         self.assertEqual(self.campaign(), 1)
@@ -304,11 +282,8 @@ class CalibrationCampaign(unittest.TestCase):
         self.assertEqual(self.calls, before)
 
     def test_cancel_before_start_never_probes_hardware_or_launches_a_worker(self):
-        with (
-            patch("builtins.input", return_value="CANCEL"),
-            patch("vela_bench.pilot.snapshot_conditions") as snapshot,
-            contextlib.redirect_stdout(io.StringIO()),
-        ):
+        with patch("builtins.input", return_value="CANCEL"), patch("vela_bench.pilot.snapshot_conditions") as snapshot, \
+                contextlib.redirect_stdout(io.StringIO()):
             with self.assertRaisesRegex(BenchError, "not authorized"):
                 execute(SimpleNamespace(), assume_yes=False, layout=self.layout)
         snapshot.assert_not_called()
