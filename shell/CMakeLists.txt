@@ -431,7 +431,7 @@ if(VELA_BUILD_TOOLS)
         SHELL_STYLE_SOURCE="${CMAKE_CURRENT_SOURCE_DIR}/qml/Styles.qml")
     target_compile_options(vela-taskbar-test PRIVATE -Wall -Wextra)
     target_include_directories(vela-taskbar-test PRIVATE ${PROJECT_SOURCE_DIR}/common/tests src)
-    target_link_libraries(vela-taskbar-test PRIVATE vela-controls vela-controlsplugin Qt6::QuickTest)
+    target_link_libraries(vela-taskbar-test PRIVATE vela-process vela-controls vela-controlsplugin Qt6::QuickTest)
     # Compile the production pieces unchanged, with private Styles and Menus
     # singletons in their module (directory imports cannot resolve singletons).
     set(taskbar_fakes ${PROJECT_SOURCE_DIR}/tests/taskbar/Styles.qml ${PROJECT_SOURCE_DIR}/tests/taskbar/Menus.qml)
@@ -484,7 +484,7 @@ if(VELA_BUILD_TOOLS)
         src/batterysettings.h src/clockformat.h src/starticon.h src/defaults.h)
     target_include_directories(vela-config-test PRIVATE ${PROJECT_SOURCE_DIR}/common/tests src)
     target_compile_options(vela-config-test PRIVATE -Wall -Wextra)
-    target_link_libraries(vela-config-test PRIVATE Qt6::Gui Qt6::Test)
+    target_link_libraries(vela-config-test PRIVATE vela-process Qt6::Gui Qt6::Test)
     add_test(NAME shell-config COMMAND vela-config-test)
     set_tests_properties(shell-config PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
