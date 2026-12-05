@@ -1,12 +1,11 @@
-# Vela benchmark P0/P1 campaign core
+# Vela benchmark campaigns
 
 The benchmark runner validates whether a local machine can run isolated Vela
 and Plasma Wayland sessions, acquire input and presentation evidence, and
 restore the machine after normal exit, a worker crash or a hung benchmark
-session (P0), and adds deterministic campaign planning, preflight archives,
-checkpoint/resume execution and offline static reports (P1). Its timing samples
-describe the fixed instrument controls only; performance measurement scenarios
-and Vela/Plasma rankings remain follow-up work.
+session (P0). It supports deterministic campaign planning, preflight archives,
+checkpoint/resume execution and offline reports (P1), plus fixed native Wayland
+client measurements (P2).
 
 ## Preview, planning and setup
 
@@ -154,6 +153,41 @@ re-exports the current checkpoint of a specific campaign. Omit `--run-id` to
 select the latest one. `scripts/vela-bench status` and `report` verify the
 exported plan, journal, hashes and raw evidence for completed blocks. Skip-free
 fixture tests and private compositor tests complement a physical TTY run.
+
+## Measure native Wayland clients (P2)
+
+Use the same local TTY and instruments as P0. Build the CPU and GPU load
+helpers before selecting `slow-apps`. The latter requires a build configured
+with `VELA_BUILD_GPU_TEST_TOOLS=ON`, Vulkan, GBM and DRM.
+
+```sh
+cmake --build build --target vela-bench-cpuload vela-slowgpu
+sudo scripts/vela-bench setup --update --tools-dir build/tools
+scripts/vela-bench plan --phase responsiveness --phase motion --phase slow-apps --fast
+sudo scripts/vela-bench run --phase responsiveness --phase motion --phase slow-apps --fast
+```
+
+Select any subset of the three P2 phases. `--fast` selects one repetition per
+target with the full sample budget. Omit it for three repetitions. Use the same
+phase, target and profile selections to resume an interrupted campaign.
+
+| Phase | Evidence |
+| --- | --- |
+| `responsiveness` | 105 native input actions, including five warm-up actions. Reports software injection-to-presentation bounds. |
+| `motion` | 630 native animation submissions, including 30 warm-up submissions. Reports presentation intervals, drops and gaps. |
+| `slow-apps` | A fresh control for each of four loads. Measures input and motion with an explicit or implicit 150 ms delayed GPU producer, pinned CPU contention or GPU compute contention. |
+
+The producer calibrates using Vulkan timestamps before exposing its surface.
+Preflight rejects older instruments that lack bounded timestamp calibration.
+Load evidence confirms measured timing windows, achieved work, device/UID
+identity and cleanup. The report retains independent block statistics and
+audits raw evidence. Its measurements cover native clients and software
+timestamps. Desktop interactions, optical latency and performance comparisons
+between archives are outside P2.
+
+Use `--vela-sync-test` to run a distinct Vela diagnostic profile with
+`VELA_SCANOUT=0` and `VELA_READY_WAIT=0`. The plan, resume and export checks
+bind results to the selected profile. Plasma uses its normal profile.
 
 After an interrupted or failed restoration, run
 `sudo scripts/vela-bench recover` from the local TTY before starting another

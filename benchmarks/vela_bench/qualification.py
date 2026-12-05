@@ -10,11 +10,13 @@ from . import BenchError
 from .archive import atomic_json, decode_json, read_json
 from .calibration import parse_input, require_uinput
 from .diagnostics import SCENARIOS, distribution, parse_probe, read_bounded_text
-from .host import FAULT_UNIT, INSTRUMENTS, Layout, load_setup, qualification_lock, require_workers_stopped, trusted
+from .host import FAULT_UNIT, Layout, load_setup, qualification_lock, require_workers_stopped, trusted
 from .input_isolation import POLICY as INPUT_POLICY
 from .pixels import image_hash
 from .desktop_pixels import evidence
 from .session_profile import LEGACY_POLICY, POLICY as PROFILE_POLICY, autostart_inventory
+
+P0_INSTRUMENTS = ("vela-bench-probe", "vela-bench-input", "vela-bench-desktop", "vela-screen-dump")
 
 
 def evidence_name(name, files):
@@ -130,6 +132,11 @@ def audit_pilot(directory, target, fault=None, *, evidence_files=None):
         checks["namespace_isolation"] = session.get("fixture_hidden_from_both_trees") is True
         checks["full_session"] = session.get("graphical_session_target") == "active"
         plan = state.get("plan") if isinstance(state.get("plan"), dict) else {}
+        if 'vela_sync_test' in plan or 'vela_runtime_environment' in plan:
+            from .model import vela_environment
+            flags = vela_environment(plan.get('vela_sync_test', False))
+            checks['vela_runtime_profile'] = (plan.get('vela_runtime_environment', {}) == flags
+                and session.get('vela_runtime_environment') == (flags if target == 'vela' else {}))
         profile_policy = plan.get('desktop_profile_policy')
         if profile_policy:
             profile = read_json(directory / evidence_name(f'{target}-desktop-profile.json', evidence_files))
@@ -223,8 +230,6 @@ def qualification_summary(blocks, targets):
             "checks": checks, "repeatability": repeatability,
             "scope": "initial-machine-declared-adapters-input-and-coarse-capture", "full_suite_complete": False,
             "fine_grained_desktop_motion_supported": False, "performance_comparison_available": False}
-
-
 def qualification_blocks(targets):
     return [{"target": target, "case": case, "fault": fault}
             for target in targets
@@ -250,7 +255,7 @@ def qualify(host, targets, *, assume_yes=False, layout=Layout()):
     setup = load_setup(host, layout)
     autostarts = autostart_inventory(layout)
     require_workers_stopped(host)
-    for name in INSTRUMENTS:
+    for name in P0_INSTRUMENTS:
         path = layout.helper.parent / name
         if str(path) not in setup["files"]:
             raise BenchError("Install all P0 instruments first: setup --tools-dir BUILD/tools")

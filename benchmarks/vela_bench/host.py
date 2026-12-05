@@ -36,8 +36,10 @@ RECOVERY_SECONDS = 300
 SAFE_ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C", "LANG": "C"}
 BASE_MODULES = ("__init__.py", "archive.py", "discovery.py", "host.py", "pilot.py")
 MODULES = BASE_MODULES + ("model.py", "diagnostics.py", "conditions.py", "calibration.py", "qualification.py",
-                          "campaign.py", "pixels.py", "desktop_pixels.py", "input_isolation.py", "session_profile.py")
-INSTRUMENTS = ("vela-bench-probe", "vela-bench-desktop", "vela-screen-dump", "vela-bench-input")
+                          "campaign.py", "measurements.py", "contention.py", "workloads.py",
+                          "pixels.py", "desktop_pixels.py", "input_isolation.py", "session_profile.py")
+INSTRUMENTS = ("vela-bench-probe", "vela-bench-desktop", "vela-screen-dump", "vela-bench-input",
+               "vela-slowgpu", "vela-bench-cpuload")
 
 
 @dataclass(frozen=True)

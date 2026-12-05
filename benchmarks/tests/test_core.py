@@ -415,7 +415,9 @@ class CLI(unittest.TestCase):
         self.assertTrue(data["calibrate"]["implemented"])
         self.assertTrue(data["report"]["implemented"])
         for phase in MEASUREMENTS:
-            self.assertFalse(data[phase]["implemented"])
+            measured = phase in ("responsiveness", "motion", "slow-apps")
+            self.assertEqual(data[phase]["implemented"], measured)
+            self.assertEqual(data[phase]["client_measurements_available"], measured)
             self.assertTrue(data[phase]["exercise_available"])
 
 

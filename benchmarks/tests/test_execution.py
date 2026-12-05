@@ -9,10 +9,10 @@ import io
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import patch
 
 from vela_bench import BenchError
-from vela_bench.archive import atomic_json, read_events, read_json
+from vela_bench.archive import atomic_json, read_json, read_events
 from vela_bench.campaign import block_request, execute, export_campaign, latest, read_export
 from vela_bench.cli import main
 from vela_bench.discovery import file_hash
@@ -193,50 +193,45 @@ class Execution(unittest.TestCase):
     def test_missing_release_after_possible_acquisition_is_not_treated_as_never_started(self):
         from vela_bench.input_isolation import POLICY
         from vela_bench.pilot import preserve_input_release
-
         self.use_recovered_failure()
-        for acquisition in ("acquiring", "active", None):
+        for acquisition in ('acquiring','active',None):
             self.calls.clear()
-
-            def unknown_release(state, source, acquisition=acquisition):
-                state.update(input_isolation_acquisition=acquisition, plan={"input_policy": POLICY})
-                preserve_input_release(source, state)
-                self.assertFalse((source / "input-isolation.json").exists())
-
-            self.alter_failed_state = unknown_release
+            def unknown_release(state,source):
+                state.update(input_isolation_acquisition=acquisition,plan={'input_policy':POLICY})
+                preserve_input_release(source,state)
+                self.assertFalse((source/'input-isolation.json').exists())
+            self.alter_failed_state=unknown_release
             with self.subTest(acquisition=acquisition):
-                self.assertEqual(self.campaign(phases=["motion", "overhead"], fast=True), 1)
-                self.assertEqual(self.calls, ["vela"])
-                self.assertEqual(latest(self.layout)["stage"], "interrupted")
+                self.assertEqual(self.campaign(phases=['motion','overhead'],fast=True),1)
+                self.assertEqual(self.calls,['vela'])
+                self.assertEqual(latest(self.layout)['stage'],'interrupted')
 
     def test_unverified_restoration_or_live_account_stops_before_another_block(self):
         self.use_recovered_failure()
-        for case in ("cleanup-error", "hardware-restore", "changed-hardware", "reboot", "live-pid", "input-release"):
+        for case in ('cleanup-error', 'hardware-restore', 'changed-hardware', 'reboot', 'live-pid', 'input-release'):
             self.calls.clear()
             self.live_pids = []
-
-            def alter(state, source, case=case):
-                if case == "cleanup-error":
-                    state["cleanup_errors"] = ["restore failed"]
-                elif case == "hardware-restore":
-                    state["conditions_restore"]["status"] = "failed"
-                elif case == "changed-hardware":
-                    state["conditions_snapshot"]["profile"]["mode"]["refresh_mhz"] = 144000
-                elif case == "reboot":
-                    state["boot_id"] = "previous boot"
-                elif case == "live-pid":
+            def alter(state, source):
+                if case == 'cleanup-error':
+                    state['cleanup_errors'] = ['restore failed']
+                elif case == 'hardware-restore':
+                    state['conditions_restore']['status'] = 'failed'
+                elif case == 'changed-hardware':
+                    state['conditions_snapshot']['profile']['mode']['refresh_mhz'] = 144000
+                elif case == 'reboot':
+                    state['boot_id'] = 'previous boot'
+                elif case == 'live-pid':
                     self.live_pids = [42]
-                elif case == "input-release":
-                    state["plan"] = {"input_policy": {"version": "fixture"}}
-                    atomic_json(source / "input-isolation.json", {"release_verified_after_worker_exit": False})
-
+                elif case == 'input-release':
+                    state['plan'] = {'input_policy': {'version': 'fixture'}}
+                    atomic_json(source / 'input-isolation.json', {'release_verified_after_worker_exit': False})
             self.alter_failed_state = alter
             with self.subTest(case=case):
-                self.assertEqual(self.campaign(phases=["motion", "overhead"], fast=True), 1)
+                self.assertEqual(self.campaign(phases=['motion', 'overhead'], fast=True), 1)
                 data = latest(self.layout)
-                self.assertEqual(self.calls, ["vela"])
-                self.assertEqual(data["stage"], "interrupted")
-                self.assertEqual(data["blocks"][1]["status"], "not-run")
+                self.assertEqual(self.calls, ['vela'])
+                self.assertEqual(data['stage'], 'interrupted')
+                self.assertEqual(data['blocks'][1]['status'], 'not-run')
 
     def test_emergency_abort_is_campaign_cancellation_after_successful_recovery(self):
         self.use_recovered_failure()
@@ -424,86 +419,59 @@ class Execution(unittest.TestCase):
 
     def test_worker_receipt_is_published_only_after_full_fixed_controls(self):
         from vela_bench.pilot import worker
-
+        from unittest.mock import Mock
         source = self.worker_fixture()
-        record = {"uid": 1001, "gid": 1001}
-        input_call = Mock(
-            side_effect=[
-                {
-                    "status": "passed",
-                    "session_accounting": {"status": "passed"},
-                    "metrics": {"injection_to_presentation_upper_ms": {"p50": value}},
-                }
-                for value in (5, 6, 45)
-            ]
-        )
+        record = {'uid': 1001, 'gid': 1001}
+        input_call = Mock(side_effect=[
+            {'status': 'passed', 'session_accounting': {'status': 'passed'},
+             'metrics': {'injection_to_presentation_upper_ms': {'p50': value}}}
+            for value in (5, 6, 45)])
         controls = {
-            "load_setup": {"return_value": record},
-            "require_current_home_isolation": {},
-            "create_fixture": {},
-            "logind_sessions": {"return_value": []},
-            "autostart_inventory": {"return_value": []},
-            "snapshot_conditions": {"return_value": self.snapshot},
-            "greeter_release_preflight": {},
-            "reserve_vt": {},
-            "quiesce_display_manager": {},
-            "launch_session": {},
-            "resolve_targets": {"return_value": {"vela": {}}},
-            "stop_user": {"return_value": None},
-            "reset_profile": {},
-            "prepare_profile": {"return_value": {}},
-            "prepare_cursor_profile": {"return_value": {}},
-            "wait_session": {"return_value": {}},
-            "verify_session": {},
-            "apply_conditions": {"return_value": {"status": "passed"}},
-            "verify_conditions": {},
-            "run_probe": {"return_value": {"status": "complete"}},
-            "observe_session": {},
-            "preserve_session_log": {},
-            "os.chown": {},
-            "trusted": {},
+            'load_setup': {'return_value': record}, 'create_fixture': {},
+            'logind_sessions': {'return_value': []}, 'snapshot_conditions': {'return_value': self.snapshot},
+            'reserve_vt': {}, 'quiesce_display_manager': {}, 'session_command': {'return_value': ['fixed-fixture-session']},
+            'resolve_targets': {'return_value': {'vela': {}}},
+            'stop_user': {'return_value': None}, 'reset_profile': {}, 'wait_session': {'return_value': {}},
+            'verify_session': {}, 'apply_conditions': {'return_value': {'status': 'passed'}},
+            'verify_conditions': {}, 'run_probe': {'return_value': {'status': 'complete'}},
+            'observe_session': {},
+            'preserve_session_log': {}, 'os.chown': {}, 'trusted': {},
         }
         with contextlib.ExitStack() as stack:
-            stack.enter_context(patch("vela_bench.host.trusted"))
-            guard = stack.enter_context(patch("vela_bench.pilot.InputIsolation")).return_value
+            stack.enter_context(patch('vela_bench.host.trusted'))
+            guard = stack.enter_context(patch('vela_bench.pilot.InputIsolation')).return_value
             guard.error = None
-            guard.evidence.return_value = {"status": "released"}
-            guard.close.side_effect = lambda: self.assertEqual(read_json(source / "block-workload.json")["status"], "pending")
+            guard.evidence.return_value = {'status': 'released'}
+            guard.close.side_effect=lambda:self.assertEqual(read_json(source/'block-workload.json')['status'],'pending')
             for name, opts in controls.items():
-                stack.enter_context(patch("vela_bench.pilot." + name, **opts))
-            stack.enter_context(patch("vela_bench.pilot.run_input", input_call))
-            worker(SimpleNamespace(run=Mock(return_value=SimpleNamespace(stdout="", returncode=0))), self.layout)
+                stack.enter_context(patch('vela_bench.pilot.' + name, **opts))
+            stack.enter_context(patch('vela_bench.pilot.run_input', input_call))
+            worker(SimpleNamespace(run=Mock(return_value=SimpleNamespace(stdout=''))), self.layout)
             guard.start.assert_called_once()
             guard.close.assert_called_once()
-        receipt = read_json(source / "block-workload.json")
-        self.assertEqual(receipt["status"], "passed")
-        self.assertEqual(receipt["block"]["id"], "motion-vela-r1")
-        self.assertFalse(receipt["measurement_executed"])
-        self.assertEqual([call.kwargs["delay"] for call in input_call.call_args_list], [0, 0, 40])
-        self.assertEqual(input_call.call_args_list[1].kwargs["capture_profile"], self.snapshot["profile"])
-        self.assertEqual(read_json(source / "state.json")["result"], "passed")
+        receipt = read_json(source / 'block-workload.json')
+        self.assertEqual(receipt['status'], 'passed')
+        self.assertEqual(receipt['block']['id'], 'motion-vela-r1')
+        self.assertFalse(receipt['measurement_executed'])
+        self.assertEqual([call.kwargs['delay'] for call in input_call.call_args_list], [0, 0, 40])
+        self.assertEqual(input_call.call_args_list[1].kwargs['capture_profile'], self.snapshot['profile'])
+        self.assertEqual(read_json(source / 'state.json')['result'], 'passed')
 
     def test_worker_rejects_changed_binding_before_touching_hardware(self):
         from vela_bench.pilot import worker
-
         source = self.worker_fixture()
-        state = read_json(source / "state.json")
-        state["campaign_block"]["block"]["repetition"] = 99
-        atomic_json(source / "state.json", state)
-        with (
-            patch("vela_bench.pilot.load_setup", return_value={}),
-            patch("vela_bench.pilot.require_current_home_isolation"),
-            patch("vela_bench.host.trusted"),
-            patch("vela_bench.pilot.trusted"),
-            patch("vela_bench.pilot.snapshot_conditions") as snapshot,
-            patch("vela_bench.pilot.create_fixture") as fixture,
-        ):
-            with self.assertRaisesRegex(BenchError, "request changed"):
+        state = read_json(source / 'state.json')
+        state['campaign_block']['block']['repetition'] = 99
+        atomic_json(source / 'state.json', state)
+        with patch('vela_bench.pilot.load_setup', return_value={}), patch('vela_bench.host.trusted'), patch('vela_bench.pilot.trusted'), \
+                patch('vela_bench.pilot.snapshot_conditions') as snapshot, \
+                patch('vela_bench.pilot.create_fixture') as fixture:
+            with self.assertRaisesRegex(BenchError, 'request changed'):
                 worker(SimpleNamespace(), self.layout)
         snapshot.assert_not_called()
         fixture.assert_not_called()
-        self.assertEqual(read_json(source / "block-workload.json")["status"], "failed")
-        self.assertFalse(read_json(source / "state.json")["restore_required"])
+        self.assertEqual(read_json(source / 'block-workload.json')['status'], 'failed')
+        self.assertFalse(read_json(source / 'state.json')['restore_required'])
 
 
 class ExerciseCLI(unittest.TestCase):
@@ -554,5 +522,5 @@ class ExerciseCLI(unittest.TestCase):
         call.assert_not_called()
 
 
-if __name__ == "__main__":
+if __name__ == '__main__':
     unittest.main()
