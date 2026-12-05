@@ -111,5 +111,26 @@ Item {
         function test_icon_view() {
             scrollAndCheck(icons, flickable(icons), "cellFill", icons.cellHeight * 25, 10)
         }
+
+        // Dragging the border between two header columns widens the left one
+        // for the whole drag, not only for its first motion (issue #357).
+        function test_details_column_resize() {
+            details.visible = true
+            const start = details.nameWidth
+            const border = details.columnX(1) - 2 // inside the handle
+            mousePress(details, border, 16)
+            for (let dx = 10; dx <= 120; dx += 10) mouseMove(details, border + dx, 16)
+            mouseRelease(details, border + 120, 16)
+            compare(details.nameWidth, start + 120)
+            // And narrower again, down to the minimum, from the half of the
+            // handle that lies over the next column (not sorting by it).
+            const back = details.columnX(1) + 2
+            mousePress(details, back, 16)
+            for (let dx = 10; dx <= 600; dx += 10) mouseMove(details, back - dx, 16)
+            mouseRelease(details, back - 600, 16)
+            compare(details.nameWidth, 60)
+            compare(folder.sortColumn, 0)
+            details.visible = false
+        }
     }
 }
