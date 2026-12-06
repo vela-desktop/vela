@@ -4,8 +4,8 @@
 import argparse
 import json
 import os
-from pathlib import Path
 import subprocess
+from pathlib import Path
 import sys
 import tomllib
 import uuid
@@ -15,59 +15,30 @@ from .archive import create_check_archive, decode_json, inspect_archive, read_js
 from .campaign import blocks_for, export_campaign, export_campaign_as_operator, identity, read_export, render_export
 from .diagnostics import export_report
 from .discovery import discover
-from .host import (
-    Host,
-    Layout,
-    SAFE_ENV,
-    campaign_lock,
-    install,
-    personal_homes,
-    require_current_launcher,
-    require_root,
-    setup_preview,
-    trusted,
-    uninstall,
-    update_launcher,
-)
-from .model import PHASES, TARGETS, load_campaign, make_plan
-from .pilot import preview
+from .model import load_campaign, make_plan, MEASUREMENTS, PHASES, TARGETS, vela_environment
 from .report import compare_archives, render_report
+from .host import Host, Layout, SAFE_ENV, campaign_lock, install, personal_homes, require_current_launcher, require_root, setup_preview, trusted, uninstall, update_launcher
+from .pilot import preview
 
 
 def parser():
-    root = argparse.ArgumentParser(description="Vela desktop benchmark suite (P0/P1 campaign core)")
+    root = argparse.ArgumentParser(description="Vela desktop benchmark suite (initial implementation)")
     root.add_argument("--version", action="version", version=VERSION)
     commands = root.add_subparsers(dest="command", required=True)
-    setup = commands.add_parser("setup", help="Provision the dedicated account or refresh installed launcher code")
+    setup = commands.add_parser("setup", help="Provision the dedicated account or refresh installed P0 launcher code")
     setup.add_argument("--dry-run", action="store_true", help="Show persistent resources without changing the host")
-    setup.add_argument(
-        "--update",
-        action="store_true",
-        help="Refresh owned code, supervision units and personal-home isolation while preserving the account and PAM configuration",
-    )
+    setup.add_argument("--update", action="store_true", help="Refresh owned code, supervision units and personal-home isolation while preserving the account and PAM configuration")
     setup.add_argument("--json", action="store_true", help="Print the complete installation record")
     setup.add_argument("--probe", type=Path, help="Install the built native vela-bench-probe executable")
-    setup.add_argument(
-        "--tools-dir",
-        type=Path,
-        help="Install fixed input, presentation, display and capture instruments from a build tools directory",
-    )
+    setup.add_argument("--tools-dir", type=Path, help="Install fixed input, presentation, display and capture instruments from a build tools directory")
     pilot = commands.add_parser("session-test", help="P0 lifecycle diagnostic; no performance measurements")
     pilot.add_argument("--dry-run", action="store_true")
     pilot.add_argument("--target", action="append", choices=("vela", "plasma"))
     pilot.add_argument("--seconds", type=int, default=30)
     pilot.add_argument("--yes", action="store_true", help="Acknowledge the printed takeover notice")
     pilot.add_argument("--probe", action="store_true", help="Run both fixed presentation diagnostics in each desktop")
-    pilot.add_argument(
-        "--conditions",
-        action="store_true",
-        help="Apply and restore verified physical display, hardware brightness and power conditions",
-    )
-    pilot.add_argument(
-        "--calibrate",
-        action="store_true",
-        help="Add common input, capture and collector controls; implies --probe --conditions",
-    )
+    pilot.add_argument("--conditions", action="store_true", help="Apply and restore verified physical display, hardware brightness and power conditions")
+    pilot.add_argument("--calibrate", action="store_true", help="Add common input, capture and collector controls; implies --probe --conditions")
     pilot.add_argument("--output", type=Path, default=Path("benchmark-results"), help="Parent for the automatic diagnostic report")
     report = commands.add_parser("pilot-report", help="Export the latest pilot's diagnostic JSON and offline HTML (root)")
     report.add_argument("--output", type=Path, default=Path("benchmark-results"))
@@ -79,7 +50,10 @@ def parser():
     qualification.add_argument("--dry-run", action="store_true")
     qualification.add_argument("--seed", type=int, default=0)
     qualification.add_argument("--output", type=Path, default=Path("benchmark-results"))
-    campaign_report = commands.add_parser("campaign-report", help="Export the latest qualification/calibration campaign (root)")
+    for command in (pilot, qualification):
+        command.add_argument('--vela-sync-test', action='store_true',
+                             help='Vela only: VELA_SCANOUT=0 and VELA_READY_WAIT=0; archive as a distinct profile')
+    campaign_report = commands.add_parser("campaign-report", help="Export the latest qualification/calibration campaign")
     campaign_report.add_argument("--output", type=Path, default=Path("benchmark-results"))
     campaign_report.add_argument("--run-id", help="Export a specific campaign instead of the latest one")
     commands.add_parser("recover", help="Retry restoration of a stopped pilot (root)")
@@ -89,20 +63,19 @@ def parser():
     phases.add_argument("--json", action="store_true")
     for name in ("check", "plan", "run"):
         command = commands.add_parser(name)
+        command.add_argument('--vela-sync-test', action='store_true',
+                             help='Vela only: disable direct scanout and GPU-ready commit waiting')
         command.add_argument("campaign", nargs="?", help="TOML campaign; omit to discover installed targets")
         command.add_argument("--phase", action="append", choices=tuple(PHASES))
         command.add_argument("--target", action="append", choices=TARGETS)
         command.add_argument("--fast", action="store_true", help="One full repetition instead of three")
         if name in ("plan", "run"):
-            command.add_argument(
-                "--exercise",
-                action="store_true",
-                help="Exercise scheduled phase slots with instrument controls only; no family measurements",
-            )
+            command.add_argument("--exercise", action="store_true",
+                                 help="Exercise scheduled phase slots with instrument controls only; no family measurements")
         command.add_argument("--json", action="store_true")
         if name == "run":
             command.add_argument("--output", type=Path, default=Path("benchmark-results"), help="Parent of a new private run directory")
-            command.add_argument("--resume", help="Resume a calibration or exercise campaign ID")
+            command.add_argument("--resume", help="Resume a calibration, exercise or P2 campaign ID")
             command.add_argument("--yes", action="store_true")
     for name in ("status", "report"):
         command = commands.add_parser(name)
@@ -117,6 +90,8 @@ def parser():
 
 def print_plan(plan):
     print(f"Mode: {plan['mode']}; repetitions: {plan['repetitions']}")
+    if plan.get('vela_sync_test'):
+        print('Vela sync-test: VELA_SCANOUT=0 VELA_READY_WAIT=0 (Plasma unchanged)')
     print(f"Targets: {', '.join(plan['targets'])}")
     print(f"Phases: {', '.join(plan['phases'])}; independent blocks: {len(plan['blocks'])}")
     budget = plan["estimate"]
@@ -127,8 +102,10 @@ def print_plan(plan):
         print("Planned live execution requires a real TTY, isolated sessions, display control and restoration.")
         if plan.get("execution_mode") == "exercise":
             print("P1 exercise: every phase slot runs fixed instrument controls only; no family measurements.")
-        else:
-            print("Performance measurement scenarios are not implemented yet; use --phase calibrate or --exercise.")
+        elif plan.get("execution_mode") == "measure":
+            print("P2 native-client measurements. Full family coverage and archive performance comparisons are pending.")
+        elif any(phase in MEASUREMENTS for phase in plan["phases"]):
+            print("Select only responsiveness, motion or slow-apps to run P2. Other phases are available for --exercise.")
     else:
         print("Host-side checks only. No session takeover or settings changes.")
 
@@ -185,7 +162,8 @@ def _sudo_operator_ids():
 
 
 def export_latest_pilot(helper, output):
-    result = subprocess.run(["/usr/bin/python3", "-I", str(helper), "results"], env=SAFE_ENV, text=True, capture_output=True, timeout=20)
+    result = subprocess.run(["/usr/bin/python3", "-I", str(helper), "results"], env=SAFE_ENV,
+                            text=True, capture_output=True, timeout=20)
     if result.returncode:
         raise BenchError(result.stderr.strip() or "Cannot inspect pilot results")
     try:
@@ -201,13 +179,8 @@ def export_latest_pilot(helper, output):
         directory = _export_as_operator(output, data, *operator)
     else:
         directory = export_report(output, data)
-    diagnostics = (
-        "not requested"
-        if not data.get("diagnostics_requested")
-        else "complete"
-        if data["diagnostics_complete"]
-        else "incomplete"
-    )
+    diagnostics = ("not requested" if not data.get("diagnostics_requested") else
+                   "complete" if data["diagnostics_complete"] else "incomplete")
     print(f"Pilot: {data['result']}; presentation diagnostics: {diagnostics}")
     print(f"Report: {directory / 'report.html'}")
 
@@ -272,12 +245,14 @@ def run_calibration_campaign(args, targets, case, seed=0, *, phases=None, exerci
         command.append("--yes")
     if getattr(args, "fast", False):
         command.append("--fast")
+    if getattr(args, 'vela_sync_test', False):
+        command.append('--vela-sync-test')
     if exercise:
         command.append("--exercise")
     for phase in phases or []:
         command += ["--phase", phase]
     # The installed parser revalidates fixed selections; no shell or agent RPC.
-    as_json = getattr(args, "json", False)
+    as_json = getattr(args, 'json', False)
     status = subprocess.call(command, env=SAFE_ENV, stdout=sys.stderr if as_json else None)  # NOSONAR S8705: explicit local administrator invocation.
     if status in (0, 1):
         export_latest_campaign(helper, args.output, as_json=as_json, run_id=run_id, execution_id=execution_id)
@@ -289,19 +264,11 @@ def main(argv=None):
     try:
         if args.command == "qualify":
             if args.dry_run:
-                selected = list(preview(args.target)["targets"])
-                print(
-                    json.dumps(
-                        {
-                            "kind": "p0-qualification",
-                            "blocks": blocks_for(selected, args.case, args.seed),
-                            "hardware_required": True,
-                            "changes": "controlled hardware, fresh sessions, selected worker/UID faults",
-                            "qualification_proven": False,
-                        },
-                        indent=2,
-                    )
-                )
+                selected = list(preview(args.target, vela_sync_test=args.vela_sync_test)["targets"])
+                print(json.dumps({"kind": "p0-qualification", "blocks": blocks_for(selected, args.case, args.seed),
+                                  "hardware_required": True, "changes": "controlled hardware, fresh sessions, selected worker/UID faults",
+                                  "qualification_proven": False,
+                                  "vela_runtime_environment": vela_environment(args.vela_sync_test)}, indent=2))
                 return 0
             return run_calibration_campaign(args, args.target or list(preview()["targets"]), args.case, args.seed)
         if args.command == "campaign-report":
@@ -312,27 +279,17 @@ def main(argv=None):
             return 0
         if args.command == "setup":
             if args.dry_run:
-                result = (
-                    {
-                        "operation": "update installed launcher code",
-                        "account_and_pam": "preserved",
-                        "personal_home_isolation": "refresh NSS homes; retain previously protected paths",
-                        "requires": "stopped workers and reserved UID; terminal or cleanup-failed pilot; trusted existing setup",
-                    }
-                    if args.update
-                    else setup_preview()
-                )
+                result = ({"operation": "update installed launcher code", "account_and_pam": "preserved",
+                           "personal_home_isolation": "refresh NSS homes; retain previously protected paths",
+                           "requires": "stopped workers and reserved UID; terminal or cleanup-failed pilot; trusted existing setup"} if args.update else setup_preview())
                 if args.probe:
                     result["native_probe_source"] = str(args.probe)
                 if args.tools_dir:
                     result["native_tools_source"] = str(args.tools_dir)
             else:
                 require_root()
-                result = (
-                    update_launcher(Host(), probe=args.probe, tools_dir=args.tools_dir)
-                    if args.update
-                    else install(Host(), private_homes=personal_homes(), probe=args.probe, tools_dir=args.tools_dir)
-                )
+                result = (update_launcher(Host(), probe=args.probe, tools_dir=args.tools_dir) if args.update else
+                          install(Host(), private_homes=personal_homes(), probe=args.probe, tools_dir=args.tools_dir))
             if args.dry_run or args.json:
                 print(json.dumps(result, indent=2))
             else:
@@ -345,17 +302,11 @@ def main(argv=None):
             return 0
         if args.command == "uninstall":
             if args.dry_run:
-                result = {
-                    "remove": setup_preview()["persistent_resources"][1:]
-                    + [str(Layout().base / name) for name in ("home", "tmp", "var-tmp", "mail")],
-                    "account": "vela-benchmark",
-                    "group": "vela-benchmark",
-                    "preserve": [
-                        "pilot evidence and ownership record under /var/lib/vela-benchmark",
-                        "benchmark result archives",
-                        "normal system logs",
-                    ],
-                }
+                result = {"remove": setup_preview()["persistent_resources"][1:] +
+                          [str(Layout().base / name) for name in ("home", "tmp", "var-tmp", "mail")],
+                          "account": "vela-benchmark", "group": "vela-benchmark",
+                          "preserve": ["pilot evidence and ownership record under /var/lib/vela-benchmark",
+                                       "benchmark result archives", "normal system logs"]}
             else:
                 require_root()
                 result = uninstall(Host())
@@ -363,7 +314,8 @@ def main(argv=None):
             return 0
         if args.command in ("session-test", "recover", "pilot-report"):
             if args.command == "session-test" and args.dry_run:
-                print(json.dumps(preview(args.target, args.seconds, args.probe, args.conditions, args.calibrate), indent=2))
+                print(json.dumps(preview(args.target, args.seconds, args.probe, args.conditions, args.calibrate,
+                                         vela_sync_test=args.vela_sync_test), indent=2))
                 return 0
             require_root()
             helper = Layout().helper
@@ -386,6 +338,8 @@ def main(argv=None):
                     command.append("--conditions")
                 if args.calibrate:
                     command.append("--calibrate")
+                if args.vela_sync_test:
+                    command.append('--vela-sync-test')
             status = subprocess.call(command, env=SAFE_ENV)  # NOSONAR S8705: fixed launcher/parser, shell-free local CLI.
             if args.command == "session-test" and status in (0, 1):
                 try:
@@ -394,19 +348,17 @@ def main(argv=None):
                     print(f"vela-bench: automatic report export failed: {exc}", file=sys.stderr)
             return status
         if args.command == "phases":
-            data = {
-                name: dict(
-                    info,
-                    implemented=name in ("check", "calibrate", "report"),
-                    exercise_available=name not in ("check", "calibrate", "report"),
-                )
-                for name, info in PHASES.items()
-            }
+            from .workloads import PHASES as AVAILABLE
+            data = {name: dict(info, implemented=name in ("check", "calibrate", "report") or name in AVAILABLE,
+                               client_measurements_available=name in AVAILABLE,
+                               exercise_available=name not in ("check", "calibrate", "report")) for name, info in PHASES.items()}
             if args.json:
                 print(json.dumps(data, indent=2))
             else:
                 for name, info in data.items():
                     state = "available" if info["implemented"] else "planned"
+                    if info["client_measurements_available"]:
+                        state = "client-only"
                     print(f"{name:16} {state:10} {info['description']}")
                     print(f"  requires: {', '.join(info['requirements']) or 'none'}; takeover: {info['takeover']}")
                     if info["exercise_available"]:
@@ -420,33 +372,22 @@ def main(argv=None):
                     raise BenchError("The check command only accepts --phase check")
                 phases = ["check"]
             discovery = discover()
-            plan = make_plan(
-                campaign,
-                discovery,
-                phases=phases,
-                targets=args.target,
-                fast=args.fast,
-                exercise=getattr(args, "exercise", False),
-            )
+            plan = make_plan(campaign, discovery, phases=phases, targets=args.target, fast=args.fast,
+                             exercise=getattr(args, "exercise", False), vela_sync_test=args.vela_sync_test)
             if args.command == "run":
                 if args.exercise:
-                    return run_calibration_campaign(
-                        args,
-                        list(plan["targets"]),
-                        "calibrate",
-                        campaign["seed"],
-                        phases=plan["phases"],
-                        exercise=True,
-                    )
+                    return run_calibration_campaign(args, list(plan["targets"]), "calibrate", campaign["seed"],
+                                                    phases=plan["phases"], exercise=True)
                 if plan["phases"] == ["calibrate"]:
                     return run_calibration_campaign(args, list(plan["targets"]), "calibrate", campaign["seed"])
+                from .workloads import PHASES as AVAILABLE
+                if all(phase in AVAILABLE for phase in plan["phases"]):
+                    return run_calibration_campaign(args, list(plan["targets"]), "calibrate", campaign["seed"], phases=plan["phases"])
                 if args.resume:
                     raise BenchError("Requested phase cannot be resumed: its measurement scenarios are not implemented")
                 if plan["takeover"]:
-                    raise BenchError(
-                        "Selected measurement scenarios are not implemented. No sessions or settings were changed. "
-                        "Run --phase calibrate for P0 controls or --exercise to rehearse phase scheduling."
-                    )
+                    raise BenchError("Selected measurement scenarios are not implemented. No sessions or settings were changed. "
+                                     "Select responsiveness, motion or slow-apps for P2 client measurements, or use --exercise for schedule controls.")
                 directory = create_check_archive(args.output, plan, discovery)
                 summary = render_report(directory)
                 if args.json:
@@ -472,27 +413,20 @@ def main(argv=None):
         if args.command in ("status", "report") and (args.archive / "manifest.json").exists():
             manifest = read_json(args.archive / "manifest.json")
             if not isinstance(manifest, dict):
-                raise BenchError("Archive manifest must be a JSON object")
+                raise BenchError('Archive manifest must be a JSON object')
             if manifest.get("kind") in ("calibration-campaign-export", "execution-campaign-export"):
                 result = read_export(args.archive)
                 if args.command == "report":
                     render_export(args.archive, result)
-                print(
-                    json.dumps(result, indent=2)
-                    if args.json
-                    else f"Stage: {result['stage']}; selection complete: {result['selection_complete']}; "
-                    f"P0: {result['qualification']['status']}; full suite: False"
-                )
+                print(json.dumps(result, indent=2) if args.json else
+                      f"Stage: {result['stage']}; selection complete: {result['selection_complete']}; P0: {result['qualification']['status']}; full suite: False")
                 return 0
         if args.command == "report":
             result = render_report(args.archive)
         else:
             _, _, result = inspect_archive(args.archive)
-        print(
-            json.dumps(result, indent=2)
-            if args.json
-            else f"Check: {result['check_status']}; performance measurements: none; full suite complete: {result['full_suite_complete']}"
-        )
+        print(json.dumps(result, indent=2) if args.json else f"Check: {result['check_status']}; "
+              f"performance measurements: none; full suite complete: {result['full_suite_complete']}")
         return 0
     except (BenchError, OSError, tomllib.TOMLDecodeError, subprocess.TimeoutExpired) as exc:
         print(f"vela-bench: {exc}", file=sys.stderr)
