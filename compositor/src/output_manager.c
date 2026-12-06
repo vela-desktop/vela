@@ -18,6 +18,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <wlr/backend/headless.h>
 #include <wlr/backend/multi.h>
 #include <wlr/types/wlr_cursor.h>
@@ -1003,8 +1004,20 @@ void vela_test_output_command(struct vela_server *server, const char *arguments)
     int height = 0;
     double hz = 0.0; // add 1920x1080@180: with that refresh rate
     char name[64] = "";
-    if (sscanf(arguments, "add %dx%d@%lf", &width, &height, &hz) >= 2 && width > 0 && height > 0) {
+    if (sscanf(arguments, "add %dx%d", &width, &height) == 2 && width > 0 && height > 0) {
+        // add 1920x1080[@180] [eDP-1]: with that name (an output standing for
+        // the built-in panel, docs/touch.md §10).
+        const char *size_end = strchr(arguments + 4, ' ');
+        const char *at = strchr(arguments, '@');
+        if (at && (!size_end || at < size_end)) {
+            hz = strtod(at + 1, NULL);
+        }
+        server->test_output_name[0] = '\0';
+        if (size_end && sscanf(size_end, " %63s", server->test_output_name) != 1) {
+            server->test_output_name[0] = '\0';
+        }
         struct wlr_output *wlr = wlr_headless_add_output(headless, (unsigned)width, (unsigned)height);
+        server->test_output_name[0] = '\0';
         // VELA_OUTPUT_SIZE applies to the initial outputs: this one has its
         // own.
         struct vela_output *output = wlr ? wlr->data : NULL;

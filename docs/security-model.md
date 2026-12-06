@@ -54,8 +54,8 @@ size limit: it comes from the icon theme the user chose, not from a client.
 - every connection is checked with `SO_PEERCRED`: another user's process, or a
   process inside a Flatpak or Snap sandbox, is refused;
 - at most 32 connections are open at once;
-- `test-output`, `test-power`, `test-shell` and `test-title-line-box` exist
-  only for the functional tests: they are refused unless the compositor runs on the headless backend,
+- `test-output`, `test-power`, `test-shell`, `test-title-line-box`,
+  `test-touch` and `test-pen` exist only for the functional tests: they are refused unless the compositor runs on the headless backend,
   outside a real session, with `VELA_TEST_COMMANDS=1`
   ([testing](testing.md)).
 

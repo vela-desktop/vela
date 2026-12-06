@@ -36,6 +36,7 @@
 #include "super_numbers.h"
 
 struct vela_server;
+struct vela_touch;
 struct vela_tree;
 struct vela_surface_node;
 struct wlr_pointer_constraint_v1;
@@ -43,6 +44,7 @@ struct wlr_pointer_constraints_v1;
 struct wlr_pointer_gestures_v1;
 struct wlr_relative_pointer_manager_v1;
 struct wlr_keyboard_shortcuts_inhibit_manager_v1;
+struct wlr_input_device;
 struct wlr_surface;
 
 enum vela_swipe_action {
@@ -75,6 +77,7 @@ struct vela_input {
     struct wl_list pointers; // vela_pointer.link
     struct wl_list lid_switches;
     struct wl_list keyboards; // vela_keyboard.link
+    struct vela_touch *touch; // touchscreens and pens (touch.h)
 
     // From vela.conf.
     double wheel_factor; // lines per notch / 3
@@ -140,6 +143,9 @@ struct vela_input {
     struct wlr_keyboard_shortcuts_inhibit_manager_v1 *shortcuts_inhibit;
     struct wl_event_source *paste_timer;
     const char *cursor_name; // the theme cursor shown (a static name); NULL: an app's surface, or none
+    // Hidden since the screen or the pen tip was touched (docs/touch.md
+    // §5.7): the image chosen meanwhile waits for the cursor to show again.
+    bool cursor_hidden;
     struct vela_cursor_config cursor; // the theme and size loaded (cursor_config.h)
 
     struct wl_listener new_input;
@@ -171,6 +177,9 @@ struct vela_input {
 // Creates the seat, cursor and input protocols. VELA_DEBUG_INPUT=1 enables
 // virtual mice and keyboards (for tests: they let any program fake input).
 struct vela_input *vela_input_create(struct vela_server *server);
+// A device that appeared outside the backend (a test touchscreen or pen,
+// test_input.c). `builtin`: it stands for a built-in device.
+void vela_input_add_test_device(struct vela_input *input, struct wlr_input_device *device, bool builtin);
 // Before destroying cursor, backend and display.
 void vela_input_destroy(struct vela_input *input);
 
@@ -189,6 +198,14 @@ void vela_input_set_cursor_name(struct vela_server *server, const char *name);
 const struct vela_cursor_config *vela_input_cursor(const struct vela_input *input);
 void vela_input_set_cursor_surface(struct vela_server *server, struct wlr_surface *surface, int32_t x, int32_t y);
 
+// The seat's capabilities as the devices are now: the pointer always, the
+// keyboard and touch while there are such devices.
+void vela_input_update_capabilities(struct vela_input *input);
+// Hides the cursor (a touch, the pen tip) until vela_input_show_cursor() (a
+// real mouse moved, the pen hovers).
+void vela_input_hide_cursor(struct vela_input *input);
+void vela_input_show_cursor(struct vela_input *input);
+
 void vela_input_hide_super_hints(struct vela_input *input);
 bool vela_input_has_touchpad(const struct vela_input *input);
 // The focused app keeps the shortcuts to itself.
@@ -203,6 +220,8 @@ void vela_input_keyboard_enter(struct vela_input *input, struct wlr_surface *sur
 
 // The drag icon where the cursor is.
 void vela_input_update_drag_icon(struct vela_input *input);
+// The drag icon where a finger is (a drag started by touch).
+void vela_input_update_drag_icon_at(struct vela_input *input, double lx, double ly);
 
 // Win+V: pastes into the focused app what the shell has just put on the
 // clipboard (Ctrl+V, Ctrl+Shift+V in terminals), a moment after the panel

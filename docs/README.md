@@ -48,6 +48,7 @@ Each design document opens with a status header (see [below](#status-headers)).
   - [Authorization prompt](polkit-agent.md): Vela's polkit agent and dialog.
   - [Updates](updates.md): the update daemon, Settings page and notifications.
   - [Post-crash notification](post-crash-notification.md): a report offered after Vela recovers from a crash.
+  - [Touch and pen](touch.md): touchscreens and pens, native touch or an emulated pointer, press and hold, gestures, and how it is tested without hardware.
   - [Keyboard](keyboard.md): the Keyboard settings, the layout picker and its preview, key behavior, Num Lock and Caps Lock, custom shortcuts, the terminal.
 
 ## Change notes

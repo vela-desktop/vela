@@ -13,3 +13,8 @@ window active snap -1 0 13 12 quiet
 window active move-to -99999999999999999999
 window noaction
 unknown-verb arg1 arg2
+test-touch screen down 64 0.5 0.5
+test-touch screen down 0 1.5 nan
+test-touch add a-name-that-is-far-too-long-for-a-device
+test-pen pen button 4 pressed
+test-pen pen tilt 91 0

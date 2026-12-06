@@ -55,6 +55,7 @@ struct wlr_xwayland;
 struct wlr_backend;
 struct wlr_cursor;
 struct wlr_output_layout;
+struct vela_test_input_devices;
 struct wlr_renderer;
 struct wlr_seat;
 struct wlr_layer_shell_v1;
@@ -165,6 +166,11 @@ struct vela_server {
     // test-title-line-box (functional tests only): titles drawn as they were
     // before their ink was kept, the line box and a column (decoration.c).
     bool test_title_line_box;
+    // test-output add WxH NAME (functional tests only): the name the next
+    // headless output takes, before it is announced (docs/touch.md §10).
+    char test_output_name[64];
+    // test-touch and test-pen devices (test_input.h).
+    struct vela_test_input_devices *test_input;
     struct vela_icons *icons;
     struct wl_list snapshot_animations; // the snapshot animations (snapshot.h)
     // In vela_server_animate's ticks: the frames they ask for are the
