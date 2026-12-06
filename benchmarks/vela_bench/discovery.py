@@ -246,7 +246,7 @@ def discover(*, sysroot=Path("/sys"), procroot=Path("/proc"), session_dir=Path("
         "calibration_execution_available": True,
         "campaign_exercise_available": True,
         "limitations": [
-            "P1 schedules fixed calibration and --exercise control blocks only; performance measurement scenarios remain follow-up work.",
+            "P2 measures native-client input, animation and paired CPU/GPU loads. Full suite coverage is pending.",
             "No active display, brightness or power-profile changes are made by discovery.",
             "Planning budgets are provisional; they are not measured durations.",
         ],

@@ -3,7 +3,10 @@
 
 """Real protocol traffic on an isolated headless compositor, not a DRM benchmark."""
 
+from concurrent.futures import ThreadPoolExecutor
 import json
+import os
+import shutil
 import subprocess
 from pathlib import Path
 import sys
@@ -15,11 +18,109 @@ from harness import Session, tool
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "benchmarks"))
 from vela_bench.diagnostics import parse_probe
+from vela_bench.conditions import compare_outputs, desired_profile, display_command, normalized_outputs
 from vela_bench.desktop_pixels import evidence
-from vela_bench.calibration import Lines
+from vela_bench.host import Layout
+from vela_bench.measurements import input_metrics, motion_metrics, producer_metrics
+from vela_bench.calibration import Lines, run_input
 
 
 class BenchmarkPresentationProbe(unittest.TestCase):
+    def test_p2_full_input_controller_drains_105_native_actions(self):
+        # Exercise the production pipe controller with a debug-input fixture.
+        # This deliberately does not qualify kernel uinput or physical latency.
+        script = '''import json,sys,subprocess,time,signal
+anchor=subprocess.Popen([sys.argv[1],'sleep','60000'],stdout=subprocess.DEVNULL)
+def stop(signum,frame):raise SystemExit(0)
+signal.signal(signal.SIGTERM,stop)
+try:
+    time.sleep(.1)
+    print(json.dumps({'event':'uinput-ready','method':'linux-uinput-f24-v1','clock':'CLOCK_MONOTONIC','sysfs':'/sys/devices/virtual/input/input999999999'}),flush=True)
+    for index,line in enumerate(sys.stdin,1):
+        before=time.monotonic_ns()
+        subprocess.run([sys.argv[1],'keycode','194'],check=True,stdout=subprocess.DEVNULL)
+        after=time.monotonic_ns()
+        print(json.dumps({'event':'injected','action_id':index,'before_monotonic_ns':before,'after_monotonic_ns':after}),flush=True)
+finally:
+    anchor.terminate()
+    anchor.wait(timeout=3)
+'''
+        with Session(size="1280x720@60") as session, tempfile.TemporaryDirectory() as tmp:
+            from types import SimpleNamespace
+            layout = Layout(Path(tmp))
+            source = Path(tmp)
+            class Host:
+                def spawn(self, command, errors):
+                    command = [sys.executable, '-c', script, tool('vela-input')] if command[0].endswith('vela-bench-input') else [tool('vela-bench-probe'), *command[command.index(str(layout.probe))+1:]]
+                    return subprocess.Popen(command, env=session.client_env, stdin=subprocess.PIPE,
+                                            stdout=subprocess.PIPE, stderr=errors, bufsize=0)
+                def run(self, command, **kwargs):
+                    return SimpleNamespace(returncode=0, stdout='inactive\n', stderr='')
+            result = run_input(Host(), {'uid': os.getuid(), 'gid': os.getgid()}, source, 'vela', layout,
+                               lambda: None, measurement_name='measure-input')
+            self.assertEqual(result['status'], 'passed', result.get('error'))
+            self.assertEqual(result['metrics']['actions'], 105)
+            rows = [json.loads(line) for line in (source/'vela-measure-input.jsonl').read_text().splitlines()]
+            injections = json.loads((source/'vela-measure-input.injections.json').read_text())
+            self.assertEqual(input_metrics(rows, injections)['actions'], 100)
+
+    def test_p2_complete_motion_budget_uses_real_feedback(self):
+        with Session(size="1280x720@60") as session:
+            result = subprocess.run([tool("vela-bench-probe"), "--frames", "630", "--timeout", "25"],
+                env=session.client_env, text=True, capture_output=True, timeout=28)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            rows = [json.loads(line) for line in result.stdout.splitlines()]
+            metrics = motion_metrics(result.stdout, rows, {"mode": {"refresh_mhz": 60000}}, physical_output_required=False)
+            self.assertEqual(metrics["submitted"], 600)
+            self.assertEqual(metrics["presented"] + metrics["discarded"], 600)
+            self.assertEqual(metrics["warmup_frames"], 30)
+            self.assertFalse(metrics["physical_output_verified"])
+
+    def test_p2_gpu_producer_reports_achieved_delay_and_visible_frames(self):
+        if not Path(tool("vela-slowgpu")).is_file():
+            self.skipTest("optional Vulkan/GBM producer unavailable")
+        for mode in ("explicit", "implicit"):
+            with (self.subTest(mode=mode), Session(size="1280x720@60") as session,
+                  tempfile.TemporaryFile() as errors):
+                process = subprocess.Popen([tool("vela-slowgpu"), "150", "--json", "--until-stdin-eof",
+                    *(["--implicit"] if mode == "implicit" else [])], env=session.client_env,
+                    stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errors, bufsize=0)
+                self.addCleanup(self.stop, process)
+                # Bounded complete fixture, no input, seat or physical output changes.
+                lines = Lines(process)
+                while lines.next(time.monotonic() + 10).get('event') != 'producer-presented':
+                    pass
+                def drain():
+                    deadline = time.monotonic() + 55
+                    while lines.next(deadline).get('event') != 'producer-summary':
+                        pass
+
+                with ThreadPoolExecutor(max_workers=1) as pool:
+                    reader = pool.submit(drain)
+                    try:
+                        begin = time.monotonic_ns()
+                        # Implicit waits can delay foreground feedback by a full producer job.
+                        foreground = subprocess.run([tool('vela-bench-probe'), '--frames', '120', '--timeout', '40'],
+                            env=session.client_env, capture_output=True, timeout=45)
+                        end = time.monotonic_ns()
+                        time.sleep(.3)
+                    finally:
+                        process.stdin.close()
+                    reader.result(timeout=8)
+                self.assertEqual(foreground.returncode, 0, foreground.stderr.decode())
+                errors.seek(0)
+                self.assertEqual(process.wait(timeout=5), 0, errors.read().decode())
+                rows = lines.records
+                calibration = next(row for row in rows if row.get('event') == 'calibrated')
+                self.assertEqual(calibration['dispatches'], 50)
+                self.assertGreaterEqual(calibration['iterations'], calibration['dispatches'])
+                visible = [r for r in rows if r.get("event") == "producer-presented"]
+                self.assertGreaterEqual(len(visible), 5)
+                window = [begin, end]
+                metrics = producer_metrics(rows, mode, window, physical_output_required=False)
+                self.assertTrue(metrics["measurement_window_covered"])
+                self.assertTrue(metrics["visible_updates_verified"])
+                self.assertFalse(metrics["physical_output_verified"])
     def stop(self, process):
         if process.poll() is None:
             process.terminate()
@@ -108,6 +209,16 @@ class BenchmarkPresentationProbe(unittest.TestCase):
 
     def test_capture_preserves_visual_frame_identity(self):
         with Session(size="800x600@60") as session:
+            if shutil.which("wlr-randr"):
+                inventory = subprocess.run(["/usr/bin/wlr-randr", "--json"], env=session.client_env,
+                                           check=True, capture_output=True, text=True, timeout=5)
+                outputs = normalized_outputs(inventory.stdout, "vela")
+                profile = desired_profile(outputs, outputs[0]["name"], {"width": 800, "height": 600, "refresh_mhz": 60000})
+                subprocess.run(display_command(Layout(), "vela", profile["outputs"]), env=session.client_env,
+                               check=True, capture_output=True, timeout=5)
+                observed = subprocess.run(["/usr/bin/wlr-randr", "--json"], env=session.client_env,
+                                         check=True, capture_output=True, text=True, timeout=5)
+                compare_outputs(normalized_outputs(observed.stdout, "vela"), profile["outputs"])
             probe = subprocess.Popen([tool("vela-bench-probe"), "--frames", "120", "--delay-ms", "40", "--timeout", "10"],
                 env=session.client_env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, bufsize=0)
             self.addCleanup(self.stop, probe)
