@@ -153,11 +153,16 @@ static void check(VkResult result, const char* what)
     }
 }
 
-static double nowMs(void)
+static uint64_t nowNs(void)
 {
     struct timespec ts;
     clock_gettime(CLOCK_MONOTONIC, &ts);
-    return ts.tv_sec * 1e3 + ts.tv_nsec / 1e6;
+    return (uint64_t)ts.tv_sec * 1000000000 + (uint64_t)ts.tv_nsec;
+}
+
+static double nowMs(void)
+{
+    return nowNs() / 1e6;
 }
 
 // ------------------------------------------------------------ Wayland --
@@ -297,16 +302,15 @@ static void setupVulkan(void)
     int chosen = -1;
     for (uint32_t i = 0; i < families; ++i) {
         const VkQueueFlags flags = family[i].queueFlags;
-        if ((flags & VK_QUEUE_COMPUTE_BIT)
-            && (contention ? !!(flags & VK_QUEUE_GRAPHICS_BIT) : !(flags & VK_QUEUE_GRAPHICS_BIT))) {
+        if (!(flags & VK_QUEUE_COMPUTE_BIT) || (jsonOutput && !family[i].timestampValidBits)) continue;
+        const bool graphics = (flags & VK_QUEUE_GRAPHICS_BIT) != 0;
+        if (graphics == (bool)contention) {
             chosen = (int)i;
             break;
         }
-        if ((flags & VK_QUEUE_COMPUTE_BIT) && chosen < 0) {
-            chosen = (int)i;
-        }
+        if (!contention && chosen < 0) chosen = (int)i;
     }
-    if (chosen < 0 || (contention && !(family[chosen].queueFlags & VK_QUEUE_GRAPHICS_BIT))) {
+    if (chosen < 0) {
         die("no required compute/graphics queue");
     }
     timestampBits = family[chosen].timestampValidBits;
@@ -316,7 +320,7 @@ static void setupVulkan(void)
     if (contention
         && (identity.limits.maxComputeWorkGroupCount[0] < 256 || identity.limits.maxComputeWorkGroupInvocations < 64))
         die("GPU contention geometry unsupported");
-    if (jsonOutput && (!timestampBits || !isfinite(timestampPeriod) || timestampPeriod <= 0)) {
+    if (jsonOutput && (!isfinite(timestampPeriod) || timestampPeriod <= 0)) {
         die("GPU queue timestamps unsupported");
     }
 
@@ -353,7 +357,8 @@ static void setupVulkan(void)
                 chosen, timestampBits, timestampPeriod);
         } else
             printf("{\"event\":\"producer\",\"schema\":1,\"method\":\"delayed-gpu-acquire-v1\","
-                   "\"uid\":%u,\"pid\":%d,\"desktop_static\":%s,\"sync\":\"%s\",\"requested_delay_ms\":%.3f,\"vendor_"
+                   "\"uid\":%u,\"pid\":%d,\"desktop_static\":%s,\"acquire_evidence\":\"pending-after-client-flush-v1\","
+                   "\"sync\":\"%s\",\"requested_delay_ms\":%.3f,\"vendor_"
                    "id\":%u,\"device_id\":%u,"
                    "\"drm_major\":%u,\"drm_minor\":%u,\"queue_family\":%d,\"compute_only_queue\":%s,"
                    "\"contention_excluded\":false,\"timestamp_valid_bits\":%u,\"timestamp_period_ns\":%.9g,\"buffer_"
@@ -516,7 +521,7 @@ static void finishJob(void)
     }
 }
 
-static int runJob(int exportFence)
+static int runJob(bool exportFence, bool measured)
 {
     finishJob();
     vkResetFences(device, 1, &fence);
@@ -562,7 +567,12 @@ static int runJob(int exportFence)
         .signalSemaphoreCount = exportFence ? 1 : 0,
         .pSignalSemaphores = &semaphore,
     };
+    const uint64_t submitted = measured ? nowNs() : 0;
     check(vkQueueSubmit(queue, 1, &submit, fence), "vkQueueSubmit");
+    if (measured) {
+        pendingFrame = ++submittedJobs;
+        pendingSubmitNs = submitted;
+    }
     if (!exportFence) {
         check(vkWaitForFences(device, 1, &fence, VK_TRUE, UINT64_MAX), "wait calibration fence");
         return -1;
@@ -584,7 +594,7 @@ static double calibrationSample(uint32_t count, void *context)
     (void)context;
     iterations = count;
     const double start = nowMs();
-    runJob(0);
+    runJob(false, false);
     calibrationWallMs = nowMs() - start;
     // Match the audit's clock domain: host scheduling, submission and fence
     // wake-up costs must not replace the requested GPU work.
@@ -716,7 +726,35 @@ static void producerDiscard(void *data, struct wp_presentation_feedback *feedbac
 static const struct wp_presentation_feedback_listener producerFeedback = { presentedOutput, producerPresent,
     producerDiscard };
 
-static void draw(void)
+static void requirePendingAcquire(int fd)
+{
+    // Vulkan may export -1 for an already signaled semaphore payload.
+    if (fd < 0) die("GPU acquire was already ready");
+    struct pollfd acquire = { fd, POLLIN, 0 };
+    int result;
+    do {
+        result = poll(&acquire, 1, 0);
+    } while (result < 0 && errno == EINTR);
+    if (result != 0) die("GPU acquire is ready or could not be verified");
+}
+
+static void flushPendingCommit(struct wl_display *display, int syncFile)
+{
+    while (wl_display_flush(display) < 0) {
+        if (errno != EAGAIN) die("Wayland commit flush failed");
+        struct pollfd fds[] = { { wl_display_get_fd(display), POLLOUT, 0 }, { syncFile, POLLIN, 0 } };
+        int ready = poll(fds, 2, -1); // The process watchdog also bounds this wait.
+        if (ready < 0 && errno == EINTR) continue;
+        if (ready < 0 || (fds[0].revents & (POLLERR | POLLHUP | POLLNVAL)))
+            die("Wayland connection lost while flushing commit");
+        if (fds[1].revents) die("GPU acquire became ready before the Wayland commit flushed");
+    }
+    // This proves the acquire was pending at the client-side flush. The time
+    // when the compositor processes the request is outside this observation.
+    requirePendingAcquire(syncFile);
+}
+
+static void draw(struct wl_display *display)
 {
     static const uint32_t colors[] = { 0xffd04040, 0xff40b040, 0xff4060d0, 0xffd0b040 };
     static unsigned frame;
@@ -724,10 +762,8 @@ static void draw(void)
     fill(b, colors[desktopLoad ? 0 : frame % 4]);
     ++frame;
 
-    const uint64_t submissionNs = (uint64_t)(nowMs() * 1e6);
-    const int syncFile = runJob(1); // the GPU is still working when the commit goes out
-    const VkResult fenceState = vkGetFenceStatus(device, fence);
-    if (jsonOutput && fenceState != VK_NOT_READY) die("GPU fence was already ready before commit");
+    const int syncFile = runJob(true, jsonOutput);
+    if (jsonOutput) requirePendingAcquire(syncFile);
     if (implicitSync) {
         struct dma_buf_import_sync_file request = { .flags = DMA_BUF_SYNC_WRITE, .fd = syncFile };
         if (ioctl(b->fd, DMA_BUF_IOCTL_IMPORT_SYNC_FILE, &request) != 0) {
@@ -748,29 +784,24 @@ static void draw(void)
         wp_linux_drm_syncobj_surface_v1_set_release_point(syncobjSurface, releaseTimeline,
                                                           (uint32_t)(b->releasePoint >> 32), (uint32_t)b->releasePoint);
     }
-    close(syncFile);
-
     wl_surface_attach(surface, b->wl, 0, 0);
     wl_surface_damage_buffer(surface, 0, 0, WIDTH, HEIGHT);
     wl_callback_add_listener(wl_surface_frame(surface), &frameListener, NULL);
     if (jsonOutput) {
         uint64_t *id = malloc(sizeof(*id));
         if (!id) die("feedback allocation");
-        *id = submittedJobs + 1;
+        *id = pendingFrame;
         wp_presentation_feedback_add_listener(wp_presentation_feedback(presentation, surface), &producerFeedback, id);
-        if (vkGetFenceStatus(device, fence) != VK_NOT_READY) die("GPU fence became ready before commit");
+        requirePendingAcquire(syncFile);
     }
     wl_surface_commit(surface);
     if (jsonOutput) {
-        // A fence cannot become unsignaled again before the next reset.
-        // Pending immediately after commit also verifies it was pending
-        // during the commit, including time spent importing its sync_file.
-        if (vkGetFenceStatus(device, fence) != VK_NOT_READY) die("GPU fence became ready while committing");
-        pendingFrame = ++submittedJobs;
-        pendingSubmitNs = submissionNs;
-        printf("{\"event\":\"producer-commit\",\"frame\":%" PRIu64 ",\"monotonic_ns\":%.0f,\"fence_pending\":true}\n",
-            pendingFrame, nowMs() * 1e6);
+        flushPendingCommit(display, syncFile);
+        printf("{\"event\":\"producer-commit\",\"frame\":%" PRIu64 ",\"monotonic_ns\":%" PRIu64
+               ",\"fence_pending\":true}\n",
+            pendingFrame, nowNs());
     }
+    close(syncFile);
     frameDue = 0;
 }
 
@@ -796,9 +827,7 @@ static void loadSample(void)
 static void runContention(struct wl_display *display)
 {
     while (!stopping) {
-        pendingSubmitNs = (uint64_t)(nowMs() * 1e6);
-        runJob(0);
-        pendingFrame = ++submittedJobs;
+        runJob(false, true);
         finishJob();
         uint64_t now = (uint64_t)(nowMs() * 1e6);
         if (!loadSequence || now - loadLastSample >= 500000000ull) loadSample();
@@ -867,7 +896,8 @@ int main(int argc, char* argv[])
             puts("Usage: vela-slowgpu [MS] [--implicit] [--fullscreen] [--monolithic] [--json --until-stdin-eof "
                  "[--timeout 1..240]] [--contention] [--desktop-load]\n"
                  "JSON mode: bounded startup/runtime, GPU timestamps and fixed synchronization evidence.\n"
-                 "Calibration: gpu-timestamp-calibration-v1 (bounded convergence before measurement).");
+                 "Calibration: gpu-timestamp-calibration-v1 (bounded convergence before measurement).\n"
+                 "Acquire evidence: pending-after-client-flush-v1.");
             return 0;
         } else {
             char *end = NULL;
@@ -974,7 +1004,7 @@ int main(int argc, char* argv[])
 
     while (running && !stopping) {
         if (frameDue) {
-            draw();
+            draw(display);
         }
         if (!jsonOutput) {
             if (wl_display_dispatch(display) < 0) break;
@@ -983,15 +1013,20 @@ int main(int argc, char* argv[])
             if (wl_display_flush(display) < 0 && errno != EAGAIN) die("Wayland flush failed");
             struct pollfd fds[] = { { wl_display_get_fd(display), POLLIN, 0 }, { STDIN_FILENO, POLLIN, 0 } };
             int result = poll(fds, 2, 50);
-            if (result < 0 && errno != EINTR) die("poll failed");
-            if (fds[1].revents & (POLLHUP | POLLERR | POLLIN)) {
-                char byte;
-                if (read(STDIN_FILENO, &byte, 1) <= 0) break;
-                die("stdin accepts EOF only");
+            if (result < 0) {
+                if (errno == EINTR) continue;
+                die("poll failed");
             }
-            if (fds[0].revents & (POLLHUP | POLLERR)) die("Wayland connection lost");
-            if (fds[0].revents & POLLIN) {
-                if (wl_display_dispatch(display) < 0) die("Wayland connection lost");
+            if (fds[0].revents & (POLLHUP | POLLERR | POLLNVAL)) die("Wayland connection lost");
+            if ((fds[0].revents & POLLIN) && wl_display_dispatch(display) < 0) die("Wayland connection lost");
+            if (fds[1].revents & (POLLERR | POLLNVAL)) die("stdin poll failed");
+            if (fds[1].revents & (POLLHUP | POLLIN)) {
+                char byte;
+                ssize_t count = read(STDIN_FILENO, &byte, 1);
+                if (count == 0) break;
+                if (count < 0 && errno == EINTR) continue;
+                if (count < 0) die("stdin read failed");
+                die("stdin accepts EOF only");
             }
         }
     }

@@ -205,6 +205,16 @@ class ReviewEvidence(unittest.TestCase):
         with self.assertRaisesRegex(BenchError,'visibility'):
             measurements.producer_metrics(rows,'explicit',window)
 
+    def test_p3_observed_producer_still_accepts_evidence_from_before_p2_v4(self):
+        from test_measurements import gpu_rows
+        from vela_bench.desktop import observed_load_metrics
+        rows = gpu_rows()
+        rows[0].pop('acquire_evidence')
+        rows[0]['desktop_static'] = True
+        window = [400_000_000, 1_400_000_000]
+        metrics = observed_load_metrics(rows, 'explicit', window, 1001, capture=True)
+        self.assertTrue(metrics['measurement_window_covered'])
+
     def test_paired_metrics_reject_each_reversed_or_overlapping_window(self):
         from test_measurements import input_rows,motion_rows
         rows,injections=input_rows()

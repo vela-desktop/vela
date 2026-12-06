@@ -452,7 +452,7 @@ workloads below. Scaling/overhead execute the partial P4 workloads described bel
 ## P2 neutral-client measurements
 
 P2 implementation is complete for its declared client-only scope in
-`p2-neutral-client-v3`: input, animation, paired delayed producers and separate
+`p2-neutral-client-v4`: input, animation, paired delayed producers and separate
 CPU/GPU contention. Native shell/window observations belong to P3; complete
 five-family comparison belongs to P5. Physical qualification of the current method
 is still open, and normal repetitions remain deferred by the operator.
@@ -495,7 +495,7 @@ are exported in `conditions-recovery.json`. This is a recovery measure, not a
 fix for the underlying KWin/amdgpu RA24 format incompatibility; another rejection
 still stops the campaign.
 
-The versioned `p2-neutral-client-v3` workload fixes these samples for both modes:
+The versioned `p2-neutral-client-v4` workload fixes these samples for both modes:
 
 - Input: five warm-up actions plus 100 measured F24 responses, one outstanding
   action at a time. Save and validate all 105 actions and matching feedback;
@@ -506,8 +506,9 @@ The versioned `p2-neutral-client-v3` workload fixes these samples for both modes
   frames, interval/latency p50 and p95, maximum gap and gaps over 1.5 refresh
   periods. The measured interval is active client animation, not idle time or
   native desktop/window motion. The gap count is not a kernel vblank counter.
-  V3 ends the coverage window at the latest measured feedback receipt, including
-  trailing discards. Historical v1/v2 metric formulas remain available for audit.
+  The coverage window ends at the latest measured feedback receipt, including
+  trailing discards. V4 computes intervals in frame order and audits older
+  evidence against its recorded revision.
   Same-clock presentation feedback is bounded in every version. DRM may report
   the upcoming start of scanout during vblank, so vsynced feedback may lead its
   receipt by up to the reported refresh interval. Larger leads and future
@@ -516,8 +517,10 @@ The versioned `p2-neutral-client-v3` workload fixes these samples for both modes
 - Slow producer: explicit and implicit GPU acquire-fence cases, each with its
   own new no-load input/animation control in the same block. Report absolute
   results and paired differences. The producer exposes device/queue identity,
-  per-job GPU timestamps, a pending fence at commit, completed job counts and
-  continued presentation while the foreground client runs. Its larger window
+  per-job GPU timestamps, completed job counts and continued presentation while
+  the foreground client runs. V4 verifies that the exported acquire sync file
+  is pending after the client flushes the Wayland commit. The compositor’s
+  processing time is outside this observation. Its larger window
   keeps a visible region around the foreground probe. GPU duration must have
   a median of 75–225 ms for the fixed 150 ms request; gaps in production or
   visible updates over two seconds invalidate coverage. The absence of
@@ -536,14 +539,17 @@ The versioned `p2-neutral-client-v3` workload fixes these samples for both modes
   one integer worker runs on each allowed CPU, capped at 32 workers. Each worker
   records its pinned CPU, PID, work counters and kernel CPU time every 500 ms.
   The audit requires all workers to cover the measured window and achieve at
-  least 25% CPU time per sampled wall interval. EOF must stop and reap them all.
+  least 25% CPU time per sampled wall interval. The V4 audit also checks for
+  sustained work within the measured window. EOF must stop and reap them all.
 - **GPU contention:** another fresh control, then offscreen compute on a
   graphics-capable queue of the compositor’s DRM/Vulkan device. Uses 256 × 64
   invocations, separate result elements, approximately 5 ms calibrated jobs,
   and no Wayland frame pacing or delayed acquire-fence surface. Record real
   completed jobs, timestamp spans, calibration and queue/device identity.
   Timestamp-span/elapsed must be at least 0.35 over the enclosing sampled
-  window. This is not global GPU utilization or proof of full saturation.
+  window. The V4 audit also checks for sustained work and new submission
+  timestamps as completed job counts increase. This is not global GPU
+  utilization or proof of full saturation.
 
 Missing GPU timestamps, permissions or synchronization support fail that
 workload explicitly. The suite adds no permission rule, sync-mode fallback or

@@ -1191,8 +1191,10 @@ budgets, warm-up or controls:
 | slow-apps | Responsive input/animation client alongside the 150 ms GPU acquire-fence producer, explicit then implicit synchronization | Each mode gets a fresh no-load input/animation control in the same block. Collect both absolute metrics and loaded-minus-control differences. CPU and GPU contention each have a separate fresh paired control and recorded achieved load |
 
 The GPU producer uses the compositor's DRM device, reports Vulkan device and
-queue identity, timestamps each compute job with GPU queries, verifies that
-the fence is pending at commit, and records continued presented buffer IDs.
+queue identity, timestamps each compute job with GPU queries, and records
+continued presented buffer IDs. P2 v4 verifies that the exported acquire sync
+file is still pending after the client flushes the Wayland commit. The time
+when the compositor processes the commit is outside this observation.
 Its JSON mode uses a 1024×640 surface behind the 640×360 neutral client to
 avoid complete occlusion. Qualification requires at least five presented jobs,
 complete submitted/completed GPU work, observed production/presentation gaps

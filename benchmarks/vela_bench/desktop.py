@@ -14,6 +14,7 @@ from .archive import atomic_json,read_json,decode_json
 from .calibration import Lines,stop_process
 from .diagnostics import user_command,stop_instrument
 from .desktop_pixels import evidence
+from .measurements import SPEC_V3 as P2_SPEC_V3
 from .measurements import producer_metrics
 from .platform_workloads import scaling_actions
 
@@ -419,13 +420,20 @@ def loaded(c,mode):
                 raise BenchError('Observed load helper failed')
             actions=c.result['actions'][start:]
             window=[actions[0]['captures'][0]['begin_monotonic_ns'],actions[-1]['captures'][-1]['end_monotonic_ns']]
-            metric=(producer_metrics(lines.records,mode,window,uid=c.record['uid']) if mode in ('explicit','implicit') else contention.metrics(lines.records,mode,window,c.record['uid'],capture=True))
+            metric = observed_load_metrics(lines.records, mode, window, c.record['uid'], capture=True)
             c.result['loads'][mode]={'window_monotonic_ns':window,'metrics':metric}
         finally:
             stop_instrument(c.host,c.record,c.layout,'producer')
             stop_process(process)
             if lines:
                 prefix.with_suffix('.jsonl').write_text(''.join(json.dumps(row)+'\n' for row in lines.records))
+
+
+def observed_load_metrics(rows, mode, window, uid, *, capture):
+    # P3 archives retain their original load audit, independently of P2 revisions.
+    if mode in ('explicit', 'implicit'):
+        return producer_metrics(rows, mode, window, uid=uid, method=P2_SPEC_V3['version'])
+    return contention.metrics(rows, mode, window, uid, capture=capture, verify_progress=False)
 
 
 def run_observation(host,record,directory,target,layout,profile,phase,health,progress=None):
@@ -578,7 +586,7 @@ def audit_observation(directory,target,profile,phase):
             rows=[decode_json(line) for line in (directory/f'{target}-desktop-load-{mode}.jsonl').read_text().splitlines()]
             if mode in ('explicit','implicit') and (not rows or rows[0].get('uid')!=uid or rows[0].get('desktop_static') is not True):
                 raise BenchError('Observed producer UID differs')
-            value=producer_metrics(rows,mode,window,uid=uid) if mode in ('explicit','implicit') else contention.metrics(rows,mode,window,uid,capture=saved['method']==VERSION)
+            value = observed_load_metrics(rows, mode, window, uid, capture=saved['method'] == VERSION)
             if saved['loads'][mode]!={'window_monotonic_ns':window,'metrics':value}:
                 raise BenchError('Observed load differs from source evidence')
             if mode!='cpu':

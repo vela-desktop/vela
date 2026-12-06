@@ -212,7 +212,8 @@ def read_bounded_text(path, limit=MAX_PROBE_BYTES):
 
 
 def pilot_results(directory, state):
-    order = state.get("plan", {}).get("target_order", list(state.get("plan", {}).get("targets", {})))
+    plan = state.get("plan", {})
+    order = plan.get("target_order", list(plan.get("targets", {})))
     if not isinstance(order, list) or any(target not in ("vela", "plasma") for target in order):
         raise BenchError("Invalid pilot target order")
     samples = []
@@ -258,8 +259,10 @@ def pilot_results(directory, state):
             "conditions_snapshot": state.get("conditions_snapshot"), "conditions_restore": state.get("conditions_restore"),
             "session_logs": logs,
             "cleanup_errors": state.get("cleanup_errors", []), "target_order": order,
-            "targets": state.get("plan", {}).get("targets", {}), "launcher_files": state.get("launcher_files", {}),
-            "diagnostics_requested": state.get("plan", {}).get("presentation_probe", False),
+            "targets": plan.get("targets", {}), "launcher_files": state.get("launcher_files", {}),
+            "vela_sync_test": plan.get("vela_sync_test", False),
+            "vela_runtime_environment": plan.get("vela_runtime_environment", {}),
+            "diagnostics_requested": plan.get("presentation_probe", False),
             "diagnostics_complete": complete, "full_suite_complete": False,
             "performance_comparison_available": False, "samples": samples,
             "limits": ["Client protocol timestamps; no input or optical latency measurement.",
@@ -291,6 +294,9 @@ table{border-collapse:collapse;width:100%}th,td{text-align:left;padding:.5rem;bo
 </style><h1>Session presentation diagnostic</h1>
 <p>Unqualified client diagnostics. These results do not establish which desktop is faster.</p>"""
     document += f"<p>Kind: {escape(result['kind'])}. Run: {escape(run_id)}. Stage: {escape(result['stage'])}. Result: {escape(result['result'])}.</p>"
+    if result.get("vela_sync_test"):
+        flags = ", ".join(f"{key}={value}" for key, value in result["vela_runtime_environment"].items())
+        document += f"<p>Vela sync-test profile ({escape(flags)}).</p>"
     if result.get("error"):
         document += f"<p>Error: {escape(result['error'])}</p>"
     for error in result["cleanup_errors"]:

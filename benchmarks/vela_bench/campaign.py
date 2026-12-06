@@ -164,11 +164,12 @@ def audit_block(source, block, plan, state, *, evidence_files=None):
         checks["fixed_workload_complete"] = receipt == dict(expected, status="passed")
         audit["method"] = expected["workload"]
         if plan["case"] == "measure":
+            from .measurements import PAIRED_VERSIONS
             from .workloads import audit_measurements
             audit["measurements"] = audit_measurements(source, block["target"],
                 state["conditions_snapshot"]["profile"], block["phase"])
             checks["measurement_raw_evidence"] = True
-            if expected['workload'] in ('p2-neutral-client-v2','p2-neutral-client-v3') and block['phase']=='slow-apps':
+            if expected['workload'] in PAIRED_VERSIONS and block['phase']=='slow-apps':
                 checks['contention_uid_binding']=audit['measurements'].get('contention_uid')==plan['context']['uid']
                 checks['producer_uid_binding']=all(sample['producer']['device'].get('uid')==plan['context']['uid']
                     for sample in audit['measurements']['scenarios'].values() if 'producer' in sample)
@@ -413,14 +414,9 @@ def inspect_campaign(directory):
     if measured:
         from .measurements import aggregate
         valid = [row for row in accepted if row["status"] == "complete"]
-        corpus_supported=any(row.get('phase')=='scaling' and any(
-            item.get('status')=='supported' for item in row.get('audit',{}).get('measurements',{}).get('corpus_availability',{}).values())
-            for row in valid)
         result.update(execution_mode="measure", measurement_blocks_executed=len(valid),
                       measurement_scope="fixed-native-workloads", measurements=aggregate(accepted),
-                      families={name: (("partial-pattern-and-corpus-evidence" if name=="scaling" and corpus_supported else "partial-pattern-only" if name=="scaling" else "partial-session-resources" if name=="overhead" else "partial-client-only") if any(b.get("phase") == name for b in valid)
-                                       else "measurement-incomplete") if name in plan["execution"]["phases"] else "not-selected"
-                                for name in MEASUREMENTS})
+                      families=measurement_families(plan, valid))
     if observed:
         valid = [row for row in accepted if row["status"] == "complete"]
         result.update(execution_mode="observe", measurement_blocks_executed=len(valid),
@@ -430,6 +426,24 @@ def inspect_campaign(directory):
                       families={name: ("partial-desktop-observation" if any(b.get("phase")==name for b in valid)
                                 else "observation-incomplete") if name in plan["execution"]["phases"] else "not-selected" for name in MEASUREMENTS})
     return result
+
+
+def measurement_families(plan, completed):
+    selected = set(plan["execution"]["phases"])
+    measured = {block["phase"] for block in completed}
+    corpus_supported = any(
+        item.get("status") == "supported"
+        for block in completed if block["phase"] == "scaling"
+        for item in block.get("audit", {}).get("measurements", {}).get("corpus_availability", {}).values()
+    )
+    coverage = dict.fromkeys(measured, "partial-client-only")
+    coverage["scaling"] = "partial-pattern-and-corpus-evidence" if corpus_supported else "partial-pattern-only"
+    coverage["overhead"] = "partial-session-resources"
+    return {
+        name: (coverage[name] if name in measured else "measurement-incomplete")
+        if name in selected else "not-selected"
+        for name in MEASUREMENTS
+    }
 
 
 def exercise_coverage(plan, rows):
@@ -528,6 +542,11 @@ def require_selection_instruments(host, layout, setup, current, selection):
             raise BenchError('Installed GPU producer lacks the extended slow-apps deadline; rebuild vela-slowgpu and refresh setup --tools-dir BUILD/tools before takeover')
         if 'gpu-timestamp-calibration-v1' not in help:
             raise BenchError('Installed GPU producer lacks GPU timestamp calibration; rebuild vela-slowgpu and refresh setup --tools-dir BUILD/tools before takeover')
+        from .measurements import PRODUCER_ACQUIRE_EVIDENCE
+        if PRODUCER_ACQUIRE_EVIDENCE not in help:
+            raise BenchError('Installed GPU producer lacks verified acquire evidence at client flush; rebuild and refresh setup')
+        if '--timeout 1..240' not in host.run([str(cpu), '--help'], timeout=10).stdout:
+            raise BenchError('Installed CPU helper lacks the bounded contention deadline; rebuild and refresh setup')
 
 
 def execute(
@@ -1272,8 +1291,6 @@ def _audit_export_block(directory, files, data, plan, block):
         raise BenchError("Exported pilot identity differs from the campaign block: " + block_id)
     verify_export_runtime(directory, files, plan, block)
     fresh = audit_block(source, block, plan, state, evidence_files=pilot_files)
-    if "vela_runtime_profile" in fresh.get("checks", {}) and not plan.get("vela_sync_test"):
-        raise BenchError("Exported campaign omitted the live Vela runtime profile")
     saved = block["audit"]
     checks = fresh.get("checks", {})
     if "revision" not in data and data["kind"] == "calibration-campaign" and "desktop_profile_binding" not in saved.get("checks", {}):
@@ -1299,17 +1316,18 @@ def read_export(directory):
 
 
 def verify_export_runtime(directory, files, plan, block):
-    if not plan.get("vela_sync_test"):
-        return
     block_id = block_identity(block["id"])
     state = _read_export_evidence(directory, files, f"{block_id}/state.json")
     target = block["target"]
-    session = _read_export_evidence(directory, files, f"{block_id}/{target}-session.json")
-    expected = vela_environment(target == "vela")
+    sync_test = plan.get("vela_sync_test", False)
+    session_name = f"{block_id}/{target}-session.json"
+    session = _read_export_evidence(directory, files, session_name) if sync_test or session_name in files else {}
+    expected = vela_environment(sync_test and target == "vela")
+    pilot_plan = state.get("plan", {})
     if (
-        state["plan"].get("vela_sync_test", False) is not (target == "vela")
-        or state["plan"].get("vela_runtime_environment", {}) != expected
-        or session.get("vela_runtime_environment") != expected
+        pilot_plan.get("vela_sync_test", False) is not bool(expected)
+        or pilot_plan.get("vela_runtime_environment", {}) != expected
+        or session.get("vela_runtime_environment", {}) != expected
         or (plan.get("kind", "execution-campaign") == "execution-campaign"
             and state.get("campaign_block", {}).get("vela_runtime_environment", {}) != expected)
     ):
@@ -1325,8 +1343,6 @@ def audit_legacy_export(directory, files, data):
         verify_export_runtime(directory, files, data["plan"], block)
         fresh = audit_pilot(directory / block_identity(block['id']), block['target'], block.get('fault'),
                             instruments=not (data.get('execution_mode')=='measure' and block.get('phase')=='overhead'))
-        if 'vela_runtime_profile' in fresh.get('checks', {}) and not data.get('plan', {}).get('vela_sync_test'):
-            raise BenchError('Exported campaign omitted the live Vela runtime profile')
         saved = block.get('audit', {})
         if (fresh.get('status') != 'passed' or saved.get('status') != 'passed'
                 or any(saved.get('checks', {}).get(key) != value for key,value in fresh.get('checks', {}).items())
@@ -1396,7 +1412,7 @@ def _read_export(directory):
     ):
         raise BenchError("Exported failed-block count changed")
     if data.get("execution_mode") == "measure":
-        from .measurements import aggregate
+        from .measurements import PAIRED_VERSIONS, aggregate
         from .workloads import audit_measurements
         valid = [block for block in data["blocks"] if block.get("status") == "complete"]
         for block in valid:
@@ -1404,7 +1420,7 @@ def _read_export(directory):
                       audit_measurements(directory / block_identity(block["id"]), block["target"], block["profile"], block["phase"]))
             if actual.get('method')!=block.get('workload') or actual.get('spec')!=block.get('measurement_spec'):
                 raise BenchError('Exported measurement method differs from its planned block')
-            if actual.get('method') in ('p2-neutral-client-v2','p2-neutral-client-v3') and block.get('phase')=='slow-apps':
+            if actual.get('method') in PAIRED_VERSIONS and block.get('phase')=='slow-apps':
                 if 'campaign-plan.json' not in manifest['files']:
                     raise BenchError('Exported contention has no hashed immutable plan')
                 plan=read_json(directory/'campaign-plan.json')
@@ -1423,6 +1439,7 @@ def _read_export(directory):
             if actual != block.get("audit", {}).get("measurements"):
                 raise BenchError("Exported measurement audit differs from raw evidence")
         if (data.get("measurement_blocks_executed") != len(valid) or data.get("measurements") != aggregate(data["blocks"])
+                or data.get("families") != measurement_families(plan, valid)
                 or data.get("performance_comparison_available") is not False):
             raise BenchError("Exported measurement aggregation or coverage changed")
     if data.get("execution_mode") == "observe":

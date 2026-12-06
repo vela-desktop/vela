@@ -74,17 +74,27 @@ static void worker(int index, int cpu, int gate, pid_t parent, size_t size)
 int main(int argc, char **argv)
 {
     if (argc == 2 && !strcmp(argv[1], "--help")) {
-        puts("Usage: vela-bench-cpuload --json --until-stdin-eof\nFixed CPU contention: one pinned integer worker per "
-             "allowed CPU, capped at 32; 110 s deadline; EOF stops all owned workers.");
+        puts("Usage: vela-bench-cpuload --json --until-stdin-eof [--timeout 1..240]\n"
+             "Fixed CPU contention: one pinned integer worker per allowed CPU, capped at 32; "
+             "110 s default deadline; EOF stops all owned workers.");
         return 0;
     }
-    if (argc != 3 || strcmp(argv[1], "--json") || strcmp(argv[2], "--until-stdin-eof") || !getuid() || !geteuid())
+    if ((argc != 3 && argc != 5) || strcmp(argv[1], "--json") || strcmp(argv[2], "--until-stdin-eof") || !getuid()
+        || !geteuid())
         return 2;
+    unsigned timeout = 110;
+    if (argc == 5) {
+        char *end;
+        errno = 0;
+        unsigned long value = strtoul(argv[4], &end, 10);
+        if (strcmp(argv[3], "--timeout") || errno || !*argv[4] || *end || value < 1 || value > 240) return 2;
+        timeout = (unsigned)value;
+    }
     signal(SIGTERM, stop);
     signal(SIGINT, stop);
     signal(SIGUSR1, stop);
     signal(SIGALRM, expire);
-    alarm(110);
+    alarm(timeout);
     size_t size = CPU_ALLOC_SIZE(CPU_LIMIT);
     cpu_set_t *set = CPU_ALLOC(CPU_LIMIT);
     if (!set) return 1;

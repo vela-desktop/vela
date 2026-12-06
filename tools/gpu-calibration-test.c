@@ -27,6 +27,7 @@ static double measure(uint32_t iterations, void *context)
     if (clock->mode == 5) elapsed = clock->calls % 2 ? 50 : 300;
     if (clock->mode == 6) elapsed = 1e-20; // cannot reach target in range
     if (clock->mode == 7) elapsed = 1e20; // even minimum work is too long
+    if (clock->mode == 8) elapsed = iterations * .17;
     clock->work_ms += elapsed;
     return elapsed;
 }
@@ -52,8 +53,13 @@ int main(void)
         assert(!calibrated);
         assert(clock.calls <= 64);
     }
-    struct Clock clock = { 0 };
+    struct Clock coarse = { .mode = 8 };
     struct GpuCalibration result;
+    const bool coarseCalibrated = gpu_calibrate(1, 1, measure, &coarse, &result);
+    assert(coarseCalibrated);
+    assert(result.iterations == 6 && coarse.unchanged >= 3);
+
+    struct Clock clock = { 0 };
     const bool nanTargetCalibrated = gpu_calibrate(NAN, 50, measure, &clock, &result);
     assert(!nanTargetCalibrated);
     const bool zeroTargetCalibrated = gpu_calibrate(0, 50, measure, &clock, &result);

@@ -12,10 +12,13 @@ from pathlib import Path
 
 from . import BenchError, contention
 from .archive import atomic_json, decode_json, read_json
-from .calibration import Lines, parse_input, run_input, stop_process
+from .calibration import (
+    INPUT_EXIT_GRACE, INPUT_PROBE_GRACE, MEASUREMENT_INPUT_TIMEOUT, UINPUT_DISCOVERY_SECONDS, UINPUT_READY_TIMEOUT,
+    Lines, parse_input, run_input, stop_process,
+)
 from .diagnostics import distribution, parse_probe, stop_instrument, user_command
 
-VERSION = 'p2-neutral-client-v3'
+VERSION = 'p2-neutral-client-v4'
 PHASES = ('responsiveness', 'motion', 'slow-apps')
 INPUT_WARMUP, INPUT_SAMPLES = 5, 100
 MOTION_WARMUP, MOTION_SAMPLES = 30, 600
@@ -24,6 +27,21 @@ MOTION_WARMUP, MOTION_SAMPLES = 30, 600
 # condition: 630 frames at the accepted 225 ms/job upper bound need 142 s.
 SLOW_MOTION_TIMEOUT = 170
 PRODUCER_TIMEOUT = 230
+PRODUCER_ACQUIRE_EVIDENCE = 'pending-after-client-flush-v1'
+MOTION_TIMEOUT = 55
+MOTION_RUN_TIMEOUT = 65
+CONTENTION_START_TIMEOUT = 30
+CONTENTION_STOP_TIMEOUT = 8
+# Give both probes their full controller deadlines, including setup and stop
+# readbacks between them, before allowing the producer to declare a timeout.
+CONTENTION_INPUT_BUDGET = (
+    UINPUT_READY_TIMEOUT + UINPUT_DISCOVERY_SECONDS + MEASUREMENT_INPUT_TIMEOUT + INPUT_PROBE_GRACE + INPUT_EXIT_GRACE
+)
+# Reaping two input processes takes at most 12 s. Both services can
+# need up to 18 s each for stop and readback. Reserve 12 s for handoffs.
+CONTENTION_PROBE_CLEANUP_BUDGET = 60
+CONTENTION_TIMEOUT = (CONTENTION_START_TIMEOUT + CONTENTION_INPUT_BUDGET + MOTION_RUN_TIMEOUT
+                      + CONTENTION_PROBE_CLEANUP_BUDGET + CONTENTION_STOP_TIMEOUT)
 SPEC_V1 = {'version': 'p2-neutral-client-v1', 'input_warmup_actions': INPUT_WARMUP, 'input_actions': INPUT_SAMPLES,
         'motion_warmup_frames': MOTION_WARMUP, 'motion_frames': MOTION_SAMPLES,
         'producer_delay_ms': 150, 'producer_sync_modes': ['explicit', 'implicit'],
@@ -33,7 +51,11 @@ SPEC_V1 = {'version': 'p2-neutral-client-v1', 'input_warmup_actions': INPUT_WARM
         'cpu_contention_workload': False, 'gpu_contention_workload': False,
         'gpu_producer_contention_excluded': False}
 SPEC_V2=dict(SPEC_V1,version='p2-neutral-client-v2',cpu_contention_workload=True,gpu_contention_workload=True,contention=contention.SPEC)
-SPEC=dict(SPEC_V2,version=VERSION,motion_window='first-measured-commit-to-latest-measured-feedback')
+SPEC_V3 = dict(SPEC_V2, version='p2-neutral-client-v3', motion_window='first-measured-commit-to-latest-measured-feedback')
+SPEC = dict(SPEC_V3, version=VERSION, producer_acquire_evidence=PRODUCER_ACQUIRE_EVIDENCE,
+            contention=dict(contention.SPEC, maximum_idle_ns=contention.MAX_IDLE_NS))
+SPECS = {spec['version']: spec for spec in (SPEC_V1, SPEC_V2, SPEC_V3, SPEC)}
+PAIRED_VERSIONS = (SPEC_V2['version'], SPEC_V3['version'], VERSION)
 
 
 def records(path):
@@ -60,6 +82,10 @@ def input_metrics(rows, injections, *, method=VERSION):
     inputs = {row['action_id']: row for row in rows if row.get('event') == 'input'}
     commits = {row['input_id']: row for row in rows if row.get('event') == 'commit'}
     feedback = {row['frame']: row for row in rows if row.get('event') == 'presented'}
+    if method == VERSION:
+        for action, next_injection in enumerate(injections[1:], 1):
+            if feedback[commits[action]['frame']]['received_monotonic_ns'] > next_injection['before_monotonic_ns']:
+                raise BenchError('Input feedback arrived after the next injection started')
     upper, lower, receipt, client, uncertainty = [], [], [], [], []
     for action in range(INPUT_WARMUP + 1, INPUT_WARMUP + INPUT_SAMPLES + 1):
         injection = injections[action - 1]
@@ -93,7 +119,8 @@ def motion_metrics(raw, rows, profile, *, physical_output_required=True, method=
     physical = not any(not row['flags'] & 1 or not row['refresh_ns'] or abs(row['refresh_ns'] - period) > .03 * period for row in shown)
     if physical_output_required and not physical:
         raise BenchError('Presentation feedback does not verify the declared fixed refresh')
-    gaps = [b['presentation_ns'] - a['presentation_ns'] for a, b in zip(shown, shown[1:])]
+    ordered = sorted(shown, key=lambda row: row['frame']) if method == VERSION else shown
+    gaps = [b['presentation_ns'] - a['presentation_ns'] for a, b in zip(ordered, ordered[1:])]
     commits = [r for r in rows if r.get('event') == 'commit' and r['frame'] > MOTION_WARMUP]
     return {'method': method, 'scope': 'neutral-client-active-animation',
             'warmup_frames': MOTION_WARMUP, 'submitted': MOTION_SAMPLES,
@@ -103,11 +130,11 @@ def motion_metrics(raw, rows, profile, *, physical_output_required=True, method=
             'gaps_over_1_5_refresh_periods': sum(gap > 1.5 * period for gap in gaps),
             'refresh_period_ns': period, 'missed_kernel_vblanks': None,
             'window_monotonic_ns': [commits[0]['monotonic_ns'],
-                max(r['received_monotonic_ns'] for r in shown + discarded) if method == VERSION else shown[-1]['received_monotonic_ns']],
+                max(r['received_monotonic_ns'] for r in shown + discarded) if method in (SPEC_V3['version'], VERSION) else shown[-1]['received_monotonic_ns']],
             'p99_available': False, 'desktop_motion': False, 'physical_output_verified': physical}
 
 
-def producer_metrics(rows, mode, window, *, physical_output_required=True, uid=None):
+def producer_metrics(rows, mode, window, *, physical_output_required=True, uid=None, method=VERSION):
     if not rows or rows[0].get('event') != 'producer' or rows[-1].get('event') != 'producer-summary':
         raise BenchError('GPU producer stream is incomplete')
     meta, summary = rows[0], rows[-1]
@@ -136,6 +163,9 @@ def producer_metrics(rows, mode, window, *, physical_output_required=True, uid=N
             or len([r for r in rows if r.get('event') == 'calibrated']) != 1
             or len([r for r in rows if r.get('event') == 'producer-summary']) != 1):
         raise BenchError('GPU producer did not establish continued buffer production')
+    if method == VERSION and (meta.get('acquire_evidence') != PRODUCER_ACQUIRE_EVIDENCE
+            or rows.index(next(r for r in rows if r.get('event') == 'calibrated')) >= rows.index(commits[0])):
+        raise BenchError('GPU producer requires calibration before commits and verified acquire evidence at client flush')
     for index, (commit, completed) in enumerate(zip(commits, done), 1):
         if (type(commit.get('frame')) is not int or commit['frame'] != index
                 or type(completed.get('frame')) is not int or completed['frame'] != index
@@ -179,12 +209,12 @@ def producer_metrics(rows, mode, window, *, physical_output_required=True, uid=N
 def run_motion(host, record, directory, target, layout, profile, label):
     prefix = directory / f'{target}-measure-{label}-motion'
     slow = label in ('explicit', 'implicit')
-    timeout = SLOW_MOTION_TIMEOUT if slow else 55
+    timeout = SLOW_MOTION_TIMEOUT if slow else MOTION_TIMEOUT
     command = user_command(record, layout, 'measurement', [str(layout.probe), '--frames',
         str(MOTION_WARMUP + MOTION_SAMPLES), '--timeout', str(timeout)], runtime_seconds=180 if slow else 60)
     outcome = {'status': 'failed', 'scenario': label + '-motion'}
     try:
-        result = host.run(command, check=False, timeout=185 if slow else 65)
+        result = host.run(command, check=False, timeout=185 if slow else MOTION_RUN_TIMEOUT)
         prefix.with_suffix('.jsonl').write_text(result.stdout)
         prefix.with_suffix('.stderr').write_text(result.stderr)
         if result.returncode:
@@ -225,41 +255,50 @@ def paired_metrics(control, loaded):
 
 def run_contention(host,record,directory,target,layout,kind,measure,control,health,progress):
     prefix=directory/f'{target}-contention-{kind}'
-    command=([str(layout.helper.parent/'vela-bench-cpuload'),'--json','--until-stdin-eof'] if kind=='cpu' else
-             [str(layout.helper.parent/'vela-slowgpu'),'--contention','--json','--until-stdin-eof'])
+    command = [str(layout.helper.parent / 'vela-bench-cpuload')] if kind == 'cpu' else [
+        str(layout.helper.parent / 'vela-slowgpu'), '--contention'
+    ]
+    command += ['--json', '--until-stdin-eof', '--timeout', str(CONTENTION_TIMEOUT + 10)]
     process=None
     lines=None
-    with prefix.with_suffix('.stderr').open('wb') as errors,ThreadPoolExecutor(max_workers=1) as pool:
+    with prefix.with_suffix('.stderr').open('wb') as errors:
         try:
-            if progress:
-                progress(kind+'-contention-start')
-            health()
-            process=host.spawn(user_command(record,layout,'producer',command,runtime_seconds=120),errors)
-            lines=Lines(process)
-            deadline=time.monotonic()+105
-            lines.next(deadline)
-            while not contention.ready(lines.records,kind,record['uid']):
-                lines.next(deadline)
-            def drain():
-                while lines.next(deadline).get('event')!=kind+'-load-summary':
-                    pass
-            future=pool.submit(drain)
-            try:
-                sample=measure(kind+'-')
-            finally:
-                process.stdin.close()
-                process.stdin=None
-            future.result(timeout=8)
-            if process.wait(timeout=5):
-                raise BenchError('Contention helper failed')
-            window=[sample['input']['window_monotonic_ns'][0],sample['motion']['window_monotonic_ns'][1]]
-            sample['contention']=contention.metrics(lines.records,kind,window,record['uid'])
-            sample['degradation']=paired_metrics(control,sample)
-            health()
-            return sample
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                try:
+                    if progress:
+                        progress(kind+'-contention-start')
+                    health()
+                    process=host.spawn(user_command(record,layout,'producer',command,runtime_seconds=240),errors)
+                    lines=Lines(process)
+                    ready_deadline = time.monotonic() + CONTENTION_START_TIMEOUT
+                    lines.next(ready_deadline)
+                    while not contention.ready(lines.records,kind,record['uid']):
+                        lines.next(ready_deadline)
+                    deadline = time.monotonic() + CONTENTION_TIMEOUT - CONTENTION_START_TIMEOUT
+                    def drain():
+                        while lines.next(deadline).get('event')!=kind+'-load-summary':
+                            pass
+                    future=pool.submit(drain)
+                    try:
+                        sample=measure(kind+'-')
+                    finally:
+                        process.stdin.close()
+                        process.stdin=None
+                    future.result(timeout=CONTENTION_STOP_TIMEOUT)
+                    if process.wait(timeout=5):
+                        raise BenchError('Contention helper failed')
+                    window=[sample['input']['window_monotonic_ns'][0],sample['motion']['window_monotonic_ns'][1]]
+                    sample['contention']=contention.metrics(lines.records,kind,window,record['uid'])
+                    sample['degradation']=paired_metrics(control,sample)
+                    health()
+                    return sample
+                finally:
+                    try:
+                        stop_instrument(host, record, layout, 'producer')
+                    finally:
+                        stop_process(process)
         finally:
-            stop_instrument(host,record,layout,'producer')
-            stop_process(process)
+            # The executor has joined the reader before taking its final snapshot.
             if lines:
                 prefix.with_suffix('.jsonl').write_text(''.join(json.dumps(row)+'\n' for row in lines.records))
 
@@ -366,7 +405,7 @@ def run_workload(host, record, directory, target, layout, profile, phase, health
 def audit_measurements(directory, target, profile, phase):
     saved = read_json(directory / f'{target}-measurements.json')
     method=saved.get('method')
-    spec={SPEC_V1['version']:SPEC_V1,SPEC_V2['version']:SPEC_V2,VERSION:SPEC}.get(method)
+    spec = SPECS.get(method)
     if not spec or saved.get('status') != 'passed' or saved.get('spec') != spec or saved.get('phase') != phase or saved.get('failures') != []:
         raise BenchError('Measurement workload failed or its specification changed')
     names = ['neutral'] if phase != 'slow-apps' else ['explicit-control', 'explicit', 'implicit-control', 'implicit']
@@ -392,7 +431,7 @@ def audit_measurements(directory, target, profile, phase):
             uid = session.get('session', {}).get('User', '')
             if not isinstance(uid, str) or not uid.isdigit() or int(uid) <= 0:
                 raise BenchError('Missing reserved producer session UID')
-            row['producer'] = producer_metrics(rows, name, window, uid=int(uid))
+            row['producer'] = producer_metrics(rows, name, window, uid=int(uid), method=method)
             row['degradation'] = paired_metrics(actual[name + '-control'], row)
             if name == 'implicit':
                 explicit = actual['explicit']['producer']['device']
@@ -405,7 +444,7 @@ def audit_measurements(directory, target, profile, phase):
             if not isinstance(uid,str) or not uid.isdigit() or int(uid)<=0 or saved.get('contention_uid')!=int(uid):
                 raise BenchError('Contention UID differs from the reserved login session')
             window=[row['input']['window_monotonic_ns'][0],row['motion']['window_monotonic_ns'][1]]
-            row['contention']=contention.metrics(load,name,window,int(uid))
+            row['contention']=contention.metrics(load, name, window, int(uid), verify_progress=method == VERSION)
             row['degradation']=paired_metrics(actual[name+'-control'],row)
             if name=='gpu':
                 gpu=row['contention']['source']

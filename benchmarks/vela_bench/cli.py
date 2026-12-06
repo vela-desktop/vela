@@ -190,10 +190,9 @@ def export_latest_pilot(helper, output):
         raise BenchError("Malformed pilot results payload")
     # Write derived reports as the invoking operator when invoked under sudo so
     # root never mutates or chowns paths inside an operator-writable directory.
-    uid, gid = os.environ.get("SUDO_UID", ""), os.environ.get("SUDO_GID", "")
-    if (os.geteuid() == 0 and uid.isascii() and uid.isdigit() and gid.isascii() and gid.isdigit()
-            and int(uid) > 0 and int(gid) > 0):
-        directory = _export_as_operator(output, data, int(uid), int(gid))
+    operator = _sudo_operator_ids()
+    if operator is not None:
+        directory = _export_as_operator(output, data, *operator)
     else:
         directory = export_report(output, data)
     diagnostics = ("not requested" if not data.get("diagnostics_requested") else

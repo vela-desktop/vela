@@ -136,7 +136,9 @@ def audit_pilot(directory, target, fault=None, *, instruments=True, evidence_fil
             from .model import vela_environment
             flags = vela_environment(plan.get('vela_sync_test', False))
             checks['vela_runtime_profile'] = (plan.get('vela_runtime_environment', {}) == flags
-                and session.get('vela_runtime_environment') == (flags if target == 'vela' else {}))
+                and session.get('vela_runtime_environment', {}) == (flags if target == 'vela' else {}))
+        elif session.get('vela_runtime_environment', {}) != {}:
+            raise BenchError('Session evidence contains undeclared Vela runtime flags')
         profile_policy = plan.get('desktop_profile_policy')
         if profile_policy:
             profile = read_json(directory / evidence_name(f'{target}-desktop-profile.json', evidence_files))

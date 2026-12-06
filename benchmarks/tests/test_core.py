@@ -356,6 +356,27 @@ class CLI(unittest.TestCase):
         ):
             self.assertEqual(_sudo_operator_ids(), (1000, 0))
 
+    def test_pilot_report_uses_operator_even_when_primary_group_is_root(self):
+        from vela_bench.cli import export_latest_pilot
+        data = {"result": "passed"}
+        completed = unittest.mock.Mock(returncode=0, stdout=json.dumps(data))
+        output = Path("/operator/results")
+        with (
+            contextlib.redirect_stdout(io.StringIO()),
+            patch("vela_bench.cli.os.geteuid", return_value=0),
+            patch.dict("os.environ", {"SUDO_UID": "1000", "SUDO_GID": "0"}),
+            patch("vela_bench.cli.subprocess.run", return_value=completed),
+            patch("vela_bench.cli.export_report") as root_export,
+            patch("vela_bench.cli._export_as_operator", return_value=output) as user_export,
+        ):
+            export_latest_pilot(Path("/launcher"), output)
+            user_export.assert_called_once_with(output, data, 1000, 0)
+            root_export.assert_not_called()
+            with patch.dict("os.environ", {"SUDO_GID": "invalid"}):
+                with self.assertRaisesRegex(BenchError, "Invalid sudo operator group"):
+                    export_latest_pilot(Path("/launcher"), output)
+            root_export.assert_not_called()
+
     def test_missing_explicit_target_is_error(self):
         code, _, error = self.invoke(["plan", "--target", "gnome"])
         self.assertEqual(code, 2)

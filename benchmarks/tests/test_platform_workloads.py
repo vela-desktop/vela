@@ -191,7 +191,7 @@ class P4Planning(unittest.TestCase):
     def test_mixed_p2_p4_schedule_keeps_distinct_immutable_workloads(self):
         plan=execution_selection({'targets':{'vela':{}}},['vela'],case='calibrate',fast=True,seed=0,
             phases=['motion','overhead'],exercise=False)
-        self.assertEqual([b['workload'] for b in plan['blocks']],['p2-neutral-client-v3',VERSION])
+        self.assertEqual([b['workload'] for b in plan['blocks']],['p2-neutral-client-v4',VERSION])
 
 
 class ResourceCampaign(unittest.TestCase):
