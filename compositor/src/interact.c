@@ -25,6 +25,7 @@
 #include <string.h>
 #include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_cursor.h>
+#include <wlr/types/wlr_data_device.h>
 #include <wlr/types/wlr_keyboard.h>
 #include <wlr/types/wlr_layer_shell_v1.h>
 #include <wlr/types/wlr_pointer.h>
@@ -828,6 +829,12 @@ void vela_interact_abandon_press(struct vela_server *server, uint32_t time_msec)
 {
     struct vela_interaction *interaction = server->interaction;
     struct wlr_seat *seat = server->seat;
+    // A drag the press started ends first, through its cancellation (as on
+    // the lock): the releases below would reach its grab and drop. The drag
+    // may be destroyed by that call: don't access it afterwards.
+    if (seat->drag && seat->drag->grab_type == WLR_DRAG_GRAB_KEYBOARD_POINTER) {
+        wlr_seat_pointer_end_grab(seat);
+    }
     // Leave first: the releases below then reach no client, and only the
     // seat forgets the buttons.
     wlr_seat_pointer_clear_focus(seat);

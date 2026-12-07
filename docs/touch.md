@@ -652,7 +652,7 @@ Then what must not break:
 
 | Scenario | Checked |
 |---|---|
-| The touchscreen removed during a drag | no sequence or button left stuck |
+| The touchscreen removed during a drag | no sequence or button left stuck; a drag and drop it started is cancelled, not dropped |
 | The output turned off during a touch | the touch is not moved to another output |
 | The surface destroyed during a hold | the hold ends, nothing points at the old surface |
 | `vela.conf` reloaded with fingers down | the sequences in progress finish with the old values, unless the device's output changed (§5.2) |

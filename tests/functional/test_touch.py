@@ -523,7 +523,8 @@ class Touch(unittest.TestCase):
         self.assertEqual(self.vela.pixels().at(cx, cy), before)
         self.vela.touch("screen", "up", 0)
 
-    def drag_between_windows(self, options):
+    def drag_over_a_target(self, options):
+        """A finger drags from a source window and stays over a drop target."""
         source, source_log = self.pattern("--drag-source", *options, width=300, height=200)
         self.vela.command(f"window {source} snap-left")
         # A touch drag reaches only apps with wl_touch (§5.3): the target
@@ -544,6 +545,10 @@ class Touch(unittest.TestCase):
             self.sleep(0.02)
         self.wait_log(target_log, lambda t: any(line.startswith("vela-pattern: drop-enter") for line in lines(t)),
                       "the offer over the target")
+        return source_log, target_log
+
+    def drag_between_windows(self, options):
+        source_log, target_log = self.drag_over_a_target(options)
         self.vela.touch("screen", "up", 0)
         self.wait_log(target_log, lambda t: "vela-pattern: drop 150.0 120.0" in lines(t), "the drop where the finger lifted")
         self.wait_log(source_log, lambda t: "vela-pattern: drag-finished" in lines(t), "the source told the drop is done")
@@ -553,6 +558,16 @@ class Touch(unittest.TestCase):
 
     def test_drag_and_drop_from_an_emulated_app(self):
         self.drag_between_windows([])
+
+    def test_device_removed_during_an_emulated_drag_and_drop_drops_nothing(self):
+        source_log, target_log = self.drag_over_a_target([])
+        self.vela.touch("screen", "remove")
+        # Cancelled, as on the lock: the offer leaves the target, which never
+        # gets the data (wlroots tells the source nothing more).
+        self.wait_log(target_log, lambda t: "vela-pattern: drop-leave" in lines(t), "the offer gone")
+        self.sleep(0.3)
+        self.assertFalse([line for line in lines(self.log(target_log)) if line.startswith("vela-pattern: drop ")])
+        self.assertNotIn("vela-pattern: drag-finished", lines(self.log(source_log)))
 
     # ----------------------------------------------- Vela's title bar --
 
