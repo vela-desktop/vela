@@ -236,6 +236,7 @@ logic is not duplicated:
 | a mouse button | a touch that needs emulation, the pen tip | ignored until the button is released |
 | a finger (emulated) | mouse motion or a mouse button | ignored: the finger's drag goes on |
 | a finger (emulated) | the pen tip | ignored |
+| a finger (emulated) | a touch on another touchscreen that needs emulation | ignored: its motion, presses, taps and two-finger scrolling (the owner is the sequence, not only "a finger") |
 | the pen tip | a touch that needs emulation | ignored (libinput also mutes it, §5.4) |
 | nothing | mouse, pen or touch | routed normally |
 

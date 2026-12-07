@@ -868,11 +868,17 @@ bool vela_touch_begin_app_grab(struct vela_server *server, struct vela_view *vie
     }
     struct vela_touch_device *device = NULL;
     struct vela_touch_finger *finger = native_finger(touch, point->touch_id, &device);
-    if (!finger || !vela_pointer_owner_motion(&touch->core.owner, VELA_POINTER_SOURCE_FINGER)) {
+    if (!finger) {
         return false;
     }
     uint32_t time_msec = now_msec();
+    // A tap's release still waiting holds the pointer no longer; anything
+    // else holding it (the mouse, the pen, another touchscreen's finger)
+    // keeps the finger the app's.
     vela_touch_core_flush_release(&touch->core, time_msec);
+    if (!vela_touch_sequence_owns_pointer(&touch->core, &device->sequence)) {
+        return false;
+    }
     wlr_cursor_warp_closest(server->cursor, NULL, finger->lx, finger->ly);
     vela_interact_begin(server, view, mode, edges, true);
     if (server->cursor_mode == VELA_CURSOR_PASSTHROUGH) {

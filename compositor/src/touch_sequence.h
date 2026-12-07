@@ -130,6 +130,10 @@ void vela_touch_sequence_take_back(
 void vela_touch_sequence_adopt(struct vela_touch_core *core, struct vela_touch_sequence *sequence,
     struct vela_touch_finger *finger, uint32_t time_msec);
 
+// The emulated pointer is free for `sequence`'s fingers: nothing holds it, or
+// this sequence's finger does. Another touchscreen's finger counts as
+// something else (invariant 3).
+bool vela_touch_sequence_owns_pointer(const struct vela_touch_core *core, const struct vela_touch_sequence *sequence);
 // The finger `id` that is down, or NULL.
 struct vela_touch_finger *vela_touch_sequence_finger(struct vela_touch_sequence *sequence, int32_t id);
 // The ring shows while the press waits for its hold: on Vela's surfaces and

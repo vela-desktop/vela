@@ -615,6 +615,109 @@ TEST(TouchSequence, CancelFinishLetsGoOfTheFingerAndThePenButNotTheMouse)
     EXPECT_EQ(w.core.owner.count, 1);
 }
 
+// ------------------------------------------------------- two touchscreens --
+
+TEST(TouchSequence, SecondTouchscreenCannotTakeOverADrag)
+{
+    World w;
+    w.down(1, 100, 100, 1000);
+    w.move(1, 150, 100, 1010); // the first screen's finger drags
+    w.take();
+    EXPECT_FALSE(vela_touch_sequence_owns_pointer(&w.core, &w.other));
+    w.down(1, 400, 400, 1020, &w.other);
+    w.move(1, 500, 400, 1030, &w.other); // a drag of its own
+    w.up(1, 1040, &w.other);
+    EXPECT_EQ(w.take(), Log {});
+    EXPECT_EQ(w.core.pointer_sequence, &w.screen);
+    w.move(1, 200, 100, 1050);
+    w.up(1, 1060);
+    EXPECT_EQ(w.take(), (Log { "motion finger 200,100", "button finger left up" }));
+    EXPECT_EQ(w.core.owner.count, 0);
+}
+
+TEST(TouchSequence, SecondTouchscreenStartedFirstLosesThePointerToADrag)
+{
+    World w;
+    w.down(1, 400, 400, 1000, &w.other); // waiting for its press
+    w.down(1, 100, 100, 1010);
+    w.move(1, 150, 100, 1020); // the first screen presses first
+    w.take();
+    w.move(1, 500, 400, 1030, &w.other); // its own press: refused
+    EXPECT_TRUE(w.other.pointer_refused);
+    w.up(1, 1040, &w.other);
+    EXPECT_EQ(w.take(), Log {});
+    // A tap lifting meanwhile neither moves nor clicks.
+    w.down(1, 400, 400, 1050, &w.other);
+    w.up(1, 1060, &w.other);
+    EXPECT_EQ(w.take(), Log {});
+    w.up(1, 1070);
+    EXPECT_EQ(w.take(), (Log { "button finger left up" }));
+}
+
+TEST(TouchSequence, SecondTouchscreenTapWhileTheFirstDragsDoesNothing)
+{
+    World w;
+    w.down(1, 400, 400, 1000, &w.other);
+    w.down(1, 100, 100, 1010);
+    w.move(1, 150, 100, 1020);
+    w.take();
+    w.up(1, 1030, &w.other); // a tap, decided at its lift
+    EXPECT_EQ(w.take(), Log {});
+    EXPECT_FALSE(w.core.release_pending);
+    EXPECT_EQ(w.core.pointer_sequence, &w.screen);
+}
+
+TEST(TouchSequence, SecondTouchscreenPairNeitherScrollsNorClicksDuringADrag)
+{
+    World w;
+    w.down(1, 400, 400, 1000, &w.other);
+    w.down(2, 440, 400, 1005, &w.other); // a pair, before anything pressed
+    w.down(1, 100, 100, 1010);
+    w.move(1, 150, 100, 1020);
+    w.take();
+    w.move(1, 400, 300, 1030, &w.other);
+    w.move(2, 440, 300, 1040, &w.other);
+    EXPECT_EQ(w.take(), Log {});
+    // A two-finger tap's right click is refused too.
+    World t;
+    t.down(1, 400, 400, 1000, &t.other);
+    t.down(2, 440, 400, 1005, &t.other);
+    t.down(1, 100, 100, 1010);
+    t.move(1, 150, 100, 1020);
+    t.take();
+    t.up(1, 1030, &t.other);
+    t.up(2, 1040, &t.other);
+    EXPECT_EQ(t.take(), Log {});
+    EXPECT_EQ(t.core.owner.count, 1);
+}
+
+TEST(TouchSequence, PairStopsScrollingWhileTheMouseHoldsThePointer)
+{
+    World w;
+    w.down(1, 100, 200, 1000);
+    w.down(2, 140, 200, 1010);
+    w.move(1, 100, 170, 1020);
+    w.move(2, 140, 170, 1030);
+    w.take();
+    ASSERT_TRUE(vela_pointer_owner_press(&w.core.owner, VELA_POINTER_SOURCE_MOUSE, BTN_LEFT));
+    w.move(1, 100, 100, 1040);
+    w.move(2, 140, 100, 1050);
+    EXPECT_EQ(w.take(), Log {});
+}
+
+TEST(TouchSequence, TapsReleaseFreesThePointerForTheOtherTouchscreen)
+{
+    World w;
+    w.down(1, 100, 100, 1000);
+    w.up(1, 1050); // its release waits for the gap
+    w.take();
+    EXPECT_TRUE(vela_touch_sequence_owns_pointer(&w.core, &w.screen));
+    EXPECT_FALSE(vela_touch_sequence_owns_pointer(&w.core, &w.other));
+    w.down(1, 300, 300, 1060, &w.other);
+    EXPECT_EQ(w.take(), (Log { "button finger left up", "hide", "motion finger 300,300" }));
+    EXPECT_TRUE(vela_touch_sequence_owns_pointer(&w.core, &w.other));
+}
+
 // ----------------------------------------------- moving a window by its app --
 
 TEST(TouchSequence, AdoptedFingerDrivesThePressedPointer)
