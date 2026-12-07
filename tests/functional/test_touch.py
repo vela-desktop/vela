@@ -440,7 +440,9 @@ class Touch(unittest.TestCase):
         self.vela.touch("add", "screen")
         x, y, w, h = self.frame(window)
         self.vela.touch("screen", "down", 0, *self.at(x + 100, y + 100))
-        self.sleep(0.7)
+        # The gesture itself, not a wait: scaled for a slow host it would
+        # pass the hold time and become the right click it checks against.
+        time.sleep(0.7)
         self.vela.touch("screen", "up", 0)
         # 0.7 s is no longer a hold: a tap.
         self.wait_log(log, pattern_clicked(), "a tap")
