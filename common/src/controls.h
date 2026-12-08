@@ -9,6 +9,7 @@
 
 #include "appearance.h"
 #include "backgroundeffects.h"
+#include "navigationbuttons.h"
 
 #include <QQmlEngine>
 
@@ -41,4 +42,14 @@ struct EffectsForeign {
 public:
     inline static BackgroundEffects* instance = nullptr;
     static BackgroundEffects* create(QQmlEngine*, QJSEngine* engine);
+};
+
+struct NavigationForeign {
+    Q_GADGET
+    QML_FOREIGN(vela::navigation::Buttons)
+    QML_NAMED_ELEMENT(Navigation)
+    QML_SINGLETON
+public:
+    inline static vela::navigation::Buttons* instance = nullptr;
+    static vela::navigation::Buttons* create(QQmlEngine*, QJSEngine* engine);
 };

@@ -104,10 +104,12 @@ Window {
     }
 
     // Back and Forward: Alt+arrows, the keyboard's Back/Forward keys and the
-    // mouse's side buttons (common/navigationbuttons.cpp), whatever has the
+    // mouse's side buttons (common/src/navigationbuttons.cpp), whatever has the
     // focus.
-    Shortcut { sequences: [StandardKey.Back]; onActivated: if (root.current) root.current.back() }
-    Shortcut { sequences: [StandardKey.Forward]; onActivated: if (root.current) root.current.forward() }
+    NavigationShortcuts {
+        onBack: if (root.current) root.current.back()
+        onForward: if (root.current) root.current.forward()
+    }
     Shortcut { sequence: "Ctrl+T"; onActivated: root.newTab("home:", "") }
     Shortcut { sequence: "Ctrl+W"; onActivated: root.closeTab(root.currentIndex) }
     Shortcut { sequence: "Ctrl+Tab"; onActivated: root.currentIndex = (root.currentIndex + 1) % root.tabs.length }

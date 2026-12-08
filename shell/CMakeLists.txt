@@ -231,7 +231,6 @@ target_link_libraries(vela-shell PRIVATE vela-notification-parse vela-alloc
     vela-controls # Theme, Button, Style, Effects (common/)
     vela-controlsplugin
     vela-capture
-    vela-app # the mouse's Back and Forward buttons (common/)
     vela-audio # the sound (common/audio, docs/audio.md)
     vela-bluetooth-client # Bluetooth (common/bluetooth, docs/bluetooth.md)
     vela-bluetooth-uiplugin

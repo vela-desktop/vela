@@ -145,6 +145,9 @@ Appearance* install(QQmlEngine& engine, Appearance::Mode mode)
     if (!EffectsForeign::instance) {
         EffectsForeign::instance = new BackgroundEffects(QCoreApplication::instance());
     }
+    if (!NavigationForeign::instance) {
+        NavigationForeign::instance = vela::navigation::Buttons::instance();
+    }
     engine.addImageProvider(QStringLiteral("icon"), new IconProvider);
     const QString dump = qEnvironmentVariable("VELA_ROUNDED_DUMP");
     if (!dump.isEmpty() && qobject_cast<QGuiApplication*>(QCoreApplication::instance())) {
@@ -171,6 +174,15 @@ BackgroundEffects* EffectsForeign::create(QQmlEngine*, QJSEngine* engine)
 {
     if (!instance) {
         instance = new BackgroundEffects(QCoreApplication::instance());
+    }
+    engine->setObjectOwnership(instance, QJSEngine::CppOwnership);
+    return instance;
+}
+
+vela::navigation::Buttons* NavigationForeign::create(QQmlEngine*, QJSEngine* engine)
+{
+    if (!instance) {
+        instance = vela::navigation::Buttons::instance();
     }
     engine->setObjectOwnership(instance, QJSEngine::CppOwnership);
     return instance;

@@ -1,24 +1,13 @@
 # SPDX-FileCopyrightText: 2026 Brando Giuffrida
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-# What every Vela app (shell, Settings, Files, lock screen) gets just by
-# linking vela-app: the mouse's side buttons as the Back and Forward commands
-# (navigationbuttons.cpp). An object library, so its startup function is
-# always linked in. GuiPrivate for one QPA call (the same as the keyboard's
-# Back key takes): after a Qt update the apps must be rebuilt.
-set(QT_NO_PRIVATE_MODULE_WARNING ON)
-find_package(Qt6 6.5 REQUIRED COMPONENTS Gui GuiPrivate)
-
-add_library(vela-app OBJECT navigationbuttons.cpp)
-target_compile_options(vela-app PRIVATE -Wall -Wextra)
-target_link_libraries(vela-app PUBLIC Qt6::Gui PRIVATE Qt6::GuiPrivate)
-
 # Vela.Controls (docs/polkit-agent.md §8): theme, controls and blur shared by
 # Vela's Qt Quick interfaces (the shell, Settings, Files, the polkit dialog).
 #
 # From C++: link vela-controls and vela-controlsplugin,
 # Q_IMPORT_QML_PLUGIN(Vela_ControlsPlugin) and, before loading QML,
 # vela::controls::install(engine, mode).
+set(QT_NO_PRIVATE_MODULE_WARNING ON)
 find_package(Qt6 6.5 REQUIRED COMPONENTS DBus Gui GuiPrivate Qml Quick QuickControls2 Svg)
 
 # Process-local environment defaults and external launches need only Qt Core.
@@ -192,7 +181,8 @@ set(CONTROLS_QML_FILES
     controls/Shadow.qml
     controls/PanelMotion.qml
     controls/Dialog.qml
-    controls/StartIcon.qml)
+    controls/StartIcon.qml
+    controls/NavigationShortcuts.qml)
 foreach(file IN LISTS CONTROLS_QML_FILES)
     get_filename_component(name ${file} NAME)
     set_source_files_properties(${file} PROPERTIES QT_RESOURCE_ALIAS ${name})
@@ -213,6 +203,8 @@ qt_add_qml_module(vela-controls
         ${SHELL_SRC}/backgroundeffects.h
         ${SHELL_SRC}/iconprovider.h
         ${SHELL_SRC}/mica.h
+        src/navigationbuttons.cpp
+        src/navigationbuttons.h
         ${CONTROLS_GENERATED_DIR}/ext-background-effect-v1-client-protocol.h
         ${CONTROLS_GENERATED_DIR}/ext-background-effect-v1-protocol.c)
 
@@ -263,8 +255,17 @@ if(VELA_BUILD_TOOLS)
         set_tests_properties(controls-expressive-${piece} PROPERTIES TIMEOUT 120 ENVIRONMENT "VELA_TEST_THEME=${piece}")
     endforeach()
 
-    # vela-color against Material Color Utilities' own results.
     find_package(Qt6 6.5 REQUIRED COMPONENTS Test)
+    # The mouse's side buttons as Back and Forward requests (navigationbuttons.cpp).
+    qt_add_executable(vela-navigation-buttons-test tests/navigation_buttons_test.cpp
+        src/navigationbuttons.cpp src/navigationbuttons.h)
+    target_include_directories(vela-navigation-buttons-test PRIVATE src)
+    target_compile_options(vela-navigation-buttons-test PRIVATE -Wall -Wextra)
+    target_link_libraries(vela-navigation-buttons-test PRIVATE Qt6::Gui Qt6::Test)
+    add_test(NAME navigation-buttons COMMAND vela-navigation-buttons-test)
+    set_tests_properties(navigation-buttons PROPERTIES TIMEOUT 30)
+
+    # vela-color against Material Color Utilities' own results.
     qt_add_executable(vela-color-test tests/color_test.cpp)
     target_compile_options(vela-color-test PRIVATE -Wall -Wextra)
     target_link_libraries(vela-color-test PRIVATE vela-color Qt6::Test)

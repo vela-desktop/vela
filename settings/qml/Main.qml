@@ -128,7 +128,7 @@ Window {
 
     // The pages visited, for Back and Forward like Windows 11's Settings:
     // Alt+arrows, the keyboard's Back/Forward keys and the mouse's side
-    // buttons (common/navigationbuttons.cpp), whatever has the focus.
+    // buttons (common/src/navigationbuttons.cpp), whatever has the focus.
     property var history: []
     property int historyIndex: -1
     function back() {
@@ -143,8 +143,10 @@ Window {
             navigate(history[historyIndex], true)
         }
     }
-    Shortcut { sequences: [StandardKey.Back]; onActivated: root.back() }
-    Shortcut { sequences: [StandardKey.Forward]; onActivated: root.forward() }
+    NavigationShortcuts {
+        onBack: root.back()
+        onForward: root.forward()
+    }
 
     // The login session requests this page until a valid preference is saved.
     // Opening Settings later, or forwarding to an already-running instance,
