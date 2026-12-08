@@ -127,7 +127,8 @@ void BackgroundEffects::setBlur(QWindow* window, const QVariantList& rects, qrea
 bool BackgroundEffects::eventFilter(QObject* watched, QEvent* event)
 {
     if (event->type() == QEvent::PlatformSurface
-        && static_cast<QPlatformSurfaceEvent*>(event)->surfaceEventType() == QPlatformSurfaceEvent::SurfaceAboutToBeDestroyed) {
+        && static_cast<QPlatformSurfaceEvent*>(event)->surfaceEventType()
+            == QPlatformSurfaceEvent::SurfaceAboutToBeDestroyed) {
         auto* window = qobject_cast<QWindow*>(watched);
         auto entry = m_entries.find(window);
         if (entry != m_entries.end()) {
@@ -140,12 +141,15 @@ bool BackgroundEffects::eventFilter(QObject* watched, QEvent* event)
     if (event->type() == QEvent::PlatformSurface
         && static_cast<QPlatformSurfaceEvent*>(event)->surfaceEventType() == QPlatformSurfaceEvent::SurfaceCreated) {
         // Right after the event: the native window has just been born.
-        QMetaObject::invokeMethod(this, [this, window = QPointer<QWindow>(qobject_cast<QWindow*>(watched))] {
-            if (window && m_entries.contains(window)) {
-                follow(m_entries[window]);
-                apply(m_entries[window]);
-            }
-        }, Qt::QueuedConnection);
+        QMetaObject::invokeMethod(
+            this,
+            [this, window = QPointer<QWindow>(qobject_cast<QWindow*>(watched))] {
+                if (window && m_entries.contains(window)) {
+                    follow(m_entries[window]);
+                    apply(m_entries[window]);
+                }
+            },
+            Qt::QueuedConnection);
     }
     return QObject::eventFilter(watched, event);
 }
@@ -159,8 +163,7 @@ void BackgroundEffects::follow(Entry& entry)
     }
     QWindow* window = entry.window;
     const bool ok = vela::wayland::followSurface(
-        window,
-        this,
+        window, this,
         [this, window] {
             if (m_entries.contains(window)) {
                 apply(m_entries[window]);

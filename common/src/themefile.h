@@ -132,7 +132,8 @@ inline constexpr const char* blurKeys[] = { "blur-saturation", "blur-strength", 
 
 inline bool isBlurKey(const QString& key)
 {
-    return std::any_of(std::begin(blurKeys), std::end(blurKeys), [&key](const char* k) { return key == QLatin1String(k); });
+    return std::any_of(
+        std::begin(blurKeys), std::end(blurKeys), [&key](const char* k) { return key == QLatin1String(k); });
 }
 
 // The compositor's "blur-look <scope> <saturation> <strength> <tint> <glass>"
@@ -168,9 +169,11 @@ inline const QMap<QString, QStringList>& variants()
 {
     static const QMap<QString, QStringList> list {
         { QStringLiteral("taskbar-variant"),
-            { QStringLiteral("default"), QStringLiteral("floating"), QStringLiteral("floating-split"), QStringLiteral("dock") } },
+            { QStringLiteral("default"), QStringLiteral("floating"), QStringLiteral("floating-split"),
+                QStringLiteral("dock") } },
         { QStringLiteral("quicksettings-variant"),
-            { QStringLiteral("default"), QStringLiteral("glass"), QStringLiteral("classic"), QStringLiteral("expressive") } },
+            { QStringLiteral("default"), QStringLiteral("glass"), QStringLiteral("classic"),
+                QStringLiteral("expressive") } },
         // Vela Expressive's Start menu and notification center (Styles.qml).
         { QStringLiteral("startmenu-variant"), { QStringLiteral("default"), QStringLiteral("expressive") } },
         { QStringLiteral("notifications-variant"), { QStringLiteral("default"), QStringLiteral("expressive") } },
@@ -193,7 +196,8 @@ inline bool belongsTo(const QString& key, Layer layer)
     case Taskbar: return isBlurKey(key) || key == QLatin1String("taskbar") || key.startsWith(QLatin1String("taskbar-"));
     case StartMenu: return isBlurKey(key) || key.startsWith(QLatin1String("startmenu-"));
     case Notifications:
-        return isBlurKey(key) || key.startsWith(QLatin1String("notifications-")) || key.startsWith(QLatin1String("quicksettings-"));
+        return isBlurKey(key) || key.startsWith(QLatin1String("notifications-"))
+            || key.startsWith(QLatin1String("quicksettings-"));
     case LayerCount: break;
     }
     return false;
@@ -248,7 +252,8 @@ inline QStringList candidates(const QString& name, Layer layer = Theme)
 // and its taskbar/, startmenu/, notifications/ (they may not exist yet).
 inline QString userDirectory(Layer layer = Theme)
 {
-    return QDir::cleanPath(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + u'/' + subdirectory(layer));
+    return QDir::cleanPath(
+        QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + u'/' + subdirectory(layer));
 }
 
 inline QStringList directories(Layer layer = Theme)
@@ -355,12 +360,8 @@ inline QString describe(const Problem& p)
 {
     QString what;
     switch (p.kind) {
-    case Problem::NotKeyValue:
-        what = QStringLiteral("not a key=value line, skipped");
-        break;
-    case Problem::UnknownToken:
-        what = QStringLiteral("%1 is not a theme token, skipped").arg(p.key);
-        break;
+    case Problem::NotKeyValue: what = QStringLiteral("not a key=value line, skipped"); break;
+    case Problem::UnknownToken: what = QStringLiteral("%1 is not a theme token, skipped").arg(p.key); break;
     case Problem::ExpectsColor:
         what = QStringLiteral("%1 is a color, #RRGGBB or #AARRGGBB, not \"%2\": skipped").arg(p.key, p.value);
         break;
@@ -384,10 +385,14 @@ inline QString describe(const Problem& p)
         what = QStringLiteral("inherits=%1, which inherits back from this theme: the chain stops here").arg(p.value);
         break;
     case Problem::ChainTooLong:
-        what = QStringLiteral("inherits=%1 makes a chain of more than %2 themes: it stops here").arg(p.value).arg(maxChain);
+        what = QStringLiteral("inherits=%1 makes a chain of more than %2 themes: it stops here")
+                   .arg(p.value)
+                   .arg(maxChain);
         break;
     case Problem::UnsupportedSchema:
-        what = QStringLiteral("schema-version=%1, and this Vela reads %2: the file is not used").arg(p.value).arg(schemaVersion);
+        what = QStringLiteral("schema-version=%1, and this Vela reads %2: the file is not used")
+                   .arg(p.value)
+                   .arg(schemaVersion);
         break;
     case Problem::TooLarge:
         what = QStringLiteral("larger than %1 KiB: the file is not used").arg(maxFileSize / 1024);
@@ -419,7 +424,8 @@ struct File {
 inline File read(QIODevice& in, const QString& origin = QString(), Layer layer = Theme)
 {
     File file;
-    const auto problem = [&file, &origin](Problem::Kind kind, int line, const QString& key = {}, const QString& value = {}) {
+    const auto problem = [&file, &origin](
+                             Problem::Kind kind, int line, const QString& key = {}, const QString& value = {}) {
         file.problems.append({ kind, origin, line, key, value });
         qWarning("%s", qPrintable(describe(file.problems.last())));
     };
@@ -576,10 +582,7 @@ struct TaskbarLayout {
 
     // The apps, and Start with them, at the screen's left: the alignment's
     // choice, unless the pill places them.
-    bool appsAtLeft(const QString& alignment) const
-    {
-        return fit ? edge == 2 : alignment == QLatin1String("left");
-    }
+    bool appsAtLeft(const QString& alignment) const { return fit ? edge == 2 : alignment == QLatin1String("left"); }
 };
 
 // The keys it reads: common/CMakeLists.txt makes them theme tokens, as it does
@@ -764,8 +767,9 @@ inline QStringList pictures(const QString& directory, const QString& name, bool 
 {
     QStringList urls;
     const QString dir = QStringLiteral("vela/themes/screenshots/") + directory + u'/';
-    const QStringList files = panels ? QStringList { name + QStringLiteral("-qs.png"), name + QStringLiteral("-nc.png") }
-                                     : QStringList { name + QStringLiteral(".png") };
+    const QStringList files = panels
+        ? QStringList { name + QStringLiteral("-qs.png"), name + QStringLiteral("-nc.png") }
+        : QStringList { name + QStringLiteral(".png") };
     for (const QString& file : files) {
         QString path = QStandardPaths::locate(QStandardPaths::GenericConfigLocation, dir + file);
         if (path.isEmpty()) {
