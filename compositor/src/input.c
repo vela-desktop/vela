@@ -937,12 +937,20 @@ void vela_input_keyboard_enter(struct vela_input *input, struct wlr_surface *sur
     }
 }
 
+// Where the icon is: the cursor's place, or the finger's for a touch drag.
+static void drag_icon_place(struct vela_drag_icon *icon)
+{
+    if (!icon->touch) {
+        icon->x = icon->input->server->cursor->x;
+        icon->y = icon->input->server->cursor->y;
+    }
+    vela_node_set_position(&icon->tree->node, icon->x + icon->dx, icon->y + icon->dy);
+}
+
 void vela_input_update_drag_icon(struct vela_input *input)
 {
-    struct vela_drag_icon *icon = input->drag_icon;
-    if (icon) {
-        struct wlr_cursor *cursor = input->server->cursor;
-        vela_node_set_position(&icon->tree->node, cursor->x + icon->dx, cursor->y + icon->dy);
+    if (input->drag_icon) {
+        drag_icon_place(input->drag_icon);
     }
 }
 
@@ -950,7 +958,9 @@ void vela_input_update_drag_icon_at(struct vela_input *input, double lx, double 
 {
     struct vela_drag_icon *icon = input->drag_icon;
     if (icon) {
-        vela_node_set_position(&icon->tree->node, lx + icon->dx, ly + icon->dy);
+        icon->x = lx;
+        icon->y = ly;
+        drag_icon_place(icon);
     }
 }
 
@@ -959,7 +969,7 @@ static void handle_drag_icon_commit(struct wl_listener *listener, void *data)
     struct vela_drag_icon *icon = wl_container_of(listener, icon, commit);
     icon->dx += icon->surface->current.dx;
     icon->dy += icon->surface->current.dy;
-    vela_input_update_drag_icon(icon->input);
+    drag_icon_place(icon);
 }
 
 static void handle_drag_icon_destroy(struct wl_listener *listener, void *data)
@@ -984,10 +994,14 @@ static void handle_start_drag(struct wl_listener *listener, void *data)
     icon->surface = surface;
     icon->tree = vela_tree_create(input->server->layers.drag);
     icon->node = vela_surface_node_create(icon->tree, surface);
+    // A finger's drag starts where the finger is; the cursor may be
+    // elsewhere (docs/touch.md §5.3).
+    icon->touch = drag->grab_type == WLR_DRAG_GRAB_KEYBOARD_TOUCH
+        && vela_touch_point_at(input->touch, drag->touch_id, &icon->x, &icon->y);
     vela_listen(&surface->events.commit, &icon->commit, handle_drag_icon_commit);
     vela_listen(&drag->icon->events.destroy, &icon->destroy, handle_drag_icon_destroy);
     input->drag_icon = icon;
-    vela_input_update_drag_icon(input);
+    drag_icon_place(icon);
 }
 
 // --------------------------------------------------------------- pasting --
@@ -1079,6 +1093,7 @@ struct vela_input *vela_input_create(struct vela_server *server)
     wl_list_init(&input->lid_switches);
     wl_list_init(&input->keyboards);
     input->wheel_factor = 1.0;
+    wl_list_init(&input->app_cursor_destroy.link);
     input->touch = vela_touch_create(server);
     input->three_fingers = VELA_SWIPE_APP;
     input->four_fingers = VELA_SWIPE_DESKTOP;
@@ -1150,6 +1165,7 @@ void vela_input_destroy(struct vela_input *input)
     if (!input) {
         return;
     }
+    vela_unlisten(&input->app_cursor_destroy);
     free(input->custom);
     input->custom = NULL;
     input->custom_count = 0;
@@ -1231,11 +1247,26 @@ void vela_input_set_cursor_name(struct vela_server *server, const char *name)
     }
 }
 
+static void handle_app_cursor_destroy(struct wl_listener *listener, void *data)
+{
+    struct vela_input *input = wl_container_of(listener, input, app_cursor_destroy);
+    (void)data;
+    vela_unlisten(&input->app_cursor_destroy);
+    input->app_cursor = NULL;
+}
+
 void vela_input_set_cursor_surface(struct vela_server *server, struct wlr_surface *surface, int32_t x, int32_t y)
 {
-    server->input->cursor_name = NULL;
-    // While hidden, the app's image is asked for again when the cursor shows
-    // (vela_input_show_cursor()).
+    struct vela_input *input = server->input;
+    input->cursor_name = NULL;
+    // Kept even while hidden: vela_input_show_cursor() shows it again.
+    vela_unlisten(&input->app_cursor_destroy);
+    input->app_cursor = surface;
+    input->app_cursor_x = x;
+    input->app_cursor_y = y;
+    if (surface) {
+        vela_listen(&surface->events.destroy, &input->app_cursor_destroy, handle_app_cursor_destroy);
+    }
     if (!server->input->cursor_hidden) {
         wlr_cursor_set_surface(server->cursor, surface, x, y);
     }
@@ -1260,9 +1291,10 @@ void vela_input_show_cursor(struct vela_input *input)
         wlr_cursor_set_xcursor(server->cursor, server->cursor_manager, input->cursor_name);
         return;
     }
-    // An app's image: the app sets it when the pointer enters its surface.
-    // Only a pointer at rest is sent in again: a held button keeps its
-    // surface, and its image shows at the next enter.
+    // An app's image: the last one it set, at once, also with a button held
+    // (no enter comes then). A pointer at rest is also sent in again, so
+    // that the app under it now sets its own.
+    wlr_cursor_set_surface(server->cursor, input->app_cursor, input->app_cursor_x, input->app_cursor_y);
     if (server->seat->pointer_state.button_count == 0 && !server->seat->drag) {
         wlr_seat_pointer_clear_focus(server->seat);
         vela_interact_motion(server, (uint32_t)(vela_now_ns() / VELA_NS_PER_MS));

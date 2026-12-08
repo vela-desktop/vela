@@ -58,6 +58,10 @@ bool vela_touch_admit_mouse_motion(struct vela_touch *touch);
 bool vela_touch_begin_app_grab(struct vela_server *server, struct vela_view *view, struct wlr_seat_client *client,
     uint32_t serial, int mode, uint32_t edges);
 
+// Where the finger on wl_touch whose seat point is `seat_id` is, in the
+// layout: false if no such finger is down.
+bool vela_touch_point_at(struct vela_touch *touch, int32_t seat_id, double *lx, double *ly);
+
 // The hold ring's frame at `now_ms` (presentation time, ms; §5.6): true
 // while it still grows.
 bool vela_touch_tick(struct vela_touch *touch, double now_ms);

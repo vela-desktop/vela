@@ -505,6 +505,31 @@ static bool hit_node(struct vela_node *node, double lx, double ly, struct vela_h
     return found;
 }
 
+static const struct vela_node *find_surface_node(const struct vela_node *node, const struct wlr_surface *surface)
+{
+    if (node->type == VELA_NODE_SURFACE) {
+        return ((const struct vela_surface_node *)node)->surface == surface ? node : NULL;
+    }
+    if (node->type != VELA_NODE_TREE) {
+        return NULL;
+    }
+    const struct vela_tree *tree = (const struct vela_tree *)node;
+    const struct vela_node *child;
+    wl_list_for_each(child, &tree->children, link)
+    {
+        const struct vela_node *found = find_surface_node(child, surface);
+        if (found) {
+            return found;
+        }
+    }
+    return NULL;
+}
+
+const struct vela_node *vela_scene_surface_node(const struct vela_scene *scene, const struct wlr_surface *surface)
+{
+    return find_surface_node(&scene->root->node, surface);
+}
+
 struct vela_hit vela_scene_at(struct vela_scene *scene, double lx, double ly)
 {
     struct vela_hit hit = { 0 };

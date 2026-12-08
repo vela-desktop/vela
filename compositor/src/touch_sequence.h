@@ -27,9 +27,12 @@ struct vela_touch_finger {
     int32_t seat_id; // unique on the seat: two devices may use the same ids
     double lx, ly; // where it is, in the layout
     // On wl_touch (§5.3). touch.c keeps there its surface's origin in the
-    // layout when it went down, and its density, for later motion.
+    // layout, and its density, for later motion; and, when known, that
+    // origin's offset from its window's node, which may move meanwhile.
     bool native;
     double origin_x, origin_y, density;
+    bool root_known;
+    double root_dx, root_dy;
     // Reaches nobody any more: cancelled, or its sequence taken back. It is
     // still tracked until it lifts.
     bool ignored;

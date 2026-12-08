@@ -468,6 +468,33 @@ static bool test_input_name(const char *name)
     return true;
 }
 
+bool vela_command_parse_test_output_add(const char *arguments, struct vela_test_output_add *out)
+{
+    *out = (struct vela_test_output_add) { 0 };
+    int consumed = 0;
+    if (!arguments || sscanf(arguments, "add %dx%d%n", &out->width, &out->height, &consumed) != 2 || out->width <= 0
+        || out->height <= 0) {
+        return false;
+    }
+    // From where the size ends, not from the first space: "add  1280x720"
+    // has one before it.
+    const char *rest = arguments + consumed;
+    if (*rest == '@') {
+        char *end = NULL;
+        out->hz = strtod(rest + 1, &end);
+        if (end == rest + 1 || !(out->hz > 0.0) || out->hz > 1000.0) {
+            return false;
+        }
+        rest = end;
+    }
+    if (*rest && !isspace((unsigned char)*rest)) {
+        return false; // "add 1280x720x3", "add 1280x720@60Hz"
+    }
+    char extra[2];
+    int fields = sscanf(rest, " %63s %1s", out->name, extra);
+    return fields <= 1; // EOF (-1), nothing, or a name alone
+}
+
 static bool test_input_number(const char *text, double min, double max, double *out)
 {
     char *end = NULL;
@@ -588,7 +615,9 @@ bool vela_command_parse_test_input(const char *arguments, bool pen, struct vela_
         out->verb = VELA_TEST_INPUT_ADD;
         out->internal = count == 3 && strcmp(words[2], "internal") == 0;
         snprintf(out->name, sizeof(out->name), "%s", words[1]);
-        return test_input_name(out->name) && (count == 2 || out->internal);
+        // "add" itself is no name: "test-touch add remove" would create a
+        // device named "remove", and commands for "add" would create one.
+        return test_input_name(out->name) && strcmp(out->name, "add") != 0 && (count == 2 || out->internal);
     }
     if (!test_input_name(words[0])) {
         return false;

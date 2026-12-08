@@ -206,6 +206,8 @@ struct vela_hit {
     struct vela_node *node; // the surface or rectangle hit
 };
 struct vela_hit vela_scene_at(struct vela_scene *scene, double lx, double ly);
+// The node showing `surface` (a root surface: each has one), or NULL.
+const struct vela_node *vela_scene_surface_node(const struct vela_scene *scene, const struct wlr_surface *surface);
 
 struct vela_tree *vela_tree_create(struct vela_tree *parent);
 struct vela_surface_node *vela_surface_node_create(struct vela_tree *parent, struct wlr_surface *surface);

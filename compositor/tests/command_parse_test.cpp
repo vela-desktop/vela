@@ -146,6 +146,44 @@ TEST(CommandParse, TestInputNames)
     EXPECT_FALSE(vela_command_parse_test_input(nullptr, true, &input));
 }
 
+TEST(CommandParse, TestInputAddIsNoName)
+{
+    // "add" itself would make "test-touch add remove" a device named
+    // "remove", and every command for "add" a creation.
+    vela_test_input input;
+    EXPECT_FALSE(vela_command_parse_test_input("add add", false, &input));
+    EXPECT_FALSE(vela_command_parse_test_input("add add internal", true, &input));
+    EXPECT_TRUE(vela_command_parse_test_input("add adder", false, &input));
+    EXPECT_FALSE(vela_command_parse_test_input("add down 0 0.5 0.5", false, &input));
+}
+
+TEST(CommandParse, TestOutputAdd)
+{
+    vela_test_output_add add;
+    ASSERT_TRUE(vela_command_parse_test_output_add("add 1920x1080", &add));
+    EXPECT_EQ(add.width, 1920);
+    EXPECT_EQ(add.height, 1080);
+    EXPECT_EQ(add.hz, 0.0);
+    EXPECT_STREQ(add.name, "");
+    ASSERT_TRUE(vela_command_parse_test_output_add("add 1920x1080@180 eDP-1", &add));
+    EXPECT_EQ(add.hz, 180.0);
+    EXPECT_STREQ(add.name, "eDP-1");
+    // Spaces before the size: the refresh rate is still the size's, not
+    // taken for a name.
+    ASSERT_TRUE(vela_command_parse_test_output_add("add  1280x720@180", &add));
+    EXPECT_EQ(add.width, 1280);
+    EXPECT_EQ(add.hz, 180.0);
+    EXPECT_STREQ(add.name, "");
+    ASSERT_TRUE(vela_command_parse_test_output_add("add 1280x720 eDP-1 ", &add));
+    EXPECT_STREQ(add.name, "eDP-1");
+    for (const char *bad : { "add 0x720", "add 1280x-1", "add 1280", "remove 1280x720", "add 1280x720@",
+             "add 1280x720@0", "add 1280x720@nan", "add 1280x720@5000", "add 1280x720@60Hz", "add 1280x720x3",
+             "add 1280x720 eDP-1 extra" }) {
+        EXPECT_FALSE(vela_command_parse_test_output_add(bad, &add)) << bad;
+    }
+    EXPECT_FALSE(vela_command_parse_test_output_add(nullptr, &add));
+}
+
 TEST(CommandParse, Caffeine)
 {
     vela_command_parsed parsed = parse("caffeine on 90");

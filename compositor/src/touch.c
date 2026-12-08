@@ -422,6 +422,17 @@ static void focus_touched(struct vela_touch *touch, const struct vela_hit *hit)
 
 // ----------------------------------------------------------- native touch --
 
+// Where the window of `surface` (its root's node) is in the layout now.
+static bool root_coords(struct vela_touch *touch, struct wlr_surface *surface, double *lx, double *ly)
+{
+    const struct vela_node *node = vela_scene_surface_node(touch->server->scene, wlr_surface_get_root_surface(surface));
+    if (!node) {
+        return false;
+    }
+    vela_node_coords(node, lx, ly);
+    return true;
+}
+
 static void op_native_down(void *data, struct vela_touch_finger *finger, uint32_t time_msec)
 {
     struct vela_touch *touch = data;
@@ -430,6 +441,13 @@ static void op_native_down(void *data, struct vela_touch_finger *finger, uint32_
     finger->density = vela_surface_density(hit->surface);
     finger->origin_x = finger->lx - hit->sx / finger->density;
     finger->origin_y = finger->ly - hit->sy / finger->density;
+    // The surface's place in its window, to follow the window if it moves
+    // while the finger is down.
+    double root_x = 0.0;
+    double root_y = 0.0;
+    finger->root_known = root_coords(touch, hit->surface, &root_x, &root_y);
+    finger->root_dx = finger->origin_x - root_x;
+    finger->root_dy = finger->origin_y - root_y;
     focus_touched(touch, hit);
     wlr_seat_touch_notify_down(server->seat, hit->surface, time_msec, finger->seat_id, hit->sx, hit->sy);
 }
@@ -455,6 +473,16 @@ static void op_native_motion(void *data, struct vela_touch_finger *finger, uint3
         wlr_seat_touch_notify_motion(seat, time_msec, finger->seat_id, hit.sx, hit.sy);
         vela_input_update_drag_icon_at(server->input, finger->lx, finger->ly);
         return;
+    }
+    // In the touched surface's coordinates as it is now: the mouse, or a
+    // snap, may have moved its window meanwhile (the finger is not moved to
+    // what is under it now).
+    struct wlr_touch_point *point = wlr_seat_touch_get_point(seat, finger->seat_id);
+    double root_x = 0.0;
+    double root_y = 0.0;
+    if (finger->root_known && point->surface && root_coords(touch, point->surface, &root_x, &root_y)) {
+        finger->origin_x = root_x + finger->root_dx;
+        finger->origin_y = root_y + finger->root_dy;
     }
     wlr_seat_touch_notify_motion(seat, time_msec, finger->seat_id, (finger->lx - finger->origin_x) * finger->density,
         (finger->ly - finger->origin_y) * finger->density);
@@ -865,6 +893,18 @@ static struct vela_touch_finger *native_finger(
         }
     }
     return NULL;
+}
+
+bool vela_touch_point_at(struct vela_touch *touch, int32_t seat_id, double *lx, double *ly)
+{
+    struct vela_touch_device *device = NULL;
+    const struct vela_touch_finger *finger = touch ? native_finger(touch, seat_id, &device) : NULL;
+    if (!finger) {
+        return false;
+    }
+    *lx = finger->lx;
+    *ly = finger->ly;
+    return true;
 }
 
 bool vela_touch_begin_app_grab(struct vela_server *server, struct vela_view *view, struct wlr_seat_client *client,

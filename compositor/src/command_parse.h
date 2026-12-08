@@ -202,6 +202,15 @@ struct vela_test_input {
     bool eraser; // tool
 };
 
+// "test-output add WIDTHxHEIGHT[@HZ] [NAME]" (the arguments after
+// "test-output "): HZ 0 for the backend's own, NAME empty for its own.
+struct vela_test_output_add {
+    int width, height;
+    double hz;
+    char name[64];
+};
+bool vela_command_parse_test_output_add(const char *arguments, struct vela_test_output_add *out);
+
 // The arguments after "test-touch " (pen false) or "test-pen " (pen true).
 bool vela_command_parse_test_input(const char *arguments, bool pen, struct vela_test_input *out);
 

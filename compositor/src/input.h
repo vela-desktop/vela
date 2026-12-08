@@ -62,6 +62,10 @@ struct vela_drag_icon {
     struct vela_surface_node *node;
     double dx;
     double dy;
+    // A finger drives the drag (wl_touch): the icon follows it, not the
+    // cursor, from (x, y) in the layout.
+    bool touch;
+    double x, y;
     struct wl_listener commit;
     struct wl_listener destroy;
 };
@@ -146,6 +150,12 @@ struct vela_input {
     // Hidden since the screen or the pen tip was touched (docs/touch.md
     // §5.7): the image chosen meanwhile waits for the cursor to show again.
     bool cursor_hidden;
+    // The focused app's own image (wl_pointer.set_cursor; NULL: it hides the
+    // pointer), kept so that it shows again with a button held, when no new
+    // enter makes the app set it again.
+    struct wlr_surface *app_cursor;
+    int32_t app_cursor_x, app_cursor_y;
+    struct wl_listener app_cursor_destroy;
     struct vela_cursor_config cursor; // the theme and size loaded (cursor_config.h)
 
     struct wl_listener new_input;

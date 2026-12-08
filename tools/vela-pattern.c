@@ -46,12 +46,16 @@
 // events.
 // --log-touch: listens to wl_touch (without it the window takes no touch)
 // and writes "vela-pattern: touch-down ID X Y", "touch-motion ID X Y",
-// "touch-up ID", "touch-cancel" and "touch-frame" (docs/touch.md §10).
+// "touch-up ID", "touch-cancel" and "touch-frame" (docs/touch.md §10);
+// "vela-pattern: touch-ready" once the compositor has its wl_touch, so
+// that a test touches only then.
 // --drag-source: a finger touching the window, or a left press, starts a
 // drag and drop offering text (wl_data_device.start_drag with that serial),
 // and logs "vela-pattern: drag-start", then "drag-target MIME" (or
 // "drag-target none"), "drag-dropped", "drag-finished" or "drag-cancelled".
 // Implies --log-pointer; with --log-touch a finger starts it on wl_touch.
+// --drag-icon: the drag also shows a 16x16 magenta icon under the finger or
+// the pointer (wl_data_device.start_drag's icon). Implies --drag-source.
 // --move-on-touch / --resize-on-touch: a finger touching the window asks the
 // compositor to move it (xdg_toplevel.move), or to resize it from its
 // bottom-right corner (xdg_toplevel.resize), with that touch's serial, as
@@ -142,6 +146,8 @@ static int logTouch;
 static int dragSource;
 static int grabOnTouch; // 1 move, 2 resize from the bottom-right corner
 static int dropTarget;
+static int dragIcon; // --drag-icon
+static int dragging; // one drag at a time: until it is finished or cancelled
 static struct wl_data_device_manager *dataDeviceManager;
 static struct wl_data_device *dataDevice;
 static const char dragMime[] = "text/plain;charset=utf-8";
@@ -157,7 +163,8 @@ static struct wl_surface* pointerSurface; // the one the pointer entered
 static int cursorMode; // --cursor: 1 its own surface, 2 hidden
 static struct wl_surface *cursorSurface;
 
-static void drawCursor(void)
+// A 16x16 surface of one color (ARGB), committed.
+static void drawSquare(struct wl_surface *target, uint32_t color)
 {
     enum { SIDE = 16 };
     const size_t size = (size_t)SIDE * SIDE * 4;
@@ -172,17 +179,22 @@ static void drawCursor(void)
         exit(1);
     }
     for (int i = 0; i < SIDE * SIDE; ++i) {
-        pixels[i] = 0xff00ff00u;
+        pixels[i] = color;
     }
     munmap(pixels, size);
     struct wl_shm_pool *pool = wl_shm_create_pool(shm, fd, (int32_t)size);
     struct wl_buffer *buffer = wl_shm_pool_create_buffer(pool, 0, SIDE, SIDE, SIDE * 4, WL_SHM_FORMAT_ARGB8888);
     wl_shm_pool_destroy(pool);
     close(fd);
+    wl_surface_attach(target, buffer, 0, 0);
+    wl_surface_damage_buffer(target, 0, 0, SIDE, SIDE);
+    wl_surface_commit(target);
+}
+
+static void drawCursor(void)
+{
     cursorSurface = wl_compositor_create_surface(compositor);
-    wl_surface_attach(cursorSurface, buffer, 0, 0);
-    wl_surface_damage_buffer(cursorSurface, 0, 0, SIDE, SIDE);
-    wl_surface_commit(cursorSurface);
+    drawSquare(cursorSurface, 0xff00ff00u);
 }
 
 static void onLocked(void* data, struct zwp_locked_pointer_v1* locked)
@@ -237,6 +249,7 @@ static void onSourceSend(void *data, struct wl_data_source *source, const char *
 static void onSourceCancelled(void *data, struct wl_data_source *source)
 {
     fprintf(stderr, "vela-pattern: drag-cancelled\n");
+    dragging = 0;
     wl_data_source_destroy(source);
 }
 static void onSourceDropPerformed(void *data, struct wl_data_source *source)
@@ -246,6 +259,7 @@ static void onSourceDropPerformed(void *data, struct wl_data_source *source)
 static void onSourceFinished(void *data, struct wl_data_source *source)
 {
     fprintf(stderr, "vela-pattern: drag-finished\n");
+    dragging = 0;
     wl_data_source_destroy(source);
 }
 static void onSourceAction(void *data, struct wl_data_source *source, uint32_t action)
@@ -264,7 +278,6 @@ static const struct wl_data_source_listener sourceListener = {
 // --drag-source: one drag at a time, from the window.
 static void startDrag(struct wl_surface *origin, uint32_t serial)
 {
-    static int dragging;
     if (!dragSource || !dataDevice || dragging || origin != surface) {
         return;
     }
@@ -273,7 +286,11 @@ static void startDrag(struct wl_surface *origin, uint32_t serial)
     wl_data_source_add_listener(source, &sourceListener, NULL);
     wl_data_source_offer(source, dragMime);
     wl_data_source_set_actions(source, WL_DATA_DEVICE_MANAGER_DND_ACTION_COPY);
-    wl_data_device_start_drag(dataDevice, source, origin, NULL, serial);
+    struct wl_surface *icon = dragIcon ? wl_compositor_create_surface(compositor) : NULL;
+    wl_data_device_start_drag(dataDevice, source, origin, icon, serial);
+    if (icon) {
+        drawSquare(icon, 0xffff00ffu); // its role first, then its buffer
+    }
     fprintf(stderr, "vela-pattern: drag-start\n");
 }
 
@@ -469,14 +486,44 @@ static const struct wl_keyboard_listener keyboardListener = {
     .repeat_info = onRepeatInfo,
 };
 
+static void onTouchReady(void *data, struct wl_callback *callback, uint32_t serial)
+{
+    wl_callback_destroy(callback);
+    fprintf(stderr, "vela-pattern: touch-ready\n");
+}
+
+static const struct wl_callback_listener touchReadyListener = { .done = onTouchReady };
+
 static void onSeatCapabilities(void* data, struct wl_seat* seat, uint32_t capabilities)
 {
     static struct wl_pointer* pointer;
     static struct wl_keyboard *keyboard;
     static struct wl_touch *touch;
+    // A capability that goes away takes its object with it: a new one when
+    // it comes back (the release requests are wl_seat version 3's).
+    const int release = wl_seat_get_version(seat) >= 3;
+    if (touch && !(capabilities & WL_SEAT_CAPABILITY_TOUCH)) {
+        release ? wl_touch_release(touch) : wl_touch_destroy(touch);
+        touch = NULL;
+    }
+    if (pointer && !(capabilities & WL_SEAT_CAPABILITY_POINTER)) {
+        release ? wl_pointer_release(pointer) : wl_pointer_destroy(pointer);
+        pointer = NULL;
+        pointerSurface = NULL;
+        if (lockedPointer) {
+            zwp_locked_pointer_v1_destroy(lockedPointer);
+            lockedPointer = NULL;
+        }
+    }
+    if (keyboard && !(capabilities & WL_SEAT_CAPABILITY_KEYBOARD)) {
+        release ? wl_keyboard_release(keyboard) : wl_keyboard_destroy(keyboard);
+        keyboard = NULL;
+    }
     if (logTouch && (capabilities & WL_SEAT_CAPABILITY_TOUCH) && !touch) {
         touch = wl_seat_get_touch(seat);
         wl_touch_add_listener(touch, &touchListener, NULL);
+        // Answered once the compositor has handled get_touch.
+        wl_callback_add_listener(wl_display_sync(connection), &touchReadyListener, NULL);
     }
     if (logPointer && (capabilities & WL_SEAT_CAPABILITY_POINTER) && !pointer) {
         pointer = wl_seat_get_pointer(seat);
@@ -844,6 +891,8 @@ int main(int argc, char** argv)
             logTouch = 1;
         } else if (!strcmp(argv[arg], "--drag-source")) {
             dragSource = logPointer = 1;
+        } else if (!strcmp(argv[arg], "--drag-icon")) {
+            dragIcon = dragSource = logPointer = 1;
         } else if (!strcmp(argv[arg], "--drop-target")) {
             dropTarget = 1;
         } else if (!strcmp(argv[arg], "--log-keys")) {
