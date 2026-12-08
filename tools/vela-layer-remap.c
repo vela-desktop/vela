@@ -1,0 +1,303 @@
+// SPDX-FileCopyrightText: 2026 Brando Giuffrida
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// vela-layer-remap: a layer surface hidden and shown again, as Qt does,
+// while one of its frames is still held by linux-drm-syncobj-v1 (issue #361,
+// tests/functional/test_layers.py).
+//
+// 1. role A is configured and mapped with a dmabuf;
+// 2. FRAMES more frames, whose acquire point is not available yet: the
+//    compositor holds them (wlr_surface_lock_pending);
+// 3. hidden like QWaylandWindow::setVisible(false): role A destroyed, then a
+//    NULL buffer committed;
+// 4. shown again: a new role B on the same wl_surface, initial commit;
+// 5. the acquire point becomes available, and the held commits apply.
+//
+// Every configure is acked as soon as it arrives, as LayerShellQt does.
+// Role B must be configured only after the point is available, at the size
+// it asks for, and the connection must survive.
+//
+// Usage: vela-layer-remap [--frames N]   (N = 1..4, 1 by default)
+// Exit: 0 passed, 1 protocol error or failed check, 2 setup error, 77 the
+// compositor lacks linux-drm-syncobj-v1 (skip).
+
+#define _GNU_SOURCE
+#include <errno.h>
+#include <fcntl.h>
+#include <gbm.h>
+#include <poll.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <time.h>
+#include <unistd.h>
+#include <wayland-client.h>
+#include <drm_fourcc.h>
+#include <xf86drm.h>
+
+#include "linux-dmabuf-v1-client-protocol.h"
+#include "linux-drm-syncobj-v1-client-protocol.h"
+#include "wlr-layer-shell-unstable-v1-client-protocol.h"
+
+#define SIZE 64
+#define MAX_FRAMES 4
+
+static struct wl_display *display;
+static struct wl_compositor *compositor;
+static struct zwlr_layer_shell_v1 *layerShell;
+static struct zwp_linux_dmabuf_v1 *dmabufManager;
+static struct wp_linux_drm_syncobj_manager_v1 *syncobjManager;
+static dev_t mainDevice;
+static int haveMainDevice;
+
+struct role {
+    const char *name;
+    struct zwlr_layer_surface_v1 *layer;
+    int configures;
+    uint32_t width, height; // of the last configure
+};
+
+static void die(const char *what)
+{
+    fprintf(stderr, "vela-layer-remap: %s: %s\n", what, strerror(errno));
+    exit(2);
+}
+
+static void fail(const char *what)
+{
+    fprintf(stderr, "vela-layer-remap: FAILED: %s\n", what);
+    exit(1);
+}
+
+static void onGlobal(void *data, struct wl_registry *registry, uint32_t name, const char *interface, uint32_t version)
+{
+    if (!strcmp(interface, wl_compositor_interface.name)) {
+        compositor = wl_registry_bind(registry, name, &wl_compositor_interface, 4);
+    } else if (!strcmp(interface, zwlr_layer_shell_v1_interface.name) && version >= 4) {
+        layerShell = wl_registry_bind(registry, name, &zwlr_layer_shell_v1_interface, 4);
+    } else if (!strcmp(interface, zwp_linux_dmabuf_v1_interface.name) && version >= 4) {
+        dmabufManager = wl_registry_bind(registry, name, &zwp_linux_dmabuf_v1_interface, 4);
+    } else if (!strcmp(interface, wp_linux_drm_syncobj_manager_v1_interface.name)) {
+        syncobjManager = wl_registry_bind(registry, name, &wp_linux_drm_syncobj_manager_v1_interface, 1);
+    }
+}
+static void onGlobalRemove(void *data, struct wl_registry *registry, uint32_t name)
+{
+}
+static const struct wl_registry_listener registryListener = { onGlobal, onGlobalRemove };
+
+static void onFeedbackDone(void *data, struct zwp_linux_dmabuf_feedback_v1 *feedback)
+{
+}
+static void onFormatTable(void *data, struct zwp_linux_dmabuf_feedback_v1 *feedback, int32_t fd, uint32_t size)
+{
+    close(fd);
+}
+static void onMainDevice(void *data, struct zwp_linux_dmabuf_feedback_v1 *feedback, struct wl_array *device)
+{
+    if (device->size == sizeof(dev_t)) {
+        memcpy(&mainDevice, device->data, sizeof(dev_t));
+        haveMainDevice = 1;
+    }
+}
+static void onTrancheDone(void *data, struct zwp_linux_dmabuf_feedback_v1 *feedback)
+{
+}
+static void onTrancheDevice(void *data, struct zwp_linux_dmabuf_feedback_v1 *feedback, struct wl_array *device)
+{
+}
+static void onTrancheFormats(void *data, struct zwp_linux_dmabuf_feedback_v1 *feedback, struct wl_array *indices)
+{
+}
+static void onTrancheFlags(void *data, struct zwp_linux_dmabuf_feedback_v1 *feedback, uint32_t flags)
+{
+}
+static const struct zwp_linux_dmabuf_feedback_v1_listener feedbackListener = {
+    onFeedbackDone,
+    onFormatTable,
+    onMainDevice,
+    onTrancheDone,
+    onTrancheDevice,
+    onTrancheFormats,
+    onTrancheFlags,
+};
+
+// LayerShellQt's QWaylandLayerSurface: ack_configure first thing.
+static void onConfigure(
+    void *data, struct zwlr_layer_surface_v1 *layer, uint32_t serial, uint32_t width, uint32_t height)
+{
+    struct role *role = data;
+    zwlr_layer_surface_v1_ack_configure(layer, serial);
+    ++role->configures;
+    role->width = width;
+    role->height = height;
+    fprintf(stderr, "vela-layer-remap: role %s configure %u (%ux%u), acked\n", role->name, serial, width, height);
+}
+static void onClosed(void *data, struct zwlr_layer_surface_v1 *layer)
+{
+}
+static const struct zwlr_layer_surface_v1_listener layerListener = { onConfigure, onClosed };
+
+static void newRole(struct role *role, struct wl_surface *surface, const char *name)
+{
+    *role = (struct role) { .name = name };
+    role->layer = zwlr_layer_shell_v1_get_layer_surface(
+        layerShell, surface, NULL, ZWLR_LAYER_SHELL_V1_LAYER_TOP, "vela-layer-remap");
+    zwlr_layer_surface_v1_add_listener(role->layer, &layerListener, role);
+    zwlr_layer_surface_v1_set_size(role->layer, SIZE, SIZE);
+    zwlr_layer_surface_v1_set_anchor(role->layer, ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM);
+}
+
+// A gray linear dmabuf on the compositor's render node.
+static struct wl_buffer *newBuffer(struct gbm_device *gbm)
+{
+    struct gbm_bo *bo = gbm_bo_create(gbm, SIZE, SIZE, GBM_FORMAT_XRGB8888, GBM_BO_USE_LINEAR);
+    if (!bo) die("gbm_bo_create");
+    uint32_t stride = 0;
+    void *mapping = NULL;
+    void *pixels = gbm_bo_map(bo, 0, 0, SIZE, SIZE, GBM_BO_TRANSFER_WRITE, &stride, &mapping);
+    if (pixels) {
+        memset(pixels, 0x80, (size_t)stride * SIZE);
+        gbm_bo_unmap(bo, mapping);
+    }
+    int fd = gbm_bo_get_fd(bo);
+    if (fd < 0) die("gbm_bo_get_fd");
+    struct zwp_linux_buffer_params_v1 *params = zwp_linux_dmabuf_v1_create_params(dmabufManager);
+    zwp_linux_buffer_params_v1_add(
+        params, fd, 0, 0, gbm_bo_get_stride(bo), DRM_FORMAT_MOD_LINEAR >> 32, DRM_FORMAT_MOD_LINEAR & 0xffffffff);
+    struct wl_buffer *buffer = zwp_linux_buffer_params_v1_create_immed(params, SIZE, SIZE, DRM_FORMAT_XRGB8888, 0);
+    zwp_linux_buffer_params_v1_destroy(params);
+    close(fd);
+    return buffer;
+}
+
+static struct wp_linux_drm_syncobj_timeline_v1 *newTimeline(int drmFd, uint32_t *handle)
+{
+    int fd = -1;
+    if (drmSyncobjCreate(drmFd, 0, handle) || drmSyncobjHandleToFD(drmFd, *handle, &fd)) die("timeline syncobj");
+    struct wp_linux_drm_syncobj_timeline_v1 *timeline =
+        wp_linux_drm_syncobj_manager_v1_import_timeline(syncobjManager, fd);
+    close(fd);
+    return timeline;
+}
+
+static void signalPoint(int drmFd, uint32_t handle, uint64_t point)
+{
+    if (drmSyncobjTimelineSignal(drmFd, &handle, &point, 1)) die("drmSyncobjTimelineSignal");
+}
+
+static void roundtrip(void)
+{
+    if (wl_display_roundtrip(display) >= 0) return;
+    const struct wl_interface *interface = NULL;
+    uint32_t id = 0;
+    int code = wl_display_get_protocol_error(display, &interface, &id);
+    fprintf(
+        stderr, "vela-layer-remap: FAILED: protocol error %d on %s#%u\n", code, interface ? interface->name : "?", id);
+    exit(1);
+}
+
+static void frame(struct wl_surface *surface, struct wp_linux_drm_syncobj_surface_v1 *sync,
+    struct wp_linux_drm_syncobj_timeline_v1 *acquire, struct wp_linux_drm_syncobj_timeline_v1 *release,
+    struct wl_buffer *buffer, uint64_t point)
+{
+    wp_linux_drm_syncobj_surface_v1_set_acquire_point(sync, acquire, (uint32_t)(point >> 32), (uint32_t)point);
+    wp_linux_drm_syncobj_surface_v1_set_release_point(sync, release, (uint32_t)(point >> 32), (uint32_t)point);
+    wl_surface_attach(surface, buffer, 0, 0);
+    wl_surface_damage_buffer(surface, 0, 0, SIZE, SIZE);
+    wl_surface_commit(surface);
+}
+
+int main(int argc, char *argv[])
+{
+    int frames = 1;
+    for (int i = 1; i < argc; ++i) {
+        if (!strcmp(argv[i], "--frames") && i + 1 < argc && atoi(argv[i + 1]) >= 1 && atoi(argv[i + 1]) <= MAX_FRAMES) {
+            frames = atoi(argv[++i]);
+        } else {
+            fprintf(stderr, "usage: vela-layer-remap [--frames 1..%d]\n", MAX_FRAMES);
+            return 2;
+        }
+    }
+
+    display = wl_display_connect(NULL);
+    if (!display) die("no Wayland compositor");
+    wl_registry_add_listener(wl_display_get_registry(display), &registryListener, NULL);
+    roundtrip();
+    if (!compositor || !layerShell || !dmabufManager) {
+        errno = ENOENT;
+        die("missing wl_compositor, wlr-layer-shell v4 or linux-dmabuf v4");
+    }
+    if (!syncobjManager) {
+        fprintf(stderr, "vela-layer-remap: the compositor doesn't offer linux-drm-syncobj-v1\n");
+        return 77;
+    }
+    struct zwp_linux_dmabuf_feedback_v1 *feedback = zwp_linux_dmabuf_v1_get_default_feedback(dmabufManager);
+    zwp_linux_dmabuf_feedback_v1_add_listener(feedback, &feedbackListener, NULL);
+    roundtrip();
+    zwp_linux_dmabuf_feedback_v1_destroy(feedback);
+    drmDevice *device = NULL;
+    if (!haveMainDevice || drmGetDeviceFromDevId(mainDevice, 0, &device)
+        || !(device->available_nodes & (1 << DRM_NODE_RENDER))) {
+        errno = ENODEV;
+        die("the compositor's render node wasn't found");
+    }
+    int drmFd = open(device->nodes[DRM_NODE_RENDER], O_RDWR | O_CLOEXEC);
+    drmFreeDevice(&device);
+    if (drmFd < 0) die("opening the render node");
+    struct gbm_device *gbm = gbm_create_device(drmFd);
+    if (!gbm) die("gbm_create_device");
+
+    uint32_t acquireHandle, releaseHandle;
+    struct wp_linux_drm_syncobj_timeline_v1 *acquire = newTimeline(drmFd, &acquireHandle);
+    struct wp_linux_drm_syncobj_timeline_v1 *release = newTimeline(drmFd, &releaseHandle);
+    struct wl_buffer *buffers[MAX_FRAMES + 1];
+    for (int i = 0; i <= frames; ++i) {
+        buffers[i] = newBuffer(gbm);
+    }
+    struct wl_surface *surface = wl_compositor_create_surface(compositor);
+    struct wp_linux_drm_syncobj_surface_v1 *sync = wp_linux_drm_syncobj_manager_v1_get_surface(syncobjManager, surface);
+
+    // 1. Role A, mapped with an acquire point already signaled.
+    struct role a, b;
+    newRole(&a, surface, "A");
+    wl_surface_commit(surface);
+    roundtrip();
+    if (a.configures == 0) fail("role A was never configured");
+    signalPoint(drmFd, acquireHandle, 1);
+    frame(surface, sync, acquire, release, buffers[0], 1);
+    roundtrip();
+
+    // 2. Frames whose acquire points are not available yet.
+    for (int i = 1; i <= frames; ++i) {
+        frame(surface, sync, acquire, release, buffers[i], 1 + (uint64_t)i);
+    }
+    // 3. Hidden: the role first, then a NULL buffer.
+    zwlr_layer_surface_v1_destroy(a.layer);
+    wl_surface_attach(surface, NULL, 0, 0);
+    wl_surface_commit(surface);
+    // 4. Shown again on the same wl_surface.
+    newRole(&b, surface, "B");
+    wl_surface_commit(surface);
+    roundtrip();
+    if (b.configures != 0) {
+        fail("role B was configured while the frames were held: nothing to test (were they held?)");
+    }
+
+    // 5. The GPU work is submitted: the held commits apply (signaling the
+    // last point makes all the earlier ones available too).
+    signalPoint(drmFd, acquireHandle, 1 + (uint64_t)frames);
+    struct timespec start, now;
+    clock_gettime(CLOCK_MONOTONIC, &start);
+    do {
+        roundtrip();
+        struct pollfd idle = { -1, 0, 0 };
+        poll(&idle, 0, 20);
+        clock_gettime(CLOCK_MONOTONIC, &now);
+    } while (now.tv_sec - start.tv_sec < 1);
+    if (b.configures == 0) fail("role B was never configured");
+    if (b.width != SIZE || b.height != SIZE) fail("role B's last configure isn't the size it asked for");
+    fprintf(stderr, "vela-layer-remap: passed (%d held frames, %d configures for B)\n", frames, b.configures);
+    return 0;
+}
