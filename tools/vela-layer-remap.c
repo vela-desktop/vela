@@ -23,9 +23,11 @@
 // its own in the top layer covers where role B appears: role B's frame is
 // visible, and gets its callback, only above it.
 //
+// Every wait for the compositor, roundtrips included, ends after 3 s.
+//
 // Usage: vela-layer-remap [--frames N] [--raise]   (N = 1..4, 1 by default)
-// Exit: 0 passed, 1 protocol error, lost connection or failed check, 2 setup
-// error, 77 the compositor lacks linux-drm-syncobj-v1 (skip).
+// Exit: 0 passed, 1 protocol error, lost connection, no answer or failed
+// check, 2 setup error, 77 the compositor lacks linux-drm-syncobj-v1 (skip).
 
 #define _GNU_SOURCE
 #include <errno.h>
@@ -147,13 +149,13 @@ static void onClosed(void *data, struct zwlr_layer_surface_v1 *layer)
 }
 static const struct zwlr_layer_surface_v1_listener layerListener = { onConfigure, onClosed };
 
-static void onFrameDone(void *data, struct wl_callback *callback, uint32_t time)
+static void onCallbackDone(void *data, struct wl_callback *callback, uint32_t time)
 {
     bool *done = data;
     *done = true;
     wl_callback_destroy(callback);
 }
-static const struct wl_callback_listener frameListener = { .done = onFrameDone };
+static const struct wl_callback_listener callbackListener = { .done = onCallbackDone };
 
 static void newRole(struct role *role, struct wl_surface *surface, const char *name, uint32_t layer)
 {
@@ -219,11 +221,6 @@ static void displayFailed(void)
     exit(1);
 }
 
-static void roundtrip(void)
-{
-    if (wl_display_roundtrip(display) < 0) displayFailed();
-}
-
 static int64_t monotonicMs(void)
 {
     struct timespec now;
@@ -256,6 +253,16 @@ static void waitForEvent(const bool *received, const char *failure)
         }
         if (wl_display_read_events(display) < 0 || wl_display_dispatch_pending(display) < 0) displayFailed();
     }
+}
+
+// wl_display_roundtrip(), bounded like every other wait.
+static void roundtrip(void)
+{
+    bool done = false;
+    struct wl_callback *callback = wl_display_sync(display);
+    if (!callback) die("wl_display_sync");
+    if (wl_callback_add_listener(callback, &callbackListener, &done) < 0) die("wl_callback_add_listener");
+    waitForEvent(&done, "the compositor stopped answering");
 }
 
 static void frame(struct wl_surface *surface, struct wp_linux_drm_syncobj_surface_v1 *sync,
@@ -329,7 +336,8 @@ int main(int argc, char *argv[])
         bool coverShown = false;
         struct wl_callback *coverCallback = wl_surface_frame(coverSurface);
         if (!coverCallback) die("wl_surface_frame");
-        if (wl_callback_add_listener(coverCallback, &frameListener, &coverShown) < 0) die("wl_callback_add_listener");
+        if (wl_callback_add_listener(coverCallback, &callbackListener, &coverShown) < 0)
+            die("wl_callback_add_listener");
         wl_surface_attach(coverSurface, newBuffer(gbm, 4 * SIZE, 2 * SIZE), 0, 0);
         wl_surface_damage_buffer(coverSurface, 0, 0, 4 * SIZE, 2 * SIZE);
         wl_surface_commit(coverSurface);
@@ -375,7 +383,7 @@ int main(int argc, char *argv[])
     bool frameDone = false;
     struct wl_callback *callback = wl_surface_frame(surface);
     if (!callback) die("wl_surface_frame");
-    if (wl_callback_add_listener(callback, &frameListener, &frameDone) < 0) die("wl_callback_add_listener");
+    if (wl_callback_add_listener(callback, &callbackListener, &frameDone) < 0) die("wl_callback_add_listener");
     uint64_t remapPoint = 2 + (uint64_t)frames;
     signalPoint(drmFd, acquireHandle, remapPoint);
     frame(surface, sync, acquire, release, newBuffer(gbm, SIZE, SIZE), remapPoint);
