@@ -300,7 +300,7 @@ static void waitForEvent(const bool *received, const char *failure)
             if (wl_display_dispatch_pending(display) < 0) displayFailed();
             if (*received) return;
         }
-        if (wl_display_flush(display) < 0 && errno != EAGAIN) {
+        if (wl_display_flush(display) < 0 && errno != EAGAIN && errno != EPIPE) {
             wl_display_cancel_read(display);
             displayFailed();
         }
@@ -399,8 +399,10 @@ int main(int argc, char *argv[])
     struct wp_linux_drm_syncobj_surface_v1 *sync = wp_linux_drm_syncobj_manager_v1_get_surface(syncobjManager, surface);
 
     // With --raise: the opaque cover, in the top layer and on screen first.
+    // Kept in main's scope because cover.layer stays alive for the whole run
+    // and receives configure events on later output rearranges.
+    struct role cover = { 0 };
     if (raiseRole) {
-        struct role cover;
         struct wl_surface *coverSurface = wl_compositor_create_surface(compositor);
         newRole(&cover, coverSurface, "cover", ZWLR_LAYER_SHELL_V1_LAYER_TOP);
         zwlr_layer_surface_v1_set_size(cover.layer, 4 * SIZE, 2 * SIZE);
@@ -450,8 +452,24 @@ int main(int argc, char *argv[])
         fail("role B was configured while the frames were held: nothing to test (were they held?)");
     }
 
-    // 5. The GPU work is submitted: the held commits apply (signaling the
-    // last point makes all the earlier ones available too).
+    // 5. The GPU work is submitted: the held commits apply one frame at a
+    // time. While a later frame is still held, role B must stay unconfigured
+    // even when another surface triggers an output rearrange.
+    for (int i = 1; i < frames; ++i) {
+        signalPoint(drmFd, acquireHandle, 1 + (uint64_t)i);
+        roundtrip();
+        struct role probe;
+        struct wl_surface *probeSurface = wl_compositor_create_surface(compositor);
+        newRole(&probe, probeSurface, "probe", ZWLR_LAYER_SHELL_V1_LAYER_TOP);
+        wl_surface_commit(probeSurface);
+        waitForEvent(&probe.configured, "the probe surface was never configured");
+        zwlr_layer_surface_v1_destroy(probe.layer);
+        wl_surface_destroy(probeSurface);
+        roundtrip();
+        if (b.configured) {
+            fail("role B was configured while a later frame was still held");
+        }
+    }
     signalPoint(drmFd, acquireHandle, 1 + (uint64_t)frames);
     waitForEvent(&b.configured, "role B was never configured");
     if (b.width != SIZE || b.height != SIZE) fail("role B's configure isn't the size it asked for");
