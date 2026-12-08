@@ -74,12 +74,17 @@ files of real devices replayed with `libinput replay`.
    each edge and finger gesture does, in a Touchscreen page. The values in this
    document are defaults (§5.10).
 
-## 3. Where Vela is today
+## 3. Where Vela was before step 1
 
-- **Touchscreens are ignored.** `add_device` in `compositor/src/input.c` handles
-  keyboards and pointers; touch, tablet and switch devices fall into the
-  `default` case. The seat never advertises `WL_SEAT_CAPABILITY_TOUCH`, so no
-  app receives touch and nothing happens when the screen is touched.
+The starting point this document was written against; §11 says what each step
+changes. Since step 1, `add_device` attaches touchscreens and pens to the seat,
+which advertises touch while a touchscreen exists, and a finger gets a wider
+resize band than the mouse (§5.5).
+
+- **Touchscreens were ignored.** `add_device` in `compositor/src/input.c` handles
+  keyboards and pointers; touch, tablet and switch devices fell into the
+  `default` case. The seat never advertised `WL_SEAT_CAPABILITY_TOUCH`, so no
+  app received touch and nothing happened when the screen was touched.
 - **Touchpad gestures exist.** Three- and four-finger swipes open Task View,
   show the desktop, and switch app or virtual desktop (`vela_swipe_action`).
   The actions are reusable; only the recognition is touchpad-specific.
@@ -113,8 +118,9 @@ Every change in §5–§7 follows from these.
 
 1. **One sequence, one owner.** Who receives a touch sequence (an app over
    `wl_touch`, an app over the emulated pointer, or Vela) is decided at touch
-   down and does not change. The only exception is Vela taking it back for a
-   gesture, and only while the app can still be told, so that it never sees
+   down and does not change. The only exceptions are Vela taking it back for a
+   gesture, and an app asking to move or resize its window with the touch
+   (§5.3), and only while the app can still be told, so that it never sees
    half a sequence as if it were complete. A `wl_touch` client gets
    `wl_touch.cancel`, which ends all of that client's touches at once
    (wlroots cancels per client, not per finger): taking back a gesture takes
@@ -208,7 +214,9 @@ touchscreens don't mix their fingers.
 
 **Native touch.** Every finger is its own point, with the implicit grab that
 `wlr_seat` keeps: a finger that leaves the surface keeps talking to it. A touch
-down on a window activates it, like a click.
+down on a window activates it, like a click. If the window moves while the
+finger is down (the mouse dragging it, a snap), the finger's coordinates follow
+the surface where it is now; the finger is never moved to another surface.
 
 **Emulated pointer.** The emulated sequence belongs to the device and lasts
 from its first finger down until its last finger up or cancel. Only the first
@@ -238,12 +246,14 @@ logic is not duplicated:
 | a finger (emulated) | the pen tip | ignored |
 | a finger (emulated) | a touch on another touchscreen that needs emulation | ignored: its motion, presses, taps and two-finger scrolling (the owner is the sequence, not only "a finger") |
 | the pen tip | a touch that needs emulation | ignored (libinput also mutes it, §5.4) |
+| the pen tip | another tablet's pen | ignored: its motion, tip and buttons |
 | nothing | mouse, pen or touch | routed normally |
 
 Native touch is not on this table: it does not use the pointer.
 
 **Drag and drop** started by touch is accepted: `wlr_seat` validates touch
-serials, and the drag icon follows the finger. A drag that a finger started
+serials, and the drag icon follows the finger, from the first moment and
+whatever the mouse does meanwhile. A drag that a finger started
 on a `wl_touch` app offers the drop only to apps that bound `wl_touch`
 themselves: `wlr_seat` gives a touch point's focus to no other client. Every
 toolkit binds it when the seat has touch (Qt, GTK, Chromium, Firefox and
@@ -318,15 +328,20 @@ does it:
   and continues as a left-button drag; moving after it completes changes
   nothing. The left press is delayed until the finger moves or the hold is
   decided, so the app sees either a left click, a drag, or a right click,
-  never a mix. Taps in emulated apps therefore arrive at touch up;
-  `touch-hold=no` brings them back to touch down. A tap decided at touch up
+  never a mix. Taps in emulated apps therefore arrive at touch up. With
+  `touch-hold=no` a finger that stays still gets its press once the wait of
+  §5.3 is over (40 ms), finger still down; one lifted sooner is a tap decided
+  at touch up. Neither sends the press at touch down itself. A tap decided at touch up
   sends the press and the release in separate `wl_pointer.frame` groups,
   16 ms apart as a starting point. A frame groups events, it is not a display
   frame: the gap is what lets games that read the button state at intervals
   see the click.
 - **Two-finger tap = right click**, at once: a second finger put down before
   the first finger's press is decided, and both lifted before the hold time,
-  counted from the first finger down, without moving past the tolerance. The
+  counted from the first finger down, without moving past the tolerance.
+  "Before" is told by the events' times, not by the press timer, which may
+  run late; once the hold is complete, a second finger no longer makes a
+  pair and the lift is still the hold's right click. The
   second finger is not timed against the first: a hand puts two fingers down
   tens of milliseconds apart, more than the wait of §5.3, and with press and
   hold on the app has seen nothing yet. With `touch-hold=no` the press is
@@ -334,7 +349,11 @@ does it:
   it. Press and hold stays too: it needs one hand and no coordination, and it
   is the gesture people find without being told.
 - **Two fingers moving together = scrolling**, sent as continuous axis events,
-  in the touchscreen's natural direction.
+  in the touchscreen's natural direction, where the pointer is. It goes on
+  only while nothing else uses the pointer: the mouse moving or pressing, the
+  pen, or another touchscreen's finger moving it ends the scroll, with its
+  stop sent to what was scrolled before the pointer leaves it; those fingers
+  then scroll nothing more.
 - **No hold for games.** While the surface under the finger holds a pointer
   constraint (`pointer-constraints-v1`, locked or confined), which is almost
   always a game, the left button goes down at touch down: no hold, no wait, no
@@ -402,8 +421,10 @@ system from any of them.
 **The cursor** (step 1) is hidden as soon as the screen or the pen tip is
 touched, since it would sit where the finger already is, and shown again at
 the first motion of a real mouse or touchpad, or when the pen comes into
-proximity or moves while hovering. Native touch does not move the cursor; the
-emulated pointer does.
+proximity or moves while hovering. An app's own cursor image comes back with it,
+also while a mouse button is held, when no new pointer enter makes the app
+set it again. Native touch does not move the cursor; the emulated pointer
+does.
 
 ### 5.8 The shell and Vela's apps without hover
 
@@ -436,7 +457,10 @@ hold on the lock (§5.6).
 ### 5.10 Settings
 
 Everything is in `vela.conf`, read like the other input settings and reloaded
-with them. Step 1 reads the keys; step 2 shows them in two places in
+with them. Step 1 reads `touchscreen`, `touchscreen-output`, `touch-hold`,
+`touch-hold-time`, `touch-double-tap-time` and `touch-tolerance`.
+`touch-indicator` and the edge keys belong to step 2, with what they control:
+until then, setting them has no effect. Step 2 shows them in two places in
 Settings. The pages appear only when a touchscreen is detected, like the
 Touchpad page's "No touchpad". A touchscreen turned off with `touchscreen=no`
 is still detected, so its page stays and it can be turned back on.
@@ -577,8 +601,10 @@ test-pen NAME tool pen|eraser | test-pen NAME pressure P | test-pen NAME tilt X 
 test-pen NAME distance D | test-pen NAME rotation R
 ```
 
-X and Y are in the device's own range, 0 to 1, as hardware reports them; the
-compositor maps them to the output. Each command replies once it has been
+X and Y of `down`, `move` and `in` are in the device's own range, 0 to 1, as
+hardware reports them; the compositor maps them to the output. `tilt X Y`
+takes degrees, -90 to 90. NAME is letters, digits, `-` and `_`, and not `add`
+itself (`test-touch add remove` would otherwise name a device `remove`). Each command replies once it has been
 handled, so a test's events arrive in the order it sends them. Test devices
 have no udev device, so `add` says whether each is built in, and
 `test-output add` gains a name (`eDP-1`, through `wlr_output_set_name`) for an
@@ -590,7 +616,10 @@ tests unplug it.
 
 `vela-pattern --log-touch` binds `wl_touch` and logs what it receives, next to
 its `--log-pointer`; without it, a vela-pattern window does not listen to
-touch and gets the emulated pointer. The scenarios:
+touch and gets the emulated pointer. It logs `touch-ready` once the compositor
+has its `wl_touch` (again after the capability comes back): the tests touch
+only then, since the capability reaches the app on its own socket.
+`--drag-icon` gives its drags a magenta icon. The scenarios:
 
 - a tap and a drag reaching a touch-aware client as `wl_touch`, with several
   fingers;
@@ -610,7 +639,10 @@ touch and gets the emulated pointer. The scenarios:
   window follows the finger, the app gets `wl_touch.cancel` and nothing more
   of the finger, not even a pointer button, a second finger meanwhile reaches
   nobody, and the next touch starts a new grab;
-- the cursor hidden on touch and shown again on mouse motion;
+- the cursor hidden on touch and shown again on mouse motion, an app's own
+  image too while a mouse button is held;
+- a native finger's coordinates following its window when it moves, and a
+  touchscreen removed and added again reaching the app;
 - press and hold sending a right click only at touch up, a two-finger tap
   sending one at once (also with the second finger well after the first),
   and two-finger scrolling;
@@ -627,10 +659,15 @@ touch and gets the emulated pointer. The scenarios:
 - each row of the pointer's owner table (§5.3): a mouse button held while a
   touch lands, the mouse moving or clicking while a finger drags, the pen tip
   during a finger press and the reverse; the owner's drag goes on, and no
-  press appears that nobody made;
+  press appears that nobody made; the mouse moving or pressing ending a
+  two-finger scroll with its stop;
 - a longer hold time and a larger tolerance from `vela.conf` taking effect
   after a reload, and `touch-hold=no`;
-- the pen as a mouse: hover, tip, eraser, barrel buttons;
+- the pen as a mouse: hover, tip, eraser, barrel buttons; its output changing
+  with the tip down leaving no release;
+- drag and drop by touch: the drop where the finger lifts, a second drag
+  from the same app, the icon under the finger whatever the mouse does, and
+  the touchscreen removed over the target dropping nothing;
 - nothing reaching the apps while locked; a tap on the lock screen showing the
   password;
 - locking with a finger down on a native and on an emulated app: the first
@@ -658,6 +695,7 @@ Then what must not break:
 | The surface destroyed during a hold | the hold ends, nothing points at the old surface |
 | `vela.conf` reloaded with fingers down | the sequences in progress finish with the old values, unless the device's output changed (§5.2) |
 | The pen leaving proximity with the tip down | the button is released and the state cleared |
+| The pen's output changing, or the tablet unplugged, with the tip down | left without a release, as a finger's (invariant 4): nothing is clicked or dropped |
 | Two touchscreens at once | fingers, IDs and gestures stay per device |
 
 **On real hardware.** Three sources, each for what the others cannot tell:
