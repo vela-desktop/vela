@@ -80,6 +80,8 @@ bool Buttons::eventFilter(QObject* watched, QEvent* event)
     }
     if (type == QEvent::MouseButtonPress) {
         if (window->isActive()) {
+            m_waiting.clear();
+            m_waitingButton = Qt::NoButton;
             dispatch(window, button);
         } else {
             m_waiting = window;

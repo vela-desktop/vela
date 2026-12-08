@@ -40,6 +40,7 @@ Item {
         when: windowShown
 
         function init() {
+            nav.targetWindow = Qt.binding(() => root.Window.window)
             nav.backEnabled = true
             nav.forwardEnabled = true
             backSpy.count = 0
@@ -56,6 +57,14 @@ Item {
             Navigation.forwardRequested(root.Window.window)
             compare(backSpy.count, 1)
             compare(forwardSpy.count, 1)
+        }
+
+        function test_ignoresNullWindow() {
+            nav.targetWindow = null
+            Navigation.backRequested(null)
+            Navigation.forwardRequested(null)
+            compare(backSpy.count, 0)
+            compare(forwardSpy.count, 0)
         }
 
         // StandardKey.Back and Forward: Alt+arrows and the keyboard's own

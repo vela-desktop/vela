@@ -60,9 +60,9 @@ private slots:
         QDir(qEnvironmentVariable("XDG_DATA_DIRS").section(u':', 0, 0)).removeRecursively();
     }
 
-    // The list comes from Theme.qml and Styles.qml: every key they read, typed
-    // as its property or its reader says, and nothing else; every variant
-    // key has its layouts.
+    // The list comes from Theme.qml and surface-tokens.txt: every key Theme.qml
+    // and Styles.qml read, typed as its property or its reader says, and nothing
+    // else; every variant key has its layouts.
     void tokensAreTheOnesOfThemeAndStylesQml()
     {
         QSet<QString> read;
@@ -75,7 +75,7 @@ private slots:
             }
         }
         // And the taskbar's layout, read by taskbarLayout() for Styles.qml:
-        // common/CMakeLists.txt lists its keys by hand, this keeps them in step.
+        // common/controls/surface-tokens.txt lists its keys by hand, this keeps them in step.
         QFile header(QStringLiteral(THEMEFILE_H));
         QVERIFY(header.open(QIODevice::ReadOnly | QIODevice::Text));
         static const QRegularExpression layoutKey(
@@ -183,7 +183,9 @@ private slots:
                 continue;
             }
             const vela::themes::Token* token = vela::themes::token(it.key());
-            QVERIFY2(token, qPrintable(it.key() + QStringLiteral(" is not in surface-tokens.txt")));
+            if (!token) {
+                QFAIL(qPrintable(it.key() + QStringLiteral(" is not in surface-tokens.txt")));
+            }
             QVERIFY2(token->kind == it.value(),
                 qPrintable(it.key() + QStringLiteral(": surface-tokens.txt gives it another kind than its reader")));
         }

@@ -4,7 +4,7 @@
 
 #pragma once
 
-#include "themetokens.h" // generated from Theme.qml and Styles.qml (common/CMakeLists.txt)
+#include "themetokens.h" // generated from Theme.qml and surface-tokens.txt (common/CMakeLists.txt)
 
 #include <QByteArray>
 #include <QColor>
@@ -585,8 +585,8 @@ struct TaskbarLayout {
     bool appsAtLeft(const QString& alignment) const { return fit ? edge == 2 : alignment == QLatin1String("left"); }
 };
 
-// The keys it reads: common/CMakeLists.txt makes them theme tokens, as it does
-// with the keys Styles.qml reads itself.
+// The keys it reads: declared in common/controls/surface-tokens.txt (checked
+// by shell-themefile) alongside the keys Styles.qml reads itself.
 inline TaskbarLayout taskbarLayout(const QVariantMap& tokens, bool light)
 {
     // Styles.qml's size(): the number rounded as JavaScript's Math.round()

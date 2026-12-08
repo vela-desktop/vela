@@ -40,10 +40,11 @@ or the compositor's frame scheduling.
   brings Lowell137's pill taskbar, Start and quick settings this way).
 - `schema-version=1` and `inherits=<package-name>`; parent lookup within
   the same package family; maximum depth 16; no cycles.
-- Typed registry generated at build time from `Theme.qml` and `Styles.qml`
-  (`common/CMakeLists.txt`), and an explicit allowlist of official variants
-  (`common/src/themefile.h`). Unknown keys, wrong value types, unknown
-  variants and a style's keys for another surface are skipped, with the
+- Typed registry generated at build time from `Theme.qml` and
+  `common/controls/surface-tokens.txt` (`common/CMakeLists.txt`, verified
+  against `Styles.qml` by `shell-themefile`), and an explicit allowlist of
+  official variants (`common/src/themefile.h`). Unknown keys, wrong value types,
+  unknown variants and a style's keys for another surface are skipped, with the
   file, the line and the reason in the log and in Settings.
 - User-provided per-surface styles cannot override unrelated surfaces.
 - Themes as cards with a picture, applied with one click and undone with

@@ -4,10 +4,14 @@
 #include "navigationbuttons.h"
 
 #include <QCoreApplication>
+#include <QList>
 #include <QMouseEvent>
+#include <QPair>
 #include <QSignalSpy>
 #include <QTest>
 #include <QWindow>
+
+#include <memory>
 
 namespace {
 
@@ -16,17 +20,33 @@ QMouseEvent makeMouseEvent(QEvent::Type type, Qt::MouseButton button)
     return QMouseEvent(type, QPointF(10, 10), QPointF(10, 10), button, button, Qt::NoModifier);
 }
 
+class RecordingWindow : public QWindow {
+public:
+    QList<QPair<QEvent::Type, Qt::MouseButton>> mouseEvents;
+
+protected:
+    bool event(QEvent* ev) override
+    {
+        const QEvent::Type type = ev->type();
+        if (type == QEvent::MouseButtonPress || type == QEvent::MouseButtonRelease
+            || type == QEvent::MouseButtonDblClick) {
+            mouseEvents.append({ type, static_cast<QMouseEvent*>(ev)->button() });
+        }
+        return QWindow::event(ev);
+    }
+};
+
 class NavigationButtonsTest : public QObject {
     Q_OBJECT
 
 private slots:
-    void activeWindowDispatchesBackAndForward()
+    void activeWindowDispatchesAndSwallowsSideButtons()
     {
         auto* buttons = vela::navigation::Buttons::instance();
         QSignalSpy backSpy(buttons, &vela::navigation::Buttons::backRequested);
         QSignalSpy forwardSpy(buttons, &vela::navigation::Buttons::forwardRequested);
 
-        QWindow window;
+        RecordingWindow window;
         window.resize(200, 150);
         window.show();
         QVERIFY(QTest::qWaitForWindowActive(&window, 2000));
@@ -39,11 +59,23 @@ private slots:
         QCOMPARE(backSpy.count(), 1);
         QCOMPARE(backSpy.at(0).at(0).value<QWindow*>(), &window);
 
+        // Release and double-click are swallowed too without emitting again.
+        QMouseEvent backRelease = makeMouseEvent(QEvent::MouseButtonRelease, Qt::BackButton);
+        QMouseEvent backDblClick = makeMouseEvent(QEvent::MouseButtonDblClick, Qt::BackButton);
+        QCoreApplication::sendEvent(&window, &backRelease);
+        QCoreApplication::sendEvent(&window, &backDblClick);
+        QCoreApplication::processEvents();
+        QCOMPARE(backSpy.count(), 1);
+
         QMouseEvent fwdPress = makeMouseEvent(QEvent::MouseButtonPress, Qt::ForwardButton);
+        QMouseEvent fwdRelease = makeMouseEvent(QEvent::MouseButtonRelease, Qt::ForwardButton);
         QCoreApplication::sendEvent(&window, &fwdPress);
+        QCoreApplication::sendEvent(&window, &fwdRelease);
         QCoreApplication::processEvents();
         QCOMPARE(forwardSpy.count(), 1);
         QCOMPARE(forwardSpy.at(0).at(0).value<QWindow*>(), &window);
+
+        QVERIFY(window.mouseEvents.isEmpty());
     }
 
     void inactiveWindowWaitsForActivation()
@@ -76,13 +108,61 @@ private slots:
         QCOMPARE(backSpy.at(0).at(0).value<QWindow*>(), &window);
     }
 
+    void activePressClearsStalePendingInactiveWindow()
+    {
+        auto* buttons = vela::navigation::Buttons::instance();
+        QSignalSpy backSpy(buttons, &vela::navigation::Buttons::backRequested);
+        QSignalSpy forwardSpy(buttons, &vela::navigation::Buttons::forwardRequested);
+
+        QWindow active;
+        active.resize(200, 150);
+        active.show();
+        QVERIFY(QTest::qWaitForWindowActive(&active, 2000));
+
+        QWindow inactive;
+        inactive.resize(200, 150);
+        QVERIFY(!inactive.isActive());
+
+        // Arm a pending Back on the inactive window, then press Forward on the active one.
+        QMouseEvent inactiveBack = makeMouseEvent(QEvent::MouseButtonPress, Qt::BackButton);
+        QCoreApplication::sendEvent(&inactive, &inactiveBack);
+        QMouseEvent activeForward = makeMouseEvent(QEvent::MouseButtonPress, Qt::ForwardButton);
+        QCoreApplication::sendEvent(&active, &activeForward);
+        QCoreApplication::processEvents();
+        QCOMPARE(forwardSpy.count(), 1);
+        QCOMPARE(backSpy.count(), 0);
+
+        // Activating the previously inactive window must not replay the stale Back.
+        QEvent activate(QEvent::WindowActivate);
+        QCoreApplication::sendEvent(&inactive, &activate);
+        QCoreApplication::processEvents();
+        QCOMPARE(backSpy.count(), 0);
+    }
+
+    void destroyedWindowDropsQueuedSignal()
+    {
+        auto* buttons = vela::navigation::Buttons::instance();
+        QSignalSpy backSpy(buttons, &vela::navigation::Buttons::backRequested);
+
+        auto window = std::make_unique<QWindow>();
+        window->resize(200, 150);
+        window->show();
+        QVERIFY(QTest::qWaitForWindowActive(window.get(), 2000));
+
+        QMouseEvent backPress = makeMouseEvent(QEvent::MouseButtonPress, Qt::BackButton);
+        QCoreApplication::sendEvent(window.get(), &backPress);
+        window.reset();
+        QCoreApplication::processEvents();
+        QCOMPARE(backSpy.count(), 0);
+    }
+
     void ordinaryMouseButtonsPassThrough()
     {
         auto* buttons = vela::navigation::Buttons::instance();
         QSignalSpy backSpy(buttons, &vela::navigation::Buttons::backRequested);
         QSignalSpy forwardSpy(buttons, &vela::navigation::Buttons::forwardRequested);
 
-        QWindow window;
+        RecordingWindow window;
         window.resize(200, 150);
         window.show();
         QVERIFY(QTest::qWaitForWindowActive(&window, 2000));
@@ -92,6 +172,8 @@ private slots:
         QCoreApplication::processEvents();
         QCOMPARE(backSpy.count(), 0);
         QCOMPARE(forwardSpy.count(), 0);
+        QCOMPARE(window.mouseEvents.size(), 1);
+        QCOMPARE(window.mouseEvents.at(0), qMakePair(QEvent::MouseButtonPress, Qt::LeftButton));
     }
 };
 

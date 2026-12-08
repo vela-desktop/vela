@@ -86,8 +86,6 @@ qt_add_executable(vela-settings
     ${SHELL_SRC}/knownapps.cpp
     ${SHELL_SRC}/knownapps.h
     ${SHELL_SRC}/audioapps.h
-    ${PROJECT_SOURCE_DIR}/common/src/iconprovider.h
-    ${PROJECT_SOURCE_DIR}/common/src/mica.h
     ${SHELL_SRC}/network.cpp
     ${SHELL_SRC}/network.h
     ${SHELL_SRC}/desktopexec.h

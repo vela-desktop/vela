@@ -35,11 +35,11 @@ Item {
     Connections {
         target: Navigation
         function onBackRequested(window) {
-            if (nav.backEnabled && window === nav.targetWindow)
+            if (nav.backEnabled && window && window === nav.targetWindow)
                 nav.back()
         }
         function onForwardRequested(window) {
-            if (nav.forwardEnabled && window === nav.targetWindow)
+            if (nav.forwardEnabled && window && window === nav.targetWindow)
                 nav.forward()
         }
     }

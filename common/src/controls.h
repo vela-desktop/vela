@@ -4,8 +4,8 @@
 #pragma once
 
 // Vela.Controls' C++ singletons: the look (Style: light or dark, accent, Mica,
-// icons) and the compositor's blur (Effects). The app creates them with
-// install(), before loading QML.
+// icons), the compositor's blur (Effects) and side-button navigation
+// (Navigation). The app creates them with install(), before loading QML.
 
 #include "appearance.h"
 #include "backgroundeffects.h"
@@ -50,6 +50,5 @@ struct NavigationForeign {
     QML_NAMED_ELEMENT(Navigation)
     QML_SINGLETON
 public:
-    inline static vela::navigation::Buttons* instance = nullptr;
     static vela::navigation::Buttons* create(QQmlEngine*, QJSEngine* engine);
 };
