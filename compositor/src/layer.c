@@ -17,6 +17,7 @@
 #include <wlr/types/wlr_layer_shell_v1.h>
 #include <wlr/types/wlr_output.h>
 #include <wlr/types/wlr_xdg_shell.h>
+#include <wlr/version.h>
 
 // The scene layer for a surface: the "top" layer with the keyboard goes above
 // fullscreen.
@@ -73,6 +74,11 @@ static void handle_unmap(struct wl_listener *listener, void *data)
 // (wlr_surface_lock_pending: linux-drm-syncobj-v1 waiting for an acquire
 // point). wlroots applies a held commit while it is still the first of
 // surface->cached, and applies a commit directly only when nothing is held.
+// That is wlroots' internal order, not its API: check it again (and run
+// test_layers.HeldCommits) before moving to another wlroots release.
+#if WLR_VERSION_MAJOR != 0 || WLR_VERSION_MINOR != 20
+#error "commits_held_behind() reads wlr_surface.cached as wlroots 0.20 orders it: check it for this release"
+#endif
 static bool commits_held_behind(const struct wlr_surface *surface)
 {
     return !wl_list_empty(&surface->cached) && surface->cached.next->next != &surface->cached;
