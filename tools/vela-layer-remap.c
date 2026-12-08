@@ -15,7 +15,7 @@
 //
 // Every configure is acked as soon as it arrives, as LayerShellQt does.
 // Role B must be configured only after the point is available, at the size
-// it asks for, and the connection must survive.
+// it asks for. Its next frame must become visible on an output.
 //
 // Usage: vela-layer-remap [--frames N]   (N = 1..4, 1 by default)
 // Exit: 0 passed, 1 protocol error or failed check, 2 setup error, 77 the
@@ -26,6 +26,7 @@
 #include <fcntl.h>
 #include <gbm.h>
 #include <poll.h>
+#include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -42,6 +43,7 @@
 
 #define SIZE 64
 #define MAX_FRAMES 4
+#define EVENT_TIMEOUT_MS 3000
 
 static struct wl_display *display;
 static struct wl_compositor *compositor;
@@ -54,7 +56,7 @@ static int haveMainDevice;
 struct role {
     const char *name;
     struct zwlr_layer_surface_v1 *layer;
-    int configures;
+    bool configured;
     uint32_t width, height; // of the last configure
 };
 
@@ -129,7 +131,7 @@ static void onConfigure(
 {
     struct role *role = data;
     zwlr_layer_surface_v1_ack_configure(layer, serial);
-    ++role->configures;
+    role->configured = true;
     role->width = width;
     role->height = height;
     fprintf(stderr, "vela-layer-remap: role %s configure %u (%ux%u), acked\n", role->name, serial, width, height);
@@ -138,6 +140,14 @@ static void onClosed(void *data, struct zwlr_layer_surface_v1 *layer)
 {
 }
 static const struct zwlr_layer_surface_v1_listener layerListener = { onConfigure, onClosed };
+
+static void onFrameDone(void *data, struct wl_callback *callback, uint32_t time)
+{
+    bool *done = data;
+    *done = true;
+    wl_callback_destroy(callback);
+}
+static const struct wl_callback_listener frameListener = { .done = onFrameDone };
 
 static void newRole(struct role *role, struct wl_surface *surface, const char *name)
 {
@@ -198,6 +208,24 @@ static void roundtrip(void)
     exit(1);
 }
 
+static int64_t monotonicMs(void)
+{
+    struct timespec now;
+    if (clock_gettime(CLOCK_MONOTONIC, &now) < 0) die("clock_gettime");
+    return (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
+}
+
+static void waitForEvent(const bool *received, const char *failure)
+{
+    int64_t deadline = monotonicMs() + EVENT_TIMEOUT_MS;
+    do {
+        roundtrip();
+        if (*received) return;
+        poll(NULL, 0, 20);
+    } while (monotonicMs() < deadline);
+    fail(failure);
+}
+
 static void frame(struct wl_surface *surface, struct wp_linux_drm_syncobj_surface_v1 *sync,
     struct wp_linux_drm_syncobj_timeline_v1 *acquire, struct wp_linux_drm_syncobj_timeline_v1 *release,
     struct wl_buffer *buffer, uint64_t point)
@@ -252,10 +280,6 @@ int main(int argc, char *argv[])
     uint32_t acquireHandle, releaseHandle;
     struct wp_linux_drm_syncobj_timeline_v1 *acquire = newTimeline(drmFd, &acquireHandle);
     struct wp_linux_drm_syncobj_timeline_v1 *release = newTimeline(drmFd, &releaseHandle);
-    struct wl_buffer *buffers[MAX_FRAMES + 1];
-    for (int i = 0; i <= frames; ++i) {
-        buffers[i] = newBuffer(gbm);
-    }
     struct wl_surface *surface = wl_compositor_create_surface(compositor);
     struct wp_linux_drm_syncobj_surface_v1 *sync = wp_linux_drm_syncobj_manager_v1_get_surface(syncobjManager, surface);
 
@@ -263,15 +287,14 @@ int main(int argc, char *argv[])
     struct role a, b;
     newRole(&a, surface, "A");
     wl_surface_commit(surface);
-    roundtrip();
-    if (a.configures == 0) fail("role A was never configured");
+    waitForEvent(&a.configured, "role A was never configured");
     signalPoint(drmFd, acquireHandle, 1);
-    frame(surface, sync, acquire, release, buffers[0], 1);
+    frame(surface, sync, acquire, release, newBuffer(gbm), 1);
     roundtrip();
 
     // 2. Frames whose acquire points are not available yet.
     for (int i = 1; i <= frames; ++i) {
-        frame(surface, sync, acquire, release, buffers[i], 1 + (uint64_t)i);
+        frame(surface, sync, acquire, release, newBuffer(gbm), 1 + (uint64_t)i);
     }
     // 3. Hidden: the role first, then a NULL buffer.
     zwlr_layer_surface_v1_destroy(a.layer);
@@ -281,23 +304,27 @@ int main(int argc, char *argv[])
     newRole(&b, surface, "B");
     wl_surface_commit(surface);
     roundtrip();
-    if (b.configures != 0) {
+    if (b.configured) {
         fail("role B was configured while the frames were held: nothing to test (were they held?)");
     }
 
     // 5. The GPU work is submitted: the held commits apply (signaling the
     // last point makes all the earlier ones available too).
     signalPoint(drmFd, acquireHandle, 1 + (uint64_t)frames);
-    struct timespec start, now;
-    clock_gettime(CLOCK_MONOTONIC, &start);
-    do {
-        roundtrip();
-        struct pollfd idle = { -1, 0, 0 };
-        poll(&idle, 0, 20);
-        clock_gettime(CLOCK_MONOTONIC, &now);
-    } while (now.tv_sec - start.tv_sec < 1);
-    if (b.configures == 0) fail("role B was never configured");
-    if (b.width != SIZE || b.height != SIZE) fail("role B's last configure isn't the size it asked for");
-    fprintf(stderr, "vela-layer-remap: passed (%d held frames, %d configures for B)\n", frames, b.configures);
+    waitForEvent(&b.configured, "role B was never configured");
+    if (b.width != SIZE || b.height != SIZE) fail("role B's configure isn't the size it asked for");
+
+    // 6. The configure was acked by onConfigure. Submit a fresh frame for B
+    // and wait for Vela's callback, which it sends for visible surfaces.
+    bool frameDone = false;
+    struct wl_callback *callback = wl_surface_frame(surface);
+    if (!callback) die("wl_surface_frame");
+    if (wl_callback_add_listener(callback, &frameListener, &frameDone) < 0) die("wl_callback_add_listener");
+    uint64_t remapPoint = 2 + (uint64_t)frames;
+    signalPoint(drmFd, acquireHandle, remapPoint);
+    frame(surface, sync, acquire, release, newBuffer(gbm), remapPoint);
+    waitForEvent(&frameDone, "role B's frame never became visible");
+    roundtrip(); // Flush any later configure ack and check for protocol errors.
+    fprintf(stderr, "vela-layer-remap: passed (%d held frames, role B visible)\n", frames);
     return 0;
 }
