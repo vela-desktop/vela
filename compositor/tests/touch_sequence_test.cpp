@@ -46,6 +46,18 @@ struct World {
                     return w->route;
                 },
             .locked = [](void *data) { return static_cast<World *>(data)->locked; },
+            .seat_id_live =
+                [](void *data, int32_t seat_id) {
+                    auto *w = static_cast<World *>(data);
+                    for (vela_touch_sequence *s : { &w->screen, &w->other }) {
+                        for (const auto &f : s->fingers) {
+                            if (f.down && f.seat_id == seat_id) {
+                                return true;
+                            }
+                        }
+                    }
+                    return false;
+                },
             .hide_cursor = [](void *data) { static_cast<World *>(data)->record("hide"); },
             .show_cursor = [](void *data) { static_cast<World *>(data)->record("show"); },
             .native_down =
@@ -307,6 +319,44 @@ TEST(TouchSequence, TwoFingerTapWithFingersApart)
     EXPECT_EQ(w.take(), (Log { "motion finger 100,100", "button finger right down", "arm 16" }));
 }
 
+TEST(TouchSequence, SecondFingerAfterACompleteHoldKeepsTheRightClick)
+{
+    World w;
+    w.down(1, 100, 100, 1000);
+    w.tick(1500); // the ring is complete
+    w.take();
+    w.down(2, 140, 100, 1600);
+    EXPECT_FALSE(w.screen.pair);
+    w.up(2, 1650);
+    w.up(1, 1700);
+    EXPECT_EQ(w.take(), (Log { "motion finger 100,100", "button finger right down", "arm 16" }));
+}
+
+TEST(TouchSequence, LateTimerPairsByTheEventsTime)
+{
+    // Press and hold off: the second finger 60 ms later, its press timer
+    // not run yet, is not put down together with the first.
+    World w;
+    w.core.settings.hold = false;
+    w.down(1, 100, 100, 1000);
+    w.down(2, 140, 100, 1060);
+    EXPECT_FALSE(w.screen.pair);
+    w.take();
+    w.tick(1060);
+    EXPECT_EQ(w.take(), (Log { "motion finger 100,100", "button finger left down" }));
+    // Within the wait it is.
+    World t;
+    t.core.settings.hold = false;
+    t.down(1, 100, 100, 1000);
+    t.down(2, 140, 100, 1030);
+    EXPECT_TRUE(t.screen.pair);
+    // With press and hold, by the hold time.
+    World h;
+    h.down(1, 100, 100, 1000);
+    h.down(2, 140, 100, 1000 + VELA_TOUCH_HOLD_MS);
+    EXPECT_FALSE(h.screen.pair);
+}
+
 TEST(TouchSequence, TwoFingersLiftedAfterTheHoldTimeAreNoTap)
 {
     World w;
@@ -433,8 +483,15 @@ TEST(TouchSequence, SeatIdsAreUniqueAcrossDevicesAndWrap)
     EXPECT_EQ(w.take(), (Log { "hide", "native-down 0", "hide", "native-down 1" }));
     w.core.next_seat_id = INT32_MAX;
     w.down(2, 140, 100, 1010);
+    // Wrapped: 0 and 1 are still down, on either device.
     w.down(3, 180, 100, 1020);
-    EXPECT_EQ(w.take(), (Log { "native-down " + std::to_string(INT32_MAX), "native-down 0" }));
+    EXPECT_EQ(w.take(), (Log { "native-down " + std::to_string(INT32_MAX), "native-down 2" }));
+    // Once its finger lifts, an id is free again.
+    w.up(1, 1030);
+    w.take();
+    w.core.next_seat_id = 0;
+    w.down(4, 220, 100, 1040);
+    EXPECT_EQ(w.take(), (Log { "native-down 0" }));
 }
 
 TEST(TouchSequence, BrokenDevicesAreIgnored)
@@ -569,6 +626,9 @@ TEST(TouchSequence, TakeBackEndsATwoFingerScroll)
     w.move(1, 100, 170, 1020);
     w.take();
     vela_touch_sequence_take_back(&w.core, &w.screen, 1030);
+    // Its stop, as a cancel from the device sends it; then nothing more.
+    EXPECT_EQ(w.take(), (Log { "scroll-stop" }));
+    EXPECT_EQ(w.core.scroll_sequence, nullptr);
     EXPECT_FALSE(w.screen.pair);
     w.move(2, 140, 100, 1040);
     w.up(1, 1050);
@@ -718,6 +778,70 @@ TEST(TouchSequence, TapsReleaseFreesThePointerForTheOtherTouchscreen)
     EXPECT_TRUE(vela_touch_sequence_owns_pointer(&w.core, &w.other));
 }
 
+// ------------------------------------------- a scroll and the other inputs --
+
+// Two fingers scrolling on the first touchscreen.
+static void scrolling(World &w)
+{
+    w.down(1, 100, 200, 1000);
+    w.down(2, 140, 200, 1010);
+    w.move(1, 100, 180, 1020);
+    w.move(2, 140, 180, 1030);
+    w.take();
+    ASSERT_EQ(w.core.scroll_sequence, &w.screen);
+}
+
+TEST(TouchSequence, MouseEndsATwoFingerScroll)
+{
+    World w;
+    scrolling(w);
+    vela_touch_core_end_scroll(&w.core, 1040); // before the mouse moves the pointer
+    EXPECT_EQ(w.take(), (Log { "scroll-stop" }));
+    EXPECT_EQ(w.core.scroll_sequence, nullptr);
+    w.move(1, 100, 100, 1050);
+    w.move(2, 140, 100, 1060);
+    w.up(1, 1070);
+    w.up(2, 1080);
+    EXPECT_EQ(w.take(), Log {});
+    vela_touch_core_end_scroll(&w.core, 1090); // nothing left to end
+    EXPECT_EQ(w.take(), Log {});
+}
+
+TEST(TouchSequence, PenEndsATwoFingerScroll)
+{
+    World w;
+    scrolling(w);
+    vela_touch_pen_move(&w.core, &w.pen, 300, 300, 1040);
+    EXPECT_EQ(w.take(), (Log { "show", "scroll-stop", "motion pen 300,300" }));
+    w.move(1, 100, 100, 1050);
+    EXPECT_EQ(w.take(), Log {});
+}
+
+TEST(TouchSequence, AnotherTouchscreenEndsATwoFingerScroll)
+{
+    World w;
+    scrolling(w);
+    w.down(1, 400, 400, 1040, &w.other);
+    EXPECT_EQ(w.take(), (Log { "hide", "scroll-stop", "motion finger 400,400" }));
+    w.move(1, 100, 100, 1050);
+    EXPECT_EQ(w.take(), Log {});
+}
+
+TEST(TouchSequence, AnotherTouchscreensScrollEndsTheFirst)
+{
+    World w;
+    scrolling(w);
+    w.down(1, 400, 400, 1040, &w.other);
+    w.down(2, 440, 400, 1045, &w.other);
+    w.take(); // the first scroll ended at the first finger's hover
+    w.move(1, 400, 380, 1050, &w.other);
+    EXPECT_EQ(w.take(), (Log { "scroll 0,-10" }));
+    EXPECT_EQ(w.core.scroll_sequence, &w.other);
+    w.up(1, 1060, &w.other);
+    EXPECT_EQ(w.take(), (Log { "scroll-stop" }));
+    EXPECT_EQ(w.core.scroll_sequence, nullptr);
+}
+
 // ----------------------------------------------- moving a window by its app --
 
 TEST(TouchSequence, AdoptedFingerDrivesThePressedPointer)
@@ -786,6 +910,59 @@ TEST(TouchSequence, PenTurnedOffWithTheTouchscreen)
     w.core.settings.enabled = false;
     vela_touch_pen_tip(&w.core, &w.pen, true, 1000);
     vela_touch_pen_button(&w.core, &w.pen, BTN_STYLUS, true, 1010);
+    EXPECT_EQ(w.take(), Log {});
+}
+
+TEST(TouchSequence, PenTurnedOffNeitherShowsNorMoves)
+{
+    World w;
+    w.core.settings.enabled = false;
+    vela_touch_pen_move(&w.core, &w.pen, 300, 300, 1000);
+    EXPECT_EQ(w.take(), Log {});
+}
+
+TEST(TouchSequence, SecondPenCannotReleaseTheFirstsButtons)
+{
+    World w;
+    vela_touch_pen second {};
+    vela_touch_pen_move(&w.core, &w.pen, 100, 100, 1000);
+    vela_touch_pen_tip(&w.core, &w.pen, true, 1010);
+    vela_touch_pen_button(&w.core, &w.pen, BTN_STYLUS, true, 1015);
+    w.take();
+    vela_touch_pen_move(&w.core, &second, 300, 300, 1020);
+    vela_touch_pen_tip(&w.core, &second, true, 1030);
+    vela_touch_pen_button(&w.core, &second, BTN_STYLUS, true, 1035);
+    EXPECT_FALSE(second.tip);
+    EXPECT_EQ(second.buttons[0], 0u);
+    vela_touch_pen_tip(&w.core, &second, false, 1040);
+    vela_touch_pen_button(&w.core, &second, BTN_STYLUS, false, 1045);
+    vela_touch_pen_release_all(&w.core, &second, 1050); // out of proximity
+    EXPECT_EQ(w.take(), Log {});
+    EXPECT_EQ(w.core.owner.count, 2);
+    vela_touch_pen_button(&w.core, &w.pen, BTN_STYLUS, false, 1060);
+    vela_touch_pen_tip(&w.core, &w.pen, false, 1070);
+    EXPECT_EQ(w.take(), (Log { "button pen right up", "button pen left up" }));
+    EXPECT_EQ(w.core.pointer_pen, nullptr);
+    // Now free for the second one.
+    vela_touch_pen_tip(&w.core, &second, true, 1080);
+    EXPECT_EQ(w.take(), (Log { "hide", "button pen left down" }));
+}
+
+TEST(TouchSequence, PenCancelledLeavesWithoutARelease)
+{
+    World w;
+    vela_touch_pen second {};
+    vela_touch_pen_tip(&w.core, &w.pen, true, 1000);
+    w.take();
+    vela_touch_pen_cancel(&w.core, &second, 1005); // holds nothing: changes nothing
+    EXPECT_EQ(w.take(), Log {});
+    EXPECT_EQ(w.core.owner.count, 1);
+    vela_touch_pen_cancel(&w.core, &w.pen, 1010);
+    EXPECT_EQ(w.take(), (Log { "abandon" }));
+    EXPECT_EQ(w.core.owner.count, 0);
+    EXPECT_EQ(w.core.pointer_pen, nullptr);
+    EXPECT_FALSE(w.pen.tip);
+    vela_touch_pen_tip(&w.core, &w.pen, false, 1020); // the tip lifting later
     EXPECT_EQ(w.take(), Log {});
 }
 

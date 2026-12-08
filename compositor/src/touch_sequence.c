@@ -34,11 +34,18 @@ static struct vela_touch_finger *finger_add(
     for (int i = 0; i < VELA_TOUCH_FINGERS; ++i) {
         struct vela_touch_finger *finger = &sequence->fingers[i];
         if (!finger->down) {
+            // The next seat id that no finger still down holds: after
+            // wrapping, a long-held one may have an old id. Few fingers are
+            // down, so few are skipped.
+            int32_t seat_id = core->next_seat_id;
+            for (int tries = 0; tries < 1024 && core->ops.seat_id_live(core->ops.data, seat_id); ++tries) {
+                seat_id = seat_id == INT32_MAX ? 0 : seat_id + 1;
+            }
+            core->next_seat_id = seat_id == INT32_MAX ? 0 : seat_id + 1;
             memset(finger, 0, sizeof(*finger));
             finger->down = true;
             finger->id = id;
-            finger->seat_id = core->next_seat_id;
-            core->next_seat_id = core->next_seat_id == INT32_MAX ? 0 : core->next_seat_id + 1;
+            finger->seat_id = seat_id;
             ++sequence->down;
             return finger;
         }
@@ -55,10 +62,38 @@ bool vela_touch_sequence_owns_pointer(const struct vela_touch_core *core, const 
         || (core->owner.source == VELA_POINTER_SOURCE_FINGER && core->pointer_sequence == sequence);
 }
 
-// The pen's motion moves the pointer to (lx, ly) if the pen may move it now.
-static void pen_motion(struct vela_touch_core *core, double lx, double ly, uint32_t time_msec)
+// The pointer is free for `pen`, or already its own: another tablet's pen
+// counts as something else.
+static bool pen_owns_pointer(const struct vela_touch_core *core, const struct vela_touch_pen *pen)
 {
-    if (vela_pointer_owner_motion(&core->owner, VELA_POINTER_SOURCE_PEN)) {
+    return core->owner.count == 0 || (core->owner.source == VELA_POINTER_SOURCE_PEN && core->pointer_pen == pen);
+}
+
+// A two-finger scroll's stop, and it is over.
+static void scroll_stop(struct vela_touch_core *core, const struct vela_touch_sequence *sequence, uint32_t time_msec)
+{
+    core->ops.scroll(core->ops.data, 0.0, 0.0, time_msec, true);
+    if (core->scroll_sequence == sequence) {
+        core->scroll_sequence = NULL;
+    }
+}
+
+void vela_touch_core_end_scroll(struct vela_touch_core *core, uint32_t time_msec)
+{
+    struct vela_touch_sequence *sequence = core->scroll_sequence;
+    core->scroll_sequence = NULL;
+    // Done for the rest of the pair: its fingers no longer scroll.
+    if (sequence && vela_pair_cancel(&sequence->pair_state)) {
+        scroll_stop(core, sequence, time_msec);
+    }
+}
+
+// The pen moves the pointer to (lx, ly) if it may move it now.
+static void pen_motion(
+    struct vela_touch_core *core, const struct vela_touch_pen *pen, double lx, double ly, uint32_t time_msec)
+{
+    if (pen_owns_pointer(core, pen)) {
+        vela_touch_core_end_scroll(core, time_msec);
         core->ops.pointer_motion(core->ops.data, VELA_POINTER_SOURCE_PEN, lx, ly, time_msec);
     }
 }
@@ -69,6 +104,9 @@ static void finger_motion(
     struct vela_touch_core *core, const struct vela_touch_sequence *sequence, double lx, double ly, uint32_t time_msec)
 {
     if (vela_touch_sequence_owns_pointer(core, sequence)) {
+        if (core->scroll_sequence != sequence) {
+            vela_touch_core_end_scroll(core, time_msec);
+        }
         core->ops.pointer_motion(core->ops.data, VELA_POINTER_SOURCE_FINGER, lx, ly, time_msec);
     }
 }
@@ -196,6 +234,9 @@ bool vela_touch_sequence_deadline(const struct vela_touch_sequence *sequence, ui
 
 static void sequence_end(struct vela_touch_core *core, struct vela_touch_sequence *sequence)
 {
+    if (core->scroll_sequence == sequence) {
+        core->scroll_sequence = NULL;
+    }
     sequence->active = false;
     sequence->pair = false;
     sequence->pointer_refused = false;
@@ -230,10 +271,14 @@ void vela_touch_sequence_take_back(
         finger->ignored = true;
     }
     if (sequence->route == VELA_TOUCH_ROUTE_EMULATED || sequence->route == VELA_TOUCH_ROUTE_VELA) {
-        if (sequence->pair) {
-            vela_pair_cancel(&sequence->pair_state);
+        // A scroll ends with its stop, as on a cancel from the device.
+        if (sequence->pair && vela_pair_cancel(&sequence->pair_state)) {
+            scroll_stop(core, sequence, time_msec);
         }
         vela_touch_press_take_back(&sequence->press);
+    }
+    if (core->scroll_sequence == sequence) {
+        core->scroll_sequence = NULL;
     }
     // Its finger holds the pointer, or a tap's release is waiting: the button
     // is let go without a release.
@@ -316,12 +361,11 @@ void vela_touch_sequence_down(struct vela_touch_core *core, struct vela_touch_se
         }
         return;
     }
-    // The emulated pointer: a second finger before the button went down makes
+    // The emulated pointer: a second finger before anything was decided makes
     // a two-finger tap or scroll (§5.6); any other finger is only tracked.
     const struct vela_touch_finger *first = vela_touch_sequence_finger(sequence, sequence->first_id);
-    const enum vela_touch_press_state state = sequence->press.state;
-    bool before_press = state == VELA_TOUCH_PRESS_PENDING || state == VELA_TOUCH_PRESS_HELD;
-    if (first && sequence->first_down && !sequence->pair && sequence->down == 2 && before_press
+    if (first && sequence->first_down && !sequence->pair && sequence->down == 2
+        && vela_touch_press_pairable(&sequence->press, time_msec, &sequence->settings)
         && !core->ops.locked(core->ops.data)) {
         vela_touch_press_take_back(&sequence->press);
         sequence->pair = true;
@@ -360,6 +404,9 @@ void vela_touch_sequence_motion(struct vela_touch_core *core, struct vela_touch_
         if (vela_pair_move(&sequence->pair_state, index, lx, ly, other ? other->lx : lx, other ? other->ly : ly,
                 &sequence->settings, &dx, &dy)
             && vela_touch_sequence_owns_pointer(core, sequence)) {
+            // Another touchscreen's scroll ended when its finger moved the
+            // pointer here (finger_motion).
+            core->scroll_sequence = sequence;
             core->ops.scroll(core->ops.data, dx, dy, time_msec, false);
         }
         return;
@@ -390,7 +437,7 @@ void vela_touch_sequence_up(
             finger_motion(core, sequence, sequence->press.x, sequence->press.y, time_msec);
             click(core, sequence, BTN_RIGHT, time_msec);
         } else if (scrolling) {
-            core->ops.scroll(core->ops.data, 0.0, 0.0, time_msec, true);
+            scroll_stop(core, sequence, time_msec);
         }
     } else if (!finger->ignored && finger->id == sequence->first_id && sequence->first_down) {
         sequence->first_down = false;
@@ -415,7 +462,7 @@ void vela_touch_sequence_cancel(
         core->ops.native_cancel(core->ops.data, finger);
     } else if (!finger->ignored && sequence->pair) {
         if (vela_pair_cancel(&sequence->pair_state)) {
-            core->ops.scroll(core->ops.data, 0.0, 0.0, time_msec, true);
+            scroll_stop(core, sequence, time_msec);
         }
     } else if (!finger->ignored && finger->id == sequence->first_id && sequence->first_down) {
         sequence->first_down = false;
@@ -452,6 +499,7 @@ void vela_touch_core_cancel_finish(struct vela_touch_core *core, uint32_t time_m
         core->ops.abandon_press(core->ops.data, time_msec);
     }
     core->pointer_sequence = NULL;
+    core->pointer_pen = NULL;
     core->release_pending = false;
     core->ops.disarm_release(core->ops.data);
 }
@@ -470,11 +518,36 @@ static uint32_t pen_button(uint32_t button)
 void vela_touch_pen_move(
     struct vela_touch_core *core, struct vela_touch_pen *pen, double lx, double ly, uint32_t time_msec)
 {
+    if (!core->settings.enabled) {
+        return; // touchscreen=no: the pen neither shows nor moves the cursor
+    }
     // Hovering shows the cursor; with the tip down it stays hidden (§5.7).
-    if (!pen->tip && vela_pointer_owner_motion(&core->owner, VELA_POINTER_SOURCE_PEN)) {
+    if (!pen->tip && pen_owns_pointer(core, pen)) {
         core->ops.show_cursor(core->ops.data);
     }
-    pen_motion(core, lx, ly, time_msec);
+    pen_motion(core, pen, lx, ly, time_msec);
+}
+
+// A pen's button reaching the pointer: `button` down if the pointer is free
+// or already the pen's.
+static bool pen_press(struct vela_touch_core *core, struct vela_touch_pen *pen, uint32_t button, uint32_t time_msec)
+{
+    if (!pen_owns_pointer(core, pen) || !vela_pointer_owner_press(&core->owner, VELA_POINTER_SOURCE_PEN, button)) {
+        return false;
+    }
+    core->pointer_pen = pen;
+    core->ops.pointer_button(core->ops.data, VELA_POINTER_SOURCE_PEN, button, true, time_msec);
+    return true;
+}
+
+static void pen_release(struct vela_touch_core *core, uint32_t button, uint32_t time_msec)
+{
+    if (vela_pointer_owner_release(&core->owner, VELA_POINTER_SOURCE_PEN, button)) {
+        core->ops.pointer_button(core->ops.data, VELA_POINTER_SOURCE_PEN, button, false, time_msec);
+    }
+    if (core->owner.count == 0) {
+        core->pointer_pen = NULL;
+    }
 }
 
 void vela_touch_pen_tip(struct vela_touch_core *core, struct vela_touch_pen *pen, bool down, uint32_t time_msec)
@@ -483,16 +556,13 @@ void vela_touch_pen_tip(struct vela_touch_core *core, struct vela_touch_pen *pen
         return;
     }
     if (down) {
-        if (!pen->tip && vela_pointer_owner_press(&core->owner, VELA_POINTER_SOURCE_PEN, BTN_LEFT)) {
-            pen->tip = true;
+        if (!pen->tip && pen_owns_pointer(core, pen)) {
             core->ops.hide_cursor(core->ops.data);
-            core->ops.pointer_button(core->ops.data, VELA_POINTER_SOURCE_PEN, BTN_LEFT, true, time_msec);
+            pen->tip = pen_press(core, pen, BTN_LEFT, time_msec);
         }
     } else if (pen->tip) {
         pen->tip = false;
-        if (vela_pointer_owner_release(&core->owner, VELA_POINTER_SOURCE_PEN, BTN_LEFT)) {
-            core->ops.pointer_button(core->ops.data, VELA_POINTER_SOURCE_PEN, BTN_LEFT, false, time_msec);
-        }
+        pen_release(core, BTN_LEFT, time_msec);
     }
 }
 
@@ -505,31 +575,37 @@ void vela_touch_pen_button(
     }
     int slot = code == BTN_RIGHT ? 0 : 1;
     if (pressed) {
-        if (!pen->buttons[slot] && core->settings.enabled
-            && vela_pointer_owner_press(&core->owner, VELA_POINTER_SOURCE_PEN, code)) {
+        if (!pen->buttons[slot] && core->settings.enabled && pen_press(core, pen, code, time_msec)) {
             pen->buttons[slot] = code;
-            core->ops.pointer_button(core->ops.data, VELA_POINTER_SOURCE_PEN, code, true, time_msec);
         }
     } else if (pen->buttons[slot]) {
         pen->buttons[slot] = 0;
-        if (vela_pointer_owner_release(&core->owner, VELA_POINTER_SOURCE_PEN, code)) {
-            core->ops.pointer_button(core->ops.data, VELA_POINTER_SOURCE_PEN, code, false, time_msec);
-        }
+        pen_release(core, code, time_msec);
     }
 }
 
 void vela_touch_pen_release_all(struct vela_touch_core *core, struct vela_touch_pen *pen, uint32_t time_msec)
 {
-    if (pen->tip && vela_pointer_owner_release(&core->owner, VELA_POINTER_SOURCE_PEN, BTN_LEFT)) {
-        core->ops.pointer_button(core->ops.data, VELA_POINTER_SOURCE_PEN, BTN_LEFT, false, time_msec);
+    if (pen->tip) {
+        pen_release(core, BTN_LEFT, time_msec);
     }
     pen->tip = false;
     for (int i = 0; i < 2; ++i) {
-        if (pen->buttons[i] && vela_pointer_owner_release(&core->owner, VELA_POINTER_SOURCE_PEN, pen->buttons[i])) {
-            core->ops.pointer_button(core->ops.data, VELA_POINTER_SOURCE_PEN, pen->buttons[i], false, time_msec);
+        if (pen->buttons[i]) {
+            pen_release(core, pen->buttons[i], time_msec);
         }
         pen->buttons[i] = 0;
     }
+}
+
+void vela_touch_pen_cancel(struct vela_touch_core *core, struct vela_touch_pen *pen, uint32_t time_msec)
+{
+    if (core->owner.count > 0 && core->owner.source == VELA_POINTER_SOURCE_PEN && core->pointer_pen == pen) {
+        vela_pointer_owner_reset(&core->owner);
+        core->pointer_pen = NULL;
+        core->ops.abandon_press(core->ops.data, time_msec);
+    }
+    vela_touch_pen_forget(pen);
 }
 
 void vela_touch_pen_forget(struct vela_touch_pen *pen)

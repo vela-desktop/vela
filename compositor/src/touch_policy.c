@@ -236,6 +236,19 @@ enum vela_touch_press_action vela_touch_press_take_back(struct vela_touch_press 
     }
 }
 
+bool vela_touch_press_pairable(
+    const struct vela_touch_press *press, uint32_t now_msec, const struct vela_touch_settings *settings)
+{
+    if (press->state != VELA_TOUCH_PRESS_PENDING) {
+        return false; // the hold is complete, or the button went down
+    }
+    uint32_t waited = elapsed(press->time_msec, now_msec);
+    if (waited > INT32_MAX) {
+        return true; // a time before the press: nothing decided yet
+    }
+    return waited < (settings->hold ? settings->hold_ms : VELA_TOUCH_WAIT_MS);
+}
+
 bool vela_touch_press_finished(const struct vela_touch_press *press)
 {
     return press->state != VELA_TOUCH_PRESS_PENDING && press->state != VELA_TOUCH_PRESS_HELD

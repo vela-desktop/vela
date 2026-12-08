@@ -371,6 +371,25 @@ TEST(EmulatedPress, TakeBackLeavesWithoutARelease)
     EXPECT_EQ(vela_touch_press_move(&press, 100, 100, &s), VELA_TOUCH_PRESS_ACTION_NONE);
 }
 
+TEST(EmulatedPress, PairableUntilDecidedByItsTime)
+{
+    vela_touch_settings s = settings();
+    vela_touch_press press;
+    vela_touch_press_begin(&press, 100, 100, 1000, false);
+    EXPECT_TRUE(vela_touch_press_pairable(&press, 1000 + VELA_TOUCH_HOLD_MS - 1, &s));
+    // The timer late: the time says the hold is complete.
+    EXPECT_FALSE(vela_touch_press_pairable(&press, 1000 + VELA_TOUCH_HOLD_MS, &s));
+    EXPECT_TRUE(vela_touch_press_pairable(&press, 990, &s)); // a time before the press
+    // Without hold: within the short wait only.
+    vela_touch_settings off = settings(false);
+    EXPECT_TRUE(vela_touch_press_pairable(&press, 1000 + VELA_TOUCH_WAIT_MS - 1, &off));
+    EXPECT_FALSE(vela_touch_press_pairable(&press, 1000 + VELA_TOUCH_WAIT_MS, &off));
+    // Once decided, never.
+    vela_touch_press_tick(&press, 1000 + VELA_TOUCH_HOLD_MS, &s);
+    ASSERT_EQ(press.state, VELA_TOUCH_PRESS_HELD);
+    EXPECT_FALSE(vela_touch_press_pairable(&press, 1001, &s));
+}
+
 // ------------------------------------------------- two fingers at once --
 
 TEST(TwoFingers, TapIsARightClick)

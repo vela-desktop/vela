@@ -211,6 +211,21 @@ static void op_scroll(void *data, double dx, double dy, uint32_t time_msec, bool
     wlr_seat_pointer_notify_frame(seat);
 }
 
+static bool op_seat_id_live(void *data, int32_t seat_id)
+{
+    struct vela_touch *touch = data;
+    struct vela_touch_device *device;
+    wl_list_for_each(device, &touch->devices, link)
+    {
+        for (int i = 0; i < VELA_TOUCH_FINGERS; ++i) {
+            if (device->sequence.fingers[i].down && device->sequence.fingers[i].seat_id == seat_id) {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
 static bool op_locked(void *data)
 {
     struct vela_touch *touch = data;
@@ -680,7 +695,7 @@ static void remap(struct vela_touch *touch)
         }
         vela_touch_sequence_take_back(&touch->core, &device->sequence, now_msec());
         if (device->tablet) {
-            vela_touch_pen_release_all(&touch->core, &device->pen, now_msec());
+            vela_touch_pen_cancel(&touch->core, &device->pen, now_msec());
         }
         if (mapped != device->output) {
             if (mapped) {
@@ -781,7 +796,7 @@ static void device_destroy(struct vela_touch_device *device, bool notify)
         // stays stuck (§10).
         vela_touch_sequence_take_back(&touch->core, &device->sequence, now_msec());
         if (device->tablet) {
-            vela_touch_pen_release_all(&touch->core, &device->pen, now_msec());
+            vela_touch_pen_cancel(&touch->core, &device->pen, now_msec());
         }
     }
     if (device->press_timer) {
@@ -901,13 +916,27 @@ bool vela_touch_admit_mouse_button(struct vela_touch *touch, uint32_t button, bo
     if (!touch) {
         return true;
     }
-    return pressed ? vela_pointer_owner_press(&touch->core.owner, VELA_POINTER_SOURCE_MOUSE, button)
-                   : vela_pointer_owner_release(&touch->core.owner, VELA_POINTER_SOURCE_MOUSE, button);
+    if (!pressed) {
+        return vela_pointer_owner_release(&touch->core.owner, VELA_POINTER_SOURCE_MOUSE, button);
+    }
+    if (!vela_pointer_owner_press(&touch->core.owner, VELA_POINTER_SOURCE_MOUSE, button)) {
+        return false;
+    }
+    vela_touch_core_end_scroll(&touch->core, now_msec());
+    return true;
 }
 
 bool vela_touch_admit_mouse_motion(struct vela_touch *touch)
 {
-    return !touch || vela_pointer_owner_motion(&touch->core.owner, VELA_POINTER_SOURCE_MOUSE);
+    if (!touch) {
+        return true;
+    }
+    if (!vela_pointer_owner_motion(&touch->core.owner, VELA_POINTER_SOURCE_MOUSE)) {
+        return false;
+    }
+    // Before the pointer moves: the stop reaches what the fingers scrolled.
+    vela_touch_core_end_scroll(&touch->core, now_msec());
+    return true;
 }
 
 // ------------------------------------------------------------ creation --
@@ -921,6 +950,7 @@ struct vela_touch *vela_touch_create(struct vela_server *server)
         .data = touch,
         .route_at = op_route_at,
         .locked = op_locked,
+        .seat_id_live = op_seat_id_live,
         .hide_cursor = op_hide_cursor,
         .show_cursor = op_show_cursor,
         .native_down = op_native_down,

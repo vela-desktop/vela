@@ -65,6 +65,8 @@ struct vela_touch_ops {
     // there holds a pointer constraint (a game, §5.6).
     enum vela_touch_route (*route_at)(void *data, double lx, double ly, bool *constrained);
     bool (*locked)(void *data);
+    // A finger of any device that is down has this seat id.
+    bool (*seat_id_live)(void *data, int32_t seat_id);
     void (*hide_cursor)(void *data);
     void (*show_cursor)(void *data);
     // On wl_touch, for the surface the last route_at() found.
@@ -98,6 +100,11 @@ struct vela_touch_core {
     // The sequence whose finger holds the emulated pointer, or whose tap's
     // release is waiting.
     const struct vela_touch_sequence *pointer_sequence;
+    // The pen whose buttons hold the pointer: two tablets' pens share the
+    // owner's source.
+    const struct vela_touch_pen *pointer_pen;
+    // The sequence whose two fingers are scrolling where the pointer is.
+    struct vela_touch_sequence *scroll_sequence;
     int32_t next_seat_id;
     bool release_pending;
     uint32_t release_button;
@@ -153,13 +160,21 @@ void vela_touch_pen_tip(struct vela_touch_core *core, struct vela_touch_pen *pen
 // A pen button (evdev code: BTN_STYLUS, BTN_STYLUS2); others are ignored.
 void vela_touch_pen_button(
     struct vela_touch_core *core, struct vela_touch_pen *pen, uint32_t button, bool pressed, uint32_t time_msec);
-// Out of proximity, unmapped or unplugged: what it holds is released.
+// Out of proximity: what it holds is released.
 void vela_touch_pen_release_all(struct vela_touch_core *core, struct vela_touch_pen *pen, uint32_t time_msec);
 // The lock: its buttons are forgotten without a release, like the mouse's.
 void vela_touch_pen_forget(struct vela_touch_pen *pen);
+// Its output changing, or unplugged: Vela ends what it holds early, as for
+// a finger (invariant 4): a pressed button leaves the app's surface without
+// a release, so nothing is clicked or dropped.
+void vela_touch_pen_cancel(struct vela_touch_core *core, struct vela_touch_pen *pen, uint32_t time_msec);
 
 // ----------------------------------------------------------- the pointer --
 
+// Something else moves the pointer (the mouse, the pen, another
+// touchscreen) or presses it: a two-finger scroll ends, its stop sent to
+// where it scrolled before the pointer leaves it.
+void vela_touch_core_end_scroll(struct vela_touch_core *core, uint32_t time_msec);
 // A tap's release waiting for its gap, now.
 void vela_touch_core_flush_release(struct vela_touch_core *core, uint32_t time_msec);
 // After every sequence was taken back for the lock: what a finger or the pen

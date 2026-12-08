@@ -172,6 +172,12 @@ enum vela_touch_press_action vela_touch_press_device_cancel(struct vela_touch_pr
 // scroll, the lock, the output changing. A pressed button leaves the app's
 // surface without a release (invariant 4).
 enum vela_touch_press_action vela_touch_press_take_back(struct vela_touch_press *press);
+// A second finger going down at `now_msec` makes a pair with the press
+// (§5.6): only while nothing was decided, by its time rather than by the
+// timer, which may run late: before the hold time with press and hold on,
+// within the short wait with it off.
+bool vela_touch_press_pairable(
+    const struct vela_touch_press *press, uint32_t now_msec, const struct vela_touch_settings *settings);
 // The sequence is over: nothing more will happen to it.
 bool vela_touch_press_finished(const struct vela_touch_press *press);
 

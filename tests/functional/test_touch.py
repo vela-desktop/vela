@@ -196,6 +196,43 @@ class Touch(unittest.TestCase):
         self.assertTrue(axis and all(value > 0 for value in axis), axis)
         self.assertFalse([line for line in text if line.startswith("vela-pattern: pointer-button")])
 
+    def test_mouse_ends_a_two_finger_scroll(self):
+        window, log = self.pattern("--log-pointer")
+        self.vela.touch("add", "screen")
+        x, y, w, h = self.frame(window)
+
+        def scroll_a_little():
+            self.vela.touch("screen", "down", 0, *self.at(x + 150, y + 200))
+            self.vela.touch("screen", "down", 1, *self.at(x + 190, y + 200))
+            for step in range(1, 3):
+                self.vela.touch("screen", "move", 0, *self.at(x + 150, y + 200 - 20 * step))
+                self.vela.touch("screen", "move", 1, *self.at(x + 190, y + 200 - 20 * step))
+            self.wait_log(log, lambda t: any(line.startswith("vela-pattern: pointer-axis 0 ") for line in lines(t)[mark:]),
+                          "the scroll")
+
+        def ended(what):
+            self.wait_log(log, lambda t: "vela-pattern: pointer-axis-stop 0" in lines(t)[mark:], what)
+            # The fingers go on: nothing more is scrolled.
+            after = len(lines(self.log(log)))
+            self.vela.touch("screen", "move", 0, *self.at(x + 150, y + 60))
+            self.vela.touch("screen", "move", 1, *self.at(x + 190, y + 60))
+            self.vela.touch("screen", "up", 0)
+            self.vela.touch("screen", "up", 1)
+            self.sleep(0.2)
+            self.assertFalse([line for line in lines(self.log(log))[after:]
+                              if line.startswith("vela-pattern: pointer-axis")])
+
+        with self.vela.input_session() as send:
+            mark = len(lines(self.log(log)))
+            scroll_a_little()
+            send("move", x + 300, y + 100)  # the stop reaches the window it scrolled
+            ended("the stop when the mouse moves")
+            mark = len(lines(self.log(log)))
+            scroll_a_little()
+            send("down", "right")
+            ended("the stop when a mouse button goes down")
+            send("up", "right")
+
     def test_second_finger_after_the_press_is_ignored(self):
         window, log = self.pattern("--log-pointer")
         self.vela.touch("add", "screen")
@@ -271,6 +308,21 @@ class Touch(unittest.TestCase):
         self.vela.pen("pen", "down")
         self.vela.pen("pen", "out")
         self.wait_log(log, pattern_clicked(), "the press and its release")
+
+    def test_output_reconfigured_with_the_pen_tip_down_clicks_nothing(self):
+        window, log = self.pattern("--log-pointer")
+        self.vela.pen("add", "pen")
+        x, y, w, h = self.frame(window)
+        self.vela.pen("pen", "in", *self.at(x + 120, y + 80))
+        self.vela.pen("pen", "down")
+        self.wait_log(log, lambda t: "vela-pattern: pointer-button 272 1 window" in lines(t), "the press")
+        self.vela.randr("--output", "HEADLESS-1", "--scale", "1.5")
+        self.vela.wait_for(lambda s: s.output["scale"] == 1.5, what="the new scale")
+        self.vela.pen("pen", "up")
+        self.vela.pen("pen", "out")
+        self.sleep(0.3)
+        # Left without a release, as a finger's (invariant 4).
+        self.assertNotIn("vela-pattern: pointer-button 272 0 window", lines(self.log(log)))
 
     # ------------------------------------------------------- the mapping --
 
