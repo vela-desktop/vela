@@ -65,6 +65,21 @@ def tool(name):
     return os.path.join(BUILD, "tools", name)
 
 
+def build_option(name, default=True):
+    """A boolean CMake option of the build under test, from its CMakeCache.txt
+    (`default` without one)."""
+    try:
+        with open(os.path.join(BUILD, "CMakeCache.txt"), errors="replace") as cache:
+            text = cache.read()
+    except OSError:
+        return default
+    match = re.search(rf"^{re.escape(name)}:BOOL=(.*)$", text, re.MULTILINE)
+    if not match:
+        return default
+    value = match.group(1).strip().upper()  # CMake's false constants
+    return value not in ("", "0", "OFF", "NO", "N", "FALSE", "IGNORE", "NOTFOUND") and not value.endswith("-NOTFOUND")
+
+
 class TimeoutError(AssertionError):
     pass
 

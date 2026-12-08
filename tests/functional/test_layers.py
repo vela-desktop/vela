@@ -11,7 +11,7 @@ import subprocess
 import time
 import unittest
 
-from harness import Session, tool
+from harness import Session, build_option, tool
 
 BAR = 48
 
@@ -91,6 +91,12 @@ class HeldCommits(unittest.TestCase):
     as the new role's initial commit; a configure sent then is forgotten when
     the NULL commit behind it resets the role, and the client's ack of it
     used to disconnect the shell ("wrong configure serial")."""
+
+    def setUp(self):
+        # vela-layer-remap is one of the GPU test tools; without them the
+        # other layer tests still run, but with them a missing client fails.
+        if not build_option("VELA_BUILD_GPU_TEST_TOOLS"):
+            self.skipTest("vela-layer-remap not built (VELA_BUILD_GPU_TEST_TOOLS=OFF)")
 
     def remap(self, *args):
         with Session() as vela:
