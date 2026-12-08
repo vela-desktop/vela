@@ -76,9 +76,8 @@ static void handle_unmap(struct wl_listener *listener, void *data)
 // surface->cached, and applies a commit directly only when nothing is held.
 // That is wlroots' internal order, not its API: check it again (and run
 // test_layers.HeldCommits) before moving to another wlroots release.
-#if WLR_VERSION_MAJOR != 0 || WLR_VERSION_MINOR != 20
-#error "commits_held_behind() reads wlr_surface.cached as wlroots 0.20 orders it: check it for this release"
-#endif
+_Static_assert(WLR_VERSION_MAJOR == 0 && WLR_VERSION_MINOR == 20,
+    "commits_held_behind() reads wlr_surface.cached as wlroots 0.20 orders it: check it for this release");
 static bool commits_held_behind(const struct wlr_surface *surface)
 {
     return !wl_list_empty(&surface->cached) && surface->cached.next->next != &surface->cached;
@@ -108,10 +107,12 @@ static void handle_commit(struct wl_listener *listener, void *data)
     bool held_released = false;
     if (layer->held_initial) {
         if (commits_held_behind(wlr->surface)) {
+            vela_node_set_enabled(&layer->tree->node, false);
             return;
         }
         layer->held_initial = false;
         held_released = true;
+        vela_node_set_enabled(&layer->tree->node, true);
     }
 
     // The client can change layer (such as from "bottom" to "top"), or ask for
