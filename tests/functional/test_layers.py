@@ -113,6 +113,11 @@ class HeldCommits(unittest.TestCase):
     def test_shown_again_over_two_held_frames(self):
         self.remap("--frames", "2")
 
+    def test_raised_by_a_commit_released_by_another(self):
+        # Moved to the overlay by its initial commit while an empty commit
+        # was held behind it: its frame is visible above the top layer.
+        self.remap("--raise")
+
 
 if __name__ == "__main__":
     unittest.main()

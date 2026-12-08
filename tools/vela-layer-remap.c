@@ -17,7 +17,13 @@
 // Role B must be configured only after the point is available, at the size
 // it asks for. Its next frame must become visible on an output.
 //
-// Usage: vela-layer-remap [--frames N]   (N = 1..4, 1 by default)
+// With --raise, role B is created in the bottom layer, its initial commit
+// moves it to the overlay, and an empty commit follows it: the commit that
+// releases role B no longer says which layer it is in. An opaque surface of
+// its own in the top layer covers where role B appears: role B's frame is
+// visible, and gets its callback, only above it.
+//
+// Usage: vela-layer-remap [--frames N] [--raise]   (N = 1..4, 1 by default)
 // Exit: 0 passed, 1 protocol error, lost connection or failed check, 2 setup
 // error, 77 the compositor lacks linux-drm-syncobj-v1 (skip).
 
@@ -149,26 +155,25 @@ static void onFrameDone(void *data, struct wl_callback *callback, uint32_t time)
 }
 static const struct wl_callback_listener frameListener = { .done = onFrameDone };
 
-static void newRole(struct role *role, struct wl_surface *surface, const char *name)
+static void newRole(struct role *role, struct wl_surface *surface, const char *name, uint32_t layer)
 {
     *role = (struct role) { .name = name };
-    role->layer = zwlr_layer_shell_v1_get_layer_surface(
-        layerShell, surface, NULL, ZWLR_LAYER_SHELL_V1_LAYER_TOP, "vela-layer-remap");
+    role->layer = zwlr_layer_shell_v1_get_layer_surface(layerShell, surface, NULL, layer, "vela-layer-remap");
     zwlr_layer_surface_v1_add_listener(role->layer, &layerListener, role);
     zwlr_layer_surface_v1_set_size(role->layer, SIZE, SIZE);
     zwlr_layer_surface_v1_set_anchor(role->layer, ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM);
 }
 
-// A gray linear dmabuf on the compositor's render node.
-static struct wl_buffer *newBuffer(struct gbm_device *gbm)
+// A gray linear dmabuf on the compositor's render node (opaque: XRGB).
+static struct wl_buffer *newBuffer(struct gbm_device *gbm, uint32_t width, uint32_t height)
 {
-    struct gbm_bo *bo = gbm_bo_create(gbm, SIZE, SIZE, GBM_FORMAT_XRGB8888, GBM_BO_USE_LINEAR);
+    struct gbm_bo *bo = gbm_bo_create(gbm, width, height, GBM_FORMAT_XRGB8888, GBM_BO_USE_LINEAR);
     if (!bo) die("gbm_bo_create");
     uint32_t stride = 0;
     void *mapping = NULL;
-    void *pixels = gbm_bo_map(bo, 0, 0, SIZE, SIZE, GBM_BO_TRANSFER_WRITE, &stride, &mapping);
+    void *pixels = gbm_bo_map(bo, 0, 0, width, height, GBM_BO_TRANSFER_WRITE, &stride, &mapping);
     if (pixels) {
-        memset(pixels, 0x80, (size_t)stride * SIZE);
+        memset(pixels, 0x80, (size_t)stride * height);
         gbm_bo_unmap(bo, mapping);
     }
     int fd = gbm_bo_get_fd(bo);
@@ -176,7 +181,8 @@ static struct wl_buffer *newBuffer(struct gbm_device *gbm)
     struct zwp_linux_buffer_params_v1 *params = zwp_linux_dmabuf_v1_create_params(dmabufManager);
     zwp_linux_buffer_params_v1_add(
         params, fd, 0, 0, gbm_bo_get_stride(bo), DRM_FORMAT_MOD_LINEAR >> 32, DRM_FORMAT_MOD_LINEAR & 0xffffffff);
-    struct wl_buffer *buffer = zwp_linux_buffer_params_v1_create_immed(params, SIZE, SIZE, DRM_FORMAT_XRGB8888, 0);
+    struct wl_buffer *buffer =
+        zwp_linux_buffer_params_v1_create_immed(params, (int32_t)width, (int32_t)height, DRM_FORMAT_XRGB8888, 0);
     zwp_linux_buffer_params_v1_destroy(params);
     close(fd);
     return buffer;
@@ -266,11 +272,14 @@ static void frame(struct wl_surface *surface, struct wp_linux_drm_syncobj_surfac
 int main(int argc, char *argv[])
 {
     int frames = 1;
+    bool raiseRole = false;
     for (int i = 1; i < argc; ++i) {
         if (!strcmp(argv[i], "--frames") && i + 1 < argc && atoi(argv[i + 1]) >= 1 && atoi(argv[i + 1]) <= MAX_FRAMES) {
             frames = atoi(argv[++i]);
+        } else if (!strcmp(argv[i], "--raise")) {
+            raiseRole = true;
         } else {
-            fprintf(stderr, "usage: vela-layer-remap [--frames 1..%d]\n", MAX_FRAMES);
+            fprintf(stderr, "usage: vela-layer-remap [--frames 1..%d] [--raise]\n", MAX_FRAMES);
             return 2;
         }
     }
@@ -309,26 +318,47 @@ int main(int argc, char *argv[])
     struct wl_surface *surface = wl_compositor_create_surface(compositor);
     struct wp_linux_drm_syncobj_surface_v1 *sync = wp_linux_drm_syncobj_manager_v1_get_surface(syncobjManager, surface);
 
+    // With --raise: the opaque cover, in the top layer and on screen first.
+    if (raiseRole) {
+        struct role cover;
+        struct wl_surface *coverSurface = wl_compositor_create_surface(compositor);
+        newRole(&cover, coverSurface, "cover", ZWLR_LAYER_SHELL_V1_LAYER_TOP);
+        zwlr_layer_surface_v1_set_size(cover.layer, 4 * SIZE, 2 * SIZE);
+        wl_surface_commit(coverSurface);
+        waitForEvent(&cover.configured, "the cover was never configured");
+        bool coverShown = false;
+        struct wl_callback *coverCallback = wl_surface_frame(coverSurface);
+        if (!coverCallback) die("wl_surface_frame");
+        if (wl_callback_add_listener(coverCallback, &frameListener, &coverShown) < 0) die("wl_callback_add_listener");
+        wl_surface_attach(coverSurface, newBuffer(gbm, 4 * SIZE, 2 * SIZE), 0, 0);
+        wl_surface_damage_buffer(coverSurface, 0, 0, 4 * SIZE, 2 * SIZE);
+        wl_surface_commit(coverSurface);
+        waitForEvent(&coverShown, "the cover never became visible");
+    }
+
     // 1. Role A, mapped with an acquire point already signaled.
     struct role a, b;
-    newRole(&a, surface, "A");
+    newRole(&a, surface, "A", ZWLR_LAYER_SHELL_V1_LAYER_TOP);
     wl_surface_commit(surface);
     waitForEvent(&a.configured, "role A was never configured");
     signalPoint(drmFd, acquireHandle, 1);
-    frame(surface, sync, acquire, release, newBuffer(gbm), 1);
+    frame(surface, sync, acquire, release, newBuffer(gbm, SIZE, SIZE), 1);
     roundtrip();
 
     // 2. Frames whose acquire points are not available yet.
     for (int i = 1; i <= frames; ++i) {
-        frame(surface, sync, acquire, release, newBuffer(gbm), 1 + (uint64_t)i);
+        frame(surface, sync, acquire, release, newBuffer(gbm, SIZE, SIZE), 1 + (uint64_t)i);
     }
     // 3. Hidden: the role first, then a NULL buffer.
     zwlr_layer_surface_v1_destroy(a.layer);
     wl_surface_attach(surface, NULL, 0, 0);
     wl_surface_commit(surface);
-    // 4. Shown again on the same wl_surface.
-    newRole(&b, surface, "B");
+    // 4. Shown again on the same wl_surface (with --raise: moved from the
+    // bottom layer to the overlay by its initial commit, then an empty one).
+    newRole(&b, surface, "B", raiseRole ? ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM : ZWLR_LAYER_SHELL_V1_LAYER_TOP);
+    if (raiseRole) zwlr_layer_surface_v1_set_layer(b.layer, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY);
     wl_surface_commit(surface);
+    if (raiseRole) wl_surface_commit(surface);
     roundtrip();
     if (b.configured) {
         fail("role B was configured while the frames were held: nothing to test (were they held?)");
@@ -348,9 +378,10 @@ int main(int argc, char *argv[])
     if (wl_callback_add_listener(callback, &frameListener, &frameDone) < 0) die("wl_callback_add_listener");
     uint64_t remapPoint = 2 + (uint64_t)frames;
     signalPoint(drmFd, acquireHandle, remapPoint);
-    frame(surface, sync, acquire, release, newBuffer(gbm), remapPoint);
+    frame(surface, sync, acquire, release, newBuffer(gbm, SIZE, SIZE), remapPoint);
     waitForEvent(&frameDone, "role B's frame never became visible");
     roundtrip(); // Flush any later configure ack and check for protocol errors.
-    fprintf(stderr, "vela-layer-remap: passed (%d held frames, role B visible)\n", frames);
+    fprintf(stderr, "vela-layer-remap: passed (%d held frames%s, role B visible)\n", frames,
+        raiseRole ? ", raised to the overlay" : "");
     return 0;
 }
