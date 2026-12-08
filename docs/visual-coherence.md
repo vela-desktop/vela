@@ -136,11 +136,11 @@ the same app gets a plain one.
 
 **D7. The snap preview ignores the accent** [§6.6]. `snap.c` `preview_color` is
 the default accent `#5b8cff`, but the accent is the user's choice
-(`appearance/accent`, `shell/src/appearance.cpp`) and the compositor is never
+(`appearance/accent`, `common/src/appearance.cpp`) and the compositor is never
 told. It is also the only floating thing in Vela with square corners.
 
 **D8. The Mica formula exists twice** [§6.6]. `decoration.c` `mica_color()` and
-`shell/src/mica.h` `micaFromTint()`, kept equal by comments. If they drift, the
+`common/src/mica.h` `micaFromTint()`, kept equal by comments. If they drift, the
 seam between the title bar (compositor) and the content of Settings or Files
 (Qt) shows.
 

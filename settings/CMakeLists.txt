@@ -86,8 +86,8 @@ qt_add_executable(vela-settings
     ${SHELL_SRC}/knownapps.cpp
     ${SHELL_SRC}/knownapps.h
     ${SHELL_SRC}/audioapps.h
-    ${SHELL_SRC}/iconprovider.h
-    ${SHELL_SRC}/mica.h
+    ${PROJECT_SOURCE_DIR}/common/src/iconprovider.h
+    ${PROJECT_SOURCE_DIR}/common/src/mica.h
     ${SHELL_SRC}/network.cpp
     ${SHELL_SRC}/network.h
     ${SHELL_SRC}/desktopexec.h
@@ -221,7 +221,7 @@ install(FILES vela-settings.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applica
 
 # Italian translation: strings in the code are in English, Italian lives
 # in i18n/vela-settings_it.ts and ends up in the executable (:/i18n/vela-settings_it.qm, see
-# shell/src/language.h). After changing texts:
+# common/src/language.h). After changing texts:
 #   cmake --build build --target update_translations
 find_package(Qt6 6.7 REQUIRED COMPONENTS LinguistTools)
 qt_add_translations(TARGETS vela-settings SOURCE_TARGETS vela-settings-catalog vela-settings vela-displays vela-controls vela-bluetooth-client vela-bluetooth-ui vela-updates-client
@@ -267,7 +267,7 @@ if(VELA_BUILD_TOOLS)
         src/preferences.cpp src/preferences.h src/keyboardoptions.cpp src/keyboardoptions.h
         ${PROJECT_SOURCE_DIR}/compositor/src/color.c
         ${PROJECT_SOURCE_DIR}/compositor/src/legacy_names.c)
-    target_include_directories(vela-preferences-test PRIVATE ${PROJECT_SOURCE_DIR}/common/tests src ${SHELL_SRC} ${PROJECT_SOURCE_DIR}/compositor/src)
+    target_include_directories(vela-preferences-test PRIVATE ${PROJECT_SOURCE_DIR}/common/tests ${PROJECT_SOURCE_DIR}/common/src src ${SHELL_SRC} ${PROJECT_SOURCE_DIR}/compositor/src)
     target_compile_options(vela-preferences-test PRIVATE -Wall -Wextra)
     target_compile_definitions(vela-preferences-test PRIVATE SETTINGS_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml")
     target_link_libraries(vela-preferences-test PRIVATE vela-theme-tokens vela-process vela-controls vela-controlsplugin

@@ -42,7 +42,7 @@ or the compositor's frame scheduling.
   the same package family; maximum depth 16; no cycles.
 - Typed registry generated at build time from `Theme.qml` and `Styles.qml`
   (`common/CMakeLists.txt`), and an explicit allowlist of official variants
-  (`shell/src/themefile.h`). Unknown keys, wrong value types, unknown
+  (`common/src/themefile.h`). Unknown keys, wrong value types, unknown
   variants and a style's keys for another surface are skipped, with the
   file, the line and the reason in the log and in Settings.
 - User-provided per-surface styles cannot override unrelated surfaces.
@@ -71,7 +71,7 @@ or the compositor's frame scheduling.
   `common/color/`, `vela-color`) from the theme's `primary` or the accent in
   use, which may be the wallpaper's color: the theme asks with
   `color-source=wallpaper`, the user chooses in Settings > Colors
-  (`appearance/accentSource`); one rule (`shell/src/accentsource.h`) for the
+  (`appearance/accentSource`); one rule (`common/src/accentsource.h`) for the
   shell, the apps and the lock screen. Colors says, in every state, where the
   accent in use comes from and why the palette is disabled when it is.
 - A theme without a picture previews in its own colors: `DesktopPreview`

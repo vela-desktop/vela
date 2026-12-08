@@ -43,13 +43,13 @@ add_library(vela-files-core OBJECT
     ${SHELL_SRC}/knownapps.h
     ${SHELL_SRC}/filethumbnails.cpp
     ${SHELL_SRC}/filethumbnails.h
-    ${SHELL_SRC}/iconprovider.h
+    ${PROJECT_SOURCE_DIR}/common/src/iconprovider.h
     ${SHELL_SRC}/links.h
     ${SHELL_SRC}/servicemenus.cpp
     ${SHELL_SRC}/servicemenus.h
     ${SHELL_SRC}/systemactions.cpp
     ${SHELL_SRC}/systemactions.h)
-target_include_directories(vela-files-core PUBLIC src ${SHELL_SRC})
+target_include_directories(vela-files-core PUBLIC src ${SHELL_SRC} ${PROJECT_SOURCE_DIR}/common/src)
 target_compile_options(vela-files-core PRIVATE -Wall -Wextra)
 if(FILES_HAVE_PDF)
     target_compile_definitions(vela-files-core PUBLIC VELA_FILES_PDF)
@@ -166,7 +166,7 @@ install(FILES vela-files.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applicatio
 
 # Italian translation: strings in the code are in English, Italian lives
 # in i18n/vela-files_it.ts and ends up in the executable (:/i18n/vela-files_it.qm, see
-# shell/src/language.h). After changing texts:
+# common/src/language.h). After changing texts:
 #   cmake --build build --target update_translations
 find_package(Qt6 6.7 REQUIRED COMPONENTS LinguistTools)
 qt_add_translations(TARGETS vela-files SOURCE_TARGETS vela-files vela-files-core vela-controls

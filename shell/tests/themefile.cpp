@@ -12,6 +12,7 @@
 #include "themefile.h"
 
 #include <QBuffer>
+#include <QHash>
 #include <QRegularExpression>
 #include <QSet>
 #include <QTemporaryDir>
@@ -104,6 +105,88 @@ private slots:
         QCOMPARE(vela::themes::token(QStringLiteral("quicksettings-variant"))->kind, TokenKind::Variant);
         QVERIFY(!vela::themes::token(QStringLiteral("taskbar-orb"))); // Windows 7's, gone
         QVERIFY(!vela::themes::token(QStringLiteral("subtleHover"))); // not themed (Theme.qml says why)
+    }
+
+    // And their kinds: common/controls/surface-tokens.txt types the keys of
+    // Styles.qml and of taskbarLayout() by hand, so each one must have the
+    // kind its reader takes (the property's type, size() or flag() a number).
+    // A key Theme.qml reads too keeps Theme.qml's kind, as in CMake.
+    void surfaceTokenKindsFollowTheirReaders()
+    {
+        using vela::themes::TokenKind;
+        QSet<QString> theme;
+        QFile themeQml(QStringLiteral(THEME_QML));
+        QVERIFY(themeQml.open(QIODevice::ReadOnly | QIODevice::Text));
+        static const QRegularExpression themed(QStringLiteral("themed\\(\"([^\"]+)\""));
+        for (auto it = themed.globalMatch(QString::fromUtf8(themeQml.readAll())); it.hasNext();) {
+            theme.insert(it.next().captured(1));
+        }
+
+        QHash<QString, TokenKind> expected;
+        const auto expect = [&expected](const QString& name, TokenKind kind) {
+            if (expected.contains(name) && expected.value(name) != kind) {
+                return false;
+            }
+            expected.insert(name, kind);
+            return true;
+        };
+        static const QRegularExpression reads(QStringLiteral("themed\\(\"|styles\\.(?:size|flag)\\(\""));
+        static const QRegularExpression number(QStringLiteral("styles\\.(?:size|flag)\\(\"([a-z0-9-]+)\""));
+        static const QRegularExpression color(
+            QStringLiteral("readonly property color [A-Za-z0-9_]+: Theme\\.themed\\(\"([a-z0-9-]+)\""));
+        static const QRegularExpression real(
+            QStringLiteral("readonly property real [A-Za-z0-9_]+: .*Theme\\.themed\\(\"([a-z0-9-]+)\""));
+        static const QRegularExpression variant(
+            QStringLiteral("readonly property string variant: Theme\\.themed\\(\"([a-z0-9-]+)\""));
+        QFile styles(QStringLiteral(STYLES_QML));
+        QVERIFY(styles.open(QIODevice::ReadOnly | QIODevice::Text));
+        while (!styles.atEnd()) {
+            const QString line = QString::fromUtf8(styles.readLine()).trimmed();
+            if (!line.contains(reads)) {
+                continue;
+            }
+            QRegularExpressionMatch m;
+            bool same = true;
+            if ((m = number.match(line)).hasMatch()) {
+                same = expect(m.captured(1), TokenKind::Number);
+            } else if ((m = color.match(line)).hasMatch()) {
+                same = expect(m.captured(1), TokenKind::Color);
+            } else if ((m = real.match(line)).hasMatch()) {
+                same = expect(m.captured(1), TokenKind::Number);
+            } else if ((m = variant.match(line)).hasMatch()) {
+                same = expect(m.captured(1), TokenKind::Variant);
+            } else {
+                QFAIL(qPrintable(QStringLiteral("Styles.qml reads a key in a shape this test doesn't know: ") + line));
+            }
+            QVERIFY2(same, qPrintable(QStringLiteral("Styles.qml reads %1 as two kinds").arg(m.captured(1))));
+        }
+
+        // taskbarLayout(): size() and themed(...).toDouble() take a number,
+        // a bare themed() the variant.
+        QFile header(QStringLiteral(THEMEFILE_H));
+        QVERIFY(header.open(QIODevice::ReadOnly | QIODevice::Text));
+        static const QRegularExpression layout(
+            QStringLiteral("size\\(\"(taskbar-[a-z-]+)\"|themed\\(tokens, QStringLiteral\\(\"(taskbar-[a-z-]+)\"\\), "
+                           "light\\)(\\.toDouble)?"));
+        for (auto it = layout.globalMatch(QString::fromUtf8(header.readAll())); it.hasNext();) {
+            const QRegularExpressionMatch m = it.next();
+            const bool sized = m.hasCaptured(1);
+            const QString name = sized ? m.captured(1) : m.captured(2);
+            const TokenKind kind = sized || m.hasCaptured(3) ? TokenKind::Number : TokenKind::Variant;
+            QVERIFY2(expect(name, kind), qPrintable(QStringLiteral("themefile.h reads %1 as two kinds").arg(name)));
+        }
+        QVERIFY(expected.contains(QStringLiteral("taskbar-variant")));
+        QVERIFY(expected.contains(QStringLiteral("taskbar-fit")));
+
+        for (auto it = expected.cbegin(); it != expected.cend(); ++it) {
+            if (theme.contains(it.key())) {
+                continue;
+            }
+            const vela::themes::Token* token = vela::themes::token(it.key());
+            QVERIFY2(token, qPrintable(it.key() + QStringLiteral(" is not in surface-tokens.txt")));
+            QVERIFY2(token->kind == it.value(),
+                qPrintable(it.key() + QStringLiteral(": surface-tokens.txt gives it another kind than its reader")));
+        }
     }
 
     // Theme-authored controls select only built-in variants, and the palette

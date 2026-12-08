@@ -57,7 +57,6 @@ qt_add_executable(vela-shell
     src/desktopmodel.h
     src/foreigntoplevels.cpp
     src/foreigntoplevels.h
-    src/iconprovider.h
     src/jumplists.cpp
     src/jumplists.h
     src/links.h
@@ -241,7 +240,7 @@ if(VELA_BUILD_TOOLS)
     find_package(Qt6 6.5 REQUIRED COMPONENTS Test Network)
     qt_add_executable(vela-shell-controller-test tests/shellcontroller_test.cpp
         src/shellcontroller.cpp src/shellcontroller.h)
-    target_include_directories(vela-shell-controller-test PRIVATE src)
+    target_include_directories(vela-shell-controller-test PRIVATE src ${PROJECT_SOURCE_DIR}/common/src)
     target_compile_options(vela-shell-controller-test PRIVATE -Wall -Wextra)
     target_link_libraries(vela-shell-controller-test PRIVATE vela-color
         Qt6::Gui Qt6::DBus Qt6::Network Qt6::Test LayerShellQt::Interface)
@@ -379,13 +378,13 @@ if(VELA_BUILD_TOOLS)
     target_link_libraries(vela-mimeapps-test PRIVATE Qt6::Core Qt6::Test)
     add_test(NAME shell-mimeapps COMMAND vela-mimeapps-test)
 
-    qt_add_executable(vela-themefile-test tests/themefile.cpp src/themefile.h)
-    target_include_directories(vela-themefile-test PRIVATE src)
+    qt_add_executable(vela-themefile-test tests/themefile.cpp ${PROJECT_SOURCE_DIR}/common/src/themefile.h)
+    target_include_directories(vela-themefile-test PRIVATE src ${PROJECT_SOURCE_DIR}/common/src)
     target_compile_definitions(vela-themefile-test PRIVATE
         THEMES_DIR="${PROJECT_SOURCE_DIR}/themes"
         THEME_QML="${PROJECT_SOURCE_DIR}/common/controls/Theme.qml"
         STYLES_QML="${PROJECT_SOURCE_DIR}/shell/qml/Styles.qml"
-        THEMEFILE_H="${CMAKE_CURRENT_SOURCE_DIR}/src/themefile.h")
+        THEMEFILE_H="${PROJECT_SOURCE_DIR}/common/src/themefile.h")
     target_compile_options(vela-themefile-test PRIVATE -Wall -Wextra)
     target_link_libraries(vela-themefile-test PRIVATE vela-theme-tokens Qt6::Core Qt6::Gui Qt6::Test)
     add_test(NAME shell-themefile COMMAND vela-themefile-test)
@@ -456,7 +455,7 @@ if(VELA_BUILD_TOOLS)
             src/taskbarmodel.cpp src/taskbarmodel.h src/foreigntoplevels.cpp src/foreigntoplevels.h
             src/appmodel.cpp src/appmodel.h src/appsearch.cpp src/appsearch.h src/appusage.cpp src/appusage.h src/knownapps.cpp src/knownapps.h
             src/desktopexec.h src/mimeapps.h
-            src/config.cpp src/config.h src/batterysettings.h src/clockformat.h src/starticon.h src/defaults.h
+            src/config.cpp src/config.h src/batterysettings.h src/clockformat.h src/starticon.h ${PROJECT_SOURCE_DIR}/common/src/defaults.h
             src/launcherentry.cpp src/launcherentry.h src/workspaces.cpp src/workspaces.h
             ${PROJECT_SOURCE_DIR}/common/tests/privatehome.h)
         # The protocol code generated for vela-shell, in this same directory:
@@ -477,8 +476,8 @@ if(VELA_BUILD_TOOLS)
 
     # Config on a private vela-shell.conf, rewritten as Settings does.
     qt_add_executable(vela-config-test tests/config_test.cpp src/config.cpp src/config.h
-        src/batterysettings.h src/clockformat.h src/starticon.h src/defaults.h)
-    target_include_directories(vela-config-test PRIVATE ${PROJECT_SOURCE_DIR}/common/tests src)
+        src/batterysettings.h src/clockformat.h src/starticon.h ${PROJECT_SOURCE_DIR}/common/src/defaults.h)
+    target_include_directories(vela-config-test PRIVATE ${PROJECT_SOURCE_DIR}/common/tests ${PROJECT_SOURCE_DIR}/common/src src)
     target_compile_options(vela-config-test PRIVATE -Wall -Wextra)
     target_link_libraries(vela-config-test PRIVATE Qt6::Gui Qt6::Test)
     add_test(NAME shell-config COMMAND vela-config-test)
@@ -506,8 +505,8 @@ if(VELA_BUILD_TOOLS)
     add_test(NAME shell-start-icon COMMAND vela-start-icon-test)
     set_tests_properties(shell-start-icon PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
-    qt_add_executable(vela-icon-provider-test tests/iconprovider.cpp src/iconprovider.h)
-    target_include_directories(vela-icon-provider-test PRIVATE src)
+    qt_add_executable(vela-icon-provider-test tests/iconprovider.cpp ${PROJECT_SOURCE_DIR}/common/src/iconprovider.h)
+    target_include_directories(vela-icon-provider-test PRIVATE src ${PROJECT_SOURCE_DIR}/common/src)
     target_compile_options(vela-icon-provider-test PRIVATE -Wall -Wextra)
     target_link_libraries(vela-icon-provider-test PRIVATE vela-kdeconfig Qt6::Quick Qt6::DBus Qt6::Test)
     add_test(NAME shell-icon-provider COMMAND vela-icon-provider-test)
@@ -648,6 +647,7 @@ if(VELA_BUILD_TOOLS)
     target_link_libraries(vela-primary-output-test PRIVATE Qt6::Gui Qt6::Test)
     add_test(NAME shell-primary-output COMMAND vela-primary-output-test)
     qt_add_executable(vela-appearance-effects-test tests/appearance_effects.cpp)
+    target_include_directories(vela-appearance-effects-test PRIVATE src)
     target_compile_options(vela-appearance-effects-test PRIVATE -Wall -Wextra)
     target_link_libraries(vela-appearance-effects-test PRIVATE vela-controls Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Test)
     add_test(NAME shell-appearance-effects COMMAND vela-appearance-effects-test)
@@ -655,7 +655,7 @@ endif()
 
 # Italian translation: strings in the code are in English, Italian lives
 # in i18n/vela-shell_it.ts and ends up in the executable (:/i18n/vela-shell_it.qm, see
-# shell/src/language.h). After changing texts:
+# common/src/language.h). After changing texts:
 #   cmake --build build --target update_translations
 find_package(Qt6 6.7 REQUIRED COMPONENTS LinguistTools)
 qt_add_translations(TARGETS vela-shell SOURCE_TARGETS vela-settings-catalog vela-shell vela-bluetooth-client vela-bluetooth-ui

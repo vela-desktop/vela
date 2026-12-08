@@ -9,7 +9,7 @@
 
 // The theme icon for a battery's charge (issue #331): icon themes name their
 // levels in different ways, so this is a list of names for the icon provider
-// ("a|b|c", shell/src/iconprovider.h), which draws the first one the theme
+// ("a|b|c", common/src/iconprovider.h), which draws the first one the theme
 // has. The shell's and Settings' battery (SystemStatus) and the headsets
 // (vela-audio's outputs) use it.
 namespace vela::battery {
