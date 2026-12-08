@@ -1,10 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Brando Giuffrida
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-# GuiPrivate is needed for a single private API (the taskbar's wl_surface, see
-# foreigntoplevels.cpp): after a Qt update the shell must be rebuilt.
-set(QT_NO_PRIVATE_MODULE_WARNING ON)
-find_package(Qt6 6.5 REQUIRED COMPONENTS DBus Gui GuiPrivate Qml Quick QuickControls2 Svg WaylandClient)
+find_package(Qt6 6.5 REQUIRED COMPONENTS DBus Gui Qml Quick QuickControls2 Svg WaylandClient)
 find_package(LayerShellQt REQUIRED)
 
 qt_standard_project_setup(REQUIRES 6.5)
@@ -226,7 +223,7 @@ target_link_libraries(vela-shell PRIVATE vela-notification-parse vela-alloc
     Qt6::Svg
     Qt6::WaylandClient
     PkgConfig::SHELL_WAYLAND_CLIENT
-    Qt6::GuiPrivate # the taskbar's wl_surface (see foreigntoplevels.cpp)
+    vela-wayland-window # the taskbar's wl_surface (see foreigntoplevels.cpp)
     LayerShellQt::Interface
     vela-controls # Theme, Button, Style, Effects (common/)
     vela-controlsplugin
@@ -472,7 +469,7 @@ if(VELA_BUILD_TOOLS)
         target_include_directories(vela-taskbarmodel-test PRIVATE ${PROJECT_SOURCE_DIR}/common/tests src
             ${CMAKE_CURRENT_BINARY_DIR})
         target_compile_options(vela-taskbarmodel-test PRIVATE -Wall -Wextra)
-        target_link_libraries(vela-taskbarmodel-test PRIVATE vela-process Qt6::DBus Qt6::Gui Qt6::GuiPrivate Qt6::Network
+        target_link_libraries(vela-taskbarmodel-test PRIVATE vela-process vela-wayland-window Qt6::DBus Qt6::Gui Qt6::Network
             Qt6::WaylandClient Qt6::Test)
         add_test(NAME shell-taskbarmodel COMMAND ${DBUS_RUN_SESSION_EXECUTABLE} -- $<TARGET_FILE:vela-taskbarmodel-test>)
         set_tests_properties(shell-taskbarmodel PROPERTIES TIMEOUT 60)

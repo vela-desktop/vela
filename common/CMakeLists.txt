@@ -1,14 +1,22 @@
 # SPDX-FileCopyrightText: 2026 Brando Giuffrida
 # SPDX-License-Identifier: GPL-3.0-or-later
 
+# The single bridge to Qt's private QWaylandWindow native interface (a
+# window's wl_surface and its lifecycle, waylandwindow.cpp): the only
+# production target that links Qt6::GuiPrivate, found in the top-level
+# CMakeLists.txt. After a Qt update the apps must be rebuilt.
+add_library(vela-wayland-window STATIC src/waylandwindow.cpp src/waylandwindow.h)
+target_include_directories(vela-wayland-window PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_compile_options(vela-wayland-window PRIVATE -Wall -Wextra)
+target_link_libraries(vela-wayland-window PUBLIC Qt6::Gui PRIVATE Qt6::GuiPrivate)
+
 # Vela.Controls (docs/polkit-agent.md §8): theme, controls and blur shared by
 # Vela's Qt Quick interfaces (the shell, Settings, Files, the polkit dialog).
 #
 # From C++: link vela-controls and vela-controlsplugin,
 # Q_IMPORT_QML_PLUGIN(Vela_ControlsPlugin) and, before loading QML,
 # vela::controls::install(engine, mode).
-set(QT_NO_PRIVATE_MODULE_WARNING ON)
-find_package(Qt6 6.5 REQUIRED COMPONENTS DBus Gui GuiPrivate Qml Quick QuickControls2 Svg)
+find_package(Qt6 6.5 REQUIRED COMPONENTS DBus Gui Qml Quick QuickControls2 Svg)
 
 # Process-local environment defaults and external launches need only Qt Core.
 add_library(vela-process STATIC src/processenvironment.cpp)
@@ -223,7 +231,7 @@ target_link_libraries(vela-controls PUBLIC
     Qt6::QuickControls2
     Qt6::Svg
     PRIVATE
-    Qt6::GuiPrivate # the windows' wl_surface (backgroundeffects.cpp)
+    vela-wayland-window # the windows' wl_surface (backgroundeffects.cpp)
     PkgConfig::CONTROLS_WAYLAND_CLIENT)
 
 # The shared pieces under Qt Quick Test (tests/tst_*.qml): their states,
@@ -264,6 +272,13 @@ if(VELA_BUILD_TOOLS)
     target_link_libraries(vela-navigation-buttons-test PRIVATE Qt6::Gui Qt6::Test)
     add_test(NAME navigation-buttons COMMAND vela-navigation-buttons-test)
     set_tests_properties(navigation-buttons PROPERTIES TIMEOUT 30)
+
+    # The wl_surface bridge off Wayland (waylandwindow.cpp).
+    qt_add_executable(vela-wayland-window-test tests/wayland_window_test.cpp)
+    target_compile_options(vela-wayland-window-test PRIVATE -Wall -Wextra)
+    target_link_libraries(vela-wayland-window-test PRIVATE vela-wayland-window Qt6::Test)
+    add_test(NAME wayland-window COMMAND vela-wayland-window-test)
+    set_tests_properties(wayland-window PROPERTIES TIMEOUT 30)
 
     # vela-color against Material Color Utilities' own results.
     qt_add_executable(vela-color-test tests/color_test.cpp)

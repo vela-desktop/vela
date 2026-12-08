@@ -3,8 +3,7 @@
 
 # Vela's Settings app: Qt Quick, like the shell, whose pieces it partly reuses
 # (installed apps, system programs, system status).
-set(QT_NO_PRIVATE_MODULE_WARNING ON)
-find_package(Qt6 6.5 REQUIRED COMPONENTS DBus Gui GuiPrivate Network Qml Quick QuickControls2 Svg)
+find_package(Qt6 6.5 REQUIRED COMPONENTS DBus Gui Network Qml Quick QuickControls2 Svg)
 
 qt_standard_project_setup(REQUIRES 6.5)
 
@@ -199,7 +198,7 @@ target_link_libraries(vela-settings PRIVATE vela-alloc
     vela-terminal-lookup # Default apps > Terminal (common/terminal)
     vela-settings-inhibit # keyboard-shortcuts-inhibit, while recording
     PkgConfig::DISPLAYS_WAYLAND
-    Qt6::GuiPrivate
+    vela-wayland-window
     PkgConfig::XKBREGISTRY
     PkgConfig::XKBCOMMON
     vela-displays
@@ -292,8 +291,8 @@ if(VELA_BUILD_TOOLS)
         src/customshortcuts.h)
     target_include_directories(vela-customshortcuts-test PRIVATE src)
     target_compile_options(vela-customshortcuts-test PRIVATE -Wall -Wextra)
-    target_link_libraries(vela-customshortcuts-test PRIVATE vela-shortcuts vela-settings-inhibit Qt6::Gui
-        Qt6::GuiPrivate Qt6::Test)
+    target_link_libraries(vela-customshortcuts-test PRIVATE vela-shortcuts vela-settings-inhibit vela-wayland-window
+        Qt6::Gui Qt6::Test)
     add_test(NAME settings-customshortcuts COMMAND vela-customshortcuts-test)
 
     # Settings > About's reading of the system files and of lspci.
