@@ -18,8 +18,8 @@
 // it asks for. Its next frame must become visible on an output.
 //
 // Usage: vela-layer-remap [--frames N]   (N = 1..4, 1 by default)
-// Exit: 0 passed, 1 protocol error or failed check, 2 setup error, 77 the
-// compositor lacks linux-drm-syncobj-v1 (skip).
+// Exit: 0 passed, 1 protocol error, lost connection or failed check, 2 setup
+// error, 77 the compositor lacks linux-drm-syncobj-v1 (skip).
 
 #define _GNU_SOURCE
 #include <errno.h>
@@ -197,15 +197,25 @@ static void signalPoint(int drmFd, uint32_t handle, uint64_t point)
     if (drmSyncobjTimelineSignal(drmFd, &handle, &point, 1)) die("drmSyncobjTimelineSignal");
 }
 
-static void roundtrip(void)
+// The connection failed: a protocol error, or the compositor went away.
+static void displayFailed(void)
 {
-    if (wl_display_roundtrip(display) >= 0) return;
+    int error = wl_display_get_error(display);
+    if (error != EPROTO) {
+        fprintf(stderr, "vela-layer-remap: FAILED: connection to the compositor lost: %s\n", strerror(error));
+        exit(1);
+    }
     const struct wl_interface *interface = NULL;
     uint32_t id = 0;
     int code = wl_display_get_protocol_error(display, &interface, &id);
     fprintf(
         stderr, "vela-layer-remap: FAILED: protocol error %d on %s#%u\n", code, interface ? interface->name : "?", id);
     exit(1);
+}
+
+static void roundtrip(void)
+{
+    if (wl_display_roundtrip(display) < 0) displayFailed();
 }
 
 static int64_t monotonicMs(void)
@@ -215,15 +225,31 @@ static int64_t monotonicMs(void)
     return (int64_t)now.tv_sec * 1000 + now.tv_nsec / 1000000;
 }
 
+// Dispatches the compositor's events until *received, for EVENT_TIMEOUT_MS
+// at most: a compositor that stops answering doesn't hold the wait.
 static void waitForEvent(const bool *received, const char *failure)
 {
     int64_t deadline = monotonicMs() + EVENT_TIMEOUT_MS;
-    do {
-        roundtrip();
-        if (*received) return;
-        poll(NULL, 0, 20);
-    } while (monotonicMs() < deadline);
-    fail(failure);
+    struct pollfd fd = { .fd = wl_display_get_fd(display), .events = POLLIN };
+    while (!*received) {
+        while (wl_display_prepare_read(display) != 0) {
+            if (wl_display_dispatch_pending(display) < 0) displayFailed();
+            if (*received) return;
+        }
+        if (wl_display_flush(display) < 0 && errno != EAGAIN) {
+            wl_display_cancel_read(display);
+            displayFailed();
+        }
+        int64_t left = deadline - monotonicMs();
+        int ready = left > 0 ? poll(&fd, 1, (int)left) : 0;
+        if (ready <= 0) {
+            wl_display_cancel_read(display);
+            if (ready < 0 && errno == EINTR) continue;
+            if (ready < 0) die("poll");
+            fail(failure);
+        }
+        if (wl_display_read_events(display) < 0 || wl_display_dispatch_pending(display) < 0) displayFailed();
+    }
 }
 
 static void frame(struct wl_surface *surface, struct wp_linux_drm_syncobj_surface_v1 *sync,
