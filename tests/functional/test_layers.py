@@ -7,6 +7,7 @@ the wallpaper, the taskbar reserving its space and blurring what's behind it
 only where something changed must be identical to one redrawn in full
 (VELA_DEBUG_DAMAGE=1)."""
 
+from contextlib import nullcontext
 import subprocess
 import time
 import unittest
@@ -101,8 +102,11 @@ class HeldCommits(unittest.TestCase):
     def remap(self, *args):
         with Session() as vela:
             shell(vela, blur=False)
-            run = subprocess.run([tool("vela-layer-remap"), *args], env=vela.client_env, timeout=20,
-                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            # --keyboard needs a keyboard on the seat: one virtual keyboard
+            # for the whole run.
+            with vela.input_session() if "--keyboard" in args else nullcontext():
+                run = subprocess.run([tool("vela-layer-remap"), *args], env=vela.client_env, timeout=20,
+                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
             if run.returncode == 77:
                 self.skipTest(run.stdout.strip())
             self.assertEqual(run.returncode, 0, run.stdout)
@@ -123,6 +127,11 @@ class HeldCommits(unittest.TestCase):
         # Moved to the overlay by its initial commit while an empty commit
         # was held behind it: its frame is visible above the top layer.
         self.remap("--raise")
+
+    def test_keyboard_asked_for_by_a_commit_released_by_another(self):
+        # Asks for the keyboard in its initial commit while an empty commit
+        # was held behind it: it gets the keyboard once it is shown.
+        self.remap("--keyboard")
 
 
 if __name__ == "__main__":

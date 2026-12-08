@@ -23,9 +23,14 @@
 // its own in the top layer covers where role B appears: role B's frame is
 // visible, and gets its callback, only above it.
 //
+// With --keyboard, role B's initial commit asks for the keyboard
+// (exclusive), and an empty commit follows it: role B must get the keyboard
+// once its frame is visible. The seat needs a keyboard.
+//
 // Every wait for the compositor, roundtrips included, ends after 3 s.
 //
-// Usage: vela-layer-remap [--frames N] [--raise]   (N = 1..4, 1 by default)
+// Usage: vela-layer-remap [--frames N] [--raise] [--keyboard]
+//        (N = 1..4, 1 by default)
 // Exit: 0 passed, 1 protocol error, lost connection, no answer or failed
 // check, 2 setup error, 77 the compositor lacks linux-drm-syncobj-v1 (skip).
 
@@ -58,6 +63,10 @@ static struct wl_compositor *compositor;
 static struct zwlr_layer_shell_v1 *layerShell;
 static struct zwp_linux_dmabuf_v1 *dmabufManager;
 static struct wp_linux_drm_syncobj_manager_v1 *syncobjManager;
+static struct wl_seat *seat;
+static struct wl_keyboard *keyboard;
+static struct wl_surface *watchedSurface; // whose keyboard focus is tracked
+static bool keyboardEntered;
 static dev_t mainDevice;
 static int haveMainDevice;
 
@@ -90,6 +99,8 @@ static void onGlobal(void *data, struct wl_registry *registry, uint32_t name, co
         dmabufManager = wl_registry_bind(registry, name, &zwp_linux_dmabuf_v1_interface, 4);
     } else if (!strcmp(interface, wp_linux_drm_syncobj_manager_v1_interface.name)) {
         syncobjManager = wl_registry_bind(registry, name, &wp_linux_drm_syncobj_manager_v1_interface, 1);
+    } else if (!strcmp(interface, wl_seat_interface.name) && !seat && version >= 5) {
+        seat = wl_registry_bind(registry, name, &wl_seat_interface, 5);
     }
 }
 static void onGlobalRemove(void *data, struct wl_registry *registry, uint32_t name)
@@ -156,6 +167,56 @@ static void onCallbackDone(void *data, struct wl_callback *callback, uint32_t ti
     wl_callback_destroy(callback);
 }
 static const struct wl_callback_listener callbackListener = { .done = onCallbackDone };
+
+static void onKeymap(void *data, struct wl_keyboard *wlKeyboard, uint32_t format, int32_t fd, uint32_t size)
+{
+    close(fd);
+}
+static void onEnter(
+    void *data, struct wl_keyboard *wlKeyboard, uint32_t serial, struct wl_surface *surface, struct wl_array *keys)
+{
+    if (surface && surface == watchedSurface) {
+        keyboardEntered = true;
+        fprintf(stderr, "vela-layer-remap: keyboard entered the surface\n");
+    }
+}
+static void onLeave(void *data, struct wl_keyboard *wlKeyboard, uint32_t serial, struct wl_surface *surface)
+{
+    if (surface && surface == watchedSurface) {
+        keyboardEntered = false;
+    }
+}
+static void onKey(
+    void *data, struct wl_keyboard *wlKeyboard, uint32_t serial, uint32_t time, uint32_t key, uint32_t state)
+{
+}
+static void onModifiers(void *data, struct wl_keyboard *wlKeyboard, uint32_t serial, uint32_t depressed,
+    uint32_t latched, uint32_t locked, uint32_t group)
+{
+}
+static void onRepeatInfo(void *data, struct wl_keyboard *wlKeyboard, int32_t rate, int32_t delay)
+{
+}
+static const struct wl_keyboard_listener keyboardListener = {
+    onKeymap,
+    onEnter,
+    onLeave,
+    onKey,
+    onModifiers,
+    onRepeatInfo,
+};
+
+static void onCapabilities(void *data, struct wl_seat *wlSeat, uint32_t capabilities)
+{
+    if ((capabilities & WL_SEAT_CAPABILITY_KEYBOARD) && !keyboard) {
+        keyboard = wl_seat_get_keyboard(wlSeat);
+        wl_keyboard_add_listener(keyboard, &keyboardListener, NULL);
+    }
+}
+static void onSeatName(void *data, struct wl_seat *wlSeat, const char *name)
+{
+}
+static const struct wl_seat_listener seatListener = { onCapabilities, onSeatName };
 
 static void newRole(struct role *role, struct wl_surface *surface, const char *name, uint32_t layer)
 {
@@ -280,13 +341,16 @@ int main(int argc, char *argv[])
 {
     int frames = 1;
     bool raiseRole = false;
+    bool keyboardRole = false;
     for (int i = 1; i < argc; ++i) {
         if (!strcmp(argv[i], "--frames") && i + 1 < argc && atoi(argv[i + 1]) >= 1 && atoi(argv[i + 1]) <= MAX_FRAMES) {
             frames = atoi(argv[++i]);
         } else if (!strcmp(argv[i], "--raise")) {
             raiseRole = true;
+        } else if (!strcmp(argv[i], "--keyboard")) {
+            keyboardRole = true;
         } else {
-            fprintf(stderr, "usage: vela-layer-remap [--frames 1..%d] [--raise]\n", MAX_FRAMES);
+            fprintf(stderr, "usage: vela-layer-remap [--frames 1..%d] [--raise] [--keyboard]\n", MAX_FRAMES);
             return 2;
         }
     }
@@ -302,6 +366,14 @@ int main(int argc, char *argv[])
     if (!syncobjManager) {
         fprintf(stderr, "vela-layer-remap: the compositor doesn't offer linux-drm-syncobj-v1\n");
         return 77;
+    }
+    if (keyboardRole) {
+        if (seat) wl_seat_add_listener(seat, &seatListener, NULL);
+        roundtrip();
+        if (!keyboard) {
+            errno = ENODEV;
+            die("--keyboard: the seat has no keyboard");
+        }
     }
     struct zwp_linux_dmabuf_feedback_v1 *feedback = zwp_linux_dmabuf_v1_get_default_feedback(dmabufManager);
     zwp_linux_dmabuf_feedback_v1_add_listener(feedback, &feedbackListener, NULL);
@@ -323,6 +395,7 @@ int main(int argc, char *argv[])
     struct wp_linux_drm_syncobj_timeline_v1 *acquire = newTimeline(drmFd, &acquireHandle);
     struct wp_linux_drm_syncobj_timeline_v1 *release = newTimeline(drmFd, &releaseHandle);
     struct wl_surface *surface = wl_compositor_create_surface(compositor);
+    watchedSurface = surface;
     struct wp_linux_drm_syncobj_surface_v1 *sync = wp_linux_drm_syncobj_manager_v1_get_surface(syncobjManager, surface);
 
     // With --raise: the opaque cover, in the top layer and on screen first.
@@ -362,11 +435,16 @@ int main(int argc, char *argv[])
     wl_surface_attach(surface, NULL, 0, 0);
     wl_surface_commit(surface);
     // 4. Shown again on the same wl_surface (with --raise: moved from the
-    // bottom layer to the overlay by its initial commit, then an empty one).
+    // bottom layer to the overlay by its initial commit; with --keyboard:
+    // asking for the keyboard there; with either, an empty commit follows).
     newRole(&b, surface, "B", raiseRole ? ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM : ZWLR_LAYER_SHELL_V1_LAYER_TOP);
     if (raiseRole) zwlr_layer_surface_v1_set_layer(b.layer, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY);
+    if (keyboardRole) {
+        zwlr_layer_surface_v1_set_keyboard_interactivity(
+            b.layer, ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE);
+    }
     wl_surface_commit(surface);
-    if (raiseRole) wl_surface_commit(surface);
+    if (raiseRole || keyboardRole) wl_surface_commit(surface);
     roundtrip();
     if (b.configured) {
         fail("role B was configured while the frames were held: nothing to test (were they held?)");
@@ -388,8 +466,9 @@ int main(int argc, char *argv[])
     signalPoint(drmFd, acquireHandle, remapPoint);
     frame(surface, sync, acquire, release, newBuffer(gbm, SIZE, SIZE), remapPoint);
     waitForEvent(&frameDone, "role B's frame never became visible");
+    if (keyboardRole) waitForEvent(&keyboardEntered, "role B never got the keyboard");
     roundtrip(); // Flush any later configure ack and check for protocol errors.
-    fprintf(stderr, "vela-layer-remap: passed (%d held frames%s, role B visible)\n", frames,
-        raiseRole ? ", raised to the overlay" : "");
+    fprintf(stderr, "vela-layer-remap: passed (%d held frames%s%s, role B visible)\n", frames,
+        raiseRole ? ", raised to the overlay" : "", keyboardRole ? ", with the keyboard" : "");
     return 0;
 }
