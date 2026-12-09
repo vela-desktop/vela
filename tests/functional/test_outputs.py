@@ -60,6 +60,13 @@ class Outputs(unittest.TestCase):
         for name in ("HEADLESS-1", "HEADLESS-2"):
             self.assertEqual((outputs[name]["modeWidth"], outputs[name]["modeHeight"]), (1920, 1080))
             self.assertFalse(outputs[name]["adaptiveSync"])
+            # Which cursor each output shows (docs/renderer.md, "Hardware
+            # cursor"). wlroots' headless outputs accept any cursor buffer as
+            # if they had a cursor plane; the dedicated cursor buffers are
+            # only for DRM outputs.
+            cursor, buffers = outputs[name]["cursor"], outputs[name]["cursorBuffers"]
+            self.assertIn((cursor, buffers), (("none", "none"), ("none", "ordinary"), ("hardware", "ordinary")))
+        self.assertIn("hardware", [outputs[name]["cursor"] for name in outputs])
         self.assertEqual(outputs["HEADLESS-1"]["refreshMhz"], 60000) # 1920x1080@60
         self.assertEqual(outputs["HEADLESS-2"]["refreshMhz"], 0) # added without a refresh rate
         self.assertEqual(outputs["HEADLESS-2"]["w"], 1280) # logical, at 1.5

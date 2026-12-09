@@ -183,6 +183,7 @@ add_library(vela-compositor-objects OBJECT
     src/main.c
     src/nested.c
     src/output.c
+    src/cursor_plane.c
     src/output_manager.c
     src/output_preview.c
     src/popup.c
@@ -417,6 +418,30 @@ if(VELA_BUILD_TOOLS)
     target_compile_options(vela-cursor-policy-test PRIVATE -Wall -Wextra -Werror)
     set_target_properties(vela-cursor-policy-test PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON)
     add_test(NAME compositor.cursor-policy COMMAND vela-cursor-policy-test)
+
+    # The GBM allocator's attempts with GBM and the Vulkan probe replaced:
+    # a cursor buffer Vulkan can't import moves on to the next flags, and the
+    # cursor log says why (errno) when availability changes.
+    add_executable(vela-gbm-allocator-test tests/gbm_allocator_test.c)
+    target_include_directories(vela-gbm-allocator-test PRIVATE src ${VELA_GENERATED_DIR})
+    target_compile_definitions(vela-gbm-allocator-test PRIVATE WLR_USE_UNSTABLE)
+    target_compile_options(vela-gbm-allocator-test PRIVATE -Wall -Wextra -Wno-unused-parameter -Werror)
+    target_link_libraries(vela-gbm-allocator-test PRIVATE vela-pure PkgConfig::GBM PkgConfig::LIBDRM
+        PkgConfig::WLROOTS PkgConfig::WAYLAND_SERVER PkgConfig::PIXMAN PkgConfig::VULKAN)
+    set_target_properties(vela-gbm-allocator-test PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON)
+    add_test(NAME compositor.gbm-allocator COMMAND vela-gbm-allocator-test)
+
+    # The cursor plane on the real wlroots without a GPU (pixman renderer,
+    # CPU buffers): the dedicated swapchain, its replacement after a
+    # screen-off, and when wlroots' own or the software cursor is used.
+    add_executable(vela-cursor-plane-test tests/cursor_plane_test.c src/cursor_plane.c src/render/pixel_buffer.c)
+    target_include_directories(vela-cursor-plane-test PRIVATE src ${VELA_GENERATED_DIR})
+    target_compile_definitions(vela-cursor-plane-test PRIVATE WLR_USE_UNSTABLE)
+    target_compile_options(vela-cursor-plane-test PRIVATE -Wall -Wextra -Wno-unused-parameter -Werror)
+    target_link_libraries(vela-cursor-plane-test PRIVATE vela-pure PkgConfig::GBM PkgConfig::LIBDRM
+        PkgConfig::WLROOTS PkgConfig::WAYLAND_SERVER PkgConfig::PIXMAN)
+    set_target_properties(vela-cursor-plane-test PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON)
+    add_test(NAME compositor.cursor-plane COMMAND vela-cursor-plane-test)
 
     # Real focus selection and Unix socket framing, without a renderer/GPU.
     add_executable(vela-shell-ipc-test tests/shell_ipc_test.c src/focus.c src/shell.c
@@ -691,6 +716,18 @@ if(VELA_BUILD_TOOLS)
     target_link_options(vela-command-socket-test PRIVATE -Wl,--wrap=fopen -Wl,--wrap=accept4)
     add_test(NAME compositor.command-socket COMMAND vela-command-socket-test)
     set_tests_properties(compositor.command-socket PROPERTIES TIMEOUT 30)
+
+    # The dedicated cursor allocator on the real GPU: Vulkan-drawable cursor
+    # buffers on the render node, or the fallback where Vulkan can't draw into
+    # ARGB8888 LINEAR. Skipped (77) without a Vulkan 1.4 GPU.
+    add_executable(vela-cursor-allocator-test tests/cursor_allocator_test.c)
+    target_include_directories(vela-cursor-allocator-test PRIVATE src ${VELA_GENERATED_DIR})
+    target_compile_definitions(vela-cursor-allocator-test PRIVATE WLR_USE_UNSTABLE)
+    target_compile_options(vela-cursor-allocator-test PRIVATE -Wall -Wextra -Wno-unused-parameter -Werror)
+    target_link_libraries(vela-cursor-allocator-test PRIVATE vela-compositor-test-core vela-pure
+        PkgConfig::WLROOTS PkgConfig::WAYLAND_SERVER PkgConfig::PIXMAN)
+    add_test(NAME compositor.cursor-allocator COMMAND vela-cursor-allocator-test)
+    set_tests_properties(compositor.cursor-allocator PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 77 LABELS gpu)
 
     add_executable(vela-lock-launcher-test tests/lock_launcher_test.c)
     target_include_directories(vela-lock-launcher-test PRIVATE src ${VELA_GENERATED_DIR})
