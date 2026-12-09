@@ -735,7 +735,10 @@ Reporter fixtures separately check protocol errors and shell restarts without
 descriptor exhaustion, including removing derived summaries during review.
 
 `sharpness-cpu` repeats the pixel comparison at all five scales with
-`VELA_SYNC_FILE=0`, so CPU compatibility must preserve exactly the same pixels.
+`VELA_SYNC_FILE=0` (`run.py --sharpness --sync-file=0`: an argument, since
+the isolated environment keeps no `VELA_SYNC_FILE` of the host's), so CPU
+compatibility must preserve exactly the same pixels; it fails if the
+compositor's log doesn't confirm CPU synchronization.
 Both sharpness suites honor `VELA_BUILD`, including build paths with spaces,
 and fail immediately if an executable is missing.
 

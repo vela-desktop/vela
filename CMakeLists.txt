@@ -138,7 +138,8 @@ if(VELA_BUILD_TOOLS)
                 list(APPEND VELA_FUNCTIONAL_TESTS functional-${name})
             endforeach()
             add_test(NAME sharpness COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tests/functional/run.py --sharpness)
-            add_test(NAME sharpness-cpu COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tests/functional/run.py --sharpness)
+            add_test(NAME sharpness-cpu COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tests/functional/run.py --sharpness
+                --sync-file=0)
             set_tests_properties(${VELA_FUNCTIONAL_TESTS} sharpness sharpness-cpu PROPERTIES
                 ENVIRONMENT "VELA_BUILD=${CMAKE_BINARY_DIR}"
                 SKIP_RETURN_CODE 77
@@ -146,7 +147,6 @@ if(VELA_BUILD_TOOLS)
                 LABELS gpu
                 RUN_SERIAL TRUE)
             set_property(TEST ${VELA_FUNCTIONAL_TESTS} APPEND PROPERTY LABELS functional)
-            set_property(TEST sharpness-cpu APPEND PROPERTY ENVIRONMENT "VELA_SYNC_FILE=0")
         endif()
     endif()
     # A private PipeWire and WirePlumber for the audio tests (docs/audio.md).

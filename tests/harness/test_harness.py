@@ -459,6 +459,40 @@ class HostIsolation(unittest.TestCase):
             self.assertEqual(os.environ["VELA_TEST_MARKER"], "kept")
 
 
+class SharpnessEnvironment(unittest.TestCase):
+    """sharpness-cpu differs from sharpness only by VELA_SYNC_FILE=0: it once
+    reached run.py as a ctest environment variable, which the isolation
+    drops, and both tests drew with the same synchronization."""
+
+    def test_only_the_command_line_chooses_the_synchronization(self):
+        from run import sharpness_environment
+        host = {"PATH": "/usr/bin", "VELA_SYNC_FILE": "1", "WAYLAND_DISPLAY": "wayland-0", "DISPLAY": ":0"}
+        cpu = sharpness_environment(host, "/usr/bin/python3", "0")
+        self.assertEqual(cpu["VELA_SYNC_FILE"], "0")
+        self.assertEqual((cpu["VELA_TEST_PYTHON"], cpu["VELA_TEST_MARK"]), ("/usr/bin/python3", "menu"))
+        self.assertNotIn("WAYLAND_DISPLAY", cpu)
+        self.assertNotIn("DISPLAY", cpu)
+        self.assertNotIn("VELA_SYNC_FILE", sharpness_environment(host, "/usr/bin/python3"))
+        self.assertEqual(sharpness_environment({}, "python3", "1")["VELA_SYNC_FILE"], "1")
+        with self.assertRaises(ValueError):
+            sharpness_environment(host, "python3", "cpu")
+
+    def test_a_hosts_variable_never_reaches_either_test(self):
+        from run import sharpness_environment
+        self.addCleanup(time.tzset)
+        with patch.dict(os.environ, {"PATH": "/usr/bin", "VELA_SYNC_FILE": "0"}, clear=True), \
+                patch("harness._ISOLATED_DIRECTORY", None):
+            self.addCleanup(shutil.rmtree, isolate_from_host(), True)
+            self.assertNotIn("VELA_SYNC_FILE", sharpness_environment(os.environ, sys.executable))
+
+    def test_ctest_asks_sharpness_cpu_for_cpu_synchronization(self):
+        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        with open(os.path.join(root, "CMakeLists.txt")) as file:
+            text = " ".join(file.read().split())
+        self.assertRegex(text, r"add_test\(NAME sharpness-cpu COMMAND \S+ \S+/run\.py --sharpness --sync-file=0\)")
+        self.assertRegex(text, r"add_test\(NAME sharpness COMMAND \S+ \S+/run\.py --sharpness\)")
+
+
 class ClientStartupDiagnostics(unittest.TestCase):
     def session(self, directory):
         # No compositor needed: the harness should explain failures from a
