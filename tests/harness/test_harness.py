@@ -19,7 +19,7 @@ import unittest
 from unittest.mock import Mock, patch
 import zlib
 
-from harness import Image, PrivateBus, Session, State, TimeoutError
+from harness import Image, PrivateBus, Session, State, TimeoutError, hermetic_environment, isolate_from_host
 
 
 class PersistentInput(unittest.TestCase):
@@ -365,6 +365,98 @@ class PrivateBusCleanup(unittest.TestCase):
                 self.assertRaises(FileNotFoundError):
             bus.start()
         self.assertIsNone(bus.directory)
+
+
+class HostIsolation(unittest.TestCase):
+    """The sessions under test get nothing of the machine running them, or
+    of the session running the tests: a low mouse battery's notification,
+    from the host's UPower, once covered the panels the GPU suites look at."""
+
+    KEPT = {"PATH": "/opt/bin:/usr/bin", "USER": "tester", "VK_DRIVER_FILES": "/usr/share/vulkan/icd.d/radeon_icd.json",
+            "ASAN_OPTIONS": "detect_leaks=1", "LD_LIBRARY_PATH": "/opt/driver/lib", "__GLX_VENDOR_LIBRARY_NAME": "nvidia",
+            "MESA_VK_DEVICE_SELECT": "1002:7550", "VELA_BUILD": "/src/build", "VELA_GPU_CI_STRICT": "1",
+            "VELA_TEST_TIME_SCALE": "2", "QSG_INFO": "1"}
+    HOST = {"WAYLAND_DISPLAY": "wayland-0", "DISPLAY": ":0", "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1000/bus",
+            "DBUS_SYSTEM_BUS_ADDRESS": "unix:path=/run/dbus/system_bus_socket", "XDG_RUNTIME_DIR": "/run/user/1000",
+            "XDG_CONFIG_DIRS": "/home/user/.config/kdedefaults:/etc/xdg", "XDG_DATA_DIRS": "/var/lib/flatpak/exports/share:/usr/share",
+            "XDG_CURRENT_DESKTOP": "Vela:KDE", "QT_QPA_PLATFORMTHEME": "kde", "QT_SCALE_FACTOR": "2",
+            "QT_LOGGING_RULES": "*.warning=false", "LANG": "it_IT.UTF-8", "LC_TIME": "it_IT.UTF-8", "TZ": "Europe/Rome",
+            "XKB_DEFAULT_LAYOUT": "it", "XCURSOR_THEME": "Adwaita", "PIPEWIRE_REMOTE": "pipewire-0",
+            "AT_SPI_BUS_ADDRESS": "unix:path=/run/user/1000/at-spi/bus", "VELA_SECRET_BACKEND": "kwallet",
+            "HOME": "/home/user", "XDG_CONFIG_HOME": "/home/user/.config", "SHELL": "/bin/fish"}
+
+    def environment(self):
+        directory = self.enterContext(tempfile.TemporaryDirectory())
+        return directory, hermetic_environment({**self.HOST, **self.KEPT}, directory)
+
+    def test_only_the_kept_variables_pass(self):
+        directory, env = self.environment()
+        for key, value in self.KEPT.items():
+            self.assertEqual(env.get(key), value, key)
+        for key in ("WAYLAND_DISPLAY", "DISPLAY", "DBUS_SESSION_BUS_ADDRESS", "XDG_CURRENT_DESKTOP",
+                    "QT_QPA_PLATFORMTHEME", "QT_SCALE_FACTOR", "QT_LOGGING_RULES", "LC_TIME", "XKB_DEFAULT_LAYOUT",
+                    "XCURSOR_THEME", "PIPEWIRE_REMOTE", "AT_SPI_BUS_ADDRESS", "VELA_SECRET_BACKEND"):
+            self.assertNotIn(key, env)
+        self.assertEqual((env["LANG"], env["TZ"], env["SHELL"]), ("C.UTF-8", "UTC", "/bin/sh"))
+        empty = self.enterContext(tempfile.TemporaryDirectory())
+        self.assertEqual(hermetic_environment({}, empty)["PATH"], "/usr/local/bin:/usr/bin:/bin")
+
+    def test_every_host_path_is_replaced_by_a_private_one(self):
+        directory, env = self.environment()
+        for key in ("HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME", "XDG_STATE_HOME", "XDG_RUNTIME_DIR",
+                    "XDG_CONFIG_DIRS", "VELA_POWER_SUPPLY"):
+            self.assertTrue(os.path.isdir(env[key]), key)
+            self.assertEqual(os.path.commonpath([directory, env[key]]), directory, key)
+        self.assertEqual(os.stat(env["XDG_RUNTIME_DIR"]).st_mode & 0o777, 0o700)
+        self.assertEqual(os.listdir(env["XDG_CONFIG_DIRS"]), [])
+        self.assertEqual(os.listdir(env["VELA_POWER_SUPPLY"]), [])
+        # Missing on purpose: no system bus, keyboard layout or distribution.
+        self.assertTrue(env["DBUS_SYSTEM_BUS_ADDRESS"].startswith("unix:path=" + directory))
+        for path in (env["DBUS_SYSTEM_BUS_ADDRESS"].removeprefix("unix:path="), env["VELA_LOCALED_KEYBOARD"],
+                     env["VELA_OS_RELEASE"]):
+            self.assertEqual(os.path.commonpath([directory, path]), directory)
+            self.assertFalse(os.path.exists(path), path)
+        for view in env["XDG_DATA_DIRS"].split(":"):
+            self.assertEqual(os.path.commonpath([directory, view]), directory)
+
+    def test_system_data_hides_the_hosts_applications_and_vela(self):
+        from harness import _system_data_view
+        root = self.enterContext(tempfile.TemporaryDirectory())
+        local, system = os.path.join(root, "local"), os.path.join(root, "share")
+        for name in ("icons", "mime", "fonts", "applications", "desktop-directories", "vela", "xdg-desktop-portal",
+                     "dbus-1"):
+            os.makedirs(os.path.join(system, name))
+        os.makedirs(os.path.join(local, "applications"))
+        os.makedirs(os.path.join(local, "icons"))
+        views = _system_data_view(os.path.join(root, "views"), (local, system, os.path.join(root, "missing")))
+        self.assertEqual(len(views), 3)
+        self.assertEqual(sorted(os.listdir(views[0])), ["icons"])
+        self.assertEqual(sorted(os.listdir(views[1])), ["fonts", "icons", "mime"])
+        self.assertEqual(os.readlink(os.path.join(views[1], "icons")), os.path.join(system, "icons"))
+        self.assertEqual(os.listdir(views[2]), [])
+
+    def test_a_private_bus_keeps_the_tests_system_bus(self):
+        with patch.dict(os.environ, {"DBUS_SYSTEM_BUS_ADDRESS": "unix:path=/nonexistent/system",
+                                     "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1000/bus",
+                                     "DBUS_STARTER_ADDRESS": "unix:path=/run/user/1000/bus"}), PrivateBus() as bus:
+            self.assertEqual(bus.env["DBUS_SYSTEM_BUS_ADDRESS"], "unix:path=/nonexistent/system")
+            self.assertNotIn("DBUS_SESSION_BUS_ADDRESS", bus.env)
+            self.assertNotIn("DBUS_STARTER_ADDRESS", bus.env)
+
+    def test_the_process_environment_is_replaced_once(self):
+        self.addCleanup(time.tzset)
+        with patch.dict(os.environ, {**self.HOST, **self.KEPT}, clear=True), \
+                patch("harness._ISOLATED_DIRECTORY", None):
+            directory = isolate_from_host()
+            self.addCleanup(shutil.rmtree, directory, True)
+            self.assertEqual(os.environ["TZ"], "UTC")
+            self.assertEqual(time.tzname[0], "UTC")
+            self.assertNotIn("WAYLAND_DISPLAY", os.environ)
+            self.assertEqual(os.environ["VK_DRIVER_FILES"], self.KEPT["VK_DRIVER_FILES"])
+            self.assertEqual(os.path.dirname(os.environ["XDG_RUNTIME_DIR"]), directory)
+            os.environ["VELA_TEST_MARKER"] = "kept"
+            self.assertEqual(isolate_from_host(), directory)
+            self.assertEqual(os.environ["VELA_TEST_MARKER"], "kept")
 
 
 class ClientStartupDiagnostics(unittest.TestCase):

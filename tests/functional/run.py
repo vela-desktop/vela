@@ -24,7 +24,7 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 SKIP = 77
 
 sys.path.insert(0, HERE)
-from harness import gpu_available # noqa: E402
+from harness import gpu_available, isolate_from_host # noqa: E402
 
 
 def unittest_result_exit_code(result, strict=False):
@@ -48,6 +48,9 @@ def _cases(suite):
 
 
 def main():
+    # Nothing of the machine running the tests, or of the session running
+    # them, may reach the sessions under test (docs/testing.md).
+    isolate_from_host()
     if not gpu_available():
         print("No GPU (/dev/dri/renderD*): functional tests skipped.")
         return SKIP
