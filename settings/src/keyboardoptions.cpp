@@ -4,6 +4,7 @@
 #include "keyboardoptions.h"
 
 #include <QRegularExpression>
+#include <QtGlobal>
 
 #include <algorithm>
 
@@ -124,6 +125,12 @@ QStringList withValue(const QStringList& options, Control control, const QString
         result << QString::fromLatin1(chosen->option);
     }
     return result;
+}
+
+QString localedPath()
+{
+    const QString path = qEnvironmentVariable("VELA_LOCALED_KEYBOARD");
+    return path.isEmpty() ? QStringLiteral("/etc/X11/xorg.conf.d/00-keyboard.conf") : path;
 }
 
 } // namespace vela::keyboardoptions
