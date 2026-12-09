@@ -183,6 +183,7 @@ add_library(vela-compositor-objects OBJECT
     src/main.c
     src/nested.c
     src/output.c
+    src/cursor_plane.c
     src/output_manager.c
     src/output_preview.c
     src/popup.c

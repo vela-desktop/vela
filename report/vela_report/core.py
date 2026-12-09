@@ -457,7 +457,8 @@ class Report:
                     else f"{output.get('w')}x{output.get('h')}")
             refresh = output.get("refreshMhz")
             platform.append(f"- Display {output.get('name')}: {mode}" + (f"@{refresh / 1000:g}" if refresh else "")
-                            + f", scale {output.get('scale')}" + (", adaptive sync" if output.get("adaptiveSync") else ""))
+                            + f", scale {output.get('scale')}" + (", adaptive sync" if output.get("adaptiveSync") else "")
+                            + (", software cursor" if output.get("cursor") == "software" else ""))
         if runtime.get("reporting_desktop"):
             platform.append(f"- Reported from: {runtime['reporting_desktop']} "
                             f"({runtime.get('reporting_session_type', 'unknown')} session)")
