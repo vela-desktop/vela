@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Brando Giuffrida
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "render/cursor_policy.h"
+#include <wlr/render/allocator.h>
 #include <stdio.h>
 
 // Always-on assertions: release CI builds often define NDEBUG, which would
@@ -47,6 +48,18 @@ int main(void)
     CHECK(!vela_cursor_swapchain_eligible(true, true, 1, 512, 512, true, true));
     CHECK(!vela_cursor_swapchain_eligible(true, true, 1, 256, 256, false, true));
     CHECK(!vela_cursor_swapchain_eligible(true, true, 1, 256, 256, true, false));
+
+    // A swapchain wlroots made with the ordinary allocator (after the output
+    // was off) isn't the dedicated one, and gets replaced.
+    struct wlr_allocator allocators[2] = { 0 };
+    struct wlr_allocator *cursor_allocator = &allocators[0];
+    struct wlr_swapchain dedicated = { .allocator = cursor_allocator };
+    struct wlr_swapchain ordinary = { .allocator = &allocators[1] };
+    struct wlr_swapchain destroyed = { .allocator = NULL };
+    CHECK(vela_cursor_swapchain_is_dedicated(&dedicated, cursor_allocator));
+    CHECK(!vela_cursor_swapchain_is_dedicated(&ordinary, cursor_allocator));
+    CHECK(!vela_cursor_swapchain_is_dedicated(NULL, cursor_allocator));
+    CHECK(!vela_cursor_swapchain_is_dedicated(&destroyed, NULL));
 
     // An ordinary 128x128 LINEAR capture uses NORMAL allocation, not
     // CURSOR. Cursor allocation never falls back to RENDERING-only: the

@@ -575,6 +575,9 @@ swapchain. Its allocator asks GBM for `GBM_BO_USE_CURSOR`, and for
 the cursor, never `gbm_bo_write()`, and Mesa serves `WRITE` with a dumb
 buffer, which the render node the allocator opens can't create (`EACCES`):
 asked first, it left the cursor in software on every Mesa GPU.
+wlroots drops the cursor swapchain when an output is turned off, and a cursor
+update while it is off makes a new one with the ordinary allocator; when the
+output is on again, Vela replaces it with the dedicated one.
 
 Each cursor buffer is validated against the actual Vulkan DMA-BUF
 color-attachment import *before* it reaches a wlroots render pass. If GBM

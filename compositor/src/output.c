@@ -190,8 +190,9 @@ static bool start_virtual_vblank(struct vela_output *output);
 // primary buffers, even small LINEAR buffers.
 static void prepare_cursor_swapchain(struct vela_server *server, struct wlr_output *wlr)
 {
-    if (!server->cursor_allocator || !wlr_output_is_drm(wlr) || !wlr->impl->set_cursor
-        || !wlr->impl->get_cursor_sizes || !wlr->impl->get_cursor_formats || wlr->cursor_swapchain) {
+    if (!server->cursor_allocator || !wlr_output_is_drm(wlr) || !wlr->impl->set_cursor || !wlr->impl->get_cursor_sizes
+        || !wlr->impl->get_cursor_formats
+        || vela_cursor_swapchain_is_dedicated(wlr->cursor_swapchain, server->cursor_allocator)) {
         return;
     }
 
@@ -219,9 +220,15 @@ static void prepare_cursor_swapchain(struct vela_server *server, struct wlr_outp
     // Buffers are allocated lazily and individually validated by the cursor
     // allocator's Vulkan import probe. A transient failure causes software
     // fallback for that update, but a later cursor update can try again.
+    // wlroots drops the cursor swapchain when the output is turned off, and a
+    // cursor update while it is off makes a new one with the ordinary
+    // allocator: ours replaces it once the output is on again. The buffer on
+    // the cursor plane stays alive, locked by the backend.
+    bool replaced = wlr->cursor_swapchain != NULL;
+    wlr_swapchain_destroy(wlr->cursor_swapchain);
     wlr->cursor_swapchain = swapchain;
-    wlr_log(WLR_INFO, "Output %s: prepared %dx%d ARGB8888 LINEAR hardware cursor buffers",
-        wlr->name, width, height);
+    wlr_log(WLR_INFO, "Output %s: prepared %dx%d ARGB8888 LINEAR hardware cursor buffers%s", wlr->name, width, height,
+        replaced ? " (replacing the ordinary ones)" : "");
 }
 
 void vela_output_create(struct vela_server *server, struct wlr_output *wlr)

@@ -12,6 +12,7 @@
 #include <drm_fourcc.h>
 #include <gbm.h>
 #include <wlr/render/drm_format_set.h>
+#include <wlr/render/swapchain.h>
 
 // A stack-backed single-modifier format must report its array capacity to
 // wlroots: wlr_swapchain_create() copies it and asserts len <= capacity.
@@ -40,6 +41,15 @@ static inline bool vela_cursor_swapchain_eligible(bool drm, bool cursor_plane, s
 {
     return drm && cursor_plane && sizes == 1 && width > 0 && height > 0 && width <= 256 && height <= 256
         && scanout_linear && render_linear;
+}
+
+// Whether the output's cursor swapchain is the dedicated one. wlroots makes
+// its own, with the ordinary allocator, when it finds none (after the output
+// was turned off): that one must be replaced, not kept.
+static inline bool vela_cursor_swapchain_is_dedicated(
+    const struct wlr_swapchain *swapchain, const struct wlr_allocator *cursor_allocator)
+{
+    return swapchain && cursor_allocator && swapchain->allocator == cursor_allocator;
 }
 
 // Cursor buffers are drawn by Vulkan, never with gbm_bo_write(), so WRITE is
