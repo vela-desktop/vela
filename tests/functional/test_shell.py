@@ -21,6 +21,7 @@ import sys
 import unittest
 import zlib
 
+import harness
 from harness import BUILD, ROOT, TIME_SCALE, Image, PrivateBus, Session, tool
 
 SHELL = os.path.join(BUILD, "shell", "vela-shell")
@@ -2523,6 +2524,86 @@ EXPRESSIVE_THEME = ("# Vela Test Expressive: the shell's expressive variants\n"
 EXPRESSIVE_QML = ("QsTile.qml", "QuickSettingsTile.qml", "QuickSettings.qml", "StartMenu.qml", "AppTile.qml",
                   "NotificationCenter.qml", "NotificationList.qml", "NotificationToast.qml",
                   "NotificationPopups.qml", "SmallButton.qml", "Styles.qml")
+
+
+class HostIsolation(RealShell):
+    """The real shell gets nothing of the machine running the tests, or of
+    the session they were started from (harness.hermetic_environment,
+    docs/testing.md): with the host's system bus, a low mouse battery's
+    notification covered the panels other tests look at."""
+
+    HOST_ONLY = ("QT_QPA_PLATFORMTHEME", "XDG_CURRENT_DESKTOP", "XDG_SESSION_TYPE", "KDE_SESSION_VERSION",
+                 "PIPEWIRE_REMOTE", "PULSE_SERVER", "AT_SPI_BUS_ADDRESS", "XKB_DEFAULT_LAYOUT", "XCURSOR_THEME",
+                 "VELA_SECRET_BACKEND", "LC_ALL", "LC_TIME", "LANGUAGE")
+
+    @staticmethod
+    def process_environment(pid):
+        with open(f"/proc/{pid}/environ", "rb") as file:
+            pairs = file.read().split(b"\0")
+        return dict(pair.decode(errors="replace").split("=", 1) for pair in pairs if b"=" in pair)
+
+    def test_the_shell_gets_nothing_of_the_host(self):
+        isolated = harness._ISOLATED_DIRECTORY
+        self.assertIsNotNone(isolated, "run the functional tests with run.py (ctest), which isolates them")
+        env = self.process_environment(self.shell.pid)
+        inside = lambda path: os.path.commonpath([isolated, path]) == isolated # noqa: E731
+        self.assertTrue(inside(env["XDG_RUNTIME_DIR"]), env["XDG_RUNTIME_DIR"])
+        self.assertTrue(inside(env["XDG_CONFIG_DIRS"]), env["XDG_CONFIG_DIRS"])
+        for view in env["XDG_DATA_DIRS"].split(":"):
+            self.assertTrue(inside(view), view)
+            self.assertFalse(os.path.exists(os.path.join(view, "applications")), view)
+            self.assertFalse(os.path.exists(os.path.join(view, "vela")), view)
+        system_bus = env["DBUS_SYSTEM_BUS_ADDRESS"].removeprefix("unix:path=")
+        for missing in (system_bus, env["VELA_LOCALED_KEYBOARD"], env["VELA_OS_RELEASE"]):
+            self.assertTrue(inside(missing), missing)
+            self.assertFalse(os.path.exists(missing), missing)
+        self.assertEqual(os.listdir(env["VELA_POWER_SUPPLY"]), [])
+        self.assertNotEqual(env["DBUS_SESSION_BUS_ADDRESS"], os.environ.get("DBUS_SESSION_BUS_ADDRESS"))
+        self.assertEqual((env["LANG"], env["TZ"]), ("C.UTF-8", "UTC"))
+        for key in self.HOST_ONLY:
+            self.assertNotIn(key, env)
+
+    def test_a_new_session_shows_no_notification(self):
+        # The battery notices read UPower as the shell starts: a few seconds
+        # cover their first readings (a low battery showed within two).
+        deadline = time.monotonic() + 4 * TIME_SCALE
+        while time.monotonic() < deadline:
+            self.assertFalse(self.mapped(self.vela.state(), "vela-notifications"),
+                             "a notification appeared in a fresh session: something of the host reached it")
+            time.sleep(0.1)
+
+
+class HostIsolationControl(RealShell):
+    """The other side of HostIsolation.test_a_new_session_shows_no_notification,
+    on any machine: given a system bus whose UPower has a mouse at 10%
+    (fake_upower.py), the same shell does show a notification, so finding
+    none in an isolated session means the host's bus didn't reach it."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        if not shutil.which("dbus-daemon"):
+            raise unittest.SkipTest("needs dbus-daemon")
+        # Check the imports in the same interpreter that runs fake_upower.py.
+        imports = "import dbus.mainloop.glib; import dbus.service; from gi.repository import GLib"
+        if subprocess.run([sys.executable, "-c", imports], capture_output=True).returncode:
+            raise unittest.SkipTest("needs dbus-python and PyGObject with GLib")
+
+    def prepare_shell(self):
+        bus = PrivateBus()
+        address = bus.start()
+        self.addCleanup(bus.stop)
+        fake = subprocess.Popen([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                                              "fake_upower.py"), address],
+                                stdout=subprocess.PIPE, start_new_session=True)
+        self.addCleanup(fake.stdout.close)
+        self.addCleanup(harness.stop_process_group, fake)
+        self.assertEqual(fake.stdout.readline().strip(), b"ready")
+        self.shell_env = {"DBUS_SYSTEM_BUS_ADDRESS": address}
+
+    def test_a_low_battery_on_the_system_bus_shows_a_notification(self):
+        self.vela.wait_for(lambda s: self.mapped(s, "vela-notifications"), timeout=8,
+                           what="the fake mouse's low battery notification")
 
 
 class ExpressiveShell(RealShell):

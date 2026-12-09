@@ -80,6 +80,17 @@ private slots:
         QCOMPARE(fromLocaled(QString()), QStringList {});
         QCOMPARE(split(QStringLiteral(" , a,,b ,")), (QStringList { QStringLiteral("a"), QStringLiteral("b") }));
     }
+
+    void localedsFileCanBeAnother()
+    {
+        qunsetenv("VELA_LOCALED_KEYBOARD");
+        QCOMPARE(localedPath(), QStringLiteral("/etc/X11/xorg.conf.d/00-keyboard.conf"));
+        qputenv("VELA_LOCALED_KEYBOARD", "/nonexistent/00-keyboard.conf");
+        QCOMPARE(localedPath(), QStringLiteral("/nonexistent/00-keyboard.conf"));
+        qputenv("VELA_LOCALED_KEYBOARD", "");
+        QCOMPARE(localedPath(), QStringLiteral("/etc/X11/xorg.conf.d/00-keyboard.conf"));
+        qunsetenv("VELA_LOCALED_KEYBOARD");
+    }
 };
 
 QTEST_GUILESS_MAIN(KeyboardOptionsTest)
