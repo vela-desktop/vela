@@ -63,6 +63,7 @@ Item {
     SignalSpy { id: navigated; target: pane; signalName: "navigate" }
     SignalSpy { id: newTab; target: pane; signalName: "openInNewTab" }
     SignalSpy { id: volume; target: pane; signalName: "openVolume" }
+    SignalSpy { id: volumeNewTab; target: pane; signalName: "openVolumeInNewTab" }
     SignalSpy { id: menu; target: pane; signalName: "contextMenu" }
 
     TestCase {
@@ -77,7 +78,7 @@ Item {
             tab.menus.opened = []
             pane.current = "/home/ada/Documents"
             bar.editing = false
-            for (const spy of [navigated, newTab, volume, menu])
+            for (const spy of [navigated, newTab, volume, volumeNewTab, menu])
                 spy.clear()
         }
 
@@ -131,6 +132,11 @@ Item {
             compare(volume.count, 1)
             compare(volume.signalArguments[0][0], "usb-1")
             compare(navigated.count, 0)
+            // Middle-clicking an unmounted drive requests mounting into a new tab, never an empty tab.
+            mouseClick(usb, 60, 16, Qt.MiddleButton)
+            compare(volumeNewTab.count, 1)
+            compare(volumeNewTab.signalArguments[0][0], "usb-1")
+            compare(newTab.count, 0)
         }
 
         function test_context_menu_pins() {
