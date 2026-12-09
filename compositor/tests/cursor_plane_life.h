@@ -201,12 +201,14 @@ static void cursor_plane_life(struct wl_display *display, struct wlr_renderer *r
     expect(commit_enabled(wlr, false), "turning the output off");
     vela_cursor_plane_committed(&plane, wlr, dedicated, render_formats);
     expect(wlr->cursor_swapchain == NULL, "wlroots drops the cursor swapchain when the output is off");
+    expect(vela_cursor_shown(wlr) == VELA_CURSOR_SHOWN_NONE, "state: no cursor on an output that is off");
 
     // The cursor changes while the output is off (the lock screen): wlroots
     // makes its own swapchain with the ordinary allocator.
     expect(set_cursor_image(cursor), "setting the cursor image while off");
     expect(!strcmp(vela_cursor_buffers_name(wlr, dedicated), "ordinary"),
         "wlroots made an ordinary swapchain while the output was off");
+    expect(vela_cursor_shown(wlr) == VELA_CURSOR_SHOWN_NONE, "state: still no cursor after an image while off");
 
     // Back on: the dedicated swapchain replaces it, and the next image uses it.
     clear_log();

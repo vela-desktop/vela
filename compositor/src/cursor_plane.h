@@ -12,7 +12,7 @@
 #include <wlr/types/wlr_output.h>
 
 enum vela_cursor_shown {
-    VELA_CURSOR_SHOWN_NONE, // no visible cursor on this output
+    VELA_CURSOR_SHOWN_NONE, // no visible cursor on this output, or the output is off
     VELA_CURSOR_SHOWN_HARDWARE, // on the cursor plane
     VELA_CURSOR_SHOWN_SOFTWARE, // drawn into the frame
 };

@@ -57,6 +57,11 @@ static void prepare_swapchain(
 
 enum vela_cursor_shown vela_cursor_shown(const struct wlr_output *wlr)
 {
+    // Turning an output off leaves its cursors visible in wlroots: an output
+    // that is off shows none.
+    if (!wlr->enabled) {
+        return VELA_CURSOR_SHOWN_NONE;
+    }
     const struct wlr_output_cursor *cursor;
     wl_list_for_each(cursor, &wlr->cursors, link)
     {
