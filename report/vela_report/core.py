@@ -27,6 +27,9 @@ TEXT_LIMIT = 2 * 1024 * 1024
 LOG_LIMIT = 64 * 1024 * 1024
 ATTACHMENT_LIMIT = 256 * 1024 * 1024
 ARCHIVE_LIMIT = 1024 * 1024 * 1024
+# Values of the compositor's state that are Vela's own words, never personal
+# data: kept as they are even when a login or host name is the same word.
+STATE_WORDS = {"cursor": {"hardware", "software", "none"}, "cursorBuffers": {"dedicated", "ordinary", "none"}}
 SECRET_KEY = r"(?:password|passwd|(?:access[_-]?|refresh[_-]?|auth[_-]?)?token|secret|api[_-]?key|authorization)"
 
 
@@ -78,6 +81,7 @@ class Redactor:
             return self.text(value)
         if isinstance(value, dict):
             return {self.text(k): "<redacted>" if re.fullmatch(SECRET_KEY, k, re.I)
+                    else v if isinstance(v, str) and v in STATE_WORDS.get(k, ())
                     else self.value(v) for k, v in value.items()}
         if isinstance(value, (list, tuple)):
             return [self.value(v) for v in value]
@@ -417,6 +421,10 @@ class Report:
         from the description and the collected evidence, to paste in a new issue.
         Only what the report already holds: nothing is collected for it."""
         description = self.description
+        # Vela's own words in the evidence go through the final redaction as
+        # a token no text can hold, so a login or host name that is the same
+        # word doesn't remove them.
+        token = f"\0{uuid.uuid4().hex}\0"
 
         def answer(*keys):
             text = "\n\n".join(str(description[key]).strip() for key in keys if str(description.get(key) or "").strip())
@@ -458,7 +466,7 @@ class Report:
             refresh = output.get("refreshMhz")
             platform.append(f"- Display {output.get('name')}: {mode}" + (f"@{refresh / 1000:g}" if refresh else "")
                             + f", scale {output.get('scale')}" + (", adaptive sync" if output.get("adaptiveSync") else "")
-                            + (", software cursor" if output.get("cursor") == "software" else ""))
+                            + (token if output.get("cursor") == "software" else ""))
         if runtime.get("reporting_desktop"):
             platform.append(f"- Reported from: {runtime['reporting_desktop']} "
                             f"({runtime.get('reporting_session_type', 'unknown')} session)")
@@ -473,7 +481,7 @@ class Report:
                 "### Logs and evidence (review before sharing)", "",
                 f"Created with vela-report (report {self.id}): {len(self.artifacts)} files, "
                 f"see report.md in the archive. Attach the archive only after reviewing it.", ""]
-        return self.redactor.text("\n".join(text))
+        return self.redactor.text("\n".join(text)).replace(token, ", software cursor")
 
     def summary(self):
         return {"report_id": self.id, "results": self.redactor.value(self.results),
