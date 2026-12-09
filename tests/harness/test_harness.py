@@ -19,7 +19,7 @@ import unittest
 from unittest.mock import Mock, patch
 import zlib
 
-from harness import Image, PrivateBus, Session, State, TimeoutError
+from harness import Image, PrivateBus, Session, State, TimeoutError, build_option
 
 
 class PersistentInput(unittest.TestCase):
@@ -406,6 +406,33 @@ class ClientStartupDiagnostics(unittest.TestCase):
                 self.assertIn("calibrating compute workload", str(raised.exception))
             finally:
                 session.stop()
+
+
+class BuildOptions(unittest.TestCase):
+    """build_option reads the build's CMakeCache.txt: tests that need an
+    optional client skip only when the build was told not to make it."""
+
+    def option(self, cache, name="VELA_BUILD_GPU_TEST_TOOLS", **kwargs):
+        with tempfile.TemporaryDirectory() as build, patch("harness.BUILD", build):
+            if cache is not None:
+                with open(os.path.join(build, "CMakeCache.txt"), "w") as out:
+                    out.write(cache)
+            return build_option(name, **kwargs)
+
+    def test_on_and_off(self):
+        for value, expected in (("ON", True), ("1", True), ("TRUE", True), ("OFF", False), ("0", False),
+                                ("no", False), ("", False), ("X-NOTFOUND", False)):
+            with self.subTest(value=value):
+                self.assertIs(self.option(f"VELA_BUILD_TOOLS:BOOL=ON\nVELA_BUILD_GPU_TEST_TOOLS:BOOL={value}\n"),
+                              expected)
+
+    def test_other_options_are_not_read(self):
+        self.assertTrue(self.option("VELA_BUILD_GPU_TEST_TOOLS_EXTRA:BOOL=OFF\n"))
+        self.assertFalse(self.option("VELA_BUILD_TOOLS:BOOL=ON\n", default=False))
+
+    def test_without_a_cache_the_default(self):
+        self.assertTrue(self.option(None))
+        self.assertFalse(self.option(None, default=False))
 
 
 class ImageChecks(unittest.TestCase):

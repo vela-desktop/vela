@@ -263,6 +263,7 @@ The tools under `build/tools/` are small clients intended for development and fu
 | `vela-randr` | Configure outputs like Settings > Display (wlr-output-management): list them, or `--output NAME` with `--on`/`--off`, `--scale`, `--pos X,Y`, `--mode WxH`. |
 | `vela-testlock` | Test the lock path without requiring a password; it unlocks itself. |
 | `vela-slowgpu` | An app whose GPU finishes each frame late (Vulkan compute job, explicit or `--implicit` sync), to check that the screen never waits for it. |
+| `vela-layer-remap` | A layer surface hidden and shown again as Qt does (role destroyed, NULL buffer, new role on the same `wl_surface`) while `--frames N` of its frames are still held by their linux-drm-syncobj acquire point; `--raise` creates the new role in the bottom layer, moves it to the overlay in its initial commit and holds an empty commit behind it, under an opaque surface of its own in the top layer; `--keyboard` asks for the keyboard in that initial commit (the seat needs a keyboard) and checks that the new role gets it; fails on any protocol error, or if the compositor doesn't answer, the new role is not configured or its frame is not visible within 3 s (issue #361). |
 
 The compositor also exposes a command socket at:
 

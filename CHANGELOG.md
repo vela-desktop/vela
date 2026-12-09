@@ -10,6 +10,11 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- The shell no longer restarts at random when a panel opens again while the
+  GPU is busy, such as when starting a browser: the compositor used to send
+  the panel a configure that it then forgot, and closed the shell for
+  acknowledging it. Thanks to @cyberdarius for the report.
+
 ## 0.2.0 — 1 December 2026
 
 - Brazilian Portuguese: the shell, Files, Settings, the lock screen and the
