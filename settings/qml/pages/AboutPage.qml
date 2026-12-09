@@ -9,6 +9,7 @@ Page {
     id: page
     // Settings' system actions, named once: qmllint can check page.system.
     readonly property var system: System
+    Component.onCompleted: About.loadDetails()
 
     Item {
         width: parent.width

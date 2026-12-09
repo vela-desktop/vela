@@ -4,36 +4,74 @@
 #include "datetime.h"
 
 #include <QDBusConnection>
-#include <QDBusInterface>
 #include <QDBusMessage>
 #include <QDBusPendingCallWatcher>
+#include <QDBusPendingReply>
 #include <QDateTime>
 #include <QTimeZone>
+#include <QVariantMap>
 
 namespace {
 
 const QString timedated = QStringLiteral("org.freedesktop.timedate1");
 const QString timedatedPath = QStringLiteral("/org/freedesktop/timedate1");
+const QString propertiesInterface = QStringLiteral("org.freedesktop.DBus.Properties");
 
 } // namespace
 
 DateTime::DateTime(QObject* parent)
-    : QObject(parent)
+    : DateTime(QDBusConnection::systemBus(), parent)
 {
-    refresh();
+}
+
+DateTime::DateTime(const QDBusConnection& bus, QObject* parent)
+    : QObject(parent)
+    , m_bus(bus)
+    , m_timezone(QString::fromUtf8(QTimeZone::systemTimeZoneId()))
+{
+    // Read when Date & time opens (refresh()), not at startup, so opening
+    // Settings never activates systemd-timedated synchronously.
 }
 
 void DateTime::refresh()
 {
-    QDBusInterface timedate(timedated, timedatedPath, timedated, QDBusConnection::systemBus());
-    m_available = timedate.isValid();
-    m_timezone = timedate.property("Timezone").toString();
-    if (m_timezone.isEmpty()) {
+    const int generation = ++m_generation;
+    if (!m_bus.isConnected()) {
+        m_available = false;
         m_timezone = QString::fromUtf8(QTimeZone::systemTimeZoneId());
+        m_ntp = false;
+        m_canNtp = false;
+        emit changed();
+        return;
     }
-    m_ntp = timedate.property("NTP").toBool();
-    m_canNtp = timedate.property("CanNTP").toBool();
-    emit changed();
+    QDBusMessage getAll =
+        QDBusMessage::createMethodCall(timedated, timedatedPath, propertiesInterface, QStringLiteral("GetAll"));
+    getAll << timedated;
+    auto* watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(getAll), this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, generation](QDBusPendingCallWatcher* w) {
+        w->deleteLater();
+        if (generation != m_generation) {
+            return;
+        }
+        const QDBusPendingReply<QVariantMap> reply = *w;
+        if (reply.isError()) {
+            m_available = false;
+            m_timezone = QString::fromUtf8(QTimeZone::systemTimeZoneId());
+            m_ntp = false;
+            m_canNtp = false;
+            emit changed();
+            return;
+        }
+        const QVariantMap props = reply.value();
+        m_available = true;
+        m_timezone = props.value(QStringLiteral("Timezone")).toString();
+        if (m_timezone.isEmpty()) {
+            m_timezone = QString::fromUtf8(QTimeZone::systemTimeZoneId());
+        }
+        m_ntp = props.value(QStringLiteral("NTP")).toBool();
+        m_canNtp = props.value(QStringLiteral("CanNTP")).toBool();
+        emit changed();
+    });
 }
 
 QStringList DateTime::timezones() const
@@ -70,7 +108,7 @@ void DateTime::call(const QString& method, const QVariantList& arguments)
     QDBusMessage message = QDBusMessage::createMethodCall(timedated, timedatedPath, timedated, method);
     message.setArguments(arguments);
     message.setInteractiveAuthorizationAllowed(true);
-    auto* watcher = new QDBusPendingCallWatcher(QDBusConnection::systemBus().asyncCall(message, 120000), this);
+    auto* watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(message, 120000), this);
     connect(watcher, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher* w) {
         w->deleteLater();
         refresh(); // whether it worked or not, the page shows how things really are
