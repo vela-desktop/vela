@@ -7,11 +7,12 @@ the wallpaper, the taskbar reserving its space and blurring what's behind it
 only where something changed must be identical to one redrawn in full
 (VELA_DEBUG_DAMAGE=1)."""
 
+from contextlib import nullcontext
 import subprocess
 import time
 import unittest
 
-from harness import Session, tool
+from harness import Session, build_option, tool
 
 BAR = 48
 
@@ -82,6 +83,55 @@ class Damage(unittest.TestCase):
 
     def test_partial_redraw_equals_full_redraw_at_125(self):
         self.check(1.25)
+
+
+class HeldCommits(unittest.TestCase):
+    """Issue #361: Qt hides a panel by destroying its layer role and committing
+    a NULL buffer, and shows it again with a new role on the same wl_surface.
+    A frame still held by its acquire point (linux-drm-syncobj-v1) is applied
+    as the new role's initial commit; a configure sent then is forgotten when
+    the NULL commit behind it resets the role, and the client's ack of it
+    used to disconnect the shell ("wrong configure serial")."""
+
+    def setUp(self):
+        # vela-layer-remap is one of the GPU test tools; without them the
+        # other layer tests still run, but with them a missing client fails.
+        if not build_option("VELA_BUILD_GPU_TEST_TOOLS"):
+            self.skipTest("vela-layer-remap not built (VELA_BUILD_GPU_TEST_TOOLS=OFF)")
+
+    def remap(self, *args):
+        with Session() as vela:
+            shell(vela, blur=False)
+            # --keyboard needs a keyboard on the seat: one virtual keyboard
+            # for the whole run.
+            with vela.input_session() if "--keyboard" in args else nullcontext():
+                run = subprocess.run([tool("vela-layer-remap"), *args], env=vela.client_env, timeout=20,
+                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            if run.returncode == 77:
+                self.skipTest(run.stdout.strip())
+            self.assertEqual(run.returncode, 0, run.stdout)
+            self.assertNotIn("wrong configure serial", vela.log_text())
+            # The other layer surfaces stay laid out: the bar keeps its space.
+            window = vela.open_window()
+            vela.keys("super+Up")
+            state = vela.wait_for(lambda s: s.window(window)["maximized"], what="maximized")
+            self.assertEqual(state.window(window)["h"], state.output["h"] - BAR)
+
+    def test_shown_again_over_a_held_frame(self):
+        self.remap()
+
+    def test_shown_again_over_two_held_frames(self):
+        self.remap("--frames", "2")
+
+    def test_raised_by_a_commit_released_by_another(self):
+        # Moved to the overlay by its initial commit while an empty commit
+        # was held behind it: its frame is visible above the top layer.
+        self.remap("--raise")
+
+    def test_keyboard_asked_for_by_a_commit_released_by_another(self):
+        # Asks for the keyboard in its initial commit while an empty commit
+        # was held behind it: it gets the keyboard once it is shown.
+        self.remap("--keyboard")
 
 
 if __name__ == "__main__":
