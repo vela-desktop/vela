@@ -1,13 +1,14 @@
 // SPDX-FileCopyrightText: 2026 Brando Giuffrida
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import Vela.Controls
 
-// The navigation pane on the left, like Windows 11: Home, the Quick access
-// folders (with the pin), This PC with the drives (also unmounted ones,
-// mounted when opened), the Recycle Bin. Files can be dropped on an entry to
-// move or copy them there.
+// Navigation pane on the left: Home, pinned Quick access folders, This PC
+// with mounted and unmounted drives (UDisks2), and the Recycle Bin. Entries
+// accept file drops.
 Flickable {
     id: pane
     property string current // the open location, to highlight it

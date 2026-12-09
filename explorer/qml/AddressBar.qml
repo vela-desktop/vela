@@ -1,13 +1,14 @@
 // SPDX-FileCopyrightText: 2026 Brando Giuffrida
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import Vela.Controls
 
-// The Windows 11 address bar: Back, Forward, Up, Refresh; the path in pieces
-// (each piece goes there, the arrow between pieces opens the subfolders); a
-// click on the empty part (or Ctrl+L) makes it editable; the search box on the
-// right.
+// Address bar: Back, Forward, Up, Refresh; clickable breadcrumbs (with
+// subfolder menus on the chevrons); clicking the empty space or Ctrl+L edits
+// the path directly; recursive search field on the right.
 Item {
     id: bar
     property var tab
@@ -80,7 +81,7 @@ Item {
             onClicked: bar.focusAddress()
         }
 
-        // The path in pieces, right-aligned when too long (like Windows).
+        // Breadcrumbs, right-aligned when the path is wider than the bar.
         Flickable {
             visible: !bar.editing
             anchors { fill: parent; leftMargin: 4; rightMargin: 4 }

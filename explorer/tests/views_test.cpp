@@ -122,6 +122,7 @@ public:
     }
     // The address bar's: a typed path that exists (absolute here), and a
     // folder's subfolders.
+    Q_INVOKABLE QString formatSize(double bytes) const { return ::formatSize(qint64(bytes)); }
     Q_INVOKABLE QString resolve(const QString& text, const QString&) const
     {
         return text.startsWith(u'/') ? text : QString();

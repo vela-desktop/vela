@@ -402,7 +402,8 @@ private slots:
         }
         QVERIFY(QDir().mkpath(path("to")));
         QCOMPARE(transfer({ source }, path("to"), 2), QString());
-        const QVariantMap job = m_ops->jobs().last().toMap();
+        const QVariantList jobs = m_ops->jobs();
+        const QVariantMap job = jobs.constLast().toMap();
         // A rename is one unit regardless of the number of descendants.
         QCOMPARE(job.value(QStringLiteral("total")).toDouble(), 1.0);
         QCOMPARE(job.value(QStringLiteral("done")).toDouble(), 1.0);
@@ -847,10 +848,65 @@ private slots:
         write(path("bad.zip"), "not-a-zip");
         const int jobsBefore = int(m_ops->jobs().size());
         m_ops->extractAll(path("bad.zip"));
-        QTRY_VERIFY(m_ops->jobs().size() > jobsBefore
-            && m_ops->jobs().last().toMap().value(QStringLiteral("finished")).toBool());
-        QVERIFY(!m_ops->jobs().last().toMap().value(QStringLiteral("error")).toString().isEmpty());
+        QTRY_VERIFY([&] {
+            const QVariantList jobs = m_ops->jobs();
+            return jobs.size() > jobsBefore && jobs.constLast().toMap().value(QStringLiteral("finished")).toBool();
+        }());
+        const QVariantList finalJobs = m_ops->jobs();
+        QVERIFY(!finalJobs.constLast().toMap().value(QStringLiteral("error")).toString().isEmpty());
         QVERIFY(!QFileInfo::exists(path("bad")));
+
+        // Multi-folder compression with a leading-dash filename must not pass it as a flag.
+        write(path("d3/-dash.txt"), "dash");
+        write(path("d4/plain.txt"), "plain");
+        createdSpy.clear();
+        m_ops->compress({ path("d3/-dash.txt"), path("d4/plain.txt") }, QStringLiteral("tar"));
+        QVERIFY(createdSpy.wait(10000));
+        const QString dashArchive = createdSpy.first().at(0).toString();
+        QVERIFY(QFileInfo::exists(dashArchive));
+        createdSpy.clear();
+        m_ops->extractAll(dashArchive);
+        QVERIFY(createdSpy.wait(10000));
+        const QString dashOut = createdSpy.first().at(0).toString();
+        QCOMPARE(read(dashOut + QStringLiteral("/-dash.txt")), QByteArray("dash"));
+        QCOMPARE(read(dashOut + QStringLiteral("/plain.txt")), QByteArray("plain"));
+    }
+
+    void linksSubfoldersAndResolve()
+    {
+        const QString dir = path("browse");
+        QVERIFY(QDir().mkpath(dir + QStringLiteral("/sub10")));
+        QVERIFY(QDir().mkpath(dir + QStringLiteral("/sub2")));
+        QVERIFY(QDir().mkpath(dir + QStringLiteral("/.hidden")));
+        const QString doc = dir + QStringLiteral("/doc.txt");
+        write(doc, "hello");
+
+        // subfolders(): natural numeric sort, respects hidden flag.
+        QCOMPARE(m_ops->subfolders(dir, false), (QStringList { QStringLiteral("sub2"), QStringLiteral("sub10") }));
+        QCOMPARE(m_ops->subfolders(dir, true),
+            (QStringList { QStringLiteral(".hidden"), QStringLiteral("sub2"), QStringLiteral("sub10") }));
+
+        // resolve(): relative, file:// URL, home tilde and missing paths.
+        QCOMPARE(m_ops->resolve(QStringLiteral("sub2"), dir), dir + QStringLiteral("/sub2"));
+        QCOMPARE(m_ops->resolve(QUrl::fromLocalFile(dir).toString(), QString()), dir);
+        QCOMPARE(m_ops->resolve(QStringLiteral("~"), dir), QDir::homePath());
+        QCOMPARE(m_ops->resolve(QStringLiteral("does-not-exist"), dir), QString());
+
+        // createLinks() and pasteLinks().
+        QSignalSpy createdSpy(m_ops, &FileOps::created);
+        m_ops->createLinks({ doc });
+        QCOMPARE(createdSpy.count(), 1);
+        const QString linkPath = createdSpy.first().at(0).toString();
+        QVERIFY(m_ops->isLink(linkPath));
+        QCOMPARE(m_ops->linkTarget(linkPath), doc);
+
+        m_ops->copy({ doc });
+        createdSpy.clear();
+        m_ops->pasteLinks(dir + QStringLiteral("/sub2"));
+        QCOMPARE(createdSpy.count(), 1);
+        const QString pastedLink = createdSpy.first().at(0).toString();
+        QVERIFY(m_ops->isLink(pastedLink));
+        QCOMPARE(m_ops->linkTarget(pastedLink), doc);
     }
 
     void createRenameTrashRestoreAndUndo()

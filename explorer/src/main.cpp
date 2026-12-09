@@ -202,7 +202,7 @@ int main(int argc, char* argv[])
         });
     }
 
-    auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().first());
+    auto* window = qobject_cast<QQuickWindow*>(engine.rootObjects().constFirst());
     if (window) {
         QObject::connect(window, &QQuickWindow::frameSwapped, &app, [&, timing] {
             static bool first = true;

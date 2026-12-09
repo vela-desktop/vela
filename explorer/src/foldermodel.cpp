@@ -28,7 +28,7 @@
 
 namespace {
 
-// The user's folders have their own icon, like in Windows.
+// User XDG folders use their dedicated themed icons.
 QString folderIcon(const QString& path)
 {
     static const QHash<QString, QString> icons = [] {
@@ -102,7 +102,7 @@ QString formatSize(qint64 bytes)
         value /= 1024.0;
         ++unit;
     }
-    // In "Details" Windows writes KB without decimals ("12 KB").
+    // Show KB without decimals ("12 KB").
     return locale.toString(value, 'f', unit == 0 ? 0 : 1) + u' ' + QLatin1String(units[unit]);
 }
 
@@ -110,7 +110,11 @@ FolderModel::FolderModel(QObject* parent)
     : QAbstractListModel(parent)
     , m_generation(std::make_shared<std::atomic<quint64>>(0))
 {
-    // "file2" before "file10", upper and lower case together: like Windows.
+    // Natural numeric, case-insensitive sorting ("file2" before "file10").
+    // Qt's QCollator ignores numericMode in the C/POSIX locale; fall back to English collation.
+    if (m_collator.locale() == QLocale::c()) {
+        m_collator.setLocale(QLocale(QLocale::English));
+    }
     m_collator.setNumericMode(true);
     m_collator.setCaseSensitivity(Qt::CaseInsensitive);
     m_refresh.setSingleShot(true);
@@ -366,7 +370,7 @@ void FolderModel::receive(quint64 generation, QList<Entry> entries, bool finishe
 
 bool FolderModel::lessThan(const Entry& a, const Entry& b) const
 {
-    // Folders first, like Windows (also when reversed).
+    // Always keep folders before files (also when sorting descending).
     if (a.isDir != b.isDir) {
         return a.isDir;
     }
@@ -411,8 +415,10 @@ void FolderModel::insertBatch(QList<Entry> entries)
         }
         return;
     }
-    if (shown.size() == 1) {
-        insertSorted(shown.first());
+    if (shown.size() <= 32) {
+        for (const Entry& e : std::as_const(shown)) {
+            insertSorted(e);
+        }
         return;
     }
     mergeSortedBatch(std::move(shown));
@@ -540,9 +546,11 @@ void FolderModel::merge(QList<Entry> fresh)
             arrived.append(std::move(e));
         }
     }
-    if (arrived.size() == 1) {
-        insertSorted(arrived.first());
-    } else if (arrived.size() > 1) {
+    if (arrived.size() <= 32) {
+        for (const Entry& e : std::as_const(arrived)) {
+            insertSorted(e);
+        }
+    } else {
         mergeSortedBatch(std::move(arrived));
     }
     ++m_selectionVersion;

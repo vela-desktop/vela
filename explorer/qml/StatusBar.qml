@@ -4,8 +4,8 @@
 import QtQuick
 import Vela.Controls
 
-// The bottom line, like Windows: how many items, how many selected and how
-// much they weigh; Details and Large icons on the right.
+// Bottom status line: item count, selection count and size, plus Details and
+// Large icons quick toggles on the right.
 Item {
     id: bar
     property var model: null

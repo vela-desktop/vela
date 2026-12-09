@@ -4,9 +4,8 @@
 import QtQuick
 import Vela.Controls
 
-// The Windows 11 icon views: large icons (with thumbnails), medium and small
-// (icon and name on one line). Same selection, dragging and renaming as the
-// Details view.
+// Icon views: large icons (with thumbnails), medium and small (icon and name
+// on one line), sharing selection, dragging and inline renaming with Details.
 Item {
     id: view
     property var tab
@@ -52,6 +51,31 @@ Item {
         cacheBuffer: 400
         currentIndex: view.model.currentIndex
         highlightFollowsCurrentItem: false
+
+        // Keep vertical scroll steady across bulk batch merges in the same folder/search.
+        property real savedContentY: 0
+        property string savedPath: ""
+        property string savedSearch: ""
+        Connections {
+            target: view.model
+            function onModelAboutToBeReset() {
+                grid.savedContentY = grid.contentY
+                grid.savedPath = view.model.path
+                grid.savedSearch = view.model.search
+            }
+            function onModelReset() {
+                if (view.model.path === grid.savedPath && view.model.search === grid.savedSearch) {
+                    const target = grid.savedContentY
+                    Qt.callLater(() => {
+                        if (!view.model || view.model.path !== grid.savedPath || view.model.search !== grid.savedSearch) return
+                        grid.forceLayout()
+                        const rows = Math.ceil(view.model.count / Math.max(1, view.columns))
+                        const max = Math.max(0, rows * view.cellHeight - grid.height + grid.bottomMargin)
+                        grid.contentY = Math.max(0, Math.min(max, target))
+                    })
+                }
+            }
+        }
 
         MouseArea {
             id: background
@@ -201,6 +225,7 @@ Item {
                 sourceComponent: RenameField {
                     path: cell.path
                     name: cell.name
+                    initialText: view.tab.retryRenamePath === cell.path ? view.tab.retryRenameText : ""
                     isDir: cell.isDir
                     centered: !cell.small
                     onDone: newName => view.tab.finishRename(cell.path, newName)

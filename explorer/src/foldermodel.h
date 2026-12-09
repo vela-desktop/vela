@@ -168,5 +168,5 @@ private:
     QTimer m_refresh;
 };
 
-// "1.2 MB", like Windows (1024 units, one decimal).
+// "1.2 MB" (binary 1024 units, one decimal above KB).
 QString formatSize(qint64 bytes);

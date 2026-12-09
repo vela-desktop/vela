@@ -6,9 +6,9 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import Vela.Controls
 
-// The Windows 11 Details view: Name, Date modified, Type, Size (and Location
-// in search results); a click on the header sorts, the border between two
-// columns can be dragged.
+// The Details view: Name, Date modified, Type, Size (and Location in search
+// results); clicking a header sorts, dragging a column border resizes it, and
+// columns wider than the viewport scroll horizontally.
 Item {
     id: view
     property var tab
@@ -38,8 +38,19 @@ Item {
         return key === 0 ? nameWidth : key === 1 ? dateWidth : key === 2 ? typeWidth
             : key === 3 ? sizeWidth : pathWidth
     }
+    readonly property real totalColumnsWidth: {
+        let w = 32
+        for (let i = 0; i < columns.length; ++i) w += columnWidth(columns[i].key)
+        return w
+    }
+    readonly property real maxHorizontalOffset: Math.max(0, totalColumnsWidth - width)
+    property real horizontalOffset: 0
+    onMaxHorizontalOffsetChanged: if (horizontalOffset > maxHorizontalOffset) horizontalOffset = maxHorizontalOffset
+    function scrollHorizontalBy(dx) {
+        horizontalOffset = Math.max(0, Math.min(maxHorizontalOffset, horizontalOffset + dx))
+    }
     function columnX(index) {
-        let x = 16
+        let x = 16 - horizontalOffset
         for (let i = 0; i < index; ++i) x += columnWidth(columns[i].key)
         return x
     }
@@ -76,6 +87,7 @@ Item {
         id: header
         width: parent.width
         height: 32
+        clip: true
         Repeater {
             model: view.columns
             delegate: Item {
@@ -149,6 +161,30 @@ Item {
         rightMargin: 8
         bottomMargin: 24
         interactive: false // dragging selects; scrolling is by wheel and scroll bar
+
+        // Keep vertical scroll steady across bulk batch merges in the same folder/search.
+        property real savedContentY: 0
+        property string savedPath: ""
+        property string savedSearch: ""
+        Connections {
+            target: view.model
+            function onModelAboutToBeReset() {
+                list.savedContentY = list.contentY
+                list.savedPath = view.model.path
+                list.savedSearch = view.model.search
+            }
+            function onModelReset() {
+                if (view.model.path === list.savedPath && view.model.search === list.savedSearch) {
+                    const target = list.savedContentY
+                    Qt.callLater(() => {
+                        if (!view.model || view.model.path !== list.savedPath || view.model.search !== list.savedSearch) return
+                        list.forceLayout()
+                        const max = Math.max(0, view.model.count * view.rowHeight - list.height + list.bottomMargin)
+                        list.contentY = Math.max(0, Math.min(max, target))
+                    })
+                }
+            }
+        }
 
         // The empty space: click, right button, rubber band, dropped files.
         MouseArea {
@@ -290,6 +326,7 @@ Item {
                 sourceComponent: RenameField {
                     path: row.path
                     name: row.name
+                    initialText: view.tab.retryRenamePath === row.path ? view.tab.retryRenameText : ""
                     isDir: row.isDir
                     onDone: newName => view.tab.finishRename(row.path, newName)
                     onCancelled: view.tab.cancelRename()
@@ -385,7 +422,51 @@ Item {
     ScrollBar {
         id: scrollBar
         flickable: list
-        anchors { right: list.right; top: list.top; bottom: list.bottom; margins: 2 }
+        anchors { right: list.right; top: list.top; bottom: hScrollBar.visible ? hScrollBar.top : list.bottom; margins: 2 }
+    }
+    Item {
+        id: hScrollBar
+        objectName: "horizontalScrollBar"
+        visible: view.maxHorizontalOffset > 0
+        anchors { left: list.left; right: scrollBar.visible ? scrollBar.left : list.right; bottom: list.bottom; margins: 2 }
+        height: hHover.hovered || hDrag.pressed ? 12 : 6
+        Behavior on height { NumberAnimation { duration: Theme.fast } }
+        readonly property real ratio: view.totalColumnsWidth > 0 ? Math.min(1, view.width / view.totalColumnsWidth) : 1
+        Rectangle {
+            anchors.fill: parent
+            radius: height / 2
+            color: Theme.scrollTrack
+            visible: hHover.hovered || hDrag.pressed
+        }
+        Fill {
+            id: hThumb
+            y: 2
+            height: parent.height - 4
+            width: Math.max(32, hScrollBar.width * hScrollBar.ratio)
+            x: view.maxHorizontalOffset > 0
+                ? (hScrollBar.width - width) * (view.horizontalOffset / view.maxHorizontalOffset) : 0
+            radius: height / 2
+            color: hHover.hovered || hDrag.pressed ? Theme.scrollThumbHover : Theme.scrollThumb
+        }
+        HoverHandler { id: hHover }
+        MouseArea {
+            id: hDrag
+            anchors.fill: parent
+            property real grab: 0
+            onPressed: mouse => {
+                grab = mouse.x - hThumb.x
+                if (grab < 0 || grab > hThumb.width) {
+                    grab = hThumb.width / 2
+                    move(mouse.x)
+                }
+            }
+            onPositionChanged: mouse => move(mouse.x)
+            function move(x) {
+                const track = Math.max(1, hScrollBar.width - hThumb.width)
+                const left = Math.max(0, Math.min(track, x - grab))
+                view.horizontalOffset = (left / track) * view.maxHorizontalOffset
+            }
+        }
     }
     WheelHandler {
         target: null
@@ -393,6 +474,15 @@ Item {
         onWheel: event => {
             if (event.modifiers & Qt.ControlModifier) {
                 view.tab.zoom(event.angleDelta.y > 0 ? 1 : -1)
+                return
+            }
+            const hx = event.pixelDelta.x !== 0 ? -event.pixelDelta.x : -event.angleDelta.x / 2
+            if (hx !== 0 && view.maxHorizontalOffset > 0) {
+                view.scrollHorizontalBy(hx)
+                if (event.pixelDelta.y === 0 && event.angleDelta.y === 0) return
+            }
+            if ((event.modifiers & Qt.ShiftModifier) && view.maxHorizontalOffset > 0) {
+                view.scrollHorizontalBy(event.pixelDelta.y !== 0 ? -event.pixelDelta.y : -event.angleDelta.y / 2)
                 return
             }
             scrollBar.scrollBy(event.pixelDelta.y !== 0 ? -event.pixelDelta.y : -event.angleDelta.y / 120 * view.rowHeight * 3)
