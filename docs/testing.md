@@ -160,7 +160,9 @@ ctest --test-dir build -R '^reporting' --output-on-failure
 ```
 
 Functional session tests, one ctest entry per module of `tests/functional`
-(`test_shell.py` is `functional-shell`):
+(`test_shell.py` is `functional-shell`; the real shell's other modules,
+`test_shell_notifications.py`, `test_shell_outputs.py`, `test_shell_taskbar.py`
+and `test_shell_look.py`, are `functional-shell-notifications` and so on):
 
 ```sh
 ctest --test-dir build -L '^functional$' --output-on-failure
@@ -687,7 +689,7 @@ connected to the session the tests run in. The bus runs without the host's
 (SIGTERM, then SIGKILL), also after a failed test or setup. A program that
 leaves the group itself (`setsid`) is not followed.
 
-`tests/functional/test_shell.py` runs the actual Qt shell with a private D-Bus
+`tests/functional/test_shell.py` and its `test_shell_*.py` siblings run the actual Qt shell with a private D-Bus
 session and isolated configuration, using threaded Vulkan rendering, CPU
 compositor synchronization and a 100 Hz output. The custom shortcut test checks
 that the shell renders with Vulkan while the launched process inherits the original

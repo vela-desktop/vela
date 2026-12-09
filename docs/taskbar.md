@@ -558,7 +558,7 @@ real-session checks at the end use the listed apps and physical displays.
   bus, the short-name match.
 - **Settings** (`preferences_test`, `tst_*`): each key read and written,
   unknown values, the disabled states.
-- **Functional, headless** (`functional-shell`): Super+N on a pinned app,
+- **Functional, headless** (`functional-shell-taskbar`): Super+N on a pinned app,
   a running one and one with several windows; Super+Shift+N; a drag from
   Files over a button to the window; an app dragged from Start to the bar;
   a fake LauncherEntry sender; an X11 client asking for attention; the
