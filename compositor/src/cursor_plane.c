@@ -101,8 +101,9 @@ static void note_mode(
             : !wlr->impl->set_cursor            ? " (no cursor plane)"
                                                 : " (no hardware cursor buffer)";
     }
+    const char *buffers = wlr->cursor_swapchain ? vela_cursor_buffers_name(wlr, cursor_allocator) : "no";
     wlr_log(WLR_INFO, "Output %s: %s cursor%s, %s cursor buffers", wlr->name, vela_cursor_shown_name(mode), reason,
-        vela_cursor_buffers_name(wlr, cursor_allocator));
+        buffers);
     plane->logged = mode;
 }
 

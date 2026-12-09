@@ -604,10 +604,12 @@ test a monitor hotplug, scale change, a small LINEAR window capture, and
 `VELA_DEBUG_LINEAR=1`. The GPU-free `compositor.cursor-policy` CTest covers
 the allocation policy, `compositor.gbm-allocator` the attempts and the
 cursor log with GBM and the Vulkan probe replaced, and
-`compositor.cursor-allocator` (label `gpu`) draws into real cursor buffers at
-64, 128 and 256 px on the GPU's render node, then takes a fake DRM output
-with a cursor plane through on, off, a cursor update while off and on again;
-none can assert actual scanout.
+`compositor.cursor-plane` takes a fake DRM output with a cursor plane through
+on, off, a cursor update while off and on again on the real wlroots with its
+pixman renderer, and the cases that keep wlroots' own swapchain or the
+software cursor. `compositor.cursor-allocator` (label `gpu`) draws into real
+cursor buffers at 64, 128 and 256 px on the GPU's render node, then runs the
+same output life with them; none can assert actual scanout.
 
 
 An output's time (vblank grid, learned latency, late-latching cost and

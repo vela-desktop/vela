@@ -431,6 +431,18 @@ if(VELA_BUILD_TOOLS)
     set_target_properties(vela-gbm-allocator-test PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON)
     add_test(NAME compositor.gbm-allocator COMMAND vela-gbm-allocator-test)
 
+    # The cursor plane on the real wlroots without a GPU (pixman renderer,
+    # CPU buffers): the dedicated swapchain, its replacement after a
+    # screen-off, and when wlroots' own or the software cursor is used.
+    add_executable(vela-cursor-plane-test tests/cursor_plane_test.c src/cursor_plane.c src/render/pixel_buffer.c)
+    target_include_directories(vela-cursor-plane-test PRIVATE src ${VELA_GENERATED_DIR})
+    target_compile_definitions(vela-cursor-plane-test PRIVATE WLR_USE_UNSTABLE)
+    target_compile_options(vela-cursor-plane-test PRIVATE -Wall -Wextra -Wno-unused-parameter -Werror)
+    target_link_libraries(vela-cursor-plane-test PRIVATE vela-pure PkgConfig::GBM PkgConfig::LIBDRM
+        PkgConfig::WLROOTS PkgConfig::WAYLAND_SERVER PkgConfig::PIXMAN)
+    set_target_properties(vela-cursor-plane-test PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON)
+    add_test(NAME compositor.cursor-plane COMMAND vela-cursor-plane-test)
+
     # Real focus selection and Unix socket framing, without a renderer/GPU.
     add_executable(vela-shell-ipc-test tests/shell_ipc_test.c src/focus.c src/shell.c
         ${VELA_PROTOCOL_HEADERS})
