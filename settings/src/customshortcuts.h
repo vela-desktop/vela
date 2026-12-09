@@ -52,11 +52,11 @@ public:
     // The file was written: the compositor rereads it.
     using Written = std::function<void()>;
 
-    CustomShortcuts(
-        AppsSource apps, LayoutsSource layouts, ModesSource modes, Written written, QObject* parent = nullptr);
+    CustomShortcuts(AppsSource apps, LayoutsSource layouts, ModesSource modes, Written written,
+        QObject* parent = nullptr, bool loadNow = true);
     ~CustomShortcuts() override;
 
-    QVariantList items() const { return m_items; }
+    QVariantList items() const;
     bool full() const;
     bool recording() const { return m_inhibitor != nullptr; }
 
@@ -106,6 +106,9 @@ private:
         QString kind;
         QString target;
     };
+    void ensureLoaded() const;
+    void loadFromDisk(bool notify);
+    void rebuildItems(bool notify);
     bool write(const QList<Line>& lines);
     // Where the index-th shortcut (the index-th line that parses) sits in
     // m_lines, or -1.
@@ -119,6 +122,7 @@ private:
     std::optional<QByteArray> m_snapshot;
     QList<Line> m_lines;
     QVariantList m_items;
+    bool m_loaded = false;
     wl_keyboard* m_keyboard = nullptr;
     xkb_state* m_state = nullptr;
     wl_registry* m_registry = nullptr;

@@ -1973,6 +1973,19 @@ private slots:
         QCOMPARE(prefs.language(), QStringLiteral("en"));
         QCOMPARE(prefs.saveError(), QString());
     }
+
+    void deferredWatchingAttachesOnStartWatching()
+    {
+        Preferences prefs(nullptr, Preferences::WatchMode::Deferred);
+        QSignalSpy themesChanged(&prefs, &Preferences::themesChanged);
+        QVERIFY(writeFile(QStringLiteral("data/vela/themes/deferred-a.conf"), "name = Deferred A\n"));
+        QTest::qWait(250);
+        QCOMPARE(themesChanged.count(), 0);
+
+        prefs.startWatching();
+        QVERIFY(writeFile(QStringLiteral("data/vela/themes/deferred-b.conf"), "name = Deferred B\n"));
+        QTRY_VERIFY_WITH_TIMEOUT(themesChanged.count() >= 1, 1500);
+    }
 };
 
 int main(int argc, char** argv)

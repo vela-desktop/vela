@@ -134,6 +134,21 @@ bool isIconTheme(const QString& dir)
     return directories && !directories->trimmed().isEmpty();
 }
 
+bool hasInstalledIconTheme(const QString& dir)
+{
+    if (!usableThemeName(dir)) {
+        return false;
+    }
+    const QStringList roots = themeRoots();
+    for (const QString& root : roots) {
+        const QString path = root + u'/' + dir;
+        if (QFileInfo(path).isDir() && isIconTheme(path)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool isCursorTheme(const QString& dir)
 {
     return QFileInfo::exists(dir + QStringLiteral("/cursors/default"))
@@ -272,7 +287,7 @@ void sendToCompositor(const QByteArray& command)
     }
 }
 
-Preferences::Preferences(QObject* parent)
+Preferences::Preferences(QObject* parent, WatchMode watchMode)
     : QObject(parent)
 {
     reload();
@@ -297,7 +312,6 @@ Preferences::Preferences(QObject* parent)
     });
     connect(&m_themesWatcher, &QFileSystemWatcher::fileChanged, &m_themesDebounce, qOverload<>(&QTimer::start));
     connect(&m_themesWatcher, &QFileSystemWatcher::directoryChanged, &m_themesDebounce, qOverload<>(&QTimer::start));
-    watchThemes();
     // KDE's files: a font, theme or size chosen in KDE (or a Global Theme)
     // while Themes is open shows there.
     m_kdeDebounce.setSingleShot(true);
@@ -308,6 +322,19 @@ Preferences::Preferences(QObject* parent)
     });
     connect(&m_kdeWatcher, &QFileSystemWatcher::fileChanged, &m_kdeDebounce, qOverload<>(&QTimer::start));
     connect(&m_kdeWatcher, &QFileSystemWatcher::directoryChanged, &m_kdeDebounce, qOverload<>(&QTimer::start));
+    if (watchMode == WatchMode::Eager) {
+        m_distribution = vela::start::distribution();
+        startWatching();
+    }
+}
+
+void Preferences::startWatching()
+{
+    if (m_watchingExternal) {
+        return;
+    }
+    m_watchingExternal = true;
+    watchThemes();
     watchKde();
     m_desktopSnapshot = desktopSnapshot();
 }
@@ -1145,11 +1172,16 @@ QString Preferences::iconThemeChoice() const
     const QString chosen =
         vela::kde::read(vela::kde::configPath(kdeglobals), QStringLiteral("Icons"), QStringLiteral("Theme"))
             .value_or(QString());
-    QStringList installed;
-    for (const InstalledTheme& theme : installedIconThemes()) {
-        installed.append(theme.dir);
+    if (!chosen.endsWith(QLatin1String("-dark"))) {
+        return chosen;
     }
-    return plainVariant(chosen, installed);
+    const QString plain = chosen.chopped(5);
+    if (m_iconThemeCache) {
+        const bool found = std::any_of(m_iconThemeCache->cbegin(), m_iconThemeCache->cend(),
+            [&](const InstalledTheme& theme) { return theme.dir == plain; });
+        return found ? plain : chosen;
+    }
+    return hasInstalledIconTheme(plain) ? plain : chosen;
 }
 
 QVariantList Preferences::iconThemeChoices() const

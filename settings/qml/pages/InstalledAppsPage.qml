@@ -7,6 +7,7 @@ import Vela.Controls
 // Apps > Installed apps: search and uninstall, like Windows 11.
 Page {
     id: page
+    Component.onCompleted: Apps.ensureLoaded()
     Component.onDestruction: Apps.query = ""
 
     Item {

@@ -227,7 +227,13 @@ class Preferences : public QObject {
     Q_PROPERTY(int animationDuration READ animationDuration WRITE setAnimationDuration NOTIFY accessibilityChanged)
 
 public:
-    explicit Preferences(QObject* parent = nullptr);
+    enum class WatchMode {
+        Eager,
+        Deferred,
+    };
+
+    explicit Preferences(QObject* parent = nullptr, WatchMode watchMode = WatchMode::Eager);
+    void startWatching();
 
     QString wallpaper() const { return m_wallpaper; }
     QString defaultWallpaper() const { return vela::defaults::wallpaper(); }
@@ -590,6 +596,7 @@ private:
     QFileSystemWatcher m_kdeWatcher;
     QTimer m_kdeDebounce;
     QStringList m_desktopSnapshot;
+    bool m_watchingExternal = false;
     bool m_restoredFromFile = false;
     bool m_reportingSaveFailure = false;
 
@@ -623,7 +630,7 @@ private:
     bool m_rememberAppUsage = true;
     QString m_startIcon = QStringLiteral("vela");
     QString m_startIconSource;
-    vela::start::Distribution m_distribution = vela::start::distribution();
+    vela::start::Distribution m_distribution;
     bool m_clockDate = true;
     bool m_clock24 = true;
     bool m_clockSeconds = false;

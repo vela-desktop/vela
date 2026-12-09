@@ -286,6 +286,38 @@ private slots:
                        "Super+FK01=open https://docs.example.org/\n"));
         QCOMPARE(shortcuts->items().at(0).toMap().value("label").toString(), "Win+F1");
     }
+
+    void deferredLoadSkipsStartupCallbacksUntilAccessed()
+    {
+        {
+            auto writer = make();
+            QVERIFY(writer->save(-1, "Super+FK02", "app", "org.kde.kate.desktop"));
+        }
+        int appCalls = 0;
+        int layoutCalls = 0;
+        CustomShortcuts shortcuts(
+            [&] {
+                ++appCalls;
+                return QVariantList { QVariantMap {
+                    { "id", "org.kde.kate.desktop" }, { "name", "Kate" }, { "icon", "kate" }, { "keys", "" } } };
+            },
+            [&] {
+                ++layoutCalls;
+                return QVariantList { QVariantMap { { "layout", "us" }, { "variant", "" } } };
+            },
+            [] { return CustomShortcuts::Modes {}; }, [] {}, nullptr, false);
+        QCOMPARE(appCalls, 0);
+        QCOMPARE(layoutCalls, 0);
+        // Catalog changes before first access must not force an eager load.
+        shortcuts.refreshItems();
+        QCOMPARE(appCalls, 0);
+        QCOMPARE(layoutCalls, 0);
+
+        QCOMPARE(shortcuts.items().size(), 1);
+        QCOMPARE(appCalls, 1);
+        QCOMPARE(layoutCalls, 1);
+        QCOMPARE(shortcuts.items().at(0).toMap().value("name").toString(), "Kate");
+    }
 };
 
 QTEST_GUILESS_MAIN(CustomShortcutsTest)

@@ -23,9 +23,20 @@ const QString propertiesInterface = QStringLiteral("org.freedesktop.DBus.Propert
 
 } // namespace
 
-TrayIcons::TrayIcons(QObject* parent)
+TrayIcons::TrayIcons(QObject* parent, bool startNow)
     : QObject(parent)
 {
+    if (startNow) {
+        ensureStarted();
+    }
+}
+
+void TrayIcons::ensureStarted()
+{
+    if (m_started) {
+        return;
+    }
+    m_started = true;
     QDBusConnection bus = QDBusConnection::sessionBus();
     bus.connect(watcherService, watcherPath, watcherService, QStringLiteral("StatusNotifierItemRegistered"), this,
         SLOT(onRegistered(QString)));

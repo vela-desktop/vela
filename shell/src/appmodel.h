@@ -95,6 +95,9 @@ public:
     int catalogRevision() const { return m_catalogRevision; }
 
     Q_INVOKABLE void reload();
+    // Load the catalogue on first demand when a caller defers startup scanning.
+    Q_INVOKABLE void ensureLoaded();
+    bool loaded() const { return m_loaded; }
     // "Hide from Start" (§5.4): these apps leave the rows (All apps and the
     // search), not the catalogue (the taskbar, Run).
     void setHidden(const QStringList& ids);
@@ -212,6 +215,7 @@ private:
     // even when their lexical paths stay the same.
     QHash<QString, QString> m_symlinkTargets;
     int m_catalogRevision = 0;
+    bool m_loaded = false;
 };
 
 // The default app for a MIME type (.desktop id), from mimeapps.list.

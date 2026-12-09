@@ -335,6 +335,24 @@ if(VELA_BUILD_TOOLS)
         target_link_libraries(vela-trayicons-test PRIVATE Qt6::DBus Qt6::Test)
         add_test(NAME settings-trayicons COMMAND ${DBUS_RUN_SESSION_EXECUTABLE} -- $<TARGET_FILE:vela-trayicons-test>)
         set_tests_properties(settings-trayicons PROPERTIES TIMEOUT 30)
+
+        # Startup-sensitive backends: async D-Bus, deferred GPU probe and lazy loading.
+        qt_add_executable(vela-startup-backends-test tests/startup_backends_test.cpp
+            src/about.cpp src/about.h src/systeminfo.h
+            src/datetime.cpp src/datetime.h
+            src/trayicons.cpp src/trayicons.h
+            ${SHELL_SRC}/appmodel.cpp ${SHELL_SRC}/appmodel.h
+            ${SHELL_SRC}/appsearch.cpp ${SHELL_SRC}/appsearch.h
+            ${SHELL_SRC}/appusage.cpp ${SHELL_SRC}/appusage.h
+            ${SHELL_SRC}/knownapps.cpp ${SHELL_SRC}/knownapps.h
+            ${SHELL_SRC}/desktopexec.h)
+        target_include_directories(vela-startup-backends-test PRIVATE src ${SHELL_SRC})
+        target_compile_definitions(vela-startup-backends-test PRIVATE VELA_VERSION="${PROJECT_VERSION}")
+        target_compile_options(vela-startup-backends-test PRIVATE -Wall -Wextra)
+        target_link_libraries(vela-startup-backends-test PRIVATE vela-process Qt6::DBus Qt6::Gui Qt6::Test)
+        add_test(NAME settings-startup-backends
+            COMMAND ${DBUS_RUN_SESSION_EXECUTABLE} -- $<TARGET_FILE:vela-startup-backends-test>)
+        set_tests_properties(settings-startup-backends PROPERTIES TIMEOUT 30)
     endif()
 endif()
 
