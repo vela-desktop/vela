@@ -4,12 +4,13 @@
 import QtQuick
 import Vela.Controls
 
-// The name edited in place (F2, Rename), like Windows: the name without the
-// extension is selected; Enter confirms, Esc cancels.
+// Inline rename field (F2, Rename): selects the base name without the
+// extension; Enter confirms, Esc cancels.
 Rectangle {
     id: field
     property string path
     property string name
+    property string initialText: ""
     property bool isDir: false
     property bool centered: false
     signal done(string newName)
@@ -22,8 +23,13 @@ Rectangle {
     border.color: Theme.accent
 
     function start() {
-        input.text = name
+        const text = initialText !== "" ? initialText : name
+        input.text = text
         input.forceActiveFocus()
+        if (initialText !== "") {
+            input.selectAll()
+            return
+        }
         const dot = name.lastIndexOf(".")
         if (!isDir && dot > 0) {
             input.select(0, dot)

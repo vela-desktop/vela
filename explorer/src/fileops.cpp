@@ -74,8 +74,7 @@ bool runDetached(const QString& program, const QStringList& arguments, const QSt
     return vela::process::startDetached(program, arguments, directory);
 }
 
-// "photo.jpg" -> "photo - Copy.jpg", like Windows when pasting into the same
-// folder.
+// "photo.jpg" -> "photo - Copy.jpg", when pasting into the same folder.
 QString copyName(const QFileInfo& source)
 {
     const bool hasSuffix = !source.isDir() && !source.suffix().isEmpty() && !source.completeBaseName().isEmpty();
@@ -1499,7 +1498,11 @@ void FileOps::compress(const QStringList& paths, const QString& format)
     } else {
         for (const QString& path : paths) {
             const QFileInfo info(path);
-            arguments << QStringLiteral("-C") << info.absolutePath() << info.fileName();
+            QString name = info.fileName();
+            if (name.startsWith(u'-')) {
+                name.prepend(QStringLiteral("./"));
+            }
+            arguments << QStringLiteral("-C") << info.absolutePath() << name;
         }
     }
 
@@ -1868,7 +1871,7 @@ void FileOps::createLinks(const QStringList& paths)
     for (const QString& path : paths) {
         QString directory = QFileInfo(path).absolutePath();
         if (!QFileInfo(directory).isWritable()) {
-            // Like Windows: not possible here, it goes on the desktop.
+            // Fall back to the desktop when the source folder is read-only.
             directory = QStandardPaths::writableLocation(QStandardPaths::DesktopLocation);
         }
         const QString link = createLink(path, directory);
@@ -2054,6 +2057,9 @@ QStringList FileOps::subfolders(const QString& path, bool hidden) const
     }
     QStringList names = QDir(path).entryList(filters);
     QCollator collator;
+    if (collator.locale() == QLocale::c()) {
+        collator.setLocale(QLocale(QLocale::English));
+    }
     collator.setNumericMode(true);
     collator.setCaseSensitivity(Qt::CaseInsensitive);
     std::sort(names.begin(), names.end(), collator);

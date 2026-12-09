@@ -4,8 +4,8 @@
 import QtQuick
 import Vela.Controls
 
-// Explorer's Home, like Windows 11: the Quick access folders as tiles, then
-// Favorite files and recently used ones.
+// Explorer's Home view: Quick access folder tiles, Favorite files and
+// recently used files.
 Flickable {
     id: page
     property var tab
@@ -51,7 +51,7 @@ Flickable {
             x: parent.width * 0.42
             width: 150
             anchors.verticalCenter: parent.verticalCenter
-            text: Qt.formatDateTime(row.modelData.modified, Qt.DefaultLocaleShortDate)
+            text: Qt.formatDateTime(row.modelData.modified, Qt.locale().dateTimeFormat(Locale.ShortFormat))
             color: Theme.textSecondary
             font.pixelSize: Theme.fontCaption + 1
         }

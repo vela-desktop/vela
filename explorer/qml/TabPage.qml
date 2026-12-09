@@ -41,6 +41,8 @@ Item {
             historyIndex = h.length - 1
         }
         renamingPath = ""
+        retryRenamePath = ""
+        retryRenameText = ""
         location = loc
         if (isFolder) {
             folder.path = loc
@@ -178,24 +180,47 @@ Item {
     // --- operations ---
     property string renamingPath: ""
     property string renameWhenAppears: ""
+    property string retryRenamePath: ""
+    property string retryRenameText: ""
     function copySelection() { if (folder.selectionCount > 0) Ops.copy(folder.selectedPaths()) }
     function cutSelection() { if (folder.selectionCount > 0 && writable) Ops.cut(folder.selectedPaths()) }
     function paste() { if (writable) Ops.paste(location) }
     function renameSelection() {
-        if (writable && folder.selectionCount === 1) renamingPath = folder.selectedPaths()[0]
+        if (writable && folder.selectionCount === 1) {
+            retryRenamePath = ""
+            retryRenameText = ""
+            renamingPath = folder.selectedPaths()[0]
+        }
     }
     function finishRename(path, newName) {
         if (renamingPath !== path) return
         renamingPath = ""
         const result = Ops.rename(path, newName)
         if (result.startsWith("!")) {
+            retryRenamePath = path
+            retryRenameText = newName
             showError(result.substring(1))
         } else {
+            retryRenamePath = ""
+            retryRenameText = ""
             folder.selectPath(path.substring(0, path.lastIndexOf("/") + 1) + result)
+            focusView()
+        }
+    }
+    function afterError() {
+        if (retryRenamePath !== "") {
+            const p = retryRenamePath
+            renamingPath = p
+            return
         }
         focusView()
     }
-    function cancelRename() { renamingPath = ""; focusView() }
+    function cancelRename() {
+        renamingPath = ""
+        retryRenamePath = ""
+        retryRenameText = ""
+        focusView()
+    }
     function deleteSelection(permanent) {
         const paths = folder.selectedPaths()
         if (paths.length === 0 || (!writable && !isTrash)) return
@@ -463,7 +488,7 @@ Item {
                 if (view && view.step) page.moveTo(view.step(event.key), shift, ctrl)
             }
             else if (event.text.length === 1 && event.text.charCodeAt(0) > 32 && !ctrl && !alt) {
-                // Typing a name jumps there, like Windows.
+                // Typing a name jumps to the matching item.
                 page.typed += event.text
                 typedReset.restart()
                 const row = folder.find(page.typed, page.typed.length === 1 ? folder.currentIndex : folder.currentIndex - 1)

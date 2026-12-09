@@ -157,5 +157,31 @@ Item {
             compare(sidePane.item.text, "preview content")
             sidePane.active = false
         }
+
+        function test_details_horizontal_scroll_and_reset_keeps_scroll() {
+            details.visible = true
+            const list = flickable(details)
+            const origName = details.nameWidth
+            details.setColumnWidth(0, 500)
+            verify(details.maxHorizontalOffset > 0, "wide columns should enable horizontal scroll")
+            const hBar = findChild(details, "horizontalScrollBar")
+            verify(hBar && hBar.visible)
+            const x0 = details.columnX(0)
+            details.scrollHorizontalBy(80)
+            compare(details.horizontalOffset, 80)
+            compare(details.columnX(0), x0 - 80)
+            details.scrollHorizontalBy(-200)
+            compare(details.horizontalOffset, 0)
+            details.setColumnWidth(0, origName)
+
+            // Sorting resets the model within the same folder; contentY must stay steady.
+            list.contentY = 400
+            folder.sortBy(0, true)
+            tryVerify(() => Math.abs(list.contentY - 400) <= 1, 2000, "contentY=" + list.contentY)
+            folder.sortBy(0, false)
+            tryVerify(() => Math.abs(list.contentY - 400) <= 1, 2000, "contentY=" + list.contentY)
+            list.contentY = 0
+            details.visible = false
+        }
     }
 }

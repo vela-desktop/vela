@@ -58,7 +58,7 @@ public:
     Q_INVOKABLE void cut(const QStringList& paths);
     Q_INVOKABLE void paste(const QString& directory);
     Q_INVOKABLE void copyAsPath(const QStringList& paths);
-    // Files dropped here (dragged): `action` 1 copy, 2 move, 0 like Windows
+    // Files dropped here (dragged): `action` 1 copy, 2 move, 0 automatic
     // (moved if on the same disk, otherwise copied).
     Q_INVOKABLE void drop(const QStringList& urls, const QString& directory, int action);
     // Only shell-initiated transfers report their committed Undo step to DesktopModel.

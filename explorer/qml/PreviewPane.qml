@@ -49,7 +49,7 @@ Item {
 
     clip: true
 
-    function dateText(d) { return d ? Qt.formatDateTime(d, Qt.DefaultLocaleShortDate) : "" }
+    function dateText(d) { return d ? Qt.formatDateTime(d, Qt.locale().dateTimeFormat(Locale.ShortFormat)) : "" }
 
     // -------------------------------------------------------- preview --
     Item {

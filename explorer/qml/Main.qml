@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Brando Giuffrida
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import QtCore
 import Vela.Controls
@@ -99,6 +101,15 @@ Window {
             return
         }
         currentIndex = Math.min(currentIndex, tabs.length - 1)
+    }
+    function moveTab(from, to) {
+        if (from === to || from < 0 || to < 0 || from >= tabs.length || to >= tabs.length) return
+        const activeTab = tabs[currentIndex]
+        const next = tabs.slice()
+        const moved = next.splice(from, 1)[0]
+        next.splice(to, 0, moved)
+        tabs = next
+        currentIndex = next.indexOf(activeTab)
     }
     onCurrentIndexChanged: {
         if (current) current.focusView()
@@ -223,7 +234,25 @@ Window {
                             anchors.fill: parent
                             hoverEnabled: true
                             acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
+                            property real pressX: 0
+                            property bool draggingTab: false
+                            onPressed: mouse => {
+                                pressX = mouse.x
+                                draggingTab = false
+                                if (mouse.button === Qt.LeftButton) root.currentIndex = tabButton.index
+                            }
+                            onPositionChanged: mouse => {
+                                if (!(mouse.buttons & Qt.LeftButton) || root.tabs.length <= 1) return
+                                if (!draggingTab && Math.abs(mouse.x - pressX) < 10) return
+                                draggingTab = true
+                                const xInRow = mapToItem(tabRow, mouse.x, 0).x
+                                const stride = tabRow.tabWidth + tabRow.spacing
+                                const target = Math.max(0, Math.min(root.tabs.length - 1, Math.floor(xInRow / stride)))
+                                if (target !== tabButton.index) root.moveTab(tabButton.index, target)
+                            }
+                            onReleased: draggingTab = false
                             onClicked: mouse => {
+                                if (draggingTab) return
                                 if (mouse.button === Qt.MiddleButton) {
                                     root.closeTab(tabButton.index)
                                 } else if (mouse.button === Qt.RightButton) {
@@ -319,7 +348,7 @@ Window {
     Dialog {
         id: errorDialog
         title: qsTr("File Explorer")
-        onChosen: if (root.current) root.current.focusView()
+        onChosen: if (root.current) root.current.afterError()
     }
     Dialog {
         id: confirmDialog

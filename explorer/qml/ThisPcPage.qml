@@ -1,11 +1,12 @@
 // SPDX-FileCopyrightText: 2026 Brando Giuffrida
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import Vela.Controls
 
-// This PC, like Windows 11: the user's folders and the drives with a
-// used-space bar (red when almost full).
+// This PC view: user folders and drives with a used-space bar (red above 90%).
 Flickable {
     id: page
     property var tab

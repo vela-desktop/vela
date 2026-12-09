@@ -5,12 +5,11 @@ import QtQuick
 import QtQuick.Templates as T
 import Vela.Controls
 
-// A command bar or address bar button, like Windows 11: no background until
-// hovered; an icon (`icon.name`), optional text, an arrow if it opens a menu;
-// `checked` (a pane or a view that is on) rests on the hover color. Qt's tool
-// button: a click, Space or Enter activate it; Tab gives it the focus and a
-// ring, a click doesn't, so the keyboard stays with the view. Its color fades
-// between states (Fill).
+// Command bar or address bar button: no background until hovered; an icon
+// (`icon.name`), optional text, an arrow if it opens a menu; `checked` (a pane
+// or a view that is on) rests on the hover color. Built on QtQuick.Templates:
+// a click, Space or Enter activate it; Tab gives it focus and a ring while a
+// click keeps keyboard focus with the view. Its color fades between states.
 //
 // Expressive: M3's extra small buttons (32 high: the icon button with 6 on
 // each side, with text 16), round, state layers of on surface variant (M3's
@@ -101,8 +100,7 @@ T.ToolButton {
         }
     }
 
-    // The tooltip, like Windows: after resting on it a moment, below the
-    // button.
+    // Tooltip shown below the button after hovering briefly.
     Timer {
         id: tipTimer
         interval: 600

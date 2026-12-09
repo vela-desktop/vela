@@ -234,7 +234,7 @@ Item {
                 const parts = [r.type]
                 if (r.kind !== "folder" && r.sizeText) parts.push(r.sizeText)
                 if (r.width) parts.push(qsTr("%1 × %2").arg(r.width).arg(r.height))
-                if (r.modified) parts.push(Qt.formatDateTime(r.modified, Qt.DefaultLocaleShortDate))
+                if (r.modified) parts.push(Qt.formatDateTime(r.modified, Qt.locale().dateTimeFormat(Locale.ShortFormat)))
                 if (r.truncated) parts.push(qsTr("first 64 KB"))
                 return parts.join("  ·  ")
             }
