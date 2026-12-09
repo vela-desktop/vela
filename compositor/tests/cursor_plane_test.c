@@ -19,10 +19,13 @@
 #include <wlr/render/pixman.h>
 
 // Buffers the pixman renderer can draw into; `refuse` makes it fail like a
-// GBM allocator whose buffers Vulkan can't import.
+// GBM allocator whose buffers Vulkan can't import, `refuse_up_to` only for
+// buffers that small, like NVIDIA's ordinary GBM allocator with a 64x64
+// LINEAR cursor (EINVAL).
 struct fake_allocator {
     struct wlr_allocator base;
     bool refuse;
+    int refuse_up_to;
     int created;
 };
 
@@ -30,7 +33,7 @@ static struct wlr_buffer *fake_create_buffer(
     struct wlr_allocator *wlr_alloc, int width, int height, const struct wlr_drm_format *format)
 {
     struct fake_allocator *alloc = wl_container_of(wlr_alloc, alloc, base);
-    if (alloc->refuse) {
+    if (alloc->refuse || (width <= alloc->refuse_up_to && height <= alloc->refuse_up_to)) {
         return NULL;
     }
     ++alloc->created;
@@ -166,6 +169,13 @@ int main(void)
     cursor_plane_life(
         bench.display, bench.renderer, &bench.ordinary->base, &bench.dedicated->base, &bench.render_formats);
     expect(bench.dedicated->created > 0, "the life drew into dedicated buffers");
+    // The same life where the ordinary allocator can't make a cursor buffer
+    // (the NVIDIA GPU CI): the image set while the output is off leaves the
+    // cursor in software until the dedicated swapchain is back.
+    bench.ordinary->refuse_up_to = 64;
+    cursor_plane_life(
+        bench.display, bench.renderer, &bench.ordinary->base, &bench.dedicated->base, &bench.render_formats);
+    bench.ordinary->refuse_up_to = 0;
 
     ordinary_swapchain(&bench, "two cursor sizes", 2, &bench.dedicated->base, &bench.render_formats);
     ordinary_swapchain(&bench, "no cursor allocator", 1, NULL, &bench.render_formats);

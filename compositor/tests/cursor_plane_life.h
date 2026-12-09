@@ -10,7 +10,8 @@
 // output turned off, a cursor update while it is off (wlroots makes its own
 // swapchain with the ordinary allocator), back on (the dedicated one
 // replaces it), a software lock; and what the log and the state say about
-// each.
+// each. Whether wlroots' own swapchain could make a buffer while the output
+// was off depends on the driver, so the life holds either way.
 
 #include "cursor_plane.h"
 #include "image.h"
@@ -219,6 +220,11 @@ static void cursor_plane_life(struct wl_display *display, struct wlr_renderer *r
     expect(strstr(log_lines, "(replacing the ordinary ones)") != NULL, "the log says the ordinary ones were replaced");
     expect(set_cursor_image(cursor) && wlr->hardware_cursor == cursor, "the cursor is on the plane again");
     expect(wlr->cursor_swapchain && wlr->cursor_swapchain->allocator == dedicated, "drawn into a dedicated buffer");
+    // The next frame's commit notes it. Where the ordinary allocator refused
+    // the image set while off, the commit above found the cursor in software,
+    // and without this one the software lock below would be no change.
+    vela_cursor_plane_committed(&plane, wlr, dedicated, render_formats);
+    expect(vela_cursor_shown(wlr) == VELA_CURSOR_SHOWN_HARDWARE, "state: hardware cursor again");
 
     // A software lock (the color filter in drawing, a capture with cursors).
     clear_log();
