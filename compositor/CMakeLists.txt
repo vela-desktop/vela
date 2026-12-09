@@ -418,6 +418,18 @@ if(VELA_BUILD_TOOLS)
     set_target_properties(vela-cursor-policy-test PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON)
     add_test(NAME compositor.cursor-policy COMMAND vela-cursor-policy-test)
 
+    # The GBM allocator's attempts with GBM and the Vulkan probe replaced:
+    # a cursor buffer Vulkan can't import moves on to the next flags, and the
+    # cursor log says why (errno) when availability changes.
+    add_executable(vela-gbm-allocator-test tests/gbm_allocator_test.c)
+    target_include_directories(vela-gbm-allocator-test PRIVATE src ${VELA_GENERATED_DIR})
+    target_compile_definitions(vela-gbm-allocator-test PRIVATE WLR_USE_UNSTABLE)
+    target_compile_options(vela-gbm-allocator-test PRIVATE -Wall -Wextra -Wno-unused-parameter -Werror)
+    target_link_libraries(vela-gbm-allocator-test PRIVATE vela-pure PkgConfig::GBM PkgConfig::LIBDRM
+        PkgConfig::WLROOTS PkgConfig::WAYLAND_SERVER PkgConfig::PIXMAN PkgConfig::VULKAN)
+    set_target_properties(vela-gbm-allocator-test PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON)
+    add_test(NAME compositor.gbm-allocator COMMAND vela-gbm-allocator-test)
+
     # Real focus selection and Unix socket framing, without a renderer/GPU.
     add_executable(vela-shell-ipc-test tests/shell_ipc_test.c src/focus.c src/shell.c
         ${VELA_PROTOCOL_HEADERS})
@@ -697,7 +709,7 @@ if(VELA_BUILD_TOOLS)
     add_executable(vela-cursor-allocator-test tests/cursor_allocator_test.c)
     target_include_directories(vela-cursor-allocator-test PRIVATE src ${VELA_GENERATED_DIR})
     target_compile_definitions(vela-cursor-allocator-test PRIVATE WLR_USE_UNSTABLE)
-    target_compile_options(vela-cursor-allocator-test PRIVATE -Wall -Wextra -Werror)
+    target_compile_options(vela-cursor-allocator-test PRIVATE -Wall -Wextra -Wno-unused-parameter -Werror)
     target_link_libraries(vela-cursor-allocator-test PRIVATE vela-compositor-test-core vela-pure
         PkgConfig::WLROOTS PkgConfig::WAYLAND_SERVER PkgConfig::PIXMAN)
     add_test(NAME compositor.cursor-allocator COMMAND vela-cursor-allocator-test)

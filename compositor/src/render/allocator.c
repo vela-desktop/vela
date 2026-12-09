@@ -12,8 +12,11 @@
 #include "util.h"
 
 #include <drm_fourcc.h>
+#include <errno.h>
 #include <gbm.h>
+#include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #include <wlr/interfaces/wlr_buffer.h>
@@ -28,7 +31,7 @@ struct gbm_allocator {
     struct gbm_device *gbm;
     struct vela_renderer *renderer; // only for the cursor buffer's Vulkan import probe
     bool cursor;
-    bool cursor_warning_logged; // log throttling only, never a permanent allocation ban
+    bool cursor_failing; // the last cursor buffer was refused: logs only the changes
 };
 
 // wlr_buffer as the first member: wlr_buffer* <-> gbm_buffer*.
@@ -62,68 +65,15 @@ static const struct wlr_buffer_impl buffer_impl = {
     .get_dmabuf = buffer_get_dmabuf,
 };
 
-static struct wlr_buffer *create_buffer(struct wlr_allocator *wlr_alloc, int width, int height,
-    const struct wlr_drm_format *format)
+// Wraps a GBM buffer object as a dmabuf wlr_buffer; destroys bo on failure.
+static struct gbm_buffer *wrap_bo(struct gbm_bo *bo, int width, int height, uint32_t format)
 {
-    struct gbm_allocator *alloc = (struct gbm_allocator *)wlr_alloc;
-
-    // Explicit modifiers only: Vulkan must know how the buffer is laid out.
-    uint64_t *modifiers = VELA_NEW_N(uint64_t, format->len);
-    unsigned count = 0;
-    bool has_linear = false;
-    for (size_t i = 0; i < format->len; ++i) {
-        if (format->modifiers[i] != DRM_FORMAT_MOD_INVALID) {
-            modifiers[count++] = format->modifiers[i];
-            has_linear = has_linear || format->modifiers[i] == DRM_FORMAT_MOD_LINEAR;
-        }
-    }
-    if (count == 0) {
-        wlr_log(WLR_ERROR, "Allocator: no explicit modifier for format 0x%08x", format->format);
-        free(modifiers);
-        return NULL;
-    }
-    // Diagnostics apply only to ordinary allocations. Cursor allocations
-    // must already be a single LINEAR ARGB8888 format.
-    if (!alloc->cursor && has_linear && vela_env_one("VELA_DEBUG_LINEAR")) {
-        modifiers[0] = DRM_FORMAT_MOD_LINEAR;
-        count = 1;
-    }
-
-    if (alloc->cursor && !vela_cursor_buffer_format(format->format, modifiers, count, width, height)) {
-        free(modifiers);
-        return NULL;
-    }
-
-    // Cursor use is selected by the dedicated cursor allocator, never inferred
-    // from the dimensions of a window, screenshot, or output buffer.
-    uint32_t flags = vela_gbm_buffer_flags(alloc->cursor, false);
-    struct gbm_bo *bo = gbm_bo_create_with_modifiers2(alloc->gbm, (uint32_t)width, (uint32_t)height, format->format,
-        modifiers, count, flags);
-    if (!bo) {
-        // Some drivers refuse SCANOUT on certain modifiers (such as headless),
-        // and some may want WRITE on cursor buffers.
-        bo = gbm_bo_create_with_modifiers2(alloc->gbm, (uint32_t)width, (uint32_t)height, format->format, modifiers,
-            count, vela_gbm_buffer_flags(alloc->cursor, true));
-    }
-    free(modifiers);
-    if (!bo) {
-        if (alloc->cursor) {
-            if (!alloc->cursor_warning_logged) {
-                wlr_log(WLR_INFO, "Allocator: cursor GBM allocation unavailable; retaining software cursor");
-                alloc->cursor_warning_logged = true;
-            }
-        } else {
-            wlr_log_errno(WLR_ERROR, "Allocator: gbm_bo_create_with_modifiers2 %dx%d", width, height);
-        }
-        return NULL;
-    }
-
     struct gbm_buffer *buffer = VELA_NEW(struct gbm_buffer);
     buffer->bo = bo;
     struct wlr_dmabuf_attributes *d = &buffer->dmabuf;
     d->width = width;
     d->height = height;
-    d->format = format->format;
+    d->format = format;
     d->modifier = gbm_bo_get_modifier(bo);
     d->n_planes = gbm_bo_get_plane_count(bo);
     if (d->n_planes < 1 || d->n_planes > WLR_DMABUF_MAX_PLANES) {
@@ -159,17 +109,96 @@ static struct wlr_buffer *create_buffer(struct wlr_allocator *wlr_alloc, int wid
         }
     }
     wlr_buffer_init(&buffer->base, &buffer_impl, width, height);
-    if (alloc->cursor && !vela_renderer_validate_target(alloc->renderer, &buffer->base)) {
-        // GBM accepting CURSOR|WRITE doesn't prove Vulkan can draw into the
-        // dmabuf. Refuse it before wlroots' render pass, so it can fall back.
-        if (!alloc->cursor_warning_logged) {
-            wlr_log(WLR_INFO, "Allocator: cursor buffer is not a Vulkan render target; using software cursor");
-            alloc->cursor_warning_logged = true;
+    return buffer;
+}
+
+static const char *cursor_flags_name(uint32_t flags)
+{
+    return flags & GBM_BO_USE_WRITE ? "CURSOR|WRITE" : "CURSOR";
+}
+
+static struct wlr_buffer *create_buffer(
+    struct wlr_allocator *wlr_alloc, int width, int height, const struct wlr_drm_format *format)
+{
+    struct gbm_allocator *alloc = (struct gbm_allocator *)wlr_alloc;
+
+    // Explicit modifiers only: Vulkan must know how the buffer is laid out.
+    uint64_t *modifiers = VELA_NEW_N(uint64_t, format->len);
+    unsigned count = 0;
+    bool has_linear = false;
+    for (size_t i = 0; i < format->len; ++i) {
+        if (format->modifiers[i] != DRM_FORMAT_MOD_INVALID) {
+            modifiers[count++] = format->modifiers[i];
+            has_linear = has_linear || format->modifiers[i] == DRM_FORMAT_MOD_LINEAR;
         }
-        wlr_buffer_drop(&buffer->base);
+    }
+    if (count == 0) {
+        wlr_log(WLR_ERROR, "Allocator: no explicit modifier for format 0x%08x", format->format);
+        free(modifiers);
         return NULL;
     }
-    return &buffer->base;
+    // Diagnostics apply only to ordinary allocations. Cursor allocations
+    // must already be a single LINEAR ARGB8888 format.
+    if (!alloc->cursor && has_linear && vela_env_one("VELA_DEBUG_LINEAR")) {
+        modifiers[0] = DRM_FORMAT_MOD_LINEAR;
+        count = 1;
+    }
+
+    if (alloc->cursor && !vela_cursor_buffer_format(format->format, modifiers, count, width, height)) {
+        free(modifiers);
+        return NULL;
+    }
+
+    // Cursor use is selected by the dedicated cursor allocator, never inferred
+    // from the dimensions of a window, screenshot, or output buffer. Each set
+    // of flags is tried in turn: some drivers refuse SCANOUT on certain
+    // modifiers (such as headless), and some may want WRITE on cursor buffers.
+    // A cursor buffer must also be a Vulkan render target: GBM accepting it
+    // doesn't prove Vulkan can draw into the dmabuf, and a refused import
+    // moves on to the next flags too, before wlroots' render pass sees it.
+    char reasons[2][64] = { "", "" };
+    struct wlr_buffer *result = NULL;
+    for (int attempt = 0; attempt < 2 && !result; ++attempt) {
+        uint32_t flags = vela_gbm_buffer_flags(alloc->cursor, attempt == 1);
+        struct gbm_bo *bo = gbm_bo_create_with_modifiers2(
+            alloc->gbm, (uint32_t)width, (uint32_t)height, format->format, modifiers, count, flags);
+        if (!bo) {
+            int error = errno;
+            if (!alloc->cursor) {
+                wlr_log(attempt == 1 ? WLR_ERROR : WLR_DEBUG, "Allocator: gbm_bo_create_with_modifiers2 %dx%d: %s",
+                    width, height, strerror(error));
+            }
+            snprintf(reasons[attempt], sizeof(reasons[attempt]), "%s: %s", cursor_flags_name(flags), strerror(error));
+            continue;
+        }
+        struct gbm_buffer *buffer = wrap_bo(bo, width, height, format->format);
+        if (!buffer) {
+            snprintf(reasons[attempt], sizeof(reasons[attempt]), "%s: export failed", cursor_flags_name(flags));
+            continue;
+        }
+        if (alloc->cursor && !vela_renderer_validate_target(alloc->renderer, &buffer->base)) {
+            snprintf(
+                reasons[attempt], sizeof(reasons[attempt]), "%s: not a Vulkan render target", cursor_flags_name(flags));
+            wlr_buffer_drop(&buffer->base);
+            continue;
+        }
+        result = &buffer->base;
+    }
+    free(modifiers);
+
+    if (alloc->cursor) {
+        // Logged when cursor buffers stop or start being available, not on
+        // every cursor image: wlroots asks again at each change. Never a
+        // permanent ban: a later cursor update can succeed.
+        if (!result && !alloc->cursor_failing) {
+            wlr_log(WLR_INFO, "Allocator: no %dx%d hardware cursor buffer (%s; %s); the cursor is drawn in software",
+                width, height, reasons[0], reasons[1]);
+        } else if (result && alloc->cursor_failing) {
+            wlr_log(WLR_INFO, "Allocator: hardware cursor buffers available again");
+        }
+        alloc->cursor_failing = !result;
+    }
+    return result;
 }
 
 static void allocator_destroy(struct wlr_allocator *wlr_alloc)
