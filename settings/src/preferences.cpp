@@ -551,7 +551,7 @@ namespace {
 // The system's XKB options, from systemd-localed's file.
 QStringList systemKeyboardOptions()
 {
-    QFile localed(QStringLiteral("/etc/X11/xorg.conf.d/00-keyboard.conf"));
+    QFile localed(vela::keyboardoptions::localedPath());
     return localed.open(QIODevice::ReadOnly)
         ? vela::keyboardoptions::fromLocaled(QString::fromUtf8(localed.read(64 * 1024)))
         : QStringList();

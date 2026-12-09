@@ -35,4 +35,8 @@ QStringList split(const QString& options);
 // what the compositor uses when vela.conf has no keyboard-options.
 QStringList fromLocaled(const QString& text);
 
+// Where that file is: VELA_LOCALED_KEYBOARD when set (the functional tests'
+// missing one, as for the compositor), else systemd-localed's.
+QString localedPath();
+
 } // namespace vela::keyboardoptions

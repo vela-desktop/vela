@@ -8,6 +8,8 @@
                         functional-<module>)
     run.py test_shell   only these modules
     run.py --sharpness  the bit-for-bit test of scripts/test-sharpness.sh
+    run.py --sharpness --sync-file=0
+                        the same with CPU synchronization (sharpness-cpu)
 
 Needs a GPU with Vulkan 1.4: the renderer has no software fallback. Without
 one (such as on CI servers) it exits with 77, which ctest counts as a
@@ -24,7 +26,7 @@ ROOT = os.path.dirname(os.path.dirname(HERE))
 SKIP = 77
 
 sys.path.insert(0, HERE)
-from harness import gpu_available # noqa: E402
+from harness import gpu_available, isolate_from_host # noqa: E402
 
 
 def unittest_result_exit_code(result, strict=False):
@@ -39,6 +41,23 @@ def unittest_result_exit_code(result, strict=False):
     return 0 if result.wasSuccessful() else 1
 
 
+def sharpness_environment(environ, python, sync_file=None):
+    """scripts/test-sharpness.sh's environment: this process's (isolated)
+    one without a display, and VELA_SYNC_FILE only when asked for on the
+    command line (sharpness-cpu's --sync-file=0). A variable of the host
+    would never get this far: isolate_from_host() drops it, so the CPU
+    variant can't lose its setting to that, nor the GPU one gain it."""
+    env = {key: value for key, value in environ.items() if key not in ("WAYLAND_DISPLAY", "DISPLAY")}
+    env["VELA_TEST_MARK"] = "menu"
+    env["VELA_TEST_PYTHON"] = python
+    env.pop("VELA_SYNC_FILE", None)
+    if sync_file is not None:
+        if sync_file not in ("0", "1"):
+            raise ValueError(f"--sync-file must be 0 or 1, not {sync_file!r}")
+        env["VELA_SYNC_FILE"] = sync_file
+    return env
+
+
 def _cases(suite):
     for test in suite:
         if isinstance(test, unittest.TestSuite):
@@ -48,6 +67,9 @@ def _cases(suite):
 
 
 def main():
+    # Nothing of the machine running the tests, or of the session running
+    # them, may reach the sessions under test (docs/testing.md).
+    isolate_from_host()
     if not gpu_available():
         print("No GPU (/dev/dri/renderD*): functional tests skipped.")
         return SKIP
@@ -57,9 +79,9 @@ def main():
         if subprocess.run([sys.executable, "-c", "import numpy, PIL"], capture_output=True).returncode != 0:
             print(f"{sys.executable} needs numpy and Pillow: sharpness test skipped.")
             return SKIP
-        env = {key: value for key, value in os.environ.items() if key not in ("WAYLAND_DISPLAY", "DISPLAY")}
-        env["VELA_TEST_MARK"] = "menu"
-        env["VELA_TEST_PYTHON"] = sys.executable
+        sync_file = next((argument.split("=", 1)[1] for argument in sys.argv if argument.startswith("--sync-file=")),
+                         None)
+        env = sharpness_environment(os.environ, sys.executable, sync_file)
         return subprocess.run(["sh", "scripts/test-sharpness.sh"], cwd=ROOT, env=env).returncode
     modules = [argument for argument in sys.argv[1:] if not argument.startswith("-")]
     loader = unittest.defaultTestLoader
