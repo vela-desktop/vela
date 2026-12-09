@@ -4,29 +4,52 @@
 import QtQuick
 import Vela.Controls
 
-// Explorer's right pane, like Windows 11. Two modes:
+// Explorer's right pane. Two modes:
 // - "preview" (Alt+P), the preview pane: the image, the beginning of a text
 //   file, the thumbnail of videos and PDFs;
 // - "details" (Alt+Shift+P), the details pane: icon, name, type and
 //   properties of the chosen item (or of the open folder).
+// All filesystem inspection runs asynchronously via Ops.loadPreview().
 Item {
     id: pane
     property var tab
     property string mode: "preview"
-    readonly property var model: tab.model
+    readonly property var model: tab ? tab.model : null
 
     // The chosen item: only one; with several items their number is given.
     readonly property int count: model ? model.selectionCount : 0
     readonly property string path: model && count === 1 ? (model.selectionVersion, model.selectedPaths()[0] || "") : ""
-    readonly property var info: path !== "" ? Ops.details(path)
-        : mode === "details" && count === 0 && tab.isFolder ? Ops.details(tab.location) : null
+    readonly property string targetPath: path !== "" ? path
+        : (mode === "details" && count === 0 && tab.isFolder ? tab.location : "")
+    property var info: null
     readonly property bool file: !!info && !info.isDir
-    readonly property string text: mode === "preview" && file ? Ops.previewText(path) : ""
-    readonly property bool image: mode === "preview" && file && text === "" && Ops.isImage(path)
+    readonly property string text: mode === "preview" && file && info.text ? info.text : ""
+    readonly property bool image: mode === "preview" && file && !!info.isImage
+
+    function requestLoad() {
+        if (!visible || targetPath === "") {
+            info = null
+            return
+        }
+        Ops.loadPreview(targetPath, mode)
+    }
+    onTargetPathChanged: requestLoad()
+    onModeChanged: requestLoad()
+    onVisibleChanged: requestLoad()
+    Component.onCompleted: requestLoad()
+
+    Connections {
+        target: Ops
+        function onPreviewReady(p, m, result) {
+            if (p === pane.targetPath && m === pane.mode) {
+                pane.info = result && Object.keys(result).length > 0 ? result : null
+            }
+        }
+    }
 
     clip: true
 
-    function dateText(d) { return d ? Qt.formatDateTime(d, "dd/MM/yyyy HH:mm") : "" }
+    function dateText(d) { return d ? Qt.formatDateTime(d, Qt.DefaultLocaleShortDate) : "" }
 
     // -------------------------------------------------------- preview --
     Item {
@@ -37,8 +60,7 @@ Item {
             anchors.centerIn: parent
             width: parent.width
             visible: !pane.file
-            text: pane.count > 1 ? pane.count + qsTr(" items selected")
-                : pane.info && pane.info.isDir ? qsTr("Select a file to preview.")
+            text: pane.count > 1 ? qsTr("%n item(s) selected", "", pane.count)
                 : qsTr("Select a file to preview.")
             color: Theme.textSecondary
             font.pixelSize: Theme.fontBody
@@ -131,7 +153,7 @@ Item {
             Text {
                 visible: pane.count > 1
                 width: parent.width
-                text: pane.count + qsTr(" items selected")
+                text: qsTr("%n item(s) selected", "", pane.count)
                 color: Theme.text
                 font.pixelSize: Theme.fontBody + 2
                 font.weight: Font.DemiBold
@@ -139,7 +161,7 @@ Item {
             }
             Text {
                 visible: pane.count > 1
-                text: qsTr("Total size: ") + (pane.model ? Ops.formatSize(pane.model.selectionSize) : "")
+                text: qsTr("Total size: %1").arg(pane.model ? Ops.formatSize(pane.model.selectionSize) : "")
                 color: Theme.textSecondary
                 font.pixelSize: Theme.fontBody
             }
@@ -199,7 +221,7 @@ Item {
                     if (!i || pane.count > 1) return []
                     const rows = []
                     if (i.sizeText) rows.push([qsTr("Size"), i.sizeText])
-                    if (i.width) rows.push([qsTr("Dimensions"), i.width + qsTr(" x ") + i.height])
+                    if (i.width) rows.push([qsTr("Dimensions"), qsTr("%1 × %2").arg(i.width).arg(i.height)])
                     if (i.items !== undefined) rows.push([qsTr("Items"), String(i.items)])
                     rows.push([qsTr("Date modified"), pane.dateText(i.modified)])
                     rows.push([qsTr("Date created"), pane.dateText(i.created)])
