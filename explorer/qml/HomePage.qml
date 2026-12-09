@@ -12,8 +12,9 @@ Flickable {
     contentHeight: column.height + 32
     clip: true
     boundsBehavior: Flickable.StopAtBounds
-    readonly property var recent: Places.recentFiles(40)
+    readonly property var recent: Places.recent
     property var favorites: Places.favorites
+    Component.onCompleted: Places.refreshRecent()
     Connections {
         target: Places
         function onFavoritesChanged() { page.favorites = Places.favorites }
@@ -27,6 +28,8 @@ Flickable {
         height: 32
         radius: Theme.radius
         color: rowMouse.containsMouse ? Theme.hoverLayer : Theme.restLayer
+        Accessible.role: Accessible.ListItem
+        Accessible.name: row.modelData.name
         Image {
             x: 8
             anchors.verticalCenter: parent.verticalCenter
@@ -48,7 +51,7 @@ Flickable {
             x: parent.width * 0.42
             width: 150
             anchors.verticalCenter: parent.verticalCenter
-            text: Qt.formatDateTime(row.modelData.modified, "dd/MM/yyyy HH:mm")
+            text: Qt.formatDateTime(row.modelData.modified, Qt.DefaultLocaleShortDate)
             color: Theme.textSecondary
             font.pixelSize: Theme.fontCaption + 1
         }
@@ -114,6 +117,8 @@ Flickable {
                     height: 64
                     radius: Theme.radius
                     color: tileMouse.containsMouse ? Theme.hoverLayer : Theme.restLayer
+                    Accessible.role: Accessible.ListItem
+                    Accessible.name: tile.modelData.name
                     Image {
                         x: 10
                         anchors.verticalCenter: parent.verticalCenter
@@ -165,8 +170,9 @@ Flickable {
                         anchors.fill: parent
                         onEntered: drag => { if (!drag.hasUrls) drag.accepted = false }
                         onDropped: drop => {
-                            Ops.drop(drop.urls.map(u => u.toString()), tile.modelData.path, 0)
-                            drop.accept(Qt.MoveAction)
+                            const act = (drop.keys & Qt.ControlModifier) ? 1 : (drop.keys & Qt.ShiftModifier) ? 2 : 0
+                            Ops.drop(drop.urls.map(u => u.toString()), tile.modelData.path, act)
+                            drop.accept(act === 1 ? Qt.CopyAction : Qt.MoveAction)
                         }
                     }
                 }

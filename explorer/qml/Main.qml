@@ -36,18 +36,34 @@ Window {
         property real navWidth: 240
         property string pane: "" // on the right: "", "preview" or "details"
         property real paneWidth: 320
+        property real colNameWidth: 0
+        property real colDateWidth: 160
+        property real colTypeWidth: 170
+        property real colSizeWidth: 100
+        property real colPathWidth: 260
     }
     property alias showHidden: settings.showHidden
     property alias navWidth: settings.navWidth
     property alias pane: settings.pane
     property alias paneWidth: settings.paneWidth
+    property alias colNameWidth: settings.colNameWidth
+    property alias colDateWidth: settings.colDateWidth
+    property alias colTypeWidth: settings.colTypeWidth
+    property alias colSizeWidth: settings.colSizeWidth
+    property alias colPathWidth: settings.colPathWidth
     // Alt+P and Alt+Shift+P: the preview or details pane, or nothing.
     function togglePane(mode) { pane = pane === mode ? "" : mode }
-    property var viewModes: JSON.parse(settings.viewModes)
+    property var viewModes: {
+        try {
+            const parsed = JSON.parse(settings.viewModes)
+            return parsed && typeof parsed === "object" ? parsed : ({})
+        } catch (e) {
+            return ({})
+        }
+    }
     function viewModeFor(location) {
         if (viewModes[location]) return viewModes[location]
-        // Images and videos look better as large icons, like in Windows.
-        if (/\/(Immagini|Pictures|Video|Videos)$/.test(location)) return "large"
+        if (Places.isMediaFolder(location)) return "large"
         return "details"
     }
     function setViewMode(location, mode) {
@@ -84,8 +100,26 @@ Window {
         }
         currentIndex = Math.min(currentIndex, tabs.length - 1)
     }
-    onCurrentIndexChanged: if (current) current.focusView()
-    Component.onCompleted: newTab(StartLocation, StartSelection)
+    onCurrentIndexChanged: {
+        if (current) current.focusView()
+        ensureActiveTabVisible()
+    }
+    function ensureActiveTabVisible() {
+        const x0 = currentIndex * (tabRow.tabWidth + tabRow.spacing)
+        const x1 = x0 + tabRow.tabWidth
+        if (x0 < tabFlick.contentX) tabFlick.contentX = x0
+        else if (x1 > tabFlick.contentX + tabFlick.width) tabFlick.contentX = Math.max(0, x1 - tabFlick.width)
+    }
+    Component.onCompleted: {
+        if (typeof StartLocations !== "undefined" && StartLocations && StartLocations.length > 0) {
+            for (let i = 0; i < StartLocations.length; ++i) {
+                newTab(StartLocations[i].location, StartLocations[i].select || "")
+            }
+            currentIndex = 0
+        } else {
+            newTab(StartLocation, StartSelection)
+        }
+    }
 
     Component {
         id: tabComponent
@@ -115,19 +149,8 @@ Window {
     Shortcut { sequence: "Ctrl+Tab"; onActivated: root.currentIndex = (root.currentIndex + 1) % root.tabs.length }
     Shortcut { sequence: "Ctrl+Shift+Tab"; onActivated: root.currentIndex = (root.currentIndex + root.tabs.length - 1) % root.tabs.length }
     Shortcut { sequence: "Ctrl+N"; onActivated: Ops.newWindow(root.current ? root.current.location : "") }
-    Shortcut { sequences: ["Ctrl+L", "Alt+D", "F4"]; onActivated: root.focusChild("address") }
-    Shortcut { sequences: ["Ctrl+F", "Ctrl+E", "F3"]; onActivated: root.focusChild("search") }
-    // The open tab's address bar and search.
-    function focusChild(what) {
-        if (!current) return
-        for (let i = 0; i < current.children.length; ++i) {
-            const c = current.children[i]
-            if (c.focusAddress) {
-                what === "address" ? c.focusAddress() : c.focusSearch()
-                return
-            }
-        }
-    }
+    Shortcut { sequences: ["Ctrl+L", "Alt+D", "F4"]; onActivated: if (root.current) root.current.focusAddress() }
+    Shortcut { sequences: ["Ctrl+F", "Ctrl+E", "F3"]; onActivated: if (root.current) root.current.focusSearch() }
 
     // --- the tabs, at the top ---
     Item {
@@ -135,92 +158,120 @@ Window {
         anchors { left: parent.left; right: parent.right; top: parent.top }
         height: 40
 
-        Row {
-            id: tabRow
-            x: 8
-            anchors.bottom: parent.bottom
-            spacing: 2
-            readonly property real tabWidth: Math.max(100, Math.min(240, (strip.width - 64) / Math.max(1, root.tabs.length)))
+        Flickable {
+            id: tabFlick
+            anchors { left: parent.left; leftMargin: 8; right: addTabButton.left; rightMargin: 4; bottom: parent.bottom }
+            height: 34
+            contentWidth: tabRow.width
+            contentHeight: height
+            clip: true
+            interactive: contentWidth > width
+            boundsBehavior: Flickable.StopAtBounds
 
-            Repeater {
-                model: root.tabs
-                delegate: Fill {
-                    id: tabButton
-                    required property var modelData
-                    required property int index
-                    readonly property bool active: root.currentIndex === index
-                    width: tabRow.tabWidth
-                    height: 34
-                    radius: 0
-                    topLeftRadius: Theme.radiusOverlay
-                    topRightRadius: Theme.radiusOverlay
-                    color: active ? Theme.layer : tabMouse.containsMouse ? Theme.hoverLayer : Theme.restLayer
-                    Image {
-                        x: 12
-                        anchors.verticalCenter: parent.verticalCenter
-                        width: 16
-                        height: 16
-                        source: Theme.fileIcons + encodeURIComponent(tabButton.modelData.icon)
-                        sourceSize: Qt.size(width, height)
-                    }
-                    Text {
-                        x: 36
-                        width: parent.width - 72
-                        anchors.verticalCenter: parent.verticalCenter
-                        text: tabButton.modelData.title
-                        color: Theme.text
-                        font.pixelSize: Theme.fontCaption + 1
-                        elide: Text.ElideRight
-                    }
-                    MouseArea {
-                        id: tabMouse
-                        anchors.fill: parent
-                        hoverEnabled: true
-                        acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
-                        onClicked: mouse => {
-                            if (mouse.button === Qt.MiddleButton) {
-                                root.closeTab(tabButton.index)
-                            } else if (mouse.button === Qt.RightButton) {
-                                const p = mapToItem(null, mouse.x, mouse.y)
-                                menuLayer.open([
-                                    { text: qsTr("&Duplicate tab"), icon: "tab-duplicate", action: () => root.newTab(tabButton.modelData.location, "") },
-                                    { text: qsTr("Move to new &window"), icon: "window-new", action: () => { Ops.newWindow(tabButton.modelData.location); root.closeTab(tabButton.index) } },
-                                    { separator: true },
-                                    { text: qsTr("&Close tab"), icon: "tab-close", shortcut: "Ctrl+W", action: () => root.closeTab(tabButton.index) },
-                                    { text: qsTr("Close &other tabs"), enabled: root.tabs.length > 1, action: () => {
-                                        const keep = tabButton.modelData
-                                        for (let i = root.tabs.length - 1; i >= 0; --i) if (root.tabs[i] !== keep) root.closeTab(i)
-                                    } }
-                                ], p.x, p.y)
-                            } else {
-                                root.currentIndex = tabButton.index
+            WheelHandler {
+                target: null
+                acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+                onWheel: event => {
+                    if (tabFlick.contentWidth <= tabFlick.width) return
+                    const delta = event.pixelDelta.x !== 0 ? -event.pixelDelta.x
+                        : event.pixelDelta.y !== 0 ? -event.pixelDelta.y
+                        : -(event.angleDelta.x !== 0 ? event.angleDelta.x : event.angleDelta.y) / 2
+                    tabFlick.contentX = Math.max(0, Math.min(tabFlick.contentWidth - tabFlick.width, tabFlick.contentX + delta))
+                }
+            }
+
+            Row {
+                id: tabRow
+                anchors.bottom: parent.bottom
+                spacing: 2
+                readonly property real tabWidth: Math.max(120, Math.min(240, (tabFlick.width - Math.max(0, root.tabs.length - 1) * spacing) / Math.max(1, root.tabs.length)))
+
+                Repeater {
+                    model: root.tabs
+                    delegate: Fill {
+                        id: tabButton
+                        required property var modelData
+                        required property int index
+                        readonly property bool active: root.currentIndex === index
+                        width: tabRow.tabWidth
+                        height: 34
+                        radius: 0
+                        topLeftRadius: Theme.radiusOverlay
+                        topRightRadius: Theme.radiusOverlay
+                        color: active ? Theme.layer : tabMouse.containsMouse ? Theme.hoverLayer : Theme.restLayer
+                        Accessible.role: Accessible.PageTab
+                        Accessible.name: tabButton.modelData.title
+                        Image {
+                            x: 12
+                            anchors.verticalCenter: parent.verticalCenter
+                            width: 16
+                            height: 16
+                            source: Theme.fileIcons + encodeURIComponent(tabButton.modelData.icon)
+                            sourceSize: Qt.size(width, height)
+                        }
+                        Text {
+                            x: 36
+                            width: parent.width - 72
+                            anchors.verticalCenter: parent.verticalCenter
+                            text: tabButton.modelData.title
+                            color: Theme.text
+                            font.pixelSize: Theme.fontCaption + 1
+                            elide: Text.ElideRight
+                        }
+                        MouseArea {
+                            id: tabMouse
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
+                            onClicked: mouse => {
+                                if (mouse.button === Qt.MiddleButton) {
+                                    root.closeTab(tabButton.index)
+                                } else if (mouse.button === Qt.RightButton) {
+                                    const p = mapToItem(null, mouse.x, mouse.y)
+                                    menuLayer.open([
+                                        { text: qsTr("&Duplicate tab"), icon: "tab-duplicate", action: () => root.newTab(tabButton.modelData.location, "") },
+                                        { text: qsTr("Move to new &window"), icon: "window-new", action: () => { Ops.newWindow(tabButton.modelData.location); root.closeTab(tabButton.index) } },
+                                        { separator: true },
+                                        { text: qsTr("&Close tab"), icon: "tab-close", shortcut: "Ctrl+W", action: () => root.closeTab(tabButton.index) },
+                                        { text: qsTr("Close &other tabs"), enabled: root.tabs.length > 1, action: () => {
+                                            const keep = tabButton.modelData
+                                            for (let i = root.tabs.length - 1; i >= 0; --i) if (root.tabs[i] !== keep) root.closeTab(i)
+                                        } }
+                                    ], p.x, p.y)
+                                } else {
+                                    root.currentIndex = tabButton.index
+                                }
                             }
                         }
-                    }
-                    ToolButton {
-                        anchors { right: parent.right; rightMargin: 6; verticalCenter: parent.verticalCenter }
-                        outerRadius: Theme.radiusOverlay // the tab's top corners
-                        outerGap: 6
-                        width: 24
-                        height: 24
-                        icon.name: "window-close"
-                        visible: tabMouse.containsMouse || tabButton.active || hovered
-                        onClicked: root.closeTab(tabButton.index)
-                    }
-                    // Dragging files onto a tab opens it.
-                    DropArea {
-                        anchors.fill: parent
-                        onEntered: root.currentIndex = tabButton.index
+                        ToolButton {
+                            anchors { right: parent.right; rightMargin: 6; verticalCenter: parent.verticalCenter }
+                            outerRadius: Theme.radiusOverlay // the tab's top corners
+                            outerGap: 6
+                            width: 24
+                            height: 24
+                            icon.name: "window-close"
+                            tooltip: qsTr("Close tab (Ctrl+W)")
+                            visible: tabMouse.containsMouse || tabButton.active || hovered
+                            onClicked: root.closeTab(tabButton.index)
+                        }
+                        // Dragging files onto a tab opens it.
+                        DropArea {
+                            anchors.fill: parent
+                            onEntered: root.currentIndex = tabButton.index
+                        }
                     }
                 }
             }
-            ToolButton {
-                anchors.verticalCenter: parent.verticalCenter
-                width: 32
-                height: 28
-                icon.name: "list-add"
-                onClicked: root.newTab("home:", "")
-            }
+        }
+
+        ToolButton {
+            id: addTabButton
+            anchors { right: parent.right; rightMargin: 8; bottom: parent.bottom; bottomMargin: 3 }
+            width: 32
+            height: 28
+            icon.name: "list-add"
+            tooltip: qsTr("New tab (Ctrl+T)")
+            onClicked: root.newTab("home:", "")
         }
     }
 
@@ -257,12 +308,11 @@ Window {
     Connections {
         target: Ops
         function onFailed(message) { root.showError(message) }
-        // The destination already has files with the same name: like Windows.
         function onConflict(count, firstName, directory) {
             conflictDialog.title = qsTr("Replace or skip files")
             conflictDialog.text = count === 1
-                ? qsTr("The destination already has a file named \"") + firstName + "\"."
-                : qsTr("The destination already has ") + count + qsTr(" files with the same name (\"") + firstName + qsTr("\" and others).")
+                ? qsTr("The destination already has a file named \"%1\".").arg(firstName)
+                : qsTr("The destination already has %1 files with the same name (\"%2\" and others).").arg(count).arg(firstName)
             conflictDialog.open()
         }
     }

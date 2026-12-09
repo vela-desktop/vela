@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Brando Giuffrida
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// vela-files: Vela's File Explorer, like Windows 11's.
+// vela-files: Vela's File Explorer.
 //
 //   vela-files [folder or file...]   (a file: its folder opens, with the file selected)
 //
@@ -90,9 +90,8 @@ int main(int argc, char* argv[])
 
     QIcon::setFallbackThemeName(QStringLiteral("hicolor"));
 
-    // Where to open: the given folder, or the given file's folder (selected).
-    QString start = QStringLiteral("home:");
-    QString select;
+    // Where to open: the given folders or files (each file opens its parent folder selected).
+    QVariantList startLocations;
     const QStringList args = app.arguments().mid(1);
     vela::files::TransferRequest externalTransfer;
     const bool transferMode = vela::files::parseTransferArguments(args, &externalTransfer);
@@ -109,16 +108,32 @@ int main(int argc, char* argv[])
         return 2;
     }
     if (transferMode) {
-        start = QFileInfo(externalTransfer.directory).absoluteFilePath();
-    } else if (!args.isEmpty()) {
-        const QUrl url = QUrl::fromUserInput(args.first(), QDir::currentPath(), QUrl::AssumeLocalFile);
-        const QFileInfo info(url.isLocalFile() ? url.toLocalFile() : args.first());
-        if (info.isDir()) {
-            start = info.absoluteFilePath();
-        } else if (info.exists()) {
-            start = info.absolutePath();
-            select = info.absoluteFilePath();
+        startLocations.append(QVariantMap {
+            { QStringLiteral("location"), QFileInfo(externalTransfer.directory).absoluteFilePath() },
+            { QStringLiteral("select"), QString() },
+        });
+    } else {
+        for (const QString& arg : args) {
+            const QUrl url = QUrl::fromUserInput(arg, QDir::currentPath(), QUrl::AssumeLocalFile);
+            const QFileInfo info(url.isLocalFile() ? url.toLocalFile() : arg);
+            if (info.isDir()) {
+                startLocations.append(QVariantMap {
+                    { QStringLiteral("location"), info.absoluteFilePath() },
+                    { QStringLiteral("select"), QString() },
+                });
+            } else if (info.exists()) {
+                startLocations.append(QVariantMap {
+                    { QStringLiteral("location"), info.absolutePath() },
+                    { QStringLiteral("select"), info.absoluteFilePath() },
+                });
+            }
         }
+    }
+    if (startLocations.isEmpty()) {
+        startLocations.append(QVariantMap {
+            { QStringLiteral("location"), QStringLiteral("home:") },
+            { QStringLiteral("select"), QString() },
+        });
     }
 
     qmlRegisterType<FolderModel>("Vela.Files.Backend", 1, 0, "FolderModel");
@@ -151,8 +166,11 @@ int main(int argc, char* argv[])
     context->setContextProperty(QStringLiteral("Places"), &places);
     context->setContextProperty(QStringLiteral("System"), &system);
     context->setContextProperty(QStringLiteral("ServiceMenus"), &serviceMenus);
-    context->setContextProperty(QStringLiteral("StartLocation"), start);
-    context->setContextProperty(QStringLiteral("StartSelection"), select);
+    context->setContextProperty(QStringLiteral("StartLocations"), startLocations);
+    context->setContextProperty(
+        QStringLiteral("StartLocation"), startLocations.first().toMap().value(QStringLiteral("location")));
+    context->setContextProperty(
+        QStringLiteral("StartSelection"), startLocations.first().toMap().value(QStringLiteral("select")));
     engine.loadFromModule("Vela.Files", "Main");
     if (engine.rootObjects().isEmpty()) {
         if (transferMode) {
