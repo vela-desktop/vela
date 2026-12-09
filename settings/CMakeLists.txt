@@ -305,7 +305,8 @@ if(VELA_BUILD_TOOLS)
     add_test(NAME settings-systeminfo COMMAND vela-systeminfo-test)
 
     # The keyboard layouts and where the layout in use comes from.
-    qt_add_executable(vela-keyboardlayouts-test tests/keyboardlayouts_test.cpp src/keyboardlayouts.cpp src/keyboardlayouts.h)
+    qt_add_executable(vela-keyboardlayouts-test tests/keyboardlayouts_test.cpp src/keyboardlayouts.cpp src/keyboardlayouts.h
+        src/keyboardoptions.cpp src/keyboardoptions.h)
     target_include_directories(vela-keyboardlayouts-test PRIVATE src)
     target_compile_options(vela-keyboardlayouts-test PRIVATE -Wall -Wextra)
     target_link_libraries(vela-keyboardlayouts-test PRIVATE Qt6::Core Qt6::Test PkgConfig::XKBREGISTRY)

@@ -50,6 +50,15 @@ for scale in $SCALES; do
             exit 1
         fi
     fi
+    # sharpness-cpu (VELA_SYNC_FILE=0) must really draw with CPU
+    # synchronization: without it, it would only repeat the other test.
+    if [ "${VELA_SYNC_FILE:-}" = 0 ] && ! grep -q "CPU synchronization" "$TMP/log"; then
+        echo "VELA_SYNC_FILE=0, but the renderer didn't choose CPU synchronization." >&2
+        kill "$PID" 2> /dev/null
+        wait "$PID" 2> /dev/null
+        rm -rf "$TMP"
+        exit 1
+    fi
     "$BUILD/tools/vela-pattern" 401 301 2> "$TMP/pattern.log" &
     CLIENT=$!
     sleep 1
