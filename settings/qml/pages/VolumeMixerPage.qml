@@ -12,6 +12,7 @@ import Vela.Controls
 // (docs/audio.md §6.2).
 Page {
     id: page
+    Component.onCompleted: Apps.ensureLoaded()
 
     readonly property bool shown: page.visible && root.visibility !== Window.Minimized && root.visibility !== Window.Hidden
     readonly property var defaultOutput: Audio.outputs.find(d => d.isDefault)

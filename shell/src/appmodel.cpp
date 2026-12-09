@@ -321,8 +321,16 @@ void AppModel::updateWatchPaths(const QStringList& directories, const QSet<QStri
     }
 }
 
+void AppModel::ensureLoaded()
+{
+    if (!m_loaded) {
+        reload();
+    }
+}
+
 void AppModel::reload()
 {
+    m_loaded = true;
     QElapsedTimer timer;
     timer.start();
 

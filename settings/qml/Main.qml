@@ -23,9 +23,12 @@ Window {
     readonly property var glass: Theme.background.a < 1 ? [Qt.rect(0, 0, width, height)] : []
     onGlassChanged: Effects.setBlur(root, glass)
 
+    property bool seenInactive: false
     onActiveChanged: {
         Theme.windowActive = active
-        if (active) {
+        if (!active) {
+            seenInactive = true
+        } else if (seenInactive) {
             Prefs.reload() // the shell may have changed something (Do not disturb...)
         }
     }
@@ -76,7 +79,15 @@ Window {
         navigate("sound-device")
     }
 
-    property string current: "home"
+    function resolvePage(name) {
+        if (name === "credential-setup") {
+            return "system"
+        }
+        name = aliases[name] || name
+        return Catalog.pages[name] ? name : "home"
+    }
+
+    property string current: resolvePage(Router.initialPage)
     readonly property string section: {
         let name = current
         while (pages[name] && pages[name].parent !== "") {
@@ -129,8 +140,8 @@ Window {
     // The pages visited, for Back and Forward like Windows 11's Settings:
     // Alt+arrows, the keyboard's Back/Forward keys and the mouse's side
     // buttons (common/navigationbuttons.cpp), whatever has the focus.
-    property var history: []
-    property int historyIndex: -1
+    property var history: [resolvePage(Router.initialPage)]
+    property int historyIndex: 0
     function back() {
         if (historyIndex > 0) {
             historyIndex--
@@ -161,10 +172,8 @@ Window {
         if (glass.length) {
             Effects.setBlur(root, glass)
         }
-        if (Router.initialPage === "credential-setup") {
-            showCredentialSetup()
-        } else {
-            navigate(Router.initialPage)
+        if (Router.initialPage === "credential-setup" && !Prefs.secretBackendConfigured) {
+            credentialSetupDialog.open()
         }
     }
 
@@ -184,18 +193,30 @@ Window {
     }
 
     // --- search: "Find a setting" ---
-    readonly property var searchIndex: Catalog.entries.map(e => ({
-        page: e.page,
-        reveal: e.reveal !== "" ? e.reveal : undefined,
-        text: catalogText(e.text, Qt.uiLanguage),
-        keys: catalogText(e.keys, Qt.uiLanguage)
-    }))
+    // Translate the search index lazily on first non-empty query rather than
+    // mapping the full catalog during startup.
+    property string searchIndexLanguage: ""
+    property var cachedSearchIndex: []
+    function getSearchIndex(language) {
+        if (cachedSearchIndex.length === 0 || searchIndexLanguage !== language) {
+            cachedSearchIndex = Catalog.entries.map(e => ({
+                page: e.page,
+                reveal: e.reveal !== "" ? e.reveal : undefined,
+                text: catalogText(e.text, language),
+                keys: catalogText(e.keys, language)
+            }))
+            searchIndexLanguage = language
+        }
+        return cachedSearchIndex
+    }
     readonly property var searchResults: {
         const q = search.text.trim().toLowerCase()
         if (q === "") {
             return []
         }
-        return searchIndex.filter(e => e.text.toLowerCase().indexOf(q) >= 0 || e.keys.indexOf(q) >= 0).slice(0, 8)
+        return getSearchIndex(Qt.uiLanguage)
+            .filter(e => e.text.toLowerCase().indexOf(q) >= 0 || e.keys.indexOf(q) >= 0)
+            .slice(0, 8)
     }
 
     // --- navigation on the left ---

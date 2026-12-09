@@ -11,6 +11,7 @@ import Vela.Controls
 // time) and the number of notifications (Notifications) are Vela's and the
 // notifications', not the bar's: linked at the end.
 Page {
+    Component.onCompleted: TrayIcons.ensureStarted()
     DesktopPreview {}
 
     CardGroup {

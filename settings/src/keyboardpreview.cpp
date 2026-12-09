@@ -257,8 +257,17 @@ xkb_keymap* compile(xkb_context* context, const QString& layout, const QString& 
 
 KeyboardPreview::KeyboardPreview(QObject* parent)
     : QObject(parent)
-    , m_context(xkb_context_new(XKB_CONTEXT_NO_FLAGS))
 {
+    // XKB context and Compose table are initialized lazily on first preview
+    // so opening Settings never parses the system Compose file at startup.
+}
+
+void KeyboardPreview::ensureContext()
+{
+    if (m_context) {
+        return;
+    }
+    m_context = xkb_context_new(XKB_CONTEXT_NO_FLAGS);
     if (m_context) {
         m_composeTable = composeTable(m_context);
     }
@@ -290,6 +299,7 @@ QString KeyboardPreview::usualShape(const QString& layout)
 
 bool KeyboardPreview::show(const QString& layout, const QString& variant, const QString& options)
 {
+    ensureContext();
     xkb_keymap* keymap = compile(m_context, layout, variant, options);
     if (!keymap) {
         return false;
@@ -308,6 +318,7 @@ bool KeyboardPreview::show(const QString& layout, const QString& variant, const 
 
 bool KeyboardPreview::typesOnAltGr(const QString& layout, const QString& variant)
 {
+    ensureContext();
     xkb_keymap* keymap = compile(m_context, layout, variant, QString());
     const bool types = keymap && typesOnLevel3(keymap);
     xkb_keymap_unref(keymap);

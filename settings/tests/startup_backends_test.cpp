@@ -1,0 +1,250 @@
+// SPDX-FileCopyrightText: 2026 Brando Giuffrida
+// SPDX-License-Identifier: GPL-3.0-or-later
+
+// Settings' startup-sensitive backends (About, DateTime, TrayIcons, AppModel):
+// constructors must never block on slow D-Bus services or GPU probing, and
+// non-Home queries must stay deferred until requested.
+
+#include "about.h"
+#include "appmodel.h"
+#include "datetime.h"
+#include "trayicons.h"
+
+#include <QDBusConnection>
+#include <QDBusMessage>
+#include <QDBusVariant>
+#include <QDBusVirtualObject>
+#include <QDir>
+#include <QElapsedTimer>
+#include <QFile>
+#include <QSignalSpy>
+#include <QTemporaryDir>
+#include <QTest>
+#include <QTimer>
+
+namespace {
+
+const QString hostnamed = QStringLiteral("org.freedesktop.hostname1");
+const QString hostnamedPath = QStringLiteral("/org/freedesktop/hostname1");
+const QString timedated = QStringLiteral("org.freedesktop.timedate1");
+const QString timedatedPath = QStringLiteral("/org/freedesktop/timedate1");
+const QString watcherService = QStringLiteral("org.kde.StatusNotifierWatcher");
+const QString watcherPath = QStringLiteral("/StatusNotifierWatcher");
+const QString propertiesInterface = QStringLiteral("org.freedesktop.DBus.Properties");
+
+class DelayedService : public QDBusVirtualObject {
+public:
+    QVariantMap properties;
+    int delayMs = 0;
+    int getAllCalls = 0;
+    int getCalls = 0;
+    QString lastRenamed;
+    QDBusConnection connection { QString() };
+
+    QString introspect(const QString&) const override { return {}; }
+
+    bool handleMessage(const QDBusMessage& message, const QDBusConnection&) override
+    {
+        if (message.interface() == propertiesInterface && message.member() == QLatin1String("GetAll")) {
+            ++getAllCalls;
+            const QVariantMap snapshot = properties;
+            auto reply = [conn = connection, message, snapshot] {
+                QDBusConnection(conn).send(message.createReply(QVariant::fromValue(snapshot)));
+            };
+            if (delayMs > 0) {
+                QTimer::singleShot(delayMs, this, reply);
+            } else {
+                reply();
+            }
+            return true;
+        }
+        if (message.interface() == propertiesInterface && message.member() == QLatin1String("Get")) {
+            ++getCalls;
+            const QString name = message.arguments().value(1).toString();
+            connection.send(message.createReply(QVariant::fromValue(QDBusVariant(properties.value(name)))));
+            return true;
+        }
+        if (message.interface() == hostnamed && message.member() == QLatin1String("SetStaticHostname")) {
+            lastRenamed = message.arguments().value(0).toString();
+            properties.insert(QStringLiteral("StaticHostname"), lastRenamed);
+            connection.send(message.createReply());
+            return true;
+        }
+        return false;
+    }
+};
+
+struct Peer {
+    QString name;
+    QDBusConnection connection;
+    DelayedService object;
+
+    Peer(const QString& name, const QString& service, const QString& path, const QVariantMap& props)
+        : name(name)
+        , connection(QDBusConnection::connectToBus(QDBusConnection::SessionBus, name))
+    {
+        object.properties = props;
+        object.connection = connection;
+        connection.registerService(service);
+        connection.registerVirtualObject(path, &object);
+    }
+
+    ~Peer()
+    {
+        connection.unregisterObject(QStringLiteral("/"), QDBusConnection::UnregisterTree);
+        QDBusConnection::disconnectFromBus(name);
+    }
+};
+
+bool hasDeviceRow(const QVariantList& rows, const QString& label, const QString& value)
+{
+    for (const QVariant& item : rows) {
+        const QVariantMap map = item.toMap();
+        if (map.value(QStringLiteral("label")).toString() == label
+            && map.value(QStringLiteral("value")).toString() == value) {
+            return true;
+        }
+    }
+    return false;
+}
+
+} // namespace
+
+class StartupBackendsTest : public QObject {
+    Q_OBJECT
+
+private slots:
+    void aboutIsAsyncAndDefersGraphicsUntilDetails()
+    {
+        Peer peer(QStringLiteral("hostnamed-peer"), hostnamed, hostnamedPath,
+            {
+                { QStringLiteral("StaticHostname"), QStringLiteral("vela-box") },
+                { QStringLiteral("HardwareVendor"), QStringLiteral("Vela") },
+                { QStringLiteral("HardwareModel"), QStringLiteral("Workstation") },
+                { QStringLiteral("Chassis"), QStringLiteral("laptop") },
+            });
+        peer.object.delayMs = 150;
+
+        int graphicsCalls = 0;
+        std::function<void(QStringList)> finishGraphics;
+        QElapsedTimer timer;
+        timer.start();
+        About about(QDBusConnection::sessionBus(), [&](QObject*, std::function<void(QStringList)> done) {
+            ++graphicsCalls;
+            finishGraphics = std::move(done);
+        });
+        QVERIFY2(timer.elapsed() < 100, qPrintable(QStringLiteral("About blocked for %1 ms").arg(timer.elapsed())));
+        QCOMPARE(graphicsCalls, 0);
+        QVERIFY(!about.hostname().isEmpty());
+
+        QTRY_COMPARE_WITH_TIMEOUT(about.hostname(), QStringLiteral("vela-box"), 1500);
+        QCOMPARE(about.model(), QStringLiteral("Vela Workstation"));
+        QCOMPARE(about.chassisIcon(), QStringLiteral("computer-laptop"));
+        QCOMPARE(graphicsCalls, 0);
+
+        // Opening AboutPage loads local specs immediately and starts async GPU query once.
+        about.loadDetails();
+        about.loadDetails();
+        QCOMPARE(graphicsCalls, 1);
+        QVERIFY(finishGraphics);
+        QVERIFY(hasDeviceRow(about.device(), QStringLiteral("Device name"), QStringLiteral("vela-box")));
+        QVERIFY(hasDeviceRow(about.device(), QStringLiteral("Model"), QStringLiteral("Vela Workstation")));
+        QVERIFY(!about.system().isEmpty());
+
+        QSignalSpy detailsChanged(&about, &About::detailsChanged);
+        finishGraphics({ QStringLiteral("AMD Radeon RX 9070 XT") });
+        QCOMPARE(detailsChanged.count(), 1);
+        QVERIFY(hasDeviceRow(about.device(), QStringLiteral("Graphics card"), QStringLiteral("AMD Radeon RX 9070 XT")));
+        QVERIFY(about.asText().contains(QStringLiteral("AMD Radeon RX 9070 XT")));
+
+        // Rename updates both hostname and Device name row asynchronously.
+        about.rename(QStringLiteral("vela-renamed"));
+        QTRY_COMPARE(about.hostname(), QStringLiteral("vela-renamed"));
+        QCOMPARE(peer.object.lastRenamed, QStringLiteral("vela-renamed"));
+        QVERIFY(hasDeviceRow(about.device(), QStringLiteral("Device name"), QStringLiteral("vela-renamed")));
+    }
+
+    void dateTimeIsLazyAndAsync()
+    {
+        Peer peer(QStringLiteral("timedated-peer"), timedated, timedatedPath,
+            {
+                { QStringLiteral("Timezone"), QStringLiteral("Europe/Rome") },
+                { QStringLiteral("NTP"), true },
+                { QStringLiteral("CanNTP"), true },
+            });
+        peer.object.delayMs = 150;
+
+        DateTime dt(QDBusConnection::sessionBus());
+        QTest::qWait(50);
+        QCOMPARE(peer.object.getAllCalls, 0);
+        QVERIFY(!dt.available());
+        QVERIFY(!dt.timezone().isEmpty());
+
+        QElapsedTimer timer;
+        timer.start();
+        dt.refresh();
+        QVERIFY2(timer.elapsed() < 100,
+            qPrintable(QStringLiteral("DateTime::refresh blocked for %1 ms").arg(timer.elapsed())));
+        QTRY_VERIFY_WITH_TIMEOUT(dt.available(), 1500);
+        QCOMPARE(dt.timezone(), QStringLiteral("Europe/Rome"));
+        QVERIFY(dt.ntp());
+        QVERIFY(dt.canNtp());
+        QCOMPARE(peer.object.getAllCalls, 1);
+    }
+
+    void trayIconsDeferredDoesNotQueryUntilStarted()
+    {
+        Peer watcher(QStringLiteral("sni-watcher-peer"), watcherService, watcherPath,
+            { { QStringLiteral("RegisteredStatusNotifierItems"), QStringList {} } });
+
+        TrayIcons tray(nullptr, false);
+        QTest::qWait(50);
+        QCOMPARE(watcher.object.getCalls, 0);
+
+        tray.ensureStarted();
+        QTRY_COMPARE(watcher.object.getCalls, 1);
+    }
+
+    void appModelEnsureLoadedRunsOnce()
+    {
+        QTemporaryDir xdg;
+        QVERIFY(xdg.isValid());
+        const QString appsDir = xdg.filePath(QStringLiteral("data/applications"));
+        QVERIFY(QDir().mkpath(appsDir));
+        QFile desktop(appsDir + QStringLiteral("/vela-demo.desktop"));
+        QVERIFY(desktop.open(QIODevice::WriteOnly));
+        desktop.write("[Desktop Entry]\nType=Application\nName=Demo App\nExec=/bin/true\n");
+        desktop.close();
+
+        const QByteArray oldDataHome = qgetenv("XDG_DATA_HOME");
+        const QByteArray oldDataDirs = qgetenv("XDG_DATA_DIRS");
+        qputenv("XDG_DATA_HOME", xdg.filePath(QStringLiteral("data")).toUtf8());
+        qputenv("XDG_DATA_DIRS", xdg.filePath(QStringLiteral("data")).toUtf8());
+
+        AppModel apps;
+        QVERIFY(!apps.loaded());
+        QCOMPARE(apps.count(), 0);
+
+        apps.ensureLoaded();
+        QVERIFY(apps.loaded());
+        QCOMPARE(apps.count(), 1);
+        const int rev = apps.catalogRevision();
+
+        apps.ensureLoaded();
+        QCOMPARE(apps.catalogRevision(), rev);
+
+        if (oldDataHome.isEmpty()) {
+            qunsetenv("XDG_DATA_HOME");
+        } else {
+            qputenv("XDG_DATA_HOME", oldDataHome);
+        }
+        if (oldDataDirs.isEmpty()) {
+            qunsetenv("XDG_DATA_DIRS");
+        } else {
+            qputenv("XDG_DATA_DIRS", oldDataDirs);
+        }
+    }
+};
+
+QTEST_GUILESS_MAIN(StartupBackendsTest)
+#include "startup_backends_test.moc"
