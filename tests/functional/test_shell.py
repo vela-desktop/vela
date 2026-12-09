@@ -22,7 +22,6 @@ import unittest
 import zlib
 
 import harness
-import importlib.util
 from harness import BUILD, ROOT, TIME_SCALE, Image, PrivateBus, Session, tool
 
 SHELL = os.path.join(BUILD, "shell", "vela-shell")
@@ -2561,13 +2560,21 @@ class HostIsolation(RealShell):
             time.sleep(0.1)
 
 
-@unittest.skipUnless(importlib.util.find_spec("dbus") and shutil.which("dbus-daemon"),
-                     "needs dbus-python and dbus-daemon")
 class HostIsolationControl(RealShell):
     """The other side of HostIsolation.test_a_new_session_shows_no_notification,
     on any machine: given a system bus whose UPower has a mouse at 10%
     (fake_upower.py), the same shell does show a notification, so finding
     none in an isolated session means the host's bus didn't reach it."""
+
+    @classmethod
+    def setUpClass(cls):
+        super().setUpClass()
+        if not shutil.which("dbus-daemon"):
+            raise unittest.SkipTest("needs dbus-daemon")
+        # Check the imports in the same interpreter that runs fake_upower.py.
+        imports = "import dbus.mainloop.glib; import dbus.service; from gi.repository import GLib"
+        if subprocess.run([sys.executable, "-c", imports], capture_output=True).returncode:
+            raise unittest.SkipTest("needs dbus-python and PyGObject with GLib")
 
     def prepare_shell(self):
         bus = PrivateBus()
