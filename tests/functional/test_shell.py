@@ -22,6 +22,7 @@ import unittest
 import zlib
 
 import harness
+import importlib.util
 from harness import BUILD, ROOT, TIME_SCALE, Image, PrivateBus, Session, tool
 
 SHELL = os.path.join(BUILD, "shell", "vela-shell")
@@ -2558,6 +2559,31 @@ class HostIsolation(RealShell):
             self.assertFalse(self.mapped(self.vela.state(), "vela-notifications"),
                              "a notification appeared in a fresh session: something of the host reached it")
             time.sleep(0.1)
+
+
+@unittest.skipUnless(importlib.util.find_spec("dbus") and shutil.which("dbus-daemon"),
+                     "needs dbus-python and dbus-daemon")
+class HostIsolationControl(RealShell):
+    """The other side of HostIsolation.test_a_new_session_shows_no_notification,
+    on any machine: given a system bus whose UPower has a mouse at 10%
+    (fake_upower.py), the same shell does show a notification, so finding
+    none in an isolated session means the host's bus didn't reach it."""
+
+    def prepare_shell(self):
+        bus = PrivateBus()
+        address = bus.start()
+        self.addCleanup(bus.stop)
+        fake = subprocess.Popen([sys.executable, os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                                              "fake_upower.py"), address],
+                                stdout=subprocess.PIPE, start_new_session=True)
+        self.addCleanup(fake.stdout.close)
+        self.addCleanup(harness.stop_process_group, fake)
+        self.assertEqual(fake.stdout.readline().strip(), b"ready")
+        self.shell_env = {"DBUS_SYSTEM_BUS_ADDRESS": address}
+
+    def test_a_low_battery_on_the_system_bus_shows_a_notification(self):
+        self.vela.wait_for(lambda s: self.mapped(s, "vela-notifications"), timeout=8,
+                           what="the fake mouse's low battery notification")
 
 
 class ExpressiveShell(RealShell):

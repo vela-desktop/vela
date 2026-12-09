@@ -496,7 +496,16 @@ else is replaced or left out:
 
 What stays the machine's: the GPU and its driver (what the GPU suites are
 for), the installed programs, libraries, fonts and icon themes, and the user
-and limits the tests run as. The recording scripts (`scripts/recording_core.py`
+and limits the tests run as. This is isolation for repeatable results, not a
+sandbox: the processes still see the host's filesystem and devices, and no
+namespace or container separates them (the rented NVIDIA runners can't
+create user namespaces anyway).
+
+`test_shell.HostIsolation` checks the real shell's own environment
+(`/proc/<pid>/environ`) and that a fresh session shows no notification;
+`HostIsolationControl` gives the same shell a system bus whose fake UPower
+(`fake_upower.py`) has a mouse at 10%, and expects the notification, so the
+first check means something on machines without a wireless mouse too. The recording scripts (`scripts/recording_core.py`
 and the promo and before-after ones) use `Session` without this isolation,
 since they film the host's apps.
 
