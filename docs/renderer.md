@@ -570,7 +570,11 @@ buffers: primary output and window-capture allocations always use the
 normal GBM SCANOUT/RENDERING path. Instead, each DRM output with exactly one
 advertised cursor size (at most 256x256), ARGB8888 LINEAR cursor plane support,
 and Vulkan ARGB8888 LINEAR rendering support gets a dedicated cursor
-swapchain. Its allocator uses `GBM_BO_USE_CURSOR | GBM_BO_USE_WRITE`.
+swapchain. Its allocator asks GBM for `GBM_BO_USE_CURSOR`, and for
+`GBM_BO_USE_CURSOR | GBM_BO_USE_WRITE` only if that is refused. Vulkan draws
+the cursor, never `gbm_bo_write()`, and Mesa serves `WRITE` with a dumb
+buffer, which the render node the allocator opens can't create (`EACCES`):
+asked first, it left the cursor in software on every Mesa GPU.
 
 Each cursor buffer is validated against the actual Vulkan DMA-BUF
 color-attachment import *before* it reaches a wlroots render pass. If GBM
@@ -586,7 +590,9 @@ A successful allocation/import is **not** proof that the DRM cursor plane
 was used: verify the cursor plane on a real DRM/KMS NVIDIA session, then
 test a monitor hotplug, scale change, a small LINEAR window capture, and
 `VELA_DEBUG_LINEAR=1`. The GPU-free `compositor.cursor-policy` CTest covers
-the allocation policy; it cannot assert actual scanout.
+the allocation policy, and `compositor.cursor-allocator` (label `gpu`) draws
+into real cursor buffers at 64, 128 and 256 px on the GPU's render node;
+neither can assert actual scanout.
 
 
 An output's time (vblank grid, learned latency, late-latching cost and

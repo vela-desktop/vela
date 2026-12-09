@@ -99,10 +99,11 @@ static struct wlr_buffer *create_buffer(struct wlr_allocator *wlr_alloc, int wid
     uint32_t flags = vela_gbm_buffer_flags(alloc->cursor, false);
     struct gbm_bo *bo = gbm_bo_create_with_modifiers2(alloc->gbm, (uint32_t)width, (uint32_t)height, format->format,
         modifiers, count, flags);
-    if (!bo && !alloc->cursor) {
-        // Some drivers refuse SCANOUT on certain modifiers (such as headless).
+    if (!bo) {
+        // Some drivers refuse SCANOUT on certain modifiers (such as headless),
+        // and some may want WRITE on cursor buffers.
         bo = gbm_bo_create_with_modifiers2(alloc->gbm, (uint32_t)width, (uint32_t)height, format->format, modifiers,
-            count, vela_gbm_buffer_flags(false, true));
+            count, vela_gbm_buffer_flags(alloc->cursor, true));
     }
     free(modifiers);
     if (!bo) {

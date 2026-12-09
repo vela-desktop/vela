@@ -42,10 +42,14 @@ static inline bool vela_cursor_swapchain_eligible(bool drm, bool cursor_plane, s
         && scanout_linear && render_linear;
 }
 
+// Cursor buffers are drawn by Vulkan, never with gbm_bo_write(), so WRITE is
+// not asked first: Mesa serves WRITE with a dumb buffer, which a render node
+// can't create (EACCES), and the hardware cursor would never be used there.
+// CURSOR|WRITE stays as the retry for drivers that want it.
 static inline uint32_t vela_gbm_buffer_flags(bool cursor, bool retry)
 {
     if (cursor) {
-        return retry ? 0 : GBM_BO_USE_CURSOR | GBM_BO_USE_WRITE;
+        return retry ? GBM_BO_USE_CURSOR | GBM_BO_USE_WRITE : GBM_BO_USE_CURSOR;
     }
     return retry ? GBM_BO_USE_RENDERING : GBM_BO_USE_SCANOUT | GBM_BO_USE_RENDERING;
 }

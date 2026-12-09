@@ -5,12 +5,13 @@
 
 // Always-on assertions: release CI builds often define NDEBUG, which would
 // otherwise skip every check in this test (and trigger unused-variable errors).
-#define CHECK(expr) do { \
-    if (!(expr)) { \
-        fprintf(stderr, "cursor policy failed: %s at line %d\\n", #expr, __LINE__); \
-        return 1; \
-    } \
-} while (0)
+#define CHECK(expr)                                                                                                    \
+    do {                                                                                                               \
+        if (!(expr)) {                                                                                                 \
+            fprintf(stderr, "cursor policy failed: %s at line %d\n", #expr, __LINE__);                                 \
+            return 1;                                                                                                  \
+        }                                                                                                              \
+    } while (0)
 
 int main(void)
 {
@@ -48,12 +49,15 @@ int main(void)
     CHECK(!vela_cursor_swapchain_eligible(true, true, 1, 256, 256, true, false));
 
     // An ordinary 128x128 LINEAR capture uses NORMAL allocation, not
-    // CURSOR|WRITE. Cursor allocation never falls back to RENDERING-only:
-    // the cursor-plane candidate must pass the Vulkan probe and DRM commit.
+    // CURSOR. Cursor allocation never falls back to RENDERING-only: the
+    // cursor-plane candidate must pass the Vulkan probe and DRM commit.
     CHECK(vela_gbm_buffer_flags(false, false) == (GBM_BO_USE_SCANOUT | GBM_BO_USE_RENDERING));
     CHECK(vela_gbm_buffer_flags(false, true) == GBM_BO_USE_RENDERING);
-    CHECK(vela_gbm_buffer_flags(true, false) == (GBM_BO_USE_CURSOR | GBM_BO_USE_WRITE));
-    CHECK(vela_gbm_buffer_flags(true, true) == 0);
+    // WRITE first would make Mesa create a dumb buffer, refused on the
+    // render node the allocator uses: it may only be the retry.
+    CHECK(vela_gbm_buffer_flags(true, false) == GBM_BO_USE_CURSOR);
+    CHECK(vela_gbm_buffer_flags(true, true) == (GBM_BO_USE_CURSOR | GBM_BO_USE_WRITE));
+    CHECK((vela_gbm_buffer_flags(true, true) & (GBM_BO_USE_SCANOUT | GBM_BO_USE_RENDERING)) == 0);
     puts("cursor allocation policy: OK");
     return 0;
 }

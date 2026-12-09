@@ -692,6 +692,17 @@ if(VELA_BUILD_TOOLS)
     add_test(NAME compositor.command-socket COMMAND vela-command-socket-test)
     set_tests_properties(compositor.command-socket PROPERTIES TIMEOUT 30)
 
+    # The dedicated cursor allocator on the real GPU: Vulkan-drawable cursor
+    # buffers on the render node. Skipped (77) without a Vulkan 1.4 GPU.
+    add_executable(vela-cursor-allocator-test tests/cursor_allocator_test.c)
+    target_include_directories(vela-cursor-allocator-test PRIVATE src ${VELA_GENERATED_DIR})
+    target_compile_definitions(vela-cursor-allocator-test PRIVATE WLR_USE_UNSTABLE)
+    target_compile_options(vela-cursor-allocator-test PRIVATE -Wall -Wextra -Werror)
+    target_link_libraries(vela-cursor-allocator-test PRIVATE vela-compositor-test-core vela-pure
+        PkgConfig::WLROOTS PkgConfig::WAYLAND_SERVER PkgConfig::PIXMAN)
+    add_test(NAME compositor.cursor-allocator COMMAND vela-cursor-allocator-test)
+    set_tests_properties(compositor.cursor-allocator PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 77 LABELS gpu)
+
     add_executable(vela-lock-launcher-test tests/lock_launcher_test.c)
     target_include_directories(vela-lock-launcher-test PRIVATE src ${VELA_GENERATED_DIR})
     target_compile_definitions(vela-lock-launcher-test PRIVATE WLR_USE_UNSTABLE)
