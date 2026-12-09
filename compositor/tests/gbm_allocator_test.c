@@ -7,8 +7,11 @@
 //   flags, like one GBM refuses.
 // - Cursor flags: CURSOR, then CURSOR|WRITE; never WRITE first.
 // - Ordinary buffers: SCANOUT|RENDERING, then RENDERING, never probed.
-// - The cursor log gives each attempt's reason (errno) and is written when
-//   cursor buffers stop or start being available, not on every request.
+// - The cursor log gives each attempt's reason (errno, or a buffer GBM made
+//   but couldn't export) and is written when cursor buffers stop or start
+//   being available, not on every request.
+// - Only explicit modifiers reach GBM; VELA_DEBUG_LINEAR keeps LINEAR alone
+//   for ordinary buffers.
 #undef NDEBUG
 #include <assert.h>
 #include <errno.h>
@@ -23,6 +26,10 @@
 static int gbm_errors[MAX_STEPS]; // 0: GBM allocates; otherwise the errno of its refusal
 static bool probe_results[MAX_STEPS]; // per GBM attempt
 static uint32_t gbm_flags[MAX_STEPS];
+static uint64_t gbm_modifiers[MAX_STEPS][2]; // the first two GBM was offered
+static unsigned gbm_modifier_counts[MAX_STEPS];
+static int export_failures; // the next buffers GBM makes that can't be exported
+static bool debug_linear; // VELA_DEBUG_LINEAR
 static int gbm_calls, probe_calls, live_bos;
 static char last_log[512];
 static int logs;
@@ -44,7 +51,7 @@ void _wlr_log(enum wlr_log_importance importance, const char *format, ...)
 
 bool vela_env_one(const char *name)
 {
-    return false;
+    return debug_linear && !strcmp(name, "VELA_DEBUG_LINEAR");
 }
 
 struct gbm_device *gbm_create_device(int fd)
@@ -61,6 +68,8 @@ struct gbm_bo *gbm_bo_create_with_modifiers2(struct gbm_device *gbm, uint32_t wi
 {
     assert(gbm_calls < MAX_STEPS);
     gbm_flags[gbm_calls] = flags;
+    gbm_modifier_counts[gbm_calls] = count;
+    memcpy(gbm_modifiers[gbm_calls], modifiers, (count < 2 ? count : 2) * sizeof(*modifiers));
     int error = gbm_errors[gbm_calls++];
     if (error) {
         errno = error;
@@ -82,6 +91,10 @@ uint64_t gbm_bo_get_modifier(struct gbm_bo *bo)
 }
 int gbm_bo_get_plane_count(struct gbm_bo *bo)
 {
+    if (export_failures > 0) {
+        --export_failures;
+        return 0;
+    }
     return 1;
 }
 int gbm_bo_get_fd_for_plane(struct gbm_bo *bo, int plane)
@@ -181,6 +194,20 @@ int main(void)
     assert(!request(cursor, 64, DRM_FORMAT_MOD_LINEAR));
     assert(logs == 1 && strstr(last_log, "CURSOR|WRITE: Permission denied"));
 
+    // GBM makes a buffer it can't export: the next flags are tried, and the
+    // refused buffer object is gone.
+    script(0, true, 0, true);
+    export_failures = 1;
+    buffer = request(cursor, 64, DRM_FORMAT_MOD_LINEAR);
+    assert(buffer && gbm_calls == 2 && probe_calls == 1 && live_bos == 1);
+    wlr_buffer_drop(buffer);
+    // Neither can be exported: said in the cursor log.
+    script(0, true, 0, true);
+    export_failures = 2;
+    assert(!request(cursor, 64, DRM_FORMAT_MOD_LINEAR));
+    assert(live_bos == 0 && probe_calls == 0);
+    assert(strstr(last_log, "CURSOR: export failed; CURSOR|WRITE: export failed"));
+
     // Not a cursor request (tiled modifier): refused before GBM.
     script(0, true, 0, true);
     assert(!request(cursor, 64, 0x100000000000001ULL));
@@ -196,6 +223,44 @@ int main(void)
     assert(gbm_flags[0] == (GBM_BO_USE_SCANOUT | GBM_BO_USE_RENDERING));
     assert(gbm_flags[1] == GBM_BO_USE_RENDERING);
     wlr_buffer_drop(buffer);
+
+    // No explicit modifier: Vulkan couldn't know the layout, GBM isn't asked.
+    script(0, false, 0, false);
+    assert(!request(ordinary, 128, DRM_FORMAT_MOD_INVALID));
+    assert(gbm_calls == 0 && logs == 1 && strstr(last_log, "no explicit modifier"));
+
+    // VELA_DEBUG_LINEAR: LINEAR alone, when the format offers it, and the
+    // implicit modifier is never passed on.
+    const uint64_t tiled = 0x100000000000001ULL;
+    uint64_t offered[] = { tiled, DRM_FORMAT_MOD_INVALID, DRM_FORMAT_MOD_LINEAR };
+    const struct wlr_drm_format mixed = {
+        .format = DRM_FORMAT_ARGB8888,
+        .len = 3,
+        .capacity = 3,
+        .modifiers = offered,
+    };
+    script(0, false, 0, false);
+    buffer = wlr_allocator_create_buffer(ordinary, 128, 128, &mixed);
+    assert(buffer && gbm_modifier_counts[0] == 2);
+    assert(gbm_modifiers[0][0] == tiled && gbm_modifiers[0][1] == DRM_FORMAT_MOD_LINEAR);
+    wlr_buffer_drop(buffer);
+    debug_linear = true;
+    script(0, false, 0, false);
+    buffer = wlr_allocator_create_buffer(ordinary, 128, 128, &mixed);
+    assert(buffer && gbm_modifier_counts[0] == 1 && gbm_modifiers[0][0] == DRM_FORMAT_MOD_LINEAR);
+    wlr_buffer_drop(buffer);
+    // Without LINEAR among them, the modifiers stay as offered.
+    const struct wlr_drm_format tiled_only = {
+        .format = DRM_FORMAT_ARGB8888,
+        .len = 1,
+        .capacity = 1,
+        .modifiers = offered,
+    };
+    script(0, false, 0, false);
+    buffer = wlr_allocator_create_buffer(ordinary, 128, 128, &tiled_only);
+    assert(buffer && gbm_modifier_counts[0] == 1 && gbm_modifiers[0][0] == tiled);
+    wlr_buffer_drop(buffer);
+    debug_linear = false;
     wlr_allocator_destroy(ordinary);
     assert(live_bos == 0);
 
