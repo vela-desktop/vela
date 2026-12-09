@@ -27,8 +27,9 @@ TEXT_LIMIT = 2 * 1024 * 1024
 LOG_LIMIT = 64 * 1024 * 1024
 ATTACHMENT_LIMIT = 256 * 1024 * 1024
 ARCHIVE_LIMIT = 1024 * 1024 * 1024
-# Values of the compositor's state that are Vela's own words, never personal
-# data: kept as they are even when a login or host name is the same word.
+# Fields of the compositor's state and their values: Vela's own words, never
+# personal data. The keys, and these values under them, are kept as they are
+# even when a login or host name is the same word.
 STATE_WORDS = {"cursor": {"hardware", "software", "none"}, "cursorBuffers": {"dedicated", "ordinary", "none"}}
 SECRET_KEY = r"(?:password|passwd|(?:access[_-]?|refresh[_-]?|auth[_-]?)?token|secret|api[_-]?key|authorization)"
 
@@ -80,7 +81,7 @@ class Redactor:
         if isinstance(value, str):
             return self.text(value)
         if isinstance(value, dict):
-            return {self.text(k): "<redacted>" if re.fullmatch(SECRET_KEY, k, re.I)
+            return {k if k in STATE_WORDS else self.text(k): "<redacted>" if re.fullmatch(SECRET_KEY, k, re.I)
                     else v if isinstance(v, str) and v in STATE_WORDS.get(k, ())
                     else self.value(v) for k, v in value.items()}
         if isinstance(value, (list, tuple)):

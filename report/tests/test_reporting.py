@@ -647,6 +647,17 @@ class ReportingTests(unittest.TestCase):
         self.assertIn("<user> (the login) and <host> (the host) went away", text)
         self.assertNotIn("\0", text)
 
+    def test_cursor_keys_survive_a_login_or_host_name_that_is_the_same_word(self):
+        self.report.redactor = Redactor(home=self.home, user="cursor", host="cursorBuffers")
+        self.report.add_json("runtime", "session/runtime-state.json", {"state": {"outputs": [
+            {"name": "DP-1", "modeWidth": 2560, "modeHeight": 1440, "scale": 1, "cursor": "software",
+             "cursorBuffers": "ordinary", "note": "cursor on cursorBuffers"}]}})
+        output = json.loads(self.report.staged_text("session/runtime-state.json"))["state"]["outputs"][0]
+        self.assertEqual((output["cursor"], output["cursorBuffers"]), ("software", "ordinary"))
+        # Values are still redacted like any other text.
+        self.assertEqual(output["note"], "<user> on <host>")
+        self.assertIn("DP-1: 2560x1440, scale 1, software cursor", self.report.issue())
+
     def test_issue_text_without_evidence_says_so(self):
         report = Report(self.environment, {"version": "0.2.0", "source_commit": "abc123"})
         self.addCleanup(report.close)
