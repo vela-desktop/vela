@@ -7,11 +7,14 @@
 
 #include <QDBusArgument>
 #include <QDBusConnection>
-#include <QDBusInterface>
 #include <QDBusMessage>
 #include <QDBusPendingCallWatcher>
-#include <QDBusReply>
+#include <QDBusPendingReply>
 #include <QDBusVariant>
+
+#include <cmath>
+#include <optional>
+#include <utility>
 
 namespace {
 
@@ -19,19 +22,51 @@ const QString nm = QStringLiteral("org.freedesktop.NetworkManager");
 const QString nmPath = QStringLiteral("/org/freedesktop/NetworkManager");
 const QString propertiesInterface = QStringLiteral("org.freedesktop.DBus.Properties");
 
-QVariant dbusGet(const QDBusConnection& bus, const QString& service, const QString& path, const QString& interface,
-    const QString& name)
+template <typename Callback>
+void asyncGetAll(QDBusConnection bus, const QString& service, const QString& path, const QString& interface,
+    QObject* receiver, Callback&& callback)
 {
-    QDBusInterface props(service, path, propertiesInterface, bus);
-    const QDBusReply<QDBusVariant> reply = props.call(QStringLiteral("Get"), interface, name);
-    return reply.isValid() ? reply.value().variant() : QVariant();
+    if (!bus.isConnected()) {
+        return;
+    }
+    QDBusMessage call = QDBusMessage::createMethodCall(service, path, propertiesInterface, QStringLiteral("GetAll"));
+    call << interface;
+    auto* watcher = new QDBusPendingCallWatcher(bus.asyncCall(call), receiver);
+    QObject::connect(watcher, &QDBusPendingCallWatcher::finished, receiver,
+        [cb = std::forward<Callback>(callback)](QDBusPendingCallWatcher* w) {
+            w->deleteLater();
+            const QDBusPendingReply<QVariantMap> reply = *w;
+            cb(reply.isError() ? std::optional<QVariantMap>() : std::optional<QVariantMap>(reply.value()));
+        });
 }
 
-void dbusSet(const QDBusConnection& bus, const QString& service, const QString& path, const QString& interface,
+template <typename Callback>
+void asyncGet(QDBusConnection bus, const QString& service, const QString& path, const QString& interface,
+    const QString& name, QObject* receiver, Callback&& callback)
+{
+    if (!bus.isConnected()) {
+        return;
+    }
+    QDBusMessage call = QDBusMessage::createMethodCall(service, path, propertiesInterface, QStringLiteral("Get"));
+    call << interface << name;
+    auto* watcher = new QDBusPendingCallWatcher(bus.asyncCall(call), receiver);
+    QObject::connect(watcher, &QDBusPendingCallWatcher::finished, receiver,
+        [cb = std::forward<Callback>(callback)](QDBusPendingCallWatcher* w) {
+            w->deleteLater();
+            const QDBusPendingReply<QDBusVariant> reply = *w;
+            cb(reply.isError() ? std::optional<QVariant>() : std::optional<QVariant>(reply.value().variant()));
+        });
+}
+
+void dbusSet(QDBusConnection bus, const QString& service, const QString& path, const QString& interface,
     const QString& name, const QVariant& value)
 {
-    QDBusInterface props(service, path, propertiesInterface, bus);
-    props.asyncCall(QStringLiteral("Set"), interface, name, QVariant::fromValue(QDBusVariant(value)));
+    if (!bus.isConnected()) {
+        return;
+    }
+    QDBusMessage call = QDBusMessage::createMethodCall(service, path, propertiesInterface, QStringLiteral("Set"));
+    call << interface << name << QVariant::fromValue(QDBusVariant(value));
+    bus.asyncCall(call);
 }
 
 } // namespace
@@ -74,29 +109,77 @@ void SystemStatus::onPropertiesChanged(const QString& interface, const QVariantM
 
 void SystemStatus::refreshNetwork()
 {
+    const int generation = ++m_networkGeneration;
     QDBusConnection system = QDBusConnection::systemBus();
-    const uint state = dbusGet(system, nm, nmPath, nm, QStringLiteral("State")).toUInt();
-    m_networkConnected = state >= 60; // NM_STATE_CONNECTED_SITE and above
-    m_wifiEnabled = dbusGet(system, nm, nmPath, nm, QStringLiteral("WirelessEnabled")).toBool();
-    m_wifiRequest.reported(m_wifiEnabled);
-    m_wifiAvailable = dbusGet(system, nm, nmPath, nm, QStringLiteral("WirelessHardwareEnabled")).toBool();
-    m_networkName.clear();
-    m_networkWireless = false;
-    m_wifiStrength = 0;
-    const QDBusObjectPath primary
-        = qvariant_cast<QDBusObjectPath>(dbusGet(system, nm, nmPath, nm, QStringLiteral("PrimaryConnection")));
-    if (!primary.path().isEmpty() && primary.path() != QLatin1String("/")) {
-        const QString active = nm + QStringLiteral(".Connection.Active");
-        m_networkName = dbusGet(system, nm, primary.path(), active, QStringLiteral("Id")).toString();
-        const QString type = dbusGet(system, nm, primary.path(), active, QStringLiteral("Type")).toString();
-        m_networkWireless = type == QLatin1String("802-11-wireless");
-        if (m_networkWireless) {
-            const QDBusObjectPath ap
-                = qvariant_cast<QDBusObjectPath>(dbusGet(system, nm, primary.path(), active, QStringLiteral("SpecificObject")));
-            m_wifiStrength = dbusGet(system, nm, ap.path(), nm + QStringLiteral(".AccessPoint"), QStringLiteral("Strength")).toInt();
+    asyncGetAll(system, nm, nmPath, nm, this, [this, system, generation](std::optional<QVariantMap> props) {
+        if (generation != m_networkGeneration) {
+            return;
         }
-    }
-    emit networkChanged();
+        if (!props) {
+            m_networkConnected = false;
+            m_wifiEnabled = false;
+            m_wifiRequest.reported(false);
+            m_wifiAvailable = false;
+            m_networkName.clear();
+            m_networkWireless = false;
+            m_wifiStrength = 0;
+            emit networkChanged();
+            return;
+        }
+        const uint state = props->value(QStringLiteral("State")).toUInt();
+        m_networkConnected = state >= 60; // NM_STATE_CONNECTED_SITE and above
+        m_wifiEnabled = props->value(QStringLiteral("WirelessEnabled")).toBool();
+        m_wifiRequest.reported(m_wifiEnabled);
+        m_wifiAvailable = props->value(QStringLiteral("WirelessHardwareEnabled")).toBool();
+        const QDBusObjectPath primary =
+            qvariant_cast<QDBusObjectPath>(props->value(QStringLiteral("PrimaryConnection")));
+        if (primary.path().isEmpty() || primary.path() == QLatin1String("/")) {
+            m_networkName.clear();
+            m_networkWireless = false;
+            m_wifiStrength = 0;
+            emit networkChanged();
+            return;
+        }
+        emit networkChanged();
+        const QString activeInterface = nm + QStringLiteral(".Connection.Active");
+        asyncGetAll(system, nm, primary.path(), activeInterface, this,
+            [this, system, generation](std::optional<QVariantMap> active) {
+                if (generation != m_networkGeneration) {
+                    return;
+                }
+                if (!active) {
+                    m_networkName.clear();
+                    m_networkWireless = false;
+                    m_wifiStrength = 0;
+                    emit networkChanged();
+                    return;
+                }
+                m_networkName = active->value(QStringLiteral("Id")).toString();
+                const QString type = active->value(QStringLiteral("Type")).toString();
+                m_networkWireless = type == QLatin1String("802-11-wireless");
+                if (!m_networkWireless) {
+                    m_wifiStrength = 0;
+                    emit networkChanged();
+                    return;
+                }
+                const QDBusObjectPath ap =
+                    qvariant_cast<QDBusObjectPath>(active->value(QStringLiteral("SpecificObject")));
+                if (ap.path().isEmpty() || ap.path() == QLatin1String("/")) {
+                    m_wifiStrength = 0;
+                    emit networkChanged();
+                    return;
+                }
+                emit networkChanged();
+                asyncGet(system, nm, ap.path(), nm + QStringLiteral(".AccessPoint"), QStringLiteral("Strength"), this,
+                    [this, generation](std::optional<QVariant> strength) {
+                        if (generation != m_networkGeneration) {
+                            return;
+                        }
+                        m_wifiStrength = strength ? strength->toInt() : 0;
+                        emit networkChanged();
+                    });
+            });
+    });
 }
 
 void SystemStatus::setWifiEnabled(bool on)
@@ -164,18 +247,32 @@ void SystemStatus::setAirplaneMode(bool on)
 
 void SystemStatus::refreshBattery()
 {
-    QDBusConnection system = QDBusConnection::systemBus();
+    const int generation = ++m_batteryGeneration;
     const QString service = QStringLiteral("org.freedesktop.UPower");
     const QString path = QStringLiteral("/org/freedesktop/UPower/devices/DisplayDevice");
     const QString device = QStringLiteral("org.freedesktop.UPower.Device");
-    // Type 2: battery (a desktop's DisplayDevice says "not present").
-    m_batteryPresent = dbusGet(system, service, path, device, QStringLiteral("IsPresent")).toBool()
-        && dbusGet(system, service, path, device, QStringLiteral("Type")).toUInt() == 2;
-    m_batteryPercent = int(std::lround(dbusGet(system, service, path, device, QStringLiteral("Percentage")).toDouble()));
-    const uint state = dbusGet(system, service, path, device, QStringLiteral("State")).toUInt();
-    m_batteryCharging = state == 1 || state == 4; // charging, charged
-    m_batteryCharged = state == 4;
-    emit batteryChanged();
+    asyncGetAll(QDBusConnection::systemBus(), service, path, device, this,
+        [this, generation](std::optional<QVariantMap> props) {
+            if (generation != m_batteryGeneration) {
+                return;
+            }
+            if (!props) {
+                m_batteryPresent = false;
+                m_batteryPercent = 0;
+                m_batteryCharging = false;
+                m_batteryCharged = false;
+                emit batteryChanged();
+                return;
+            }
+            // Type 2: battery (a desktop's DisplayDevice says "not present").
+            m_batteryPresent = props->value(QStringLiteral("IsPresent")).toBool()
+                && props->value(QStringLiteral("Type")).toUInt() == 2;
+            m_batteryPercent = int(std::lround(props->value(QStringLiteral("Percentage")).toDouble()));
+            const uint state = props->value(QStringLiteral("State")).toUInt();
+            m_batteryCharging = state == 1 || state == 4; // charging, charged
+            m_batteryCharged = state == 4;
+            emit batteryChanged();
+        });
 }
 
 QString SystemStatus::batteryState() const
@@ -190,29 +287,36 @@ QString SystemStatus::batteryState() const
 
 void SystemStatus::refreshPowerProfile()
 {
-    const QVariant profile = dbusGet(QDBusConnection::systemBus(), QStringLiteral("org.freedesktop.UPower.PowerProfiles"),
-        QStringLiteral("/org/freedesktop/UPower/PowerProfiles"), QStringLiteral("org.freedesktop.UPower.PowerProfiles"),
-        QStringLiteral("ActiveProfile"));
-    m_powerProfilesAvailable = profile.isValid();
-    m_powerProfile = profile.toString();
-    // The offered profiles: aa{sv}, each with the "Profile" key.
-    m_powerProfiles.clear();
-    if (m_powerProfilesAvailable) {
-        const QVariant profiles = dbusGet(QDBusConnection::systemBus(), QStringLiteral("org.freedesktop.UPower.PowerProfiles"),
-            QStringLiteral("/org/freedesktop/UPower/PowerProfiles"), QStringLiteral("org.freedesktop.UPower.PowerProfiles"),
-            QStringLiteral("Profiles"));
-        const QDBusArgument list = profiles.value<QDBusArgument>();
-        if (list.currentType() == QDBusArgument::ArrayType) {
-            list.beginArray();
-            while (!list.atEnd()) {
-                QVariantMap entry;
-                list >> entry;
-                m_powerProfiles << entry.value(QStringLiteral("Profile")).toString();
+    const int generation = ++m_powerProfileGeneration;
+    const QString service = QStringLiteral("org.freedesktop.UPower.PowerProfiles");
+    const QString path = QStringLiteral("/org/freedesktop/UPower/PowerProfiles");
+    asyncGetAll(QDBusConnection::systemBus(), service, path, service, this,
+        [this, generation](std::optional<QVariantMap> props) {
+            if (generation != m_powerProfileGeneration) {
+                return;
             }
-            list.endArray();
-        }
-    }
-    emit powerProfileChanged();
+            m_powerProfiles.clear();
+            if (!props || !props->contains(QStringLiteral("ActiveProfile"))) {
+                m_powerProfilesAvailable = false;
+                m_powerProfile.clear();
+                emit powerProfileChanged();
+                return;
+            }
+            m_powerProfilesAvailable = true;
+            m_powerProfile = props->value(QStringLiteral("ActiveProfile")).toString();
+            // The offered profiles: aa{sv}, each with the "Profile" key.
+            const QDBusArgument list = props->value(QStringLiteral("Profiles")).value<QDBusArgument>();
+            if (list.currentType() == QDBusArgument::ArrayType) {
+                list.beginArray();
+                while (!list.atEnd()) {
+                    QVariantMap entry;
+                    list >> entry;
+                    m_powerProfiles << entry.value(QStringLiteral("Profile")).toString();
+                }
+                list.endArray();
+            }
+            emit powerProfileChanged();
+        });
 }
 
 void SystemStatus::setPowerSaver(bool on)

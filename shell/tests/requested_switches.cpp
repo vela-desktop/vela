@@ -17,6 +17,7 @@
 #include <QDBusMessage>
 #include <QDBusVariant>
 #include <QDBusVirtualObject>
+#include <QElapsedTimer>
 #include <QProcess>
 #include <QSignalSpy>
 #include <QTest>
@@ -44,6 +45,7 @@ class FakeServices : public QDBusVirtualObject {
 public:
     std::atomic<Answer> answer { Answer::Slow };
     std::atomic<bool> wireless { true };
+    std::atomic<int> getAllDelayMs { 0 };
     QString bus;
 
     QString introspect(const QString&) const override { return {}; }
@@ -59,7 +61,21 @@ public:
             return true;
         }
         if (message.member() == QLatin1String("GetAll")) {
-            connection.send(message.createReply(QVariant::fromValue(QVariantMap {})));
+            const int delay = getAllDelayMs.load();
+            auto sendReply = [this, message, connection] {
+                QVariantMap all {
+                    { QStringLiteral("State"), 70u },
+                    { QStringLiteral("WirelessEnabled"), bool(wireless) },
+                    { QStringLiteral("WirelessHardwareEnabled"), true },
+                    { QStringLiteral("PrimaryConnection"), QVariant::fromValue(QDBusObjectPath(QStringLiteral("/"))) },
+                };
+                QDBusConnection(connection).send(message.createReply(QVariant::fromValue(all)));
+            };
+            if (delay > 0) {
+                QTimer::singleShot(delay, this, sendReply);
+            } else {
+                sendReply();
+            }
             return true;
         }
         if (message.member() != QLatin1String("Set")) {
@@ -156,6 +172,7 @@ private slots:
     {
         fake->answer = Answer::Slow;
         fake->wireless = true;
+        fake->getAllDelayMs = 0;
     }
 
     void requestedAlone()
@@ -205,6 +222,8 @@ private slots:
     {
         vela::bluetooth::Bluetooth bluetooth(QDBusConnection(QStringLiteral("no-bluetooth")), true);
         SystemStatus status(&bluetooth);
+        QTRY_VERIFY(status.wifiAvailable());
+        QTRY_VERIFY(status.wifiEnabled());
         QVERIFY(!status.airplaneMode());
         status.setAirplaneMode(true);
         QVERIFY(status.airplaneMode());
@@ -217,7 +236,7 @@ private slots:
     {
         vela::bluetooth::Bluetooth bluetooth(QDBusConnection(QStringLiteral("no-bluetooth")), true);
         SystemStatus status(&bluetooth);
-        QVERIFY(status.wifiEnabled());
+        QTRY_VERIFY(status.wifiEnabled());
         status.setWifiEnabled(false);
         QVERIFY(!status.wifiEnabled());
         for (int i = 0; i < 10; ++i) {
@@ -229,6 +248,22 @@ private slots:
         status.setWifiEnabled(true);
         QVERIFY(status.wifiEnabled());
         QTRY_VERIFY_WITH_TIMEOUT(!status.wifiEnabled(), 1000);
+    }
+
+    // Slow D-Bus services must not block SystemStatus construction.
+    void startupDoesNotBlockOnSlowService()
+    {
+        fake->getAllDelayMs = 250;
+        vela::bluetooth::Bluetooth bluetooth(QDBusConnection(QStringLiteral("no-bluetooth")), true);
+        QElapsedTimer timer;
+        timer.start();
+        SystemStatus status(&bluetooth);
+        QVERIFY2(
+            timer.elapsed() < 150, qPrintable(QStringLiteral("constructor blocked for %1 ms").arg(timer.elapsed())));
+        QVERIFY(!status.wifiAvailable());
+        QTRY_VERIFY_WITH_TIMEOUT(status.wifiAvailable(), 1500);
+        QVERIFY(status.wifiEnabled());
+        QVERIFY(status.networkConnected());
     }
 };
 

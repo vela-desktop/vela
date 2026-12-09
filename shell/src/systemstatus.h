@@ -119,4 +119,8 @@ private:
     bool m_powerProfilesAvailable = false;
     QString m_powerProfile;
     QStringList m_powerProfiles;
+
+    int m_networkGeneration = 0;
+    int m_batteryGeneration = 0;
+    int m_powerProfileGeneration = 0;
 };
