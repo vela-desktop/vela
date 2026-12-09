@@ -718,7 +718,8 @@ if(VELA_BUILD_TOOLS)
     set_tests_properties(compositor.command-socket PROPERTIES TIMEOUT 30)
 
     # The dedicated cursor allocator on the real GPU: Vulkan-drawable cursor
-    # buffers on the render node. Skipped (77) without a Vulkan 1.4 GPU.
+    # buffers on the render node, or the fallback where Vulkan can't draw into
+    # ARGB8888 LINEAR. Skipped (77) without a Vulkan 1.4 GPU.
     add_executable(vela-cursor-allocator-test tests/cursor_allocator_test.c)
     target_include_directories(vela-cursor-allocator-test PRIVATE src ${VELA_GENERATED_DIR})
     target_compile_definitions(vela-cursor-allocator-test PRIVATE WLR_USE_UNSTABLE)

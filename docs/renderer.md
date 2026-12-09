@@ -609,7 +609,10 @@ on, off, a cursor update while off and on again on the real wlroots with its
 pixman renderer, and the cases that keep wlroots' own swapchain or the
 software cursor. `compositor.cursor-allocator` (label `gpu`) draws into real
 cursor buffers at 64, 128 and 256 px on the GPU's render node, then runs the
-same output life with them; none can assert actual scanout.
+same output life with them. Where Vulkan can't draw into ARGB8888 LINEAR (the
+NVIDIA proprietary driver on the GPU CI), it checks the fallback instead: the
+allocator refuses every cursor buffer, and the output keeps wlroots' own
+cursor. None can assert actual scanout.
 
 
 An output's time (vblank grid, learned latency, late-latching cost and
