@@ -20,19 +20,28 @@ Item {
     FolderModel { id: folder; path: TestFolder }
 
     QtObject {
-        id: tab
+        id: fakeTab
         property var model: folder
         property bool viewFocused: false
         property string renamingPath: ""
         property bool isTrash: false
         property bool writable: false
+        property bool isFolder: true
         property string location: TestFolder
         function focusView() {}
         function dragUrls(row) { return [] }
     }
 
-    DetailsView { id: details; width: 600; height: 400; tab: tab; visible: false }
-    IconView { id: icons; width: 300; height: 400; tab: tab; mode: "small"; visible: false } // one column
+    DetailsView { id: details; width: 600; height: 400; tab: fakeTab; visible: false }
+    IconView { id: icons; width: 300; height: 400; tab: fakeTab; mode: "small"; visible: false } // one column
+    Loader {
+        id: sidePane
+        active: false
+        visible: active
+        width: 240
+        height: 400
+        sourceComponent: PreviewPane { tab: fakeTab; mode: "preview" }
+    }
 
     TestCase {
         name: "FilesViews"
@@ -131,6 +140,22 @@ Item {
             compare(details.nameWidth, 60)
             compare(folder.sortColumn, 0)
             details.visible = false
+        }
+
+        // Regression: closed side pane must do zero preview I/O while selection changes;
+        // once opened it loads asynchronously via Ops.loadPreview().
+        function test_closed_preview_pane_does_no_io() {
+            Ops.resetPreviewRequests()
+            sidePane.active = false
+            folder.select(0)
+            folder.select(1)
+            folder.select(2)
+            compare(Ops.previewRequests, 0)
+
+            sidePane.active = true
+            tryVerify(() => Ops.previewRequests === 1 && sidePane.item && sidePane.item.info !== null)
+            compare(sidePane.item.text, "preview content")
+            sidePane.active = false
         }
     }
 }
