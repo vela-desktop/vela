@@ -91,7 +91,7 @@ void queryGraphicsAsync(QObject* owner, std::function<void(QStringList)> done)
     }
     QStringList order;
     order.reserve(queries.size());
-    for (const vela::ProcessQuery& query : queries) {
+    for (const vela::ProcessQuery& query : std::as_const(queries)) {
         order.append(query.key);
     }
     vela::queryProcesses(

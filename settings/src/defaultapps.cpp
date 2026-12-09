@@ -308,6 +308,7 @@ QVariantList DefaultApps::typesOf(const QString& appId) const
 
 void DefaultApps::setDefaultForAll(const QString& appId)
 {
+    m_apps->ensureLoaded();
     if (const AppModel::Entry* entry = m_apps->find(appId)) {
         MimeApps::setDefault(entry->mimeTypes, appId);
         emit changed();
@@ -324,12 +325,20 @@ void DefaultApps::setSelectedApp(const QString& appId)
 
 QString DefaultApps::selectedName() const
 {
+    if (m_selected.isEmpty()) {
+        return {};
+    }
+    m_apps->ensureLoaded();
     const AppModel::Entry* entry = m_apps->find(m_selected);
     return entry ? entry->name : QString();
 }
 
 QString DefaultApps::selectedIcon() const
 {
+    if (m_selected.isEmpty()) {
+        return {};
+    }
+    m_apps->ensureLoaded();
     const AppModel::Entry* entry = m_apps->find(m_selected);
     return entry ? entry->icon : QString();
 }
