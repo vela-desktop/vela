@@ -38,8 +38,8 @@ the Experimental channel.
   ([#363](https://github.com/vela-desktop/vela/pull/363)); wired the Vulkan
   application version from CMake and expanded libFuzzer coverage from 3 to 8
   parser targets ([#350](https://github.com/vela-desktop/vela/pull/350));
-  aligned Arch, Fedora and Ubuntu packaging, with the package version and the
-  Beta series read from `packaging/versions.conf`
+  aligned Arch, Fedora and Ubuntu packaging around a single branch-specific
+  version defined in `packaging/versions.conf`
   ([#373](https://github.com/vela-desktop/vela/pull/373)).
 - **Benchmarks (`vela-bench`):** isolated TTY session qualification (P0,
   [#353](https://github.com/vela-desktop/vela/pull/353)), campaign core
