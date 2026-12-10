@@ -3,13 +3,12 @@
 <a id="01--first-beta-stability-integration-release-readiness"></a>
 <a id="02--personalization-productivity-and-architectural-hardening"></a>
 
-The current Beta is [`v0.2.0`](https://github.com/vela-desktop/vela/releases/tag/v0.2.0)
-(shipped 1 December 2026), maintained on `release/0.2`. The
-[release history](release-history.md) covers both the
-[0.2](release-history.md#02) and [0.1](release-history.md#01) Beta series.
-`main` is now `0.3.0` (available on the Experimental channel). The targets for
-0.3–0.6 are provisional. See [hardware coverage](hardware.md) for the GPU and
-driver combinations tested so far.
+The current Beta is [`v0.2.0`](https://github.com/vela-desktop/vela/releases/tag/v0.2.0).
+The [release history](release-history.md) covers every Beta series and its
+maintenance releases. `main` carries the next release, available on the
+Experimental channel. The targets for 0.3–0.6 are provisional. See
+[hardware coverage](hardware.md) for the GPU and driver combinations tested
+so far.
 
 <a id="03--touch-pen-input-methods-and-on-screen-keyboard-indicative"></a>
 
@@ -30,12 +29,18 @@ the Experimental channel.
   hardware cursor active from login on Mesa GPUs
   ([#367](https://github.com/vela-desktop/vela/pull/367)); Files Details header
   columns preserved while dragging their border
-  ([#359](https://github.com/vela-desktop/vela/pull/359)).
+  ([#359](https://github.com/vela-desktop/vela/pull/359)); one Flatpak and
+  Snap sandbox detection for the compositor and the Bluetooth and update
+  services, which no longer reject classic snaps and fail closed on planted
+  symlinks ([#372](https://github.com/vela-desktop/vela/pull/372)).
 - **Qt decoupling and build hygiene:** isolated `Qt6::GuiPrivate` and decoupled
   `Vela.Controls` from `vela-shell`
   ([#363](https://github.com/vela-desktop/vela/pull/363)); wired the Vulkan
   application version from CMake and expanded libFuzzer coverage from 3 to 8
-  parser targets ([#350](https://github.com/vela-desktop/vela/pull/350)).
+  parser targets ([#350](https://github.com/vela-desktop/vela/pull/350));
+  aligned Arch, Fedora and Ubuntu packaging, with the package version and the
+  Beta series read from `packaging/versions.conf`
+  ([#373](https://github.com/vela-desktop/vela/pull/373)).
 - **Benchmarks (`vela-bench`):** isolated TTY session qualification (P0,
   [#353](https://github.com/vela-desktop/vela/pull/353)), campaign core
   planner, resumable instrument checks and offline reports (P1,

@@ -53,10 +53,10 @@ jobs:
             libpolkit-gobject-1-dev zlib1g-dev libgtest-dev libsystemd-dev \
             qt6-base-dev qt6-base-private-dev qt6-declarative-dev \
             qt6-svg-dev qt6-wayland-dev qt6-tools-dev qt6-tools-dev-tools \
-            qt6-l10n-tools liblayershellqtinterface-dev \
+            qt6-l10n-tools qt6-multimedia-dev liblayershellqtinterface-dev \
             libpipewire-0.3-dev libwireplumber-0.5-dev \
             dpkg-dev file \
-            python3 python3-numpy python3-pil dbus
+            python3 dbus
           # Fail on missing packages: no distro-specific vendoring/fallbacks.
           pkg-config --modversion wlroots-0.20
           pkg-config --modversion vulkan
@@ -124,6 +124,20 @@ jobs:
                 exit 1
               }
           done
+          if [[ -n "$VELA_BETA_VERSION" ]]; then
+            dpkg-deb -f build-ubuntu/packages/*.deb Depends |
+              tr ',' '\n' | grep -Eq '^[[:space:]]*cosign([[:space:]]|$)' || {
+                echo "Missing hard Beta DEB dependency: cosign" >&2
+                exit 1
+              }
+          fi
+          for test_only in python3-numpy python3-pil; do
+            if dpkg-deb -f build-ubuntu/packages/*.deb Depends |
+              tr ',' '\n' | grep -Eq "^[[:space:]]*${test_only}([[:space:]]|$)"; then
+              echo "Unexpected test-only DEB runtime dependency: $test_only" >&2
+              exit 1
+            fi
+          done
           # Verify the commit stamp without hard-coding the next project version.
           deb_version=$(dpkg-deb -f build-ubuntu/packages/*.deb Version)
           if [[ -n "$VELA_BETA_VERSION" ]]; then
@@ -176,9 +190,9 @@ jobs:
             echo "Missing DEB dependency: xdg-terminal-exec" >&2
             exit 1
           }
-          # BlueZ and the generic GTK portal remain recommendations; screen
-          # capture uses the hard wlr dependency checked above.
-          for recommendation in bluez xdg-desktop-portal xdg-desktop-portal-gtk; do
+          # BlueZ, Qt Multimedia preview and the generic GTK portal remain
+          # recommendations; screen capture uses the hard wlr dependency checked above.
+          for recommendation in bluez qml6-module-qtmultimedia xdg-desktop-portal xdg-desktop-portal-gtk; do
             dpkg-deb -f build-ubuntu/packages/*.deb Recommends |
               tr ',' '\n' | grep -Eq "^[[:space:]]*${recommendation}([[:space:]]|$)" || {
                 echo "Missing DEB recommendation: $recommendation" >&2

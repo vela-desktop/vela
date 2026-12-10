@@ -3,8 +3,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Maintainer commands for Beta releases (docs/release-automation.md).
 
-  prepare 0.2.1   open the pull request that sets project(VERSION 0.2.1)
-                  and turns "Unreleased" into the 0.2.1 CHANGELOG section
+  prepare 0.2.1   open the pull request that sets VELA_VERSION=0.2.1 in
+                  packaging/versions.conf (and project(VERSION)) and turns
+                  "Unreleased" into the 0.2.1 CHANGELOG section
   rehearse 0.2.1  check the candidate commit, push rehearsal/v0.2.1 (the
                   whole Beta pipeline, publishing a draft) and start both
                   GPU suites on it; an earlier rehearsal is replaced
@@ -13,13 +14,15 @@
                   it and remove the rehearsal
   clean 0.2.1     delete the rehearsal's draft and tag
   finish 0.2.1    once v0.2.1 is published: open the pull requests that move
-                  manual builds (PKGBUILD.beta) to it; after a .0, create
-                  release/0.<minor> from the tag and move main to the next
-                  minor version
+                  manual builds (PKGBUILD.beta) and the roadmap to it; after
+                  a .0, create release/0.<minor> from the tag and move main
+                  to the next minor version
 
 The candidate is the tip of release/0.<minor> for a patch release and of
 main for a .0 release, unless --commit names a commit on that branch. Its
-project(VERSION ...) must be the version, and v<version> must not exist.
+VELA_VERSION and project(VERSION) must both be the version (a branch from
+before packaging/versions.conf has only the latter), and v<version> must not
+exist.
 
 Needs git with push access to the remote, a signing key configured for git
 tags, and an authenticated gh.
@@ -42,6 +45,13 @@ MONTHS = ("January", "February", "March", "April", "May", "June", "July",
 # Manual Arch builds fetch this tag when VELA_RELEASE_VERSION is unset.
 FALLBACK = re.compile(r"^(pkgver=\$\{VELA_RELEASE_VERSION:-)([0-9][0-9.]*)(\})", re.M)
 PKGBUILD_BETA = "packaging/arch/PKGBUILD.beta"
+VERSIONS_CONF = "packaging/versions.conf"
+ROADMAP = "docs/roadmap.md"
+ROADMAP_BETA = re.compile(
+    r"^(The current Beta is \[`v)([0-9][0-9.]*)"
+    r"(`\]\(https://github\.com/vela-desktop/vela/releases/tag/v)([0-9][0-9.]*)(\)\.)",
+    re.M,
+)
 MANIFESTS = ("SHA256SUMS", "SHA256SUMS-fedora", "SHA256SUMS-fedora-45", "SHA256SUMS-ubuntu")
 # A full suite keeps the workflow's plain name (run-name in each workflow).
 GPU_SUITES = {"gpu-amd.yml": "GPU CI - AMD (manual)", "gpu-nvidia.yml": "GPU CI - NVIDIA (manual)"}
@@ -85,8 +95,49 @@ def fetch_branch(version, remote):
 
 
 def project_version(sha):
+    """The version at sha and where it was read: VELA_VERSION, or
+    project(VERSION) on a branch from before packaging/versions.conf."""
+    conf = run("git", "show", f"{sha}:{VERSIONS_CONF}", check=False)
+    if conf.returncode == 0:
+        found = versions_conf_value(conf.stdout, "VELA_VERSION")
+        return found, f"{VERSIONS_CONF} VELA_VERSION={found or '?'}"
     found = PROJECT_VERSION.search(run("git", "show", f"{sha}:CMakeLists.txt").stdout)
+    return (found[2] if found else None), f"project(VERSION {found[2] if found else '?'})"
+
+
+def versions_conf_pattern(key):
+    return re.compile(rf"^({re.escape(key)}=)([0-9][0-9.]*)$", re.M)
+
+
+def versions_conf_value(text, key):
+    found = versions_conf_pattern(key).search(text)
     return found[2] if found else None
+
+
+def set_versions_conf_value(tree, key, version):
+    path = tree / VERSIONS_CONF
+    if not path.is_file():
+        return
+    text = path.read_text()
+    match = versions_conf_pattern(key).search(text)
+    if not match:
+        raise ReleaseError(f"no {key} in {VERSIONS_CONF}")
+    path.write_text(text[:match.start(2)] + version + text[match.end(2):])
+
+
+def set_roadmap_beta(tree, version):
+    path = tree / ROADMAP
+    if not path.is_file():
+        return
+    text = path.read_text()
+    match = ROADMAP_BETA.search(text)
+    if not match:
+        return
+    current = parse_version(match[2])
+    target = parse_version(version)
+    if current < target or (current == target and match[2] != match[4]):
+        replacement = f"{match[1]}{version}{match[3]}{version}{match[5]}"
+        path.write_text(text[:match.start()] + replacement + text[match.end():])
 
 
 def candidate(version, remote, commit=None):
@@ -96,10 +147,16 @@ def candidate(version, remote, commit=None):
         sha = run("git", "rev-parse", "--verify", f"{commit}^{{commit}}").stdout.strip()
         if run("git", "merge-base", "--is-ancestor", sha, tip, check=False).returncode != 0:
             raise ReleaseError(f"{sha[:12]} is not on {remote}/{branch}, where v{version} is tagged")
-    found = project_version(sha)
+    found, where = project_version(sha)
     if found != version:
-        raise ReleaseError(f"{sha[:12]} has project(VERSION {found or '?'}), not {version}: "
+        raise ReleaseError(f"{sha[:12]} has {where}, not {version}: "
                            f"merge the version bump on {branch} first")
+    # CMakeLists.txt keeps a literal copy for updaters from before
+    # versions.conf; CMake refuses to configure when it differs.
+    mirror = PROJECT_VERSION.search(run("git", "show", f"{sha}:CMakeLists.txt").stdout)
+    if not mirror or mirror[2] != version:
+        raise ReleaseError(f"{sha[:12]} has project(VERSION {mirror[2] if mirror else '?'}) "
+                           f"in CMakeLists.txt, not {version}")
     if remote_tag(remote, f"v{version}"):
         raise ReleaseError(f"v{version} is already tagged: a published version can't be rehearsed again")
     return sha
@@ -164,7 +221,7 @@ def prepare(version, remote, repo, day=None):
     branch, tip = fetch_branch(version, remote)
     if remote_tag(remote, f"v{version}"):
         raise ReleaseError(f"v{version} is already tagged")
-    current = project_version(tip)
+    current, _where = project_version(tip)
     _, patch = parse_version(version)
     if patch and current and tuple(map(int, current.split("."))) >= tuple(map(int, version.split("."))):
         raise ReleaseError(f"{branch} is already at {current}")
@@ -174,6 +231,7 @@ def prepare(version, remote, repo, day=None):
     def edit(tree, existing):
         cmake = tree / "CMakeLists.txt"
         cmake.write_text(bump_project_version(cmake.read_text(), version))
+        set_versions_conf_value(tree, "VELA_VERSION", version)
         changelog = tree / "CHANGELOG.md"
         # Keep the original heading date if the maintainer retries on another day.
         prepared_day = day
@@ -187,8 +245,8 @@ def prepare(version, remote, repo, day=None):
                     pass  # An invalid date will fail the tree comparison.
         changelog.write_text(release_changelog(changelog.read_text(), version, prepared_day))
 
-    body = (f"Sets `project(VERSION {version})` and moves the \"Unreleased\" CHANGELOG entries "
-            f"under {version}. After it merges: `scripts/release.py rehearse {version}`.")
+    body = (f"Sets `project(VERSION {version})` (and `{VERSIONS_CONF}`) and moves the \"Unreleased\" "
+            f"CHANGELOG entries under {version}. After it merges: `scripts/release.py rehearse {version}`.")
     open_change(remote, repo, branch, f"prepare/v{version}", f"release: prepare version {version}", body,
                 edit, base_tip=tip)
 
@@ -348,6 +406,7 @@ def set_fallback(tree, version):
         raise ReleaseError(f"no pkgver fallback in {PKGBUILD_BETA}")
     if parse_version(match[2]) < parse_version(version):
         path.write_text(text[:match.start(2)] + version + text[match.end(2):])
+    set_roadmap_beta(tree, version)
 
 
 def finish(version, remote, repo):
@@ -373,7 +432,8 @@ def finish(version, remote, repo):
                                f"create it from the tag on GitHub, then run finish again")
         print(f"Created {branch} from {name}")
     body = (f"{name} is published. Advance the fallback for manual Beta builds in "
-            f"`{PKGBUILD_BETA}` if it still points to an older release.")
+            f"`{PKGBUILD_BETA}` and the current Beta in `{ROADMAP}` if they still point "
+            f"to an older release.")
     open_change(remote, repo, branch, f"finish/{name}-release-0.{minor}",
                 f"packaging: manual Beta builds fetch {name}", body,
                 lambda tree, _existing: set_fallback(tree, version))
@@ -382,10 +442,16 @@ def finish(version, remote, repo):
     def main_edit(tree, _existing):
         set_fallback(tree, version)
         cmake = tree / "CMakeLists.txt"
-        found = PROJECT_VERSION.search(cmake.read_text())
+        conf = tree / VERSIONS_CONF
+        if conf.is_file():
+            current = versions_conf_value(conf.read_text(), "VELA_VERSION")
+        else:
+            found = PROJECT_VERSION.search(cmake.read_text())
+            current = found[2] if found else None
         # Only the first finish after a .0 moves main on; a rerun finds it moved.
-        if not patch and found and found[2] == version:
+        if not patch and current == version:
             cmake.write_text(bump_project_version(cmake.read_text(), following))
+            set_versions_conf_value(tree, "VELA_VERSION", following)
 
     title = (f"release: start {following}; manual Beta builds fetch {name}" if not patch
              else f"packaging: manual Beta builds fetch {name}")
