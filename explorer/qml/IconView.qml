@@ -30,9 +30,6 @@ Item {
         return c
     }
     function ensureVisible(row) { grid.positionViewAtIndex(row, GridView.Contain) }
-    function dropAction(drop) {
-        return (drop.keys & Qt.ControlModifier) ? 1 : (drop.keys & Qt.ShiftModifier) ? 2 : 0
-    }
 
     GridView {
         id: grid
@@ -273,7 +270,7 @@ Item {
                 onDropped: drop => {
                     const urls = drop.urls.map(u => u.toString())
                     if (urls.indexOf(cell.url) >= 0) return
-                    const act = view.dropAction(drop)
+                    const act = Ops.dropActionFromModifiers()
                     Ops.drop(urls, cell.path, act)
                     drop.accept(act === 1 ? Qt.CopyAction : Qt.MoveAction)
                 }
@@ -321,7 +318,7 @@ Item {
         z: -2
         onEntered: drag => { if (!drag.hasUrls || !view.tab.writable) drag.accepted = false }
         onDropped: drop => {
-            const act = view.dropAction(drop)
+            const act = Ops.dropActionFromModifiers()
             Ops.drop(drop.urls.map(u => u.toString()), view.tab.location, act)
             drop.accept(act === 1 ? Qt.CopyAction : Qt.MoveAction)
         }

@@ -1153,6 +1153,22 @@ void FileOps::copyAsPath(const QStringList& paths)
     QGuiApplication::clipboard()->setText(quoted.join(u'\n'));
 }
 
+int dropActionForModifiers(Qt::KeyboardModifiers modifiers)
+{
+    if (modifiers & Qt::ControlModifier) {
+        return 1;
+    }
+    if (modifiers & Qt::ShiftModifier) {
+        return 2;
+    }
+    return 0;
+}
+
+int FileOps::dropActionFromModifiers() const
+{
+    return dropActionForModifiers(QGuiApplication::queryKeyboardModifiers());
+}
+
 void FileOps::drop(const QStringList& urls, const QString& directory, int action)
 {
     dropInternal(urls, directory, action, false);

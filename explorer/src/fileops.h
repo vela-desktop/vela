@@ -61,6 +61,9 @@ public:
     // Files dropped here (dragged): `action` 1 copy, 2 move, 0 automatic
     // (moved if on the same disk, otherwise copied).
     Q_INVOKABLE void drop(const QStringList& urls, const QString& directory, int action);
+    // The `action` for drop() from the keys held now: Ctrl copies, Shift
+    // moves, otherwise automatic. QML's DragEvent carries no modifiers.
+    Q_INVOKABLE int dropActionFromModifiers() const;
     // Only shell-initiated transfers report their committed Undo step to DesktopModel.
     void dropFromDesktop(const QStringList& urls, const QString& directory, int action);
 
@@ -202,6 +205,10 @@ QString uniqueNameIn(const QString& directory, const QString& name);
 
 // Progress work units; the same accounting is used by recursive copying.
 qint64 transferWorkUnits(const QString& source);
+
+// drop()'s action for the held modifiers: 1 copy (Ctrl), 2 move (Shift), 0
+// automatic.
+int dropActionForModifiers(Qt::KeyboardModifiers modifiers);
 
 // Original path recorded in a FreeDesktop .trashinfo entry, or empty if unavailable.
 QString trashOriginalLocation(const QString& trashedPath);

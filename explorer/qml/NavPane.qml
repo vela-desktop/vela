@@ -105,7 +105,7 @@ Flickable {
             enabled: entry.droppable
             onEntered: drag => { if (!drag.hasUrls) drag.accepted = false }
             onDropped: drop => {
-                const act = (drop.keys & Qt.ControlModifier) ? 1 : (drop.keys & Qt.ShiftModifier) ? 2 : 0
+                const act = Ops.dropActionFromModifiers()
                 Ops.drop(drop.urls.map(u => u.toString()), entry.location, act)
                 drop.accept(act === 1 ? Qt.CopyAction : Qt.MoveAction)
             }
