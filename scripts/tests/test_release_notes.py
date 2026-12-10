@@ -120,9 +120,9 @@ class Notes(unittest.TestCase):
         beta = None
         for line in (ROOT / "packaging/versions.conf").read_text().splitlines():
             key, sep, value = line.split("#", 1)[0].strip().partition("=")
-            if sep and key == "VELA_BETA_VERSION":
+            if sep and key == "VELA_LATEST_BETA":
                 beta = value
-        self.assertIsNotNone(beta, "VELA_BETA_VERSION missing from packaging/versions.conf")
+        self.assertIsNotNone(beta, "VELA_LATEST_BETA missing from packaging/versions.conf")
         versions = ["0.1.0", "0.1.1", "0.1.2", beta]
         for version in dict.fromkeys(versions):
             with self.subTest(version=version):

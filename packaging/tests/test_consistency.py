@@ -4,8 +4,11 @@
 
 """Facts the updater states in more than one place must agree."""
 
+import os
 from pathlib import Path
 import re
+import subprocess
+import tempfile
 import unittest
 
 
@@ -211,32 +214,66 @@ class VersionSingleSourceOfTruth(unittest.TestCase):
 
     def setUp(self):
         self.versions = parse_versions_conf()
-        self.assertEqual(set(self.versions), {"VELA_VERSION", "VELA_BETA_VERSION", "VELA_BETA_MAJOR"})
+        self.assertEqual(set(self.versions), {"VELA_VERSION", "VELA_LATEST_BETA", "VELA_BETA_MAJOR"})
         self.major = self.versions["VELA_BETA_MAJOR"]
         self.assertRegex(self.major, r"^[0-9]+$")
         self.assertRegex(self.versions["VELA_VERSION"], r"^[0-9]+\.[0-9]+\.[0-9]+$")
-        self.assertRegex(self.versions["VELA_BETA_VERSION"], rf"^{re.escape(self.major)}\.[0-9]+\.[0-9]+$")
+        self.assertRegex(self.versions["VELA_LATEST_BETA"], rf"^{re.escape(self.major)}\.[0-9]+\.[0-9]+$")
 
-    def test_cmake_project_version_matches_ssot(self):
+    def test_cmake_project_version_copy_matches_ssot(self):
+        # The literal copy updaters from before versions.conf parse with sed.
         cmake = read("CMakeLists.txt")
         match = re.search(r"(?m)^\s*VERSION\s+([0-9]+\.[0-9]+\.[0-9]+)\s*$", cmake)
         self.assertIsNotNone(match)
         self.assertEqual(match.group(1), self.versions["VELA_VERSION"])
+        self.assertIn("include(cmake/VelaVersions.cmake)", cmake)
+
+    def test_experimental_version_readers_use_versions_conf(self):
+        # Package versions come from VELA_VERSION, never from CMakeLists.txt
+        # (vela-update keeps that only for revisions without versions.conf).
+        reader = "s/^VELA_VERSION=\\([0-9][0-9.]*\\)$/\\1/p"
+        self.assertIn(reader + "' packaging/versions.conf", read("packaging/arch/PKGBUILD"))
+        self.assertNotIn("CMakeLists.txt", read("packaging/arch/PKGBUILD"))
+        build_yml = read(".github/workflows/build.yml")
+        self.assertEqual(build_yml.count(reader + "' packaging/versions.conf"), 2)
+        self.assertNotRegex(build_yml, r"sed[^\n]*VERSION[^\n]*CMakeLists\.txt")
+        update = read("packaging/vela-update")
+        self.assertIn('"$latestFull:packaging/versions.conf"', update)
+        self.assertEqual(update.count("version=$(projectVersion)"), 1)
+
+    def test_pkgbuild_pkgver_reads_versions_conf(self):
+        with tempfile.TemporaryDirectory() as directory:
+            clone = Path(directory) / "vela"
+            (clone / "packaging").mkdir(parents=True)
+            (clone / "packaging/versions.conf").write_text(
+                "# comment\nVELA_VERSION=4.5.6\nVELA_LATEST_BETA=0.2.0\nVELA_BETA_MAJOR=0\n")
+            (clone / "CMakeLists.txt").write_text("project(vela\n    VERSION 0.0.1\n)\n")
+            env = {"PATH": os.environ["PATH"], "HOME": directory,
+                   "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
+            for args in (["init", "--quiet"], ["add", "."],
+                         ["-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                          "commit", "--quiet", "-m", "fixture"]):
+                subprocess.run(["git", *args], cwd=clone, env=env, check=True)
+            result = subprocess.run(
+                ["bash", "-c", 'source "$1"; cd "$2"; pkgver', "bash",
+                 str(ROOT / "packaging/arch/PKGBUILD"), directory],
+                env=env, capture_output=True, text=True, check=True)
+            self.assertRegex(result.stdout, r"^4\.5\.6\.r1\.g[0-9a-f]{7}$")
 
     def test_pkgbuild_beta_fallback_matches_ssot(self):
         pkgbuild = read("packaging/arch/PKGBUILD.beta")
         match = re.search(r"^pkgver=\$\{VELA_RELEASE_VERSION:-([0-9]+\.[0-9]+\.[0-9]+)\}$", pkgbuild, re.M)
         self.assertIsNotNone(match)
-        self.assertEqual(match.group(1), self.versions["VELA_BETA_VERSION"])
+        self.assertEqual(match.group(1), self.versions["VELA_LATEST_BETA"])
 
     def test_roadmap_current_beta_matches_ssot(self):
-        beta = self.versions["VELA_BETA_VERSION"]
+        beta = self.versions["VELA_LATEST_BETA"]
         roadmap = read("docs/roadmap.md")
         expected = f"The current Beta is [`v{beta}`](https://github.com/vela-desktop/vela/releases/tag/v{beta})."
         self.assertIn(expected, roadmap)
 
     def test_changelog_contains_current_beta_section(self):
-        beta = self.versions["VELA_BETA_VERSION"]
+        beta = self.versions["VELA_LATEST_BETA"]
         changelog = read("CHANGELOG.md")
         match = re.search(rf"(?m)^## {re.escape(beta)}(?: — [^\n]*)?\n(.*?)(?=^## |\Z)", changelog, re.S)
         self.assertIsNotNone(match, f"CHANGELOG.md missing section for {beta}")

@@ -255,7 +255,7 @@ jobs:
           cp -r packaging/arch /home/builder/pkgbuild
           if [[ -n "$VELA_BETA_VERSION" ]]; then
             version="$VELA_BETA_VERSION"
-            sed -n 's/^[[:space:]]*VERSION[[:space:]]*\([0-9.]*\).*/\1/p' CMakeLists.txt | grep -Fx "$version" || {
+            sed -n 's/^VELA_VERSION=\([0-9][0-9.]*\)$/\1/p' packaging/versions.conf | grep -Fx "$version" || {
               echo "::error::Release tag and project version differ"; exit 1;
             }
             cp packaging/arch/PKGBUILD.beta /home/builder/pkgbuild/PKGBUILD
@@ -453,8 +453,8 @@ jobs:
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           mkdir -p rpmbuild/{BUILD,BUILDROOT,RPMS,SOURCES,SPECS}
           cp packaging/fedora/vela.spec rpmbuild/SPECS/vela.spec
-          version=$(sed -n 's/^[[:space:]]*VERSION[[:space:]]\([0-9][0-9.]*\).*/\1/p' CMakeLists.txt | head -n 1)
-          [[ "$version" =~ ^[0-9]+(\.[0-9]+)+$ ]] || { echo "::error::Invalid project VERSION: $version"; exit 1; }
+          version=$(sed -n 's/^VELA_VERSION=\([0-9][0-9.]*\)$/\1/p' packaging/versions.conf | head -n 1)
+          [[ "$version" =~ ^[0-9]+(\.[0-9]+)+$ ]] || { echo "::error::Invalid VELA_VERSION in packaging/versions.conf: $version"; exit 1; }
           if [[ -n "$VELA_BETA_VERSION" ]]; then
             test "$version" = "$VELA_BETA_VERSION" || {
               echo "::error::RPM source version differs from release tag"; exit 1;

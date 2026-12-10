@@ -92,8 +92,14 @@ def fetch_branch(version, remote):
 
 
 def project_version(sha):
+    """The version at sha and where it was read: VELA_VERSION, or
+    project(VERSION) on a branch from before packaging/versions.conf."""
+    conf = run("git", "show", f"{sha}:{VERSIONS_CONF}", check=False)
+    if conf.returncode == 0:
+        found = versions_conf_value(conf.stdout, "VELA_VERSION")
+        return found, f"{VERSIONS_CONF} VELA_VERSION={found or '?'}"
     found = PROJECT_VERSION.search(run("git", "show", f"{sha}:CMakeLists.txt").stdout)
-    return found[2] if found else None
+    return (found[2] if found else None), f"project(VERSION {found[2] if found else '?'})"
 
 
 def versions_conf_pattern(key):
@@ -140,15 +146,16 @@ def candidate(version, remote, commit=None):
         sha = run("git", "rev-parse", "--verify", f"{commit}^{{commit}}").stdout.strip()
         if run("git", "merge-base", "--is-ancestor", sha, tip, check=False).returncode != 0:
             raise ReleaseError(f"{sha[:12]} is not on {remote}/{branch}, where v{version} is tagged")
-    found = project_version(sha)
+    found, where = project_version(sha)
     if found != version:
-        raise ReleaseError(f"{sha[:12]} has project(VERSION {found or '?'}), not {version}: "
+        raise ReleaseError(f"{sha[:12]} has {where}, not {version}: "
                            f"merge the version bump on {branch} first")
-    conf = run("git", "show", f"{sha}:{VERSIONS_CONF}", check=False)
-    if conf.returncode == 0:
-        ssot = versions_conf_value(conf.stdout, "VELA_VERSION")
-        if ssot != version:
-            raise ReleaseError(f"{sha[:12]} has {VERSIONS_CONF} VELA_VERSION={ssot or '?'}, not {version}")
+    # CMakeLists.txt keeps a literal copy for updaters from before
+    # versions.conf; CMake refuses to configure when it differs.
+    mirror = PROJECT_VERSION.search(run("git", "show", f"{sha}:CMakeLists.txt").stdout)
+    if not mirror or mirror[2] != version:
+        raise ReleaseError(f"{sha[:12]} has project(VERSION {mirror[2] if mirror else '?'}) "
+                           f"in CMakeLists.txt, not {version}")
     if remote_tag(remote, f"v{version}"):
         raise ReleaseError(f"v{version} is already tagged: a published version can't be rehearsed again")
     return sha
@@ -213,7 +220,7 @@ def prepare(version, remote, repo, day=None):
     branch, tip = fetch_branch(version, remote)
     if remote_tag(remote, f"v{version}"):
         raise ReleaseError(f"v{version} is already tagged")
-    current = project_version(tip)
+    current, _where = project_version(tip)
     _, patch = parse_version(version)
     if patch and current and tuple(map(int, current.split("."))) >= tuple(map(int, version.split("."))):
         raise ReleaseError(f"{branch} is already at {current}")
@@ -398,7 +405,7 @@ def set_fallback(tree, version):
         raise ReleaseError(f"no pkgver fallback in {PKGBUILD_BETA}")
     if parse_version(match[2]) < parse_version(version):
         path.write_text(text[:match.start(2)] + version + text[match.end(2):])
-    set_versions_conf_value(tree, "VELA_BETA_VERSION", version, only_advance=True)
+    set_versions_conf_value(tree, "VELA_LATEST_BETA", version, only_advance=True)
     set_roadmap_beta(tree, version)
 
 
@@ -434,9 +441,14 @@ def finish(version, remote, repo):
     def main_edit(tree, _existing):
         set_fallback(tree, version)
         cmake = tree / "CMakeLists.txt"
-        found = PROJECT_VERSION.search(cmake.read_text())
+        conf = tree / VERSIONS_CONF
+        if conf.is_file():
+            current = versions_conf_value(conf.read_text(), "VELA_VERSION")
+        else:
+            found = PROJECT_VERSION.search(cmake.read_text())
+            current = found[2] if found else None
         # Only the first finish after a .0 moves main on; a rerun finds it moved.
-        if not patch and found and found[2] == version:
+        if not patch and current == version:
             cmake.write_text(bump_project_version(cmake.read_text(), following))
             set_versions_conf_value(tree, "VELA_VERSION", following)
 

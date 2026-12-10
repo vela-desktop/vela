@@ -8,25 +8,8 @@ project(vela
     DESCRIPTION "A modern, fluid and sharp desktop environment for Linux"
     LANGUAGES C CXX)
 
-# Keep project(VERSION ...) in lockstep with packaging/versions.conf while
-# retaining the literal VERSION line that existing vela-update installations
-# and PKGBUILD pkgver() parse with sed.
-if(NOT EXISTS "${PROJECT_SOURCE_DIR}/packaging/versions.conf")
-    message(FATAL_ERROR "Missing version metadata file: packaging/versions.conf")
-endif()
-file(STRINGS "${PROJECT_SOURCE_DIR}/packaging/versions.conf" _vela_version_lines
-    REGEX "^VELA_VERSION=")
-list(LENGTH _vela_version_lines _vela_version_count)
-if(NOT _vela_version_count EQUAL 1)
-    message(FATAL_ERROR "packaging/versions.conf must define VELA_VERSION exactly once")
-endif()
-list(GET _vela_version_lines 0 _vela_version_line)
-string(REGEX REPLACE "^VELA_VERSION=" "" _vela_ssot_version "${_vela_version_line}")
-if(NOT _vela_ssot_version STREQUAL "${PROJECT_VERSION}")
-    message(FATAL_ERROR
-        "CMakeLists.txt project(VERSION ${PROJECT_VERSION}) disagrees with "
-        "packaging/versions.conf VELA_VERSION=${_vela_ssot_version}")
-endif()
+# Version metadata comes from packaging/versions.conf.
+include(cmake/VelaVersions.cmake)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)

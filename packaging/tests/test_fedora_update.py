@@ -246,14 +246,19 @@ class FedoraUpdates(FedoraFixture):
         self.assertNotIn("debugsource", installed[0]["args"][-1])
         self.assertEqual(len(list((self.mirror.parent / "packages").glob("*.rpm"))), 1)
 
-    def test_project_version_controls_rpm_version(self):
-        import re
-        # The selected commit's version, not this checkout's.
-        version = re.search(r"(?m)^\s*VERSION\s+([0-9]+(?:\.[0-9]+)+)\s*$",
-                            (self.source / "CMakeLists.txt").read_text()).group(1)
+    def test_legacy_project_version_controls_rpm_version(self):
+        # A revision from before packaging/versions.conf: the selected
+        # commit's project(VERSION), not this checkout's.
         self.assertIn("Version:        %{vela_version}", self.spec.read_text())
         self.run_update("--build")
-        self.assertIn("vela_version " + version, self.calls("rpmbuild")[0]["args"])
+        self.assertIn("vela_version 0.1.0", self.calls("rpmbuild")[0]["args"])
+
+    def test_versions_conf_controls_rpm_version(self):
+        (self.source / "packaging/versions.conf").write_text(
+            "VELA_VERSION=0.4.0\nVELA_LATEST_BETA=0.3.0\nVELA_BETA_MAJOR=0\n")
+        self.commit("versions.conf")
+        self.run_update("--build")
+        self.assertIn("vela_version 0.4.0", self.calls("rpmbuild")[0]["args"])
 
     def test_missing_commit_does_not_install(self):
         self.run_update("--commit", "0" * 40, status=1)

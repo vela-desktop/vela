@@ -751,10 +751,17 @@ if [ "$backend" = fedora ] && [ -n "$installed_version" ]; then
     esac
 fi
 
-# The project version at the selected commit, as its package will have it.
+# The project version at the selected commit, as its package will have it:
+# VELA_VERSION in packaging/versions.conf, or the project(VERSION) line of
+# CMakeLists.txt in revisions from before that file.
 projectVersion() {
-    git -C "$MIRROR" show "$latestFull:CMakeLists.txt" 2>/dev/null |
-        sed -n 's/^[[:space:]]*VERSION[[:space:]]\([0-9][0-9.]*\).*/\1/p' | head -n 1
+    if git -C "$MIRROR" cat-file -e "$latestFull:packaging/versions.conf" 2>/dev/null; then
+        git -C "$MIRROR" show "$latestFull:packaging/versions.conf" |
+            sed -n 's/^VELA_VERSION=\([0-9][0-9.]*\)$/\1/p' | head -n 1
+    else
+        git -C "$MIRROR" show "$latestFull:CMakeLists.txt" 2>/dev/null |
+            sed -n 's/^[[:space:]]*VERSION[[:space:]]\([0-9][0-9.]*\).*/\1/p' | head -n 1
+    fi
 }
 # check_done STATUS: reports this check's outcome (§5.1).
 check_done() {
@@ -1170,8 +1177,7 @@ else
     if ! git -C "$MIRROR" show "$latestFull:packaging/fedora/vela.spec" > "$WORK/SPECS/vela.spec"; then
         fail build-failed "this revision has no Fedora RPM spec ($latestFull)."
     fi
-    version=$(git -C "$MIRROR" show "$latestFull:CMakeLists.txt" |
-        sed -n 's/^[[:space:]]*VERSION[[:space:]]\([0-9][0-9.]*\).*/\1/p' | head -n 1)
+    version=$(projectVersion)
     if ! printf '%s\n' "$version" | grep -Eq '^[0-9]+(\.[0-9]+)+$'; then
         fail build-failed "invalid or missing project version in selected revision."
     fi
