@@ -848,7 +848,8 @@ void FileOps::startTransfer(const Transfer& transfer, const QString& policy)
                     break;
                 }
             }
-            QString name = info.fileName();
+            QString name =
+                transfer.targetName.isEmpty() || transfer.sources.size() != 1 ? info.fileName() : transfer.targetName;
             bool replacing = false;
             if (sameDir) {
                 name = uniqueNameIn(transfer.directory, copyName(info));
@@ -1473,6 +1474,9 @@ void FileOps::restoreFromTrash(const QStringList& paths)
                 fallback.move = true;
                 fallback.recordUndo = false;
                 fallback.trashInfoToRemove = { infoFile };
+                // The entry in Trash/files may carry a suffix that keeps
+                // duplicates apart: it comes back as the name it had.
+                fallback.targetName = target.fileName();
                 crossDevice.append(fallback);
             } else {
                 failures.append(QFileInfo(path).fileName());
@@ -1684,6 +1688,7 @@ void FileOps::undo()
                         fallback.directory = QFileInfo(original).absolutePath();
                         fallback.move = true;
                         fallback.recordUndo = false;
+                        fallback.targetName = QFileInfo(original).fileName();
                         crossDevice.append(fallback);
                     } else {
                         ++failedCount;
