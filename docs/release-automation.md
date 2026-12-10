@@ -234,9 +234,11 @@ patch release whose branch does not exist.
   pipeline and that no job matches `refs/tags/v0.*` on its own.
 - `packaging/tests/test_consistency.py` checks that `packaging/versions.conf`
   holds only `VELA_VERSION`, that the package versions are read from it and
-  `project(VERSION ...)` matches it, that the roadmap and CHANGELOG name the
-  Beta of the `PKGBUILD.beta` fallback, and that every copy of the Beta
-  series agrees.
+  `project(VERSION ...)` matches it, that the roadmap names the Beta of the
+  `PKGBUILD.beta` fallback, and that every copy of the Beta series agrees.
+  The CHANGELOG section of a patch release lives on its release branch, so
+  it is checked there: `build.yml` reads it from the tagged tree before
+  building anything.
 - `scripts/tests/test_ci_beta_upgrade.py` checks the choice of the
   previous Beta (numeric order; drafts, rehearsals and other tags skipped;
   a missing manifest), the supported systems, the candidate package names,

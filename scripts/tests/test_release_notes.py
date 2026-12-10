@@ -6,7 +6,6 @@
 
 import importlib.util
 from pathlib import Path
-import re
 import shutil
 import subprocess
 import sys
@@ -118,12 +117,7 @@ class Notes(unittest.TestCase):
 
     def test_the_real_changelog_has_every_published_section(self):
         text = (ROOT / "CHANGELOG.md").read_text()
-        # The latest published Beta: what manual PKGBUILD.beta builds fetch.
-        beta = re.search(r"(?m)^pkgver=\$\{VELA_RELEASE_VERSION:-([0-9.]+)\}$",
-                         (ROOT / "packaging/arch/PKGBUILD.beta").read_text())
-        self.assertIsNotNone(beta, "no pkgver fallback in packaging/arch/PKGBUILD.beta")
-        versions = ["0.1.0", "0.1.1", "0.1.2", beta[1]]
-        for version in dict.fromkeys(versions):
+        for version in ("0.1.0", "0.1.1", "0.1.2"):
             with self.subTest(version=version):
                 self.assertTrue(notes.section(text, version))
 

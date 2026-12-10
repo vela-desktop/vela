@@ -269,13 +269,6 @@ class VersionSingleSourceOfTruth(unittest.TestCase):
         expected = f"The current Beta is [`v{beta}`](https://github.com/vela-desktop/vela/releases/tag/v{beta})."
         self.assertIn(expected, roadmap)
 
-    def test_changelog_contains_current_beta_section(self):
-        beta = self.published_beta
-        changelog = read("CHANGELOG.md")
-        match = re.search(rf"(?m)^## {re.escape(beta)}(?: — [^\n]*)?\n(.*?)(?=^## |\Z)", changelog, re.S)
-        self.assertIsNotNone(match, f"CHANGELOG.md missing section for {beta}")
-        self.assertTrue(match.group(1).strip(), f"CHANGELOG.md section for {beta} is empty")
-
     def test_beta_series_major_agrees_across_updater_release_and_ci(self):
         # The series is channel policy, spelled out where it is enforced;
         # every copy names the series of the published Beta.
