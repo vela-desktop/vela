@@ -40,6 +40,23 @@ if [ -z "$found" ]; then
     echo "vela-ci-runner: no NVIDIA render node in /dev/dri" >&2
     exit 1
 fi
+# The tests run as "runner", not as root: the node's group is the host's
+# (its render group), which may be no group in the container. Give runner
+# that group (never root's), then check that runner can open the node, or
+# try another offer: on one host every test failed with EACCES.
+gid=$(stat -c %g "$found")
+if [ "$gid" != 0 ]; then
+    group=$(getent group "$gid" | cut -d: -f1)
+    if [ -z "$group" ]; then
+        group=vela-render
+        groupadd --gid "$gid" "$group"
+    fi
+    usermod -aG "$group" runner
+fi
+if ! runuser -u runner -- sh -c 'exec 3<>"$1"' sh "$found" 2>/dev/null; then
+    echo "vela-ci-runner: user runner can't open $found ($(stat -c '%U:%G %a' "$found"))" >&2
+    exit 1
+fi
 
 # Some hosts' NVIDIA drivers don't give Vulkan the dmabuf extensions Vela
 # needs (compositor/src/render/vulkan.c). Exit without a runner, so that
