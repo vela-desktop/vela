@@ -12,14 +12,19 @@ extern "C" {
 
 #include <gtest/gtest.h>
 
+#include <climits>
 #include <csignal>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <string>
 
+#include <fcntl.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <sys/wait.h>
+#include <systemd/sd-id128.h>
 #include <unistd.h>
 
 namespace fs = std::filesystem;
@@ -205,14 +210,255 @@ TEST_F(Sandbox, UnreadableAndErrorPathsFailClosed)
     EXPECT_EQ(vela_proc_sandbox(proc.c_str(), 600, host.c_str()), VELA_SANDBOX_UNKNOWN);
     EXPECT_TRUE(vela_caller_sandboxed(proc.c_str(), 600));
 
-    // Unreadable /proc/<pid>/root fails closed (skip if running as root, which
-    // bypasses DAC permission checks).
-    if (geteuid() != 0) {
-        process(601);
-        ASSERT_EQ(chmod((proc / "601" / "root").c_str(), 0000), 0);
-        EXPECT_EQ(vela_proc_sandbox(proc.c_str(), 601, host.c_str()), VELA_SANDBOX_UNKNOWN);
-        EXPECT_TRUE(vela_caller_sandboxed(proc.c_str(), 601));
+    // A host root that can't be opened fails closed too.
+    process(602);
+    EXPECT_EQ(vela_proc_sandbox(proc.c_str(), 602, (root / "no-host").c_str()), VELA_SANDBOX_UNKNOWN);
+
+    // A <proc> too long for a path.
+    const std::string longProc(PATH_MAX, 'p');
+    EXPECT_EQ(vela_proc_sandbox(longProc.c_str(), 602, host.c_str()), VELA_SANDBOX_UNKNOWN);
+
+    // Descriptors that can't be inspected.
+    int processRoot = open((proc / "602" / "root").c_str(), O_PATH | O_DIRECTORY | O_CLOEXEC);
+    ASSERT_GE(processRoot, 0);
+    EXPECT_EQ(vela_root_sandbox(processRoot, -1, nullptr), VELA_SANDBOX_UNKNOWN);
+    EXPECT_EQ(vela_root_sandbox(-1, processRoot, nullptr), VELA_SANDBOX_UNKNOWN);
+    close(processRoot);
+
+    // Root bypasses the permission checks below.
+    if (geteuid() == 0) {
+        return;
     }
+    // A root that can be opened (O_PATH needs no permission on the directory
+    // itself) but not searched: /.flatpak-info fails with EACCES, not ENOENT.
+    process(601);
+    ASSERT_EQ(chmod((proc / "601" / "root").c_str(), 0000), 0);
+    EXPECT_EQ(vela_proc_sandbox(proc.c_str(), 601, host.c_str()), VELA_SANDBOX_UNKNOWN);
+    EXPECT_TRUE(vela_caller_sandboxed(proc.c_str(), 601));
+
+    // A root that can't be opened at all, as /proc/<pid>/root of a
+    // non-dumpable process: here a link into a directory nobody may search.
+    fs::create_directories(root / "locked" / "root");
+    fs::create_directories(proc / "603");
+    fs::create_symlink(root / "locked" / "root", proc / "603" / "root");
+    ASSERT_EQ(chmod((root / "locked").c_str(), 0000), 0);
+    EXPECT_EQ(vela_proc_sandbox(proc.c_str(), 603, host.c_str()), VELA_SANDBOX_UNKNOWN);
+    EXPECT_TRUE(vela_caller_sandboxed(proc.c_str(), 603));
+}
+
+TEST_F(Sandbox, UnreadableApparmorLabelFallsBack)
+{
+    // attr/apparmor/current that can't be read (a directory: EISDIR) or is
+    // empty: the label is taken from attr/current.
+    process(310);
+    fs::create_directories(proc / "310" / "attr" / "apparmor" / "current");
+    writeApparmor(310, "snap.foo.bar (enforce)\n", false);
+    EXPECT_EQ(vela_proc_sandbox(proc.c_str(), 310, host.c_str()), VELA_SANDBOX_SNAP);
+
+    process(311);
+    writeApparmor(311, "");
+    EXPECT_EQ(vela_proc_sandbox(proc.c_str(), 311, host.c_str()), VELA_SANDBOX_NONE);
+    writeApparmor(311, "snap.foo.bar (enforce)\n", false);
+    EXPECT_EQ(vela_proc_sandbox(proc.c_str(), 311, host.c_str()), VELA_SANDBOX_SNAP);
+}
+
+TEST_F(Sandbox, PidfdInfoWithoutAUsablePid)
+{
+    fs::path fdinfo = proc / "self" / "fdinfo";
+    fs::create_directories(fdinfo);
+    std::ofstream(fdinfo / "3") << "pos:\t0\nflags:\t02000002\nPid:\t1234\nNSpid:\t1234\n";
+    EXPECT_EQ(vela_pidfd_pid(proc.c_str(), 3), 1234);
+    // Not a pidfd.
+    std::ofstream(fdinfo / "4") << "pos:\t0\nflags:\t02000002\nmnt_id:\t15\n";
+    EXPECT_EQ(vela_pidfd_pid(proc.c_str(), 4), -1);
+    // In another pid namespace (0), exited (-1), or out of range.
+    std::ofstream(fdinfo / "5") << "Pid:\t0\n";
+    EXPECT_EQ(vela_pidfd_pid(proc.c_str(), 5), -1);
+    std::ofstream(fdinfo / "6") << "Pid:\t-1\n";
+    EXPECT_EQ(vela_pidfd_pid(proc.c_str(), 6), -1);
+    std::ofstream(fdinfo / "7") << "Pid:\t4294967296\n";
+    EXPECT_EQ(vela_pidfd_pid(proc.c_str(), 7), -1);
+
+    EXPECT_EQ(vela_pidfd_pid(nullptr, 3), -1);
+    const std::string longProc(PATH_MAX, 'p');
+    EXPECT_EQ(vela_pidfd_pid(longProc.c_str(), 3), -1);
+}
+
+namespace {
+
+// A direct D-Bus connection over a socketpair. Its calls have no sender, so
+// sd_bus_query_sender_creds() reports the socket's peer: the process that
+// made the pair.
+class DirectBus {
+public:
+    DirectBus(int serverFd, int clientFd)
+    {
+        sd_id128_t id;
+        if (sd_id128_randomize(&id) < 0 || sd_bus_new(&server_) < 0 || sd_bus_set_fd(server_, serverFd, serverFd) < 0
+            || sd_bus_set_server(server_, 1, id) < 0 || sd_bus_start(server_) < 0 || sd_bus_new(&client_) < 0
+            || sd_bus_set_fd(client_, clientFd, clientFd) < 0 || sd_bus_start(client_) < 0) {
+            ADD_FAILURE() << "can't set up the direct bus";
+        }
+    }
+    ~DirectBus()
+    {
+        sd_bus_flush_close_unref(client_);
+        sd_bus_flush_close_unref(server_);
+    }
+    DirectBus(const DirectBus &) = delete;
+    DirectBus &operator=(const DirectBus &) = delete;
+
+    // A call from the client, as the server receives it (owned by the caller).
+    sd_bus_message *call()
+    {
+        if (sd_bus_call_method_async(
+                client_, nullptr, nullptr, "/org/vela/Test", "org.vela.Test", "Ping", nullptr, nullptr, "")
+            < 0) {
+            return nullptr;
+        }
+        for (int i = 0; i < 2000; ++i) {
+            int sent = sd_bus_process(client_, nullptr);
+            sd_bus_message *message = nullptr;
+            int received = sd_bus_process(server_, &message);
+            if (message && sd_bus_message_is_method_call(message, "org.vela.Test", "Ping") > 0) {
+                return message;
+            }
+            sd_bus_message_unref(message);
+            if (sent < 0 || received < 0) {
+                return nullptr;
+            }
+            if (sent == 0 && received == 0) {
+                sd_bus_wait(server_, 1000);
+            }
+        }
+        return nullptr;
+    }
+
+private:
+    sd_bus *server_ = nullptr;
+    sd_bus *client_ = nullptr;
+};
+
+constexpr const char *kRefused = "org.vela.Test.Error.NotAllowed";
+
+// vela_caller_check() on `call`: 0, or the error's name.
+std::string check(sd_bus_message *call, vela_caller_trust trust, const char *const *allowed)
+{
+    sd_bus_error error = SD_BUS_ERROR_NULL;
+    int result = vela_caller_check(call, trust, allowed, kRefused, &error);
+    std::string name = result == 0 ? "0" : result < 0 && error.name ? error.name : "?";
+    sd_bus_error_free(&error);
+    return name;
+}
+
+// Whether the bus ties `call` to its sender's process with a pidfd.
+bool senderPidfd(sd_bus_message *call)
+{
+#ifdef VELA_HAVE_PIDFD_CREDS
+    sd_bus_creds *creds = nullptr;
+    bool pidfd = sd_bus_query_sender_creds(call, SD_BUS_CREDS_PIDFD, &creds) >= 0
+        && (sd_bus_creds_get_mask(creds) & SD_BUS_CREDS_PIDFD);
+    sd_bus_creds_unref(creds);
+    return pidfd;
+#else
+    (void)call;
+    return false;
+#endif
+}
+
+} // namespace
+
+TEST(Caller, CheckOnADirectBus)
+{
+    if (vela_proc_sandbox("/proc", getpid(), "/") != VELA_SANDBOX_NONE) {
+        GTEST_SKIP() << "the tests themselves run in a sandbox";
+    }
+    int fds[2];
+    ASSERT_EQ(socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, fds), 0);
+    DirectBus bus(fds[0], fds[1]);
+    sd_bus_message *call = bus.call();
+    ASSERT_NE(call, nullptr);
+
+    char self[PATH_MAX];
+    ssize_t length = readlink("/proc/self/exe", self, sizeof(self) - 1);
+    ASSERT_GT(length, 0);
+    self[length] = '\0';
+    const char *const ours[] = { self, nullptr };
+    const char *const others[] = { "/usr/bin/vela-shell", nullptr };
+
+    EXPECT_EQ(check(call, VELA_CALLER_SAME_USER, nullptr), "0");
+    EXPECT_EQ(check(call, VELA_CALLER_UNSANDBOXED, nullptr), "0");
+    EXPECT_EQ(check(call, VELA_CALLER_VELA_UI, ours), "0");
+    EXPECT_EQ(check(call, VELA_CALLER_VELA_UI, others), kRefused);
+    EXPECT_EQ(check(call, VELA_CALLER_VELA_UI, nullptr), kRefused);
+    sd_bus_message_unref(call);
+}
+
+TEST(Caller, CheckRefusesAPeerThatExited)
+{
+    // A child makes the pair, hands both ends over and exits: the peer is a
+    // zombie, then reaped. Its user is still known, but not its process.
+    int channel[2];
+    ASSERT_EQ(socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, channel), 0);
+    pid_t child = fork();
+    ASSERT_GE(child, 0);
+    if (child == 0) {
+        int pair[2];
+        if (socketpair(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0, pair) != 0) {
+            _exit(1);
+        }
+        char byte = 0;
+        iovec data = { &byte, 1 };
+        alignas(cmsghdr) char control[CMSG_SPACE(sizeof(pair))] = {};
+        msghdr message = {};
+        message.msg_iov = &data;
+        message.msg_iovlen = 1;
+        message.msg_control = control;
+        message.msg_controllen = sizeof(control);
+        cmsghdr *header = CMSG_FIRSTHDR(&message);
+        header->cmsg_level = SOL_SOCKET;
+        header->cmsg_type = SCM_RIGHTS;
+        header->cmsg_len = CMSG_LEN(sizeof(pair));
+        memcpy(CMSG_DATA(header), pair, sizeof(pair));
+        _exit(sendmsg(channel[1], &message, 0) == 1 ? 0 : 1);
+    }
+    close(channel[1]);
+    char byte = 0;
+    iovec data = { &byte, 1 };
+    alignas(cmsghdr) char control[CMSG_SPACE(2 * sizeof(int))] = {};
+    msghdr message = {};
+    message.msg_iov = &data;
+    message.msg_iovlen = 1;
+    message.msg_control = control;
+    message.msg_controllen = sizeof(control);
+    ASSERT_EQ(recvmsg(channel[0], &message, MSG_CMSG_CLOEXEC), 1);
+    close(channel[0]);
+    cmsghdr *header = CMSG_FIRSTHDR(&message);
+    ASSERT_NE(header, nullptr);
+    ASSERT_EQ(header->cmsg_len, CMSG_LEN(2 * sizeof(int)));
+    int pair[2];
+    memcpy(pair, CMSG_DATA(header), sizeof(pair));
+
+    siginfo_t info = {};
+    ASSERT_EQ(waitid(P_PID, static_cast<id_t>(child), &info, WEXITED | WNOWAIT), 0);
+    {
+        DirectBus bus(pair[0], pair[1]);
+        sd_bus_message *call = bus.call();
+        ASSERT_NE(call, nullptr);
+        EXPECT_EQ(check(call, VELA_CALLER_SAME_USER, nullptr), "0");
+        // With a pidfd the zombie is refused as such; without one, because
+        // its root can't be opened any more.
+        const bool pidfd = senderPidfd(call);
+        testing::internal::CaptureStderr();
+        EXPECT_EQ(check(call, VELA_CALLER_UNSANDBOXED, nullptr), kRefused);
+        const std::string log = testing::internal::GetCapturedStderr();
+        EXPECT_NE(log.find(pidfd ? "): no process" : "): sandboxed"), std::string::npos) << log;
+        sd_bus_message_unref(call);
+    }
+
+    int status = 0;
+    ASSERT_EQ(waitpid(child, &status, 0), child);
+    EXPECT_TRUE(WIFEXITED(status) && WEXITSTATUS(status) == 0);
 }
 
 TEST(Caller, VelasExecutables)

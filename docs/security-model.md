@@ -80,8 +80,8 @@ socket (Flatpak 1.15 and later create one per app), when its process has
 recognized by its AppArmor label (`snap.<snap>.<app>`) or, where AppArmor is
 not active, by its root: snap-confine makes the base snap the app's root, a
 read-only filesystem with the base's `/meta/snap.yaml`, which counts only when
-that root is not the compositor's own (Ubuntu Core boots from a base snap
-too). The `snap.*` systemd scope is not used: classic snaps, which are not
+that root is not the inspecting process's own (Ubuntu Core boots from a base
+snap too). The `snap.*` systemd scope is not used: classic snaps, which are not
 sandboxed, run in one too, and so does every program they start, such as
 `grim` or `wl-copy` in the terminal of a classic-snap editor. Only a client
 positively verified to be outside a sandbox counts as unsandboxed. These
@@ -93,6 +93,11 @@ cases count as sandboxed:
 - the peer has already exited, or its pid can't be tied to the connection.
   `SO_PEERPIDFD` (Linux 6.5 and later) provides that tie: the inspected pid
   must be the pidfd's own process, still alive after the inspection.
+
+The session daemons `vela-bluetooth` and `vela-update-daemon` apply the same
+detection to their D-Bus callers (`common/caller/sandbox.c`, shared with the
+compositor): they refuse a Flatpak or a strict or devmode Snap, and a caller
+they can't inspect, but not a classic snap.
 
 Vela therefore needs Linux 6.5 or later. On older kernels every peer counts as
 sandboxed, so the shell can't use the command socket.

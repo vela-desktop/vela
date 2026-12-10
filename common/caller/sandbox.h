@@ -15,9 +15,9 @@ enum vela_sandbox {
     VELA_SANDBOX_NONE, // verified: no Flatpak marker, not a strict Snap
     VELA_SANDBOX_FLATPAK,
     VELA_SANDBOX_SNAP,
-    // Not established: the process is gone, outside our pid namespace, has no
-    // pidfd, or its root can't be inspected (non-dumpable, planted symlink).
-    // Callers deny.
+    // Not established: the process is gone, outside our pid namespace, or
+    // its root can't be inspected (non-dumpable, planted symlink). Callers
+    // deny.
     VELA_SANDBOX_UNKNOWN,
 };
 
@@ -26,7 +26,8 @@ bool vela_snap_apparmor_label(const char *label);
 
 // What a process's root (an O_PATH descriptor of /proc/PID/root) and its
 // AppArmor label (NULL: none) say about its sandbox: /.flatpak-info, a Snap
-// label, or a base snap as a root other than `host`, the caller's own.
+// label, or a base snap as a root other than `host`, the inspecting
+// process's own (the compositor's or the daemon's, not the inspected one's).
 // Classic snaps aren't sandboxed and count as NONE.
 enum vela_sandbox vela_root_sandbox(int root, int host, const char *label);
 

@@ -64,8 +64,9 @@ enum vela_sandbox vela_root_sandbox(int root, int host, const char *label)
     // read-only squashfs with the base's own meta/snap.yaml, which the app
     // can neither remove nor unmount. A classic snap keeps the host's root.
     // Ubuntu Core boots from a base snap too, so only a root other than the
-    // caller's own counts. The systemd scope snap.<snap>.<app>-<id> is no
-    // sign: classic snaps and every program they start live in one as well.
+    // inspecting process's own (`host`) counts. The systemd scope
+    // snap.<snap>.<app>-<id> is no sign: classic snaps and every program they
+    // start live in one as well.
     struct stat ours;
     struct stat theirs;
     if (fstat(host, &ours) != 0 || fstat(root, &theirs) != 0) {
