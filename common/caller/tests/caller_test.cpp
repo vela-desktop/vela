@@ -379,11 +379,10 @@ TEST(Caller, CheckOnADirectBus)
     sd_bus_message *call = bus.call();
     ASSERT_NE(call, nullptr);
 
-    char self[PATH_MAX];
-    ssize_t length = readlink("/proc/self/exe", self, sizeof(self) - 1);
-    ASSERT_GT(length, 0);
-    self[length] = '\0';
-    const char *const ours[] = { self, nullptr };
+    std::error_code ec;
+    const std::string self = fs::read_symlink("/proc/self/exe", ec).string();
+    ASSERT_FALSE(ec) << ec.message();
+    const char *const ours[] = { self.c_str(), nullptr };
     const char *const others[] = { "/usr/bin/vela-shell", nullptr };
 
     EXPECT_EQ(check(call, VELA_CALLER_SAME_USER, nullptr), "0");
