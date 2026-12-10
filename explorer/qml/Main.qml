@@ -210,6 +210,12 @@ Window {
                         topLeftRadius: Theme.radiusOverlay
                         topRightRadius: Theme.radiusOverlay
                         color: active ? Theme.layer : tabMouse.containsMouse ? Theme.hoverLayer : Theme.restLayer
+                        // While dragged the tab only slides; the order changes
+                        // once, on release: a new `tabs` array rebuilds every
+                        // delegate, this MouseArea included.
+                        property real dragOffset: 0
+                        z: tabMouse.draggingTab ? 1 : 0
+                        transform: Translate { x: tabButton.dragOffset }
                         Accessible.role: Accessible.PageTab
                         Accessible.name: tabButton.modelData.title
                         Image {
@@ -234,23 +240,38 @@ Window {
                             anchors.fill: parent
                             hoverEnabled: true
                             acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
+                            preventStealing: true
+                            // In scene coordinates: the tab moves under the pointer.
                             property real pressX: 0
                             property bool draggingTab: false
                             onPressed: mouse => {
-                                pressX = mouse.x
+                                pressX = mapToItem(null, mouse.x, 0).x
                                 draggingTab = false
+                                tabButton.dragOffset = 0
                                 if (mouse.button === Qt.LeftButton) root.currentIndex = tabButton.index
                             }
                             onPositionChanged: mouse => {
                                 if (!(mouse.buttons & Qt.LeftButton) || root.tabs.length <= 1) return
-                                if (!draggingTab && Math.abs(mouse.x - pressX) < 10) return
+                                const dx = mapToItem(null, mouse.x, 0).x - pressX
+                                if (!draggingTab && Math.abs(dx) < 10) return
                                 draggingTab = true
-                                const xInRow = mapToItem(tabRow, mouse.x, 0).x
-                                const stride = tabRow.tabWidth + tabRow.spacing
-                                const target = Math.max(0, Math.min(root.tabs.length - 1, Math.floor(xInRow / stride)))
-                                if (target !== tabButton.index) root.moveTab(tabButton.index, target)
+                                tabButton.dragOffset = Math.max(-tabButton.x, Math.min(tabRow.width - tabButton.x - tabButton.width, dx))
                             }
-                            onReleased: draggingTab = false
+                            onReleased: {
+                                if (!draggingTab) return
+                                // draggingTab stays true until after the click
+                                // that may follow, so that click is ignored.
+                                const stride = tabRow.tabWidth + tabRow.spacing
+                                const from = tabButton.index
+                                const to = Math.max(0, Math.min(root.tabs.length - 1, Math.round((tabButton.x + tabButton.dragOffset) / stride)))
+                                tabButton.dragOffset = 0
+                                if (to !== from) Qt.callLater(() => root.moveTab(from, to))
+                                else Qt.callLater(() => { tabMouse.draggingTab = false })
+                            }
+                            onCanceled: {
+                                draggingTab = false
+                                tabButton.dragOffset = 0
+                            }
                             onClicked: mouse => {
                                 if (draggingTab) return
                                 if (mouse.button === Qt.MiddleButton) {
