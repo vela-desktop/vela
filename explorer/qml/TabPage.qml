@@ -4,6 +4,7 @@
 import QtQuick
 import Vela.Files.Backend
 import Vela.Controls
+import "viewkeys.js" as ViewKeys
 
 // An Explorer tab: the address bar, the command bar, the navigation pane and
 // the content (Home, This PC or a folder), with its history. Selection,
@@ -456,10 +457,8 @@ Item {
             else if (!page.isFolder) event.accepted = false
             else if (ctrl && shift && event.key === Qt.Key_N) Ops.createFolder(page.location)
             else if (ctrl && shift && event.key === Qt.Key_C) Ops.copyAsPath(folder.selectedPaths())
-            else if (ctrl && shift && (event.key === Qt.Key_2 || event.key === Qt.Key_At || event.key === Qt.Key_QuoteDbl)) win.setViewMode(page.location, "large")
-            else if (ctrl && shift && (event.key === Qt.Key_3 || event.key === Qt.Key_NumberSign || event.key === Qt.Key_sterling)) win.setViewMode(page.location, "medium")
-            else if (ctrl && shift && (event.key === Qt.Key_4 || event.key === Qt.Key_Dollar)) win.setViewMode(page.location, "small")
-            else if (ctrl && shift && (event.key === Qt.Key_6 || event.key === Qt.Key_AsciiCircum || event.key === Qt.Key_Ampersand)) win.setViewMode(page.location, "details")
+            else if (ctrl && shift && ViewKeys.viewModeFor(event.key, event.nativeScanCode) !== "")
+                win.setViewMode(page.location, ViewKeys.viewModeFor(event.key, event.nativeScanCode))
             else if (ctrl && event.key === Qt.Key_A) folder.selectAll()
             else if (ctrl && event.key === Qt.Key_C) page.copySelection()
             else if (ctrl && event.key === Qt.Key_X) page.cutSelection()
