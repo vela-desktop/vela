@@ -53,7 +53,7 @@ class FedoraUpdates(FedoraFixture):
             line.split(":", 1)[1].strip()
             for line in spec.splitlines() if line.startswith("Recommends:")
         }
-        for name in ("git", "curl", "util-linux", "rpm", "dnf5"):
+        for name in ("git", "curl", "sudo", "util-linux", "rpm", "dnf5"):
             self.assertIn(name, required)
         for name in ("rpm-build", "dnf5-plugins"):
             self.assertIn(name, recommended)
@@ -259,3 +259,16 @@ class FedoraUpdates(FedoraFixture):
         self.run_update("--commit", "0" * 40, status=1)
         self.assertEqual(self.calls("sudo"), [])
         self.assertEqual(self.calls("rpmbuild"), [])
+
+    def test_cpu_target_env_is_forwarded_to_rpmbuild(self):
+        self.env["VELA_CPU_TARGET"] = "znver5"
+        self.run_update("--build")
+        self.assertIn("vela_cpu_target znver5", self.calls("rpmbuild")[0]["args"])
+
+    def test_invalid_cpu_target_is_rejected(self):
+        for bad in ("", "-native", "x86-64-v3 --eval"):
+            with self.subTest(target=bad):
+                self.env["VELA_CPU_TARGET"] = bad
+                result = self.run_update("--build", status=1)
+                self.assertIn("invalid VELA_CPU_TARGET", result.stderr)
+                self.assertEqual(self.calls("rpmbuild"), [])

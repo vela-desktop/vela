@@ -565,7 +565,7 @@ jobs:
           if [[ "$package_name" == vela ]]; then other_package=vela-git; else other_package=vela; fi
           rpm -q --conflicts "$package_name" | grep -Fx "$other_package"
           installed_requires=$(rpm -q --requires "$package_name")
-          for dependency in git util-linux rpm dnf5 xdg-desktop-portal-wlr; do
+          for dependency in git sudo util-linux rpm dnf5 xdg-desktop-portal-wlr; do
             grep -Fx "$dependency" <<< "$installed_requires"
           done
           # The DNF fixture job exercises rpmbuild. Here, verify the package

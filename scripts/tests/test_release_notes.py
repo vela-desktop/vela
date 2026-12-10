@@ -117,7 +117,14 @@ class Notes(unittest.TestCase):
 
     def test_the_real_changelog_has_every_published_section(self):
         text = (ROOT / "CHANGELOG.md").read_text()
-        for version in ("0.1.0", "0.1.1", "0.1.2"):
+        beta = None
+        for line in (ROOT / "packaging/versions.conf").read_text().splitlines():
+            key, sep, value = line.split("#", 1)[0].strip().partition("=")
+            if sep and key == "VELA_BETA_VERSION":
+                beta = value
+        self.assertIsNotNone(beta, "VELA_BETA_VERSION missing from packaging/versions.conf")
+        versions = ["0.1.0", "0.1.1", "0.1.2", beta]
+        for version in dict.fromkeys(versions):
             with self.subTest(version=version):
                 self.assertTrue(notes.section(text, version))
 

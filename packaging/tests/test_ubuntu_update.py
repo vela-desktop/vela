@@ -254,6 +254,21 @@ class UbuntuUpdates(UbuntuFixture):
         self.assertEqual(self.calls("cmake"), [])
         self.assertEqual(self.package_install_calls(), [])
 
+    def test_cpu_target_env_is_forwarded_to_cmake(self):
+        self.env["VELA_CPU_TARGET"] = "znver5"
+        self.run_update("--build")
+        configure = [c for c in self.calls("cmake") if c["args"][:1] != ["--build"]]
+        self.assertEqual(len(configure), 1)
+        self.assertIn("-DVELA_CPU_TARGET=znver5", configure[0]["args"])
+
+    def test_invalid_cpu_target_is_rejected(self):
+        for bad in ("", "-native", "x86-64-v3;true"):
+            with self.subTest(target=bad):
+                self.env["VELA_CPU_TARGET"] = bad
+                result = self.run_update("--build", status=1)
+                self.assertIn("invalid VELA_CPU_TARGET", result.stderr)
+                self.assertEqual(self.calls("cmake"), [])
+
 
 class UbuntuBuildDependencies(UbuntuFixture):
     def apt_calls(self):
