@@ -62,9 +62,6 @@ Item {
         else if (key === 3) { sizeWidth = w; if (tab && tab.win) tab.win.colSizeWidth = w }
         else { pathWidth = w; if (tab && tab.win) tab.win.colPathWidth = w }
     }
-    function dropAction(drop) {
-        return (drop.keys & Qt.ControlModifier) ? 1 : (drop.keys & Qt.ShiftModifier) ? 2 : 0
-    }
 
     // --- for the keyboard and rubber-band selection (TabPage) ---
     function step(key, page) {
@@ -393,7 +390,7 @@ Item {
                 onDropped: drop => {
                     const urls = drop.urls.map(u => u.toString())
                     if (urls.indexOf(row.url) >= 0) return
-                    const act = view.dropAction(drop)
+                    const act = Ops.dropActionFromModifiers()
                     Ops.drop(urls, row.path, act)
                     drop.accept(act === 1 ? Qt.CopyAction : Qt.MoveAction)
                 }
@@ -502,7 +499,7 @@ Item {
         z: -2
         onEntered: drag => { if (!drag.hasUrls || !view.tab.writable) drag.accepted = false }
         onDropped: drop => {
-            const act = view.dropAction(drop)
+            const act = Ops.dropActionFromModifiers()
             Ops.drop(drop.urls.map(u => u.toString()), view.tab.location, act)
             drop.accept(act === 1 ? Qt.CopyAction : Qt.MoveAction)
         }

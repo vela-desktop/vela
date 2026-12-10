@@ -903,6 +903,15 @@ private slots:
         }
     }
 
+    void dropModifiersMapToActions()
+    {
+        QCOMPARE(dropActionForModifiers(Qt::NoModifier), 0);
+        QCOMPARE(dropActionForModifiers(Qt::ControlModifier), 1);
+        QCOMPARE(dropActionForModifiers(Qt::ShiftModifier), 2);
+        QCOMPARE(dropActionForModifiers(Qt::ControlModifier | Qt::ShiftModifier), 1);
+        QCOMPARE(dropActionForModifiers(Qt::AltModifier), 0);
+    }
+
     // Restore between two disks copies a folder back (QFile::rename copies
     // only files): under the name it had, not the one that kept it apart in
     // Trash/files.
