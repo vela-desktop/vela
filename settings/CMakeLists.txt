@@ -217,9 +217,10 @@ target_link_libraries(vela-settings PRIVATE vela-alloc
 install(TARGETS vela-settings RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES vela-settings.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
 
-# Italian translation: strings in the code are in English, Italian lives
-# in i18n/vela-settings_it.ts and ends up in the executable (:/i18n/vela-settings_it.qm, see
-# common/src/language.h). After changing texts:
+# Translations: strings in the code are in English. Each language has its
+# i18n/vela-settings_<lang>.ts (it: Italian, pt: Brazilian Portuguese),
+# compiled into the executable as :/i18n/vela-settings_<lang>.qm and loaded by
+# common/src/language.h. After changing texts:
 #   cmake --build build --target update_translations
 find_package(Qt6 6.7 REQUIRED COMPONENTS LinguistTools)
 qt_add_translations(TARGETS vela-settings SOURCE_TARGETS vela-settings-catalog vela-settings vela-displays vela-controls vela-bluetooth-client vela-bluetooth-ui vela-updates-client

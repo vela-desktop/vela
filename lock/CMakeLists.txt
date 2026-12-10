@@ -79,9 +79,10 @@ install(TARGETS vela-lock RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 # The PAM service: the same check as a console login.
 install(FILES vela-lock.pam DESTINATION /etc/pam.d RENAME vela-lock)
 
-# Italian translation: strings in the code are in English, Italian lives
-# in i18n/vela-lock_it.ts and ends up in the executable (:/i18n/vela-lock_it.qm, see
-# common/src/language.h). After changing texts:
+# Translations: strings in the code are in English. Each language has its
+# i18n/vela-lock_<lang>.ts (it: Italian, pt: Brazilian Portuguese), compiled
+# into the executable as :/i18n/vela-lock_<lang>.qm and loaded by
+# common/src/language.h. After changing texts:
 #   cmake --build build --target update_translations
 find_package(Qt6 6.7 REQUIRED COMPONENTS LinguistTools)
 qt_add_translations(TARGETS vela-lock SOURCE_TARGETS vela-lock
