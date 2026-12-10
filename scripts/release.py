@@ -14,12 +14,13 @@
   clean 0.2.1     delete the rehearsal's draft and tag
   finish 0.2.1    once v0.2.1 is published: open the pull requests that move
                   manual builds (PKGBUILD.beta) to it; after a .0, create
-                  release/0.<minor> from the tag and move main to the next
+                  release/<major>.<minor> from the tag and move main to the next
                   minor version
 
-The candidate is the tip of release/0.<minor> for a patch release and of
-main for a .0 release, unless --commit names a commit on that branch. Its
-project(VERSION ...) must be the version, and v<version> must not exist.
+The candidate is the tip of release/<major>.<minor> for a patch release and
+of main for a .0 release, unless --commit names a commit on that branch. Its
+VELA_VERSION (packaging/versions.conf) and project(VERSION ...) must be the
+version, and v<version> must not exist. <major> is VELA_BETA_MAJOR.
 
 Needs git with push access to the remote, a signing key configured for git
 tags, and an authenticated gh.
@@ -34,7 +35,13 @@ import subprocess
 import sys
 import tempfile
 
-VERSION = re.compile(r"0\.(\d+)\.(\d+)")
+# python3 -I leaves this folder out of sys.path (vela_versions.py).
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import vela_versions  # noqa: E402
+
+# The Beta series this checkout releases: VELA_BETA_MAJOR.
+MAJOR = vela_versions.beta_major()
+VERSION = re.compile(rf"{MAJOR}\.(\d+)\.(\d+)")
 PROJECT_VERSION = re.compile(r"^(\s*VERSION\s+)([0-9][0-9.]*)", re.M)
 UNRELEASED = "## Unreleased\n"
 MONTHS = ("January", "February", "March", "April", "May", "June", "July",
@@ -68,13 +75,13 @@ def run(*cmd, check=True, cwd=None):
 def parse_version(text):
     match = VERSION.fullmatch(text)
     if not match:
-        raise ReleaseError(f"not a Beta version (0.<minor>.<patch>): {text}")
+        raise ReleaseError(f"not a Beta version ({MAJOR}.<minor>.<patch>): {text}")
     return int(match[1]), int(match[2])
 
 
 def branch_for(version):
     minor, patch = parse_version(version)
-    return f"release/0.{minor}" if patch else "main"
+    return f"release/{MAJOR}.{minor}" if patch else "main"
 
 
 def remote_tag(remote, tag):
@@ -107,8 +114,10 @@ def versions_conf_pattern(key):
 
 
 def versions_conf_value(text, key):
-    found = versions_conf_pattern(key).search(text)
-    return found[2] if found else None
+    try:
+        return vela_versions.parse(text)[key]
+    except ValueError as error:
+        raise ReleaseError(str(error)) from None
 
 
 def set_versions_conf_value(tree, key, version, *, only_advance=False):
@@ -422,7 +431,7 @@ def finish(version, remote, repo):
     sha = remote_tag(remote, name)
     if not sha:
         raise ReleaseError(f"{name} is published but its tag is missing")
-    branch = f"release/0.{minor}"
+    branch = f"release/{MAJOR}.{minor}"
     if not remote_branch(remote, branch):
         if patch:
             raise ReleaseError(f"{branch} does not exist, but {name} is a patch release")
@@ -433,10 +442,10 @@ def finish(version, remote, repo):
         print(f"Created {branch} from {name}")
     body = (f"{name} is published. Advance the published Beta version in `{VERSIONS_CONF}`, "
             f"`{PKGBUILD_BETA}` and `{ROADMAP}` if they still point to an older release.")
-    open_change(remote, repo, branch, f"finish/{name}-release-0.{minor}",
+    open_change(remote, repo, branch, f"finish/{name}-release-{MAJOR}.{minor}",
                 f"packaging: manual Beta builds fetch {name}", body,
                 lambda tree, _existing: set_fallback(tree, version))
-    following = f"0.{minor + 1}.0"
+    following = f"{MAJOR}.{minor + 1}.0"
 
     def main_edit(tree, _existing):
         set_fallback(tree, version)
@@ -454,7 +463,7 @@ def finish(version, remote, repo):
 
     title = (f"release: start {following}; manual Beta builds fetch {name}" if not patch
              else f"packaging: manual Beta builds fetch {name}")
-    main_body = body + (f" {branch} now carries 0.{minor}.x, and main moves to {following}." if not patch else "")
+    main_body = body + (f" {branch} now carries {MAJOR}.{minor}.x, and main moves to {following}." if not patch else "")
     open_change(remote, repo, "main", f"finish/{name}-main", title, main_body, main_edit)
 
 

@@ -30,10 +30,16 @@ import sys
 import tempfile
 import urllib.request
 
+# python3 -I leaves this folder out of sys.path (vela_versions.py).
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import vela_versions  # noqa: E402
+
 REPO = "vela-desktop/vela"
 API = f"https://api.github.com/repos/{REPO}/releases"
 DOWNLOAD = f"https://github.com/{REPO}/releases/download"
-TAG = re.compile(r"v(0\.\d+\.\d+)")
+# The Beta series of this checkout (VELA_BETA_MAJOR in packaging/versions.conf).
+MAJOR = vela_versions.beta_major()
+TAG = re.compile(rf"v({MAJOR}\.\d+\.\d+)")
 # The first updater that discovers Betas published as normal releases (#282).
 NORMAL_RELEASE_UPDATER = (0, 2, 0)
 # Fedora ships no cosign: the upstream RPM, pinned (installation.md).
@@ -280,7 +286,7 @@ def main(argv=None):
     p.add_argument("--checkout", required=True, help="checkout of the release commit")
     args = parser.parse_args(argv)
     try:
-        if not re.fullmatch(r"0\.\d+\.\d+", args.version):
+        if not re.fullmatch(rf"{MAJOR}\.\d+\.\d+", args.version):
             raise UpgradeError(f"not a Beta version: {args.version}")
         releases = published_releases(os.environ.get("GH_TOKEN"))
         if args.command == "packages":

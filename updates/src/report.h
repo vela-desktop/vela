@@ -13,6 +13,16 @@
 #include <stdint.h>
 #include <sys/types.h>
 
+// The Beta series this build belongs to: VELA_BETA_MAJOR comes from
+// packaging/versions.conf (cmake/VelaVersions.cmake).
+#ifndef VELA_BETA_MAJOR
+#error "VELA_BETA_MAJOR is not defined: configure with CMake"
+#endif
+#define VELA_UP_STR_(x) #x
+#define VELA_UP_STR(x) VELA_UP_STR_(x)
+// "v<major>.", how every Beta tag of this series starts.
+#define VELA_UP_BETA_TAG_PREFIX "v" VELA_UP_STR(VELA_BETA_MAJOR) "."
+
 struct vela_up_pair {
     char *first; // a commit, or a version
     char *second; // its summary, or the release's text

@@ -56,11 +56,12 @@ jobs:
       - name: Check the version
         env:
           VERSION: ${{ inputs.version }}
+        # The format before the version names a checkout ref; the series
+        # (VELA_BETA_MAJOR) is checked by ci-beta-upgrade.py.
         run: |
-          case "$VERSION" in
-            0.*.*) ;;
-            *) echo "::error::Not a Beta version: $VERSION"; exit 1 ;;
-          esac
+          if ! printf '%s\n' "$VERSION" | grep -Eqx '[0-9]+\.[0-9]+\.[0-9]+'; then
+            echo "::error::Not a Beta version: $VERSION"; exit 1
+          fi
       # The tools come from this workflow's commit; the one-time updater
       # step runs from the release's own tree.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

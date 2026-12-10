@@ -110,12 +110,13 @@ class BetaVersionDerivation(unittest.TestCase):
 
     WORKFLOWS = ("build.yml", "ubuntu.yml", "fedora.yml")
 
-    def derive(self, ref):
+    def derive(self, ref, tree=ROOT):
         build = (ROOT / ".github/workflows/build.yml").read_text()
         step = build.split("- name: Derive the Beta version from a release or rehearsal tag\n", 1)[1]
         script = textwrap.dedent(step.split("        run: |\n", 1)[1].split("\n      - ", 1)[0])
         with tempfile.NamedTemporaryFile("r", prefix="vela-output-") as output:
-            result = subprocess.run(["bash", "-c", script], capture_output=True, text=True,
+            # The step runs in the checkout of the tagged tree.
+            result = subprocess.run(["bash", "-c", script], capture_output=True, text=True, cwd=tree,
                                     env={**os.environ, "REF": ref, "GITHUB_OUTPUT": output.name},
                                     timeout=10)
             return result.returncode, dict(line.split("=", 1) for line in output.read().split())
@@ -134,6 +135,17 @@ class BetaVersionDerivation(unittest.TestCase):
                     "refs/tags/rehearsal/0.2.1", "refs/tags/v1.0.0"):
             with self.subTest(ref=ref):
                 self.assertNotEqual(self.derive(ref)[0], 0)
+
+    def test_the_tagged_tree_names_the_beta_series(self):
+        with tempfile.TemporaryDirectory() as directory:
+            tree = Path(directory)
+            (tree / "packaging").mkdir()
+            conf = tree / "packaging/versions.conf"
+            conf.write_text("VELA_VERSION=1.1.0\nVELA_LATEST_BETA=1.0.0\nVELA_BETA_MAJOR=1\n")
+            self.assertEqual(self.derive("refs/tags/v1.0.0", tree), (0, {"beta_version": "1.0.0", "rehearsal": "false"}))
+            self.assertNotEqual(self.derive("refs/tags/v0.2.1", tree)[0], 0)
+            conf.write_text("VELA_VERSION=1.1.0\n")
+            self.assertNotEqual(self.derive("refs/heads/main", tree)[0], 0)
 
     def test_no_job_matches_the_tag_ref_on_its_own(self):
         for name in self.WORKFLOWS:

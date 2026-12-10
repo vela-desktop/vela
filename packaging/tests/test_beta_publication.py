@@ -7,6 +7,7 @@
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import tempfile
 import textwrap
@@ -55,6 +56,9 @@ class BetaPublication(unittest.TestCase):
                      "vela-0.1.3-1.fc45.x86_64.rpm",
                      "vela_0.1.3_amd64.deb"):
             (dist / name).write_bytes(b"package fixture\n")
+        # The checkout of the tagged tree names its Beta series.
+        (self.root / "packaging").mkdir()
+        shutil.copyfile(ROOT / "packaging/versions.conf", self.root / "packaging/versions.conf")
         # Written by the previous step from CHANGELOG.md.
         (self.root / "release-notes.txt").write_text("- A fix.\n\nInstall or update: https://example.invalid\n")
         bindir = self.root / "bin"
@@ -78,6 +82,14 @@ class BetaPublication(unittest.TestCase):
 
     def commands(self):
         return [json.loads(line) for line in self.log.read_text().splitlines()]
+
+    def test_only_the_tagged_trees_beta_series_publishes(self):
+        (self.root / "packaging/versions.conf").write_text(
+            "VELA_VERSION=1.1.0\nVELA_LATEST_BETA=1.0.0\nVELA_BETA_MAJOR=1\n")
+        result = self.publish()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Only numbered v1.x.y Beta tags can publish", result.stdout + result.stderr)
+        self.assertFalse(self.log.exists())
 
     def test_new_beta_is_a_normal_release_with_beta_title(self):
         result = self.publish()

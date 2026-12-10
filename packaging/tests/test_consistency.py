@@ -279,24 +279,48 @@ class VersionSingleSourceOfTruth(unittest.TestCase):
         self.assertIsNotNone(match, f"CHANGELOG.md missing section for {beta}")
         self.assertTrue(match.group(1).strip(), f"CHANGELOG.md section for {beta} is empty")
 
-    def test_beta_series_major_agrees_across_updater_release_and_ci(self):
+    def test_beta_series_is_read_from_versions_conf(self):
+        # Every consumer that can read a file takes VELA_BETA_MAJOR from
+        # versions.conf; none spells the series itself.
+        readers = {
+            "packaging/vela-update-beta": "s/^VELA_BETA_MAJOR=",
+            "packaging/verify-attestation.py": 'with_name("versions.conf")',
+            "updates/CMakeLists.txt": "VELA_BETA_MAJOR=${VELA_BETA_MAJOR}",
+            "updates/src/report.c": "VELA_UP_BETA_TAG_PREFIX",
+            "scripts/release.py": "vela_versions.beta_major()",
+            "scripts/release-notes.py": "vela_versions.beta_major()",
+            "scripts/ci-beta-upgrade.py": "vela_versions.beta_major()",
+            ".github/workflows/build.yml": "s/^VELA_BETA_MAJOR=",
+        }
+        literal = re.compile(r'v0\\\.|"v0\.|r"0\\\.|\(0\\\.|release/0\.\{|f"0\.\{|\b0\.\*\.\*\)|--tag=v0')
+        for path, reader in readers.items():
+            with self.subTest(path=path):
+                text = read(path)
+                self.assertIn(reader, text)
+                self.assertIsNone(literal.search(text), literal.search(text) and literal.search(text).group(0))
+        self.assertIsNone(literal.search(read(".github/workflows/beta-update-check.yml")))
+
+    def test_literal_beta_series_copies_match(self):
+        # GitHub Actions filters and RPM metadata cannot read a file.
         m = self.major
-        next_major = str(int(m) + 1)
-        update_beta = read("packaging/vela-update-beta")
-        self.assertIn(f"--tag=v{m}.*)", update_beta)
-        self.assertIn(f'r"v{m}\\.[0-9]+\\.[0-9]+"', update_beta)
-        self.assertIn(f'r"v{m}\\.[0-9]+\\.[0-9]+"', read("packaging/verify-attestation.py"))
-        self.assertIn(f'strncmp(t, "v{m}.", {len(m) + 2})', read("updates/src/report.c"))
-        self.assertIn(f'r"{m}\\.(\\d+)\\.(\\d+)"', read("scripts/release.py"))
-        self.assertIn(f'r"{m}\\.\\d+\\.\\d+"', read("scripts/release-notes.py"))
-        ci_upgrade = read("scripts/ci-beta-upgrade.py")
-        self.assertIn(f'r"v({m}\\.\\d+\\.\\d+)"', ci_upgrade)
-        self.assertIn(f'r"{m}\\.\\d+\\.\\d+"', ci_upgrade)
-        build_yml = read(".github/workflows/build.yml")
-        self.assertIn(f"tags: ['v{m}.*', 'rehearsal/v{m}.*']", build_yml)
-        self.assertIn(f"^v{m}\\.[0-9]+\\.[0-9]+$", build_yml)
-        self.assertIn(f"{m}.*.*)", read(".github/workflows/beta-update-check.yml"))
-        self.assertIn(f"Obsoletes:      vela-git < {next_major}.0.0", read("packaging/fedora/vela.spec"))
+        self.assertIn(f"tags: ['v{m}.*', 'rehearsal/v{m}.*']", read(".github/workflows/build.yml"))
+        self.assertRegex(read("packaging/fedora/vela.spec"),
+                         rf"(?m)^Obsoletes:\s+vela-git < {int(m) + 1}\.0\.0$")
+
+    def test_every_package_installs_versions_conf_next_to_the_beta_updater(self):
+        for path in ("packaging/arch/PKGBUILD", "packaging/arch/PKGBUILD.beta"):
+            text = read(path)
+            self.assertIn('"$pkgdir/usr/lib/vela/vela-update-beta"', text, path)
+            self.assertIn('install -Dm644 "$_name/packaging/versions.conf" "$pkgdir/usr/lib/vela/versions.conf"',
+                          text, path)
+        spec = read("packaging/fedora/vela.spec")
+        self.assertIn("%{buildroot}%{_libexecdir}/vela/vela-update-beta", spec)
+        self.assertIn("install -Dm644 packaging/versions.conf %{buildroot}%{_libexecdir}/vela/versions.conf", spec)
+        cmake = read("CMakeLists.txt")
+        self.assertRegex(cmake, r'install\(PROGRAMS "\$\{PROJECT_SOURCE_DIR\}/packaging/vela-update-beta"\s+'
+                                r'DESTINATION "\$\{CMAKE_INSTALL_LIBEXECDIR\}"\)')
+        self.assertRegex(cmake, r'"\$\{PROJECT_SOURCE_DIR\}/packaging/versions.conf"\s+'
+                                r'DESTINATION "\$\{CMAKE_INSTALL_LIBEXECDIR\}"\)')
 
 
 if __name__ == "__main__":

@@ -24,6 +24,22 @@ import tempfile
 from urllib.parse import urlsplit
 
 ISSUER = "https://token.actions.githubusercontent.com"
+# Installed next to this file: packaging/ in the source tree, /usr/lib/vela
+# or /usr/libexec/vela in the packages.
+VERSIONS = Path(__file__).resolve().with_name("versions.conf")
+
+
+def beta_major(path: Path | None = None) -> str:
+    """VELA_BETA_MAJOR: the only Beta series whose tags this package accepts."""
+    path = path or VERSIONS
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError as error:
+        raise ValueError(f"cannot read {path}: {error.strerror}") from None
+    found = re.findall(r"(?m)^VELA_BETA_MAJOR=([0-9]+)$", text)
+    if len(found) != 1:
+        raise ValueError(f"{path} must set VELA_BETA_MAJOR exactly once")
+    return found[0]
 
 
 def curl(url: str) -> bytes:
@@ -176,7 +192,7 @@ def verify_snapshot(package: Path, digest: str, repository: str, commit: str,
             # compatible for already-published packages during migration;
             # no new alpha releases are published by the Beta pipeline.
             ref = "refs/heads/main"
-        elif re.fullmatch(r"v0\.[0-9]+\.[0-9]+", release_tag):
+        elif re.fullmatch(rf"v{beta_major()}\.[0-9]+\.[0-9]+", release_tag):
             ref = "refs/tags/" + release_tag
         else:
             raise ValueError("invalid Beta release tag")

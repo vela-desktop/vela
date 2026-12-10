@@ -217,18 +217,19 @@ TEST(Options, LikeVelaUpdate)
 {
     vela_up_options none {};
     EXPECT_EQ(vela_up_options_invalid(&none, nullptr), nullptr);
-    vela_up_options beta { "beta", nullptr, nullptr, nullptr, "v0.1.11" };
+    vela_up_options beta { "beta", nullptr, nullptr, nullptr, VELA_UP_BETA_TAG_PREFIX "1.11" };
     EXPECT_EQ(vela_up_options_invalid(&beta, "experimental"), nullptr);
     vela_up_options branch { nullptr, "fix/nvidia", nullptr, nullptr, nullptr };
     EXPECT_EQ(vela_up_options_invalid(&branch, "experimental"), nullptr);
     EXPECT_EQ(vela_up_options_invalid(&branch, nullptr), nullptr);
     // Experimental's options on Beta, and the other way round.
     EXPECT_NE(vela_up_options_invalid(&branch, "beta"), nullptr);
-    vela_up_options tag { "experimental", nullptr, nullptr, nullptr, "v0.1.2" };
+    vela_up_options tag { "experimental", nullptr, nullptr, nullptr, VELA_UP_BETA_TAG_PREFIX "1.2" };
     EXPECT_NE(vela_up_options_invalid(&tag, nullptr), nullptr);
     vela_up_options commit { nullptr, nullptr, "ABCDEF0123", "/home/me/vela", nullptr };
     EXPECT_EQ(vela_up_options_invalid(&commit, "experimental"), nullptr);
 
+    const std::string next_series = "v" + std::to_string(VELA_BETA_MAJOR + 1) + ".0.0";
     const std::vector<vela_up_options> invalid = {
         { "stable", nullptr, nullptr, nullptr, nullptr },
         { nullptr, "main", "abcd", nullptr, nullptr },
@@ -250,11 +251,12 @@ TEST(Options, LikeVelaUpdate)
         { nullptr, nullptr, "xyz1234", nullptr, nullptr },
         { nullptr, nullptr, nullptr, "--upload-pack=x", nullptr },
         { nullptr, nullptr, nullptr, "a\nb", nullptr },
-        { "beta", nullptr, nullptr, nullptr, "v1.0.0" },
-        { "beta", nullptr, nullptr, nullptr, "v0.1" },
-        { "beta", nullptr, nullptr, nullptr, "v0.1.2-rc1" },
-        { "beta", nullptr, nullptr, nullptr, "v0..2" },
-        { "beta", nullptr, nullptr, nullptr, "v0.1." },
+        // Another Beta series: only this build's (VELA_BETA_MAJOR) is accepted.
+        { "beta", nullptr, nullptr, nullptr, next_series.c_str() },
+        { "beta", nullptr, nullptr, nullptr, VELA_UP_BETA_TAG_PREFIX "1" },
+        { "beta", nullptr, nullptr, nullptr, VELA_UP_BETA_TAG_PREFIX "1.2-rc1" },
+        { "beta", nullptr, nullptr, nullptr, VELA_UP_BETA_TAG_PREFIX ".2" },
+        { "beta", nullptr, nullptr, nullptr, VELA_UP_BETA_TAG_PREFIX "1." },
     };
     for (const vela_up_options& options : invalid) {
         EXPECT_NE(vela_up_options_invalid(&options, nullptr), nullptr)
@@ -276,9 +278,9 @@ TEST(Options, Arguments)
     EXPECT_EQ(got, (std::vector<std::string> { "vela-update", "--channel", "experimental", "--commit", "abcdef0",
                        "--source", "/home/me/vela" }));
     // The Beta helper takes the tag only as one word.
-    vela_up_options beta { "beta", nullptr, nullptr, nullptr, "v0.1.9" };
+    vela_up_options beta { "beta", nullptr, nullptr, nullptr, VELA_UP_BETA_TAG_PREFIX "1.9" };
     vela_up_options_argv(&beta, "vela-update", argv, tag);
-    EXPECT_STREQ(argv[3], "--tag=v0.1.9");
+    EXPECT_STREQ(argv[3], "--tag=" VELA_UP_BETA_TAG_PREFIX "1.9");
     EXPECT_EQ(argv[4], nullptr);
 }
 

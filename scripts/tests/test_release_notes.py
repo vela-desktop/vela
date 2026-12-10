@@ -82,10 +82,16 @@ class Notes(unittest.TestCase):
             scripts = root / "scripts"
             scripts.mkdir()
             script = Path(shutil.copyfile(SCRIPT, scripts / SCRIPT.name))
+            shutil.copyfile(SCRIPT.parent / "vela_versions.py", scripts / "vela_versions.py")
+            (root / "packaging").mkdir()
+            (root / "packaging/versions.conf").write_text(
+                "VELA_VERSION=1.3.0\nVELA_LATEST_BETA=1.2.0\nVELA_BETA_MAJOR=1\n")
             for text, version, error in (
-                (CHANGELOG, "0.2.2", "no CHANGELOG.md entries"),
-                ("## 0.2.2 — 3 December 2026\n\n## 0.2.1\n", "0.2.2", "no CHANGELOG.md entries"),
-                (CHANGELOG, "0.2", "not a Beta version"),
+                (CHANGELOG.replace("0.2.", "1.2."), "1.2.2", "no CHANGELOG.md entries"),
+                ("## 1.2.2 — 3 December 2026\n\n## 1.2.1\n", "1.2.2", "no CHANGELOG.md entries"),
+                (CHANGELOG, "1.2", "not a Beta version"),
+                # The checkout's VELA_BETA_MAJOR decides the series.
+                (CHANGELOG, "0.2.1", "not a Beta version"),
             ):
                 with self.subTest(version=version, text=text[:20]):
                     (root / "CHANGELOG.md").write_text(text, encoding="utf-8")

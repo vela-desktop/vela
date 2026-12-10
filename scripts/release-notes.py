@@ -15,6 +15,10 @@ from pathlib import Path
 import re
 import sys
 
+# python3 -I leaves this folder out of sys.path (vela_versions.py).
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+import vela_versions  # noqa: E402
+
 REPO = "https://github.com/vela-desktop/vela"
 CHANGELOG = Path(__file__).resolve().parents[1] / "CHANGELOG.md"
 LINK = re.compile(r"\[([^\]]+)\]\(([^)\s]+)\)")
@@ -50,7 +54,7 @@ def main(argv=None):
     parser.add_argument("version")
     parser.add_argument("--source-ref", help="Git ref used in changelog links (default: vVERSION)")
     args = parser.parse_args(argv)
-    if not re.fullmatch(r"0\.\d+\.\d+", args.version):
+    if not re.fullmatch(rf"{vela_versions.beta_major()}\.\d+\.\d+", args.version):
         raise SystemExit(f"release-notes: not a Beta version: {args.version}")
     sys.stdout.write(notes(CHANGELOG.read_text(encoding="utf-8"), args.version, args.source_ref))
     return 0
