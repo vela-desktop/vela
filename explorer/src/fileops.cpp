@@ -49,6 +49,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <cerrno>
 #include <cstdio>
 #include <functional>
 #include <utility>
@@ -235,6 +236,35 @@ bool isReadableImage(const QString& path)
     // Never open FIFOs, sockets or device nodes.
     const QFileInfo info(path);
     return info.isFile() && QImageReader(path).canRead();
+}
+
+// A free name in `directory`, claimed atomically as an empty file (O_EXCL) or
+// folder (mkdir): two jobs started together never get the same one.
+QString claimUniqueName(const QString& directory, const QString& name, bool folder)
+{
+    for (int attempt = 0; attempt < 1000; ++attempt) {
+        const QString candidate = uniqueNameIn(directory, name);
+        const QByteArray path = QFile::encodeName(QDir(directory).filePath(candidate));
+        if (folder) {
+            if (::mkdir(path.constData(), 0777) == 0) {
+                return candidate;
+            }
+        } else if (const int fd = ::open(path.constData(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0666); fd >= 0) {
+            ::close(fd);
+            return candidate;
+        }
+        if (errno != EEXIST) {
+            return {};
+        }
+    }
+    return {};
+}
+
+// bsdtar reads "-C dir" and "@archive" anywhere in its file list, even after
+// "--": such names are passed as "./name".
+QString archiveMemberArgument(const QString& name)
+{
+    return name.startsWith(u'-') || name.startsWith(u'@') ? QStringLiteral("./") + name : name;
 }
 
 } // namespace
@@ -1477,101 +1507,28 @@ void FileOps::compress(const QStringList& paths, const QString& format)
     const QFileInfo first(paths.first());
     const QString directory = first.absolutePath();
     const QString base = first.isDir() ? first.fileName() : first.completeBaseName();
-    const QString archiveName = uniqueNameIn(directory, base + u'.' + format);
+    // Claimed now: a second Compress started at once picks the next name, and
+    // a failed or canceled job only ever removes its own file.
+    const QString archiveName = claimUniqueName(directory, base + u'.' + format, false);
+    if (archiveName.isEmpty()) {
+        emit failed(QCoreApplication::translate("Files", "Couldn't create archive \"%1\".").arg(base + u'.' + format));
+        return;
+    }
     const QString archivePath = QDir(directory).filePath(archiveName);
 
-    // Search results can span different parent folders: switch directory with
-    // -C per item when needed, otherwise pass a single -C with "--".
-    bool sameParent = true;
-    for (const QString& path : paths) {
-        if (QFileInfo(path).absolutePath() != directory) {
-            sameParent = false;
-            break;
-        }
-    }
+    // Search results can span different parent folders: each item gets its
+    // own -C. bsdtar reads "-C..." and "@archive" in the file list even after
+    // "--", so such names are always passed as "./name".
     QStringList arguments { QStringLiteral("-a"), QStringLiteral("-cf"), archivePath };
-    if (sameParent) {
-        arguments << QStringLiteral("-C") << directory << QStringLiteral("--");
-        for (const QString& path : paths) {
-            arguments.append(QFileInfo(path).fileName());
-        }
-    } else {
-        for (const QString& path : paths) {
-            const QFileInfo info(path);
-            QString name = info.fileName();
-            if (name.startsWith(u'-')) {
-                name.prepend(QStringLiteral("./"));
-            }
-            arguments << QStringLiteral("-C") << info.absolutePath() << name;
-        }
+    for (const QString& path : paths) {
+        const QFileInfo info(path);
+        arguments << QStringLiteral("-C") << info.absolutePath() << archiveMemberArgument(info.fileName());
     }
 
     auto job = createJob(QCoreApplication::translate("Files", "Compressing to %1").arg(archiveName),
         QCoreApplication::translate("Files", "Compressed to %1").arg(archiveName), paths, directory);
-    QPointer<FileOps> self(this);
-    auto post = [self, id = job->id](qint64 done, qint64 total, QString current, bool finished, QString error) {
-        QMetaObject::invokeMethod(
-            qApp,
-            [=] {
-                if (self) {
-                    self->updateJob(id, done, total, current, finished, error);
-                }
-            },
-            Qt::QueuedConnection);
-    };
-    m_transferPool.start([self, job, arguments, directory, archivePath, archiveName, post] {
-        post(0, 1, archiveName, false, QString());
-        QProcess proc;
-        proc.setWorkingDirectory(directory);
-        proc.start(QStringLiteral("bsdtar"), arguments);
-        QString error;
-        if (!proc.waitForStarted(5000)) {
-            error = QCoreApplication::translate("Files", "Couldn't start archive tool (bsdtar).");
-        } else {
-            while (!proc.waitForFinished(100)) {
-                if (job->cancelled) {
-                    proc.terminate();
-                    if (!proc.waitForFinished(1500)) {
-                        proc.kill();
-                        proc.waitForFinished(1500);
-                    }
-                    break;
-                }
-            }
-            if (job->cancelled) {
-                QFile::remove(archivePath);
-                error = QCoreApplication::translate("Files", "Canceled");
-            } else if (proc.exitStatus() != QProcess::NormalExit || proc.exitCode() != 0) {
-                QFile::remove(archivePath);
-                const QString detail = QString::fromLocal8Bit(proc.readAllStandardError()).trimmed();
-                error = detail.isEmpty()
-                    ? QCoreApplication::translate("Files", "Couldn't create archive \"%1\".").arg(archiveName)
-                    : detail.section(u'\n', 0, 0);
-            }
-        }
-        const bool ok = error.isEmpty();
-        post(ok ? 1 : 0, 1, QString(), true, error);
-        QMetaObject::invokeMethod(
-            qApp,
-            [self, archivePath, id = job->id, ok] {
-                if (!self) {
-                    return;
-                }
-                if (ok) {
-                    UndoStep step;
-                    step.label = QCoreApplication::translate("Files", "Compress");
-                    step.created.append(archivePath);
-                    self->pushUndo(step);
-                    emit self->created(archivePath, false);
-                    QTimer::singleShot(1500, self, [self, id] {
-                        if (self) {
-                            self->dismissJob(id);
-                        }
-                    });
-                }
-            },
-            Qt::QueuedConnection);
-    });
+    runArchiveJob(job, arguments, directory, archivePath, archiveName, QCoreApplication::translate("Files", "Compress"),
+        QCoreApplication::translate("Files", "Couldn't create archive \"%1\".").arg(archiveName));
 }
 
 bool FileOps::isArchive(const QString& path) const
@@ -1597,11 +1554,25 @@ void FileOps::extractAll(const QString& path)
     if (base == info.fileName()) {
         base = info.completeBaseName();
     }
-    const QString folder = uniqueNameIn(info.absolutePath(), base);
+    // Claimed now, like the archive in compress(): never shared with another job.
+    const QString folder = claimUniqueName(info.absolutePath(), base, true);
+    if (folder.isEmpty()) {
+        emit failed(QCoreApplication::translate("Files", "Couldn't create the folder %1").arg(base));
+        return;
+    }
     const QString target = QDir(info.absolutePath()).filePath(folder);
 
     auto job = createJob(QCoreApplication::translate("Files", "Extracting %1").arg(info.fileName()),
         QCoreApplication::translate("Files", "Extracted %1").arg(info.fileName()), { path }, target);
+    runArchiveJob(job, { QStringLiteral("-xf"), info.absoluteFilePath(), QStringLiteral("-C"), target },
+        info.absolutePath(), target, info.fileName(), QCoreApplication::translate("Files", "Extract"),
+        QCoreApplication::translate("Files", "Couldn't extract \"%1\".").arg(info.fileName()));
+}
+
+void FileOps::runArchiveJob(const std::shared_ptr<Job>& job, const QStringList& arguments,
+    const QString& workingDirectory, const QString& output, const QString& current, const QString& undoLabel,
+    const QString& failure)
+{
     QPointer<FileOps> self(this);
     auto post = [self, id = job->id](qint64 done, qint64 total, QString current, bool finished, QString error) {
         QMetaObject::invokeMethod(
@@ -1613,65 +1584,67 @@ void FileOps::extractAll(const QString& path)
             },
             Qt::QueuedConnection);
     };
-    m_transferPool.start(
-        [self, job, path, target, parentDir = info.absolutePath(), archiveName = info.fileName(), post] {
-            post(0, 1, archiveName, false, QString());
-            QString error;
-            if (!QDir().mkpath(target)) {
-                error = QCoreApplication::translate("Files", "Couldn't create the folder %1").arg(target);
+    m_transferPool.start([self, job, arguments, workingDirectory, output, current, undoLabel, failure, post] {
+        post(0, 1, current, false, QString());
+        // The output was created empty by claimUniqueName(): on failure it
+        // is ours to remove.
+        const auto discard = [&output] {
+            const QFileInfo info(output);
+            if (info.isDir() && !info.isSymLink()) {
+                QDir(output).removeRecursively();
             } else {
-                QProcess proc;
-                proc.setWorkingDirectory(parentDir);
-                proc.start(QStringLiteral("bsdtar"), { QStringLiteral("-xf"), path, QStringLiteral("-C"), target });
-                if (!proc.waitForStarted(5000)) {
-                    QDir(target).removeRecursively();
-                    error = QCoreApplication::translate("Files", "Couldn't start archive tool (bsdtar).");
-                } else {
-                    while (!proc.waitForFinished(100)) {
-                        if (job->cancelled) {
-                            proc.terminate();
-                            if (!proc.waitForFinished(1500)) {
-                                proc.kill();
-                                proc.waitForFinished(1500);
-                            }
-                            break;
-                        }
+                QFile::remove(output);
+            }
+        };
+        vela::process::ExternalProcess proc;
+        proc.setWorkingDirectory(workingDirectory);
+        proc.setStandardOutputFile(QProcess::nullDevice());
+        proc.start(QStringLiteral("bsdtar"), arguments);
+        QString error;
+        if (!proc.waitForStarted(5000)) {
+            discard();
+            error = QCoreApplication::translate("Files", "Couldn't start archive tool (bsdtar).");
+        } else {
+            while (!proc.waitForFinished(100)) {
+                if (job->cancelled) {
+                    proc.terminate();
+                    if (!proc.waitForFinished(1500)) {
+                        proc.kill();
+                        proc.waitForFinished(1500);
                     }
-                    if (job->cancelled) {
-                        QDir(target).removeRecursively();
-                        error = QCoreApplication::translate("Files", "Canceled");
-                    } else if (proc.exitStatus() != QProcess::NormalExit || proc.exitCode() != 0) {
-                        QDir(target).removeRecursively();
-                        const QString detail = QString::fromLocal8Bit(proc.readAllStandardError()).trimmed();
-                        error = detail.isEmpty()
-                            ? QCoreApplication::translate("Files", "Couldn't extract \"%1\".").arg(archiveName)
-                            : detail.section(u'\n', 0, 0);
-                    }
+                    break;
                 }
             }
-            const bool ok = error.isEmpty();
-            post(ok ? 1 : 0, 1, QString(), true, error);
-            QMetaObject::invokeMethod(
-                qApp,
-                [self, target, id = job->id, ok] {
-                    if (!self) {
-                        return;
+            if (job->cancelled) {
+                discard();
+                error = QCoreApplication::translate("Files", "Canceled");
+            } else if (proc.exitStatus() != QProcess::NormalExit || proc.exitCode() != 0) {
+                discard();
+                const QString detail = QString::fromLocal8Bit(proc.readAllStandardError()).trimmed();
+                error = detail.isEmpty() ? failure : detail.section(u'\n', 0, 0);
+            }
+        }
+        const bool ok = error.isEmpty();
+        post(ok ? 1 : 0, 1, QString(), true, error);
+        QMetaObject::invokeMethod(
+            qApp,
+            [self, output, undoLabel, id = job->id, ok] {
+                if (!self || !ok) {
+                    return;
+                }
+                UndoStep step;
+                step.label = undoLabel;
+                step.created.append(output);
+                self->pushUndo(step);
+                emit self->created(output, false);
+                QTimer::singleShot(1500, self, [self, id] {
+                    if (self) {
+                        self->dismissJob(id);
                     }
-                    if (ok) {
-                        UndoStep step;
-                        step.label = QCoreApplication::translate("Files", "Extract");
-                        step.created.append(target);
-                        self->pushUndo(step);
-                        emit self->created(target, false);
-                        QTimer::singleShot(1500, self, [self, id] {
-                            if (self) {
-                                self->dismissJob(id);
-                            }
-                        });
-                    }
-                },
-                Qt::QueuedConnection);
-        });
+                });
+            },
+            Qt::QueuedConnection);
+    });
 }
 
 // ---------------------------------------------------------------- undo --

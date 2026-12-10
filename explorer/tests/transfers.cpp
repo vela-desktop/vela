@@ -872,6 +872,37 @@ private slots:
         QCOMPARE(read(dashOut + QStringLiteral("/plain.txt")), QByteArray("plain"));
     }
 
+    // Two compressions of the same items started together claim different
+    // names, and bsdtar never reads "-C..." or "@..." file names as options.
+    void concurrentCompressionsAndOptionLikeNames()
+    {
+        if (QStandardPaths::findExecutable(QStringLiteral("bsdtar")).isEmpty()) {
+            QSKIP("bsdtar not available");
+        }
+        write(path("same/-Cetc"), "chdir");
+        write(path("same/@list"), "at");
+        write(path("same/plain"), "plain");
+        const QStringList items { path("same/-Cetc"), path("same/@list"), path("same/plain") };
+
+        QSignalSpy createdSpy(m_ops, &FileOps::created);
+        m_ops->compress(items, QStringLiteral("tar"));
+        m_ops->compress(items, QStringLiteral("tar"));
+        QTRY_COMPARE_WITH_TIMEOUT(createdSpy.count(), 2, 10000);
+        const QString first = createdSpy.at(0).at(0).toString();
+        const QString second = createdSpy.at(1).at(0).toString();
+        QVERIFY(first != second);
+
+        for (const QString& archive : { first, second }) {
+            createdSpy.clear();
+            m_ops->extractAll(archive);
+            QVERIFY(createdSpy.wait(10000));
+            const QString out = createdSpy.first().at(0).toString();
+            QCOMPARE(read(out + QStringLiteral("/-Cetc")), QByteArray("chdir"));
+            QCOMPARE(read(out + QStringLiteral("/@list")), QByteArray("at"));
+            QCOMPARE(read(out + QStringLiteral("/plain")), QByteArray("plain"));
+        }
+    }
+
     void linksSubfoldersAndResolve()
     {
         const QString dir = path("browse");
