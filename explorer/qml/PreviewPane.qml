@@ -33,10 +33,17 @@ Item {
         }
         Ops.loadPreview(targetPath, mode)
     }
-    onTargetPathChanged: requestLoad()
-    onModeChanged: requestLoad()
-    onVisibleChanged: requestLoad()
-    Component.onCompleted: requestLoad()
+    // Coalesced: a click changes the selection and the path at once.
+    function scheduleLoad() { Qt.callLater(pane.requestLoad) }
+    onTargetPathChanged: scheduleLoad()
+    onModeChanged: scheduleLoad()
+    onVisibleChanged: scheduleLoad()
+    Component.onCompleted: scheduleLoad()
+    // Choosing the same item again reads it again: it may have changed.
+    Connections {
+        target: pane.model
+        function onSelectionChanged() { pane.scheduleLoad() }
+    }
 
     Connections {
         target: Ops
