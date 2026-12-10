@@ -3,14 +3,15 @@
 
 #pragma once
 
-// Vela's interface language: Italian or English.
+// Vela's interface language: English, Italian or Brazilian Portuguese.
 //
 // It's chosen in Settings > Time & language > Language, key language= of
-// ~/.config/vela/vela.conf: "it", "en" or nothing (like the system: Italian if
-// the system is in Italian, English otherwise). Strings in the code are in
-// English; Italian is a Qt translation (i18n/*_it.ts, compiled into the
-// executable). The default locale changes with the language: dates, months and
-// days follow the choice.
+// ~/.config/vela/vela.conf: "en", "it", "pt" or nothing (like the system:
+// Italian if the system is in Italian, Brazilian Portuguese if it is in
+// Portuguese for Brazil, English otherwise). Strings in the code are in
+// English; every other language is a Qt translation (i18n/*_<lang>.ts,
+// compiled into the executable). The default locale changes with the
+// language: dates, months and days follow the choice.
 //
 // Every app watches vela.conf: when the language changes, the translation is
 // reloaded and `changed` retranslates the interface (QQmlEngine::retranslate),
@@ -35,7 +36,7 @@ inline QString configPath()
     return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + QStringLiteral("/vela/vela.conf");
 }
 
-// The choice in vela.conf: "it", "en", or empty (like the system).
+// The choice in vela.conf: "en", "it", "pt", or empty (like the system).
 inline QString configured()
 {
     QFile file(configPath());
@@ -73,8 +74,8 @@ inline QString effective()
     return QStringLiteral("en");
 }
 
-// Loads translation `name` (the :/i18n/<name>_it.qm resource) and keeps it in
-// line with vela.conf. Call once, after creating the app.
+// Loads translation `name` (the :/i18n/<name>_<lang>.qm resource) and keeps
+// it in line with vela.conf. Call once, after creating the app.
 inline void install(const QString& name, std::function<void()> changed = {})
 {
     struct State {

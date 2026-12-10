@@ -8,10 +8,9 @@ startup, Caps Lock you can see, custom shortcuts, the Win key alone, and
 the terminal that Win+Enter opens. Windows is one reference among KDE
 Plasma, GNOME, macOS and COSMIC, never the rule.
 
-> **Status:** Accepted: designed with the maintainer on 21 November 2026;
-> KP1–KP11 implemented, merged in PR #311 on 22 November 2026, except
-> the KP3 flags, dropped in that review ([§5.3](#53-no-flags)).
-> **Checked:** 21 November 2026, `bc86a1e`.
+> **Status:** Implemented in [#311](https://github.com/vela-desktop/vela/pull/311)
+> (KP1–KP11 in [§13](#13-stages), except the KP3 flags dropped in review,
+> [§5.3](#53-no-flags)). **Checked:** 10 December 2026, `8cae03c`.
 >
 > **Remaining:** the real-session checks of [§15](#15-tests).
 

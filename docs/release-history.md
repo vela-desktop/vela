@@ -4,6 +4,110 @@ What each Beta series shipped and how it was validated. The
 [changelog](../CHANGELOG.md) lists every user-visible change by version, and the
 [roadmap](roadmap.md) covers what comes next.
 
+## 0.2
+
+### Personalization, productivity and architectural hardening
+
+Vela [0.2.0](https://github.com/vela-desktop/vela/releases/tag/v0.2.0)
+shipped on 1 December 2026 for Arch Linux, Fedora 44 and 45, and Ubuntu 26.10,
+beginning maintenance on `release/0.2` and moving `main` to `0.3.0`.
+It was the first Beta prepared and finished through the
+[release automation](release-automation.md) pipeline
+([#345](https://github.com/vela-desktop/vela/pull/345),
+[#346](https://github.com/vela-desktop/vela/pull/346),
+[#347](https://github.com/vela-desktop/vela/pull/347)).
+
+Key additions and changes in 0.2.0:
+
+- **Theme engine, personalization and system appearance:** declarative themes
+  and per-surface styles with live reload, one-click theme galleries with
+  previews and Undo (`Vela Official`, `Vela Floating`, `Window Glass`, and
+  `Vela Expressive` with a wallpaper-driven palette and matching lock screen),
+  custom hex accents, taskbar clock/notification count options, Start icon and
+  desktop icon toggles, and system font, icon theme and cursor settings shared
+  with KDE and Qt apps with or without Plasma. See
+  [#207](https://github.com/vela-desktop/vela/pull/207),
+  [#212](https://github.com/vela-desktop/vela/pull/212),
+  [#216](https://github.com/vela-desktop/vela/pull/216),
+  [#244](https://github.com/vela-desktop/vela/pull/244),
+  [#248](https://github.com/vela-desktop/vela/pull/248),
+  [#330](https://github.com/vela-desktop/vela/pull/330) (based on
+  [#312](https://github.com/vela-desktop/vela/pull/312) by
+  [@Madvith-d](https://github.com/Madvith-d)),
+  [#340](https://github.com/vela-desktop/vela/pull/340) and
+  [system appearance](system-appearance.md).
+- **Taskbar, Start menu and context menus:** taskbar placement on any screen
+  edge, per-desktop and per-display filters, keyboard-accessible previews,
+  attention indicators, app badges and progress, a per-icon tray drawer,
+  drag-to-pin/raise, and Super+1…9/Super+0 ([#299](https://github.com/vela-desktop/vela/pull/299),
+  [design](taskbar.md)); Start menu second pass with accent- and typo-forgiving
+  search across apps, Settings pages, open windows and calculations, an
+  alphabetical All apps list with hiding and "New" labels, drag-reordered pins,
+  Lock/Hibernate and folder shortcuts, and full keyboard access
+  ([#334](https://github.com/vela-desktop/vela/pull/334),
+  [design](start-menu.md)); flat Desktop and Files context menus with KDE
+  service menus and per-menu visibility toggles in Settings
+  ([#298](https://github.com/vela-desktop/vela/pull/298)).
+- **Keyboard, displays, notifications and reporting:** dedicated Keyboard
+  section in Settings listing every system layout in Vela's language with a
+  drawn preview and test field before adding, Caps Lock/Compose/modifier
+  options, startup Num Lock ([#214](https://github.com/vela-desktop/vela/issues/214)),
+  on-screen and lock-screen Caps Lock indicators, custom shortcuts with exact
+  layout-aware modifiers, and a default terminal setting
+  ([#311](https://github.com/vela-desktop/vela/pull/311),
+  [design](keyboard.md)); non-overlapping monitor layouts with unplug gap
+  closure ([#303](https://github.com/vela-desktop/vela/pull/303)), laptop lid
+  handling with external displays ([#302](https://github.com/vela-desktop/vela/pull/302)),
+  keyboard-opened panels appearing on the active display
+  ([#320](https://github.com/vela-desktop/vela/pull/320)), and uncut
+  pixel-aligned title text ([#316](https://github.com/vela-desktop/vela/pull/316));
+  PC and peripheral battery alerts ([#215](https://github.com/vela-desktop/vela/pull/215))
+  and accurate battery charge icons ([#332](https://github.com/vela-desktop/vela/pull/332));
+  screen-sharing indicator with optional automatic Do Not Disturb
+  ([#220](https://github.com/vela-desktop/vela/pull/220)) and right-click
+  notification dismissal ([#188](https://github.com/vela-desktop/vela/pull/188));
+  post-crash Vela Report notifications, new categories, optional backtraces and
+  GitHub issue text ([#335](https://github.com/vela-desktop/vela/pull/335),
+  [reporting](reporting.md), [post-crash notification](post-crash-notification.md)).
+- **Languages and virtual machines:** Brazilian Portuguese (`pt-BR`) across the
+  shell, Files, Settings, lock screen and polkit prompt, contributed by
+  [@arthurlozano](https://github.com/arthurlozano)
+  ([#317](https://github.com/vela-desktop/vela/pull/317)); experimental
+  [QEMU/KVM + virtio-gpu + Vulkan Venus](virtual-machines.md) guest support
+  ([#251](https://github.com/vela-desktop/vela/pull/251)), verified on one
+  Fedora 44 KDE guest.
+- **Architecture, security, packaging and CI:** official packages require an
+  x86-64-v3 CPU with a session preflight check
+  ([#245](https://github.com/vela-desktop/vela/pull/245)); `vela-shell` renders
+  Qt Quick with Vulkan ([#286](https://github.com/vela-desktop/vela/pull/286))
+  and holds less retained memory and VRAM, releasing hidden panels after 10 s
+  ([#285](https://github.com/vela-desktop/vela/pull/285),
+  [#322](https://github.com/vela-desktop/vela/pull/322),
+  [#329](https://github.com/vela-desktop/vela/pull/329),
+  [graphics memory](shell-graphics-memory.md)); stricter Snap sandbox
+  boundaries and full RELRO ([#342](https://github.com/vela-desktop/vela/pull/342)),
+  safe `app_id` icon handling ([#341](https://github.com/vela-desktop/vela/pull/341)),
+  notification markup/image hardening
+  ([#288](https://github.com/vela-desktop/vela/pull/288),
+  [#289](https://github.com/vela-desktop/vela/pull/289)), restricted system
+  prompts ([#290](https://github.com/vela-desktop/vela/pull/290)) and compositor
+  audit fixes ([#321](https://github.com/vela-desktop/vela/pull/321));
+  configurable update check intervals ([#190](https://github.com/vela-desktop/vela/pull/190)),
+  packaging recipe previews ([#247](https://github.com/vela-desktop/vela/pull/247)),
+  normal GitHub Beta releases ([#282](https://github.com/vela-desktop/vela/pull/282)),
+  and wlr/GTK portal dependencies in Fedora and Ubuntu packages
+  ([#310](https://github.com/vela-desktop/vela/pull/310),
+  [#313](https://github.com/vela-desktop/vela/pull/313)); release automation
+  ([#306](https://github.com/vela-desktop/vela/pull/306)–[#309](https://github.com/vela-desktop/vela/pull/309)),
+  native/Qt static-analysis lanes with finding ceilings
+  ([#327](https://github.com/vela-desktop/vela/pull/327), [lanes](ci-lanes.md)),
+  nightly Valgrind Memcheck ([#324](https://github.com/vela-desktop/vela/pull/324)),
+  parser fuzzing ([#294](https://github.com/vela-desktop/vela/pull/294)),
+  digest-pinned NVIDIA CI images ([#300](https://github.com/vela-desktop/vela/pull/300))
+  and experimental Intel ANV GPU CI ([#226](https://github.com/vela-desktop/vela/pull/226)).
+
+[All changes](https://github.com/vela-desktop/vela/compare/v0.1.2...v0.2.0)
+
 ## 0.1
 
 ### The first Beta
@@ -79,9 +183,11 @@ the backports.
 
 ### Moving to 0.2
 
-When 0.2.0 ships, maintenance and security updates move to 0.2.x and
-support for 0.1.x ends. The updater shipped in 0.1.0–0.1.2 discovers only
-GitHub prereleases. To reach 0.2.0 from those versions, follow the
+With [0.2.0](https://github.com/vela-desktop/vela/releases/tag/v0.2.0) shipped
+on 1 December 2026, maintenance and security updates moved to `0.2.x`
+(`release/0.2`) and support for `0.1.x` ended. The updater shipped in
+0.1.0–0.1.2 discovers only GitHub prereleases, so any remaining `0.1.x`
+installations reach `0.2.x` through the
 [one-time update instructions](release-channels.md#updating-older-beta-installations).
 See the [release branch policy](release-channels.md#release-branches) and
-the [roadmap](roadmap.md) for the next release.
+the [roadmap](roadmap.md) for what comes next.

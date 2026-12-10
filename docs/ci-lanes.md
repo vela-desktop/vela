@@ -1,6 +1,10 @@
 # CI lanes: native and Qt
 
-> **Status:** Accepted. **Checked:** 27 November 2026, `61f4dd73`.
+> **Status:** Implemented. **Checked:** 10 December 2026, `8cae03c`.
+>
+> **Remaining:** lowering the remaining Qt-lane Clazy and `qmllint`
+> [ceilings](#ceilings), and a Memcheck harness for the wrapper-launched
+> tests ([Stage 3](#stage-3-memcheck-per-lane)).
 
 ## Decision in one paragraph
 
