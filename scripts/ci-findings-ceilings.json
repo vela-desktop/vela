@@ -1,7 +1,7 @@
 {
   "qt": {
     "clazy": {
-      "detaching-temporary": 145,
+      "detaching-temporary": 143,
       "non-pod-global-static": 87,
       "range-loop-detach": 137
     },
@@ -14,7 +14,7 @@
       "incompatible-type": 1,
       "missing-property": 248,
       "property-override": 1,
-      "unqualified": 1940,
+      "unqualified": 1898,
       "unresolved-type": 1
     }
   }
