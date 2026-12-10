@@ -3,7 +3,7 @@
 
 # vela-lock: the lock screen (ext-session-lock-v1 + PAM).
 
-find_package(Qt6 6.5 REQUIRED COMPONENTS Gui GuiPrivate Svg)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Gui Svg)
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(LOCK_DEPS REQUIRED IMPORTED_TARGET wayland-client xkbcommon)
 pkg_get_variable(LOCK_WAYLAND_PROTOCOLS_DIR wayland-protocols pkgdatadir)
@@ -35,10 +35,10 @@ qt_add_resources(vela-lock "images"
     PREFIX "/vela"
     BASE ${PROJECT_SOURCE_DIR}
     FILES ${PROJECT_SOURCE_DIR}/images/vela_splash_169.svg)
-target_include_directories(vela-lock PRIVATE ${LOCK_GENERATED_DIR} ${PROJECT_SOURCE_DIR}/shell/src)
+target_include_directories(vela-lock PRIVATE ${LOCK_GENERATED_DIR} ${PROJECT_SOURCE_DIR}/common/src ${PROJECT_SOURCE_DIR}/shell/src)
 target_compile_options(vela-lock PRIVATE -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers)
 # The theme, the accent and its tonal roles (look.h).
-target_link_libraries(vela-lock PRIVATE vela-alloc Qt6::Gui Qt6::Svg PkgConfig::LOCK_DEPS ${PAM_LIBRARY} vela-app
+target_link_libraries(vela-lock PRIVATE vela-alloc Qt6::Gui Qt6::Svg PkgConfig::LOCK_DEPS ${PAM_LIBRARY}
     vela-color vela-theme-tokens)
 
 # Fast, display-independent pixel tests for the actual login blur implementation.
@@ -52,7 +52,7 @@ if(VELA_BUILD_TOOLS)
 
     # The lock's theme, accent and colors (look.h), on private settings.
     add_executable(vela-lock-look-tests tests/test_lock_look.cpp)
-    target_include_directories(vela-lock-look-tests PRIVATE ${PROJECT_SOURCE_DIR}/shell/src)
+    target_include_directories(vela-lock-look-tests PRIVATE ${PROJECT_SOURCE_DIR}/common/src)
     target_link_libraries(vela-lock-look-tests PRIVATE Qt6::Gui vela-color vela-theme-tokens)
     target_compile_options(vela-lock-look-tests PRIVATE -Wall -Wextra)
     add_test(NAME lock-look COMMAND vela-lock-look-tests)
@@ -60,7 +60,7 @@ if(VELA_BUILD_TOOLS)
 
     # The lock's drawing (drawing.h), painted offscreen and read back.
     add_executable(vela-lock-drawing-tests tests/test_lock_drawing.cpp)
-    target_include_directories(vela-lock-drawing-tests PRIVATE ${PROJECT_SOURCE_DIR}/shell/src)
+    target_include_directories(vela-lock-drawing-tests PRIVATE ${PROJECT_SOURCE_DIR}/common/src)
     target_link_libraries(vela-lock-drawing-tests PRIVATE Qt6::Gui vela-color vela-theme-tokens)
     target_compile_options(vela-lock-drawing-tests PRIVATE -Wall -Wextra)
     add_test(NAME lock-drawing COMMAND vela-lock-drawing-tests)
@@ -81,7 +81,7 @@ install(FILES vela-lock.pam DESTINATION /etc/pam.d RENAME vela-lock)
 
 # Italian translation: strings in the code are in English, Italian lives
 # in i18n/vela-lock_it.ts and ends up in the executable (:/i18n/vela-lock_it.qm, see
-# shell/src/language.h). After changing texts:
+# common/src/language.h). After changing texts:
 #   cmake --build build --target update_translations
 find_package(Qt6 6.7 REQUIRED COMPONENTS LinguistTools)
 qt_add_translations(TARGETS vela-lock SOURCE_TARGETS vela-lock

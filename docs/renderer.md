@@ -892,7 +892,7 @@ the window menu, a double click closes the window. The background is the Mica
 tint: the shell computes the bar's two colors (`mica <active> <inactive>`, §9.4)
 from the desktop wallpaper's average color, made safe for text and mixed with
 Windows 11's gray (more so when inactive), with the same formula Vela's apps use
-for their content (`shell/src/mica.h`), so bar and content meet without a seam.
+for their content (`common/src/mica.h`), so bar and content meet without a seam.
 The live blur behind the bar (§9.4, last point) is postponed: the solid tint is
 already close to Mica, which on Windows doesn't show the windows behind it.
 
@@ -985,7 +985,7 @@ so every window blends with the desktop without any settings:
 
 **Today** the tint is the wallpaper's average color, and the shell, which owns
 the theme, computes the bar's colors itself: `mica #active #inactive` in the
-apps' mode, with `micaFromTint()` (`shell/src/mica.h`), the function Settings
+apps' mode, with `micaFromTint()` (`common/src/mica.h`), the function Settings
 and Files use for their content. The compositor draws what it receives; without
 a shell the bar keeps Windows 11's grays. `theme <shell> <apps> <accent>` also
 brings the accent, which the snap preview uses (a rectangle with radius 8

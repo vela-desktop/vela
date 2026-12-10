@@ -776,7 +776,7 @@ client cycle through 600 app ids with `vela-pattern --cycle-app-ids`.
 | `command` | `vela_command_next_line`, `vela_command_parse_line` (`compositor/src/command_parse.c`) | IPC lines on the compositor command socket |
 | `icons` | `vela_icon_theme_dirs_read`, `vela_icon_theme_chain_build`, `vela_icon_png_size_acceptable` (`compositor/src/icon_theme.c`) | Icon theme `index.theme`, PNG `IHDR` headers, client `app_id`s |
 | `notifications` | `sanitizeNotificationBody`, `decodeNotificationImage` (`shell/src/notification_parse.cpp`) | D-Bus notification markup and raw `image-data` payloads |
-| `themefile` | `vela::themes::read`, `taskbarLayout`, `blurLook` (`shell/src/themefile.h`) | Theme and surface-style `.conf` files |
+| `themefile` | `vela::themes::read`, `taskbarLayout`, `blurLook` (`common/src/themefile.h`) | Theme and surface-style `.conf` files |
 | `calculator` | `Calculator::looksLikeCalculation`, `Calculator::evaluate` (`shell/src/calculator.cpp`) | Start search arithmetic and unit-conversion queries |
 
 Each target also checks properties, not only crashes. For example, a DDC

@@ -38,7 +38,7 @@ class Preferences : public QObject {
     Q_PROPERTY(QStringList systemWallpapers READ systemWallpapers CONSTANT)
     Q_PROPERTY(QString defaultWallpaper READ defaultWallpaper CONSTANT) // Vela's
     Q_PROPERTY(QColor accent READ accent WRITE setAccent NOTIFY accentChanged)
-    // Where the accent comes from (appearance/accentSource, shell/src/accentsource.h):
+    // Where the accent comes from (appearance/accentSource, common/src/accentsource.h):
     // "theme" (the theme decides: its own accent, the wallpaper's color or
     // the one chosen), "wallpaper" or "chosen".
     Q_PROPERTY(QString accentSource READ accentSource WRITE setAccentSource NOTIFY accentChanged)
@@ -143,7 +143,7 @@ class Preferences : public QObject {
     Q_PROPERTY(int screenOffMinutes READ screenOffMinutes WRITE setScreenOffMinutes NOTIFY idleChanged)
     Q_PROPERTY(bool lockOnIdle READ lockOnIdle WRITE setLockOnIdle NOTIFY idleChanged)
     // Vela's language (language= in vela.conf): "", "it" or "en". Empty: like
-    // the system. The apps apply it themselves (shell/src/language.h).
+    // the system. The apps apply it themselves (common/src/language.h).
     Q_PROPERTY(QString language READ language WRITE setLanguage NOTIFY languageChanged)
     // TEMPORARY until Vela Secrets: selected at the next graphical login.
     Q_PROPERTY(QString secretBackend READ secretBackend WRITE setSecretBackend NOTIFY secretBackendChanged)
@@ -152,7 +152,7 @@ class Preferences : public QObject {
     Q_PROPERTY(QString credentialStatus READ credentialStatus NOTIFY secretBackendChanged)
     Q_PROPERTY(QString activeSecretBackend READ activeSecretBackend CONSTANT)
     // theme= in vela.conf: a theme's file name without .conf (themes/,
-    // shell/src/themefile.h); "vela", Vela Official, when it names none.
+    // common/src/themefile.h); "vela", Vela Official, when it names none.
     Q_PROPERTY(QString visualTheme READ visualTheme WRITE setVisualTheme NOTIFY visualThemeChanged)
     // taskbar-style=, startmenu-style=, notifications-style= in vela.conf: each
     // surface's own style over the theme (themes/<surface>/), by surface

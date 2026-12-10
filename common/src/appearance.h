@@ -93,8 +93,8 @@ public:
     // { variant, margin, radius, floating, fit, edge, appsAtLeft }, the last
     // for the alignment given ("left" or "center"). Styles.qml draws with it,
     // Settings explains and previews with it.
-    Q_INVOKABLE QVariantMap taskbarLayout(const QVariantMap& tokens, bool light,
-        const QString& alignment = QString()) const;
+    Q_INVOKABLE QVariantMap taskbarLayout(
+        const QVariantMap& tokens, bool light, const QString& alignment = QString()) const;
 
     // Starts watching the files (after the first frame: startup stays fast).
     void watch();

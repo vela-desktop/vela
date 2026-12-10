@@ -177,7 +177,7 @@ std::string configuredLanguage()
     std::string line;
     std::string value;
     while (std::getline(file, line)) {
-        // "lingua=" is the old name (shell/src/language.h).
+        // "lingua=" is the old name (common/src/language.h).
         for (const std::string key : { "language=", "lingua=" }) {
             if (line.rfind(key, 0) == 0) {
                 value = line.substr(key.size());

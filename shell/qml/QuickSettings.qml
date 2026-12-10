@@ -154,11 +154,11 @@ Window {
     }
 
     // Back from a page: Alt+Left, the keyboard's Back key and the mouse's
-    // side button (common/navigationbuttons.cpp), like the arrow at the top.
-    Shortcut {
-        sequences: [StandardKey.Back]
-        enabled: root.page !== ""
-        onActivated: root.showPage("")
+    // side button (common/src/navigationbuttons.cpp), like the arrow at the top.
+    NavigationShortcuts {
+        backEnabled: root.page !== ""
+        forwardEnabled: false
+        onBack: root.showPage("")
     }
 
     onActiveChanged: {

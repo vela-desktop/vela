@@ -19,7 +19,8 @@ extern "C" {
 #include <QLockFile>
 #include <QSaveFile>
 #include <QWindow>
-#include <qpa/qplatformwindow_p.h>
+
+#include "waylandwindow.h"
 
 #include <linux/input-event-codes.h>
 #include <sys/mman.h>
@@ -581,8 +582,7 @@ void CustomShortcuts::startRecording(QWindow* window)
     stopRecording();
     bindManager();
     auto* wayland = qGuiApp->nativeInterface<QNativeInterface::QWaylandApplication>();
-    auto* native = window ? window->nativeInterface<QNativeInterface::Private::QWaylandWindow>() : nullptr;
-    wl_surface* surface = native ? native->surface() : nullptr;
+    wl_surface* surface = vela::wayland::surface(window);
     wl_seat* seat = wayland ? wayland->seat() : nullptr;
     if (seat && wayland->keyboard()) {
         // Qt exposes scan codes, but the active group and custom keymap come from the seat.
