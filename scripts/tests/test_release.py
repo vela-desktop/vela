@@ -136,6 +136,11 @@ class Fixture(unittest.TestCase):
         (self.work / "packaging/arch").mkdir(parents=True, exist_ok=True)
         (self.work / "packaging/arch/PKGBUILD.beta").write_text(
             "pkgname=vela\npkgver=${VELA_RELEASE_VERSION:-0.1.2}\npkgrel=1\n")
+        (self.work / "packaging/versions.conf").write_text(
+            f"VELA_VERSION={version}\n")
+        (self.work / "docs").mkdir(parents=True, exist_ok=True)
+        (self.work / "docs/roadmap.md").write_text(
+            "# Roadmap\n\nThe current Beta is [`v0.1.2`](https://github.com/vela-desktop/vela/releases/tag/v0.1.2).\n")
         (self.work / "change").write_text(message or version)
         self.git("add", ".")
         self.git("commit", "--quiet", "-m", message or version)
@@ -191,7 +196,37 @@ class Release(Fixture):
     def test_project_version_must_match(self):
         result = self.release("rehearse", "0.2.2")
         self.assertNotEqual(result.returncode, 0)
+        self.assertIn("VELA_VERSION=0.2.1", result.stderr)
+        self.assertEqual(self.remote_tags(), {})
+
+    def test_cmake_copy_must_match(self):
+        cmake = self.work / "CMakeLists.txt"
+        cmake.write_text(release.bump_project_version(cmake.read_text(), "0.2.0"))
+        self.git("commit", "--quiet", "-am", "drift the CMake copy")
+        self.git("push", "--quiet", "origin", "release/0.2")
+        result = self.release("rehearse", "0.2.1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("project(VERSION 0.2.0) in CMakeLists.txt", result.stderr)
+        self.assertEqual(self.remote_tags(), {})
+
+    def test_legacy_branch_reads_project_version(self):
+        self.git("rm", "--quiet", "packaging/versions.conf")
+        self.git("commit", "--quiet", "-m", "legacy branch layout")
+        self.git("push", "--quiet", "origin", "release/0.2")
+        result = self.release("rehearse", "0.2.2")
+        self.assertNotEqual(result.returncode, 0)
         self.assertIn("project(VERSION 0.2.1)", result.stderr)
+        result = self.release("rehearse", "0.2.1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_versions_conf_mismatch_blocks_rehearsal(self):
+        conf = self.work / "packaging/versions.conf"
+        conf.write_text("VELA_VERSION=0.2.0\n")
+        self.git("commit", "--quiet", "-am", "drift versions.conf")
+        self.git("push", "--quiet", "origin", "release/0.2")
+        result = self.release("rehearse", "0.2.1")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("VELA_VERSION=0.2.0", result.stderr)
         self.assertEqual(self.remote_tags(), {})
 
     def test_named_commit_must_be_on_the_release_branch(self):
@@ -324,8 +359,9 @@ class Prepare(Fixture):
         branch = self.git("ls-remote", "origin", "refs/heads/prepare/v0.2.2").split()[0]
         self.assertEqual(self.git("rev-parse", f"{branch}^"), self.patch)
         changed = self.git("diff", "--name-only", self.patch, branch).split()
-        self.assertEqual(sorted(changed), ["CHANGELOG.md", "CMakeLists.txt"])
+        self.assertEqual(sorted(changed), ["CHANGELOG.md", "CMakeLists.txt", "packaging/versions.conf"])
         self.assertIn("VERSION 0.2.2", self.git("show", f"{branch}:CMakeLists.txt"))
+        self.assertIn("VELA_VERSION=0.2.2", self.git("show", f"{branch}:packaging/versions.conf"))
         self.assertIn("## 0.2.2 — ", self.git("show", f"{branch}:CHANGELOG.md"))
         self.assertIn("Signed-off-by: Test", self.git("log", "-1", "--format=%B", branch))
         created = self.gh_calls("pr", "create")
@@ -374,6 +410,7 @@ class Prepare(Fixture):
         self.git("switch", "--quiet", "-c", "prepare-fixture")
         cmake = self.work / "CMakeLists.txt"
         cmake.write_text(release.bump_project_version(cmake.read_text(), "0.2.2"))
+        release.set_versions_conf_value(self.work, "VELA_VERSION", "0.2.2")
         changelog = self.work / "CHANGELOG.md"
         changelog.write_text(release.release_changelog(changelog.read_text(), "0.2.2", datetime.date(2020, 1, 1)))
         self.git("commit", "--quiet", "-sam", "prepare on an earlier day")
@@ -554,9 +591,12 @@ class Finish(Fixture):
         for base, head in (("release/0.2", "finish/v0.2.1-release-0.2"), ("main", "finish/v0.2.1-main")):
             with self.subTest(base=base):
                 commit = self.head(head)
-                self.assertEqual(self.git("diff", "--name-only", f"{commit}^", commit), "packaging/arch/PKGBUILD.beta")
+                self.assertEqual(sorted(self.git("diff", "--name-only", f"{commit}^", commit).split()),
+                                 ["docs/roadmap.md", "packaging/arch/PKGBUILD.beta"])
                 self.assertIn("pkgver=${VELA_RELEASE_VERSION:-0.2.1}",
                               self.git("show", f"{commit}:packaging/arch/PKGBUILD.beta"))
+                self.assertIn("The current Beta is [`v0.2.1`](https://github.com/vela-desktop/vela/releases/tag/v0.2.1).",
+                              self.git("show", f"{commit}:docs/roadmap.md"))
                 self.assertIn("Signed-off-by: Test", self.git("log", "-1", "--format=%B", commit))
                 pr = self.pr(head)
                 self.assertEqual(pr[pr.index("--base") + 1], base)
@@ -571,11 +611,17 @@ class Finish(Fixture):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(self.head("release/0.2"), self.main_commit)
         branch = self.head("finish/v0.2.0-release-0.2")
-        self.assertEqual(self.git("diff", "--name-only", self.main_commit, branch), "packaging/arch/PKGBUILD.beta")
+        self.assertEqual(sorted(self.git("diff", "--name-only", self.main_commit, branch).split()),
+                         ["docs/roadmap.md", "packaging/arch/PKGBUILD.beta"])
+        self.assertEqual(self.git("show", f"{branch}:packaging/versions.conf"), "VELA_VERSION=0.2.0")
         main = self.head("finish/v0.2.0-main")
         self.assertEqual(sorted(self.git("diff", "--name-only", self.main_commit, main).split()),
-                         ["CMakeLists.txt", "packaging/arch/PKGBUILD.beta"])
+                         ["CMakeLists.txt", "docs/roadmap.md", "packaging/arch/PKGBUILD.beta",
+                          "packaging/versions.conf"])
         self.assertIn("VERSION 0.3.0", self.git("show", f"{main}:CMakeLists.txt"))
+        self.assertEqual(self.git("show", f"{main}:packaging/versions.conf"), "VELA_VERSION=0.3.0")
+        self.assertIn("The current Beta is [`v0.2.0`](https://github.com/vela-desktop/vela/releases/tag/v0.2.0).",
+                      self.git("show", f"{main}:docs/roadmap.md"))
         pr = self.pr("finish/v0.2.0-main")
         self.assertIn("start 0.3.0", pr[pr.index("--title") + 1])
 
@@ -619,8 +665,9 @@ class Finish(Fixture):
         self.publish("0.2.2", self.patch)
         for base, fallback in (("release/0.2", "0.2.10"), ("main", "0.2.2")):
             self.git("switch", "--quiet", base)
-            path = self.work / release.PKGBUILD_BETA
-            path.write_text(path.read_text().replace("0.1.2", fallback))
+            for rel in (release.PKGBUILD_BETA, release.ROADMAP):
+                path = self.work / rel
+                path.write_text(path.read_text().replace("0.1.2", fallback))
             self.git("commit", "--quiet", "-am", "set existing fallback")
             self.git("push", "--quiet", "origin", base)
 
@@ -629,6 +676,19 @@ class Finish(Fixture):
         self.assertEqual(result.stdout.count("needs no change"), 2)
         self.assertEqual(self.gh_calls("pr", "create"), [])
         self.assertEqual(self.git("ls-remote", "origin", "refs/heads/finish/*"), "")
+
+    def test_finish_supports_legacy_branches_without_versions_conf(self):
+        self.git("switch", "--quiet", "release/0.2")
+        (self.work / release.VERSIONS_CONF).unlink()
+        (self.work / release.ROADMAP).unlink()
+        self.git("commit", "--quiet", "-am", "legacy branch layout")
+        legacy_patch = self.git("rev-parse", "HEAD")
+        self.git("push", "--quiet", "origin", "release/0.2")
+        self.publish("0.2.1", legacy_patch)
+        result = self.release("finish", "0.2.1")
+        self.assertEqual(result.returncode, 0, result.stderr)
+        commit = self.head("finish/v0.2.1-release-0.2")
+        self.assertEqual(self.git("diff", "--name-only", f"{commit}^", commit), "packaging/arch/PKGBUILD.beta")
 
     def test_only_a_published_release_with_its_manifests_is_finished(self):
         cases = {"not published": None, "draft": dict(isDraft=True),

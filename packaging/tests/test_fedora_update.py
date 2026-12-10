@@ -53,7 +53,7 @@ class FedoraUpdates(FedoraFixture):
             line.split(":", 1)[1].strip()
             for line in spec.splitlines() if line.startswith("Recommends:")
         }
-        for name in ("git", "curl", "util-linux", "rpm", "dnf5"):
+        for name in ("git", "curl", "sudo", "util-linux", "rpm", "dnf5"):
             self.assertIn(name, required)
         for name in ("rpm-build", "dnf5-plugins"):
             self.assertIn(name, recommended)
@@ -246,16 +246,47 @@ class FedoraUpdates(FedoraFixture):
         self.assertNotIn("debugsource", installed[0]["args"][-1])
         self.assertEqual(len(list((self.mirror.parent / "packages").glob("*.rpm"))), 1)
 
-    def test_project_version_controls_rpm_version(self):
-        import re
-        # The selected commit's version, not this checkout's.
-        version = re.search(r"(?m)^\s*VERSION\s+([0-9]+(?:\.[0-9]+)+)\s*$",
-                            (self.source / "CMakeLists.txt").read_text()).group(1)
+    def test_legacy_project_version_controls_rpm_version(self):
+        # A revision from before packaging/versions.conf: the selected
+        # commit's project(VERSION), not this checkout's.
         self.assertIn("Version:        %{vela_version}", self.spec.read_text())
         self.run_update("--build")
-        self.assertIn("vela_version " + version, self.calls("rpmbuild")[0]["args"])
+        self.assertIn("vela_version 0.1.0", self.calls("rpmbuild")[0]["args"])
+
+    def test_versions_conf_controls_rpm_version(self):
+        (self.source / "packaging/versions.conf").write_text(
+            "VELA_VERSION=0.4.0\n")
+        self.commit("versions.conf")
+        self.run_update("--build")
+        self.assertIn("vela_version 0.4.0", self.calls("rpmbuild")[0]["args"])
 
     def test_missing_commit_does_not_install(self):
         self.run_update("--commit", "0" * 40, status=1)
         self.assertEqual(self.calls("sudo"), [])
         self.assertEqual(self.calls("rpmbuild"), [])
+
+    def test_cpu_target_env_is_forwarded_to_rpmbuild(self):
+        self.env["VELA_CPU_TARGET"] = "znver5"
+        self.run_update("--build")
+        self.assertIn("vela_cpu_target znver5", self.calls("rpmbuild")[0]["args"])
+
+    def test_invalid_cpu_target_is_rejected(self):
+        for bad in ("-native", "x86-64-v3 --eval"):
+            with self.subTest(target=bad):
+                self.env["VELA_CPU_TARGET"] = bad
+                result = self.run_update("--build", status=1)
+                self.assertIn("invalid VELA_CPU_TARGET", result.stderr)
+                self.assertEqual(self.calls("rpmbuild"), [])
+
+    def test_empty_cpu_target_means_the_default(self):
+        # As the PKGBUILD's ${VELA_CPU_TARGET:-x86-64-v3}.
+        self.env["VELA_CPU_TARGET"] = ""
+        self.run_update("--build")
+        self.assertIn("vela_cpu_target x86-64-v3", self.calls("rpmbuild")[0]["args"])
+
+    def test_check_ignores_the_cpu_target(self):
+        import json
+        # A check builds nothing: a bad build setting must not fail it.
+        self.env["VELA_CPU_TARGET"] = "-native"
+        result = self.run_update("--check", "--json")
+        self.assertEqual(json.loads(result.stdout)["status"], "update-available")
