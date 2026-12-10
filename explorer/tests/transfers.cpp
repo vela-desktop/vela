@@ -903,6 +903,43 @@ private slots:
         }
     }
 
+    // Restore between two disks copies a folder back (QFile::rename copies
+    // only files): under the name it had, not the one that kept it apart in
+    // Trash/files.
+    void crossDeviceRestoreUsesOriginalName()
+    {
+        const auto device = [](const QString& p) {
+            struct stat st { };
+            return ::stat(QFile::encodeName(p).constData(), &st) == 0 ? st.st_dev : dev_t(-1);
+        };
+        QTemporaryDir xdg;
+        QTemporaryDir other(QStringLiteral("/dev/shm/vela-files-test-XXXXXX"));
+        if (!other.isValid() || device(xdg.path()) == device(other.path())) {
+            QSKIP("needs two filesystems (/dev/shm and the temporary folder)");
+        }
+        const QByteArray prevData = qgetenv("XDG_DATA_HOME");
+        qputenv("XDG_DATA_HOME", xdg.path().toUtf8());
+
+        const QString trashed = xdg.filePath(QStringLiteral("Trash/files/reports.2"));
+        write(trashed + QStringLiteral("/q4.txt"), "report");
+        const QString info = xdg.filePath(QStringLiteral("Trash/info/reports.2.trashinfo"));
+        const QString original = other.filePath(QStringLiteral("reports"));
+        write(info,
+            "[Trash Info]\nPath=" + QUrl::toPercentEncoding(original, "/") + "\nDeletionDate=2026-12-11T10:00:00\n");
+
+        m_ops->restoreFromTrash({ trashed });
+        QTRY_VERIFY(QFileInfo::exists(original) && m_ops->activeJobCount() == 0);
+        QCOMPARE(read(original + QStringLiteral("/q4.txt")), QByteArray("report"));
+        QVERIFY(!QFileInfo::exists(other.filePath(QStringLiteral("reports.2"))));
+        QTRY_VERIFY(!QFileInfo::exists(trashed) && !QFileInfo::exists(info));
+
+        if (prevData.isEmpty()) {
+            qunsetenv("XDG_DATA_HOME");
+        } else {
+            qputenv("XDG_DATA_HOME", prevData);
+        }
+    }
+
     void linksSubfoldersAndResolve()
     {
         const QString dir = path("browse");
