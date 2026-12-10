@@ -53,7 +53,8 @@ if(VELA_BUILD_COMPOSITOR)
             ../compositor/src/path_security.c
             ../compositor/src/security_policy.c
             ../compositor/src/util.c
-            ../common/alloc/alloc.c)
+            ../common/alloc/alloc.c
+            ../common/caller/sandbox.c)
         target_include_directories(vela-fuzz-native-parsers PUBLIC ${CMAKE_CURRENT_SOURCE_DIR} ../compositor/src ../common)
         target_compile_definitions(vela-fuzz-native-parsers PUBLIC _GNU_SOURCE)
         target_compile_options(vela-fuzz-native-parsers PRIVATE ${fuzz_compile_options})

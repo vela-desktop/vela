@@ -350,11 +350,14 @@ Errors are `org.vela.Updates.Error.*`: `NotAllowed`, `Busy`, `InvalidArgs`,
 `NoTerminal`, `Failed`.
 
 **Who may call:** reading needs the same user. Methods also need a caller
-that is not sandboxed (Flatpak, Snap): a sandboxed app must not be able to
-open a terminal that asks for the user's password. Any unsandboxed process
-of the user can already run `vela-update` itself, so no more is checked.
-The caller check is the one of `vela-bluetooth` (docs/bluetooth.md §7.3),
-moved to a small shared library.
+that is not sandboxed (a Flatpak, or a strict or devmode Snap): a sandboxed
+app must not be able to open a terminal that asks for the user's password.
+Classic snaps aren't sandboxed, so they and the programs they start, such
+as a shell in the terminal of a classic-snap editor, may call. Any
+unsandboxed process of the user can already run `vela-update` itself, so no
+more is checked. The caller check is the one of `vela-bluetooth`
+(docs/bluetooth.md §7.3), moved to a small shared library; the sandbox
+detection is the compositor's (docs/security-model.md).
 
 ## 8. `common/updates`
 
