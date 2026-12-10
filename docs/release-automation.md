@@ -64,6 +64,17 @@ what a hotfix is for; what has to shrink is the work around it.
   unmodified, against the real release right after it is published (§5).
 - **Version numbers stay `v0.<minor>.<patch>`.** A hotfix is a patch
   release.
+- **One file holds the versions.** `packaging/versions.conf` sets
+  `VELA_VERSION` (the branch's version), `VELA_LATEST_BETA` (the latest
+  published Beta) and `VELA_BETA_MAJOR` (the `0` of `v0.<minor>.<patch>`).
+  The packages, the updaters, the update daemon, these scripts and CI read
+  it; packages install it next to `vela-update-beta`, which with
+  `verify-attestation.py` accepts only tags of its own series. The copies
+  that cannot read a file are kept equal by `release.py` and
+  `packaging/tests/test_consistency.py`: `project(VERSION ...)`, which
+  updaters from before the file parse (CMake stops when it differs), the
+  `PKGBUILD.beta` fallback, the roadmap's current Beta, the GitHub Actions
+  tag filters and the Fedora spec's `vela-git` bound.
 
 ## 4. The rehearsal tag
 
@@ -74,7 +85,7 @@ matching `refs/tags/v0.*` itself, so the two tags cannot take different
 paths through the jobs:
 
 - the Arch, Fedora and Ubuntu packages are built as the `vela` Beta
-  package, with the version checked against `project(VERSION ...)`;
+  package, with the version checked against `VELA_VERSION`;
 - the clean-install and channel-replacement smoke tests are the Beta ones;
 - the packages are attested and `publish-beta` verifies the attestations
   against the rehearsal tag and commit.
@@ -84,7 +95,7 @@ titled "Rehearsal of Vela 0.2.1 Beta", with the same packages and
 manifests. A draft:
 
 - is never seen by the updater, which skips drafts and accepts only tags
-  matching `v0.x.y` (`rehearsal/v0.2.1` does not);
+  matching `v0.x.y`, its `VELA_BETA_MAJOR` (`rehearsal/v0.2.1` does not);
 - is not immutable, so it can be deleted with its tag and the rehearsal
   run again;
 - is reached only by maintainers, who can download and inspect its
@@ -100,9 +111,9 @@ it.
 `scripts/release.py rehearse 0.2.1` checks the candidate and pushes the
 tag; `scripts/release.py clean 0.2.1` deletes the draft and the tag. The
 candidate is the tip of `origin/release/0.2`, or `origin/main` for a
-`.0` release, unless `--commit` names another; its `project(VERSION ...)`
-must be the version being rehearsed, and the real `v0.2.1` tag must not
-exist yet.
+`.0` release, unless `--commit` names another; its `VELA_VERSION` and
+`project(VERSION ...)` must be the version being rehearsed, and the real
+`v0.2.1` tag must not exist yet.
 
 ## 5. Upgrade tests
 
@@ -151,7 +162,7 @@ four commands; between them, everything runs by itself:
 
 | Command | What it does | Refuses when |
 |---|---|---|
-| `prepare 0.2.1` | From a temporary worktree of the branch tip, commits (signed off) `project(VERSION 0.2.1)` and a `## 0.2.1 — <date>` CHANGELOG section holding the "Unreleased" entries, pushes `prepare/v0.2.1` and opens the pull request against the branch. A `.0` only gets the CHANGELOG section: `main` is already at that version. | `v0.2.1` exists; the branch is already at or past 0.2.1; nothing is under "Unreleased"; the section exists |
+| `prepare 0.2.1` | From a temporary worktree of the branch tip, commits (signed off) `VELA_VERSION=0.2.1`, its `project(VERSION 0.2.1)` copy and a `## 0.2.1 — <date>` CHANGELOG section holding the "Unreleased" entries, pushes `prepare/v0.2.1` and opens the pull request against the branch. A `.0` only gets the CHANGELOG section: `main` is already at that version. | `v0.2.1` exists; the branch is already at or past 0.2.1; nothing is under "Unreleased"; the section exists |
 | `rehearse 0.2.1` | §4, then starts `gpu-amd.yml` and `gpu-nvidia.yml` on the rehearsal tag (`--no-gpu` to skip them). | as in §4 |
 | `status 0.2.1` | Prints each check for the rehearsed commit, and exits 0 only when all pass: still on the branch with the right version and no `v0.2.1`; the `build.yml` run of the rehearsal tag succeeded on it; the draft exists; a full AMD and a full NVIDIA suite succeeded on it. | — |
 | `tag 0.2.1` | Runs `status`, asks you to type `v0.2.1`, creates the tag with `git tag -s` on the rehearsed commit, checks its signature with `git verify-tag`, pushes it and deletes the rehearsal. | any check fails; a different answer; a tag whose signature fails verification; a local `v0.2.1` on another commit |
@@ -182,10 +193,12 @@ before tagging. Editing a published release's text later
 
 **`release.py finish 0.2.1`**, once `v0.2.1` is published with its four
 manifests, opens a pull request on `release/0.2` and one on `main` that
-move the `PKGBUILD.beta` fallback (what manual builds fetch without
-`VELA_RELEASE_VERSION`) to the new tag when the fallback is older. After a `.0` it first creates
+move `VELA_LATEST_BETA`, the `PKGBUILD.beta` fallback (what manual builds
+fetch without `VELA_RELEASE_VERSION`) and the roadmap's current Beta to the
+new tag when they are older; a release branch from before
+`packaging/versions.conf` only gets the fallback. After a `.0` it first creates
 `release/0.<minor>` from the tag, and the `main` pull request also moves
-`project(VERSION)` to the next minor version. If the release branch rules
+`VELA_VERSION` and `project(VERSION)` to the next minor version. If the release branch rules
 refuse the push, it says so; create the branch from the tag on GitHub and
 run it again. A retry reuses a previously pushed head that contains the
 intended change and reports its pull request if it is already open.
@@ -218,7 +231,12 @@ patch release whose branch does not exist.
   one unchanged and reject changed manifests, and a malformed rehearsal tag
   is refused.
 - `packaging/tests/test_ci_workflows.py` checks that both tags start the
-  pipeline and that no job matches `refs/tags/v0.*` on its own.
+  pipeline, that a tag outside the tagged tree's `VELA_BETA_MAJOR` stops it,
+  and that no job matches `refs/tags/v0.*` on its own.
+- `packaging/tests/test_consistency.py` checks that every reader takes the
+  versions from `packaging/versions.conf` without spelling the series
+  itself, that the copies listed in §3 match it, and that every package
+  installs it next to `vela-update-beta`.
 - `scripts/tests/test_ci_beta_upgrade.py` checks the choice of the
   previous Beta (numeric order; drafts, rehearsals and other tags skipped;
   a missing manifest), the supported systems, the candidate package names,

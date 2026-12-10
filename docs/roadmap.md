@@ -4,7 +4,7 @@
 
 The current Beta is [`v0.2.0`](https://github.com/vela-desktop/vela/releases/tag/v0.2.0).
 The [0.1 release history](release-history.md#01) covers the first Beta and its
-maintenance releases. Most 0.2 features are already available on Experimental.
+maintenance releases.
 The targets for 0.3–0.6 are provisional. See [hardware coverage](hardware.md)
 for the GPU and driver combinations tested so far.
 

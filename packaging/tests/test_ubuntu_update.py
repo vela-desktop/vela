@@ -262,7 +262,7 @@ class UbuntuUpdates(UbuntuFixture):
         self.assertIn("-DVELA_CPU_TARGET=znver5", configure[0]["args"])
 
     def test_invalid_cpu_target_is_rejected(self):
-        for bad in ("", "-native", "x86-64-v3;true"):
+        for bad in ("-native", "x86-64-v3;true"):
             with self.subTest(target=bad):
                 self.env["VELA_CPU_TARGET"] = bad
                 result = self.run_update("--build", status=1)

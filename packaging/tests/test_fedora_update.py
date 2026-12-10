@@ -271,9 +271,22 @@ class FedoraUpdates(FedoraFixture):
         self.assertIn("vela_cpu_target znver5", self.calls("rpmbuild")[0]["args"])
 
     def test_invalid_cpu_target_is_rejected(self):
-        for bad in ("", "-native", "x86-64-v3 --eval"):
+        for bad in ("-native", "x86-64-v3 --eval"):
             with self.subTest(target=bad):
                 self.env["VELA_CPU_TARGET"] = bad
                 result = self.run_update("--build", status=1)
                 self.assertIn("invalid VELA_CPU_TARGET", result.stderr)
                 self.assertEqual(self.calls("rpmbuild"), [])
+
+    def test_empty_cpu_target_means_the_default(self):
+        # As the PKGBUILD's ${VELA_CPU_TARGET:-x86-64-v3}.
+        self.env["VELA_CPU_TARGET"] = ""
+        self.run_update("--build")
+        self.assertIn("vela_cpu_target x86-64-v3", self.calls("rpmbuild")[0]["args"])
+
+    def test_check_ignores_the_cpu_target(self):
+        import json
+        # A check builds nothing: a bad build setting must not fail it.
+        self.env["VELA_CPU_TARGET"] = "-native"
+        result = self.run_update("--check", "--json")
+        self.assertEqual(json.loads(result.stdout)["status"], "update-available")

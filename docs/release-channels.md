@@ -19,7 +19,8 @@ Drafts and tags outside that format are ignored.
 ## Maintainer release process
 
 1. Prepare: `scripts/release.py prepare 0.x.y` opens the pull request
-   that sets `project(VERSION 0.x.y)` on the release branch (`main` for a
+   that sets `VELA_VERSION=0.x.y` in `packaging/versions.conf` (and its
+   `project(VERSION)` copy) on the release branch (`main` for a
    `.0`, whose version is already set) and moves the CHANGELOG's
    "Unreleased" entries under `0.x.y`. Review and merge it.
 2. Rehearse: `scripts/release.py rehearse 0.x.y` pushes
@@ -92,13 +93,14 @@ required checks, and CI runs on pushes to either.
   release branch, because `main` has changed that code, goes straight to
   it.
 - **A patch release** (`v0.<minor>.<patch>`) is tagged on the release
-  branch, after a pull request there sets `project(VERSION ...)` to that
+  branch, after a pull request there sets `VELA_VERSION` to that
   version. The rehearsal and the GPU suites run on that commit.
 - **A minor release** (`v0.<minor>.0`) is tagged on `main`; its
   `release/0.<minor>` branch is then created from the tag, and `main`
-  moves to the next minor version (`release.py finish` does both). The
-  fallback version in `packaging/arch/PKGBUILD.beta`, used by manual
-  builds, stays on the latest published tag.
+  moves to the next minor version (`release.py finish` does both).
+  `VELA_LATEST_BETA` and the fallback version in
+  `packaging/arch/PKGBUILD.beta`, used by manual builds, stay on the latest
+  published tag.
 
 Only the latest published Beta series is supported. Publishing a new minor
 Beta ends support for the previous series, including patch releases,
@@ -112,10 +114,10 @@ sees prereleases, so 0.1.x installations reach `v0.2.0` through the
 ## Updater behavior
 
 Install **Cosign** before installing Beta: it verifies GitHub-hosted Sigstore
-attestations for the exact package, release tag and commit. Arch Beta packages
-declare Cosign as a runtime dependency; on Fedora and Ubuntu, install a trusted
-Cosign executable separately before starting the updater. `curl`, Git and
-Python 3 are also required and are native package dependencies.
+attestations for the exact package, release tag and commit. Arch and Ubuntu
+Beta packages declare Cosign as a runtime dependency; on Fedora, install a
+trusted Cosign executable separately before starting the updater. `curl`, Git
+and Python 3 are also required and are native package dependencies.
 
 Use `vela-update --channel beta --check --json` for versioned machine-readable
 Beta status and `vela-update --channel beta` to install the signed native
@@ -156,7 +158,7 @@ scripts/release.py rehearse 0.x.y   # --commit <sha> for another commit on the b
 ```
 
 The candidate is the tip of `release/0.<minor>`, or of `main` for a `.0`
-release. The script refuses unless its `project(VERSION ...)` is `0.x.y`
+release. The script refuses unless its `VELA_VERSION` is `0.x.y`
 and `v0.x.y` does not exist yet, then pushes `rehearsal/v0.x.y`. That tag
 runs every Beta job of `build.yml`, and `publish-beta` creates a **draft**
 release with the same packages and manifests. The updater ignores drafts

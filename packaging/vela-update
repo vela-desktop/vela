@@ -268,6 +268,16 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
 
+# The CPU baseline a local build targets, as the PKGBUILD reads it (unset or
+# empty: x86-64-v3). Checked before anything is fetched; a check builds nothing.
+cpu_target="${VELA_CPU_TARGET:-x86-64-v3}"
+if [ "$check" = 0 ]; then
+    case "$cpu_target" in
+    -* | *[!A-Za-z0-9._+-]*)
+        fail build-failed "invalid VELA_CPU_TARGET value: $cpu_target" ;;
+    esac
+fi
+
 # Select the native package manager. RPM/DNF presence alone is insufficient:
 # Fedora's RPM must not be installed on unrelated DNF-based distributions.
 if [ -r /etc/os-release ]; then
@@ -1107,11 +1117,6 @@ fi
 
 # Build exactly the selected commit with the distribution's native tooling.
 phase building
-cpu_target="${VELA_CPU_TARGET-x86-64-v3}"
-case "$cpu_target" in
-"" | -* | *[!A-Za-z0-9._+-]*)
-    fail build-failed "invalid VELA_CPU_TARGET value: $cpu_target" ;;
-esac
 WORK=$(mktemp -d "$CACHE/build.XXXXXXXX")
 if [ "$backend" = arch ]; then
     if ! git -C "$MIRROR" show "$latestFull:packaging/arch/PKGBUILD" > "$WORK/PKGBUILD"; then
