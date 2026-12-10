@@ -41,12 +41,11 @@ qt6-wayland-dev
 qt6-tools-dev
 qt6-tools-dev-tools
 qt6-l10n-tools
+qt6-multimedia-dev
 liblayershellqtinterface-dev
 libpipewire-0.3-dev
 libwireplumber-0.5-dev
 dpkg-dev
 file
 python3
-python3-numpy
-python3-pil
 dbus

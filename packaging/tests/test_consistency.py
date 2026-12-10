@@ -4,8 +4,11 @@
 
 """Facts the updater states in more than one place must agree."""
 
+import os
 from pathlib import Path
 import re
+import subprocess
+import tempfile
 import unittest
 
 
@@ -49,11 +52,55 @@ class RepositoryIdentity(unittest.TestCase):
                          r"(?m)^URL:\s+" + re.escape(self.https) + "$")
 
 
+def parse_versions_conf():
+    values = {}
+    for line in read("packaging/versions.conf").splitlines():
+        stripped = line.split("#", 1)[0].strip()
+        if not stripped:
+            continue
+        key, sep, value = stripped.partition("=")
+        if not sep or key in values:
+            raise AssertionError(f"invalid or duplicate line in packaging/versions.conf: {line!r}")
+        values[key] = value
+    return values
+
+
+def deb_package_fields():
+    cmake = read("CMakeLists.txt")
+    fields = {}
+    for kind in ("DEPENDS", "RECOMMENDS"):
+        match = re.search(rf'set\(CPACK_DEBIAN_PACKAGE_{kind}\s+"([^"]+)"\)', cmake)
+        if not match:
+            raise AssertionError(f"CPack {kind} metadata not found")
+        fields[kind] = {name.strip() for name in match.group(1).split(",")}
+    return fields
+
+
+def fedora_spec_field(name):
+    return {
+        line.split(":", 1)[1].strip()
+        for line in read("packaging/fedora/vela.spec").splitlines()
+        if line.startswith(f"{name}:")
+    }
+
+
+def arch_array(path, name):
+    match = re.search(rf"(?ms)^{name}=\((.*?)\n\)", read(path))
+    if not match:
+        match = re.search(rf"(?m)^{name}=\(([^\n)]*)\)", read(path))
+    if not match:
+        raise AssertionError(f"{name}=(...) not found in {path}")
+    return re.findall(r"'([^']+)'", match.group(1))
+
+
 class UbuntuBuildDepends(unittest.TestCase):
-    def test_workflow_installs_the_listed_packages(self):
+    def listed_packages(self):
         listed = [line.split("#", 1)[0].strip()
                   for line in read("packaging/ubuntu/build-depends").splitlines()]
-        listed = [name for name in listed if name]
+        return [name for name in listed if name]
+
+    def test_workflow_installs_the_listed_packages(self):
+        listed = self.listed_packages()
         self.assertEqual(len(listed), len(set(listed)), "duplicate package")
         for name in listed:
             self.assertRegex(name, r"^[a-z0-9][a-z0-9.+-]+$")
@@ -69,6 +116,18 @@ class UbuntuBuildDepends(unittest.TestCase):
         installed = [name for name in installed if name not in ci_only]
         self.assertEqual(sorted(installed), sorted(listed))
 
+    def test_updater_fallback_matches_build_depends(self):
+        update = read("packaging/vela-update")
+        match = re.search(r'build_depends="([^"]+)"', update)
+        self.assertIsNotNone(match, "vela-update fallback build_depends not found")
+        fallback = match.group(1).split()
+        self.assertEqual(sorted(fallback), sorted(self.listed_packages()))
+
+    def test_build_depends_omits_gpu_test_only_python_packages(self):
+        listed = set(self.listed_packages())
+        for package in ("python3-numpy", "python3-pil"):
+            self.assertNotIn(package, listed)
+
 
 class PortalRuntimeDependencies(unittest.TestCase):
     """The selected screen capture portal must not be a weak dependency."""
@@ -79,15 +138,157 @@ class PortalRuntimeDependencies(unittest.TestCase):
         self.assertNotRegex(spec, r"(?m)^Recommends:\s+xdg-desktop-portal-wlr$")
 
     def test_ubuntu_wlr_is_a_hard_dependency(self):
-        cmake = read("CMakeLists.txt")
-        fields = {}
-        for kind in ("DEPENDS", "RECOMMENDS"):
-            match = re.search(
-                rf'set\(CPACK_DEBIAN_PACKAGE_{kind}\s+"([^"]+)"\)', cmake)
-            self.assertIsNotNone(match, f"CPack {kind} metadata not found")
-            fields[kind] = {name.strip() for name in match.group(1).split(",")}
+        fields = deb_package_fields()
         self.assertIn("xdg-desktop-portal-wlr", fields["DEPENDS"])
         self.assertNotIn("xdg-desktop-portal-wlr", fields["RECOMMENDS"])
+
+
+class CrossDistroPackagingParity(unittest.TestCase):
+    """Runtime dependencies, optional features and build flags agree across distros."""
+
+    def test_updater_runtime_tools_are_required_everywhere(self):
+        core = {"git", "curl", "sudo", "util-linux"}
+        for path in ("packaging/arch/PKGBUILD", "packaging/arch/PKGBUILD.beta"):
+            self.assertTrue(core <= set(arch_array(path, "depends")), path)
+        self.assertTrue(core <= fedora_spec_field("Requires"))
+        self.assertTrue(core <= deb_package_fields()["DEPENDS"])
+
+    def test_cosign_policy_matches_distribution_archives(self):
+        # Arch and Ubuntu ship cosign in their repositories: Beta packages require it.
+        self.assertIn("cosign", arch_array("packaging/arch/PKGBUILD.beta", "depends"))
+        self.assertNotIn("cosign", arch_array("packaging/arch/PKGBUILD", "depends"))
+        self.assertTrue(any(entry.startswith("cosign:") for entry in arch_array("packaging/arch/PKGBUILD", "optdepends")))
+        cmake = read("CMakeLists.txt")
+        self.assertRegex(
+            cmake,
+            r'if\(VELA_PACKAGE_CHANNEL STREQUAL "beta"\)\s+'
+            r'string\(APPEND CPACK_DEBIAN_PACKAGE_DEPENDS ", cosign"\)\s+endif\(\)',
+        )
+        self.assertNotIn("cosign", deb_package_fields()["DEPENDS"])
+        # Fedora does not ship cosign in official repositories (docs/installation.md).
+        self.assertNotIn("cosign", fedora_spec_field("Requires"))
+        self.assertNotIn("cosign", fedora_spec_field("Recommends"))
+
+    def test_ubuntu_deb_omits_test_only_python_packages(self):
+        fields = deb_package_fields()
+        for package in ("python3-numpy", "python3-pil"):
+            self.assertNotIn(package, fields["DEPENDS"])
+            self.assertNotIn(package, fields["RECOMMENDS"])
+
+    def test_qt_multimedia_preview_parity(self):
+        for path in ("packaging/arch/PKGBUILD", "packaging/arch/PKGBUILD.beta"):
+            self.assertIn("qt6-multimedia", arch_array(path, "makedepends"), path)
+            self.assertTrue(any(entry.startswith("qt6-multimedia:") for entry in arch_array(path, "optdepends")), path)
+        self.assertIn("qt6-qtmultimedia-devel", fedora_spec_field("BuildRequires"))
+        self.assertIn("qt6-qtmultimedia", fedora_spec_field("Recommends"))
+        ubuntu_build = {
+            line.split("#", 1)[0].strip()
+            for line in read("packaging/ubuntu/build-depends").splitlines()
+            if line.split("#", 1)[0].strip()
+        }
+        self.assertIn("qt6-multimedia-dev", ubuntu_build)
+        self.assertIn("qml6-module-qtmultimedia", deb_package_fields()["RECOMMENDS"])
+
+    def test_cpu_target_parity(self):
+        for path in ("packaging/arch/PKGBUILD", "packaging/arch/PKGBUILD.beta"):
+            self.assertIn('-DVELA_CPU_TARGET="${VELA_CPU_TARGET:-x86-64-v3}"', read(path), path)
+        spec = read("packaging/fedora/vela.spec")
+        self.assertIn("%{!?vela_cpu_target:%global vela_cpu_target x86-64-v3}", spec)
+        self.assertIn("-DVELA_CPU_TARGET=%{vela_cpu_target}", spec)
+        update = read("packaging/vela-update")
+        self.assertIn('--define "vela_cpu_target $cpu_target"', update)
+        self.assertIn('-DVELA_CPU_TARGET="$4"', update)
+
+    def test_deb_packaging_defaults_install_libexec_before_gnuinstalldirs(self):
+        cmake = read("CMakeLists.txt")
+        gnu_pos = cmake.index("include(GNUInstallDirs)")
+        libexec_default = cmake.index('set(CMAKE_INSTALL_LIBEXECDIR "libexec/vela"')
+        self.assertLess(libexec_default, gnu_pos)
+        # vela-update and vela-update-beta slice the recipe from option(VELA_PACKAGE_DEB ...).
+        opt_pos = cmake.index('option(VELA_PACKAGE_DEB ')
+        self.assertGreater(opt_pos, gnu_pos)
+
+
+class VersionSingleSourceOfTruth(unittest.TestCase):
+    """versions.conf holds only this branch's version; the published Beta and
+    the Beta series are release state and channel policy, kept apart."""
+
+    def setUp(self):
+        self.versions = parse_versions_conf()
+        self.assertEqual(set(self.versions), {"VELA_VERSION"})
+        self.assertRegex(self.versions["VELA_VERSION"], r"^[0-9]+\.[0-9]+\.[0-9]+$")
+        # The latest published Beta: what manual PKGBUILD.beta builds fetch.
+        match = re.search(r"(?m)^pkgver=\$\{VELA_RELEASE_VERSION:-([0-9]+\.[0-9]+\.[0-9]+)\}$",
+                          read("packaging/arch/PKGBUILD.beta"))
+        self.assertIsNotNone(match)
+        self.published_beta = match.group(1)
+
+    def test_cmake_project_version_copy_matches_ssot(self):
+        # The literal copy updaters from before versions.conf parse with sed.
+        cmake = read("CMakeLists.txt")
+        match = re.search(r"(?m)^\s*VERSION\s+([0-9]+\.[0-9]+\.[0-9]+)\s*$", cmake)
+        self.assertIsNotNone(match)
+        self.assertEqual(match.group(1), self.versions["VELA_VERSION"])
+        self.assertIn("include(cmake/VelaVersions.cmake)", cmake)
+
+    def test_experimental_version_readers_use_versions_conf(self):
+        # Package versions come from VELA_VERSION, never from CMakeLists.txt
+        # (vela-update keeps that only for revisions without versions.conf).
+        reader = "s/^VELA_VERSION=\\([0-9][0-9.]*\\)$/\\1/p"
+        self.assertIn(reader + "' packaging/versions.conf", read("packaging/arch/PKGBUILD"))
+        self.assertNotIn("CMakeLists.txt", read("packaging/arch/PKGBUILD"))
+        build_yml = read(".github/workflows/build.yml")
+        self.assertEqual(build_yml.count(reader + "' packaging/versions.conf"), 2)
+        self.assertNotRegex(build_yml, r"sed[^\n]*VERSION[^\n]*CMakeLists\.txt")
+        update = read("packaging/vela-update")
+        self.assertIn('"$latestFull:packaging/versions.conf"', update)
+        self.assertEqual(update.count("version=$(projectVersion)"), 1)
+
+    def test_pkgbuild_pkgver_reads_versions_conf(self):
+        with tempfile.TemporaryDirectory() as directory:
+            clone = Path(directory) / "vela"
+            (clone / "packaging").mkdir(parents=True)
+            (clone / "packaging/versions.conf").write_text(
+                "# comment\nVELA_VERSION=4.5.6\n")
+            (clone / "CMakeLists.txt").write_text("project(vela\n    VERSION 0.0.1\n)\n")
+            env = {"PATH": os.environ["PATH"], "HOME": directory,
+                   "GIT_CONFIG_GLOBAL": "/dev/null", "GIT_CONFIG_NOSYSTEM": "1"}
+            for args in (["init", "--quiet"], ["add", "."],
+                         ["-c", "user.name=Test", "-c", "user.email=test@example.invalid",
+                          "commit", "--quiet", "-m", "fixture"]):
+                subprocess.run(["git", *args], cwd=clone, env=env, check=True)
+            result = subprocess.run(
+                ["bash", "-c", 'source "$1"; cd "$2"; pkgver', "bash",
+                 str(ROOT / "packaging/arch/PKGBUILD"), directory],
+                env=env, capture_output=True, text=True, check=True)
+            self.assertRegex(result.stdout, r"^4\.5\.6\.r1\.g[0-9a-f]{7}$")
+
+    def test_roadmap_names_the_published_beta(self):
+        beta = self.published_beta
+        roadmap = read("docs/roadmap.md")
+        expected = f"The current Beta is [`v{beta}`](https://github.com/vela-desktop/vela/releases/tag/v{beta})."
+        self.assertIn(expected, roadmap)
+
+    def test_beta_series_major_agrees_across_updater_release_and_ci(self):
+        # The series is channel policy, spelled out where it is enforced;
+        # every copy names the series of the published Beta.
+        m = self.published_beta.split(".")[0]
+        next_major = str(int(m) + 1)
+        update_beta = read("packaging/vela-update-beta")
+        self.assertIn(f"--tag=v{m}.*)", update_beta)
+        self.assertIn(f'r"v{m}\\.[0-9]+\\.[0-9]+"', update_beta)
+        self.assertIn(f'r"v{m}\\.[0-9]+\\.[0-9]+"', read("packaging/verify-attestation.py"))
+        self.assertIn(f'strncmp(t, "v{m}.", {len(m) + 2})', read("updates/src/report.c"))
+        self.assertIn(f'r"{m}\\.(\\d+)\\.(\\d+)"', read("scripts/release.py"))
+        self.assertIn(f'r"{m}\\.\\d+\\.\\d+"', read("scripts/release-notes.py"))
+        ci_upgrade = read("scripts/ci-beta-upgrade.py")
+        self.assertIn(f'r"v({m}\\.\\d+\\.\\d+)"', ci_upgrade)
+        self.assertIn(f'r"{m}\\.\\d+\\.\\d+"', ci_upgrade)
+        build_yml = read(".github/workflows/build.yml")
+        self.assertIn(f"tags: ['v{m}.*', 'rehearsal/v{m}.*']", build_yml)
+        self.assertIn(f"^v{m}\\.[0-9]+\\.[0-9]+$", build_yml)
+        self.assertIn(f"{m}.*.*)", read(".github/workflows/beta-update-check.yml"))
+        self.assertIn(f"Obsoletes:      vela-git < {next_major}.0.0", read("packaging/fedora/vela.spec"))
 
 
 if __name__ == "__main__":

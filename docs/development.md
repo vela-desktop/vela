@@ -66,7 +66,7 @@ sudo apt install --no-install-recommends \
     libpolkit-gobject-1-dev zlib1g-dev libgtest-dev libsystemd-dev \
     qt6-base-dev qt6-base-private-dev qt6-declarative-dev \
     qt6-svg-dev qt6-wayland-dev qt6-tools-dev qt6-tools-dev-tools \
-    qt6-l10n-tools liblayershellqtinterface-dev \
+    qt6-l10n-tools qt6-multimedia-dev liblayershellqtinterface-dev \
     libpipewire-0.3-dev libwireplumber-0.5-dev \
     dpkg-dev file python3 python3-numpy python3-pil dbus
 cmake -S . -B build -G Ninja \
@@ -97,7 +97,7 @@ sudo zypper install cmake ninja gcc-c++ wlroots-devel wayland-protocols-devel \
 ```
 </details>
 
-Optional: `qt6-multimedia` (Fedora: `qt6-qtmultimedia-devel`) plays videos and sounds in File Explorer's quick preview (Space); without it they show as an icon.
+Optional: `qt6-multimedia` (Fedora: `qt6-qtmultimedia-devel`, Ubuntu: `qt6-multimedia-dev`) plays videos and sounds in File Explorer's quick preview (Space); without it they show as an icon.
 
 ## Build commands
 

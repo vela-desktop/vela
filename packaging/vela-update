@@ -268,6 +268,16 @@ trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
 
+# The CPU baseline a local build targets, as the PKGBUILD reads it (unset or
+# empty: x86-64-v3). Checked before anything is fetched; a check builds nothing.
+cpu_target="${VELA_CPU_TARGET:-x86-64-v3}"
+if [ "$check" = 0 ]; then
+    case "$cpu_target" in
+    -* | *[!A-Za-z0-9._+-]*)
+        fail build-failed "invalid VELA_CPU_TARGET value: $cpu_target" ;;
+    esac
+fi
+
 # Select the native package manager. RPM/DNF presence alone is insufficient:
 # Fedora's RPM must not be installed on unrelated DNF-based distributions.
 if [ -r /etc/os-release ]; then
@@ -751,10 +761,17 @@ if [ "$backend" = fedora ] && [ -n "$installed_version" ]; then
     esac
 fi
 
-# The project version at the selected commit, as its package will have it.
+# The project version at the selected commit, as its package will have it:
+# VELA_VERSION in packaging/versions.conf, or the project(VERSION) line of
+# CMakeLists.txt in revisions from before that file.
 projectVersion() {
-    git -C "$MIRROR" show "$latestFull:CMakeLists.txt" 2>/dev/null |
-        sed -n 's/^[[:space:]]*VERSION[[:space:]]\([0-9][0-9.]*\).*/\1/p' | head -n 1
+    if git -C "$MIRROR" cat-file -e "$latestFull:packaging/versions.conf" 2>/dev/null; then
+        git -C "$MIRROR" show "$latestFull:packaging/versions.conf" |
+            sed -n 's/^VELA_VERSION=\([0-9][0-9.]*\)$/\1/p' | head -n 1
+    else
+        git -C "$MIRROR" show "$latestFull:CMakeLists.txt" 2>/dev/null |
+            sed -n 's/^[[:space:]]*VERSION[[:space:]]\([0-9][0-9.]*\).*/\1/p' | head -n 1
+    fi
 }
 # check_done STATUS: reports this check's outcome (§5.1).
 check_done() {
@@ -1122,15 +1139,14 @@ elif [ "$backend" = ubuntu ]; then
     else
         build_depends="ca-certificates git build-essential cmake ninja-build pkgconf
             libwlroots-0.20-dev libwayland-dev wayland-protocols libxkbcommon-dev
-            libpixman-1-dev libinput-dev libgbm-dev libdrm-dev libvulkan-dev glslc
-            libfreetype-dev libharfbuzz-dev libfontconfig-dev libcairo2-dev
-            librsvg2-dev libpam0g-dev libpolkit-agent-1-dev libpolkit-gobject-1-dev
-            zlib1g-dev libgtest-dev libsystemd-dev qt6-base-dev
-            qt6-base-private-dev qt6-declarative-dev qt6-svg-dev qt6-wayland-dev
-            qt6-tools-dev qt6-tools-dev-tools qt6-l10n-tools
-            liblayershellqtinterface-dev libpipewire-0.3-dev
-            libwireplumber-0.5-dev dpkg-dev file python3 python3-numpy
-            python3-pil dbus"
+            libxkbregistry-dev libpixman-1-dev libinput-dev libgbm-dev libdrm-dev
+            libvulkan-dev glslc libfreetype-dev libharfbuzz-dev libfontconfig-dev
+            libcairo2-dev librsvg2-dev libpam0g-dev libpolkit-agent-1-dev
+            libpolkit-gobject-1-dev zlib1g-dev libgtest-dev libsystemd-dev
+            qt6-base-dev qt6-base-private-dev qt6-declarative-dev qt6-svg-dev
+            qt6-wayland-dev qt6-tools-dev qt6-tools-dev-tools qt6-l10n-tools
+            qt6-multimedia-dev liblayershellqtinterface-dev libpipewire-0.3-dev
+            libwireplumber-0.5-dev dpkg-dev file python3 dbus"
     fi
     # Debian package names only: the list reaches sudo apt-get as arguments.
     for dependency in $build_depends; do
@@ -1166,8 +1182,7 @@ else
     if ! git -C "$MIRROR" show "$latestFull:packaging/fedora/vela.spec" > "$WORK/SPECS/vela.spec"; then
         fail build-failed "this revision has no Fedora RPM spec ($latestFull)."
     fi
-    version=$(git -C "$MIRROR" show "$latestFull:CMakeLists.txt" |
-        sed -n 's/^[[:space:]]*VERSION[[:space:]]\([0-9][0-9.]*\).*/\1/p' | head -n 1)
+    version=$(projectVersion)
     if ! printf '%s\n' "$version" | grep -Eq '^[0-9]+(\.[0-9]+)+$'; then
         fail build-failed "invalid or missing project version in selected revision."
     fi
@@ -1217,21 +1232,23 @@ elif [ "$backend" = ubuntu ]; then
     # A commit-stamped Debian version makes --check and rollback meaningful.
     ubuntu_jobs="${jobs:-2}"
     if [ -t 0 ]; then
-        sh -c 'cmake -S "$1/source" -B "$1/build" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_LIBEXECDIR=libexec/vela -DVELA_BUILD_TOOLS=OFF -DVELA_PACKAGE_DEB=ON -DVELA_PACKAGE_COMMIT="$2" && cmake --build "$1/build" --parallel "$3" && cpack --config "$1/build/CPackConfig.cmake" -G DEB -B "$1/packages"' sh "$WORK" "$latest" "$ubuntu_jobs" <&0 9>&- &
+        sh -c 'cmake -S "$1/source" -B "$1/build" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_LIBEXECDIR=libexec/vela -DVELA_CPU_TARGET="$4" -DVELA_BUILD_TOOLS=OFF -DVELA_PACKAGE_DEB=ON -DVELA_PACKAGE_COMMIT="$2" && cmake --build "$1/build" --parallel "$3" && cpack --config "$1/build/CPackConfig.cmake" -G DEB -B "$1/packages"' sh "$WORK" "$latest" "$ubuntu_jobs" "$cpu_target" <&0 9>&- &
         build_isolated=0
     else
-        setsid --wait sh -c 'cmake -S "$1/source" -B "$1/build" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_LIBEXECDIR=libexec/vela -DVELA_BUILD_TOOLS=OFF -DVELA_PACKAGE_DEB=ON -DVELA_PACKAGE_COMMIT="$2" && cmake --build "$1/build" --parallel "$3" && cpack --config "$1/build/CPackConfig.cmake" -G DEB -B "$1/packages"' sh "$WORK" "$latest" "$ubuntu_jobs" <&0 9>&- &
+        setsid --wait sh -c 'cmake -S "$1/source" -B "$1/build" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_LIBEXECDIR=libexec/vela -DVELA_CPU_TARGET="$4" -DVELA_BUILD_TOOLS=OFF -DVELA_PACKAGE_DEB=ON -DVELA_PACKAGE_COMMIT="$2" && cmake --build "$1/build" --parallel "$3" && cpack --config "$1/build/CPackConfig.cmake" -G DEB -B "$1/packages"' sh "$WORK" "$latest" "$ubuntu_jobs" "$cpu_target" <&0 9>&- &
         build_isolated=1
     fi
 elif [ -t 0 ]; then
     rpmbuild -bb "$WORK/SPECS/vela.spec" \
         --define "_topdir $WORK" --define "vela_version $version" --define "vela_commit $latestFull" \
-        --define "vela_short $latest" --define "vela_count $count" <&0 9>&- &
+        --define "vela_short $latest" --define "vela_count $count" \
+        --define "vela_cpu_target $cpu_target" <&0 9>&- &
     build_isolated=0
 else
     setsid --wait rpmbuild -bb "$WORK/SPECS/vela.spec" \
         --define "_topdir $WORK" --define "vela_version $version" --define "vela_commit $latestFull" \
-        --define "vela_short $latest" --define "vela_count $count" <&0 9>&- &
+        --define "vela_short $latest" --define "vela_count $count" \
+        --define "vela_cpu_target $cpu_target" <&0 9>&- &
     build_isolated=1
 fi
 makepkg_pid=$!

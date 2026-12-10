@@ -13,6 +13,7 @@
 %{!?vela_commit:%global vela_commit unknown}
 %{!?vela_short:%global vela_short 0000000}
 %{!?vela_count:%global vela_count 0}
+%{!?vela_cpu_target:%global vela_cpu_target x86-64-v3}
 
 %if "%{?vela_channel}" == "beta"
 Name:           vela
@@ -76,6 +77,7 @@ Requires:       wlroots >= 0.20
 # Tools required by the installed vela-update command even without a build.
 Requires:       git
 Requires:       curl
+Requires:       sudo
 Requires:       util-linux
 # Settings > Updates runs vela-update in the user's terminal (docs/updates.md
 # §6.3): xdg-terminal-exec picks it, Konsole when there is none.
@@ -129,6 +131,7 @@ Vulkan renderer, Qt Quick shell, file manager, settings, and lock screen.
     %{?vela_ccache:-DCMAKE_C_COMPILER_LAUNCHER=ccache} \
     %{?vela_ccache:-DCMAKE_CXX_COMPILER_LAUNCHER=ccache} \
     -DPython3_EXECUTABLE=%{__python3} \
+    -DVELA_CPU_TARGET=%{vela_cpu_target} \
     -DCMAKE_INSTALL_LIBEXECDIR=libexec/vela \
     -DVELA_BUILD_TOOLS=OFF \
     -DVELA_PACKAGE_COMMIT=%{vela_commit}
