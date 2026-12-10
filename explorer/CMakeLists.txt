@@ -186,6 +186,8 @@ install(FILES vela-files.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applicatio
 find_package(Qt6 6.7 REQUIRED COMPONENTS LinguistTools)
 qt_add_translations(TARGETS vela-files SOURCE_TARGETS vela-files vela-files-core vela-controls
     TS_FILES i18n/vela-files_it.ts i18n/vela-files_pt.ts
+    # English needs a file only for the plural forms of "%n item(s)".
+    PLURALS_TS_FILE i18n/vela-files_en.ts
     RESOURCE_PREFIX /i18n
     LUPDATE_TARGET vela-files_lupdate
     LRELEASE_TARGET vela-files_lrelease

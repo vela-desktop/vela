@@ -102,11 +102,11 @@ inline void install(const QString& name, std::function<void()> changed = {})
             : lang == QLatin1String("pt")                         ? QLocale(QLocale::Portuguese, QLocale::Brazil)
                                                                   : QLocale(QLocale::Italian, territory);
         QLocale::setDefault(defaultLocale);
-        if (lang != QLatin1String("en")) {
-            state->translator = new QTranslator(QCoreApplication::instance());
-            if (state->translator->load(QStringLiteral(":/i18n/%1_%2.qm").arg(state->name, lang))) {
-                QCoreApplication::installTranslator(state->translator);
-            }
+        // English too: an app may ship name_en.qm with only the plural forms
+        // of its "%n item(s)" texts (qt_add_translations' PLURALS_TS_FILE).
+        state->translator = new QTranslator(QCoreApplication::instance());
+        if (state->translator->load(QStringLiteral(":/i18n/%1_%2.qm").arg(state->name, lang))) {
+            QCoreApplication::installTranslator(state->translator);
         }
         if (!first && state->changed) {
             state->changed();
