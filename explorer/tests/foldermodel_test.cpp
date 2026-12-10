@@ -285,6 +285,59 @@ private slots:
         QCOMPARE(model.selectedPaths(), QStringList { folder.filePath(QStringLiteral("b.txt")) });
     }
 
+    // More than 32 arrivals in a few runs are inserted, not reset: the views
+    // keep their delegates and scroll position. Only a scattered batch resets.
+    void largeMergeInsertsRunsWithoutReset()
+    {
+        QTemporaryDir folder;
+        writeFile(folder.filePath(QStringLiteral("m.txt")), "1");
+        writeFile(folder.filePath(QStringLiteral("n.txt")), "1");
+
+        FolderModel model;
+        model.setPath(folder.path());
+        QTRY_VERIFY(!model.loading() && model.count() == 2);
+        model.select(1); // n.txt
+        model.setCurrentIndex(1);
+
+        for (int i = 0; i < 20; ++i) {
+            writeFile(folder.filePath(QStringLiteral("a%1.txt").arg(i, 2, 10, QLatin1Char('0'))), "1");
+            writeFile(folder.filePath(QStringLiteral("z%1.txt").arg(i, 2, 10, QLatin1Char('0'))), "1");
+        }
+        QSignalSpy resets(&model, &QAbstractItemModel::modelReset);
+        QSignalSpy inserts(&model, &QAbstractItemModel::rowsInserted);
+        model.reload();
+        QTRY_VERIFY(!model.loading() && model.count() == 42);
+        QCOMPARE(resets.count(), 0);
+        QCOMPARE(inserts.count(), 2);
+        const QStringList names = namesIn(model);
+        QCOMPARE(names.at(19), QStringLiteral("a19.txt"));
+        QCOMPARE(names.at(20), QStringLiteral("m.txt"));
+        QCOMPARE(names.at(21), QStringLiteral("n.txt"));
+        QCOMPARE(names.at(22), QStringLiteral("z00.txt"));
+        QCOMPARE(model.selectedPaths(), QStringList { folder.filePath(QStringLiteral("n.txt")) });
+        QCOMPARE(model.currentIndex(), 21);
+
+        // Every new file between two old ones: too many runs, one reset.
+        QTemporaryDir scattered;
+        for (int i = 0; i < 140; i += 2) {
+            writeFile(scattered.filePath(QStringLiteral("f%1.txt").arg(i, 3, 10, QLatin1Char('0'))), "1");
+        }
+        FolderModel many;
+        many.setPath(scattered.path());
+        QTRY_VERIFY(!many.loading() && many.count() == 70);
+        for (int i = 1; i < 140; i += 2) {
+            writeFile(scattered.filePath(QStringLiteral("f%1.txt").arg(i, 3, 10, QLatin1Char('0'))), "1");
+        }
+        QSignalSpy manyResets(&many, &QAbstractItemModel::modelReset);
+        many.reload();
+        QTRY_VERIFY(!many.loading() && many.count() == 140);
+        QCOMPARE(manyResets.count(), 1);
+        const QStringList all = namesIn(many);
+        for (int i = 0; i < 140; ++i) {
+            QCOMPARE(all.at(i), QStringLiteral("f%1.txt").arg(i, 3, 10, QLatin1Char('0')));
+        }
+    }
+
     void trashOriginalLocationPreloadedByWorker()
     {
         QTemporaryDir xdg;

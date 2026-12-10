@@ -426,35 +426,101 @@ void FolderModel::insertBatch(QList<Entry> entries)
 
 void FolderModel::mergeSortedBatch(QList<Entry> shown)
 {
-    const QStringList selectedList = selectedPaths();
-    const QSet<QString> selectedSet(selectedList.cbegin(), selectedList.cend());
-    const QString current = m_current >= 0 && m_current < m_items.size() ? m_items.at(m_current).path : QString();
     auto cmp = [this](const Entry& a, const Entry& b) { return lessThan(a, b); };
     std::sort(shown.begin(), shown.end(), cmp);
-    QList<Entry> merged;
-    merged.reserve(m_items.size() + shown.size());
-    std::merge(std::make_move_iterator(m_items.begin()), std::make_move_iterator(m_items.end()),
-        std::make_move_iterator(shown.begin()), std::make_move_iterator(shown.end()), std::back_inserter(merged), cmp);
-    beginResetModel();
-    m_items = std::move(merged);
-    m_selected.clear();
-    m_current = -1;
-    for (int row = 0; row < m_items.size(); ++row) {
-        const QString& path = m_items.at(row).path;
-        if (selectedSet.contains(path)) {
-            m_selected.insert(row);
-        }
-        if (path == current) {
-            m_current = row;
+
+    // New entries that land between the same two rows form one run: a run is
+    // one insertion, so the views keep their delegates (thumbnails, an open
+    // rename field) and their scroll position.
+    struct Run {
+        qsizetype at; // the row it goes before, in the current list
+        qsizetype from; // its first entry in `shown`
+        qsizetype count;
+    };
+    QList<Run> runs;
+    auto searchFrom = m_items.cbegin();
+    for (qsizetype i = 0; i < shown.size(); ++i) {
+        searchFrom = std::upper_bound(searchFrom, m_items.cend(), shown.at(i), cmp);
+        const qsizetype at = searchFrom - m_items.cbegin();
+        if (!runs.isEmpty() && runs.last().at == at) {
+            ++runs.last().count;
+        } else {
+            runs.append({ at, i, 1 });
         }
     }
-    endResetModel();
+
+    // Too scattered (a huge folder arriving in readdir order): one reset is
+    // cheaper than shifting the rows once per run.
+    constexpr qsizetype maxRuns = 64;
+    if (runs.size() > maxRuns) {
+        const QStringList selectedList = selectedPaths();
+        const QSet<QString> selectedSet(selectedList.cbegin(), selectedList.cend());
+        const QString current = m_current >= 0 && m_current < m_items.size() ? m_items.at(m_current).path : QString();
+        QList<Entry> merged;
+        merged.reserve(m_items.size() + shown.size());
+        std::merge(std::make_move_iterator(m_items.begin()), std::make_move_iterator(m_items.end()),
+            std::make_move_iterator(shown.begin()), std::make_move_iterator(shown.end()), std::back_inserter(merged),
+            cmp);
+        beginResetModel();
+        m_items = std::move(merged);
+        m_selected.clear();
+        m_current = -1;
+        for (int row = 0; row < m_items.size(); ++row) {
+            const QString& path = m_items.at(row).path;
+            if (selectedSet.contains(path)) {
+                m_selected.insert(row);
+            }
+            if (path == current) {
+                m_current = row;
+            }
+        }
+        endResetModel();
+        emit countChanged();
+        ++m_selectionVersion;
+        emit selectionChanged();
+        emit currentIndexChanged();
+        for (int row = 0; row < m_items.size() && !m_pendingSelect.isEmpty(); ++row) {
+            checkPending(row);
+        }
+        return;
+    }
+
+    // From the last run back: the rows before a run keep their index.
+    const int oldCurrent = m_current;
+    for (qsizetype r = runs.size() - 1; r >= 0; --r) {
+        const Run& run = runs.at(r);
+        const int first = int(run.at);
+        const int last = int(run.at + run.count - 1);
+        beginInsertRows({}, first, last);
+        m_items.insert(run.at, run.count, Entry {});
+        for (qsizetype k = 0; k < run.count; ++k) {
+            m_items[run.at + k] = std::move(shown[run.from + k]);
+        }
+        QSet<int> shifted;
+        for (int row : std::as_const(m_selected)) {
+            shifted.insert(row >= first ? row + int(run.count) : row);
+        }
+        m_selected = std::move(shifted);
+        if (m_current >= first) {
+            m_current += int(run.count);
+        }
+        endInsertRows();
+    }
     emit countChanged();
-    ++m_selectionVersion;
-    emit selectionChanged();
-    emit currentIndexChanged();
-    for (int row = 0; row < m_items.size() && !m_pendingSelect.isEmpty(); ++row) {
-        checkPending(row);
+    if (m_current != oldCurrent) {
+        emit currentIndexChanged();
+    }
+    if (!m_selected.isEmpty()) {
+        ++m_selectionVersion;
+        emit selectionChanged();
+    }
+    // Final rows: each run is shifted down by the runs before it.
+    qsizetype shift = 0;
+    for (const Run& run : std::as_const(runs)) {
+        for (qsizetype k = 0; k < run.count && !m_pendingSelect.isEmpty(); ++k) {
+            checkPending(int(run.at + shift + k));
+        }
+        shift += run.count;
     }
 }
 
