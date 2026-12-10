@@ -402,6 +402,9 @@ FileOps::FileOps(AppModel* apps, QObject* parent)
     , m_previewGeneration(std::make_shared<std::atomic<quint64>>(0))
 {
     m_transferPool.setMaxThreadCount(4);
+    // Recycle Bin, Restore and Undo are renames: one at a time, in the order
+    // asked, and never queued behind long copies.
+    m_metadataPool.setMaxThreadCount(1);
     m_quickPool.setMaxThreadCount(2);
     connect(QGuiApplication::clipboard(), &QClipboard::dataChanged, this, &FileOps::clipboardChanged);
     QDBusConnection bus = QDBusConnection::sessionBus();
@@ -421,6 +424,7 @@ FileOps::~FileOps()
         job->cancelled = true;
     }
     m_quickPool.clear();
+    m_metadataPool.clear();
     m_transferPool.clear();
 }
 
@@ -1295,7 +1299,9 @@ void FileOps::trash(const QStringList& paths)
             },
             Qt::QueuedConnection);
     };
-    m_transferPool.start([self, job, paths, post] {
+    // Ctrl+Z pressed before this ends waits for its step (undo()).
+    ++m_pendingUndoSteps;
+    m_metadataPool.start([self, job, paths, post] {
         UndoStep step;
         step.label = QCoreApplication::translate("Files", "Delete");
         const qint64 total = paths.size();
@@ -1337,6 +1343,7 @@ void FileOps::trash(const QStringList& paths)
                 if (!step.trashed.isEmpty()) {
                     self->pushUndo(step);
                 }
+                self->undoStepSettled();
                 if (ok) {
                     QTimer::singleShot(1500, self, [self, id] {
                         if (self) {
@@ -1450,7 +1457,7 @@ void FileOps::restoreFromTrash(const QStringList& paths)
     }
     const QString trashBase = trashDir();
     QPointer<FileOps> self(this);
-    m_transferPool.start([self, paths, trashBase] {
+    m_metadataPool.start([self, paths, trashBase] {
         QList<Transfer> crossDevice;
         QStringList failures;
         for (const QString& path : paths) {
@@ -1667,15 +1674,31 @@ QString FileOps::undoText() const
     return m_undo.isEmpty() ? QString() : m_undo.last().label;
 }
 
+void FileOps::undoStepSettled()
+{
+    if (--m_pendingUndoSteps > 0) {
+        return;
+    }
+    for (int n = std::exchange(m_deferredUndos, 0); n > 0; --n) {
+        undo();
+    }
+}
+
 void FileOps::undo()
 {
+    if (m_pendingUndoSteps > 0) {
+        // A deletion still running: Ctrl+Z is meant for it, not for the
+        // step before.
+        ++m_deferredUndos;
+        return;
+    }
     if (m_undo.isEmpty()) {
         return;
     }
     const UndoStep step = m_undo.takeLast();
     emit undoChanged();
     QPointer<FileOps> self(this);
-    m_transferPool.start([self, step] {
+    m_metadataPool.start([self, step] {
         QList<Transfer> crossDevice;
         int failedCount = 0;
         for (const auto& [current, original] : step.moves) {

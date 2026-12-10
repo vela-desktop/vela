@@ -940,6 +940,31 @@ private slots:
         }
     }
 
+    // Ctrl+Z right after Delete undoes the deletion, even while it still runs,
+    // not the step recorded before it.
+    void undoRightAfterTrashUndoesTheTrash()
+    {
+        QTemporaryDir xdg;
+        const QByteArray prevData = qgetenv("XDG_DATA_HOME");
+        qputenv("XDG_DATA_HOME", xdg.path().toUtf8());
+
+        write(path("ordered/a.txt"), "a");
+        QCOMPARE(m_ops->rename(path("ordered/a.txt"), QStringLiteral("b.txt")), QStringLiteral("b.txt"));
+        m_ops->trash({ path("ordered/b.txt") });
+        m_ops->undo(); // at once: the trash job has not reported its step yet
+        QTRY_VERIFY(QFileInfo::exists(path("ordered/b.txt")) && m_ops->activeJobCount() == 0);
+        QTest::qWait(100);
+        QVERIFY(QFileInfo::exists(path("ordered/b.txt")));
+        QVERIFY(!QFileInfo::exists(path("ordered/a.txt")));
+        QCOMPARE(m_ops->undoText(), QStringLiteral("Rename"));
+
+        if (prevData.isEmpty()) {
+            qunsetenv("XDG_DATA_HOME");
+        } else {
+            qputenv("XDG_DATA_HOME", prevData);
+        }
+    }
+
     void linksSubfoldersAndResolve()
     {
         const QString dir = path("browse");
