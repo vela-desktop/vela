@@ -169,6 +169,7 @@ private:
     void startTransfer(const Transfer& transfer, const QString& policy);
     void requestTransfer(const Transfer& transfer);
     void promptNextConflict();
+    void undoStepSettled();
     void dropInternal(const QStringList& urls, const QString& directory, int action, bool fromDesktop);
     void sendShellFileDialog(const QByteArray& action, const QStringList& paths);
     // bsdtar in a worker with cancellation: `output` (already claimed) is
@@ -189,6 +190,9 @@ private:
     bool m_awaitingConflict = false;
     std::function<bool(const QStringList&, const QString&)> m_ejectGuard;
     QThreadPool m_transferPool;
+    QThreadPool m_metadataPool;
+    int m_pendingUndoSteps = 0; // Recycle Bin moves whose Undo step is not recorded yet
+    int m_deferredUndos = 0; // Ctrl+Z pressed meanwhile
     QThreadPool m_quickPool;
     std::shared_ptr<std::atomic<quint64>> m_previewGeneration;
 };
