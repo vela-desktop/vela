@@ -97,6 +97,7 @@ set(FILES_QML_FILES
     qml/ScrollBar.qml
     qml/PreviewPane.qml
     qml/QuickPeek.qml
+    qml/viewkeys.js
     ${PEEK_PDF_QML}
     ${PEEK_MEDIA_QML}
     ${PROJECT_SOURCE_DIR}/shell/qml/MenuPanel.qml
