@@ -381,7 +381,7 @@ private slots:
         QVERIFY(prefs.clock24());
     }
 
-    // appearance/accentSource (shell/src/accentsource.h): the theme decides
+    // appearance/accentSource (common/src/accentsource.h): the theme decides
     // until the user chooses; only the three names are written, and a value
     // another program wrote is reread.
     void accentSource()

@@ -389,7 +389,7 @@ static bool same_color(const struct wlr_render_color *a, const struct wlr_render
 }
 
 // mica #active #inactive: the title bars' colors, computed by the shell
-// (shell/src/mica.h, micaFromTint) in the apps' mode.
+// (common/src/mica.h, micaFromTint) in the apps' mode.
 static void mica(struct vela_server *server, const struct vela_mica_args *args)
 {
     const struct wlr_render_color active = to_wlr_color(args->active);

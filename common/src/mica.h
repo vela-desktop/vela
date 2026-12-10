@@ -18,7 +18,8 @@
 
 inline QString wallpaperTintCachePath()
 {
-    return QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation) + QStringLiteral("/vela/wallpaper-tint");
+    return QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation)
+        + QStringLiteral("/vela/wallpaper-tint");
 }
 
 inline void saveWallpaperTint(const QColor& tint)
@@ -54,7 +55,8 @@ inline QColor cachedWallpaperTint()
 // grayscale one), the chosen accent stays.
 inline QString wallpaperColorCachePath()
 {
-    return QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation) + QStringLiteral("/vela/wallpaper-color");
+    return QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation)
+        + QStringLiteral("/vela/wallpaper-color");
 }
 
 inline void saveWallpaperColor(const QColor& color)
