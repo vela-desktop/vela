@@ -561,8 +561,8 @@ real-session checks at the end use the listed apps and physical displays.
 - **Functional, headless** (`functional-shell-taskbar`): Super+N on a pinned app,
   a running one and one with several windows; Super+Shift+N; a drag from
   Files over a button to the window; an app dragged from Start to the bar;
-  a fake LauncherEntry sender; an X11 client asking for attention; the
-  reserved space and a maximized window with the bar on each edge.
+  the reserved space and a maximized window with the bar on each edge. An
+  X11 client asking for attention is in `functional-x11-native`.
 - **By hand, in a real session**: Telegram, Discord, Thunderbird, Steam and
   Firefox badges (§10.1); a chat app asking for attention over a
   fullscreen game; two displays.
