@@ -24,15 +24,21 @@ enum vela_sandbox {
 // An AppArmor label that snap-confine gives a strict or devmode Snap.
 bool vela_snap_apparmor_label(const char *label);
 
-// What a process's root (an O_PATH descriptor of /proc/PID/root) and its
-// AppArmor label (NULL: none) say about its sandbox: /.flatpak-info, a Snap
-// label, or a base snap as a root other than `host`, the inspecting
-// process's own (the compositor's or the daemon's, not the inspected one's).
-// Classic snaps aren't sandboxed and count as NONE.
-enum vela_sandbox vela_root_sandbox(int root, int host, const char *label);
+// A /proc/PID/cgroup that puts the process in a snap's systemd scope:
+// strict, devmode and classic snaps alike.
+bool vela_snap_cgroup(const char *cgroup);
 
-// Inspects `<proc>/<pid>` (its root and AppArmor label) against `host_root`
-// ("/" in production, or a test directory). Fails closed (UNKNOWN) when
+// What a process's root (an O_PATH descriptor of /proc/PID/root), its
+// AppArmor label (NULL: none) and its /proc/PID/cgroup (NULL: unreadable)
+// say about its sandbox: /.flatpak-info, a Snap label, or a root other than
+// `host`, the inspecting process's own (the compositor's or the daemon's,
+// not the inspected one's), that is a base snap (a squashfs, or
+// /meta/snap.yaml) or in a snap's scope. Classic snaps keep the host's root,
+// aren't sandboxed and count as NONE.
+enum vela_sandbox vela_root_sandbox(int root, int host, const char *label, const char *cgroup);
+
+// Inspects `<proc>/<pid>` (its root, AppArmor label and cgroup) against
+// `host_root` ("/" in production, or a test directory). Fails closed (UNKNOWN) when
 // `<proc>/<pid>` or its root can't be opened, or `pid <= 0`.
 enum vela_sandbox vela_proc_sandbox(const char *proc, pid_t pid, const char *host_root);
 

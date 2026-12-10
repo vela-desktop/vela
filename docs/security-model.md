@@ -78,26 +78,33 @@ A client is sandboxed when it connected through a `wp_security_context_v1`
 socket (Flatpak 1.15 and later create one per app), when its process has
 `/.flatpak-info` in its root, or when it is a strict or devmode Snap. A Snap is
 recognized by its AppArmor label (`snap.<snap>.<app>`) or, where AppArmor is
-not active, by its root: snap-confine makes the base snap the app's root, a
-read-only filesystem with the base's `/meta/snap.yaml`, which counts only when
-that root is not the inspecting process's own (Ubuntu Core boots from a base
-snap too). The `snap.*` systemd scope is not used: classic snaps, which are not
-sandboxed, run in one too, and so does every program they start, such as
-`grim` or `wl-copy` in the terminal of a classic-snap editor. Only a client
-positively verified to be outside a sandbox counts as unsandboxed. These
-cases count as sandboxed:
+not active, by its root: snap-confine makes the base snap the app's root. A
+classic snap keeps the host's root, so only a root other than the inspecting
+process's own counts (Ubuntu Core boots from a base snap too). On such a root,
+any of three signs makes a Snap, because the app can hide one but not all of
+them:
+
+- the root is a squashfs, as base snaps are, which no layout changes;
+- the root has the base's `/meta/snap.yaml` (a base mounted with squashfuse
+  is a FUSE filesystem), which a layout can cover;
+- the process is in a snap's systemd scope (`snap.<snap>.<app>-<id>.scope`),
+  which an app could leave only where no AppArmor profile keeps it from
+  writing to the cgroup tree.
+
+The scope alone is no sign: classic snaps, which are not sandboxed, run in one
+too, and so does every program they start, such as `grim` or `wl-copy` in the
+terminal of a classic-snap editor. Another root without any of these signs,
+such as a toolbox or distrobox container sharing the host's pid namespace, is
+not a sandbox. Only a client positively verified to be outside a sandbox
+counts as unsandboxed. These cases count as sandboxed:
 
 - the peer's process can't be inspected, for example a non-dumpable process
-  whose `/proc/<pid>/root` is unreadable;
+  whose `/proc/<pid>/root` is unreadable, or its root is another one and its
+  cgroup can't be read;
 - the peer is in another pid namespace;
 - the peer has already exited, or its pid can't be tied to the connection.
   `SO_PEERPIDFD` (Linux 6.5 and later) provides that tie: the inspected pid
   must be the pidfd's own process, still alive after the inspection.
-
-The session daemons `vela-bluetooth` and `vela-update-daemon` apply the same
-detection to their D-Bus callers (`common/caller/sandbox.c`, shared with the
-compositor): they refuse a Flatpak or a strict or devmode Snap, and a caller
-they can't inspect, but not a classic snap.
 
 Vela therefore needs Linux 6.5 or later. On older kernels every peer counts as
 sandboxed, so the shell can't use the command socket.
@@ -105,6 +112,13 @@ sandboxed, so the shell can't use the command socket.
 The same rule applies to the command socket. The global filter hides the
 globals from the registry and libwayland refuses to bind them, so a client
 cannot reach them by guessing names.
+
+The session daemons apply the same detection (`common/caller/sandbox.c`,
+shared with the compositor) to the D-Bus calls that act, refusing them to a
+Flatpak or a strict or devmode Snap and to a caller they can't inspect, but
+not to a classic snap. Reading needs only the same user: `vela-bluetooth`'s
+properties and `Devices` (docs/bluetooth.md §7.3), and `vela-update-daemon`'s
+properties (docs/updates.md §7).
 
 ## System prompts
 

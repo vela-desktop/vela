@@ -17,6 +17,7 @@ extern "C" {
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <sstream>
 #include <string>
 
 #include <fcntl.h>
@@ -61,6 +62,16 @@ protected:
     {
         fs::path dir = proc / std::to_string(pid);
         fs::create_directories(dir / "root");
+        std::ofstream(dir / "cgroup") << cgroup;
+        return dir;
+    }
+
+    // A process that keeps the host's root, as a classic snap does.
+    fs::path hostProcess(int pid, const std::string &cgroup) const
+    {
+        fs::path dir = proc / std::to_string(pid);
+        fs::create_directories(dir);
+        fs::create_symlink(host, dir / "root");
         std::ofstream(dir / "cgroup") << cgroup;
         return dir;
     }
@@ -145,15 +156,88 @@ TEST_F(Sandbox, ClassicSnapAndChildrenNotFalselySandboxed)
     // A classic snap (or any process started from a classic-snap terminal or
     // IDE) lives in a snap.* systemd scope but keeps the host root and an
     // unconfined AppArmor label.
-    process(400, "0::/user.slice/user-1000.slice/user@1000.service/app.slice/snap.code.code-123.scope\n");
+    hostProcess(400, "0::/user.slice/user-1000.slice/user@1000.service/app.slice/snap.code.code-123.scope\n");
     writeApparmor(400, "unconfined\n");
     EXPECT_EQ(vela_proc_sandbox(proc.c_str(), 400, host.c_str()), VELA_SANDBOX_NONE);
-    EXPECT_FALSE(vela_caller_sandboxed(proc.c_str(), 400));
 
     // Same without AppArmor (Arch, Fedora).
-    process(401, "0::/user.slice/user-1000.slice/user@1000.service/app.slice/snap.code.code-123.scope\n");
+    hostProcess(401, "0::/user.slice/user-1000.slice/user@1000.service/app.slice/snap.code.code-123.scope\n");
     EXPECT_EQ(vela_proc_sandbox(proc.c_str(), 401, host.c_str()), VELA_SANDBOX_NONE);
-    EXPECT_FALSE(vela_caller_sandboxed(proc.c_str(), 401));
+
+    // Another root outside a snap's scope (a toolbox or distrobox container,
+    // in the host's pid namespace) is no sandbox either.
+    process(402);
+    EXPECT_EQ(vela_proc_sandbox(proc.c_str(), 402, host.c_str()), VELA_SANDBOX_NONE);
+}
+
+TEST_F(Sandbox, StrictSnapHidingItsBase)
+{
+    // Without AppArmor, a strict snap whose layout covers /meta (a bind of an
+    // empty directory, or a tmpfs) shows no meta/snap.yaml: its root other
+    // than the host's, in a snap's scope, still gives it away.
+    process(510, "0::/user.slice/user-1000.slice/user@1000.service/app.slice/snap.foo.foo-1.scope\n");
+    fs::create_directories(proc / "510" / "root" / "meta");
+    EXPECT_EQ(vela_proc_sandbox(proc.c_str(), 510, host.c_str()), VELA_SANDBOX_SNAP);
+    EXPECT_TRUE(vela_caller_sandboxed(proc.c_str(), 510));
+    // A hook's scope, and cgroup v1's many lines.
+    process(511, "12:pids:/user.slice\n1:name=systemd:/user.slice/snap.foo.hook.configure-2.scope\n0::/user.slice\n");
+    EXPECT_EQ(vela_proc_sandbox(proc.c_str(), 511, host.c_str()), VELA_SANDBOX_SNAP);
+
+    // Its cgroup can't be read, or is too long to be read whole: unknown.
+    process(512);
+    fs::remove(proc / "512" / "cgroup");
+    EXPECT_EQ(vela_proc_sandbox(proc.c_str(), 512, host.c_str()), VELA_SANDBOX_UNKNOWN);
+    EXPECT_TRUE(vela_caller_sandboxed(proc.c_str(), 512));
+    process(513, "0::/user.slice/" + std::string(8192, 'x') + "/snap.foo.foo-1.scope\n");
+    EXPECT_EQ(vela_proc_sandbox(proc.c_str(), 513, host.c_str()), VELA_SANDBOX_UNKNOWN);
+    // Exactly as long as the buffer allows still fits.
+    process(514, "0::/" + std::string(4096 - 6, 'x') + "\n");
+    EXPECT_EQ(vela_proc_sandbox(proc.c_str(), 514, host.c_str()), VELA_SANDBOX_NONE);
+
+    EXPECT_FALSE(vela_snap_cgroup(nullptr));
+    EXPECT_FALSE(vela_snap_cgroup("0::/user.slice/user-1000.slice/session-2.scope\n"));
+    EXPECT_FALSE(vela_snap_cgroup("0::/user.slice/app-snapshot.scope\n"));
+    EXPECT_TRUE(vela_snap_cgroup("0::/user.slice/snap.foo.foo-1.scope\n"));
+}
+
+TEST_F(Sandbox, BaseSnapSquashfsRoot)
+{
+    // A base snap's root is a squashfs, which no layout changes. Any squashfs
+    // mounted here (the snaps of a runner with snapd) stands in for one: a
+    // directory of it other than its own root has no meta/snap.yaml.
+    std::ifstream mountinfo("/proc/self/mountinfo");
+    std::string line;
+    fs::path squashfs;
+    while (squashfs.empty() && std::getline(mountinfo, line)) {
+        // "36 25 7:1 / /snap/core22/1380 ro,nodev,relatime shared:9 - squashfs /dev/loop1 ro"
+        const auto dash = line.find(" - squashfs ");
+        if (dash == std::string::npos) {
+            continue;
+        }
+        std::istringstream fields(line.substr(0, dash));
+        std::string skip;
+        std::string target;
+        fields >> skip >> skip >> skip >> skip >> target;
+        std::error_code ec;
+        for (const auto &entry : fs::directory_iterator(target, ec)) {
+            if (entry.is_directory(ec) && !entry.is_symlink(ec) && entry.path().filename() != "meta") {
+                squashfs = entry.path();
+                break;
+            }
+        }
+    }
+    if (squashfs.empty()) {
+        GTEST_SKIP() << "no squashfs mounted";
+    }
+    int base = open(squashfs.c_str(), O_PATH | O_DIRECTORY | O_CLOEXEC);
+    int other = open(host.c_str(), O_PATH | O_DIRECTORY | O_CLOEXEC);
+    ASSERT_GE(base, 0) << squashfs;
+    ASSERT_GE(other, 0);
+    EXPECT_EQ(vela_root_sandbox(base, other, nullptr, "0::/user.slice\n"), VELA_SANDBOX_SNAP) << squashfs;
+    // The host's own root on a squashfs is not a sandbox.
+    EXPECT_EQ(vela_root_sandbox(base, base, nullptr, "0::/user.slice\n"), VELA_SANDBOX_NONE);
+    close(other);
+    close(base);
 }
 
 TEST_F(Sandbox, BaseSnapRootAndUbuntuCoreHostRoot)
@@ -221,8 +305,8 @@ TEST_F(Sandbox, UnreadableAndErrorPathsFailClosed)
     // Descriptors that can't be inspected.
     int processRoot = open((proc / "602" / "root").c_str(), O_PATH | O_DIRECTORY | O_CLOEXEC);
     ASSERT_GE(processRoot, 0);
-    EXPECT_EQ(vela_root_sandbox(processRoot, -1, nullptr), VELA_SANDBOX_UNKNOWN);
-    EXPECT_EQ(vela_root_sandbox(-1, processRoot, nullptr), VELA_SANDBOX_UNKNOWN);
+    EXPECT_EQ(vela_root_sandbox(processRoot, -1, nullptr, ""), VELA_SANDBOX_UNKNOWN);
+    EXPECT_EQ(vela_root_sandbox(-1, processRoot, nullptr, ""), VELA_SANDBOX_UNKNOWN);
     close(processRoot);
 
     // Root bypasses the permission checks below.
