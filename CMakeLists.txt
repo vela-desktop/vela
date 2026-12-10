@@ -276,7 +276,6 @@ if(VELA_PACKAGE_DEB)
     install(PROGRAMS "${PROJECT_SOURCE_DIR}/packaging/vela-update-beta"
         DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}")
     install(FILES "${PROJECT_SOURCE_DIR}/packaging/verify-attestation.py"
-        "${PROJECT_SOURCE_DIR}/packaging/versions.conf"
         DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}")
     install(PROGRAMS "${PROJECT_SOURCE_DIR}/packaging/vela-update-state"
         DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}")

@@ -307,12 +307,11 @@ static bool commit_valid(const char *c)
 
 static bool tag_valid(const char *t)
 {
-    // v<VELA_BETA_MAJOR>.<minor>.<patch>
-    const size_t prefix = sizeof VELA_UP_BETA_TAG_PREFIX - 1;
-    if (!t || strncmp(t, VELA_UP_BETA_TAG_PREFIX, prefix) != 0) {
+    // v0.<minor>.<patch>
+    if (!t || strncmp(t, "v0.", 3) != 0) {
         return false;
     }
-    const char *c = t + prefix;
+    const char *c = t + 3;
     int parts = 1;
     bool digit = false;
     for (; *c; ++c) {
@@ -355,7 +354,7 @@ const char *vela_up_options_invalid(const struct vela_up_options *o, const char 
         return "invalid source";
     }
     if (o->tag && !tag_valid(o->tag)) {
-        return "a release tag looks like " VELA_UP_BETA_TAG_PREFIX "1.2";
+        return "a release tag looks like v0.1.2";
     }
     return NULL;
 }

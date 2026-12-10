@@ -137,7 +137,7 @@ class Fixture(unittest.TestCase):
         (self.work / "packaging/arch/PKGBUILD.beta").write_text(
             "pkgname=vela\npkgver=${VELA_RELEASE_VERSION:-0.1.2}\npkgrel=1\n")
         (self.work / "packaging/versions.conf").write_text(
-            f"VELA_VERSION={version}\nVELA_LATEST_BETA=0.1.2\nVELA_BETA_MAJOR=0\n")
+            f"VELA_VERSION={version}\n")
         (self.work / "docs").mkdir(parents=True, exist_ok=True)
         (self.work / "docs/roadmap.md").write_text(
             "# Roadmap\n\nThe current Beta is [`v0.1.2`](https://github.com/vela-desktop/vela/releases/tag/v0.1.2).\n")
@@ -221,7 +221,7 @@ class Release(Fixture):
 
     def test_versions_conf_mismatch_blocks_rehearsal(self):
         conf = self.work / "packaging/versions.conf"
-        conf.write_text("VELA_VERSION=0.2.0\nVELA_LATEST_BETA=0.1.2\nVELA_BETA_MAJOR=0\n")
+        conf.write_text("VELA_VERSION=0.2.0\n")
         self.git("commit", "--quiet", "-am", "drift versions.conf")
         self.git("push", "--quiet", "origin", "release/0.2")
         result = self.release("rehearse", "0.2.1")
@@ -592,11 +592,9 @@ class Finish(Fixture):
             with self.subTest(base=base):
                 commit = self.head(head)
                 self.assertEqual(sorted(self.git("diff", "--name-only", f"{commit}^", commit).split()),
-                                 ["docs/roadmap.md", "packaging/arch/PKGBUILD.beta", "packaging/versions.conf"])
+                                 ["docs/roadmap.md", "packaging/arch/PKGBUILD.beta"])
                 self.assertIn("pkgver=${VELA_RELEASE_VERSION:-0.2.1}",
                               self.git("show", f"{commit}:packaging/arch/PKGBUILD.beta"))
-                self.assertIn("VELA_LATEST_BETA=0.2.1",
-                              self.git("show", f"{commit}:packaging/versions.conf"))
                 self.assertIn("The current Beta is [`v0.2.1`](https://github.com/vela-desktop/vela/releases/tag/v0.2.1).",
                               self.git("show", f"{commit}:docs/roadmap.md"))
                 self.assertIn("Signed-off-by: Test", self.git("log", "-1", "--format=%B", commit))
@@ -614,16 +612,14 @@ class Finish(Fixture):
         self.assertEqual(self.head("release/0.2"), self.main_commit)
         branch = self.head("finish/v0.2.0-release-0.2")
         self.assertEqual(sorted(self.git("diff", "--name-only", self.main_commit, branch).split()),
-                         ["docs/roadmap.md", "packaging/arch/PKGBUILD.beta", "packaging/versions.conf"])
-        self.assertIn("VELA_VERSION=0.2.0", self.git("show", f"{branch}:packaging/versions.conf"))
-        self.assertIn("VELA_LATEST_BETA=0.2.0", self.git("show", f"{branch}:packaging/versions.conf"))
+                         ["docs/roadmap.md", "packaging/arch/PKGBUILD.beta"])
+        self.assertEqual(self.git("show", f"{branch}:packaging/versions.conf"), "VELA_VERSION=0.2.0")
         main = self.head("finish/v0.2.0-main")
         self.assertEqual(sorted(self.git("diff", "--name-only", self.main_commit, main).split()),
                          ["CMakeLists.txt", "docs/roadmap.md", "packaging/arch/PKGBUILD.beta",
                           "packaging/versions.conf"])
         self.assertIn("VERSION 0.3.0", self.git("show", f"{main}:CMakeLists.txt"))
-        self.assertIn("VELA_VERSION=0.3.0", self.git("show", f"{main}:packaging/versions.conf"))
-        self.assertIn("VELA_LATEST_BETA=0.2.0", self.git("show", f"{main}:packaging/versions.conf"))
+        self.assertEqual(self.git("show", f"{main}:packaging/versions.conf"), "VELA_VERSION=0.3.0")
         self.assertIn("The current Beta is [`v0.2.0`](https://github.com/vela-desktop/vela/releases/tag/v0.2.0).",
                       self.git("show", f"{main}:docs/roadmap.md"))
         pr = self.pr("finish/v0.2.0-main")
@@ -669,7 +665,7 @@ class Finish(Fixture):
         self.publish("0.2.2", self.patch)
         for base, fallback in (("release/0.2", "0.2.10"), ("main", "0.2.2")):
             self.git("switch", "--quiet", base)
-            for rel in (release.PKGBUILD_BETA, release.VERSIONS_CONF, release.ROADMAP):
+            for rel in (release.PKGBUILD_BETA, release.ROADMAP):
                 path = self.work / rel
                 path.write_text(path.read_text().replace("0.1.2", fallback))
             self.git("commit", "--quiet", "-am", "set existing fallback")

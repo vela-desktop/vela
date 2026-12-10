@@ -203,27 +203,6 @@ class VerificationTests(unittest.TestCase):
             verification.verify(self.package, "vela-desktop/vela",
                                 self.commit, "release", "v0.1.0-beta.1")
 
-    def test_beta_series_comes_from_the_installed_versions_conf(self):
-        conf = self.package.with_name("versions.conf")
-        conf.write_text("# installed\nVELA_VERSION=1.1.0\nVELA_LATEST_BETA=1.0.0\nVELA_BETA_MAJOR=1\n")
-        with patch.object(verification, "VERSIONS", conf), \
-             patch.object(verification, "bundle_candidates", return_value=[bundle(self.digest)]), \
-             patch.object(verification.subprocess, "run") as run:
-            verification.verify(self.package, "vela-desktop/vela", self.commit, "release", "v1.0.0")
-            self.assertEqual(run.call_args.args[0][run.call_args.args[0].index(
-                "--certificate-github-workflow-ref") + 1], "refs/tags/v1.0.0")
-            with self.assertRaisesRegex(ValueError, "invalid Beta release tag"):
-                verification.verify(self.package, "vela-desktop/vela", self.commit, "release", "v0.1.0")
-        for text in ("VELA_VERSION=1.1.0\n", "VELA_BETA_MAJOR=1\nVELA_BETA_MAJOR=2\n"):
-            conf.write_text(text)
-            with patch.object(verification, "VERSIONS", conf), \
-                 self.assertRaisesRegex(ValueError, "VELA_BETA_MAJOR exactly once"):
-                verification.verify(self.package, "vela-desktop/vela", self.commit, "release", "v1.0.0")
-        conf.unlink()
-        with patch.object(verification, "VERSIONS", conf), \
-             self.assertRaisesRegex(ValueError, "cannot read"):
-            verification.verify(self.package, "vela-desktop/vela", self.commit, "release", "v1.0.0")
-
     def test_self_hosted_runner_is_rejected(self):
         with patch.object(verification, "bundle_candidates", return_value=[bundle(self.digest, "self-hosted")]), \
              patch.object(verification.subprocess, "run"):

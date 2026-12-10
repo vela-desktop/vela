@@ -53,10 +53,6 @@ jobs:
       # true for rehearsal/v0.x.y: the same jobs, but the release is a draft.
       rehearsal: ${{ steps.release.outputs.rehearsal }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 3
       - name: Derive the Beta version from a release or rehearsal tag
         id: release
         shell: bash
@@ -69,16 +65,15 @@ jobs:
             refs/tags/rehearsal/*) tag=${REF#refs/tags/rehearsal/} rehearsal=true ;;
             refs/tags/*) tag=${REF#refs/tags/} ;;
           esac
-          # Only the series of the tagged tree (packaging/versions.conf).
-          major=$(sed -n 's/^VELA_BETA_MAJOR=\([0-9][0-9]*\)$/\1/p' packaging/versions.conf)
-          if [[ ! "$major" =~ ^[0-9]+$ ]]; then
-            echo "::error::packaging/versions.conf has no single VELA_BETA_MAJOR"; exit 1
-          fi
-          if [ -n "$tag" ] && [[ ! "$tag" =~ ^v${major}\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::Not a numbered v${major}.x.y Beta tag: $REF"; exit 1
+          if [ -n "$tag" ] && [[ ! "$tag" =~ ^v0\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::Not a numbered Beta tag: $REF"; exit 1
           fi
           echo "beta_version=${tag#v}" >> "$GITHUB_OUTPUT"
           echo "rehearsal=$rehearsal" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 3
       # The notes come from CHANGELOG.md: stop before building a Beta that
       # has none (scripts/release.py prepare writes the section).
       - name: Check the Beta release notes
@@ -608,7 +603,6 @@ jobs:
             fi
           done
           test -f /usr/libexec/vela/verify-attestation.py
-          grep -Eqx 'VELA_BETA_MAJOR=[0-9]+' /usr/libexec/vela/versions.conf
           test -x /usr/libexec/vela/vela-update-state
           sh -n /usr/bin/vela-update
 
@@ -713,10 +707,8 @@ jobs:
             rehearsal/*) tag=${GITHUB_REF_NAME#rehearsal/} draft=true ;;
             *) tag=$GITHUB_REF_NAME draft=false ;;
           esac
-          # Only the series of the tagged tree (packaging/versions.conf).
-          major=$(sed -n 's/^VELA_BETA_MAJOR=\([0-9][0-9]*\)$/\1/p' packaging/versions.conf)
-          [[ "$major" =~ ^[0-9]+$ && "$tag" =~ ^v${major}\.[0-9]+\.[0-9]+$ ]] || {
-            echo "::error::Only numbered v${major:-?}.x.y Beta tags can publish"; exit 1;
+          [[ "$tag" =~ ^v0\.[0-9]+\.[0-9]+$ ]] || {
+            echo "::error::Only numbered v0.x.y Beta tags can publish"; exit 1;
           }
           version=${tag#v}
           cd dist

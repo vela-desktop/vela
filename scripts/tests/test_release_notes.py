@@ -6,6 +6,7 @@
 
 import importlib.util
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -82,16 +83,10 @@ class Notes(unittest.TestCase):
             scripts = root / "scripts"
             scripts.mkdir()
             script = Path(shutil.copyfile(SCRIPT, scripts / SCRIPT.name))
-            shutil.copyfile(SCRIPT.parent / "vela_versions.py", scripts / "vela_versions.py")
-            (root / "packaging").mkdir()
-            (root / "packaging/versions.conf").write_text(
-                "VELA_VERSION=1.3.0\nVELA_LATEST_BETA=1.2.0\nVELA_BETA_MAJOR=1\n")
             for text, version, error in (
-                (CHANGELOG.replace("0.2.", "1.2."), "1.2.2", "no CHANGELOG.md entries"),
-                ("## 1.2.2 — 3 December 2026\n\n## 1.2.1\n", "1.2.2", "no CHANGELOG.md entries"),
-                (CHANGELOG, "1.2", "not a Beta version"),
-                # The checkout's VELA_BETA_MAJOR decides the series.
-                (CHANGELOG, "0.2.1", "not a Beta version"),
+                (CHANGELOG, "0.2.2", "no CHANGELOG.md entries"),
+                ("## 0.2.2 — 3 December 2026\n\n## 0.2.1\n", "0.2.2", "no CHANGELOG.md entries"),
+                (CHANGELOG, "0.2", "not a Beta version"),
             ):
                 with self.subTest(version=version, text=text[:20]):
                     (root / "CHANGELOG.md").write_text(text, encoding="utf-8")
@@ -123,13 +118,11 @@ class Notes(unittest.TestCase):
 
     def test_the_real_changelog_has_every_published_section(self):
         text = (ROOT / "CHANGELOG.md").read_text()
-        beta = None
-        for line in (ROOT / "packaging/versions.conf").read_text().splitlines():
-            key, sep, value = line.split("#", 1)[0].strip().partition("=")
-            if sep and key == "VELA_LATEST_BETA":
-                beta = value
-        self.assertIsNotNone(beta, "VELA_LATEST_BETA missing from packaging/versions.conf")
-        versions = ["0.1.0", "0.1.1", "0.1.2", beta]
+        # The latest published Beta: what manual PKGBUILD.beta builds fetch.
+        beta = re.search(r"(?m)^pkgver=\$\{VELA_RELEASE_VERSION:-([0-9.]+)\}$",
+                         (ROOT / "packaging/arch/PKGBUILD.beta").read_text())
+        self.assertIsNotNone(beta, "no pkgver fallback in packaging/arch/PKGBUILD.beta")
+        versions = ["0.1.0", "0.1.1", "0.1.2", beta[1]]
         for version in dict.fromkeys(versions):
             with self.subTest(version=version):
                 self.assertTrue(notes.section(text, version))

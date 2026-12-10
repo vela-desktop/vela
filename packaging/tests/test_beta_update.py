@@ -137,9 +137,6 @@ class BetaUpdateTests(unittest.TestCase):
                             'sys.exit(1 if os.environ.get("TEST_REJECT_ATTEST") else 0)\n')
         verifier.chmod(0o755)
         shutil.copyfile(ROOT / "packaging/vela-update-state", scripts / "vela-update-state")
-        # Found next to the script first: the host's installed copy never counts.
-        self.versions = scripts / "versions.conf"
-        shutil.copyfile(ROOT / "packaging/versions.conf", self.versions)
         self.state = self.root / ".local/state/vela-update"
         self.calls = self.root / "sudo-called"
         releases = [
@@ -227,27 +224,6 @@ class BetaUpdateTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn("no official Beta", result.stderr)
         self.assertFalse(self.calls.exists())
-
-    def test_beta_series_comes_from_the_installed_versions_conf(self):
-        self.versions.write_text("VELA_VERSION=1.1.0\nVELA_LATEST_BETA=1.0.0\nVELA_BETA_MAJOR=1\n")
-        result = self.run_update("--check", "--json")
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual(json.loads(result.stdout)["tag"], "v1.0.0")
-        result = self.run_update("--check", "--json", "--tag=v0.1.9")
-        self.assertEqual(result.returncode, 2)
-        self.assertIn("unsupported Beta option: --tag=v0.1.9", result.stderr)
-        self.assertFalse(self.calls.exists())
-
-    def test_versions_conf_without_one_beta_major_stops(self):
-        for text in ("VELA_VERSION=0.3.0\n", "VELA_BETA_MAJOR=0\nVELA_BETA_MAJOR=1\n",
-                     "VELA_BETA_MAJOR=x\n"):
-            with self.subTest(text=text):
-                self.versions.write_text(text)
-                result = self.run_update("--check", "--json")
-                self.assertEqual(result.returncode, 1)
-                self.assertIn("no single VELA_BETA_MAJOR", result.stderr)
-                self.assertEqual(result.stdout, "")
-                self.assertFalse(self.calls.exists())
 
     def test_rejects_unsupported_option(self):
         result = self.run_update("--channel", "experimental", "--check")

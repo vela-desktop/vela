@@ -142,8 +142,6 @@ Vulkan renderer, Qt Quick shell, file manager, settings, and lock screen.
 install -Dm755 packaging/vela-update %{buildroot}%{_bindir}/vela-update
 install -Dm755 packaging/vela-update-beta %{buildroot}%{_libexecdir}/vela/vela-update-beta
 install -Dm644 packaging/verify-attestation.py %{buildroot}%{_libexecdir}/vela/verify-attestation.py
-# The Beta series vela-update-beta and verify-attestation.py accept.
-install -Dm644 packaging/versions.conf %{buildroot}%{_libexecdir}/vela/versions.conf
 install -Dm755 packaging/vela-update-state %{buildroot}%{_libexecdir}/vela/vela-update-state
 
 %files

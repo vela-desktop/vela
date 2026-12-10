@@ -21,8 +21,7 @@ add_library(vela-update-core STATIC
     src/service.c
     src/state.c)
 target_include_directories(vela-update-core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
-# The Beta series whose tags Install accepts (packaging/versions.conf).
-target_compile_definitions(vela-update-core PUBLIC _GNU_SOURCE VELA_BETA_MAJOR=${VELA_BETA_MAJOR})
+target_compile_definitions(vela-update-core PUBLIC _GNU_SOURCE)
 target_compile_options(vela-update-core PRIVATE -Wall -Wextra -Wno-unused-parameter)
 set_target_properties(vela-update-core PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 # vela.conf (update-check) is read and written as the compositor does.

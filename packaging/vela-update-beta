@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 Vela contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# Official Beta channel: select a numbered vN.x.y release, verify its exact
+# Official Beta channel: select a numbered v0.x.y release, verify its exact
 # tagged commit and signed binary provenance, then install the native package.
 # This deliberately does not fall back to an experimental source build.
 set -eu
@@ -29,12 +29,12 @@ for arg in "$@"; do
     case "$arg" in
         --channel=beta|--channel|beta) ;;
         --help|-h)
-            echo "Usage: vela-update --channel beta [--check [--json]] [--force] [--tag=vN.x.y]"
+            echo "Usage: vela-update --channel beta [--check [--json]] [--force] [--tag=v0.x.y]"
             exit 0 ;;
         --check) check=1 ;;
         --json) json=1 ;;
         --force) force=1 ;;
-        --tag=v*) requested_tag="${arg#--tag=}" ;;
+        --tag=v0.*) requested_tag="${arg#--tag=}" ;;
         *) echo "vela-update: unsupported Beta option: $arg" >&2; exit 2 ;;
     esac
 done
@@ -65,25 +65,6 @@ fi
 state() {
     python3 -I "$STATE_HELPER" "$@"
 }
-# The Beta series of this package, VELA_BETA_MAJOR of the versions.conf
-# installed next to this script: the only tags it lists, verifies and installs.
-beta_major=""
-for candidate in "$(dirname "$0")/versions.conf" \
-    /usr/lib/vela/versions.conf /usr/libexec/vela/versions.conf; do
-    if [ -f "$candidate" ]; then
-        beta_major=$(sed -n 's/^VELA_BETA_MAJOR=\([0-9][0-9]*\)$/\1/p' "$candidate")
-        break
-    fi
-done
-case "$beta_major" in
-"" | *[!0-9]*)
-    echo "vela-update: versions.conf is missing or has no single VELA_BETA_MAJOR" >&2
-    exit 1 ;;
-esac
-case "$requested_tag" in
-"" | "v$beta_major".*) ;;
-*) echo "vela-update: unsupported Beta option: --tag=$requested_tag" >&2; exit 2 ;;
-esac
 action=install
 [ "$check" = 0 ] || action=check
 locked=0 # the lock is ours, and so are the state files
@@ -266,7 +247,7 @@ PY
     fi
 done
 # The target release, and the texts of every release it brings (§5.1).
-if ! tag=$(python3 - "$work/releases.json" "$requested_tag" "$installed" "$work/notes.json" "$beta_major" <<'PY'
+if ! tag=$(python3 - "$work/releases.json" "$requested_tag" "$installed" "$work/notes.json" <<'PY'
 import json, re, sys
 with open(sys.argv[1], encoding="utf-8") as f:
     releases = json.load(f)
@@ -279,7 +260,7 @@ for rel in releases:
     if not isinstance(rel, dict) or rel.get("draft"):
         continue
     tag = rel.get("tag_name", "")
-    if not isinstance(tag, str) or not re.fullmatch(rf"v{sys.argv[5]}\.[0-9]+\.[0-9]+", tag):
+    if not isinstance(tag, str) or not re.fullmatch(r"v0\.[0-9]+\.[0-9]+", tag):
         continue
     body = rel.get("body")
     found.append((tuple(map(int, tag[1:].split("."))), tag, body if isinstance(body, str) else ""))

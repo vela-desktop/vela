@@ -1497,7 +1497,7 @@ class UpdateReport(UpdateFixture):
         self.commit("legacy version")
         self.assertEqual(self.check_json()["version"], "0.1.0")
         (self.source / "packaging/versions.conf").write_text(
-            "# comment\nVELA_VERSION=0.4.0\nVELA_LATEST_BETA=0.3.0\nVELA_BETA_MAJOR=0\n")
+            "# comment\nVELA_VERSION=0.4.0\n")
         self.commit("versions.conf")
         self.assertEqual(self.check_json()["version"], "0.4.0")
 

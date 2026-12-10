@@ -255,7 +255,7 @@ class FedoraUpdates(FedoraFixture):
 
     def test_versions_conf_controls_rpm_version(self):
         (self.source / "packaging/versions.conf").write_text(
-            "VELA_VERSION=0.4.0\nVELA_LATEST_BETA=0.3.0\nVELA_BETA_MAJOR=0\n")
+            "VELA_VERSION=0.4.0\n")
         self.commit("versions.conf")
         self.run_update("--build")
         self.assertIn("vela_version 0.4.0", self.calls("rpmbuild")[0]["args"])

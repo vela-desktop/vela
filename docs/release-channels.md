@@ -97,10 +97,9 @@ required checks, and CI runs on pushes to either.
   version. The rehearsal and the GPU suites run on that commit.
 - **A minor release** (`v0.<minor>.0`) is tagged on `main`; its
   `release/0.<minor>` branch is then created from the tag, and `main`
-  moves to the next minor version (`release.py finish` does both).
-  `VELA_LATEST_BETA` and the fallback version in
-  `packaging/arch/PKGBUILD.beta`, used by manual builds, stay on the latest
-  published tag.
+  moves to the next minor version (`release.py finish` does both). The
+  fallback version in `packaging/arch/PKGBUILD.beta`, used by manual
+  builds, stays on the latest published tag.
 
 Only the latest published Beta series is supported. Publishing a new minor
 Beta ends support for the previous series, including patch releases,

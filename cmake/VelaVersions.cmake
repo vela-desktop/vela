@@ -1,8 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Brando Giuffrida
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# Reads packaging/versions.conf, Vela's single source of version metadata,
-# into VELA_VERSION, VELA_LATEST_BETA and VELA_BETA_MAJOR. project(VERSION)
+# Reads VELA_VERSION from packaging/versions.conf, the single source of this
+# branch's version. project(VERSION)
 # keeps a literal copy only because vela-update and PKGBUILD from before
 # versions.conf parse it with sed: configuring stops when the two differ.
 
@@ -10,15 +10,12 @@ set(VELA_VERSIONS_FILE "${PROJECT_SOURCE_DIR}/packaging/versions.conf")
 if(NOT EXISTS "${VELA_VERSIONS_FILE}")
     message(FATAL_ERROR "Missing version metadata file: packaging/versions.conf")
 endif()
-# Editing the file reconfigures, so the check below and the values compiled
-# into the update daemon never go stale.
+# Editing the file reconfigures, so the check below never goes stale.
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${VELA_VERSIONS_FILE}")
 
 set(_vela_version_formats
-    VELA_VERSION "^[0-9]+\\.[0-9]+\\.[0-9]+$"
-    VELA_LATEST_BETA "^[0-9]+\\.[0-9]+\\.[0-9]+$"
-    VELA_BETA_MAJOR "^[0-9]+$")
-set(_vela_version_keys VELA_VERSION VELA_LATEST_BETA VELA_BETA_MAJOR)
+    VELA_VERSION "^[0-9]+\\.[0-9]+\\.[0-9]+$")
+set(_vela_version_keys VELA_VERSION)
 foreach(_key IN LISTS _vela_version_keys)
     unset(_vela_seen_${_key})
 endforeach()
@@ -54,10 +51,6 @@ foreach(_key IN LISTS _vela_version_keys)
     endif()
 endforeach()
 
-if(NOT VELA_LATEST_BETA MATCHES "^${VELA_BETA_MAJOR}\\.")
-    message(FATAL_ERROR "packaging/versions.conf: VELA_LATEST_BETA=${VELA_LATEST_BETA} "
-        "is not in the ${VELA_BETA_MAJOR}.x Beta series")
-endif()
 if(NOT VELA_VERSION STREQUAL PROJECT_VERSION)
     message(FATAL_ERROR
         "CMakeLists.txt project(VERSION ${PROJECT_VERSION}) differs from "

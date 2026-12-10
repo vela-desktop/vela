@@ -185,7 +185,6 @@ jobs:
           grep -q '/usr/libexec/vela/vela-bluetooth$' /tmp/vela-deb-files.txt
           grep -q '/usr/libexec/vela/vela-update-daemon$' /tmp/vela-deb-files.txt
           grep -q '/usr/libexec/vela/vela-update-state$' /tmp/vela-deb-files.txt
-          grep -q '/usr/libexec/vela/versions.conf$' /tmp/vela-deb-files.txt
           # Settings > Updates runs vela-update in a terminal (docs/updates.md §6.3).
           dpkg-deb -f build-ubuntu/packages/*.deb Depends | tr ',' '\n' | grep -Eq '^[[:space:]]*xdg-terminal-exec([[:space:]]|$)' || {
             echo "Missing DEB dependency: xdg-terminal-exec" >&2
