@@ -174,4 +174,4 @@ qt_add_translations(TARGETS vela-files SOURCE_TARGETS vela-files vela-files-core
     RESOURCE_PREFIX /i18n
     LUPDATE_TARGET vela-files_lupdate
     LRELEASE_TARGET vela-files_lrelease
-    LUPDATE_OPTIONS -source-language en -target-language it -no-obsolete -locations none)
+    LUPDATE_OPTIONS -source-language en -no-obsolete -locations none)

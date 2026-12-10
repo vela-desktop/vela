@@ -227,7 +227,7 @@ qt_add_translations(TARGETS vela-settings SOURCE_TARGETS vela-settings-catalog v
     RESOURCE_PREFIX /i18n
     LUPDATE_TARGET vela-settings_lupdate
     LRELEASE_TARGET vela-settings_lrelease
-    LUPDATE_OPTIONS -source-language en -target-language it -no-obsolete -locations none)
+    LUPDATE_OPTIONS -source-language en -no-obsolete -locations none)
 
 # Settings' own pieces (tests/tst_*.qml) under Qt Quick Test, with fake
 # Vela.Bluetooth and Vela.Updates, with animation effects on and off.

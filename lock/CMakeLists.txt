@@ -89,4 +89,4 @@ qt_add_translations(TARGETS vela-lock SOURCE_TARGETS vela-lock
     RESOURCE_PREFIX /i18n
     LUPDATE_TARGET vela-lock_lupdate
     LRELEASE_TARGET vela-lock_lrelease
-    LUPDATE_OPTIONS -source-language en -target-language it -no-obsolete -locations none)
+    LUPDATE_OPTIONS -source-language en -no-obsolete -locations none)

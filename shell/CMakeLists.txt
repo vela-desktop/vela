@@ -663,4 +663,4 @@ qt_add_translations(TARGETS vela-shell SOURCE_TARGETS vela-settings-catalog vela
     RESOURCE_PREFIX /i18n
     LUPDATE_TARGET vela-shell_lupdate
     LRELEASE_TARGET vela-shell_lrelease
-    LUPDATE_OPTIONS -source-language en -target-language it -no-obsolete -locations none)
+    LUPDATE_OPTIONS -source-language en -no-obsolete -locations none)

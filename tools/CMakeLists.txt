@@ -186,7 +186,7 @@ add_custom_command(
     COMMAND ${TOOLS_GLSLC} --target-env=vulkan1.3 -O -mfmt=num -o ${TOOLS_SHADER}
         ${CMAKE_CURRENT_SOURCE_DIR}/shaders/slow.comp
     DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/slow.comp
-    COMMENT "Compilo lo shader di vela-slowgpu")
+    COMMENT "Compiling vela-slowgpu shader")
 set(CONTENTION_SHADER ${CMAKE_CURRENT_BINARY_DIR}/shaders/contention.comp.spv.inc)
 add_custom_command(OUTPUT ${CONTENTION_SHADER}
     COMMAND ${TOOLS_GLSLC} --target-env=vulkan1.3 -O -mfmt=num -o ${CONTENTION_SHADER}
