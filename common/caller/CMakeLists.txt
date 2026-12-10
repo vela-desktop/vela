@@ -1,6 +1,15 @@
 # SPDX-FileCopyrightText: 2026 Brando Giuffrida
 # SPDX-License-Identifier: GPL-3.0-or-later
 
+# vela-sandbox: Flatpak and Snap sandbox detection from /proc (sandbox.h),
+# shared by the compositor and the session daemons. Pure C17, no dependencies.
+add_library(vela-sandbox STATIC sandbox.c)
+# Included as "caller/sandbox.h".
+target_include_directories(vela-sandbox PUBLIC ${PROJECT_SOURCE_DIR}/common PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_compile_definitions(vela-sandbox PRIVATE _GNU_SOURCE)
+target_compile_options(vela-sandbox PRIVATE -Wall -Wextra -Wno-unused-parameter)
+set_target_properties(vela-sandbox PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+
 # vela-caller: who may call a Vela session daemon on D-Bus (caller.h),
 # shared by vela-bluetooth and vela-update-daemon. C17 with sd-bus.
 find_package(PkgConfig)
@@ -17,7 +26,7 @@ target_include_directories(vela-caller PUBLIC ${PROJECT_SOURCE_DIR}/common PRIVA
 target_compile_definitions(vela-caller PRIVATE _GNU_SOURCE)
 target_compile_options(vela-caller PRIVATE -Wall -Wextra -Wno-unused-parameter)
 set_target_properties(vela-caller PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
-target_link_libraries(vela-caller PUBLIC PkgConfig::CALLER_SYSTEMD)
+target_link_libraries(vela-caller PUBLIC vela-sandbox PkgConfig::CALLER_SYSTEMD)
 # The caller's pidfd from the bus (systemd 256 and later): a PID could be
 # reused while it's checked.
 include(CheckCSourceCompiles)
@@ -39,7 +48,10 @@ if(VELA_BUILD_TOOLS)
     if(GTest_FOUND)
         add_executable(vela-caller-tests tests/caller_test.cpp)
         target_compile_options(vela-caller-tests PRIVATE -Wall -Wextra)
-        target_include_directories(vela-caller-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+        target_include_directories(vela-caller-tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}
+            ${PROJECT_SOURCE_DIR}/common/tests)
+        target_compile_definitions(vela-caller-tests PRIVATE
+            VELA_TEST_PRIVATE_DIR="${CMAKE_CURRENT_BINARY_DIR}/test-fixtures")
         target_link_libraries(vela-caller-tests PRIVATE vela-caller GTest::gtest_main)
         include(GoogleTest)
         gtest_discover_tests(vela-caller-tests TEST_PREFIX "caller.")

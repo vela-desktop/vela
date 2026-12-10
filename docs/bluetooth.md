@@ -614,10 +614,13 @@ to Vela's own UI.
 
 - **Same user:** the caller's UID, from the bus credentials
   (`sd_bus_query_sender_creds`), equals the daemon's.
-- **Not sandboxed:** the caller is not a Flatpak or a Snap. The checks are
-  the ones `xdg-desktop-portal` uses: `/.flatpak-info` in the caller's root,
-  or a `snap.` cgroup. Flatpak's D-Bus proxy normally hides the name
-  anyway.
+- **Not sandboxed:** the caller is not a Flatpak or a strict/devmode Snap.
+  The checks are shared with the compositor (`docs/security-model.md`):
+  `/.flatpak-info` in the caller's root (opened with `O_NOFOLLOW`), a
+  `snap.<snap>.<app>` AppArmor label, or a base-snap `/meta/snap.yaml` on a
+  root other than the host's. Classic snaps keep the host's root and an
+  unconfined label, so they and programs they start stay trusted. Flatpak's
+  D-Bus proxy normally hides the name anyway.
 - **Vela's UI:** the caller's executable is one of the installed paths of
   `vela-shell` and `vela-settings`, fixed at build time. A daemon run from
   its build directory also trusts the `vela-shell` and `vela-settings`
@@ -840,8 +843,9 @@ fake itself can stay in Qt, because it is test code. Cases:
 - `dbus-send`, an unknown executable, reads the devices and adds without
   `promptsHere`, but can't add with `promptsHere`; from B2, it can't
   answer or see questions either;
-- the sandbox checks (`/.flatpak-info`, a `snap.` cgroup) are unit tests on
-  a fake `/proc`;
+- the sandbox checks (`/.flatpak-info`, `snap.*` AppArmor labels, base-snap
+  `/meta/snap.yaml` on a non-host root, and classic-snap exclusion) are unit
+  tests on a fake `/proc`;
 - the test build's list lets the test client add with `promptsHere`, and
   from B2 answer;
 - question signals reach only the allowed clients (B2).

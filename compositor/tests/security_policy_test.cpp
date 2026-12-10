@@ -160,6 +160,14 @@ TEST(SecurityPolicy, RootSandbox)
         ASSERT_EQ(symlink("/nonexistent", (root.path + "/.flatpak-info").c_str()), 0);
         EXPECT_EQ(vela_root_sandbox(root.fd, host, nullptr), VELA_SANDBOX_UNKNOWN);
     }
+    {
+        // A planted symlink at /meta/snap.yaml fails closed as well.
+        FakeRoot root;
+        ASSERT_GE(root.fd, 0);
+        ASSERT_EQ(mkdir((root.path + "/meta").c_str(), 0700), 0);
+        ASSERT_EQ(symlink("/nonexistent", (root.path + "/meta/snap.yaml").c_str()), 0);
+        EXPECT_EQ(vela_root_sandbox(root.fd, host, nullptr), VELA_SANDBOX_UNKNOWN);
+    }
     if (access("/.flatpak-info", F_OK) != 0) {
         EXPECT_EQ(vela_root_sandbox(host, host, nullptr), VELA_SANDBOX_NONE);
     }
