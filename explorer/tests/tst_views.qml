@@ -155,6 +155,15 @@ Item {
             sidePane.active = true
             tryVerify(() => Ops.previewRequests === 1 && sidePane.item && sidePane.item.info !== null)
             compare(sidePane.item.text, "preview content")
+
+            // The same item chosen again is read again (it may have changed),
+            // once; another item too, once for the selection and path change.
+            folder.select(2)
+            tryCompare(Ops, "previewRequests", 2)
+            folder.select(0)
+            tryCompare(Ops, "previewRequests", 3)
+            wait(50)
+            compare(Ops.previewRequests, 3)
             sidePane.active = false
         }
 
