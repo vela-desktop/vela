@@ -349,7 +349,10 @@ suite. All three workflows accept two optional test-selection inputs:
   `functional-(capture|x11-native)`.
 - **test_filter**: with **tests**, only the Python test methods whose
   names contain this, like `unittest -k` (`snipping`). Locally:
-  `VELA_TEST_FILTER=snipping ctest --test-dir build -R functional-shell`.
+  `VELA_TEST_FILTER=snipping ctest --test-dir build -R functional-shell-outputs`.
+  Each `functional-*` entry **tests** selects must hold a match: on the GPU
+  CI one that runs no test fails. The `sharpness` entries ignore
+  **test_filter**.
 
 A partial run still fails on skipped tests or on a filter that selects
 nothing (locally only with `VELA_GPU_CI_STRICT=1`, as in the workflows),
