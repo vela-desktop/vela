@@ -139,7 +139,7 @@ data source, launch/search behavior and focus semantics as Vela Default.
 
 The `expressive` shell variants keep the default's data, keyboard,
 `PanelMotion` and blur, and replace only the delegates; their functional test
-is `ExpressiveShell` in `tests/functional/test_shell.py`, which also applies
+is `ExpressiveShell` in `tests/functional/test_shell_look.py`, which also applies
 the two Expressive style files over Vela Official. The expressive identifiers
 are independent: each works alone with any value of the others (the
 `*-expressive-<piece>` QML suites, [testing](testing.md)); a shell variant

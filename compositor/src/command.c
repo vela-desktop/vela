@@ -191,7 +191,8 @@ static void state_json(struct vela_server *server, struct vela_buffer *json)
             "\"frames\":%llu,"
             "\"missed\":%llu,\"scanout\":%s,\"tearing\":%s,\"deliveredScanout\":%s,\"deliveredTearing\":%s,"
             "\"scanoutFeedback\":%s,"
-            "\"modeWidth\":%d,\"modeHeight\":%d,\"refreshMhz\":%d,\"adaptiveSync\":%s}",
+            "\"modeWidth\":%d,\"modeHeight\":%d,\"refreshMhz\":%d,\"adaptiveSync\":%s,"
+            "\"cursor\":\"%s\",\"cursorBuffers\":\"%s\"}",
             box.x, box.y, box.width, box.height, (double)output->wlr->scale, (int)output->wlr->transform,
             output->wlr->enabled ? t : f, output->powered ? t : f, (unsigned long long)output->clock.frames_total,
             (unsigned long long)output->clock.missed_total, output->frame && output->frame->scanout ? t : f,
@@ -200,7 +201,11 @@ static void state_json(struct vela_server *server, struct vela_buffer *json)
             output->frame && output->frame->feedback_surface ? t : f,
             // The mode in pixels and its refresh, for Vela Report (docs/reporting.md §5).
             output->wlr->width, output->wlr->height, output->wlr->refresh,
-            output->wlr->adaptive_sync_status == WLR_OUTPUT_ADAPTIVE_SYNC_ENABLED ? t : f);
+            output->wlr->adaptive_sync_status == WLR_OUTPUT_ADAPTIVE_SYNC_ENABLED ? t : f,
+            // Which cursor the output shows and where its buffers come from
+            // (docs/renderer.md, "Hardware cursor").
+            vela_cursor_shown_name(vela_cursor_shown(output->wlr)),
+            vela_cursor_buffers_name(output->wlr, server->cursor_allocator));
         first = false;
     }
     vela_buffer_append(json, "],\"windows\":[");

@@ -31,6 +31,10 @@ struct vela_layer_surface {
     struct vela_surface_node *surface_node;
     uint32_t layer; // zwlr_layer_shell_v1_layer: the layer the tree is in
     bool mapped;
+    // Mapped by its initial commit: a commit the client made for an earlier
+    // role, held back and applied after this one was created. Not configured
+    // until the client's queued commits are applied (layer.c).
+    bool held_initial;
 
     struct wl_listener map;
     struct wl_listener unmap;

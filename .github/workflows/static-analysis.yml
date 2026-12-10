@@ -88,7 +88,9 @@ jobs:
   clang-format:
     needs: changes
     if: needs.changes.outputs.heavy == 'true' && github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
+    # Pinned: ubuntu-latest moved to 26.04, whose archive has no clang-format-18,
+    # and a newer clang-format lays out the same code differently.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
