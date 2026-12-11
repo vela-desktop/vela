@@ -36,7 +36,12 @@ owner using `busctl --user` and `GetConnectionUnixProcessID`:
 1. If the **correct** daemon already owns Secret Service (for example one
    unlocked by PAM), do not launch or manage it.
 2. If **another** daemon owns the bus name, report a conflict. Do not replace,
-   terminate, or reconfigure someone else's password store.
+   terminate, or reconfigure someone else's password store. One exception:
+   with KWallet selected, GNOME Keyring owning Secret Service is `shared`
+   rather than a conflict while `org.kde.kwalletd6` belongs to KWallet or is
+   activatable. That is Plasma with both PAM modules: KDE and Chromium use
+   KWallet's native API, libsecret clients use GNOME Keyring. It is logged,
+   not notified.
 3. For KWallet, **also inspect `org.kde.kwalletd6`**, the native KDE API:
    `kwalletd6` is the compatibility wrapper, while `ksecretd` owns
    `org.freedesktop.secrets`. Starting `kwalletd6` does not start the
@@ -67,7 +72,7 @@ owner using `busctl --user` and `GetConnectionUnixProcessID`:
    executable is missing, report the failure without claiming success.
 
 The result is written to `$XDG_RUNTIME_DIR/vela-credential-compat.status`
-with a private umask: `ok`, `limited`, `missing`, `conflict`, `unverified`, or `failed`.
+with a private umask: `ok`, `shared`, `limited`, `missing`, `conflict`, `unverified`, or `failed`.
 Settings > System displays persistent failure guidance; notification delivery
 for actual provider failures is best effort after Vela's notification server
 starts. The missing-choice dialog is separate from those warnings. Logs also explain

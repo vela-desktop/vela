@@ -116,6 +116,18 @@ vela_credential_owner()
     esac
 }
 
+vela_credential_activatable()
+{
+    # The bus can start this name on demand (its D-Bus service is installed).
+    # Listing names starts nothing.
+    names=$(busctl --user call org.freedesktop.DBus /org/freedesktop/DBus \
+        org.freedesktop.DBus ListActivatableNames 2>/dev/null) || return 1
+    case " $names " in
+        *" \"$1\" "*) return 0 ;;
+    esac
+    return 1
+}
+
 vela_credential_kwallet_pending()
 (
     # Read process/socket metadata only, never cmdline, environ, descriptors,
@@ -256,6 +268,28 @@ vela_credential_ensure()
             fi ;;
         unknown)
             vela_credential_mark unverified 'cannot identify the existing Secret Service owner'
+            exit 1 ;;
+        gnome)
+            # Plasma with both PAM modules: GNOME Keyring takes Secret Service
+            # (libsecret apps such as gh), while KDE and Chromium use KWallet's
+            # native API. Nothing is wrong when that API is ours or can start.
+            if [ "$backend" = kwallet ]; then
+                native=$(vela_credential_owner org.kde.kwalletd6)
+                case "$native" in
+                    kwallet)
+                        vela_credential_mark shared 'KWallet native API works; GNOME Keyring provides Secret Service'
+                        exit 0 ;;
+                    none)
+                        if vela_credential_activatable org.kde.kwalletd6; then
+                            vela_credential_mark shared 'KWallet native API starts on demand; GNOME Keyring provides Secret Service'
+                            exit 0
+                        fi ;;
+                    unknown)
+                        vela_credential_mark unverified 'cannot check the existing KWallet service'
+                        exit 1 ;;
+                esac
+            fi
+            vela_credential_mark conflict "Secret Service already belongs to $current, not $backend"
             exit 1 ;;
         *)
             vela_credential_mark conflict "Secret Service already belongs to $current, not $backend"
