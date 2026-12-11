@@ -3,8 +3,12 @@
 
 // The password must not stay in freed heap memory (docs/polkit-agent.md §9).
 // This binary replaces operator new and delete: while a test is "watching",
-// every block freed is searched for the secret before it goes back to malloc.
-// Its own executable, so the other tests keep the usual allocator.
+// every block freed is searched for the password before it goes back to
+// malloc. Its own executable, so the other tests keep the usual allocator.
+//
+// Only what goes through C++ new and delete is searched: Vela's code here.
+// What C libraries allocate with malloc (GLib, libpolkit-agent-1, PAM) and
+// Qt's own strings in the prompt are outside this test.
 
 #include "../agent/agent.hpp"
 #include "../protocol.hpp"
@@ -21,12 +25,19 @@ using namespace std::string_view_literals;
 
 namespace {
 
-// Longer than any small-string buffer, so it always lives on the heap.
-constexpr char kSecret[] = "vela-secret-0123456789abcdef";
-constexpr size_t kSecretSize = sizeof(kSecret) - 1;
+// The passwords tried: one long enough for the heap, one with the characters
+// the protocol escapes in the middle, and one short enough for a string's
+// own buffer, so that only the lines carrying it reach the heap.
+constexpr std::string_view kPasswords[] = {
+    "vela-secret-0123456789abcdef"sv,
+    "vela-secret-0123\\4567\n89ab\rcdef"sv,
+    "p\\w\n7!"sv,
+};
 
-// Read by operator delete: no allocation, no locks.
+// Read by operator delete: no allocation, no locks. The password as it is,
+// and as the protocol escapes it: the lines carry that form.
 bool g_watching = false;
+std::string_view g_needles[2];
 size_t g_leaks = 0;
 size_t g_allocations = 0;
 
@@ -51,6 +62,16 @@ void* allocate(size_t size)
     return static_cast<char*>(base) + kHeader;
 }
 
+bool holdsPassword(const void* data, size_t size) noexcept
+{
+    for (std::string_view needle : g_needles) {
+        if (!needle.empty() && memmem(data, size, needle.data(), needle.size())) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void release(void* data) noexcept
 {
     if (!data) {
@@ -58,26 +79,41 @@ void release(void* data) noexcept
     }
     char* base = static_cast<char*>(data) - kHeader;
     const size_t size = *reinterpret_cast<size_t*>(base);
-    if (g_watching && memmem(data, size, kSecret, kSecretSize)) {
+    if (g_watching && holdsPassword(data, size)) {
         ++g_leaks;
     }
     std::free(base);
 }
 
-// Watches the frees made during its lifetime.
-struct Watch {
-    Watch()
+// Watches the frees made during its lifetime for one password. Its escaped
+// copy is made before the watch starts and freed after it ends.
+class Watch {
+public:
+    explicit Watch(std::string_view password = kPasswords[0])
+        : m_escaped(escape(password))
     {
+        g_needles[0] = password;
+        g_needles[1] = m_escaped;
         g_leaks = 0;
         g_watching = true;
     }
     ~Watch() { g_watching = false; }
+    Watch(const Watch&) = delete;
+    Watch& operator=(const Watch&) = delete;
+
     size_t leaks() const { return g_leaks; }
+    std::string_view escaped() const { return m_escaped; }
+
+private:
+    std::string m_escaped;
 };
 
-std::string_view secret()
+// Memcheck and Valgrind's other tools load their own malloc and operator new
+// into the program this way.
+bool underValgrind()
 {
-    return { kSecret, kSecretSize };
+    const char* preload = std::getenv("LD_PRELOAD");
+    return preload && std::strstr(preload, "/vgpreload_");
 }
 
 } // namespace
@@ -95,9 +131,10 @@ void operator delete(void* data, const std::nothrow_t&) noexcept { release(data)
 void operator delete[](void* data, const std::nothrow_t&) noexcept { release(data); }
 // clang-format on
 
-// Valgrind's Memcheck puts its own operator new and delete in place of the
-// ones above: the watch would see nothing, and the test of the tests fails
-// for that alone. The search needs this allocator, so the tests skip.
+// The search needs the allocator above. Valgrind puts its own operator new
+// and delete in place of it: the watch would see nothing, so under Valgrind
+// the tests skip. Anywhere else, an allocator that isn't this one is a
+// failure: the tests would pass without looking.
 class Secret : public ::testing::Test {
 protected:
     void SetUp() override
@@ -106,29 +143,38 @@ protected:
         char* probe = new char[1];
         asm volatile("" : : "r"(probe) : "memory");
         delete[] probe;
-        if (g_allocations == before) {
-            GTEST_SKIP() << "operator new is not this test's own (Valgrind?)";
+        if (g_allocations != before) {
+            return;
         }
+        if (underValgrind()) {
+            GTEST_SKIP() << "Valgrind replaces this test's operator new";
+        }
+        FAIL() << "operator new is not this test's own: the watch would see nothing";
     }
 };
 
 TEST_F(Secret, TheWatchSeesAFreedCopy)
 {
-    // The test of the tests: without a wipe, the copy is found.
-    Watch watch;
-    {
-        std::string copy(secret());
-        // The block must really exist: the compiler may drop a new/delete pair.
-        asm volatile("" : : "r"(copy.data()) : "memory");
+    // The test of the tests: without a wipe, the copy is found, also when
+    // only its escaped form is on the heap (a short one included).
+    for (std::string_view password : kPasswords) {
+        Watch watch(password);
+        {
+            std::string copy;
+            copy.reserve(64);
+            copy.append(watch.escaped());
+            // The block must really exist: the compiler may drop a new/delete pair.
+            asm volatile("" : : "r"(copy.data()) : "memory");
+        }
+        EXPECT_EQ(watch.leaks(), 1u) << password;
     }
-    EXPECT_EQ(watch.leaks(), 1u);
 }
 
 TEST_F(Secret, WipedStringLeavesNothing)
 {
     Watch watch;
     {
-        std::string copy(secret());
+        std::string copy(kPasswords[0]);
         wipe(copy);
     }
     EXPECT_EQ(watch.leaks(), 0u);
@@ -138,17 +184,19 @@ TEST_F(Secret, EncodedResponseLeavesNothing)
 {
     // What the prompt does with the answer: escaping goes straight into the
     // line, whose size is exact. A backslash makes the escaped text longer.
-    Watch watch;
-    for (std::string_view suffix : { ""sv, "\\"sv, "\n\\\r"sv }) {
-        std::string answer;
-        answer.reserve(kSecretSize + suffix.size()); // the test's own copy mustn't grow
-        answer.append(secret());
-        answer += suffix;
-        std::string line = encode("response", answer);
-        wipe(answer);
-        wipe(line);
+    for (std::string_view password : kPasswords) {
+        Watch watch(password);
+        for (std::string_view suffix : { ""sv, "\\"sv, "\n\\\r"sv }) {
+            std::string answer;
+            answer.reserve(password.size() + suffix.size()); // the test's own copy mustn't grow
+            answer.append(password);
+            answer += suffix;
+            std::string line = encode("response", answer);
+            wipe(answer);
+            wipe(line);
+        }
+        EXPECT_EQ(watch.leaks(), 0u) << password;
     }
-    EXPECT_EQ(watch.leaks(), 0u);
 }
 
 TEST_F(Secret, LineBufferGrowingLeavesNothing)
@@ -156,47 +204,52 @@ TEST_F(Secret, LineBufferGrowingLeavesNothing)
     // The answer, then more than the buffer holds: growing must not free the
     // old block as it is.
     const std::string more(8192, 'x');
-    Watch watch;
-    {
-        LineBuffer buffer;
-        buffer.append("response ");
-        buffer.append(secret());
-        buffer.append(more);
-        buffer.append("\n");
-        std::string line;
-        ASSERT_TRUE(buffer.next(line));
-        EXPECT_NE(line.find(secret()), std::string::npos);
-        wipe(line);
+    for (std::string_view password : kPasswords) {
+        Watch watch(password);
+        {
+            LineBuffer buffer;
+            buffer.append("response ");
+            buffer.append(watch.escaped());
+            buffer.append(more);
+            buffer.append("\n");
+            std::string line;
+            ASSERT_TRUE(buffer.next(line));
+            EXPECT_NE(line.find(watch.escaped()), std::string::npos);
+            wipe(line);
+        }
+        EXPECT_EQ(watch.leaks(), 0u) << password;
     }
-    EXPECT_EQ(watch.leaks(), 0u);
 }
 
 TEST_F(Secret, LineBufferLeavesNoTailBehind)
 {
     // A short line after the answer: what's left moves to the front, and the
     // answer's bytes past the new end must not stay there.
-    Watch watch;
-    {
-        LineBuffer buffer;
-        buffer.append("response ");
-        buffer.append(secret());
-        buffer.append("\ncancel\n");
-        std::string line;
-        ASSERT_TRUE(buffer.next(line));
-        wipe(line);
-        ASSERT_TRUE(buffer.next(line));
-        EXPECT_EQ(line, "cancel");
+    for (std::string_view password : kPasswords) {
+        Watch watch(password);
+        {
+            LineBuffer buffer;
+            buffer.append("response ");
+            buffer.append(watch.escaped());
+            buffer.append("\ncancel\n");
+            std::string line;
+            ASSERT_TRUE(buffer.next(line));
+            wipe(line);
+            ASSERT_TRUE(buffer.next(line));
+            EXPECT_EQ(line, "cancel");
+        }
+        EXPECT_EQ(watch.leaks(), 0u) << password;
     }
-    EXPECT_EQ(watch.leaks(), 0u);
 }
 
 namespace {
 
 struct Session : AuthSession {
-    std::string* received;
+    std::string_view expected;
+    std::string* received = nullptr;
     void respond(std::string& answer) override
     {
-        *received = answer == secret() ? "the secret" : "something else";
+        *received = answer == expected ? "the password" : "something else";
         wipe(answer);
     }
     void cancel() override { }
@@ -207,6 +260,7 @@ struct OnePrompt : Prompt {
 };
 
 struct QuietBackend : Backend {
+    std::string_view expected;
     std::string received;
     Prompt::Events promptEvents;
     std::vector<std::function<void()>> deferred;
@@ -214,6 +268,7 @@ struct QuietBackend : Backend {
     std::unique_ptr<AuthSession> startSession(const Identity&, const std::string&, AuthSession::Events) override
     {
         auto session = std::make_unique<Session>();
+        session->expected = expected;
         session->received = &received;
         return session;
     }
@@ -241,22 +296,25 @@ TEST_F(Secret, AgentLeavesNothingOfTheResponse)
 {
     // The line from the prompt is parsed, the answer goes to PAM: neither the
     // parsed message nor a copy may be freed with the password in it.
-    QuietBackend backend;
-    Agent agent { backend };
-    Request request;
-    request.cookie = "c1";
-    request.actionId = "org.example.action";
-    request.identities = { { 1000, "me", "me name", {} } };
-    agent.begin(std::move(request), [](Outcome) {});
-    backend.run();
-    ASSERT_TRUE(backend.promptEvents.line);
+    for (std::string_view password : kPasswords) {
+        QuietBackend backend;
+        backend.expected = password;
+        Agent agent { backend };
+        Request request;
+        request.cookie = "c1";
+        request.actionId = "org.example.action";
+        request.identities = { { 1000, "me", "me name", { } } };
+        agent.begin(std::move(request), [](Outcome) { });
+        backend.run();
+        ASSERT_TRUE(backend.promptEvents.line);
 
-    Watch watch;
-    std::string line = encode("response", secret());
-    line.pop_back();
-    backend.promptEvents.line(line);
-    backend.run();
-    wipe(line);
-    EXPECT_EQ(watch.leaks(), 0u);
-    EXPECT_EQ(backend.received, "the secret");
+        Watch watch(password);
+        std::string line = encode("response", password);
+        line.pop_back();
+        backend.promptEvents.line(line);
+        backend.run();
+        wipe(line);
+        EXPECT_EQ(watch.leaks(), 0u) << password;
+        EXPECT_EQ(backend.received, "the password") << password;
+    }
 }
