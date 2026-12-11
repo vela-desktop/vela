@@ -14,6 +14,12 @@ under "Unreleased" in the pull request that makes a user-visible change.
   switching away and back: Vela now tells X11 windows when they are
   minimized or restored.
 
+- A `vela-compositor` built for another install layout and copied over an
+  installed Vela now finds the session hook and helper programs through the
+  `VELA_LIBEXECDIR` that `vela-session` exports. A missing session hook, which
+  leaves KWallet without a display and makes browsers drop their saved logins,
+  is now logged as an error with the directories searched.
+
 - German: the shell, Files, Settings, the lock screen and the authorization
   prompt, chosen in Settings > Time and language or from the system's
   language.
