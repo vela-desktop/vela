@@ -826,6 +826,16 @@ static void handle_request_minimize(struct wl_listener *listener, void *data)
 {
     struct vela_view *view = wl_container_of(listener, view, request_minimize);
     struct wlr_xwayland_minimize_event *event = data;
+    if (event->minimize && view->fullscreen) {
+        // A fullscreen client (Wine sends this on every deactivation, as
+        // part of its WM_STATE sync) is not minimized on focus loss: ack
+        // the Normal state instead. That clears the client's pending
+        // WM_STATE change without ever making the window iconic, so the
+        // take-focus on reactivation is accepted and no minimized style
+        // has to be synced away first.
+        wlr_xwayland_surface_set_minimized(view->x11, false);
+        return;
+    }
     vela_view_set_minimized(view, event->minimize);
 }
 
