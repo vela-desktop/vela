@@ -22,7 +22,9 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 - With KWallet, the wallet unlocked at login (kwallet-pam) is now handed to
   the session as Plasma does, instead of asking for the password again when
-  an app first opens it.
+  an app first opens it. When GNOME Keyring also runs and holds Secret
+  Service, as on Plasma with both PAM modules, Vela no longer warns that the
+  password manager is unavailable: Settings > System explains the split.
 
 - German: the shell, Files, Settings, the lock screen and the authorization
   prompt, chosen in Settings > Time and language or from the system's

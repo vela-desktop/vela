@@ -155,6 +155,8 @@ busctl()
         *) owner=$MOCK_OWNER ;;
     esac
     case "$*" in
+        *ListActivatableNames*)
+            printf 'as 2 "org.freedesktop.DBus" "%s"\n' "${MOCK_ACTIVATABLE:-none}" ;;
         *NameHasOwner*)
             case "$owner" in
                 none) printf '%s\n' 'b false' ;;
@@ -225,6 +227,47 @@ if vela_credential_ensure gnome "$binary" gnome.service; then
 fi
 [ "$(cat "$status")" = conflict ]
 [ ! -s "$calls" ] # Never start a competing secrets service.
+
+# Plasma with both PAM modules: GNOME Keyring owns Secret Service, KDE and
+# Chromium use KWallet's native API. Shared, not a conflict, and nothing started.
+MOCK_OWNER=gnome
+MOCK_NATIVE_OWNER=kwallet
+: > "$calls"
+vela_credential_ensure kwallet "$binary" kwallet.service
+[ "$(cat "$status")" = shared ]
+[ ! -s "$calls" ]
+MOCK_NATIVE_OWNER=none
+MOCK_ACTIVATABLE=org.kde.kwalletd6
+vela_credential_ensure kwallet "$binary" kwallet.service
+[ "$(cat "$status")" = shared ]
+[ ! -s "$calls" ]
+# KWallet can't start, or its name is taken: still a conflict.
+MOCK_ACTIVATABLE=none
+if vela_credential_ensure kwallet "$binary" kwallet.service; then
+    echo 'GNOME Keyring accepted without KWallet' >&2; exit 1
+fi
+[ "$(cat "$status")" = conflict ]
+MOCK_NATIVE_OWNER=other
+MOCK_ACTIVATABLE=org.kde.kwalletd6
+if vela_credential_ensure kwallet "$binary" kwallet.service; then
+    echo 'foreign kwalletd6 accepted next to GNOME Keyring' >&2; exit 1
+fi
+[ "$(cat "$status")" = conflict ]
+MOCK_NATIVE_OWNER=unknown
+if vela_credential_ensure kwallet "$binary" kwallet.service; then
+    echo 'unidentified kwalletd6 accepted' >&2; exit 1
+fi
+[ "$(cat "$status")" = unverified ]
+# Another Secret Service than GNOME Keyring stays a conflict.
+MOCK_OWNER=other
+MOCK_NATIVE_OWNER=kwallet
+if vela_credential_ensure kwallet "$binary" kwallet.service; then
+    echo 'unknown Secret Service accepted' >&2; exit 1
+fi
+[ "$(cat "$status")" = conflict ]
+[ ! -s "$calls" ]
+MOCK_NATIVE_OWNER=none
+MOCK_ACTIVATABLE=none
 
 # Recent KWallet splits native org.kde.kwalletd6 from ksecretd/Secret Service.
 # Treat native-only availability as limited, not a broken wallet or full success.
