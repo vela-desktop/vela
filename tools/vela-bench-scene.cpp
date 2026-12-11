@@ -38,7 +38,7 @@ class Scene : public QWindow {
     quint32 id;
     QJsonObject previous;
     quint64 sequence = 0;
-    bool readyEmitted = false;
+    bool readyEmitted = false, snapshotQueued = false;
 
 public:
     explicit Scene(quint32 value)
@@ -47,7 +47,26 @@ public:
         setFlags(Qt::Window | Qt::FramelessWindowHint);
         setTitle(QStringLiteral("Vela benchmark scene"));
         resize(640, 360);
-        if (observing) setMinimumSize(QSize(352, 240));
+        if (!observing) return;
+        setMinimumSize(QSize(352, 240));
+        // Event-driven: each change of what scene-state reports queues one
+        // snapshot, so a resize (width, then height) gives one state.
+        connect(this, &QWindow::activeChanged, this, &Scene::queueSnapshot);
+        connect(this, &QWindow::widthChanged, this, &Scene::queueSnapshot);
+        connect(this, &QWindow::heightChanged, this, &Scene::queueSnapshot);
+        connect(this, &QWindow::windowStateChanged, this, &Scene::queueSnapshot);
+    }
+    void queueSnapshot()
+    {
+        if (snapshotQueued) return;
+        snapshotQueued = true;
+        QMetaObject::invokeMethod(
+            this,
+            [this] {
+                snapshotQueued = false;
+                snapshot();
+            },
+            Qt::QueuedConnection);
     }
     void snapshot()
     {
@@ -83,11 +102,7 @@ public:
             }
         }
         const bool handled = QWindow::event(event);
-        if (observing && readyEmitted
-            && (type == QEvent::Expose || type == QEvent::Resize || type == QEvent::ActivationChange
-                || type == QEvent::WindowStateChange || type == QEvent::FocusIn || type == QEvent::FocusOut)) {
-            snapshot();
-        }
+        if (observing && type == QEvent::DevicePixelRatioChange) queueSnapshot();
         return handled;
     }
     void paint()
@@ -162,11 +177,6 @@ int main(int argc, char **argv)
     }
     Scene window(operation == "--launch" ? launchedId : operation == "--peer" ? peerId : sceneId);
     window.show();
-    QTimer stateTimer;
-    if (observing) {
-        QObject::connect(&stateTimer, &QTimer::timeout, &window, [&] { window.snapshot(); });
-        stateTimer.start(50);
-    }
     QTimer::singleShot(240000, &app, &QCoreApplication::quit);
     return app.exec();
 }
