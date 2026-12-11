@@ -303,8 +303,8 @@ TEST_F(Secret, AgentLeavesNothingOfTheResponse)
         Request request;
         request.cookie = "c1";
         request.actionId = "org.example.action";
-        request.identities = { { 1000, "me", "me name", { } } };
-        agent.begin(std::move(request), [](Outcome) { });
+        request.identities = { { 1000, "me", "me name", {} } };
+        agent.begin(std::move(request), [](Outcome) {});
         backend.run();
         ASSERT_TRUE(backend.promptEvents.line);
 
