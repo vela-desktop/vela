@@ -590,6 +590,39 @@ hook_start
 [ ! -e "$XDG_RUNTIME_DIR/vela-session-wayland-73" ]
 [ "$(wc -l < "$MOCK_BUS_CALLS")" -eq 2 ]
 
+# KWallet's PAM unlock is handed this session's environment on the first
+# start only, and only for KWallet (plasma-kwallet-pam.service).
+MOCK_GRAPHICAL_ACTIVE=0
+export MOCK_GRAPHICAL_ACTIVE PAM_KWALLET5_LOGIN="$tmp/kwallet5.socket"
+: > "$MOCK_SYSTEMCTL_CALLS"
+hook_start
+grep -qx -- '--user import-environment PAM_KWALLET5_LOGIN' "$MOCK_SYSTEMCTL_CALLS"
+[ "$(grep -cx -- '--user start plasma-kwallet-pam.service' "$MOCK_SYSTEMCTL_CALLS")" -eq 1 ]
+# After the display variables, which pam_kwallet_init passes on to ksecretd.
+display_line=$(grep -n -- '--user import-environment WAYLAND_DISPLAY' "$MOCK_SYSTEMCTL_CALLS" | cut -d: -f1)
+handoff_line=$(grep -n -- '--user start plasma-kwallet-pam.service' "$MOCK_SYSTEMCTL_CALLS" | cut -d: -f1)
+[ -n "$display_line" ] && [ "$display_line" -lt "$handoff_line" ]
+hook_start
+[ "$(grep -cx -- '--user start plasma-kwallet-pam.service' "$MOCK_SYSTEMCTL_CALLS")" -eq 1 ]
+sh "$hook" stop
+VELA_SECRET_BACKEND=gnome
+export VELA_SECRET_BACKEND
+: > "$MOCK_SYSTEMCTL_CALLS"
+hook_start
+if grep -q plasma-kwallet-pam "$MOCK_SYSTEMCTL_CALLS"; then
+    echo 'GNOME Keyring session handed the login to KWallet' >&2; exit 1
+fi
+sh "$hook" stop
+VELA_SECRET_BACKEND=kwallet
+export VELA_SECRET_BACKEND
+unset PAM_KWALLET5_LOGIN
+: > "$MOCK_SYSTEMCTL_CALLS"
+hook_start
+if grep -q plasma-kwallet-pam "$MOCK_SYSTEMCTL_CALLS"; then
+    echo 'started the KWallet PAM handoff without a PAM login' >&2; exit 1
+fi
+sh "$hook" stop
+
 # A working implicit KWallet fallback must STILL prompt for an explicit
 # choice. Opening the compositor again may not prompt twice in the session.
 MOCK_GRAPHICAL_ACTIVE=0

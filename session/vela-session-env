@@ -64,6 +64,17 @@ start)
             dbus-update-activation-environment KDE_SESSION_VERSION
         fi
     fi
+    # KWallet's PAM module unlocked the wallet with the login password and
+    # left ksecretd waiting for this session's environment, which
+    # pam_kwallet_init hands it. Plasma runs that as plasma-kwallet-pam.service
+    # (its autostart entry says X-systemd-skip): without it the wallet is
+    # opened again later and asks for the password.
+    if [ "$FIRST_START" -eq 1 ] && [ "${VELA_SECRET_BACKEND:-kwallet}" = kwallet ] &&
+        [ -n "${PAM_KWALLET5_LOGIN:-}" ]; then
+        systemctl --user import-environment PAM_KWALLET5_LOGIN
+        systemctl --user start plasma-kwallet-pam.service 2> /dev/null ||
+            echo "vela-session-env: plasma-kwallet-pam.service did not start, KWallet stays locked" >&2
+    fi
     # The login marker needs a unique value on *every* new session. Reusing
     # a constant value would let a delayed prompt from an earlier login appear
     # after a logout/login cycle on the same display.
