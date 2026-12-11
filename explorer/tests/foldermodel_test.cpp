@@ -1,20 +1,60 @@
 // SPDX-FileCopyrightText: 2026 Brando Giuffrida
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// The icon a folder's entry shows (FolderModel::IconRole): the type's own
-// icon when the theme has it, else its generic one, on a theme of the test's
-// own (ctest clears QT_QPA_PLATFORMTHEME: a desktop's platform theme adds
-// its own icons).
+// Unit tests for FolderModel: icon resolution and theme invalidation, sorting,
+// hidden filtering, recursive search, incremental merges, selection, CutRole
+// on construction and Recycle Bin OriginalLocationRole.
 
 #include "foldermodel.h"
 
+#include <QClipboard>
+#include <QDateTime>
 #include <QDir>
 #include <QFile>
+#include <QGuiApplication>
 #include <QIcon>
 #include <QImage>
+#include <QMimeData>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QUrl>
+
+namespace {
+
+void writeFile(const QString& path, const QByteArray& content = "x")
+{
+    QDir().mkpath(QFileInfo(path).absolutePath());
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly | QIODevice::Truncate));
+    QCOMPARE(file.write(content), content.size());
+}
+
+void createTheme(const QString& root, const QString& name, const QStringList& iconNames)
+{
+    const QString theme = root + u'/' + name;
+    QVERIFY(QDir().mkpath(theme + QStringLiteral("/16x16")));
+    QFile index(theme + QStringLiteral("/index.theme"));
+    QVERIFY(index.open(QIODevice::WriteOnly));
+    index.write("[Icon Theme]\nName=Vela test\nDirectories=16x16\n\n[16x16]\nSize=16\nType=Fixed\n");
+    index.close();
+    QImage image(16, 16, QImage::Format_ARGB32);
+    image.fill(Qt::red);
+    for (const QString& icon : iconNames) {
+        QVERIFY(image.save(theme + QStringLiteral("/16x16/") + icon + QStringLiteral(".png")));
+    }
+}
+
+QStringList namesIn(const FolderModel& model)
+{
+    QStringList out;
+    for (int i = 0; i < model.count(); ++i) {
+        out.append(model.data(model.index(i), FolderModel::NameRole).toString());
+    }
+    return out;
+}
+
+} // namespace
 
 class FolderModelTest : public QObject {
     Q_OBJECT
@@ -24,16 +64,8 @@ class FolderModelTest : public QObject {
 private slots:
     void initTestCase()
     {
-        // A theme with image-png alone, in a size directory of its own.
-        const QString theme = icons.filePath(QStringLiteral("vela-test"));
-        QVERIFY(QDir().mkpath(theme + QStringLiteral("/16x16")));
-        QFile index(theme + QStringLiteral("/index.theme"));
-        QVERIFY(index.open(QIODevice::WriteOnly));
-        index.write("[Icon Theme]\nName=Vela test\nDirectories=16x16\n\n[16x16]\nSize=16\nType=Fixed\n");
-        index.close();
-        QImage image(16, 16, QImage::Format_ARGB32);
-        image.fill(Qt::red);
-        QVERIFY(image.save(theme + QStringLiteral("/16x16/image-png.png")));
+        createTheme(icons.path(), QStringLiteral("vela-test"), { QStringLiteral("image-png") });
+        createTheme(icons.path(), QStringLiteral("vela-test-alt"), { QStringLiteral("text-plain") });
         QIcon::setThemeSearchPaths({ icons.path() });
         QIcon::setThemeName(QStringLiteral("vela-test"));
         QIcon::setFallbackThemeName(QStringLiteral("vela-test")); // never the desktop's
@@ -41,17 +73,22 @@ private slots:
         QVERIFY(!QIcon::hasThemeIcon(QStringLiteral("text-plain")));
     }
 
-    void iconsFromTheTheme()
+    void cleanup()
+    {
+        QIcon::setThemeName(QStringLiteral("vela-test"));
+        QIcon::setFallbackThemeName(QStringLiteral("vela-test"));
+        QGuiApplication::clipboard()->clear();
+    }
+
+    void iconsFromTheThemeAndCacheInvalidation()
     {
         QTemporaryDir folder;
         for (const char* name : { "a.png", "b.png", "notes.txt" }) {
-            QFile file(folder.filePath(QLatin1String(name)));
-            QVERIFY(file.open(QIODevice::WriteOnly));
+            writeFile(folder.filePath(QLatin1String(name)));
         }
         QVERIFY(QDir(folder.path()).mkdir(QStringLiteral("inside")));
 
         FolderModel model;
-        QSignalSpy loading(&model, &FolderModel::loadingChanged);
         model.setPath(folder.path());
         QTRY_VERIFY(!model.loading() && model.count() == 4);
         const auto icon = [&](const QString& name) {
@@ -59,10 +96,282 @@ private slots:
             return row < 0 ? QStringLiteral("<missing>")
                            : model.data(model.index(row), FolderModel::IconRole).toString();
         };
-        QCOMPARE(icon(QStringLiteral("a.png")), QStringLiteral("image-png")); // the theme has it
-        QCOMPARE(icon(QStringLiteral("b.png")), QStringLiteral("image-png")); // remembered
-        QCOMPARE(icon(QStringLiteral("notes.txt")), QStringLiteral("text-x-generic")); // only the generic
-        QCOMPARE(icon(QStringLiteral("inside")), QStringLiteral("folder")); // no generic to fall back on
+        QCOMPARE(icon(QStringLiteral("a.png")), QStringLiteral("image-png"));
+        QCOMPARE(icon(QStringLiteral("b.png")), QStringLiteral("image-png"));
+        QCOMPARE(icon(QStringLiteral("notes.txt")), QStringLiteral("text-x-generic"));
+        QCOMPARE(icon(QStringLiteral("inside")), QStringLiteral("folder"));
+
+        // Switching the icon theme must invalidate the resolved-icon cache.
+        QIcon::setThemeName(QStringLiteral("vela-test-alt"));
+        QIcon::setFallbackThemeName(QStringLiteral("vela-test-alt"));
+        QCOMPARE(icon(QStringLiteral("notes.txt")), QStringLiteral("text-plain"));
+        QCOMPARE(icon(QStringLiteral("a.png")), QStringLiteral("image-x-generic"));
+    }
+
+    void sortingAndFoldersFirst()
+    {
+        QTemporaryDir folder;
+        QVERIFY(QDir(folder.path()).mkdir(QStringLiteral("z-dir")));
+        QVERIFY(QDir(folder.path()).mkdir(QStringLiteral("a-dir")));
+        writeFile(folder.filePath(QStringLiteral("file10.txt")), QByteArray(100, 'a'));
+        writeFile(folder.filePath(QStringLiteral("file2.txt")), QByteArray(10, 'b'));
+        writeFile(folder.filePath(QStringLiteral("alpha.png")), QByteArray(50, 'c'));
+
+        // Give distinct mtimes so date sorting is deterministic.
+        const auto setMtime = [&](const QString& name, qint64 secs) {
+            QFile f(folder.filePath(name));
+            QVERIFY(f.open(QIODevice::ReadWrite));
+            QVERIFY(f.setFileTime(QDateTime::fromSecsSinceEpoch(secs), QFileDevice::FileModificationTime));
+        };
+        setMtime(QStringLiteral("file10.txt"), 1700000100);
+        setMtime(QStringLiteral("file2.txt"), 1700000300);
+        setMtime(QStringLiteral("alpha.png"), 1700000200);
+
+        FolderModel model;
+        model.setPath(folder.path());
+        QTRY_VERIFY(!model.loading() && model.count() == 5);
+        // Default: name ascending, numeric collator, folders first.
+        QCOMPARE(namesIn(model),
+            (QStringList { QStringLiteral("a-dir"), QStringLiteral("z-dir"), QStringLiteral("alpha.png"),
+                QStringLiteral("file2.txt"), QStringLiteral("file10.txt") }));
+
+        // Name descending: folders still come first, reversed among themselves.
+        model.sortBy(0, true);
+        QCOMPARE(namesIn(model),
+            (QStringList { QStringLiteral("z-dir"), QStringLiteral("a-dir"), QStringLiteral("file10.txt"),
+                QStringLiteral("file2.txt"), QStringLiteral("alpha.png") }));
+
+        // Size ascending.
+        model.sortBy(3, false);
+        QCOMPARE(namesIn(model).mid(2),
+            (QStringList { QStringLiteral("file2.txt"), QStringLiteral("alpha.png"), QStringLiteral("file10.txt") }));
+
+        // Size descending.
+        model.sortBy(3, true);
+        QCOMPARE(namesIn(model).mid(2),
+            (QStringList { QStringLiteral("file10.txt"), QStringLiteral("alpha.png"), QStringLiteral("file2.txt") }));
+
+        // Date modified ascending.
+        model.sortBy(1, false);
+        QCOMPARE(namesIn(model).mid(2),
+            (QStringList { QStringLiteral("file10.txt"), QStringLiteral("alpha.png"), QStringLiteral("file2.txt") }));
+    }
+
+    void hiddenFilterAndSelectionPreserved()
+    {
+        QTemporaryDir folder;
+        writeFile(folder.filePath(QStringLiteral(".secret")));
+        writeFile(folder.filePath(QStringLiteral("visible-a.txt")));
+        writeFile(folder.filePath(QStringLiteral("visible-b.txt")));
+
+        FolderModel model;
+        model.setPath(folder.path());
+        QTRY_VERIFY(!model.loading() && model.count() == 2);
+        model.select(1);
+        QCOMPARE(model.selectedPaths(), QStringList { folder.filePath(QStringLiteral("visible-b.txt")) });
+
+        model.setShowHidden(true);
+        QCOMPARE(model.count(), 3);
+        QCOMPARE(model.selectedPaths(), QStringList { folder.filePath(QStringLiteral("visible-b.txt")) });
+
+        model.setShowHidden(false);
+        QCOMPARE(model.count(), 2);
+        QCOMPARE(model.selectedPaths(), QStringList { folder.filePath(QStringLiteral("visible-b.txt")) });
+    }
+
+    void recursiveSearchAndHiddenDirectories()
+    {
+        QTemporaryDir folder;
+        writeFile(folder.filePath(QStringLiteral("sub/report-2026.txt")));
+        writeFile(folder.filePath(QStringLiteral("sub/notes.md")));
+        writeFile(folder.filePath(QStringLiteral(".hidden-dir/report-secret.txt")));
+        writeFile(folder.filePath(QStringLiteral(".hidden-report.txt")));
+
+        FolderModel model;
+        model.setPath(folder.path());
+        QTRY_VERIFY(!model.loading());
+
+        // Hidden files and subdirectories are skipped when showHidden is false.
+        model.setSearch(QStringLiteral("report"));
+        QTRY_VERIFY(!model.loading());
+        QCOMPARE(namesIn(model), QStringList { QStringLiteral("report-2026.txt") });
+
+        // Wildcard search.
+        model.setSearch(QStringLiteral("*.md"));
+        QTRY_VERIFY(!model.loading());
+        QCOMPARE(namesIn(model), QStringList { QStringLiteral("notes.md") });
+
+        // With showHidden enabled, hidden matches appear.
+        model.setShowHidden(true);
+        model.setSearch(QStringLiteral("report*"));
+        QTRY_VERIFY(!model.loading());
+        QCOMPARE(model.count(), 3);
+    }
+
+    void selectionOperationsAndTypeAhead()
+    {
+        QTemporaryDir folder;
+        for (const char* name : { "apple.txt", "apricot.txt", "banana.txt", "cherry.txt" }) {
+            writeFile(folder.filePath(QLatin1String(name)), QByteArray(10, 'x'));
+        }
+        FolderModel model;
+        model.setPath(folder.path());
+        QTRY_VERIFY(!model.loading() && model.count() == 4);
+
+        model.selectRange(1, 2, false);
+        QCOMPARE(model.selectedRows(), (QList<int> { 1, 2 }));
+        QCOMPARE(model.selectionCount(), 2);
+        QCOMPARE(model.selectionSize(), qint64(20));
+
+        model.toggle(0);
+        QCOMPARE(model.selectedRows(), (QList<int> { 0, 1, 2 }));
+
+        model.invertSelection();
+        QCOMPARE(model.selectedRows(), (QList<int> { 3 }));
+
+        model.selectAll();
+        QCOMPARE(model.selectionCount(), 4);
+
+        model.clearSelection();
+        QCOMPARE(model.selectionCount(), 0);
+
+        // Type-ahead prefix search wraps around.
+        QCOMPARE(model.find(QStringLiteral("ap"), -1), 0);
+        QCOMPARE(model.find(QStringLiteral("ap"), 0), 1);
+        QCOMPARE(model.find(QStringLiteral("ch"), 1), 3);
+        QCOMPARE(model.find(QStringLiteral("zz"), 0), -1);
+    }
+
+    void cutRoleReadOnConstruction()
+    {
+        QTemporaryDir folder;
+        const QString file = folder.filePath(QStringLiteral("cut-me.txt"));
+        writeFile(file);
+
+        auto* mime = new QMimeData;
+        mime->setUrls({ QUrl::fromLocalFile(file) });
+        mime->setData(QStringLiteral("application/x-kde-cutselection"), "1");
+        QGuiApplication::clipboard()->setMimeData(mime);
+
+        // Model constructed AFTER the cut already occurred must still show CutRole.
+        FolderModel model;
+        model.setPath(folder.path());
+        QTRY_VERIFY(!model.loading() && model.count() == 1);
+        QVERIFY(model.data(model.index(0), FolderModel::CutRole).toBool());
+    }
+
+    void incrementalMergeBatchPreservesOrderAndSelection()
+    {
+        QTemporaryDir folder;
+        writeFile(folder.filePath(QStringLiteral("b.txt")), "1");
+        writeFile(folder.filePath(QStringLiteral("d.txt")), "1");
+
+        FolderModel model;
+        model.setPath(folder.path());
+        QTRY_VERIFY(!model.loading() && model.count() == 2);
+        model.select(0); // b.txt
+
+        // Add several files and remove d.txt, then trigger reload() (merge path).
+        writeFile(folder.filePath(QStringLiteral("a.txt")), "1");
+        writeFile(folder.filePath(QStringLiteral("c.txt")), "1");
+        writeFile(folder.filePath(QStringLiteral("e.txt")), "1");
+        QVERIFY(QFile::remove(folder.filePath(QStringLiteral("d.txt"))));
+
+        model.reload();
+        QTRY_VERIFY(!model.loading() && model.count() == 4);
+        QCOMPARE(namesIn(model),
+            (QStringList {
+                QStringLiteral("a.txt"), QStringLiteral("b.txt"), QStringLiteral("c.txt"), QStringLiteral("e.txt") }));
+        QCOMPARE(model.selectedPaths(), QStringList { folder.filePath(QStringLiteral("b.txt")) });
+    }
+
+    // More than 32 arrivals in a few runs are inserted, not reset: the views
+    // keep their delegates and scroll position. Only a scattered batch resets.
+    void largeMergeInsertsRunsWithoutReset()
+    {
+        QTemporaryDir folder;
+        writeFile(folder.filePath(QStringLiteral("m.txt")), "1");
+        writeFile(folder.filePath(QStringLiteral("n.txt")), "1");
+
+        FolderModel model;
+        model.setPath(folder.path());
+        QTRY_VERIFY(!model.loading() && model.count() == 2);
+        model.select(1); // n.txt
+        model.setCurrentIndex(1);
+
+        for (int i = 0; i < 20; ++i) {
+            writeFile(folder.filePath(QStringLiteral("a%1.txt").arg(i, 2, 10, QLatin1Char('0'))), "1");
+            writeFile(folder.filePath(QStringLiteral("z%1.txt").arg(i, 2, 10, QLatin1Char('0'))), "1");
+        }
+        QSignalSpy resets(&model, &QAbstractItemModel::modelReset);
+        QSignalSpy inserts(&model, &QAbstractItemModel::rowsInserted);
+        model.reload();
+        QTRY_VERIFY(!model.loading() && model.count() == 42);
+        QCOMPARE(resets.count(), 0);
+        QCOMPARE(inserts.count(), 2);
+        const QStringList names = namesIn(model);
+        QCOMPARE(names.at(19), QStringLiteral("a19.txt"));
+        QCOMPARE(names.at(20), QStringLiteral("m.txt"));
+        QCOMPARE(names.at(21), QStringLiteral("n.txt"));
+        QCOMPARE(names.at(22), QStringLiteral("z00.txt"));
+        QCOMPARE(model.selectedPaths(), QStringList { folder.filePath(QStringLiteral("n.txt")) });
+        QCOMPARE(model.currentIndex(), 21);
+
+        // Every new file between two old ones: too many runs, one reset.
+        QTemporaryDir scattered;
+        for (int i = 0; i < 140; i += 2) {
+            writeFile(scattered.filePath(QStringLiteral("f%1.txt").arg(i, 3, 10, QLatin1Char('0'))), "1");
+        }
+        FolderModel many;
+        many.setPath(scattered.path());
+        QTRY_VERIFY(!many.loading() && many.count() == 70);
+        for (int i = 1; i < 140; i += 2) {
+            writeFile(scattered.filePath(QStringLiteral("f%1.txt").arg(i, 3, 10, QLatin1Char('0'))), "1");
+        }
+        QSignalSpy manyResets(&many, &QAbstractItemModel::modelReset);
+        many.reload();
+        QTRY_VERIFY(!many.loading() && many.count() == 140);
+        QCOMPARE(manyResets.count(), 1);
+        const QStringList all = namesIn(many);
+        for (int i = 0; i < 140; ++i) {
+            QCOMPARE(all.at(i), QStringLiteral("f%1.txt").arg(i, 3, 10, QLatin1Char('0')));
+        }
+    }
+
+    void trashOriginalLocationPreloadedByWorker()
+    {
+        QTemporaryDir xdg;
+        const QByteArray prevData = qgetenv("XDG_DATA_HOME");
+        qputenv("XDG_DATA_HOME", xdg.path().toUtf8());
+
+        const QString trashFiles = xdg.filePath(QStringLiteral("Trash/files"));
+        const QString trashInfo = xdg.filePath(QStringLiteral("Trash/info"));
+        writeFile(trashFiles + QStringLiteral("/old.txt"), "data");
+        writeFile(trashInfo + QStringLiteral("/old.txt.trashinfo"),
+            "[Trash Info]\nPath=/home/user/Documents/old.txt\nDeletionDate=2026-12-01T10:00:00\n");
+        writeFile(trashFiles + QStringLiteral("/rel.txt"), "data");
+        writeFile(trashInfo + QStringLiteral("/rel.txt.trashinfo"),
+            "[Trash Info]\nPath=Notes/rel.txt\nDeletionDate=2026-12-01T10:00:00\n");
+
+        FolderModel model;
+        model.setPath(trashFiles);
+        QTRY_VERIFY(!model.loading() && model.count() == 2);
+
+        const int oldRow = model.indexOf(trashFiles + QStringLiteral("/old.txt"));
+        QVERIFY(oldRow >= 0);
+        QCOMPARE(model.data(model.index(oldRow), FolderModel::OriginalLocationRole).toString(),
+            QStringLiteral("/home/user/Documents"));
+
+        const int relRow = model.indexOf(trashFiles + QStringLiteral("/rel.txt"));
+        QVERIFY(relRow >= 0);
+        QCOMPARE(model.data(model.index(relRow), FolderModel::OriginalLocationRole).toString(),
+            xdg.filePath(QStringLiteral("Notes")));
+
+        if (prevData.isEmpty()) {
+            qunsetenv("XDG_DATA_HOME");
+        } else {
+            qputenv("XDG_DATA_HOME", prevData);
+        }
     }
 };
 

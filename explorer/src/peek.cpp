@@ -4,12 +4,37 @@
 #include "peek.h"
 
 #include <QMimeDatabase>
+#include <QStringDecoder>
 
 namespace peek {
 
+namespace {
+
+// Drop an incomplete UTF-8 sequence at the end of `bytes` (up to 3 bytes).
+void trimIncompleteUtf8Tail(QByteArray& bytes)
+{
+    int i = bytes.size() - 1;
+    int back = 0;
+    while (i >= 0 && back < 3 && (uchar(bytes[i]) & 0xC0) == 0x80) {
+        --i;
+        ++back;
+    }
+    if (i >= 0) {
+        const uchar lead = uchar(bytes[i]);
+        if (lead >= 0xC2 && lead <= 0xF4) {
+            const int need = lead >= 0xF0 ? 4 : lead >= 0xE0 ? 3 : 2;
+            if (back + 1 < need) {
+                bytes.truncate(i);
+            }
+        }
+    }
+}
+
+} // namespace
+
 QString classify(const QString& mime, bool isDir, bool imageReadable, bool pdfSupported, bool mediaSupported)
 {
-    static const QMimeDatabase mimes;
+    const QMimeDatabase mimes;
     if (isDir) {
         return QStringLiteral("folder");
     }
@@ -36,15 +61,15 @@ bool looksLikeText(const QByteArray& head)
     if (head.isEmpty() || head.contains('\0')) {
         return false;
     }
-    // Invalid UTF-8 decodes to U+FFFD; the read may have cut the last
-    // sequence (at most 3 bytes of it), and the file may hold U+FFFD itself.
-    const bool hasReplacement = head.contains("\xEF\xBF\xBD");
-    for (int drop = 0; drop <= 3 && drop < head.size(); ++drop) {
-        if (hasReplacement || !QString::fromUtf8(head.chopped(drop)).contains(QChar::ReplacementCharacter)) {
-            return true;
-        }
+    QByteArray sample = head;
+    trimIncompleteUtf8Tail(sample);
+    if (sample.isEmpty()) {
+        return false;
     }
-    return false;
+    QStringDecoder decoder(QStringDecoder::Utf8, QStringConverter::Flag::Stateless);
+    const QString decoded = decoder.decode(sample);
+    Q_UNUSED(decoded);
+    return !decoder.hasError();
 }
 
 QString truncateText(const QByteArray& head, qint64 fileSize, int maxBytes, bool* truncated)
@@ -55,19 +80,7 @@ QString truncateText(const QByteArray& head, qint64 fileSize, int maxBytes, bool
         *truncated = cut;
     }
     if (cut) {
-        // Drop an incomplete UTF-8 sequence at the end (up to 3 bytes).
-        int i = bytes.size() - 1, back = 0;
-        while (i >= 0 && back < 3 && (uchar(bytes[i]) & 0xC0) == 0x80) {
-            --i;
-            ++back;
-        }
-        if (i >= 0 && uchar(bytes[i]) >= 0xC0) {
-            const uchar lead = uchar(bytes[i]);
-            const int need = lead >= 0xF0 ? 4 : lead >= 0xE0 ? 3 : 2;
-            if (back + 1 < need) {
-                bytes.truncate(i);
-            }
-        }
+        trimIncompleteUtf8Tail(bytes);
     }
     QString text = QString::fromUtf8(bytes);
     text.replace(u'\t', QStringLiteral("    "));

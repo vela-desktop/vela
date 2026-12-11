@@ -7,6 +7,7 @@
 #include <QObject>
 #include <QSet>
 #include <QStringList>
+#include <QThreadPool>
 #include <QVariantList>
 
 #include <atomic>
@@ -16,12 +17,11 @@
 class AppModel;
 class TransferJobsModel;
 
-// What File Explorer does with files, like Windows: open, clipboard (cut,
-// copy, paste, also to and from Dolphin and Nautilus), New, rename, Recycle
-// Bin and deletion, compress and extract, and Undo (Ctrl+Z). Long copies and
-// moves run in another thread with their progress (Windows' "N items copying"
-// panel); if the destination already has files with the same name, it asks
-// first what to do.
+// File operations for File Explorer: open, clipboard (cut, copy, paste,
+// interoperable with Dolphin and Nautilus), New, rename, Recycle Bin and
+// deletion, compress and extract, and Undo (Ctrl+Z). Copies, moves, archive
+// jobs and deletions run in worker threads with progress reporting; conflicts
+// are queued and resolved by the user before starting.
 class FileOps : public QObject {
     Q_OBJECT
     Q_CLASSINFO("D-Bus Interface", "org.vela.Files.Transfers")
@@ -58,9 +58,12 @@ public:
     Q_INVOKABLE void cut(const QStringList& paths);
     Q_INVOKABLE void paste(const QString& directory);
     Q_INVOKABLE void copyAsPath(const QStringList& paths);
-    // Files dropped here (dragged): `action` 1 copy, 2 move, 0 like Windows
+    // Files dropped here (dragged): `action` 1 copy, 2 move, 0 automatic
     // (moved if on the same disk, otherwise copied).
     Q_INVOKABLE void drop(const QStringList& urls, const QString& directory, int action);
+    // The `action` for drop() from the keys held now: Ctrl copies, Shift
+    // moves, otherwise automatic. QML's DragEvent carries no modifiers.
+    Q_INVOKABLE int dropActionFromModifiers() const;
     // Only shell-initiated transfers report their committed Undo step to DesktopModel.
     void dropFromDesktop(const QStringList& urls, const QString& directory, int action);
 
@@ -118,6 +121,8 @@ public:
     // Quick preview (Space): asynchronous, answered by peekReady with {kind,
     // text, truncated, items, sizeText, ...} (details() plus the content).
     Q_INVOKABLE void peek(const QString& path);
+    // Side pane preview/details: asynchronous, answered by previewReady.
+    Q_INVOKABLE void loadPreview(const QString& path, const QString& mode);
     Q_INVOKABLE bool pdfSupported() const;
     Q_INVOKABLE bool mediaSupported() const;
 
@@ -128,6 +133,7 @@ private Q_SLOTS:
 
 signals:
     void peekReady(const QString& path, const QVariantMap& result);
+    void previewReady(const QString& path, const QString& mode, const QVariantMap& result);
     void clipboardChanged();
     void undoChanged();
     void jobsChanged();
@@ -152,6 +158,12 @@ private:
         QString directory;
         bool move = false;
         bool fromDesktop = false;
+        bool clearClipboardOnStart = false;
+        bool recordUndo = true;
+        QStringList trashInfoToRemove;
+        // With a single source: its name at the destination (Restore and
+        // Undo bring an item back under its original name).
+        QString targetName;
     };
 
     void publishJob(int id, bool snapshot = false) const;
@@ -159,7 +171,16 @@ private:
     void pushUndo(UndoStep step);
     void startTransfer(const Transfer& transfer, const QString& policy);
     void requestTransfer(const Transfer& transfer);
+    void promptNextConflict();
+    void undoStepSettled();
     void dropInternal(const QStringList& urls, const QString& directory, int action, bool fromDesktop);
+    void sendShellFileDialog(const QByteArray& action, const QStringList& paths);
+    // bsdtar in a worker with cancellation: `output` (already claimed) is
+    // removed on failure, recorded for Undo on success.
+    void runArchiveJob(const std::shared_ptr<Job>& job, const QStringList& arguments, const QString& workingDirectory,
+        const QString& output, const QString& current, const QString& undoLabel, const QString& failure);
+    std::shared_ptr<Job> createJob(const QString& title, const QString& doneTitle, const QStringList& sources = {},
+        const QString& destination = {});
     void updateJob(int id, qint64 done, qint64 total, const QString& current, bool finished, const QString& error);
     QVariantMap jobAsMap(const Job& job) const;
 
@@ -168,12 +189,26 @@ private:
     QList<std::shared_ptr<Job>> m_jobs;
     TransferJobsModel* m_jobModel = nullptr;
     int m_nextJob = 1;
-    Transfer m_pending; // waiting for the answer to the conflict
+    QList<Transfer> m_pendingQueue; // queued transfers waiting for conflict resolution
+    bool m_awaitingConflict = false;
     std::function<bool(const QStringList&, const QString&)> m_ejectGuard;
+    QThreadPool m_transferPool;
+    QThreadPool m_metadataPool;
+    int m_pendingUndoSteps = 0; // Recycle Bin moves whose Undo step is not recorded yet
+    int m_deferredUndos = 0; // Ctrl+Z pressed meanwhile
+    QThreadPool m_quickPool;
+    std::shared_ptr<std::atomic<quint64>> m_previewGeneration;
 };
 
-// A free name in the folder: "name (2).ext", like Windows.
+// A free name in the folder: "name (2).ext".
 QString uniqueNameIn(const QString& directory, const QString& name);
 
 // Progress work units; the same accounting is used by recursive copying.
 qint64 transferWorkUnits(const QString& source);
+
+// drop()'s action for the held modifiers: 1 copy (Ctrl), 2 move (Shift), 0
+// automatic.
+int dropActionForModifiers(Qt::KeyboardModifiers modifiers);
+
+// Original path recorded in a FreeDesktop .trashinfo entry, or empty if unavailable.
+QString trashOriginalLocation(const QString& trashedPath);

@@ -46,6 +46,8 @@ Item {
             color: Theme.dialog
             border.width: expressive ? 0 : 1
             border.color: Theme.dialogStroke
+            Accessible.role: Accessible.Pane
+            Accessible.name: card.modelData.title
 
             Text {
                 x: 16
@@ -78,7 +80,7 @@ Item {
                 text: card.modelData.finished
                     ? (card.modelData.error !== "" ? qsTr("Transfer incomplete") : qsTr("Completed"))
                     : card.modelData.total <= 0 ? qsTr("Preparing transfer…")
-                    : Math.round(card.fraction * 100) + qsTr("% complete")
+                    : qsTr("%1% complete").arg(Math.round(card.fraction * 100))
                         + (card.modelData.current !== "" ? " · " + card.modelData.current : "")
                 color: Theme.textSecondary
                 font.pixelSize: Theme.fontCaption

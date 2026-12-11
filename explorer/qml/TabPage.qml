@@ -4,6 +4,7 @@
 import QtQuick
 import Vela.Files.Backend
 import Vela.Controls
+import "viewkeys.js" as ViewKeys
 
 // An Explorer tab: the address bar, the command bar, the navigation pane and
 // the content (Home, This PC or a folder), with its history. Selection,
@@ -41,6 +42,8 @@ Item {
             historyIndex = h.length - 1
         }
         renamingPath = ""
+        retryRenamePath = ""
+        retryRenameText = ""
         location = loc
         if (isFolder) {
             folder.path = loc
@@ -55,26 +58,45 @@ Item {
         const parent = location.substring(0, location.lastIndexOf("/")) || "/"
         navigate(parent, location)
     }
-    function refresh() { if (isFolder) folder.reload(); else if (location === "thispc:") Places.refreshDrives() }
+    function refresh() {
+        if (isFolder) folder.reload()
+        else if (location === "thispc:") Places.refreshDrives()
+        else if (location === "home:") Places.refreshRecent()
+    }
     // A drive not mounted yet: udisks mounts it (asking for the password if
-    // needed), then we go there.
+    // needed), then we go there (or open it in a new tab).
     property string mountingVolume: ""
+    property bool mountingInNewTab: false
     function openVolume(volume) {
         mountingVolume = volume
+        mountingInNewTab = false
+        Places.mount(volume)
+    }
+    function openVolumeInNewTab(volume) {
+        mountingVolume = volume
+        mountingInNewTab = true
         Places.mount(volume)
     }
     Connections {
         target: Places
         function onMounted(volume, path, error) {
             if (volume !== page.mountingVolume) return
+            const inNewTab = page.mountingInNewTab
             page.mountingVolume = ""
-            if (path !== "") page.navigate(path)
-            else if (error !== "") page.showError(error)
+            page.mountingInNewTab = false
+            if (path !== "") {
+                if (inNewTab) page.openInNewTab(path)
+                else page.navigate(path)
+            } else if (error !== "") {
+                page.showError(error)
+            }
         }
     }
-    function openInNewTab(loc) { win.newTab(loc, "") }
+    function openInNewTab(loc) { if (loc !== "") win.newTab(loc, "") }
     function search(text) { if (isFolder) folder.search = text }
     function focusView() { keys.forceActiveFocus() }
+    function focusAddress() { addressBar.focusAddress() }
+    function focusSearch() { addressBar.focusSearch() }
     function showError(message) { win.showError(message) }
 
     FolderModel {
@@ -159,30 +181,55 @@ Item {
     // --- operations ---
     property string renamingPath: ""
     property string renameWhenAppears: ""
+    property string retryRenamePath: ""
+    property string retryRenameText: ""
     function copySelection() { if (folder.selectionCount > 0) Ops.copy(folder.selectedPaths()) }
     function cutSelection() { if (folder.selectionCount > 0 && writable) Ops.cut(folder.selectedPaths()) }
     function paste() { if (writable) Ops.paste(location) }
     function renameSelection() {
-        if (writable && folder.selectionCount === 1) renamingPath = folder.selectedPaths()[0]
+        if (writable && folder.selectionCount === 1) {
+            retryRenamePath = ""
+            retryRenameText = ""
+            renamingPath = folder.selectedPaths()[0]
+        }
     }
     function finishRename(path, newName) {
         if (renamingPath !== path) return
         renamingPath = ""
         const result = Ops.rename(path, newName)
         if (result.startsWith("!")) {
+            retryRenamePath = path
+            retryRenameText = newName
             showError(result.substring(1))
         } else {
+            retryRenamePath = ""
+            retryRenameText = ""
             folder.selectPath(path.substring(0, path.lastIndexOf("/") + 1) + result)
+            focusView()
+        }
+    }
+    function afterError() {
+        if (retryRenamePath !== "") {
+            const p = retryRenamePath
+            renamingPath = p
+            return
         }
         focusView()
     }
-    function cancelRename() { renamingPath = ""; focusView() }
+    function cancelRename() {
+        renamingPath = ""
+        retryRenamePath = ""
+        retryRenameText = ""
+        focusView()
+    }
     function deleteSelection(permanent) {
         const paths = folder.selectedPaths()
         if (paths.length === 0 || (!writable && !isTrash)) return
         if (permanent || isTrash) {
-            const what = paths.length === 1 ? "\"" + Places.displayName(paths[0]) + "\"" : qsTr("these ") + paths.length + qsTr(" items")
-            win.confirm(qsTr("Permanently delete ") + what + "?", qsTr("This can't be undone."), qsTr("Delete"), () => Ops.deletePermanently(paths))
+            const title = paths.length === 1
+                ? qsTr("Permanently delete \"%1\"?").arg(Places.displayName(paths[0]))
+                : qsTr("Permanently delete these %n item(s)?", "", paths.length)
+            win.confirm(title, qsTr("This can't be undone."), qsTr("Delete"), () => Ops.deletePermanently(paths))
         } else {
             Ops.trash(paths)
         }
@@ -312,7 +359,7 @@ Item {
                 action: () => page.navigate(target.substring(0, target.lastIndexOf("/")) || "/", target) })
         }
         if (files.length > 0 && files.length === paths.length) {
-            const favorite = files.every(p => Places.isFavorite(p))
+            const favorite = Places.allFavorites(files)
             entries.push(favorite
                 ? { key: "file.favorite", text: qsTr("Remove from &Favorites"), icon: "starred-symbolic", action: () => files.forEach(p => Places.setFavorite(p, false)) }
                 : { key: "file.favorite", text: qsTr("Add to &Favorites"), icon: "starred-symbolic", action: () => files.forEach(p => Places.setFavorite(p, true)) })
@@ -410,10 +457,8 @@ Item {
             else if (!page.isFolder) event.accepted = false
             else if (ctrl && shift && event.key === Qt.Key_N) Ops.createFolder(page.location)
             else if (ctrl && shift && event.key === Qt.Key_C) Ops.copyAsPath(folder.selectedPaths())
-            else if (ctrl && shift && event.key === Qt.Key_2) win.setViewMode(page.location, "large")
-            else if (ctrl && shift && event.key === Qt.Key_3) win.setViewMode(page.location, "medium")
-            else if (ctrl && shift && event.key === Qt.Key_4) win.setViewMode(page.location, "small")
-            else if (ctrl && shift && event.key === Qt.Key_6) win.setViewMode(page.location, "details")
+            else if (ctrl && shift && ViewKeys.viewModeFor(event.key, event.nativeScanCode) !== "")
+                win.setViewMode(page.location, ViewKeys.viewModeFor(event.key, event.nativeScanCode))
             else if (ctrl && event.key === Qt.Key_A) folder.selectAll()
             else if (ctrl && event.key === Qt.Key_C) page.copySelection()
             else if (ctrl && event.key === Qt.Key_X) page.cutSelection()
@@ -442,7 +487,7 @@ Item {
                 if (view && view.step) page.moveTo(view.step(event.key), shift, ctrl)
             }
             else if (event.text.length === 1 && event.text.charCodeAt(0) > 32 && !ctrl && !alt) {
-                // Typing a name jumps there, like Windows.
+                // Typing a name jumps to the matching item.
                 page.typed += event.text
                 typedReset.restart()
                 const row = folder.find(page.typed, page.typed.length === 1 ? folder.currentIndex : folder.currentIndex - 1)
@@ -492,6 +537,7 @@ Item {
             onNavigate: location => page.navigate(location)
             onOpenInNewTab: location => page.openInNewTab(location)
             onOpenVolume: volume => page.openVolume(volume)
+            onOpenVolumeInNewTab: volume => page.openVolumeInNewTab(volume)
             onContextMenu: (entries, x, y) => page.openMenu(entries, x, y)
         }
         // The pane's border: drag to widen it.
@@ -511,16 +557,16 @@ Item {
 
         Loader {
             id: contentLoader
-            anchors { left: splitter.right; right: sidePane.visible ? paneSplitter.left : parent.right; top: parent.top; bottom: statusBar.top }
+            anchors { left: splitter.right; right: sidePane.active ? paneSplitter.left : parent.right; top: parent.top; bottom: statusBar.top }
             sourceComponent: page.location === "home:" ? homeComponent
                 : page.location === "thispc:" ? thisPcComponent
                 : page.viewMode === "details" ? detailsComponent : iconComponent
         }
         // The preview or details pane, on the right (widened by dragging its
-        // border).
+        // border). Instantiated lazily via Loader so closed panes do zero I/O.
         Rectangle {
             id: paneSplitter
-            visible: sidePane.visible
+            visible: sidePane.active
             anchors { right: sidePane.left; top: parent.top; bottom: statusBar.top }
             width: 1
             color: Theme.divider
@@ -535,13 +581,17 @@ Item {
                 }
             }
         }
-        PreviewPane {
+        Loader {
             id: sidePane
-            visible: page.win.pane !== "" && page.location !== "home:" && page.location !== "thispc:"
+            objectName: "sidePaneLoader"
+            active: page.win.pane !== "" && page.location !== "home:" && page.location !== "thispc:"
+            visible: active
             anchors { right: parent.right; top: parent.top; bottom: statusBar.top }
             width: page.win.paneWidth
-            tab: page
-            mode: page.win.pane || "preview"
+            sourceComponent: PreviewPane {
+                tab: page
+                mode: page.win.pane || "preview"
+            }
         }
 
         Component { id: homeComponent; HomePage { tab: page } }
@@ -554,7 +604,7 @@ Item {
             anchors { left: parent.left; right: parent.right; bottom: parent.bottom }
             model: page.model
             viewMode: page.viewMode
-            message: page.location === "thispc:" ? Places.drives.length + qsTr(" drives") : ""
+            message: page.location === "thispc:" ? qsTr("%n drive(s)", "", Places.drives.length) : ""
             onViewRequested: mode => page.win.setViewMode(page.location, mode)
         }
     }

@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "foldermodel.h"
+#include "fileops.h"
 
 #include <QClipboard>
 #include <QCollator>
@@ -23,10 +24,11 @@
 #include <QUrl>
 
 #include <algorithm>
+#include <iterator>
 
 namespace {
 
-// The user's folders have their own icon, like in Windows.
+// User XDG folders use their dedicated themed icons.
 QString folderIcon(const QString& path)
 {
     static const QHash<QString, QString> icons = [] {
@@ -51,12 +53,18 @@ QString folderIcon(const QString& path)
     return icons.value(path, QStringLiteral("folder"));
 }
 
-FolderModel::Entry describe(const QFileInfo& info)
+FolderModel::Entry describe(const QFileInfo& info, bool inTrash)
 {
-    static const QMimeDatabase mimes;
+    const QMimeDatabase mimes;
     FolderModel::Entry e;
     e.name = info.fileName();
     e.path = info.absoluteFilePath();
+    if (inTrash) {
+        const QString original = trashOriginalLocation(e.path);
+        if (!original.isEmpty()) {
+            e.originalLocation = QFileInfo(original).absolutePath();
+        }
+    }
     e.isLink = info.isSymLink();
     e.isDir = info.isDir();
     e.hidden = e.name.startsWith(u'.');
@@ -94,7 +102,7 @@ QString formatSize(qint64 bytes)
         value /= 1024.0;
         ++unit;
     }
-    // In "Details" Windows writes KB without decimals ("12 KB").
+    // Show KB without decimals ("12 KB").
     return locale.toString(value, 'f', unit == 0 ? 0 : 1) + u' ' + QLatin1String(units[unit]);
 }
 
@@ -102,7 +110,11 @@ FolderModel::FolderModel(QObject* parent)
     : QAbstractListModel(parent)
     , m_generation(std::make_shared<std::atomic<quint64>>(0))
 {
-    // "file2" before "file10", upper and lower case together: like Windows.
+    // Natural numeric, case-insensitive sorting ("file2" before "file10").
+    // Qt's QCollator ignores numericMode in the C/POSIX locale; fall back to English collation.
+    if (m_collator.locale() == QLocale::c()) {
+        m_collator.setLocale(QLocale(QLocale::English));
+    }
     m_collator.setNumericMode(true);
     m_collator.setCaseSensitivity(Qt::CaseInsensitive);
     m_refresh.setSingleShot(true);
@@ -114,6 +126,7 @@ FolderModel::FolderModel(QObject* parent)
         }
     });
     connect(QGuiApplication::clipboard(), &QClipboard::dataChanged, this, &FolderModel::readClipboard);
+    readClipboard();
 }
 
 FolderModel::~FolderModel()
@@ -144,6 +157,7 @@ QHash<int, QByteArray> FolderModel::roleNames() const
         { ThumbnailRole, "hasThumbnail" },
         { SelectedRole, "selected" },
         { LocationRole, "location" },
+        { OriginalLocationRole, "originalLocation" },
         { CutRole, "isCut" },
     };
 }
@@ -164,12 +178,18 @@ QVariant FolderModel::data(const QModelIndex& index, int role) const
     case SizeRole: return e.size;
     case SizeTextRole: return e.isDir ? QString() : formatSize(e.size);
     case ModifiedRole: return e.modified;
-    case ModifiedTextRole: return QLocale().toString(e.modified, QStringLiteral("dd/MM/yyyy HH:mm"));
+    case ModifiedTextRole: return QLocale().toString(e.modified, QLocale::ShortFormat);
     case TypeRole: return e.type;
     case IconRole: {
         // "image-png|image-x-generic": the first one the theme has
-        // (remembered).
+        // (remembered until the icon theme changes).
+        static QString cachedTheme;
         static QHash<QString, QString> resolved;
+        const QString theme = QIcon::themeName();
+        if (theme != cachedTheme) {
+            cachedTheme = theme;
+            resolved.clear();
+        }
         if (const auto it = resolved.constFind(e.icon); it != resolved.cend()) {
             return it.value();
         }
@@ -180,6 +200,7 @@ QVariant FolderModel::data(const QModelIndex& index, int role) const
     case ThumbnailRole: return e.thumbnail;
     case SelectedRole: return m_selected.contains(index.row());
     case LocationRole: return QFileInfo(e.path).absolutePath();
+    case OriginalLocationRole: return e.originalLocation;
     case CutRole: return m_cut.contains(e.path);
     }
     return {};
@@ -254,6 +275,9 @@ void FolderModel::start(bool refresh)
     const QString path = m_path;
     const QString search = m_search;
     const bool hidden = m_showHidden;
+    const bool inTrash = path
+        == QDir::cleanPath(
+            QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + QStringLiteral("/Trash/files"));
     auto counter = m_generation;
     QPointer<FolderModel> self(this);
     QThreadPool::globalInstance()->start([=] {
@@ -282,7 +306,7 @@ void FolderModel::start(bool refresh)
                     return;
                 }
                 it.next();
-                batch.append(describe(it.fileInfo()));
+                batch.append(describe(it.fileInfo(), inTrash));
                 // A normal folder arrives in one batch; a huge one shows up at
                 // once in pieces.
                 if (sinceFlush.elapsed() > (first ? 60 : 150)) {
@@ -304,11 +328,15 @@ void FolderModel::start(bool refresh)
                 }
                 it.next();
                 const QString name = it.fileName();
-                if (!hidden && it.filePath().mid(path.size()).contains(QLatin1String("/."))) {
-                    continue; // inside hidden folders
+                if (!hidden) {
+                    const QString rel =
+                        path == QLatin1String("/") ? it.filePath().mid(1) : it.filePath().mid(path.size() + 1);
+                    if (rel.startsWith(u'.') || rel.contains(QLatin1String("/."))) {
+                        continue; // hidden file or inside hidden folders
+                    }
                 }
                 if (wildcard ? pattern.match(name).hasMatch() : name.contains(search, Qt::CaseInsensitive)) {
-                    batch.append(describe(it.fileInfo()));
+                    batch.append(describe(it.fileInfo(), inTrash));
                     ++found;
                 }
                 if (!batch.isEmpty() && sinceFlush.elapsed() > 150) {
@@ -342,7 +370,7 @@ void FolderModel::receive(quint64 generation, QList<Entry> entries, bool finishe
 
 bool FolderModel::lessThan(const Entry& a, const Entry& b) const
 {
-    // Folders first, like Windows (also when reversed).
+    // Always keep folders before files (also when sorting descending).
     if (a.isDir != b.isDir) {
         return a.isDir;
     }
@@ -387,8 +415,112 @@ void FolderModel::insertBatch(QList<Entry> entries)
         }
         return;
     }
-    for (const Entry& e : std::as_const(shown)) {
-        insertSorted(e);
+    if (shown.size() <= 32) {
+        for (const Entry& e : std::as_const(shown)) {
+            insertSorted(e);
+        }
+        return;
+    }
+    mergeSortedBatch(std::move(shown));
+}
+
+void FolderModel::mergeSortedBatch(QList<Entry> shown)
+{
+    auto cmp = [this](const Entry& a, const Entry& b) { return lessThan(a, b); };
+    std::sort(shown.begin(), shown.end(), cmp);
+
+    // New entries that land between the same two rows form one run: a run is
+    // one insertion, so the views keep their delegates (thumbnails, an open
+    // rename field) and their scroll position.
+    struct Run {
+        qsizetype at; // the row it goes before, in the current list
+        qsizetype from; // its first entry in `shown`
+        qsizetype count;
+    };
+    QList<Run> runs;
+    auto searchFrom = m_items.cbegin();
+    for (qsizetype i = 0; i < shown.size(); ++i) {
+        searchFrom = std::upper_bound(searchFrom, m_items.cend(), shown.at(i), cmp);
+        const qsizetype at = searchFrom - m_items.cbegin();
+        if (!runs.isEmpty() && runs.last().at == at) {
+            ++runs.last().count;
+        } else {
+            runs.append({ at, i, 1 });
+        }
+    }
+
+    // Too scattered (a huge folder arriving in readdir order): one reset is
+    // cheaper than shifting the rows once per run.
+    constexpr qsizetype maxRuns = 64;
+    if (runs.size() > maxRuns) {
+        const QStringList selectedList = selectedPaths();
+        const QSet<QString> selectedSet(selectedList.cbegin(), selectedList.cend());
+        const QString current = m_current >= 0 && m_current < m_items.size() ? m_items.at(m_current).path : QString();
+        QList<Entry> merged;
+        merged.reserve(m_items.size() + shown.size());
+        std::merge(std::make_move_iterator(m_items.begin()), std::make_move_iterator(m_items.end()),
+            std::make_move_iterator(shown.begin()), std::make_move_iterator(shown.end()), std::back_inserter(merged),
+            cmp);
+        beginResetModel();
+        m_items = std::move(merged);
+        m_selected.clear();
+        m_current = -1;
+        for (int row = 0; row < m_items.size(); ++row) {
+            const QString& path = m_items.at(row).path;
+            if (selectedSet.contains(path)) {
+                m_selected.insert(row);
+            }
+            if (path == current) {
+                m_current = row;
+            }
+        }
+        endResetModel();
+        emit countChanged();
+        ++m_selectionVersion;
+        emit selectionChanged();
+        emit currentIndexChanged();
+        for (int row = 0; row < m_items.size() && !m_pendingSelect.isEmpty(); ++row) {
+            checkPending(row);
+        }
+        return;
+    }
+
+    // From the last run back: the rows before a run keep their index.
+    const int oldCurrent = m_current;
+    for (qsizetype r = runs.size() - 1; r >= 0; --r) {
+        const Run& run = runs.at(r);
+        const int first = int(run.at);
+        const int last = int(run.at + run.count - 1);
+        beginInsertRows({}, first, last);
+        m_items.insert(run.at, run.count, Entry {});
+        for (qsizetype k = 0; k < run.count; ++k) {
+            m_items[run.at + k] = std::move(shown[run.from + k]);
+        }
+        QSet<int> shifted;
+        for (int row : std::as_const(m_selected)) {
+            shifted.insert(row >= first ? row + int(run.count) : row);
+        }
+        m_selected = std::move(shifted);
+        if (m_current >= first) {
+            m_current += int(run.count);
+        }
+        endInsertRows();
+    }
+    emit countChanged();
+    if (m_current != oldCurrent) {
+        emit currentIndexChanged();
+    }
+    if (!m_selected.isEmpty()) {
+        ++m_selectionVersion;
+        emit selectionChanged();
+    }
+    // Final rows: each run is shifted down by the runs before it.
+    qsizetype shift = 0;
+    for (const Run& run : std::as_const(runs)) {
+        for (qsizetype k = 0; k < run.count && !m_pendingSelect.isEmpty(); ++k) {
+            checkPending(int(run.at + shift + k));
+        }
+        shift += run.count;
     }
 }
 
@@ -472,12 +604,20 @@ void FolderModel::merge(QList<Entry> fresh)
     }
     // Arrived.
     m_filtered.clear();
-    for (const Entry& e : std::as_const(byPath)) {
+    QList<Entry> arrived;
+    for (Entry& e : byPath) {
         if (e.hidden && !m_showHidden) {
-            m_filtered.append(e);
+            m_filtered.append(std::move(e));
         } else {
+            arrived.append(std::move(e));
+        }
+    }
+    if (arrived.size() <= 32) {
+        for (const Entry& e : std::as_const(arrived)) {
             insertSorted(e);
         }
+    } else {
+        mergeSortedBatch(std::move(arrived));
     }
     ++m_selectionVersion;
     emit selectionChanged();
@@ -485,7 +625,8 @@ void FolderModel::merge(QList<Entry> fresh)
 
 void FolderModel::resort()
 {
-    const QStringList selected = selectedPaths();
+    const QStringList selectedList = selectedPaths();
+    const QSet<QString> selected(selectedList.cbegin(), selectedList.cend());
     const QString current = m_current >= 0 && m_current < m_items.size() ? m_items.at(m_current).path : QString();
     QList<Entry> all = m_items + m_filtered;
     m_filtered.clear();
@@ -720,6 +861,13 @@ QStringList FolderModel::selectedPaths() const
         }
     }
     return out;
+}
+
+QList<int> FolderModel::selectedRows() const
+{
+    QList<int> rows(m_selected.cbegin(), m_selected.cend());
+    std::sort(rows.begin(), rows.end());
+    return rows;
 }
 
 QStringList FolderModel::selectedUrls() const

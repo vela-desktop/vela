@@ -52,6 +52,8 @@ Item {
         border.width: 1
         border.color: Theme.dialogStroke
         clip: true
+        Accessible.role: Accessible.Dialog
+        Accessible.name: title.text
         MouseArea { anchors.fill: parent; onWheel: {} } // clicks on the card do not close it
 
         Text {
@@ -199,7 +201,11 @@ Item {
                 Text {
                     anchors.horizontalCenter: parent.horizontalCenter
                     visible: peek.kind === "folder" && !!peek.result
-                    text: peek.result ? peek.result.items + qsTr(" items, ") + (peek.result.sizeText || "") : ""
+                    text: peek.result
+                        ? (peek.result.sizeText
+                            ? qsTr("%n item(s), %1", "", peek.result.items).arg(peek.result.sizeText)
+                            : qsTr("%n item(s)", "", peek.result.items))
+                        : ""
                     color: Theme.textSecondary
                     font.pixelSize: Theme.fontBody
                 }
@@ -227,8 +233,8 @@ Item {
                 if (!r) return ""
                 const parts = [r.type]
                 if (r.kind !== "folder" && r.sizeText) parts.push(r.sizeText)
-                if (r.width) parts.push(r.width + qsTr(" x ") + r.height)
-                if (r.modified) parts.push(Qt.formatDateTime(r.modified, "dd/MM/yyyy HH:mm"))
+                if (r.width) parts.push(qsTr("%1 × %2").arg(r.width).arg(r.height))
+                if (r.modified) parts.push(Qt.formatDateTime(r.modified, Qt.locale().dateTimeFormat(Locale.ShortFormat)))
                 if (r.truncated) parts.push(qsTr("first 64 KB"))
                 return parts.join("  ·  ")
             }

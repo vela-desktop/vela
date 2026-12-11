@@ -4,9 +4,8 @@
 import QtQuick
 import Vela.Controls
 
-// The Windows 11 icon views: large icons (with thumbnails), medium and small
-// (icon and name on one line). Same selection, dragging and renaming as the
-// Details view.
+// Icon views: large icons (with thumbnails), medium and small (icon and name
+// on one line), sharing selection, dragging and inline renaming with Details.
 Item {
     id: view
     property var tab
@@ -50,6 +49,31 @@ Item {
         currentIndex: view.model.currentIndex
         highlightFollowsCurrentItem: false
 
+        // Keep vertical scroll steady across bulk batch merges in the same folder/search.
+        property real savedContentY: 0
+        property string savedPath: ""
+        property string savedSearch: ""
+        Connections {
+            target: view.model
+            function onModelAboutToBeReset() {
+                grid.savedContentY = grid.contentY
+                grid.savedPath = view.model.path
+                grid.savedSearch = view.model.search
+            }
+            function onModelReset() {
+                if (view.model.path === grid.savedPath && view.model.search === grid.savedSearch) {
+                    const target = grid.savedContentY
+                    Qt.callLater(() => {
+                        if (!view.model || view.model.path !== grid.savedPath || view.model.search !== grid.savedSearch) return
+                        grid.forceLayout()
+                        const rows = Math.ceil(view.model.count / Math.max(1, view.columns))
+                        const max = Math.max(0, rows * view.cellHeight - grid.height + grid.bottomMargin)
+                        grid.contentY = Math.max(0, Math.min(max, target))
+                    })
+                }
+            }
+        }
+
         MouseArea {
             id: background
             parent: grid
@@ -58,28 +82,18 @@ Item {
             acceptedButtons: Qt.LeftButton | Qt.RightButton
             property point start
             property bool banding: false
+            property real lastX: 0
+            property real lastY: 0
             property var base: []
-            onPressed: mouse => {
-                view.tab.focusView()
-                start = Qt.point(mouse.x, mouse.y + grid.contentY)
-                banding = false
-                base = (mouse.modifiers & Qt.ControlModifier) ? view.model.selectedPaths().map(p => view.model.indexOf(p)) : []
-                if (mouse.button === Qt.LeftButton && !(mouse.modifiers & (Qt.ControlModifier | Qt.ShiftModifier))) {
-                    view.model.clearSelection()
-                }
-            }
-            onPositionChanged: mouse => {
-                if (!(mouse.buttons & Qt.LeftButton)) return
-                const y = mouse.y + grid.contentY
-                if (!banding && Math.abs(y - start.y) + Math.abs(mouse.x - start.x) < 6) return
-                banding = true
-                band.x = Math.min(start.x, mouse.x)
+            function updateBand(mx, my) {
+                const y = my + grid.contentY
+                band.x = Math.min(start.x, mx)
                 band.y = Math.min(start.y, y) - grid.contentY
-                band.width = Math.abs(mouse.x - start.x)
+                band.width = Math.abs(mx - start.x)
                 band.height = Math.abs(y - start.y)
                 // The cells the rubber band touches.
-                const x0 = Math.min(start.x, mouse.x) - grid.leftMargin
-                const x1 = Math.max(start.x, mouse.x) - grid.leftMargin
+                const x0 = Math.min(start.x, mx) - grid.leftMargin
+                const x1 = Math.max(start.x, mx) - grid.leftMargin
                 const r0 = Math.max(0, Math.floor(Math.min(start.y, y) / view.cellHeight))
                 const r1 = Math.floor(Math.max(start.y, y) / view.cellHeight)
                 const c0 = Math.max(0, Math.floor(x0 / view.cellWidth))
@@ -94,7 +108,43 @@ Item {
                 for (const extra of base) if (rows.indexOf(extra) < 0 && extra >= 0) rows.push(extra)
                 view.model.selectRows(rows, false)
             }
+            Timer {
+                interval: 30
+                repeat: true
+                running: background.banding
+                onTriggered: {
+                    const edge = 28
+                    if (background.lastY < edge) {
+                        scrollBar.scrollBy(-24)
+                        background.updateBand(background.lastX, background.lastY)
+                    } else if (background.lastY > grid.height - edge) {
+                        scrollBar.scrollBy(24)
+                        background.updateBand(background.lastX, background.lastY)
+                    }
+                }
+            }
+            onPressed: mouse => {
+                view.tab.focusView()
+                start = Qt.point(mouse.x, mouse.y + grid.contentY)
+                lastX = mouse.x
+                lastY = mouse.y
+                banding = false
+                base = (mouse.modifiers & Qt.ControlModifier) ? view.model.selectedRows() : []
+                if (mouse.button === Qt.LeftButton && !(mouse.modifiers & (Qt.ControlModifier | Qt.ShiftModifier))) {
+                    view.model.clearSelection()
+                }
+            }
+            onPositionChanged: mouse => {
+                if (!(mouse.buttons & Qt.LeftButton)) return
+                lastX = mouse.x
+                lastY = mouse.y
+                const y = mouse.y + grid.contentY
+                if (!banding && Math.abs(y - start.y) + Math.abs(mouse.x - start.x) < 6) return
+                banding = true
+                updateBand(mouse.x, mouse.y)
+            }
             onReleased: { banding = false; band.width = 0 }
+            onCanceled: { banding = false; band.width = 0 }
             onClicked: mouse => {
                 if (mouse.button === Qt.RightButton) {
                     const p = mapToItem(null, mouse.x, mouse.y)
@@ -108,6 +158,7 @@ Item {
             required property int index
             required property string name
             required property string path
+            required property string url
             required property bool isDir
             required property bool selected
             required property bool isCut
@@ -117,6 +168,8 @@ Item {
             required property var modified
             width: view.cellWidth
             height: view.cellHeight
+            Accessible.role: Accessible.ListItem
+            Accessible.name: cell.name
             readonly property bool small: view.mode === "small"
             // A recycled cell takes its new file's state at once.
             GridView.onPooled: fill.animated = false
@@ -169,6 +222,7 @@ Item {
                 sourceComponent: RenameField {
                     path: cell.path
                     name: cell.name
+                    initialText: view.tab.retryRenamePath === cell.path ? view.tab.retryRenameText : ""
                     isDir: cell.isDir
                     centered: !cell.small
                     onDone: newName => view.tab.finishRename(cell.path, newName)
@@ -195,6 +249,7 @@ Item {
                 drag.threshold: 8
                 onPressed: mouse => view.tab.pressItem(cell.index, mouse.button, mouse.modifiers)
                 onReleased: mouse => { proxy.x = 0; proxy.y = 0; view.tab.releaseItem(cell.index, mouse.button, mouse.modifiers) }
+                onCanceled: { proxy.x = 0; proxy.y = 0 }
                 onDoubleClicked: mouse => { if (mouse.button === Qt.LeftButton) view.tab.activate(cell.index) }
                 onClicked: mouse => {
                     if (mouse.button === Qt.RightButton) {
@@ -208,11 +263,16 @@ Item {
             DropArea {
                 id: cellDrop
                 anchors.fill: parent
-                enabled: cell.isDir && !cell.selected
-                onEntered: drag => { if (!drag.hasUrls) drag.accepted = false }
+                enabled: cell.isDir
+                onEntered: drag => {
+                    if (!drag.hasUrls || drag.urls.map(u => u.toString()).indexOf(cell.url) >= 0) drag.accepted = false
+                }
                 onDropped: drop => {
-                    Ops.drop(drop.urls.map(u => u.toString()), cell.path, 0)
-                    drop.accept(Qt.MoveAction)
+                    const urls = drop.urls.map(u => u.toString())
+                    if (urls.indexOf(cell.url) >= 0) return
+                    const act = Ops.dropActionFromModifiers()
+                    Ops.drop(urls, cell.path, act)
+                    drop.accept(act === 1 ? Qt.CopyAction : Qt.MoveAction)
                 }
             }
         }
@@ -258,8 +318,9 @@ Item {
         z: -2
         onEntered: drag => { if (!drag.hasUrls || !view.tab.writable) drag.accepted = false }
         onDropped: drop => {
-            Ops.drop(drop.urls.map(u => u.toString()), view.tab.location, 0)
-            drop.accept(Qt.MoveAction)
+            const act = Ops.dropActionFromModifiers()
+            Ops.drop(drop.urls.map(u => u.toString()), view.tab.location, act)
+            drop.accept(act === 1 ? Qt.CopyAction : Qt.MoveAction)
         }
     }
 }

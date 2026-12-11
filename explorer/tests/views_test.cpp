@@ -43,6 +43,7 @@ class TestTransferOps : public QObject {
     Q_PROPERTY(QVariantList jobs READ jobs WRITE setJobs NOTIFY jobsChanged)
     Q_PROPERTY(QAbstractItemModel* jobModel READ jobModel CONSTANT)
     Q_PROPERTY(int lastCancelled READ lastCancelled NOTIFY cancelledChanged)
+    Q_PROPERTY(int previewRequests READ previewRequests NOTIFY previewRequestsChanged)
 public:
     TestTransferOps()
     {
@@ -90,6 +91,12 @@ public:
         }
     }
     int lastCancelled() const { return m_lastCancelled; }
+    int previewRequests() const { return m_previewRequests; }
+    Q_INVOKABLE void resetPreviewRequests()
+    {
+        m_previewRequests = 0;
+        emit previewRequestsChanged();
+    }
     Q_INVOKABLE void cancelJob(int id) { m_lastCancelled = id; emit cancelledChanged(); }
     // The quick preview's answer, at once: a PDF or else an image.
     Q_INVOKABLE void peek(const QString& path)
@@ -98,8 +105,24 @@ public:
         emit peekReady(path, QVariantMap { { QStringLiteral("kind"), isPdf ? QStringLiteral("pdf") : QStringLiteral("image") },
                                  { QStringLiteral("name"), QFileInfo(path).fileName() } });
     }
+    Q_INVOKABLE void loadPreview(const QString& path, const QString& mode)
+    {
+        ++m_previewRequests;
+        emit previewRequestsChanged();
+        emit previewReady(path, mode,
+            QVariantMap {
+                { QStringLiteral("name"), QFileInfo(path).fileName() },
+                { QStringLiteral("isDir"), false },
+                { QStringLiteral("type"), QStringLiteral("Plain text document") },
+                { QStringLiteral("icon"), QStringLiteral("text-plain") },
+                { QStringLiteral("location"), QFileInfo(path).absolutePath() },
+                { QStringLiteral("text"), QStringLiteral("preview content") },
+                { QStringLiteral("isImage"), false },
+            });
+    }
     // The address bar's: a typed path that exists (absolute here), and a
     // folder's subfolders.
+    Q_INVOKABLE QString formatSize(double bytes) const { return ::formatSize(qint64(bytes)); }
     Q_INVOKABLE QString resolve(const QString& text, const QString&) const
     {
         return text.startsWith(u'/') ? text : QString();
@@ -125,11 +148,15 @@ public:
 signals:
     void jobsChanged();
     void cancelledChanged();
+    void previewRequestsChanged();
     void peekReady(const QString& path, const QVariantMap& result);
+    void previewReady(const QString& path, const QString& mode, const QVariantMap& result);
+
 private:
     QVariantList m_jobs;
     QStandardItemModel m_model;
     int m_lastCancelled = -1;
+    int m_previewRequests = 0;
 };
 
 class Setup : public QObject {

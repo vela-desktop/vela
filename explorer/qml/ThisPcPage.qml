@@ -1,11 +1,12 @@
 // SPDX-FileCopyrightText: 2026 Brando Giuffrida
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import Vela.Controls
 
-// This PC, like Windows 11: the user's folders and the drives with a
-// used-space bar (red when almost full).
+// This PC view: user folders and drives with a used-space bar (red above 90%).
 Flickable {
     id: page
     property var tab
@@ -13,7 +14,12 @@ Flickable {
     clip: true
     boundsBehavior: Flickable.StopAtBounds
     Component.onCompleted: Places.refreshDrives()
-    Timer { interval: 5000; running: true; repeat: true; onTriggered: Places.refreshDrives() }
+    Timer {
+        interval: 5000
+        running: page.visible && (!page.tab || !page.tab.win || page.tab.win.active)
+        repeat: true
+        onTriggered: Places.refreshDrives()
+    }
 
     Column {
         id: column
@@ -41,6 +47,8 @@ Flickable {
                     height: 56
                     radius: Theme.radius
                     color: folderMouse.containsMouse ? Theme.hoverLayer : Theme.restLayer
+                    Accessible.role: Accessible.ListItem
+                    Accessible.name: folder.modelData.name
                     Image {
                         x: 10
                         anchors.verticalCenter: parent.verticalCenter
@@ -96,6 +104,8 @@ Flickable {
                     opacity: mounted ? 1 : 0.85
                     radius: Theme.radius
                     color: driveMouse.containsMouse ? Theme.hoverLayer : Theme.restLayer
+                    Accessible.role: Accessible.ListItem
+                    Accessible.name: drive.modelData.name
                     Image {
                         x: 10
                         anchors.verticalCenter: parent.verticalCenter
@@ -133,8 +143,8 @@ Flickable {
                         }
                         Text {
                             text: drive.mounting ? qsTr("Opening...")
-                                : !drive.mounted ? Ops.formatSize(drive.modelData.total) + qsTr(", not opened yet")
-                                : Ops.formatSize(drive.modelData.free) + qsTr(" free of ") + Ops.formatSize(drive.modelData.total)
+                                : !drive.mounted ? qsTr("%1, not opened yet").arg(Ops.formatSize(drive.modelData.total))
+                                : qsTr("%1 free of %2").arg(Ops.formatSize(drive.modelData.free)).arg(Ops.formatSize(drive.modelData.total))
                             color: Theme.textSecondary
                             font.pixelSize: Theme.fontCaption
                         }

@@ -6,6 +6,7 @@ import QtTest
 import Vela.Controls
 import "../qml"
 import "../../common/tests/colors.js" as Colors
+import "../qml/viewkeys.js" as ViewKeys
 
 // Files' navigation in the default look: the navigation pane (NavPane.qml)
 // on the tests' places (FakePlaces.qml), the address bar (AddressBar.qml)
@@ -63,6 +64,7 @@ Item {
     SignalSpy { id: navigated; target: pane; signalName: "navigate" }
     SignalSpy { id: newTab; target: pane; signalName: "openInNewTab" }
     SignalSpy { id: volume; target: pane; signalName: "openVolume" }
+    SignalSpy { id: volumeNewTab; target: pane; signalName: "openVolumeInNewTab" }
     SignalSpy { id: menu; target: pane; signalName: "contextMenu" }
 
     TestCase {
@@ -77,7 +79,7 @@ Item {
             tab.menus.opened = []
             pane.current = "/home/ada/Documents"
             bar.editing = false
-            for (const spy of [navigated, newTab, volume, menu])
+            for (const spy of [navigated, newTab, volume, volumeNewTab, menu])
                 spy.clear()
         }
 
@@ -131,6 +133,11 @@ Item {
             compare(volume.count, 1)
             compare(volume.signalArguments[0][0], "usb-1")
             compare(navigated.count, 0)
+            // Middle-clicking an unmounted drive requests mounting into a new tab, never an empty tab.
+            mouseClick(usb, 60, 16, Qt.MiddleButton)
+            compare(volumeNewTab.count, 1)
+            compare(volumeNewTab.signalArguments[0][0], "usb-1")
+            compare(newTab.count, 0)
         }
 
         function test_context_menu_pins() {
@@ -209,6 +216,26 @@ Item {
             tab.isFolder = false
             compare(box.opacity, 0.5)
             verify(!input.enabled)
+        }
+
+        // --- Ctrl+Shift+digit: the view, on any layout ---
+
+        function test_view_shortcuts_follow_the_physical_key() {
+            // Digits as such (no Shift effect, e.g. the keypad).
+            compare(ViewKeys.viewModeFor(Qt.Key_2, 0), "large")
+            compare(ViewKeys.viewModeFor(Qt.Key_6, 0), "details")
+            // Shifted symbols of US, Italian, German, French layouts: the
+            // XKB keycode of the key 1 is 10.
+            compare(ViewKeys.viewModeFor(Qt.Key_At, 11), "large")
+            compare(ViewKeys.viewModeFor(Qt.Key_QuoteDbl, 11), "large")
+            compare(ViewKeys.viewModeFor(Qt.Key_section, 12), "medium")
+            compare(ViewKeys.viewModeFor(Qt.Key_sterling, 12), "medium")
+            compare(ViewKeys.viewModeFor(Qt.Key_Dollar, 13), "small")
+            compare(ViewKeys.viewModeFor(Qt.Key_Ampersand, 15), "details")
+            // Other keys and other digits do nothing.
+            compare(ViewKeys.viewModeFor(Qt.Key_N, 57), "")
+            compare(ViewKeys.viewModeFor(Qt.Key_Exclam, 10), "")
+            compare(ViewKeys.viewModeFor(Qt.Key_ParenRight, 19), "")
         }
 
         // --- the layer ---

@@ -6,9 +6,9 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import Vela.Controls
 
-// The Windows 11 Details view: Name, Date modified, Type, Size (and Location
-// in search results); a click on the header sorts, the border between two
-// columns can be dragged.
+// The Details view: Name, Date modified, Type, Size (and Location in search
+// results); clicking a header sorts, dragging a column border resizes it, and
+// columns wider than the viewport scroll horizontally.
 Item {
     id: view
     property var tab
@@ -16,12 +16,12 @@ Item {
     readonly property int rowHeight: 32
     readonly property bool searching: model.search !== ""
 
-    // The columns: resizable widths.
-    property real nameWidth: Math.max(220, width * 0.38)
-    property real dateWidth: 160
-    property real typeWidth: 170
-    property real sizeWidth: 100
-    property real pathWidth: 260
+    // The columns: resizable widths (remembered when a window Settings host exists).
+    property real nameWidth: (tab && tab.win && tab.win.colNameWidth > 0) ? tab.win.colNameWidth : Math.max(220, width * 0.38)
+    property real dateWidth: (tab && tab.win) ? tab.win.colDateWidth : 160
+    property real typeWidth: (tab && tab.win) ? tab.win.colTypeWidth : 170
+    property real sizeWidth: (tab && tab.win) ? tab.win.colSizeWidth : 100
+    property real pathWidth: (tab && tab.win) ? tab.win.colPathWidth : 260
     // Which columns, without their widths: a new array here makes the
     // Repeaters below rebuild their delegates, and the header's would drop
     // the border being dragged at its first motion.
@@ -38,18 +38,29 @@ Item {
         return key === 0 ? nameWidth : key === 1 ? dateWidth : key === 2 ? typeWidth
             : key === 3 ? sizeWidth : pathWidth
     }
+    readonly property real totalColumnsWidth: {
+        let w = 32
+        for (let i = 0; i < columns.length; ++i) w += columnWidth(columns[i].key)
+        return w
+    }
+    readonly property real maxHorizontalOffset: Math.max(0, totalColumnsWidth - width)
+    property real horizontalOffset: 0
+    onMaxHorizontalOffsetChanged: if (horizontalOffset > maxHorizontalOffset) horizontalOffset = maxHorizontalOffset
+    function scrollHorizontalBy(dx) {
+        horizontalOffset = Math.max(0, Math.min(maxHorizontalOffset, horizontalOffset + dx))
+    }
     function columnX(index) {
-        let x = 16
+        let x = 16 - horizontalOffset
         for (let i = 0; i < index; ++i) x += columnWidth(columns[i].key)
         return x
     }
     function setColumnWidth(key, w) {
         w = Math.max(60, w)
-        if (key === 0) nameWidth = w
-        else if (key === 1) dateWidth = w
-        else if (key === 2) typeWidth = w
-        else if (key === 3) sizeWidth = w
-        else pathWidth = w
+        if (key === 0) { nameWidth = w; if (tab && tab.win) tab.win.colNameWidth = w }
+        else if (key === 1) { dateWidth = w; if (tab && tab.win) tab.win.colDateWidth = w }
+        else if (key === 2) { typeWidth = w; if (tab && tab.win) tab.win.colTypeWidth = w }
+        else if (key === 3) { sizeWidth = w; if (tab && tab.win) tab.win.colSizeWidth = w }
+        else { pathWidth = w; if (tab && tab.win) tab.win.colPathWidth = w }
     }
 
     // --- for the keyboard and rubber-band selection (TabPage) ---
@@ -73,6 +84,7 @@ Item {
         id: header
         width: parent.width
         height: 32
+        clip: true
         Repeater {
             model: view.columns
             delegate: Item {
@@ -147,6 +159,30 @@ Item {
         bottomMargin: 24
         interactive: false // dragging selects; scrolling is by wheel and scroll bar
 
+        // Keep vertical scroll steady across bulk batch merges in the same folder/search.
+        property real savedContentY: 0
+        property string savedPath: ""
+        property string savedSearch: ""
+        Connections {
+            target: view.model
+            function onModelAboutToBeReset() {
+                list.savedContentY = list.contentY
+                list.savedPath = view.model.path
+                list.savedSearch = view.model.search
+            }
+            function onModelReset() {
+                if (view.model.path === list.savedPath && view.model.search === list.savedSearch) {
+                    const target = list.savedContentY
+                    Qt.callLater(() => {
+                        if (!view.model || view.model.path !== list.savedPath || view.model.search !== list.savedSearch) return
+                        list.forceLayout()
+                        const max = Math.max(0, view.model.count * view.rowHeight - list.height + list.bottomMargin)
+                        list.contentY = Math.max(0, Math.min(max, target))
+                    })
+                }
+            }
+        }
+
         // The empty space: click, right button, rubber band, dropped files.
         MouseArea {
             id: background
@@ -156,24 +192,14 @@ Item {
             acceptedButtons: Qt.LeftButton | Qt.RightButton
             property point start
             property bool banding: false
+            property real lastX: 0
+            property real lastY: 0
             property var base: []
-            onPressed: mouse => {
-                view.tab.focusView()
-                start = Qt.point(mouse.x, mouse.y + list.contentY)
-                banding = false
-                base = (mouse.modifiers & Qt.ControlModifier) ? view.model.selectedPaths().map(p => view.model.indexOf(p)) : []
-                if (mouse.button === Qt.LeftButton && !(mouse.modifiers & (Qt.ControlModifier | Qt.ShiftModifier))) {
-                    view.model.clearSelection()
-                }
-            }
-            onPositionChanged: mouse => {
-                if (!(mouse.buttons & Qt.LeftButton)) return
-                const y = mouse.y + list.contentY
-                if (!banding && Math.abs(y - start.y) + Math.abs(mouse.x - start.x) < 6) return
-                banding = true
-                band.x = Math.min(start.x, mouse.x)
+            function updateBand(mx, my) {
+                const y = my + list.contentY
+                band.x = Math.min(start.x, mx)
                 band.y = Math.min(start.y, y) - list.contentY
-                band.width = Math.abs(mouse.x - start.x)
+                band.width = Math.abs(mx - start.x)
                 band.height = Math.abs(y - start.y)
                 const first = Math.max(0, Math.floor(Math.min(start.y, y) / view.rowHeight))
                 const last = Math.min(view.model.count - 1, Math.floor(Math.max(start.y, y) / view.rowHeight))
@@ -181,7 +207,43 @@ Item {
                 for (let r = first; r <= last; ++r) rows.push(r)
                 view.model.selectRows(view.base(rows, base), false)
             }
+            Timer {
+                interval: 30
+                repeat: true
+                running: background.banding
+                onTriggered: {
+                    const edge = 28
+                    if (background.lastY < edge) {
+                        scrollBar.scrollBy(-18)
+                        background.updateBand(background.lastX, background.lastY)
+                    } else if (background.lastY > list.height - edge) {
+                        scrollBar.scrollBy(18)
+                        background.updateBand(background.lastX, background.lastY)
+                    }
+                }
+            }
+            onPressed: mouse => {
+                view.tab.focusView()
+                start = Qt.point(mouse.x, mouse.y + list.contentY)
+                lastX = mouse.x
+                lastY = mouse.y
+                banding = false
+                base = (mouse.modifiers & Qt.ControlModifier) ? view.model.selectedRows() : []
+                if (mouse.button === Qt.LeftButton && !(mouse.modifiers & (Qt.ControlModifier | Qt.ShiftModifier))) {
+                    view.model.clearSelection()
+                }
+            }
+            onPositionChanged: mouse => {
+                if (!(mouse.buttons & Qt.LeftButton)) return
+                lastX = mouse.x
+                lastY = mouse.y
+                const y = mouse.y + list.contentY
+                if (!banding && Math.abs(y - start.y) + Math.abs(mouse.x - start.x) < 6) return
+                banding = true
+                updateBand(mouse.x, mouse.y)
+            }
             onReleased: { banding = false; band.width = 0 }
+            onCanceled: { banding = false; band.width = 0 }
             onClicked: mouse => {
                 if (mouse.button === Qt.RightButton) {
                     const p = mapToItem(null, mouse.x, mouse.y)
@@ -207,8 +269,11 @@ Item {
             required property string type
             required property string sizeText
             required property string location
+            required property string originalLocation
             width: list.width - 8
             height: view.rowHeight
+            Accessible.role: Accessible.ListItem
+            Accessible.name: row.name
             // A recycled row takes its new file's state at once.
             ListView.onPooled: fill.animated = false
             ListView.onReused: fill.animated = true
@@ -258,6 +323,7 @@ Item {
                 sourceComponent: RenameField {
                     path: row.path
                     name: row.name
+                    initialText: view.tab.retryRenamePath === row.path ? view.tab.retryRenameText : ""
                     isDir: row.isDir
                     onDone: newName => view.tab.finishRename(row.path, newName)
                     onCancelled: view.tab.cancelRename()
@@ -273,7 +339,7 @@ Item {
                     anchors.verticalCenter: parent.verticalCenter
                     text: modelData.key === 1 ? row.modifiedText : modelData.key === 2 ? row.type
                         : modelData.key === 3 ? row.sizeText
-                        : view.tab.isTrash ? Ops.originalLocation(row.path).replace(/\/[^\/]*$/, "") : row.location
+                        : view.tab.isTrash ? row.originalLocation : row.location
                     horizontalAlignment: modelData.key === 3 ? Text.AlignRight : Text.AlignLeft
                     color: Theme.textSecondary
                     font.pixelSize: Theme.fontCaption + 1
@@ -302,6 +368,7 @@ Item {
                 drag.threshold: 8
                 onPressed: mouse => view.tab.pressItem(row.index, mouse.button, mouse.modifiers)
                 onReleased: mouse => { proxy.x = 0; proxy.y = 0; view.tab.releaseItem(row.index, mouse.button, mouse.modifiers) }
+                onCanceled: { proxy.x = 0; proxy.y = 0 }
                 onDoubleClicked: mouse => { if (mouse.button === Qt.LeftButton) view.tab.activate(row.index) }
                 onClicked: mouse => {
                     if (mouse.button === Qt.RightButton) {
@@ -312,15 +379,20 @@ Item {
                     }
                 }
             }
-            // Folders accept dragged files.
+            // Folders accept dragged files (even when selected, unless the drag contains this folder itself).
             DropArea {
                 id: rowDrop
                 anchors.fill: parent
-                enabled: row.isDir && !row.selected
-                onEntered: drag => { if (!drag.hasUrls) drag.accepted = false }
+                enabled: row.isDir
+                onEntered: drag => {
+                    if (!drag.hasUrls || drag.urls.map(u => u.toString()).indexOf(row.url) >= 0) drag.accepted = false
+                }
                 onDropped: drop => {
-                    Ops.drop(drop.urls.map(u => u.toString()), row.path, 0)
-                    drop.accept(Qt.MoveAction)
+                    const urls = drop.urls.map(u => u.toString())
+                    if (urls.indexOf(row.url) >= 0) return
+                    const act = Ops.dropActionFromModifiers()
+                    Ops.drop(urls, row.path, act)
+                    drop.accept(act === 1 ? Qt.CopyAction : Qt.MoveAction)
                 }
             }
         }
@@ -347,7 +419,51 @@ Item {
     ScrollBar {
         id: scrollBar
         flickable: list
-        anchors { right: list.right; top: list.top; bottom: list.bottom; margins: 2 }
+        anchors { right: list.right; top: list.top; bottom: hScrollBar.visible ? hScrollBar.top : list.bottom; margins: 2 }
+    }
+    Item {
+        id: hScrollBar
+        objectName: "horizontalScrollBar"
+        visible: view.maxHorizontalOffset > 0
+        anchors { left: list.left; right: scrollBar.visible ? scrollBar.left : list.right; bottom: list.bottom; margins: 2 }
+        height: hHover.hovered || hDrag.pressed ? 12 : 6
+        Behavior on height { NumberAnimation { duration: Theme.fast } }
+        readonly property real ratio: view.totalColumnsWidth > 0 ? Math.min(1, view.width / view.totalColumnsWidth) : 1
+        Rectangle {
+            anchors.fill: parent
+            radius: height / 2
+            color: Theme.scrollTrack
+            visible: hHover.hovered || hDrag.pressed
+        }
+        Fill {
+            id: hThumb
+            y: 2
+            height: parent.height - 4
+            width: Math.max(32, hScrollBar.width * hScrollBar.ratio)
+            x: view.maxHorizontalOffset > 0
+                ? (hScrollBar.width - width) * (view.horizontalOffset / view.maxHorizontalOffset) : 0
+            radius: height / 2
+            color: hHover.hovered || hDrag.pressed ? Theme.scrollThumbHover : Theme.scrollThumb
+        }
+        HoverHandler { id: hHover }
+        MouseArea {
+            id: hDrag
+            anchors.fill: parent
+            property real grab: 0
+            onPressed: mouse => {
+                grab = mouse.x - hThumb.x
+                if (grab < 0 || grab > hThumb.width) {
+                    grab = hThumb.width / 2
+                    move(mouse.x)
+                }
+            }
+            onPositionChanged: mouse => move(mouse.x)
+            function move(x) {
+                const track = Math.max(1, hScrollBar.width - hThumb.width)
+                const left = Math.max(0, Math.min(track, x - grab))
+                view.horizontalOffset = (left / track) * view.maxHorizontalOffset
+            }
+        }
     }
     WheelHandler {
         target: null
@@ -355,6 +471,15 @@ Item {
         onWheel: event => {
             if (event.modifiers & Qt.ControlModifier) {
                 view.tab.zoom(event.angleDelta.y > 0 ? 1 : -1)
+                return
+            }
+            const hx = event.pixelDelta.x !== 0 ? -event.pixelDelta.x : -event.angleDelta.x / 2
+            if (hx !== 0 && view.maxHorizontalOffset > 0) {
+                view.scrollHorizontalBy(hx)
+                if (event.pixelDelta.y === 0 && event.angleDelta.y === 0) return
+            }
+            if ((event.modifiers & Qt.ShiftModifier) && view.maxHorizontalOffset > 0) {
+                view.scrollHorizontalBy(event.pixelDelta.y !== 0 ? -event.pixelDelta.y : -event.angleDelta.y / 2)
                 return
             }
             scrollBar.scrollBy(event.pixelDelta.y !== 0 ? -event.pixelDelta.y : -event.angleDelta.y / 120 * view.rowHeight * 3)
@@ -374,8 +499,9 @@ Item {
         z: -2
         onEntered: drag => { if (!drag.hasUrls || !view.tab.writable) drag.accepted = false }
         onDropped: drop => {
-            Ops.drop(drop.urls.map(u => u.toString()), view.tab.location, 0)
-            drop.accept(Qt.MoveAction)
+            const act = Ops.dropActionFromModifiers()
+            Ops.drop(drop.urls.map(u => u.toString()), view.tab.location, act)
+            drop.accept(act === 1 ? Qt.CopyAction : Qt.MoveAction)
         }
     }
 }

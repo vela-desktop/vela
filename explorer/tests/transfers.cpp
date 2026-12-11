@@ -402,7 +402,8 @@ private slots:
         }
         QVERIFY(QDir().mkpath(path("to")));
         QCOMPARE(transfer({ source }, path("to"), 2), QString());
-        const QVariantMap job = m_ops->jobs().last().toMap();
+        const QVariantList jobs = m_ops->jobs();
+        const QVariantMap job = jobs.constLast().toMap();
         // A rename is one unit regardless of the number of descendants.
         QCOMPARE(job.value(QStringLiteral("total")).toDouble(), 1.0);
         QCOMPARE(job.value(QStringLiteral("done")).toDouble(), 1.0);
@@ -697,6 +698,381 @@ private slots:
         QVERIFY(QDir(trash + "/files").isEmpty(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden));
         QVERIFY(QDir(trash + "/info").isEmpty(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden));
         QVERIFY(vela::trash::empty(trash).isEmpty());
+    }
+
+    // Copying a special file (FIFO) must fail cleanly rather than hanging the worker thread or holding DeviceLocks.
+    void copySpecialFileDoesNotHang()
+    {
+        QVERIFY(QDir().mkpath(path("a/tree")));
+        QVERIFY(QDir().mkpath(path("b")));
+        const QString fifo = path("a/tree/pipe");
+        QCOMPARE(::mkfifo(QFile::encodeName(fifo).constData(), 0600), 0);
+
+        const QString error = transfer({ path("a/tree") }, path("b"), 1);
+        QVERIFY2(!error.isEmpty(), "copying a FIFO must fail cleanly");
+        QCOMPARE(m_ops->activeJobCount(), 0);
+        QVERIFY(leftovers(m_dir->path()).isEmpty());
+    }
+
+    void isImageAndLoadPreviewOnFifoDoNotHang()
+    {
+        const QString fifo = path("pipe");
+        QCOMPARE(::mkfifo(QFile::encodeName(fifo).constData(), 0600), 0);
+        QVERIFY(!m_ops->isImage(fifo));
+
+        QSignalSpy preview(m_ops, &FileOps::previewReady);
+        m_ops->loadPreview(fifo, QStringLiteral("preview"));
+        QVERIFY(preview.wait(5000));
+        const QVariantMap res = preview.first().at(2).toMap();
+        QVERIFY(!res.value(QStringLiteral("isImage")).toBool());
+        QVERIFY(res.value(QStringLiteral("text")).toString().isEmpty());
+
+        // Async text preview works on regular text files.
+        const QString note = path("note.txt");
+        write(note, "hello\tworld\n");
+        preview.clear();
+        m_ops->loadPreview(note, QStringLiteral("preview"));
+        QVERIFY(preview.wait(5000));
+        QCOMPARE(
+            preview.first().at(2).toMap().value(QStringLiteral("text")).toString(), QStringLiteral("hello    world\n"));
+    }
+
+    void symlinkIntoSelfRefused()
+    {
+        write(path("real/inside.txt"), "data");
+        QVERIFY(QDir().mkpath(path("real/sub")));
+        QVERIFY(QFile::link(path("real"), path("alias")));
+
+        const QString error = transfer({ path("real") }, path("alias/sub"), 1);
+        QVERIFY2(!error.isEmpty(), "copying a folder into itself via a symlink must be refused");
+        QVERIFY(!QFileInfo::exists(path("real/sub/real")));
+    }
+
+    void brokenSymlinkConflictAndUniqueName()
+    {
+        write(path("a/item.txt"), "new");
+        QVERIFY(QDir().mkpath(path("b")));
+        QVERIFY(QFile::link(path("does-not-exist"), path("b/item.txt")));
+
+        // uniqueNameIn must avoid colliding with a broken symlink.
+        QCOMPARE(uniqueNameIn(path("b"), QStringLiteral("item.txt")), QStringLiteral("item (2).txt"));
+
+        // requestTransfer must detect the broken symlink as a conflict.
+        QSignalSpy conflictSpy(m_ops, &FileOps::conflict);
+        m_policy = QStringLiteral("keep");
+        QCOMPARE(transfer({ path("a/item.txt") }, path("b"), 1), QString());
+        QCOMPARE(conflictSpy.count(), 1);
+        QVERIFY(QFileInfo(path("b/item.txt")).isSymLink());
+        QCOMPARE(read(path("b/item (2).txt")), QByteArray("new"));
+    }
+
+    void cutClipboardKeptOnConflictCancel()
+    {
+        write(path("a/doc.txt"), "new");
+        write(path("b/doc.txt"), "old");
+
+        m_ops->cut({ path("a/doc.txt") });
+        QVERIFY(m_ops->canPaste());
+        QVERIFY(m_ops->cutPaths().contains(path("a/doc.txt")));
+
+        // Cancelling the conflict dialog must preserve the cut clipboard.
+        m_policy = QStringLiteral("cancel");
+        QSignalSpy conflictSpy(m_ops, &FileOps::conflict);
+        m_ops->paste(path("b"));
+        QCOMPARE(conflictSpy.count(), 1);
+        QVERIFY(m_ops->canPaste());
+        QVERIFY(m_ops->cutPaths().contains(path("a/doc.txt")));
+        QCOMPARE(read(path("a/doc.txt")), QByteArray("new"));
+        QCOMPARE(read(path("b/doc.txt")), QByteArray("old"));
+
+        // Confirming "replace" clears the cut clipboard and completes the move.
+        m_policy = QStringLiteral("replace");
+        m_ops->paste(path("b"));
+        QTRY_VERIFY(m_ops->activeJobCount() == 0 && !QFileInfo::exists(path("a/doc.txt")));
+        QVERIFY(!m_ops->canPaste());
+        QCOMPARE(read(path("b/doc.txt")), QByteArray("new"));
+    }
+
+    void queuedConflictsBothResolved()
+    {
+        write(path("a/one.txt"), "new1");
+        write(path("a/two.txt"), "new2");
+        write(path("b/one.txt"), "old1");
+        write(path("b/two.txt"), "old2");
+
+        // Disconnect automatic conflict responder so both transfers queue up.
+        disconnect(m_ops, &FileOps::conflict, this, nullptr);
+        QSignalSpy conflicts(m_ops, &FileOps::conflict);
+
+        m_ops->drop({ QUrl::fromLocalFile(path("a/one.txt")).toString() }, path("b"), 1);
+        m_ops->drop({ QUrl::fromLocalFile(path("a/two.txt")).toString() }, path("b"), 1);
+        // Only the first conflict is prompted immediately; the second is queued.
+        QCOMPARE(conflicts.count(), 1);
+        QCOMPARE(conflicts.at(0).at(1).toString(), QStringLiteral("one.txt"));
+
+        m_ops->resolveConflict(QStringLiteral("replace"));
+        // Resolving the first immediately prompts the second.
+        QCOMPARE(conflicts.count(), 2);
+        QCOMPARE(conflicts.at(1).at(1).toString(), QStringLiteral("two.txt"));
+
+        m_ops->resolveConflict(QStringLiteral("keep"));
+        QTRY_VERIFY(m_ops->activeJobCount() == 0 && m_ops->jobs().size() == 2);
+        QCOMPARE(read(path("b/one.txt")), QByteArray("new1"));
+        QCOMPARE(read(path("b/two.txt")), QByteArray("old2"));
+        QCOMPARE(read(path("b/two (2).txt")), QByteArray("new2"));
+    }
+
+    void compressAcrossFoldersAndExtractManagedJob()
+    {
+        if (QStandardPaths::findExecutable(QStringLiteral("bsdtar")).isEmpty()) {
+            QSKIP("bsdtar not available");
+        }
+        write(path("d1/alpha.txt"), "alpha");
+        write(path("d2/beta.txt"), "beta");
+
+        QSignalSpy createdSpy(m_ops, &FileOps::created);
+        m_ops->compress({ path("d1/alpha.txt"), path("d2/beta.txt") }, QStringLiteral("tar"));
+        QVERIFY(createdSpy.wait(10000));
+        const QString archive = createdSpy.first().at(0).toString();
+        QVERIFY(QFileInfo::exists(archive));
+        QCOMPARE(m_ops->undoText(), QStringLiteral("Compress"));
+
+        createdSpy.clear();
+        m_ops->extractAll(archive);
+        QVERIFY(createdSpy.wait(10000));
+        const QString extracted = createdSpy.first().at(0).toString();
+        QCOMPARE(read(extracted + QStringLiteral("/alpha.txt")), QByteArray("alpha"));
+        QCOMPARE(read(extracted + QStringLiteral("/beta.txt")), QByteArray("beta"));
+
+        // Corrupt archive fails cleanly and does not leave an empty target directory.
+        write(path("bad.zip"), "not-a-zip");
+        const int jobsBefore = int(m_ops->jobs().size());
+        m_ops->extractAll(path("bad.zip"));
+        QTRY_VERIFY([&] {
+            const QVariantList jobs = m_ops->jobs();
+            return jobs.size() > jobsBefore && jobs.constLast().toMap().value(QStringLiteral("finished")).toBool();
+        }());
+        const QVariantList finalJobs = m_ops->jobs();
+        QVERIFY(!finalJobs.constLast().toMap().value(QStringLiteral("error")).toString().isEmpty());
+        QVERIFY(!QFileInfo::exists(path("bad")));
+
+        // Multi-folder compression with a leading-dash filename must not pass it as a flag.
+        write(path("d3/-dash.txt"), "dash");
+        write(path("d4/plain.txt"), "plain");
+        createdSpy.clear();
+        m_ops->compress({ path("d3/-dash.txt"), path("d4/plain.txt") }, QStringLiteral("tar"));
+        QVERIFY(createdSpy.wait(10000));
+        const QString dashArchive = createdSpy.first().at(0).toString();
+        QVERIFY(QFileInfo::exists(dashArchive));
+        createdSpy.clear();
+        m_ops->extractAll(dashArchive);
+        QVERIFY(createdSpy.wait(10000));
+        const QString dashOut = createdSpy.first().at(0).toString();
+        QCOMPARE(read(dashOut + QStringLiteral("/-dash.txt")), QByteArray("dash"));
+        QCOMPARE(read(dashOut + QStringLiteral("/plain.txt")), QByteArray("plain"));
+    }
+
+    // Two compressions of the same items started together claim different
+    // names, and bsdtar never reads "-C..." or "@..." file names as options.
+    void concurrentCompressionsAndOptionLikeNames()
+    {
+        if (QStandardPaths::findExecutable(QStringLiteral("bsdtar")).isEmpty()) {
+            QSKIP("bsdtar not available");
+        }
+        write(path("same/-Cetc"), "chdir");
+        write(path("same/@list"), "at");
+        write(path("same/plain"), "plain");
+        const QStringList items { path("same/-Cetc"), path("same/@list"), path("same/plain") };
+
+        QSignalSpy createdSpy(m_ops, &FileOps::created);
+        m_ops->compress(items, QStringLiteral("tar"));
+        m_ops->compress(items, QStringLiteral("tar"));
+        QTRY_COMPARE_WITH_TIMEOUT(createdSpy.count(), 2, 10000);
+        const QString first = createdSpy.at(0).at(0).toString();
+        const QString second = createdSpy.at(1).at(0).toString();
+        QVERIFY(first != second);
+
+        for (const QString& archive : { first, second }) {
+            createdSpy.clear();
+            m_ops->extractAll(archive);
+            QVERIFY(createdSpy.wait(10000));
+            const QString out = createdSpy.first().at(0).toString();
+            QCOMPARE(read(out + QStringLiteral("/-Cetc")), QByteArray("chdir"));
+            QCOMPARE(read(out + QStringLiteral("/@list")), QByteArray("at"));
+            QCOMPARE(read(out + QStringLiteral("/plain")), QByteArray("plain"));
+        }
+    }
+
+    void dropModifiersMapToActions()
+    {
+        QCOMPARE(dropActionForModifiers(Qt::NoModifier), 0);
+        QCOMPARE(dropActionForModifiers(Qt::ControlModifier), 1);
+        QCOMPARE(dropActionForModifiers(Qt::ShiftModifier), 2);
+        QCOMPARE(dropActionForModifiers(Qt::ControlModifier | Qt::ShiftModifier), 1);
+        QCOMPARE(dropActionForModifiers(Qt::AltModifier), 0);
+    }
+
+    // Restore between two disks copies a folder back (QFile::rename copies
+    // only files): under the name it had, not the one that kept it apart in
+    // Trash/files.
+    void crossDeviceRestoreUsesOriginalName()
+    {
+        const auto device = [](const QString& p) {
+            struct stat st { };
+            return ::stat(QFile::encodeName(p).constData(), &st) == 0 ? st.st_dev : dev_t(-1);
+        };
+        QTemporaryDir xdg;
+        QTemporaryDir other(QStringLiteral("/dev/shm/vela-files-test-XXXXXX"));
+        if (!other.isValid() || device(xdg.path()) == device(other.path())) {
+            QSKIP("needs two filesystems (/dev/shm and the temporary folder)");
+        }
+        const QByteArray prevData = qgetenv("XDG_DATA_HOME");
+        qputenv("XDG_DATA_HOME", xdg.path().toUtf8());
+
+        const QString trashed = xdg.filePath(QStringLiteral("Trash/files/reports.2"));
+        write(trashed + QStringLiteral("/q4.txt"), "report");
+        const QString info = xdg.filePath(QStringLiteral("Trash/info/reports.2.trashinfo"));
+        const QString original = other.filePath(QStringLiteral("reports"));
+        write(info,
+            "[Trash Info]\nPath=" + QUrl::toPercentEncoding(original, "/") + "\nDeletionDate=2026-12-11T10:00:00\n");
+
+        m_ops->restoreFromTrash({ trashed });
+        QTRY_VERIFY(QFileInfo::exists(original) && m_ops->activeJobCount() == 0);
+        QCOMPARE(read(original + QStringLiteral("/q4.txt")), QByteArray("report"));
+        QVERIFY(!QFileInfo::exists(other.filePath(QStringLiteral("reports.2"))));
+        QTRY_VERIFY(!QFileInfo::exists(trashed) && !QFileInfo::exists(info));
+
+        if (prevData.isEmpty()) {
+            qunsetenv("XDG_DATA_HOME");
+        } else {
+            qputenv("XDG_DATA_HOME", prevData);
+        }
+    }
+
+    // Ctrl+Z right after Delete undoes the deletion, even while it still runs,
+    // not the step recorded before it.
+    void undoRightAfterTrashUndoesTheTrash()
+    {
+        QTemporaryDir xdg;
+        const QByteArray prevData = qgetenv("XDG_DATA_HOME");
+        qputenv("XDG_DATA_HOME", xdg.path().toUtf8());
+
+        write(path("ordered/a.txt"), "a");
+        QCOMPARE(m_ops->rename(path("ordered/a.txt"), QStringLiteral("b.txt")), QStringLiteral("b.txt"));
+        m_ops->trash({ path("ordered/b.txt") });
+        m_ops->undo(); // at once: the trash job has not reported its step yet
+        QTRY_VERIFY(QFileInfo::exists(path("ordered/b.txt")) && m_ops->activeJobCount() == 0);
+        QTest::qWait(100);
+        QVERIFY(QFileInfo::exists(path("ordered/b.txt")));
+        QVERIFY(!QFileInfo::exists(path("ordered/a.txt")));
+        QCOMPARE(m_ops->undoText(), QStringLiteral("Rename"));
+
+        if (prevData.isEmpty()) {
+            qunsetenv("XDG_DATA_HOME");
+        } else {
+            qputenv("XDG_DATA_HOME", prevData);
+        }
+    }
+
+    void linksSubfoldersAndResolve()
+    {
+        const QString dir = path("browse");
+        QVERIFY(QDir().mkpath(dir + QStringLiteral("/sub10")));
+        QVERIFY(QDir().mkpath(dir + QStringLiteral("/sub2")));
+        QVERIFY(QDir().mkpath(dir + QStringLiteral("/.hidden")));
+        const QString doc = dir + QStringLiteral("/doc.txt");
+        write(doc, "hello");
+
+        // subfolders(): natural numeric sort, respects hidden flag.
+        QCOMPARE(m_ops->subfolders(dir, false), (QStringList { QStringLiteral("sub2"), QStringLiteral("sub10") }));
+        QCOMPARE(m_ops->subfolders(dir, true),
+            (QStringList { QStringLiteral(".hidden"), QStringLiteral("sub2"), QStringLiteral("sub10") }));
+
+        // resolve(): relative, file:// URL, home tilde and missing paths.
+        QCOMPARE(m_ops->resolve(QStringLiteral("sub2"), dir), dir + QStringLiteral("/sub2"));
+        QCOMPARE(m_ops->resolve(QUrl::fromLocalFile(dir).toString(), QString()), dir);
+        QCOMPARE(m_ops->resolve(QStringLiteral("~"), dir), QDir::homePath());
+        QCOMPARE(m_ops->resolve(QStringLiteral("does-not-exist"), dir), QString());
+
+        // createLinks() and pasteLinks().
+        QSignalSpy createdSpy(m_ops, &FileOps::created);
+        m_ops->createLinks({ doc });
+        QCOMPARE(createdSpy.count(), 1);
+        const QString linkPath = createdSpy.first().at(0).toString();
+        QVERIFY(m_ops->isLink(linkPath));
+        QCOMPARE(m_ops->linkTarget(linkPath), doc);
+
+        m_ops->copy({ doc });
+        createdSpy.clear();
+        m_ops->pasteLinks(dir + QStringLiteral("/sub2"));
+        QCOMPARE(createdSpy.count(), 1);
+        const QString pastedLink = createdSpy.first().at(0).toString();
+        QVERIFY(m_ops->isLink(pastedLink));
+        QCOMPARE(m_ops->linkTarget(pastedLink), doc);
+    }
+
+    void createRenameTrashRestoreAndUndo()
+    {
+        QTemporaryDir xdg;
+        const QByteArray prevData = qgetenv("XDG_DATA_HOME");
+        qputenv("XDG_DATA_HOME", xdg.path().toUtf8());
+
+        const QString dir = path("work");
+        QVERIFY(QDir().mkpath(dir));
+        const QString createdFolder = m_ops->createFolder(dir);
+        QVERIFY(QFileInfo(createdFolder).isDir());
+        const QString createdFile = m_ops->createFile(dir, QString());
+        QVERIFY(QFileInfo(createdFile).isFile());
+
+        // Rename rejects slash and broken-symlink collisions.
+        QVERIFY(m_ops->rename(createdFile, QStringLiteral("a/b")).startsWith(u'!'));
+        QVERIFY(QFile::link(path("missing"), dir + QStringLiteral("/taken.txt")));
+        QVERIFY(m_ops->rename(createdFile, QStringLiteral("taken.txt")).startsWith(u'!'));
+
+        const QString renamed = m_ops->rename(createdFile, QStringLiteral("renamed.txt"));
+        QCOMPARE(renamed, QStringLiteral("renamed.txt"));
+        const QString renamedPath = dir + QStringLiteral("/renamed.txt");
+        QVERIFY(QFileInfo::exists(renamedPath));
+
+        // Async undo of rename restores original name.
+        m_ops->undo();
+        QTRY_VERIFY(QFileInfo::exists(createdFile) && !QFileInfo::exists(renamedPath));
+
+        // Async trash and restoreFromTrash.
+        m_ops->trash({ createdFile });
+        QTRY_VERIFY(!QFileInfo::exists(createdFile) && m_ops->activeJobCount() == 0);
+        const QString trashFiles = xdg.filePath(QStringLiteral("Trash/files"));
+        const QStringList trashedEntries = QDir(trashFiles).entryList(QDir::Files | QDir::NoDotAndDotDot);
+        QCOMPARE(trashedEntries.size(), 1);
+        const QString trashedPath = trashFiles + u'/' + trashedEntries.first();
+        QCOMPARE(m_ops->originalLocation(trashedPath), createdFile);
+
+        m_ops->restoreFromTrash({ trashedPath });
+        QTRY_VERIFY(QFileInfo::exists(createdFile) && !QFileInfo::exists(trashedPath));
+
+        // Async deletePermanently.
+        m_ops->deletePermanently({ createdFile });
+        QTRY_VERIFY(!QFileInfo::exists(createdFile) && m_ops->activeJobCount() == 0);
+
+        if (prevData.isEmpty()) {
+            qunsetenv("XDG_DATA_HOME");
+        } else {
+            qputenv("XDG_DATA_HOME", prevData);
+        }
+    }
+
+    void shellDialogUnreachableEmitsFailed()
+    {
+        const QByteArray prevDisplay = qgetenv("WAYLAND_DISPLAY");
+        qputenv("WAYLAND_DISPLAY", "vela-missing-shell-test");
+        QSignalSpy failedSpy(m_ops, &FileOps::failed);
+        m_ops->showProperties({ path("anything") });
+        QTRY_VERIFY_WITH_TIMEOUT(failedSpy.count() >= 1, 3000);
+        if (prevDisplay.isEmpty()) {
+            qunsetenv("WAYLAND_DISPLAY");
+        } else {
+            qputenv("WAYLAND_DISPLAY", prevDisplay);
+        }
     }
 };
 

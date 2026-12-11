@@ -1,19 +1,21 @@
 // SPDX-FileCopyrightText: 2026 Brando Giuffrida
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import Vela.Controls
 
-// The navigation pane on the left, like Windows 11: Home, the Quick access
-// folders (with the pin), This PC with the drives (also unmounted ones,
-// mounted when opened), the Recycle Bin. Files can be dropped on an entry to
-// move or copy them there.
+// Navigation pane on the left: Home, pinned Quick access folders, This PC
+// with mounted and unmounted drives (UDisks2), and the Recycle Bin. Entries
+// accept file drops.
 Flickable {
     id: pane
     property string current // the open location, to highlight it
     signal navigate(string location)
     signal openInNewTab(string location)
     signal openVolume(string volume) // an unmounted drive: mounted and opened
+    signal openVolumeInNewTab(string volume)
     signal contextMenu(var entries, real x, real y)
 
     contentHeight: column.height + 16
@@ -40,6 +42,8 @@ Flickable {
         height: 32
         radius: expressive ? height / 2 : Theme.radius
         color: drop.containsDrag ? Theme.selectionHover : selected ? Theme.selection : mouse.containsMouse ? Theme.hoverLayer : Theme.restLayer
+        Accessible.role: Accessible.ListItem
+        Accessible.name: entry.label
 
         Rectangle {
             objectName: "selectionBar"
@@ -83,7 +87,8 @@ Flickable {
             acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
             onClicked: mouse => {
                 if (mouse.button === Qt.MiddleButton) {
-                    pane.openInNewTab(entry.location)
+                    if (entry.volume !== "") pane.openVolumeInNewTab(entry.volume)
+                    else pane.openInNewTab(entry.location)
                 } else if (mouse.button === Qt.RightButton) {
                     const p = entry.mapToItem(null, mouse.x, mouse.y)
                     pane.contextMenu(pane.entryMenu(entry), p.x, p.y)
@@ -100,8 +105,9 @@ Flickable {
             enabled: entry.droppable
             onEntered: drag => { if (!drag.hasUrls) drag.accepted = false }
             onDropped: drop => {
-                Ops.drop(drop.urls.map(u => u.toString()), entry.location, 0)
-                drop.accept(Qt.MoveAction)
+                const act = Ops.dropActionFromModifiers()
+                Ops.drop(drop.urls.map(u => u.toString()), entry.location, act)
+                drop.accept(act === 1 ? Qt.CopyAction : Qt.MoveAction)
             }
         }
     }
