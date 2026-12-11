@@ -12,7 +12,7 @@
     <name>AppModel</name>
     <message>
         <source>Web app</source>
-        <translation type="unfinished"></translation>
+        <translation>Aplicación web</translation>
     </message>
 </context>
 <context>
@@ -226,63 +226,63 @@
     <name>BluetoothQuestion</name>
     <message>
         <source>Does %1 show this code?</source>
-        <translation type="unfinished"></translation>
+        <translation>¿Muestra %1 este código?</translation>
     </message>
     <message>
         <source>%1 wants to pair with this PC.</source>
-        <translation type="unfinished"></translation>
+        <translation>%1 quiere emparejarse con este PC.</translation>
     </message>
     <message>
         <source>Allow %1 to use %2?</source>
-        <translation type="unfinished"></translation>
+        <translation>¿Permitir que %1 use %2?</translation>
     </message>
     <message>
         <source>Type the 6-digit code shown on %1.</source>
-        <translation type="unfinished"></translation>
+        <translation>Escribe el código de 6 dígitos que aparece en %1.</translation>
     </message>
     <message>
         <source>Type the PIN for %1.</source>
-        <translation type="unfinished"></translation>
+        <translation>Escribe el PIN de %1.</translation>
     </message>
     <message>
         <source>Type this code on %1, then press Enter on it.</source>
-        <translation type="unfinished"></translation>
+        <translation>Escribe este código en %1 y luego pulsa Intro en él.</translation>
     </message>
     <message>
         <source>Code %1</source>
-        <translation type="unfinished"></translation>
+        <translation>Código %1</translation>
     </message>
     <message>
         <source>%1 of 6 digits typed</source>
-        <translation type="unfinished"></translation>
+        <translation>%1 de 6 dígitos introducidos</translation>
     </message>
     <message>
         <source>Code</source>
-        <translation type="unfinished"></translation>
+        <translation>Código</translation>
     </message>
     <message>
         <source>PIN</source>
-        <translation type="unfinished"></translation>
+        <translation>PIN</translation>
     </message>
     <message>
         <source>Time left: %1 s</source>
-        <translation type="unfinished"></translation>
+        <translation>Tiempo restante: %1 s</translation>
     </message>
     <message>
         <source>Allow</source>
-        <translation type="unfinished"></translation>
+        <translation>Permitir</translation>
     </message>
     <message>
         <source>Pair</source>
-        <translation type="unfinished"></translation>
+        <translation>Vincular</translation>
     </message>
     <message>
         <source>Deny</source>
-        <translation type="unfinished"></translation>
+        <translation>Denegar</translation>
     </message>
     <message>
         <source>Cancel</source>
-        <translation type="unfinished"></translation>
+        <translation>Cancelar</translation>
     </message>
 </context>
 <context>
