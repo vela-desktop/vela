@@ -14,6 +14,11 @@ under "Unreleased" in the pull request that makes a user-visible change.
   prompt, chosen in Settings > Time and language or from the system's
   language.
 
+- The authorization dialog's own code no longer leaves copies of the password
+  in freed memory: the answer it sends, the line the agent reads and the
+  answer the agent parses are wiped before they are freed. Qt's text field
+  and the libraries that take the password to PAM keep their own copies.
+
 - Ubuntu packages match Arch and Fedora: File Explorer's quick preview plays
   videos and sounds (`qml6-module-qtmultimedia` is recommended), the Beta
   package installs Cosign itself, and NumPy and Pillow, used only by tests,

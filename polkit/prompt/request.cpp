@@ -206,9 +206,10 @@ void Request::respond(const QString& answer)
     if (!m_asking || m_checking || m_closing) {
         return;
     }
+    // The QString is Qt's (§9); this copy and the line are ours to wipe.
     QByteArray utf8 = answer.toUtf8();
     std::string line = encode("response", std::string_view(utf8.constData(), size_t(utf8.size())));
-    utf8.fill('\0');
+    wipe(utf8.data(), size_t(utf8.size()));
     write(line);
     wipe(line);
     m_checking = true;
