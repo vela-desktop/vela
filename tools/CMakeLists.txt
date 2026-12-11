@@ -113,6 +113,12 @@ if(TARGET KF6::Screen AND TARGET Qt6::Gui AND TARGET Qt6::DBus)
     add_test(NAME benchmark-desktop-analyze COMMAND ${Python3_EXECUTABLE}
         ${PROJECT_SOURCE_DIR}/benchmarks/tests/desktop_analyze_parity.py $<TARGET_FILE:vela-bench-desktop>)
     set_tests_properties(benchmark-desktop-analyze PROPERTIES TIMEOUT 60)
+    if(VELA_BUILD_COMPOSITOR)
+        add_test(NAME benchmark-desktop-workspace COMMAND ${Python3_EXECUTABLE}
+            ${PROJECT_SOURCE_DIR}/benchmarks/tests/workspace_integration.py)
+        set_tests_properties(benchmark-desktop-workspace PROPERTIES TIMEOUT 120 LABELS "gpu"
+            ENVIRONMENT "VELA_BUILD=${CMAKE_BINARY_DIR}")
+    endif()
     find_program(BENCH_KWIN NAMES kwin_wayland)
     find_program(BENCH_DBUS_RUN NAMES dbus-run-session)
     if(BENCH_DBUS_RUN AND VELA_BUILD_COMPOSITOR)

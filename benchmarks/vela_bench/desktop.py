@@ -418,6 +418,45 @@ def ui_actions(c,prefix=''):
     c.pointer(prefix+'drag','drag')
 
 
+def workspace_actions(c,target,result):
+    """Switch out to a second workspace and back. A fixture workspace is added
+    only on a one-workspace desktop, and removed again however the actions end:
+    a failed creation or switch included. A cleanup error never hides the
+    error that stopped the actions; alone, it fails the observation."""
+    initial=c.workspace()
+    result['workspace_initial']=initial
+    if initial['current_index']!=0:
+        raise BenchError('Fresh desktop did not start on workspace one')
+    failed=False
+    try:
+        result['workspace_prepared']=c.workspace('create')
+        c.start()
+        for kind in ('workspace-out','workspace-back'):
+            command=('workspace-next' if kind=='workspace-out' else 'workspace-previous') if target=='vela' else ('workspace-second-plasma' if kind=='workspace-out' else 'workspace-first-plasma')
+            c.simple(kind,kind,[command])
+    except BaseException:
+        failed=True
+        raise
+    finally:
+        try:
+            result['workspace_restored']=restore_workspaces(c,target,initial)
+        except (BenchError,OSError,ValueError,KeyError,TypeError,subprocess.TimeoutExpired) as exc:
+            if not failed:
+                raise BenchError('Workspace cleanup: '+str(exc)) from exc
+            result['failures'].append('Workspace cleanup: '+str(exc))
+
+
+def restore_workspaces(c,target,initial):
+    state=c.workspace()
+    if state['current_index']!=0:
+        c.pulse('workspace-previous' if target=='vela' else 'workspace-first-plasma')
+        time.sleep(.3)
+        state=c.workspace()
+    if initial['count']!=1 or state['count']==1:
+        return state  # nothing of ours to remove (or its creation never happened)
+    return c.workspace('remove')
+
+
 def loaded(c,mode):
     label=mode+'-loaded-'
     prefix=c.directory/f'{c.target}-desktop-load-{mode}'
@@ -505,22 +544,7 @@ def run_observation(host,record,directory,target,layout,profile,phase,health,pro
                     c.capture(kind,kind,lambda i,rows:[c.pulse(commands[0])] if i==1 else [c.pulse(commands[1])] if i==6 else [])
                 else:
                     c.simple(kind,kind,commands)
-            initial=c.workspace()
-            result['workspace_initial']=initial
-            if initial['current_index']!=0:
-                raise BenchError('Fresh desktop did not start on workspace one')
-            prepared=c.workspace('create')
-            result['workspace_prepared']=prepared
-            try:
-                c.start()
-                for kind in ('workspace-out','workspace-back'):
-                    command=('workspace-next' if kind=='workspace-out' else 'workspace-previous') if target=='vela' else ('workspace-second-plasma' if kind=='workspace-out' else 'workspace-first-plasma')
-                    c.simple(kind,kind,[command])
-            finally:
-                if c.workspace()['current_index']!=0:
-                    c.pulse('workspace-previous' if target=='vela' else 'workspace-first-plasma')
-                    time.sleep(.3)
-                result['workspace_restored']=c.workspace('remove') if initial['count']==1 else c.workspace()
+            workspace_actions(c,target,result)
         else:
             for mode in SPEC['loads']:
                 c.start()

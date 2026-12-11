@@ -518,25 +518,45 @@ static void workspace(const QString &target, const QString &operation)
 {
     auto initial = workspaceState(target);
     const int count = initial["count"].toInt();
+    // A workspace this call added and could not name goes away again, so a
+    // failed creation leaves the desktop as it found it.
+    bool created = false;
+    const auto rollback = [&] {
+        if (!created) return;
+        const auto state = workspaceState(target);
+        if (state["count"].toInt() != 2) return;
+        if (target == "vela") {
+            velaCommand("workspace close 1\n", false);
+        } else {
+            auto request = QDBusMessage::createMethodCall(
+                "org.kde.KWin", "/VirtualDesktopManager", "org.kde.KWin.VirtualDesktopManager", "removeDesktop");
+            request << state["ids"].toArray()[1].toString();
+            QDBusConnection::sessionBus().call(request, QDBus::Block, 3000);
+        }
+    };
     if (operation == "create" && count == 1) {
         if (target == "vela") {
+            created = true; // from here on, it may appear at any moment
             velaCommand("workspace new\n", false);
-            bool created = false;
-            for (int attempt = 0; attempt < 60; ++attempt) {
-                if (workspaceState(target).value("count").toInt() == 2) {
-                    created = true;
-                    break;
-                }
-                QThread::msleep(50);
+            bool acknowledged = false;
+            for (int attempt = 0; attempt < 60 && !acknowledged; ++attempt) {
+                acknowledged = workspaceState(target).value("count").toInt() == 2;
+                if (!acknowledged) QThread::msleep(50);
             }
-            if (!created) fail("workspace creation was not acknowledged");
+            if (!acknowledged) {
+                rollback();
+                fail("workspace creation was not acknowledged");
+            }
             velaCommand("workspace rename 1 Vela benchmark fixture\n", false);
         } else {
             auto request = QDBusMessage::createMethodCall(
                 "org.kde.KWin", "/VirtualDesktopManager", "org.kde.KWin.VirtualDesktopManager", "createDesktop");
             request << quint32(1) << QString("Vela benchmark fixture");
-            if (QDBusConnection::sessionBus().call(request, QDBus::Block, 3000).type() == QDBusMessage::ErrorMessage)
+            created = true;
+            if (QDBusConnection::sessionBus().call(request, QDBus::Block, 3000).type() == QDBusMessage::ErrorMessage) {
+                rollback();
                 fail("workspace fixture creation failed");
+            }
         }
     } else if (operation == "remove") {
         if (count != 2 || initial["names"].toArray()[1].toString() != "Vela benchmark fixture"
@@ -567,6 +587,7 @@ static void workspace(const QString &target, const QString &operation)
         print(settled);
         return;
     }
+    rollback();
     fail("workspace fixture state did not settle");
 }
 int main(int argc, char **argv)
