@@ -655,13 +655,13 @@ if(VELA_BUILD_TOOLS)
 endif()
 
 # Translations: strings in the code are in English. Each language has its
-# i18n/vela-shell_<lang>.ts (it: Italian, pt: Brazilian Portuguese), compiled
+# i18n/vela-shell_<lang>.ts (it: Italian, pt: Brazilian Portuguese, de: German), compiled
 # into the executable as :/i18n/vela-shell_<lang>.qm and loaded by
 # common/src/language.h. After changing texts:
 #   cmake --build build --target update_translations
 find_package(Qt6 6.7 REQUIRED COMPONENTS LinguistTools)
 qt_add_translations(TARGETS vela-shell SOURCE_TARGETS vela-settings-catalog vela-shell vela-bluetooth-client vela-bluetooth-ui
-    TS_FILES i18n/vela-shell_it.ts i18n/vela-shell_pt.ts
+    TS_FILES i18n/vela-shell_it.ts i18n/vela-shell_pt.ts i18n/vela-shell_de.ts
     RESOURCE_PREFIX /i18n
     LUPDATE_TARGET vela-shell_lupdate
     LRELEASE_TARGET vela-shell_lrelease

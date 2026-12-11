@@ -155,8 +155,8 @@ changes as the desktop evolves. For the complete key reference see
   desktop icons, the clock (date, seconds, 12 or 24 hours) and which entries the context
   menus show.
 - **Apps**: installed and default apps, the terminal included. **Time and language**:
-  date and time, and the interface language (English, Italian or Brazilian
-  Portuguese), switched live.
+  date and time, and the interface language (English, Italian, Brazilian
+  Portuguese or German), switched live.
 - **Keyboard**: every layout the system has (extras and the user's own
   included), named in Vela's language and found by name, language or
   country, drawn and tried by typing before it is added; where the layout in use comes from when none is chosen; key

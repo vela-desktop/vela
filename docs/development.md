@@ -594,15 +594,15 @@ docs/               design and developer documentation
 
 ## Translations
 
-The interface is in English, Italian and Brazilian Portuguese. Strings in the code are written in English and wrapped for translation: `qsTr()` in QML, `QCoreApplication::translate()` (or `QT_TRANSLATE_NOOP` for tables) in C++. Each language lives in one Qt Linguist file per app; Vela's language code `pt` means Brazilian Portuguese (`pt_BR` for the system locale and for keyboard layout names):
+The interface is in English, Italian, Brazilian Portuguese and German. Strings in the code are written in English and wrapped for translation: `qsTr()` in QML, `QCoreApplication::translate()` (or `QT_TRANSLATE_NOOP` for tables) in C++. Each language lives in one Qt Linguist file per app; Vela's language code `pt` means Brazilian Portuguese (`pt_BR` for the system locale and for keyboard layout names), and `de` is German for every German-speaking region:
 
-| App | Italian | Brazilian Portuguese |
-|---|---|---|
-| Shell | `shell/i18n/vela-shell_it.ts` | `shell/i18n/vela-shell_pt.ts` |
-| Files | `explorer/i18n/vela-files_it.ts` | `explorer/i18n/vela-files_pt.ts` |
-| Settings | `settings/i18n/vela-settings_it.ts` | `settings/i18n/vela-settings_pt.ts` |
-| Lock screen | `lock/i18n/vela-lock_it.ts` | `lock/i18n/vela-lock_pt.ts` |
-| User Account Control (polkit) | `polkit/i18n/vela-polkit-prompt_it.ts` | `polkit/i18n/vela-polkit-prompt_pt.ts` |
+| App | Italian | Brazilian Portuguese | German |
+|---|---|---|---|
+| Shell | `shell/i18n/vela-shell_it.ts` | `shell/i18n/vela-shell_pt.ts` | `shell/i18n/vela-shell_de.ts` |
+| Files | `explorer/i18n/vela-files_it.ts` | `explorer/i18n/vela-files_pt.ts` | `explorer/i18n/vela-files_de.ts` |
+| Settings | `settings/i18n/vela-settings_it.ts` | `settings/i18n/vela-settings_pt.ts` | `settings/i18n/vela-settings_de.ts` |
+| Lock screen | `lock/i18n/vela-lock_it.ts` | `lock/i18n/vela-lock_pt.ts` | `lock/i18n/vela-lock_de.ts` |
+| User Account Control (polkit) | `polkit/i18n/vela-polkit-prompt_it.ts` | `polkit/i18n/vela-polkit-prompt_pt.ts` | `polkit/i18n/vela-polkit-prompt_de.ts` |
 
 The build compiles them and embeds them in each executable. After adding or changing text, refresh the files and translate the new entries (they are marked unfinished), for example with Qt Linguist:
 
