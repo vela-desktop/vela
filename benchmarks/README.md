@@ -208,6 +208,16 @@ scripts/vela-bench observe --dry-run --target vela --target plasma --fast
 sudo scripts/vela-bench observe --target vela --target plasma --fast
 ```
 
+Response and settling times are intervals between two captures: the last that
+did not show the change yet and the first that did. Paired `slow-apps` effects
+compare those intervals, so their difference is an interval as well
+(`loaded_minus_control_bounds`), never a single number; only the capture gap,
+which is measured directly, has a plain difference.
+
+P3 observes at scale 1 only. Its markers and resize grips are physical-pixel
+patterns, and the audit refuses a scene that reports another device pixel
+ratio; fractional scaling is outside this method.
+
 Select any subset of `responsiveness`, `motion` and `slow-apps` with `--phase`
 (defaults to all three; `--fast` runs one repetition per target, omitting it
 runs three). `--resume RUN_ID` and `--vela-sync-test` work as in P2.

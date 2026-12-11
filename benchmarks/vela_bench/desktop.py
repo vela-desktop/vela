@@ -126,16 +126,27 @@ def visual_timing(rows,receipts,minimum=12):
     result={'scope':'coarse-output-state-only','fine_grained_motion':False,'optical_latency':False,
             'changed_tiles':[changed(rows[1]['tiles'],r['tiles']) for r in rows],
             'maximum_capture_gap_ms':max(b['end_monotonic_ns']-a['begin_monotonic_ns'] for a,b in zip(rows,rows[1:]))/1e6,
-            'first_observed_response_lower_ms':0,'first_observed_response_upper_ms':None,
-            'first_observed_stable_state_upper_ms':None}
+            'first_observed_response_lower_ms':None,'first_observed_response_upper_ms':None,
+            'first_observed_stable_state_lower_ms':None,'first_observed_stable_state_upper_ms':None}
+    def since(row):
+        return max(0,row['begin_monotonic_ns']-before)/1e6
+    # Bounds, not timestamps: a capture is taken somewhere between its begin
+    # and its end. The first one showing the change bounds it from above; the
+    # one before it, which did not show it yet, from below.
     if changed_rows:
+        first=post.index(changed_rows[0])
         result['first_observed_response_upper_ms']=(changed_rows[0]['end_monotonic_ns']-before)/1e6
+        result['first_observed_response_lower_ms']=since(post[first-1]) if first else 0
     final=rows[-1]['tiles']
     stability_limit=min(8,minimum-1)
     for i,row in enumerate(post):
         if (changed_rows and row['begin_monotonic_ns']>=changed_rows[0]['begin_monotonic_ns']
                 and len(post[i:])>=2 and all(changed(r['tiles'],final)<=stability_limit for r in post[i:])):
             result['first_observed_stable_state_upper_ms']=(row['end_monotonic_ns']-before)/1e6
+            # The state settles after the response, and after a capture that
+            # did not show it yet.
+            result['first_observed_stable_state_lower_ms']=max(result['first_observed_response_lower_ms'],
+                                                               since(post[i-1]) if i else 0)
             break
     return result
 
@@ -625,16 +636,33 @@ def workspace_audit(value,target,uid):
 
 
 def paired_effects(actions):
+    """Loaded against control, per load and action. Response and settling
+    times are sampled intervals: the difference of two intervals is itself an
+    interval, [loaded lower - control upper, loaded upper - control lower],
+    never a number. The capture gap is measured, so its difference is too;
+    the longest unchanged run is an upper bound only, so it has none."""
     pairs={}
     for mode in SPEC['loads']:
         result={}
         for name in ('launcher','launcher-close','drag'):
-            pair=[next(a for a in actions if a['id']==mode+'-'+condition+'-'+name)['metrics'] for condition in ('control','loaded')]
-            keys=('first_observed_response_upper_ms','first_observed_stable_state_upper_ms','maximum_capture_gap_ms')
+            control,loaded=[next(a for a in actions if a['id']==mode+'-'+condition+'-'+name)['metrics']
+                            for condition in ('control','loaded')]
+            effect={}
+            for interval in ('response','stable_state'):
+                bounds=[None if m[f'first_observed_{interval}_upper_ms'] is None
+                        else [m[f'first_observed_{interval}_lower_ms'],m[f'first_observed_{interval}_upper_ms']]
+                        for m in (control,loaded)]
+                effect[f'first_observed_{interval}_ms']={
+                    'control':bounds[0],'loaded':bounds[1],
+                    'loaded_minus_control_bounds':None if None in bounds
+                    else [bounds[1][0]-bounds[0][1],bounds[1][1]-bounds[0][0]]}
+            effect['maximum_capture_gap_ms']={'control':control['maximum_capture_gap_ms'],
+                                              'loaded':loaded['maximum_capture_gap_ms'],
+                                              'loaded_minus_control':loaded['maximum_capture_gap_ms']-control['maximum_capture_gap_ms']}
             if name=='drag':
-                keys+=('longest_observed_unchanged_interval_upper_ms',)
-            result[name]={k:{'control':pair[0][k],'loaded':pair[1][k],
-                            'loaded_minus_control':pair[1][k]-pair[0][k] if all(p[k] is not None for p in pair) else None} for k in keys}
+                key='longest_observed_unchanged_interval_upper_ms'
+                effect[key]={'control':control[key],'loaded':loaded[key]}
+            result[name]=effect
         pairs[mode]=result
     return pairs
 

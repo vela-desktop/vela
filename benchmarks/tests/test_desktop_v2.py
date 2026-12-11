@@ -138,6 +138,48 @@ class DesktopV2(unittest.TestCase):
         self.assertGreaterEqual(menu['first_observed_stable_state_upper_ms'],menu['first_observed_response_upper_ms'])
         self.assertIsNone(desktop.visual_timing(rows,receipts)['first_observed_response_upper_ms'])
 
+    def test_response_and_settling_are_bounded_on_both_sides(self):
+        # Captures every 100 ms, each 10 ms long; the stimulus at 110 ms.
+        rows=[{'tiles':[0]*576,'begin_monotonic_ns':i*100_000_000,'end_monotonic_ns':i*100_000_000+10_000_000}
+              for i in range(12)]
+        receipts=[{'event':'injected','action_id':1,'command':'launcher','before_monotonic_ns':110_000_000,'after_monotonic_ns':111_000_000}]
+        for row in rows[5:]:
+            row['tiles'][:20]=[0xffffff]*20  # visible from capture 5 on
+        for row in rows[5:7]:
+            row['tiles'][20:40]=[0x808080]*20  # still moving in 5 and 6
+        result=desktop.visual_timing(rows,receipts)
+        # Capture 4 (begin 400 ms) did not show it yet; capture 5 (end 510 ms) did.
+        self.assertEqual((result['first_observed_response_lower_ms'],result['first_observed_response_upper_ms']),(290,400))
+        # Capture 6 (begin 600 ms) was not settled yet; capture 7 (end 710 ms) was.
+        self.assertEqual((result['first_observed_stable_state_lower_ms'],result['first_observed_stable_state_upper_ms']),(490,600))
+        # Shown already in the first capture after the stimulus: nothing bounds it from below but the stimulus.
+        for row in rows[2:5]:
+            row['tiles'][:20]=[0xffffff]*20
+        self.assertEqual(desktop.visual_timing(rows,receipts)['first_observed_response_lower_ms'],0)
+
+    def test_load_effects_are_interval_differences(self):
+        def metrics(response,stable,gap,pause):
+            return {'first_observed_response_lower_ms':response[0] if response else None,
+                    'first_observed_response_upper_ms':response[1] if response else None,
+                    'first_observed_stable_state_lower_ms':stable[0] if stable else None,
+                    'first_observed_stable_state_upper_ms':stable[1] if stable else None,
+                    'maximum_capture_gap_ms':gap,'longest_observed_unchanged_interval_upper_ms':pause}
+        actions=[]
+        for mode in desktop.SPEC['loads']:
+            for condition,values in (('control',((0,100),(100,200),120,0)),('loaded',((100,200),None,180,300))):
+                for name in ('launcher','launcher-close','drag'):
+                    actions.append({'id':f'{mode}-{condition}-{name}','metrics':metrics(*values)})
+        effects=desktop.paired_effects(actions)
+        self.assertEqual(set(effects),set(desktop.SPEC['loads']))
+        launcher=effects['gpu']['launcher']
+        self.assertEqual(launcher['first_observed_response_ms'],
+                         {'control':[0,100],'loaded':[100,200],'loaded_minus_control_bounds':[0,200]})
+        # No settled loaded state: no difference either, rather than a guess.
+        self.assertIsNone(launcher['first_observed_stable_state_ms']['loaded_minus_control_bounds'])
+        self.assertEqual(launcher['maximum_capture_gap_ms'],{'control':120,'loaded':180,'loaded_minus_control':60})
+        self.assertNotIn('longest_observed_unchanged_interval_upper_ms',launcher)
+        self.assertEqual(effects['cpu']['drag']['longest_observed_unchanged_interval_upper_ms'],{'control':0,'loaded':300})
+
     def test_held_alt_tab_requires_two_identified_native_focus_sources(self):
         rows=[{'tiles':[0]*576,'begin_monotonic_ns':i*100_000_000,'end_monotonic_ns':i*100_000_000+1,
                'markers':[{'frame':desktop.SCENE}], 'rectangles':{}} for i in range(12)]

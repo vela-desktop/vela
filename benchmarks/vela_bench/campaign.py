@@ -834,7 +834,8 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere}img{max-width:100%}
             for action in block["result"].get("base", {}).get("actions", []) + block["result"]["actions"]:
                 metric = action["metrics"]
                 if metric.get("first_observed_response_upper_ms") is not None:
-                    detail = f"First observed response: 0–{metric['first_observed_response_upper_ms']:.1f} ms"
+                    detail = (f"First observed response: {metric['first_observed_response_lower_ms']:.1f}–"
+                              f"{metric['first_observed_response_upper_ms']:.1f} ms")
                     if action["kind"] in ("drag", "resize"):
                         detail += f"; {metric['distance_pixels']:.1f} physical pixels"
                 elif action["kind"] in ("drag", "resize"):
@@ -842,14 +843,15 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere}img{max-width:100%}
                 else:
                     detail = "Final state verified"
                 if metric.get("first_observed_stable_state_upper_ms") is not None:
-                    detail += f"; sampled stable state ≤{metric['first_observed_stable_state_upper_ms']:.1f} ms"
+                    detail += (f"; sampled stable state {metric['first_observed_stable_state_lower_ms']:.1f}–"
+                               f"{metric['first_observed_stable_state_upper_ms']:.1f} ms")
                 if action["kind"] in ("drag", "resize") and "longest_observed_unchanged_interval_upper_ms" in metric:
                     detail += f"; longest sampled pause bound {metric['longest_observed_unchanged_interval_upper_ms']:.1f} ms"
                 links = " · ".join("<a href='" + escape(block["id"] + "/" + image["image_file"]) + "'>" + label + "</a>"
                                     for image, label in ((action["captures"][0], "before"), (action["captures"][-1], "after")))
                 document += "<tr>" + "".join("<td>" + escape(value) + "</td>" for value in (block["id"], action["id"], detail)) + "<td>" + links + "</td></tr>"
         document += "</table><h2>Observed load effects</h2><pre>" + escape(json.dumps({b["id"]: b["result"].get("paired_effects", {}) for b in data["observations"] if b["phase"] == "slow-apps"}, indent=2)) + "</pre>"
-        document += "<p>Stable-state bounds describe sampled fingerprints, not usability or animation completion. Loaded/control deltas include capture delay and are not frame-level degradation scores.</p>"
+        document += "<p>Stable-state bounds describe sampled fingerprints, not usability or animation completion. Loaded minus control is an interval (loaded lower minus control upper to loaded upper minus control lower), not a measured difference; it includes capture delay and is no frame-level degradation score.</p>"
         document += "<p>launcher-0 is warm-up. Captures are evidence of coarse state changes, not frame cadence.</p>"
     if measured:
         document += "<h2>Independent block statistics</h2><p>Each row is a scenario/target. Values are the median and range of independent block statistics, in the displayed units; actions/frames are not pooled as repetitions. No p99 or significance claim.</p>"
