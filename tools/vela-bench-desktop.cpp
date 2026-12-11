@@ -34,7 +34,6 @@
 #include <cstring>
 #include <csignal>
 #include <cerrno>
-#include <cerrno>
 #include <fcntl.h>
 #include <poll.h>
 #include <sys/stat.h>
@@ -148,9 +147,14 @@ static QJsonArray markers(const QImage &source)
     }
     return found;
 }
+// The scene's resize grip (a 16x16 square of its identity colour, inside its
+// bottom-right corner) and its marker give its rectangle. Colours match within
+// the markers' tolerance (desktop_pixels.py keeps the same rules): a colour
+// pipeline may move a channel by a step or two.
 static QJsonObject sceneRectangles(const QImage &source, const QJsonArray &found)
 {
-    const QImage image = source.format() == QImage::Format_RGB32 ? source : source.convertToFormat(QImage::Format_RGB32);
+    const QImage image =
+        source.format() == QImage::Format_RGB32 ? source : source.convertToFormat(QImage::Format_RGB32);
     QJsonObject result;
     for (const qint64 id : { qint64(0x715000), qint64(0x715002) }) {
         int headerCount = 0;
@@ -164,6 +168,10 @@ static QJsonObject sceneRectangles(const QImage &source, const QJsonArray &found
         }
         if (headerCount != 1) continue;
         const QRgb color = id == 0x715000 ? qRgb(200, 80, 120) : qRgb(200, 120, 80);
+        const auto near = [color](QRgb pixel) {
+            return std::abs(qRed(pixel) - qRed(color)) <= 20 && std::abs(qGreen(pixel) - qGreen(color)) <= 20
+                && std::abs(qBlue(pixel) - qBlue(color)) <= 20;
+        };
         int matches = 0, cx = 0, cy = 0;
         const int height = image.height(), width = image.width();
         for (int y = 0; y + 16 <= height; ++y) {
@@ -172,12 +180,8 @@ static QJsonObject sceneRectangles(const QImage &source, const QJsonArray &found
             const auto mid = reinterpret_cast<const QRgb *>(image.constScanLine(y + 8));
             const auto bottom = reinterpret_cast<const QRgb *>(image.constScanLine(y + 15));
             for (int x = 0; x + 16 <= width; ++x) {
-                if ((row[x] | 0xff000000u) != color || (x && (row[x - 1] | 0xff000000u) == color)
-                    || (prev && (prev[x] | 0xff000000u) == color))
-                    continue;
-                if ((row[x + 15] | 0xff000000u) != color || (bottom[x] | 0xff000000u) != color
-                    || (bottom[x + 15] | 0xff000000u) != color || (mid[x + 8] | 0xff000000u) != color)
-                    continue;
+                if (!near(row[x]) || (x && near(row[x - 1])) || (prev && near(prev[x]))) continue;
+                if (!near(row[x + 15]) || !near(bottom[x]) || !near(bottom[x + 15]) || !near(mid[x + 8])) continue;
                 ++matches;
                 cx = x + 8;
                 cy = y + 8;
@@ -491,7 +495,7 @@ static QJsonObject workspaceState(const QString &target)
         const QDBusArgument desks = qvariant_cast<QDBusArgument>(map.value("desktops"));
         desks.beginArray();
         while (!desks.atEnd()) {
-            int position;
+            uint position; // a(uss)
             QString id, name;
             desks.beginStructure();
             desks >> position >> id >> name;

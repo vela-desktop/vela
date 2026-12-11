@@ -12,6 +12,18 @@ _MAGENTA_CANDIDATE = re.compile(b'(?=' + b''.join(
     for channel in (208, 32, 208)) + b')')
 
 
+def _candidates(color):
+    """Pixels within the markers' tolerance of `color`, as a byte pattern."""
+    return re.compile(b'(?=' + b''.join(
+        b'[' + re.escape(bytes(range(max(0, channel - 20), min(255, channel + 20) + 1))) + b']'
+        for channel in color) + b')')
+
+
+# The scenes' resize grips (vela-bench-scene), with their candidate patterns.
+_GRIPS = tuple((identity, color, _candidates(color)) for identity, color in
+               ((0x715000, (200, 80, 120)), (0x715002, (200, 120, 80))))
+
+
 def evidence(path):
     width,height,rgb=png_rgb(path)
     def pixel(x,y):
@@ -55,26 +67,21 @@ def evidence(path):
             r,g,b=pixel((2*x+1)*width//64,(2*y+1)*height//36)
             tiles.append((r<<16)|(g<<8)|b)
     rectangles={}
-    for identity,color in ((0x715000,(200,80,120)),(0x715002,(200,120,80))):
+    # Same rules as sceneRectangles() in vela-bench-desktop: one 16x16 square
+    # of the identity colour whose top-left corner has no such pixel above or
+    # to its left, within the markers' tolerance.
+    for identity,color,pattern in _GRIPS:
         headers=[m for m in found if m['frame']==identity]
         if len(headers)!=1:
             continue
         candidates=[]
-        needle=bytes(color)
-        offset=0
-        while True:
-            offset=rgb.find(needle,offset)
-            if offset<0:
-                break
-            at=offset
-            if at%3:
-                offset+=1
+        for match in pattern.finditer(rgb):
+            if match.start()%3:
                 continue
-            offset+=3
-            p=at//3
+            p=match.start()//3
             x,y=p%width,p//width
-            if (pixel(x-1,y)==color or pixel(x,y-1)==color or x+16>width or y+16>height
-                    or any(pixel(x+dx,y+dy)!=color for dx,dy in ((15,0),(0,15),(15,15),(8,8)))):
+            if (close(pixel(x-1,y),color) or close(pixel(x,y-1),color) or x+16>width or y+16>height
+                    or any(not close(pixel(x+dx,y+dy),color) for dx,dy in ((15,0),(0,15),(15,15),(8,8)))):
                 continue
             candidates.append((x+8,y+8))
         if len(candidates)==1:
