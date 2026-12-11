@@ -95,6 +95,11 @@ if(BENCH_EVDEV_FOUND)
     add_test(NAME benchmark-input-cli COMMAND ${Python3_EXECUTABLE}
         ${PROJECT_SOURCE_DIR}/benchmarks/tests/input_cli.py $<TARGET_FILE:vela-bench-input-fixture>)
     set_tests_properties(benchmark-input-cli PROPERTIES TIMEOUT 15)
+    # The kernel path (uinput in, evdev out) needs root: skipped (77) otherwise.
+    # CI runs it as root in benchmark-lifecycle.yml.
+    add_test(NAME benchmark-input-uinput COMMAND ${Python3_EXECUTABLE}
+        ${PROJECT_SOURCE_DIR}/benchmarks/tests/input_uinput_integration.py $<TARGET_FILE:vela-bench-input>)
+    set_tests_properties(benchmark-input-uinput PROPERTIES TIMEOUT 30 SKIP_RETURN_CODE 77)
 endif()
 find_package(KF6Screen QUIET)
 find_package(Qt6 QUIET COMPONENTS Core Gui DBus)

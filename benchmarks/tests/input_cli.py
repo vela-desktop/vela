@@ -4,8 +4,30 @@
 
 """Exercise production F24 and desktop shortcut parsing against a link-only event sink."""
 import json
+from pathlib import Path
 import subprocess
 import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from vela_bench.desktop import INPUT_COMMANDS  # noqa: E402
+
+# What the helper releases on every exit, pressed or not (the kernel drops
+# releases of keys that are up): BTN_LEFT, Meta, Alt, Ctrl.
+TEARDOWN = [(272, 0), (125, 0), (56, 0), (29, 0)]
+SEARCH = [(code, value) for code in (47, 18, 38, 30, 48, 18, 49, 46, 35, 31, 46, 18, 49, 18) for value in (1, 0)]
+# Every remaining desktop command, as its evdev key writes.
+SEQUENCES = {
+    'launcher': [(125, 1), (125, 0)],
+    'escape': [(1, 1), (1, 0)],
+    'enter': [(28, 1), (28, 0)],
+    'down': [(272, 1)],
+    'up': [(272, 0)],
+    'snap-left': [(125, 1), (105, 1), (105, 0), (125, 0)],
+    'snap-right': [(125, 1), (106, 1), (106, 0), (125, 0)],
+    'desktop': [(125, 1), (32, 1), (32, 0), (125, 0)],
+    'close': [(56, 1), (62, 1), (62, 0), (56, 0)],
+    'search': SEARCH,
+}
 
 
 def run(binary, commands, desktop=True):
@@ -61,7 +83,40 @@ def main(binary):
         assert not any(line.startswith('EVENT 3 ') for line in result.stderr.splitlines()), command
     result, _, _, rows = run(binary, 'point 0 65535\nquit\n')
     assert result.returncode == 0 and len(rows) == 2, (result, rows)
+    desktop_commands(binary)
     print('Production evdev F24 and shortcut/timestamp/guard checks passed; no kernel device used.')
+
+
+def desktop_commands(binary):
+    for command, expected in SEQUENCES.items():
+        result, events, keys, rows = run(binary, command + '\nquit\n')
+        assert result.returncode == 0, (command, result.stderr)
+        assert keys == expected + TEARDOWN, (command, keys)
+        # Each key write is its own evdev frame.
+        assert all(events[i + 1] == (0, 0, 0) for i, event in enumerate(events) if event[0] == 1), (command, events)
+        assert [row['action_id'] for row in rows[1:]] == [1], (command, rows)
+    # Absolute points: X then Y, one frame, the exact device units.
+    result, events, _, rows = run(binary, 'point 100 65535\npoint 7\t0\nquit\n')
+    assert result.returncode == 0, result.stderr
+    assert events[:6] == [(3, 0, 100), (3, 1, 65535), (0, 0, 0), (3, 0, 7), (3, 1, 0), (0, 0, 0)], events
+    for command in ('point 1', 'point', 'point 1  ', 'point 1x 2', 'point 1 2x', 'pointer 1 2'):
+        result, events, _, rows = run(binary, command + '\n')
+        assert result.returncode != 0 and not any(event[0] == 3 for event in events), (command, events)
+    # A held Alt or button is released when stdin ends, and when a bad
+    # command stops the helper.
+    result, _, keys, rows = run(binary, 'alt-tab-begin\n')
+    assert result.returncode == 0 and keys == [(56, 1), (15, 1), (15, 0)] + TEARDOWN, (result, keys)
+    result, _, keys, rows = run(binary, 'down\nbogus\n')
+    assert result.returncode != 0 and keys == [(272, 1)] + TEARDOWN and len(rows) == 2, (result, keys, rows)
+    # The help lists what the helper accepts; setup checks it against the
+    # commands P3 sends (vela_bench.desktop.INPUT_COMMANDS), and each of them
+    # works here.
+    words = set(subprocess.run([binary, '--help'], capture_output=True, text=True, timeout=5, check=True).stdout.split())
+    assert set(INPUT_COMMANDS) <= words, set(INPUT_COMMANDS) - words
+    for command in INPUT_COMMANDS:
+        line = 'point 1 2' if command == 'point' else command
+        result, _, _, rows = run(binary, line + '\nquit\n')
+        assert result.returncode == 0 and len(rows) == 2, (command, result.stderr)
 
 
 if __name__ == '__main__':

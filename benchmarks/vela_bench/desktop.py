@@ -37,6 +37,14 @@ SPEC = dict(base.SPEC, version=VERSION, phases=list(PHASES), pixel_audit='native
           observed_stable_state='coarse-fingerprint-only; not-usable-or-animation-completion')
 
 
+# Every stdin command P3 sends to vela-bench-input --desktop. Its --help lists
+# the commands it accepts; setup refuses an installed helper missing one.
+INPUT_COMMANDS = ('pulse', 'launcher', 'escape', 'enter', 'search', 'close', 'desktop', 'snap-left', 'snap-right',
+                  'maximize', 'restore', 'maximize-toggle', 'alt-tab-begin', 'alt-tab-end', 'window-menu',
+                  'window-menu-plasma', 'workspace-next', 'workspace-previous', 'workspace-first-plasma',
+                  'workspace-second-plasma', 'down', 'up', 'point')
+
+
 def window_state_actions(target, state):
     if target not in ('vela', 'plasma'):
         raise BenchError('Unknown desktop target')

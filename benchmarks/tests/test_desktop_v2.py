@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 Brando Giuffrida
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Independent PNG/source rejection tests for the P3 v2 acceptance path."""
+"""Independent PNG/source rejection tests for the P3 acceptance path."""
 import copy
 import hashlib
 from pathlib import Path

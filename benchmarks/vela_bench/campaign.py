@@ -473,8 +473,12 @@ def require_selection_instruments(host, layout, setup, selection):
         if "--workspace" not in host.run([str(adapter), "--help"], timeout=10).stdout:
             raise BenchError("Installed adapter lacks P3 workspace support")
         input_tool = layout.helper.parent / "vela-bench-input"
-        if "P3 v2" not in host.run([str(input_tool), "--help"], timeout=10).stdout:
-            raise BenchError("Installed input helper lacks P3 fixed shortcuts")
+        from .desktop import INPUT_COMMANDS
+        accepted = set(host.run([str(input_tool), "--help"], timeout=10).stdout.split())
+        missing = [command for command in INPUT_COMMANDS if command not in accepted]
+        if missing:
+            raise BenchError("Installed input helper lacks P3 commands (" + ", ".join(missing)
+                             + "); rebuild instruments and refresh setup")
         if "slow-apps" in selection["execution"]["phases"]:
             for name in ("vela-slowgpu", "vela-bench-cpuload"):
                 tool = layout.helper.parent / name
