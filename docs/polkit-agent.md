@@ -366,19 +366,23 @@ What it doesn't protect, as with every Linux agent:
 - **Another program can draw a look-alike dialog.** The real defense against
   phishing would be a compositor-attested "secure" surface. That is not
   planned; noted as a possible future step.
-- **Password memory hygiene is best effort.** Outside Qt, no heap block is
-  freed with the password in it:
+- **Password memory hygiene is best effort.** Vela's own code frees no heap
+  block with the password in it:
   - copies are overwritten with `explicit_bzero()`, which the compiler can't
     drop as a dead store (the agent's read buffer included);
   - the encoded line and the parsed answer are sized once, so they never
     reallocate and leave a copy behind;
   - the agent's line buffer (`LineBuffer`) wipes the old block when it grows
-    and the bytes of a line it hands out.
+    and the bytes of a line it hands out;
+  - the prompt's UTF-8 copy of the answer is wiped the same way.
 
   A test replaces `operator delete` and searches every freed block for the
-  password (§10). The text field's Qt strings, though, can be copied
-  internally, copies can stay on the stack, and nothing is `mlock`ed. This
-  is the same level as KDE's and GNOME's agents.
+  password (§10). That covers Vela's code, not the libraries it hands the
+  password to: Qt's strings in the text field can be copied internally, and
+  the agent gives the answer to libpolkit-agent-1, which passes it through
+  GLib to polkit's helper and PAM. Copies can also stay on the stack,
+  and nothing is `mlock`ed. This is the same level as KDE's and GNOME's
+  agents.
 
 ## 10. Tests
 
@@ -394,8 +398,14 @@ None of them uses polkitd or PAM.
   order, which program is "asking".
 - **Password copies (GoogleTest, `polkit.Secret.*`).** Its own executable,
   which replaces `operator new` and `delete` and searches the blocks freed
-  during a test for the password: encoding the answer, the line buffer
-  growing and moving what's left, and the agent handling a `response`.
+  during a test for the password, as typed and as the protocol escapes it:
+  encoding the answer, the line buffer growing and moving what's left, and
+  the agent handling a `response`. Each runs with a long password, one with
+  `\`, newline and carriage return in the middle, and one short enough for a
+  string's own buffer. Only blocks that go through C++ `new` and `delete` are
+  searched, not what C libraries `malloc` or what Qt allocates. Under
+  Valgrind, which brings its own `operator new`, the tests skip; anywhere
+  else an allocator that isn't the test's is a failure.
 - **Prompt (functional, `test_polkit.py`).** The test starts
   `vela-polkit-prompt` and plays the agent over its stdin/stdout. Covered:
   the answer sent and `done` closing it, `retry`, no second answer while PAM
