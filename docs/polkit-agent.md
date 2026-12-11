@@ -81,9 +81,10 @@ boilerplate is kept to one file. Qt is not linked.
 - **Another agent already registered for this session:** registration fails.
   The agent logs it and exits with a distinct code (2). The compositor does
   not restart it in that case, to avoid a restart loop.
-- **polkitd restarted:** libpolkit-agent-1 doesn't re-register by itself.
-  The agent watches the `org.freedesktop.PolicyKit1` name owner and registers
-  again when it comes back.
+- **polkitd restarted** (a package update): libpolkit-agent-1 registers
+  again by itself. It watches the authority's owner and reuses the subject,
+  the object path and `LANG`, so the agent has nothing to add; a test checks
+  it (§10).
 
 ### 4.2 A request
 
@@ -412,7 +413,8 @@ None of them uses polkitd or PAM.
   authorized after a wrong password, "No", withdrawn by polkit, a crashed
   dialog counting as "No" with the agent going on, two requests queued,
   restarted after a crash, not restarted when another agent owns the
-  session, test mode refused against an authority that isn't the fake.
+  session, registered again (once, by the same process) when polkitd
+  restarts, test mode refused against an authority that isn't the fake.
 - The whole agent also ran under AddressSanitizer and UBSan through the
   functional tests: no reports.
 - **By hand, by the user** (with the correct password only):
@@ -439,8 +441,6 @@ None of them uses polkitd or PAM.
   for real, but what arrives was not recorded.
   If the subject pid is missing, the dialog falls back to the action's icon,
   as KDE's does.
-- **Re-registration after a polkitd restart** (§4.1) is not covered by the
-  tests yet.
 - **Sharpness of the dialog** at fractional scales is not checked
   automatically yet (§6.3).
 - **Qt Quick cold start.** Starting the prompt costs a few hundred

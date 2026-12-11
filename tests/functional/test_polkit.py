@@ -352,13 +352,7 @@ class AgentTests(unittest.TestCase):
         self.address = self.bus.start()
         # Cleanups, unlike tearDown, run all, also when one of them fails.
         self.addCleanup(self.bus.stop)
-        self.fake = subprocess.Popen([sys.executable, os.path.join(HERE, "fake_polkitd.py"), self.address]
-                                     + (["--reject"] if reject else [])
-                                     + (["--backend", backend] if backend else []), stdout=subprocess.PIPE,
-                                     start_new_session=True)
-        self.addCleanup(self.fake.stdout.close)
-        self.addCleanup(stop_process_group, self.fake)
-        self.assertEqual(self.fake.stdout.readline().strip(), b"ready")
+        self.start_polkitd(reject, backend)
         self.config = tempfile.mkdtemp(prefix="vela-polkit-test-")
         self.addCleanup(shutil.rmtree, self.config, ignore_errors=True)
         if language:
@@ -374,6 +368,19 @@ class AgentTests(unittest.TestCase):
         })
         self.vela.start()
         self.addCleanup(self.vela.stop)
+        self.connect_control()
+
+    def start_polkitd(self, reject=False, backend=None):
+        self.fake = subprocess.Popen([sys.executable, os.path.join(HERE, "fake_polkitd.py"), self.address]
+                                     + (["--reject"] if reject else [])
+                                     + (["--backend", backend] if backend else []), stdout=subprocess.PIPE,
+                                     start_new_session=True)
+        self.addCleanup(self.fake.stdout.close)
+        self.addCleanup(stop_process_group, self.fake)
+        self.assertEqual(self.fake.stdout.readline().strip(), b"ready")
+
+    def connect_control(self):
+        # A proxy follows the owner it found: a new fake polkitd needs a new one.
         connection = dbus.bus.BusConnection(self.address)
         self.control = dbus.Interface(connection.get_object("org.vela.Test", "/org/vela/Test"), "org.vela.Test")
 
@@ -509,6 +516,27 @@ class AgentTests(unittest.TestCase):
         os.kill(pid, signal.SIGSEGV)
         self.registrations(count=2)
         self.assertIn("restarting it", self.vela.log_text())
+
+    def test_registers_again_when_polkitd_restarts(self):
+        # libpolkit-agent-1 registers again when polkitd's name comes back
+        # (§4.1): the same process, not one restarted by the compositor.
+        self.start(language="it")
+        self.registrations()
+        agent = self.agent_pid()
+        self.assertIsNotNone(agent)
+        stop_process_group(self.fake)
+        self.start_polkitd()
+        self.connect_control()
+        registrations = self.registrations()
+        self.assertEqual(len(registrations), 1, registrations)
+        kind, _, locale, path = registrations[0]
+        self.assertEqual((kind, locale, path), ("unix-session", "it_IT.UTF-8", "/org/vela/PolkitAgent"))
+        self.assertEqual(self.agent_pid(), agent)
+        # And the new polkitd's requests get answered.
+        self.begin("c1")
+        self.vela.wait_for(dialog_shown, timeout=8, what="the dialog")
+        type_and_enter(self.vela, PASSWORD)
+        self.assertEqual(self.result("c1"), "ok")
 
     def test_not_restarted_when_another_agent_is_registered(self):
         self.start(reject=True)
