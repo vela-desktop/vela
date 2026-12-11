@@ -29,7 +29,7 @@ Vela Settings preserves unrelated lines when it updates a key and asks the compo
 
 | Key | Default | Meaning |
 |---|---|---|
-| `language` | system | Interface language: `it`, `en`, or empty to follow the system (Italian if the system is Italian, English otherwise). |
+| `language` | system | Interface language: `it`, `en`, `pt` (Brazilian Portuguese), `de`, or empty to follow the system (Italian, Brazilian Portuguese or German if the system is in one of them, English otherwise). |
 | `theme` | `vela` | A theme's name (Settings > Personalization > Themes): `themes/<name>.conf`, see [Theme files](#theme-files). `vela` (or empty) is Vela Official, Vela's own look. |
 | `taskbar-style`, `startmenu-style`, `notifications-style` | empty | A style's name for that surface over the theme (Settings > Personalization > Taskbar for the taskbar and quick settings, > Start for the Start menu): `themes/taskbar/<name>.conf`, `themes/startmenu/`, `themes/notifications/`. Empty: as the theme draws it. |
 | `screen-off` | `10` | Minutes of inactivity before the idle action. `0` disables it. |

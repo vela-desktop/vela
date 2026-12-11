@@ -238,6 +238,7 @@ void KeyboardLayouts::translate()
     }
     const QLocale collatorLocale = m_language == QLatin1String("it") ? QLocale(QLocale::Italian)
         : m_language == QLatin1String("pt")                          ? QLocale(QLocale::Portuguese, QLocale::Brazil)
+        : m_language == QLatin1String("de")                          ? QLocale(QLocale::German)
                                                                      : QLocale(QLocale::English);
     QCollator collator(collatorLocale);
     collator.setCaseSensitivity(Qt::CaseInsensitive);
