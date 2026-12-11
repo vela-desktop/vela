@@ -537,6 +537,9 @@ class AgentTests(unittest.TestCase):
         self.vela.wait_for(dialog_shown, timeout=8, what="the dialog")
         type_and_enter(self.vela, PASSWORD)
         self.assertEqual(self.result("c1"), "ok")
+        # A second registration may come late: still only the one.
+        registrations = self.control.Registrations()
+        self.assertEqual(len(registrations), 1, registrations)
 
     def test_not_restarted_when_another_agent_is_registered(self):
         self.start(reject=True)

@@ -14,8 +14,10 @@
 #include <cstdlib>
 #include <cstring>
 #include <new>
+#include <string_view>
 
 using namespace vela::polkit;
+using namespace std::string_view_literals;
 
 namespace {
 
@@ -26,6 +28,7 @@ constexpr size_t kSecretSize = sizeof(kSecret) - 1;
 // Read by operator delete: no allocation, no locks.
 bool g_watching = false;
 size_t g_leaks = 0;
+size_t g_allocations = 0;
 
 // Every block carries its size in front, so unsized delete can search
 // exactly what was asked for (malloc_usable_size would read uninitialized
@@ -34,11 +37,17 @@ constexpr size_t kHeader = 16;
 
 void* allocate(size_t size)
 {
-    void* base = std::malloc(kHeader + (size ? size : 1));
+    const size_t payload = size ? size : 1;
+    void* base = std::malloc(kHeader + payload);
     if (!base) {
         throw std::bad_alloc();
     }
+    // A block malloc hands back may still hold an earlier block's bytes, and
+    // a string's spare capacity is never written: zeroed, the search on
+    // delete finds only what was stored in this block.
+    std::memset(static_cast<char*>(base) + kHeader, 0, payload);
     *static_cast<size_t*>(base) = size;
+    ++g_allocations;
     return static_cast<char*>(base) + kHeader;
 }
 
@@ -86,7 +95,24 @@ void operator delete(void* data, const std::nothrow_t&) noexcept { release(data)
 void operator delete[](void* data, const std::nothrow_t&) noexcept { release(data); }
 // clang-format on
 
-TEST(Secret, TheWatchSeesAFreedCopy)
+// Valgrind's Memcheck puts its own operator new and delete in place of the
+// ones above: the watch would see nothing, and the test of the tests fails
+// for that alone. The search needs this allocator, so the tests skip.
+class Secret : public ::testing::Test {
+protected:
+    void SetUp() override
+    {
+        const size_t before = g_allocations;
+        char* probe = new char[1];
+        asm volatile("" : : "r"(probe) : "memory");
+        delete[] probe;
+        if (g_allocations == before) {
+            GTEST_SKIP() << "operator new is not this test's own (Valgrind?)";
+        }
+    }
+};
+
+TEST_F(Secret, TheWatchSeesAFreedCopy)
 {
     // The test of the tests: without a wipe, the copy is found.
     Watch watch;
@@ -98,7 +124,7 @@ TEST(Secret, TheWatchSeesAFreedCopy)
     EXPECT_EQ(watch.leaks(), 1u);
 }
 
-TEST(Secret, WipedStringLeavesNothing)
+TEST_F(Secret, WipedStringLeavesNothing)
 {
     Watch watch;
     {
@@ -108,14 +134,14 @@ TEST(Secret, WipedStringLeavesNothing)
     EXPECT_EQ(watch.leaks(), 0u);
 }
 
-TEST(Secret, EncodedResponseLeavesNothing)
+TEST_F(Secret, EncodedResponseLeavesNothing)
 {
     // What the prompt does with the answer: escaping goes straight into the
     // line, whose size is exact. A backslash makes the escaped text longer.
     Watch watch;
-    for (const char* suffix : { "", "\\", "\n\\\r" }) {
+    for (std::string_view suffix : { ""sv, "\\"sv, "\n\\\r"sv }) {
         std::string answer;
-        answer.reserve(kSecretSize + std::strlen(suffix)); // the test's own copy mustn't grow
+        answer.reserve(kSecretSize + suffix.size()); // the test's own copy mustn't grow
         answer.append(secret());
         answer += suffix;
         std::string line = encode("response", answer);
@@ -125,7 +151,7 @@ TEST(Secret, EncodedResponseLeavesNothing)
     EXPECT_EQ(watch.leaks(), 0u);
 }
 
-TEST(Secret, LineBufferGrowingLeavesNothing)
+TEST_F(Secret, LineBufferGrowingLeavesNothing)
 {
     // The answer, then more than the buffer holds: growing must not free the
     // old block as it is.
@@ -145,7 +171,7 @@ TEST(Secret, LineBufferGrowingLeavesNothing)
     EXPECT_EQ(watch.leaks(), 0u);
 }
 
-TEST(Secret, LineBufferLeavesNoTailBehind)
+TEST_F(Secret, LineBufferLeavesNoTailBehind)
 {
     // A short line after the answer: what's left moves to the front, and the
     // answer's bytes past the new end must not stay there.
@@ -211,7 +237,7 @@ struct QuietBackend : Backend {
 
 } // namespace
 
-TEST(Secret, AgentLeavesNothingOfTheResponse)
+TEST_F(Secret, AgentLeavesNothingOfTheResponse)
 {
     // The line from the prompt is parsed, the answer goes to PAM: neither the
     // parsed message nor a copy may be freed with the password in it.
