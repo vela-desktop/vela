@@ -42,25 +42,62 @@ static bool quote(char *command, size_t size, const char *path)
     return true;
 }
 
-bool vela_find_program(const char *name, const char *build_dir, char *command, size_t size)
+// Where the session launcher (vela-session) has its programs, when that is not
+// where this compositor was built to look: a compositor built for another
+// prefix or layout, copied over an installed Vela, still finds them.
+static const char *session_libexecdir(void)
+{
+    const char *dir = getenv("VELA_LIBEXECDIR");
+    return dir && dir[0] == '/' && strcmp(dir, VELA_LIBEXECDIR) != 0 ? dir : NULL;
+}
+
+static bool executable(char *path, size_t size, const char *dir, const char *subdir, const char *name)
+{
+    bool fits = subdir ? vela_format(path, size, "%s/../%s/%s", dir, subdir, name)
+                       : vela_format(path, size, "%s/%s", dir, name);
+    return fits && access(path, X_OK) == 0;
+}
+
+bool vela_find_executable(const char *name, const char *build_dir, char *path, size_t size)
 {
     char self[PATH_MAX];
     ssize_t n = readlink("/proc/self/exe", self, sizeof(self) - 1);
-    if (n <= 0) {
+    if (n > 0) {
+        self[n] = '\0';
+        char *slash = strrchr(self, '/');
+        if (slash) {
+            *slash = '\0';
+        }
+        if (executable(path, size, self, NULL, name) || (build_dir && executable(path, size, self, build_dir, name))) {
+            return true;
+        }
+    }
+    if (executable(path, size, VELA_LIBEXECDIR, NULL, name)) {
+        return true;
+    }
+    const char *hint = session_libexecdir();
+    return hint && executable(path, size, hint, NULL, name);
+}
+
+void vela_log_missing_program(const char *name)
+{
+    const char *hint = session_libexecdir();
+    wlr_log(WLR_ERROR,
+        "%s not found next to vela-compositor nor in %s%s%s. A vela-compositor built with another "
+        "CMAKE_INSTALL_PREFIX or CMAKE_INSTALL_LIBEXECDIR than the installed Vela (packages: /usr "
+        "with lib/vela or libexec/vela) can't find its programs: build it with the same ones "
+        "(docs/development.md)",
+        name, VELA_LIBEXECDIR, hint ? " or " : "", hint ? hint : "");
+}
+
+bool vela_find_program(const char *name, const char *build_dir, char *command, size_t size)
+{
+    char path[PATH_MAX];
+    if (!vela_find_executable(name, build_dir, path, sizeof(path))) {
+        vela_log_missing_program(name);
         return false;
     }
-    self[n] = '\0';
-    char *slash = strrchr(self, '/');
-    if (slash) {
-        *slash = '\0';
-    }
-    char path[PATH_MAX];
-    if ((vela_format(path, sizeof(path), "%s/%s", self, name) && access(path, X_OK) == 0)
-        || (vela_format(path, sizeof(path), "%s/../%s/%s", self, build_dir, name) && access(path, X_OK) == 0)) {
-        return quote(command, size, path);
-    }
-    return vela_format(path, sizeof(path), "%s/%s", VELA_LIBEXECDIR, name) && access(path, X_OK) == 0
-        && quote(command, size, path);
+    return quote(command, size, path);
 }
 
 void vela_exec_shell(const char *command)
