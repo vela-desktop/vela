@@ -125,10 +125,14 @@ static void programs_are_found(void)
     assert(vela_find_executable("vela-process-test", NULL, path, sizeof(path)));
     assert(strstr(path, "/vela-process-test"));
 
-    char dir[] = "/tmp/vela-process-test-XXXXXX";
+    // The test's own directory (mkdtemp: private to us), in the working
+    // directory: the build tree under ctest.
+    char dir[512];
+    assert(getcwd(dir, sizeof(dir) - 32));
+    strcat(dir, "/vela-process-test-XXXXXX");
     assert(mkdtemp(dir));
     const char *name = "vela-process-test-helper";
-    char helper[256];
+    char helper[600];
     snprintf(helper, sizeof(helper), "%s/%s", dir, name);
 
     unsetenv("VELA_LIBEXECDIR");
@@ -136,15 +140,15 @@ static void programs_are_found(void)
     setenv("VELA_LIBEXECDIR", dir, 1);
     assert(!vela_find_executable(name, NULL, path, sizeof(path))); // not there yet
 
-    int fd = open(helper, O_WRONLY | O_CREAT | O_EXCL, 0644);
+    int fd = open(helper, O_WRONLY | O_CREAT | O_EXCL, 0600);
     assert(fd >= 0);
     close(fd);
     assert(!vela_find_executable(name, NULL, path, sizeof(path))); // not executable
-    assert(chmod(helper, 0755) == 0);
+    assert(chmod(helper, 0700) == 0);
     assert(vela_find_executable(name, NULL, path, sizeof(path)));
     assert(strcmp(path, helper) == 0);
     assert(vela_find_program(name, NULL, command, sizeof(command)));
-    char quoted[300];
+    char quoted[640];
     snprintf(quoted, sizeof(quoted), "'%s'", helper);
     assert(strcmp(command, quoted) == 0);
 
