@@ -383,8 +383,19 @@ struct vela_renderer {
     struct used_semaphore *used_semaphores;
     int used_semaphore_count, used_semaphore_capacity;
     struct retired_image *retired;
-    struct wl_event_source *retire_timer;
-    bool destroying;
+    // Imported dmabufs keep their buffer lock until their import is freed;
+    // their release must not wait for another output frame. retire_watch
+    // waits for a sync_file of the GPU reaching retire_watch_point;
+    // retire_timer polls only without sync_files.
+    struct wl_event_source *retire_watch, *retire_timer;
+    int retire_watch_fd;
+    uint64_t retire_watch_point;
+    bool retire_timer_armed, destroying;
+    // A copy of the latest sync_file a submission exported for its end
+    // (completion_point, 0: none): a retirement up to that point waits on it
+    // without another submission.
+    int completion_fd;
+    uint64_t completion_point;
     int retired_count, retired_capacity;
     struct staging_chunk *staging;
     int staging_count, staging_capacity;

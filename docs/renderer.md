@@ -719,8 +719,15 @@ The buffer lock also lasts until the imported Vulkan memory is actually freed,
 including deferred retirement after GPU completion. Releasing the buffer as
 soon as the texture is destroyed lets its producer attach a new write fence
 while that import is still resident, stalling unrelated submissions again.
-A retirement timer collects these imports even when the desktop stops drawing;
-the producer need not wait for another output frame to receive its release.
+The producer need not wait for another output frame to receive its release:
+the event loop waits on a sync_file for the end of the GPU work that last read
+the import, then collects it. Render passes already export that sync_file
+for implicit sync, and the renderer keeps a copy of the latest one; only when
+the last submission exported none (an upload or a readback) does an empty
+batch wait for the timeline point and export its own. One watch is armed at a
+time, for the latest point a retired import waits for, so the compositor wakes
+once when the GPU is done instead of polling. Without sync_files (where
+drawings already make the CPU wait) a 1 ms timer looks again until then.
 
 Measured (headless at 60 Hz, `tools/vela-slowgpu`: an app whose GPU work, on a
 compute queue so as not to compete for the graphics one, ends ~150 ms after the
