@@ -26,11 +26,12 @@ def evidence(path):
             continue
         p=match.start()//3
         x,y=p%width,p//width
-        stride = 17
-        if x + 64 + 32 * stride > width or y + 32 > height:
+        if x+320>width or y+32>height:
             continue
-        if not (close(pixel(x + 32 + 32 * stride, y), (32, 64, 224))
-                and close(pixel(x + 48 + 32 * stride, y), (224, 128, 32))):
+        stride = next((step for step in (17,8) if x+64+32*step<=width
+            and close(pixel(x+32+32*step,y),(32,64,224))
+            and close(pixel(x+48+32*step,y),(224,128,32))),None)
+        if stride is None:
             continue
         tail=x+48+32*stride
         if (not close(pixel(x+15,y),(208,32,208)) or not close(pixel(x+16,y),(32,208,32))
@@ -48,4 +49,37 @@ def evidence(path):
             found.append({'x':x,'y':y,'frame':frame,'marker':'vela-frame-id-v2'})
     if len(found)>16:
         raise BenchError('Ambiguous desktop pixel markers')
-    return {'width':width,'height':height,'markers':found}
+    tiles=[]
+    for y in range(18):
+        for x in range(32):
+            r,g,b=pixel((2*x+1)*width//64,(2*y+1)*height//36)
+            tiles.append((r<<16)|(g<<8)|b)
+    rectangles={}
+    for identity,color in ((0x715000,(200,80,120)),(0x715002,(200,120,80))):
+        headers=[m for m in found if m['frame']==identity]
+        if len(headers)!=1:
+            continue
+        candidates=[]
+        needle=bytes(color)
+        offset=0
+        while True:
+            offset=rgb.find(needle,offset)
+            if offset<0:
+                break
+            at=offset
+            if at%3:
+                offset+=1
+                continue
+            offset+=3
+            p=at//3
+            x,y=p%width,p//width
+            if (pixel(x-1,y)==color or pixel(x,y-1)==color or x+16>width or y+16>height
+                    or any(pixel(x+dx,y+dy)!=color for dx,dy in ((15,0),(0,15),(15,15),(8,8)))):
+                continue
+            candidates.append((x+8,y+8))
+        if len(candidates)==1:
+            header=headers[0]
+            x,y=header['x']-16,header['y']-16
+            cx,cy=candidates[0]
+            rectangles[str(identity)]=[x,y,cx-x+16,cy-y+16]
+    return {'width':width,'height':height,'tiles':tiles,'markers':found,'rectangles':rectangles}

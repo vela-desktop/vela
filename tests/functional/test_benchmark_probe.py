@@ -6,6 +6,7 @@
 from concurrent.futures import ThreadPoolExecutor
 import json
 import os
+import select
 import shutil
 import subprocess
 from pathlib import Path
@@ -22,10 +23,105 @@ from vela_bench.conditions import compare_outputs, desired_profile, display_comm
 from vela_bench.desktop_pixels import evidence
 from vela_bench.host import Layout
 from vela_bench.measurements import input_metrics, motion_metrics, producer_metrics
-from vela_bench.calibration import Lines, run_input
+from vela_bench.calibration import Lines, run_input, stop_process
 
 
 class BenchmarkPresentationProbe(unittest.TestCase):
+    def test_half_width_snap_on_1024_output_keeps_native_and_python_marker_identity(self):
+        if not all(Path(tool(name)).is_file() for name in ('vela-bench-scene','vela-bench-desktop')):
+            self.skipTest('optional native Qt desktop instruments unavailable')
+        from vela_bench.desktop import SCENE
+        with Session(size='1024x768@60') as session,tempfile.TemporaryDirectory() as temporary:
+            env=dict(session.client_env,QT_QPA_PLATFORM='wayland')
+            scene=subprocess.Popen([tool('vela-bench-scene'),'--observe'],env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,bufsize=0)
+            self.addCleanup(stop_process,scene)
+            lines=Lines(scene)
+            while lines.next(time.monotonic()+5).get('event')!='scene-state':
+                pass
+            session.input('key','super+Left')
+            deadline=time.monotonic()+5
+            path=Path(temporary)/'snapped.png'
+            while True:
+                session.screenshot(str(path))
+                native=subprocess.run([tool('vela-bench-desktop'),'--analyze',str(path)],env=env,capture_output=True,text=True,timeout=5,check=True)
+                detected=json.loads(native.stdout)
+                if detected['rectangles'].get(str(SCENE),[0,0,0])[2]==512:
+                    break
+                self.assertLess(time.monotonic(),deadline,'Snapped half-width scene did not render')
+            decoded=evidence(path)
+            self.assertEqual({key:detected[key] for key in decoded},decoded)
+
+    def test_p3_native_scene_is_identified_in_output_and_moves_as_a_real_window(self):
+        if not all(Path(tool(name)).is_file() for name in ('vela-bench-scene','vela-bench-desktop')):
+            self.skipTest('optional native Qt desktop instruments unavailable')
+        from vela_bench.desktop import SCENE, LAUNCHED, DRAG_GRIP, changed
+        with Session(size="1280x720@60") as session, tempfile.TemporaryDirectory() as tmp:
+            env = dict(session.client_env, QT_QPA_PLATFORM='wayland')
+            process = subprocess.Popen([tool('vela-bench-scene'),'--scene'], env=env,
+                stdout=subprocess.PIPE,stderr=subprocess.PIPE,bufsize=0)
+            self.addCleanup(stop_process,process)
+            lines=Lines(process)
+            self.assertEqual(lines.next(time.monotonic()+5)['event'],'scene-ready')
+            def capture(name, *, cursor=False):
+                image=str(Path(tmp)/name)
+                session.screenshot(image,cursor=cursor)
+                done=subprocess.run([tool('vela-bench-desktop'),'--analyze',image],env=env,
+                                    capture_output=True,text=True,timeout=5)
+                self.assertEqual(done.returncode,0,done.stderr)
+                data=json.loads(done.stdout)
+                return data, next(m for m in data['markers'] if m['frame']==SCENE)
+            deadline=time.monotonic()+5
+            previous=None
+            while True:
+                try:
+                    before,origin=capture('before.png')
+                except StopIteration:
+                    origin=None
+                if origin is not None and previous == (origin['x'],origin['y']):
+                    break
+                previous=(origin['x'],origin['y']) if origin is not None else None
+                self.assertLess(time.monotonic(),deadline,'Native scene marker did not render and settle')
+                time.sleep(.1)
+            self.assertEqual(len(before['tiles']),576)
+            x,y=origin['x']+DRAG_GRIP[0],origin['y']+DRAG_GRIP[1]
+            # Capture while held, including the cursor. The former test only
+            # captured after release and missed corruption of the marker bits.
+            pointer = subprocess.Popen([tool('vela-input'),'move',str(x),str(y),'sleep','100',
+                'down','left','checkpoint','move',str(x+80),str(y),'checkpoint',
+                'move',str(x+160),str(y),'checkpoint','up','left','sleep','100'],
+                env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE)
+            self.addCleanup(stop_process,pointer)
+            self.assertEqual(lines.next(time.monotonic()+5),{'event':'move-request','accepted':True})
+            positions=[]
+            for index in range(3):
+                self.assertTrue(select.select([pointer.stdout],[],[],5)[0], 'Pointer checkpoint deadline')
+                self.assertEqual(pointer.stdout.readline(),b'READY\n')
+                deadline=time.monotonic()+5
+                while True:
+                    _, visible=capture(f'held-{index}.png',cursor=True)
+                    if visible['x']>=origin['x']+index*80-5:
+                        break
+                    self.assertLess(time.monotonic(),deadline,'Held position did not render')
+                positions.append(visible['x'])
+                pointer.stdin.write(b'\n')
+                pointer.stdin.flush()
+            self.assertEqual(len(set(positions)),3)
+            self.assertGreaterEqual(positions[-1]-positions[0],150)
+            self.assertEqual(pointer.wait(timeout=3),0)
+            after,final=capture('after.png')
+            self.assertGreaterEqual(final['x']-origin['x'],150)
+            self.assertGreater(changed(before['tiles'],after['tiles']),12)
+            # Fixture receipt and distinct marker; the native launcher itself
+            # still requires real-shell TTY acceptance, not this direct exec.
+            launched=subprocess.Popen([tool('vela-bench-scene'),'--launch'],env=env,
+                stdout=subprocess.PIPE,stderr=subprocess.PIPE,bufsize=0)
+            self.addCleanup(stop_process,launched)
+            Lines(launched).next(time.monotonic()+5)
+            receipt=subprocess.run([tool('vela-bench-scene'),'--receipt'],env=env,
+                                   capture_output=True,text=True,timeout=5)
+            self.assertEqual(receipt.returncode,0,receipt.stderr)
+            self.assertEqual(json.loads(receipt.stdout)['marker'],LAUNCHED)
+
     def test_p2_full_input_controller_drains_105_native_actions(self):
         # Exercise the production pipe controller with a debug-input fixture.
         # This deliberately does not qualify kernel uinput or physical latency.

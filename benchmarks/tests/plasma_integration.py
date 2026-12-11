@@ -175,6 +175,22 @@ def child(adapter, base):
         finally:
             process.terminate()
             process.communicate(timeout=5)
+    scene = adapter.parent / "vela-bench-scene"
+    if scene.is_file():
+        applied = native("--apply", json.dumps(controlled), env=display_env)
+        assert applied.returncode == 0, applied.stderr
+        process = subprocess.Popen([str(scene), "--scene"], env=display_env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        try:
+            time.sleep(.3)
+            captured = native("--capture", controlled[0]["name"], "1", env=display_env)
+            assert captured.returncode == 0, captured.stderr
+            record = json.loads(captured.stdout)
+            assert len(record["tiles"]) == 576, record.keys()
+            assert any(marker["frame"] == 0x715000 for marker in record["markers"]), record["markers"]
+            checks["native_scene_identified_through_declared_kwin_capture"] = True
+        finally:
+            process.terminate()
+            process.communicate(timeout=5)
     print("PLASMA_PREFLIGHT_EVIDENCE " + json.dumps({"schema": 1, "scope": "isolated-virtual-kwin-no-hardware-qualification",
            "checks": checks, "endpoint": found, "outputs": inventory}, sort_keys=True), flush=True)
 
