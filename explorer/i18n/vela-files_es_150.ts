@@ -56,7 +56,7 @@
     <name>AppModel</name>
     <message>
         <source>Web app</source>
-        <translation type="unfinished"></translation>
+        <translation>Aplicación web</translation>
     </message>
 </context>
 <context>
