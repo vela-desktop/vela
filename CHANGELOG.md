@@ -10,6 +10,11 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- The authorization dialog's own code no longer leaves copies of the password
+  in freed memory: the answer it sends, the line the agent reads and the
+  answer the agent parses are wiped before they are freed. Qt's text field
+  and the libraries that take the password to PAM keep their own copies.
+
 - The shell no longer restarts at random when a panel opens again while the
   GPU is busy, such as when starting a browser: the compositor used to send
   the panel a configure that it then forgot, and closed the shell for
