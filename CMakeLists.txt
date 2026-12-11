@@ -78,7 +78,7 @@ if(VELA_BUILD_TOOLS)
     add_test(NAME allocation-sites COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/scripts/check-allocations.py)
     # The context menu entries' keys: the menus' and Settings' (docs/renderer.md §14.12).
     add_test(NAME context-menu-keys COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/scripts/check-menu-keys.py)
-    # Reports only until the private controls are replaced (docs/visual-coherence.md §8).
+    # Enforces Theme motion tokens and fading state colors, failing on unexempted violations (docs/visual-coherence.md §6.11).
     add_test(NAME qml-motion COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/scripts/check-qml-motion.py)
     add_test(NAME functional-harness COMMAND ${Python3_EXECUTABLE} -m unittest discover
         -s ${PROJECT_SOURCE_DIR}/tests/harness -v)

@@ -29,8 +29,7 @@ renderer, a Qt Quick shell, a file manager and a settings app, designed together
 > (and CachyOS, EndeavourOS), Fedora 44 and 45, and Ubuntu 26.10. It is tested on AMD
 > and NVIDIA GPUs, and on Intel in experimental CI; read the
 > [hardware coverage and known limitations](docs/hardware.md) before installing. The
-> interface is in English and Italian, plus Brazilian Portuguese on the Experimental
-> channel.
+> interface is in English, Italian and Brazilian Portuguese.
 
 ## Why Vela
 
@@ -54,8 +53,8 @@ renderer, a Qt Quick shell, a file manager and a settings app, designed together
   Fullscreen games can use variable refresh rate and tearing.
 - **Shell:** taskbar, app launcher, quick settings, notifications, clipboard history,
   screenshots and desktop icons, in light and dark modes.
-- **Themes** (in 0.2, on the Experimental channel today): complete looks in one click,
-  Vela Expressive among them, with an accent that can follow your wallpaper's colors.
+- **Themes:** complete looks in one click, Vela Expressive among them, with an accent
+  that can follow your wallpaper's colors.
 - **Files:** tabs, search, previews, archives, removable drives and safe background copies.
 - **Settings:** displays, sound, network, Bluetooth, input, power, personalization,
   accessibility and updates.
@@ -69,10 +68,9 @@ desktop, from the corners of Quick Settings to the lock-screen clock.
 ## Get Vela
 
 Vela needs a GPU with **Vulkan 1.4** (AMD or Intel with Mesa ≥ 25.0, NVIDIA with the
-proprietary driver ≥ 570 or NVK) and **PipeWire with WirePlumber** for sound. From 0.2
-(on the Experimental channel today) it also needs an **x86-64-v3 CPU**: roughly
-2017-generation hardware, though the instruction set, not the date, is what counts.
-CPU and GPU requirements are independent.
+proprietary driver ≥ 570 or NVK), **PipeWire with WirePlumber** for sound, and an
+**x86-64-v3 CPU** (roughly 2017-generation hardware, though the instruction set, not
+the date, is what counts). CPU and GPU requirements are independent.
 
 Install the prerequisites for your distribution:
 
@@ -97,8 +95,7 @@ rollback and [other distributions](docs/installation.md#other-distributions).
 `sh scripts/run-nested.sh`: Vela opens in a window inside your current Wayland desktop.
 Nested mode is good for exploring, but cannot validate every hardware path. For a full
 session without touching your system, run Vela in a
-[QEMU/KVM virtual machine with Venus](docs/virtual-machines.md) (experimental; it needs
-the Experimental channel).
+[QEMU/KVM virtual machine with Venus](docs/virtual-machines.md) (experimental).
 
 ## How it works
 

@@ -33,7 +33,7 @@ changes as the desktop evolves. For the complete key reference see
 </tr>
 </table>
 
-**New in 0.2** (on `main` and the Experimental channel until the 0.2 Beta)
+**New in 0.2**
 
 <table>
 <tr>

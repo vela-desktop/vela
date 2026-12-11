@@ -8,9 +8,9 @@ those distributions. The guest uses traditional, DNF-based Fedora 44 KDE.
 
 The Vela/Venus support described here is **experimental**. It reached
 `main` with [#251](https://github.com/vela-desktop/vela/pull/251) on
-14 November 2026, so the Experimental channel has it; no Beta has it yet
-(the [roadmap](roadmap.md) targets 0.2). The tested configuration and measured
-results are recorded in [virtual-machines.md](virtual-machines.md#verified-guest).
+14 November 2026 and shipped in the `v0.2.0` Beta, as well as on the
+Experimental channel. The tested configuration and measured results are
+recorded in [virtual-machines.md](virtual-machines.md#verified-guest).
 
 Run blocks marked **HOST** on the physical computer and blocks marked
 **GUEST** in a Fedora terminal inside the VM. Run commands as a normal user,
@@ -38,7 +38,7 @@ The remaining sections cover [SSH](#9-optional-ssh-for-diagnostics),
 | Host | libvirt and virt-manager | Configure and start the VM. |
 | Guest | Kernel `virtio_gpu` driver and Mesa Venus | Expose Vulkan through the virtual GPU. |
 | Guest | Mesa Zink | Runs OpenGL through Vulkan for Vela's clients. |
-| Guest | Vela from the Experimental channel (`main`) | Uses the Vulkan allocator and selects Zink automatically on Venus. |
+| Guest | Vela (`v0.2.0` Beta or Experimental) | Uses the Vulkan allocator and selects Zink automatically on Venus. |
 
 **The host does not need the Mesa Venus driver.** It uses its physical GPU's
 driver; Venus is the guest's Vulkan driver. On Arch, for example,

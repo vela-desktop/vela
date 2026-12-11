@@ -9,14 +9,12 @@ making Start any slower to open or to answer a key. As in
 the [taskbar's pass](taskbar.md), Windows is one reference among KDE Plasma,
 GNOME, macOS and COSMIC, never the rule.
 
-> **Status:** Implemented in PR #334 (29 November 2026), every stage of
-> §12: the search with Settings pages, windows and the calculator; All
-> apps as a list with its alphabet, hiding, same-name lines and "New";
-> pins by dragging; Lock and Hibernate, the lock confirmed before sleep,
-> the shortcuts beside Power, the keyboard of §8 and the Settings page.
-> 5,000 apps take 0.6 ms per key (95th percentile, development machine).
-> Left for the real session (§14): Hibernate on a machine that supports
-> it, Orca reading the announcements, two displays.
+> **Status:** Implemented in [#334](https://github.com/vela-desktop/vela/pull/334)
+> (every stage of [§12](#12-stages); 5,000 apps take 0.6 ms per key at the
+> 95th percentile on the development machine). **Checked:** 10 December 2026, `8cae03c`.
+>
+> **Remaining:** real-session checks in [§14](#14-tests) (Hibernate on a
+> machine that supports it, Orca reading the announcements, two displays).
 
 ## 1. Goals
 
