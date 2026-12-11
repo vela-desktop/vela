@@ -26,4 +26,7 @@ fi
 # TEMPORARY until Vela Secrets: fix the credential backend for the entire
 # session before the compositor (or any graphical autostart) is launched.
 . "@CMAKE_INSTALL_FULL_LIBEXECDIR@/credential-compat/select-backend"
+# Where this installation keeps its programs, for a vela-compositor built for
+# another prefix or layout (compositor/src/process.h).
+export VELA_LIBEXECDIR="@CMAKE_INSTALL_FULL_LIBEXECDIR@"
 exec "@CMAKE_INSTALL_FULL_BINDIR@/vela-compositor" --supervise -s "@CMAKE_INSTALL_FULL_BINDIR@/vela-shell" "$@"
