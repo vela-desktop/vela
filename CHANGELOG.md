@@ -20,6 +20,10 @@ under "Unreleased" in the pull request that makes a user-visible change.
   leaves KWallet without a display and makes browsers drop their saved logins,
   is now logged as an error with the directories searched.
 
+- With KWallet, the wallet unlocked at login (kwallet-pam) is now handed to
+  the session as Plasma does, instead of asking for the password again when
+  an app first opens it.
+
 - German: the shell, Files, Settings, the lock screen and the authorization
   prompt, chosen in Settings > Time and language or from the system's
   language.
