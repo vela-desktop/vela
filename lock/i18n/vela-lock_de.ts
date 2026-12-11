@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!DOCTYPE TS>
+<TS version="2.1" language="de_DE" sourcelanguage="en">
+<context>
+    <name>Lock</name>
+    <message>
+        <source>Signing in…</source>
+        <translation>Anmeldung läuft…</translation>
+    </message>
+    <message>
+        <source>Password</source>
+        <translation>Passwort</translation>
+    </message>
+    <message>
+        <source>Caps Lock is on.</source>
+        <translation>Die Feststelltaste ist aktiviert.</translation>
+    </message>
+    <message>
+        <source>Caps Lock on</source>
+        <translation>Feststelltaste ein</translation>
+    </message>
+    <message>
+        <source>Caps Lock off</source>
+        <translation>Feststelltaste aus</translation>
+    </message>
+    <message>
+        <source>The password is incorrect. Try again.</source>
+        <translation>Das Passwort ist falsch. Versuche es erneut.</translation>
+    </message>
+</context>
+</TS>

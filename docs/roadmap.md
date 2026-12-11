@@ -287,8 +287,8 @@ sections above record when work was integrated or published.
   Vast.ai NVIDIA RTX rentals) for GPU-affecting changes and releases.
 - **Virtual machines** (experimental): [QEMU/KVM guests](virtual-machines.md)
   with virtio-gpu and Vulkan Venus.
-- **Languages**: English, Italian and Brazilian Portuguese, switched live
-  from Settings.
+- **Languages**: English, Italian, Brazilian Portuguese and German, switched
+  live from Settings.
 
 ## Keeping this page current
 

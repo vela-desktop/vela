@@ -10,6 +10,10 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- German: the shell, Files, Settings, the lock screen and the authorization
+  prompt, chosen in Settings > Time and language or from the system's
+  language.
+
 - Ubuntu packages match Arch and Fedora: File Explorer's quick preview plays
   videos and sounds (`qml6-module-qtmultimedia` is recommended), the Beta
   package installs Cosign itself, and NumPy and Pillow, used only by tests,

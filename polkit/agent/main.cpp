@@ -271,6 +271,8 @@ int main(int argc, char* argv[])
         setenv("LANG", "en_US.UTF-8", true);
     } else if (language == "pt") {
         setenv("LANG", "pt_BR.UTF-8", true);
+    } else if (language == "de") {
+        setenv("LANG", "de_DE.UTF-8", true);
     }
     if (!language.empty()) {
         unsetenv("LANGUAGE");
