@@ -365,9 +365,19 @@ What it doesn't protect, as with every Linux agent:
 - **Another program can draw a look-alike dialog.** The real defense against
   phishing would be a compositor-attested "secure" surface. That is not
   planned; noted as a possible future step.
-- **Password memory hygiene is best effort.** The prompt and the agent
-  overwrite their buffers. Qt strings, though, can be copied internally, and
-  nothing is `mlock`ed. This is the same level as KDE's and GNOME's agents.
+- **Password memory hygiene is best effort.** Outside Qt, no heap block is
+  freed with the password in it:
+  - copies are overwritten with `explicit_bzero()`, which the compiler can't
+    drop as a dead store (the agent's read buffer included);
+  - the encoded line and the parsed answer are sized once, so they never
+    reallocate and leave a copy behind;
+  - the agent's line buffer (`LineBuffer`) wipes the old block when it grows
+    and the bytes of a line it hands out.
+
+  A test replaces `operator delete` and searches every freed block for the
+  password (§10). The text field's Qt strings, though, can be copied
+  internally, copies can stay on the stack, and nothing is `mlock`ed. This
+  is the same level as KDE's and GNOME's agents.
 
 ## 10. Tests
 
@@ -381,6 +391,10 @@ None of them uses polkitd or PAM.
   queueing, polkit withdrawing the active or a waiting request, late events
   from finished requests, choosing another identity, escaping, identity
   order, which program is "asking".
+- **Password copies (GoogleTest, `polkit.Secret.*`).** Its own executable,
+  which replaces `operator new` and `delete` and searches the blocks freed
+  during a test for the password: encoding the answer, the line buffer
+  growing and moving what's left, and the agent handling a `response`.
 - **Prompt (functional, `test_polkit.py`).** The test starts
   `vela-polkit-prompt` and plays the agent over its stdin/stdout. Covered:
   the answer sent and `done` closing it, `retry`, no second answer while PAM
