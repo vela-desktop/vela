@@ -826,6 +826,128 @@ static void extent_cap_dmabuf(void)
     fixture_finish(&f);
 }
 
+// A released dmabuf can immediately receive another implicit write fence.
+// Its import must already be gone when the client gets that permission,
+// including when no subsequent output frame is scheduled.
+static void dmabuf_release_follows_import_retirement(bool shutdown, bool lost)
+{
+    struct fixture f;
+    fixture_init(&f);
+    f.vk.loss_display = wl_display_create();
+    assert(f.vk.loss_display);
+    struct wl_event_loop *loop = wl_display_get_event_loop(f.vk.loss_display);
+    wlr_drm_format_set_add(&f.vk.texture_formats, DRM_FORMAT_ARGB8888, DRM_FORMAT_MOD_LINEAR);
+    struct vela_dmabuf_extent limit = { DRM_FORMAT_ARGB8888, DRM_FORMAT_MOD_LINEAR, { 640, 480 } };
+    f.vk.texture_extents = &limit;
+    f.vk.texture_extent_count = 1;
+    struct wlr_buffer *buffer = new_target(64, 64);
+    struct wlr_texture *texture = texture_from_buffer(&f.renderer->base, buffer);
+    assert(texture && buffer->n_locks == 2);
+    struct fake_image *image = (struct fake_image *)((struct vela_texture *)texture)->image;
+    f.renderer->last_point = completed_point + 1;
+    wlr_texture_destroy(texture);
+    assert(buffer->n_locks == 2 && !image->destroyed);
+    assert(f.renderer->retire_timer);
+    // Timer dispatch before completion must retain both the lock and import.
+    wl_event_loop_dispatch(loop, 5);
+    assert(buffer->n_locks == 2 && !image->destroyed);
+    if (shutdown) {
+        f.vk.loss.lost = lost;
+        destroy(f.renderer);
+        f.renderer = NULL;
+        wl_event_loop_dispatch(loop, 0); // the retirement timer was removed
+    } else {
+        complete_gpu(f.renderer->last_point);
+        wl_event_loop_dispatch(loop, 5);
+        assert(f.renderer->retired_count == 0);
+    }
+    assert(image->destroyed && buffer->n_locks == 1);
+    wlr_buffer_unlock(buffer);
+    wlr_buffer_drop(buffer);
+    wlr_drm_format_set_finish(&f.vk.texture_formats);
+    fixture_finish(&f);
+    wl_display_destroy(f.vk.loss_display);
+}
+
+struct reentrant_retire_context {
+    struct wl_listener release;
+    struct vela_renderer *renderer;
+    struct wlr_texture *nested_texture;
+    bool fired;
+};
+
+static void reentrant_retire_on_release(struct wl_listener *listener, void *data)
+{
+    (void)data;
+    struct reentrant_retire_context *ctx = wl_container_of(listener, ctx, release);
+    wl_list_remove(&ctx->release.link);
+    ctx->fired = true;
+    // Advance last_point so the nested retirement stays queued in r->retired.
+    ++ctx->renderer->last_point;
+    wlr_texture_destroy(ctx->nested_texture);
+}
+
+static void dmabuf_retirement_handles_reentrant_collect_and_open_shm_upload(void)
+{
+    struct fixture f;
+    fixture_init(&f);
+    f.vk.loss_display = wl_display_create();
+    assert(f.vk.loss_display);
+    wlr_drm_format_set_add(&f.vk.texture_formats, DRM_FORMAT_ARGB8888, DRM_FORMAT_MOD_LINEAR);
+    struct vela_dmabuf_extent limit = { DRM_FORMAT_ARGB8888, DRM_FORMAT_MOD_LINEAR, { 640, 480 } };
+    f.vk.texture_extents = &limit;
+    f.vk.texture_extent_count = 1;
+
+    // An open unsubmitted SHM upload must not delay or spin-poll dmabuf release.
+    struct shm_buffer *shm = new_shm(64, 32, 1);
+    struct surface *shm_surface = attach(&f, shm);
+    assert(shm_surface && f.renderer->upload);
+    struct wlr_buffer *dmabuf_immediate = new_target(64, 64);
+    struct wlr_texture *tex_immediate = texture_from_buffer(&f.renderer->base, dmabuf_immediate);
+    assert(tex_immediate && dmabuf_immediate->n_locks == 2);
+    struct fake_image *img_immediate = (struct fake_image *)((struct vela_texture *)tex_immediate)->image;
+    wlr_texture_destroy(tex_immediate);
+    assert(img_immediate->destroyed && dmabuf_immediate->n_locks == 1 && !f.renderer->retire_timer);
+    wlr_buffer_unlock(dmabuf_immediate);
+    wlr_buffer_drop(dmabuf_immediate);
+    frame(&f);
+    drop_shm(shm);
+
+    // Re-entrant retirement triggered while unlocking a buffer in collect()
+    // must keep the newly retired texture intact instead of truncating it.
+    struct wlr_buffer *outer = new_target(64, 64);
+    struct wlr_buffer *inner = new_target(64, 64);
+    struct wlr_texture *outer_tex = texture_from_buffer(&f.renderer->base, outer);
+    struct wlr_texture *inner_tex = texture_from_buffer(&f.renderer->base, inner);
+    assert(outer_tex && inner_tex);
+    struct fake_image *inner_img = (struct fake_image *)((struct vela_texture *)inner_tex)->image;
+    struct reentrant_retire_context ctx = {
+        .release = { .notify = reentrant_retire_on_release },
+        .renderer = f.renderer,
+        .nested_texture = inner_tex,
+    };
+    wl_signal_add(&outer->events.release, &ctx.release);
+    // Drop our own lock so wlr_buffer_unlock() inside collect() emits release.
+    wlr_buffer_unlock(outer);
+    const uint64_t outer_point = completed_point + 1;
+    f.renderer->last_point = outer_point;
+    wlr_texture_destroy(outer_tex);
+    assert(f.renderer->retired_count == 1 && !ctx.fired);
+    complete_gpu(outer_point);
+    vela_renderer_collect(f.renderer);
+    assert(ctx.fired && f.renderer->retired_count == 1 && !inner_img->destroyed && inner->n_locks == 2);
+    complete_gpu(f.renderer->last_point);
+    vela_renderer_collect(f.renderer);
+    assert(f.renderer->retired_count == 0 && inner_img->destroyed && inner->n_locks == 1);
+    wlr_buffer_drop(outer);
+    wlr_buffer_unlock(inner);
+    wlr_buffer_drop(inner);
+
+    wlr_drm_format_set_finish(&f.vk.texture_formats);
+    fixture_finish(&f);
+    wl_display_destroy(f.vk.loss_display);
+}
+
 // A small buffer is copied when it comes (in place), in one frame's budget.
 static void small_upload_is_in_place(void)
 {
@@ -1249,6 +1371,10 @@ int main(void)
 {
     extent_cap_shm();
     extent_cap_dmabuf();
+    dmabuf_release_follows_import_retirement(false, false);
+    dmabuf_release_follows_import_retirement(true, false);
+    dmabuf_release_follows_import_retirement(true, true);
+    dmabuf_retirement_handles_reentrant_collect_and_open_shm_upload();
     small_upload_is_in_place();
     oversized_buffer_stays_within_budget();
     several_surfaces_share_the_budget();
