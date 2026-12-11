@@ -134,6 +134,24 @@ if(TARGET KF6::Screen AND TARGET Qt6::Gui AND TARGET Qt6::DBus)
             ${PROJECT_SOURCE_DIR}/benchmarks/tests/desktop_integration.py --plasma motion)
         set_tests_properties(benchmark-plasma-p3-motion-integration PROPERTIES TIMEOUT 900 LABELS "gpu"
             RUN_SERIAL TRUE SKIP_RETURN_CODE 77 ENVIRONMENT "VELA_BUILD=${CMAKE_BINARY_DIR}")
+        # The launcher, window menu and load phases need Plasma's shell too.
+        find_program(BENCH_PLASMASHELL NAMES plasmashell)
+        find_program(BENCH_KBUILDSYCOCA NAMES kbuildsycoca6)
+        find_program(BENCH_KAMD NAMES kactivitymanagerd
+            PATHS /usr/lib /usr/libexec /usr/lib/${CMAKE_LIBRARY_ARCHITECTURE}/libexec NO_DEFAULT_PATH)
+        if(BENCH_PLASMASHELL AND BENCH_KBUILDSYCOCA AND BENCH_KAMD)
+            foreach(phase responsiveness slow-apps)
+                set(name ${phase})
+                if(phase STREQUAL "slow-apps")
+                    set(name loads)
+                endif()
+                add_test(NAME benchmark-plasma-p3-${name}-integration COMMAND ${Python3_EXECUTABLE}
+                    ${PROJECT_SOURCE_DIR}/benchmarks/tests/desktop_integration.py --plasma ${phase})
+                set_tests_properties(benchmark-plasma-p3-${name}-integration PROPERTIES TIMEOUT 900 LABELS "gpu"
+                    RUN_SERIAL TRUE SKIP_RETURN_CODE 77
+                    ENVIRONMENT "VELA_BUILD=${CMAKE_BINARY_DIR};VELA_KACTIVITYMANAGERD=${BENCH_KAMD}")
+            endforeach()
+        endif()
         add_test(NAME benchmark-plasma-integration COMMAND ${Python3_EXECUTABLE}
             ${PROJECT_SOURCE_DIR}/benchmarks/tests/plasma_integration.py $<TARGET_FILE:vela-bench-desktop>)
         set_tests_properties(benchmark-plasma-integration PROPERTIES TIMEOUT 45 LABELS "gpu")
