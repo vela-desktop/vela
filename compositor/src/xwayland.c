@@ -652,6 +652,13 @@ void vela_view_sync_x11(struct vela_view *view)
 static void handle_map_request(struct wl_listener *listener, void *data)
 {
     struct vela_view *view = wl_container_of(listener, view, map_request);
+    // Vela shows every window that maps, but wlroots keeps the X11
+    // minimized flag across an unmap: MapNotify would then advertise
+    // Iconic for a window shown again. Clear it while the window is still
+    // withdrawn, so no Iconic state is ever written for it.
+    if (view->x11->minimized) {
+        wlr_xwayland_surface_set_minimized(view->x11, false);
+    }
     request_initial_state(view);
 }
 
@@ -826,17 +833,15 @@ static void handle_request_minimize(struct wl_listener *listener, void *data)
 {
     struct vela_view *view = wl_container_of(listener, view, request_minimize);
     struct wlr_xwayland_minimize_event *event = data;
-    if (event->minimize && view->fullscreen) {
-        // A fullscreen client (Wine sends this on every deactivation, as
-        // part of its WM_STATE sync) is not minimized on focus loss: ack
-        // the Normal state instead. That clears the client's pending
-        // WM_STATE change without ever making the window iconic, so the
-        // take-focus on reactivation is accepted and no minimized style
-        // has to be synced away first.
-        wlr_xwayland_surface_set_minimized(view->x11, false);
-        return;
-    }
+    const bool was_minimized = view->minimized;
     vela_view_set_minimized(view, event->minimize);
+    if (view->minimized == was_minimized) {
+        // Nothing changed (not mapped, or already in that state), so
+        // vela_view_set_minimized wrote nothing. Answer with the real state
+        // anyway: a client like Wine waits for WM_STATE after asking, and
+        // a _NET_WM_STATE_HIDDEN request has already flipped wlroots' flag.
+        wlr_xwayland_surface_set_minimized(view->x11, view->minimized);
+    }
 }
 
 static void update_urgency(struct vela_view *view)

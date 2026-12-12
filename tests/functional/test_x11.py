@@ -506,6 +506,70 @@ class X11(unittest.TestCase):
         self.vela.wait_for(lambda _: self.vela.pixels().at(*point) == GREEN, read_state=False,
                            what="the frame flipped without damage")
 
+    # Minimized state (issue #383). Wine asks for IconicState when a game
+    # loses focus and ignores WM_TAKE_FOCUS until WM_STATE answers, so every
+    # minimize and restore must reach the X11 properties.
+
+    def open_x11_xid(self, name, *args):
+        path = os.path.join(self.vela.directory, f"{name}-xid")
+        view_id = self.open_x11("--id-file", path, *args)
+        with open(path, encoding="ascii") as xid_file:
+            return view_id, xid_file.read().strip()
+
+    def wait_wm_state(self, xid, expected, what):
+        # WM_STATE and _NET_WM_STATE_HIDDEN together, as "iconic hidden".
+        self.vela.wait_for(lambda _: subprocess.check_output(
+            [tool("vela-x11"), "--wm-state", xid], env=self.env, text=True, timeout=5).strip() == expected,
+            read_state=False, what=what)
+
+    def test_minimized_state_reaches_x11(self):
+        for fullscreen in (False, True):
+            with self.subTest(fullscreen=fullscreen):
+                extra = ("--start-fullscreen",) if fullscreen else ()
+                view_id, xid = self.open_x11_xid(f"minimize-{fullscreen}", *extra, 300, 200)
+                self.vela.wait_for(lambda s: s["focused"] == view_id
+                                   and s.window(view_id)["fullscreen"] == fullscreen, what="the X11 window")
+                self.wait_wm_state(xid, "normal", "WM_STATE Normal once mapped")
+
+                # The app asks, as Wine does for a game losing focus: even a
+                # fullscreen window is minimized, like on any desktop, and
+                # the request gets its WM_STATE answer (--iconify checks it).
+                self.x11_control("--iconify", xid)
+                self.vela.wait_for(lambda s: s.window(view_id)["minimized"], what="minimized by the app")
+                self.wait_wm_state(xid, "iconic hidden", "Iconic after the app's request")
+                # Asked again while already minimized: still answered.
+                self.x11_control("--iconify", xid)
+                self.vela.command(f"window {view_id} activate")
+                self.vela.wait_for(lambda s: s["focused"] == view_id and not s.window(view_id)["minimized"],
+                                   what="restored")
+                self.wait_wm_state(xid, "normal", "Normal after the restore")
+
+                # Minimized by the user (taskbar, Super+Down, Task View).
+                self.vela.command(f"window {view_id} minimize")
+                self.vela.wait_for(lambda s: s.window(view_id)["minimized"], what="minimized by the user")
+                self.wait_wm_state(xid, "iconic hidden", "Iconic after the user's minimize")
+                self.vela.command(f"window {view_id} activate")
+                self.vela.wait_for(lambda s: not s.window(view_id)["minimized"], what="restored by the user")
+                self.wait_wm_state(xid, "normal", "Normal after the user's restore")
+
+                self.vela.command(f"window {view_id} close")
+                self.vela.wait_for(lambda s: not s.has(view_id), what="closed")
+
+    def test_remapped_window_is_not_iconic(self):
+        # wlroots keeps the minimized flag across an unmap: a window
+        # minimized, withdrawn and shown again must not stay Iconic while
+        # Vela shows it.
+        view_id, xid = self.open_x11_xid("remap", 300, 200)
+        self.x11_control("--iconify", xid)
+        self.vela.wait_for(lambda s: s.window(view_id)["minimized"], what="minimized")
+        self.x11_control("--map", xid, "off")
+        self.vela.wait_for(lambda s: not s.has(view_id), what="withdrawn")
+        self.wait_wm_state(xid, "withdrawn", "WM_STATE Withdrawn")
+        self.x11_control("--map", xid, "on")
+        self.vela.wait_for(lambda s: any(w["title"] == "vela-x11" and not w["minimized"] for w in s.windows),
+                           what="shown again")
+        self.wait_wm_state(xid, "normal", "Normal once shown again")
+
 
 if __name__ == "__main__":
     unittest.main()
