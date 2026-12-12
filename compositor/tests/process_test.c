@@ -12,6 +12,7 @@
 #include <assert.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -120,20 +121,28 @@ static void restart_policy(struct wl_event_loop *loop, const char *command, int 
 // another prefix or layout than the installed Vela).
 static void programs_are_found(void)
 {
-    char path[4096];
-    char command[4200];
+    char path[PATH_MAX];
     assert(vela_find_executable("vela-process-test", NULL, path, sizeof(path)));
     assert(strstr(path, "/vela-process-test"));
 
     // The test's own directory (mkdtemp: private to us), in the working
     // directory: the build tree under ctest.
-    char dir[512];
-    assert(getcwd(dir, sizeof(dir) - 32));
-    strcat(dir, "/vela-process-test-XXXXXX");
-    assert(mkdtemp(dir));
     const char *name = "vela-process-test-helper";
-    char helper[600];
-    snprintf(helper, sizeof(helper), "%s/%s", dir, name);
+    char *cwd = getcwd(NULL, 0);
+    assert(cwd);
+    char *dir = NULL;
+    char *helper = NULL;
+    assert(asprintf(&dir, "%s/vela-process-test-XXXXXX", cwd) > 0);
+    free(cwd);
+    assert(mkdtemp(dir));
+    assert(asprintf(&helper, "%s/%s", dir, name) > 0);
+    if (strlen(helper) >= sizeof(path)) {
+        // Past what the lookup supports: nothing to test here.
+        rmdir(dir);
+        free(helper);
+        free(dir);
+        return;
+    }
 
     unsetenv("VELA_LIBEXECDIR");
     assert(!vela_find_executable(name, NULL, path, sizeof(path)));
@@ -147,10 +156,26 @@ static void programs_are_found(void)
     assert(chmod(helper, 0700) == 0);
     assert(vela_find_executable(name, NULL, path, sizeof(path)));
     assert(strcmp(path, helper) == 0);
-    assert(vela_find_program(name, NULL, command, sizeof(command)));
-    char quoted[640];
-    snprintf(quoted, sizeof(quoted), "'%s'", helper);
-    assert(strcmp(command, quoted) == 0);
+
+    // The command is the helper's path quoted for sh, whatever it contains
+    // (a ' in the build directory): sh gives back the path itself.
+    const size_t size = 4 * strlen(helper) + 3;
+    char *command = malloc(size);
+    assert(command);
+    assert(vela_find_program(name, NULL, command, size));
+    char *echo = NULL;
+    assert(asprintf(&echo, "printf %%s %s", command) > 0);
+    FILE *shell = popen(echo, "r");
+    assert(shell);
+    char *decoded = malloc(strlen(helper) + 2);
+    assert(decoded);
+    const size_t n = fread(decoded, 1, strlen(helper) + 1, shell);
+    decoded[n] = '\0';
+    assert(pclose(shell) == 0);
+    assert(strcmp(decoded, helper) == 0);
+    free(decoded);
+    free(echo);
+    free(command);
 
     setenv("VELA_LIBEXECDIR", dir + 1, 1); // relative: ignored
     assert(!vela_find_executable(name, NULL, path, sizeof(path)));
@@ -158,6 +183,8 @@ static void programs_are_found(void)
     unsetenv("VELA_LIBEXECDIR");
     unlink(helper);
     rmdir(dir);
+    free(helper);
+    free(dir);
 }
 
 int main(void)

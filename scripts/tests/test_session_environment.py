@@ -46,6 +46,9 @@ if "cat" in sys.argv:
                         VELA_ENV_TEST_LOG=str(self.log), VELA_ENV_TEST_ACTIVE="0",
                         VELA_SECRET_CONFIGURED="1", VELA_SECRET_BACKEND="kwallet")
         self.env.pop("MESA_LOADER_DRIVER_OVERRIDE", None)
+        # A KWallet PAM login adds its own import (the PAM handoff), which
+        # session.credential-compat covers.
+        self.env.pop("PAM_KWALLET5_LOGIN", None)
 
     def run_hook(self, action):
         subprocess.run(["/bin/sh", str(HOOK), action], env=self.env, check=True,
