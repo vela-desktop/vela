@@ -159,7 +159,7 @@
     <name>BluetoothPrompts</name>
     <message>
         <source>Pair with %1?</source>
-        <translation type="unfinished"></translation>
+        <translation>¿Emparejar con %1?</translation>
     </message>
     <message>
         <source>Check that %1 shows %2.</source>
@@ -167,7 +167,7 @@
     </message>
     <message>
         <source>Pair</source>
-        <translation type="unfinished"></translation>
+        <translation>Emparejar</translation>
     </message>
     <message>
         <source>Deny</source>
@@ -175,7 +175,7 @@
     </message>
     <message>
         <source>%1 wants to pair with this PC.</source>
-        <translation type="unfinished"></translation>
+        <translation>%1 quiere emparejarse con este PC.</translation>
     </message>
     <message>
         <source>Allow %1 to use %2?</source>
@@ -274,7 +274,7 @@
     </message>
     <message>
         <source>Pair</source>
-        <translation>Vincular</translation>
+        <translation>Emparejar</translation>
     </message>
     <message>
         <source>Deny</source>
@@ -481,39 +481,39 @@
     <name>DeviceState</name>
     <message>
         <source>Waiting for you...</source>
-        <translation type="unfinished"></translation>
+        <translation>Esperándote...</translation>
     </message>
     <message>
         <source>Pairing...</source>
-        <translation type="unfinished"></translation>
+        <translation>Emparejando...</translation>
     </message>
     <message>
         <source>Connecting...</source>
-        <translation type="unfinished"></translation>
+        <translation>Conectando...</translation>
     </message>
     <message>
         <source>Disconnecting...</source>
-        <translation type="unfinished"></translation>
+        <translation>Desconectando...</translation>
     </message>
     <message>
         <source>Removing...</source>
-        <translation type="unfinished"></translation>
+        <translation>Eliminando...</translation>
     </message>
     <message>
         <source>Renaming...</source>
-        <translation type="unfinished"></translation>
+        <translation>Cambiando el nombre...</translation>
     </message>
     <message>
         <source>Connected</source>
-        <translation type="unfinished"></translation>
+        <translation>Conectado</translation>
     </message>
     <message>
         <source>Paired</source>
-        <translation type="unfinished"></translation>
+        <translation>Emparejado</translation>
     </message>
     <message>
         <source>Battery %1%</source>
-        <translation type="unfinished"></translation>
+        <translation>Batería %1%</translation>
     </message>
 </context>
 <context>
@@ -532,7 +532,7 @@
     </message>
     <message>
         <source>To send files to your phone or another computer, install KDE Connect and pair them.</source>
-        <translation type="unfinished"></translation>
+        <translation>Para enviar archivos a tu teléfono o a otro ordenador, instala KDE Connect y emparéjalos.</translation>
     </message>
     <message>
         <source>Looking for devices...</source>
@@ -540,7 +540,7 @@
     </message>
     <message>
         <source>No devices nearby. Pair your phone or computer with KDE Connect.</source>
-        <translation type="unfinished"></translation>
+        <translation>No hay dispositivos cerca. Empareja tu teléfono u ordenador con KDE Connect.</translation>
     </message>
     <message>
         <source>Share using</source>
@@ -1051,7 +1051,7 @@
     </message>
     <message>
         <source>No paired devices.</source>
-        <translation type="unfinished"></translation>
+        <translation>No hay dispositivos emparejados.</translation>
     </message>
     <message>
         <source>More Bluetooth settings</source>
@@ -1455,7 +1455,7 @@
     </message>
     <message>
         <source>devices headphones mouse keyboard pair add</source>
-        <translation type="unfinished"></translation>
+        <translation>dispositivos auriculares ratón teclado emparejar añadir</translation>
     </message>
     <message>
         <source>Add device</source>
@@ -1463,7 +1463,7 @@
     </message>
     <message>
         <source>pair bluetooth new</source>
-        <translation type="unfinished"></translation>
+        <translation>emparejar nuevo Bluetooth</translation>
     </message>
     <message>
         <source>wifi wi-fi ethernet cable ip dns connection</source>
@@ -2773,7 +2773,7 @@
     </message>
     <message>
         <source>Wait for %1 to finish pairing.</source>
-        <translation type="unfinished"></translation>
+        <translation>Espera a que %1 termine de emparejarse.</translation>
     </message>
     <message>
         <source>Bluetooth can&apos;t be changed while the screen is locked or another session is in use.</source>
