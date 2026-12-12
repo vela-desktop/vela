@@ -1139,6 +1139,8 @@ static void handle_new_surface(struct wl_listener *listener, void *data)
     }
 }
 
+static int pace_hidden(void *data);
+
 void vela_xwayland_init(struct vela_server *server)
 {
     wl_list_init(&server->xwayland_ready.link);
@@ -1156,6 +1158,7 @@ void vela_xwayland_init(struct vela_server *server)
     // event to wlroots for normal XWM management.
     server->xwayland->data = server;
     server->xwayland_property_timer = wl_event_loop_add_timer(server->loop, poll_property_replies, server);
+    server->xwayland_hidden_timer = wl_event_loop_add_timer(server->loop, pace_hidden, server);
     if (server->xwayland_property_timer) {
         server->xwayland->user_event_handler = handle_x11_event;
     } else {
@@ -1173,6 +1176,10 @@ void vela_xwayland_finish(struct vela_server *server)
         wl_event_source_remove(server->xwayland_property_timer);
         server->xwayland_property_timer = NULL;
     }
+    if (server->xwayland_hidden_timer) {
+        wl_event_source_remove(server->xwayland_hidden_timer);
+        server->xwayland_hidden_timer = NULL;
+    }
     // Closes the X11 windows (and their views) before the Wayland clients.
     if (server->xwayland) {
         vela_unlisten(&server->xwayland_ready);
@@ -1183,6 +1190,47 @@ void vela_xwayland_finish(struct vela_server *server)
     }
     vela_x11_root_destroy(server->x11_root);
     server->x11_root = NULL;
+}
+
+// Minimized X11 windows, and those flying back: Xwayland waits up to a second
+// for each frame a window shows with no frame callback, so a game still
+// running (its splash video, say) stalls a second at a time and its music
+// repeats. A Wayland app stops drawing when hidden; an X11 one only slows
+// down. Paced at a low rate instead (docs/renderer.md §4.5).
+#define HIDDEN_X11_FRAME_MS 33
+#define RESTORE_FLIGHT_NS (1000LL * 1000 * 1000)
+
+static bool x11_hidden(const struct vela_view *view, int64_t now)
+{
+    return view->x11 && view->mapped && vela_view_surface(view)
+        && (view->minimized
+            || (!view->tree->node.enabled && view->restored_ns && now - view->restored_ns < RESTORE_FLIGHT_NS));
+}
+
+static int pace_hidden(void *data)
+{
+    struct vela_server *server = data;
+    const int64_t now = vela_now_ns();
+    const struct timespec when = vela_ns_timespec(now);
+    bool any = false;
+    struct vela_view *view;
+    wl_list_for_each (view, &server->views, link) {
+        if (x11_hidden(view, now)) {
+            wlr_surface_send_frame_done(vela_view_surface(view), &when);
+            any = true;
+        }
+    }
+    if (any) {
+        wl_event_source_timer_update(server->xwayland_hidden_timer, HIDDEN_X11_FRAME_MS);
+    }
+    return 0;
+}
+
+void vela_xwayland_pace_hidden(struct vela_server *server)
+{
+    if (server->xwayland_hidden_timer) {
+        wl_event_source_timer_update(server->xwayland_hidden_timer, HIDDEN_X11_FRAME_MS);
+    }
 }
 
 void vela_xwayland_sync(struct vela_server *server)
@@ -1214,6 +1262,10 @@ void vela_xwayland_finish(struct vela_server *server)
 }
 
 void vela_xwayland_sync(struct vela_server *server)
+{
+}
+
+void vela_xwayland_pace_hidden(struct vela_server *server)
 {
 }
 

@@ -16,7 +16,8 @@ under "Unreleased" in the pull request that makes a user-visible change.
   no longer minimizes itself again at once, and one Alt+Tab brings back a
   game that minimized itself when left. A game that locked the mouse lets
   it go as soon as it is minimized, so the cursor is back on the desktop
-  right away.
+  right away, and a game still playing music when it is minimized no longer
+  stutters.
 
 - German: the shell, Files, Settings, the lock screen and the authorization
   prompt, chosen in Settings > Time and language or from the system's

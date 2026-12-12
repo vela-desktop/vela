@@ -506,6 +506,20 @@ class X11(unittest.TestCase):
         self.vela.wait_for(lambda _: self.vela.pixels().at(*point) == GREEN, read_state=False,
                            what="the frame flipped without damage")
 
+        # Minimized, its frames still complete at a low pace: with no frame
+        # callback Xwayland waits a second for each, and a game still
+        # running (a splash video) stalls, its music repeating (issue #383).
+        self.vela.command(f"window {w['id']} minimize")
+        self.vela.wait_for(lambda s: s.window(w["id"])["minimized"], what="minimized")
+        waits = []
+        for _ in range(5):
+            app.stdin.write("next\n")
+            app.stdin.flush()
+            kind, ms = status()
+            self.assertEqual(kind, "frame")
+            waits.append(int(ms))
+        self.assertLess(max(waits), 500, f"frame waits while minimized: {waits} ms")
+
     # Minimized state (issue #383). Wine asks for IconicState when a game
     # loses focus and ignores WM_TAKE_FOCUS until WM_STATE answers, so every
     # minimize and restore must reach the X11 properties.

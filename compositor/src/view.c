@@ -1130,6 +1130,9 @@ void vela_view_set_minimized(struct vela_view *view, bool on)
         return;
     }
     view->minimized = on;
+    if (view->x11) {
+        vela_xwayland_pace_hidden(server);
+    }
     // Before any focus work below: the WM_STATE ack must reach an X11
     // client before the take-focus that comes with (re)activation.
     send_minimized(view, on);

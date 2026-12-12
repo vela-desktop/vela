@@ -437,6 +437,16 @@ game's buffer) as soon as the game commits. It is turned off in Settings
 - `wp_presentation` receives the real presentation times.
 - Hidden surfaces (covered, minimized, on another workspace) don't receive
   callbacks: apps stop drawing and consuming.
+- Except minimized X11 windows (and those flying back from the taskbar),
+  paced at about 30 Hz by a timer (`xwayland.c`). Xwayland doesn't stop an X11
+  app when callbacks stop: it waits up to a second for each frame. A game that
+  keeps running while minimized (a splash video, for example) stalled a second
+  at a time, its music repeating. Measured headless with an X11 Present loop:
+  1000 ms per frame minimized before, 33 ms after; the first frame after
+  restoring 278 ms before, 39 ms after. Cost while minimized: about 0.5% of a
+  core in the compositor and 0.25% in Xwayland (0 before), plus whatever the
+  app draws, which most games stop doing when minimized. Covered windows keep
+  the rule: Xwayland's own pace for them (17 ms) was already short.
 
 ## 5. The scene
 
