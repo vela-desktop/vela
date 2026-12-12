@@ -40,16 +40,12 @@
         <translation>Keine Ordner</translation>
     </message>
     <message>
-        <source>Can&apos;t find &quot;</source>
-        <translation>„</translation>
+        <source>Can&apos;t find &quot;%1&quot;. Check the spelling and try again.</source>
+        <translation>„%1“ wurde nicht gefunden. Überprüfe die Schreibweise und versuche es erneut.</translation>
     </message>
     <message>
-        <source>&quot;. Check the spelling and try again.</source>
-        <translation>“ wurde nicht gefunden. Überprüfe die Schreibweise und versuche es erneut.</translation>
-    </message>
-    <message>
-        <source>Search </source>
-        <translation>Suchen in </translation>
+        <source>Search %1</source>
+        <translation>Suchen in %1</translation>
     </message>
 </context>
 <context>
@@ -210,6 +206,14 @@
         <translation>Dieses Laufwerk wird gerade ausgeworfen. Warte, bis das Auswerfen abgeschlossen ist, bevor du Dateien überträgst.</translation>
     </message>
     <message>
+        <source>Volume of %1</source>
+        <translation>Volume mit %1</translation>
+    </message>
+    <message>
+        <source>Couldn&apos;t open the drive: %1</source>
+        <translation>Das Laufwerk konnte nicht geöffnet werden: %1</translation>
+    </message>
+    <message>
         <source>Drive ejection is already in progress.</source>
         <translation>Das Laufwerk wird bereits ausgeworfen.</translation>
     </message>
@@ -302,6 +306,10 @@
         <translation>Der Zielordner befindet sich im Quellordner.</translation>
     </message>
     <message>
+        <source>Couldn&apos;t copy special file %1</source>
+        <translation>Die Spezialdatei %1 konnte nicht kopiert werden</translation>
+    </message>
+    <message>
         <source>Canceled</source>
         <translation>Abgebrochen</translation>
     </message>
@@ -350,6 +358,14 @@
         <translation>Umbenennen</translation>
     </message>
     <message>
+        <source>Moving %1 to Recycle Bin</source>
+        <translation>%1 wird in den Papierkorb verschoben</translation>
+    </message>
+    <message>
+        <source>Moved %1 to Recycle Bin</source>
+        <translation>%1 in den Papierkorb verschoben</translation>
+    </message>
+    <message>
         <source>Delete</source>
         <translation>Löschen</translation>
     </message>
@@ -358,20 +374,80 @@
         <translation>„%1“ konnte nicht in den Papierkorb verschoben werden.</translation>
     </message>
     <message>
+        <source>Couldn&apos;t move %1 items to the Recycle Bin.</source>
+        <translation>%1 Elemente konnten nicht in den Papierkorb verschoben werden.</translation>
+    </message>
+    <message>
+        <source>Deleting %1</source>
+        <translation>%1 wird gelöscht</translation>
+    </message>
+    <message>
+        <source>Deleted %1</source>
+        <translation>%1 gelöscht</translation>
+    </message>
+    <message>
         <source>Couldn&apos;t delete &quot;%1&quot;.</source>
         <translation>„%1“ konnte nicht gelöscht werden.</translation>
+    </message>
+    <message>
+        <source>Couldn&apos;t delete %1 items.</source>
+        <translation>%1 Elemente konnten nicht gelöscht werden.</translation>
     </message>
     <message>
         <source>Couldn&apos;t empty the Recycle Bin (%1 items could not be deleted).</source>
         <translation>Der Papierkorb konnte nicht geleert werden (%1 Elemente konnten nicht gelöscht werden).</translation>
     </message>
     <message>
+        <source>Couldn&apos;t restore &quot;%1&quot;.</source>
+        <translation>„%1“ konnte nicht wiederhergestellt werden.</translation>
+    </message>
+    <message>
+        <source>Couldn&apos;t restore %1 items.</source>
+        <translation>%1 Elemente konnten nicht wiederhergestellt werden.</translation>
+    </message>
+    <message>
+        <source>Couldn&apos;t create archive &quot;%1&quot;.</source>
+        <translation>Das Archiv „%1“ konnte nicht erstellt werden.</translation>
+    </message>
+    <message>
+        <source>Compressing to %1</source>
+        <translation>Wird in %1 komprimiert</translation>
+    </message>
+    <message>
+        <source>Compressed to %1</source>
+        <translation>In %1 komprimiert</translation>
+    </message>
+    <message>
         <source>Compress</source>
         <translation>Komprimieren</translation>
     </message>
     <message>
+        <source>Extracting %1</source>
+        <translation>%1 wird extrahiert</translation>
+    </message>
+    <message>
+        <source>Extracted %1</source>
+        <translation>%1 extrahiert</translation>
+    </message>
+    <message>
         <source>Extract</source>
         <translation>Extrahieren</translation>
+    </message>
+    <message>
+        <source>Couldn&apos;t extract &quot;%1&quot;.</source>
+        <translation>„%1“ konnte nicht extrahiert werden.</translation>
+    </message>
+    <message>
+        <source>Couldn&apos;t start archive tool (bsdtar).</source>
+        <translation>Das Archivprogramm (bsdtar) konnte nicht gestartet werden.</translation>
+    </message>
+    <message>
+        <source>Couldn&apos;t undo all changes.</source>
+        <translation>Nicht alle Änderungen konnten rückgängig gemacht werden.</translation>
+    </message>
+    <message>
+        <source>Couldn&apos;t reach the Vela desktop shell.</source>
+        <translation>Die Desktop-Shell von Vela konnte nicht erreicht werden.</translation>
     </message>
     <message>
         <source>Couldn&apos;t create a shortcut to &quot;%1&quot;.</source>
@@ -398,24 +474,16 @@
         <translation>Papierkorb</translation>
     </message>
     <message>
-        <source>Volume of </source>
-        <translation>Volume mit </translation>
-    </message>
-    <message>
-        <source>Couldn&apos;t open the drive: </source>
-        <translation>Das Laufwerk konnte nicht geöffnet werden: </translation>
-    </message>
-    <message>
         <source>Couldn&apos;t find the drive.</source>
         <translation>Das Laufwerk wurde nicht gefunden.</translation>
     </message>
     <message>
-        <source>The drive is in use: close any open files and try again.</source>
-        <translation>Das Laufwerk wird verwendet: Schließe alle geöffneten Dateien und versuche es erneut.</translation>
+        <source>Couldn&apos;t eject the drive: %1</source>
+        <translation>Das Laufwerk konnte nicht ausgeworfen werden: %1</translation>
     </message>
     <message>
-        <source>Couldn&apos;t eject the drive: </source>
-        <translation>Das Laufwerk konnte nicht ausgeworfen werden: </translation>
+        <source>The drive is in use: close any open files and try again.</source>
+        <translation>Das Laufwerk wird verwendet: Schließe alle geöffneten Dateien und versuche es erneut.</translation>
     </message>
     <message>
         <source>File transfer did not start</source>
@@ -539,6 +607,14 @@
         <translation>&amp;Andere Tabs schließen</translation>
     </message>
     <message>
+        <source>Close tab (Ctrl+W)</source>
+        <translation>Tab schließen (Strg+W)</translation>
+    </message>
+    <message>
+        <source>New tab (Ctrl+T)</source>
+        <translation>Neuer Tab (Strg+T)</translation>
+    </message>
+    <message>
         <source>Cancel</source>
         <translation>Abbrechen</translation>
     </message>
@@ -547,20 +623,12 @@
         <translation>Dateien ersetzen oder überspringen</translation>
     </message>
     <message>
-        <source>The destination already has a file named &quot;</source>
-        <translation>Das Ziel enthält bereits eine Datei mit dem Namen &quot;</translation>
+        <source>The destination already has a file named &quot;%1&quot;.</source>
+        <translation>Das Ziel enthält bereits eine Datei mit dem Namen „%1“.</translation>
     </message>
     <message>
-        <source>The destination already has </source>
-        <translation>Das Ziel enthält bereits </translation>
-    </message>
-    <message>
-        <source> files with the same name (&quot;</source>
-        <translation> Dateien mit demselben Namen (&quot;</translation>
-    </message>
-    <message>
-        <source>&quot; and others).</source>
-        <translation>&quot; und weitere).</translation>
+        <source>The destination already has %1 files with the same name (&quot;%2&quot; and others).</source>
+        <translation>Das Ziel enthält bereits %1 Dateien mit demselben Namen („%2“ und weitere).</translation>
     </message>
     <message>
         <source>Replace</source>
@@ -660,20 +728,12 @@
 <context>
     <name>PreviewPane</name>
     <message>
-        <source> items selected</source>
-        <translation> Elemente ausgewählt</translation>
-    </message>
-    <message>
         <source>Select a file to preview.</source>
         <translation>Wähle eine Datei für die Vorschau aus.</translation>
     </message>
     <message>
         <source>No preview available.</source>
         <translation>Keine Vorschau verfügbar.</translation>
-    </message>
-    <message>
-        <source>Total size: </source>
-        <translation>Gesamtgröße: </translation>
     </message>
     <message>
         <source>Properties</source>
@@ -687,9 +747,20 @@
         <source>Dimensions</source>
         <translation>Abmessungen</translation>
     </message>
+    <message numerus="yes">
+        <source>%n item(s) selected</source>
+        <translation>
+            <numerusform>%n Element ausgewählt</numerusform>
+            <numerusform>%n Elemente ausgewählt</numerusform>
+        </translation>
+    </message>
     <message>
-        <source> x </source>
-        <translation> x </translation>
+        <source>Total size: %1</source>
+        <translation>Gesamtgröße: %1</translation>
+    </message>
+    <message>
+        <source>%1 × %2</source>
+        <translation>%1 × %2</translation>
     </message>
     <message>
         <source>Items</source>
@@ -735,15 +806,25 @@
         <translation>Übertragung wird vorbereitet…</translation>
     </message>
     <message>
-        <source>% complete</source>
-        <translation>% abgeschlossen</translation>
+        <source>%1% complete</source>
+        <translation>%1% abgeschlossen</translation>
     </message>
 </context>
 <context>
     <name>QuickPeek</name>
-    <message>
-        <source> items, </source>
-        <translation> Elemente, </translation>
+    <message numerus="yes">
+        <source>%n item(s), %1</source>
+        <translation>
+            <numerusform>%n Element, %1</numerusform>
+            <numerusform>%n Elemente, %1</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n item(s)</source>
+        <translation>
+            <numerusform>%n Element</numerusform>
+            <numerusform>%n Elemente</numerusform>
+        </translation>
     </message>
     <message>
         <source>Previous page (Page Up)</source>
@@ -754,8 +835,8 @@
         <translation>Nächste Seite (Bild-ab)</translation>
     </message>
     <message>
-        <source> x </source>
-        <translation> x </translation>
+        <source>%1 × %2</source>
+        <translation>%1 × %2</translation>
     </message>
     <message>
         <source>first 64 KB</source>
@@ -803,25 +884,31 @@
 </context>
 <context>
     <name>StatusBar</name>
-    <message>
-        <source>item</source>
-        <translation>Element</translation>
+    <message numerus="yes">
+        <source>%n item(s)</source>
+        <translation>
+            <numerusform>%n Element</numerusform>
+            <numerusform>%n Elemente</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n item(s) selected</source>
+        <translation>
+            <numerusform>%n Element ausgewählt</numerusform>
+            <numerusform>%n Elemente ausgewählt</numerusform>
+        </translation>
     </message>
     <message>
-        <source>items</source>
-        <translation>Elemente</translation>
+        <source>Loading...</source>
+        <translation>Wird geladen...</translation>
     </message>
     <message>
-        <source>item selected</source>
-        <translation>Element ausgewählt</translation>
+        <source>Details</source>
+        <translation>Details</translation>
     </message>
     <message>
-        <source>items selected</source>
-        <translation>Elemente ausgewählt</translation>
-    </message>
-    <message>
-        <source>      Loading...</source>
-        <translation>      Wird geladen...</translation>
+        <source>Large icons</source>
+        <translation>Große Symbole</translation>
     </message>
 </context>
 <context>
@@ -853,16 +940,15 @@
         <translation>Dieser PC</translation>
     </message>
     <message>
-        <source>these </source>
-        <translation>diese </translation>
+        <source>Permanently delete &quot;%1&quot;?</source>
+        <translation>„%1“ endgültig löschen?</translation>
     </message>
-    <message>
-        <source> items</source>
-        <translation> Elemente</translation>
-    </message>
-    <message>
-        <source>Permanently delete </source>
-        <translation>Endgültig löschen: </translation>
+    <message numerus="yes">
+        <source>Permanently delete these %n item(s)?</source>
+        <translation>
+            <numerusform>Dieses Element endgültig löschen?</numerusform>
+            <numerusform>Diese %n Elemente endgültig löschen?</numerusform>
+        </translation>
     </message>
     <message>
         <source>This can&apos;t be undone.</source>
@@ -1136,13 +1222,16 @@
         <source>&amp;New</source>
         <translation>&amp;Neu</translation>
     </message>
+    <message numerus="yes">
+        <source>%n drive(s)</source>
+        <translation>
+            <numerusform>%n Laufwerk</numerusform>
+            <numerusform>%n Laufwerke</numerusform>
+        </translation>
+    </message>
     <message>
         <source>Paste &amp;shortcut</source>
         <translation>Verknüpfung e&amp;infügen</translation>
-    </message>
-    <message>
-        <source> drives</source>
-        <translation> Laufwerke</translation>
     </message>
 </context>
 <context>
@@ -1160,12 +1249,12 @@
         <translation>Wird geöffnet...</translation>
     </message>
     <message>
-        <source>, not opened yet</source>
-        <translation>, noch nicht geöffnet</translation>
+        <source>%1, not opened yet</source>
+        <translation>%1, noch nicht geöffnet</translation>
     </message>
     <message>
-        <source> free of </source>
-        <translation> frei von </translation>
+        <source>%1 free of %2</source>
+        <translation>%1 frei von %2</translation>
     </message>
     <message>
         <source>&amp;Open</source>
