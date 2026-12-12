@@ -13,6 +13,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <stdarg.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -22,6 +23,7 @@
 #include <sys/wait.h>
 #include <unistd.h>
 #include <wayland-server-core.h>
+#include <wlr/util/log.h>
 
 static int exits;
 static int last_status;
@@ -116,10 +118,28 @@ static void restart_policy(struct wl_event_loop *loop, const char *command, int 
     vela_child_stop(&child);
 }
 
+// The errors logged since the last forget_errors().
+static char errors[4096];
+
+static void collect_errors(enum wlr_log_importance importance, const char *format, va_list args)
+{
+    if (importance == WLR_ERROR) {
+        size_t used = strlen(errors);
+        vsnprintf(errors + used, sizeof(errors) - used, format, args);
+    }
+}
+
+static void forget_errors(void)
+{
+    errors[0] = '\0';
+}
+
 // Vela's programs: next to the compositor, else in the build directory (a
-// sibling of the compositor's), else in VELA_LIBEXECDIR.
+// sibling of the compositor's), else in VELA_LIBEXECDIR. A missing one is
+// logged with the directories searched.
 static void programs_are_found(void)
 {
+    wlr_log_init(WLR_ERROR, collect_errors);
     char path[PATH_MAX];
     assert(vela_find_executable("vela-process-test", NULL, path, sizeof(path)));
     assert(strstr(path, "/vela-process-test"));
@@ -150,6 +170,10 @@ static void programs_are_found(void)
 
     assert(!vela_find_executable(name, NULL, path, sizeof(path)));
     assert(!vela_find_executable(name, build_dir, path, sizeof(path))); // not there yet
+    char small[8];
+    forget_errors();
+    assert(!vela_find_program(name, build_dir, small, sizeof(small)));
+    assert(strstr(errors, name) && strstr(errors, VELA_LIBEXECDIR) && strstr(errors, self));
 
     int fd = open(helper, O_WRONLY | O_CREAT | O_EXCL, 0600);
     assert(fd >= 0);
@@ -166,6 +190,10 @@ static void programs_are_found(void)
     char *command = malloc(size);
     assert(command);
     assert(vela_find_program(name, build_dir, command, size));
+    // Found, but its quoted path doesn't fit: said too.
+    forget_errors();
+    assert(!vela_find_program(name, build_dir, small, sizeof(small)));
+    assert(strstr(errors, "too long") && strstr(errors, helper));
     char *echo = NULL;
     assert(asprintf(&echo, "printf %%s %s", command) > 0);
     FILE *shell = popen(echo, "r");

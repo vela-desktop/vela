@@ -25,7 +25,7 @@ bool vela_find_executable(const char *name, const char *build_dir, char *path, s
 void vela_log_missing_program(const char *name);
 
 // vela_find_executable as a quoted path for a shell command. When it is
-// missing, logs that with vela_log_missing_program: the caller needn't.
+// missing, or its quoted path doesn't fit, logs it: the caller needn't.
 bool vela_find_program(const char *name, const char *build_dir, char *command, size_t size);
 
 // In the child process: runs `command` and never returns.

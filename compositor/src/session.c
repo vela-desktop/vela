@@ -70,9 +70,11 @@ void vela_session_run_hook(const char *action, const struct vela_cursor_config *
     char hook[PATH_MAX];
     if (!vela_session_hook_path(hook, sizeof(hook))) {
         // Without it, what D-Bus and systemd start (the portals, a password
-        // manager) has no WAYLAND_DISPLAY or DISPLAY.
-        vela_log_missing_program("vela-session-env");
-        wlr_log(WLR_ERROR, "Session: no systemd integration: D-Bus services won't see the display");
+        // manager) has no WAYLAND_DISPLAY or DISPLAY. Said once, at start.
+        if (strcmp(action, "start") == 0) {
+            vela_log_missing_program("vela-session-env");
+            wlr_log(WLR_ERROR, "Session: no systemd integration: D-Bus services won't see the display");
+        }
         return;
     }
     // Built before fork(): the child only calls what is safe there.

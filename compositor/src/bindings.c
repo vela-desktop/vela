@@ -28,7 +28,6 @@
 #include <wlr/types/wlr_ext_foreign_toplevel_list_v1.h>
 #include <wlr/types/wlr_keyboard.h>
 #include <wlr/types/wlr_output.h>
-#include <wlr/util/log.h>
 #include <xkbcommon/xkbcommon.h>
 
 // The shell's command, if there is a shell.

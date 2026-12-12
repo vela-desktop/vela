@@ -49,31 +49,42 @@ static bool executable(char *path, size_t size, const char *dir, const char *sub
     return fits && access(path, X_OK) == 0;
 }
 
+// The directory of the running executable.
+static bool self_directory(char *dir, size_t size)
+{
+    ssize_t n = readlink("/proc/self/exe", dir, size - 1);
+    if (n <= 0) {
+        return false;
+    }
+    dir[n] = '\0';
+    char *slash = strrchr(dir, '/');
+    if (slash) {
+        *slash = '\0';
+    }
+    return true;
+}
+
 bool vela_find_executable(const char *name, const char *build_dir, char *path, size_t size)
 {
     char self[PATH_MAX];
-    ssize_t n = readlink("/proc/self/exe", self, sizeof(self) - 1);
-    if (n > 0) {
-        self[n] = '\0';
-        char *slash = strrchr(self, '/');
-        if (slash) {
-            *slash = '\0';
-        }
-        if (executable(path, size, self, NULL, name) || (build_dir && executable(path, size, self, build_dir, name))) {
-            return true;
-        }
+    if (self_directory(self, sizeof(self))
+        && (executable(path, size, self, NULL, name) || (build_dir && executable(path, size, self, build_dir, name)))) {
+        return true;
     }
     return executable(path, size, VELA_LIBEXECDIR, NULL, name);
 }
 
 void vela_log_missing_program(const char *name)
 {
+    // The compositor's own directory too: /usr/local/bin/vela-compositor run
+    // instead of /usr/bin/vela-compositor shows here.
+    char self[PATH_MAX];
     wlr_log(WLR_ERROR,
-        "%s not found next to vela-compositor nor in %s. A vela-compositor built with another "
+        "%s not found in %s (next to vela-compositor) nor in %s. A vela-compositor built with another "
         "CMAKE_INSTALL_PREFIX or CMAKE_INSTALL_LIBEXECDIR than the installed Vela (packages: /usr "
         "with lib/vela or libexec/vela) can't find its programs: build it with the same ones "
         "(docs/development.md)",
-        name, VELA_LIBEXECDIR);
+        name, self_directory(self, sizeof(self)) ? self : "?", VELA_LIBEXECDIR);
 }
 
 bool vela_find_program(const char *name, const char *build_dir, char *command, size_t size)
@@ -83,7 +94,11 @@ bool vela_find_program(const char *name, const char *build_dir, char *command, s
         vela_log_missing_program(name);
         return false;
     }
-    return quote(command, size, path);
+    if (!quote(command, size, path)) {
+        wlr_log(WLR_ERROR, "%s: path too long for its command: %s", name, path);
+        return false;
+    }
+    return true;
 }
 
 void vela_exec_shell(const char *command)
