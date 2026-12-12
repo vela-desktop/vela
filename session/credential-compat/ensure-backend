@@ -234,6 +234,40 @@ vela_credential_ensure()
     backend=$1
     binary=$2
     unit=$3
+    started=0
+
+    # Secret Service belongs to $1, not to $backend: exits the check. Plasma
+    # with both PAM modules is not a conflict: GNOME Keyring takes Secret
+    # Service (libsecret apps such as gh), while KDE and Chromium use KWallet's
+    # native API. Nothing is wrong when that API is ours or can start, and a
+    # unit Vela started keeps running then: the native API may need it.
+    vela_credential_foreign_owner()
+    {
+        native=
+        if [ "$backend" = kwallet ] && [ "$1" = gnome ]; then
+            native=$(vela_credential_owner org.kde.kwalletd6)
+            case "$native" in
+                kwallet)
+                    vela_credential_mark shared 'KWallet native API works; GNOME Keyring provides Secret Service'
+                    exit 0 ;;
+                none)
+                    if vela_credential_activatable org.kde.kwalletd6; then
+                        vela_credential_mark shared 'KWallet native API starts on demand; GNOME Keyring provides Secret Service'
+                        exit 0
+                    fi ;;
+            esac
+        fi
+        if [ "$started" -eq 1 ]; then
+            vela_credential_stop_started_unit
+        fi
+        if [ "$native" = unknown ]; then
+            vela_credential_mark unverified 'cannot check the existing KWallet service'
+        else
+            vela_credential_mark conflict "Secret Service already belongs to $1, not $backend"
+        fi
+        exit 1
+    }
+
     vela_credential_session_current || exit 0
     current=$(vela_credential_owner)
     native_available=0
@@ -269,31 +303,8 @@ vela_credential_ensure()
         unknown)
             vela_credential_mark unverified 'cannot identify the existing Secret Service owner'
             exit 1 ;;
-        gnome)
-            # Plasma with both PAM modules: GNOME Keyring takes Secret Service
-            # (libsecret apps such as gh), while KDE and Chromium use KWallet's
-            # native API. Nothing is wrong when that API is ours or can start.
-            if [ "$backend" = kwallet ]; then
-                native=$(vela_credential_owner org.kde.kwalletd6)
-                case "$native" in
-                    kwallet)
-                        vela_credential_mark shared 'KWallet native API works; GNOME Keyring provides Secret Service'
-                        exit 0 ;;
-                    none)
-                        if vela_credential_activatable org.kde.kwalletd6; then
-                            vela_credential_mark shared 'KWallet native API starts on demand; GNOME Keyring provides Secret Service'
-                            exit 0
-                        fi ;;
-                    unknown)
-                        vela_credential_mark unverified 'cannot check the existing KWallet service'
-                        exit 1 ;;
-                esac
-            fi
-            vela_credential_mark conflict "Secret Service already belongs to $current, not $backend"
-            exit 1 ;;
         *)
-            vela_credential_mark conflict "Secret Service already belongs to $current, not $backend"
-            exit 1 ;;
+            vela_credential_foreign_owner "$current" ;;
     esac
 
     if [ "$backend" = kwallet ]; then
@@ -310,8 +321,7 @@ vela_credential_ensure()
                     vela_credential_mark unverified 'cannot identify the existing Secret Service owner'
                     exit 1 ;;
                 *)
-                    vela_credential_mark conflict "Secret Service already belongs to $current, not $backend"
-                    exit 1 ;;
+                    vela_credential_foreign_owner "$current" ;;
             esac
             pending=$(vela_credential_kwallet_pending)
             case "$pending" in
@@ -343,6 +353,7 @@ vela_credential_ensure()
         vela_credential_mark failed "cannot start $unit"
         exit 1
     fi
+    started=1
 
     # From here on only, the unit was started by Vela. If verification
     # fails, stop OUR unit rather than leaving a second competing daemon.
@@ -366,9 +377,7 @@ vela_credential_ensure()
                 vela_credential_mark unverified 'cannot identify the Secret Service owner'
                 exit 1 ;;
             *)
-                vela_credential_stop_started_unit
-                vela_credential_mark conflict "Secret Service belongs to $current, not $backend"
-                exit 1 ;;
+                vela_credential_foreign_owner "$current" ;;
         esac
     done
     vela_credential_session_current || exit 0
@@ -388,9 +397,7 @@ vela_credential_ensure()
             vela_credential_mark unverified 'cannot identify the Secret Service owner'
             exit 1 ;;
         *)
-            vela_credential_stop_started_unit
-            vela_credential_mark conflict "Secret Service belongs to $current, not $backend"
-            exit 1 ;;
+            vela_credential_foreign_owner "$current" ;;
     esac
     if [ "$backend" = kwallet ]; then
         case "$native" in

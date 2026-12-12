@@ -424,6 +424,45 @@ fi
     [ "$(cat "$status")" = conflict ]
     [ ! -s "$calls" ]
 
+    # GNOME Keyring takes Secret Service while PAM's KWallet is still
+    # starting: shared, as when it had registered before the first lookup.
+    MOCK_NATIVE_OWNER=kwallet
+    MOCK_SLEEP_OWNER=gnome
+    MOCK_SLEEP_COUNT=0
+    : > "$calls"
+    vela_credential_ensure kwallet "$binary" kwallet.service
+    [ "$(cat "$status")" = shared ]
+    [ ! -s "$calls" ]
+    MOCK_NATIVE_OWNER=other
+    MOCK_SLEEP_COUNT=0
+    if vela_credential_ensure kwallet "$binary" kwallet.service; then
+        echo 'foreign kwalletd6 accepted after a PAM wait' >&2; exit 1
+    fi
+    [ "$(cat "$status")" = conflict ]
+    [ ! -s "$calls" ]
+
+    # The same after Vela started its own provider: the unit it started
+    # keeps running, as the native API may use it.
+    MOCK_PENDING=none
+    MOCK_SLEEP_EVENT=
+    MOCK_NATIVE_OWNER=none
+    MOCK_NEXT_OWNER=gnome
+    MOCK_NEXT_NATIVE_OWNER=kwallet
+    : > "$calls"
+    vela_credential_ensure kwallet "$binary" kwallet.service
+    [ "$(cat "$status")" = shared ]
+    [ "$(grep -c 'start kwallet.service' "$calls")" -eq 1 ]
+    if grep -q 'stop kwallet.service' "$calls"; then
+        echo 'provider stopped although KWallet is shared' >&2; exit 1
+    fi
+    MOCK_NEXT_NATIVE_OWNER=other
+    : > "$calls"
+    if vela_credential_ensure kwallet "$binary" kwallet.service; then
+        echo 'foreign kwalletd6 accepted after startup' >&2; exit 1
+    fi
+    [ "$(cat "$status")" = conflict ]
+    grep -q -- '--no-block stop kwallet.service' "$calls"
+
     # Registration during the *last* wait must win over native-only cleanup.
     for backend in kwallet gnome; do
         MOCK_PENDING=none

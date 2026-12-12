@@ -41,7 +41,9 @@ owner using `busctl --user` and `GetConnectionUnixProcessID`:
    rather than a conflict while `org.kde.kwalletd6` belongs to KWallet or is
    activatable. That is Plasma with both PAM modules: KDE and Chromium use
    KWallet's native API, libsecret clients use GNOME Keyring. It is logged,
-   not notified.
+   not notified. Every owner check applies it, also when GNOME Keyring
+   registers while PAM's KWallet is starting or after Vela started its own
+   provider, whose unit then keeps running (the native API may use it).
 3. For KWallet, **also inspect `org.kde.kwalletd6`**, the native KDE API:
    `kwalletd6` is the compatibility wrapper, while `ksecretd` owns
    `org.freedesktop.secrets`. Starting `kwalletd6` does not start the
