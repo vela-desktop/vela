@@ -240,18 +240,25 @@ bool isReadableImage(const QString& path)
 
 // A free name in `directory`, claimed atomically as an empty file (O_EXCL) or
 // folder (mkdir): two jobs started together never get the same one.
+// The modes are the usual ones for a new file or folder, narrowed by the
+// umask like touch(1) and mkdir(1): bsdtar then writes into the placeholder
+// and keeps its mode, so a tighter one would make every archive private.
 QString claimUniqueName(const QString& directory, const QString& name, bool folder)
 {
     for (int attempt = 0; attempt < 1000; ++attempt) {
         const QString candidate = uniqueNameIn(directory, name);
         const QByteArray path = QFile::encodeName(QDir(directory).filePath(candidate));
         if (folder) {
-            if (::mkdir(path.constData(), 0777) == 0) {
+            if (::mkdir(path.constData(), 0777) == 0) { // NOSONAR(cpp:S2612)
                 return candidate;
             }
-        } else if (const int fd = ::open(path.constData(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0666); fd >= 0) {
-            ::close(fd);
-            return candidate;
+        } else {
+            const int fd =
+                ::open(path.constData(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0666); // NOSONAR(cpp:S2612)
+            if (fd >= 0) {
+                ::close(fd);
+                return candidate;
+            }
         }
         if (errno != EEXIST) {
             return {};
