@@ -133,6 +133,30 @@ cmake -B build -G Ninja -DVELA_BUILD_TOOLS=ON
 cmake --build build
 ```
 
+### Testing a build over an installed package
+
+The compositor finds its helper programs (`vela-session-env`, the polkit
+agent, Bluetooth, brightness, updates, the terminal) in the libexec directory
+it was configured with. The default, `/usr/local/libexec`, is not where the
+packages put them, so a `vela-compositor` built with the defaults and copied
+or installed over a package's `/usr` can miss them all. Without
+`vela-session-env`, the services that systemd and D-Bus start, such as the
+portals or a password manager, get no display. Configure such a build with
+the package's layout:
+
+| Installed package | Configure with |
+|---|---|
+| Arch | `-DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_LIBEXECDIR=lib/vela` |
+| Fedora, Ubuntu | `-DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_LIBEXECDIR=libexec/vela` |
+
+The compositor doesn't fall back to the package's helpers: they may come from
+another version than the compositor. A missing helper is logged as an error in
+the session log, `~/.local/state/vela/vela.log` by default
+(`$XDG_STATE_HOME/vela/vela.log` when that is set). The error names the
+compositor's own directory and the libexec directory it was configured with;
+the build directory, searched only when running from the build tree, isn't
+listed.
+
 ## Run Vela nested
 
 The fastest way to work on Vela without ending the current Wayland session is:

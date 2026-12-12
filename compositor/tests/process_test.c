@@ -12,14 +12,18 @@
 #include <assert.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <limits.h>
+#include <stdarg.h>
 #include <stdbool.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/resource.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #include <wayland-server-core.h>
+#include <wlr/util/log.h>
 
 static int exits;
 static int last_status;
@@ -114,8 +118,105 @@ static void restart_policy(struct wl_event_loop *loop, const char *command, int 
     vela_child_stop(&child);
 }
 
+// The errors logged since the last forget_errors().
+static char errors[4096];
+
+static void collect_errors(enum wlr_log_importance importance, const char *format, va_list args)
+{
+    if (importance == WLR_ERROR) {
+        size_t used = strlen(errors);
+        vsnprintf(errors + used, sizeof(errors) - used, format, args);
+    }
+}
+
+static void forget_errors(void)
+{
+    errors[0] = '\0';
+}
+
+// Vela's programs: next to the compositor, else in the build directory (a
+// sibling of the compositor's), else in VELA_LIBEXECDIR. A missing one is
+// logged with the directories searched.
+static void programs_are_found(void)
+{
+    wlr_log_init(WLR_ERROR, collect_errors);
+    char path[PATH_MAX];
+    assert(vela_find_executable("vela-process-test", NULL, path, sizeof(path)));
+    assert(strstr(path, "/vela-process-test"));
+
+    // A build directory of the test's own (mkdtemp: private to us), beside
+    // the test's: the build tree under ctest.
+    const char *name = "vela-process-test-helper";
+    char self[PATH_MAX];
+    ssize_t length = readlink("/proc/self/exe", self, sizeof(self) - 1);
+    assert(length > 0);
+    self[length] = '\0';
+    char *slash = strrchr(self, '/');
+    assert(slash);
+    *slash = '\0';
+    char *dir = NULL;
+    char *helper = NULL;
+    assert(asprintf(&dir, "%s/../vela-process-test-XXXXXX", self) > 0);
+    assert(mkdtemp(dir));
+    const char *build_dir = strrchr(dir, '/') + 1;
+    assert(asprintf(&helper, "%s/%s", dir, name) > 0);
+    if (strlen(helper) >= sizeof(path)) {
+        // Past what the lookup supports: nothing to test here.
+        rmdir(dir);
+        free(helper);
+        free(dir);
+        return;
+    }
+
+    assert(!vela_find_executable(name, NULL, path, sizeof(path)));
+    assert(!vela_find_executable(name, build_dir, path, sizeof(path))); // not there yet
+    char small[8];
+    forget_errors();
+    assert(!vela_find_program(name, build_dir, small, sizeof(small)));
+    assert(strstr(errors, name) && strstr(errors, VELA_LIBEXECDIR) && strstr(errors, self));
+
+    int fd = open(helper, O_WRONLY | O_CREAT | O_EXCL, 0600);
+    assert(fd >= 0);
+    close(fd);
+    assert(!vela_find_executable(name, build_dir, path, sizeof(path))); // not executable
+    assert(chmod(helper, 0700) == 0);
+    assert(!vela_find_executable(name, NULL, path, sizeof(path))); // no build directory
+    assert(vela_find_executable(name, build_dir, path, sizeof(path)));
+    assert(strcmp(path, helper) == 0);
+
+    // The command is the helper's path quoted for sh, whatever it contains
+    // (a ' in the build directory): sh gives back the path itself.
+    const size_t size = 4 * strlen(helper) + 3;
+    char *command = malloc(size);
+    assert(command);
+    assert(vela_find_program(name, build_dir, command, size));
+    // Found, but its quoted path doesn't fit: said too.
+    forget_errors();
+    assert(!vela_find_program(name, build_dir, small, sizeof(small)));
+    assert(strstr(errors, "too long") && strstr(errors, helper));
+    char *echo = NULL;
+    assert(asprintf(&echo, "printf %%s %s", command) > 0);
+    FILE *shell = popen(echo, "r");
+    assert(shell);
+    char *decoded = malloc(strlen(helper) + 2);
+    assert(decoded);
+    const size_t n = fread(decoded, 1, strlen(helper) + 1, shell);
+    decoded[n] = '\0';
+    assert(pclose(shell) == 0);
+    assert(strcmp(decoded, helper) == 0);
+    free(decoded);
+    free(echo);
+    free(command);
+
+    unlink(helper);
+    rmdir(dir);
+    free(helper);
+    free(dir);
+}
+
 int main(void)
 {
+    programs_are_found();
     struct wl_event_loop *loop = wl_event_loop_create();
     assert(loop);
     exit_reaches_the_callback(loop);

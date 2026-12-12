@@ -26,7 +26,6 @@ void vela_updates_start(struct vela_server *server)
             return;
         }
         if (!vela_find_program("vela-update-daemon", "updates", command, sizeof(command))) {
-            wlr_log(WLR_ERROR, "Updates: vela-update-daemon not found");
             return;
         }
     }

@@ -19,6 +19,14 @@ under "Unreleased" in the pull request that makes a user-visible change.
   right away, and a game still playing music when it is minimized no longer
   stutters.
 
+- A `vela-compositor` that can't find its session hook or a helper program,
+  such as one built for another install layout and copied over an installed
+  Vela, now logs an error that names the compositor's directory and the
+  libexec directory it searched, and how to build a matching one. The missing session hook, which leaves the services
+  that D-Bus and systemd start without a display, was only an INFO line. The
+  development guide lists the build options that match each package. Thanks to
+  @20plays.
+
 - German: the shell, Files, Settings, the lock screen and the authorization
   prompt, chosen in Settings > Time and language or from the system's
   language.
