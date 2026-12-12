@@ -8,6 +8,9 @@ if [[ -d .vela-local ]]; then
     if [[ -d .vela-local/active ]]; then
         find .vela-local/active -maxdepth 1 -type f -name '*.md' -printf 'Active note: %f\n'
     fi
+    if [[ -d .vela-local/handoffs ]]; then
+        find .vela-local/handoffs -maxdepth 1 -type f -name '*.md' -printf 'Handoff: %f\n'
+    fi
 else
     printf '%s\n' 'Optional local context unavailable. See docs/orca.md.'
 fi

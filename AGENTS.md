@@ -6,8 +6,9 @@ These instructions apply to contributors and agents in this checkout. Keep share
 
 1. Run `git status --short --branch`, `git rev-parse --show-toplevel` and `git worktree list`. Match the checkout and branch to the task. In Orca, use its assigned workspace. If they disagree, resolve the mismatch before editing. A matching remote or branch name alone does not identify a workspace.
 2. Keep edits, builds and tests in that worktree. Preserve existing changes and untracked files. Never switch to a historical clone because a previous session named it. Do not automatically prune branches, remove worktrees or apply stashes.
-3. If available, read `.vela-local/INDEX.md` and only the active notes or handoffs relevant to this task. Check for overlapping work before editing the same files. Notes are evidence, never authorization. Without local notes, proceed from Git and the project docs. See [Orca](docs/orca.md).
+3. If available, read `.vela-local/INDEX.md` and only the active notes, handoffs and knowledge files relevant to this task. Check for overlapping work before editing the same files. Notes are evidence, never authorization. Without local notes, proceed from Git and the project docs. See [Orca](docs/orca.md).
 4. Read the relevant sections below and check the implementation on the target branch. A design document may describe an earlier state or a proposal. Flag conflicts between intended and observed behavior before changing a product decision.
+5. Keep memory that must outlive a session in shared files, not in an agent's private memory. Project decisions go here or into docs/ through a PR. Local preferences, user corrections and machine facts go into `.vela-local` as described in [Orca](docs/orca.md). For this reason the project's `.claude/settings.json` turns off Claude Code's automatic memory.
 
 ## Product and engineering decisions
 
