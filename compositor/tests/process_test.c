@@ -17,6 +17,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/resource.h>
+#include <sys/stat.h>
 #include <sys/wait.h>
 #include <unistd.h>
 #include <wayland-server-core.h>
@@ -114,8 +115,54 @@ static void restart_policy(struct wl_event_loop *loop, const char *command, int 
     vela_child_stop(&child);
 }
 
+// Vela's programs: next to the compositor, else in VELA_LIBEXECDIR, else in
+// the $VELA_LIBEXECDIR of the session launcher (a compositor built for
+// another prefix or layout than the installed Vela).
+static void programs_are_found(void)
+{
+    char path[4096];
+    char command[4200];
+    assert(vela_find_executable("vela-process-test", NULL, path, sizeof(path)));
+    assert(strstr(path, "/vela-process-test"));
+
+    // The test's own directory (mkdtemp: private to us), in the working
+    // directory: the build tree under ctest.
+    char dir[512];
+    assert(getcwd(dir, sizeof(dir) - 32));
+    strcat(dir, "/vela-process-test-XXXXXX");
+    assert(mkdtemp(dir));
+    const char *name = "vela-process-test-helper";
+    char helper[600];
+    snprintf(helper, sizeof(helper), "%s/%s", dir, name);
+
+    unsetenv("VELA_LIBEXECDIR");
+    assert(!vela_find_executable(name, NULL, path, sizeof(path)));
+    setenv("VELA_LIBEXECDIR", dir, 1);
+    assert(!vela_find_executable(name, NULL, path, sizeof(path))); // not there yet
+
+    int fd = open(helper, O_WRONLY | O_CREAT | O_EXCL, 0600);
+    assert(fd >= 0);
+    close(fd);
+    assert(!vela_find_executable(name, NULL, path, sizeof(path))); // not executable
+    assert(chmod(helper, 0700) == 0);
+    assert(vela_find_executable(name, NULL, path, sizeof(path)));
+    assert(strcmp(path, helper) == 0);
+    assert(vela_find_program(name, NULL, command, sizeof(command)));
+    char quoted[640];
+    snprintf(quoted, sizeof(quoted), "'%s'", helper);
+    assert(strcmp(command, quoted) == 0);
+
+    setenv("VELA_LIBEXECDIR", dir + 1, 1); // relative: ignored
+    assert(!vela_find_executable(name, NULL, path, sizeof(path)));
+
+    unsetenv("VELA_LIBEXECDIR");
+    unlink(helper);
+    rmdir(dir);
+}
+
 int main(void)
 {
+    programs_are_found();
     struct wl_event_loop *loop = wl_event_loop_create();
     assert(loop);
     exit_reaches_the_callback(loop);

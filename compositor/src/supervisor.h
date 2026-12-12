@@ -11,8 +11,8 @@
 // compositor if it crashes. Returns the process exit code.
 int vela_supervise(int argc, char **argv);
 
-// vela-session-env (ties the session to systemd): next to the executable
-// (build directory) or installed. false if there is none.
+// vela-session-env (ties the session to systemd), looked up like Vela's other
+// programs (vela_find_executable). false if there is none.
 bool vela_session_hook_path(char *out, size_t size);
 
 #endif

@@ -4373,6 +4373,10 @@ Especificações do sistema
             <translation>Outro gerenciador de senhas controla o Secret Service. Sua escolha não está ativa; verifique o log de sessão do Vela. Nenhuma senha foi migrada.</translation>
         </message>
         <message>
+            <source>KWallet is used by KDE and Chromium apps. GNOME Keyring also runs and provides Secret Service, so apps that use libsecret store their passwords there, as in Plasma.</source>
+            <translation>O KWallet é usado por aplicativos KDE e pelo Chromium. O GNOME Keyring também está em execução e fornece o Secret Service, então os aplicativos que usam libsecret guardam suas senhas nele, como no Plasma.</translation>
+        </message>
+        <message>
             <source>KWallet's native API is available, but Secret Service is not. Some KDE/Chromium apps may work, but libsecret clients may fail. Enable KWallet's Secret Service support and sign in again.</source>
             <translation>A API nativa do KWallet está disponível, mas o Secret Service não. Alguns aplicativos KDE/Chromium podem funcionar, mas clientes libsecret podem falhar. Ative o suporte a Secret Service do KWallet e entre novamente.</translation>
         </message>

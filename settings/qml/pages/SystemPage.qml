@@ -50,6 +50,8 @@ Page {
                 ? qsTr("This password manager will be used after signing out and back in. The running session still uses the previous choice.")
                 : Prefs.credentialStatus === "conflict"
                 ? qsTr("Another password manager owns Secret Service. Your choice is not active; check the Vela session log. No passwords were migrated.")
+                : Prefs.credentialStatus === "shared"
+                ? qsTr("KWallet is used by KDE and Chromium apps. GNOME Keyring also runs and provides Secret Service, so apps that use libsecret store their passwords there, as in Plasma.")
                 : Prefs.credentialStatus === "limited"
                 ? qsTr("KWallet's native API is available, but Secret Service is not. Some KDE/Chromium apps may work, but libsecret clients may fail. Enable KWallet's Secret Service support and sign in again.")
                 : Prefs.credentialStatus === "missing" || Prefs.credentialStatus === "unverified" || Prefs.credentialStatus === "failed"

@@ -4440,6 +4440,10 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>KWallet is used by KDE and Chromium apps. GNOME Keyring also runs and provides Secret Service, so apps that use libsecret store their passwords there, as in Plasma.</source>
+        <translation>KWallet è usato dalle app KDE e da Chromium. Anche GNOME Keyring è in esecuzione e fornisce Secret Service, quindi le app che usano libsecret salvano lì le loro password, come in Plasma.</translation>
+    </message>
+    <message>
         <source>KWallet&apos;s native API is available, but Secret Service is not. Some KDE/Chromium apps may work, but libsecret clients may fail. Enable KWallet&apos;s Secret Service support and sign in again.</source>
         <translation type="unfinished"></translation>
     </message>

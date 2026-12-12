@@ -14,6 +14,18 @@ under "Unreleased" in the pull request that makes a user-visible change.
   switching away and back: Vela now tells X11 windows when they are
   minimized or restored.
 
+- A `vela-compositor` built for another install layout and copied over an
+  installed Vela now finds the session hook and helper programs through the
+  `VELA_LIBEXECDIR` that `vela-session` exports. A missing session hook, which
+  leaves KWallet without a display and makes browsers drop their saved logins,
+  is now logged as an error with the directories searched.
+
+- With KWallet, the wallet unlocked at login (kwallet-pam) is now handed to
+  the session as Plasma does, instead of asking for the password again when
+  an app first opens it. When GNOME Keyring also runs and holds Secret
+  Service, as on Plasma with both PAM modules, Vela no longer warns that the
+  password manager is unavailable: Settings > System explains the split.
+
 - German: the shell, Files, Settings, the lock screen and the authorization
   prompt, chosen in Settings > Time and language or from the system's
   language.

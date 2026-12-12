@@ -4440,6 +4440,10 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
         <translation>Ein anderer Passwortmanager stellt den Secret Service bereit. Deine Auswahl ist nicht aktiv; prüfe das Sitzungsprotokoll von Vela. Es wurden keine Passwörter migriert.</translation>
     </message>
     <message>
+        <source>KWallet is used by KDE and Chromium apps. GNOME Keyring also runs and provides Secret Service, so apps that use libsecret store their passwords there, as in Plasma.</source>
+        <translation>KWallet wird von KDE-Apps und Chromium verwendet. GNOME Keyring läuft ebenfalls und stellt den Secret Service bereit, daher speichern Apps, die libsecret nutzen, ihre Passwörter dort – wie in Plasma.</translation>
+    </message>
+    <message>
         <source>KWallet&apos;s native API is available, but Secret Service is not. Some KDE/Chromium apps may work, but libsecret clients may fail. Enable KWallet&apos;s Secret Service support and sign in again.</source>
         <translation>Die native API von KWallet ist verfügbar, der Secret Service jedoch nicht. Einige KDE-/Chromium-Apps funktionieren möglicherweise, libsecret-Clients können jedoch fehlschlagen. Aktiviere die Secret-Service-Unterstützung von KWallet und melde dich erneut an.</translation>
     </message>

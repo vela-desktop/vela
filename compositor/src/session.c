@@ -6,6 +6,7 @@
 #include "alloc/alloc.h"
 #include "cursor_config.h"
 #include "kde_config.h"
+#include "process.h"
 #include "supervisor.h"
 #include "util.h"
 
@@ -68,7 +69,10 @@ void vela_session_run_hook(const char *action, const struct vela_cursor_config *
 {
     char hook[PATH_MAX];
     if (!vela_session_hook_path(hook, sizeof(hook))) {
-        wlr_log(WLR_INFO, "Session: vela-session-env not found, no systemd integration");
+        // Without it, what D-Bus and systemd start (KWallet, the portals) has
+        // no WAYLAND_DISPLAY or DISPLAY, and Electron apps lose their logins.
+        vela_log_missing_program("vela-session-env");
+        wlr_log(WLR_ERROR, "Session: no systemd integration: D-Bus services won't see the display");
         return;
     }
     // Built before fork(): the child only calls what is safe there.
