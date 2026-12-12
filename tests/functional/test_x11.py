@@ -637,6 +637,42 @@ class X11(unittest.TestCase):
         self.x11_control("--iconify", xid)
         self.vela.wait_for(lambda s: s.window(view_id)["minimized"], what="minimized by the app later")
 
+    def test_own_minimize_right_after_restore_is_honored(self):
+        # Only a window restored in fullscreen gets the guard: a windowed
+        # app's own minimize button works at once after a restore.
+        view_id, xid = self.open_x11_xid("windowed", 300, 200)
+        self.x11_control("--iconify", xid)
+        self.vela.wait_for(lambda s: s.window(view_id)["minimized"], what="minimized")
+        restored = time.monotonic()
+        self.vela.command(f"window {view_id} activate")
+        self.vela.wait_for(lambda s: s["focused"] == view_id and not s.window(view_id)["minimized"],
+                           what="restored", interval=0.01)
+        self.x11_control("--iconify", xid)
+        if time.monotonic() - restored > 0.8:
+            self.skipTest("the request came too late after the restore to test it")
+        self.vela.wait_for(lambda s: s.window(view_id)["minimized"], what="its own minimize honored")
+
+    def test_game_left_right_after_restore_minimizes(self):
+        # A game Alt+Tab leaves right after its restore minimizes itself as
+        # always: only the focused game's requests are stale.
+        other = self.open_x11(300, 200)
+        game, xid = self.open_x11_xid("left", "--start-fullscreen", 300, 200)
+        self.vela.wait_for(lambda s: s["focused"] == game, what="the game")
+        self.vela.command(f"window {other} activate")
+        self.vela.wait_for(lambda s: s["focused"] == other, what="the other window")
+        self.x11_control("--iconify", xid)
+        self.vela.wait_for(lambda s: s.window(game)["minimized"], what="minimized as it lost focus")
+        restored = time.monotonic()
+        self.vela.command(f"window {game} activate")
+        self.vela.wait_for(lambda s: s["focused"] == game and not s.window(game)["minimized"],
+                           what="restored", interval=0.01)
+        self.vela.command(f"window {other} activate")
+        self.vela.wait_for(lambda s: s["focused"] == other, what="left again", interval=0.01)
+        self.x11_control("--iconify", xid)
+        if time.monotonic() - restored > 0.8:
+            self.skipTest("the request came too late after the restore to test it")
+        self.vela.wait_for(lambda s: s.window(game)["minimized"], what="minimized as it lost focus again")
+
     def test_app_minimized_in_background_keeps_its_alt_tab_place(self):
         # A game minimizes itself when Alt+Tab leaves it: one Alt+Tab must
         # bring it back, not the window used before it.
@@ -652,6 +688,17 @@ class X11(unittest.TestCase):
         self.vela.input("keydown", "alt", "key", "tab", "sleep", "100", "keyup", "alt")
         self.vela.wait_for(lambda s: s["focused"] == game and not s.window(game)["minimized"],
                            what="one Alt+Tab brings the game back")
+
+    def test_window_minimized_in_background_goes_to_the_end(self):
+        # A launcher hiding itself when its game starts isn't a game left by
+        # Alt+Tab: it goes to the end, as with the user's own minimize.
+        older = self.open_x11(300, 200)
+        launcher, xid = self.open_x11_xid("launcher", 300, 200)
+        game = self.open_x11("--start-fullscreen", 300, 200)
+        self.vela.wait_for(lambda s: s["focused"] == game, what="the game")
+        self.x11_control("--iconify", xid)
+        state = self.vela.wait_for(lambda s: s.window(launcher)["minimized"], what="the launcher minimized")
+        self.assertEqual([w["id"] for w in state.windows], [game, older, launcher])
 
 
 if __name__ == "__main__":

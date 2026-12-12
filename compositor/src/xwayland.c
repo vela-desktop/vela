@@ -833,8 +833,9 @@ static void handle_request_fullscreen(struct wl_listener *listener, void *data)
     vela_view_set_fullscreen(view, view->x11->fullscreen);
 }
 
-// How long after a restore a minimize request from the focused window is
-// taken for the client's stale state rather than a request of its own.
+// How long after a restore in fullscreen a minimize request from the focused
+// window is taken for the client's stale state rather than a request of its
+// own.
 #define STALE_MINIMIZE_NS (1000LL * 1000 * 1000)
 
 static void handle_request_minimize(struct wl_listener *listener, void *data)
@@ -842,22 +843,27 @@ static void handle_request_minimize(struct wl_listener *listener, void *data)
     struct vela_view *view = wl_container_of(listener, view, request_minimize);
     struct wlr_xwayland_minimize_event *event = data;
     const bool focused = vela_views_focused(view->server) == view;
-    if (event->minimize && !view->minimized && focused && view->restored_ns != 0
-        && vela_now_ns() - view->restored_ns < STALE_MINIMIZE_NS) {
+    if (event->minimize && !view->minimized && focused && view->restored_fullscreen_ns != 0
+        && vela_now_ns() - view->restored_fullscreen_ns < STALE_MINIMIZE_NS) {
         // Wine applies a restore asynchronously: if the game moves its window
         // (a D3D mode switch on activation) before Wine has, Wine sends back
         // the Iconic state it still has. Honoring it minimizes the game just
         // restored, and every restore turns into a fight (issue #383). A game
         // minimizes itself when it loses focus, not while focused: answer
-        // with the real state, and Wine completes the restore.
+        // with the real state, and Wine completes the restore. Only after a
+        // restore in fullscreen, where the window has no minimize button of
+        // its own: a click on one is the user's.
+        wlr_log(WLR_DEBUG, "Xwayland: window 0x%x asked to minimize right after its restore, answered Normal",
+            view->x11->window_id);
         wlr_xwayland_surface_set_minimized(view->x11, false);
         return;
     }
-    // A game minimizing itself because it lost focus keeps its place in
-    // Alt+Tab, right behind the window that took over (the user's own
-    // minimize sends a window to the end).
+    // A fullscreen game minimizing itself because it lost focus keeps its
+    // place in Alt+Tab, right behind the window that took over. Other windows
+    // go to the end, as with the user's own minimize: a launcher that hides
+    // when its game starts mustn't come back first.
     struct wl_list *before = view->link.prev;
-    const bool keep_place = event->minimize && !view->minimized && !focused;
+    const bool keep_place = event->minimize && !view->minimized && !focused && view->fullscreen;
     const bool was_minimized = view->minimized;
     vela_view_set_minimized(view, event->minimize);
     if (keep_place && view->minimized) {
