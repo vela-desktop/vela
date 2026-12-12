@@ -14,7 +14,9 @@ under "Unreleased" in the pull request that makes a user-visible change.
   switching away and back: Vela now tells X11 windows when they are
   minimized or restored. A game restored from the taskbar or with Alt+Tab
   no longer minimizes itself again at once, and one Alt+Tab brings back a
-  game that minimized itself when left.
+  game that minimized itself when left. A game that locked the mouse lets
+  it go as soon as it is minimized, so the cursor is back on the desktop
+  right away.
 
 - German: the shell, Files, Settings, the lock screen and the authorization
   prompt, chosen in Settings > Time and language or from the system's

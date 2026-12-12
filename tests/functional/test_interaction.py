@@ -174,6 +174,20 @@ class Interaction(unittest.TestCase):
             press = tuple(map(int, f.readline().split()))
         self.assertEqual(press, (x - left, y - top - 32, x, y))
 
+    def test_locked_pointer_leaves_a_minimized_app(self):
+        # A game that minimizes itself when Alt+Tab leaves it (Wine) must not
+        # keep the pointer, hidden and still, until it lets go on its own.
+        below, below_log = self.pattern_clicks(700, 600)
+        self.vela.wait_still(below)
+        log = self.vela.next_client_log()
+        game = self.vela.open_window(command=[tool("vela-pattern"), "--lock-pointer", "500", "400"])
+        self.vela.wait_still(game)
+        self.vela.input("move", *self.center(game))
+        self.wait_click(log, lambda text: "vela-pattern: pointer-locked" in text.splitlines())
+        self.vela.command(f"window {game} minimize")
+        self.wait_click(log, lambda text: "vela-pattern: pointer-unlocked" in text.splitlines())
+        self.click_reaches(below_log, pattern_clicked())
+
     def test_locked_pointer_stays_with_its_app(self):
         # A game locking the pointer: what opens over it doesn't take the
         # pointer away, as moving the mouse wouldn't. Let go, the pointer goes
