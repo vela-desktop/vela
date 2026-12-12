@@ -607,10 +607,12 @@ class X11(unittest.TestCase):
         self.vela.wait_for(lambda s: s["focused"] == view_id and s.window(view_id)["fullscreen"], what="the game")
         self.x11_control("--iconify", xid)
         self.vela.wait_for(lambda s: s.window(view_id)["minimized"], what="minimized as it lost focus")
+        # Before the command: Vela's window for stale requests starts when it
+        # restores, so the time waited for the state counts too.
+        restored = time.monotonic()
         self.vela.command(f"window {view_id} activate")
         self.vela.wait_for(lambda s: s["focused"] == view_id and not s.window(view_id)["minimized"],
                            what="restored", interval=0.01)
-        restored = time.monotonic()
         # --iconify fails unless WM_STATE answers it: refused, it still is.
         self.x11_control("--iconify", xid)
         if time.monotonic() - restored > 0.8:

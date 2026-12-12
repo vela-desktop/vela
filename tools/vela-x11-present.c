@@ -134,7 +134,11 @@ int main(int argc, char** argv)
         struct timespec start;
         struct timespec end;
         clock_gettime(CLOCK_MONOTONIC, &start);
-        present(connection, extension->major_opcode, window, i % 2 ? green : orange, XCB_NONE);
+        if (present(connection, extension->major_opcode, window, i % 2 ? green : orange, XCB_NONE) < 0) {
+            fprintf(stderr, "vela-x11-present: the frame never completed (X connection lost)\n");
+            xcb_disconnect(connection);
+            return 1;
+        }
         clock_gettime(CLOCK_MONOTONIC, &end);
         printf("frame %lld\n", (long long)(end.tv_sec - start.tv_sec) * 1000 + (end.tv_nsec - start.tv_nsec) / 1000000);
         fflush(stdout);

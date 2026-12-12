@@ -1214,7 +1214,8 @@ static int pace_hidden(void *data)
     const struct timespec when = vela_ns_timespec(now);
     bool any = false;
     struct vela_view *view;
-    wl_list_for_each (view, &server->views, link) {
+    wl_list_for_each(view, &server->views, link)
+    {
         if (x11_hidden(view, now)) {
             wlr_surface_send_frame_done(vela_view_surface(view), &when);
             any = true;
