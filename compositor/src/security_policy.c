@@ -64,7 +64,7 @@ bool vela_command_test_only(const char *line)
 {
     return line
         && (word(line, "test-output") || word(line, "test-power") || word(line, "test-shell")
-            || word(line, "test-title-line-box"));
+            || word(line, "test-title-line-box") || word(line, "test-touch") || word(line, "test-pen"));
 }
 
 // The peer's process as a pidfd, bound by the kernel to the connection: -1

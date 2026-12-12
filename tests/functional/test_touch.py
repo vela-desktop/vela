@@ -1,0 +1,983 @@
+# SPDX-FileCopyrightText: 2026 Brando Giuffrida
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+"""Touchscreens and pens (touch.c, docs/touch.md step 1), with the test
+devices of test-touch and test-pen: native wl_touch for apps that listen to
+it, an emulated pointer for the others, press and hold, two fingers, the
+pointer's one owner, Vela's title bar by touch, the mapping to outputs and
+the lock."""
+
+import os
+import subprocess
+import time
+import unittest
+
+from harness import TIME_SCALE, Image, Session, pattern_clicked, tool
+
+TITLE = 32  # VELA_DECORATION_HEIGHT
+BUTTON = 46  # VELA_DECORATION_BUTTON_WIDTH
+
+
+def device_point(dx, dy, transform):
+    """The device's raw 0-1 point that lands on (dx, dy) of an output
+    rotated by `transform`, inverting wlroots' apply_output_transform()."""
+    return {
+        0: (dx, dy),
+        1: (dy, 1 - dx),  # 90
+        2: (1 - dx, 1 - dy),  # 180
+        3: (1 - dy, dx),  # 270
+    }[transform]
+
+
+def lines(text):
+    return text.splitlines()
+
+
+MAGENTA = (255, 0, 255)  # vela-pattern --drag-icon
+GREEN = (0, 255, 0)  # vela-pattern --cursor surface
+
+
+def touch_ready(path):
+    """How many times the vela-pattern logging to `path` got its wl_touch."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return lines(f.read()).count("vela-pattern: touch-ready")
+    except FileNotFoundError:
+        return 0
+
+
+def wait_touch_ready(vela, path, count=1):
+    """Until the app has bound wl_touch `count` times: the seat's touch
+    capability reaches it on its own socket, and a touch sent before its
+    get_touch would find nothing to reach."""
+    vela.wait_for_client_log(path, lambda t: lines(t).count("vela-pattern: touch-ready") >= count,
+                             "the app's wl_touch")
+
+
+def add_screen(vela, *logs):
+    """test-touch add screen, then wait until each --log-touch app in `logs`
+    has its wl_touch."""
+    counts = [touch_ready(log) for log in logs]
+    vela.touch("add", "screen")
+    for log, count in zip(logs, counts):
+        wait_touch_ready(vela, log, count + 1)
+
+
+class Touch(unittest.TestCase):
+    def setUp(self):
+        self.vela = Session()
+        self.vela.start()
+        self.shell = self.vela.fake_shell()
+
+    def tearDown(self):
+        self.vela.stop()
+
+    # ------------------------------------------------------------ helpers --
+
+    def pattern(self, *options, width=400, height=300):
+        """A vela-pattern window with `options`: its id and its log."""
+        log = self.vela.next_client_log()
+        window = self.vela.open_window(command=[tool("vela-pattern"), *options, str(width), str(height)])
+        self.vela.wait_for(lambda s: s["focused"] == window, what="the window focused")
+        return window, log
+
+    def log(self, path):
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.read()
+
+    def wait_log(self, path, condition, what):
+        self.vela.wait_for_client_log(path, condition, what)
+
+    def at(self, lx, ly, output=None):
+        """A layout point as the device's 0-1 range, on the first output."""
+        out = output or self.vela.state().output
+        return (lx - out["x"]) / out["w"], (ly - out["y"]) / out["h"]
+
+    def frame(self, window):
+        w = self.vela.state().window(window)
+        return w["x"], w["y"], w["w"], w["h"]
+
+    def tap(self, device, lx, ly, finger=0):
+        x, y = self.at(lx, ly)
+        self.vela.touch(device, "down", finger, x, y)
+        self.vela.touch(device, "up", finger)
+
+    def write_config(self, *lines):
+        os.makedirs(os.path.dirname(self.vela.config_path()), exist_ok=True)
+        with open(self.vela.config_path(), "a", encoding="utf-8") as config:
+            config.write("".join(line + "\n" for line in lines))
+
+    def sleep(self, seconds):
+        time.sleep(seconds * TIME_SCALE)
+
+    # ------------------------------------------------------- native touch --
+
+    def test_native_touch_reaches_a_touch_client(self):
+        window, log = self.pattern("--log-touch", "--log-pointer")
+        add_screen(self.vela, log)
+        x, y, w, h = self.frame(window)
+        fx, fy = self.at(x + 100, y + 50)
+        self.vela.touch("screen", "down", 0, fx, fy)
+        gx, gy = self.at(x + 200, y + 80)
+        self.vela.touch("screen", "down", 1, gx, gy)
+        mx, my = self.at(x + 120, y + 60)
+        self.vela.touch("screen", "move", 0, mx, my)
+        self.vela.touch("screen", "up", 0)
+        self.vela.touch("screen", "up", 1)
+        self.wait_log(log, lambda t: "vela-pattern: touch-up 1" in lines(t), "both fingers lifted in the app")
+        text = lines(self.log(log))
+        self.assertIn("vela-pattern: touch-down 0 100.0 50.0", text)
+        self.assertIn("vela-pattern: touch-down 1 200.0 80.0", text)
+        self.assertIn("vela-pattern: touch-motion 0 120.0 60.0", text)
+        self.assertIn("vela-pattern: touch-up 0", text)
+        self.assertIn("vela-pattern: touch-frame", text)
+        # Native touch doesn't drive the pointer.
+        self.assertFalse([line for line in text if line.startswith("vela-pattern: pointer-button")])
+
+    # --------------------------------------------------- emulated pointer --
+
+    def test_tap_on_a_client_without_touch_is_a_click(self):
+        window, log = self.pattern("--log-pointer")
+        self.vela.touch("add", "screen")
+        x, y, w, h = self.frame(window)
+        self.tap("screen", x + 150, y + 100)
+        self.wait_log(log, pattern_clicked(), "a click in the app")
+        text = lines(self.log(log))
+        self.assertIn("vela-pattern: pointer-button-at 272 1 150.0 100.0", text)
+        # The press and the release in different frames (§5.6).
+        press = text.index("vela-pattern: pointer-button 272 1 window")
+        release = text.index("vela-pattern: pointer-button 272 0 window")
+        self.assertIn("vela-pattern: pointer-frame", text[press:release])
+
+    def test_drag_presses_where_the_finger_went_down(self):
+        window, log = self.pattern("--log-pointer")
+        self.vela.touch("add", "screen")
+        x, y, w, h = self.frame(window)
+        self.vela.touch("screen", "down", 0, *self.at(x + 100, y + 100))
+        self.vela.touch("screen", "move", 0, *self.at(x + 103, y + 100))  # within the tolerance
+        self.vela.touch("screen", "move", 0, *self.at(x + 140, y + 100))
+        self.vela.touch("screen", "move", 0, *self.at(x + 180, y + 120))
+        self.vela.touch("screen", "up", 0)
+        self.wait_log(log, pattern_clicked(), "a press and a release in the app")
+        text = lines(self.log(log))
+        self.assertIn("vela-pattern: pointer-button-at 272 1 100.0 100.0", text)
+        self.assertIn("vela-pattern: pointer-button-at 272 0 180.0 120.0", text)
+
+    def test_press_and_hold_is_a_right_click_at_the_lift(self):
+        window, log = self.pattern("--log-pointer")
+        self.vela.touch("add", "screen")
+        x, y, w, h = self.frame(window)
+        self.vela.touch("screen", "down", 0, *self.at(x + 150, y + 100))
+        self.sleep(0.8)
+        # Nothing yet: the right click comes when the finger lifts.
+        self.assertFalse([line for line in lines(self.log(log)) if line.startswith("vela-pattern: pointer-button")])
+        self.vela.touch("screen", "move", 0, *self.at(x + 170, y + 110))
+        self.vela.touch("screen", "up", 0)
+        self.wait_log(log, lambda t: "vela-pattern: pointer-button 273 0 window" in lines(t), "a right click")
+        text = lines(self.log(log))
+        self.assertIn("vela-pattern: pointer-button-at 273 1 170.0 110.0", text)
+        self.assertNotIn("vela-pattern: pointer-button 272 1 window", text)
+
+    def test_two_finger_tap_is_a_right_click(self):
+        window, log = self.pattern("--log-pointer")
+        self.vela.touch("add", "screen")
+        x, y, w, h = self.frame(window)
+        self.vela.touch("screen", "down", 0, *self.at(x + 150, y + 100))
+        self.vela.touch("screen", "down", 1, *self.at(x + 190, y + 100))
+        self.vela.touch("screen", "up", 0)
+        self.vela.touch("screen", "up", 1)
+        self.wait_log(log, lambda t: "vela-pattern: pointer-button 273 0 window" in lines(t), "a right click")
+        self.assertNotIn("vela-pattern: pointer-button 272 1 window", lines(self.log(log)))
+
+    def test_two_finger_tap_with_fingers_apart(self):
+        # A hand puts the second finger down well after the 40 ms wait; the
+        # tap still counts while both lift before the hold time (raised so
+        # that a slow machine stays within it).
+        window, log = self.pattern("--log-pointer")
+        self.write_config("touch-hold-time=2000")
+        self.vela.command("reload-config")
+        self.vela.touch("add", "screen")
+        x, y, w, h = self.frame(window)
+        self.vela.touch("screen", "down", 0, *self.at(x + 150, y + 100))
+        self.sleep(0.15)
+        self.vela.touch("screen", "down", 1, *self.at(x + 190, y + 100))
+        self.vela.touch("screen", "up", 0)
+        self.vela.touch("screen", "up", 1)
+        self.wait_log(log, lambda t: "vela-pattern: pointer-button 273 0 window" in lines(t), "a right click")
+        text = lines(self.log(log))
+        self.assertIn("vela-pattern: pointer-button-at 273 1 150.0 100.0", text)
+        self.assertNotIn("vela-pattern: pointer-button 272 1 window", text)
+
+    def test_two_fingers_scroll(self):
+        window, log = self.pattern("--log-pointer")
+        self.vela.touch("add", "screen")
+        x, y, w, h = self.frame(window)
+        self.vela.touch("screen", "down", 0, *self.at(x + 150, y + 200))
+        self.vela.touch("screen", "down", 1, *self.at(x + 190, y + 200))
+        for step in range(1, 5):
+            self.vela.touch("screen", "move", 0, *self.at(x + 150, y + 200 - 20 * step))
+            self.vela.touch("screen", "move", 1, *self.at(x + 190, y + 200 - 20 * step))
+        self.vela.touch("screen", "up", 0)
+        self.vela.touch("screen", "up", 1)
+        self.wait_log(log, lambda t: "vela-pattern: pointer-axis-stop 0" in lines(t), "the scroll stopped")
+        text = lines(self.log(log))
+        axis = [float(line.split()[3]) for line in text if line.startswith("vela-pattern: pointer-axis 0 ")]
+        # Fingers moving up scroll the content down: positive values.
+        self.assertTrue(axis and all(value > 0 for value in axis), axis)
+        self.assertFalse([line for line in text if line.startswith("vela-pattern: pointer-button")])
+
+    def test_mouse_ends_a_two_finger_scroll(self):
+        window, log = self.pattern("--log-pointer")
+        self.vela.touch("add", "screen")
+        x, y, w, h = self.frame(window)
+
+        def scroll_a_little():
+            self.vela.touch("screen", "down", 0, *self.at(x + 150, y + 200))
+            self.vela.touch("screen", "down", 1, *self.at(x + 190, y + 200))
+            for step in range(1, 3):
+                self.vela.touch("screen", "move", 0, *self.at(x + 150, y + 200 - 20 * step))
+                self.vela.touch("screen", "move", 1, *self.at(x + 190, y + 200 - 20 * step))
+            self.wait_log(log, lambda t: any(line.startswith("vela-pattern: pointer-axis 0 ") for line in lines(t)[mark:]),
+                          "the scroll")
+
+        def ended(what):
+            self.wait_log(log, lambda t: "vela-pattern: pointer-axis-stop 0" in lines(t)[mark:], what)
+            # The fingers go on: nothing more is scrolled.
+            after = len(lines(self.log(log)))
+            self.vela.touch("screen", "move", 0, *self.at(x + 150, y + 60))
+            self.vela.touch("screen", "move", 1, *self.at(x + 190, y + 60))
+            self.vela.touch("screen", "up", 0)
+            self.vela.touch("screen", "up", 1)
+            self.sleep(0.2)
+            self.assertFalse([line for line in lines(self.log(log))[after:]
+                              if line.startswith("vela-pattern: pointer-axis")])
+
+        with self.vela.input_session() as send:
+            mark = len(lines(self.log(log)))
+            scroll_a_little()
+            send("move", x + 300, y + 100)  # the stop reaches the window it scrolled
+            ended("the stop when the mouse moves")
+            mark = len(lines(self.log(log)))
+            scroll_a_little()
+            send("down", "right")
+            ended("the stop when a mouse button goes down")
+            send("up", "right")
+
+    def test_second_finger_after_the_press_is_ignored(self):
+        window, log = self.pattern("--log-pointer")
+        self.vela.touch("add", "screen")
+        x, y, w, h = self.frame(window)
+        self.vela.touch("screen", "down", 0, *self.at(x + 100, y + 100))
+        self.vela.touch("screen", "move", 0, *self.at(x + 140, y + 100))  # the button goes down
+        self.vela.touch("screen", "down", 1, *self.at(x + 200, y + 100))
+        self.vela.touch("screen", "move", 1, *self.at(x + 200, y + 50))
+        self.vela.touch("screen", "up", 0)
+        # The second finger, still down, never takes over the pointer.
+        self.vela.touch("screen", "move", 1, *self.at(x + 250, y + 50))
+        self.vela.touch("screen", "up", 1)
+        # The next first finger starts a new sequence.
+        self.tap("screen", x + 300, y + 200)
+        self.wait_log(log, lambda t: "vela-pattern: pointer-button-at 272 0 300.0 200.0" in lines(t), "the tap")
+        text = lines(self.log(log))
+        self.assertFalse([line for line in text if line.startswith("vela-pattern: pointer-axis")])
+        self.assertEqual(text.count("vela-pattern: pointer-button 272 1 window"), 2)
+
+    # -------------------------------------------------- the pointer's owner --
+
+    def test_mouse_button_held_ignores_a_touch(self):
+        window, log = self.pattern("--log-pointer")
+        self.vela.touch("add", "screen")
+        x, y, w, h = self.frame(window)
+        with self.vela.input_session() as send:
+            send("move", x + 50, y + 50, "down")
+            self.tap("screen", x + 200, y + 150)
+            self.sleep(0.2)
+            send("up")
+        self.wait_log(log, pattern_clicked(), "the mouse click")
+        text = lines(self.log(log))
+        self.assertEqual(text.count("vela-pattern: pointer-button 272 1 window"), 1)
+        self.assertIn("vela-pattern: pointer-button-at 272 0 50.0 50.0", text)
+
+    def test_finger_drag_ignores_the_mouse(self):
+        window, log = self.pattern("--log-pointer")
+        self.vela.touch("add", "screen")
+        x, y, w, h = self.frame(window)
+        self.vela.touch("screen", "down", 0, *self.at(x + 100, y + 100))
+        self.vela.touch("screen", "move", 0, *self.at(x + 150, y + 100))
+        self.vela.input("move", x + 300, y + 250, "click", "right")
+        self.vela.touch("screen", "move", 0, *self.at(x + 160, y + 110))
+        self.vela.touch("screen", "up", 0)
+        self.wait_log(log, pattern_clicked(), "the finger's click")
+        text = lines(self.log(log))
+        self.assertNotIn("vela-pattern: pointer-button 273 1 window", text)
+        self.assertIn("vela-pattern: pointer-button-at 272 0 160.0 110.0", text)
+
+    # ---------------------------------------------------------- the pen --
+
+    def test_pen_as_a_mouse(self):
+        window, log = self.pattern("--log-pointer")
+        self.vela.pen("add", "pen")
+        x, y, w, h = self.frame(window)
+        self.vela.pen("pen", "in", *self.at(x + 120, y + 80))
+        self.vela.pen("pen", "down")
+        self.vela.pen("pen", "move", *self.at(x + 130, y + 90))
+        self.vela.pen("pen", "up")
+        self.vela.pen("pen", "button", 1, "pressed")
+        self.vela.pen("pen", "button", 1, "released")
+        self.vela.pen("pen", "out")
+        self.wait_log(log, lambda t: "vela-pattern: pointer-button 273 0 window" in lines(t), "the barrel button")
+        text = lines(self.log(log))
+        self.assertIn("vela-pattern: pointer-button-at 272 1 120.0 80.0", text)
+        self.assertIn("vela-pattern: pointer-button-at 272 0 130.0 90.0", text)
+
+    def test_pen_leaving_with_the_tip_down_releases(self):
+        window, log = self.pattern("--log-pointer")
+        self.vela.pen("add", "pen")
+        x, y, w, h = self.frame(window)
+        self.vela.pen("pen", "in", *self.at(x + 120, y + 80))
+        self.vela.pen("pen", "down")
+        self.vela.pen("pen", "out")
+        self.wait_log(log, pattern_clicked(), "the press and its release")
+
+    def test_output_reconfigured_with_the_pen_tip_down_clicks_nothing(self):
+        window, log = self.pattern("--log-pointer")
+        self.vela.pen("add", "pen")
+        x, y, w, h = self.frame(window)
+        self.vela.pen("pen", "in", *self.at(x + 120, y + 80))
+        self.vela.pen("pen", "down")
+        self.wait_log(log, lambda t: "vela-pattern: pointer-button 272 1 window" in lines(t), "the press")
+        self.vela.randr("--output", "HEADLESS-1", "--scale", "1.5")
+        self.vela.wait_for(lambda s: s.output["scale"] == 1.5, what="the new scale")
+        self.vela.pen("pen", "up")
+        self.vela.pen("pen", "out")
+        self.sleep(0.3)
+        # Left without a release, as a finger's (invariant 4).
+        self.assertNotIn("vela-pattern: pointer-button 272 0 window", lines(self.log(log)))
+
+    # ------------------------------------------------------- the mapping --
+
+    def test_unmapped_device_is_ignored_and_the_setting_maps_it(self):
+        window, log = self.pattern("--log-pointer")
+        self.vela.command("test-output add 1280x720")
+        self.vela.wait_for(lambda s: len(s["outputs"]) == 2, what="a second output")
+        self.vela.touch("add", "screen")
+        x, y, w, h = self.frame(window)
+        self.tap("screen", x + 150, y + 100)
+        self.sleep(0.3)
+        self.assertNotIn("vela-pattern: pointer-button 272 1 window", lines(self.log(log)))
+        first = self.vela.state().output
+        self.write_config(f"touchscreen-output={first['name']}")
+        self.vela.command("reload-config")
+        self.vela.wait_for_log("mapped to " + first["name"])
+        self.tap("screen", x + 150, y + 100)
+        self.wait_log(log, pattern_clicked(), "a click once mapped")
+
+    def test_tap_lands_on_rotated_outputs(self):
+        window, log = self.pattern("--log-pointer")
+        self.vela.touch("add", "screen")
+        for angle, transform in (("90", 1), ("180", 2), ("270", 3), ("normal", 0)):
+            with self.subTest(angle=angle):
+                self.vela.randr("--output", "HEADLESS-1", "--transform", angle)
+                state = self.vela.wait_for(lambda s: s.output["transform"] == transform, what=f"rotated {angle}")
+                self.vela.wait_still(window)
+                out = state.output
+                x, y, w, h = self.frame(window)
+                dx, dy = (x + 40 - out["x"]) / out["w"], (y + 30 - out["y"]) / out["h"]
+                fx, fy = device_point(dx, dy, transform)
+                mark = len(lines(self.log(log)))
+                self.vela.touch("screen", "down", 0, fx, fy)
+                self.vela.touch("screen", "up", 0)
+                self.wait_log(log, lambda t: "vela-pattern: pointer-button 272 0 window" in lines(t)[mark:],
+                              f"a click at {angle}")
+                self.assertIn("vela-pattern: pointer-button-at 272 1 40.0 30.0", lines(self.log(log))[mark:])
+        # A fractional scale: the same logical spot.
+        self.vela.randr("--output", "HEADLESS-1", "--scale", "1.5")
+        state = self.vela.wait_for(lambda s: s.output["scale"] == 1.5, what="scale 1.5")
+        self.vela.wait_still(window)
+        out = self.vela.state().output
+        x, y, w, h = self.frame(window)
+        mark = len(lines(self.log(log)))
+        self.vela.touch("screen", "down", 0, (x + 40 - out["x"]) / out["w"], (y + 30 - out["y"]) / out["h"])
+        self.vela.touch("screen", "up", 0)
+        self.wait_log(log, lambda t: "vela-pattern: pointer-button 272 0 window" in lines(t)[mark:], "a click at 1.5")
+        self.assertIn("vela-pattern: pointer-button-at 272 1 40.0 30.0", lines(self.log(log))[mark:])
+
+    def test_second_output_side_by_side(self):
+        self.vela.command("test-output add 1280x720")
+        state = self.vela.wait_for(lambda s: len(s["outputs"]) == 2, what="a second output")
+        second = next(o for o in state["outputs"] if o["name"] == "HEADLESS-2")
+        self.write_config("touchscreen-output=HEADLESS-2")
+        self.vela.command("reload-config")
+        self.vela.touch("add", "screen")
+        self.vela.wait_for_log("screen mapped to HEADLESS-2")
+        self.vela.input("move", second["x"] + 200, second["y"] + 200)
+        window, log = self.pattern("--log-pointer", width=300, height=200)
+        self.vela.wait_for(lambda s: s.window(window)["output"] == "HEADLESS-2", what="the window on HEADLESS-2")
+        self.vela.wait_still(window)
+        x, y, w, h = self.frame(window)
+        self.vela.touch("screen", "down", 0, *self.at(x + 50, y + 40, output=second))
+        self.vela.touch("screen", "up", 0)
+        self.wait_log(log, pattern_clicked(), "a click on the second output")
+        self.assertIn("vela-pattern: pointer-button-at 272 1 50.0 40.0", lines(self.log(log)))
+        # Its output turned off with a finger dragging: the sequence ends,
+        # nothing is carried to the other output.
+        self.vela.touch("screen", "down", 0, *self.at(x + 100, y + 100, output=second))
+        self.vela.touch("screen", "move", 0, *self.at(x + 150, y + 100, output=second))
+        self.wait_log(log, lambda t: lines(t).count("vela-pattern: pointer-button 272 1 window") == 2, "the press")
+        self.vela.randr("--output", "HEADLESS-2", "--off")
+        self.vela.wait_for(lambda s: not next(o for o in s["outputs"] if o["name"] == "HEADLESS-2")["enabled"],
+                           what="HEADLESS-2 off")
+        self.vela.touch("screen", "move", 0, 0.5, 0.5)
+        self.vela.touch("screen", "up", 0)
+        # One output left on: rule 2 of §5.2 maps the device to it.
+        self.vela.wait_for_log("screen mapped to HEADLESS-1")
+        self.sleep(0.2)
+        self.assertEqual(lines(self.log(log)).count("vela-pattern: pointer-button 272 0 window"), 1)
+
+    def test_output_reconfigured_during_a_drag_ends_it(self):
+        window, log = self.pattern("--log-pointer")
+        self.vela.touch("add", "screen")
+        x, y, w, h = self.frame(window)
+        self.vela.touch("screen", "down", 0, *self.at(x + 100, y + 100))
+        self.vela.touch("screen", "move", 0, *self.at(x + 150, y + 100))
+        self.wait_log(log, lambda t: "vela-pattern: pointer-button 272 1 window" in lines(t), "the press")
+        self.vela.randr("--output", "HEADLESS-1", "--scale", "1.5")
+        self.vela.wait_for(lambda s: s.output["scale"] == 1.5, what="the new scale")
+        self.vela.touch("screen", "move", 0, 0.5, 0.5)
+        self.vela.touch("screen", "up", 0)
+        self.sleep(0.3)
+        # Left without a release: nothing is clicked or dropped.
+        self.assertNotIn("vela-pattern: pointer-button 272 0 window", lines(self.log(log)))
+        self.vela.randr("--output", "HEADLESS-1", "--scale", "1")
+        self.vela.wait_for(lambda s: s.output["scale"] == 1, what="scale 1")
+        self.vela.wait_still(window)
+        x, y, w, h = self.frame(window)
+        mark = len(lines(self.log(log)))
+        self.tap("screen", x + 60, y + 60)
+        self.wait_log(log, lambda t: "vela-pattern: pointer-button 272 0 window" in lines(t)[mark:], "a new tap")
+
+    def test_device_removed_during_a_drag(self):
+        window, log = self.pattern("--log-pointer")
+        self.vela.touch("add", "screen")
+        x, y, w, h = self.frame(window)
+        self.vela.touch("screen", "down", 0, *self.at(x + 100, y + 100))
+        self.vela.touch("screen", "move", 0, *self.at(x + 150, y + 100))
+        self.wait_log(log, lambda t: "vela-pattern: pointer-button 272 1 window" in lines(t), "the press")
+        self.vela.touch("screen", "remove")
+        self.vela.wait_for(lambda s: not s["touch"], what="the seat without touch")
+        # Nothing stuck: the mouse clicks normally.
+        self.vela.input("move", x + 200, y + 150, "click")
+        self.wait_log(log, lambda t: "vela-pattern: pointer-button-at 272 0 200.0 150.0" in lines(t), "a mouse click")
+        self.assertNotIn("vela-pattern: pointer-button-at 272 0 150.0 100.0", lines(self.log(log)))
+
+    def test_native_touch_follows_its_window_moving(self):
+        # The window moves under a finger held on it (here a snap; the mouse
+        # could drag it too): its motion stays in the window's coordinates.
+        window, log = self.pattern("--log-touch")
+        add_screen(self.vela, log)
+        x, y, w, h = self.frame(window)
+        self.vela.touch("screen", "down", 0, *self.at(x + 100, y + 50))
+        self.wait_log(log, lambda t: "vela-pattern: touch-down 0 100.0 50.0" in lines(t), "the touch")
+        self.vela.command(f"window {window} snap-left")
+        self.vela.wait_for(lambda s: s.window(window)["snap"], what="snapped")
+        self.vela.wait_still(window)
+        nx, ny, nw, nh = self.frame(window)
+        self.assertNotEqual((nx, ny), (x, y))
+        self.vela.touch("screen", "move", 0, *self.at(nx + 120, ny + 60))
+        self.wait_log(log, lambda t: any(line.startswith("vela-pattern: touch-motion 0") for line in lines(t)),
+                      "the motion")
+        self.assertIn("vela-pattern: touch-motion 0 120.0 60.0", lines(self.log(log)))
+        self.vela.touch("screen", "up", 0)
+
+    def test_touchscreen_back_after_its_removal(self):
+        # The app gets a new wl_touch when the capability comes back.
+        window, log = self.pattern("--log-touch")
+        add_screen(self.vela, log)
+        self.vela.touch("screen", "remove")
+        self.vela.wait_for(lambda s: not s["touch"], what="the seat without touch")
+        add_screen(self.vela, log)
+        x, y, w, h = self.frame(window)
+        self.tap("screen", x + 80, y + 40)
+        self.wait_log(log, lambda t: "vela-pattern: touch-down 0 80.0 40.0" in lines(t), "the touch reaching the app")
+
+    def test_app_cursor_shows_again_with_a_mouse_button_held(self):
+        # A native touch hides the cursor while a mouse button is held: when
+        # the mouse moves, the app's own cursor is back, without a new enter.
+        window, log = self.pattern("--cursor", "surface", "--log-touch", "--log-pointer")
+        add_screen(self.vela, log)
+        x, y, w, h = self.frame(window)
+        px, py = x + 200, y + 150
+        with self.vela.input_session() as send:
+            send("move", px, py, "sleep", "100", "move", px + 5, py)
+            self.wait_cursor(px + 5, py, "the app's own cursor")
+            send("down")
+            self.wait_log(log, lambda t: "vela-pattern: pointer-button 272 1 window" in lines(t), "the button held")
+            self.tap("screen", x + 50, y + 50)
+            self.vela.wait_for(lambda s: s["cursorHidden"], what="hidden by the touch")
+            send("move", px + 20, py + 10)
+            self.vela.wait_for(lambda s: not s["cursorHidden"], what="shown by the mouse")
+            self.wait_cursor(px + 20, py + 10, "the app's cursor with the button still held")
+            send("up")
+
+    def wait_cursor(self, x, y, what):
+        path = os.path.join(self.vela.directory, "cursor.png")
+
+        def green(_):
+            self.vela.screenshot(path, region=(x + 4, y + 4, 1, 1), cursor=True)
+            return all(abs(a - b) <= 3 for a, b in zip(Image.read(path).at(0, 0), GREEN))
+
+        self.vela.wait_for(green, read_state=False, what=what)
+
+    def test_seat_touch_and_cursor(self):
+        window, log = self.pattern("--log-pointer")
+        self.assertFalse(self.vela.state()["touch"])
+        self.vela.touch("add", "screen")
+        self.vela.wait_for(lambda s: s["touch"], what="the seat with touch")
+        x, y, w, h = self.frame(window)
+        self.tap("screen", x + 100, y + 100)
+        self.vela.wait_for(lambda s: s["cursorHidden"], what="the cursor hidden")
+        # The mouse moves once the tap's click is over: until its release
+        # the finger holds the pointer (invariant 3).
+        self.wait_log(log, pattern_clicked(), "the tap's click")
+        self.vela.input("move", x + 120, y + 120)
+        self.vela.wait_for(lambda s: not s["cursorHidden"], what="the cursor shown again")
+        self.vela.pen("add", "pen")
+        self.vela.pen("pen", "in", *self.at(x + 50, y + 50))
+        self.vela.pen("pen", "down")
+        self.vela.wait_for(lambda s: s["cursorHidden"], what="hidden with the pen tip down")
+        self.vela.pen("pen", "up")
+        self.vela.pen("pen", "move", *self.at(x + 60, y + 60))
+        self.vela.wait_for(lambda s: not s["cursorHidden"], what="shown with the pen hovering")
+
+    def test_device_cancel(self):
+        native, native_log = self.pattern("--log-touch", width=300, height=200)
+        x, y, w, h = self.frame(native)
+        add_screen(self.vela, native_log)
+        self.vela.touch("screen", "down", 0, *self.at(x + 50, y + 50))
+        self.vela.touch("screen", "cancel")
+        self.wait_log(native_log, lambda t: "vela-pattern: touch-cancel" in lines(t), "wl_touch.cancel")
+        self.assertNotIn("vela-pattern: touch-up 0", lines(self.log(native_log)))
+        self.vela.command(f"window {native} close")
+        self.vela.wait_for(lambda s: not s.has(native), what="closed")
+        window, log = self.pattern("--log-pointer")
+        x, y, w, h = self.frame(window)
+        # Before the press: nothing reaches the app.
+        self.vela.touch("screen", "down", 0, *self.at(x + 50, y + 50))
+        self.vela.touch("screen", "cancel")
+        # After the press: only a release.
+        self.vela.touch("screen", "down", 0, *self.at(x + 100, y + 100))
+        self.vela.touch("screen", "move", 0, *self.at(x + 150, y + 100))
+        self.vela.touch("screen", "cancel")
+        self.wait_log(log, pattern_clicked(), "the press and the release")
+        text = lines(self.log(log))
+        self.assertEqual(text.count("vela-pattern: pointer-button 272 1 window"), 1)
+        self.assertIn("vela-pattern: pointer-button-at 272 1 100.0 100.0", text)
+
+    def test_settings_hold_off_and_longer(self):
+        window, log = self.pattern("--log-pointer")
+        self.write_config("touch-hold-time=1200")
+        self.vela.command("reload-config")
+        self.vela.touch("add", "screen")
+        x, y, w, h = self.frame(window)
+        self.vela.touch("screen", "down", 0, *self.at(x + 100, y + 100))
+        # The gesture itself, not a wait: scaled for a slow host it would
+        # pass the hold time and become the right click it checks against.
+        time.sleep(0.7)
+        self.vela.touch("screen", "up", 0)
+        # 0.7 s is no longer a hold: a tap.
+        self.wait_log(log, pattern_clicked(), "a tap")
+        self.assertNotIn("vela-pattern: pointer-button 273 1 window", lines(self.log(log)))
+        self.write_config("touch-hold=no")
+        self.vela.command("reload-config")
+        self.vela.wait_for_log("Touch:")  # reloaded
+        self.sleep(0.2)
+        mark = len(lines(self.log(log)))
+        self.vela.touch("screen", "down", 0, *self.at(x + 200, y + 100))
+        # Without hold the press comes after the short wait, finger still down.
+        self.wait_log(log, lambda t: "vela-pattern: pointer-button 272 1 window" in lines(t)[mark:], "the press")
+        self.sleep(0.7)
+        self.vela.touch("screen", "up", 0)
+        self.wait_log(log, lambda t: "vela-pattern: pointer-button 272 0 window" in lines(t)[mark:], "the release")
+        self.assertNotIn("vela-pattern: pointer-button 273 1 window", lines(self.log(log)))
+
+    def test_hold_off_fingers_together_scroll_without_a_click(self):
+        window, log = self.pattern("--log-pointer")
+        self.write_config("touch-hold=no")
+        self.vela.command("reload-config")
+        self.vela.touch("add", "screen")
+        x, y, w, h = self.frame(window)
+        self.vela.touch("screen", "down", 0, *self.at(x + 150, y + 200))
+        self.vela.touch("screen", "down", 1, *self.at(x + 190, y + 200))
+        for step in range(1, 4):
+            self.vela.touch("screen", "move", 0, *self.at(x + 150, y + 200 - 20 * step))
+            self.vela.touch("screen", "move", 1, *self.at(x + 190, y + 200 - 20 * step))
+        self.vela.touch("screen", "up", 0)
+        self.vela.touch("screen", "up", 1)
+        self.wait_log(log, lambda t: "vela-pattern: pointer-axis-stop 0" in lines(t), "the scroll")
+        self.assertFalse([line for line in lines(self.log(log)) if line.startswith("vela-pattern: pointer-button")])
+
+    def test_constrained_pointer_presses_at_once(self):
+        window, log = self.pattern("--lock-pointer")
+        x, y, w, h = self.frame(window)
+        self.vela.input("move", x + 100, y + 100)
+        self.wait_log(log, lambda t: "vela-pattern: pointer-locked" in lines(t), "the pointer locked")
+        self.vela.touch("add", "screen")
+        self.vela.touch("screen", "down", 0, *self.at(x + 150, y + 100))
+        self.wait_log(log, lambda t: "vela-pattern: pointer-button 272 1 window" in lines(t), "the press at once")
+        self.vela.touch("screen", "down", 1, *self.at(x + 190, y + 100))  # no two-finger tap here
+        self.vela.touch("screen", "up", 1)
+        self.vela.touch("screen", "up", 0)
+        self.wait_log(log, pattern_clicked(), "the release")
+        self.assertNotIn("vela-pattern: pointer-button 273 1 window", lines(self.log(log)))
+
+    def test_hold_ring(self):
+        window, log = self.pattern("--log-pointer")
+        self.vela.touch("add", "screen")
+        x, y, w, h = self.frame(window)
+        cx, cy = x + 120, y + 120
+        before = self.vela.pixels().at(cx, cy)
+        self.vela.touch("screen", "down", 0, *self.at(cx, cy))
+        self.sleep(0.7)
+        # Complete: the fill covers the point, and stays until the lift.
+        held = self.vela.pixels()
+        self.assertNotEqual(held.at(cx, cy), before)
+        self.assertEqual(held.at(cx + 100, cy), self.vela.pixels().at(cx + 100, cy))
+        self.vela.touch("screen", "up", 0)
+        self.wait_log(log, lambda t: "vela-pattern: pointer-button 273 0 window" in lines(t), "the right click")
+        self.vela.wait_for(lambda _: self.vela.pixels().at(cx, cy) == before, read_state=False, what="the ring gone")
+        # Without press and hold, no ring.
+        self.write_config("touch-hold=no")
+        self.vela.command("reload-config")
+        self.sleep(0.2)
+        self.vela.touch("screen", "down", 0, *self.at(cx, cy))
+        self.sleep(0.7)
+        self.assertEqual(self.vela.pixels().at(cx, cy), before)
+        self.vela.touch("screen", "up", 0)
+
+    def test_no_ring_on_native_touch(self):
+        window, log = self.pattern("--log-touch")
+        add_screen(self.vela, log)
+        x, y, w, h = self.frame(window)
+        cx, cy = x + 120, y + 120
+        before = self.vela.pixels().at(cx, cy)
+        self.vela.touch("screen", "down", 0, *self.at(cx, cy))
+        self.sleep(0.7)
+        self.assertEqual(self.vela.pixels().at(cx, cy), before)
+        self.vela.touch("screen", "up", 0)
+
+    def drag_over_a_target(self, options):
+        """A finger drags from a source window and stays over a drop target."""
+        source, source_log = self.pattern("--drag-source", *options, width=300, height=200)
+        self.drag_source = source
+        self.vela.command(f"window {source} snap-left")
+        # A touch drag reaches only apps with wl_touch (§5.3): the target
+        # takes the same input as the source.
+        target, target_log = self.pattern("--drop-target", *options, width=300, height=200)
+        self.vela.command(f"window {target} snap-right")
+        self.vela.wait_for(lambda s: s.window(source)["snap"] and s.window(target)["snap"], what="side by side")
+        self.vela.wait_still(source)
+        self.vela.wait_still(target)
+        sx, sy, sw, sh = self.frame(source)
+        tx, ty, tw, th = self.frame(target)
+        add_screen(self.vela, *([source_log, target_log] if "--log-touch" in options else []))
+        self.vela.touch("screen", "down", 0, *self.at(sx + 100, sy + 100))
+        steps = 8
+        for step in range(1, steps + 1):
+            px = sx + 100 + (tx + 150 - sx - 100) * step / steps
+            self.vela.touch("screen", "move", 0, *self.at(px, sy + 100 + (ty + 120 - sy - 100) * step / steps))
+            self.sleep(0.02)
+        self.wait_log(target_log, lambda t: any(line.startswith("vela-pattern: drop-enter") for line in lines(t)),
+                      "the offer over the target")
+        return source_log, target_log
+
+    def drag_between_windows(self, options):
+        source_log, target_log = self.drag_over_a_target(options)
+        self.vela.touch("screen", "up", 0)
+        self.wait_log(target_log, lambda t: "vela-pattern: drop 150.0 120.0" in lines(t), "the drop where the finger lifted")
+        self.wait_log(source_log, lambda t: "vela-pattern: drag-finished" in lines(t), "the source told the drop is done")
+        return source_log, target_log
+
+    def test_drag_and_drop_from_a_touch_app(self):
+        self.drag_between_windows(["--log-touch"])
+
+    def test_drag_and_drop_from_an_emulated_app(self):
+        self.drag_between_windows([])
+
+    def test_second_drag_from_the_same_app(self):
+        # The source lets a new drag start once the first is over.
+        source_log, target_log = self.drag_between_windows(["--log-touch"])
+        x, y, w, h = self.frame(self.drag_source)
+        self.vela.touch("screen", "down", 0, *self.at(x + 60, y + 60))
+        self.vela.touch("screen", "move", 0, *self.at(x + 120, y + 60))
+        self.wait_log(source_log, lambda t: lines(t).count("vela-pattern: drag-start") == 2, "a second drag")
+        self.vela.touch("screen", "up", 0)
+
+    def test_touch_drag_icon_stays_under_the_finger(self):
+        # The mouse elsewhere, and moving meanwhile: the icon is the finger's.
+        self.vela.input("move", 5, 5)
+        source, source_log = self.pattern("--drag-icon", "--log-touch", width=300, height=200)
+        x, y, w, h = self.frame(source)
+        add_screen(self.vela, source_log)
+        fx, fy = x + 100, y + 100
+        self.vela.touch("screen", "down", 0, *self.at(fx, fy))
+        self.wait_log(source_log, lambda t: "vela-pattern: drag-start" in lines(t), "the drag")
+        self.vela.wait_for(lambda _: self.vela.pixels().at(fx + 4, fy + 4) == MAGENTA, read_state=False,
+                           what="the icon under the finger")
+        self.vela.input("move", 40, 40)
+        self.sleep(0.2)
+        shot = self.vela.pixels()
+        self.assertEqual(shot.at(fx + 4, fy + 4), MAGENTA)
+        self.assertNotEqual(shot.at(44, 44), MAGENTA)
+        gx, gy = fx + 50, fy + 30
+        self.vela.touch("screen", "move", 0, *self.at(gx, gy))
+        self.vela.wait_for(lambda _: self.vela.pixels().at(gx + 4, gy + 4) == MAGENTA, read_state=False,
+                           what="the icon following the finger")
+        self.vela.touch("screen", "up", 0)
+
+    def test_device_removed_during_an_emulated_drag_and_drop_drops_nothing(self):
+        source_log, target_log = self.drag_over_a_target([])
+        self.vela.touch("screen", "remove")
+        # Cancelled, as on the lock: the offer leaves the target, which never
+        # gets the data (wlroots tells the source nothing more).
+        self.wait_log(target_log, lambda t: "vela-pattern: drop-leave" in lines(t), "the offer gone")
+        self.sleep(0.3)
+        self.assertFalse([line for line in lines(self.log(target_log)) if line.startswith("vela-pattern: drop ")])
+        self.assertNotIn("vela-pattern: drag-finished", lines(self.log(source_log)))
+
+    # ----------------------------------------------- Vela's title bar --
+
+    def test_title_bar_drag_double_tap_and_hold(self):
+        window = self.vela.open_window(300, 200, decorated=True)
+        self.vela.touch("add", "screen")
+        x, y, w, h = self.frame(window)
+        # A drag past the tolerance moves the window.
+        self.vela.touch("screen", "down", 0, *self.at(x + 100, y + 16))
+        for step in range(1, 5):
+            self.vela.touch("screen", "move", 0, *self.at(x + 100 + 25 * step, y + 16 + 10 * step))
+        self.vela.touch("screen", "up", 0)
+        state = self.vela.wait_for(lambda s: s.window(window)["x"] == x + 100, what="moved by the finger")
+        self.assertEqual(state.window(window)["y"], y + 40)
+        self.vela.wait_still(window)
+        x, y, w, h = self.frame(window)
+        # A double tap maximizes.
+        self.tap("screen", x + 100, y + 16)
+        self.sleep(0.1)
+        self.tap("screen", x + 108, y + 18)
+        self.vela.wait_for(lambda s: s.window(window)["maximized"], what="maximized by a double tap")
+        self.vela.wait_still(window)
+        self.sleep(0.5)  # past the double tap time: a new pair
+        self.tap("screen", 300, 16)
+        self.sleep(0.1)
+        self.tap("screen", 300, 16)
+        self.vela.wait_for(lambda s: not s.window(window)["maximized"], what="restored")
+        self.vela.wait_still(window)
+        x, y, w, h = self.frame(window)
+        # Press and hold on the title: the window menu.
+        self.vela.touch("screen", "down", 0, *self.at(x + 120, y + 16))
+        self.sleep(0.8)
+        self.vela.touch("screen", "up", 0)
+        line = self.shell.wait_for("window-menu ")
+        self.assertEqual(line.split()[1], window)
+        # Press and hold on Maximize: the snap layouts.
+        self.vela.touch("screen", "down", 0, *self.at(x + w - BUTTON - BUTTON // 2, y + 16))
+        self.sleep(0.8)
+        self.vela.touch("screen", "up", 0)
+        line = self.shell.wait_for("snap-layouts ")
+        self.assertEqual(line.split()[1], window)
+
+    def test_wider_resize_band_for_touch(self):
+        window = self.vela.open_window(300, 200, decorated=True)
+        self.vela.touch("add", "screen")
+        x, y, w, h = self.frame(window)
+        # 12 pixels outside the right edge: past the mouse's band, inside the
+        # finger's.
+        # Pixel centers: the border is cut to whole pixels.
+        self.vela.touch("screen", "down", 0, *self.at(x + w + 12.5, y + h // 2))
+        for step in range(1, 5):
+            self.vela.touch("screen", "move", 0, *self.at(x + w + 12.5 + 25 * step, y + h // 2))
+        self.vela.touch("screen", "up", 0)
+        self.vela.wait_for(lambda s: s.window(window)["w"] == w + 100, what="100 wider")
+
+    def app_grab(self, option):
+        """A finger on an app that draws its own title bar and asks to move
+        or resize its window with the touch's serial: the app gets
+        wl_touch.cancel, then the finger drives the grab (§5.3). The frame
+        before, the frame after and the app's log."""
+        self.vela.touch("add", "screen")
+        window, log = self.pattern(option, "--log-pointer")
+        wait_touch_ready(self.vela, log)
+        before = self.frame(window)
+        x, y, w, h = before
+        self.vela.touch("screen", "down", 0, *self.at(x + 100, y + 50))
+        self.wait_log(log, lambda t: "vela-pattern: touch-cancel" in lines(t), "the app's touch cancelled")
+        self.assertIn("vela-pattern: grab-requested", lines(self.log(log)))
+        # A second finger on the window meanwhile reaches nobody.
+        self.vela.touch("screen", "down", 1, *self.at(x + 250, y + 150))
+        for step in range(1, 5):
+            self.vela.touch("screen", "move", 0, *self.at(x + 100 + 15 * step, y + 50 + 10 * step))
+        self.vela.touch("screen", "up", 1)
+        self.vela.touch("screen", "up", 0)
+        return window, before, log
+
+    def assert_app_saw_no_more_of_the_finger(self, log):
+        text = lines(self.log(log))
+        after_cancel = text[text.index("vela-pattern: touch-cancel") + 1 :]
+        self.assertFalse([line for line in after_cancel if line.startswith("vela-pattern: touch-")])
+        # Neither a press nor the release reached it as the pointer.
+        self.assertFalse([line for line in text if line.startswith("vela-pattern: pointer-button")])
+
+    def test_app_moves_its_window_by_touch(self):
+        window, (x, y, w, h), log = self.app_grab("--move-on-touch")
+        state = self.vela.wait_for(lambda s: s.window(window)["x"] == x + 60, what="moved by the finger")
+        self.assertEqual(state.window(window)["y"], y + 40)
+        self.assertEqual((state.window(window)["w"], state.window(window)["h"]), (w, h))
+        self.vela.wait_still(window)
+        self.assert_app_saw_no_more_of_the_finger(log)
+        # The grab ended with the lift: the next touch reaches the app again,
+        # and its own request starts a new grab.
+        x, y, w, h = self.frame(window)
+        self.vela.touch("screen", "down", 1, *self.at(x + 30, y + 30))
+        self.wait_log(log, lambda t: lines(t).count("vela-pattern: touch-cancel") == 2, "the second grab")
+        # (The seat's own touch id: a new one.)
+        self.assertTrue([line for line in lines(self.log(log)) if line.endswith(" 30.0 30.0")])
+        self.vela.touch("screen", "move", 1, *self.at(x + 10, y + 20))
+        self.vela.touch("screen", "up", 1)
+        self.vela.wait_for(lambda s: s.window(window)["x"] == x - 20, what="moved again")
+
+    def test_app_resizes_its_window_by_touch(self):
+        window, (x, y, w, h), log = self.app_grab("--resize-on-touch")
+        state = self.vela.wait_for(lambda s: s.window(window)["w"] == w + 60, what="60 wider")
+        self.assertEqual(state.window(window)["h"], h + 40)
+        self.assertEqual((state.window(window)["x"], state.window(window)["y"]), (x, y))
+        self.assert_app_saw_no_more_of_the_finger(log)
+
+    def test_builtin_device_goes_to_the_builtin_panel(self):
+        window, log = self.pattern("--log-pointer")
+        self.vela.command("test-output add 1280x720 eDP-1")
+        self.vela.wait_for(lambda s: any(o["name"] == "eDP-1" for o in s["outputs"]), what="the built-in panel")
+        self.vela.touch("add", "panel", "internal")
+        self.vela.wait_for_log("panel mapped to eDP-1")
+
+
+class TouchLock(unittest.TestCase):
+    """Locking ends touches in progress; the lock takes taps at once
+    (invariant 4, §5.9)."""
+
+    def pattern(self, vela, *options):
+        log = vela.next_client_log()
+        window = vela.open_window(command=[tool("vela-pattern"), *options, "400", "300"])
+        vela.wait_for(lambda s: s["focused"] == window, what="the window focused")
+        w = vela.state().window(window)
+        return window, log, w["x"], w["y"]
+
+    def at(self, vela, lx, ly):
+        out = vela.state().output
+        return (lx - out["x"]) / out["w"], (ly - out["y"]) / out["h"]
+
+    def lock(self, vela):
+        vela.command("lock")
+        vela.wait_for_log("vela-testlock: locked")
+        vela.wait_for(lambda _: vela.pixels().at(10, 10) == (16, 32, 64), what="mapped lock surface",
+                      read_state=False)
+
+    def read(self, path):
+        with open(path, encoding="utf-8", errors="replace") as f:
+            return f.read().splitlines()
+
+    def test_tap_on_the_lock_presses_at_once(self):
+        with Session(lock_hold_ms=8000, env={"VELA_TESTLOCK_LOG_POINTER": "1"}) as vela:
+            vela.touch("add", "screen")
+            self.lock(vela)
+            vela.touch("screen", "down", 0, 0.5, 0.5)
+            # No press and hold on the lock: the press with the finger down.
+            vela.wait_for_log("vela-testlock: pointer-button 272 1", timeout=3)
+            vela.touch("screen", "up", 0)
+            vela.wait_for_log("vela-testlock: pointer-button 272 0", timeout=3)
+
+    def test_locking_ends_touches_without_a_click(self):
+        with Session(lock_hold_ms=1500, env={"VELA_TESTLOCK_LOG_POINTER": "1"}) as vela:
+            vela.fake_shell()
+            emulated, log, x, y = self.pattern(vela, "--log-pointer")
+            vela.touch("add", "screen")
+            vela.touch("screen", "down", 0, *self.at(vela, x + 100, y + 100))
+            vela.touch("screen", "move", 0, *self.at(vela, x + 150, y + 100))
+            vela.wait_for_client_log(log, lambda t: "vela-pattern: pointer-button 272 1 window" in t.splitlines(),
+                                     "the press")
+            self.lock(vela)
+            # The sequence ended at the lock: with the finger still down the
+            # mouse works on the lock at once, and the finger no longer
+            # drives the pointer.
+            vela.input("move", 500, 500, "click")
+            vela.wait_for_log("vela-testlock: pointer-button 272 0", timeout=3)
+            vela.touch("screen", "move", 0, *self.at(vela, x + 200, y + 100))
+            vela.touch("screen", "up", 0)
+            vela.wait_for(lambda s: not s["locked"], timeout=10, what="unlocked")
+            self.assertNotIn("vela-pattern: pointer-button 272 0 window", self.read(log))
+            self.assertEqual(vela.log_text().count("vela-testlock: pointer-button 272 0"), 1)
+            # After unlocking no stray button: a tap is one clean click.
+            vela.touch("screen", "down", 0, *self.at(vela, x + 60, y + 60))
+            vela.touch("screen", "up", 0)
+            vela.wait_for_client_log(log, lambda t: "vela-pattern: pointer-button-at 272 0 60.0 60.0" in t.splitlines(),
+                                     "a tap after unlocking")
+            self.assertEqual(self.read(log).count("vela-pattern: pointer-button 272 1 window"), 2)
+
+    def test_locking_cancels_native_touches(self):
+        with Session(lock_hold_ms=1500) as vela:
+            vela.fake_shell()
+            native, log, x, y = self.pattern(vela, "--log-touch")
+            add_screen(vela, log)
+            vela.touch("screen", "down", 0, *self.at(vela, x + 100, y + 100))
+            vela.wait_for_client_log(log, lambda t: "vela-pattern: touch-down 0 100.0 100.0" in t.splitlines(),
+                                     "the touch")
+            self.lock(vela)
+            vela.wait_for_client_log(log, lambda t: "vela-pattern: touch-cancel" in t.splitlines(), "the cancel")
+            vela.touch("screen", "move", 0, *self.at(vela, x + 150, y + 100))
+            vela.touch("screen", "up", 0)
+            vela.wait_for(lambda s: not s["locked"], timeout=10, what="unlocked")
+            text = self.read(log)
+            self.assertNotIn("vela-pattern: touch-up 0", text)
+            self.assertFalse([line for line in text if line.startswith("vela-pattern: touch-motion")])
+
+
+class TouchX11(unittest.TestCase):
+    """X11 windows always get the emulated pointer (decision 2)."""
+
+    def setUp(self):
+        if not os.path.exists(tool("vela-x11")):
+            self.skipTest("vela-x11 not built (needs xcb)")
+        self.vela = Session()
+        self.vela.start()
+        if "Xwayland not available" in self.vela.log_text():
+            self.vela.stop()
+            self.skipTest("Xwayland not available")
+        display = self.vela.wait_for_log("Xwayland on DISPLAY=", lambda line: line.split("DISPLAY=")[1].split()[0])
+        self.env = dict(self.vela.client_env, DISPLAY=display)
+
+    def tearDown(self):
+        self.vela.stop()
+
+    def test_x11_window_gets_a_click(self):
+        clicks = os.path.join(self.vela.directory, "clicks")
+        before = {w["id"] for w in self.vela.state().windows}
+        self.vela.clients.append(subprocess.Popen([tool("vela-x11"), "--clicks", clicks, "300", "200"], env=self.env))
+        state = self.vela.wait_for(lambda s: {w["id"] for w in s.windows} - before, timeout=15, what="the X11 window")
+        window = next(iter({w["id"] for w in state.windows} - before))
+        self.vela.wait_still(window)
+        w = self.vela.state().window(window)
+        out = self.vela.state().output
+        self.vela.touch("add", "screen")
+        cx, cy = w["x"] + w["w"] // 2, w["y"] + w["h"] - 50
+        self.vela.touch("screen", "down", 0, cx / out["w"], cy / out["h"])
+        self.vela.touch("screen", "up", 0)
+
+        def two_lines(_):
+            try:
+                with open(clicks, encoding="utf-8") as f:
+                    return len(f.read().splitlines()) >= 2
+            except FileNotFoundError:
+                return False
+        self.vela.wait_for(two_lines, read_state=False, what="a press and a release in the X11 window")
+
+
+if __name__ == "__main__":
+    unittest.main()

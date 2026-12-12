@@ -21,6 +21,7 @@
 #include "security_policy.h"
 #include "server.h"
 #include "snapshot.h"
+#include "touch.h"
 #include "util.h"
 #include "workspace.h"
 #include "vela-toplevel-identifier-v1-protocol.h"
@@ -1477,14 +1478,19 @@ static void handle_destroy(struct wl_listener *listener, void *data)
 static void handle_request_move(struct wl_listener *listener, void *data)
 {
     struct vela_view *view = wl_container_of(listener, view, request_move);
-    vela_interact_begin(view->server, view, VELA_CURSOR_MOVE, 0, false);
+    struct wlr_xdg_toplevel_move_event *event = data;
+    if (!vela_touch_begin_app_grab(view->server, view, event->seat, event->serial, VELA_CURSOR_MOVE, 0)) {
+        vela_interact_begin(view->server, view, VELA_CURSOR_MOVE, 0, false);
+    }
 }
 
 static void handle_request_resize(struct wl_listener *listener, void *data)
 {
     struct vela_view *view = wl_container_of(listener, view, request_resize);
     struct wlr_xdg_toplevel_resize_event *event = data;
-    vela_interact_begin(view->server, view, VELA_CURSOR_RESIZE, event->edges, false);
+    if (!vela_touch_begin_app_grab(view->server, view, event->seat, event->serial, VELA_CURSOR_RESIZE, event->edges)) {
+        vela_interact_begin(view->server, view, VELA_CURSOR_RESIZE, event->edges, false);
+    }
 }
 
 static void handle_request_maximize(struct wl_listener *listener, void *data)

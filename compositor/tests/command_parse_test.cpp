@@ -60,6 +60,130 @@ TEST(CommandParse, TestOnlyCommands)
     EXPECT_FALSE(parse("theme dark dark").test_only);
 }
 
+TEST(CommandParse, TestTouch)
+{
+    vela_command_parsed parsed = parse("test-touch add screen internal");
+    EXPECT_TRUE(parsed.test_only);
+    ASSERT_EQ(parsed.kind, VELA_CMD_TEST_INPUT);
+    ASSERT_TRUE(parsed.valid);
+    const vela_test_input &add = parsed.data.test_input;
+    EXPECT_FALSE(add.pen);
+    EXPECT_EQ(add.verb, VELA_TEST_INPUT_ADD);
+    EXPECT_STREQ(add.name, "screen");
+    EXPECT_TRUE(add.internal);
+    EXPECT_FALSE(parse("test-touch add screen").data.test_input.internal);
+
+    parsed = parse("test-touch screen down 3 0.25 0.75");
+    ASSERT_TRUE(parsed.valid);
+    EXPECT_EQ(parsed.data.test_input.verb, VELA_TEST_INPUT_DOWN);
+    EXPECT_EQ(parsed.data.test_input.id, 3);
+    EXPECT_DOUBLE_EQ(parsed.data.test_input.x, 0.25);
+    EXPECT_DOUBLE_EQ(parsed.data.test_input.y, 0.75);
+    EXPECT_EQ(parse("test-touch screen move 3 1 0").data.test_input.verb, VELA_TEST_INPUT_MOVE);
+    EXPECT_EQ(parse("test-touch screen up 3").data.test_input.verb, VELA_TEST_INPUT_UP);
+    EXPECT_EQ(parse("test-touch screen cancel").data.test_input.verb, VELA_TEST_INPUT_CANCEL);
+    EXPECT_EQ(parse("test-touch screen remove").data.test_input.verb, VELA_TEST_INPUT_REMOVE);
+
+    for (const char *line : { "test-touch", "test-touch add", "test-touch add a b", "test-touch add bad/name",
+             "test-touch screen down 1 0.5", "test-touch screen down 1 1.5 0.5", "test-touch screen down -1 0 0",
+             "test-touch screen down 64 0 0", "test-touch screen down 1.5 0 0", "test-touch screen down 1 nan 0",
+             "test-touch screen up", "test-touch screen cancel 1", "test-touch screen tilt 0 0",
+             "test-touch screen  up 1", "test-touch screen up 1 ", "test-touch add 0123456789012345678901234567890123",
+             "test-touch screen down 1 0 0 0 0 0", "test-touch screen down 1 0.5 2", "test-touch screen down 1 1x 0",
+             "test-touch screen down 1 abc 0", "test-touch screen down 1 1e999 0", "test-touch screen down 1 inf 0",
+             "test-touch screen remove 1", "test-touch bad/name up 1", "test-touch add bad.name" }) {
+        parsed = parse(line);
+        EXPECT_EQ(parsed.kind, line[10] ? VELA_CMD_TEST_INPUT : VELA_CMD_UNKNOWN) << line;
+        EXPECT_FALSE(parsed.valid) << line;
+    }
+}
+
+TEST(CommandParse, TestPen)
+{
+    vela_command_parsed parsed = parse("test-pen add pen");
+    ASSERT_TRUE(parsed.valid);
+    EXPECT_TRUE(parsed.data.test_input.pen);
+    EXPECT_EQ(parse("test-pen pen in 0.5 0.5").data.test_input.verb, VELA_TEST_INPUT_IN);
+    EXPECT_EQ(parse("test-pen pen move 0 1").data.test_input.verb, VELA_TEST_INPUT_MOVE);
+    EXPECT_EQ(parse("test-pen pen down").data.test_input.verb, VELA_TEST_INPUT_TIP);
+    EXPECT_EQ(parse("test-pen pen up").data.test_input.verb, VELA_TEST_INPUT_UP);
+    EXPECT_EQ(parse("test-pen pen out").data.test_input.verb, VELA_TEST_INPUT_OUT);
+    parsed = parse("test-pen pen button 2 pressed");
+    ASSERT_TRUE(parsed.valid);
+    EXPECT_EQ(parsed.data.test_input.button, 0x14cu); // BTN_STYLUS2
+    EXPECT_TRUE(parsed.data.test_input.pressed);
+    EXPECT_FALSE(parse("test-pen pen button 1 released").data.test_input.pressed);
+    EXPECT_TRUE(parse("test-pen pen tool eraser").data.test_input.eraser);
+    EXPECT_FALSE(parse("test-pen pen tool pen").data.test_input.eraser);
+    EXPECT_DOUBLE_EQ(parse("test-pen pen pressure 0.4").data.test_input.value, 0.4);
+    EXPECT_DOUBLE_EQ(parse("test-pen pen distance 1").data.test_input.value, 1.0);
+    EXPECT_DOUBLE_EQ(parse("test-pen pen rotation 270").data.test_input.value, 270.0);
+    parsed = parse("test-pen pen tilt -30 45");
+    ASSERT_TRUE(parsed.valid);
+    EXPECT_DOUBLE_EQ(parsed.data.test_input.x, -30.0);
+    EXPECT_DOUBLE_EQ(parsed.data.test_input.y, 45.0);
+
+    for (const char *line : { "test-pen pen down 1 0 0", "test-pen pen button 4 pressed", "test-pen pen button 1 held",
+             "test-pen pen tool brush", "test-pen pen pressure 1.5", "test-pen pen tilt 91 0",
+             "test-pen pen rotation 361", "test-pen pen cancel", "test-pen pen in 0.5", "test-pen pen button 1",
+             "test-pen pen button 1.5 pressed", "test-pen pen tool", "test-pen pen pressure", "test-pen pen distance",
+             "test-pen pen distance 2", "test-pen pen rotation", "test-pen pen tilt 0", "test-pen pen tilt 0 91",
+             "test-pen bad/name down" }) {
+        EXPECT_FALSE(parse(line).valid) << line;
+    }
+}
+
+TEST(CommandParse, TestInputNames)
+{
+    // Letters, digits, '-' and '_' only.
+    vela_command_parsed parsed = parse("test-touch add my-screen_2");
+    ASSERT_TRUE(parsed.valid);
+    EXPECT_STREQ(parsed.data.test_input.name, "my-screen_2");
+    EXPECT_TRUE(parse("test-touch my-screen_2 up 1").valid);
+    // No arguments at all.
+    vela_test_input input;
+    EXPECT_FALSE(vela_command_parse_test_input(nullptr, false, &input));
+    EXPECT_FALSE(vela_command_parse_test_input(nullptr, true, &input));
+}
+
+TEST(CommandParse, TestInputAddIsNoName)
+{
+    // "add" itself would make "test-touch add remove" a device named
+    // "remove", and every command for "add" a creation.
+    vela_test_input input;
+    EXPECT_FALSE(vela_command_parse_test_input("add add", false, &input));
+    EXPECT_FALSE(vela_command_parse_test_input("add add internal", true, &input));
+    EXPECT_TRUE(vela_command_parse_test_input("add adder", false, &input));
+    EXPECT_FALSE(vela_command_parse_test_input("add down 0 0.5 0.5", false, &input));
+}
+
+TEST(CommandParse, TestOutputAdd)
+{
+    vela_test_output_add add;
+    ASSERT_TRUE(vela_command_parse_test_output_add("add 1920x1080", &add));
+    EXPECT_EQ(add.width, 1920);
+    EXPECT_EQ(add.height, 1080);
+    EXPECT_EQ(add.hz, 0.0);
+    EXPECT_STREQ(add.name, "");
+    ASSERT_TRUE(vela_command_parse_test_output_add("add 1920x1080@180 eDP-1", &add));
+    EXPECT_EQ(add.hz, 180.0);
+    EXPECT_STREQ(add.name, "eDP-1");
+    // Spaces before the size: the refresh rate is still the size's, not
+    // taken for a name.
+    ASSERT_TRUE(vela_command_parse_test_output_add("add  1280x720@180", &add));
+    EXPECT_EQ(add.width, 1280);
+    EXPECT_EQ(add.hz, 180.0);
+    EXPECT_STREQ(add.name, "");
+    ASSERT_TRUE(vela_command_parse_test_output_add("add 1280x720 eDP-1 ", &add));
+    EXPECT_STREQ(add.name, "eDP-1");
+    for (const char *bad : { "add 0x720", "add 1280x-1", "add 1280", "remove 1280x720", "add 1280x720@",
+             "add 1280x720@0", "add 1280x720@nan", "add 1280x720@5000", "add 1280x720@60Hz", "add 1280x720x3",
+             "add 1280x720 eDP-1 extra" }) {
+        EXPECT_FALSE(vela_command_parse_test_output_add(bad, &add)) << bad;
+    }
+    EXPECT_FALSE(vela_command_parse_test_output_add(nullptr, &add));
+}
+
 TEST(CommandParse, Caffeine)
 {
     vela_command_parsed parsed = parse("caffeine on 90");

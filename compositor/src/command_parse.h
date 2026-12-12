@@ -10,6 +10,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 
 #define VELA_COMMAND_MAX_LINE 4096 // a connection sending more is closed
 // 24 hours; an integer, so command.c can _Static_assert it matches VELA_CAFFEINE_MAX_MINUTES
@@ -166,6 +167,53 @@ struct vela_window_args {
 
 bool vela_command_parse_window(const char *arguments, struct vela_window_args *out);
 
+// test-touch and test-pen (docs/touch.md §10): touch and pen devices for the
+// functional tests, refused outside headless test sessions.
+enum vela_test_input_verb {
+    VELA_TEST_INPUT_ADD, // add NAME [internal]
+    VELA_TEST_INPUT_REMOVE, // NAME remove
+    VELA_TEST_INPUT_DOWN, // NAME down ID X Y (touch)
+    VELA_TEST_INPUT_MOVE, // NAME move ID X Y (touch), NAME move X Y (pen)
+    VELA_TEST_INPUT_UP, // NAME up ID (touch), NAME up (pen: the tip)
+    VELA_TEST_INPUT_CANCEL, // NAME cancel (touch: every finger down)
+    VELA_TEST_INPUT_IN, // NAME in X Y (pen: into proximity)
+    VELA_TEST_INPUT_OUT, // NAME out (pen)
+    VELA_TEST_INPUT_TIP, // NAME down (pen: the tip)
+    VELA_TEST_INPUT_BUTTON, // NAME button N pressed|released (pen)
+    VELA_TEST_INPUT_TOOL, // NAME tool pen|eraser (pen)
+    VELA_TEST_INPUT_PRESSURE, // NAME pressure P (pen, 0-1)
+    VELA_TEST_INPUT_TILT, // NAME tilt X Y (pen, degrees)
+    VELA_TEST_INPUT_DISTANCE, // NAME distance D (pen, 0-1)
+    VELA_TEST_INPUT_ROTATION, // NAME rotation R (pen, degrees)
+};
+
+#define VELA_TEST_INPUT_NAME 32
+
+struct vela_test_input {
+    bool pen; // test-pen, not test-touch
+    enum vela_test_input_verb verb;
+    char name[VELA_TEST_INPUT_NAME]; // letters, digits, - and _
+    bool internal; // add: the device is built in
+    int id; // touch: the finger
+    double x, y; // the device's own range, 0-1; tilt: degrees
+    double value; // pressure, distance, rotation
+    uint32_t button; // a Linux button code
+    bool pressed;
+    bool eraser; // tool
+};
+
+// "test-output add WIDTHxHEIGHT[@HZ] [NAME]" (the arguments after
+// "test-output "): HZ 0 for the backend's own, NAME empty for its own.
+struct vela_test_output_add {
+    int width, height;
+    double hz;
+    char name[64];
+};
+bool vela_command_parse_test_output_add(const char *arguments, struct vela_test_output_add *out);
+
+// The arguments after "test-touch " (pen false) or "test-pen " (pen true).
+bool vela_command_parse_test_input(const char *arguments, bool pen, struct vela_test_input *out);
+
 // Complete line classification across connection lines, queries, and commands:
 // command.c parses each socket line once with vela_command_parse_line and
 // dispatches on the result. The fuzzer calls the same classifier, so it covers
@@ -208,6 +256,7 @@ enum vela_command_kind {
     VELA_CMD_TEST_OUTPUT,
     VELA_CMD_TEST_TITLE_LINE_BOX,
     VELA_CMD_TEST_POWER,
+    VELA_CMD_TEST_INPUT, // test-touch, test-pen: answered
     VELA_CMD_LOCK,
     VELA_CMD_WINDOW,
     VELA_CMD_END_TASK,
@@ -233,6 +282,7 @@ struct vela_command_parsed {
         struct vela_workspace_args workspace;
         struct vela_brightness_args brightness;
         struct vela_window_args window;
+        struct vela_test_input test_input;
     } data;
 };
 
