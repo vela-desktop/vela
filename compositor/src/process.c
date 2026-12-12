@@ -52,8 +52,12 @@ static bool executable(char *path, size_t size, const char *dir, const char *sub
 // The directory of the running executable.
 static bool self_directory(char *dir, size_t size)
 {
+    if (size < 2) {
+        return false;
+    }
     ssize_t n = readlink("/proc/self/exe", dir, size - 1);
-    if (n <= 0) {
+    // size - 1 bytes may be a truncated path.
+    if (n <= 0 || (size_t)n >= size - 1) {
         return false;
     }
     dir[n] = '\0';
