@@ -120,9 +120,9 @@ class Interaction(unittest.TestCase):
         window = self.vela.open_window(command=[tool("vela-pattern"), "--log-pointer", str(width), str(height)])
         return window, log
 
-    def wait_click(self, path, clicked):
+    def wait_click(self, path, clicked, what="the press and the release"):
         """Until `clicked(text)` of the file at `path` is true."""
-        self.vela.wait_for_client_log(path, clicked, "the press and the release")
+        self.vela.wait_for_client_log(path, clicked, what)
 
     def click_reaches(self, path, clicked):
         """A click where the pointer is, without moving it, reaches the app
@@ -183,9 +183,10 @@ class Interaction(unittest.TestCase):
         game = self.vela.open_window(command=[tool("vela-pattern"), "--lock-pointer", "500", "400"])
         self.vela.wait_still(game)
         self.vela.input("move", *self.center(game))
-        self.wait_click(log, lambda text: "vela-pattern: pointer-locked" in text.splitlines())
+        self.wait_click(log, lambda text: "vela-pattern: pointer-locked" in text.splitlines(), "the pointer locked")
         self.vela.command(f"window {game} minimize")
-        self.wait_click(log, lambda text: "vela-pattern: pointer-unlocked" in text.splitlines())
+        self.wait_click(log, lambda text: "vela-pattern: pointer-unlocked" in text.splitlines(),
+                        "the pointer let go as the game is minimized")
         self.click_reaches(below_log, pattern_clicked())
 
     def test_locked_pointer_stays_with_its_app(self):

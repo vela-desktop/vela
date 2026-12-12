@@ -40,7 +40,6 @@
 #include <wlr/types/wlr_layer_shell_v1.h>
 #include <wlr/types/wlr_output.h>
 #include <wlr/types/wlr_output_layout.h>
-#include <wlr/types/wlr_pointer_constraints_v1.h>
 #include <wlr/types/wlr_seat.h>
 #include <wlr/types/wlr_xdg_decoration_v1.h>
 #include <wlr/types/wlr_xdg_shell.h>
@@ -1153,11 +1152,7 @@ void vela_view_set_minimized(struct vela_view *view, bool on)
     // shown: let go, it goes to what is under it (vela_interact_rebase()). A
     // game minimizing itself as Alt+Tab leaves it would keep it, still and
     // hidden, until it let go on its own.
-    struct wlr_pointer_constraint_v1 *constraint = server->input->active_constraint;
-    struct wlr_surface *surface = vela_view_surface(view);
-    if (constraint && surface && wlr_surface_get_root_surface(constraint->surface) == surface) {
-        vela_input_constrain(server->input, NULL);
-    }
+    vela_input_release_constraint(server->input, vela_view_surface(view));
     vela_snapshot_animate(server, view, VELA_SNAPSHOT_MINIMIZE);
     if (server->grabbed == view) { // it was being dragged
         vela_snap_end_zone(server, false);
