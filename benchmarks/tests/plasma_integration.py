@@ -181,12 +181,23 @@ def child(adapter, base):
         assert applied.returncode == 0, applied.stderr
         process = subprocess.Popen([str(scene), "--scene"], env=display_env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         try:
-            time.sleep(.3)
-            captured = native("--capture", controlled[0]["name"], "1", env=display_env)
-            assert captured.returncode == 0, captured.stderr
-            record = json.loads(captured.stdout)
-            assert len(record["tiles"]) == 576, record.keys()
-            assert any(marker["frame"] == 0x715000 for marker in record["markers"]), record["markers"]
+            capture_deadline = time.monotonic() + 5
+            record = None
+            while time.monotonic() < capture_deadline:
+                remaining = capture_deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                captured = native("--capture", controlled[0]["name"], "1", env=display_env, timeout=min(12, remaining))
+                assert captured.returncode == 0, captured.stderr
+                if time.monotonic() > capture_deadline:
+                    break
+                candidate = json.loads(captured.stdout)
+                assert len(candidate["tiles"]) == 576, candidate.keys()
+                if any(marker["frame"] == 0x715000 for marker in candidate["markers"]):
+                    record = candidate
+                    break
+                time.sleep(min(.05, max(0.0, capture_deadline - time.monotonic())))
+            assert record is not None, "scene marker did not appear in KWin capture before deadline"
             checks["native_scene_identified_through_declared_kwin_capture"] = True
         finally:
             process.terminate()

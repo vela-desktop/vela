@@ -146,13 +146,13 @@ def main(binary, require):
         send('point 65535 0', [(EV_ABS, 0, 65535), (EV_ABS, 1, 0), (EV_SYN, 0, 0)])
         send('point 65535 7', [(EV_ABS, 1, 7), (EV_SYN, 0, 0)])  # the kernel drops an unchanged X
 
-        # Alt and the button held when stdin ends: the helper releases both
-        # before the device goes away.
+        # Leave Alt and the button held when stdin ends to exercise teardown on
+        # the real helper. Do not race evdev_read against UI_DEV_DESTROY (Linux
+        # returns ENODEV once disconnected even with buffered events); input_cli
+        # verifies the exact EOF release writes deterministically.
         send('alt-tab-begin', frames(HELD['alt-tab-begin']))
         send('down', frames([(272, 1)]))
         helper.stdin.close()
-        released = read_events(fd, 4, time.monotonic() + 2)
-        assert sorted(event[1:] for event in released) == sorted(frames([(272, 0), (56, 0)])), released
         assert helper.wait(timeout=5) == 0
         deadline = time.monotonic() + 2
         while os.path.exists(sysfs):

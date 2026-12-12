@@ -121,7 +121,8 @@ def visual_timing(rows,receipts,minimum=12):
     if changed(rows[0]['tiles'],rows[1]['tiles'])>8:
         raise BenchError('Desktop pre-action state unsettled')
     before=receipts[0]['before_monotonic_ns']
-    post=[r for r in rows[2:] if r['begin_monotonic_ns']>=receipts[0]['after_monotonic_ns']]
+    after=receipts[0]['after_monotonic_ns']
+    post=[r for r in rows[2:] if r['begin_monotonic_ns']>=after]
     changed_rows=[r for r in post if changed(rows[1]['tiles'],r['tiles'])>=minimum]
     result={'scope':'coarse-output-state-only','fine_grained_motion':False,'optical_latency':False,
             'changed_tiles':[changed(rows[1]['tiles'],r['tiles']) for r in rows],
@@ -129,7 +130,7 @@ def visual_timing(rows,receipts,minimum=12):
             'first_observed_response_lower_ms':None,'first_observed_response_upper_ms':None,
             'first_observed_stable_state_lower_ms':None,'first_observed_stable_state_upper_ms':None}
     def since(row):
-        return max(0,row['begin_monotonic_ns']-before)/1e6
+        return max(0,row['begin_monotonic_ns']-after)/1e6
     # Bounds, not timestamps: a capture is taken somewhere between its begin
     # and its end. The first one showing the change bounds it from above; the
     # one before it, which did not show it yet, from below.
@@ -175,6 +176,12 @@ def metrics(action,directory,target,profile,streams,uid,*,check_pixels=True,pixe
                 or changed(rows[-2]['tiles'],rows[-1]['tiles'])>8):
             raise BenchError('Native launcher did not remain visibly open')
         if kind=='alt-tab':
+            held_changed=[r for r in rows[2:]
+                          if receipts[0]['after_monotonic_ns']<=r['begin_monotonic_ns']
+                          and r['end_monotonic_ns']<=receipts[1]['before_monotonic_ns']
+                          and changed(rows[1]['tiles'],r['tiles'])>=12]
+            if not held_changed:
+                raise BenchError('Alt+Tab switcher did not visibly respond while Alt was held')
             peer=sources_audit(streams['peer'],PEER,uid)
             if (state_at(state,rows[1]['end_monotonic_ns'])['active'] is not False
                     or state_at(peer,rows[1]['end_monotonic_ns'])['active'] is not True
@@ -270,6 +277,7 @@ class Controller:
         self.keyboard = None
         self.input_lines = None
         self.sysfs = None
+        self._active_injections = None
         self.errors = (directory / f'{target}-desktop-v3.stderr').open('wb')
     def collect(self):
         for role,lines in self.lines.items():
@@ -320,6 +328,8 @@ class Controller:
         self.keyboard.stdin.flush()
         receipt=self.input_lines.next(time.monotonic()+5)
         receipt['command']=command
+        if self._active_injections is not None:
+            self._active_injections.append(receipt)
         return receipt
     def workspace(self,operation='state'):
         return decode_json(self.host.run(user_command(self.record,self.layout,'display',
@@ -333,20 +343,24 @@ class Controller:
         injections=[]
         action={'id':name,'kind':kind,'captures':rows,'injections':injections}
         self.result['actions'].append(action)
+        self._active_injections=injections
         with (self.directory/f'{self.target}-desktop-{name}.stderr').open('wb') as errors:
             try:
                 process=self.host.spawn(command,errors)
-                lines=Lines(process,max_record_bytes=16*1024*1024)
+                lines=Lines(process,max_record_bytes=base.MAX_CAPTURE_RECORD_BYTES)
                 for index in range(12):
                     self.health()
                     row=lines.next(time.monotonic()+30)
-                    validate_frames([row],self.target,self.profile,self.directory,name,partial=True,offset=index,previous_end=rows[-1]['end_monotonic_ns'] if rows else -1)
+                    validate_frames([row],self.target,self.profile,self.directory,name,partial=True,offset=index,
+                                    previous_end=rows[-1]['end_monotonic_ns'] if rows else -1,allow_inline_png=True)
                     if not isinstance(row.get('rectangles'),dict):
                         raise BenchError('Capture lacks declared native scene geometry')
                     rows.append(row)
                     self.collect()
                     if index>=1:
-                        injections.extend(callback(index,rows) or [])
+                        for receipt in callback(index,rows) or []:
+                            if not any(existing is receipt for existing in injections):
+                                injections.append(receipt)
                 if process.wait(timeout=5):
                     raise BenchError('Desktop capture process failed')
                 self.collect()
@@ -360,6 +374,7 @@ class Controller:
                 action['error']=str(exc)
                 raise
             finally:
+                self._active_injections=None
                 stop_process(process)
                 stop_instrument(self.host,self.record,self.layout,'capture')
     def one(self,commands):return lambda i,rows:[self.pulse(c) for c in commands] if i==1 else []
@@ -450,11 +465,17 @@ def restore_workspaces(c,target,initial):
     state=c.workspace()
     if state['current_index']!=0:
         c.pulse('workspace-previous' if target=='vela' else 'workspace-first-plasma')
-        time.sleep(.3)
-        state=c.workspace()
-    if initial['count']!=1 or state['count']==1:
-        return state  # nothing of ours to remove (or its creation never happened)
-    return c.workspace('remove')
+        deadline=time.monotonic()+2
+        for _ in range(20):
+            time.sleep(.1)
+            state=c.workspace()
+            if state['current_index']==0 or time.monotonic()>=deadline:
+                break
+    if initial['count']==1 and state['count']!=1:
+        state=c.workspace('remove')
+    if any(state.get(key)!=initial.get(key) for key in ('current_index','count','ids','names')):
+        raise BenchError('Workspace state did not restore to initial topology')
+    return state
 
 
 def loaded(c,mode):
@@ -465,6 +486,8 @@ def loaded(c,mode):
          [str(c.layout.helper.parent/'vela-slowgpu'),'150','--json','--until-stdin-eof','--desktop-load',*(['--implicit'] if mode=='implicit' else [])])
     process=None
     lines=None
+    future=None
+    failed=False
     start=len(c.result['actions'])
     with prefix.with_suffix('.stderr').open('wb') as errors,ThreadPoolExecutor(max_workers=1) as pool:
         try:
@@ -497,11 +520,34 @@ def loaded(c,mode):
             window=[actions[0]['captures'][0]['begin_monotonic_ns'],actions[-1]['captures'][-1]['end_monotonic_ns']]
             metric = observed_load_metrics(lines.records, mode, window, c.record['uid'], capture=True)
             c.result['loads'][mode]={'window_monotonic_ns':window,'metrics':metric}
+        except BaseException:
+            failed=True
+            raise
         finally:
-            stop_instrument(c.host,c.record,c.layout,'producer')
+            teardown_error=None
+            try:
+                stop_instrument(c.host,c.record,c.layout,'producer')
+            except (BenchError,OSError,ValueError,TimeoutError,subprocess.TimeoutExpired) as exc:
+                teardown_error=exc
+            if process is not None and process.poll() is None:
+                process.terminate()
+                try:
+                    process.wait(timeout=3)
+                except subprocess.TimeoutExpired:
+                    process.kill()
+                    process.wait(timeout=3)
+            if future is not None:
+                try:
+                    future.result(timeout=2)
+                except BaseException:
+                    pass
             stop_process(process)
             if lines:
                 prefix.with_suffix('.jsonl').write_text(''.join(json.dumps(row)+'\n' for row in lines.records))
+            if teardown_error is not None:
+                if not failed:
+                    raise BenchError('Producer cleanup: '+str(teardown_error)) from teardown_error
+                c.result['failures'].append('Producer cleanup: '+str(teardown_error))
 
 
 def observed_load_metrics(rows, mode, window, uid, *, capture):

@@ -39,23 +39,31 @@ def require_uinput():
 
 class Lines:
     def __init__(self, process, *, max_record_bytes=65536):
-        self.process, self.pending, self.records = process, b"", []
+        self.process, self.pending, self.records = process, bytearray(), []
         self.max_record_bytes = max_record_bytes
 
     def next(self, deadline):
-        while b"\n" not in self.pending:
+        newline = self.pending.find(b"\n")
+        while newline < 0:
+            if len(self.pending) > self.max_record_bytes:
+                raise BenchError("Oversized instrument record")
             if time.monotonic() >= deadline:
                 raise BenchError("Instrument output deadline")
             ready, _, _ = select.select([self.process.stdout], [], [], min(.1, max(0, deadline - time.monotonic())))
             if not ready:
                 continue
-            data = os.read(self.process.stdout.fileno(), 4096)
+            data = os.read(self.process.stdout.fileno(), 65536)
             if not data:
                 raise BenchError("Instrument stream ended before its expected record")
-            self.pending += data
-            if len(self.pending) > self.max_record_bytes:
+            offset = len(self.pending)
+            self.pending.extend(data)
+            newline = self.pending.find(b"\n", offset)
+            if newline < 0 and len(self.pending) > self.max_record_bytes:
                 raise BenchError("Oversized instrument record")
-        raw, self.pending = self.pending.split(b"\n", 1)
+        if newline > self.max_record_bytes:
+            raise BenchError("Oversized instrument record")
+        raw = bytes(self.pending[:newline])
+        del self.pending[:newline + 1]
         row = decode_json(raw)
         if not isinstance(row, dict):
             raise BenchError("Invalid instrument record")

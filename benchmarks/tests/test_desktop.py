@@ -8,7 +8,8 @@ from unittest.mock import patch
 
 from vela_bench import BenchError
 from vela_bench.archive import atomic_json
-from vela_bench.desktop_base import SCENE, SPEC, action_metrics, validate_frames
+from vela_bench.desktop_base import (MAX_CAPTURE_RECORD_BYTES, MAX_PNG_BYTES, SCENE, SPEC,
+                                     action_metrics, drag_path, validate_frames)
 from vela_bench.desktop_base import audit_observation as audit_base_observation
 from vela_bench import desktop
 from vela_bench.campaign import execution_selection
@@ -36,9 +37,12 @@ def frames(kind='launcher-open'):
     return rows
 
 
-def actions(kind='launcher-open'):
-    commands={'launcher-open':['launcher'],'desktop-hide':['desktop'],'desktop-restore':['desktop'],
-              'drag':['point 100 100','down',*['point 200 100']*9,'up']}[kind]
+def actions(kind='launcher-open', *, width=1280, height=720):
+    if kind == 'drag':
+        path = drag_path({'x': 32, 'y': 32}, width, height)
+        commands = [path[0], 'down', *path[1:], 'up']
+    else:
+        commands = {'launcher-open': ['launcher'], 'desktop-hide': ['desktop'], 'desktop-restore': ['desktop']}[kind]
     return [{'event':'injected','command':c,'before_monotonic_ns':211_000_000+i*10_000_000,
              'after_monotonic_ns':212_000_000+i*10_000_000} for i,c in enumerate(commands)]
 
@@ -79,7 +83,7 @@ class DesktopObservation(unittest.TestCase):
         result=action_metrics(rows,events,'drag')
         self.assertGreater(result['distance_pixels'],80)
         self.assertIsNone(result['missed_refreshes'])
-        for broken in ('stationary','wrong-window','short-path','invalid-input'):
+        for broken in ('stationary','wrong-window','short-path','invalid-input','altered-point'):
             with self.subTest(broken=broken):
                 data=copy.deepcopy(rows)
                 injected=copy.deepcopy(events)
@@ -90,10 +94,111 @@ class DesktopObservation(unittest.TestCase):
                     data[-1]['markers'][0]['frame']=123
                 elif broken=='short-path':
                     data[-1]['markers'][0]['x']=33
+                elif broken=='altered-point':
+                    injected[4]['command']='point 1 1'
                 else:
                     injected[-1]['command']='down'
                 with self.assertRaises(BenchError):
                     action_metrics(data,injected,'drag')
+
+    def test_base_launcher_lower_bound_subtracts_injection_end(self):
+        rows = frames('launcher-open')
+        for row in rows[2:5]:
+            row['tiles'] = [0] * 576  # visible from capture 5 (begin 600 ms, end 610 ms)
+        events = actions('launcher-open')  # before=211 ms, after=212 ms
+        result = action_metrics(rows, events, 'launcher-open')
+        # Capture 4 (begin 500 ms) was unchanged; capture 5 (end 610 ms) changed.
+        self.assertEqual(result['first_observed_response_lower_ms'], 500 - 212)
+        self.assertEqual(result['first_observed_response_upper_ms'], 610 - 211)
+        events[0]['after_monotonic_ns'] = events[0]['before_monotonic_ns']
+        zero = action_metrics(rows, events, 'launcher-open')
+        self.assertEqual(zero['first_observed_response_lower_ms'], 500 - 211)
+        self.assertEqual(zero['first_observed_response_upper_ms'], 610 - 211)
+
+    def test_lines_reader_supports_large_records_and_enforces_limit(self):
+        import json
+        import os
+        from types import SimpleNamespace
+        from vela_bench.calibration import Lines
+        # A 12 MiB PNG base64-encodes to 16 MiB; verify the shared budget has room for metadata.
+        self.assertGreater(MAX_CAPTURE_RECORD_BYTES, ((MAX_PNG_BYTES + 2) // 3) * 4 + 65536)
+        r_fd, w_fd = os.pipe()
+        payload = json.dumps({'event': 'capture', 'blob': 'A' * 200_000}).encode() + b'\n'
+        try:
+            proc = SimpleNamespace(stdout=os.fdopen(r_fd, 'rb', buffering=0))
+            with os.fdopen(w_fd, 'wb', buffering=0) as writer:
+                # Write in chunks from a helper thread so the pipe doesn't block.
+                import threading
+                t = threading.Thread(target=lambda: (writer.write(payload), writer.close()))
+                t.start()
+                lines = Lines(proc, max_record_bytes=len(payload))
+                row = lines.next(1e12)
+                t.join(timeout=5)
+            self.assertEqual(len(row['blob']), 200_000)
+        finally:
+            proc.stdout.close()
+        r_fd, w_fd = os.pipe()
+        try:
+            proc = SimpleNamespace(stdout=os.fdopen(r_fd, 'rb', buffering=0))
+            with os.fdopen(w_fd, 'wb', buffering=0) as writer:
+                writer.write(b'{"a":"' + b'x' * 200 + b'"}\n')
+            lines = Lines(proc, max_record_bytes=64)
+            with self.assertRaisesRegex(BenchError, 'Oversized'):
+                lines.next(1e12)
+        finally:
+            proc.stdout.close()
+
+    def test_base_cleanup_error_still_verifies_uinput_and_preserves_action_evidence(self):
+        import subprocess
+        import sys
+        from types import SimpleNamespace
+        from vela_bench.desktop_base import run_observation
+        from vela_bench.host import HostOperationError, Layout
+        from vela_bench.archive import read_json
+        script = '''import base64,json,struct,sys,time
+kind=sys.argv[1]
+def emit(row): print(json.dumps(row),flush=True)
+if kind=='scene':
+    emit({'event':'scene-ready','protocol':'wayland','width':640,'height':360})
+    emit({'event':'move-request','accepted':True})
+    time.sleep(30)
+elif kind=='input':
+    emit({'event':'uinput-ready','method':'linux-uinput-fixed-desktop-v1','clock':'CLOCK_MONOTONIC',
+          'sysfs':'/sys/devices/virtual/input/input999999999'})
+    for i,line in enumerate(sys.stdin,1):
+        if line=='quit\\n': break
+        stamp=time.monotonic_ns()
+        emit({'event':'injected','action_id':i,'before_monotonic_ns':stamp,'after_monotonic_ns':stamp+1})
+else:
+    png=base64.b64encode(b'\\x89PNG\\r\\n\\x1a\\n'+b'\\0'*8+struct.pack('!II',1280,720)).decode()
+    for i in range(12):
+        stamp=time.monotonic_ns()
+        emit({'event':'capture','index':i,'backend':'ext-image-copy-capture-v1','width':1280,'height':720,
+              'begin_monotonic_ns':str(stamp),'end_monotonic_ns':str(stamp+1),'tiles':[0]*576,
+              'markers':[{'marker':'vela-frame-id-v2','frame':0x715000 if i<2 else 0x715800,
+                          'x':32+18*max(0,i-2),'y':32}],'png_base64':png})
+        time.sleep(.02)
+'''
+        class Host:
+            def spawn(self, command, errors):
+                kind = 'input' if command[0].endswith('vela-bench-input') else 'capture' if '_capture' in command else 'scene'
+                return subprocess.Popen([sys.executable, '-c', script, kind], stdin=subprocess.PIPE,
+                                        stdout=subprocess.PIPE, stderr=errors, bufsize=0)
+            def run(self, command, **kwargs):
+                if any('vela-benchmark-scene.service' in str(part) for part in command):
+                    raise HostOperationError(command, 1, '', 'show timed out')
+                return SimpleNamespace(returncode=0, stdout='inactive\n', stderr='')
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            result = run_observation(Host(), {'uid': 1001, 'gid': 1001}, directory, 'vela', Layout(directory),
+                                     {'primary': 'HEADLESS-1', 'mode': {'width': 1280, 'height': 720}}, 'motion', lambda: None)
+            self.assertEqual(result['status'], 'failed')
+            self.assertEqual(result['uinput_cleanup'], 'passed')
+            self.assertEqual(len(result['actions']), 1)
+            self.assertEqual(len(result['actions'][0]['captures']), 12)
+            self.assertTrue(any('0x715000' in f for f in result['failures']), result['failures'])
+            self.assertTrue(any('Scene cleanup:' in f for f in result['failures']), result['failures'])
+            self.assertEqual(read_json(directory / 'vela-desktop.json'), result)
 
     def test_failed_marker_analysis_keeps_all_captures_and_injections_in_the_report(self):
         import subprocess
@@ -171,6 +276,15 @@ else:
                 row.update(image_file=name,image_sha256=hashlib.sha256(image).hexdigest())
             profile={'mode':{'width':1280,'height':720}}
             validate_frames(rows,'vela',profile,directory,'control')
+            # Audit mode must reject inline png_base64 and never overwrite files on disk.
+            tampered = copy.deepcopy(rows)
+            import base64
+            import struct
+            replacement_png = b'\x89PNG\r\n\x1a\n' + b'\0' * 8 + struct.pack('!II', 1280, 720)
+            tampered[0]['png_base64'] = base64.b64encode(replacement_png).decode()
+            with self.assertRaisesRegex(BenchError, 'inline PNG'):
+                validate_frames(tampered, 'vela', profile, directory, 'control')
+            self.assertEqual((directory / 'vela-desktop-control-00.png').read_bytes(), b'fixture png \x00')
             for broken in ('route','geometry','hash','clock','marker'):
                 data=copy.deepcopy(rows)
                 if broken=='route':
@@ -312,10 +426,11 @@ class ObservationCampaign(unittest.TestCase):
             (directory/name).write_bytes(image)
             row.update(image_file=name,image_sha256=hashlib.sha256(image).hexdigest())
         from vela_bench.desktop import VERSION
+        drag_events = actions('drag', width=1920, height=1080)
         result={'schema':1,'uid':1001,'method':VERSION,'spec':desktop.SPEC,'phase':'motion','status':'passed','failures':[],
                 'uinput_cleanup':'passed','family_complete':False,'actions':[{
-                    'id':'window-drag','kind':'drag','captures':rows,'injections':actions('drag'),
-                    'metrics':action_metrics(rows,actions('drag'),'drag')}]}
+                    'id':'window-drag','kind':'drag','captures':rows,'injections':drag_events,
+                    'metrics':action_metrics(rows,drag_events,'drag')}]}
         atomic_json(directory/f'{target}-desktop.json',result)
         atomic_json(directory/'block-workload.json',dict(request,status='passed'))
         return 0
@@ -374,6 +489,22 @@ class ObservationCampaign(unittest.TestCase):
         manifest=read_json(output/'manifest.json')
         self.rehash_desktop_evidence(output, manifest, name)
         with self.assertRaisesRegex(BenchError,'[Mm]etrics differ'):
+            read_export(output)
+
+    def test_export_rejects_tampered_observation_families(self):
+        from vela_bench.archive import read_json
+        from vela_bench.campaign import latest, export_campaign, read_export
+        from vela_bench.discovery import file_hash
+        self.assertEqual(self.run_campaign(), 0)
+        data = latest(self.layout)
+        output = export_campaign(self.layout.path('exports'), data, self.layout)
+        summary = read_json(output / 'summary.json')
+        summary['families']['motion'] = 'observation-incomplete'
+        atomic_json(output / 'summary.json', summary)
+        manifest = read_json(output / 'manifest.json')
+        manifest['files']['summary.json'] = file_hash(output / 'summary.json')
+        atomic_json(output / 'manifest.json', manifest)
+        with self.assertRaisesRegex(BenchError, 'summary changed'):
             read_export(output)
 
     def test_v2_export_binds_method_and_uid_to_hashed_plan(self):

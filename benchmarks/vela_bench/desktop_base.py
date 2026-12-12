@@ -20,6 +20,10 @@ from .pixels import image_hash
 VERSION = 'p3-desktop-observation-v1'
 PHASES = ('responsiveness', 'motion')
 SCENE, LAUNCHED = 0x715000, 0x715001
+MAX_PNG_BYTES = 12 * 1024 * 1024
+# 12 MiB PNG encodes to 16 MiB base64; leave headroom for tiles, markers,
+# rectangles, timestamps and JSON framing.
+MAX_CAPTURE_RECORD_BYTES = ((MAX_PNG_BYTES + 2) // 3) * 4 + 256 * 1024
 # Relative to the marker's top-left, not the window: the pointer must remain
 # below the identity bits even when the capture contains a software cursor.
 DRAG_GRIP = (220, 80)
@@ -63,7 +67,22 @@ def marker(row, identity=SCENE):
     return found[0]
 
 
-def validate_frames(rows, target, profile, directory, stem, *, partial=False, offset=0, previous_end=-1):
+def drag_path(origin, width, height):
+    x0, y0 = origin['x'] - 16, origin['y'] - 16
+    room, dx, dy = max(((x0, -1, 0), (width - x0 - 640, 1, 0),
+                        (y0, 0, -1), (height - y0 - 360, 0, 1)))
+    distance = min(162, room - 2)
+    if distance < 80:
+        raise BenchError('Output has insufficient room for the fixed window-drag observation')
+    dx *= distance
+    dy *= distance
+    px, py = origin['x'] + DRAG_GRIP[0], origin['y'] + DRAG_GRIP[1]
+    return [f'point {round((px + dx * step / 9) * 65535 / (width - 1))} '
+            f'{round((py + dy * step / 9) * 65535 / (height - 1))}' for step in range(10)]
+
+
+def validate_frames(rows, target, profile, directory, stem, *, partial=False, offset=0, previous_end=-1,
+                    allow_inline_png=False):
     if (not partial and len(rows) != 12) or not 1 <= len(rows) <= 12:
         raise BenchError('Incomplete desktop capture sequence')
     backend = 'ext-image-copy-capture-v1' if target == 'vela' else 'kwin-screenshot2-v1'
@@ -93,11 +112,13 @@ def validate_frames(rows, target, profile, directory, stem, *, partial=False, of
                 raise BenchError('Invalid desktop scene marker')
         name = f'{target}-desktop-{stem}-{index:02d}.png'
         if 'png_base64' in row:
+            if not allow_inline_png:
+                raise BenchError('Unexpected inline PNG in audited desktop capture')
             try:
                 png = base64.b64decode(row.pop('png_base64'), validate=True)
             except (ValueError, TypeError) as exc:
                 raise BenchError('Invalid desktop PNG encoding') from exc
-            if not 24 <= len(png) <= 12 * 1024 * 1024 or png[:8] != b'\x89PNG\r\n\x1a\n' or struct.unpack('!II',png[16:24]) != (row['width'],row['height']):
+            if not 24 <= len(png) <= MAX_PNG_BYTES or png[:8] != b'\x89PNG\r\n\x1a\n' or struct.unpack('!II',png[16:24]) != (row['width'],row['height']):
                 raise BenchError('Desktop PNG geometry differs from capture')
             (directory / name).write_bytes(png)
             row.update(image_file=name, image_sha256=hashlib.sha256(png).hexdigest())
@@ -122,6 +143,10 @@ def action_metrics(rows, actions, kind):
                 or any(not isinstance(c,str) or not re.fullmatch(r'point [0-9]{1,5} [0-9]{1,5}',c)
                        or any(int(v)>65535 for v in c.split()[1:]) for c in [commands[0],*commands[2:-1]])):
             raise BenchError('Invalid fixed pointer drag sequence')
+        origin = marker(rows[1])
+        expected_path = drag_path(origin, rows[1]['width'], rows[1]['height'])
+        if commands != [expected_path[0], 'down', *expected_path[1:], 'up']:
+            raise BenchError('Base pointer drag trace differs from fixed physical path')
     if any(a['after_monotonic_ns']>b['before_monotonic_ns'] for a,b in zip(actions,actions[1:])):
         raise BenchError('Desktop injection ordering changed')
     injection = actions[0]
@@ -141,9 +166,10 @@ def action_metrics(rows, actions, kind):
                 or changed(post[-2]['tiles'],post[-1]['tiles']) > 8):
             raise BenchError('Launcher absent, ambiguous or not settled in captured output')
         # The capture before the first one showing the launcher did not show
-        # it yet when it was taken, no earlier than its begin.
+        # it yet when it was taken, no earlier than its begin; subtract the end
+        # of the injection interval for the lower bound and its start for upper.
         first=post.index(responsive[0])
-        lower=max(0,post[first-1]['begin_monotonic_ns']-injection['before_monotonic_ns'])/1e6 if first else 0
+        lower=max(0,post[first-1]['begin_monotonic_ns']-injection['after_monotonic_ns'])/1e6 if first else 0
         result.update(first_observed_response_upper_ms=(responsive[0]['end_monotonic_ns']-injection['before_monotonic_ns'])/1e6,
                       first_observed_response_lower_ms=lower, changed_tiles=changed(baseline,post[-1]['tiles']))
     elif kind == 'desktop-hide':
@@ -174,32 +200,39 @@ def run_observation(host, record, directory, target, layout, profile, phase, hea
     keyboard = scene = None
     sysfs = None
     scene_log = directory / f'{target}-desktop-scene.stderr'
+    active_injections = None
     def pulse(command):
         health()
         keyboard.stdin.write((command+'\n').encode())
         keyboard.stdin.flush()
         row = input_lines.next(time.monotonic()+5)
         row['command'] = command
+        if active_injections is not None:
+            active_injections.append(row)
         return row
     def capture(stem, kind, action):
+        nonlocal active_injections
         health()
         if progress:
             progress(stem)
         command = user_command(record,layout,'capture',['/usr/bin/python3','-I',str(layout.helper),'_capture',target,profile['primary']],runtime_seconds=60)
         process = None
         rows, injected = [], []
+        active_injections = injected
         with (directory/f'{target}-desktop-{stem}.stderr').open('wb') as errors:
             try:
                 process = host.spawn(command,errors)
-                lines = Lines(process, max_record_bytes=16*1024*1024)
+                lines = Lines(process, max_record_bytes=MAX_CAPTURE_RECORD_BYTES)
                 deadline = time.monotonic()+65
                 for i in range(12):
                     row=lines.next(deadline)
                     validate_frames([row],target,profile,directory,stem,partial=True,offset=i,
-                                    previous_end=rows[-1]['end_monotonic_ns'] if rows else -1)
+                                    previous_end=rows[-1]['end_monotonic_ns'] if rows else -1,allow_inline_png=True)
                     rows.append(row)
                     if i >= 1:
-                        injected.extend(action(i,rows) or [])
+                        for receipt in action(i,rows) or []:
+                            if not any(existing is receipt for existing in injected):
+                                injected.append(receipt)
                 if process.wait(timeout=5):
                     raise BenchError('Desktop capture failed')
             except BaseException as exc:
@@ -211,6 +244,7 @@ def run_observation(host, record, directory, target, layout, profile, phase, hea
                 result['actions'].append({'id':stem,'kind':kind,'injections':injected,'captures':rows,'error':str(exc)})
                 raise
             finally:
+                active_injections = None
                 stop_process(process)
                 stop_instrument(host,record,layout,'capture')
         validate_frames(rows,target,profile,directory,stem)
@@ -273,39 +307,29 @@ def run_observation(host, record, directory, target, layout, profile, phase, hea
                 capture('desktop-restore','desktop-restore',one('desktop'))
             else:
                 def drag(i, rows):
-                    nonlocal initial
+                    nonlocal path
                     events=[]
                     if i==1:
-                        initial=marker(rows[-1])
-                        # Select a direction with enough physical room for the
-                        # entire scene; small displays may need vertical motion.
-                        x0,y0=initial['x']-16,initial['y']-16
-                        room,dx,dy=max(((x0,-1,0),(profile['mode']['width']-x0-640,1,0),
-                                       (y0,0,-1),(profile['mode']['height']-y0-360,0,1)))
-                        distance=min(162,room-2)
-                        if distance<80:
-                            raise BenchError('Output has insufficient room for the fixed window-drag observation')
-                        initial=dict(initial,dx=dx*distance,dy=dy*distance)
-                        x,y=initial['x']+DRAG_GRIP[0],initial['y']+DRAG_GRIP[1]
-                        events.append(pulse(f"point {round(x*65535/(profile['mode']['width']-1))} {round(y*65535/(profile['mode']['height']-1))}"))
+                        origin=marker(rows[-1])
+                        path=drag_path(origin,profile['mode']['width'],profile['mode']['height'])
+                        events.append(pulse(path[0]))
                         time.sleep(.1)
                         events.append(pulse('down'))
                         moved=scene_lines.next(time.monotonic()+5)
                         if moved != {'event':'move-request','accepted':True}:
                             raise BenchError('Scene move request was not accepted')
                     elif i<11:
-                        x=initial['x']+DRAG_GRIP[0]+initial['dx']*(i-1)/9
-                        y=initial['y']+DRAG_GRIP[1]+initial['dy']*(i-1)/9
-                        events.append(pulse(f"point {round(x*65535/(profile['mode']['width']-1))} {round(y*65535/(profile['mode']['height']-1))}"))
+                        events.append(pulse(path[i-1]))
                     elif i==11:
                         events.append(pulse('up'))
                     return events
-                initial=None
+                path=None
                 capture('window-drag','drag',drag)
         result['status']='passed'
     except (BenchError,OSError,ValueError,TimeoutError,subprocess.TimeoutExpired) as exc:
         result['failures'].append(str(exc))
     finally:
+        cleanup_errors = []
         if keyboard and keyboard.poll() is None:
             try:
                 keyboard.stdin.write(b'quit\n')
@@ -315,15 +339,20 @@ def run_observation(host, record, directory, target, layout, profile, phase, hea
                 pass
         stop_process(keyboard)
         stop_process(scene)
-        stop_instrument(host,record,layout,'scene')
+        try:
+            stop_instrument(host,record,layout,'scene')
+        except (BenchError,OSError,ValueError,TimeoutError,subprocess.TimeoutExpired) as exc:
+            cleanup_errors.append('Scene cleanup: '+str(exc))
         if sysfs:
             deadline=time.monotonic()+2
             while Path(sysfs).exists() and time.monotonic()<deadline:
                 time.sleep(.05)
             result['uinput_cleanup']='failed' if Path(sysfs).exists() else 'passed'
         if result['uinput_cleanup']!='passed':
+            cleanup_errors.append('Desktop input device cleanup not verified')
+        if cleanup_errors:
             result['status']='failed'
-            result['failures'].append('Desktop input device cleanup not verified')
+            result['failures'].extend(cleanup_errors)
         atomic_json(directory/f'{target}-desktop.json',result)
     return result
 

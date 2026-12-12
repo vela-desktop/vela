@@ -62,14 +62,14 @@ class BenchmarkPresentationProbe(unittest.TestCase):
             self.addCleanup(stop_process,process)
             lines=Lines(process)
             self.assertEqual(lines.next(time.monotonic()+5)['event'],'scene-ready')
-            def capture(name, *, cursor=False):
+            def capture(name, *, cursor=False, identity=SCENE):
                 image=str(Path(tmp)/name)
                 session.screenshot(image,cursor=cursor)
                 done=subprocess.run([tool('vela-bench-desktop'),'--analyze',image],env=env,
                                     capture_output=True,text=True,timeout=5)
                 self.assertEqual(done.returncode,0,done.stderr)
                 data=json.loads(done.stdout)
-                return data, next(m for m in data['markers'] if m['frame']==SCENE)
+                return data, next(m for m in data['markers'] if m['frame']==identity)
             deadline=time.monotonic()+5
             previous=None
             while True:
@@ -121,6 +121,16 @@ class BenchmarkPresentationProbe(unittest.TestCase):
                                    capture_output=True,text=True,timeout=5)
             self.assertEqual(receipt.returncode,0,receipt.stderr)
             self.assertEqual(json.loads(receipt.stdout)['marker'],LAUNCHED)
+            deadline=time.monotonic()+5
+            while True:
+                try:
+                    _, launched_marker = capture('launched.png', identity=LAUNCHED)
+                except StopIteration:
+                    launched_marker = None
+                if launched_marker is not None:
+                    break
+                self.assertLess(time.monotonic(), deadline, 'Launched window marker did not render')
+                time.sleep(.1)
 
     def test_p2_full_input_controller_drains_105_native_actions(self):
         # Exercise the production pipe controller with a debug-input fixture.

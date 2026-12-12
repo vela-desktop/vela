@@ -420,9 +420,18 @@ def inspect_campaign(directory):
                       measurement_scope="coarse-desktop-observation", observations=[
                           {"id": row["id"], "target": row["target"], "phase": row["phase"],
                            "result": row["audit"]["desktop_observation"]} for row in valid],
-                      families={name: ("partial-desktop-observation" if any(b.get("phase") == name for b in valid)
-                                else "observation-incomplete") if name in plan["execution"]["phases"] else "not-selected" for name in MEASUREMENTS})
+                      families=observation_families(plan, valid))
     return result
+
+
+def observation_families(plan, completed):
+    selected = set(plan["execution"]["phases"])
+    observed = {block["phase"] for block in completed}
+    return {
+        name: ("partial-desktop-observation" if name in observed else "observation-incomplete")
+        if name in selected else "not-selected"
+        for name in MEASUREMENTS
+    }
 
 
 def measurement_families(plan, completed):
@@ -1378,6 +1387,9 @@ def _read_export(directory):
             raise BenchError("Exported measurement aggregation or coverage changed")
     if data.get("execution_mode") == "observe":
         from .desktop import audit_observation
+        if "campaign-plan.json" not in manifest["files"]:
+            raise BenchError("Exported desktop has no hashed immutable plan")
+        immutable_plan = read_json(directory / "campaign-plan.json")
         valid = [block for block in data["blocks"] if block.get("status") == "complete"]
         observations = []
         for block in valid:
@@ -1385,13 +1397,13 @@ def _read_export(directory):
                       audit_observation(directory / block_identity(block["id"]), block["target"], block["profile"], block["phase"]))
             if actual.get("method") != block.get("workload") or actual.get("spec") != block.get("measurement_spec"):
                 raise BenchError("Exported desktop method differs from planned block")
-            if "campaign-plan.json" not in manifest["files"]:
-                raise BenchError("Exported desktop has no hashed immutable plan")
-            if actual.get("uid") != read_json(directory / "campaign-plan.json")["context"]["uid"]:
+            if actual.get("uid") != immutable_plan["context"]["uid"]:
                 raise BenchError("Exported desktop UID differs from planned benchmark account")
             if actual != block.get("audit", {}).get("desktop_observation"):
                 raise BenchError("Exported desktop audit differs from captured evidence")
             observations.append({"id": block["id"], "target": block["target"], "phase": block["phase"], "result": actual})
-        if data.get("observations") != observations or data.get("measurement_blocks_executed") != len(valid):
+        if (data.get("observations") != observations
+                or data.get("measurement_blocks_executed") != len(valid)
+                or data.get("families") != observation_families(immutable_plan, valid)):
             raise BenchError("Exported desktop observation summary changed")
     return data

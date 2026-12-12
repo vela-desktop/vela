@@ -149,9 +149,15 @@ class DesktopV2(unittest.TestCase):
             row['tiles'][20:40]=[0x808080]*20  # still moving in 5 and 6
         result=desktop.visual_timing(rows,receipts)
         # Capture 4 (begin 400 ms) did not show it yet; capture 5 (end 510 ms) did.
-        self.assertEqual((result['first_observed_response_lower_ms'],result['first_observed_response_upper_ms']),(290,400))
+        # Injection interval is [110, 111] ms: lower subtracts after (111), upper subtracts before (110).
+        self.assertEqual((result['first_observed_response_lower_ms'],result['first_observed_response_upper_ms']),(289,400))
         # Capture 6 (begin 600 ms) was not settled yet; capture 7 (end 710 ms) was.
-        self.assertEqual((result['first_observed_stable_state_lower_ms'],result['first_observed_stable_state_upper_ms']),(490,600))
+        self.assertEqual((result['first_observed_stable_state_lower_ms'],result['first_observed_stable_state_upper_ms']),(489,600))
+        # Zero-width receipt preserves the same bounds.
+        zero_receipts=[dict(receipts[0],after_monotonic_ns=110_000_000)]
+        zero_result=desktop.visual_timing(rows,zero_receipts)
+        self.assertEqual((zero_result['first_observed_response_lower_ms'],zero_result['first_observed_response_upper_ms']),(290,400))
+        self.assertEqual((zero_result['first_observed_stable_state_lower_ms'],zero_result['first_observed_stable_state_upper_ms']),(490,600))
         # Shown already in the first capture after the stimulus: nothing bounds it from below but the stimulus.
         for row in rows[2:5]:
             row['tiles'][:20]=[0xffffff]*20
@@ -192,6 +198,14 @@ class DesktopV2(unittest.TestCase):
                  'peer':[ready,source(1,1,identity=desktop.PEER),source(2,520_000_000,active=False,identity=desktop.PEER)]}
         with patch.object(desktop,'validate_frames',side_effect=lambda rows,*a:rows):
             desktop.metrics(a,Path('/unused'),'vela',PROFILE,streams,UID,check_pixels=False)
+            # If captures 2..5 stay unchanged and only capture 6+ changes after Alt is released, reject.
+            delayed = copy.deepcopy(a)
+            for row in delayed['captures'][2:6]:
+                row['tiles'] = [0] * 576
+            for row in delayed['captures'][6:]:
+                row['tiles'][:20] = [0xffffff] * 20
+            with self.assertRaisesRegex(BenchError, 'while Alt was held'):
+                desktop.metrics(delayed, Path('/unused'), 'vela', PROFILE, streams, UID, check_pixels=False)
             streams['peer'][-1]['active']=True
             with self.assertRaisesRegex(BenchError,'focus'):
                 desktop.metrics(a,Path('/unused'),'vela',PROFILE,streams,UID,check_pixels=False)
@@ -253,6 +267,93 @@ class DesktopV2(unittest.TestCase):
             rgb[at:at+3]=bytes((0,208,32))
             path.write_bytes(png_bytes(width,height,rgb))
             self.assertEqual(len(evidence(path)['markers']),1)
+
+    def test_capture_retains_earlier_receipt_when_second_pulse_fails(self):
+        import io
+        import subprocess
+        import sys
+        from types import SimpleNamespace
+        from vela_bench.host import Layout
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            c = desktop.Controller.__new__(desktop.Controller)
+            c.record = {'uid': UID, 'gid': UID}
+            c.directory = directory
+            c.target = 'vela'
+            c.layout = Layout(directory)
+            c.profile = dict(PROFILE, primary='HEADLESS-1')
+            c.health = lambda: None
+            c.progress = None
+            c.result = {'actions': [], 'failures': []}
+            c.processes = {}
+            c.lines = {}
+            c.streams = {}
+            c.keyboard = SimpleNamespace(stdin=io.BytesIO())
+            c._active_injections = None
+            c.errors = io.BytesIO()
+            pulses = iter([
+                {'event': 'injected', 'action_id': 1, 'before_monotonic_ns': 250, 'after_monotonic_ns': 251},
+                BenchError('Instrument output deadline'),
+            ])
+            def next_input(deadline):
+                item = next(pulses)
+                if isinstance(item, BaseException):
+                    raise item
+                return item
+            c.input_lines = SimpleNamespace(next=next_input)
+            cap_script = '''import json
+for i in range(12):
+    print(json.dumps({"event":"capture","index":i,"backend":"ext-image-copy-capture-v1","width":1280,"height":720,
+                      "begin_monotonic_ns":100+i*100,"end_monotonic_ns":110+i*100,"tiles":[0]*576,"markers":[],
+                      "rectangles":{"7426048":[80,80,640,360]}}), flush=True)
+'''
+            c.host = SimpleNamespace(
+                spawn=lambda cmd, err: subprocess.Popen([sys.executable, '-c', cap_script],
+                                                        stdout=subprocess.PIPE, stderr=err, bufsize=0),
+                run=lambda *a, **k: SimpleNamespace(returncode=0, stdout='inactive\n', stderr=''),
+            )
+            with patch.object(desktop, 'validate_frames', side_effect=lambda rows, *a, **k: rows):
+                with self.assertRaisesRegex(BenchError, 'deadline'):
+                    c.pointer('window-drag', 'drag')
+            self.assertEqual(len(c.result['actions']), 1)
+            self.assertEqual(len(c.result['actions'][0]['injections']), 1)
+            self.assertTrue(c.result['actions'][0]['injections'][0]['command'].startswith('point '))
+
+    def test_loaded_preserves_producer_jsonl_when_unit_cleanup_fails(self):
+        import json
+        import subprocess
+        import sys
+        from types import SimpleNamespace
+        from vela_bench.host import HostOperationError, Layout
+        producer_script = '''import json,sys
+print(json.dumps({"event":"producer-presented","frame":1}), flush=True)
+sys.stdin.read()
+print(json.dumps({"event":"producer-summary","frames":1}), flush=True)
+'''
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            c = desktop.Controller.__new__(desktop.Controller)
+            c.record = {'uid': UID, 'gid': UID}
+            c.directory = directory
+            c.target = 'vela'
+            c.layout = Layout(directory)
+            c.profile = PROFILE
+            c.result = {'actions': [], 'loads': {}, 'failures': []}
+            c.start = lambda *a, **k: None
+            c.host = SimpleNamespace(
+                spawn=lambda cmd, err: subprocess.Popen([sys.executable, '-c', producer_script],
+                                                        stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                                        stderr=err, bufsize=0),
+            )
+            with patch.object(desktop, 'ui_actions', side_effect=BenchError('ui failed')), \
+                    patch.object(desktop, 'stop_instrument', side_effect=HostOperationError(['systemctl'], 1, '', 'timeout')):
+                with self.assertRaisesRegex(BenchError, 'ui failed'):
+                    desktop.loaded(c, 'explicit')
+            jsonl = directory / 'vela-desktop-load-explicit.jsonl'
+            self.assertTrue(jsonl.is_file())
+            rows = [json.loads(line) for line in jsonl.read_text().splitlines()]
+            self.assertEqual(rows[0]['event'], 'producer-presented')
+            self.assertTrue(any('Producer cleanup:' in f for f in c.result['failures']), c.result['failures'])
 
     def test_compact_marker_keeps_all_32_identity_bits_in_a_half_width_scene(self):
         width,height=512,360
@@ -354,6 +455,15 @@ class WorkspaceFixture(unittest.TestCase):
             original(operation) if operation != 'remove' else (_ for _ in ()).throw(BenchError('removal failed'))))(fake.workspace)
         with self.assertRaisesRegex(BenchError, 'Workspace cleanup: removal failed'):
             self.run_actions(fake)
+
+    def test_a_failed_switch_on_two_workspaces_reports_unrestored_cleanup(self):
+        fake = FakeWorkspaces(count=2, fail='workspace-back')
+        fake.pulse = lambda command: fake.calls.append(command)  # shortcut does not move back to index 0
+        result = {'failures': []}
+        with patch('vela_bench.desktop.time.sleep'), self.assertRaisesRegex(BenchError, 'workspace-back failed'):
+            desktop.workspace_actions(fake, 'vela', result)
+        self.assertNotIn('workspace_restored', result)
+        self.assertTrue(any('Workspace cleanup:' in f for f in result['failures']), result['failures'])
 
     def test_a_desktop_not_on_workspace_one_is_refused_untouched(self):
         fake = FakeWorkspaces(count=2)
