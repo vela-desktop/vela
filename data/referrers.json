@@ -1,34 +1,34 @@
 {
-  "collected_at": "2026-12-11T19:31:21+00:00",
+  "collected_at": "2026-12-12T18:09:51+00:00",
   "coverage": "top_10_only",
   "items": [
     {
-      "count": 40,
+      "count": 44,
       "referrer": "velade.org",
-      "uniques": 28
-    },
-    {
-      "count": 35,
-      "referrer": "Google",
-      "uniques": 32
-    },
-    {
-      "count": 35,
-      "referrer": "reddit.com",
       "uniques": 29
     },
     {
-      "count": 34,
+      "count": 42,
       "referrer": "github.com",
       "uniques": 19
     },
     {
-      "count": 16,
-      "referrer": "com.reddit.frontpage",
-      "uniques": 13
+      "count": 34,
+      "referrer": "reddit.com",
+      "uniques": 28
     },
     {
-      "count": 9,
+      "count": 33,
+      "referrer": "Google",
+      "uniques": 30
+    },
+    {
+      "count": 17,
+      "referrer": "com.reddit.frontpage",
+      "uniques": 14
+    },
+    {
+      "count": 10,
       "referrer": "DuckDuckGo",
       "uniques": 3
     },
@@ -43,14 +43,14 @@
       "uniques": 5
     },
     {
-      "count": 4,
+      "count": 3,
       "referrer": "news.ycombinator.com",
-      "uniques": 4
+      "uniques": 3
     },
     {
-      "count": 3,
+      "count": 2,
       "referrer": "Bing",
-      "uniques": 3
+      "uniques": 2
     }
   ],
   "schema_version": 1,

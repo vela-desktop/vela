@@ -1,0 +1,120 @@
+{
+  "collected_at": "2026-12-12T18:09:51+00:00",
+  "coverage": "top_10_only",
+  "popular_paths": [
+    {
+      "count": 371,
+      "path": "/vela-desktop/vela",
+      "title": "Overview",
+      "uniques": 184
+    },
+    {
+      "count": 51,
+      "path": "/vela-desktop/vela/pulls",
+      "title": "/pulls",
+      "uniques": 12
+    },
+    {
+      "count": 41,
+      "path": "/vela-desktop/vela/issues",
+      "title": "/issues",
+      "uniques": 12
+    },
+    {
+      "count": 23,
+      "path": "/vela-desktop/vela/commits/main",
+      "title": "/commits/main",
+      "uniques": 10
+    },
+    {
+      "count": 21,
+      "path": "/vela-desktop/vela/blob/main/docs/screenshots/files.webp",
+      "title": "/blob/main/docs/screenshots/files.webp",
+      "uniques": 20
+    },
+    {
+      "count": 13,
+      "path": "/vela-desktop/vela/releases/tag/v0.2.0",
+      "title": "/releases/tag/v0.2.0",
+      "uniques": 9
+    },
+    {
+      "count": 11,
+      "path": "/vela-desktop/vela/graphs/contributors",
+      "title": "/graphs/contributors",
+      "uniques": 7
+    },
+    {
+      "count": 9,
+      "path": "/vela-desktop/vela/releases",
+      "title": "/releases",
+      "uniques": 8
+    },
+    {
+      "count": 8,
+      "path": "/vela-desktop/vela/commits",
+      "title": "/commits",
+      "uniques": 4
+    },
+    {
+      "count": 7,
+      "path": "/vela-desktop/vela/issues/357",
+      "title": "/issues/357",
+      "uniques": 4
+    }
+  ],
+  "referrers": [
+    {
+      "count": 44,
+      "referrer": "velade.org",
+      "uniques": 29
+    },
+    {
+      "count": 42,
+      "referrer": "github.com",
+      "uniques": 19
+    },
+    {
+      "count": 34,
+      "referrer": "reddit.com",
+      "uniques": 28
+    },
+    {
+      "count": 33,
+      "referrer": "Google",
+      "uniques": 30
+    },
+    {
+      "count": 17,
+      "referrer": "com.reddit.frontpage",
+      "uniques": 14
+    },
+    {
+      "count": 10,
+      "referrer": "DuckDuckGo",
+      "uniques": 3
+    },
+    {
+      "count": 7,
+      "referrer": "search.brave.com",
+      "uniques": 6
+    },
+    {
+      "count": 5,
+      "referrer": "yandex.ru",
+      "uniques": 5
+    },
+    {
+      "count": 3,
+      "referrer": "news.ycombinator.com",
+      "uniques": 3
+    },
+    {
+      "count": 2,
+      "referrer": "Bing",
+      "uniques": 2
+    }
+  ],
+  "schema_version": 1,
+  "window": "rolling_14_days"
+}
