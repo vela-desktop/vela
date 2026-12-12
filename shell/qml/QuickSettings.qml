@@ -9,14 +9,15 @@ import Vela.Controls
 
 // Quick settings (Win+A, or a click on the taskbar's system icons), like
 // Windows 11: tiles to turn on and off (Wi-Fi, Bluetooth, airplane mode, power
-// saving, night light...), brightness and volume, battery and Settings at the
-// bottom. An acrylic panel at the bottom right. Some tiles have a page of
-// their own: the Wi-Fi arrow lists the networks to choose one, the
-// Bluetooth arrow the paired devices to connect or disconnect, Accessibility
-// turns on the magnifier, color filters and sticky keys; the arrow next to
-// the volume opens the sound page (outputs and the mixer, Win+Ctrl+V). The
-// brightness is the display the panel opens on (docs/brightness.md §8); with
-// more displays that have one, its arrow opens a slider for each.
+// saving, night light, dark mode...), brightness and volume, battery and
+// Settings at the bottom. An acrylic panel at the bottom right. Some tiles
+// have a page of their own: the Wi-Fi arrow lists the networks to choose one,
+// the Bluetooth arrow the paired devices to connect or disconnect, the power
+// mode arrow the profiles to choose one, Accessibility turns on the
+// magnifier, color filters and sticky keys; the arrow next to the volume
+// opens the sound page (outputs and the mixer, Win+Ctrl+V). The brightness
+// is the display the panel opens on (docs/brightness.md §8); with more
+// displays that have one, its arrow opens a slider for each.
 Window {
     id: root
     visible: false
@@ -33,9 +34,15 @@ Window {
     height: room + d.roomHeight + 12
     color: "transparent"
 
-    // "" the quick settings; "wifi", "bluetooth", "sound", "brightness" and
-    // "accessibility" their pages.
+    // "" the quick settings; "wifi", "bluetooth", "sound", "brightness",
+    // "power" and "accessibility" their pages.
     property string page: ""
+
+    // The power profiles as Settings' Power page names them
+    // (power-profiles-daemon's, in its order).
+    readonly property var profileNames: ({ "power-saver": qsTr("Energy saver"), "balanced": qsTr("Balanced"), "performance": qsTr("Best performance") })
+    readonly property var profileIcons: ({ "power-saver": "battery-profile-powersave", "balanced": "battery-profile-balanced", "performance": "battery-profile-performance" })
+    readonly property var powerProfiles: ["power-saver", "balanced", "performance"].filter(p => Status.powerProfiles.indexOf(p) >= 0)
 
     // The brightness of the display the panel is on, and of every display
     // that has one; read live while the panel is open (§5.5).
@@ -176,7 +183,8 @@ Window {
     readonly property real targetHeight: page === "" ? content.height + content.y + 8 + footer.height
         : (page === "wifi" ? wifiPage.finalHeight : page === "bluetooth" ? bluetoothPage.finalHeight
            : page === "sound" ? soundPage.height
-           : page === "brightness" ? brightnessPage.height : accessPage.height) + 32
+           : page === "brightness" ? brightnessPage.height
+           : page === "power" ? powerPage.height : accessPage.height) + 32
     onTargetHeightChanged: d.fit()
 
     QtObject {
@@ -607,12 +615,17 @@ Window {
                             checked: Status.airplane
                             onToggled: Status.setAirplaneMode(!Status.airplane)
                         }
+                        // The profile in use, and the arrow to choose one
+                        // (Status.setPowerSaver still toggles between energy
+                        // saver and balanced, as the whole tile did).
                         Tile {
                             visible: Status.powerSaverAvailable
-                            icon: "battery-profile-powersave"
-                            label: qsTr("Energy saver")
+                            icon: root.profileIcons[Status.powerProfile] ?? "battery-profile-powersave"
+                            label: root.profileNames[Status.powerProfile] ?? qsTr("Energy saver")
                             checked: Status.powerSaver
+                            split: root.powerProfiles.length > 1
                             onToggled: Status.setPowerSaver(!Status.powerSaver)
+                            onDetails: root.showPage("power")
                             onContextMenu: root.openSettings("power")
                         }
                         Tile {
@@ -621,6 +634,17 @@ Window {
                             checked: Access.nightLight
                             onToggled: Access.nightLight = !Access.nightLight
                             onContextMenu: root.openSettings("night-light-settings")
+                        }
+                        // Vela's light or dark mode, as Settings' "Choose
+                        // your mode": the shell's and the apps' together
+                        // (Config.setThemes).
+                        Tile {
+                            objectName: "darkModeTile"
+                            icon: "weather-clear-night"
+                            label: qsTr("Dark mode")
+                            checked: Config.appTheme === "dark"
+                            onToggled: Config.setThemes(Config.appTheme === "dark" ? "light" : "dark")
+                            onContextMenu: root.openSettings("colors-settings")
                         }
                         Tile {
                             icon: "preferences-desktop-accessibility"
@@ -1136,6 +1160,67 @@ Window {
                     Link {
                         text: qsTr("More display settings")
                         target: "display"
+                    }
+                }
+
+                // ------------------------------------------------------- power --
+                // The power profiles (power-profiles-daemon), as Settings'
+                // Power page offers them; the chosen one's line is accented,
+                // like the default output on the sound page.
+                Column {
+                    id: powerPage
+                    visible: root.page === "power"
+                    x: 16
+                    y: 16
+                    width: parent.width - 32
+                    spacing: 4
+
+                    PageHeader { title: qsTr("Power mode") }
+                    Item { width: 1; height: 4 }
+                    Repeater {
+                        model: root.powerProfiles
+                        delegate: ListItem {
+                            id: profile
+                            outerRadius: Styles.quickSettings.radius // 16 inside the panel
+                            outerGap: 16
+                            required property var modelData
+                            width: powerPage.width
+                            height: 48
+                            text: root.profileNames[profile.modelData] ?? profile.modelData
+                            highlighted: Status.powerProfile === profile.modelData
+                            onClicked: Status.powerProfile = profile.modelData
+                            // The chosen one: the accent line on the left,
+                            // like the default output on the sound page.
+                            Rectangle {
+                                visible: profile.highlighted
+                                x: 0
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: 3
+                                height: 16
+                                radius: 1.5
+                                color: Theme.accent
+                            }
+                            Icon {
+                                x: 12
+                                anchors.verticalCenter: parent.verticalCenter
+                                name: root.profileIcons[profile.modelData] ?? "battery-profile-powersave"
+                                size: 18
+                            }
+                            Text {
+                                x: 44
+                                anchors.verticalCenter: parent.verticalCenter
+                                width: parent.width - 56
+                                text: root.profileNames[profile.modelData] ?? profile.modelData
+                                color: Theme.text
+                                font.pixelSize: Theme.fontBody
+                                elide: Text.ElideRight
+                            }
+                        }
+                    }
+                    Item { width: 1; height: 8 }
+                    Link {
+                        text: qsTr("More power settings")
+                        target: "power"
                     }
                 }
 

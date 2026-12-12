@@ -8,6 +8,7 @@
 #include "batterysettings.h"
 #include "clockformat.h"
 #include "defaults.h"
+#include "processlaunch.h"
 #include "starticon.h"
 #include "startletters.h"
 #include "startshortcuts.h"
@@ -15,6 +16,7 @@
 #include <QDir>
 #include <QFileInfo>
 #include <QSettings>
+#include <QStandardPaths>
 
 Config::Config(QObject* parent)
     : QObject(parent)
@@ -146,6 +148,41 @@ bool Config::setStartHidden(const QString& desktopId, bool hidden)
     // At once: the app leaves Start while it is open.
     m_startHidden = list;
     emit startHiddenChanged();
+    return true;
+}
+
+bool Config::setThemes(const QString& theme)
+{
+    if (theme != QLatin1String("light") && theme != QLatin1String("dark")) {
+        return false;
+    }
+    if (theme == m_shellTheme && theme == m_appTheme) {
+        return true;
+    }
+    QSettings settings;
+    settings.setValue(QStringLiteral("appearance/shellTheme"), theme);
+    settings.setValue(QStringLiteral("appearance/appTheme"), theme);
+    settings.sync();
+    if (settings.status() != QSettings::NoError) {
+        return false;
+    }
+    // At once, not after the file watcher's debounce: the shell and Vela's
+    // apps change as the quick settings' tile is clicked (Settings follows
+    // the file too).
+    m_shellTheme = theme;
+    m_appTheme = theme;
+    emit themeChanged();
+    // The rest of the desktop, as Settings' "Choose your mode": the portal
+    // and whoever follows org.freedesktop.appearance (GTK's color scheme),
+    // and KDE's and Qt apps' Breeze color scheme.
+    const bool light = theme == QLatin1String("light");
+    vela::process::startDetached(QStringLiteral("gsettings"),
+        { QStringLiteral("set"), QStringLiteral("org.gnome.desktop.interface"), QStringLiteral("color-scheme"),
+            light ? QStringLiteral("prefer-light") : QStringLiteral("prefer-dark") });
+    if (!QStandardPaths::findExecutable(QStringLiteral("plasma-apply-colorscheme")).isEmpty()) {
+        vela::process::startDetached(QStringLiteral("plasma-apply-colorscheme"),
+            { light ? QStringLiteral("BreezeLight") : QStringLiteral("BreezeDark") });
+    }
     return true;
 }
 
