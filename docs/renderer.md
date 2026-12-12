@@ -730,7 +730,14 @@ latest point a retired import waits for, so the compositor wakes once when the
 GPU is done instead of polling. A 1 ms one-shot timer handles devices without
 sync-file support (where drawings already make the CPU wait), a fence signaling
 slightly before the timeline counter catches up, and fallback polling if watch
-registration or export fails.
+registration or export fails. It is created on first use: if that fails, the
+watch still works, and without one the renderer waits for the GPU at once. It
+also polls while a retirement fence is pending, so that the semaphore of a
+failed export is freed on an idle desktop too. Such a semaphore is never reused
+and is destroyed only after a fence proves its whole batch done (the timeline
+point of the same batch does not: the two signals are not ordered). At
+shutdown, if the idle wait fails without device loss, nothing the GPU may still
+use is destroyed: process exit reclaims it, as after any terminal failure.
 
 Measured (headless at 60 Hz, `tools/vela-slowgpu`: an app whose GPU work, on a
 compute queue so as not to compete for the graphics one, ends ~150 ms after the

@@ -26,6 +26,12 @@
 #include "alloc_count.h"
 #include "vulkan_stubs.h"
 
+// upload_test.c counts destructions; nothing here looks at them.
+VKAPI_ATTR void VKAPI_CALL vkDestroySemaphore(
+    VkDevice device, VkSemaphore semaphore, const VkAllocationCallbacks *allocator)
+{
+}
+
 #define WARM_FRAMES 4
 #define FRAMES 240
 

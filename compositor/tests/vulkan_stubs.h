@@ -76,10 +76,6 @@ VKAPI_ATTR void VKAPI_CALL vkDestroyPipeline(
     VkDevice device, VkPipeline pipeline, const VkAllocationCallbacks *allocator)
 {
 }
-VKAPI_ATTR void VKAPI_CALL vkDestroySemaphore(
-    VkDevice device, VkSemaphore semaphore, const VkAllocationCallbacks *allocator)
-{
-}
 VKAPI_ATTR void VKAPI_CALL vkDestroyCommandPool(
     VkDevice device, VkCommandPool pool, const VkAllocationCallbacks *allocator)
 {
