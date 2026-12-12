@@ -81,6 +81,24 @@ def read_events(fd, count, deadline):
     return events
 
 
+def read_record(stream, what, deadline):
+    """One JSON line of the helper before `deadline`, never a blocking wait:
+    a helper that stays alive without finishing its record fails the test
+    here, not at the CI job's timeout."""
+    line = b''
+    while not line.endswith(b'\n'):
+        ready, _, _ = select.select([stream], [], [], max(0, deadline - time.monotonic()))
+        if not ready:
+            raise AssertionError(f'the helper did not complete its {what} record: {line!r}')
+        chunk = os.read(stream.fileno(), 4096)
+        if not chunk:
+            raise AssertionError(f'the helper exited before its {what} record: {line!r}')
+        line += chunk
+    if line.count(b'\n') != 1:
+        raise AssertionError(f'unexpected output after the {what} record: {line!r}')
+    return json.loads(line)
+
+
 def quiet(fd, seconds=.05):
     ready, _, _ = select.select([fd], [], [], seconds)
     assert not ready, 'unexpected extra kernel events'
@@ -96,11 +114,12 @@ def main(binary, require):
         skip('the helper only runs as root', require)
     if not os.path.exists('/dev/uinput'):
         skip('no /dev/uinput (modprobe uinput)', require)
-    helper = subprocess.Popen([binary, '--desktop'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True,
-                              bufsize=1)
+    # Unbuffered stdout: read_record reads the pipe itself, record by record
+    # (one at a time, the helper writes the next only after the next command).
+    helper = subprocess.Popen([binary, '--desktop'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0)
     fd = None
     try:
-        ready = json.loads(helper.stdout.readline())
+        ready = read_record(helper.stdout, 'ready', time.monotonic() + 5)
         assert ready['event'] == 'uinput-ready' and ready['method'] == 'linux-uinput-fixed-desktop-v1', ready
         sysfs = ready['sysfs']
         deadline = time.monotonic() + 5
@@ -129,8 +148,8 @@ def main(binary, require):
         quiet(fd)
 
         def send(line, expected):
-            helper.stdin.write(line + '\n')
-            receipt = json.loads(helper.stdout.readline())
+            helper.stdin.write((line + '\n').encode())
+            receipt = read_record(helper.stdout, f'{line!r} receipt', time.monotonic() + 2)
             assert receipt['event'] == 'injected', receipt
             events = read_events(fd, len(expected), time.monotonic() + 2)
             assert [event[1:] for event in events] == expected, (line, events)
@@ -159,11 +178,13 @@ def main(binary, require):
             assert time.monotonic() < deadline, 'uinput device left behind'
             time.sleep(.02)
     finally:
-        if fd is not None:
-            os.close(fd)
+        # The helper first, the grab after: events it is still writing must
+        # not reach this machine's session in between.
         if helper.poll() is None:
             helper.kill()
             helper.wait()
+        if fd is not None:
+            os.close(fd)
     print('Kernel uinput/evdev loopback: identity, capabilities, every desktop command, clocks and release passed.')
 
 

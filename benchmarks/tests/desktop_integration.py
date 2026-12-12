@@ -171,7 +171,11 @@ def plasma(phase):
              'XDG_STATE_HOME':str(layout.home/'.local/state'),'XDG_CACHE_HOME':str(layout.home/'.cache'),
              'QT_QPA_PLATFORM':'wayland','XDG_CURRENT_DESKTOP':'KDE','XDG_SESSION_TYPE':'wayland','KDE_FULL_SESSION':'true','QT_FORCE_STDERR_LOGGING':'1','QT_LOGGING_TO_CONSOLE':'1','DBUS_SYSTEM_BUS_ADDRESS':'unix:path='+str(base/'no-system-bus'),
              'VELA_BUILD':str(BUILD),'VELA_P3_DEFER_AUDIT':os.environ.get('VELA_P3_DEFER_AUDIT',''),
-             'VELA_KACTIVITYMANAGERD':os.environ.get('VELA_KACTIVITYMANAGERD','/usr/lib/kactivitymanagerd')}
+             'VELA_KACTIVITYMANAGERD':os.environ.get('VELA_KACTIVITYMANAGERD','/usr/lib/kactivitymanagerd'),
+             # The executables CMake found, a custom prefix included: PATH
+             # above is the system's only.
+             'VELA_PLASMASHELL':os.environ.get('VELA_PLASMASHELL','plasmashell'),
+             'VELA_KBUILDSYCOCA':os.environ.get('VELA_KBUILDSYCOCA','kbuildsycoca6')}
         if 'VELA_SELFTEST_SLICE' in os.environ:
             env['VELA_SELFTEST_SLICE']=os.environ['VELA_SELFTEST_SLICE']
         command=['dbus-run-session','--','kwin_wayland','--virtual','--width','1920','--height','1080',
@@ -205,9 +209,9 @@ def plasma_child(directory,phase):
         if phase!='motion':
             activities=subprocess.Popen([env['VELA_KACTIVITYMANAGERD']],env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
             time.sleep(1)
-            subprocess.run(['kbuildsycoca6','--noincremental'],env=env,check=True,timeout=30)
+            subprocess.run([env['VELA_KBUILDSYCOCA'],'--noincremental'],env=env,check=True,timeout=30)
             with (Path(directory)/'plasmashell.log').open('wb') as errors:
-                shell=subprocess.Popen(['plasmashell','--no-respawn'],env=env,stdout=errors,stderr=errors)
+                shell=subprocess.Popen([env['VELA_PLASMASHELL'],'--no-respawn'],env=env,stdout=errors,stderr=errors)
             time.sleep(5)
             if shell.poll() is not None:
                 raise RuntimeError('Private plasmashell exited: '+(Path(directory)/'plasmashell.log').read_text()[-3000:])

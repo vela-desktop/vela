@@ -370,6 +370,7 @@ class Controller:
         action={'id':name,'kind':kind,'captures':rows,'injections':injections}
         self.result['actions'].append(action)
         self._active_injections=injections
+        failed=False
         with (self.directory/f'{self.target}-desktop-{name}.stderr').open('wb') as errors:
             try:
                 process=self.host.spawn(command,errors)
@@ -396,13 +397,23 @@ class Controller:
                 action['metrics']=metrics(action,self.directory,self.target,self.profile,action['source_streams'],self.record['uid'],check_pixels=False)
                 return action
             except BaseException as exc:
+                failed=True
                 action['source_streams']={role:list(rows) for role,rows in self.streams.items()}
                 action['error']=str(exc)
                 raise
             finally:
                 self._active_injections=None
-                stop_process(process)
-                stop_instrument(self.host,self.record,self.layout,'capture')
+                # Recorded apart, never replacing the capture's own error.
+                cleanup=[]
+                for stop in (lambda:stop_process(process),lambda:stop_instrument(self.host,self.record,self.layout,'capture')):
+                    try:
+                        stop()
+                    except (BenchError,OSError,ValueError,TimeoutError,subprocess.TimeoutExpired) as exc:
+                        cleanup.append(str(exc))
+                if cleanup:
+                    action['cleanup_error']='; '.join(cleanup)
+                    if not failed:
+                        raise BenchError('Capture cleanup: '+action['cleanup_error'])
     def one(self,commands):return lambda i,rows:[self.pulse(c) for c in commands] if i==1 else []
     def simple(self,name,kind,commands):return self.capture(name,kind,self.one(commands))
     def pointer(self,name,kind):
@@ -430,7 +441,7 @@ class Controller:
             for role in list(self.processes):
                 try:
                     self.stop(role)
-                except (BenchError,OSError,ValueError) as exc:
+                except (BenchError,OSError,ValueError,TimeoutError,subprocess.TimeoutExpired) as exc:
                     errors.append(str(exc))
         finally:
             if self.keyboard and self.keyboard.poll() is None and self.keyboard.stdin:
@@ -440,7 +451,12 @@ class Controller:
                     self.keyboard.wait(timeout=2)
                 except (OSError,subprocess.TimeoutExpired):
                     pass
-            stop_process(self.keyboard)
+            # A keyboard that outlives kill() is an error of its own: the
+            # device readback below still runs and cannot clear it.
+            try:
+                stop_process(self.keyboard)
+            except (OSError,subprocess.TimeoutExpired) as exc:
+                errors.append('Keyboard stop: '+str(exc))
             if self.sysfs:
                 deadline=time.monotonic()+2
                 while Path(self.sysfs).exists() and time.monotonic()<deadline:
@@ -638,7 +654,7 @@ def run_observation(host,record,directory,target,layout,profile,phase,health,pro
         if c:
             try:
                 c.close()
-            except (BenchError,OSError,ValueError) as exc:
+            except (BenchError,OSError,ValueError,TimeoutError,subprocess.TimeoutExpired) as exc:
                 result['failures'].append('Desktop cleanup: '+str(exc))
                 result['status']='failed'
         if result['uinput_cleanup']!='passed':

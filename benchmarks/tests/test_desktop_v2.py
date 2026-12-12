@@ -279,6 +279,26 @@ class DesktopV2(unittest.TestCase):
         self.assertEqual(c.processes,{})
         self.assertTrue(c.errors.closed)
 
+    def test_a_keyboard_that_outlives_kill_still_reads_back_the_device(self):
+        import io
+        import subprocess
+        c=desktop.Controller.__new__(desktop.Controller)
+        c.processes={}
+        c.lines={}
+        c.streams={}
+        c.result={'uinput_cleanup':'failed'}
+        c.keyboard=None
+        c.errors=io.BytesIO()
+        with tempfile.TemporaryDirectory() as temporary:
+            c.sysfs=str(Path(temporary)/'input999')  # gone: the device was removed
+            timeout=subprocess.TimeoutExpired(['vela-bench-input'],3)
+            with patch.object(c,'collect'),patch.object(desktop,'stop_process',side_effect=timeout):
+                with self.assertRaisesRegex(BenchError,'Keyboard stop'):
+                    c.close()
+        # The readback ran and passed, and did not clear the stop error.
+        self.assertEqual(c.result['uinput_cleanup'],'passed')
+        self.assertTrue(c.errors.closed)
+
     def test_missing_matrix_and_legacy_identity_cannot_pass_new_spec(self):
         from vela_bench.archive import atomic_json
         with tempfile.TemporaryDirectory() as temporary:
@@ -356,6 +376,25 @@ for i in range(12):
             self.assertEqual(len(c.result['actions']), 1)
             self.assertEqual(len(c.result['actions'][0]['injections']), 1)
             self.assertTrue(c.result['actions'][0]['injections'][0]['command'].startswith('point '))
+            # A cleanup that fails as well is recorded next to the error that
+            # stopped the capture, never in its place.
+            from vela_bench.host import HostOperationError
+            def run(command, **kwargs):
+                if any('vela-benchmark-capture.service' in str(part) for part in command):
+                    raise HostOperationError(command, 1, '', 'show timed out')
+                return SimpleNamespace(returncode=0, stdout='inactive\n', stderr='')
+            c.host.run = run
+            c.result['actions'].clear()
+            pulses = iter([
+                {'event': 'injected', 'action_id': 1, 'before_monotonic_ns': 250, 'after_monotonic_ns': 251},
+                BenchError('Instrument output deadline'),
+            ])
+            with patch.object(desktop, 'validate_frames', side_effect=lambda rows, *a, **k: rows):
+                with self.assertRaisesRegex(BenchError, 'deadline'):
+                    c.pointer('window-drag', 'drag')
+            action = c.result['actions'][0]
+            self.assertIn('deadline', action['error'])
+            self.assertIn('show timed out', action['cleanup_error'])
 
     def test_loaded_preserves_producer_jsonl_when_unit_cleanup_fails(self):
         import json

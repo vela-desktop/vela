@@ -16,6 +16,41 @@ from vela_bench.campaign import execution_selection
 from vela_bench.cli import main
 
 
+# The scene, keyboard and capture processes of a base observation, without
+# uinput, GUI, PAM or host services. The captures after the first two wait
+# for the keyboard's first receipt (argv[2] appears), so they always follow
+# the drag's first input, however the controller is scheduled. The wrong
+# marker (0x715800 after the first two) still fails the action's analysis.
+FAKE_DESKTOP = '''import base64,json,os,struct,sys,time
+kind,signal=sys.argv[1:3]
+def emit(row): print(json.dumps(row),flush=True)
+if kind=='scene':
+    emit({'event':'scene-ready','protocol':'wayland','width':640,'height':360})
+    emit({'event':'move-request','accepted':True})
+    time.sleep(30)
+elif kind=='input':
+    emit({'event':'uinput-ready','method':'linux-uinput-fixed-desktop-v1','clock':'CLOCK_MONOTONIC',
+          'sysfs':'/sys/devices/virtual/input/input999999999'})
+    for i,line in enumerate(sys.stdin,1):
+        if line=='quit\\n': break
+        stamp=time.monotonic_ns()
+        emit({'event':'injected','action_id':i,'before_monotonic_ns':stamp,'after_monotonic_ns':stamp+1})
+        if i==1: open(signal,'w').close()
+else:
+    png=base64.b64encode(b'\\x89PNG\\r\\n\\x1a\\n'+b'\\0'*8+struct.pack('!II',1280,720)).decode()
+    for i in range(12):
+        if i==2:
+            deadline=time.monotonic()+10
+            while not os.path.exists(signal) and time.monotonic()<deadline: time.sleep(.005)
+        stamp=time.monotonic_ns()
+        emit({'event':'capture','index':i,'backend':'ext-image-copy-capture-v1','width':1280,'height':720,
+              'begin_monotonic_ns':str(stamp),'end_monotonic_ns':str(stamp+1),'tiles':[0]*576,
+              'markers':[{'marker':'vela-frame-id-v2','frame':0x715000 if i<2 else 0x715800,
+                          'x':32+18*max(0,i-2),'y':32}],'png_base64':png})
+        time.sleep(.02)
+'''
+
+
 def frames(kind='launcher-open'):
     rows=[]
     for i in range(12):
@@ -155,34 +190,11 @@ class DesktopObservation(unittest.TestCase):
         from vela_bench.desktop_base import run_observation
         from vela_bench.host import HostOperationError, Layout
         from vela_bench.archive import read_json
-        script = '''import base64,json,struct,sys,time
-kind=sys.argv[1]
-def emit(row): print(json.dumps(row),flush=True)
-if kind=='scene':
-    emit({'event':'scene-ready','protocol':'wayland','width':640,'height':360})
-    emit({'event':'move-request','accepted':True})
-    time.sleep(30)
-elif kind=='input':
-    emit({'event':'uinput-ready','method':'linux-uinput-fixed-desktop-v1','clock':'CLOCK_MONOTONIC',
-          'sysfs':'/sys/devices/virtual/input/input999999999'})
-    for i,line in enumerate(sys.stdin,1):
-        if line=='quit\\n': break
-        stamp=time.monotonic_ns()
-        emit({'event':'injected','action_id':i,'before_monotonic_ns':stamp,'after_monotonic_ns':stamp+1})
-else:
-    png=base64.b64encode(b'\\x89PNG\\r\\n\\x1a\\n'+b'\\0'*8+struct.pack('!II',1280,720)).decode()
-    for i in range(12):
-        stamp=time.monotonic_ns()
-        emit({'event':'capture','index':i,'backend':'ext-image-copy-capture-v1','width':1280,'height':720,
-              'begin_monotonic_ns':str(stamp),'end_monotonic_ns':str(stamp+1),'tiles':[0]*576,
-              'markers':[{'marker':'vela-frame-id-v2','frame':0x715000 if i<2 else 0x715800,
-                          'x':32+18*max(0,i-2),'y':32}],'png_base64':png})
-        time.sleep(.02)
-'''
+        script = FAKE_DESKTOP
         class Host:
             def spawn(self, command, errors):
                 kind = 'input' if command[0].endswith('vela-bench-input') else 'capture' if '_capture' in command else 'scene'
-                return subprocess.Popen([sys.executable, '-c', script, kind], stdin=subprocess.PIPE,
+                return subprocess.Popen([sys.executable, '-c', script, kind, str(signal)], stdin=subprocess.PIPE,
                                         stdout=subprocess.PIPE, stderr=errors, bufsize=0)
             def run(self, command, **kwargs):
                 if any('vela-benchmark-scene.service' in str(part) for part in command):
@@ -190,6 +202,7 @@ else:
                 return SimpleNamespace(returncode=0, stdout='inactive\n', stderr='')
         with tempfile.TemporaryDirectory() as tmp:
             directory = Path(tmp)
+            signal = directory / 'first-receipt'
             result = run_observation(Host(), {'uid': 1001, 'gid': 1001}, directory, 'vela', Layout(directory),
                                      {'primary': 'HEADLESS-1', 'mode': {'width': 1280, 'height': 720}}, 'motion', lambda: None)
             self.assertEqual(result['status'], 'failed')
@@ -209,39 +222,17 @@ else:
         from vela_bench.archive import read_json
         # Pipe/controller fixture: no uinput, GUI, PAM or host service calls.
         # Reproduce the real failure only after the twelve captures complete.
-        script = '''import base64,json,struct,sys,time
-kind=sys.argv[1]
-def emit(row): print(json.dumps(row),flush=True)
-if kind=='scene':
-    emit({'event':'scene-ready','protocol':'wayland','width':640,'height':360})
-    emit({'event':'move-request','accepted':True})
-    time.sleep(30)
-elif kind=='input':
-    emit({'event':'uinput-ready','method':'linux-uinput-fixed-desktop-v1','clock':'CLOCK_MONOTONIC',
-          'sysfs':'/sys/devices/virtual/input/input999999999'})
-    for i,line in enumerate(sys.stdin,1):
-        if line=='quit\\n': break
-        stamp=time.monotonic_ns()
-        emit({'event':'injected','action_id':i,'before_monotonic_ns':stamp,'after_monotonic_ns':stamp+1})
-else:
-    png=base64.b64encode(b'\\x89PNG\\r\\n\\x1a\\n'+b'\\0'*8+struct.pack('!II',1280,720)).decode()
-    for i in range(12):
-        stamp=time.monotonic_ns()
-        emit({'event':'capture','index':i,'backend':'ext-image-copy-capture-v1','width':1280,'height':720,
-              'begin_monotonic_ns':str(stamp),'end_monotonic_ns':str(stamp+1),'tiles':[0]*576,
-              'markers':[{'marker':'vela-frame-id-v2','frame':0x715000 if i<2 else 0x715800,
-                          'x':32+18*max(0,i-2),'y':32}],'png_base64':png})
-        time.sleep(.03)
-'''
+        script = FAKE_DESKTOP
         class Host:
             def spawn(self, command, errors):
                 kind='input' if command[0].endswith('vela-bench-input') else 'capture' if '_capture' in command else 'scene'
-                return subprocess.Popen([sys.executable,'-c',script,kind],stdin=subprocess.PIPE,
+                return subprocess.Popen([sys.executable,'-c',script,kind,str(signal)],stdin=subprocess.PIPE,
                                         stdout=subprocess.PIPE,stderr=errors,bufsize=0)
             def run(self, command, **kwargs):
                 return SimpleNamespace(returncode=0,stdout='inactive\n',stderr='')
         with tempfile.TemporaryDirectory() as tmp:
             directory=Path(tmp)
+            signal=directory/'first-receipt'
             result=run_observation(Host(),{'uid':1001,'gid':1001},directory,'vela',Layout(directory),
                                    {'primary':'HEADLESS-1','mode':{'width':1280,'height':720}},'motion',lambda:None)
             self.assertEqual(result['status'],'failed')
@@ -255,6 +246,66 @@ else:
             self.assertNotIn('metrics',evidence)
             self.assertEqual(read_json(directory/'vela-desktop.json'),result)
             self.assertEqual(len(list(directory.glob('vela-desktop-window-drag-*.png'))),12)
+
+    def run_fake_base(self, directory, *, failing_unit=None, exit_code=0, stop=None):
+        import subprocess
+        import sys
+        from types import SimpleNamespace
+        from vela_bench.desktop_base import run_observation
+        from vela_bench.host import HostOperationError, Layout
+        signal = directory / 'first-receipt'
+        class Host:
+            def spawn(self, command, errors):
+                kind = 'input' if command[0].endswith('vela-bench-input') else 'capture' if '_capture' in command else 'scene'
+                script = FAKE_DESKTOP + (f'\nsys.exit({exit_code})\n' if kind == 'capture' else '')
+                return subprocess.Popen([sys.executable, '-c', script, kind, str(signal)], stdin=subprocess.PIPE,
+                                        stdout=subprocess.PIPE, stderr=errors, bufsize=0)
+            def run(self, command, **kwargs):
+                if failing_unit and any(failing_unit in str(part) for part in command):
+                    raise HostOperationError(command, 1, '', 'show timed out')
+                return SimpleNamespace(returncode=0, stdout='inactive\n', stderr='')
+        with patch('vela_bench.desktop_base.stop_process', side_effect=stop) if stop else patch.object(Path, 'stem'):
+            return run_observation(Host(), {'uid': 1001, 'gid': 1001}, directory, 'vela', Layout(directory),
+                                   {'primary': 'HEADLESS-1', 'mode': {'width': 1280, 'height': 720}}, 'motion', lambda: None)
+
+    def test_capture_cleanup_failure_keeps_the_trace_and_fails_alone(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result = self.run_fake_base(Path(tmp), failing_unit='vela-benchmark-capture.service')
+        self.assertEqual(result['status'], 'failed')
+        self.assertTrue(result['failures'][0].startswith('Capture cleanup:'), result['failures'])
+        action, = result['actions']
+        self.assertEqual((len(action['captures']), len(action['injections'])), (12, 12))
+        self.assertIn('show timed out', action['cleanup_error'])
+        self.assertNotIn('error', action)
+
+    def test_capture_cleanup_failure_never_replaces_the_capture_error(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            result = self.run_fake_base(Path(tmp), failing_unit='vela-benchmark-capture.service', exit_code=1)
+        self.assertEqual(result['failures'][0], 'Desktop capture failed')
+        action, = result['actions']
+        self.assertEqual(action['error'], 'Desktop capture failed')
+        self.assertIn('show timed out', action['cleanup_error'])
+        self.assertEqual(len(action['captures']), 12)
+
+    def test_a_child_that_outlives_kill_does_not_stop_the_rest_of_cleanup(self):
+        import subprocess
+        from vela_bench.archive import read_json
+        from vela_bench.calibration import stop_process
+        stopped = []
+        def stop(process):
+            stop_process(process)
+            if process is not None:
+                stopped.append(process.args[3])
+                if process.args[3] == 'input':
+                    raise subprocess.TimeoutExpired(process.args, 3)
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            result = self.run_fake_base(directory, stop=stop)
+            self.assertEqual(read_json(directory / 'vela-desktop.json'), result)
+        self.assertIn('scene', stopped)
+        self.assertTrue(any(f.startswith('Keyboard stop:') for f in result['failures']), result['failures'])
+        self.assertEqual(result['uinput_cleanup'], 'passed')
+        self.assertEqual(result['status'], 'failed')
 
     def test_show_desktop_and_restore_require_opposite_verified_states(self):
         for kind in ('desktop-hide','desktop-restore'):

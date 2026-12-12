@@ -157,7 +157,7 @@ if(TARGET KF6::Screen AND TARGET Qt6::Gui AND TARGET Qt6::DBus)
                     ${PROJECT_SOURCE_DIR}/benchmarks/tests/desktop_integration.py --plasma ${phase})
                 set_tests_properties(benchmark-plasma-p3-${name}-integration PROPERTIES TIMEOUT 900 LABELS "gpu"
                     RUN_SERIAL TRUE SKIP_RETURN_CODE 77
-                    ENVIRONMENT "VELA_BUILD=${CMAKE_BINARY_DIR};VELA_KACTIVITYMANAGERD=${BENCH_KAMD}")
+                    ENVIRONMENT "VELA_BUILD=${CMAKE_BINARY_DIR};VELA_KACTIVITYMANAGERD=${BENCH_KAMD};VELA_PLASMASHELL=${BENCH_PLASMASHELL};VELA_KBUILDSYCOCA=${BENCH_KBUILDSYCOCA}")
             endforeach()
         endif()
         add_test(NAME benchmark-plasma-integration COMMAND ${Python3_EXECUTABLE}

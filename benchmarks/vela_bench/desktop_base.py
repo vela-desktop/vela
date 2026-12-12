@@ -219,6 +219,10 @@ def run_observation(host, record, directory, target, layout, profile, phase, hea
         process = None
         rows, injected = [], []
         active_injections = injected
+        # Registered before collection: whatever fails later, its trace stays.
+        observation = {'id':stem,'kind':kind,'injections':injected,'captures':rows}
+        result['actions'].append(observation)
+        failed = False
         with (directory/f'{target}-desktop-{stem}.stderr').open('wb') as errors:
             try:
                 process = host.spawn(command,errors)
@@ -236,20 +240,29 @@ def run_observation(host, record, directory, target, layout, profile, phase, hea
                 if process.wait(timeout=5):
                     raise BenchError('Desktop capture failed')
             except BaseException as exc:
+                failed = True
                 try:
                     validate_frames(rows,target,profile,directory,stem,partial=True)
                 except (BenchError,OSError,ValueError,KeyError,TypeError):
                     for row in rows:
                         row.pop('png_base64',None)
-                result['actions'].append({'id':stem,'kind':kind,'injections':injected,'captures':rows,'error':str(exc)})
+                observation['error'] = str(exc)
                 raise
             finally:
                 active_injections = None
-                stop_process(process)
-                stop_instrument(host,record,layout,'capture')
+                # Cleanup errors are recorded apart and never replace the
+                # capture's own; alone, they still fail the run.
+                cleanup = []
+                for stop in (lambda: stop_process(process), lambda: stop_instrument(host,record,layout,'capture')):
+                    try:
+                        stop()
+                    except (BenchError,OSError,ValueError,TimeoutError,subprocess.TimeoutExpired) as exc:
+                        cleanup.append(str(exc))
+                if cleanup:
+                    observation['cleanup_error'] = '; '.join(cleanup)
+                    if not failed:
+                        raise BenchError('Capture cleanup: '+observation['cleanup_error'])
         validate_frames(rows,target,profile,directory,stem)
-        observation = {'id':stem,'kind':kind,'injections':injected,'captures':rows}
-        result['actions'].append(observation)
         try:
             observation['metrics'] = action_metrics(rows,injected,kind)
         except (BenchError,OSError,ValueError,KeyError,TypeError) as exc:
@@ -337,12 +350,15 @@ def run_observation(host, record, directory, target, layout, profile, phase, hea
                 keyboard.wait(timeout=2)
             except (OSError,subprocess.TimeoutExpired):
                 pass
-        stop_process(keyboard)
-        stop_process(scene)
-        try:
-            stop_instrument(host,record,layout,'scene')
-        except (BenchError,OSError,ValueError,TimeoutError,subprocess.TimeoutExpired) as exc:
-            cleanup_errors.append('Scene cleanup: '+str(exc))
+        # Each step on its own: one that fails must not skip the others or
+        # the saved result.
+        for name, stop in (('Keyboard stop', lambda: stop_process(keyboard)),
+                           ('Scene stop', lambda: stop_process(scene)),
+                           ('Scene cleanup', lambda: stop_instrument(host,record,layout,'scene'))):
+            try:
+                stop()
+            except (BenchError,OSError,ValueError,TimeoutError,subprocess.TimeoutExpired) as exc:
+                cleanup_errors.append(name+': '+str(exc))
         if sysfs:
             deadline=time.monotonic()+2
             while Path(sysfs).exists() and time.monotonic()<deadline:
