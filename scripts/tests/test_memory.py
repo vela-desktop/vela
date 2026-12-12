@@ -128,3 +128,57 @@ class MemoryTest(unittest.TestCase):
         self.assertIn("verification/test.md", setup())
         (self.root / "active").symlink_to(self.cwd)
         self.assertIn("manually", setup())
+
+    def test_uri_links(self):
+        index = self.root / "INDEX.md"
+        links = "[email](mailto:dev@example.com) [inline](data:text/plain,ok)"
+        index.write_text(links)
+        self.cli("check")
+        index.write_text(links + " [local](missing.md#section)")
+        self.assertIn("broken link", self.cli("check", ok=False).stdout)
+
+    def test_long_header(self):
+        header = HEADER.replace("observed", "x" * 5000)
+        self.cli("save", "verification/opaque.md", "new", data=header + "body")
+        self.cli("check")
+        out = self.cli("context", "--topic", "renderer").stdout
+        self.assertIn("verification/opaque.md", out)
+        self.assertIn("0 dates need review", out)
+
+    def test_local_head_before_origin(self):
+        def git(*args):
+            return subprocess.check_output(
+                [
+                    "git",
+                    "-c",
+                    "user.name=Test",
+                    "-c",
+                    "user.email=test@example.com",
+                    "-c",
+                    "commit.gpgSign=false",
+                    "-c",
+                    "core.hooksPath=/dev/null",
+                    *args,
+                ],
+                cwd=self.cwd,
+                text=True,
+            ).strip()
+
+        git("init", "-q", "-b", "topic")
+        git("commit", "-q", "--allow-empty", "-m", "base")
+        base = git("rev-parse", "HEAD")
+        git("update-ref", "refs/remotes/origin/topic", base)
+        git("commit", "-q", "--allow-empty", "-m", "local")
+        head = git("rev-parse", "HEAD")
+        path = self.root / "handoffs" / "task.md"
+        path.parent.mkdir()
+        body = HEADER[:-4] + (
+            f"owner: test\nbranch: topic\nbase: {base}\nhead: {head}\n"
+            "status: pending\nnext: review\nfiles: none\ntests: pending\nblockers: none\n---\n"
+        )
+        path.write_text(body)
+        self.cli("check")
+        path.write_text(body.replace(head, base))
+        self.assertIn("branch moved", self.cli("check", ok=False).stdout)
+        git("branch", "-m", "other")
+        self.cli("check")

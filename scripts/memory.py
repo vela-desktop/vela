@@ -76,6 +76,18 @@ def save(name, expected, data):
         os.close(fd)
 
 
+def read_header(path):
+    with path.open() as stream:
+        if stream.readline() != "---\n":
+            return ""
+        lines = ["---\n"]
+        for line in stream:
+            lines.append(line)
+            if line == "---\n":
+                return "".join(lines)
+    return ""
+
+
 def metadata(body):
     if not body.startswith("---\n"):
         return {}
@@ -112,7 +124,9 @@ def problems(name, body, meta, index):
     if SECRET.search(body):
         yield "possible credential"
     for link in re.findall(r"\]\(([^)# ]+)", body):
-        if "://" not in link and not (ROOT / name).parent.joinpath(link).is_file():
+        if re.match(r"[A-Za-z][A-Za-z0-9+.-]*:", link):
+            continue
+        if not (ROOT / name).parent.joinpath(link).is_file():
             yield "broken link"
     if name == "INDEX.md":
         return
@@ -150,7 +164,7 @@ def problems(name, body, meta, index):
         ]
         if not any(refs):
             yield "warning: branch absent locally"
-        elif meta.get("head") and not (refs[1] or refs[0]).startswith(meta["head"]):
+        elif meta.get("head") and not (refs[0] or refs[1]).startswith(meta["head"]):
             yield "branch moved"
 
 
@@ -179,9 +193,7 @@ def scan(command, topic):
     for name in names:
         path = note(name)
         if command in ("status", "context"):
-            # Read bounded headers only. Longer notes remain searchable in full.
-            with path.open() as stream:
-                content = stream.read(4096)
+            content = read_header(path)
         else:
             content = path.read_text()
         meta = metadata(content)
