@@ -112,14 +112,19 @@ static int write_xid_file(const char* path, xcb_window_t window)
     return ok ? 0 : -1;
 }
 
+static long long monotonic_ms(void)
+{
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return now.tv_sec * 1000LL + now.tv_nsec / 1000000;
+}
+
 // Like Wine after a WM_CHANGE_STATE: wait for the window manager to write
 // WM_STATE (any value), for at most `ms` milliseconds however many other
 // events arrive meanwhile.
 static int wait_for_wm_state(xcb_connection_t *connection, xcb_window_t window, xcb_atom_t wmState, int ms)
 {
-    struct timespec now;
-    clock_gettime(CLOCK_MONOTONIC, &now);
-    const long long deadline = now.tv_sec * 1000LL + now.tv_nsec / 1000000 + ms;
+    const long long deadline = monotonic_ms() + ms;
     struct pollfd fd = { xcb_get_file_descriptor(connection), POLLIN, 0 };
     for (;;) {
         xcb_generic_event_t *event;
@@ -131,9 +136,11 @@ static int wait_for_wm_state(xcb_connection_t *connection, xcb_window_t window, 
             if (answered) {
                 return 1;
             }
+            if (monotonic_ms() >= deadline) { // a steady stream of other events
+                return 0;
+            }
         }
-        clock_gettime(CLOCK_MONOTONIC, &now);
-        const long long left = deadline - (now.tv_sec * 1000LL + now.tv_nsec / 1000000);
+        const long long left = deadline - monotonic_ms();
         if (xcb_connection_has_error(connection) || left <= 0 || poll(&fd, 1, (int)left) < 0) {
             return 0;
         }
