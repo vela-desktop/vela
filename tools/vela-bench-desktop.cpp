@@ -20,6 +20,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QRegularExpression>
 #include <QThread>
 #include <QFile>
 #include <QDir>
@@ -445,8 +446,11 @@ static bool tryVelaCommand(const QByteArray &command, bool answer, QByteArray *o
     setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof timeout);
     ucred peer {};
     socklen_t length = sizeof peer;
-    if (connect(fd, reinterpret_cast<sockaddr *>(&address), sizeof address)
-        || getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &peer, &length) || peer.uid != getuid()) {
+    if (connect(fd, reinterpret_cast<sockaddr *>(&address), sizeof address)) {
+        close(fd);
+        return setError("workspace socket connection failed");
+    }
+    if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &peer, &length) || peer.uid != getuid()) {
         close(fd);
         return setError("workspace socket is not owned by this UID");
     }
@@ -476,13 +480,6 @@ static bool tryVelaCommand(const QByteArray &command, bool answer, QByteArray *o
     if (out) *out = reply;
     return true;
 }
-static QByteArray velaCommand(const QByteArray &command, bool answer)
-{
-    QByteArray reply;
-    QString error;
-    if (!tryVelaCommand(command, answer, &reply, &error)) fail(error.toUtf8().constData());
-    return reply;
-}
 static bool tryWorkspaceState(const QString &target, QJsonObject *out, QString *error)
 {
     auto setError = [&](const char *message) {
@@ -496,10 +493,15 @@ static bool tryWorkspaceState(const QString &target, QJsonObject *out, QString *
         if (!tryVelaCommand("workspaces\n", true, &reply, error)) return false;
         auto value = QJsonDocument::fromJson(reply).object();
         names = value["names"].toArray();
+        const QJsonArray stable = value["ids"].toArray();
         int index = value["current"].toInt(-1);
-        if (index < 0 || index >= names.size()) return setError("invalid Vela workspace state");
-        for (int i = 0; i < names.size(); ++i) ids.append(QString::number(i));
-        current = QString::number(index);
+        if (index < 0 || index >= names.size() || stable.size() != names.size())
+            return setError("invalid Vela workspace state");
+        for (const auto &id : stable) {
+            if (id.toInteger(0) <= 0) return setError("invalid Vela workspace id");
+            ids.append(QString::number(id.toInteger()));
+        }
+        current = ids[index].toString();
     } else if (target == "plasma") {
         auto message = QDBusMessage::createMethodCall(
             "org.kde.KWin", "/VirtualDesktopManager", "org.freedesktop.DBus.Properties", "GetAll");
@@ -540,102 +542,84 @@ static QJsonObject workspaceState(const QString &target)
     if (!tryWorkspaceState(target, &state, &error)) fail(error.toUtf8().constData());
     return state;
 }
-static void workspace(const QString &target, const QString &operation)
+static const char fixtureName[] = "Vela benchmark fixture";
+
+// Removes the workspace with `id` and no other: Vela closes the desktop with
+// that id (none, if it is gone), KWin the desktop with that id. True once
+// the state no longer lists it.
+static bool removeWorkspace(const QString &target, const QString &id, QString *error)
 {
-    auto initial = workspaceState(target);
-    const int count = initial["count"].toInt();
-    // A workspace this call added and could not name or settle goes away again,
-    // so a failed creation leaves the desktop as it found it without touching
-    // any workspace replaced externally.
-    bool created = false;
-    bool hasCreatedName = false;
-    QString createdName;
-    const auto rollback = [&](bool allowCreatedName) {
-        if (!created) return;
-        for (int attempt = 0; attempt < 20; ++attempt) {
-            QJsonObject state;
-            QString error;
-            if (!tryWorkspaceState(target, &state, &error)) {
-                QThread::msleep(50);
-                continue;
-            }
-            if (state["count"].toInt() != 2 || state["current_index"].toInt() != 0) return;
-            const QString name = state["names"].toArray()[1].toString();
-            const bool matchesFixture =
-                name == "Vela benchmark fixture" || (allowCreatedName && hasCreatedName && name == createdName);
-            if (!matchesFixture) return;
+    for (int attempt = 0; attempt < 20; ++attempt) {
+        QJsonObject state;
+        if (tryWorkspaceState(target, &state, error)) {
+            if (!state["ids"].toArray().contains(id)) return true;
             if (target == "vela") {
-                if (tryVelaCommand("workspace close 1\n", false, nullptr, &error)) return;
+                tryVelaCommand("workspace close-id " + id.toLatin1() + "\n", false, nullptr, error);
             } else {
                 auto request = QDBusMessage::createMethodCall(
                     "org.kde.KWin", "/VirtualDesktopManager", "org.kde.KWin.VirtualDesktopManager", "removeDesktop");
-                request << state["ids"].toArray()[1].toString();
-                if (QDBusConnection::sessionBus().call(request, QDBus::Block, 3000).type()
-                    != QDBusMessage::ErrorMessage)
-                    return;
+                request << id;
+                QDBusConnection::sessionBus().call(request, QDBus::Block, 3000);
             }
-            QThread::msleep(50);
         }
+        QThread::msleep(50);
+    }
+    if (error && error->isEmpty()) *error = QStringLiteral("workspace fixture removal not confirmed");
+    return false;
+}
+static void workspace(const QString &target, const QString &operation, const QString &ownedId)
+{
+    auto initial = workspaceState(target);
+    const int count = initial["count"].toInt();
+    // Only the workspace this call saw appear is ever removed, by its id: a
+    // failed creation leaves the desktop as it found it, and a workspace
+    // that replaced the fixture (same name or position) is never touched.
+    // Before the creation is acknowledged its id is unknown: nothing goes.
+    QString createdId;
+    const auto failCreated = [&](const QString &why) {
+        QString error;
+        if (!createdId.isEmpty() && !removeWorkspace(target, createdId, &error)) fail(why + "; rollback: " + error);
+        fail(why);
     };
     if (operation == "create" && count == 1) {
+        QString error;
         if (target == "vela") {
-            created = true; // from here on, it may appear at any moment
-            QString error;
-            if (!tryVelaCommand("workspace new\n", false, nullptr, &error)) {
-                rollback(false);
-                fail(error.toUtf8().constData());
-            }
-            bool acknowledged = false;
-            for (int attempt = 0; attempt < 60 && !acknowledged; ++attempt) {
-                QJsonObject state;
-                if (tryWorkspaceState(target, &state, &error) && state.value("count").toInt() == 2) {
-                    acknowledged = true;
-                    hasCreatedName = true;
-                    createdName = state["names"].toArray()[1].toString();
-                } else {
-                    QThread::msleep(50);
-                }
-            }
-            if (!acknowledged) {
-                rollback(false);
-                fail("workspace creation was not acknowledged");
-            }
-            if (!tryVelaCommand("workspace rename 1 Vela benchmark fixture\n", false, nullptr, &error)) {
-                rollback(true);
-                fail(error.toUtf8().constData());
-            }
+            if (!tryVelaCommand("workspace new\n", false, nullptr, &error)) fail(error);
         } else {
             auto request = QDBusMessage::createMethodCall(
                 "org.kde.KWin", "/VirtualDesktopManager", "org.kde.KWin.VirtualDesktopManager", "createDesktop");
-            request << quint32(1) << QString("Vela benchmark fixture");
-            created = true;
-            if (QDBusConnection::sessionBus().call(request, QDBus::Block, 3000).type() == QDBusMessage::ErrorMessage) {
-                rollback(false);
-                fail("workspace fixture creation failed");
-            }
-        }
-    } else if (operation == "remove") {
-        if (count != 2 || initial["names"].toArray()[1].toString() != "Vela benchmark fixture"
-            || initial["current_index"].toInt() != 0)
-            fail("refusing to remove a workspace not created by the fixture");
-        if (target == "vela")
-            velaCommand("workspace close 1\n", false);
-        else {
-            auto request = QDBusMessage::createMethodCall(
-                "org.kde.KWin", "/VirtualDesktopManager", "org.kde.KWin.VirtualDesktopManager", "removeDesktop");
-            request << initial["ids"].toArray()[1].toString();
+            request << quint32(1) << QString(fixtureName);
             if (QDBusConnection::sessionBus().call(request, QDBus::Block, 3000).type() == QDBusMessage::ErrorMessage)
-                fail("workspace fixture removal failed");
+                fail("workspace fixture creation failed");
         }
+        for (int attempt = 0; attempt < 60 && createdId.isEmpty(); ++attempt) {
+            QJsonObject state;
+            if (tryWorkspaceState(target, &state, &error) && state["count"].toInt() == 2
+                && (target == "vela" || state["names"].toArray()[1].toString() == fixtureName))
+                createdId = state["ids"].toArray()[1].toString();
+            else
+                QThread::msleep(50);
+        }
+        if (createdId.isEmpty()) fail("workspace creation was not acknowledged");
+        if (target == "vela"
+            && !tryVelaCommand(
+                "workspace rename-id " + createdId.toLatin1() + ' ' + fixtureName + '\n', false, nullptr, &error))
+            failCreated(error);
+    } else if (operation == "remove") {
+        if (count != 2 || initial["ids"].toArray()[1].toString() != ownedId
+            || initial["names"].toArray()[1].toString() != fixtureName || initial["current_index"].toInt() != 0)
+            fail("refusing to remove a workspace not created by the fixture");
+        QString error;
+        if (!removeWorkspace(target, ownedId, &error)) fail(error);
     } else if (operation != "state" && operation != "create")
         fail("unknown workspace operation");
     QJsonObject settled;
     for (int attempt = 0; attempt < 30; ++attempt) {
         QString error;
         if (!tryWorkspaceState(target, &settled, &error)
-            || (operation == "create" && count == 1
-                && (settled["count"].toInt() != 2
-                    || settled["names"].toArray()[1].toString() != "Vela benchmark fixture"))
+            || (!createdId.isEmpty()
+                && (settled["count"].toInt() != 2 || settled["ids"].toArray()[1].toString() != createdId
+                    || settled["names"].toArray()[1].toString() != fixtureName))
             || (operation == "remove" && settled["count"].toInt() != 1)) {
             QThread::msleep(50);
             continue;
@@ -644,23 +628,28 @@ static void workspace(const QString &target, const QString &operation)
         print(settled);
         return;
     }
-    rollback(false);
-    fail("workspace fixture state did not settle");
+    failCreated(QStringLiteral("workspace fixture state did not settle"));
 }
 int main(int argc, char **argv)
 {
     if (argc == 2 && !std::strcmp(argv[1], "--help")) {
         std::puts("Usage: vela-bench-desktop --resolve-wayland | --outputs | --apply JSON | --capture CONNECTOR "
-                  "[COUNT] | --analyze PNG | --workspace TARGET state|create|remove\nUnprivileged adapter; JSONL "
+                  "[COUNT] | --analyze PNG | --workspace TARGET state|create|remove ID\nUnprivileged adapter; "
+                  "JSONL "
                   "output; no backend fallback.");
         return 0;
     }
     if (getuid() == 0 || geteuid() == 0) fail("desktop operations must run unprivileged");
     signal(SIGALRM, [](int) { _exit(124); });
     alarm(60);
-    if (argc == 4 && !std::strcmp(argv[1], "--workspace")) {
+    // remove takes the id of the workspace create made (its "ids"[1]).
+    if (!std::strcmp(argc >= 2 ? argv[1] : "", "--workspace")
+        && (argc == 4 || (argc == 5 && !std::strcmp(argv[3], "remove")))) {
         QCoreApplication application(argc, argv);
-        workspace(QString::fromLocal8Bit(argv[2]), QString::fromLocal8Bit(argv[3]));
+        const QString id = argc == 5 ? QString::fromLocal8Bit(argv[4]) : QString();
+        if (argc == 5 && !QRegularExpression("^[0-9A-Za-z{}-]{1,64}$").match(id).hasMatch())
+            fail("invalid workspace id");
+        workspace(QString::fromLocal8Bit(argv[2]), QString::fromLocal8Bit(argv[3]), id);
         return 0;
     }
     if (argc == 2 && !std::strcmp(argv[1], "--resolve-wayland")) {

@@ -379,24 +379,31 @@ class FakeWorkspaces:
 
     def __init__(self, count=1, fail=None):
         self.names, self.current, self.fail, self.calls = ['Desktop 1', *['Other'] * (count - 1)], 0, fail, []
+        self.ids, self.next_id = [str(i + 1) for i in range(count)], count + 1
+
+    def add(self, name):
+        self.names.append(name)
+        self.ids.append(str(self.next_id))
+        self.next_id += 1
 
     def state(self):
         return {'schema': 1, 'event': 'workspace-state', 'target': 'vela', 'uid': UID, 'count': len(self.names),
-                'current_index': self.current, 'ids': [str(i) for i in range(len(self.names))], 'names': list(self.names),
+                'current_index': self.current, 'ids': list(self.ids), 'names': list(self.names),
                 'begin_monotonic_ns': '1'}
 
-    def workspace(self, operation='state'):
-        self.calls.append(operation)
+    def workspace(self, operation='state', *arguments):
+        self.calls.append(' '.join((operation, *arguments)))
         if self.fail == operation:
             if operation == 'create':
-                self.names.append('Unnamed')  # created, never named
+                self.add('Unnamed')  # created, never named
             raise BenchError(operation + ' failed')
         if operation == 'create' and len(self.names) == 1:
-            self.names.append(self.FIXTURE)
+            self.add(self.FIXTURE)
         elif operation == 'remove':
-            if self.names[1:] != [self.FIXTURE] or self.current:
+            if self.names[1:] != [self.FIXTURE] or self.ids[1:] != list(arguments) or self.current:
                 raise BenchError('refusing to remove a workspace not created by the fixture')
             self.names.pop()
+            self.ids.pop()
         return self.state()
 
     def start(self):
@@ -424,35 +431,56 @@ class WorkspaceFixture(unittest.TestCase):
     def test_adds_switches_and_removes_only_its_own_workspace(self):
         fake = FakeWorkspaces()
         result = self.run_actions(fake)
-        self.assertEqual(fake.calls, ['state', 'create', 'workspace-out', 'workspace-back', 'state', 'remove'])
+        self.assertEqual(fake.calls, ['state', 'create', 'workspace-out', 'workspace-back', 'state', 'remove 2'])
         self.assertEqual(result['workspace_restored']['names'], ['Desktop 1'])
         fake = FakeWorkspaces(count=2)
         result = self.run_actions(fake)
-        self.assertNotIn('remove', fake.calls)
+        self.assertFalse(any(call.startswith('remove') for call in fake.calls))
         self.assertEqual(result['workspace_restored']['names'], ['Desktop 1', 'Other'])
 
     def test_a_failed_switch_still_returns_and_removes_the_fixture(self):
         fake = FakeWorkspaces(fail='workspace-back')
         with self.assertRaisesRegex(BenchError, 'workspace-back failed'):
             self.run_actions(fake)
-        self.assertEqual(fake.calls[-4:], ['state', 'workspace-previous', 'state', 'remove'])
+        self.assertEqual(fake.calls[-4:], ['state', 'workspace-previous', 'state', 'remove 2'])
         self.assertEqual(fake.names, ['Desktop 1'])
 
     def test_a_failed_creation_is_cleaned_up_without_hiding_its_error(self):
-        # The workspace appeared but was never named: removal refuses it, and
-        # that is reported next to the creation error, which still stops P3.
+        # The workspace appeared but the creation never reported it (the
+        # adapter rolls back what it acknowledged): with no id of ours,
+        # nothing is removed, and that is reported next to the creation
+        # error, which still stops P3.
         fake = FakeWorkspaces(fail='create')
         result = {'failures': []}
         with patch('vela_bench.desktop.time.sleep'), self.assertRaisesRegex(BenchError, 'create failed'):
             desktop.workspace_actions(fake, 'vela', result)
-        self.assertIn('remove', fake.calls)
-        self.assertEqual(result['failures'], ['Workspace cleanup: refusing to remove a workspace not created by the fixture'])
+        self.assertFalse(any(call.startswith('remove') for call in fake.calls))
+        self.assertEqual(fake.names, ['Desktop 1', 'Unnamed'])
+        self.assertEqual(result['failures'], ['Workspace cleanup: Workspace fixture ownership unknown; nothing removed'])
+
+    def test_a_replacement_with_the_fixture_name_is_never_removed(self):
+        # Ours goes and another takes its place and name before cleanup: the
+        # removal names our id, which the replacement does not have.
+        fake = FakeWorkspaces()
+        original = fake.simple
+        def simple(name, kind, commands):
+            original(name, kind, commands)
+            if name == 'workspace-back':
+                fake.names.pop()
+                fake.ids.pop()
+                fake.add(fake.FIXTURE)
+        fake.simple = simple
+        with self.assertRaisesRegex(BenchError, 'Workspace cleanup: refusing'):
+            self.run_actions(fake)
+        self.assertEqual(fake.calls[-1], 'remove 2')
+        self.assertEqual((fake.names, fake.ids), (['Desktop 1', fake.FIXTURE], ['1', '3']))
 
     def test_a_cleanup_failure_alone_fails_the_observation(self):
         fake = FakeWorkspaces()
         fake.FIXTURE = 'Renamed meanwhile'
-        fake.workspace = (lambda original: lambda operation='state': (
-            original(operation) if operation != 'remove' else (_ for _ in ()).throw(BenchError('removal failed'))))(fake.workspace)
+        fake.workspace = (lambda original: lambda operation='state', *arguments: (
+            original(operation, *arguments) if operation != 'remove'
+            else (_ for _ in ()).throw(BenchError('removal failed'))))(fake.workspace)
         with self.assertRaisesRegex(BenchError, 'Workspace cleanup: removal failed'):
             self.run_actions(fake)
 

@@ -331,9 +331,9 @@ class Controller:
         if self._active_injections is not None:
             self._active_injections.append(receipt)
         return receipt
-    def workspace(self,operation='state'):
+    def workspace(self,operation='state',*arguments):
         return decode_json(self.host.run(user_command(self.record,self.layout,'display',
-            [str(self.layout.helper.parent/'vela-bench-desktop'),'--workspace',self.target,operation]),timeout=10).stdout)
+            [str(self.layout.helper.parent/'vela-bench-desktop'),'--workspace',self.target,operation,*arguments]),timeout=10).stdout)
     def capture(self,name,kind,callback):
         if self.progress:
             self.progress(name)
@@ -436,8 +436,10 @@ def ui_actions(c,prefix=''):
 def workspace_actions(c,target,result):
     """Switch out to a second workspace and back. A fixture workspace is added
     only on a one-workspace desktop, and removed again however the actions end:
-    a failed creation or switch included. A cleanup error never hides the
-    error that stopped the actions; alone, it fails the observation."""
+    a failed creation or switch included. Only the workspace the creation
+    reported is removed, by its id: one that replaced it, under the same name
+    or at the same position, never is. A cleanup error never hides the error
+    that stopped the actions; alone, it fails the observation."""
     initial=c.workspace()
     result['workspace_initial']=initial
     if initial['current_index']!=0:
@@ -454,14 +456,14 @@ def workspace_actions(c,target,result):
         raise
     finally:
         try:
-            result['workspace_restored']=restore_workspaces(c,target,initial)
+            result['workspace_restored']=restore_workspaces(c,target,initial,result.get('workspace_prepared'))
         except (BenchError,OSError,ValueError,KeyError,TypeError,subprocess.TimeoutExpired) as exc:
             if not failed:
                 raise BenchError('Workspace cleanup: '+str(exc)) from exc
             result['failures'].append('Workspace cleanup: '+str(exc))
 
 
-def restore_workspaces(c,target,initial):
+def restore_workspaces(c,target,initial,prepared):
     state=c.workspace()
     if state['current_index']!=0:
         c.pulse('workspace-previous' if target=='vela' else 'workspace-first-plasma')
@@ -472,7 +474,11 @@ def restore_workspaces(c,target,initial):
             if state['current_index']==0 or time.monotonic()>=deadline:
                 break
     if initial['count']==1 and state['count']!=1:
-        state=c.workspace('remove')
+        # The adapter rolls back a creation it could not finish; a fixture
+        # it reported is ours by the id it reported, and only that one.
+        if not prepared or prepared.get('count')!=2 or len(prepared.get('ids',[]))!=2:
+            raise BenchError('Workspace fixture ownership unknown; nothing removed')
+        state=c.workspace('remove',prepared['ids'][1])
     if any(state.get(key)!=initial.get(key) for key in ('current_index','count','ids','names')):
         raise BenchError('Workspace state did not restore to initial topology')
     return state

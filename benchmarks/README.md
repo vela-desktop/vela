@@ -225,7 +225,7 @@ runs three). `--resume RUN_ID` and `--vela-sync-test` work as in P2.
 | Phase | Evidence |
 | --- | --- |
 | `responsiveness` | Six launcher open/close cycles (`launcher-0` warm-up), launcher search and verified app launch receipt, show-desktop hide/restore, held Alt+Tab focus exchange and native window menu open/close. |
-| `motion` | Identified window drag and resize along fixed physical paths, snap-left/snap-right, maximize/restore, and two-workspace switching with owned fixture cleanup. |
+| `motion` | Identified window drag and resize along fixed physical paths, snap-left/snap-right, maximize/restore, and two-workspace switching with owned fixture cleanup: the fixture workspace is removed by the stable id its creation reported (on Vela, `workspace close-id`), never one that took its name or place. |
 | `slow-apps` | Four fresh control/loaded pairs (explicit and implicit 150 ms delayed GPU producers with `--desktop-load`, pinned CPU contention and GPU compute contention), each exercising launcher open/close and window drag (24 sequences per desktop and repetition). |
 
 After an interrupted or failed restoration, run
