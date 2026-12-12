@@ -12,6 +12,9 @@
 //        vela-x11 --iconify XID (WM_CHANGE_STATE IconicState, as Wine sends;
 //                                fails unless a WM_STATE write answers it)
 //        vela-x11 --map XID on|off (map or withdraw it from another client)
+//        vela-x11 --initial-fullscreen XID (_NET_WM_STATE_FULLSCREEN in the
+//                                           property, as a client sets it
+//                                           while the window is withdrawn)
 //        vela-x11 --wm-state XID (WM_STATE normal|iconic|withdrawn|none, then
 //                                 "hidden" if _NET_WM_STATE has it)
 //        vela-x11 --urgency XID on|off
@@ -45,6 +48,7 @@
 #include <unistd.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <xcb/xcb.h>
 
 static xcb_atom_t atom(xcb_connection_t* connection, const char* name)
@@ -109,9 +113,13 @@ static int write_xid_file(const char* path, xcb_window_t window)
 }
 
 // Like Wine after a WM_CHANGE_STATE: wait for the window manager to write
-// WM_STATE (any value), for at most `ms` milliseconds.
+// WM_STATE (any value), for at most `ms` milliseconds however many other
+// events arrive meanwhile.
 static int wait_for_wm_state(xcb_connection_t *connection, xcb_window_t window, xcb_atom_t wmState, int ms)
 {
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    const long long deadline = now.tv_sec * 1000LL + now.tv_nsec / 1000000 + ms;
     struct pollfd fd = { xcb_get_file_descriptor(connection), POLLIN, 0 };
     for (;;) {
         xcb_generic_event_t *event;
@@ -124,10 +132,11 @@ static int wait_for_wm_state(xcb_connection_t *connection, xcb_window_t window, 
                 return 1;
             }
         }
-        if (xcb_connection_has_error(connection) || ms <= 0 || poll(&fd, 1, 100) < 0) {
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        const long long left = deadline - (now.tv_sec * 1000LL + now.tv_nsec / 1000000);
+        if (xcb_connection_has_error(connection) || left <= 0 || poll(&fd, 1, (int)left) < 0) {
             return 0;
         }
-        ms -= 100;
     }
 }
 
@@ -186,7 +195,8 @@ int main(int argc, char** argv)
         || (argc == 5 && (!strcmp(argv[1], "--state") || !strcmp(argv[1], "--move")))
         || (argc == 3
             && (!strcmp(argv[1], "--delete-wine-style") || !strcmp(argv[1], "--geometry")
-                || !strcmp(argv[1], "--activate") || !strcmp(argv[1], "--iconify") || !strcmp(argv[1], "--wm-state")))
+                || !strcmp(argv[1], "--activate") || !strcmp(argv[1], "--iconify") || !strcmp(argv[1], "--wm-state")
+                || !strcmp(argv[1], "--initial-fullscreen")))
         || (argc == 2 && !strcmp(argv[1], "--root-size"));
     int arg = 1;
     if (!control) {
@@ -334,6 +344,10 @@ int main(int argc, char** argv)
             event.data.data32[0] = 3; // IconicState
             cookie = xcb_send_event_checked(connection, 0, screen->root,
                 XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT | XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY, (const char *)&event);
+        } else if (!strcmp(argv[1], "--initial-fullscreen")) {
+            const xcb_atom_t fullscreen = atom(connection, "_NET_WM_STATE_FULLSCREEN");
+            cookie = xcb_change_property_checked(connection, XCB_PROP_MODE_REPLACE, target,
+                atom(connection, "_NET_WM_STATE"), XCB_ATOM_ATOM, 32, 1, &fullscreen);
         } else if (!strcmp(argv[1], "--map")) {
             if (strcmp(argv[3], "on") && strcmp(argv[3], "off")) {
                 fprintf(stderr, "vela-x11: expected on or off\n");

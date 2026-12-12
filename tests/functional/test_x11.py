@@ -570,6 +570,20 @@ class X11(unittest.TestCase):
                            what="shown again")
         self.wait_wm_state(xid, "normal", "Normal once shown again")
 
+    def test_remap_after_minimize_keeps_initial_fullscreen(self):
+        # Clearing the stale minimized flag while withdrawn rewrites
+        # _NET_WM_STATE: the initial state the client set before mapping
+        # again must still be read first.
+        view_id, xid = self.open_x11_xid("remap-fullscreen", 300, 200)
+        self.x11_control("--iconify", xid)
+        self.vela.wait_for(lambda s: s.window(view_id)["minimized"], what="minimized")
+        self.x11_control("--map", xid, "off")
+        self.vela.wait_for(lambda s: not s.has(view_id), what="withdrawn")
+        self.x11_control("--initial-fullscreen", xid)
+        self.x11_control("--map", xid, "on")
+        self.vela.wait_for(lambda s: any(w["title"] == "vela-x11" and w["fullscreen"] and not w["minimized"]
+                                         for w in s.windows), what="shown again in fullscreen")
+
 
 if __name__ == "__main__":
     unittest.main()

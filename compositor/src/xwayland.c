@@ -652,6 +652,10 @@ void vela_view_sync_x11(struct vela_view *view)
 static void handle_map_request(struct wl_listener *listener, void *data)
 {
     struct vela_view *view = wl_container_of(listener, view, map_request);
+    // First: clearing the flag below deletes _NET_WM_STATE (the window is
+    // withdrawn), and the read must get the states the client set before
+    // mapping. Both requests go out on the same connection, in order.
+    request_initial_state(view);
     // Vela shows every window that maps, but wlroots keeps the X11
     // minimized flag across an unmap: MapNotify would then advertise
     // Iconic for a window shown again. Clear it while the window is still
@@ -659,7 +663,6 @@ static void handle_map_request(struct wl_listener *listener, void *data)
     if (view->x11->minimized) {
         wlr_xwayland_surface_set_minimized(view->x11, false);
     }
-    request_initial_state(view);
 }
 
 static void handle_map(struct wl_listener *listener, void *data)

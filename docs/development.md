@@ -528,9 +528,12 @@ changes nothing (already in that state, or not mapped) is still answered
 with the real state. A fullscreen window is minimized like any other, as
 on other desktops. wlroots keeps its minimized flag across an unmap, so
 Vela clears it on the map request of a window shown again: otherwise
-MapNotify would advertise `Iconic` for a visible window. `test_x11.py`
+MapNotify would advertise `Iconic` for a visible window. The initial
+state (fullscreen, maximized) is read first, because clearing the flag
+deletes `_NET_WM_STATE` while the window is withdrawn. `test_x11.py`
 checks each case with `vela-x11 --iconify XID` (which fails without a
-`WM_STATE` answer), `--map XID on|off` and `--wm-state XID`.
+`WM_STATE` answer), `--map XID on|off`, `--initial-fullscreen XID` and
+`--wm-state XID`.
 
 ## Project layout
 
