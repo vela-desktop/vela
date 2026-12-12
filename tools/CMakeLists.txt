@@ -72,6 +72,9 @@ vela_client_protocol(proto-presentation-time
 add_executable(vela-bench-probe vela-bench-probe.c)
 target_link_libraries(vela-bench-probe PRIVATE proto-xdg-shell proto-presentation-time)
 target_compile_options(vela-bench-probe PRIVATE -Wall -Wextra -Wno-unused-parameter)
+add_executable(vela-bench-kwin-input-fixture ../benchmarks/tests/kwin_input_fixture.c)
+target_link_libraries(vela-bench-kwin-input-fixture PRIVATE PkgConfig::TOOLS_WAYLAND_CLIENT)
+target_compile_options(vela-bench-kwin-input-fixture PRIVATE -Wall -Wextra)
 add_executable(vela-bench-cpuload vela-bench-cpuload.c)
 target_compile_options(vela-bench-cpuload PRIVATE -Wall -Wextra)
 add_test(NAME benchmark-contention-cli COMMAND ${Python3_EXECUTABLE}
@@ -92,16 +95,71 @@ if(BENCH_EVDEV_FOUND)
     add_test(NAME benchmark-input-cli COMMAND ${Python3_EXECUTABLE}
         ${PROJECT_SOURCE_DIR}/benchmarks/tests/input_cli.py $<TARGET_FILE:vela-bench-input-fixture>)
     set_tests_properties(benchmark-input-cli PROPERTIES TIMEOUT 15)
+    # The kernel path (uinput in, evdev out) needs root: skipped (77) otherwise.
+    # CI runs it as root in benchmark-lifecycle.yml.
+    add_test(NAME benchmark-input-uinput COMMAND ${Python3_EXECUTABLE}
+        ${PROJECT_SOURCE_DIR}/benchmarks/tests/input_uinput_integration.py $<TARGET_FILE:vela-bench-input>)
+    set_tests_properties(benchmark-input-uinput PROPERTIES TIMEOUT 30 SKIP_RETURN_CODE 77)
 endif()
 find_package(KF6Screen QUIET)
 find_package(Qt6 QUIET COMPONENTS Core Gui DBus)
 if(TARGET KF6::Screen AND TARGET Qt6::Gui AND TARGET Qt6::DBus)
+    add_executable(vela-bench-scene vela-bench-scene.cpp)
+    target_link_libraries(vela-bench-scene PRIVATE Qt6::Gui)
+    target_compile_options(vela-bench-scene PRIVATE -Wall -Wextra)
     add_executable(vela-bench-desktop vela-bench-desktop.cpp)
     target_link_libraries(vela-bench-desktop PRIVATE KF6::Screen Qt6::Gui Qt6::DBus)
     target_compile_options(vela-bench-desktop PRIVATE -Wall -Wextra)
+    add_test(NAME benchmark-desktop-analyze COMMAND ${Python3_EXECUTABLE}
+        ${PROJECT_SOURCE_DIR}/benchmarks/tests/desktop_analyze_parity.py $<TARGET_FILE:vela-bench-desktop>)
+    set_tests_properties(benchmark-desktop-analyze PROPERTIES TIMEOUT 60)
+    if(VELA_BUILD_COMPOSITOR)
+        add_test(NAME benchmark-desktop-workspace COMMAND ${Python3_EXECUTABLE}
+            ${PROJECT_SOURCE_DIR}/benchmarks/tests/workspace_integration.py)
+        set_tests_properties(benchmark-desktop-workspace PROPERTIES TIMEOUT 120 LABELS "gpu"
+            ENVIRONMENT "VELA_BUILD=${CMAKE_BINARY_DIR}")
+    endif()
     find_program(BENCH_KWIN NAMES kwin_wayland)
     find_program(BENCH_DBUS_RUN NAMES dbus-run-session)
+    if(BENCH_DBUS_RUN AND VELA_BUILD_COMPOSITOR)
+        set(BENCH_VELA_P3_PHASES motion)
+        if(VELA_BUILD_SHELL)
+            list(APPEND BENCH_VELA_P3_PHASES responsiveness)
+        endif()
+        foreach(phase ${BENCH_VELA_P3_PHASES})
+            add_test(NAME benchmark-p3-${phase}-integration COMMAND ${Python3_EXECUTABLE}
+                ${PROJECT_SOURCE_DIR}/benchmarks/tests/desktop_integration.py ${phase})
+            set_tests_properties(benchmark-p3-${phase}-integration PROPERTIES TIMEOUT 900 LABELS "gpu"
+                RUN_SERIAL TRUE SKIP_RETURN_CODE 77 ENVIRONMENT "VELA_BUILD=${CMAKE_BINARY_DIR}")
+        endforeach()
+    endif()
     if(BENCH_KWIN AND BENCH_DBUS_RUN)
+        add_test(NAME benchmark-plasma-p3-motion-integration COMMAND ${Python3_EXECUTABLE}
+            ${PROJECT_SOURCE_DIR}/benchmarks/tests/desktop_integration.py --plasma motion)
+        set_tests_properties(benchmark-plasma-p3-motion-integration PROPERTIES TIMEOUT 900 LABELS "gpu"
+            RUN_SERIAL TRUE SKIP_RETURN_CODE 77 ENVIRONMENT "VELA_BUILD=${CMAKE_BINARY_DIR}")
+        # The launcher, window menu and load phases need Plasma's shell too.
+        find_program(BENCH_PLASMASHELL NAMES plasmashell)
+        find_program(BENCH_KBUILDSYCOCA NAMES kbuildsycoca6)
+        find_program(BENCH_KAMD NAMES kactivitymanagerd
+            PATHS /usr/lib /usr/libexec /usr/lib/${CMAKE_LIBRARY_ARCHITECTURE}/libexec NO_DEFAULT_PATH)
+        if(BENCH_PLASMASHELL AND BENCH_KBUILDSYCOCA AND BENCH_KAMD)
+            set(BENCH_PLASMA_P3_PHASES responsiveness)
+            if(VELA_BUILD_GPU_TEST_TOOLS)
+                list(APPEND BENCH_PLASMA_P3_PHASES slow-apps)
+            endif()
+            foreach(phase ${BENCH_PLASMA_P3_PHASES})
+                set(name ${phase})
+                if(phase STREQUAL "slow-apps")
+                    set(name loads)
+                endif()
+                add_test(NAME benchmark-plasma-p3-${name}-integration COMMAND ${Python3_EXECUTABLE}
+                    ${PROJECT_SOURCE_DIR}/benchmarks/tests/desktop_integration.py --plasma ${phase})
+                set_tests_properties(benchmark-plasma-p3-${name}-integration PROPERTIES TIMEOUT 900 LABELS "gpu"
+                    RUN_SERIAL TRUE SKIP_RETURN_CODE 77
+                    ENVIRONMENT "VELA_BUILD=${CMAKE_BINARY_DIR};VELA_KACTIVITYMANAGERD=${BENCH_KAMD}")
+            endforeach()
+        endif()
         add_test(NAME benchmark-plasma-integration COMMAND ${Python3_EXECUTABLE}
             ${PROJECT_SOURCE_DIR}/benchmarks/tests/plasma_integration.py $<TARGET_FILE:vela-bench-desktop>)
         set_tests_properties(benchmark-plasma-integration PROPERTIES TIMEOUT 45 LABELS "gpu")
@@ -200,6 +258,12 @@ add_test(NAME benchmark-gpu-calibration COMMAND vela-gpu-calibration-test)
 add_test(NAME benchmark-slowgpu-cli COMMAND ${Python3_EXECUTABLE}
     ${PROJECT_SOURCE_DIR}/benchmarks/tests/slowgpu_cli.py $<TARGET_FILE:vela-slowgpu>)
 set_tests_properties(benchmark-slowgpu-cli PROPERTIES TIMEOUT 20)
+if(TARGET vela-bench-desktop AND BENCH_DBUS_RUN AND VELA_BUILD_COMPOSITOR AND VELA_BUILD_SHELL)
+    add_test(NAME benchmark-p3-loads-integration COMMAND ${Python3_EXECUTABLE}
+        ${PROJECT_SOURCE_DIR}/benchmarks/tests/desktop_integration.py slow-apps)
+    set_tests_properties(benchmark-p3-loads-integration PROPERTIES TIMEOUT 900 LABELS "gpu" RUN_SERIAL TRUE
+        SKIP_RETURN_CODE 77 ENVIRONMENT "VELA_BUILD=${CMAKE_BINARY_DIR}")
+endif()
 if(VELA_BUILD_COMPOSITOR)
     add_test(NAME benchmark-p2-contention-integration COMMAND ${Python3_EXECUTABLE}
         ${PROJECT_SOURCE_DIR}/benchmarks/tests/contention_integration.py)

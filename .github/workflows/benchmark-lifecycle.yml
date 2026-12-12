@@ -4,12 +4,14 @@ name: Benchmark lifecycle
 on:
   pull_request:
     paths:
+      - 'tools/vela-bench-input.c'
       - 'benchmarks/**'
       - 'scripts/vela-bench*'
       - '.github/workflows/benchmark-lifecycle.yml'
   push:
     branches: [main]
     paths:
+      - 'tools/vela-bench-input.c'
       - 'benchmarks/**'
       - 'scripts/vela-bench*'
       - '.github/workflows/benchmark-lifecycle.yml'
@@ -22,7 +24,7 @@ concurrency:
 jobs:
   real-systemd:
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 8
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -38,3 +40,15 @@ jobs:
         run: python3 benchmarks/tests/quiescence_integration.py
       - name: Native greeter service outside the display-manager cgroup
         run: python3 benchmarks/tests/greeter_integration.py
+      # The desktop input helper through the real kernel, as root: only the
+      # TTY acceptance would exercise it otherwise. The test grabs the event
+      # node, so nothing else on the runner receives its shortcuts.
+      - name: Desktop input helper through uinput and evdev
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q --no-install-recommends libevdev-dev
+          # shellcheck disable=SC2046 # pkg-config flags are separate words
+          gcc -O2 -Wall -Wextra -Werror -o "$RUNNER_TEMP/vela-bench-input" tools/vela-bench-input.c \
+            $(pkg-config --cflags --libs libevdev)
+          sudo modprobe uinput
+          sudo python3 benchmarks/tests/input_uinput_integration.py "$RUNNER_TEMP/vela-bench-input" --require

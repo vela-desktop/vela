@@ -13,6 +13,7 @@
 #include "util.h"
 
 #include <drm_fourcc.h>
+#include <fcntl.h>
 #include <inttypes.h>
 #include <stdlib.h>
 #include <string.h>
@@ -249,6 +250,16 @@ static void destroy_target(struct vela_target *target);
 
 static void destroy(struct vela_renderer *r)
 {
+    r->destroying = true;
+    if (r->retire_timer) {
+        wl_event_source_remove(r->retire_timer);
+        r->retire_timer = NULL;
+    }
+    if (r->retire_watch) {
+        wl_event_source_remove(r->retire_watch);
+        close(r->retire_watch_fd);
+        r->retire_watch = NULL;
+    }
     // Host memory and buffer locks only: first, while every buffer they
     // lock still exists.
     vela_renderer_destroy_passes(r);
@@ -291,20 +302,29 @@ static void destroy(struct vela_renderer *r)
         wlr_log(WLR_INFO, "Renderer shutdown: releasing %d deferred image(s), %d semaphore(s)",
             r->retired_count, r->used_semaphore_count);
     }
-    for (int i = 0; i < r->retired_count; ++i) {
-        const struct retired_image *retired = &r->retired[i];
-        if (retired->view) {
-            vkDestroyImageView(device, retired->view, NULL);
+    while (r->retired_count) {
+        struct retired_image *retired_list = r->retired;
+        const int retired_count = r->retired_count;
+        r->retired = NULL;
+        r->retired_count = 0;
+        r->retired_capacity = 0;
+        for (int i = 0; i < retired_count; ++i) {
+            const struct retired_image *retired = &retired_list[i];
+            if (retired->view) {
+                vkDestroyImageView(device, retired->view, NULL);
+            }
+            if (retired->image) {
+                vkDestroyImage(device, retired->image, NULL);
+            }
+            if (retired->memory) {
+                vkFreeMemory(device, retired->memory, NULL);
+            }
+            if (retired->buffer) wlr_buffer_unlock(retired->buffer);
         }
-        if (retired->image) {
-            vkDestroyImage(device, retired->image, NULL);
-        }
-        if (retired->memory) {
-            vkFreeMemory(device, retired->memory, NULL);
-        }
+        free(retired_list);
     }
-    r->retired_count = 0;
     for (int i = 0; i < r->used_semaphore_count; ++i) {
+        if (r->used_semaphores[i].fence) vkDestroyFence(device, r->used_semaphores[i].fence, NULL);
         vkDestroySemaphore(device, r->used_semaphores[i].semaphore, NULL);
     }
     r->used_semaphore_count = 0;
@@ -344,6 +364,7 @@ static void destroy(struct vela_renderer *r)
         wlr_drm_syncobj_timeline_unref(r->sync_timeline);
     }
     vkDestroyCommandPool(device, r->pool, NULL);
+    if (r->completion_point) close(r->completion_fd); // last: submissions above may replace it
     wlr_drm_format_set_finish(&r->shm_formats);
     free(r->commands);
     free(r->free_waits);
@@ -976,11 +997,29 @@ static void give_back_semaphore(struct vela_renderer *r, VkSemaphore semaphore, 
     }
 }
 
-static void semaphore_used_until(struct vela_renderer *r, VkSemaphore semaphore, bool release, uint64_t point)
+static void track_used_semaphore(
+    struct vela_renderer *r, uint64_t point, VkSemaphore semaphore, VkFence fence, bool release, bool destroy)
 {
     r->used_semaphores = vela_grow(r->used_semaphores, &r->used_semaphore_capacity, r->used_semaphore_count + 1,
         sizeof(*r->used_semaphores));
-    r->used_semaphores[r->used_semaphore_count++] = (struct used_semaphore) { point, semaphore, release };
+    r->used_semaphores[r->used_semaphore_count++] =
+        (struct used_semaphore) { point, semaphore, fence, release, destroy };
+}
+
+static void semaphore_used_until(struct vela_renderer *r, VkSemaphore semaphore, bool release, uint64_t point)
+{
+    track_used_semaphore(r, point, semaphore, VK_NULL_HANDLE, release, false);
+}
+
+// Keeps a copy of a submission's exported end: retired imports up to `point`
+// wait on it (arm_retirement) without another submission.
+static void remember_completion(struct vela_renderer *r, int fd, uint64_t point)
+{
+    const int copy = fcntl(fd, F_DUPFD_CLOEXEC, 0);
+    if (copy < 0) return; // the next retirement makes its own sync_file
+    if (r->completion_point) close(r->completion_fd);
+    r->completion_fd = copy;
+    r->completion_point = point;
 }
 
 // A command that never reached the queue must not hold a slot or staging
@@ -1175,11 +1214,16 @@ static uint64_t submit(struct vela_renderer *r, VkCommandBuffer cmd, const int *
             .semaphore = release,
             .handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT,
         };
-        if (!vela_vulkan_result(vk, vk->get_semaphore_fd(vk->device, &get_info, release_fd),
-                "vkGetSemaphoreFdKHR")) {
+        bool exported =
+            vela_vulkan_result(vk, vk->get_semaphore_fd(vk->device, &get_info, release_fd), "vkGetSemaphoreFdKHR");
+        if (!exported) {
             *release_fd = -1;
+        } else {
+            remember_completion(r, *release_fd, point);
         }
-        semaphore_used_until(r, release, true, point);
+        // If export failed, the semaphore may remain signaled: destroy it once
+        // the submission completes rather than returning it to the reuse pool.
+        track_used_semaphore(r, point, release, VK_NULL_HANDLE, true, !exported);
     }
     // Diagnostics: VELA_DEBUG_SYNC=1 makes the CPU wait for the GPU at every
     // submission, so whoever reads our buffers surely finds them finished.
@@ -1255,11 +1299,181 @@ bool vela_renderer_wait(struct vela_renderer *r, uint64_t point)
     return completed;
 }
 
-void vela_renderer_retire_image(struct vela_renderer *r, VkImage image, VkImageView view, VkDeviceMemory memory)
+// The latest point an imported buffer still waits for, 0 if none.
+static uint64_t pending_buffer_point(const struct vela_renderer *r)
 {
-    // Uploads recorded but not yet submitted count too: they will end up in
-    // the next submission.
-    uint64_t point = r->upload ? r->last_point + 1 : r->last_point;
+    uint64_t point = 0;
+    for (int i = 0; i < r->retired_count; ++i) {
+        if (r->retired[i].buffer && r->retired[i].point > point) point = r->retired[i].point;
+    }
+    return point;
+}
+
+// A sync_file signaled once the GPU has reached `point`, -1 if there is none.
+// A submission that already exported its end at or after `point` covers it
+// (render passes do, for implicit sync); otherwise an empty batch waits for
+// the timeline and exports its own end.
+static int completion_sync_file(struct vela_renderer *r, uint64_t point)
+{
+    if (r->completion_point >= point && r->completion_point) {
+        return fcntl(r->completion_fd, F_DUPFD_CLOEXEC, 0);
+    }
+    struct vela_vulkan *vk = r->vk;
+    if (!vk->sync_file || vela_vulkan_unusable(vk)) return -1;
+    VkSemaphore end = take_semaphore(r, true);
+    if (!end) return -1;
+    const VkFenceCreateInfo fence_info = { .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO };
+    VkFence fence = VK_NULL_HANDLE;
+    if (!vela_vulkan_result(vk, vkCreateFence(vk->device, &fence_info, NULL, &fence), "vkCreateFence(retirement)")) {
+        if (vela_vulkan_unusable(vk))
+            vkDestroySemaphore(vk->device, end, NULL);
+        else
+            give_back_semaphore(r, end, true);
+        return -1;
+    }
+    const VkSemaphoreSubmitInfo wait = {
+        .sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
+        .semaphore = r->timeline,
+        .value = point,
+        .stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+    };
+    const VkSemaphoreSubmitInfo signal = {
+        .sType = VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO,
+        .semaphore = end,
+        .stageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT,
+    };
+    const VkSubmitInfo2 info = {
+        .sType = VK_STRUCTURE_TYPE_SUBMIT_INFO_2,
+        .waitSemaphoreInfoCount = 1,
+        .pWaitSemaphoreInfos = &wait,
+        .signalSemaphoreInfoCount = 1,
+        .pSignalSemaphoreInfos = &signal,
+    };
+    VkResult submitted = vkQueueSubmit2(vk->queue, 1, &info, fence);
+    if (!vela_vulkan_result(vk, submitted, "vkQueueSubmit2(retirement)")) {
+        vkDestroyFence(vk->device, fence, NULL);
+        vkDestroySemaphore(vk->device, end, NULL); // in an uncertain state
+        // Out-of-memory leaves referenced state unchanged: let the timer
+        // fallback run instead of terminating the compositor.
+        if (submitted != VK_ERROR_OUT_OF_HOST_MEMORY && submitted != VK_ERROR_OUT_OF_DEVICE_MEMORY
+            && !vela_vulkan_unusable(vk)) {
+            vela_vulkan_abort(vk, "vkQueueSubmit2(retirement)");
+        }
+        return -1;
+    }
+    const VkSemaphoreGetFdInfoKHR get_info = {
+        .sType = VK_STRUCTURE_TYPE_SEMAPHORE_GET_FD_INFO_KHR,
+        .semaphore = end,
+        .handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT,
+    };
+    int fd = -1;
+    bool exported =
+        vela_vulkan_result(vk, vk->get_semaphore_fd(vk->device, &get_info, &fd), "vkGetSemaphoreFdKHR(retirement)");
+    if (!exported) {
+        fd = -1;
+    }
+    // The empty batch does not advance r->timeline: track its own fence so
+    // `end` is retired only after the batch actually completes, and never
+    // reuse a semaphore whose export failed (it may remain signaled).
+    track_used_semaphore(r, 0, end, fence, true, !exported);
+    return fd;
+}
+
+static void arm_retirement(struct vela_renderer *r);
+
+static bool arm_retirement_timer(struct vela_renderer *r, uint64_t point)
+{
+    if (!r->retire_timer || r->retire_timer_armed) return r->retire_timer_armed;
+    if (wl_event_source_timer_update(r->retire_timer, 1) == 0) {
+        r->retire_timer_armed = true;
+        if (point > r->retire_poll_point) r->retire_poll_point = point;
+        return true;
+    }
+    // Without a timer wakeup an idle desktop cannot retire the import later:
+    // wait synchronously for the GPU to reach `point`, then collect.
+    wlr_log(WLR_ERROR, "Renderer: failed to arm buffer-retirement timer; waiting synchronously");
+    if (vela_renderer_wait(r, point)) {
+        vela_renderer_collect(r);
+    }
+    return false;
+}
+
+static int retirement_ready(int fd, uint32_t mask, void *data)
+{
+    (void)mask;
+    struct vela_renderer *r = data;
+    wl_event_source_remove(r->retire_watch);
+    r->retire_watch = NULL;
+    close(fd);
+    // The sync_file can signal a moment before the timeline's counter
+    // reads the same value: then look again shortly, without spinning.
+    if (!vela_vulkan_unusable(r->vk) && vela_renderer_completed(r) < r->retire_watch_point) {
+        if (arm_retirement_timer(r, r->retire_watch_point)) return 0;
+        if (!vela_vulkan_unusable(r->vk)) arm_retirement(r);
+        return 0;
+    }
+    vela_renderer_collect(r);
+    arm_retirement(r);
+    return 0;
+}
+
+static int retirement_timer(void *data)
+{
+    struct vela_renderer *r = data;
+    r->retire_timer_armed = false;
+    vela_renderer_collect(r);
+    arm_retirement(r);
+    return 0;
+}
+
+// Collects imported buffers as soon as the GPU is done with them, even on an
+// idle desktop: one watch at a time, for the latest point they wait for.
+static void arm_retirement(struct vela_renderer *r)
+{
+    if (r->retire_watch || r->retire_timer_armed || r->destroying || !r->vk->loss_display
+        || vela_vulkan_unusable(r->vk)) {
+        return;
+    }
+    const uint64_t point = pending_buffer_point(r);
+    if (!point) {
+        r->retire_poll_point = 0;
+        return;
+    }
+    struct wl_event_loop *loop = wl_display_get_event_loop(r->vk->loss_display);
+    if (!r->retire_timer) {
+        r->retire_timer = wl_event_loop_add_timer(loop, retirement_timer, r);
+        if (!r->retire_timer) {
+            vela_vulkan_abort(r->vk, "wl_event_loop_add_timer(buffer retirement)");
+            return;
+        }
+    }
+    // Once sync_file export or watch registration fell back to timer polling
+    // for `point` (or a fence signaled ahead of the timeline counter), keep
+    // polling until `point` completes instead of resubmitting empty batches.
+    if (r->retire_poll_point < point) {
+        const int fd = completion_sync_file(r, point);
+        if (fd >= 0) {
+            r->retire_watch = wl_event_loop_add_fd(loop, fd, WL_EVENT_READABLE, retirement_ready, r);
+            if (r->retire_watch) {
+                r->retire_watch_fd = fd;
+                r->retire_watch_point = point;
+                return;
+            }
+            close(fd);
+        }
+        if (vela_vulkan_unusable(r->vk)) return;
+    }
+    // Without sync_files (or after fallback): look again every millisecond
+    // until the GPU is done.
+    arm_retirement_timer(r, point);
+}
+
+void vela_renderer_retire_buffer(
+    struct vela_renderer *r, VkImage image, VkImageView view, VkDeviceMemory memory, struct wlr_buffer *buffer)
+{
+    // Unsubmitted SHM uploads only touch SHM textures (buffer == NULL);
+    // imported dmabufs (buffer != NULL) were read only up to last_point.
+    uint64_t point = !buffer && r->upload ? r->last_point + 1 : r->last_point;
     bool can_destroy_now = false;
     if (!vela_vulkan_unusable(r->vk)) {
         can_destroy_now = point <= vela_renderer_completed(r);
@@ -1275,10 +1489,19 @@ void vela_renderer_retire_image(struct vela_renderer *r, VkImage image, VkImageV
         if (memory) {
             vkFreeMemory(device, memory, NULL);
         }
+        if (buffer) wlr_buffer_unlock(buffer);
         return;
     }
     r->retired = vela_grow(r->retired, &r->retired_capacity, r->retired_count + 1, sizeof(*r->retired));
-    r->retired[r->retired_count++] = (struct retired_image) { point, image, view, memory };
+    r->retired[r->retired_count++] = (struct retired_image) { point, image, view, memory, buffer };
+    // A client may wait for wl_buffer.release before drawing again. Collect
+    // even on an idle desktop, without waiting for another output frame.
+    if (buffer) arm_retirement(r);
+}
+
+void vela_renderer_retire_image(struct vela_renderer *r, VkImage image, VkImageView view, VkDeviceMemory memory)
+{
+    vela_renderer_retire_buffer(r, image, view, memory, NULL);
 }
 
 void vela_renderer_collect(struct vela_renderer *r)
@@ -1291,30 +1514,57 @@ void vela_renderer_collect(struct vela_renderer *r)
     int kept = 0;
     for (int i = 0; i < r->used_semaphore_count; ++i) {
         struct used_semaphore used = r->used_semaphores[i];
-        if (used.point <= done) {
-            give_back_semaphore(r, used.semaphore, used.release);
+        bool finished = false;
+        if (used.fence) {
+            if (!vela_vulkan_unusable(r->vk)) {
+                VkResult status = vkGetFenceStatus(device, used.fence);
+                if (status == VK_SUCCESS) {
+                    finished = true;
+                } else if (status != VK_NOT_READY) {
+                    vela_vulkan_result(r->vk, status, "vkGetFenceStatus(retirement)");
+                }
+            }
+        } else {
+            finished = used.point <= done;
+        }
+        if (finished) {
+            if (used.fence) vkDestroyFence(device, used.fence, NULL);
+            if (used.destroy)
+                vkDestroySemaphore(device, used.semaphore, NULL);
+            else
+                give_back_semaphore(r, used.semaphore, used.release);
         } else {
             r->used_semaphores[kept++] = used;
         }
     }
     r->used_semaphore_count = kept;
+    if (done >= r->retire_poll_point) r->retire_poll_point = 0;
 
-    kept = 0;
-    for (int i = 0; i < r->retired_count; ++i) {
-        struct retired_image retired = r->retired[i];
-        if (retired.point > done) {
-            r->retired[kept++] = retired;
-            continue;
+    // Compact r->retired before unlocking buffers: dropping the last lock on a
+    // buffer can run destroy callbacks that retire further textures.
+    for (;;) {
+        struct wlr_buffer *unlocks[16];
+        int unlock_count = 0;
+        kept = 0;
+        for (int i = 0; i < r->retired_count; ++i) {
+            struct retired_image retired = r->retired[i];
+            if (retired.point > done || (retired.buffer && unlock_count == 16)) {
+                r->retired[kept++] = retired;
+                continue;
+            }
+            if (retired.view) {
+                vkDestroyImageView(device, retired.view, NULL);
+            }
+            vkDestroyImage(device, retired.image, NULL);
+            if (retired.memory) {
+                vkFreeMemory(device, retired.memory, NULL);
+            }
+            if (retired.buffer) unlocks[unlock_count++] = retired.buffer;
         }
-        if (retired.view) {
-            vkDestroyImageView(device, retired.view, NULL);
-        }
-        vkDestroyImage(device, retired.image, NULL);
-        if (retired.memory) {
-            vkFreeMemory(device, retired.memory, NULL);
-        }
+        r->retired_count = kept;
+        if (!unlock_count) break;
+        for (int i = 0; i < unlock_count; ++i) wlr_buffer_unlock(unlocks[i]);
     }
-    r->retired_count = kept;
 
     // Keep a few idle chunks of each kind, so uploads can't evict readback
     // buffers. Upload chunks beyond those go once they have rested a while

@@ -59,7 +59,7 @@ static const uint32_t shaderCode[] = {
 static const uint32_t contentionShaderCode[] = {
 #include "contention.comp.spv.inc"
 };
-static int contention;
+static int contention, desktopLoad;
 static uint64_t loadGpuNs, loadSequence, loadLastSample;
 static struct wl_compositor* compositor;
 static struct xdg_wm_base* wmBase;
@@ -356,16 +356,15 @@ static void setupVulkan(void)
                 getuid(), getpid(), identity.vendorID, identity.deviceID, major(node.st_rdev), minor(node.st_rdev),
                 chosen, timestampBits, timestampPeriod);
         } else
-            printf(
-                "{\"event\":\"producer\",\"schema\":1,\"method\":\"delayed-gpu-acquire-v1\","
-                "\"uid\":%u,\"pid\":%d,\"desktop_static\":false,\"acquire_evidence\":\"pending-after-client-flush-v1\","
-                "\"sync\":\"%s\",\"requested_delay_ms\":%.3f,\"vendor_"
-                "id\":%u,\"device_id\":%u,"
-                "\"drm_major\":%u,\"drm_minor\":%u,\"queue_family\":%d,\"compute_only_queue\":%s,"
-                "\"contention_excluded\":false,\"timestamp_valid_bits\":%u,\"timestamp_period_ns\":%.9g,\"buffer_"
-                "width\":%d,\"buffer_height\":%d}\n",
-                getuid(), getpid(), implicitSync ? "implicit" : "explicit", requestedDelay, identity.vendorID,
-                identity.deviceID, major(node.st_rdev), minor(node.st_rdev), chosen,
+            printf("{\"event\":\"producer\",\"schema\":1,\"method\":\"delayed-gpu-acquire-v1\","
+                   "\"uid\":%u,\"pid\":%d,\"desktop_static\":%s,\"acquire_evidence\":\"pending-after-client-flush-v1\","
+                   "\"sync\":\"%s\",\"requested_delay_ms\":%.3f,\"vendor_"
+                   "id\":%u,\"device_id\":%u,"
+                   "\"drm_major\":%u,\"drm_minor\":%u,\"queue_family\":%d,\"compute_only_queue\":%s,"
+                   "\"contention_excluded\":false,\"timestamp_valid_bits\":%u,\"timestamp_period_ns\":%.9g,\"buffer_"
+                   "width\":%d,\"buffer_height\":%d}\n",
+                getuid(), getpid(), desktopLoad ? "true" : "false", implicitSync ? "implicit" : "explicit",
+                requestedDelay, identity.vendorID, identity.deviceID, major(node.st_rdev), minor(node.st_rdev), chosen,
                 family[chosen].queueFlags & VK_QUEUE_GRAPHICS_BIT ? "false" : "true", timestampBits, timestampPeriod,
                 WIDTH, HEIGHT);
     }
@@ -760,7 +759,7 @@ static void draw(struct wl_display *display)
     static const uint32_t colors[] = { 0xffd04040, 0xff40b040, 0xff4060d0, 0xffd0b040 };
     static unsigned frame;
     struct Buffer* b = freeBuffer(frame);
-    fill(b, colors[frame % 4]);
+    fill(b, colors[desktopLoad ? 0 : frame % 4]);
     ++frame;
 
     const int syncFile = runJob(true, jsonOutput);
@@ -891,9 +890,11 @@ int main(int argc, char* argv[])
             unsigned long value = strtoul(argv[i], &end, 10);
             if (errno || !*argv[i] || *end || value < 1 || value > 240) return 2;
             timeoutSeconds = (unsigned)value;
+        } else if (!strcmp(argv[i], "--desktop-load")) {
+            desktopLoad = 1;
         } else if (!strcmp(argv[i], "--help")) {
             puts("Usage: vela-slowgpu [MS] [--implicit] [--fullscreen] [--monolithic] [--json --until-stdin-eof "
-                 "[--timeout 1..240]] [--contention]\n"
+                 "[--timeout 1..240]] [--contention] [--desktop-load]\n"
                  "JSON mode: bounded startup/runtime, GPU timestamps and fixed synchronization evidence.\n"
                  "Calibration: gpu-timestamp-calibration-v1 (bounded convergence before measurement).\n"
                  "Acquire evidence: pending-after-client-flush-v1.");
@@ -911,6 +912,7 @@ int main(int argc, char* argv[])
         }
     }
     if (!isfinite(targetMs) || targetMs < 1 || targetMs > 1000 || jsonOutput != untilEof) return 2;
+    if (desktopLoad && (!jsonOutput || contention || wantFullscreen || monolithic)) return 2;
     if (contention) {
         if (!jsonOutput || implicitSync || wantFullscreen || monolithic || targetMs != 150.) return 2;
         targetMs = 5.;

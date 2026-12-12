@@ -4,8 +4,8 @@ The benchmark runner validates whether a local machine can run isolated Vela
 and Plasma Wayland sessions, acquire input and presentation evidence, and
 restore the machine after normal exit, a worker crash or a hung benchmark
 session (P0). It supports deterministic campaign planning, preflight archives,
-checkpoint/resume execution and offline reports (P1), plus fixed native Wayland
-client measurements (P2).
+checkpoint/resume execution and offline reports (P1), fixed native Wayland
+client measurements (P2), and coarse native desktop observations (P3).
 
 ## Preview, planning and setup
 
@@ -190,6 +190,43 @@ between archives are outside P2.
 Use `--vela-sync-test` to run a distinct Vela diagnostic profile with
 `VELA_SCANOUT=0` and `VELA_READY_WAIT=0`. The plan, resume and export checks
 bind results to the selected profile. Plasma uses its normal profile.
+
+## Observe native desktop interactions (P3)
+
+P3 runs fixed launcher, window and workspace actions inside isolated Vela and
+Plasma Wayland sessions, using full-output PNGs, native configure/focus streams
+and kernel input receipts to bound coarse visible response and stability.
+Frame-level motion cadence and optical latency are outside this method.
+
+Build `vela-bench-scene` alongside the P0/P2 instruments and refresh setup
+before running `observe`:
+
+```sh
+cmake --build build --target vela-bench-probe vela-bench-input vela-bench-desktop vela-screen-dump vela-bench-scene vela-bench-cpuload vela-slowgpu
+sudo scripts/vela-bench setup --update --tools-dir build/tools
+scripts/vela-bench observe --dry-run --target vela --target plasma --fast
+sudo scripts/vela-bench observe --target vela --target plasma --fast
+```
+
+Response and settling times are intervals between two captures: the last that
+did not show the change yet and the first that did. Paired `slow-apps` effects
+compare those intervals, so their difference is an interval as well
+(`loaded_minus_control_bounds`), never a single number; only the capture gap,
+which is measured directly, has a plain difference.
+
+P3 observes at scale 1 only. Its markers and resize grips are physical-pixel
+patterns, and the audit refuses a scene that reports another device pixel
+ratio; fractional scaling is outside this method.
+
+Select any subset of `responsiveness`, `motion` and `slow-apps` with `--phase`
+(defaults to all three; `--fast` runs one repetition per target, omitting it
+runs three). `--resume RUN_ID` and `--vela-sync-test` work as in P2.
+
+| Phase | Evidence |
+| --- | --- |
+| `responsiveness` | Six launcher open/close cycles (`launcher-0` warm-up), launcher search and verified app launch receipt, show-desktop hide/restore, held Alt+Tab focus exchange and native window menu open/close. |
+| `motion` | Identified window drag and resize along fixed physical paths, snap-left/snap-right, maximize/restore, and two-workspace switching with owned fixture cleanup. |
+| `slow-apps` | Four fresh control/loaded pairs (explicit and implicit 150 ms delayed GPU producers with `--desktop-load`, pinned CPU contention and GPU compute contention), each exercising launcher open/close and window drag (24 sequences per desktop and repetition). |
 
 After an interrupted or failed restoration, run
 `sudo scripts/vela-bench recover` from the local TTY before starting another

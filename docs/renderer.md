@@ -715,6 +715,23 @@ finished. So a client dmabuf's import is freed as soon as wlroots stops using it
 (when the GPU is done reading it) and redone if the app sends it again: 9 µs per
 import (median; 40 µs at most), against whole frames lost.
 
+The buffer lock also lasts until the imported Vulkan memory is actually freed,
+including deferred retirement after GPU completion. Releasing the buffer as
+soon as the texture is destroyed lets its producer attach a new write fence
+while that import is still resident, stalling unrelated submissions again.
+The producer need not wait for another output frame to receive its release:
+the event loop waits on a sync_file for the end of the GPU work that last read
+the import, then collects it. Render passes already export that sync_file for implicit sync, and the renderer
+keeps a cached copy of the latest one; whenever no cached fence covers the
+required timeline point (for example after an upload or readback, or if
+duplicating the fence fails), retirement submits an empty batch that waits for
+the timeline point and exports its own. One watch is armed at a time, for the
+latest point a retired import waits for, so the compositor wakes once when the
+GPU is done instead of polling. A 1 ms one-shot timer handles devices without
+sync-file support (where drawings already make the CPU wait), a fence signaling
+slightly before the timeline counter catches up, and fallback polling if watch
+registration or export fails.
+
 Measured (headless at 60 Hz, `tools/vela-slowgpu`: an app whose GPU work, on a
 compute queue so as not to compete for the graphics one, ends ~150 ms after the
 commit; the cursor moving for 1 s):

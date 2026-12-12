@@ -12,6 +12,18 @@ _MAGENTA_CANDIDATE = re.compile(b'(?=' + b''.join(
     for channel in (208, 32, 208)) + b')')
 
 
+def _candidates(color):
+    """Pixels within the markers' tolerance of `color`, as a byte pattern."""
+    return re.compile(b'(?=' + b''.join(
+        b'[' + re.escape(bytes(range(max(0, channel - 20), min(255, channel + 20) + 1))) + b']'
+        for channel in color) + b')')
+
+
+# The scenes' resize grips (vela-bench-scene), with their candidate patterns.
+_GRIPS = tuple((identity, color, _candidates(color)) for identity, color in
+               ((0x715000, (200, 80, 120)), (0x715002, (200, 120, 80))))
+
+
 def evidence(path):
     width,height,rgb=png_rgb(path)
     def pixel(x,y):
@@ -26,26 +38,58 @@ def evidence(path):
             continue
         p=match.start()//3
         x,y=p%width,p//width
-        stride = 17
-        if x + 64 + 32 * stride > width or y + 32 > height:
+        if x+320>width or y+32>height:
             continue
-        if not (close(pixel(x + 32 + 32 * stride, y), (32, 64, 224))
-                and close(pixel(x + 48 + 32 * stride, y), (224, 128, 32))):
-            continue
-        tail=x+48+32*stride
         if (not close(pixel(x+15,y),(208,32,208)) or not close(pixel(x+16,y),(32,208,32))
                 or not close(pixel(x+31,y),(32,208,32)) or y and close(pixel(x,y-1),(208,32,208))
-                or not close(pixel(x,y+31),(208,32,208)) or not close(pixel(tail,y+31),(224,128,32))):
+                or not close(pixel(x,y+31),(208,32,208))):
             continue
-        frame=0
-        for bit in range(32):
-            color=pixel(x+32+bit*stride+stride//2,y+16)
-            if all(v>200 for v in color):
-                frame|=1<<bit
-            elif not close(color,(32,40,48)):
+        for stride in (17, 8):
+            if x+64+32*stride>width:
+                continue
+            tail=x+48+32*stride
+            if (not close(pixel(x+32+32*stride,y),(32,64,224))
+                    or not close(pixel(tail,y),(224,128,32))
+                    or not close(pixel(tail,y+31),(224,128,32))):
+                continue
+            frame=0
+            for bit in range(32):
+                color=pixel(x+32+bit*stride+stride//2,y+16)
+                if all(v>200 for v in color):
+                    frame|=1<<bit
+                elif not close(color,(32,40,48)):
+                    break
+            else:
+                found.append({'x':x,'y':y,'frame':frame,'marker':'vela-frame-id-v2'})
                 break
-        else:
-            found.append({'x':x,'y':y,'frame':frame,'marker':'vela-frame-id-v2'})
     if len(found)>16:
         raise BenchError('Ambiguous desktop pixel markers')
-    return {'width':width,'height':height,'markers':found}
+    tiles=[]
+    for y in range(18):
+        for x in range(32):
+            r,g,b=pixel((2*x+1)*width//64,(2*y+1)*height//36)
+            tiles.append((r<<16)|(g<<8)|b)
+    rectangles={}
+    # Same rules as sceneRectangles() in vela-bench-desktop: one 16x16 square
+    # of the identity colour whose top-left corner has no such pixel above or
+    # to its left, within the markers' tolerance.
+    for identity,color,pattern in _GRIPS:
+        headers=[m for m in found if m['frame']==identity]
+        if len(headers)!=1:
+            continue
+        candidates=[]
+        for match in pattern.finditer(rgb):
+            if match.start()%3:
+                continue
+            p=match.start()//3
+            x,y=p%width,p//width
+            if (close(pixel(x-1,y),color) or close(pixel(x,y-1),color) or x+16>width or y+16>height
+                    or any(not close(pixel(x+dx,y+dy),color) for dx,dy in ((15,0),(0,15),(15,15),(8,8)))):
+                continue
+            candidates.append((x+8,y+8))
+        if len(candidates)==1:
+            header=headers[0]
+            x,y=header['x']-16,header['y']-16
+            cx,cy=candidates[0]
+            rectangles[str(identity)]=[x,y,cx-x+16,cy-y+16]
+    return {'width':width,'height':height,'tiles':tiles,'markers':found,'rectangles':rectangles}
