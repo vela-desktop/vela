@@ -111,37 +111,37 @@ static QJsonArray markers(const QImage &source)
     };
     for (int y = 0; y + 32 <= image.height(); ++y) {
         const auto row = reinterpret_cast<const QRgb *>(image.constScanLine(y));
+        const auto prev = y ? reinterpret_cast<const QRgb *>(image.constScanLine(y - 1)) : nullptr;
+        const auto bottom = reinterpret_cast<const QRgb *>(image.constScanLine(y + 31));
+        const auto bits = reinterpret_cast<const QRgb *>(image.constScanLine(y + 16));
         for (int x = 0; x + 320 <= image.width(); ++x) {
-            int stride = 0;
-            for (int step : { 17, 8 })
-                if (x + 64 + 32 * step <= image.width() && close(row[x + 32 + 32 * step], 32, 64, 224)
-                    && close(row[x + 48 + 32 * step], 224, 128, 32)) {
-                    stride = step;
-                    break;
-                }
-            if (!stride) continue;
-            const int tail = x + 48 + 32 * stride;
             if (!close(row[x], 208, 32, 208) || !close(row[x + 15], 208, 32, 208) || !close(row[x + 16], 32, 208, 32)
                 || !close(row[x + 31], 32, 208, 32))
                 continue;
-            if (y && close(reinterpret_cast<const QRgb *>(image.constScanLine(y - 1))[x], 208, 32, 208)) continue;
-            const auto bottom = reinterpret_cast<const QRgb *>(image.constScanLine(y + 31));
-            if (!close(bottom[x], 208, 32, 208) || !close(bottom[tail], 224, 128, 32)) continue;
-            const auto bits = reinterpret_cast<const QRgb *>(image.constScanLine(y + 16));
-            quint32 frame = 0;
-            bool valid = true;
-            for (int bit = 0; bit < 32; ++bit) {
-                const QRgb pixel = bits[x + 32 + bit * stride + stride / 2];
-                if (qRed(pixel) > 200 && qGreen(pixel) > 200 && qBlue(pixel) > 200)
-                    frame |= quint32(1) << bit;
-                else if (!close(pixel, 32, 40, 48)) {
-                    valid = false;
+            if ((prev && close(prev[x], 208, 32, 208)) || !close(bottom[x], 208, 32, 208)) continue;
+            for (int stride : { 17, 8 }) {
+                if (x + 64 + 32 * stride > image.width()) continue;
+                const int tail = x + 48 + 32 * stride;
+                if (!close(row[x + 32 + 32 * stride], 32, 64, 224) || !close(row[tail], 224, 128, 32)
+                    || !close(bottom[tail], 224, 128, 32))
+                    continue;
+                quint32 frame = 0;
+                bool valid = true;
+                for (int bit = 0; bit < 32; ++bit) {
+                    const QRgb pixel = bits[x + 32 + bit * stride + stride / 2];
+                    if (qRed(pixel) > 200 && qGreen(pixel) > 200 && qBlue(pixel) > 200)
+                        frame |= quint32(1) << bit;
+                    else if (!close(pixel, 32, 40, 48)) {
+                        valid = false;
+                        break;
+                    }
+                }
+                if (valid) {
+                    found.append(QJsonObject {
+                        { "x", x }, { "y", y }, { "frame", qint64(frame) }, { "marker", "vela-frame-id-v2" } });
                     break;
                 }
             }
-            if (valid)
-                found.append(QJsonObject {
-                    { "x", x }, { "y", y }, { "frame", qint64(frame) }, { "marker", "vela-frame-id-v2" } });
             if (found.size() > 16) fail("ambiguous capture markers");
         }
     }
@@ -424,18 +424,22 @@ static void capture(const QString &name, int count)
         if (i + 1 < count) QThread::msleep(100);
     }
 }
-static QByteArray velaCommand(const QByteArray &command, bool answer)
+static bool tryVelaCommand(const QByteArray &command, bool answer, QByteArray *out, QString *error)
 {
+    auto setError = [&](const char *message) {
+        if (error) *error = QString::fromLatin1(message);
+        return false;
+    };
     const QByteArray runtime = qgetenv("XDG_RUNTIME_DIR"), display = qgetenv("WAYLAND_DISPLAY");
     if (runtime.isEmpty() || display.isEmpty() || display.contains('/') || display.contains(".."))
-        fail("invalid Vela workspace endpoint");
+        return setError("invalid Vela workspace endpoint");
     QByteArray path = runtime + "/vela-" + display + ".sock";
     sockaddr_un address {};
     address.sun_family = AF_UNIX;
-    if (size_t(path.size()) >= sizeof(address.sun_path)) fail("workspace endpoint too long");
+    if (size_t(path.size()) >= sizeof(address.sun_path)) return setError("workspace endpoint too long");
     std::memcpy(address.sun_path, path.constData(), path.size() + 1);
     int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
-    if (fd < 0) fail("workspace socket creation failed");
+    if (fd < 0) return setError("workspace socket creation failed");
     timeval timeout { 3, 0 };
     setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout);
     setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof timeout);
@@ -444,7 +448,7 @@ static QByteArray velaCommand(const QByteArray &command, bool answer)
     if (connect(fd, reinterpret_cast<sockaddr *>(&address), sizeof address)
         || getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &peer, &length) || peer.uid != getuid()) {
         close(fd);
-        fail("workspace socket is not owned by this UID");
+        return setError("workspace socket is not owned by this UID");
     }
     qsizetype written = 0;
     while (written < command.size()) {
@@ -452,7 +456,7 @@ static QByteArray velaCommand(const QByteArray &command, bool answer)
         if (n < 0 && errno == EINTR) continue;
         if (n <= 0) {
             close(fd);
-            fail("workspace command write");
+            return setError("workspace command write");
         }
         written += n;
     }
@@ -464,22 +468,36 @@ static QByteArray velaCommand(const QByteArray &command, bool answer)
             if (n < 0 && errno == EINTR) continue;
             if (n <= 0 || reply.size() + n > 262144) {
                 close(fd);
-                fail("workspace state unavailable");
+                return setError("workspace state unavailable");
             }
             reply.append(buffer, n);
         }
     close(fd);
+    if (out) *out = reply;
+    return true;
+}
+static QByteArray velaCommand(const QByteArray &command, bool answer)
+{
+    QByteArray reply;
+    QString error;
+    if (!tryVelaCommand(command, answer, &reply, &error)) fail(error.toUtf8().constData());
     return reply;
 }
-static QJsonObject workspaceState(const QString &target)
+static bool tryWorkspaceState(const QString &target, QJsonObject *out, QString *error)
 {
+    auto setError = [&](const char *message) {
+        if (error) *error = QString::fromLatin1(message);
+        return false;
+    };
     QJsonArray names, ids;
     QString current;
     if (target == "vela") {
-        auto value = QJsonDocument::fromJson(velaCommand("workspaces\n", true)).object();
+        QByteArray reply;
+        if (!tryVelaCommand("workspaces\n", true, &reply, error)) return false;
+        auto value = QJsonDocument::fromJson(reply).object();
         names = value["names"].toArray();
         int index = value["current"].toInt(-1);
-        if (index < 0 || index >= names.size()) fail("invalid Vela workspace state");
+        if (index < 0 || index >= names.size()) return setError("invalid Vela workspace state");
         for (int i = 0; i < names.size(); ++i) ids.append(QString::number(i));
         current = QString::number(index);
     } else if (target == "plasma") {
@@ -489,7 +507,7 @@ static QJsonObject workspaceState(const QString &target)
         const auto reply = QDBusConnection::sessionBus().call(message, QDBus::Block, 3000);
         const auto arguments = reply.arguments();
         if (reply.type() == QDBusMessage::ErrorMessage || arguments.size() != 1)
-            fail("KWin workspace properties unavailable");
+            return setError("KWin workspace properties unavailable");
         const QVariantMap map = qdbus_cast<QVariantMap>(arguments[0]);
         current = map.value("current").toString();
         const QDBusArgument desks = qvariant_cast<QDBusArgument>(map.value("desktops"));
@@ -504,57 +522,95 @@ static QJsonObject workspaceState(const QString &target)
             names.append(name);
         }
         desks.endArray();
-        if (names.size() != map.value("count").toInt()) fail("KWin workspace count differs");
+        if (names.size() != map.value("count").toInt()) return setError("KWin workspace count differs");
     } else
-        fail("unknown workspace adapter");
+        return setError("unknown workspace adapter");
     int index = -1;
     for (int i = 0; i < ids.size(); ++i)
         if (ids[i].toString() == current) index = i;
-    if (names.isEmpty() || names.size() > 32 || index < 0) fail("invalid workspace topology");
-    return { { "schema", 1 }, { "event", "workspace-state" }, { "target", target }, { "uid", qint64(getuid()) },
+    if (names.isEmpty() || names.size() > 32 || index < 0) return setError("invalid workspace topology");
+    *out = { { "schema", 1 }, { "event", "workspace-state" }, { "target", target }, { "uid", qint64(getuid()) },
         { "count", names.size() }, { "current_index", index }, { "ids", ids }, { "names", names } };
+    return true;
+}
+static QJsonObject workspaceState(const QString &target)
+{
+    QJsonObject state;
+    QString error;
+    if (!tryWorkspaceState(target, &state, &error)) fail(error.toUtf8().constData());
+    return state;
 }
 static void workspace(const QString &target, const QString &operation)
 {
     auto initial = workspaceState(target);
     const int count = initial["count"].toInt();
-    // A workspace this call added and could not name goes away again, so a
-    // failed creation leaves the desktop as it found it.
+    // A workspace this call added and could not name or settle goes away again,
+    // so a failed creation leaves the desktop as it found it without touching
+    // any workspace replaced externally.
     bool created = false;
-    const auto rollback = [&] {
+    bool hasCreatedName = false;
+    QString createdName;
+    const auto rollback = [&](bool allowCreatedName) {
         if (!created) return;
-        const auto state = workspaceState(target);
-        if (state["count"].toInt() != 2) return;
-        if (target == "vela") {
-            velaCommand("workspace close 1\n", false);
-        } else {
-            auto request = QDBusMessage::createMethodCall(
-                "org.kde.KWin", "/VirtualDesktopManager", "org.kde.KWin.VirtualDesktopManager", "removeDesktop");
-            request << state["ids"].toArray()[1].toString();
-            QDBusConnection::sessionBus().call(request, QDBus::Block, 3000);
+        for (int attempt = 0; attempt < 20; ++attempt) {
+            QJsonObject state;
+            QString error;
+            if (!tryWorkspaceState(target, &state, &error)) {
+                QThread::msleep(50);
+                continue;
+            }
+            if (state["count"].toInt() != 2 || state["current_index"].toInt() != 0) return;
+            const QString name = state["names"].toArray()[1].toString();
+            const bool matchesFixture =
+                name == "Vela benchmark fixture" || (allowCreatedName && hasCreatedName && name == createdName);
+            if (!matchesFixture) return;
+            if (target == "vela") {
+                if (tryVelaCommand("workspace close 1\n", false, nullptr, &error)) return;
+            } else {
+                auto request = QDBusMessage::createMethodCall(
+                    "org.kde.KWin", "/VirtualDesktopManager", "org.kde.KWin.VirtualDesktopManager", "removeDesktop");
+                request << state["ids"].toArray()[1].toString();
+                if (QDBusConnection::sessionBus().call(request, QDBus::Block, 3000).type()
+                    != QDBusMessage::ErrorMessage)
+                    return;
+            }
+            QThread::msleep(50);
         }
     };
     if (operation == "create" && count == 1) {
         if (target == "vela") {
             created = true; // from here on, it may appear at any moment
-            velaCommand("workspace new\n", false);
+            QString error;
+            if (!tryVelaCommand("workspace new\n", false, nullptr, &error)) {
+                rollback(false);
+                fail(error.toUtf8().constData());
+            }
             bool acknowledged = false;
             for (int attempt = 0; attempt < 60 && !acknowledged; ++attempt) {
-                acknowledged = workspaceState(target).value("count").toInt() == 2;
-                if (!acknowledged) QThread::msleep(50);
+                QJsonObject state;
+                if (tryWorkspaceState(target, &state, &error) && state.value("count").toInt() == 2) {
+                    acknowledged = true;
+                    hasCreatedName = true;
+                    createdName = state["names"].toArray()[1].toString();
+                } else {
+                    QThread::msleep(50);
+                }
             }
             if (!acknowledged) {
-                rollback();
+                rollback(false);
                 fail("workspace creation was not acknowledged");
             }
-            velaCommand("workspace rename 1 Vela benchmark fixture\n", false);
+            if (!tryVelaCommand("workspace rename 1 Vela benchmark fixture\n", false, nullptr, &error)) {
+                rollback(true);
+                fail(error.toUtf8().constData());
+            }
         } else {
             auto request = QDBusMessage::createMethodCall(
                 "org.kde.KWin", "/VirtualDesktopManager", "org.kde.KWin.VirtualDesktopManager", "createDesktop");
             request << quint32(1) << QString("Vela benchmark fixture");
             created = true;
             if (QDBusConnection::sessionBus().call(request, QDBus::Block, 3000).type() == QDBusMessage::ErrorMessage) {
-                rollback();
+                rollback(false);
                 fail("workspace fixture creation failed");
             }
         }
@@ -575,8 +631,9 @@ static void workspace(const QString &target, const QString &operation)
         fail("unknown workspace operation");
     QJsonObject settled;
     for (int attempt = 0; attempt < 30; ++attempt) {
-        settled = workspaceState(target);
-        if ((operation == "create" && count == 1
+        QString error;
+        if (!tryWorkspaceState(target, &settled, &error)
+            || (operation == "create" && count == 1
                 && (settled["count"].toInt() != 2
                     || settled["names"].toArray()[1].toString() != "Vela benchmark fixture"))
             || (operation == "remove" && settled["count"].toInt() != 1)) {
@@ -587,7 +644,7 @@ static void workspace(const QString &target, const QString &operation)
         print(settled);
         return;
     }
-    rollback();
+    rollback(false);
     fail("workspace fixture state did not settle");
 }
 int main(int argc, char **argv)

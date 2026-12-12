@@ -73,6 +73,12 @@ def main(binary):
         # Narrow windows use the 8-pixel identity stride.
         result = both(binary, Picture().scene(900, 50, 400, 300), directory, 'narrow')
         assert frames(result) == [SCENE] and result['rectangles'] == {str(SCENE): [900, 50, 400, 300]}, result
+        # Stride-17 decoy pixels outside a 400-pixel scene must not hide its valid stride-8 marker.
+        decoy = Picture().scene(200, 50, 400, 300)
+        decoy.fill(200 + 16 + 32 + 32 * 17, 50 + 16, 1, 1, (32, 64, 224))
+        decoy.fill(200 + 16 + 48 + 32 * 17, 50 + 16, 1, 1, (224, 128, 32))
+        result = both(binary, decoy, directory, 'narrow-stride17-decoy')
+        assert frames(result) == [SCENE] and result['rectangles'] == {str(SCENE): [200, 50, 400, 300]}, result
         # The scene and its Alt+Tab peer side by side.
         result = both(binary, Picture().scene(50, 50, 640, 360).scene(720, 420, 640, 360, PEER), directory, 'two')
         assert result['rectangles'] == {str(SCENE): [50, 50, 640, 360], str(PEER): [720, 420, 640, 360]}, result

@@ -40,25 +40,28 @@ def evidence(path):
         x,y=p%width,p//width
         if x+320>width or y+32>height:
             continue
-        stride = next((step for step in (17,8) if x+64+32*step<=width
-            and close(pixel(x+32+32*step,y),(32,64,224))
-            and close(pixel(x+48+32*step,y),(224,128,32))),None)
-        if stride is None:
-            continue
-        tail=x+48+32*stride
         if (not close(pixel(x+15,y),(208,32,208)) or not close(pixel(x+16,y),(32,208,32))
                 or not close(pixel(x+31,y),(32,208,32)) or y and close(pixel(x,y-1),(208,32,208))
-                or not close(pixel(x,y+31),(208,32,208)) or not close(pixel(tail,y+31),(224,128,32))):
+                or not close(pixel(x,y+31),(208,32,208))):
             continue
-        frame=0
-        for bit in range(32):
-            color=pixel(x+32+bit*stride+stride//2,y+16)
-            if all(v>200 for v in color):
-                frame|=1<<bit
-            elif not close(color,(32,40,48)):
+        for stride in (17, 8):
+            if x+64+32*stride>width:
+                continue
+            tail=x+48+32*stride
+            if (not close(pixel(x+32+32*stride,y),(32,64,224))
+                    or not close(pixel(tail,y),(224,128,32))
+                    or not close(pixel(tail,y+31),(224,128,32))):
+                continue
+            frame=0
+            for bit in range(32):
+                color=pixel(x+32+bit*stride+stride//2,y+16)
+                if all(v>200 for v in color):
+                    frame|=1<<bit
+                elif not close(color,(32,40,48)):
+                    break
+            else:
+                found.append({'x':x,'y':y,'frame':frame,'marker':'vela-frame-id-v2'})
                 break
-        else:
-            found.append({'x':x,'y':y,'frame':frame,'marker':'vela-frame-id-v2'})
     if len(found)>16:
         raise BenchError('Ambiguous desktop pixel markers')
     tiles=[]
