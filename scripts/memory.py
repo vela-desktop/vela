@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 
+HEADER_LIMIT = 65536
 ROOT = Path(".vela-local")
 GROUPS = "preferences knowledge active handoffs backlog verification recovery".split()
 SECRET = re.compile(
@@ -78,22 +79,18 @@ def save(name, expected, data):
 
 def read_header(path):
     with path.open() as stream:
-        if stream.readline() != "---\n":
-            return ""
-        lines = ["---\n"]
-        for line in stream:
-            lines.append(line)
-            if line == "---\n":
-                return "".join(lines)
-    return ""
+        return header_text(stream.read(HEADER_LIMIT))
+
+
+def header_text(body):
+    if not body.startswith("---\n"):
+        return ""
+    end = body.find("\n---\n", 4, HEADER_LIMIT)
+    return body[: end + 5] if end >= 0 else ""
 
 
 def metadata(body):
-    if not body.startswith("---\n"):
-        return {}
-    header, end, _ = body[4:].partition("\n---\n")
-    if not end:
-        return {}
+    header = header_text(body)[4:-5]
     return {
         k: v.strip()
         for k, sep, v in (line.partition(":") for line in header.splitlines())
@@ -130,6 +127,8 @@ def problems(name, body, meta, index):
             yield "broken link"
     if name == "INDEX.md":
         return
+    if not header_text(body):
+        yield f"missing or incomplete header within {HEADER_LIMIT} characters"
     if group in ("knowledge", "preferences") and f"({name})" not in index:
         yield "missing from index"
     required = FIELDS.copy()

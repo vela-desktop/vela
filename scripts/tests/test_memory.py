@@ -4,6 +4,8 @@
 import datetime
 import hashlib
 import os
+import runpy
+from unittest.mock import Mock, mock_open
 from pathlib import Path
 import subprocess
 import sys
@@ -182,3 +184,14 @@ class MemoryTest(unittest.TestCase):
         self.assertIn("branch moved", self.cli("check", ok=False).stdout)
         git("branch", "-m", "other")
         self.cli("check")
+
+    def test_header_limit(self):
+
+        read_header = runpy.run_path(str(SCRIPT))["read_header"]
+        malformed = "---\n" + "x" * 100000
+        path = mock_open(read_data=malformed)
+        self.assertEqual(read_header(Mock(open=path)), "")
+        self.assertTrue(path.return_value.read())
+        header = HEADER.replace("observed", "x" * 65536)
+        self.cli("save", "verification/large.md", "new", data=header)
+        self.assertIn("header", self.cli("check", ok=False).stdout)

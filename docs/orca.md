@@ -47,7 +47,10 @@ python3 scripts/memory.py check
 ```
 
 Use one Markdown file per topic. Except for INDEX.md, start with flat
-`key: value` lines delimited by lines containing only `---`. For example:
+`key: value` lines delimited by lines containing only `---`. Include the closing newline in
+the 65,536-character header limit. Setup bounds its read even if the closing
+delimiter is missing. The full check flags missing or oversized headers.
+For example:
 
 ```text
 ---
