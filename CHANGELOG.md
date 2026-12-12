@@ -10,6 +10,10 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- X11 games under Wine, such as STRAFE, regain focus and resume after
+  switching away and back: Vela now tells X11 windows when they are
+  minimized or restored.
+
 - German: the shell, Files, Settings, the lock screen and the authorization
   prompt, chosen in Settings > Time and language or from the system's
   language.
