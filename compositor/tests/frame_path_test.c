@@ -152,6 +152,19 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateSemaphore(VkDevice device, const VkSemaph
     *semaphore = HANDLE(VkSemaphore);
     return VK_SUCCESS;
 }
+VKAPI_ATTR VkResult VKAPI_CALL vkCreateFence(
+    VkDevice device, const VkFenceCreateInfo *info, const VkAllocationCallbacks *allocator, VkFence *fence)
+{
+    *fence = HANDLE(VkFence);
+    return VK_SUCCESS;
+}
+VKAPI_ATTR VkResult VKAPI_CALL vkGetFenceStatus(VkDevice device, VkFence fence)
+{
+    return VK_SUCCESS;
+}
+VKAPI_ATTR void VKAPI_CALL vkDestroyFence(VkDevice device, VkFence fence, const VkAllocationCallbacks *allocator)
+{
+}
 
 // Uploads and readbacks: outside what this test draws, so never reached.
 VKAPI_ATTR VkResult VKAPI_CALL vkBindBufferMemory(VkDevice device, VkBuffer buffer, VkDeviceMemory memory,

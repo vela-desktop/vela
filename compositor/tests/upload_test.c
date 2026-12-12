@@ -79,9 +79,35 @@ struct submission {
     int count;
 };
 
+struct fake_fence {
+    uint64_t point;
+    bool signaled;
+    bool destroyed;
+};
+
 static uint64_t completed_point;
 static bool gpu_lag; // the GPU runs only when complete_gpu() says so
+static bool fence_lag; // empty-batch fences stay unsignaled until release_fences()
 static int queue_submissions; // vkQueueSubmit2 batches, empty ones included
+static int live_fences;
+static VkResult next_submit_result = VK_SUCCESS;
+static VkResult next_export_result = VK_SUCCESS;
+static struct fake_fence *pending_fences[64];
+static int pending_fence_count;
+
+static void signal_pending_fences(uint64_t point)
+{
+    if (fence_lag) return;
+    int kept = 0;
+    for (int i = 0; i < pending_fence_count; ++i) {
+        if (pending_fences[i]->point <= point) {
+            pending_fences[i]->signaled = true;
+        } else {
+            pending_fences[kept++] = pending_fences[i];
+        }
+    }
+    pending_fence_count = kept;
+}
 
 // Binary semaphores signaled by a batch: the timeline point that batch ends
 // at, so their sync_files (eventfds here) signal only once the GPU gets there.
@@ -193,6 +219,7 @@ static void complete_gpu(uint64_t point)
     }
     queue_count = kept;
     if (point > completed_point) completed_point = point;
+    signal_pending_fences(completed_point);
     signal_pending_fds(completed_point);
 }
 
@@ -365,6 +392,12 @@ VKAPI_ATTR VkResult VKAPI_CALL vkBeginCommandBuffer(VkCommandBuffer cmd, const V
 VKAPI_ATTR VkResult VKAPI_CALL vkQueueSubmit2(VkQueue q, uint32_t count, const VkSubmitInfo2 *submissions,
     VkFence fence)
 {
+    if (next_submit_result != VK_SUCCESS) {
+        VkResult err = next_submit_result;
+        next_submit_result = VK_SUCCESS;
+        return err;
+    }
+    uint64_t batch_end = 0;
     for (uint32_t i = 0; i < count; ++i) {
         ++queue_submissions;
         uint64_t point = 0;
@@ -377,6 +410,7 @@ VKAPI_ATTR VkResult VKAPI_CALL vkQueueSubmit2(VkQueue q, uint32_t count, const V
         for (uint32_t j = 0; j < submissions[i].waitSemaphoreInfoCount; ++j) {
             if (submissions[i].pWaitSemaphoreInfos[j].value > end) end = submissions[i].pWaitSemaphoreInfos[j].value;
         }
+        if (end > batch_end) batch_end = end;
         for (uint32_t j = 0; j < submissions[i].signalSemaphoreInfoCount; ++j) {
             if (submissions[i].pSignalSemaphoreInfos[j].value == 0) {
                 assert(signaled_count < (int)(sizeof(signaled) / sizeof(signaled[0])));
@@ -405,6 +439,16 @@ VKAPI_ATTR VkResult VKAPI_CALL vkQueueSubmit2(VkQueue q, uint32_t count, const V
         }
         queue[queue_count++] = s;
         if (!gpu_lag) complete_gpu(point);
+    }
+    if (fence) {
+        struct fake_fence *ff = (struct fake_fence *)fence;
+        ff->point = batch_end;
+        if (!fence_lag && batch_end <= completed_point) {
+            ff->signaled = true;
+        } else {
+            assert(pending_fence_count < (int)(sizeof(pending_fences) / sizeof(pending_fences[0])));
+            pending_fences[pending_fence_count++] = ff;
+        }
     }
     return VK_SUCCESS;
 }
@@ -461,6 +505,28 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateSemaphore(VkDevice device, const VkSemaph
     *semaphore = (VkSemaphore)make(1);
     return VK_SUCCESS;
 }
+VKAPI_ATTR VkResult VKAPI_CALL vkCreateFence(
+    VkDevice device, const VkFenceCreateInfo *info, const VkAllocationCallbacks *allocator, VkFence *fence)
+{
+    struct fake_fence *ff = make(sizeof(*ff));
+    ++live_fences;
+    *fence = (VkFence)ff;
+    return VK_SUCCESS;
+}
+VKAPI_ATTR VkResult VKAPI_CALL vkGetFenceStatus(VkDevice device, VkFence fence)
+{
+    struct fake_fence *ff = (struct fake_fence *)fence;
+    assert(!ff->destroyed);
+    return ff->signaled ? VK_SUCCESS : VK_NOT_READY;
+}
+VKAPI_ATTR void VKAPI_CALL vkDestroyFence(VkDevice device, VkFence fence, const VkAllocationCallbacks *allocator)
+{
+    if (!fence) return;
+    struct fake_fence *ff = (struct fake_fence *)fence;
+    assert(!ff->destroyed);
+    ff->destroyed = true;
+    --live_fences;
+}
 VKAPI_ATTR void VKAPI_CALL vkGetPhysicalDeviceMemoryProperties(VkPhysicalDevice device,
     VkPhysicalDeviceMemoryProperties *properties)
 {
@@ -507,6 +573,11 @@ bool wlr_drm_syncobj_timeline_import_sync_file(struct wlr_drm_syncobj_timeline *
 // GPU, which in_flight_staging_counts keeps behind): an fd to close.
 static VkResult VKAPI_PTR export_fd(VkDevice device, const VkSemaphoreGetFdInfoKHR *info, int *fd)
 {
+    if (next_export_result != VK_SUCCESS) {
+        VkResult err = next_export_result;
+        next_export_result = VK_SUCCESS;
+        return err;
+    }
     uint64_t point = 0;
     for (int i = signaled_count - 1; i >= 0; --i) {
         if (signaled[i].semaphore == info->semaphore) {
@@ -693,6 +764,11 @@ static void fixture_init(struct fixture *f)
     current = f;
     check_drawn = check;
     gpu_lag = false;
+    fence_lag = false;
+    next_submit_result = VK_SUCCESS;
+    next_export_result = VK_SUCCESS;
+    pending_fence_count = 0;
+    live_fences = 0;
     f->vk.device = (VkDevice)make(1);
     f->vk.queue = (VkQueue)make(1);
     f->vk.sync_file = true;
@@ -729,9 +805,10 @@ static void fixture_finish(struct fixture *f)
     wlr_buffer_unlock(f->output);
     wlr_buffer_drop(f->output);
     wlr_drm_format_set_finish(&f->vk.render_formats);
+    fence_lag = false;
     complete_gpu(UINT64_MAX - 1);
     assert(queue_count == 0);
-    assert(live_images == 0 && live_memory == 0); // every image and allocation freed
+    assert(live_images == 0 && live_memory == 0 && live_fences == 0); // every image, allocation and fence freed
     assert(staging_bytes == 0);
     for (int i = 0; i < cmd_count; ++i) free(cmds[i]->ops);
     cmd_count = 0;
@@ -972,6 +1049,9 @@ static void dmabuf_release_follows_import_retirement(enum release_wait how, bool
     // Nothing happens before the GPU is done: no wake-up for a watch.
     assert(wl_event_loop_dispatch(loop, 5) == 0);
     assert(buffer->n_locks == 2 && !image->destroyed);
+    if (how != WAIT_NO_SYNC_FILE) {
+        assert(f.renderer->retire_watch && !f.renderer->retire_timer_armed);
+    }
     if (shutdown) {
         f.vk.loss.lost = lost;
         destroy(f.renderer);
@@ -1013,6 +1093,98 @@ static void dmabuf_release_survives_sync_file_ahead_of_counter(void)
     complete_gpu(f.renderer->last_point);
     wl_event_loop_dispatch(loop, 5);
     assert(image->destroyed && buffer->n_locks == 1 && !f.renderer->retire_timer_armed);
+    wlr_buffer_unlock(buffer);
+    wlr_buffer_drop(buffer);
+    disable_dmabuf_imports(&f);
+}
+
+// Optional retirement submit OOM falls back to the timer without aborting
+// Vulkan, and stays in polling mode without resubmitting on later ticks;
+// device loss stays terminal.
+static void dmabuf_retirement_submit_oom_and_device_loss(void)
+{
+    for (int i = 0; i < 2; ++i) {
+        struct fixture f;
+        fixture_init(&f);
+        struct vela_dmabuf_extent limit;
+        enable_dmabuf_imports(&f, &limit);
+        struct wl_event_loop *loop = wl_display_get_event_loop(f.vk.loss_display);
+        struct wlr_buffer *buffer = new_target(64, 64);
+        struct wlr_texture *texture = texture_from_buffer(&f.renderer->base, buffer);
+        struct fake_image *image = imported_image(texture);
+        f.renderer->last_point = completed_point + 1;
+        next_submit_result = i == 0 ? VK_ERROR_OUT_OF_HOST_MEMORY : VK_ERROR_OUT_OF_DEVICE_MEMORY;
+        wlr_texture_destroy(texture);
+        assert(!vela_vulkan_unusable(&f.vk));
+        assert(!f.renderer->retire_watch && f.renderer->retire_timer_armed);
+        assert(live_fences == 0);
+        const int batches = queue_submissions;
+        // Timer ticks before completion must poll without resubmitting batches.
+        assert(wl_event_loop_dispatch(loop, 5) == 0);
+        assert(wl_event_loop_dispatch(loop, 5) == 0);
+        assert(queue_submissions == batches && f.renderer->retire_timer_armed);
+        assert(buffer->n_locks == 2 && !image->destroyed);
+        complete_gpu(f.renderer->last_point);
+        assert(wl_event_loop_dispatch(loop, 5) == 0);
+        assert(image->destroyed && buffer->n_locks == 1 && !f.renderer->retire_timer_armed);
+        wlr_buffer_unlock(buffer);
+        wlr_buffer_drop(buffer);
+        disable_dmabuf_imports(&f);
+    }
+
+    struct fixture f;
+    fixture_init(&f);
+    struct vela_dmabuf_extent limit;
+    enable_dmabuf_imports(&f, &limit);
+    struct wlr_buffer *buffer = new_target(64, 64);
+    struct wlr_texture *texture = texture_from_buffer(&f.renderer->base, buffer);
+    f.renderer->last_point = completed_point + 1;
+    next_submit_result = VK_ERROR_DEVICE_LOST;
+    wlr_texture_destroy(texture);
+    assert(vela_vulkan_unusable(&f.vk) && f.vk.loss.lost);
+    assert(!f.renderer->retire_watch && !f.renderer->retire_timer_armed);
+    wlr_buffer_unlock(buffer);
+    wlr_buffer_drop(buffer);
+    disable_dmabuf_imports(&f);
+}
+
+// When vkGetSemaphoreFdKHR fails after the empty retirement batch succeeds,
+// the semaphore stays out of free_releases and is destroyed only after the
+// empty batch's own fence signals (not merely when the waited point finishes).
+static void dmabuf_retirement_failed_export_tracks_batch_fence(void)
+{
+    struct fixture f;
+    fixture_init(&f);
+    struct vela_dmabuf_extent limit;
+    enable_dmabuf_imports(&f, &limit);
+    struct wl_event_loop *loop = wl_display_get_event_loop(f.vk.loss_display);
+    struct wlr_buffer *buffer = new_target(64, 64);
+    struct wlr_texture *texture = texture_from_buffer(&f.renderer->base, buffer);
+    struct fake_image *image = imported_image(texture);
+    f.renderer->last_point = completed_point + 1;
+    fence_lag = true;
+    next_export_result = VK_ERROR_OUT_OF_HOST_MEMORY;
+    wlr_texture_destroy(texture);
+    assert(!vela_vulkan_unusable(&f.vk));
+    assert(!f.renderer->retire_watch && f.renderer->retire_timer_armed);
+    assert(f.renderer->used_semaphore_count == 1 && f.renderer->used_semaphores[0].destroy);
+    assert(f.renderer->free_release_count == 0 && live_fences == 1);
+    const int batches = queue_submissions;
+    // Subsequent timer ticks before completion keep polling without resubmitting.
+    assert(wl_event_loop_dispatch(loop, 5) == 0);
+    assert(queue_submissions == batches);
+    // Reaching the waited point releases the image, but the empty batch's
+    // fence is still unsignaled: keep tracking the semaphore until it signals.
+    complete_gpu(f.renderer->last_point);
+    assert(wl_event_loop_dispatch(loop, 5) == 0);
+    assert(image->destroyed && buffer->n_locks == 1);
+    assert(f.renderer->used_semaphore_count == 1 && f.renderer->free_release_count == 0 && live_fences == 1);
+    // Once the empty batch's fence finishes, destroy both semaphore and fence
+    // without returning the semaphore to the reusable release pool.
+    fence_lag = false;
+    signal_pending_fences(completed_point);
+    vela_renderer_collect(f.renderer);
+    assert(f.renderer->used_semaphore_count == 0 && f.renderer->free_release_count == 0 && live_fences == 0);
     wlr_buffer_unlock(buffer);
     wlr_buffer_drop(buffer);
     disable_dmabuf_imports(&f);
@@ -1530,6 +1702,8 @@ int main(void)
         dmabuf_release_follows_import_retirement(how, true, true);
     }
     dmabuf_release_survives_sync_file_ahead_of_counter();
+    dmabuf_retirement_submit_oom_and_device_loss();
+    dmabuf_retirement_failed_export_tracks_batch_fence();
     dmabuf_retirement_handles_reentrant_collect_and_open_shm_upload();
     small_upload_is_in_place();
     oversized_buffer_stays_within_budget();

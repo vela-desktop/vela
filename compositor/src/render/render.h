@@ -321,11 +321,16 @@ struct retired_image {
 };
 
 // A semaphore used by a submission: free again when the timeline reaches
-// `point`. release: exportable as a sync_file (end of work).
+// `point` (or when `fence` signals for an empty retirement batch that does
+// not advance the timeline). `destroy` marks a semaphore whose sync_file
+// export failed: it may remain signaled and must be destroyed rather than
+// returned to the reuse pool.
 struct used_semaphore {
     uint64_t point;
     VkSemaphore semaphore;
+    VkFence fence;
     bool release;
+    bool destroy;
 };
 
 struct staging_chunk {
@@ -390,6 +395,7 @@ struct vela_renderer {
     struct wl_event_source *retire_watch, *retire_timer;
     int retire_watch_fd;
     uint64_t retire_watch_point;
+    uint64_t retire_poll_point; // timer-polling target after watch/sync_file fallback
     bool retire_timer_armed, destroying;
     // A copy of the latest sync_file a submission exported for its end
     // (completion_point, 0: none): a retirement up to that point waits on it
