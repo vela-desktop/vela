@@ -112,7 +112,7 @@ def calibration_evidence(directory, target, *, expected_mode=None, evidence_file
     return samples
 
 
-def audit_pilot(directory, target, fault=None, *, evidence_files=None):
+def audit_pilot(directory, target, fault=None, *, instruments=True, evidence_files=None):
     if fault not in (None, "crash", "hang"):
         raise BenchError("Invalid qualification fault category")
     directory = Path(directory)
@@ -179,6 +179,17 @@ def audit_pilot(directory, target, fault=None, *, evidence_files=None):
             checks["fault_input_cleaned"] = state.get("fault_uinput_cleanup") == "passed"
         else:
             checks["successful_run"] = state.get("stage") == "done" and state.get("result") == "passed"
+            if not instruments:
+                campaign_block = state.get("campaign_block") if isinstance(state.get("campaign_block"), dict) else {}
+                block_meta = campaign_block.get("block") if isinstance(campaign_block.get("block"), dict) else {}
+                checks["capture_and_input_calibration_disabled"] = (
+                    campaign_block.get("measurement_executed") is True
+                    and block_meta.get("phase") == "overhead"
+                    and plan.get("instrument_calibration") is False
+                    and plan.get("presentation_probe") is False)
+                return {"schema": 1, "method": "uid-resource-lifecycle-v2", "target": target, "fault": None,
+                        "status": "passed" if all(checks.values()) else "failed", "checks": checks,
+                        "performance_comparison_available": False}
             for scenario, delay in SCENARIOS.items():
                 prefix = directory / f"{target}-{scenario}"
                 for suffix in (".json", ".jsonl"):

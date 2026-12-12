@@ -15,7 +15,7 @@ import uuid
 
 from . import BenchError, SCHEMA
 from .discovery import file_hash
-from .model import MEASUREMENTS, fingerprint
+from .model import fingerprint, MEASUREMENTS
 
 
 def sync_directory(path):
@@ -146,12 +146,8 @@ def read_events(path):
     for number, line in enumerate(raw.splitlines(), 1):
         try:
             event = decode_json(line)
-            if (
-                not isinstance(event, dict)
-                or type(event.get("monotonic_ns")) is not int
-                or event["monotonic_ns"] < 0
-                or not isinstance(event.get("event"), str)
-            ):
+            if (not isinstance(event, dict) or type(event.get("monotonic_ns")) is not int
+                    or event["monotonic_ns"] < 0 or not isinstance(event.get("event"), str)):
                 raise ValueError("invalid event record")
             boot = event.get("boot_id")
             if "boot_id" in event and (not isinstance(boot, str) or not boot):
@@ -178,15 +174,9 @@ def create_check_archive(output, plan, discovery):
     durable_mkdir(directory)
     for name in ("blocks", "samples", "calibration", "captures", "logs"):
         (directory / name).mkdir(mode=0o700)
-    manifest = {
-        "schema": SCHEMA,
-        "kind": "preflight",
-        "run_id": run_id,
-        "created_at": datetime.now(UTC).isoformat(),
-        "plan_fingerprint": plan["fingerprint"],
-        "environment": discovery["environment"],
-        "suite": discovery["suite"],
-    }
+    manifest = {"schema": SCHEMA, "kind": "preflight", "run_id": run_id,
+                "created_at": datetime.now(UTC).isoformat(), "plan_fingerprint": plan["fingerprint"],
+                "environment": discovery["environment"], "suite": discovery["suite"]}
     atomic_json(directory / "manifest.json", manifest)
     atomic_json(directory / "plan.json", plan)
     append_event(directory / "events.jsonl", {"event": "phase-start", "phase": "check"})
@@ -195,10 +185,8 @@ def create_check_archive(output, plan, discovery):
     # Hash evidence only after all streams are closed. Publishing this marker
     # last makes an interrupted check distinguishable from a completed check.
     files = {name: file_hash(directory / name) for name in ("manifest.json", "plan.json", "check.json", "events.jsonl")}
-    atomic_json(
-        directory / "blocks/check.json",
-        {"schema": SCHEMA, "phase": "check", "attempt": 1, "status": "valid", "files": files},
-    )
+    atomic_json(directory / "blocks/check.json", {"schema": SCHEMA, "phase": "check", "attempt": 1,
+                                               "status": "valid", "files": files})
     return directory
 
 
@@ -206,32 +194,18 @@ def inspect_archive(directory):
     directory = Path(directory)
     manifest = read_json(directory / "manifest.json")
     plan = read_json(directory / "plan.json")
-    if (
-        not isinstance(manifest, dict)
-        or type(manifest.get("schema")) is not int
-        or manifest["schema"] != SCHEMA
-        or manifest.get("kind") != "preflight"
-    ):
+    if (not isinstance(manifest, dict) or type(manifest.get("schema")) is not int
+            or manifest["schema"] != SCHEMA or manifest.get("kind") != "preflight"):
         raise BenchError("Unsupported archive schema/kind; performance archives are not implemented yet")
-    if (
-        not isinstance(manifest.get("run_id"), str)
-        or not manifest["run_id"]
-        or not isinstance(manifest.get("environment"), dict)
-        or not isinstance(manifest.get("suite"), dict)
-    ):
+    if (not isinstance(manifest.get("run_id"), str) or not manifest["run_id"]
+            or not isinstance(manifest.get("environment"), dict) or not isinstance(manifest.get("suite"), dict)):
         raise BenchError("Invalid archived manifest")
-    if (
-        not isinstance(plan, dict)
-        or not isinstance(plan.get("fingerprint"), str)
-        or type(plan.get("schema")) is not int
-        or plan["schema"] != SCHEMA
-        or plan.get("mode") not in ("normal", "fast")
-        or type(plan.get("repetitions")) is not int
-        or plan["repetitions"] != (1 if plan["mode"] == "fast" else 3)
-        or not isinstance(plan.get("targets"), dict)
-        or not isinstance(plan.get("display_policy"), dict)
-        or not isinstance(plan.get("scenario_revision"), str)
-    ):
+    if (not isinstance(plan, dict) or not isinstance(plan.get("fingerprint"), str)
+            or type(plan.get("schema")) is not int or plan["schema"] != SCHEMA
+            or plan.get("mode") not in ("normal", "fast") or type(plan.get("repetitions")) is not int
+            or plan["repetitions"] != (1 if plan["mode"] == "fast" else 3)
+            or not isinstance(plan.get("targets"), dict) or not isinstance(plan.get("display_policy"), dict)
+            or not isinstance(plan.get("scenario_revision"), str)):
         raise BenchError("Invalid archived plan")
     contents = {key: value for key, value in plan.items() if key != "fingerprint"}
     if fingerprint(contents) != plan["fingerprint"] or manifest.get("plan_fingerprint") != plan["fingerprint"]:
@@ -247,42 +221,23 @@ def inspect_archive(directory):
     if complete:
         marker = read_json(marker_path)
         expected = {"manifest.json", "plan.json", "check.json", "events.jsonl"}
-        if (
-            not isinstance(marker, dict)
-            or marker.get("schema") != SCHEMA
-            or marker.get("phase") != "check"
-            or marker.get("status") != "valid"
-            or not isinstance(marker.get("files"), dict)
-            or set(marker["files"]) != expected
-        ):
+        if (not isinstance(marker, dict) or marker.get("schema") != SCHEMA or marker.get("phase") != "check"
+                or marker.get("status") != "valid" or not isinstance(marker.get("files"), dict)
+                or set(marker["files"]) != expected):
             raise BenchError("Invalid check completion record")
         for name, digest in marker["files"].items():
             if not isinstance(digest, str) or file_hash(directory / name) != digest:
                 raise BenchError(f"Completion evidence mismatch: {name}")
     journal = directory / "events.jsonl"
     events = read_events(journal) if journal.exists() else []
-    if complete and (
-        len(events) != 2
-        or events[0].get("event") != "phase-start"
-        or events[1].get("event") != "phase-complete"
-        or events[1].get("status") != "valid"
-        or any(x.get("phase") != "check" for x in events)
-    ):
+    if complete and (len(events) != 2 or events[0].get("event") != "phase-start"
+                     or events[1].get("event") != "phase-complete" or events[1].get("status") != "valid"
+                     or any(x.get("phase") != "check" for x in events)):
         raise BenchError("Completion record does not match check journal")
-    summary = {
-        "schema": SCHEMA,
-        "run_id": manifest["run_id"],
-        "kind": "preflight",
-        "execution_complete": complete,
-        "selection_complete": complete,
-        "full_suite_complete": False,
-        "performance_results": False,
-        "mode": plan["mode"],
-        "planned_repetitions": plan["repetitions"],
-        "valid_measurement_repetitions": 0,
-        "selected_phases": ["check"],
-        "families": {name: "not-selected" for name in MEASUREMENTS},
-        "check_status": "valid" if complete else "not-run",
-        "live_execution_available": False,
-    }
+    summary = {"schema": SCHEMA, "run_id": manifest["run_id"], "kind": "preflight",
+               "execution_complete": complete, "selection_complete": complete, "full_suite_complete": False,
+               "performance_results": False, "mode": plan["mode"], "planned_repetitions": plan["repetitions"],
+               "valid_measurement_repetitions": 0, "selected_phases": ["check"],
+               "families": {name: "not-selected" for name in MEASUREMENTS},
+               "check_status": "valid" if complete else "not-run", "live_execution_available": False}
     return manifest, plan, summary

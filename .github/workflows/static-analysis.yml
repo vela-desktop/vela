@@ -132,7 +132,8 @@ jobs:
           wayland wayland-protocols wlroots0.20 libxkbcommon pixman libinput libdrm mesa
           freetype2 harfbuzz fontconfig librsvg cairo zlib pam polkit
           qt6-base qt6-declarative qt6-svg qt6-wayland qt6-tools qt6-multimedia layer-shell-qt
-          libevdev libkscreen hicolor-icon-theme pipewire wireplumber systemd-libs
+          gtk4 libevdev libkscreen
+          hicolor-icon-theme pipewire wireplumber systemd-libs
 
       - &checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

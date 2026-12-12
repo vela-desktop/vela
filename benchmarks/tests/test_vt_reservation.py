@@ -94,8 +94,8 @@ class VTReservation(unittest.TestCase):
             with patch('vela_bench.campaign.audit_pilot', return_value={'status': 'failed', 'checks': {'successful_run': False}}):
                 audit = audit_block(
                     source,
-                    {'id': 'motion-vela-r1', 'target': 'vela', 'phase': 'motion', 'fault': None},
-                    {'kind': 'execution-campaign', 'case': 'exercise', 'run_id': 'a' * 32},
+                    {'id': 'scaling-vela-r1', 'target': 'vela', 'phase': 'scaling', 'fault': None},
+                    {'kind': 'execution-campaign', 'case': 'measure', 'run_id': 'a' * 32},
                     read_json(source / 'state.json'),
                 )
             self.assertEqual(audit['status'], 'failed')

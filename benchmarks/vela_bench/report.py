@@ -32,11 +32,8 @@ table{border-collapse:collapse;width:100%}td,th{padding:.5rem;text-align:left;bo
     for key in ("execution_complete", "selection_complete", "full_suite_complete", "planned_repetitions", "valid_measurement_repetitions"):
         document += f"<tr><td>{escaped(key)}</td><td>{escaped(summary[key])}</td></tr>"
     document += "</tbody></table>"
-    for title, value in (
-        ("Selection and provisional budgets", plan),
-        ("Observed environment", manifest["environment"]),
-        ("Suite identity", manifest["suite"]),
-    ):
+    for title, value in (("Selection and provisional budgets", plan), ("Observed environment", manifest["environment"]),
+                         ("Suite identity", manifest["suite"])):
         document += f"<h2>{escaped(title)}</h2><pre>{escaped(json.dumps(value, indent=2, sort_keys=True))}</pre>"
     document += "</html>\n"
     # Reports are derived output; they never modify the canonical evidence.
@@ -61,19 +58,12 @@ def compare_archives(left_dir, right_dir):
     left, left_plan, left_summary = inspect_archive(left_dir)
     right, right_plan, right_summary = inspect_archive(right_dir)
     changes = []
-    for name, a, b in (
-        ("environment", left["environment"], right["environment"]),
-        ("suite", left["suite"], right["suite"]),
-        ("targets", left_plan["targets"], right_plan["targets"]),
-        ("display_policy", left_plan["display_policy"], right_plan["display_policy"]),
-        ("scenario_revision", left_plan["scenario_revision"], right_plan["scenario_revision"]),
-    ):
+    for name, a, b in (("environment", left["environment"], right["environment"]),
+                       ("suite", left["suite"], right["suite"]),
+                       ("targets", left_plan["targets"], right_plan["targets"]),
+                       ("display_policy", left_plan["display_policy"], right_plan["display_policy"]),
+                       ("scenario_revision", left_plan["scenario_revision"], right_plan["scenario_revision"])):
         changes.extend(differences(a, b, name))
-    return {
-        "left": left_summary["run_id"],
-        "right": right_summary["run_id"],
-        "differences": changes,
-        "observed_metadata_match": not changes,
-        "performance_comparison_available": False,
-        "reason": "Preflight archives contain no performance measurements; matching inventory is not runtime qualification.",
-    }
+    return {"left": left_summary["run_id"], "right": right_summary["run_id"], "differences": changes,
+            "observed_metadata_match": not changes, "performance_comparison_available": False,
+            "reason": "Preflight archives contain no performance measurements; matching inventory is not runtime qualification."}

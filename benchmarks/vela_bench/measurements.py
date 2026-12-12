@@ -473,6 +473,20 @@ def aggregate(blocks):
         group['independent_blocks'] = len(group['blocks'])
         group['aggregation'] = 'median-and-range-of-independent-block-statistics; no pooled quantiles or significance claim'
         group['block_statistics'] = {}
+        for metric,unit in (('cpu_percent_one_logical_cpu','% of one logical CPU'),
+                            ('cpu_seconds','s'),('pss_mib_median','MiB'),('session_pss_mib_median','MiB')):
+            values=[b['resources'][metric] for b in group['blocks'] if 'resources' in b]
+            if values:
+                group['block_statistics']['resources/'+metric]={'median':statistics.median(values),'min':min(values),'max':max(values),'unit':unit}
+        values=[b['metrics']['different_pixels'] for b in group['blocks'] if 'metrics' in b and 'different_pixels' in b['metrics']]
+        if values:
+            group['block_statistics']['pattern/different_pixels']={'median':statistics.median(values),'min':min(values),'max':max(values),'unit':'pixels'}
+        values=[b['metrics']['offscreen_pixels'] for b in group['blocks'] if 'metrics' in b and 'offscreen_pixels' in b['metrics']]
+        if values:
+            group['block_statistics'][('corpus' if group['scenario'].startswith('corpus-') else 'pattern')+'/offscreen_pixels']={'median':statistics.median(values),'min':min(values),'max':max(values),'unit':'pixels'}
+        values=[b['metrics']['span_error_pixels'] for b in group['blocks'] if 'metrics' in b and 'span_error_pixels' in b['metrics']]
+        if values:
+            group['block_statistics']['corpus/span_error_pixels']={'median':statistics.median(values),'min':min(values),'max':max(values),'unit':'physical pixels'}
         for metric in ('cpu_seconds','mean_worker_cpu_fraction','gpu_timestamp_seconds','timestamp_span_fraction','mean_job_ms'):
             values=[b['contention'][metric] for b in group['blocks'] if metric in b.get('contention',{})]
             if values:
