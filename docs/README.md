@@ -3,8 +3,13 @@
 Every document in this directory, grouped by what it is for. The
 [project README](../README.md) links only the most important ones.
 
+## Contributor workspaces
+
+- [Vela in Orca](orca.md) covers optional local worktrees and private handoffs.
+
 ## Using Vela
 
+- [Project philosophy](philosophy.md) covers the audience, design goals and tradeoffs behind Vela.
 - [Features](features.md): what Vela does today, area by area.
 - [Installation and updates](installation.md): prerequisites, channels, updates and rollback.
 - [Keyboard shortcuts](shortcuts.md).
