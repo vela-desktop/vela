@@ -79,8 +79,6 @@ static bool run(struct vela_server *server, const struct vela_binding *row, cons
         char command[4200];
         if (vela_find_program("vela-terminal", "common/terminal", command, sizeof(command))) {
             vela_spawn(command);
-        } else {
-            wlr_log(WLR_ERROR, "Terminal: vela-terminal not found");
         }
         return true;
     }

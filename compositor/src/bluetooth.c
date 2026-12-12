@@ -33,7 +33,6 @@ static void start_daemon(struct vela_server *server)
             return;
         }
         if (!vela_find_program("vela-bluetooth", "bluetooth", command, sizeof(command))) {
-            wlr_log(WLR_ERROR, "Bluetooth: vela-bluetooth not found");
             return;
         }
     }

@@ -42,15 +42,6 @@ static bool quote(char *command, size_t size, const char *path)
     return true;
 }
 
-// Where the session launcher (vela-session) has its programs, when that is not
-// where this compositor was built to look: a compositor built for another
-// prefix or layout, copied over an installed Vela, still finds them.
-static const char *session_libexecdir(void)
-{
-    const char *dir = getenv("VELA_LIBEXECDIR");
-    return dir && dir[0] == '/' && strcmp(dir, VELA_LIBEXECDIR) != 0 ? dir : NULL;
-}
-
 static bool executable(char *path, size_t size, const char *dir, const char *subdir, const char *name)
 {
     bool fits = subdir ? vela_format(path, size, "%s/../%s/%s", dir, subdir, name)
@@ -72,22 +63,17 @@ bool vela_find_executable(const char *name, const char *build_dir, char *path, s
             return true;
         }
     }
-    if (executable(path, size, VELA_LIBEXECDIR, NULL, name)) {
-        return true;
-    }
-    const char *hint = session_libexecdir();
-    return hint && executable(path, size, hint, NULL, name);
+    return executable(path, size, VELA_LIBEXECDIR, NULL, name);
 }
 
 void vela_log_missing_program(const char *name)
 {
-    const char *hint = session_libexecdir();
     wlr_log(WLR_ERROR,
-        "%s not found next to vela-compositor nor in %s%s%s. A vela-compositor built with another "
+        "%s not found next to vela-compositor nor in %s. A vela-compositor built with another "
         "CMAKE_INSTALL_PREFIX or CMAKE_INSTALL_LIBEXECDIR than the installed Vela (packages: /usr "
         "with lib/vela or libexec/vela) can't find its programs: build it with the same ones "
         "(docs/development.md)",
-        name, VELA_LIBEXECDIR, hint ? " or " : "", hint ? hint : "");
+        name, VELA_LIBEXECDIR);
 }
 
 bool vela_find_program(const char *name, const char *build_dir, char *command, size_t size)

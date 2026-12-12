@@ -116,25 +116,29 @@ static void restart_policy(struct wl_event_loop *loop, const char *command, int 
     vela_child_stop(&child);
 }
 
-// Vela's programs: next to the compositor, else in VELA_LIBEXECDIR, else in
-// the $VELA_LIBEXECDIR of the session launcher (a compositor built for
-// another prefix or layout than the installed Vela).
+// Vela's programs: next to the compositor, else in the build directory (a
+// sibling of the compositor's), else in VELA_LIBEXECDIR.
 static void programs_are_found(void)
 {
     char path[PATH_MAX];
     assert(vela_find_executable("vela-process-test", NULL, path, sizeof(path)));
     assert(strstr(path, "/vela-process-test"));
 
-    // The test's own directory (mkdtemp: private to us), in the working
-    // directory: the build tree under ctest.
+    // A build directory of the test's own (mkdtemp: private to us), beside
+    // the test's: the build tree under ctest.
     const char *name = "vela-process-test-helper";
-    char *cwd = getcwd(NULL, 0);
-    assert(cwd);
+    char self[PATH_MAX];
+    ssize_t length = readlink("/proc/self/exe", self, sizeof(self) - 1);
+    assert(length > 0);
+    self[length] = '\0';
+    char *slash = strrchr(self, '/');
+    assert(slash);
+    *slash = '\0';
     char *dir = NULL;
     char *helper = NULL;
-    assert(asprintf(&dir, "%s/vela-process-test-XXXXXX", cwd) > 0);
-    free(cwd);
+    assert(asprintf(&dir, "%s/../vela-process-test-XXXXXX", self) > 0);
     assert(mkdtemp(dir));
+    const char *build_dir = strrchr(dir, '/') + 1;
     assert(asprintf(&helper, "%s/%s", dir, name) > 0);
     if (strlen(helper) >= sizeof(path)) {
         // Past what the lookup supports: nothing to test here.
@@ -144,17 +148,16 @@ static void programs_are_found(void)
         return;
     }
 
-    unsetenv("VELA_LIBEXECDIR");
     assert(!vela_find_executable(name, NULL, path, sizeof(path)));
-    setenv("VELA_LIBEXECDIR", dir, 1);
-    assert(!vela_find_executable(name, NULL, path, sizeof(path))); // not there yet
+    assert(!vela_find_executable(name, build_dir, path, sizeof(path))); // not there yet
 
     int fd = open(helper, O_WRONLY | O_CREAT | O_EXCL, 0600);
     assert(fd >= 0);
     close(fd);
-    assert(!vela_find_executable(name, NULL, path, sizeof(path))); // not executable
+    assert(!vela_find_executable(name, build_dir, path, sizeof(path))); // not executable
     assert(chmod(helper, 0700) == 0);
-    assert(vela_find_executable(name, NULL, path, sizeof(path)));
+    assert(!vela_find_executable(name, NULL, path, sizeof(path))); // no build directory
+    assert(vela_find_executable(name, build_dir, path, sizeof(path)));
     assert(strcmp(path, helper) == 0);
 
     // The command is the helper's path quoted for sh, whatever it contains
@@ -162,7 +165,7 @@ static void programs_are_found(void)
     const size_t size = 4 * strlen(helper) + 3;
     char *command = malloc(size);
     assert(command);
-    assert(vela_find_program(name, NULL, command, size));
+    assert(vela_find_program(name, build_dir, command, size));
     char *echo = NULL;
     assert(asprintf(&echo, "printf %%s %s", command) > 0);
     FILE *shell = popen(echo, "r");
@@ -177,10 +180,6 @@ static void programs_are_found(void)
     free(echo);
     free(command);
 
-    setenv("VELA_LIBEXECDIR", dir + 1, 1); // relative: ignored
-    assert(!vela_find_executable(name, NULL, path, sizeof(path)));
-
-    unsetenv("VELA_LIBEXECDIR");
     unlink(helper);
     rmdir(dir);
     free(helper);

@@ -17,17 +17,15 @@ struct wl_event_loop;
 struct wl_event_source;
 
 // One of Vela's programs, as a path: next to the compositor, in the build
-// directory (`build_dir`, a sibling of the compositor's, NULL: none),
-// installed in VELA_LIBEXECDIR, or else in the $VELA_LIBEXECDIR that
-// vela-session exports (a compositor built for another prefix or layout than
-// the installed Vela).
+// directory (`build_dir`, a sibling of the compositor's, NULL: none), or
+// installed in VELA_LIBEXECDIR.
 bool vela_find_executable(const char *name, const char *build_dir, char *path, size_t size);
 
 // Logs, as an error, that `name` is missing and where it was looked for.
 void vela_log_missing_program(const char *name);
 
-// vela_find_executable as a quoted path for a shell command; logs it when
-// missing.
+// vela_find_executable as a quoted path for a shell command. When it is
+// missing, logs that with vela_log_missing_program: the caller needn't.
 bool vela_find_program(const char *name, const char *build_dir, char *command, size_t size);
 
 // In the child process: runs `command` and never returns.
