@@ -310,7 +310,5 @@ void vela_xwayland_init(struct vela_server *server);
 void vela_xwayland_finish(struct vela_server *server);
 void vela_xwayland_sync(struct vela_server *server); // on every frame: X11 apps know where they are
 void vela_xwayland_reload_cursor(struct vela_server *server);
-// A minimized X11 window keeps getting frames at a low rate (xwayland.c).
-void vela_xwayland_pace_hidden(struct vela_server *server);
 
 #endif

@@ -1140,6 +1140,7 @@ static void handle_new_surface(struct wl_listener *listener, void *data)
 }
 
 static int pace_hidden(void *data);
+static void handle_unpaced(struct wlr_surface *surface, void *data);
 
 void vela_xwayland_init(struct vela_server *server)
 {
@@ -1159,6 +1160,10 @@ void vela_xwayland_init(struct vela_server *server)
     server->xwayland->data = server;
     server->xwayland_property_timer = wl_event_loop_add_timer(server->loop, poll_property_replies, server);
     server->xwayland_hidden_timer = wl_event_loop_add_timer(server->loop, pace_hidden, server);
+    if (server->xwayland_hidden_timer) {
+        server->scene->unpaced = handle_unpaced;
+        server->scene->unpaced_data = server;
+    }
     if (server->xwayland_property_timer) {
         server->xwayland->user_event_handler = handle_x11_event;
     } else {
@@ -1177,6 +1182,7 @@ void vela_xwayland_finish(struct vela_server *server)
         server->xwayland_property_timer = NULL;
     }
     if (server->xwayland_hidden_timer) {
+        server->scene->unpaced = NULL;
         wl_event_source_remove(server->xwayland_hidden_timer);
         server->xwayland_hidden_timer = NULL;
     }
@@ -1192,44 +1198,52 @@ void vela_xwayland_finish(struct vela_server *server)
     server->x11_root = NULL;
 }
 
-// Minimized X11 windows, and those flying back: Xwayland waits up to a second
-// for each frame a window shows with no frame callback, so a game still
-// running (its splash video, say) stalls a second at a time and its music
-// repeats. A Wayland app stops drawing when hidden; an X11 one only slows
-// down. Paced at a low rate instead (docs/renderer.md §4.5).
+// X11 windows that no output paces (minimized, covered, on another desktop,
+// flying back from the taskbar): Xwayland waits up to a second for each frame
+// a window shows with no frame callback, so a game still running (its splash
+// video, say) stalls a second at a time and its music repeats. A Wayland app
+// stops drawing when hidden; an X11 one only slows down. Paced at a low rate
+// instead, and only while it asks for frames: a hidden X11 window that draws
+// nothing costs no wakeup (docs/renderer.md §4.5).
 #define HIDDEN_X11_FRAME_MS 33
-#define RESTORE_FLIGHT_NS (1000LL * 1000 * 1000)
 
-static bool x11_hidden(const struct vela_view *view, int64_t now)
+static bool x11_waiting(const struct vela_view *view)
 {
-    return view->x11 && view->mapped && vela_view_surface(view)
-        && (view->minimized
-            || (!view->tree->node.enabled && view->restored_ns && now - view->restored_ns < RESTORE_FLIGHT_NS));
+    if (!view->x11 || !view->mapped) {
+        return false;
+    }
+    struct wlr_surface *surface = vela_view_surface(view);
+    const struct vela_surface_state *state = surface ? vela_surface_state_get(surface) : NULL;
+    return state && !state->pacing && !wl_list_empty(&surface->current.frame_callback_list);
 }
 
 static int pace_hidden(void *data)
 {
     struct vela_server *server = data;
-    const int64_t now = vela_now_ns();
-    const struct timespec when = vela_ns_timespec(now);
-    bool any = false;
+    server->xwayland_hidden_armed = false;
+    const struct timespec when = vela_ns_timespec(vela_now_ns());
     struct vela_view *view;
     wl_list_for_each(view, &server->views, link)
     {
-        if (x11_hidden(view, now)) {
+        if (x11_waiting(view)) {
+            // Its next commit asks again (handle_unpaced).
             wlr_surface_send_frame_done(vela_view_surface(view), &when);
-            any = true;
         }
-    }
-    if (any) {
-        wl_event_source_timer_update(server->xwayland_hidden_timer, HIDDEN_X11_FRAME_MS);
     }
     return 0;
 }
 
-void vela_xwayland_pace_hidden(struct vela_server *server)
+// scene.h, unpaced: a hidden surface waits for a frame callback.
+static void handle_unpaced(struct wlr_surface *surface, void *data)
 {
-    if (server->xwayland_hidden_timer) {
+    struct vela_server *server = data;
+    if (server->xwayland_hidden_armed) {
+        return; // the next tick serves it too
+    }
+    struct wlr_xwayland_surface *x11 = wlr_xwayland_surface_try_from_wlr_surface(surface);
+    struct vela_view *view = x11 ? x11->data : NULL;
+    if (view && x11_waiting(view)) {
+        server->xwayland_hidden_armed = true;
         wl_event_source_timer_update(server->xwayland_hidden_timer, HIDDEN_X11_FRAME_MS);
     }
 }
@@ -1263,10 +1277,6 @@ void vela_xwayland_finish(struct vela_server *server)
 }
 
 void vela_xwayland_sync(struct vela_server *server)
-{
-}
-
-void vela_xwayland_pace_hidden(struct vela_server *server)
 {
 }
 
