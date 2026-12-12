@@ -357,7 +357,7 @@ def run_observation(host, record, directory, target, layout, profile, phase, hea
     return result
 
 
-def audit_observation(directory, target, profile, phase, *, saved=None, pixel_reader=None):
+def audit_observation(directory, target, profile, phase, *, uid, saved=None, pixel_reader=None):
     if phase not in PHASES:
         raise BenchError('Unsupported desktop observation phase')
     if saved is None:
@@ -392,8 +392,8 @@ def audit_observation(directory, target, profile, phase, *, saved=None, pixel_re
             raise BenchError('Unverified launcher content')
         receipt=saved.get('launch_receipt',{})
         if (receipt.get('schema')!=1 or receipt.get('event')!='launcher-app-started'
-                or type(receipt.get('uid')) is not int or type(receipt.get('pid')) is not int
-                or receipt['uid']<=0 or receipt['pid']<=0 or receipt.get('marker')!=LAUNCHED):
+                or type(uid) is not int or uid<=0 or type(receipt.get('uid')) is not int or receipt['uid']!=uid
+                or type(receipt.get('pid')) is not int or receipt['pid']<=0 or receipt.get('marker')!=LAUNCHED):
             raise BenchError('Missing native launcher app receipt')
         for i in range(6):
             opened,closed=saved['actions'][i*2:i*2+2]

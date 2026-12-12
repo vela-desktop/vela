@@ -72,7 +72,10 @@ def evidence(path):
     rectangles={}
     # Same rules as sceneRectangles() in vela-bench-desktop: one 16x16 square
     # of the identity colour whose top-left corner has no such pixel above or
-    # to its left, within the markers' tolerance.
+    # to its left, within the markers' tolerance, and that lies below the
+    # marker and not left of it, where a window's bottom-right corner can be.
+    # A square elsewhere is not counted: it can neither make the rectangle
+    # nor make it ambiguous.
     for identity,color,pattern in _GRIPS:
         headers=[m for m in found if m['frame']==identity]
         if len(headers)!=1:
@@ -84,6 +87,7 @@ def evidence(path):
             p=match.start()//3
             x,y=p%width,p//width
             if (close(pixel(x-1,y),color) or close(pixel(x,y-1),color) or x+16>width or y+16>height
+                    or x<headers[0]['x'] or y<headers[0]['y']+32
                     or any(not close(pixel(x+dx,y+dy),color) for dx,dy in ((15,0),(0,15),(15,15),(8,8)))):
                 continue
             candidates.append((x+8,y+8))

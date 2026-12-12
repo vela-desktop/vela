@@ -152,6 +152,31 @@ def visual_timing(rows,receipts,minimum=12):
     return result
 
 
+def geometry_timing(rows,geometry,initial,press):
+    """Response and settling of a move or resize, as visual_timing bounds
+    them, but from the button press and from the identified window's own
+    geometry (`geometry`, one per row from rows[2]): a background change, or
+    one before the press, is no response of the window."""
+    before,after=press['before_monotonic_ns'],press['after_monotonic_ns']
+    post=[(row,value) for row,value in zip(rows[2:],geometry) if row['begin_monotonic_ns']>=after]
+    result={'first_observed_response_lower_ms':None,'first_observed_response_upper_ms':None,
+            'first_observed_stable_state_lower_ms':None,'first_observed_stable_state_upper_ms':None}
+    def since(index):
+        return max(0,post[index-1][0]['begin_monotonic_ns']-after)/1e6 if index else 0
+    first=next((i for i,(_,value) in enumerate(post) if value!=initial),None)
+    if first is None:
+        return result
+    result['first_observed_response_upper_ms']=(post[first][0]['end_monotonic_ns']-before)/1e6
+    result['first_observed_response_lower_ms']=since(first)
+    final=geometry[-1]
+    for i in range(first,len(post)):
+        if len(post)-i>=2 and all(value==final for _,value in post[i:]):
+            result['first_observed_stable_state_upper_ms']=(post[i][0]['end_monotonic_ns']-before)/1e6
+            result['first_observed_stable_state_lower_ms']=max(result['first_observed_response_lower_ms'],since(i))
+            break
+    return result
+
+
 def metrics(action,directory,target,profile,streams,uid,*,check_pixels=True,pixel_reader=evidence):
     rows=validate_frames(action['captures'],target,profile,directory,action['id'])
     for row in rows if check_pixels else []:
@@ -217,6 +242,7 @@ def metrics(action,directory,target,profile,streams,uid,*,check_pixels=True,pixe
         distance=sum((a-b)**2 for a,b in zip(selected[-1],initial))**.5
         if distance<80 or len({tuple(p) for p in selected})<3:
             raise BenchError('Insufficient observed native movement/resize')
+        result.update(geometry_timing(rows,selected,initial,receipts[1]))
         if kind=='resize' and any(abs(a-b)>2 for a,b in zip(rect[2:],[final_state['width'],final_state['height']])):
             raise BenchError('Resized pixels differ from native geometry')
         pauses=[]
@@ -659,7 +685,7 @@ def audit_observation(directory,target,profile,phase):
         base_saved=read_json(basefile)
         if saved.get('base')!=base_saved or base_saved.get('method')!=base.VERSION:
             raise BenchError('P3 base evidence changed')
-        base.audit_observation(directory,target,profile,phase,saved=base_saved,pixel_reader=read_pixels)
+        base.audit_observation(directory,target,profile,phase,uid=uid,saved=base_saved,pixel_reader=read_pixels)
         if base_saved['actions'][-1]['captures'][-1]['end_monotonic_ns']>saved['actions'][0]['captures'][0]['begin_monotonic_ns']:
             raise BenchError('P3 base/extension clocks overlap')
     if phase=='motion':

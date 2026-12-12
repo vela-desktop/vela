@@ -32,7 +32,9 @@ def picture(rect,identity=desktop.SCENE,duplicate=False):
         fill(x+32+bit*17,y,17,32,(255,255,255) if identity>>bit&1 else (32,40,48))
     fill(rect[0]+w-24,rect[1]+h-24,16,16,(200,80,120) if identity==desktop.SCENE else (200,120,80))
     if duplicate:
-        fill(20,650,16,16,(200,80,120))
+        # Below the marker and right of it, where a window corner can be: a
+        # second candidate, so the grip is ambiguous.
+        fill(400,300,16,16,(200,80,120))
     return png_bytes(width,height,rgb)
 
 
@@ -123,6 +125,36 @@ class DesktopV2(unittest.TestCase):
                     b['source_streams']['scene'][-1]['width']-=10
                 with self.subTest(broken=broken),self.assertRaises(BenchError):
                     desktop.metrics(b,directory,'vela',PROFILE,b['source_streams'],UID)
+
+    def test_move_and_resize_response_is_the_window_geometry_after_the_press(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            directory=Path(temporary)
+            a=resize(directory)
+            actual=desktop.metrics(a,directory,'vela',PROFILE,a['source_streams'],UID)
+            press=a['injections'][1]
+            # The first capture begun after the press is unchanged; the next
+            # shows the grown window: bounds from the press, not the point.
+            self.assertEqual(actual['first_observed_response_upper_ms'],
+                             (a['captures'][3]['end_monotonic_ns']-press['before_monotonic_ns'])/1e6)
+            self.assertEqual(actual['first_observed_response_lower_ms'],
+                             (a['captures'][2]['begin_monotonic_ns']-press['after_monotonic_ns'])/1e6)
+            # A background change over the whole output, before the window
+            # moves, is no response of the window.
+            b=copy.deepcopy(a)
+            b['captures'][2]['tiles']=[0xffffff]*len(b['captures'][2]['tiles'])
+            changed=desktop.metrics(b,directory,'vela',PROFILE,b['source_streams'],UID,check_pixels=False)
+            self.assertEqual(changed['first_observed_response_upper_ms'],actual['first_observed_response_upper_ms'])
+            # The window grows up to the last capture: no settled size, so
+            # no settling bound, whatever the output's tiles do.
+            self.assertIsNone(actual['first_observed_stable_state_upper_ms'])
+            settled=copy.deepcopy(a)
+            for row in settled['captures'][-1:]:
+                row['rectangles'][str(desktop.SCENE)]=list(settled['captures'][-2]['rectangles'][str(desktop.SCENE)])
+            settled['source_streams']['scene'][-1].update(width=settled['captures'][-2]['rectangles'][str(desktop.SCENE)][2],
+                                                         height=settled['captures'][-2]['rectangles'][str(desktop.SCENE)][3])
+            value=desktop.metrics(settled,directory,'vela',PROFILE,settled['source_streams'],UID,check_pixels=False)
+            self.assertEqual(value['first_observed_stable_state_upper_ms'],
+                             (settled['captures'][-2]['end_monotonic_ns']-press['before_monotonic_ns'])/1e6)
 
     def test_coarse_stability_is_fingerprint_evidence_and_missing_response_has_no_number(self):
         rows=[{'tiles':[0]*576,'begin_monotonic_ns':i*100_000_000,'end_monotonic_ns':i*100_000_000+1} for i in range(12)]
@@ -256,6 +288,12 @@ class DesktopV2(unittest.TestCase):
             atomic_json(directory/'vela-desktop.json',value)
             with self.assertRaisesRegex(BenchError,'matrix'):
                 desktop.audit_observation(directory,'vela',PROFILE,'slow-apps')
+            # The method alone, matrix aside: a legacy one fails the
+            # specification check before the matrix is looked at.
+            for legacy in ('p3-desktop-observation-v1','p3-desktop-observation-v2'):
+                atomic_json(directory/'vela-desktop.json',dict(value,method=legacy))
+                with self.subTest(method=legacy),self.assertRaisesRegex(BenchError,'specification changed'):
+                    desktop.audit_observation(directory,'vela',PROFILE,'slow-apps')
 
     def test_rgb_marker_scan_survives_an_unaligned_preceding_candidate(self):
         from vela_bench.pixels import png_rgb

@@ -367,7 +367,11 @@ else:
             decoded.side_effect=lambda path:originals[path.name]
             path=directory/'vela-desktop.json'
             atomic_json(path,sample)
-            self.assertEqual(audit_base_observation(directory,'vela',profile,'responsiveness'),sample)
+            self.assertEqual(audit_base_observation(directory,'vela',profile,'responsiveness',uid=1001),sample)
+            # The receipt belongs to the benchmark account the campaign
+            # reserved, not to any positive UID.
+            with self.assertRaisesRegex(BenchError,'launcher app receipt'):
+                audit_base_observation(directory,'vela',profile,'responsiveness',uid=1002)
             with self.assertRaisesRegex(BenchError,'specification changed'):
                 desktop.audit_observation(directory,'vela',profile,'responsiveness')
             for broken in ('receipt','search','visible-content','clock'):
@@ -382,7 +386,7 @@ else:
                     data['actions'][3]['captures'][0]['begin_monotonic_ns']=1
                 atomic_json(path,data)
                 with self.subTest(broken=broken),self.assertRaises(BenchError):
-                    audit_base_observation(directory,'vela',profile,'responsiveness')
+                    audit_base_observation(directory,'vela',profile,'responsiveness',uid=1001)
 
 
 class ObservationCampaign(unittest.TestCase):
@@ -505,6 +509,25 @@ class ObservationCampaign(unittest.TestCase):
         manifest['files']['summary.json'] = file_hash(output / 'summary.json')
         atomic_json(output / 'manifest.json', manifest)
         with self.assertRaisesRegex(BenchError, 'summary changed'):
+            read_export(output)
+
+    def test_export_without_checkpoint_is_refused(self):
+        from vela_bench.archive import read_json
+        from vela_bench.campaign import latest, export_campaign, read_export
+        from vela_bench.discovery import file_hash
+        self.assertEqual(self.run_campaign(), 0)
+        output = export_campaign(self.layout.path('exports'), latest(self.layout), self.layout)
+        # Strip both checkpoint markers, as an older format would lack them,
+        # and change a scheduled row that only the plan comparison checks.
+        summary = read_json(output / 'summary.json')
+        summary.pop('revision')
+        summary['blocks'][0]['profile'] = 'changed'
+        atomic_json(output / 'summary.json', summary)
+        manifest = read_json(output / 'manifest.json')
+        manifest['files'].pop('campaign-manifest.json')
+        manifest['files']['summary.json'] = file_hash(output / 'summary.json')
+        atomic_json(output / 'manifest.json', manifest)
+        with self.assertRaisesRegex(BenchError, 'no verified checkpoint'):
             read_export(output)
 
     def test_v2_export_binds_method_and_uid_to_hashed_plan(self):

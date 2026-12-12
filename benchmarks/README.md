@@ -209,7 +209,10 @@ sudo scripts/vela-bench observe --target vela --target plasma --fast
 ```
 
 Response and settling times are intervals between two captures: the last that
-did not show the change yet and the first that did. Paired `slow-apps` effects
+did not show the change yet and the first that did. For a launcher or menu the
+change is in the output's tiles, from the key press; for a window drag or
+resize it is in the identified window's own position or size, from the button
+press, so a background change before it never counts. Paired `slow-apps` effects
 compare those intervals, so their difference is an interval as well
 (`loaded_minus_control_bounds`), never a single number; only the capture gap,
 which is measured directly, has a plain difference.

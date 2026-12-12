@@ -151,7 +151,8 @@ static QJsonArray markers(const QImage &source)
 // The scene's resize grip (a 16x16 square of its identity colour, inside its
 // bottom-right corner) and its marker give its rectangle. Colours match within
 // the markers' tolerance (desktop_pixels.py keeps the same rules): a colour
-// pipeline may move a channel by a step or two.
+// pipeline may move a channel by a step or two. Only squares below the marker
+// and not left of it count, where the window's corner can be.
 static QJsonObject sceneRectangles(const QImage &source, const QJsonArray &found)
 {
     const QImage image =
@@ -175,13 +176,15 @@ static QJsonObject sceneRectangles(const QImage &source, const QJsonArray &found
         };
         int matches = 0, cx = 0, cy = 0;
         const int height = image.height(), width = image.width();
+        const int left = header["x"].toInt(), below = header["y"].toInt() + 32;
         for (int y = 0; y + 16 <= height; ++y) {
             const auto row = reinterpret_cast<const QRgb *>(image.constScanLine(y));
             const auto prev = y ? reinterpret_cast<const QRgb *>(image.constScanLine(y - 1)) : nullptr;
             const auto mid = reinterpret_cast<const QRgb *>(image.constScanLine(y + 8));
             const auto bottom = reinterpret_cast<const QRgb *>(image.constScanLine(y + 15));
             for (int x = 0; x + 16 <= width; ++x) {
-                if (!near(row[x]) || (x && near(row[x - 1])) || (prev && near(prev[x]))) continue;
+                if (x < left || y < below || !near(row[x]) || (x && near(row[x - 1])) || (prev && near(prev[x])))
+                    continue;
                 if (!near(row[x + 15]) || !near(bottom[x]) || !near(bottom[x + 15]) || !near(mid[x + 8])) continue;
                 ++matches;
                 cx = x + 8;

@@ -73,10 +73,14 @@ def main(binary):
         # Narrow windows use the 8-pixel identity stride.
         result = both(binary, Picture().scene(900, 50, 400, 300), directory, 'narrow')
         assert frames(result) == [SCENE] and result['rectangles'] == {str(SCENE): [900, 50, 400, 300]}, result
-        # Stride-17 decoy pixels outside a 400-pixel scene must not hide its valid stride-8 marker.
+        # Stride-17 decoy pixels outside a 400-pixel scene must not hide its
+        # valid stride-8 marker: the whole stride-17 footer matches (both
+        # orange samples), but its bit samples beyond the scene are invalid,
+        # so the decoder must go on to stride 8.
         decoy = Picture().scene(200, 50, 400, 300)
         decoy.fill(200 + 16 + 32 + 32 * 17, 50 + 16, 1, 1, (32, 64, 224))
         decoy.fill(200 + 16 + 48 + 32 * 17, 50 + 16, 1, 1, (224, 128, 32))
+        decoy.fill(200 + 16 + 48 + 32 * 17, 50 + 16 + 31, 1, 1, (224, 128, 32))
         result = both(binary, decoy, directory, 'narrow-stride17-decoy')
         assert frames(result) == [SCENE] and result['rectangles'] == {str(SCENE): [200, 50, 400, 300]}, result
         # The scene and its Alt+Tab peer side by side.
@@ -90,6 +94,17 @@ def main(binary):
         # Beyond the tolerance the grip no longer counts.
         result = both(binary, Picture().scene(100, 120, 640, 360, grip_drift=(25, 0, 0)), directory, 'far')
         assert frames(result) == [SCENE] and result['rectangles'] == {}, result
+        # A valid grip square above and left of the marker cannot be the
+        # window's corner: it neither makes a rectangle nor a negative one...
+        picture = Picture().scene(100, 120, 640, 360, grip_drift=(25, 0, 0))
+        picture.fill(20, 20, 16, 16, (200, 80, 120))
+        result = both(binary, picture, directory, 'far-upper-left')
+        assert frames(result) == [SCENE] and result['rectangles'] == {}, result
+        # ...nor makes the real corner ambiguous.
+        picture = Picture().scene(100, 120, 640, 360)
+        picture.fill(20, 20, 16, 16, (200, 80, 120))
+        result = both(binary, picture, directory, 'exact-upper-left-square')
+        assert result['rectangles'] == {str(SCENE): [100, 120, 640, 360]}, result
     print('vela-bench-desktop --analyze and desktop_pixels.evidence agree on markers, tiles and rectangles.')
 
 
