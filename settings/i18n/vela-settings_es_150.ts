@@ -466,7 +466,7 @@ Especificaciones del sistema
     </message>
     <message>
         <source>Another app is searching for devices, so this PC isn&apos;t made visible. Pairing from this PC still works.</source>
-        <translation>Otra aplicación está buscando dispositivos, por lo que este equipo no se muestra como visible. Aun así, la vinculación desde este equipo sigue funcionando.</translation>
+        <translation>Otra aplicación está buscando dispositivos, por lo que este equipo no se muestra como visible. Aun así, la emparejación desde este equipo sigue funcionando.</translation>
     </message>
     <message>
         <source>Wait for %1 to finish pairing.</source>
@@ -756,7 +756,7 @@ Especificaciones del sistema
     </message>
     <message>
         <source>Pair</source>
-        <translation>Vincular</translation>
+        <translation>Emparejar</translation>
     </message>
     <message>
         <source>Deny</source>
@@ -1056,886 +1056,886 @@ Especificaciones del sistema
     </message>
     <message>
         <source>Move to front</source>
-        <translation type="unfinished"></translation>
+        <translation>Mover al frente</translation>
     </message>
     <message>
         <source>Add to desktop</source>
-        <translation type="unfinished"></translation>
+        <translation>Añadir al escritorio</translation>
     </message>
     <message>
         <source>Open file location</source>
-        <translation type="unfinished"></translation>
+        <translation>Abrir ubicación del archivo</translation>
     </message>
     <message>
         <source>Uninstall</source>
-        <translation type="unfinished"></translation>
+        <translation>Desinstalar</translation>
     </message>
     <message>
         <source>Start button</source>
-        <translation type="unfinished"></translation>
+        <translation>Botón de Inicio</translation>
     </message>
     <message>
         <source>A right click on Start, or Win+X</source>
-        <translation type="unfinished"></translation>
+        <translation>Un clic derecho en Inicio, o Win+X</translation>
     </message>
     <message>
         <source>Installed apps</source>
-        <translation type="unfinished"></translation>
+        <translation>Aplicaciones instaladas</translation>
     </message>
     <message>
         <source>Mobility Center (laptops)</source>
-        <translation type="unfinished"></translation>
+        <translation>Centro de movilidad (portátiles)</translation>
     </message>
     <message>
         <source>Power options</source>
-        <translation type="unfinished"></translation>
+        <translation>Opciones de energía</translation>
     </message>
     <message>
         <source>Event viewer</source>
-        <translation type="unfinished"></translation>
+        <translation>Visor de eventos</translation>
     </message>
     <message>
         <source>System</source>
-        <translation type="unfinished"></translation>
+        <translation>Sistema</translation>
     </message>
     <message>
         <source>Network connections</source>
-        <translation type="unfinished"></translation>
+        <translation>Conexiones de red</translation>
     </message>
     <message>
         <source>Terminal</source>
-        <translation type="unfinished"></translation>
+        <translation>Terminal</translation>
     </message>
     <message>
         <source>Terminal (Admin)</source>
-        <translation type="unfinished"></translation>
+        <translation>Terminal (Administrador)</translation>
     </message>
     <message>
         <source>Task manager</source>
-        <translation type="unfinished"></translation>
+        <translation>Administrador de tareas</translation>
     </message>
     <message>
         <source>Settings</source>
-        <translation type="unfinished"></translation>
+        <translation>Configuración</translation>
     </message>
     <message>
         <source>File Explorer</source>
-        <translation type="unfinished"></translation>
+        <translation>Explorador de Archivos</translation>
     </message>
     <message>
         <source>Search</source>
-        <translation type="unfinished"></translation>
+        <translation>Buscar</translation>
     </message>
     <message>
         <source>Shut down or sign out</source>
-        <translation type="unfinished"></translation>
+        <translation>Apagar o cerrar sesión</translation>
     </message>
     <message>
         <source>Menus</source>
-        <translation type="unfinished"></translation>
+        <translation>Menús</translation>
     </message>
     <message>
         <source>Added by apps</source>
-        <translation type="unfinished"></translation>
+        <translation>Añadido por aplicaciones</translation>
     </message>
     <message>
         <source>App entries</source>
-        <translation type="unfinished"></translation>
+        <translation>Entradas de la aplicación</translation>
     </message>
     <message>
         <source>In the menus of files and folders, before Properties</source>
-        <translation type="unfinished"></translation>
+        <translation>En los menús de archivos y carpetas, antes de Propiedades</translation>
     </message>
     <message>
         <source>No app has added entries</source>
-        <translation type="unfinished"></translation>
+        <translation>Ninguna aplicación ha añadido entradas</translation>
     </message>
     <message>
         <source>Apps such as Ark or Filelight add theirs to the menus of files and folders</source>
-        <translation type="unfinished"></translation>
+        <translation>Aplicaciones como Ark o Filelight añaden las suyas a los menús de archivos y carpetas</translation>
     </message>
     <message>
         <source>Show every entry again</source>
-        <translation type="unfinished"></translation>
+        <translation>Mostrar todas las entradas de nuevo</translation>
     </message>
     <message>
         <source>All the entries you turned off come back in every menu</source>
-        <translation type="unfinished"></translation>
+        <translation>Todas las entradas que desactivaste vuelven a aparecer en todos los menús</translation>
     </message>
     <message>
         <source>Show all</source>
-        <translation type="unfinished"></translation>
+        <translation>Mostrar todo</translation>
     </message>
     <message>
         <source>Hide from Start</source>
-        <translation type="unfinished"></translation>
+        <translation>Ocultar del Inicio</translation>
     </message>
 </context>
 <context>
     <name>CustomShortcuts</name>
     <message>
         <source>This key can&apos;t be used for a shortcut.</source>
-        <translation type="unfinished"></translation>
+        <translation>Esta tecla no se puede usar para un atajo.</translation>
     </message>
     <message>
         <source>Vela already uses this combination.</source>
-        <translation type="unfinished"></translation>
+        <translation>Vela ya utiliza esta combinación.</translation>
     </message>
     <message>
         <source>This combination is reserved for Vela.</source>
-        <translation type="unfinished"></translation>
+        <translation>Esta combinación está reservada para Vela.</translation>
     </message>
     <message>
         <source>Add Ctrl, Alt or Win: alone or with Shift, this key types.</source>
-        <translation type="unfinished"></translation>
+        <translation>Añade Ctrl, Alt o Win: solo o con Shift, esta tecla escribe.</translation>
     </message>
     <message>
         <source>Choose an app.</source>
-        <translation type="unfinished"></translation>
+        <translation>Elige una aplicación.</translation>
     </message>
     <message>
         <source>Write a command.</source>
-        <translation type="unfinished"></translation>
+        <translation>Escribe un comando.</translation>
     </message>
     <message>
         <source>Write a link or choose a file.</source>
-        <translation type="unfinished"></translation>
+        <translation>Escribe un enlace o elige un archivo.</translation>
     </message>
     <message>
         <source>Too long.</source>
-        <translation type="unfinished"></translation>
+        <translation>Demasiado largo.</translation>
     </message>
     <message>
         <source>Write a link such as https://example.org, or a file&apos;s full path.</source>
-        <translation type="unfinished"></translation>
+        <translation>Escribe un enlace, como https://ejemplo.org, o la ruta completa de un archivo.</translation>
     </message>
     <message>
         <source>It can&apos;t hold line breaks or tabs, nor start or end with a space.</source>
-        <translation type="unfinished"></translation>
+        <translation>No puede contener saltos de línea ni tabulaciones, ni empezar ni terminar con un espacio.</translation>
     </message>
 </context>
 <context>
     <name>DateTimePage</name>
     <message>
         <source>Set time automatically</source>
-        <translation type="unfinished"></translation>
+        <translation>Establecer la hora automáticamente</translation>
     </message>
     <message>
         <source>Sync the clock with a time server on the Internet</source>
-        <translation type="unfinished"></translation>
+        <translation>Sincronizar el reloj con un servidor de hora en Internet</translation>
     </message>
     <message>
         <source>No time sync service installed</source>
-        <translation type="unfinished"></translation>
+        <translation>No hay ningún servicio de sincronización horaria instalado</translation>
     </message>
     <message>
         <source>Time zone</source>
-        <translation type="unfinished"></translation>
+        <translation>Zona horaria</translation>
     </message>
     <message>
         <source>Time format</source>
-        <translation type="unfinished"></translation>
+        <translation>Formato de hora</translation>
     </message>
     <message>
         <source>In the taskbar, the notification center, the lock screen and here</source>
-        <translation type="unfinished"></translation>
+        <translation>En la barra de tareas, el centro de notificaciones, la pantalla de bloqueo y aquí</translation>
     </message>
     <message>
         <source>24-hour (%1)</source>
-        <translation type="unfinished"></translation>
+        <translation>24 horas (%1)</translation>
     </message>
     <message>
         <source>12-hour (%1)</source>
-        <translation type="unfinished"></translation>
+        <translation>12 horas (%1)</translation>
     </message>
     <message>
         <source>Related settings</source>
-        <translation type="unfinished"></translation>
+        <translation>Configuración relacionada</translation>
     </message>
     <message>
         <source>Additional clock settings</source>
-        <translation type="unfinished"></translation>
+        <translation>Ajustes adicionales del reloj</translation>
     </message>
     <message>
         <source>Set the date and time manually, hardware clock</source>
-        <translation type="unfinished"></translation>
+        <translation>Establecer la fecha y la hora manualmente, reloj de hardware</translation>
     </message>
 </context>
 <context>
     <name>DefaultAppPage</name>
     <message>
         <source>It&apos;s the default app for every type it can open</source>
-        <translation type="unfinished"></translation>
+        <translation>Es la aplicación predeterminada para todos los tipos de archivo que puede abrir</translation>
     </message>
     <message>
         <source>Make it the default app for every file and link type it can open</source>
-        <translation type="unfinished"></translation>
+        <translation>Establecerla como la aplicación predeterminada para todos los tipos de archivo y enlace que pueda abrir</translation>
     </message>
     <message>
         <source>Set as default</source>
-        <translation type="unfinished"></translation>
+        <translation>Establecer como predeterminado</translation>
     </message>
     <message>
         <source>File and link types</source>
-        <translation type="unfinished"></translation>
+        <translation>Tipos de archivo y de enlace</translation>
     </message>
     <message>
         <source>Opens with this app</source>
-        <translation type="unfinished"></translation>
+        <translation>Se abre con esta aplicación</translation>
     </message>
     <message>
         <source>Currently opens with </source>
-        <translation type="unfinished"></translation>
+        <translation>Actualmente se abre con </translation>
     </message>
     <message>
         <source>No default app</source>
-        <translation type="unfinished"></translation>
+        <translation>Ninguna aplicación predeterminada</translation>
     </message>
     <message>
         <source>Use this app</source>
-        <translation type="unfinished"></translation>
+        <translation>Usar esta aplicación</translation>
     </message>
 </context>
 <context>
     <name>DefaultApps</name>
     <message>
         <source>Web browser</source>
-        <translation type="unfinished"></translation>
+        <translation>Navegador web</translation>
     </message>
     <message>
         <source>Email</source>
-        <translation type="unfinished"></translation>
+        <translation>Correo electrónico</translation>
     </message>
     <message>
         <source>Music</source>
-        <translation type="unfinished"></translation>
+        <translation>Música</translation>
     </message>
     <message>
         <source>Video</source>
-        <translation type="unfinished"></translation>
+        <translation>Vídeo</translation>
     </message>
     <message>
         <source>Photos</source>
-        <translation type="unfinished"></translation>
+        <translation>Fotos</translation>
     </message>
     <message>
         <source>PDF</source>
-        <translation type="unfinished"></translation>
+        <translation>PDF</translation>
     </message>
     <message>
         <source>Text files</source>
-        <translation type="unfinished"></translation>
+        <translation>Archivos de texto</translation>
     </message>
     <message>
         <source>Folders</source>
-        <translation type="unfinished"></translation>
+        <translation>Carpetas</translation>
     </message>
     <message>
         <source>Compressed archives</source>
-        <translation type="unfinished"></translation>
+        <translation>Archivos comprimidos</translation>
     </message>
     <message>
         <source>Documents</source>
-        <translation type="unfinished"></translation>
+        <translation>Documentos</translation>
     </message>
     <message>
         <source>Spreadsheets</source>
-        <translation type="unfinished"></translation>
+        <translation>Hojas de cálculo</translation>
     </message>
     <message>
         <source>Presentations</source>
-        <translation type="unfinished"></translation>
+        <translation>Presentaciones</translation>
     </message>
     <message>
         <source>E-books</source>
-        <translation type="unfinished"></translation>
+        <translation>Libros electrónicos</translation>
     </message>
     <message>
         <source>Calendar</source>
-        <translation type="unfinished"></translation>
+        <translation>Calendario</translation>
     </message>
     <message>
         <source>Torrent</source>
-        <translation type="unfinished"></translation>
+        <translation>Torrent</translation>
     </message>
     <message>
         <source>%1 links:</source>
-        <translation type="unfinished"></translation>
+        <translation>%1 enlaces:</translation>
     </message>
     <message>
         <source>System default</source>
-        <translation type="unfinished"></translation>
+        <translation>Predeterminado del sistema</translation>
     </message>
 </context>
 <context>
     <name>DefaultAppsPage</name>
     <message>
         <source>Choose the apps that open web pages, mail, music, videos, photos, PDFs and other files. Your choices apply to every app.</source>
-        <translation type="unfinished"></translation>
+        <translation>Elige las aplicaciones que abren páginas web, correo, música, vídeos, fotos, PDF y otros archivos. Tus elecciones se aplican a todas las aplicaciones.</translation>
     </message>
     <message>
         <source>Set a default for a file type or link type</source>
-        <translation type="unfinished"></translation>
+        <translation>Establecer un valor predeterminado para un tipo de archivo o un tipo de enlace</translation>
     </message>
     <message>
         <source>File type or link type</source>
-        <translation type="unfinished"></translation>
+        <translation>Tipo de archivo o tipo de enlace</translation>
     </message>
     <message>
         <source>For example .pdf, mp3, .mkv or mailto</source>
-        <translation type="unfinished"></translation>
+        <translation>Por ejemplo .pdf, mp3, .mkv o mailto</translation>
     </message>
     <message>
         <source>Type a file type</source>
-        <translation type="unfinished"></translation>
+        <translation>Escribe un tipo de archivo</translation>
     </message>
     <message>
         <source>Choose an app</source>
-        <translation type="unfinished"></translation>
+        <translation>Elige una aplicación</translation>
     </message>
     <message>
         <source>No app opens it</source>
-        <translation type="unfinished"></translation>
+        <translation>Ninguna aplicación lo abre</translation>
     </message>
     <message>
         <source>No type found for «</source>
-        <translation type="unfinished"></translation>
+        <translation>No se encontró ningún tipo para «</translation>
     </message>
     <message>
         <source>Try the file extension (.pdf) or the name of a link type (mailto, https).</source>
-        <translation type="unfinished"></translation>
+        <translation>Prueba la extensión del archivo (.pdf) o el nombre de un tipo de enlace (mailto, https).</translation>
     </message>
     <message>
         <source>Common uses</source>
-        <translation type="unfinished"></translation>
+        <translation>Usos comunes</translation>
     </message>
     <message>
         <source>No app chosen</source>
-        <translation type="unfinished"></translation>
+        <translation>Ninguna aplicación seleccionada</translation>
     </message>
     <message>
         <source>No installed app opens it</source>
-        <translation type="unfinished"></translation>
+        <translation>Ninguna aplicación instalada puede abrirlo</translation>
     </message>
     <message>
         <source>Terminal</source>
-        <translation type="unfinished"></translation>
+        <translation>Terminal</translation>
     </message>
     <message>
         <source>Opens with Win+Enter and for updates</source>
-        <translation type="unfinished"></translation>
+        <translation>Se abre con Win+Intro y para las actualizaciones</translation>
     </message>
     <message>
         <source>Automatic: %1</source>
-        <translation type="unfinished"></translation>
+        <translation>Automático: %1</translation>
     </message>
     <message>
         <source>No terminal installed</source>
-        <translation type="unfinished"></translation>
+        <translation>No hay ningún terminal instalado</translation>
     </message>
     <message>
         <source>Automatic</source>
-        <translation type="unfinished"></translation>
+        <translation>Automático</translation>
     </message>
     <message>
         <source>Apps</source>
-        <translation type="unfinished"></translation>
+        <translation>Aplicaciones</translation>
     </message>
     <message>
         <source>Search apps</source>
-        <translation type="unfinished"></translation>
+        <translation>Buscar aplicaciones</translation>
     </message>
     <message>
         <source>Opens 1 file or link type</source>
-        <translation type="unfinished"></translation>
+        <translation>Abre 1 tipo de archivo o enlace</translation>
     </message>
     <message>
         <source>Opens </source>
-        <translation type="unfinished"></translation>
+        <translation>Abre </translation>
     </message>
     <message>
         <source> file and link types</source>
-        <translation type="unfinished"></translation>
+        <translation> tipos de archivo y de enlace</translation>
     </message>
 </context>
 <context>
     <name>DeviceState</name>
     <message>
         <source>Waiting for you...</source>
-        <translation type="unfinished"></translation>
+        <translation>Esperándote...</translation>
     </message>
     <message>
         <source>Pairing...</source>
-        <translation type="unfinished"></translation>
+        <translation>Emparejando...</translation>
     </message>
     <message>
         <source>Connecting...</source>
-        <translation type="unfinished"></translation>
+        <translation>Conectando...</translation>
     </message>
     <message>
         <source>Disconnecting...</source>
-        <translation type="unfinished"></translation>
+        <translation>Desconectando...</translation>
     </message>
     <message>
         <source>Removing...</source>
-        <translation type="unfinished"></translation>
+        <translation>Eliminando...</translation>
     </message>
     <message>
         <source>Renaming...</source>
-        <translation type="unfinished"></translation>
+        <translation>Cambiando el nombre...</translation>
     </message>
     <message>
         <source>Connected</source>
-        <translation type="unfinished"></translation>
+        <translation>Conectado</translation>
     </message>
     <message>
         <source>Paired</source>
-        <translation type="unfinished"></translation>
+        <translation>Emparejado</translation>
     </message>
     <message>
         <source>Battery %1%</source>
-        <translation type="unfinished"></translation>
+        <translation>Batería %1%</translation>
     </message>
 </context>
 <context>
     <name>Dialog</name>
     <message>
         <source>OK</source>
-        <translation type="unfinished"></translation>
+        <translation>OK</translation>
     </message>
 </context>
 <context>
     <name>DisplayPage</name>
     <message>
         <source>Automatic</source>
-        <translation type="unfinished"></translation>
+        <translation>Automático</translation>
     </message>
     <message>
         <source>Off</source>
         <comment>direct scanout</comment>
-        <translation type="unfinished"></translation>
+        <translation>Desactivado</translation>
     </message>
     <message>
         <source>Make this my main display</source>
-        <translation type="unfinished"></translation>
+        <translation>Hacer esta mi pantalla principal</translation>
     </message>
     <message>
         <source>Show notifications and the main taskbar on this display</source>
-        <translation type="unfinished"></translation>
+        <translation>Mostrar notificaciones y en la barra de tareas de esta pantalla</translation>
     </message>
     <message>
         <source>Main display</source>
-        <translation type="unfinished"></translation>
+        <translation>Pantalla principal</translation>
     </message>
     <message>
         <source>Make main</source>
-        <translation type="unfinished"></translation>
+        <translation>Hacer principal</translation>
     </message>
     <message>
         <source>Landscape</source>
-        <translation type="unfinished"></translation>
+        <translation>Horizontal</translation>
     </message>
     <message>
         <source>Portrait</source>
-        <translation type="unfinished"></translation>
+        <translation>Vertical</translation>
     </message>
     <message>
         <source>Landscape (flipped)</source>
-        <translation type="unfinished"></translation>
+        <translation>Horizontal (invertido)</translation>
     </message>
     <message>
         <source>Portrait (flipped)</source>
-        <translation type="unfinished"></translation>
+        <translation>Vertical (invertido)</translation>
     </message>
     <message>
         <source>Display settings are unavailable</source>
-        <translation type="unfinished"></translation>
+        <translation>Los ajustes de pantalla no están disponibles</translation>
     </message>
     <message>
         <source>This session does not support safe display changes.</source>
-        <translation type="unfinished"></translation>
+        <translation>Esta sesión no admite cambios seguros en la visualización.</translation>
     </message>
     <message>
         <source>Could not change display settings</source>
-        <translation type="unfinished"></translation>
+        <translation>No se pudo cambiar la configuración de pantalla</translation>
     </message>
     <message>
         <source>This move would leave a display unreachable. Keep all displays connected along their edges.</source>
-        <translation type="unfinished"></translation>
+        <translation>Este movimiento dejaría una pantalla inaccesible. Mantén todas las pantallas conectadas por sus bordes.</translation>
     </message>
     <message>
         <source>Brightness &amp; color</source>
-        <translation type="unfinished"></translation>
+        <translation>Brillo y color</translation>
     </message>
     <message>
         <source>Night light</source>
-        <translation type="unfinished"></translation>
+        <translation>Luz nocturna</translation>
     </message>
     <message>
         <source>Use warmer colors to help you sleep</source>
-        <translation type="unfinished"></translation>
+        <translation>Usa colores más cálidos para ayudarte a dormir</translation>
     </message>
     <message>
         <source>Scale &amp; layout</source>
-        <translation type="unfinished"></translation>
+        <translation>Escala y diseño</translation>
     </message>
     <message>
         <source>Scale</source>
-        <translation type="unfinished"></translation>
+        <translation>Escala</translation>
     </message>
     <message>
         <source>Change the size of text, apps and other items</source>
-        <translation type="unfinished"></translation>
+        <translation>Cambia el tamaño del texto, las aplicaciones y otros elementos</translation>
     </message>
     <message>
         <source> (recommended)</source>
         <comment>scale</comment>
-        <translation type="unfinished"></translation>
+        <translation> (recomendado)</translation>
     </message>
     <message>
         <source>% (custom)</source>
-        <translation type="unfinished"></translation>
+        <translation>% (personalizado)</translation>
     </message>
     <message>
         <source>Display resolution</source>
-        <translation type="unfinished"></translation>
+        <translation>Resolución de pantalla</translation>
     </message>
     <message>
         <source>Adjust the resolution to fit your connected display</source>
-        <translation type="unfinished"></translation>
+        <translation>Ajusta la resolución para adaptarla a tu pantalla conectada</translation>
     </message>
     <message>
         <source> × </source>
-        <translation type="unfinished"></translation>
+        <translation> × </translation>
     </message>
     <message>
         <source> (recommended)</source>
         <comment>resolution</comment>
-        <translation type="unfinished"></translation>
+        <translation> (recomendado)</translation>
     </message>
     <message>
         <source>Display orientation</source>
-        <translation type="unfinished"></translation>
+        <translation>Orientación de la pantalla</translation>
     </message>
     <message>
         <source>Advanced</source>
-        <translation type="unfinished"></translation>
+        <translation>Avanzado</translation>
     </message>
     <message>
         <source>Refresh rate</source>
-        <translation type="unfinished"></translation>
+        <translation>Frecuencia de actualización</translation>
     </message>
     <message>
         <source>A higher refresh rate makes motion smoother, but uses more power</source>
-        <translation type="unfinished"></translation>
+        <translation>Una mayor frecuencia de actualización hace que el movimiento sea más fluido, pero consume más energía</translation>
     </message>
     <message>
         <source>Disconnect this display</source>
-        <translation type="unfinished"></translation>
+        <translation>Desconectar esta pantalla</translation>
     </message>
     <message>
         <source>Use this display</source>
-        <translation type="unfinished"></translation>
+        <translation>Usar esta pantalla</translation>
     </message>
     <message>
         <source>Disconnect</source>
-        <translation type="unfinished"></translation>
+        <translation>descpmectar</translation>
     </message>
     <message>
         <source>Turn on</source>
-        <translation type="unfinished"></translation>
+        <translation>Activar</translation>
     </message>
     <message>
         <source>Gaming</source>
-        <translation type="unfinished"></translation>
+        <translation>Juegos</translation>
     </message>
     <message>
         <source>Variable refresh rate</source>
-        <translation type="unfinished"></translation>
+        <translation>Frecuencia de actualización variable</translation>
     </message>
     <message>
         <source>The monitor follows the game&apos;s frames (VRR, FreeSync, G-Sync): no stutter or tearing. With some monitors the desktop can flicker, which is why it&apos;s usually for full screen only</source>
-        <translation type="unfinished"></translation>
+        <translation>El monitor sigue los fotogramas del juego (VRR, FreeSync, G-Sync): sin tirones ni tearing. Con algunos monitores el escritorio puede parpadear, por lo que normalmente se usa solo en pantalla completa</translation>
     </message>
     <message>
         <source>Off</source>
-        <translation type="unfinished"></translation>
+        <translation>Desactivado</translation>
     </message>
     <message>
         <source>Full-screen games</source>
-        <translation type="unfinished"></translation>
+        <translation>Juegos a pantalla completa</translation>
     </message>
     <message>
         <source>Always</source>
-        <translation type="unfinished"></translation>
+        <translation>Siempre</translation>
     </message>
     <message>
         <source>Show every frame right away in full-screen games</source>
-        <translation type="unfinished"></translation>
+        <translation>Mostrar cada fotograma de inmediato en los juegos a pantalla completa</translation>
     </message>
     <message>
         <source>Games that ask for it reach the screen without waiting for the monitor: less latency, with some tearing in the picture</source>
-        <translation type="unfinished"></translation>
+        <translation>Los juegos que lo soliciten llegan a la pantalla sin esperar al monitor: menos latencia, con algo de tearing (desgarro) en la imagen</translation>
     </message>
     <message>
         <source>Unavailable while direct scanout is off. Full-screen games are composited and cannot use asynchronous tearing</source>
-        <translation type="unfinished"></translation>
+        <translation>No disponible mientras Direct scanout esté desactivado. Los juegos a pantalla completa se componen y no pueden usar el tearing asíncrono</translation>
     </message>
     <message>
         <source>Direct scanout</source>
-        <translation type="unfinished"></translation>
+        <translation>Direct scanout</translation>
     </message>
     <message>
         <source>Direct scanout is forced off by VELA_SCANOUT=0. Remove the override and restart Vela to enable it</source>
-        <translation type="unfinished"></translation>
+        <translation>Direct scanout está desactivado de forma forzada por VELA_SCANOUT=0. Elimina la anulación y reinicia Vela para activarlo</translation>
     </message>
     <message>
         <source>Unavailable: VELA_SCANOUT=0 forces compositing and disables asynchronous tearing</source>
-        <translation type="unfinished"></translation>
+        <translation>No disponible: VELA_SCANOUT=0 fuerza la composición y desactiva el tearing asíncrono</translation>
     </message>
     <message>
         <source>A full-screen game goes to the screen without being redrawn. If a game shows a black screen or garbled pictures, turn it off</source>
-        <translation type="unfinished"></translation>
+        <translation>Un juego a pantalla completa se envía a la pantalla sin volver a dibujarse. Si un juego muestra una pantalla negra o imágenes distorsionadas, apágalo</translation>
     </message>
     <message>
         <source>Related settings</source>
-        <translation type="unfinished"></translation>
+        <translation>Configuración relacionada</translation>
     </message>
     <message>
         <source>Background</source>
-        <translation type="unfinished"></translation>
+        <translation>Fondo</translation>
     </message>
     <message>
         <source>Keep these display settings?</source>
-        <translation type="unfinished"></translation>
+        <translation>¿Quieres conservar esta configuración de pantalla?</translation>
     </message>
     <message>
         <source>Keep changes</source>
-        <translation type="unfinished"></translation>
+        <translation>Conservar cambios</translation>
     </message>
     <message>
         <source>Revert</source>
-        <translation type="unfinished"></translation>
+        <translation>Revertir</translation>
     </message>
     <message>
         <source>Reverting to the previous display settings in </source>
-        <translation type="unfinished"></translation>
+        <translation>Volviendo a la configuración de pantalla anterior en </translation>
     </message>
     <message>
         <source> seconds.</source>
-        <translation type="unfinished"></translation>
+        <translation> segundos.</translation>
     </message>
 </context>
 <context>
     <name>Displays</name>
     <message>
         <source>The display connection was lost. Reopen Settings to try again.</source>
-        <translation type="unfinished"></translation>
+        <translation>Se perdió la conexión con la pantalla. Vuelve a abrir Configuración para intentarlo de nuevo.</translation>
     </message>
     <message>
         <source>Another display change is awaiting confirmation.</source>
-        <translation type="unfinished"></translation>
+        <translation>Hay otro cambio de pantalla pendiente de confirmación.</translation>
     </message>
     <message>
         <source>The display settings could not be applied. Try again.</source>
-        <translation type="unfinished"></translation>
+        <translation>No se pudo aplicar la configuración de pantalla. Inténtalo de nuevo.</translation>
     </message>
     <message>
         <source>The previous display settings could not be fully restored.</source>
-        <translation type="unfinished"></translation>
+        <translation>No se pudieron restaurar por completo los ajustes de pantalla anteriores.</translation>
     </message>
     <message>
         <source>The display settings are active but could not be saved. They may be lost after restarting Vela.</source>
-        <translation type="unfinished"></translation>
+        <translation>La configuración de pantalla está activa, pero no se pudo guardar. Es posible que se pierda al reiniciar Vela.</translation>
     </message>
     <message>
         <source>The connected displays changed. Try again.</source>
-        <translation type="unfinished"></translation>
+        <translation>Las pantallas conectadas han cambiado. Inténtalo de nuevo.</translation>
     </message>
 </context>
 <context>
     <name>HomePage</name>
     <message>
         <source>Rename</source>
-        <translation type="unfinished"></translation>
+        <translation>Cambiar nombre</translation>
     </message>
     <message>
         <source>Recommended settings</source>
-        <translation type="unfinished"></translation>
+        <translation>Configuración recomendada</translation>
     </message>
     <message>
         <source>Background</source>
-        <translation type="unfinished"></translation>
+        <translation>Fondo</translation>
     </message>
     <message>
         <source>Pictures, colors and photos for your desktop</source>
-        <translation type="unfinished"></translation>
+        <translation>Imágenes, colores y fotos para tu escritorio</translation>
     </message>
     <message>
         <source>Colors</source>
-        <translation type="unfinished"></translation>
+        <translation>Colores</translation>
     </message>
     <message>
         <source>Accent color, light or dark mode for apps</source>
-        <translation type="unfinished"></translation>
+        <translation>Color de énfasis, modo claro u oscuro para las aplicaciones</translation>
     </message>
     <message>
         <source>Display</source>
-        <translation type="unfinished"></translation>
+        <translation>Pantalla</translation>
     </message>
     <message>
         <source>Resolution, scale, refresh rate</source>
-        <translation type="unfinished"></translation>
+        <translation>Resolución, escala, frecuencia de actualización</translation>
     </message>
     <message>
         <source>Bluetooth devices</source>
-        <translation type="unfinished"></translation>
+        <translation>Dispositivos Bluetooth</translation>
     </message>
     <message>
         <source>Bluetooth</source>
-        <translation type="unfinished"></translation>
+        <translation>Bluetooth</translation>
     </message>
     <message>
         <source>Off</source>
-        <translation type="unfinished"></translation>
+        <translation>Desactivado</translation>
     </message>
     <message>
         <source>Discoverable as &quot;%1&quot;</source>
-        <translation type="unfinished"></translation>
+        <translation>Visible como &quot;%1&quot;</translation>
     </message>
     <message>
         <source>On</source>
-        <translation type="unfinished"></translation>
+        <translation>Activado</translation>
     </message>
     <message>
         <source>View all devices</source>
-        <translation type="unfinished"></translation>
+        <translation>Ver todos los dispositivos</translation>
     </message>
     <message>
         <source>Connection</source>
-        <translation type="unfinished"></translation>
+        <translation>Conexión</translation>
     </message>
     <message>
         <source>Connected</source>
-        <translation type="unfinished"></translation>
+        <translation>Conectado</translation>
     </message>
     <message>
         <source>Not connected</source>
-        <translation type="unfinished"></translation>
+        <translation>No conectado</translation>
     </message>
     <message>
         <source>Wi-Fi · Connected, secured</source>
-        <translation type="unfinished"></translation>
+        <translation>Wi-Fi · Conectado, protegido</translation>
     </message>
     <message>
         <source>Ethernet · Connected</source>
-        <translation type="unfinished"></translation>
+        <translation>Ethernet · Conectado</translation>
     </message>
     <message>
         <source>No Internet connection</source>
-        <translation type="unfinished"></translation>
+        <translation>Sin conexión a Internet</translation>
     </message>
 </context>
 <context>
     <name>InstalledAppsPage</name>
     <message>
         <source>Search apps</source>
-        <translation type="unfinished"></translation>
+        <translation>Buscar aplicaciones</translation>
     </message>
     <message>
         <source> app found</source>
-        <translation type="unfinished"></translation>
+        <translation> aplicación encontrada</translation>
     </message>
     <message>
         <source> apps found</source>
-        <translation type="unfinished"></translation>
+        <translation> aplicaciones encontradas</translation>
     </message>
     <message>
         <source>Uninstall</source>
-        <translation type="unfinished"></translation>
+        <translation>Desinstalar</translation>
     </message>
     <message>
         <source>Uninstall </source>
-        <translation type="unfinished"></translation>
+        <translation>Desinstalar </translation>
     </message>
     <message>
         <source>Cancel</source>
-        <translation type="unfinished"></translation>
+        <translation>Cancelar</translation>
     </message>
     <message>
         <source>This app and its related info will be uninstalled. You may be asked for your password.</source>
-        <translation type="unfinished"></translation>
+        <translation>Esta aplicación y su información relacionada se desinstalarán. Es posible que se le solicite su contraseña.</translation>
     </message>
 </context>
 <context>
     <name>KeyboardLayoutsPage</name>
     <message>
         <source>Keyboard layout</source>
-        <translation type="unfinished"></translation>
+        <translation>Distribución del teclado</translation>
     </message>
     <message>
         <source>Set by environment variables</source>
-        <translation type="unfinished"></translation>
+        <translation>Establecido por variables de entorno</translation>
     </message>
     <message>
         <source>Installed layouts</source>
-        <translation type="unfinished"></translation>
+        <translation>Distribuciones instaladas</translation>
     </message>
     <message>
         <source>From the system</source>
-        <translation type="unfinished"></translation>
+        <translation>Del sistema</translation>
     </message>
     <message>
         <source>XKB_DEFAULT_LAYOUT chooses %1. It applies instead of the layouts below until it is removed.</source>
-        <translation type="unfinished"></translation>
+        <translation>XKB_DEFAULT_LAYOUT elige %1. Se aplica en lugar de las distribuciones siguientes hasta que se elimine.</translation>
     </message>
     <message>
         <source>Vela can switch between up to %1 layouts: remove one to add another.</source>
-        <translation type="unfinished"></translation>
+        <translation>Vela puede alternar entre un máximo de %1 distribuciones: elimina una para añadir otra.</translation>
     </message>
     <message>
         <source>Win+Space to switch between layouts</source>
-        <translation type="unfinished"></translation>
+        <translation>Win+Espacio para cambiar entre distribuciones</translation>
     </message>
     <message>
         <source>Add a keyboard</source>
-        <translation type="unfinished"></translation>
+        <translation>Añadir un teclado</translation>
     </message>
     <message>
         <source>Default</source>
-        <translation type="unfinished"></translation>
+        <translation>Predeterminado</translation>
     </message>
     <message>
         <source>Preview</source>
-        <translation type="unfinished"></translation>
+        <translation>Vista previa</translation>
     </message>
     <message>
         <source>Move up</source>
-        <translation type="unfinished"></translation>
+        <translation>Subir</translation>
     </message>
     <message>
         <source>Remove</source>
-        <translation type="unfinished"></translation>
+        <translation>Eliminar</translation>
     </message>
     <message>
         <source>Close</source>
-        <translation type="unfinished"></translation>
+        <translation>Cerrar</translation>
     </message>
     <message>
         <source>Cancel</source>
-        <translation type="unfinished"></translation>
+        <translation>Cancelar</translation>
     </message>
     <message>
         <source>Add</source>
-        <translation type="unfinished"></translation>
+        <translation>Añadir</translation>
     </message>
     <message>
         <source>Search by name, language or country</source>
-        <translation type="unfinished"></translation>
+        <translation>Buscar por nombre, idioma o país</translation>
     </message>
     <message>
         <source>No layout found</source>
-        <translation type="unfinished"></translation>
+        <translation>No se encontró ninguna distribución</translation>
     </message>
     <message>
         <source>This layout can&apos;t be loaded. Choose another one.</source>
@@ -3302,7 +3302,7 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
     </message>
     <message>
         <source>devices headphones mouse keyboard pair add</source>
-        <translation type="unfinished"></translation>
+        <translation>dispositivos auriculares ratón teclado emparejar añadir</translation>
     </message>
     <message>
         <source>Add device</source>
@@ -3310,7 +3310,7 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
     </message>
     <message>
         <source>pair bluetooth new</source>
-        <translation type="unfinished"></translation>
+        <translation>emparejar nuevo Bluetooth</translation>
     </message>
     <message>
         <source>wifi wi-fi ethernet cable ip dns connection</source>
@@ -5377,7 +5377,7 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
     </message>
     <message>
         <source>Wait for %1 to finish pairing.</source>
-        <translation type="unfinished"></translation>
+        <translation>Espera a que %1 termine de emparejarse.</translation>
     </message>
     <message>
         <source>Bluetooth can&apos;t be changed while the screen is locked or another session is in use.</source>
