@@ -205,6 +205,20 @@ static void send_fullscreen(struct vela_view *view, bool on)
 #endif
 }
 
+// The minimized state has no xdg_toplevel configure state to send, but an
+// XWayland surface needs it mirrored: wlroots then writes the WM_STATE
+// property (Iconic/Normal) that clients like Wine wait for before they
+// accept focus again. Without it a deactivated Wine window stays in
+// "WM_STATE change pending" forever and ignores every WM_TAKE_FOCUS.
+static void send_minimized(struct vela_view *view, bool on)
+{
+#if WLR_HAS_XWAYLAND
+    if (view->x11) {
+        wlr_xwayland_surface_set_minimized(view->x11, on);
+    }
+#endif
+}
+
 void vela_view_send_tiled(struct vela_view *view, uint32_t edges)
 {
     if (view->xdg) {
@@ -1114,6 +1128,9 @@ void vela_view_set_minimized(struct vela_view *view, bool on)
         return;
     }
     view->minimized = on;
+    // Before any focus work below: the WM_STATE ack must reach an X11
+    // client before the take-focus that comes with (re)activation.
+    send_minimized(view, on);
     if (view->handle) {
         wlr_foreign_toplevel_handle_v1_set_minimized(view->handle, on);
     }

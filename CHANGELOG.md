@@ -10,6 +10,10 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- X11 games under Wine, such as STRAFE, regain focus and resume after
+  switching away and back: Vela now tells X11 windows when they are
+  minimized or restored.
+
 - The authorization dialog's own code no longer leaves copies of the password
   in freed memory: the answer it sends, the line the agent reads and the
   answer the agent parses are wiped before they are freed. Qt's text field

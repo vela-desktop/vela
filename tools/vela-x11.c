@@ -9,6 +9,14 @@
 //                 [--clicks PATH] [--ask-size] [WIDTH HEIGHT]
 //        vela-x11 --fullscreen XID on|off
 //        vela-x11 --activate XID
+//        vela-x11 --iconify XID (WM_CHANGE_STATE IconicState, as Wine sends;
+//                                fails unless a WM_STATE write answers it)
+//        vela-x11 --map XID on|off (map or withdraw it from another client)
+//        vela-x11 --initial-fullscreen XID (_NET_WM_STATE_FULLSCREEN in the
+//                                           property, as a client sets it
+//                                           while the window is withdrawn)
+//        vela-x11 --wm-state XID (WM_STATE normal|iconic|withdrawn|none, then
+//                                 "hidden" if _NET_WM_STATE has it)
 //        vela-x11 --urgency XID on|off
 //        vela-x11 --state XID below|skip-taskbar on|off
 //        vela-x11 --override-redirect XID on|off
@@ -34,11 +42,13 @@
 // asks the window manager for the size before mapping, as Wine does.
 
 #include <fcntl.h>
+#include <poll.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <unistd.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <xcb/xcb.h>
 
 static xcb_atom_t atom(xcb_connection_t* connection, const char* name)
@@ -102,6 +112,41 @@ static int write_xid_file(const char* path, xcb_window_t window)
     return ok ? 0 : -1;
 }
 
+static long long monotonic_ms(void)
+{
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return now.tv_sec * 1000LL + now.tv_nsec / 1000000;
+}
+
+// Like Wine after a WM_CHANGE_STATE: wait for the window manager to write
+// WM_STATE (any value), for at most `ms` milliseconds however many other
+// events arrive meanwhile.
+static int wait_for_wm_state(xcb_connection_t *connection, xcb_window_t window, xcb_atom_t wmState, int ms)
+{
+    const long long deadline = monotonic_ms() + ms;
+    struct pollfd fd = { xcb_get_file_descriptor(connection), POLLIN, 0 };
+    for (;;) {
+        xcb_generic_event_t *event;
+        while ((event = xcb_poll_for_event(connection))) {
+            const xcb_property_notify_event_t *property = (const xcb_property_notify_event_t *)event;
+            int answered = (event->response_type & 0x7f) == XCB_PROPERTY_NOTIFY && property->window == window
+                && property->atom == wmState;
+            free(event);
+            if (answered) {
+                return 1;
+            }
+            if (monotonic_ms() >= deadline) { // a steady stream of other events
+                return 0;
+            }
+        }
+        const long long left = deadline - monotonic_ms();
+        if (xcb_connection_has_error(connection) || left <= 0 || poll(&fd, 1, (int)left) < 0) {
+            return 0;
+        }
+    }
+}
+
 static void send_state(xcb_connection_t* connection, xcb_screen_t* screen, xcb_window_t window, const char* first,
     const char* second)
 {
@@ -152,11 +197,13 @@ int main(int argc, char** argv)
     const char* clicksFile = NULL;
     int control = (argc == 4
                       && (!strcmp(argv[1], "--fullscreen") || !strcmp(argv[1], "--set-wine-style")
-                          || !strcmp(argv[1], "--override-redirect") || !strcmp(argv[1], "--urgency")))
+                          || !strcmp(argv[1], "--override-redirect") || !strcmp(argv[1], "--urgency")
+                          || !strcmp(argv[1], "--map")))
         || (argc == 5 && (!strcmp(argv[1], "--state") || !strcmp(argv[1], "--move")))
         || (argc == 3
             && (!strcmp(argv[1], "--delete-wine-style") || !strcmp(argv[1], "--geometry")
-                || !strcmp(argv[1], "--activate")))
+                || !strcmp(argv[1], "--activate") || !strcmp(argv[1], "--iconify") || !strcmp(argv[1], "--wm-state")
+                || !strcmp(argv[1], "--initial-fullscreen")))
         || (argc == 2 && !strcmp(argv[1], "--root-size"));
     int arg = 1;
     if (!control) {
@@ -246,6 +293,31 @@ int main(int argc, char** argv)
             xcb_disconnect(connection);
             return 0;
         }
+        if (!strcmp(argv[1], "--wm-state")) {
+            xcb_get_property_reply_t *wmState = xcb_get_property_reply(connection,
+                xcb_get_property(connection, 0, target, atom(connection, "WM_STATE"), XCB_GET_PROPERTY_TYPE_ANY, 0, 2),
+                NULL);
+            const char *name = "none";
+            if (wmState && wmState->format == 32 && xcb_get_property_value_length(wmState) >= 4) {
+                const uint32_t value = *(const uint32_t *)xcb_get_property_value(wmState);
+                name = value == 0 ? "withdrawn" : value == 1 ? "normal" : value == 3 ? "iconic" : "other";
+            }
+            free(wmState);
+            xcb_get_property_reply_t *netState = xcb_get_property_reply(connection,
+                xcb_get_property(connection, 0, target, atom(connection, "_NET_WM_STATE"), XCB_ATOM_ATOM, 0, 32), NULL);
+            int hidden = 0;
+            if (netState && netState->format == 32) {
+                const xcb_atom_t hiddenAtom = atom(connection, "_NET_WM_STATE_HIDDEN");
+                const xcb_atom_t *atoms = xcb_get_property_value(netState);
+                for (int i = 0; i < xcb_get_property_value_length(netState) / 4; ++i) {
+                    hidden = hidden || atoms[i] == hiddenAtom;
+                }
+            }
+            free(netState);
+            printf(hidden ? "%s hidden\n" : "%s\n", name);
+            xcb_disconnect(connection);
+            return 0;
+        }
         // Checked, and waited for: the server must have handled the request
         // before we disconnect (Xwayland can drop the last request of a client
         // that closes right after sending it), and a rejected one is a failure.
@@ -266,6 +338,31 @@ int main(int argc, char** argv)
             cookie = xcb_send_event_checked(connection, 0, screen->root,
                 XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT | XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY,
                 (const char*)&event);
+        } else if (!strcmp(argv[1], "--iconify")) {
+            // What XIconifyWindow sends (ICCCM 4.1.4). Watching the
+            // window's properties first, so the answer cannot be missed.
+            const uint32_t watch = XCB_EVENT_MASK_PROPERTY_CHANGE;
+            xcb_change_window_attributes(connection, target, XCB_CW_EVENT_MASK, &watch);
+            xcb_client_message_event_t event = { 0 };
+            event.response_type = XCB_CLIENT_MESSAGE;
+            event.window = target;
+            event.type = atom(connection, "WM_CHANGE_STATE");
+            event.format = 32;
+            event.data.data32[0] = 3; // IconicState
+            cookie = xcb_send_event_checked(connection, 0, screen->root,
+                XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT | XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY, (const char *)&event);
+        } else if (!strcmp(argv[1], "--initial-fullscreen")) {
+            const xcb_atom_t fullscreen = atom(connection, "_NET_WM_STATE_FULLSCREEN");
+            cookie = xcb_change_property_checked(connection, XCB_PROP_MODE_REPLACE, target,
+                atom(connection, "_NET_WM_STATE"), XCB_ATOM_ATOM, 32, 1, &fullscreen);
+        } else if (!strcmp(argv[1], "--map")) {
+            if (strcmp(argv[3], "on") && strcmp(argv[3], "off")) {
+                fprintf(stderr, "vela-x11: expected on or off\n");
+                xcb_disconnect(connection);
+                return 2;
+            }
+            cookie = !strcmp(argv[3], "on") ? xcb_map_window_checked(connection, target)
+                                            : xcb_unmap_window_checked(connection, target);
         } else if (!strcmp(argv[1], "--urgency")) {
             if (strcmp(argv[3], "on") && strcmp(argv[3], "off")) {
                 fprintf(stderr, "vela-x11: expected on or off\n");
@@ -334,6 +431,11 @@ int main(int argc, char** argv)
         if (error) {
             fprintf(stderr, "vela-x11: %s failed (X11 error %d)\n", argv[1], error->error_code);
             free(error);
+            failed = 1;
+        }
+        if (!failed && !strcmp(argv[1], "--iconify")
+            && !wait_for_wm_state(connection, target, atom(connection, "WM_STATE"), 2000)) {
+            fprintf(stderr, "vela-x11: no WM_STATE answer to the iconify request\n");
             failed = 1;
         }
         if (!failed && !strcmp(argv[1], "--override-redirect")) {
