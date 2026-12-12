@@ -151,7 +151,11 @@ the package's layout:
 
 The compositor doesn't fall back to the package's helpers: they may come from
 another version than the compositor. A missing helper is logged as an error in
-`~/.local/state/vela/vela.log`, with the directories searched.
+the session log, `~/.local/state/vela/vela.log` by default
+(`$XDG_STATE_HOME/vela/vela.log` when that is set). The error names the
+compositor's own directory and the libexec directory it was configured with;
+the build directory, searched only when running from the build tree, isn't
+listed.
 
 ## Run Vela nested
 

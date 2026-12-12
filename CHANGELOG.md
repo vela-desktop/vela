@@ -16,8 +16,8 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 - A `vela-compositor` that can't find its session hook or a helper program,
   such as one built for another install layout and copied over an installed
-  Vela, now logs an error that names the directories searched and how to
-  build a matching one. The missing session hook, which leaves the services
+  Vela, now logs an error that names the compositor's directory and the
+  libexec directory it searched, and how to build a matching one. The missing session hook, which leaves the services
   that D-Bus and systemd start without a display, was only an INFO line. The
   development guide lists the build options that match each package. Thanks to
   @20plays.
