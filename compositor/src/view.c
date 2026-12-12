@@ -1135,6 +1135,7 @@ void vela_view_set_minimized(struct vela_view *view, bool on)
         wlr_foreign_toplevel_handle_v1_set_minimized(view->handle, on);
     }
     if (!on) {
+        view->restored_ns = vela_now_ns();
         // The real window shows again at the end of the flight
         // (finish_restore); meanwhile it already gets the keyboard.
         vela_focus_view(server, view);

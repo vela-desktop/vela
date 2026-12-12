@@ -73,6 +73,9 @@ struct vela_view {
     bool maximized;
     bool fullscreen;
     bool minimized;
+    // When Vela last restored it (CLOCK_MONOTONIC ns, 0: never): an X11
+    // client's minimize request just after is its stale state (xwayland.c).
+    int64_t restored_ns;
     struct vela_snap snap; // where it is, if snapped (snap.h)
     // Snap group, like Windows 11: the windows arranged together with Snap
     // Assist; the taskbar shows them and brings them forward together. 0:

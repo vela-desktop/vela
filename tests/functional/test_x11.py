@@ -584,6 +584,48 @@ class X11(unittest.TestCase):
         self.vela.wait_for(lambda s: any(w["title"] == "vela-x11" and w["fullscreen"] and not w["minimized"]
                                          for w in s.windows), what="shown again in fullscreen")
 
+    def test_stale_minimize_right_after_restore_is_refused(self):
+        # Wine restores asynchronously: a game that moves its window as it
+        # is activated (a D3D mode switch) makes Wine send back the Iconic
+        # state it still has. Honored, it minimized the game just restored,
+        # on every taskbar click or Alt+Tab (issue #383).
+        view_id, xid = self.open_x11_xid("stale", "--start-fullscreen", 300, 200)
+        self.vela.wait_for(lambda s: s["focused"] == view_id and s.window(view_id)["fullscreen"], what="the game")
+        self.x11_control("--iconify", xid)
+        self.vela.wait_for(lambda s: s.window(view_id)["minimized"], what="minimized as it lost focus")
+        self.vela.command(f"window {view_id} activate")
+        self.vela.wait_for(lambda s: s["focused"] == view_id and not s.window(view_id)["minimized"],
+                           what="restored", interval=0.01)
+        restored = time.monotonic()
+        # --iconify fails unless WM_STATE answers it: refused, it still is.
+        self.x11_control("--iconify", xid)
+        if time.monotonic() - restored > 0.8:
+            self.skipTest("the request came too late after the restore to test it")
+        self.wait_wm_state(xid, "normal", "Normal: the stale request refused")
+        state = self.vela.state()
+        self.assertFalse(state.window(view_id)["minimized"])
+        self.assertEqual(state["focused"], view_id)
+        # Later, the focused app's own minimize is honored again.
+        time.sleep(1.2)
+        self.x11_control("--iconify", xid)
+        self.vela.wait_for(lambda s: s.window(view_id)["minimized"], what="minimized by the app later")
+
+    def test_app_minimized_in_background_keeps_its_alt_tab_place(self):
+        # A game minimizes itself when Alt+Tab leaves it: one Alt+Tab must
+        # bring it back, not the window used before it.
+        older = self.open_x11(300, 200)
+        other = self.open_x11(300, 200)
+        game, xid = self.open_x11_xid("place", "--start-fullscreen", 300, 200)
+        self.vela.wait_for(lambda s: s["focused"] == game, what="the game")
+        self.vela.command(f"window {other} activate")
+        self.vela.wait_for(lambda s: s["focused"] == other, what="the other window")
+        self.x11_control("--iconify", xid)
+        state = self.vela.wait_for(lambda s: s.window(game)["minimized"], what="minimized as it lost focus")
+        self.assertEqual([w["id"] for w in state.windows], [other, game, older])
+        self.vela.input("keydown", "alt", "key", "tab", "sleep", "100", "keyup", "alt")
+        self.vela.wait_for(lambda s: s["focused"] == game and not s.window(game)["minimized"],
+                           what="one Alt+Tab brings the game back")
+
 
 if __name__ == "__main__":
     unittest.main()

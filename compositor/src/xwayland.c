@@ -29,6 +29,7 @@
 #include "server.h"
 #include "snap.h"
 #include "switcher.h"
+#include "util.h"
 #include "workspace.h"
 #include "x11_root.h"
 
@@ -832,12 +833,37 @@ static void handle_request_fullscreen(struct wl_listener *listener, void *data)
     vela_view_set_fullscreen(view, view->x11->fullscreen);
 }
 
+// How long after a restore a minimize request from the focused window is
+// taken for the client's stale state rather than a request of its own.
+#define STALE_MINIMIZE_NS (1000LL * 1000 * 1000)
+
 static void handle_request_minimize(struct wl_listener *listener, void *data)
 {
     struct vela_view *view = wl_container_of(listener, view, request_minimize);
     struct wlr_xwayland_minimize_event *event = data;
+    const bool focused = vela_views_focused(view->server) == view;
+    if (event->minimize && !view->minimized && focused && view->restored_ns != 0
+        && vela_now_ns() - view->restored_ns < STALE_MINIMIZE_NS) {
+        // Wine applies a restore asynchronously: if the game moves its window
+        // (a D3D mode switch on activation) before Wine has, Wine sends back
+        // the Iconic state it still has. Honoring it minimizes the game just
+        // restored, and every restore turns into a fight (issue #383). A game
+        // minimizes itself when it loses focus, not while focused: answer
+        // with the real state, and Wine completes the restore.
+        wlr_xwayland_surface_set_minimized(view->x11, false);
+        return;
+    }
+    // A game minimizing itself because it lost focus keeps its place in
+    // Alt+Tab, right behind the window that took over (the user's own
+    // minimize sends a window to the end).
+    struct wl_list *before = view->link.prev;
+    const bool keep_place = event->minimize && !view->minimized && !focused;
     const bool was_minimized = view->minimized;
     vela_view_set_minimized(view, event->minimize);
+    if (keep_place && view->minimized) {
+        wl_list_remove(&view->link);
+        wl_list_insert(before, &view->link);
+    }
     if (view->minimized == was_minimized) {
         // Nothing changed (not mapped, or already in that state), so
         // vela_view_set_minimized wrote nothing. Answer with the real state
