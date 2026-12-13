@@ -42,25 +42,67 @@ static bool quote(char *command, size_t size, const char *path)
     return true;
 }
 
-bool vela_find_program(const char *name, const char *build_dir, char *command, size_t size)
+static bool executable(char *path, size_t size, const char *dir, const char *subdir, const char *name)
 {
-    char self[PATH_MAX];
-    ssize_t n = readlink("/proc/self/exe", self, sizeof(self) - 1);
-    if (n <= 0) {
+    bool fits = subdir ? vela_format(path, size, "%s/../%s/%s", dir, subdir, name)
+                       : vela_format(path, size, "%s/%s", dir, name);
+    return fits && access(path, X_OK) == 0;
+}
+
+// The directory of the running executable.
+static bool self_directory(char *dir, size_t size)
+{
+    if (size < 2) {
         return false;
     }
-    self[n] = '\0';
-    char *slash = strrchr(self, '/');
+    ssize_t n = readlink("/proc/self/exe", dir, size - 1);
+    // size - 1 bytes may be a truncated path.
+    if (n <= 0 || (size_t)n >= size - 1) {
+        return false;
+    }
+    dir[n] = '\0';
+    char *slash = strrchr(dir, '/');
     if (slash) {
         *slash = '\0';
     }
-    char path[PATH_MAX];
-    if ((vela_format(path, sizeof(path), "%s/%s", self, name) && access(path, X_OK) == 0)
-        || (vela_format(path, sizeof(path), "%s/../%s/%s", self, build_dir, name) && access(path, X_OK) == 0)) {
-        return quote(command, size, path);
+    return true;
+}
+
+bool vela_find_executable(const char *name, const char *build_dir, char *path, size_t size)
+{
+    char self[PATH_MAX];
+    if (self_directory(self, sizeof(self))
+        && (executable(path, size, self, NULL, name) || (build_dir && executable(path, size, self, build_dir, name)))) {
+        return true;
     }
-    return vela_format(path, sizeof(path), "%s/%s", VELA_LIBEXECDIR, name) && access(path, X_OK) == 0
-        && quote(command, size, path);
+    return executable(path, size, VELA_LIBEXECDIR, NULL, name);
+}
+
+void vela_log_missing_program(const char *name)
+{
+    // The compositor's own directory too: /usr/local/bin/vela-compositor run
+    // instead of /usr/bin/vela-compositor shows here.
+    char self[PATH_MAX];
+    wlr_log(WLR_ERROR,
+        "%s not found in %s (next to vela-compositor) nor in %s. A vela-compositor built with another "
+        "CMAKE_INSTALL_PREFIX or CMAKE_INSTALL_LIBEXECDIR than the installed Vela (packages: /usr "
+        "with lib/vela or libexec/vela) can't find its programs: build it with the same ones "
+        "(docs/development.md)",
+        name, self_directory(self, sizeof(self)) ? self : "?", VELA_LIBEXECDIR);
+}
+
+bool vela_find_program(const char *name, const char *build_dir, char *command, size_t size)
+{
+    char path[PATH_MAX];
+    if (!vela_find_executable(name, build_dir, path, sizeof(path))) {
+        vela_log_missing_program(name);
+        return false;
+    }
+    if (!quote(command, size, path)) {
+        wlr_log(WLR_ERROR, "%s: path too long for its command: %s", name, path);
+        return false;
+    }
+    return true;
 }
 
 void vela_exec_shell(const char *command)
