@@ -154,7 +154,7 @@ class Transfers : public QObject {
                 return job;
             }
         }
-        return { };
+        return {};
     }
 
 private slots:
