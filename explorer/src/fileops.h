@@ -8,6 +8,7 @@
 #include <QSet>
 #include <QStringList>
 #include <QThreadPool>
+#include <optional>
 #include <QVariantList>
 
 #include <atomic>
@@ -158,7 +159,7 @@ private:
         QString directory;
         bool move = false;
         bool fromDesktop = false;
-        bool clearClipboardOnStart = false;
+        std::optional<quint64> cutRevision;
         bool recordUndo = true;
         QStringList trashInfoToRemove;
         // With a single source: its name at the destination (Restore and
@@ -172,7 +173,7 @@ private:
     void startTransfer(const Transfer& transfer, const QString& policy);
     void requestTransfer(const Transfer& transfer);
     void promptNextConflict();
-    void applyUndo(const UndoStep& step);
+    void applyUndo(std::shared_ptr<const UndoStep> result);
     void dropInternal(const QStringList& urls, const QString& directory, int action, bool fromDesktop);
     void sendShellFileDialog(const QByteArray& action, const QStringList& paths);
     // Compression claims its file up front. Extraction publishes a staged folder on success.
@@ -194,7 +195,10 @@ private:
     std::function<bool(const QStringList&, const QString&)> m_ejectGuard;
     QThreadPool m_transferPool;
     QThreadPool m_metadataPool;
-    QList<int> m_pendingTrash; // job IDs still available for immediate Undo
+    QList<std::shared_ptr<UndoStep>> m_pendingTrash;
+    int m_pendingCommands = 0;
+    quint64 m_clipboardRevision = 0;
+    QThreadPool m_restorePool;
     QThreadPool m_quickPool;
     std::shared_ptr<std::atomic<quint64>> m_previewGeneration;
 };

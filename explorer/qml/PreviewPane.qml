@@ -35,8 +35,8 @@ Item {
     }
     // Coalesced: a click changes the selection and the path at once.
     function scheduleLoad() { Qt.callLater(pane.requestLoad) }
-    onTargetPathChanged: scheduleLoad()
-    onModeChanged: scheduleLoad()
+    onTargetPathChanged: { info = null; scheduleLoad() }
+    onModeChanged: { info = null; scheduleLoad() }
     onVisibleChanged: scheduleLoad()
     Component.onCompleted: scheduleLoad()
     // Choosing the same item again reads it again: it may have changed.

@@ -92,7 +92,12 @@ Item {
             verify(card.indeterminate)
             const fill = findChild(card, "transferTrack").children[0]
             const startX = fill.x
-            tryVerify(() => fill.x !== startX)
+            if (Theme.animationEffects) {
+                tryVerify(() => fill.x !== startX)
+            } else {
+                wait(100)
+                compare(fill.x, startX)
+            }
             Ops.jobs = []
         }
 

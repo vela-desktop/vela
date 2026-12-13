@@ -458,10 +458,10 @@ void FolderModel::mergeSortedBatch(QList<Entry> shown)
         const QString current = m_current >= 0 && m_current < m_items.size() ? m_items.at(m_current).path : QString();
         QList<Entry> merged;
         merged.reserve(m_items.size() + shown.size());
+        beginResetModel();
         std::merge(std::make_move_iterator(m_items.begin()), std::make_move_iterator(m_items.end()),
             std::make_move_iterator(shown.begin()), std::make_move_iterator(shown.end()), std::back_inserter(merged),
             cmp);
-        beginResetModel();
         m_items = std::move(merged);
         m_selected.clear();
         m_current = -1;

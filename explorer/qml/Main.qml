@@ -174,6 +174,8 @@ Window {
             anchors { left: parent.left; leftMargin: 8; right: addTabButton.left; rightMargin: 4; bottom: parent.bottom }
             height: 34
             contentWidth: tabRow.width
+            onWidthChanged: Qt.callLater(root.ensureActiveTabVisible)
+            onContentWidthChanged: Qt.callLater(root.ensureActiveTabVisible)
             contentHeight: height
             clip: true
             interactive: contentWidth > width

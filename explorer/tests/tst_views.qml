@@ -161,6 +161,7 @@ Item {
             folder.select(2)
             tryCompare(Ops, "previewRequests", 2)
             folder.select(0)
+            compare(sidePane.item.info, null)
             tryCompare(Ops, "previewRequests", 3)
             wait(50)
             compare(Ops.previewRequests, 3)

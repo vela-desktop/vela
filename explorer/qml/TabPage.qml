@@ -66,27 +66,27 @@ Item {
     // A drive not mounted yet: udisks mounts it (asking for the password if
     // needed), then we go there (or open it in a new tab).
     property string mountingVolume: ""
-    property bool mountingInNewTab: false
+    property var newTabMounts: []
     function openVolume(volume) {
         mountingVolume = volume
-        mountingInNewTab = false
         Places.mount(volume)
     }
     function openVolumeInNewTab(volume) {
-        mountingVolume = volume
-        mountingInNewTab = true
+        if (newTabMounts.includes(volume)) return
+        newTabMounts = newTabMounts.concat([volume])
         Places.mount(volume)
     }
     Connections {
         target: Places
         function onMounted(volume, path, error) {
-            if (volume !== page.mountingVolume) return
-            const inNewTab = page.mountingInNewTab
-            page.mountingVolume = ""
-            page.mountingInNewTab = false
+            const inNewTab = page.newTabMounts.includes(volume)
+            const here = volume === page.mountingVolume
+            if (!here && !inNewTab) return
+            if (here) page.mountingVolume = ""
+            if (inNewTab) page.newTabMounts = page.newTabMounts.filter(v => v !== volume)
             if (path !== "") {
                 if (inNewTab) page.openInNewTab(path)
-                else page.navigate(path)
+                if (here) page.navigate(path)
             } else if (error !== "") {
                 page.showError(error)
             }

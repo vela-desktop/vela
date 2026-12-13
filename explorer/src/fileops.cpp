@@ -403,8 +403,13 @@ FileOps::FileOps(AppModel* apps, QObject* parent)
     // Recycle Bin, Restore and Undo are renames: one at a time, in the order
     // asked, and never queued behind long copies.
     m_metadataPool.setMaxThreadCount(1);
+    // Serialize fallback copies through publication so each sees earlier restore names.
+    m_restorePool.setMaxThreadCount(1);
     m_quickPool.setMaxThreadCount(2);
-    connect(QGuiApplication::clipboard(), &QClipboard::dataChanged, this, &FileOps::clipboardChanged);
+    connect(QGuiApplication::clipboard(), &QClipboard::dataChanged, this, [this] {
+        ++m_clipboardRevision;
+        emit clipboardChanged();
+    });
     QDBusConnection bus = QDBusConnection::sessionBus();
     if (bus.isConnected()) {
         bus.registerObject(QStringLiteral("/org/vela/Files/Transfers"), this,
@@ -423,6 +428,7 @@ FileOps::~FileOps()
     }
     m_quickPool.clear();
     m_metadataPool.clear();
+    m_restorePool.clear();
     m_transferPool.clear();
 }
 
@@ -472,8 +478,9 @@ QAbstractItemModel* FileOps::jobModel() const
 
 int FileOps::activeJobCount() const
 {
-    return int(std::count_if(m_jobs.cbegin(), m_jobs.cend(),
-        [](const std::shared_ptr<Job>& job) { return !job->finished; }));
+    return m_pendingCommands + int(std::count_if(m_jobs.cbegin(), m_jobs.cend(), [](const std::shared_ptr<Job>& job) {
+        return !job->finished;
+    }));
 }
 
 bool FileOps::pathsOnDevice(const QStringList& sources, const QString& destination, const QString& device)
@@ -672,7 +679,7 @@ void FileOps::startTransfer(const Transfer& transfer, const QString& policy)
             "A drive is being ejected or the transfer lock is unavailable. Try again."));
         return;
     }
-    if (transfer.clearClipboardOnStart) {
+    if (transfer.cutRevision == m_clipboardRevision) {
         QGuiApplication::clipboard()->clear(); // moved: they don't paste twice
     }
     const int count = int(transfer.sources.size());
@@ -700,7 +707,8 @@ void FileOps::startTransfer(const Transfer& transfer, const QString& policy)
             },
             Qt::QueuedConnection);
     };
-    m_transferPool.start([self, job, transfer, policy, post] {
+    auto& pool = transfer.recordUndo ? m_transferPool : m_restorePool;
+    pool.start([self, job, transfer, policy, post] {
         // Count every directory and symlink as one unit, and files by bytes.
         // This exactly matches copyOne(), including empty nested directories.
         // A same-device move may fall back to copying if rename fails.
@@ -966,10 +974,15 @@ void FileOps::startTransfer(const Transfer& transfer, const QString& policy)
         if (!step.created.isEmpty()) {
             syncDirectory(transfer.directory);
         }
-        const bool cancelled = job->cancelled;
-        if (error.isEmpty() && !cancelled) {
+        const bool restored = !transfer.trashInfoToRemove.isEmpty() && !step.moves.isEmpty();
+        const bool cancelled = job->cancelled && !restored;
+        if (restored) {
             for (const QString& infoFile : transfer.trashInfoToRemove) {
-                QFile::remove(infoFile);
+                if (!QFile::remove(infoFile)) {
+                    error =
+                        QCoreApplication::translate("Files", "Restored %1, but couldn't remove its Recycle Bin record.")
+                            .arg(firstArrived);
+                }
             }
         }
         // No filesystem work remains: release shared locks before the UI
@@ -1138,7 +1151,9 @@ void FileOps::paste(const QString& directory)
     if (transfer.sources.isEmpty()) {
         return;
     }
-    transfer.clearClipboardOnStart = transfer.move;
+    if (transfer.move) {
+        transfer.cutRevision = m_clipboardRevision;
+    }
     requestTransfer(transfer);
 }
 
@@ -1314,9 +1329,10 @@ void FileOps::trash(const QStringList& paths)
             Qt::QueuedConnection);
     };
     // Ctrl+Z pressed before this ends waits for its step (undo()).
-    m_pendingTrash.append(job->id);
-    m_metadataPool.start([self, job, paths, post] {
-        UndoStep step;
+    auto result = std::make_shared<UndoStep>();
+    m_pendingTrash.append(result);
+    m_metadataPool.start([self, job, paths, post, result] {
+        UndoStep& step = *result;
         step.label = QCoreApplication::translate("Files", "Delete");
         const qint64 total = paths.size();
         qint64 done = 0;
@@ -1350,18 +1366,15 @@ void FileOps::trash(const QStringList& paths)
         post(ok ? total : done, total, QString(), true, error);
         QMetaObject::invokeMethod(
             qApp,
-            [self, step, id = job->id, ok] {
+            [self, result, id = job->id, ok] {
                 if (!self) {
                     return;
                 }
-                // An immediate Undo removes this particular ID. A failed
-                // deletion consumes its request without touching older steps.
-                const bool undoRequested = !self->m_pendingTrash.removeOne(id);
-                if (!step.trashed.isEmpty()) {
-                    if (undoRequested) {
-                        self->applyUndo(step);
+                if (self->m_pendingTrash.removeOne(result)) {
+                    if (result->trashed.isEmpty()) {
+                        emit self->undoChanged();
                     } else {
-                        self->pushUndo(step);
+                        self->pushUndo(*result);
                     }
                 }
                 if (ok) {
@@ -1374,6 +1387,7 @@ void FileOps::trash(const QStringList& paths)
             },
             Qt::QueuedConnection);
     });
+    emit undoChanged();
 }
 
 void FileOps::deletePermanently(const QStringList& paths)
@@ -1477,6 +1491,7 @@ void FileOps::restoreFromTrash(const QStringList& paths)
     }
     const QString trashBase = trashDir();
     QPointer<FileOps> self(this);
+    ++m_pendingCommands;
     m_metadataPool.start([self, paths, trashBase] {
         QList<Transfer> crossDevice;
         QStringList failures;
@@ -1518,6 +1533,8 @@ void FileOps::restoreFromTrash(const QStringList& paths)
                 for (const Transfer& transfer : crossDevice) {
                     self->startTransfer(transfer, QStringLiteral("keep"));
                 }
+                --self->m_pendingCommands;
+                emit self->jobsChanged();
                 if (!failures.isEmpty()) {
                     emit self->failed(failures.size() == 1
                             ? QCoreApplication::translate("Files", "Couldn't restore \"%1\".").arg(failures.first())
@@ -1526,6 +1543,7 @@ void FileOps::restoreFromTrash(const QStringList& paths)
             },
             Qt::QueuedConnection);
     });
+    emit jobsChanged();
 }
 
 // -------------------------------------------------------- compressing --
@@ -1724,27 +1742,34 @@ void FileOps::pushUndo(UndoStep step)
 
 QString FileOps::undoText() const
 {
+    if (!m_pendingTrash.isEmpty()) {
+        return QCoreApplication::translate("Files", "Delete");
+    }
     return m_undo.isEmpty() ? QString() : m_undo.last().label;
 }
 
 void FileOps::undo()
 {
     if (!m_pendingTrash.isEmpty()) {
-        m_pendingTrash.removeLast();
+        // The same serial pool fills this result before reading it. Queue now
+        // so later Restore requests cannot overtake the immediate Undo.
+        applyUndo(m_pendingTrash.takeLast());
+        emit undoChanged();
         return;
     }
     if (m_undo.isEmpty()) {
         return;
     }
-    const UndoStep step = m_undo.takeLast();
+    applyUndo(std::make_shared<UndoStep>(m_undo.takeLast()));
     emit undoChanged();
-    applyUndo(step);
 }
 
-void FileOps::applyUndo(const UndoStep& step)
+void FileOps::applyUndo(std::shared_ptr<const UndoStep> result)
 {
     QPointer<FileOps> self(this);
-    m_metadataPool.start([self, step] {
+    ++m_pendingCommands;
+    m_metadataPool.start([self, result] {
+        const UndoStep& step = *result;
         QList<Transfer> crossDevice;
         int failedCount = 0;
         for (const auto& [current, original] : step.moves) {
@@ -1794,12 +1819,15 @@ void FileOps::applyUndo(const UndoStep& step)
                 for (const Transfer& transfer : crossDevice) {
                     self->startTransfer(transfer, QStringLiteral("keep"));
                 }
+                --self->m_pendingCommands;
+                emit self->jobsChanged();
                 if (failedCount > 0) {
                     emit self->failed(QCoreApplication::translate("Files", "Couldn't undo all changes."));
                 }
             },
             Qt::QueuedConnection);
     });
+    emit jobsChanged();
 }
 
 void FileOps::sendShellFileDialog(const QByteArray& action, const QStringList& paths)
@@ -1839,12 +1867,9 @@ void FileOps::sendShellFileDialog(const QByteArray& action, const QStringList& p
         } else {
             payload = QJsonDocument(QJsonArray::fromStringList(paths)).toJson(QJsonDocument::Compact);
         }
+        timer->start(5000);
         socket->write(action + ' ' + payload + '\n');
-        socket->flush();
-        QTimer::singleShot(100, socket, [socket] {
-            socket->disconnectFromServer();
-            socket->deleteLater();
-        });
+        socket->disconnectFromServer();
     };
 
     connect(socket, &QLocalSocket::connected, socket, [socket, timer, connected] {
@@ -1861,28 +1886,29 @@ void FileOps::sendShellFileDialog(const QByteArray& action, const QStringList& p
             sendPayload(screenAware);
         }
     });
-    connect(timer, &QTimer::timeout, this, [this, socket, connected, sent, sendPayload] {
-        if (*sent) {
+    const auto fail = [this, socket, timer, sent, reported = std::make_shared<bool>(false)] {
+        if (*reported) {
             return;
         }
-        if (*connected) {
-            // Older shell that doesn't answer ping: fall back to legacy JSON array.
-            sendPayload(false);
-            return;
-        }
+        *reported = true;
         *sent = true;
+        timer->stop();
         socket->abort();
         socket->deleteLater();
         emit failed(QCoreApplication::translate("Files", "Couldn't reach the Vela desktop shell."));
-    });
-    connect(socket, &QLocalSocket::errorOccurred, this, [this, socket, sent](QLocalSocket::LocalSocketError) {
-        if (*sent) {
-            return;
-        }
-        *sent = true;
+    };
+    connect(socket, &QLocalSocket::disconnected, socket, [socket, timer] {
+        timer->stop();
         socket->deleteLater();
-        emit failed(QCoreApplication::translate("Files", "Couldn't reach the Vela desktop shell."));
     });
+    connect(timer, &QTimer::timeout, socket, [connected, sent, sendPayload, fail] {
+        if (*connected && !*sent) {
+            sendPayload(false);
+        } else {
+            fail();
+        }
+    });
+    connect(socket, &QLocalSocket::errorOccurred, socket, fail);
 
     timer->start(500);
     socket->connectToServer(socketPath);

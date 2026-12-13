@@ -114,13 +114,14 @@ Item {
                 running: background.banding
                 onTriggered: {
                     const edge = 28
+                    const before = grid.contentY
                     if (background.lastY < edge) {
                         scrollBar.scrollBy(-24)
-                        background.updateBand(background.lastX, background.lastY)
                     } else if (background.lastY > grid.height - edge) {
                         scrollBar.scrollBy(24)
-                        background.updateBand(background.lastX, background.lastY)
                     }
+                    if (grid.contentY !== before)
+                        background.updateBand(background.lastX, background.lastY)
                 }
             }
             onPressed: mouse => {

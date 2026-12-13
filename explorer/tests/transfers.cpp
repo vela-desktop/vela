@@ -13,6 +13,7 @@
 #include "systemactions.h"
 #include "../src/transferlocks.h"
 
+#include <QClipboard>
 #include <QDateTime>
 #include <QDir>
 #include <QDirIterator>
@@ -142,6 +143,18 @@ class Transfers : public QObject {
             },
             30000);
         return finished ? error : QStringLiteral("<tempo scaduto>");
+    }
+
+    QVariantMap jobById(int id) const
+    {
+        const auto jobs = m_ops->jobs();
+        for (const auto& item : jobs) {
+            const auto job = item.toMap();
+            if (job.value("id").toInt() == id) {
+                return job;
+            }
+        }
+        return { };
     }
 
 private slots:
@@ -793,6 +806,20 @@ private slots:
         QCOMPARE(read(path("b/doc.txt")), QByteArray("new"));
     }
 
+    void confirmedCutPreservesNewClipboard()
+    {
+        write(path("a/doc.txt"), "new");
+        write(path("b/doc.txt"), "old");
+        disconnect(m_ops, &FileOps::conflict, this, nullptr);
+        m_ops->cut({ path("a/doc.txt") });
+        m_ops->paste(path("b"));
+        QGuiApplication::clipboard()->setText(QStringLiteral("later"));
+        m_ops->resolveConflict(QStringLiteral("replace"));
+        QTRY_COMPARE(m_ops->activeJobCount(), 0);
+        QCOMPARE(read(path("b/doc.txt")), QByteArray("new"));
+        QCOMPARE(QGuiApplication::clipboard()->text(), QStringLiteral("later"));
+    }
+
     void queuedConflictsBothResolved()
     {
         write(path("a/one.txt"), "new1");
@@ -907,14 +934,11 @@ private slots:
 
         // Corrupt archive fails cleanly and does not leave an empty target directory.
         write(path("bad.zip"), "not-a-zip");
-        const int jobsBefore = int(m_ops->jobs().size());
         m_ops->extractAll(path("bad.zip"));
-        QTRY_VERIFY([&] {
-            const QVariantList jobs = m_ops->jobs();
-            return jobs.size() > jobsBefore && jobs.constLast().toMap().value(QStringLiteral("finished")).toBool();
-        }());
-        const QVariantList finalJobs = m_ops->jobs();
-        QVERIFY(!finalJobs.constLast().toMap().value(QStringLiteral("error")).toString().isEmpty());
+        QVERIFY(!m_ops->jobs().isEmpty());
+        const int id = m_ops->jobs().constLast().toMap().value("id").toInt();
+        QTRY_VERIFY(jobById(id).value("finished").toBool());
+        QVERIFY(!jobById(id).value("error").toString().isEmpty());
         QVERIFY(!QFileInfo::exists(path("bad")));
 
         // Multi-folder compression with a leading-dash filename must not pass it as a flag.
@@ -997,10 +1021,17 @@ private slots:
         write(info,
             "[Trash Info]\nPath=" + QUrl::toPercentEncoding(original, "/") + "\nDeletionDate=2026-12-11T10:00:00\n");
 
-        m_ops->restoreFromTrash({ trashed });
+        const QString second = xdg.filePath(QStringLiteral("Trash/files/reports.3"));
+        write(second + QStringLiteral("/q4.txt"), "older");
+        const QString secondInfo = xdg.filePath(QStringLiteral("Trash/info/reports.3.trashinfo"));
+        write(secondInfo, read(info));
+        m_ops->restoreFromTrash({ trashed, second });
+        QCOMPARE(m_ops->activeJobCount(), 1);
         QTRY_VERIFY(QFileInfo::exists(original) && m_ops->activeJobCount() == 0);
         QCOMPARE(read(original + QStringLiteral("/q4.txt")), QByteArray("report"));
         QVERIFY(!QFileInfo::exists(other.filePath(QStringLiteral("reports.2"))));
+        QCOMPARE(read(other.filePath(QStringLiteral("reports (2)/q4.txt"))), QByteArray("older"));
+        QVERIFY(!QFileInfo::exists(second) && !QFileInfo::exists(secondInfo));
         QTRY_VERIFY(!QFileInfo::exists(trashed) && !QFileInfo::exists(info));
 
         if (prevData.isEmpty()) {
@@ -1020,11 +1051,24 @@ private slots:
 
         write(path("ordered/a.txt"), "a");
         QCOMPARE(m_ops->rename(path("ordered/a.txt"), QStringLiteral("b.txt")), QStringLiteral("b.txt"));
+        const QString older = xdg.filePath(QStringLiteral("Trash/files/older"));
+        write(older, "old");
+        write(xdg.filePath(QStringLiteral("Trash/info/older.trashinfo")),
+            "[Trash Info]\nPath=" + QUrl::toPercentEncoding(path("ordered/b.txt"), "/")
+                + "\nDeletionDate=2026-12-11T10:00:00\n");
         m_ops->trash({ path("ordered/b.txt") });
-        m_ops->undo(); // at once: the trash job has not reported its step yet
-        QTRY_VERIFY(QFileInfo::exists(path("ordered/b.txt")) && m_ops->activeJobCount() == 0);
-        QTest::qWait(100);
-        QVERIFY(QFileInfo::exists(path("ordered/b.txt")));
+        QCOMPARE(m_ops->undoText(), QStringLiteral("Delete"));
+        const int id = m_ops->jobs().constLast().toMap().value("id").toInt();
+        m_ops->undo();
+        QCOMPARE(m_ops->undoText(), QStringLiteral("Rename"));
+        QCOMPARE(m_ops->activeJobCount(), 2);
+        m_ops->restoreFromTrash({ older });
+        QCOMPARE(m_ops->activeJobCount(), 3);
+        QTRY_VERIFY(jobById(id).value("finished").toBool());
+        QVERIFY(jobById(id).value("error").toString().isEmpty());
+        QTRY_COMPARE(m_ops->activeJobCount(), 0);
+        QCOMPARE(read(path("ordered/b.txt")), QByteArray("a"));
+        QCOMPARE(read(path("ordered/b (2).txt")), QByteArray("old"));
         QVERIFY(!QFileInfo::exists(path("ordered/a.txt")));
         QCOMPARE(m_ops->undoText(), QStringLiteral("Rename"));
 
@@ -1120,6 +1164,40 @@ private slots:
         } else {
             qputenv("XDG_DATA_HOME", prevData);
         }
+    }
+
+    void shellDialogDrainsLargeRequest()
+    {
+        const QByteArray display = "slow-" + QFileInfo(m_dir->path()).fileName().toUtf8();
+        const QString socketPath = QStandardPaths::writableLocation(QStandardPaths::RuntimeLocation)
+            + QStringLiteral("/vela-shell-") + QString::fromUtf8(display) + QStringLiteral(".sock");
+        QLocalServer server;
+        server.setSocketOptions(QLocalServer::UserAccessOption);
+        QVERIFY(server.listen(socketPath));
+        const QByteArray previous = qgetenv("WAYLAND_DISPLAY");
+        qputenv("WAYLAND_DISPLAY", display);
+        QSignalSpy failures(m_ops, &FileOps::failed);
+        const QString large(2 * 1024 * 1024, u'a');
+        m_ops->showProperties({ large });
+        qputenv("WAYLAND_DISPLAY", previous);
+        QTRY_VERIFY(server.hasPendingConnections());
+        QLocalSocket* peer = server.nextPendingConnection();
+        peer->setReadBufferSize(64);
+        QTRY_VERIFY(peer->canReadLine());
+        QCOMPARE(peer->readLine(), QByteArray("ping\n"));
+        peer->write("2\n");
+        QTRY_VERIFY(peer->bytesAvailable() > 0);
+        QTest::qWait(200); // Hold back reads beyond the old socket lifetime.
+        peer->setReadBufferSize(0);
+        QByteArray payload;
+        QTRY_VERIFY([&] {
+            payload += peer->readAll();
+            return payload.endsWith('\n');
+        }());
+        QVERIFY(payload.startsWith("properties "));
+        const auto request = QJsonDocument::fromJson(payload.mid(sizeof("properties ") - 1));
+        QCOMPARE(request.object().value("paths").toArray().at(0).toString(), large);
+        QCOMPARE(failures.count(), 0);
     }
 
     void shellDialogUnreachableEmitsFailed()

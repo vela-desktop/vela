@@ -93,7 +93,7 @@ Flickable {
                     id: drive
                     required property var modelData
                     readonly property bool mounted: modelData.mounted !== false
-                    readonly property bool mounting: !mounted && page.tab.mountingVolume === modelData.volume
+                    readonly property bool mounting: !mounted && (page.tab.mountingVolume === modelData.volume || page.tab.newTabMounts?.includes(modelData.volume))
                     readonly property real used: mounted && modelData.total > 0 ? 1 - modelData.free / modelData.total : 0
                     function open() {
                         if (mounted) page.tab.navigate(modelData.path)

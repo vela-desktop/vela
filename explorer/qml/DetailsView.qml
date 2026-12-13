@@ -213,13 +213,14 @@ Item {
                 running: background.banding
                 onTriggered: {
                     const edge = 28
+                    const before = list.contentY
                     if (background.lastY < edge) {
                         scrollBar.scrollBy(-18)
-                        background.updateBand(background.lastX, background.lastY)
                     } else if (background.lastY > list.height - edge) {
                         scrollBar.scrollBy(18)
-                        background.updateBand(background.lastX, background.lastY)
                     }
+                    if (list.contentY !== before)
+                        background.updateBand(background.lastX, background.lastY)
                 }
             }
             onPressed: mouse => {

@@ -182,6 +182,10 @@
 <context>
     <name>Files</name>
     <message>
+        <source>Restored %1, but couldn&apos;t remove its Recycle Bin record.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>A drive is being ejected or the transfer lock is unavailable. Try again.</source>
         <translation>Ein Laufwerk wird gerade ausgeworfen oder die Übertragungssperre ist nicht verfügbar. Versuche es erneut.</translation>
     </message>

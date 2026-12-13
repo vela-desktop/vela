@@ -182,6 +182,10 @@
 <context>
     <name>Files</name>
     <message>
+        <source>Restored %1, but couldn&apos;t remove its Recycle Bin record.</source>
+        <translation>Ripristino di %1 completato, ma non è stato possibile rimuovere la voce dal Cestino.</translation>
+    </message>
+    <message>
         <source>A drive is being ejected or the transfer lock is unavailable. Try again.</source>
         <translation>È in corso l&apos;espulsione di un&apos;unità oppure il blocco del trasferimento non è disponibile. Riprova.</translation>
     </message>
@@ -363,7 +367,7 @@
     </message>
     <message>
         <source>Moved %1 to Recycle Bin</source>
-        <translation>%1 spostati nel Cestino</translation>
+        <translation>Spostamento nel Cestino completato: %1</translation>
     </message>
     <message>
         <source>Delete</source>
@@ -383,7 +387,7 @@
     </message>
     <message>
         <source>Deleted %1</source>
-        <translation>%1 eliminati</translation>
+        <translation>Eliminazione completata: %1</translation>
     </message>
     <message>
         <source>Couldn&apos;t delete &quot;%1&quot;.</source>
