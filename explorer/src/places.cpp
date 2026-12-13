@@ -19,9 +19,11 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QMimeDatabase>
+#include <QPointer>
 #include <QSettings>
 #include <QStandardPaths>
 #include <QStorageInfo>
+#include <QThreadPool>
 #include <QTimer>
 #include <QUrl>
 #include <QVariantMap>
@@ -76,13 +78,110 @@ const UserDir userDirs[] = {
     { QStandardPaths::MoviesLocation, "folder-videos" },
 };
 
+QVariantList collectMountedDrives()
+{
+    // Real drives (a device in /dev), once even when mounted in several places
+    // (btrfs subvolumes): the shortest mount point is kept.
+    static const QStringList skipped { QStringLiteral("/boot"), QStringLiteral("/efi"), QStringLiteral("/boot/efi") };
+    QList<QStorageInfo> volumes = QStorageInfo::mountedVolumes();
+    std::sort(volumes.begin(), volumes.end(),
+        [](const QStorageInfo& a, const QStorageInfo& b) { return a.rootPath().size() < b.rootPath().size(); });
+    QVariantList drives;
+    QStringList devices;
+    for (const QStorageInfo& volume : std::as_const(volumes)) {
+        const QString device = QString::fromLocal8Bit(volume.device());
+        if (!volume.isValid() || !volume.isReady() || !device.startsWith(QLatin1String("/dev/"))
+            || skipped.contains(volume.rootPath()) || devices.contains(device)) {
+            continue;
+        }
+        devices.append(device);
+        const QString root = volume.rootPath();
+        const bool removable =
+            root.startsWith(QLatin1String("/run/media/")) || root.startsWith(QLatin1String("/media/"));
+        QString name =
+            root == QLatin1String("/") ? QCoreApplication::translate("Files", "Local Disk") : volume.displayName();
+        if (name == root) {
+            name = QFileInfo(root).fileName();
+        }
+        drives.append(QVariantMap {
+            { QStringLiteral("name"), name },
+            { QStringLiteral("path"), root },
+            { QStringLiteral("icon"),
+                removable ? QStringLiteral("drive-removable-media") : QStringLiteral("drive-harddisk") },
+            { QStringLiteral("total"), double(volume.bytesTotal()) },
+            { QStringLiteral("free"), double(volume.bytesAvailable()) },
+            { QStringLiteral("device"), device },
+            { QStringLiteral("removable"), removable },
+            { QStringLiteral("mounted"), true },
+            { QStringLiteral("volume"), QString() },
+        });
+    }
+    return drives;
+}
+
+QVariantList readRecentFiles(const QString& xbelPath, int limit)
+{
+    // <bookmark href="file:///..." modified="2026-10-04T12:00:00Z">
+    struct Recent {
+        QString path;
+        QDateTime modified;
+    };
+    QList<Recent> all;
+    QFile file(xbelPath);
+    if (file.open(QIODevice::ReadOnly)) {
+        QXmlStreamReader xml(&file);
+        while (!xml.atEnd()) {
+            if (xml.readNext() == QXmlStreamReader::StartElement && xml.name() == QLatin1String("bookmark")) {
+                const QUrl url(xml.attributes().value(QLatin1String("href")).toString());
+                if (url.isLocalFile()) {
+                    all.append({ url.toLocalFile(),
+                        QDateTime::fromString(
+                            xml.attributes().value(QLatin1String("modified")).toString(), Qt::ISODate) });
+                }
+            }
+        }
+    }
+    std::sort(all.begin(), all.end(), [](const Recent& a, const Recent& b) { return a.modified > b.modified; });
+    const QMimeDatabase mimes;
+    QVariantList out;
+    for (const Recent& r : std::as_const(all)) {
+        const QFileInfo info(r.path);
+        if (!info.exists() || info.isDir()) {
+            continue;
+        }
+        const QMimeType mime = mimes.mimeTypeForFile(info, QMimeDatabase::MatchExtension);
+        out.append(QVariantMap {
+            { QStringLiteral("name"), info.fileName() },
+            { QStringLiteral("path"), r.path },
+            { QStringLiteral("icon"), mime.iconName() },
+            { QStringLiteral("modified"), r.modified.toLocalTime() },
+            { QStringLiteral("location"), info.absolutePath() },
+        });
+        if (out.size() >= limit) {
+            break;
+        }
+    }
+    return out;
+}
+
 } // namespace
 
 Places::Places(QObject* parent)
     : QObject(parent)
+    , m_drivesGeneration(std::make_shared<std::atomic<quint64>>(0))
+    , m_recentGeneration(std::make_shared<std::atomic<quint64>>(0))
 {
+    m_volumesDebounce.setSingleShot(true);
+    m_volumesDebounce.setInterval(300);
+    connect(&m_volumesDebounce, &QTimer::timeout, this, &Places::refreshDrives);
     loadQuickAccess();
     refreshDrives();
+}
+
+Places::~Places()
+{
+    m_drivesGeneration->fetch_add(1);
+    m_recentGeneration->fetch_add(1);
 }
 
 QString Places::home() const
@@ -134,13 +233,27 @@ QString Places::displayName(const QString& path) const
     return name.isEmpty() ? path : name;
 }
 
+bool Places::isMediaFolder(const QString& path) const
+{
+    if (path.isEmpty()) {
+        return false;
+    }
+    const QString clean = QDir::cleanPath(path);
+    for (const auto location : { QStandardPaths::PicturesLocation, QStandardPaths::MoviesLocation }) {
+        const QString dir = QStandardPaths::writableLocation(location);
+        if (!dir.isEmpty() && dir != QDir::homePath() && QDir::cleanPath(dir) == clean) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void Places::loadQuickAccess()
 {
     QSettings settings;
     if (settings.contains(QStringLiteral("quickAccess"))) {
         m_pinned = settings.value(QStringLiteral("quickAccess")).toStringList();
     } else {
-        // The user's folders first, like Windows.
         for (const UserDir& dir : userDirs) {
             const QString path = QStandardPaths::writableLocation(dir.location);
             if (!path.isEmpty() && path != QDir::homePath() && !m_pinned.contains(path)) {
@@ -185,43 +298,45 @@ void Places::unpin(const QString& path)
     }
 }
 
+void Places::applyRemovableFlags()
+{
+    // Mounted removable ones know better from udisks.
+    for (QVariant& entry : m_mountedDrives) {
+        QVariantMap map = entry.toMap();
+        const QVariantMap known = m_devices.value(map.value(QStringLiteral("device")).toString());
+        if (!known.isEmpty() && known.value(QStringLiteral("removable")).toBool()) {
+            map[QStringLiteral("removable")] = true;
+            map[QStringLiteral("icon")] = QStringLiteral("drive-removable-media");
+            entry = map;
+        }
+    }
+}
+
 void Places::refreshDrives()
 {
-    // Real drives (a device in /dev), once even when mounted in several places
-    // (btrfs subvolumes): the shortest mount point is kept.
-    static const QStringList skipped { QStringLiteral("/boot"), QStringLiteral("/efi"), QStringLiteral("/boot/efi") };
-    QList<QStorageInfo> volumes = QStorageInfo::mountedVolumes();
-    std::sort(volumes.begin(), volumes.end(),
-        [](const QStorageInfo& a, const QStorageInfo& b) { return a.rootPath().size() < b.rootPath().size(); });
-    QVariantList drives;
-    QStringList devices;
-    for (const QStorageInfo& volume : std::as_const(volumes)) {
-        const QString device = QString::fromLocal8Bit(volume.device());
-        if (!volume.isValid() || !volume.isReady() || !device.startsWith(QLatin1String("/dev/"))
-            || skipped.contains(volume.rootPath()) || devices.contains(device)) {
-            continue;
+    const quint64 generation = m_drivesGeneration->fetch_add(1) + 1;
+    auto counter = m_drivesGeneration;
+    QPointer<Places> self(this);
+    QThreadPool::globalInstance()->start([self, counter, generation] {
+        if (counter->load() != generation) {
+            return;
         }
-        devices.append(device);
-        const QString root = volume.rootPath();
-        const bool removable = root.startsWith(QLatin1String("/run/media/")) || root.startsWith(QLatin1String("/media/"));
-        QString name = root == QLatin1String("/") ? QCoreApplication::translate("Files", "Local Disk") : volume.displayName();
-        if (name == root) {
-            name = QFileInfo(root).fileName();
+        QVariantList drives = collectMountedDrives();
+        if (counter->load() != generation) {
+            return;
         }
-        drives.append(QVariantMap {
-            { QStringLiteral("name"), name },
-            { QStringLiteral("path"), root },
-            { QStringLiteral("icon"), removable ? QStringLiteral("drive-removable-media") : QStringLiteral("drive-harddisk") },
-            { QStringLiteral("total"), double(volume.bytesTotal()) },
-            { QStringLiteral("free"), double(volume.bytesAvailable()) },
-            { QStringLiteral("device"), device },
-            { QStringLiteral("removable"), removable },
-            { QStringLiteral("mounted"), true },
-            { QStringLiteral("volume"), QString() },
-        });
-    }
-    m_mountedDrives = drives;
-    publishDrives();
+        QMetaObject::invokeMethod(
+            qApp,
+            [self, counter, generation, drives = std::move(drives)]() mutable {
+                if (!self || counter->load() != generation) {
+                    return;
+                }
+                self->m_mountedDrives = std::move(drives);
+                self->applyRemovableFlags();
+                self->publishDrives();
+            },
+            Qt::QueuedConnection);
+    });
     readVolumes();
 }
 
@@ -270,24 +385,33 @@ void Places::readVolumes()
             const QString device = bytes(block.value(QStringLiteral("PreferredDevice")));
             const QString drivePath = qvariant_cast<QDBusObjectPath>(block.value(QStringLiteral("Drive"))).path();
             const QVariantMap drive = objects.value(QDBusObjectPath(drivePath)).value(driveIface);
-            const bool removable = drive.value(QStringLiteral("Removable")).toBool()
-                || drive.value(QStringLiteral("Ejectable")).toBool()
+            const bool ejectable = drive.value(QStringLiteral("Ejectable")).toBool();
+            const bool canPowerOff = drive.value(QStringLiteral("CanPowerOff")).toBool();
+            const bool removable = drive.value(QStringLiteral("Removable")).toBool() || ejectable
                 || drive.value(QStringLiteral("ConnectionBus")).toString() == QLatin1String("usb");
-            m_devices.insert(device,
-                { { QStringLiteral("block"), it.key().path() }, { QStringLiteral("drive"), drivePath },
-                    { QStringLiteral("removable"), removable } });
-            m_devices.insert(bytes(block.value(QStringLiteral("Device"))), m_devices.value(device));
+            const bool hasFs = it.value().contains(fsIface);
+            const bool mounted =
+                hasFs && hasMountPoints(it.value().value(fsIface).value(QStringLiteral("MountPoints")));
+            const QVariantMap info {
+                { QStringLiteral("block"), it.key().path() },
+                { QStringLiteral("drive"), drivePath },
+                { QStringLiteral("removable"), removable },
+                { QStringLiteral("mounted"), mounted },
+                { QStringLiteral("ejectable"), ejectable },
+                { QStringLiteral("canPowerOff"), canPowerOff },
+            };
+            m_devices.insert(device, info);
+            m_devices.insert(bytes(block.value(QStringLiteral("Device"))), info);
             // Unmounted ones that can be opened: real filesystems, not hidden
             // (the EFI partition, recovery ones), not swap.
-            if (!it.value().contains(fsIface) || block.value(QStringLiteral("IdUsage")).toString() != QLatin1String("filesystem")
-                || block.value(QStringLiteral("HintIgnore")).toBool()
-                || hasMountPoints(it.value().value(fsIface).value(QStringLiteral("MountPoints")))) {
+            if (!hasFs || block.value(QStringLiteral("IdUsage")).toString() != QLatin1String("filesystem")
+                || block.value(QStringLiteral("HintIgnore")).toBool() || mounted) {
                 continue;
             }
             const double size = block.value(QStringLiteral("Size")).toDouble();
             QString name = block.value(QStringLiteral("IdLabel")).toString();
             if (name.isEmpty()) {
-                name = QCoreApplication::translate("Files", "Volume of ") + formatSize(qint64(size));
+                name = QCoreApplication::translate("Files", "Volume of %1").arg(formatSize(qint64(size)));
             }
             volumes.append(QVariantMap {
                 { QStringLiteral("name"), name },
@@ -305,16 +429,7 @@ void Places::readVolumes()
             return a.toMap().value(QStringLiteral("device")).toString() < b.toMap().value(QStringLiteral("device")).toString();
         });
         m_volumes = volumes;
-        // Mounted removable ones know better from udisks.
-        for (QVariant& entry : m_mountedDrives) {
-            QVariantMap map = entry.toMap();
-            const QVariantMap known = m_devices.value(map.value(QStringLiteral("device")).toString());
-            if (!known.isEmpty() && known.value(QStringLiteral("removable")).toBool()) {
-                map[QStringLiteral("removable")] = true;
-                map[QStringLiteral("icon")] = QStringLiteral("drive-removable-media");
-                entry = map;
-            }
-        }
+        applyRemovableFlags();
         publishDrives();
         if (!m_watchingVolumes) {
             m_watchingVolumes = true;
@@ -332,8 +447,8 @@ void Places::readVolumes()
 
 void Places::onVolumesChanged()
 {
-    // They come in bursts: a single pass.
-    QTimer::singleShot(300, this, [this] { refreshDrives(); });
+    // Coalesce UDisks2 bursts into a single refresh pass.
+    m_volumesDebounce.start();
 }
 
 void Places::mount(const QString& volume)
@@ -349,8 +464,9 @@ void Places::mount(const QString& volume)
         if (reply.isError()) {
             const QString name = reply.error().name();
             emit mounted(volume, {},
-                name.endsWith(QLatin1String("NotAuthorizedDismissed")) ? QString()
-                    : QCoreApplication::translate("Files", "Couldn't open the drive: ") + reply.error().message());
+                name.endsWith(QLatin1String("NotAuthorizedDismissed"))
+                    ? QString()
+                    : QCoreApplication::translate("Files", "Couldn't open the drive: %1").arg(reply.error().message()));
         } else {
             emit mounted(volume, reply.value(), {});
         }
@@ -373,11 +489,22 @@ void Places::eject(const QString& device)
     // Eject powers off the entire drive, not merely the selected partition.
     // Both PreferredDevice and Device aliases are registered in m_devices.
     QSet<QString> related { device };
+    QSet<QString> mountedBlocks;
+    const QString primaryBlock = known.value(QStringLiteral("block")).toString();
+    if (!primaryBlock.isEmpty()) {
+        mountedBlocks.insert(primaryBlock);
+    }
     const QString drive = known.value(QStringLiteral("drive")).toString();
     if (!drive.isEmpty() && drive != QLatin1String("/")) {
         for (auto it = m_devices.cbegin(); it != m_devices.cend(); ++it) {
             if (it.value().value(QStringLiteral("drive")).toString() == drive) {
                 related.insert(it.key());
+                if (it.value().value(QStringLiteral("mounted")).toBool()) {
+                    const QString blockPath = it.value().value(QStringLiteral("block")).toString();
+                    if (!blockPath.isEmpty()) {
+                        mountedBlocks.insert(blockPath);
+                    }
+                }
             }
         }
     }
@@ -403,6 +530,11 @@ void Places::eject(const QString& device)
         return;
     }
     m_ejecting.unite(related);
+    QStringList blocks = mountedBlocks.values();
+    blocks.sort();
+    auto state = std::make_shared<QStringList>(std::move(blocks));
+    auto unmountNext = std::make_shared<std::function<void()>>();
+    std::weak_ptr<std::function<void()>> weakNext = unmountNext;
     const auto finish = [this, related, locks](const QString& error) {
         locks->release();
         for (const QString& name : related) {
@@ -411,41 +543,66 @@ void Places::eject(const QString& device)
         emit ejected(error);
         refreshDrives();
     };
-    QDBusMessage unmount = QDBusMessage::createMethodCall(udisks, known.value(QStringLiteral("block")).toString(),
-        QStringLiteral("org.freedesktop.UDisks2.Filesystem"), QStringLiteral("Unmount"));
-    unmount << QVariantMap {};
-    auto* watcher = new QDBusPendingCallWatcher(QDBusConnection::systemBus().asyncCall(unmount), this);
-    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, watcher, known, finish] {
-        watcher->deleteLater();
-        const QDBusPendingReply<> reply = *watcher;
-        if (reply.isError()) {
-            finish(reply.error().name().endsWith(QLatin1String("DeviceBusy"))
-                    ? QCoreApplication::translate("Files", "The drive is in use: close any open files and try again.")
-                    : QCoreApplication::translate("Files", "Couldn't eject the drive: ") + reply.error().message());
+    *unmountNext = [this, state, known, drive, finish, weakNext] {
+        if (state->isEmpty()) {
+            if (drive.isEmpty() || drive == QLatin1String("/")) {
+                finish({});
+                return;
+            }
+            const bool powerOff = known.value(QStringLiteral("canPowerOff")).toBool();
+            const bool ejectable = known.value(QStringLiteral("ejectable")).toBool();
+            if (!powerOff && !ejectable) {
+                finish({});
+                return;
+            }
+            const QString method = powerOff ? QStringLiteral("PowerOff") : QStringLiteral("Eject");
+            QDBusMessage call =
+                QDBusMessage::createMethodCall(udisks, drive, QStringLiteral("org.freedesktop.UDisks2.Drive"), method);
+            call << QVariantMap {};
+            auto* driveWatcher = new QDBusPendingCallWatcher(QDBusConnection::systemBus().asyncCall(call), this);
+            connect(driveWatcher, &QDBusPendingCallWatcher::finished, this, [driveWatcher, finish] {
+                driveWatcher->deleteLater();
+                const QDBusPendingReply<> reply = *driveWatcher;
+                // An unsupported power-off/eject does not undo a successful unmount.
+                if (reply.isError() && !reply.error().name().endsWith(QLatin1String("NotSupported"))) {
+                    finish(QCoreApplication::translate("Files", "Couldn't eject the drive: %1")
+                               .arg(reply.error().message()));
+                    return;
+                }
+                finish({});
+            });
             return;
         }
-        const QString drive = known.value(QStringLiteral("drive")).toString();
-        if (drive.isEmpty() || drive == QLatin1String("/")) {
-            finish({});
-            return;
-        }
-        QDBusMessage eject = QDBusMessage::createMethodCall(udisks, drive,
-            QStringLiteral("org.freedesktop.UDisks2.Drive"), QStringLiteral("Eject"));
-        eject << QVariantMap {};
-        auto* ejectWatcher = new QDBusPendingCallWatcher(QDBusConnection::systemBus().asyncCall(eject), this);
-        connect(ejectWatcher, &QDBusPendingCallWatcher::finished, this, [ejectWatcher, finish] {
-            ejectWatcher->deleteLater();
-            // As before, an unsupported power-off does not undo a successful unmount.
-            finish({});
+        const QString block = state->takeFirst();
+        QDBusMessage unmount = QDBusMessage::createMethodCall(
+            udisks, block, QStringLiteral("org.freedesktop.UDisks2.Filesystem"), QStringLiteral("Unmount"));
+        unmount << QVariantMap {};
+        auto* watcher = new QDBusPendingCallWatcher(QDBusConnection::systemBus().asyncCall(unmount), this);
+        auto keepAlive = weakNext.lock();
+        connect(watcher, &QDBusPendingCallWatcher::finished, this, [watcher, finish, keepAlive] {
+            watcher->deleteLater();
+            const QDBusPendingReply<> reply = *watcher;
+            if (reply.isError() && !reply.error().name().endsWith(QLatin1String("NotMounted"))) {
+                finish(reply.error().name().endsWith(QLatin1String("DeviceBusy"))
+                        ? QCoreApplication::translate(
+                              "Files", "The drive is in use: close any open files and try again.")
+                        : QCoreApplication::translate("Files", "Couldn't eject the drive: %1")
+                              .arg(reply.error().message()));
+                return;
+            }
+            if (keepAlive) {
+                (*keepAlive)();
+            }
         });
-    });
+    };
+    (*unmountNext)();
 }
 
 // ------------------------------------------------------------ Favorites --
 
 QVariantList Places::favorites() const
 {
-    static const QMimeDatabase mimes;
+    const QMimeDatabase mimes;
     QVariantList out;
     for (const QString& path : favoriteFiles()) {
         const QFileInfo info(path);
@@ -468,54 +625,55 @@ bool Places::isFavorite(const QString& path) const
     return ::isFavorite(path);
 }
 
+bool Places::allFavorites(const QStringList& paths) const
+{
+    if (paths.isEmpty()) {
+        return false;
+    }
+    const QStringList favList = favoriteFiles();
+    const QSet<QString> favs(favList.cbegin(), favList.cend());
+    return std::all_of(paths.cbegin(), paths.cend(), [&favs](const QString& path) { return favs.contains(path); });
+}
+
 void Places::setFavorite(const QString& path, bool on)
 {
     ::setFavorite(path, on);
     emit favoritesChanged();
 }
 
-
+void Places::refreshRecent(int limit)
+{
+    const quint64 generation = m_recentGeneration->fetch_add(1) + 1;
+    auto counter = m_recentGeneration;
+    const QString xbelPath =
+        QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + QStringLiteral("/recently-used.xbel");
+    QPointer<Places> self(this);
+    QThreadPool::globalInstance()->start([self, counter, generation, xbelPath, limit] {
+        if (counter->load() != generation) {
+            return;
+        }
+        QVariantList items = readRecentFiles(xbelPath, limit);
+        if (counter->load() != generation) {
+            return;
+        }
+        QMetaObject::invokeMethod(
+            qApp,
+            [self, counter, generation, items = std::move(items)]() mutable {
+                if (!self || counter->load() != generation) {
+                    return;
+                }
+                if (self->m_recent != items) {
+                    self->m_recent = std::move(items);
+                    emit self->recentChanged();
+                }
+            },
+            Qt::QueuedConnection);
+    });
+}
 
 QVariantList Places::recentFiles(int limit) const
 {
-    // <bookmark href="file:///..." modified="2026-10-04T12:00:00Z">
-    struct Recent {
-        QString path;
-        QDateTime modified;
-    };
-    QList<Recent> all;
-    QFile file(QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + QStringLiteral("/recently-used.xbel"));
-    if (file.open(QIODevice::ReadOnly)) {
-        QXmlStreamReader xml(&file);
-        while (!xml.atEnd()) {
-            if (xml.readNext() == QXmlStreamReader::StartElement && xml.name() == QLatin1String("bookmark")) {
-                const QUrl url(xml.attributes().value(QLatin1String("href")).toString());
-                if (url.isLocalFile()) {
-                    all.append({ url.toLocalFile(),
-                        QDateTime::fromString(xml.attributes().value(QLatin1String("modified")).toString(), Qt::ISODate) });
-                }
-            }
-        }
-    }
-    std::sort(all.begin(), all.end(), [](const Recent& a, const Recent& b) { return a.modified > b.modified; });
-    static const QMimeDatabase mimes;
-    QVariantList out;
-    for (const Recent& r : std::as_const(all)) {
-        const QFileInfo info(r.path);
-        if (!info.exists() || info.isDir()) {
-            continue;
-        }
-        const QMimeType mime = mimes.mimeTypeForFile(info, QMimeDatabase::MatchExtension);
-        out.append(QVariantMap {
-            { QStringLiteral("name"), info.fileName() },
-            { QStringLiteral("path"), r.path },
-            { QStringLiteral("icon"), mime.iconName() },
-            { QStringLiteral("modified"), r.modified.toLocalTime() },
-            { QStringLiteral("location"), info.absolutePath() },
-        });
-        if (out.size() >= limit) {
-            break;
-        }
-    }
-    return out;
+    return readRecentFiles(
+        QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + QStringLiteral("/recently-used.xbel"),
+        limit);
 }

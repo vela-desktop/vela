@@ -5,8 +5,8 @@ import QtQuick
 import Vela.Controls
 
 // A file's icon: the thumbnail if there is one (images, videos, PDFs),
-// otherwise the type's icon. They load without stalling the view. Shortcuts
-// get the arrow at the bottom left, like in Windows.
+// otherwise the type's icon. Loaded asynchronously; symbolic links get an
+// emblem badge at the bottom left.
 Item {
     id: icon
     property string path
