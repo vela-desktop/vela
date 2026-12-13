@@ -822,6 +822,67 @@ private slots:
         QCOMPARE(read(path("b/two (2).txt")), QByteArray("new2"));
     }
 
+    void archiveDuplicateNames_data()
+    {
+        QTest::addColumn<QString>("format");
+        for (const char* format : { "zip", "tar", "7z" }) {
+            QTest::newRow(format) << QString::fromLatin1(format);
+        }
+    }
+
+    void archiveDuplicateNames()
+    {
+        QFETCH(QString, format);
+        if (QStandardPaths::findExecutable(QStringLiteral("bsdtar")).isEmpty()) {
+            QSKIP("bsdtar not available");
+        }
+        write(path("one/report.txt"), "first");
+        write(path("two/report.txt"), "second");
+        QSignalSpy created(m_ops, &FileOps::created);
+        m_ops->compress({ path("one/report.txt"), path("two/report.txt") }, format);
+        QVERIFY(created.wait(10000));
+        const QString archive = created.takeFirst().first().toString();
+        write(path("one/report/mine"), "keep");
+        m_ops->extractAll(archive);
+        QVERIFY(created.wait(10000));
+        const QString folder = created.takeFirst().first().toString();
+        QCOMPARE(read(folder + "/one/report.txt"), QByteArray("first"));
+        QCOMPARE(read(folder + "/two/report.txt"), QByteArray("second"));
+        QCOMPARE(read(path("one/report/mine")), QByteArray("keep"));
+    }
+
+    void cancelExtractionKeepsUserFiles()
+    {
+        if (QStandardPaths::findExecutable(QStringLiteral("bsdtar")).isEmpty()) {
+            QSKIP("bsdtar not available");
+        }
+        // A FIFO keeps bsdtar waiting until the test cancels it.
+        const QString archive = path("waiting.tar");
+        QCOMPARE(::mkfifo(QFile::encodeName(archive).constData(), 0600), 0);
+        m_ops->extractAll(archive);
+        QTRY_VERIFY(!m_ops->jobs().last().toMap().value("current").toString().isEmpty());
+        const QVariantMap job = m_ops->jobs().last().toMap();
+        QCOMPARE(job.value("total").toDouble(), 0.0);
+        QVERIFY(!QFileInfo::exists(path("waiting")));
+        write(path("waiting/mine"), "keep");
+        m_ops->cancelJob(job.value("id").toInt());
+        QTRY_COMPARE(m_ops->activeJobCount(), 0);
+        QCOMPARE(read(path("waiting/mine")), QByteArray("keep"));
+        QVERIFY(QDir(m_dir->path()).entryList({ ".vela-extract-*" }, QDir::Hidden | QDir::Dirs).isEmpty());
+    }
+
+    void failedTrashConsumesImmediateUndo()
+    {
+        write(path("a.txt"), "a");
+        QCOMPARE(m_ops->rename(path("a.txt"), QStringLiteral("b.txt")), QStringLiteral("b.txt"));
+        m_ops->trash({ path("missing.txt") });
+        m_ops->undo();
+        QTRY_COMPARE(m_ops->activeJobCount(), 0);
+        QCoreApplication::processEvents();
+        QCOMPARE(m_ops->undoText(), QStringLiteral("Rename"));
+        QCOMPARE(read(path("b.txt")), QByteArray("a"));
+    }
+
     void compressAcrossFoldersAndExtractManagedJob()
     {
         if (QStandardPaths::findExecutable(QStringLiteral("bsdtar")).isEmpty()) {

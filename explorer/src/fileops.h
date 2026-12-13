@@ -172,13 +172,12 @@ private:
     void startTransfer(const Transfer& transfer, const QString& policy);
     void requestTransfer(const Transfer& transfer);
     void promptNextConflict();
-    void undoStepSettled();
+    void applyUndo(const UndoStep& step);
     void dropInternal(const QStringList& urls, const QString& directory, int action, bool fromDesktop);
     void sendShellFileDialog(const QByteArray& action, const QStringList& paths);
-    // bsdtar in a worker with cancellation: `output` (already claimed) is
-    // removed on failure, recorded for Undo on success.
+    // Compression claims its file up front. Extraction publishes a staged folder on success.
     void runArchiveJob(const std::shared_ptr<Job>& job, const QStringList& arguments, const QString& workingDirectory,
-        const QString& output, const QString& current, const QString& undoLabel, const QString& failure);
+        const QString& output, const QString& current, const QString& undoLabel, const QString& failure, bool extracting);
     std::shared_ptr<Job> createJob(const QString& title, const QString& doneTitle, const QStringList& sources = {},
         const QString& destination = {});
     void updateJob(int id, qint64 done, qint64 total, const QString& current, bool finished, const QString& error);
@@ -194,8 +193,7 @@ private:
     std::function<bool(const QStringList&, const QString&)> m_ejectGuard;
     QThreadPool m_transferPool;
     QThreadPool m_metadataPool;
-    int m_pendingUndoSteps = 0; // Recycle Bin moves whose Undo step is not recorded yet
-    int m_deferredUndos = 0; // Ctrl+Z pressed meanwhile
+    QList<int> m_pendingTrash; // job IDs still available for immediate Undo
     QThreadPool m_quickPool;
     std::shared_ptr<std::atomic<quint64>> m_previewGeneration;
 };

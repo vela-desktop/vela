@@ -41,6 +41,7 @@
 #include <QStorageInfo>
 #include <QAbstractListModel>
 #include <QTimer>
+#include <QTemporaryDir>
 #include <QUrl>
 #include <QVariantMap>
 
@@ -238,27 +239,18 @@ bool isReadableImage(const QString& path)
     return info.isFile() && QImageReader(path).canRead();
 }
 
-// A free name in `directory`, claimed atomically as an empty file (O_EXCL) or
-// folder (mkdir): two jobs started together never get the same one.
-// The modes are the usual ones for a new file or folder, narrowed by the
-// umask like touch(1) and mkdir(1): bsdtar then writes into the placeholder
-// and keeps its mode, so a tighter one would make every archive private.
-QString claimUniqueName(const QString& directory, const QString& name, bool folder)
+// Claim the archive name atomically. bsdtar keeps the placeholder's
+// mode, so use normal file permissions narrowed by the user's umask.
+QString claimArchiveName(const QString& directory, const QString& name)
 {
     for (int attempt = 0; attempt < 1000; ++attempt) {
         const QString candidate = uniqueNameIn(directory, name);
         const QByteArray path = QFile::encodeName(QDir(directory).filePath(candidate));
-        if (folder) {
-            if (::mkdir(path.constData(), 0777) == 0) { // NOSONAR(cpp:S2612)
-                return candidate;
-            }
-        } else {
-            const int fd =
-                ::open(path.constData(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0666); // NOSONAR(cpp:S2612)
-            if (fd >= 0) {
-                ::close(fd);
-                return candidate;
-            }
+        const int fd =
+            ::open(path.constData(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0666); // NOSONAR(cpp:S2612)
+        if (fd >= 0) {
+            ::close(fd);
+            return candidate;
         }
         if (errno != EEXIST) {
             return {};
@@ -1323,7 +1315,7 @@ void FileOps::trash(const QStringList& paths)
             Qt::QueuedConnection);
     };
     // Ctrl+Z pressed before this ends waits for its step (undo()).
-    ++m_pendingUndoSteps;
+    m_pendingTrash.append(job->id);
     m_metadataPool.start([self, job, paths, post] {
         UndoStep step;
         step.label = QCoreApplication::translate("Files", "Delete");
@@ -1363,10 +1355,16 @@ void FileOps::trash(const QStringList& paths)
                 if (!self) {
                     return;
                 }
+                // An immediate Undo removes this particular ID. A failed
+                // deletion consumes its request without touching older steps.
+                const bool undoRequested = !self->m_pendingTrash.removeOne(id);
                 if (!step.trashed.isEmpty()) {
-                    self->pushUndo(step);
+                    if (undoRequested) {
+                        self->applyUndo(step);
+                    } else {
+                        self->pushUndo(step);
+                    }
                 }
-                self->undoStepSettled();
                 if (ok) {
                     QTimer::singleShot(1500, self, [self, id] {
                         if (self) {
@@ -1543,26 +1541,44 @@ void FileOps::compress(const QStringList& paths, const QString& format)
     const QString base = first.isDir() ? first.fileName() : first.completeBaseName();
     // Claimed now: a second Compress started at once picks the next name, and
     // a failed or canceled job only ever removes its own file.
-    const QString archiveName = claimUniqueName(directory, base + u'.' + format, false);
+    const QString archiveName = claimArchiveName(directory, base + u'.' + format);
     if (archiveName.isEmpty()) {
         emit failed(QCoreApplication::translate("Files", "Couldn't create archive \"%1\".").arg(base + u'.' + format));
         return;
     }
     const QString archivePath = QDir(directory).filePath(archiveName);
 
-    // Search results can span different parent folders: each item gets its
-    // own -C. bsdtar reads "-C..." and "@archive" in the file list even after
-    // "--", so such names are always passed as "./name".
     QStringList arguments { QStringLiteral("-a"), QStringLiteral("-cf"), archivePath };
+    if (format == QLatin1String("7z")) {
+        arguments << QStringLiteral("--options") << QStringLiteral("7zip:compression-level=3");
+    }
+
+    // Keep the usual flat layout unless two search results would overwrite
+    // each other on extraction. In that case preserve paths below their
+    // common parent for the entire selection.
+    QSet<QString> names;
+    for (const QString& path : paths) {
+        names.insert(QFileInfo(path).fileName().toCaseFolded());
+    }
+    const bool preservePaths = names.size() != paths.size();
+    QDir root(directory);
+    if (preservePaths) {
+        for (const QString& path : paths) {
+            while (!root.isRoot() && !path.startsWith(root.path() + u'/')) {
+                root.setPath(QFileInfo(root.path()).absolutePath());
+            }
+        }
+    }
     for (const QString& path : paths) {
         const QFileInfo info(path);
-        arguments << QStringLiteral("-C") << info.absolutePath() << archiveMemberArgument(info.fileName());
+        arguments << QStringLiteral("-C") << (preservePaths ? root.path() : info.absolutePath())
+                  << archiveMemberArgument(preservePaths ? root.relativeFilePath(path) : info.fileName());
     }
 
     auto job = createJob(QCoreApplication::translate("Files", "Compressing to %1").arg(archiveName),
         QCoreApplication::translate("Files", "Compressed to %1").arg(archiveName), paths, directory);
     runArchiveJob(job, arguments, directory, archivePath, archiveName, QCoreApplication::translate("Files", "Compress"),
-        QCoreApplication::translate("Files", "Couldn't create archive \"%1\".").arg(archiveName));
+        QCoreApplication::translate("Files", "Couldn't create archive \"%1\".").arg(archiveName), false);
 }
 
 bool FileOps::isArchive(const QString& path) const
@@ -1588,24 +1604,18 @@ void FileOps::extractAll(const QString& path)
     if (base == info.fileName()) {
         base = info.completeBaseName();
     }
-    // Claimed now, like the archive in compress(): never shared with another job.
-    const QString folder = claimUniqueName(info.absolutePath(), base, true);
-    if (folder.isEmpty()) {
-        emit failed(QCoreApplication::translate("Files", "Couldn't create the folder %1").arg(base));
-        return;
-    }
-    const QString target = QDir(info.absolutePath()).filePath(folder);
+    const QString target = QDir(info.absolutePath()).filePath(base);
 
     auto job = createJob(QCoreApplication::translate("Files", "Extracting %1").arg(info.fileName()),
         QCoreApplication::translate("Files", "Extracted %1").arg(info.fileName()), { path }, target);
-    runArchiveJob(job, { QStringLiteral("-xf"), info.absoluteFilePath(), QStringLiteral("-C"), target },
+    runArchiveJob(job, { QStringLiteral("-xf"), info.absoluteFilePath() },
         info.absolutePath(), target, info.fileName(), QCoreApplication::translate("Files", "Extract"),
-        QCoreApplication::translate("Files", "Couldn't extract \"%1\".").arg(info.fileName()));
+        QCoreApplication::translate("Files", "Couldn't extract \"%1\".").arg(info.fileName()), true);
 }
 
 void FileOps::runArchiveJob(const std::shared_ptr<Job>& job, const QStringList& arguments,
     const QString& workingDirectory, const QString& output, const QString& current, const QString& undoLabel,
-    const QString& failure)
+    const QString& failure, bool extracting)
 {
     QPointer<FileOps> self(this);
     auto post = [self, id = job->id](qint64 done, qint64 total, QString current, bool finished, QString error) {
@@ -1618,25 +1628,26 @@ void FileOps::runArchiveJob(const std::shared_ptr<Job>& job, const QStringList& 
             },
             Qt::QueuedConnection);
     };
-    m_transferPool.start([self, job, arguments, workingDirectory, output, current, undoLabel, failure, post] {
-        post(0, 1, current, false, QString());
-        // The output was created empty by claimUniqueName(): on failure it
-        // is ours to remove.
-        const auto discard = [&output] {
-            const QFileInfo info(output);
-            if (info.isDir() && !info.isSymLink()) {
-                QDir(output).removeRecursively();
-            } else {
-                QFile::remove(output);
+    m_transferPool.start([self, job, arguments, workingDirectory, output, current, undoLabel, failure, post, extracting] {
+        post(0, 0, current, false, QString());
+        QString published = output;
+        QStringList args = arguments;
+        std::unique_ptr<QTemporaryDir> staging;
+        if (extracting) {
+            staging = std::make_unique<QTemporaryDir>(
+                QDir(workingDirectory).filePath(QStringLiteral(".vela-extract-XXXXXX")));
+            if (!staging->isValid() || !QDir(staging->path()).mkdir(QStringLiteral("contents"))) {
+                post(0, 0, QString(), true, failure);
+                return;
             }
-        };
+            args << QStringLiteral("-C") << staging->filePath(QStringLiteral("contents"));
+        }
         vela::process::ExternalProcess proc;
         proc.setWorkingDirectory(workingDirectory);
         proc.setStandardOutputFile(QProcess::nullDevice());
-        proc.start(QStringLiteral("bsdtar"), arguments);
+        proc.start(QStringLiteral("bsdtar"), args);
         QString error;
         if (!proc.waitForStarted(5000)) {
-            discard();
             error = QCoreApplication::translate("Files", "Couldn't start archive tool (bsdtar).");
         } else {
             while (!proc.waitForFinished(100)) {
@@ -1650,19 +1661,37 @@ void FileOps::runArchiveJob(const std::shared_ptr<Job>& job, const QStringList& 
                 }
             }
             if (job->cancelled) {
-                discard();
                 error = QCoreApplication::translate("Files", "Canceled");
             } else if (proc.exitStatus() != QProcess::NormalExit || proc.exitCode() != 0) {
-                discard();
                 const QString detail = QString::fromLocal8Bit(proc.readAllStandardError()).trimmed();
                 error = detail.isEmpty() ? failure : detail.section(u'\n', 0, 0);
             }
         }
+        if (extracting && error.isEmpty()) {
+            const QByteArray source = QFile::encodeName(staging->filePath(QStringLiteral("contents")));
+            const QDir parent(workingDirectory);
+            const QString base = QFileInfo(output).fileName();
+            // Never replace a folder created while bsdtar was running.
+            do {
+                published = parent.filePath(uniqueNameIn(workingDirectory, base));
+                if (::renameat2(AT_FDCWD, source.constData(), AT_FDCWD,
+                        QFile::encodeName(published).constData(), RENAME_NOREPLACE) == 0) {
+                    break;
+                }
+                if (errno != EEXIST) {
+                    error = failure;
+                }
+            } while (error.isEmpty());
+        }
+        staging.reset();
         const bool ok = error.isEmpty();
+        if (!extracting && !ok) {
+            QFile::remove(output);
+        }
         post(ok ? 1 : 0, 1, QString(), true, error);
         QMetaObject::invokeMethod(
             qApp,
-            [self, output, undoLabel, id = job->id, ok] {
+            [self, output = published, undoLabel, id = job->id, ok] {
                 if (!self || !ok) {
                     return;
                 }
@@ -1697,22 +1726,10 @@ QString FileOps::undoText() const
     return m_undo.isEmpty() ? QString() : m_undo.last().label;
 }
 
-void FileOps::undoStepSettled()
-{
-    if (--m_pendingUndoSteps > 0) {
-        return;
-    }
-    for (int n = std::exchange(m_deferredUndos, 0); n > 0; --n) {
-        undo();
-    }
-}
-
 void FileOps::undo()
 {
-    if (m_pendingUndoSteps > 0) {
-        // A deletion still running: Ctrl+Z is meant for it, not for the
-        // step before.
-        ++m_deferredUndos;
+    if (!m_pendingTrash.isEmpty()) {
+        m_pendingTrash.removeLast();
         return;
     }
     if (m_undo.isEmpty()) {
@@ -1720,6 +1737,11 @@ void FileOps::undo()
     }
     const UndoStep step = m_undo.takeLast();
     emit undoChanged();
+    applyUndo(step);
+}
+
+void FileOps::applyUndo(const UndoStep& step)
+{
     QPointer<FileOps> self(this);
     m_metadataPool.start([self, step] {
         QList<Transfer> crossDevice;

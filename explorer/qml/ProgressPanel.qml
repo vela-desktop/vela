@@ -38,6 +38,7 @@ Item {
             readonly property bool expressive: Theme.expressive
             required property var modelData
             objectName: "transferJob:" + modelData.id
+            readonly property bool indeterminate: !modelData.finished && modelData.total <= 0
             readonly property real fraction: modelData.total > 0
                 ? Math.max(0, Math.min(1, modelData.done / modelData.total)) : 0
             width: ListView.view.width
@@ -79,7 +80,7 @@ Item {
                 width: parent.width - 32
                 text: card.modelData.finished
                     ? (card.modelData.error !== "" ? qsTr("Transfer incomplete") : qsTr("Completed"))
-                    : card.modelData.total <= 0 ? qsTr("Preparing transfer…")
+                    : card.indeterminate ? (card.modelData.current || qsTr("Preparing transfer…"))
                     : qsTr("%1% complete").arg(Math.round(card.fraction * 100))
                         + (card.modelData.current !== "" ? " · " + card.modelData.current : "")
                 color: Theme.textSecondary
@@ -96,7 +97,16 @@ Item {
                 color: card.expressive ? Theme.secondaryContainer : Theme.control
                 clip: true
                 Rectangle {
-                    width: parent.width * card.fraction
+                    width: parent.width * (card.indeterminate ? 0.32 : card.fraction)
+                    property real phase: 0
+                    x: card.indeterminate ? phase * (parent.width + width) - width : 0
+                    NumberAnimation on phase {
+                        running: card.indeterminate && card.visible
+                        from: 0
+                        to: 1
+                        duration: 1300
+                        loops: Animation.Infinite
+                    }
                     height: parent.height
                     radius: height / 2
                     color: card.modelData.error !== "" ? Theme.critical : Theme.accentFill
