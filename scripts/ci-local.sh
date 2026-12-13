@@ -101,9 +101,16 @@ fi
 # are discarded, and docker, which has no such mount, mounts it writable. A
 # linked worktree keeps its repository outside the checkout: both are
 # mounted at their own paths so that git finds the objects and the base.
-git_mode=O
-[[ $(basename "$engine") == podman ]] || git_mode=rw
+# The lanes run as the checkout's owner, never as root: podman maps the
+# caller to the same id with keep-id, docker gets the id explicitly.
 common=$(git rev-parse --path-format=absolute --git-common-dir)
+if [[ $(basename "$engine") == podman ]]; then
+    git_mode=O
+    user=(--userns=keep-id)
+else
+    git_mode=rw
+    user=(--user "$(id -u):$(id -g)")
+fi
 mounts=(-v "$root:$root:ro" -v "$common:$common:$git_mode")
 
 failed=()
@@ -113,7 +120,7 @@ for lane in "${lanes[@]}"; do
     $ci && echo "::group::$lane"
     start=$SECONDS
     status=0
-    "$engine" run --rm --network=none "${mounts[@]}" -w "$root" \
+    "$engine" run --rm --network=none "${user[@]}" "${mounts[@]}" -w "$root" \
         -e GITHUB_ACTIONS="${GITHUB_ACTIONS:-}" \
         "$image" bash "$lane_dir/$lane.sh" "$base_sha" > "$log" 2>&1 || status=$?
     elapsed=$((SECONDS - start))

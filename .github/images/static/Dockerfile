@@ -23,4 +23,9 @@ RUN git config --system --add safe.directory '*'
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     RUFF_NO_CACHE=true \
-    LANG=C.UTF-8
+    LANG=C.UTF-8 \
+    HOME=/tmp
+
+# Never root. scripts/ci-local.sh runs the lanes as the owner of the
+# checkout instead, so that git can write its temporary index.
+USER 65532:65532
