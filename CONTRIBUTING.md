@@ -20,12 +20,21 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
-C and C++ follow `.clang-format` (C directories write `type *name`, C++ `Type& name`). Format your changed lines before pushing. Install clang-format and git-clang-format (CI uses version 18), then run the formatter script from the repository root.
+Before pushing, run the static checks: formatting, ShellCheck, Ruff, documentation links and whitespace. They run in the same container image as CI and need only podman or docker ([static checks](docs/static-checks.md)).
 
 ```sh
 git fetch origin main
-bash scripts/format-changed.sh origin/main
+bash scripts/ci-local.sh
 ```
+
+C and C++ follow `.clang-format` (C directories write `type *name`, C++ `Type& name`). The `clang-format` lane only reports; to format your changed lines, run the formatter script with clang-format 18, the version CI uses. A newer clang-format lays out the same code differently, so with [uv](https://docs.astral.sh/uv/) run it with the pinned version:
+
+```sh
+git fetch origin main
+uv run --no-project --with clang-format==18.1.3 bash scripts/format-changed.sh origin/main
+```
+
+With clang-format-18 and git-clang-format-18 installed, `bash scripts/format-changed.sh origin/main` uses them directly.
 
 For a PR targeting a release branch, fetch that branch and pass its remote-tracking ref (for example, `origin/release/0.x`). The script uses the same exclusions as CI. Add `--diff` to preview the changes.
 
@@ -53,11 +62,12 @@ Alternatively, install `ruff==0.17.5` with pip and run `ruff check .`.
 The root [`ruff.toml`](ruff.toml) enables `E4`, `E7`, `E9`, `F` and pyupgrade
 (`UP`) rules for Python 3.13+, including tests and the Python entry points
 `packaging/vela-update-state` and `report/vela-report.in`. Generated build
-trees and downloaded Arch packaging sources are excluded. The **Python checks**
-workflow runs the same check for every pull request and pushes to `main` and
-release branches and runs the CPU Python suites on the minimum supported
-Python 3.13. When upgrading Ruff, update the version in the configuration,
-workflow and commands here together.
+trees and downloaded Arch packaging sources are excluded. The `ruff` lane of
+the **Static checks** workflow runs the same check for every pull request and
+pushes to `main` and release branches; the **Python tests** workflow runs the
+CPU Python suites on the minimum supported Python 3.13. When upgrading Ruff,
+update the version in `ruff.toml`, in `.github/images/static/requirements.in`
+(then regenerate `requirements.txt`) and in the commands here together.
 
 ## Pull request checklist
 

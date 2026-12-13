@@ -1,0 +1,65 @@
+# Static checks
+
+The formatting and lint checks run as *lanes*, one script each, in a container image that the repository defines. CI and a local run use the same script, image and command, so a check that passes locally passes in CI, and a lane added once runs in both.
+
+```sh
+git fetch origin main
+bash scripts/ci-local.sh                 # every lane, against origin/main
+bash scripts/ci-local.sh ruff docs       # some lanes
+bash scripts/ci-local.sh --base origin/release/0.2
+bash scripts/ci-local.sh --list
+```
+
+It needs podman or docker and nothing else: the tools come from the image. The first run builds the image in a few seconds; later runs reuse it until its sources change.
+
+## Lanes
+
+Every executable `scripts/ci/static/<lane>.sh` is a lane. It runs from the repository root and receives the base commit as its only argument.
+
+| Lane | Checks |
+|---|---|
+| `clang-format` | `.clang-format` on the C and C++ lines changed since the base, with clang-format 18 through [`format-changed.sh`](../scripts/format-changed.sh) |
+| `docs` | [`check-docs.py`](../scripts/check-docs.py): local links, anchors and build dependency lists |
+| `ruff` | Ruff with the rules and version of [`ruff.toml`](../ruff.toml) |
+| `shellcheck` | The syntax of every tracked shell script, then ShellCheck at warning level |
+| `whitespace` | `git diff --check` on the lines changed since the base |
+
+To add a check, add an executable script to `scripts/ci/static` and, if it needs a tool, the tool to the image. Do not add a static check as a step of a workflow: it would run in CI only.
+
+## How a run works
+
+- **Base.** A lane checks the working tree against the merge base of `HEAD` and `--base` (default `origin/main`). In CI, `HEAD` is the pull request merged into its base and the base is `HEAD^1`. For a push it is the previous commit.
+- **Isolation.** The checkout's files are mounted read-only and the container has no network, so a lane reports problems and never changes a file. The repository's `.git` directory is writable, because `git clang-format` writes a temporary index there. podman mounts it as an overlay whose writes are discarded, while docker mounts it writable. A linked worktree's repository is mounted at its own path, so git finds the base commit.
+- **Output.** Locally a failed lane prints its first 40 lines (`--lines N`) and the path of its full log, which is kept in the worktree's git directory (`vela-ci/<lane>.log`). In GitHub Actions every lane prints its whole log in a group, and the job summary lists each lane's result. The exit status is non-zero when any lane fails.
+- **Engine.** podman when installed, otherwise docker; `VELA_CI_ENGINE` chooses. CI uses docker.
+
+## The image
+
+[`.github/images/static`](../.github/images/static/Dockerfile) is `python:3.13-slim-trixie`, pinned by digest, with git from Debian and every tool from PyPI at the versions and hashes of `requirements.txt`:
+
+- `clang-format==18.1.3`, the clang-format-18 of Ubuntu 24.04 that CI used before;
+- `ruff==0.17.5`, which must match `required-version` in `ruff.toml`;
+- `shellcheck-py==0.11.0.1`, ShellCheck 0.11.0, as on `ubuntu-latest`.
+
+The image tag is a hash of the files in that directory, committed or not, so editing them builds a new image on the next run. Each CI run builds the image itself; nothing is published. To change a tool, edit `requirements.in` and regenerate `requirements.txt` with the command in its header.
+
+## Why
+
+A first push from an agent often failed checks that are cheap to run and fully deterministic. Between 2026-11 and 2026-12-13, 13 of the last 40 failed Static Analysis runs on pull requests failed on clang-format alone. The tools were the cause: a contributor's clang-format was not the one in CI (Arch ships version 23, CI uses 18, and they lay out the same code differently), Ruff and ShellCheck were not installed, and the checks were spread over four workflows with different commands. Pinning the tools in an image and running the lanes through one script removes the difference.
+
+The alternatives considered:
+
+- [`act`](https://github.com/nektos/act) runs the workflows themselves. Its runner images only approximate GitHub's, and it repeats every setup step, so it is slower and less faithful for checks this small.
+- `uvx` with pinned versions gives the same tools without a container, but nothing keeps a local run read-only, and every check would need its own command.
+
+## Verification
+
+On 2026-12-13, against `main` at `7a3d222f`:
+
+- All five lanes pass on `main` in about 9 seconds, including the image build.
+- On the head commits of two pull requests whose clang-format job had failed (`aa63972f` and `5ad1e97e`), the `clang-format` lane prints the same patch as the CI log, line for line. The host's clang-format 23 prints a different one.
+- An unused import, an unassigned shell variable, trailing blanks and a broken link each fail their lane with the expected message.
+- `git diff --check` reports nothing on any of the last 80 commits on `main`, so the `whitespace` lane, which is new, would not have failed them.
+- zizmor 1.30.1 reports no new finding on the workflows.
+
+The docker path is exercised by CI only; it was not run locally.
