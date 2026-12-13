@@ -841,11 +841,11 @@ private slots:
         QSignalSpy created(m_ops, &FileOps::created);
         m_ops->compress({ path("one/report.txt"), path("two/report.txt") }, format);
         QVERIFY(created.wait(10000));
-        const QString archive = created.takeFirst().first().toString();
+        const QString archive = created.takeFirst().constFirst().toString();
         write(path("one/report/mine"), "keep");
         m_ops->extractAll(archive);
         QVERIFY(created.wait(10000));
-        const QString folder = created.takeFirst().first().toString();
+        const QString folder = created.takeFirst().constFirst().toString();
         QCOMPARE(read(folder + "/one/report.txt"), QByteArray("first"));
         QCOMPARE(read(folder + "/two/report.txt"), QByteArray("second"));
         QCOMPARE(read(path("one/report/mine")), QByteArray("keep"));
@@ -860,8 +860,8 @@ private slots:
         const QString archive = path("waiting.tar");
         QCOMPARE(::mkfifo(QFile::encodeName(archive).constData(), 0600), 0);
         m_ops->extractAll(archive);
-        QTRY_VERIFY(!m_ops->jobs().last().toMap().value("current").toString().isEmpty());
-        const QVariantMap job = m_ops->jobs().last().toMap();
+        QTRY_VERIFY(!m_ops->jobs().constLast().toMap().value("current").toString().isEmpty());
+        const QVariantMap job = m_ops->jobs().constLast().toMap();
         QCOMPARE(job.value("total").toDouble(), 0.0);
         QVERIFY(!QFileInfo::exists(path("waiting")));
         write(path("waiting/mine"), "keep");

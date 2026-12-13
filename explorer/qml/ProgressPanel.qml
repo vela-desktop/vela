@@ -99,12 +99,12 @@ Item {
                 Rectangle {
                     width: parent.width * (card.indeterminate ? 0.32 : card.fraction)
                     property real phase: 0
-                    x: card.indeterminate ? phase * (parent.width + width) - width : 0
+                    x: card.indeterminate && Theme.animationEffects ? phase * (parent.width + width) - width : 0
                     NumberAnimation on phase {
-                        running: card.indeterminate && card.visible
+                        running: card.indeterminate && card.visible && Theme.animationEffects
                         from: 0
                         to: 1
-                        duration: 1300
+                        duration: Theme.long * 4
                         loops: Animation.Infinite
                     }
                     height: parent.height

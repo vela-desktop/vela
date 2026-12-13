@@ -246,8 +246,7 @@ QString claimArchiveName(const QString& directory, const QString& name)
     for (int attempt = 0; attempt < 1000; ++attempt) {
         const QString candidate = uniqueNameIn(directory, name);
         const QByteArray path = QFile::encodeName(QDir(directory).filePath(candidate));
-        const int fd =
-            ::open(path.constData(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0666); // NOSONAR(cpp:S2612)
+        const int fd = ::open(path.constData(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0666); // NOSONAR(cpp:S2612)
         if (fd >= 0) {
             ::close(fd);
             return candidate;
@@ -1608,8 +1607,8 @@ void FileOps::extractAll(const QString& path)
 
     auto job = createJob(QCoreApplication::translate("Files", "Extracting %1").arg(info.fileName()),
         QCoreApplication::translate("Files", "Extracted %1").arg(info.fileName()), { path }, target);
-    runArchiveJob(job, { QStringLiteral("-xf"), info.absoluteFilePath() },
-        info.absolutePath(), target, info.fileName(), QCoreApplication::translate("Files", "Extract"),
+    runArchiveJob(job, { QStringLiteral("-xf"), info.absoluteFilePath() }, info.absolutePath(), target, info.fileName(),
+        QCoreApplication::translate("Files", "Extract"),
         QCoreApplication::translate("Files", "Couldn't extract \"%1\".").arg(info.fileName()), true);
 }
 
@@ -1628,86 +1627,88 @@ void FileOps::runArchiveJob(const std::shared_ptr<Job>& job, const QStringList& 
             },
             Qt::QueuedConnection);
     };
-    m_transferPool.start([self, job, arguments, workingDirectory, output, current, undoLabel, failure, post, extracting] {
-        post(0, 0, current, false, QString());
-        QString published = output;
-        QStringList args = arguments;
-        std::unique_ptr<QTemporaryDir> staging;
-        if (extracting) {
-            staging = std::make_unique<QTemporaryDir>(
-                QDir(workingDirectory).filePath(QStringLiteral(".vela-extract-XXXXXX")));
-            if (!staging->isValid() || !QDir(staging->path()).mkdir(QStringLiteral("contents"))) {
-                post(0, 0, QString(), true, failure);
-                return;
-            }
-            args << QStringLiteral("-C") << staging->filePath(QStringLiteral("contents"));
-        }
-        vela::process::ExternalProcess proc;
-        proc.setWorkingDirectory(workingDirectory);
-        proc.setStandardOutputFile(QProcess::nullDevice());
-        proc.start(QStringLiteral("bsdtar"), args);
-        QString error;
-        if (!proc.waitForStarted(5000)) {
-            error = QCoreApplication::translate("Files", "Couldn't start archive tool (bsdtar).");
-        } else {
-            while (!proc.waitForFinished(100)) {
-                if (job->cancelled) {
-                    proc.terminate();
-                    if (!proc.waitForFinished(1500)) {
-                        proc.kill();
-                        proc.waitForFinished(1500);
-                    }
-                    break;
-                }
-            }
-            if (job->cancelled) {
-                error = QCoreApplication::translate("Files", "Canceled");
-            } else if (proc.exitStatus() != QProcess::NormalExit || proc.exitCode() != 0) {
-                const QString detail = QString::fromLocal8Bit(proc.readAllStandardError()).trimmed();
-                error = detail.isEmpty() ? failure : detail.section(u'\n', 0, 0);
-            }
-        }
-        if (extracting && error.isEmpty()) {
-            const QByteArray source = QFile::encodeName(staging->filePath(QStringLiteral("contents")));
-            const QDir parent(workingDirectory);
-            const QString base = QFileInfo(output).fileName();
-            // Never replace a folder created while bsdtar was running.
-            do {
-                published = parent.filePath(uniqueNameIn(workingDirectory, base));
-                if (::renameat2(AT_FDCWD, source.constData(), AT_FDCWD,
-                        QFile::encodeName(published).constData(), RENAME_NOREPLACE) == 0) {
-                    break;
-                }
-                if (errno != EEXIST) {
-                    error = failure;
-                }
-            } while (error.isEmpty());
-        }
-        staging.reset();
-        const bool ok = error.isEmpty();
-        if (!extracting && !ok) {
-            QFile::remove(output);
-        }
-        post(ok ? 1 : 0, 1, QString(), true, error);
-        QMetaObject::invokeMethod(
-            qApp,
-            [self, output = published, undoLabel, id = job->id, ok] {
-                if (!self || !ok) {
+    m_transferPool.start(
+        [self, job, arguments, workingDirectory, output, current, undoLabel, failure, post, extracting] {
+            post(0, 0, current, false, QString());
+            QString published = output;
+            QStringList args = arguments;
+            std::unique_ptr<QTemporaryDir> staging;
+            if (extracting) {
+                staging = std::make_unique<QTemporaryDir>(
+                    QDir(workingDirectory).filePath(QStringLiteral(".vela-extract-XXXXXX")));
+                if (!staging->isValid() || !QDir(staging->path()).mkdir(QStringLiteral("contents"))) {
+                    post(0, 0, QString(), true, failure);
                     return;
                 }
-                UndoStep step;
-                step.label = undoLabel;
-                step.created.append(output);
-                self->pushUndo(step);
-                emit self->created(output, false);
-                QTimer::singleShot(1500, self, [self, id] {
-                    if (self) {
-                        self->dismissJob(id);
+                args << QStringLiteral("-C") << staging->filePath(QStringLiteral("contents"));
+            }
+            vela::process::ExternalProcess proc;
+            proc.setWorkingDirectory(workingDirectory);
+            proc.setStandardOutputFile(QProcess::nullDevice());
+            proc.start(QStringLiteral("bsdtar"), args);
+            QString error;
+            if (!proc.waitForStarted(5000)) {
+                error = QCoreApplication::translate("Files", "Couldn't start archive tool (bsdtar).");
+            } else {
+                while (!proc.waitForFinished(100)) {
+                    if (job->cancelled) {
+                        proc.terminate();
+                        if (!proc.waitForFinished(1500)) {
+                            proc.kill();
+                            proc.waitForFinished(1500);
+                        }
+                        break;
                     }
-                });
-            },
-            Qt::QueuedConnection);
-    });
+                }
+                if (job->cancelled) {
+                    error = QCoreApplication::translate("Files", "Canceled");
+                } else if (proc.exitStatus() != QProcess::NormalExit || proc.exitCode() != 0) {
+                    const QString detail = QString::fromLocal8Bit(proc.readAllStandardError()).trimmed();
+                    error = detail.isEmpty() ? failure : detail.section(u'\n', 0, 0);
+                }
+            }
+            if (extracting && error.isEmpty()) {
+                const QByteArray source = QFile::encodeName(staging->filePath(QStringLiteral("contents")));
+                const QDir parent(workingDirectory);
+                const QString base = QFileInfo(output).fileName();
+                // Never replace a folder created while bsdtar was running.
+                do {
+                    published = parent.filePath(uniqueNameIn(workingDirectory, base));
+                    if (::renameat2(AT_FDCWD, source.constData(), AT_FDCWD, QFile::encodeName(published).constData(),
+                            RENAME_NOREPLACE)
+                        == 0) {
+                        break;
+                    }
+                    if (errno != EEXIST) {
+                        error = failure;
+                    }
+                } while (error.isEmpty());
+            }
+            staging.reset();
+            const bool ok = error.isEmpty();
+            if (!extracting && !ok) {
+                QFile::remove(output);
+            }
+            post(ok ? 1 : 0, 1, QString(), true, error);
+            QMetaObject::invokeMethod(
+                qApp,
+                [self, output = published, undoLabel, id = job->id, ok] {
+                    if (!self || !ok) {
+                        return;
+                    }
+                    UndoStep step;
+                    step.label = undoLabel;
+                    step.created.append(output);
+                    self->pushUndo(step);
+                    emit self->created(output, false);
+                    QTimer::singleShot(1500, self, [self, id] {
+                        if (self) {
+                            self->dismissJob(id);
+                        }
+                    });
+                },
+                Qt::QueuedConnection);
+        });
 }
 
 // ---------------------------------------------------------------- undo --

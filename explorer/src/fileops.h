@@ -177,7 +177,8 @@ private:
     void sendShellFileDialog(const QByteArray& action, const QStringList& paths);
     // Compression claims its file up front. Extraction publishes a staged folder on success.
     void runArchiveJob(const std::shared_ptr<Job>& job, const QStringList& arguments, const QString& workingDirectory,
-        const QString& output, const QString& current, const QString& undoLabel, const QString& failure, bool extracting);
+        const QString& output, const QString& current, const QString& undoLabel, const QString& failure,
+        bool extracting);
     std::shared_ptr<Job> createJob(const QString& title, const QString& doneTitle, const QStringList& sources = {},
         const QString& destination = {});
     void updateJob(int id, qint64 done, qint64 total, const QString& current, bool finished, const QString& error);
