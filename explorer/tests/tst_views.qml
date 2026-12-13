@@ -49,9 +49,6 @@ Item {
 
         function initTestCase() {
             tryCompare(folder, "count", 300, 5000)
-            const even = []
-            for (let i = 0; i < 300; i += 2) even.push(i)
-            folder.selectRows(even, false)
             // Away from every row: no hover.
             mouseMove(root, 690, 490)
         }
@@ -84,9 +81,13 @@ Item {
         }
 
         function scrollAndCheck(view, flickable, name, step, perScreen) {
+            const even = []
+            for (let i = 0; i < folder.count; i += 2) even.push(i)
+            folder.selectRows(even, false)
             view.visible = true
             const firstIndex = new Map() // delegate -> the file it was made for
-            let reused = 0
+            let reusedSelected = false
+            let reusedUnselected = false
             for (let pass = 0; pass < 6; ++pass) {
                 tryVerify(() => shown(view, flickable, name).every(d => Colors.same(d.fill.color, expected(d.item))), 5000,
                           "settled before scrolling")
@@ -99,10 +100,14 @@ Item {
                 for (const d of now) {
                     verify(Colors.same(d.fill.color, expected(d.item)),
                            "row " + d.item.index + " (" + (d.item.selected ? "selected" : "not selected") + ") is " + d.fill.color)
-                    if (firstIndex.has(d.item) && firstIndex.get(d.item) !== d.item.index) ++reused
+                    if (firstIndex.has(d.item) && firstIndex.get(d.item) !== d.item.index) {
+                        if (d.item.selected) reusedSelected = true
+                        else reusedUnselected = true
+                    }
                 }
             }
-            verify(reused > 0, "the view recycled its delegates")
+            verify(reusedSelected, "the view recycled a delegate for a selected item")
+            verify(reusedUnselected, "the view recycled a delegate for an unselected item")
             view.visible = false
         }
 
