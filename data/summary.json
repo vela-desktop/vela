@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-12T18:09:51+00:00",
+  "generated_at": "2026-12-13T17:39:17+00:00",
   "popular_paths": [
     {
       "count": 371,
@@ -186,7 +186,7 @@
       {
         "assets": [
           {
-            "downloads": 46,
+            "downloads": 48,
             "id": "815210656",
             "name": "SHA256SUMS"
           },
@@ -201,12 +201,12 @@
             "name": "SHA256SUMS-fedora-45"
           },
           {
-            "downloads": 5,
+            "downloads": 6,
             "id": "815210716",
             "name": "SHA256SUMS-ubuntu"
           },
           {
-            "downloads": 53,
+            "downloads": 54,
             "id": "815210659",
             "name": "vela-0.2.0-1-x86_64.pkg.tar.zst"
           },
@@ -221,30 +221,30 @@
             "name": "vela-0.2.0-1.fc45.x86_64.rpm"
           },
           {
-            "downloads": 13,
+            "downloads": 14,
             "id": "815210684",
             "name": "vela_0.2.0_amd64.deb"
           }
         ],
-        "downloads_current_assets": 140,
+        "downloads_current_assets": 145,
         "tag": "v0.2.0"
       }
     ],
-    "downloads_current_assets": 465,
-    "downloads_observed_maxima": 644,
-    "downloads_since_previous_daily_snapshot": 6,
-    "previous_snapshot_date": "2026-12-11",
+    "downloads_current_assets": 470,
+    "downloads_observed_maxima": 649,
+    "downloads_since_previous_daily_snapshot": 5,
+    "previous_snapshot_date": "2026-12-12",
     "release_count": 4
   },
   "repository": "vela-desktop/vela",
   "schema_version": 1,
   "sources": {
     "releases": {
-      "last_collected_at": "2026-12-12T18:09:51+00:00",
+      "last_collected_at": "2026-12-13T17:39:17+00:00",
       "status": "ok"
     },
     "traffic": {
-      "last_collected_at": "2026-12-12T18:09:51+00:00",
+      "last_collected_at": "2026-12-13T17:39:17+00:00",
       "status": "ok"
     }
   },
@@ -302,51 +302,51 @@
   ],
   "traffic": {
     "clones": {
-      "growth_vs_previous_7_days_percent": -30.06,
+      "growth_vs_previous_7_days_percent": null,
       "last_30_complete_days": {
-        "complete": true,
-        "count": 30702,
-        "end_date": "2026-12-11",
-        "observed_days": 30,
-        "start_date": "2026-11-12"
+        "complete": false,
+        "count": 30284,
+        "end_date": "2026-12-12",
+        "observed_days": 29,
+        "start_date": "2026-11-13"
       },
       "last_7_complete_days": {
-        "complete": true,
-        "count": 5137,
-        "end_date": "2026-12-11",
-        "observed_days": 7,
-        "start_date": "2026-12-05"
+        "complete": false,
+        "count": 4666,
+        "end_date": "2026-12-12",
+        "observed_days": 6,
+        "start_date": "2026-12-06"
       },
       "previous_7_complete_days": {
         "complete": true,
-        "count": 7345,
-        "end_date": "2026-12-04",
+        "count": 6846,
+        "end_date": "2026-12-05",
         "observed_days": 7,
-        "start_date": "2026-11-28"
+        "start_date": "2026-11-29"
       }
     },
     "views": {
-      "growth_vs_previous_7_days_percent": -49.22,
+      "growth_vs_previous_7_days_percent": null,
       "last_30_complete_days": {
-        "complete": true,
-        "count": 1794,
-        "end_date": "2026-12-11",
-        "observed_days": 30,
-        "start_date": "2026-11-12"
+        "complete": false,
+        "count": 1703,
+        "end_date": "2026-12-12",
+        "observed_days": 29,
+        "start_date": "2026-11-13"
       },
       "last_7_complete_days": {
-        "complete": true,
-        "count": 261,
-        "end_date": "2026-12-11",
-        "observed_days": 7,
-        "start_date": "2026-12-05"
+        "complete": false,
+        "count": 229,
+        "end_date": "2026-12-12",
+        "observed_days": 6,
+        "start_date": "2026-12-06"
       },
       "previous_7_complete_days": {
         "complete": true,
-        "count": 514,
-        "end_date": "2026-12-04",
+        "count": 486,
+        "end_date": "2026-12-05",
         "observed_days": 7,
-        "start_date": "2026-11-28"
+        "start_date": "2026-11-29"
       }
     }
   }
