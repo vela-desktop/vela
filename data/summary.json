@@ -1,46 +1,52 @@
 {
-  "generated_at": "2026-12-13T17:39:17+00:00",
+  "generated_at": "2026-12-14T19:11:58+00:00",
   "popular_paths": [
     {
-      "count": 371,
+      "count": 361,
       "path": "/vela-desktop/vela",
       "title": "Overview",
-      "uniques": 184
+      "uniques": 183
     },
     {
-      "count": 51,
-      "path": "/vela-desktop/vela/pulls",
-      "title": "/pulls",
-      "uniques": 12
-    },
-    {
-      "count": 41,
+      "count": 46,
       "path": "/vela-desktop/vela/issues",
       "title": "/issues",
-      "uniques": 12
+      "uniques": 15
     },
     {
-      "count": 23,
+      "count": 43,
+      "path": "/vela-desktop/vela/pulls",
+      "title": "/pulls",
+      "uniques": 11
+    },
+    {
+      "count": 24,
       "path": "/vela-desktop/vela/commits/main",
       "title": "/commits/main",
-      "uniques": 10
+      "uniques": 11
     },
     {
-      "count": 21,
+      "count": 20,
       "path": "/vela-desktop/vela/blob/main/docs/screenshots/files.webp",
       "title": "/blob/main/docs/screenshots/files.webp",
-      "uniques": 20
+      "uniques": 19
     },
     {
-      "count": 13,
+      "count": 14,
       "path": "/vela-desktop/vela/releases/tag/v0.2.0",
       "title": "/releases/tag/v0.2.0",
-      "uniques": 9
+      "uniques": 10
     },
     {
       "count": 11,
       "path": "/vela-desktop/vela/graphs/contributors",
       "title": "/graphs/contributors",
+      "uniques": 7
+    },
+    {
+      "count": 11,
+      "path": "/vela-desktop/vela/issues/357",
+      "title": "/issues/357",
       "uniques": 7
     },
     {
@@ -50,16 +56,10 @@
       "uniques": 8
     },
     {
-      "count": 8,
+      "count": 9,
       "path": "/vela-desktop/vela/commits",
       "title": "/commits",
-      "uniques": 4
-    },
-    {
-      "count": 7,
-      "path": "/vela-desktop/vela/issues/357",
-      "title": "/issues/357",
-      "uniques": 4
+      "uniques": 5
     }
   ],
   "releases": {
@@ -186,7 +186,7 @@
       {
         "assets": [
           {
-            "downloads": 48,
+            "downloads": 49,
             "id": "815210656",
             "name": "SHA256SUMS"
           },
@@ -196,7 +196,7 @@
             "name": "SHA256SUMS-fedora"
           },
           {
-            "downloads": 7,
+            "downloads": 8,
             "id": "815210680",
             "name": "SHA256SUMS-fedora-45"
           },
@@ -206,7 +206,7 @@
             "name": "SHA256SUMS-ubuntu"
           },
           {
-            "downloads": 54,
+            "downloads": 55,
             "id": "815210659",
             "name": "vela-0.2.0-1-x86_64.pkg.tar.zst"
           },
@@ -216,7 +216,7 @@
             "name": "vela-0.2.0-1.fc44.x86_64.rpm"
           },
           {
-            "downloads": 10,
+            "downloads": 11,
             "id": "815210663",
             "name": "vela-0.2.0-1.fc45.x86_64.rpm"
           },
@@ -226,48 +226,48 @@
             "name": "vela_0.2.0_amd64.deb"
           }
         ],
-        "downloads_current_assets": 145,
+        "downloads_current_assets": 149,
         "tag": "v0.2.0"
       }
     ],
-    "downloads_current_assets": 470,
-    "downloads_observed_maxima": 649,
-    "downloads_since_previous_daily_snapshot": 5,
-    "previous_snapshot_date": "2026-12-12",
+    "downloads_current_assets": 474,
+    "downloads_observed_maxima": 653,
+    "downloads_since_previous_daily_snapshot": 4,
+    "previous_snapshot_date": "2026-12-13",
     "release_count": 4
   },
   "repository": "vela-desktop/vela",
   "schema_version": 1,
   "sources": {
     "releases": {
-      "last_collected_at": "2026-12-13T17:39:17+00:00",
+      "last_collected_at": "2026-12-14T19:11:58+00:00",
       "status": "ok"
     },
     "traffic": {
-      "last_collected_at": "2026-12-13T17:39:17+00:00",
+      "last_collected_at": "2026-12-14T19:11:58+00:00",
       "status": "ok"
     }
   },
   "top_referrers": [
     {
-      "count": 44,
+      "count": 43,
       "referrer": "velade.org",
-      "uniques": 29
+      "uniques": 27
     },
     {
-      "count": 42,
+      "count": 37,
       "referrer": "github.com",
       "uniques": 19
     },
     {
-      "count": 34,
+      "count": 35,
       "referrer": "reddit.com",
-      "uniques": 28
+      "uniques": 29
     },
     {
-      "count": 33,
+      "count": 31,
       "referrer": "Google",
-      "uniques": 30
+      "uniques": 29
     },
     {
       "count": 17,
@@ -275,78 +275,78 @@
       "uniques": 14
     },
     {
-      "count": 10,
+      "count": 11,
       "referrer": "DuckDuckGo",
-      "uniques": 3
+      "uniques": 4
     },
     {
-      "count": 7,
+      "count": 9,
       "referrer": "search.brave.com",
-      "uniques": 6
-    },
-    {
-      "count": 5,
-      "referrer": "yandex.ru",
       "uniques": 5
     },
     {
       "count": 3,
-      "referrer": "news.ycombinator.com",
+      "referrer": "Bing",
+      "uniques": 3
+    },
+    {
+      "count": 3,
+      "referrer": "youtube.com",
       "uniques": 3
     },
     {
       "count": 2,
-      "referrer": "Bing",
+      "referrer": "chatgpt.com",
       "uniques": 2
     }
   ],
   "traffic": {
     "clones": {
-      "growth_vs_previous_7_days_percent": null,
+      "growth_vs_previous_7_days_percent": 1.81,
       "last_30_complete_days": {
-        "complete": false,
-        "count": 30284,
-        "end_date": "2026-12-12",
-        "observed_days": 29,
-        "start_date": "2026-11-13"
+        "complete": true,
+        "count": 31736,
+        "end_date": "2026-12-13",
+        "observed_days": 30,
+        "start_date": "2026-11-14"
       },
       "last_7_complete_days": {
-        "complete": false,
-        "count": 4666,
-        "end_date": "2026-12-12",
-        "observed_days": 6,
-        "start_date": "2026-12-06"
+        "complete": true,
+        "count": 6135,
+        "end_date": "2026-12-13",
+        "observed_days": 7,
+        "start_date": "2026-12-07"
       },
       "previous_7_complete_days": {
         "complete": true,
-        "count": 6846,
-        "end_date": "2026-12-05",
+        "count": 6026,
+        "end_date": "2026-12-06",
         "observed_days": 7,
-        "start_date": "2026-11-29"
+        "start_date": "2026-11-30"
       }
     },
     "views": {
-      "growth_vs_previous_7_days_percent": null,
+      "growth_vs_previous_7_days_percent": -35.24,
       "last_30_complete_days": {
-        "complete": false,
-        "count": 1703,
-        "end_date": "2026-12-12",
-        "observed_days": 29,
-        "start_date": "2026-11-13"
+        "complete": true,
+        "count": 1714,
+        "end_date": "2026-12-13",
+        "observed_days": 30,
+        "start_date": "2026-11-14"
       },
       "last_7_complete_days": {
-        "complete": false,
-        "count": 229,
-        "end_date": "2026-12-12",
-        "observed_days": 6,
-        "start_date": "2026-12-06"
+        "complete": true,
+        "count": 294,
+        "end_date": "2026-12-13",
+        "observed_days": 7,
+        "start_date": "2026-12-07"
       },
       "previous_7_complete_days": {
         "complete": true,
-        "count": 486,
-        "end_date": "2026-12-05",
+        "count": 454,
+        "end_date": "2026-12-06",
         "observed_days": 7,
-        "start_date": "2026-11-29"
+        "start_date": "2026-11-30"
       }
     }
   }

@@ -1,47 +1,53 @@
 {
-  "collected_at": "2026-12-13T17:39:17+00:00",
+  "collected_at": "2026-12-14T19:11:58+00:00",
   "coverage": "top_10_only",
   "items": [
     {
-      "count": 371,
+      "count": 361,
       "path": "/vela-desktop/vela",
       "title": "Overview",
-      "uniques": 184
+      "uniques": 183
     },
     {
-      "count": 51,
-      "path": "/vela-desktop/vela/pulls",
-      "title": "/pulls",
-      "uniques": 12
-    },
-    {
-      "count": 41,
+      "count": 46,
       "path": "/vela-desktop/vela/issues",
       "title": "/issues",
-      "uniques": 12
+      "uniques": 15
     },
     {
-      "count": 23,
+      "count": 43,
+      "path": "/vela-desktop/vela/pulls",
+      "title": "/pulls",
+      "uniques": 11
+    },
+    {
+      "count": 24,
       "path": "/vela-desktop/vela/commits/main",
       "title": "/commits/main",
-      "uniques": 10
+      "uniques": 11
     },
     {
-      "count": 21,
+      "count": 20,
       "path": "/vela-desktop/vela/blob/main/docs/screenshots/files.webp",
       "title": "/blob/main/docs/screenshots/files.webp",
-      "uniques": 20
+      "uniques": 19
     },
     {
-      "count": 13,
+      "count": 14,
       "path": "/vela-desktop/vela/releases/tag/v0.2.0",
       "title": "/releases/tag/v0.2.0",
-      "uniques": 9
+      "uniques": 10
     },
     {
       "count": 11,
       "path": "/vela-desktop/vela/graphs/contributors",
       "title": "/graphs/contributors",
+      "uniques": 7
+    },
+    {
+      "count": 11,
+      "path": "/vela-desktop/vela/issues/357",
+      "title": "/issues/357",
       "uniques": 7
     },
     {
@@ -51,16 +57,10 @@
       "uniques": 8
     },
     {
-      "count": 8,
+      "count": 9,
       "path": "/vela-desktop/vela/commits",
       "title": "/commits",
-      "uniques": 4
-    },
-    {
-      "count": 7,
-      "path": "/vela-desktop/vela/issues/357",
-      "title": "/issues/357",
-      "uniques": 4
+      "uniques": 5
     }
   ],
   "schema_version": 1,
