@@ -20,7 +20,7 @@ cmake --build build
 ctest --test-dir build --output-on-failure
 ```
 
-Before pushing, run the static checks: formatting, ShellCheck, Ruff, documentation links and whitespace. They run in the same container image as CI and need only podman or docker ([static checks](docs/static-checks.md)).
+Stage new files with `git add` so Git-based checks include them. Before pushing, run the static checks: formatting, ShellCheck, Ruff, documentation links and whitespace. They run in the same container image as CI and need only podman or docker ([static checks](docs/static-checks.md)).
 
 ```sh
 git fetch origin main
@@ -31,7 +31,7 @@ C and C++ follow `.clang-format` (C directories write `type *name`, C++ `Type& n
 
 ```sh
 git fetch origin main
-uv run --no-project --with clang-format==18.1.3 bash scripts/format-changed.sh origin/main
+VELA_FORMAT_FROM_PATH=1 uv run --no-project --with clang-format==18.1.3 bash scripts/format-changed.sh origin/main
 ```
 
 With clang-format-18 and git-clang-format-18 installed, `bash scripts/format-changed.sh origin/main` uses them directly.

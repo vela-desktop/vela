@@ -1,6 +1,6 @@
 # Static checks
 
-The formatting and lint checks run as *lanes*, one script each, in a container image that the repository defines. CI and a local run use the same script, image and command, so a check that passes locally passes in CI, and a lane added once runs in both.
+The formatting and lint checks run as *lanes*, one script each, in a container image that the repository defines. CI and local runs share the same scripts and image. Local checks see the working tree, including unstaged edits to tracked files. **Stage new files with `git add` before running the checks.** Git-based lanes skip untracked files. CI checks the committed changes merged into the target branch.
 
 ```sh
 git fetch origin main
@@ -29,17 +29,18 @@ To add a check, add an executable script to `scripts/ci/static` and, if it needs
 ## How a run works
 
 - **Base.** A lane checks the working tree against the merge base of `HEAD` and `--base` (default `origin/main`). In CI, `HEAD` is the pull request merged into its base and the base is `HEAD^1`. For a push to an existing branch, the reference is the branch tip before the entire push. For a new branch or a manual run it is the first parent of the latest commit.
-- **Isolation.** The checkout's files are mounted read-only and the container has no network, so a lane reports problems and never changes a file. Both engines mount Git metadata read-only, including the common directory of linked worktrees. The formatting lane copies the index into a temporary Git directory and reads existing objects through Git alternates. This keeps new objects and temporary indexes inside the container without copying the repository history. The lanes never run as root: they run as the owner of the checkout, through `--userns=keep-id` with podman and `--user` with docker, and the image's default user is unprivileged.
+- **Isolation.** The checkout's files are mounted read-only and the container has no network, so a lane reports problems and never changes a file. Both engines mount Git metadata read-only, including the common directory of linked worktrees. The formatting lane copies the index into a temporary Git directory and reads existing objects through Git alternates. This keeps new objects and temporary indexes inside the container without copying the repository history. Podman uses `--userns=keep-id` and rootful Docker uses the caller's UID and GID. Rootless Docker uses container UID 0, which maps to the unprivileged daemon owner on the host. The runner drops all capabilities and prevents privilege escalation in that case.
+- **SELinux.** If the host policy denies access to a private checkout, run `VELA_CI_DISABLE_LABEL=1 bash scripts/ci-local.sh` only for trusted code. This disables SELinux label separation for those lane containers without changing host file labels. Read-only mounts and network isolation still apply.
 - **Output.** Locally a failed lane prints its first 40 lines (`--lines N`) and the path of its full log, which is kept in the worktree's git directory (`vela-ci/<lane>.log`). In GitHub Actions every lane prints its whole log in a group, and the job summary lists each lane's result. The exit status is non-zero when any lane fails.
 - **Engine.** podman when installed, otherwise docker; `VELA_CI_ENGINE` chooses. CI uses docker.
 
 ## The image
 
-[`.github/images/static`](../.github/images/static/Dockerfile) is `python:3.13-slim-trixie`, pinned by digest, with git from Debian and every tool from PyPI at the versions and hashes of `requirements.txt`:
+[`.github/images/static`](../.github/images/static/Dockerfile) is `python:3.13-slim-trixie`, pinned by digest, with git from Debian and Python wheels from PyPI at the versions and hashes of `requirements.txt`:
 
 - `clang-format==18.1.3`, the clang-format-18 of Ubuntu 24.04 that CI used before;
 - `ruff==0.17.5`, which must match `required-version` in `ruff.toml`;
-- `shellcheck-py==0.11.0.1`, ShellCheck 0.11.0, as on `ubuntu-latest`.
+- `shellcheck-py==0.11.0.1`, ShellCheck 0.11.0. On Linux arm64 the Dockerfile downloads the upstream release instead and verifies its SHA-256 before extraction. Update both pins together.
 
 The image tag is a hash of the files in that directory, committed or not, so editing them builds a new image on the next run. Each CI run builds the image itself; nothing is published. To change a tool, edit `requirements.in` and regenerate `requirements.txt` with the command in its header.
 

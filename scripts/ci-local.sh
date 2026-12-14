@@ -102,7 +102,17 @@ common=$(git rev-parse --path-format=absolute --git-common-dir)
 if [[ $(basename "$engine") == podman ]]; then
     user=(--userns=keep-id)
 else
-    user=(--user "$(id -u):$(id -g)")
+    security=$("$engine" info --format '{{range .SecurityOptions}}{{println .}}{{end}}')
+    if grep -qx 'name=rootless' <<< "$security"; then
+        # Only container UID 0 maps to the unprivileged daemon owner.
+        user=(--user 0:0 --cap-drop=ALL --security-opt=no-new-privileges)
+    else
+        user=(--user "$(id -u):$(id -g)")
+    fi
+fi
+# Opt in per invocation on SELinux hosts. Never relabel a user's checkout.
+if [[ ${VELA_CI_DISABLE_LABEL:-} == 1 ]]; then
+    user+=(--security-opt=label=disable)
 fi
 mounts=(-v "$root:$root:ro" -v "$common:$common:ro")
 
