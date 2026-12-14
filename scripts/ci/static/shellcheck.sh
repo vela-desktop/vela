@@ -10,6 +10,10 @@ set -euo pipefail
 shellcheck --version | sed -n 2p
 # Match the interpreter after an optional env or env -S prefix.
 shell_shebang='^#![[:blank:]]*/([^[:blank:]]*/)?(env[[:blank:]]+(-S[[:blank:]]+)?)?(bash|dash|sh)([[:blank:]]|$)'
+# Check Git's exit status before consuming its NUL-delimited output.
+files=$(mktemp)
+trap 'rm -f "$files"' EXIT
+git ls-files -z > "$files"
 scripts=()
 status=0
 while IFS= read -r -d '' file; do
@@ -21,7 +25,7 @@ while IFS= read -r -d '' file; do
         bash) bash -n -- "$file" || status=1 ;;
         dash|sh) sh -n -- "$file" || status=1 ;;
     esac
-done < <(git ls-files -z)
+done < "$files"
 printf 'Checking %d scripts with ShellCheck\n' "${#scripts[@]}"
 if ((${#scripts[@]})); then
     shellcheck -S warning -x -- "${scripts[@]}" || status=1

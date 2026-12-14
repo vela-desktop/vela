@@ -96,22 +96,15 @@ if ! "$engine" image inspect "$image" >/dev/null 2>&1; then
     fi
 fi
 
-# The files are read-only. git clang-format writes a temporary index into
-# the repository, so podman mounts the repository as an overlay whose writes
-# are discarded, and docker, which has no such mount, mounts it writable. A
-# linked worktree keeps its repository outside the checkout: both are
-# mounted at their own paths so that git finds the objects and the base.
-# The lanes run as the checkout's owner, never as root: podman maps the
-# caller to the same id with keep-id, docker gets the id explicitly.
+# A linked worktree needs the common Git directory at its original path.
+# The formatter writes its temporary index and objects inside the container.
 common=$(git rev-parse --path-format=absolute --git-common-dir)
 if [[ $(basename "$engine") == podman ]]; then
-    git_mode=O
     user=(--userns=keep-id)
 else
-    git_mode=rw
     user=(--user "$(id -u):$(id -g)")
 fi
-mounts=(-v "$root:$root:ro" -v "$common:$common:$git_mode")
+mounts=(-v "$root:$root:ro" -v "$common:$common:ro")
 
 failed=()
 summary=()

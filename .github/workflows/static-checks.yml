@@ -30,8 +30,15 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          fetch-depth: 2
+          fetch-depth: ${{ github.event_name == 'push' && '0' || '2' }}
       - name: Run the static lanes
-        # For a pull request HEAD is the PR merged into its base and HEAD^1
-        # the base; for a push HEAD^1 is the commit before it.
-        run: bash scripts/ci-local.sh --base 'HEAD^1'
+        env:
+          BEFORE: ${{ github.event_name == 'push' && github.event.before || '' }}
+        run: |
+          # PR merge commits have the target as their first parent. A new
+          # branch has no previous tip, so check only its latest commit.
+          base='HEAD^1'
+          if [[ -n "$BEFORE" && ! "$BEFORE" =~ ^0+$ ]]; then
+            base=$BEFORE
+          fi
+          bash scripts/ci-local.sh --base "$base"

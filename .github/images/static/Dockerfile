@@ -27,5 +27,5 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     HOME=/tmp
 
 # Never root. scripts/ci-local.sh runs the lanes as the owner of the
-# checkout instead, so that git can write its temporary index.
+# checkout instead, so that git can read private checkout files.
 USER 65532:65532
