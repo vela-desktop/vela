@@ -682,19 +682,19 @@
     <name>Network</name>
     <message>
         <source>Password required or incorrect. Enter the Wi-Fi password again.</source>
-        <translation type="unfinished"></translation>
+        <translation>Se requiere contraseña o es incorrecta. Vuelve a introducir la contraseña de la red Wi-Fi.</translation>
     </message>
     <message>
         <source>Connection timed out. Please try again.</source>
-        <translation type="unfinished"></translation>
+        <translation>Se agotó el tiempo de conexión. Por favor, inténtalo de nuevo.</translation>
     </message>
     <message>
         <source>Couldn&apos;t reconnect. Re-enter the Wi-Fi password or try again.</source>
-        <translation type="unfinished"></translation>
+        <translation>No se pudo volver a conectar. Vuelve a introducir la contraseña del Wi-Fi o inténtalo de nuevo.</translation>
     </message>
     <message>
         <source>Couldn&apos;t connect to this network. Please try again.</source>
-        <translation type="unfinished"></translation>
+        <translation>No se pudo conectar a esta red. Inténtalo de nuevo.</translation>
     </message>
 </context>
 <context>
@@ -1151,307 +1151,307 @@
     <name>SettingsCatalog</name>
     <message>
         <source>Home</source>
-        <translation type="unfinished"></translation>
+        <translation>Inicio</translation>
     </message>
     <message>
         <source>System</source>
-        <translation type="unfinished"></translation>
+        <translation>Sistema</translation>
     </message>
     <message>
         <source>Display</source>
-        <translation type="unfinished"></translation>
+        <translation>Pantalla</translation>
     </message>
     <message>
         <source>Sound</source>
-        <translation type="unfinished"></translation>
+        <translation>Sonido</translation>
     </message>
     <message>
         <source>Properties</source>
-        <translation type="unfinished"></translation>
+        <translation>Propiedades</translation>
     </message>
     <message>
         <source>Volume mixer</source>
-        <translation type="unfinished"></translation>
+        <translation>Mezclador de volumen</translation>
     </message>
     <message>
         <source>Notifications</source>
-        <translation type="unfinished"></translation>
+        <translation>Notificaciones</translation>
     </message>
     <message>
         <source>Power</source>
-        <translation type="unfinished"></translation>
+        <translation>Energía</translation>
     </message>
     <message>
         <source>About</source>
-        <translation type="unfinished"></translation>
+        <translation>Acerca de</translation>
     </message>
     <message>
         <source>Updates</source>
-        <translation type="unfinished"></translation>
+        <translation>Actualizaciones</translation>
     </message>
     <message>
         <source>Bluetooth &amp; devices</source>
-        <translation type="unfinished"></translation>
+        <translation>Bluetooth y dispositivos</translation>
     </message>
     <message>
         <source>Network &amp; internet</source>
-        <translation type="unfinished"></translation>
+        <translation>Red e Internet</translation>
     </message>
     <message>
         <source>Personalization</source>
-        <translation type="unfinished"></translation>
+        <translation>Personalización</translation>
     </message>
     <message>
         <source>Background</source>
-        <translation type="unfinished"></translation>
+        <translation>Fondo</translation>
     </message>
     <message>
         <source>Colors</source>
-        <translation type="unfinished"></translation>
+        <translation>Colores</translation>
     </message>
     <message>
         <source>Themes</source>
-        <translation type="unfinished"></translation>
+        <translation>Temas</translation>
     </message>
     <message>
         <source>Taskbar</source>
-        <translation type="unfinished"></translation>
+        <translation>Barra de tareas</translation>
     </message>
     <message>
         <source>Start</source>
-        <translation type="unfinished"></translation>
+        <translation>Inicio</translation>
     </message>
     <message>
         <source>Context menu</source>
-        <translation type="unfinished"></translation>
+        <translation>Menú contextual</translation>
     </message>
     <message>
         <source>Apps</source>
-        <translation type="unfinished"></translation>
+        <translation>Aplicaciones</translation>
     </message>
     <message>
         <source>Installed apps</source>
-        <translation type="unfinished"></translation>
+        <translation>Aplicaciones instaladas</translation>
     </message>
     <message>
         <source>Default apps</source>
-        <translation type="unfinished"></translation>
+        <translation>Aplicaciones predeterminadas</translation>
     </message>
     <message>
         <source>Time &amp; language</source>
-        <translation type="unfinished"></translation>
+        <translation>Hora e idioma</translation>
     </message>
     <message>
         <source>Date &amp; time</source>
-        <translation type="unfinished"></translation>
+        <translation>Fecha y hora</translation>
     </message>
     <message>
         <source>Keyboard</source>
-        <translation type="unfinished"></translation>
+        <translation>Teclado</translation>
     </message>
     <message>
         <source>Layouts</source>
-        <translation type="unfinished"></translation>
+        <translation>Distribuciones</translation>
     </message>
     <message>
         <source>Typing</source>
-        <translation type="unfinished"></translation>
+        <translation>Escribiendo</translation>
     </message>
     <message>
         <source>Custom shortcuts</source>
-        <translation type="unfinished"></translation>
+        <translation>Atajos personalizados</translation>
     </message>
     <message>
         <source>Mouse</source>
-        <translation type="unfinished"></translation>
+        <translation>Ratón</translation>
     </message>
     <message>
         <source>Touchpad</source>
-        <translation type="unfinished"></translation>
+        <translation>Panel táctil</translation>
     </message>
     <message>
         <source>Clipboard</source>
-        <translation type="unfinished"></translation>
+        <translation>Portapapeles</translation>
     </message>
     <message>
         <source>Night light</source>
-        <translation type="unfinished"></translation>
+        <translation>Luz nocturna</translation>
     </message>
     <message>
         <source>Accessibility</source>
-        <translation type="unfinished"></translation>
+        <translation>Accesibilidad</translation>
     </message>
     <message>
         <source>system computer pc device</source>
-        <translation type="unfinished"></translation>
+        <translation>sistema ordenador PC dispositivo</translation>
     </message>
     <message>
         <source>resolution scale refresh rate hz orientation monitor multiple displays arrangement</source>
-        <translation type="unfinished"></translation>
+        <translation>resolución escala frecuencia de actualización hz orientación monitor múltiples pantallas disposición</translation>
     </message>
     <message>
         <source>Change the screen resolution</source>
-        <translation type="unfinished"></translation>
+        <translation>Cambiar la resolución de pantalla</translation>
     </message>
     <message>
         <source>resolution</source>
-        <translation type="unfinished"></translation>
+        <translation>resolución</translation>
     </message>
     <message>
         <source>Change the scale</source>
-        <translation type="unfinished"></translation>
+        <translation>Cambiar la escala</translation>
     </message>
     <message>
         <source>scale size text dpi zoom</source>
-        <translation type="unfinished"></translation>
+        <translation>escala tamaño texto dpi zúm</translation>
     </message>
     <message>
         <source>Refresh rate</source>
-        <translation type="unfinished"></translation>
+        <translation>Frecuencia de actualización</translation>
     </message>
     <message>
         <source>hz refresh rate frequency</source>
-        <translation type="unfinished"></translation>
+        <translation>hz frecuencia de actualización</translation>
     </message>
     <message>
         <source>Change the brightness</source>
-        <translation type="unfinished"></translation>
+        <translation>Cambiar el brillo</translation>
     </message>
     <message>
         <source>brightness backlight dim bright monitor ddc</source>
-        <translation type="unfinished"></translation>
+        <translation>brillo retroiluminación atenuar brillante monitor ddc</translation>
     </message>
     <message>
         <source>volume speakers headphones microphone output input sound</source>
-        <translation type="unfinished"></translation>
+        <translation>volumen altavoces auriculares micrófono sonido de entrada salida</translation>
     </message>
     <message>
         <source>Choose your output device</source>
-        <translation type="unfinished"></translation>
+        <translation>Elige tu dispositivo de salida</translation>
     </message>
     <message>
         <source>output speakers headphones</source>
-        <translation type="unfinished"></translation>
+        <translation>altavoces de salida auriculares</translation>
     </message>
     <message>
         <source>Microphone</source>
-        <translation type="unfinished"></translation>
+        <translation>Micrófono</translation>
     </message>
     <message>
         <source>input recording level test</source>
-        <translation type="unfinished"></translation>
+        <translation>entrada grabación prueba nivel</translation>
     </message>
     <message>
         <source>app volume apps sound output input per app mixer reset</source>
-        <translation type="unfinished"></translation>
+        <translation>aplicación volumen aplicaciones sonido salida entrada por aplicación mezclador restablecer</translation>
     </message>
     <message>
         <source>Sample rate</source>
-        <translation type="unfinished"></translation>
+        <translation>Frecuencia de muestreo</translation>
     </message>
     <message>
         <source>sample rate hz khz format bit depth quality resampling bit-perfect</source>
-        <translation type="unfinished"></translation>
+        <translation>frecuencia muestreo hz khz formato bit profundidad remuestreo bit-perfect</translation>
     </message>
     <message>
         <source>Restart audio</source>
-        <translation type="unfinished"></translation>
+        <translation>Reiniciar audio</translation>
     </message>
     <message>
         <source>restart audio sound stuck pipewire wireplumber reset</source>
-        <translation type="unfinished"></translation>
+        <translation>reiniciar audio sonido atascado pipewire wireplumber restablecer</translation>
     </message>
     <message>
         <source>do not disturb alerts</source>
-        <translation type="unfinished"></translation>
+        <translation>alertas de no molestar</translation>
     </message>
     <message>
         <source>Do not disturb</source>
-        <translation type="unfinished"></translation>
+        <translation>No molestar</translation>
     </message>
     <message>
         <source>silent notifications</source>
-        <translation type="unfinished"></translation>
+        <translation>notificaciones silenciosas</translation>
     </message>
     <message>
         <source>Do not disturb while my screen is shared</source>
-        <translation type="unfinished"></translation>
+        <translation>No molestar mientras mi pantalla esté compartida</translation>
     </message>
     <message>
         <source>screen sharing share record recording presentation call meeting notifications silent do not disturb automatic</source>
-        <translation type="unfinished"></translation>
+        <translation>compartir pantalla compartir grabar grabando presentación llamada reunión notificaciones silenciosas no molestar automático</translation>
     </message>
     <message>
         <source>Show the number of notifications</source>
-        <translation type="unfinished"></translation>
+        <translation>Mostrar el número de notificaciones</translation>
     </message>
     <message>
         <source>notifications count number badge unread taskbar clock</source>
-        <translation type="unfinished"></translation>
+        <translation>notificaciones recuento número insignia sin leer barra de tareas reloj</translation>
     </message>
     <message>
         <source>screen off sleep idle battery energy saver lock</source>
-        <translation type="unfinished"></translation>
+        <translation>pantalla apagada suspensión inactivo batería ahorro de energía bloqueo</translation>
     </message>
     <message>
         <source>Turn off the screen after</source>
-        <translation type="unfinished"></translation>
+        <translation>Apagar la pantalla después de</translation>
     </message>
     <message>
         <source>idle timeout</source>
-        <translation type="unfinished"></translation>
+        <translation>tiempo de inactividad</translation>
     </message>
     <message>
         <source>Power mode</source>
-        <translation type="unfinished"></translation>
+        <translation>Modo ahorro de energía</translation>
     </message>
     <message>
         <source>profile performance balanced</source>
-        <translation type="unfinished"></translation>
+        <translation>perfil de rendimiento equilibrado</translation>
     </message>
     <message>
         <source>specifications processor ram memory pc name rename version kernel graphics card</source>
-        <translation type="unfinished"></translation>
+        <translation>especificaciones procesador memoria ram nombre del pc cambiar nombre versión kernel tarjeta gráfica</translation>
     </message>
     <message>
         <source>Rename this PC</source>
-        <translation type="unfinished"></translation>
+        <translation>Cambiar el nombre de este equipo</translation>
     </message>
     <message>
         <source>device name hostname</source>
-        <translation type="unfinished"></translation>
+        <translation>nombre del dispositivo nombre de host</translation>
     </message>
     <message>
         <source>Report a problem</source>
-        <translation type="unfinished"></translation>
+        <translation>Informar de un problema</translation>
     </message>
     <message>
         <source>bug crash freeze report problem diagnostic issue support help logs</source>
-        <translation type="unfinished"></translation>
+        <translation>error cierre inesperado congelación reportar problema diagnóstico problema soporte ayuda registros</translation>
     </message>
     <message>
         <source>update upgrade new version install check release channel beta experimental</source>
-        <translation type="unfinished"></translation>
+        <translation>actualización actualizar nueva versión instalar comprobar canal lanzamiento beta experimental</translation>
     </message>
     <message>
         <source>Check for updates</source>
-        <translation type="unfinished"></translation>
+        <translation>Buscar actualizaciones</translation>
     </message>
     <message>
         <source>update check new version</source>
-        <translation type="unfinished"></translation>
+        <translation>actualización comprobar nueva versión</translation>
     </message>
     <message>
         <source>Update channel</source>
-        <translation type="unfinished"></translation>
+        <translation>Canal de actualización</translation>
     </message>
     <message>
         <source>beta experimental channel branch commit development</source>
-        <translation type="unfinished"></translation>
+        <translation>beta experimental canal rama commit desarrollo</translation>
     </message>
     <message>
         <source>Bluetooth</source>
-        <translation type="unfinished"></translation>
+        <translation>Bluetooth</translation>
     </message>
     <message>
         <source>devices headphones mouse keyboard pair add</source>
@@ -1459,7 +1459,7 @@
     </message>
     <message>
         <source>Add device</source>
-        <translation type="unfinished"></translation>
+        <translation>Añadir dispositivo</translation>
     </message>
     <message>
         <source>pair bluetooth new</source>
@@ -1467,363 +1467,363 @@
     </message>
     <message>
         <source>wifi wi-fi ethernet cable ip dns connection</source>
-        <translation type="unfinished"></translation>
+        <translation>wifi wi-fi ethernet cable ip dns conexión</translation>
     </message>
     <message>
         <source>Wi-Fi</source>
-        <translation type="unfinished"></translation>
+        <translation>Wi-Fi</translation>
     </message>
     <message>
         <source>wireless network password</source>
-        <translation type="unfinished"></translation>
+        <translation>inalámbrica red contraseña</translation>
     </message>
     <message>
         <source>theme appearance</source>
-        <translation type="unfinished"></translation>
+        <translation>tema apariencia</translation>
     </message>
     <message>
         <source>picture desktop photo wallpaper</source>
-        <translation type="unfinished"></translation>
+        <translation>imagen escritorio foto fondo de pantalla</translation>
     </message>
     <message>
         <source>Show desktop icons</source>
-        <translation type="unfinished"></translation>
+        <translation>Mostrar iconos de escritorio</translation>
     </message>
     <message>
         <source>desktop icons files folders show hide</source>
-        <translation type="unfinished"></translation>
+        <translation>escritorio iconos archivos carpetas mostrar ocultar</translation>
     </message>
     <message>
         <source>accent color theme dark light mode</source>
-        <translation type="unfinished"></translation>
+        <translation>énfasis color tema oscuro claro modo</translation>
     </message>
     <message>
         <source>Custom color</source>
-        <translation type="unfinished"></translation>
+        <translation>Color personalizado</translation>
     </message>
     <message>
         <source>accent custom color picker hex code rgb</source>
-        <translation type="unfinished"></translation>
+        <translation>énfasis personalizado color selector hex código rgb</translation>
     </message>
     <message>
         <source>Choose your mode</source>
-        <translation type="unfinished"></translation>
+        <translation>Elige tu modo</translation>
     </message>
     <message>
         <source>dark light theme apps mode</source>
-        <translation type="unfinished"></translation>
+        <translation>oscuro claro tema aplicaciones modo</translation>
     </message>
     <message>
         <source>theme palette colors corners radius rounded reset system font fonts cursor pointer size icon icons</source>
-        <translation type="unfinished"></translation>
+        <translation>tema paleta colores bordes radio redondeado restablecer sistema fuente fuentes cursor puntero tamaño icono iconos</translation>
     </message>
     <message>
         <source>taskbar alignment left center end task</source>
-        <translation type="unfinished"></translation>
+        <translation>barra de tareas alineación izquierda centrada terminar tarea</translation>
     </message>
     <message>
         <source>Show seconds</source>
-        <translation type="unfinished"></translation>
+        <translation>Mostrar segundos</translation>
     </message>
     <message>
         <source>taskbar clock seconds time</source>
-        <translation type="unfinished"></translation>
+        <translation>barra de tareas reloj segundos hora</translation>
     </message>
     <message>
         <source>Show the date</source>
-        <translation type="unfinished"></translation>
+        <translation>Mostrar la fecha</translation>
     </message>
     <message>
         <source>taskbar clock date day show hide</source>
-        <translation type="unfinished"></translation>
+        <translation>barra de tareas reloj fecha día mostrar ocultar</translation>
     </message>
     <message>
         <source>Taskbar style</source>
-        <translation type="unfinished"></translation>
+        <translation>Estilo de la barra de tareas</translation>
     </message>
     <message>
         <source>taskbar style look pill floating dock</source>
-        <translation type="unfinished"></translation>
+        <translation>barra de tareas estilo visual píldora flotando dock</translation>
     </message>
     <message>
         <source>Quick settings style</source>
-        <translation type="unfinished"></translation>
+        <translation>Estilo de ajustes rápidos</translation>
     </message>
     <message>
         <source>quick settings notification center style look</source>
-        <translation type="unfinished"></translation>
+        <translation>rápidas ajustes notificación centro estilo visual</translation>
     </message>
     <message>
         <source>Start menu style</source>
-        <translation type="unfinished"></translation>
+        <translation>Estilo del menú Inicio</translation>
     </message>
     <message>
         <source>start menu style look size corners</source>
-        <translation type="unfinished"></translation>
+        <translation>estilo menú inicio visual tamaño bordes</translation>
     </message>
     <message>
         <source>Start button icon</source>
-        <translation type="unfinished"></translation>
+        <translation>Icono del botón de inicio</translation>
     </message>
     <message>
         <source>start button icon logo distribution picture image sail</source>
-        <translation type="unfinished"></translation>
+        <translation>botón inicio icono logo distribución imagen foto vela</translation>
     </message>
     <message>
         <source>Show pinned apps</source>
-        <translation type="unfinished"></translation>
+        <translation>Mostrar aplicaciones fijadas</translation>
     </message>
     <message>
         <source>start menu pinned apps pins show hide</source>
-        <translation type="unfinished"></translation>
+        <translation>menú inicio fijadas aplicaciones fijas mostrar ocultar</translation>
     </message>
     <message>
         <source>right click right-click menu entries items hide show service menus</source>
-        <translation type="unfinished"></translation>
+        <translation>clic derecho clic derecho menú entradas elementos ocultar mostrar servicio menús</translation>
     </message>
     <message>
         <source>programs applications</source>
-        <translation type="unfinished"></translation>
+        <translation>programas aplicaciones</translation>
     </message>
     <message>
         <source>uninstall remove programs</source>
-        <translation type="unfinished"></translation>
+        <translation>desinstalar eliminar programas</translation>
     </message>
     <message>
         <source>browser mail player open with default</source>
-        <translation type="unfinished"></translation>
+        <translation>navegador correo reproductor abrir con por defecto</translation>
     </message>
     <message>
         <source>Choose the app for a file type</source>
-        <translation type="unfinished"></translation>
+        <translation>Elige la aplicación para un tipo de archivo</translation>
     </message>
     <message>
         <source>pdf mp3 video music photos images extension file type link mailto archives zip documents</source>
-        <translation type="unfinished"></translation>
+        <translation>pdf mp3 vídeo música fotos imágenes extensión tipo de archivo enlace mailto archivos zip documentos</translation>
     </message>
     <message>
         <source>Default browser</source>
-        <translation type="unfinished"></translation>
+        <translation>Navegador predeterminado</translation>
     </message>
     <message>
         <source>web browser firefox chrome brave internet</source>
-        <translation type="unfinished"></translation>
+        <translation>navegador web firefox chrome brave internet</translation>
     </message>
     <message>
         <source>clock time zone sync ntp</source>
-        <translation type="unfinished"></translation>
+        <translation>reloj zona horaria sincronizar ntp</translation>
     </message>
     <message>
         <source>Time format</source>
-        <translation type="unfinished"></translation>
+        <translation>Formato de hora</translation>
     </message>
     <message>
         <source>clock 24-hour 12-hour am pm time format hours</source>
-        <translation type="unfinished"></translation>
+        <translation>reloj 24 horas 12 horas am pm formato hora horas</translation>
     </message>
     <message>
         <source>Language</source>
-        <translation type="unfinished"></translation>
+        <translation>Idioma</translation>
     </message>
     <message>
         <source>language english italian italiano inglese translation</source>
-        <translation type="unfinished"></translation>
+        <translation>idioma inglés esañol española inglesa traducción</translation>
     </message>
     <message>
         <source>keyboard keys typing</source>
-        <translation type="unfinished"></translation>
+        <translation>teclas teclado escribiendo</translation>
     </message>
     <message>
         <source>Keyboard layout</source>
-        <translation type="unfinished"></translation>
+        <translation>Distribución del teclado</translation>
     </message>
     <message>
         <source>layout language input keyboard add win+space switch</source>
-        <translation type="unfinished"></translation>
+        <translation>distribución idioma entrada teclado añadir win+espacio alternar</translation>
     </message>
     <message>
         <source>Key repeat</source>
-        <translation type="unfinished"></translation>
+        <translation>Repetición de tecla</translation>
     </message>
     <message>
         <source>key repeat delay rate typing hold</source>
-        <translation type="unfinished"></translation>
+        <translation>repetición tecla retardo tasa escribiendo mantener</translation>
     </message>
     <message>
         <source>Caps Lock key</source>
-        <translation type="unfinished"></translation>
+        <translation>Tecla de bloqueo de mayúsculas</translation>
     </message>
     <message>
         <source>caps lock ctrl escape esc backspace disable remap</source>
-        <translation type="unfinished"></translation>
+        <translation>bloqueo mayús ctrl escape esc retroceso desactivar reasignar</translation>
     </message>
     <message>
         <source>Compose key</source>
-        <translation type="unfinished"></translation>
+        <translation>Tecla Compose</translation>
     </message>
     <message>
         <source>compose accents special characters right alt menu</source>
-        <translation type="unfinished"></translation>
+        <translation>compose acentos caracteres especiales alt derecho menú</translation>
     </message>
     <message>
         <source>Swap Ctrl, Alt and Win</source>
-        <translation type="unfinished"></translation>
+        <translation>Intercambiar Ctrl, Alt y Win</translation>
     </message>
     <message>
         <source>swap ctrl alt win mac keyboard command option modifiers</source>
-        <translation type="unfinished"></translation>
+        <translation>intercambiar ctrl alt win mac teclado comando opción modificadores</translation>
     </message>
     <message>
         <source>Numeric keypad</source>
-        <translation type="unfinished"></translation>
+        <translation>Teclado numérico</translation>
     </message>
     <message>
         <source>numeric keypad numpad digits num lock</source>
-        <translation type="unfinished"></translation>
+        <translation>teclado numérico teclado numérico dígitos bloq num</translation>
     </message>
     <message>
         <source>Num Lock at startup</source>
-        <translation type="unfinished"></translation>
+        <translation>Bloq Num al iniciar</translation>
     </message>
     <message>
         <source>num lock numlock numpad startup login on off</source>
-        <translation type="unfinished"></translation>
+        <translation>bloq num bloqnum teclado numérico iniciar inicio activado desactivado</translation>
     </message>
     <message>
         <source>Show Caps Lock on screen</source>
-        <translation type="unfinished"></translation>
+        <translation>Mostrar el bloqueo de mayúsculas en pantalla</translation>
     </message>
     <message>
         <source>caps lock on screen display osd indicator notification</source>
-        <translation type="unfinished"></translation>
+        <translation>bloqueo mayúsculas en pantalla indicador osd notificación</translation>
     </message>
     <message>
         <source>custom shortcuts keyboard combination hotkey launch app command link file</source>
-        <translation type="unfinished"></translation>
+        <translation>atajos personalizados combinación de teclas tecla de acceso rápido abrir aplicación comando enlace archivo</translation>
     </message>
     <message>
         <source>pointer speed primary button left-handed wheel scrolling lines acceleration precision</source>
-        <translation type="unfinished"></translation>
+        <translation>velocidad del puntero botón principal zurdo desplazamiento con la rueda líneas aceleración precisión</translation>
     </message>
     <message>
         <source>tap click gestures fingers scrolling laptop trackpad</source>
-        <translation type="unfinished"></translation>
+        <translation>tocar, clic, gestos, dedos, desplazamiento, panel táctil del portátil</translation>
     </message>
     <message>
         <source>Touchpad gestures</source>
-        <translation type="unfinished"></translation>
+        <translation>Gestos del panel táctil</translation>
     </message>
     <message>
         <source>three fingers four fingers switch desktops apps</source>
-        <translation type="unfinished"></translation>
+        <translation>tres dedos cuatro dedos cambiar de escritorio aplicaciones</translation>
     </message>
     <message>
         <source>clipboard history win+v copy paste</source>
-        <translation type="unfinished"></translation>
+        <translation>historial del portapapeles Win+V copiar pegar</translation>
     </message>
     <message>
         <source>Snipping Tool</source>
-        <translation type="unfinished"></translation>
+        <translation>Herramienta de Recortes</translation>
     </message>
     <message>
         <source>screenshot capture print screen snip</source>
-        <translation type="unfinished"></translation>
+        <translation>captura de pantalla, impresión de pantalla, recorte</translation>
     </message>
     <message>
         <source>night warm colors blue evening schedule sunset</source>
-        <translation type="unfinished"></translation>
+        <translation>noche cálidos colores azul tarde programar puesta de sol</translation>
     </message>
     <message>
         <source>Tearing in games</source>
-        <translation type="unfinished"></translation>
+        <translation>Desgarro de imagen en los videojuegos</translation>
     </message>
     <message>
         <source>games tearing latency full screen vsync</source>
-        <translation type="unfinished"></translation>
+        <translation>juegos desgarro latencia pantalla completa vsync</translation>
     </message>
     <message>
         <source>Direct scanout</source>
-        <translation type="unfinished"></translation>
+        <translation>Scanout directo</translation>
     </message>
     <message>
         <source>direct scanout black screen glitch game full screen flicker</source>
-        <translation type="unfinished"></translation>
+        <translation>scanout directo pantalla negra fallo juego pantalla completa parpadeo</translation>
     </message>
     <message>
         <source>low vision color blindness</source>
-        <translation type="unfinished"></translation>
+        <translation>visión baja color daltonismo</translation>
     </message>
     <message>
         <source>Magnifier</source>
-        <translation type="unfinished"></translation>
+        <translation>Lupa</translation>
     </message>
     <message>
         <source>zoom magnify magnifier</source>
-        <translation type="unfinished"></translation>
+        <translation>zúm aumpliar lupa</translation>
     </message>
     <message>
         <source>Color filters</source>
-        <translation type="unfinished"></translation>
+        <translation>Filtros de color</translation>
     </message>
     <message>
         <source>grayscale color blindness deuteranopia protanopia tritanopia</source>
-        <translation type="unfinished"></translation>
+        <translation>escala de grises daltonismo deuteranopía protanopía tritanopía</translation>
     </message>
     <message>
         <source>Sticky keys</source>
-        <translation type="unfinished"></translation>
+        <translation>Teclas especiales</translation>
     </message>
     <message>
         <source>sticky keys shift ctrl alt keyboard</source>
-        <translation type="unfinished"></translation>
+        <translation>teclas especiales shift ctrl alt teclado</translation>
     </message>
     <message>
         <source>Animation effects</source>
-        <translation type="unfinished"></translation>
+        <translation>Efectos de animación</translation>
     </message>
     <message>
         <source>animations motion reduce movement visual effects</source>
-        <translation type="unfinished"></translation>
+        <translation>animaciones movimiento reducir movimiento efectos visuales</translation>
     </message>
     <message>
         <source>Animation duration</source>
-        <translation type="unfinished"></translation>
+        <translation>Duración de la animación</translation>
     </message>
     <message>
         <source>animations speed slow fast duration</source>
-        <translation type="unfinished"></translation>
+        <translation>animaciones velocidad lenta rápida duración</translation>
     </message>
     <message>
         <source>Shortcuts beside Power</source>
-        <translation type="unfinished"></translation>
+        <translation>Accesos directos junto a Encendido</translation>
     </message>
     <message>
         <source>start menu shortcuts folders documents downloads files settings power</source>
-        <translation type="unfinished"></translation>
+        <translation>menú de inicio accesos directos carpetas documentos descargas archivos configuración encendido/apagado</translation>
     </message>
     <message>
         <source>Hidden apps</source>
-        <translation type="unfinished"></translation>
+        <translation>Aplicaciones ocultas</translation>
     </message>
     <message>
         <source>start menu hide hidden apps show again</source>
-        <translation type="unfinished"></translation>
+        <translation>menú Inicio ocultar aplicaciones ocultas mostrar de nuevo</translation>
     </message>
     <message>
         <source>Remember which apps I use</source>
-        <translation type="unfinished"></translation>
+        <translation>Recordar qué aplicaciones uso</translation>
     </message>
     <message>
         <source>start menu search history usage recent frequent clear</source>
-        <translation type="unfinished"></translation>
+        <translation>menú de inicio búsqueda historial uso recientes frecuentes borrar</translation>
     </message>
     <message>
         <source>Letters of All apps</source>
-        <translation type="unfinished"></translation>
+        <translation>Letras de Todas las aplicaciones</translation>
     </message>
     <message>
         <source>start menu all apps letter alphabet filter wheel swipe keyboard</source>
-        <translation type="unfinished"></translation>
+        <translation>menú de inicio todas las aplicaciones letra alfabeto filtro rueda deslizar teclado</translation>
     </message>
 </context>
 <context>
