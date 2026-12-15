@@ -63,4 +63,4 @@ On 2026-12-13, against `main` at `7a3d222f`:
 - `git diff --check` reports nothing on any of the last 80 commits on `main`, so the `whitespace` lane, which is new, would not have failed them.
 - zizmor 1.30.1 reports no new finding on the workflows.
 
-The docker path is exercised by CI only; it was not run locally.
+The docker path is exercised by CI only; it was not run locally. The Linux arm64 image build, rootless Docker and `VELA_CI_DISABLE_LABEL=1` on SELinux-enforcing hosts are not exercised by GitHub-hosted CI (`ubuntu-latest` is x86_64 with rootful Docker and no SELinux) and were not run locally.

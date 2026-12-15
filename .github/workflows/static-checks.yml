@@ -36,9 +36,10 @@ jobs:
           BEFORE: ${{ github.event_name == 'push' && github.event.before || '' }}
         run: |
           # PR merge commits have the target as their first parent. A new
-          # branch has no previous tip, so check only its latest commit.
+          # branch or a force-push whose previous tip is unreachable falls
+          # back to the latest commit.
           base='HEAD^1'
-          if [[ -n "$BEFORE" && ! "$BEFORE" =~ ^0+$ ]]; then
+          if [[ -n "$BEFORE" && ! "$BEFORE" =~ ^0+$ ]] && git rev-parse --verify --quiet "$BEFORE^{commit}" >/dev/null; then
             base=$BEFORE
           fi
           bash scripts/ci-local.sh --base "$base"

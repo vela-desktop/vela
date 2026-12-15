@@ -15,7 +15,8 @@
 # can never change them. Locally, a failed lane prints its first N lines (default 40) and
 # the path of its full log; in GitHub Actions every lane prints all of it.
 # The container engine is podman when installed, otherwise docker; set
-# VELA_CI_ENGINE to choose.
+# VELA_CI_ENGINE to choose. On SELinux-enforcing hosts where policy denies
+# reading the checkout, set VELA_CI_DISABLE_LABEL=1 for trusted code.
 set -euo pipefail
 
 root=$(git rev-parse --show-toplevel)
@@ -32,11 +33,15 @@ while (($#)); do
         --base) base=${2:?--base needs a ref}; shift 2 ;;
         --lines) lines=${2:?--lines needs a number}; shift 2 ;;
         --list) list=true; shift ;;
-        -h|--help) sed -n '5,18p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+        -h|--help) sed -n '5,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
         -*) echo "ci-local.sh: unknown option $1" >&2; exit 2 ;;
         *) lanes+=("$1"); shift ;;
     esac
 done
+if [[ ! $lines =~ ^[0-9]+$ ]]; then
+    echo "ci-local.sh: --lines needs a non-negative integer, got $lines" >&2
+    exit 2
+fi
 
 available=()
 for script in "$lane_dir"/*.sh; do
@@ -99,7 +104,8 @@ fi
 # A linked worktree needs the common Git directory at its original path.
 # The formatter writes its temporary index and objects inside the container.
 common=$(git rev-parse --path-format=absolute --git-common-dir)
-if [[ $(basename "$engine") == podman ]]; then
+version=$("$engine" --version 2>&1 || true)
+if [[ $(basename "$engine") == podman || $version == *[Pp]odman* ]]; then
     user=(--userns=keep-id)
 else
     security=$("$engine" info --format '{{range .SecurityOptions}}{{println .}}{{end}}')
@@ -114,7 +120,10 @@ fi
 if [[ ${VELA_CI_DISABLE_LABEL:-} == 1 ]]; then
     user+=(--security-opt=label=disable)
 fi
-mounts=(-v "$root:$root:ro" -v "$common:$common:ro")
+mounts=(-v "$root:$root:ro")
+if [[ $common != "$root" && $common != "$root"/* ]]; then
+    mounts+=(-v "$common:$common:ro")
+fi
 
 failed=()
 summary=()

@@ -9,6 +9,8 @@ set -euo pipefail
 
 # git-clang-format writes both an index and new objects. Give it a private
 # Git directory, borrowing existing objects from the read-only checkout.
+# Resolve BASE before switching GIT_DIR, since the scratch directory has no refs.
+base=$(git rev-parse --verify "${1:?usage: clang-format.sh BASE}^{commit}")
 scratch=$(mktemp -d)
 trap 'rm -rf "$scratch"' EXIT
 git init -q --bare --object-format="$(git rev-parse --show-object-format)" "$scratch"
@@ -23,4 +25,4 @@ if [[ -n $shared ]]; then
     cp "$shared" "$scratch/"
 fi
 export GIT_DIR="$scratch" GIT_WORK_TREE="$PWD"
-bash scripts/format-changed.sh "${1:?usage: clang-format.sh BASE}" --diff
+bash scripts/format-changed.sh "$base" --diff
