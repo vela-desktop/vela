@@ -1,5 +1,5 @@
 {
-  "generated_at": "2026-12-14T19:11:58+00:00",
+  "generated_at": "2026-12-15T23:02:37+00:00",
   "popular_paths": [
     {
       "count": 361,
@@ -232,19 +232,19 @@
     ],
     "downloads_current_assets": 474,
     "downloads_observed_maxima": 653,
-    "downloads_since_previous_daily_snapshot": 4,
-    "previous_snapshot_date": "2026-12-13",
+    "downloads_since_previous_daily_snapshot": 0,
+    "previous_snapshot_date": "2026-12-14",
     "release_count": 4
   },
   "repository": "vela-desktop/vela",
   "schema_version": 1,
   "sources": {
     "releases": {
-      "last_collected_at": "2026-12-14T19:11:58+00:00",
+      "last_collected_at": "2026-12-15T23:02:37+00:00",
       "status": "ok"
     },
     "traffic": {
-      "last_collected_at": "2026-12-14T19:11:58+00:00",
+      "last_collected_at": "2026-12-15T23:02:37+00:00",
       "status": "ok"
     }
   },
@@ -302,51 +302,51 @@
   ],
   "traffic": {
     "clones": {
-      "growth_vs_previous_7_days_percent": 1.81,
+      "growth_vs_previous_7_days_percent": null,
       "last_30_complete_days": {
-        "complete": true,
-        "count": 31736,
-        "end_date": "2026-12-13",
-        "observed_days": 30,
-        "start_date": "2026-11-14"
+        "complete": false,
+        "count": 29641,
+        "end_date": "2026-12-14",
+        "observed_days": 29,
+        "start_date": "2026-11-15"
       },
       "last_7_complete_days": {
-        "complete": true,
-        "count": 6135,
-        "end_date": "2026-12-13",
-        "observed_days": 7,
-        "start_date": "2026-12-07"
+        "complete": false,
+        "count": 5950,
+        "end_date": "2026-12-14",
+        "observed_days": 6,
+        "start_date": "2026-12-08"
       },
       "previous_7_complete_days": {
         "complete": true,
-        "count": 6026,
-        "end_date": "2026-12-06",
+        "count": 4123,
+        "end_date": "2026-12-07",
         "observed_days": 7,
-        "start_date": "2026-11-30"
+        "start_date": "2026-12-01"
       }
     },
     "views": {
-      "growth_vs_previous_7_days_percent": -35.24,
+      "growth_vs_previous_7_days_percent": null,
       "last_30_complete_days": {
-        "complete": true,
-        "count": 1714,
-        "end_date": "2026-12-13",
-        "observed_days": 30,
-        "start_date": "2026-11-14"
+        "complete": false,
+        "count": 1670,
+        "end_date": "2026-12-14",
+        "observed_days": 29,
+        "start_date": "2026-11-15"
       },
       "last_7_complete_days": {
-        "complete": true,
-        "count": 294,
-        "end_date": "2026-12-13",
-        "observed_days": 7,
-        "start_date": "2026-12-07"
+        "complete": false,
+        "count": 238,
+        "end_date": "2026-12-14",
+        "observed_days": 6,
+        "start_date": "2026-12-08"
       },
       "previous_7_complete_days": {
         "complete": true,
-        "count": 454,
-        "end_date": "2026-12-06",
+        "count": 457,
+        "end_date": "2026-12-07",
         "observed_days": 7,
-        "start_date": "2026-11-30"
+        "start_date": "2026-12-01"
       }
     }
   }

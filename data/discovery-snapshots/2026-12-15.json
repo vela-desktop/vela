@@ -1,0 +1,120 @@
+{
+  "collected_at": "2026-12-15T23:02:37+00:00",
+  "coverage": "top_10_only",
+  "popular_paths": [
+    {
+      "count": 361,
+      "path": "/vela-desktop/vela",
+      "title": "Overview",
+      "uniques": 183
+    },
+    {
+      "count": 46,
+      "path": "/vela-desktop/vela/issues",
+      "title": "/issues",
+      "uniques": 15
+    },
+    {
+      "count": 43,
+      "path": "/vela-desktop/vela/pulls",
+      "title": "/pulls",
+      "uniques": 11
+    },
+    {
+      "count": 24,
+      "path": "/vela-desktop/vela/commits/main",
+      "title": "/commits/main",
+      "uniques": 11
+    },
+    {
+      "count": 20,
+      "path": "/vela-desktop/vela/blob/main/docs/screenshots/files.webp",
+      "title": "/blob/main/docs/screenshots/files.webp",
+      "uniques": 19
+    },
+    {
+      "count": 14,
+      "path": "/vela-desktop/vela/releases/tag/v0.2.0",
+      "title": "/releases/tag/v0.2.0",
+      "uniques": 10
+    },
+    {
+      "count": 11,
+      "path": "/vela-desktop/vela/graphs/contributors",
+      "title": "/graphs/contributors",
+      "uniques": 7
+    },
+    {
+      "count": 11,
+      "path": "/vela-desktop/vela/issues/357",
+      "title": "/issues/357",
+      "uniques": 7
+    },
+    {
+      "count": 9,
+      "path": "/vela-desktop/vela/releases",
+      "title": "/releases",
+      "uniques": 8
+    },
+    {
+      "count": 9,
+      "path": "/vela-desktop/vela/commits",
+      "title": "/commits",
+      "uniques": 5
+    }
+  ],
+  "referrers": [
+    {
+      "count": 43,
+      "referrer": "velade.org",
+      "uniques": 27
+    },
+    {
+      "count": 37,
+      "referrer": "github.com",
+      "uniques": 19
+    },
+    {
+      "count": 35,
+      "referrer": "reddit.com",
+      "uniques": 29
+    },
+    {
+      "count": 31,
+      "referrer": "Google",
+      "uniques": 29
+    },
+    {
+      "count": 17,
+      "referrer": "com.reddit.frontpage",
+      "uniques": 14
+    },
+    {
+      "count": 11,
+      "referrer": "DuckDuckGo",
+      "uniques": 4
+    },
+    {
+      "count": 9,
+      "referrer": "search.brave.com",
+      "uniques": 5
+    },
+    {
+      "count": 3,
+      "referrer": "Bing",
+      "uniques": 3
+    },
+    {
+      "count": 3,
+      "referrer": "youtube.com",
+      "uniques": 3
+    },
+    {
+      "count": 2,
+      "referrer": "chatgpt.com",
+      "uniques": 2
+    }
+  ],
+  "schema_version": 1,
+  "window": "rolling_14_days"
+}
