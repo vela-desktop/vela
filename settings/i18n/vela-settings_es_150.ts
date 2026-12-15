@@ -90,7 +90,7 @@ Especificaciones del sistema
     </message>
     <message>
         <source>Related settings</source>
-        <translation>Configuraciones relacionadas</translation>
+        <translation>Configuración relacionada</translation>
     </message>
     <message>
         <source>Detailed system information</source>
@@ -3236,7 +3236,7 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
     </message>
     <message>
         <source>notifications count number badge unread taskbar clock</source>
-        <translation>notificaciones recuento número insignia sin leer barra de tareas reloj</translation>
+        <translation>notificaciones recuento número emblema sin leer barra de tareas reloj</translation>
     </message>
     <message>
         <source>screen off sleep idle battery energy saver lock</source>
@@ -4212,1137 +4212,1137 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
     </message>
     <message>
         <source>The letter beside the title</source>
-        <translation type="unfinished"></translation>
+        <translation>La letra junto al título</translation>
     </message>
     <message>
         <source>Shows the letter chosen; clicking it or the title shows all apps</source>
-        <translation type="unfinished"></translation>
+        <translation>Muestra la letra elegida; al hacer clic en ella o en el título se muestran todas las aplicaciones</translation>
     </message>
     <message>
         <source>Click the letter again</source>
-        <translation type="unfinished"></translation>
+        <translation>Haz clic en la letra de nuevo</translation>
     </message>
     <message>
         <source>In the alphabet or in the list</source>
-        <translation type="unfinished"></translation>
+        <translation>En el alfabeto o en la lista</translation>
     </message>
     <message>
         <source>Esc</source>
-        <translation type="unfinished"></translation>
+        <translation>Esc</translation>
     </message>
     <message>
         <source>The first Esc shows all apps, the next one closes Start</source>
-        <translation type="unfinished"></translation>
+        <translation>La primera pulsación de Esc muestra todas las aplicaciones; la siguiente cierra Inicio</translation>
     </message>
     <message>
         <source>When Start opens again</source>
-        <translation type="unfinished"></translation>
+        <translation>Cuando Inicio se vuelva a abrir</translation>
     </message>
     <message>
         <source>Start always opens on all apps</source>
-        <translation type="unfinished"></translation>
+        <translation>Inicio siempre se abre en todas las aplicaciones</translation>
     </message>
 </context>
 <context>
     <name>StartShortcuts</name>
     <message>
         <source>Settings</source>
-        <translation type="unfinished"></translation>
+        <translation>Configuración</translation>
     </message>
     <message>
         <source>Files</source>
-        <translation type="unfinished"></translation>
+        <translation>Archivos</translation>
     </message>
     <message>
         <source>Documents</source>
-        <translation type="unfinished"></translation>
+        <translation>Documentos</translation>
     </message>
     <message>
         <source>Downloads</source>
-        <translation type="unfinished"></translation>
+        <translation>Descargas</translation>
     </message>
     <message>
         <source>Pictures</source>
-        <translation type="unfinished"></translation>
+        <translation>Imágenes</translation>
     </message>
     <message>
         <source>Music</source>
-        <translation type="unfinished"></translation>
+        <translation>Música</translation>
     </message>
     <message>
         <source>Videos</source>
-        <translation type="unfinished"></translation>
+        <translation>Vídeos</translation>
     </message>
     <message>
         <source>Home folder</source>
-        <translation type="unfinished"></translation>
+        <translation>Carpeta personal</translation>
     </message>
     <message>
         <source>Recycle Bin</source>
-        <translation type="unfinished"></translation>
+        <translation>Papelera de reciclaje</translation>
     </message>
 </context>
 <context>
     <name>StillVisibleCard</name>
     <message>
         <source>Your PC is still visible to nearby devices</source>
-        <translation type="unfinished"></translation>
+        <translation>Tu PC sigue siendo visible para los dispositivos cercanos</translation>
     </message>
     <message>
         <source>Another app is searching for devices.</source>
-        <translation type="unfinished"></translation>
+        <translation>Otra aplicación está buscando dispositivos.</translation>
     </message>
     <message>
         <source>Stop being visible</source>
-        <translation type="unfinished"></translation>
+        <translation>Dejar de ser visible</translation>
     </message>
 </context>
 <context>
     <name>StyleChooser</name>
     <message>
         <source>From the theme, as %1 draws it</source>
-        <translation type="unfinished"></translation>
+        <translation>Del tema, tal como lo dibuja %1</translation>
     </message>
     <message>
         <source>&quot;%1&quot; isn&apos;t installed: the theme&apos;s look is in use</source>
-        <translation type="unfinished"></translation>
+        <translation>&quot;%1&quot; no está instalado: se está usando el aspecto del tema</translation>
     </message>
 </context>
 <context>
     <name>StyleGallery</name>
     <message>
         <source>The theme&apos;s style is in use</source>
-        <translation type="unfinished"></translation>
+        <translation>El estilo del tema está en uso</translation>
     </message>
     <message>
         <source>%1 is in use</source>
-        <translation type="unfinished"></translation>
+        <translation>%1 está en uso</translation>
     </message>
     <message>
         <source>&quot;%1&quot; isn&apos;t installed</source>
-        <translation type="unfinished"></translation>
+        <translation>&quot;%1&quot; no está instalado</translation>
     </message>
     <message>
         <source>vela.conf names a style Vela can&apos;t find, so the theme&apos;s look is in use. Choose one below</source>
-        <translation type="unfinished"></translation>
+        <translation>vela.conf menciona un estilo que Vela no puede encontrar, por lo que se está usando el aspecto del tema. Elige uno de los siguientes</translation>
     </message>
     <message>
         <source>From the theme</source>
-        <translation type="unfinished"></translation>
+        <translation>Del tema</translation>
     </message>
     <message>
         <source>As %1 draws it, based on %2</source>
-        <translation type="unfinished"></translation>
+        <translation>Tal como lo dibuja %1, basado en %2</translation>
     </message>
     <message>
         <source>As %1 draws it</source>
-        <translation type="unfinished"></translation>
+        <translation>Tal como lo dibuja %1</translation>
     </message>
     <message>
         <source>Original author: %1</source>
-        <translation type="unfinished"></translation>
+        <translation>Autor original: %1</translation>
     </message>
     <message>
         <source>Your own styles: a file in ~/.config/vela/themes/%1/&lt;name&gt;.conf appears here</source>
-        <translation type="unfinished"></translation>
+        <translation>Tus propios estilos: un archivo en ~/.config/vela/themes/%1/&lt;name&gt;.conf aparece aquí</translation>
     </message>
     <message>
         <source>Open folder</source>
-        <translation type="unfinished"></translation>
+        <translation>Abrir carpeta</translation>
     </message>
 </context>
 <context>
     <name>Switch</name>
     <message>
         <source>On</source>
-        <translation type="unfinished"></translation>
+        <translation>Activado</translation>
     </message>
     <message>
         <source>Off</source>
-        <translation type="unfinished"></translation>
+        <translation>Desactivado</translation>
     </message>
 </context>
 <context>
     <name>System</name>
     <message>
         <source>; echo; read -r -p &apos;Press Enter to close&apos; _</source>
-        <translation type="unfinished"></translation>
+        <translation>; echo; read -r -p &apos;Pulsa Intro para cerrar&apos; _</translation>
     </message>
 </context>
 <context>
     <name>SystemPage</name>
     <message>
         <source>Display</source>
-        <translation type="unfinished"></translation>
+        <translation>Pantalla</translation>
     </message>
     <message>
         <source>Monitors, brightness, resolution, scale</source>
-        <translation type="unfinished"></translation>
+        <translation>Monitores, brillo, resolución, escala</translation>
     </message>
     <message>
         <source>Sound</source>
-        <translation type="unfinished"></translation>
+        <translation>Sonido</translation>
     </message>
     <message>
         <source>Volume levels, output, input, sound devices</source>
-        <translation type="unfinished"></translation>
+        <translation>Niveles de volumen, salida, entrada, dispositivos de sonido</translation>
     </message>
     <message>
         <source>Notifications</source>
-        <translation type="unfinished"></translation>
+        <translation>Notificaciones</translation>
     </message>
     <message>
         <source>Alerts from apps and the system, do not disturb, their number by the clock</source>
-        <translation type="unfinished"></translation>
+        <translation>Alertas de aplicaciones y del sistema, no molestar, su número junto al reloj</translation>
     </message>
     <message>
         <source>Power</source>
-        <translation type="unfinished"></translation>
+        <translation>Energía</translation>
     </message>
     <message>
         <source>Sleep, battery usage, energy saver</source>
-        <translation type="unfinished"></translation>
+        <translation>Suspensión, consumo de batería, ahorro de energía</translation>
     </message>
     <message>
         <source>Screen and sleep, power mode</source>
-        <translation type="unfinished"></translation>
+        <translation>Pantalla y suspensión, modo de energía</translation>
     </message>
     <message>
         <source>Clipboard</source>
-        <translation type="unfinished"></translation>
+        <translation>Portapapeles</translation>
     </message>
     <message>
         <source>Clipboard history (Win+V), clear</source>
-        <translation type="unfinished"></translation>
+        <translation>Historial del portapapeles (Win+V), borrar</translation>
     </message>
     <message>
         <source>Password manager (temporary)</source>
-        <translation type="unfinished"></translation>
+        <translation>Gestor de contraseñas (temporal)</translation>
     </message>
     <message>
         <source>Choose your password manager. The temporary KWallet fallback is not installed on this computer. No passwords are transferred; sign out and back in after choosing.</source>
-        <translation type="unfinished"></translation>
+        <translation>Elige tu gestor de contraseñas. La alternativa temporal de KWallet no está instalada en este equipo. No se transfiere ninguna contraseña; cierra la sesión y vuelve a iniciarla después de elegir.</translation>
     </message>
     <message>
         <source>Choose your existing password manager. KWallet is used only as a fallback until you choose. No passwords are transferred; sign out and back in to apply.</source>
-        <translation type="unfinished"></translation>
+        <translation>Elige tu gestor de contraseñas existente. KWallet se utiliza solo como alternativa hasta que elijas uno. No se transfiere ninguna contraseña; cierra sesión y vuelve a iniciarla para aplicar los cambios.</translation>
     </message>
     <message>
         <source>The selected password manager is not installed. Install it or choose the other provider, then sign out and back in.</source>
-        <translation type="unfinished"></translation>
+        <translation>El gestor de contraseñas seleccionado no está instalado. Instálalo o elige el otro proveedor y, después, cierra sesión y vuelve a iniciarla.</translation>
     </message>
     <message>
         <source>This password manager will be used after signing out and back in. The running session still uses the previous choice.</source>
-        <translation type="unfinished"></translation>
+        <translation>Este gestor de contraseñas se usará después de cerrar sesión y volver a iniciarla. La sesión en curso sigue usando la opción anterior.</translation>
     </message>
     <message>
         <source>Another password manager owns Secret Service. Your choice is not active; check the Vela session log. No passwords were migrated.</source>
-        <translation type="unfinished"></translation>
+        <translation>Otro gestor de contraseñas es el propietario de Secret Service. Tu elección no está activa; consulta el registro de sesión de Vela. No se migró ninguna contraseña.</translation>
     </message>
     <message>
         <source>KWallet&apos;s native API is available, but Secret Service is not. Some KDE/Chromium apps may work, but libsecret clients may fail. Enable KWallet&apos;s Secret Service support and sign in again.</source>
-        <translation type="unfinished"></translation>
+        <translation>La API nativa de KWallet está disponible, pero Secret Service no. Es posible que algunas aplicaciones de KDE/Chromium funcionen, pero los clientes de libsecret podrían fallar. Activa la compatibilidad de KWallet con Secret Service e inicia sesión de nuevo.</translation>
     </message>
     <message>
         <source>The selected password manager could not be verified or started. Check the session log. Changing the choice requires a new login.</source>
-        <translation type="unfinished"></translation>
+        <translation>No se pudo verificar ni iniciar el gestor de contraseñas seleccionado. Consulte el registro de la sesión. Para cambiar la selección es necesario iniciar sesión de nuevo.</translation>
     </message>
     <message>
         <source>Use this existing password store for apps. No passwords are transferred. Changes take effect after signing out and back in.</source>
-        <translation type="unfinished"></translation>
+        <translation>Usa este almacén de contraseñas existente para las aplicaciones. No se transfiere ninguna contraseña. Los cambios surten efecto después de cerrar sesión y volver a iniciarla.</translation>
     </message>
     <message>
         <source>KWallet (KDE)</source>
-        <translation type="unfinished"></translation>
+        <translation>KWallet (KDE)</translation>
     </message>
     <message>
         <source>GNOME Keyring</source>
-        <translation type="unfinished"></translation>
+        <translation>GNOME Keyring</translation>
     </message>
     <message>
         <source>Select password manager</source>
-        <translation type="unfinished"></translation>
+        <translation>Seleccionar gestor de contraseñas</translation>
     </message>
     <message>
         <source>Updates</source>
-        <translation type="unfinished"></translation>
+        <translation>Actualizaciones</translation>
     </message>
     <message>
         <source>Check for updates, what&apos;s new, update channel</source>
-        <translation type="unfinished"></translation>
+        <translation>Buscar actualizaciones, novedades, canal de actualizaciones</translation>
     </message>
     <message>
         <source>About</source>
-        <translation type="unfinished"></translation>
+        <translation>Acerca de</translation>
     </message>
     <message>
         <source>Device specifications, rename your PC, operating system specifications</source>
-        <translation type="unfinished"></translation>
+        <translation>Especificaciones del dispositivo, cambiar el nombre del equipo, especificaciones del sistema operativo</translation>
     </message>
 </context>
 <context>
     <name>TaskbarAlignmentCard</name>
     <message>
         <source>Taskbar alignment</source>
-        <translation type="unfinished"></translation>
+        <translation>Alineación de la barra de tareas</translation>
     </message>
     <message>
         <source>%1 keeps the apps at the left: the alignment applies with another style</source>
-        <translation type="unfinished"></translation>
+        <translation>%1 mantiene las aplicaciones a la izquierda: la alineación se aplica con otro estilo</translation>
     </message>
     <message>
         <source>%1 keeps the apps at the left: the alignment applies with another theme</source>
-        <translation type="unfinished"></translation>
+        <translation>%1 mantiene las aplicaciones a la izquierda: la alineación se aplica con otro tema</translation>
     </message>
     <message>
         <source>%1 keeps the apps centered in its pill: the alignment applies with another style</source>
-        <translation type="unfinished"></translation>
+        <translation>%1 mantiene las aplicaciones centradas en su píldora: la alineación se aplica con otro estilo</translation>
     </message>
     <message>
         <source>%1 keeps the apps centered in its pill: the alignment applies with another theme</source>
-        <translation type="unfinished"></translation>
+        <translation>%1 mantiene las aplicaciones centradas en su píldora: la alineación se aplica con otro tema</translation>
     </message>
     <message>
         <source>Center</source>
-        <translation type="unfinished"></translation>
+        <translation>Centrada</translation>
     </message>
     <message>
         <source>Left</source>
-        <translation type="unfinished"></translation>
+        <translation>Izquierda</translation>
     </message>
     <message>
         <source>Top</source>
-        <translation type="unfinished"></translation>
+        <translation>Parte superior</translation>
     </message>
 </context>
 <context>
     <name>TaskbarPage</name>
     <message>
         <source>Show windows from</source>
-        <translation type="unfinished"></translation>
+        <translation>Mostrar ventanas de</translation>
     </message>
     <message>
         <source>This desktop</source>
-        <translation type="unfinished"></translation>
+        <translation>Este escritorio</translation>
     </message>
     <message>
         <source>All desktops</source>
-        <translation type="unfinished"></translation>
+        <translation>Todos los escritorios</translation>
     </message>
     <message>
         <source>Show apps on</source>
-        <translation type="unfinished"></translation>
+        <translation>Mostrar aplicaciones en</translation>
     </message>
     <message>
         <source>All taskbars</source>
-        <translation type="unfinished"></translation>
+        <translation>Todas las barras de tareas</translation>
     </message>
     <message>
         <source>The taskbar where the window is open</source>
-        <translation type="unfinished"></translation>
+        <translation>La barra de tareas donde está abierta la ventana</translation>
     </message>
     <message>
         <source>When I click the app in front with several windows</source>
-        <translation type="unfinished"></translation>
+        <translation>Cuando hago clic en la aplicación que está delante con varias ventanas</translation>
     </message>
     <message>
         <source>Show its windows</source>
-        <translation type="unfinished"></translation>
+        <translation>Mostrar sus ventanas</translation>
     </message>
     <message>
         <source>Switch to the next one</source>
-        <translation type="unfinished"></translation>
+        <translation>Cambia a la siguiente</translation>
     </message>
     <message>
         <source>Badges and attention</source>
-        <translation type="unfinished"></translation>
+        <translation>Emblemas y atención</translation>
     </message>
     <message>
         <source>Flash apps that need attention</source>
-        <translation type="unfinished"></translation>
+        <translation>Resaltar las aplicaciones que requieren atención</translation>
     </message>
     <message>
         <source>Show badges on apps</source>
-        <translation type="unfinished"></translation>
+        <translation>Mostrar emblemas en las aplicaciones</translation>
     </message>
     <message>
         <source>Show progress on apps</source>
-        <translation type="unfinished"></translation>
+        <translation>Mostrar el progreso en las aplicaciones</translation>
     </message>
     <message>
         <source>Keyboard</source>
-        <translation type="unfinished"></translation>
+        <translation>Teclado</translation>
     </message>
     <message>
         <source>Super+1…9, 0</source>
-        <translation type="unfinished"></translation>
+        <translation>Super+1…9, 0</translation>
     </message>
     <message>
         <source>Taskbar apps</source>
-        <translation type="unfinished"></translation>
+        <translation>Aplicaciones de la barra de tareas</translation>
     </message>
     <message>
         <source>Virtual desktops</source>
-        <translation type="unfinished"></translation>
+        <translation>Escritorios virtuales</translation>
     </message>
     <message>
         <source>Off</source>
-        <translation type="unfinished"></translation>
+        <translation>Desactivado</translation>
     </message>
     <message>
         <source>Show numbers while holding Super</source>
-        <translation type="unfinished"></translation>
+        <translation>Mostrar números mientras se mantiene pulsada la tecla Super</translation>
     </message>
     <message>
         <source>Taskbar items</source>
-        <translation type="unfinished"></translation>
+        <translation>Elementos de la barra de tareas</translation>
     </message>
     <message>
         <source>Task view</source>
-        <translation type="unfinished"></translation>
+        <translation>Vista de tareas</translation>
     </message>
     <message>
         <source>Open windows and virtual desktops (also with Win+Tab)</source>
-        <translation type="unfinished"></translation>
+        <translation>Ventanas abiertas y escritorios virtuales (también con Win+Tab)</translation>
     </message>
     <message>
         <source>Time format</source>
-        <translation type="unfinished"></translation>
+        <translation>Formato de hora</translation>
     </message>
     <message>
         <source>Show seconds</source>
-        <translation type="unfinished"></translation>
+        <translation>Mostrar segundos</translation>
     </message>
     <message>
         <source>In the taskbar&apos;s clock</source>
-        <translation type="unfinished"></translation>
+        <translation>En el reloj de la barra de tareas</translation>
     </message>
     <message>
         <source>Show the date</source>
-        <translation type="unfinished"></translation>
+        <translation>Mostrar la fecha</translation>
     </message>
     <message>
         <source>Clock</source>
-        <translation type="unfinished"></translation>
+        <translation>Reloj</translation>
     </message>
     <message>
         <source>Under the time in the taskbar&apos;s clock</source>
-        <translation type="unfinished"></translation>
+        <translation>Debajo de la hora en el reloj de la barra de tareas</translation>
     </message>
     <message>
         <source>Taskbar behaviors</source>
-        <translation type="unfinished"></translation>
+        <translation>Comportamientos de la barra de tareas</translation>
     </message>
     <message>
         <source>Notification area</source>
-        <translation type="unfinished"></translation>
+        <translation>Área de notificaciones</translation>
     </message>
     <message>
         <source>Icons on the taskbar</source>
-        <translation type="unfinished"></translation>
+        <translation>Iconos en la barra de tareas</translation>
     </message>
     <message>
         <source>The others wait in the drawer behind ^. New icons start there; the icons of apps that aren&apos;t running show here once they start.</source>
-        <translation type="unfinished"></translation>
+        <translation>Los demás esperan en el cajón detrás de ^. Los iconos nuevos empiezan allí; los iconos de las aplicaciones que no se están ejecutando aparecen aquí una vez que se inician.</translation>
     </message>
     <message>
         <source>No app shows an icon in the notification area right now. Icons show here once their apps start.</source>
-        <translation type="unfinished"></translation>
+        <translation>Ninguna aplicación muestra un icono en el área de notificaciones en este momento. Los iconos aparecerán aquí cuando se inicien sus aplicaciones.</translation>
     </message>
     <message>
         <source>Show %1 on the taskbar</source>
-        <translation type="unfinished"></translation>
+        <translation>Mostrar %1 en la barra de tareas</translation>
     </message>
     <message>
         <source>Taskbar position</source>
-        <translation type="unfinished"></translation>
+        <translation>Posición de la barra de tareas</translation>
     </message>
     <message>
         <source>Bottom</source>
-        <translation type="unfinished"></translation>
+        <translation>Parte inferior</translation>
     </message>
     <message>
         <source>Top</source>
-        <translation type="unfinished"></translation>
+        <translation>Parte superior</translation>
     </message>
     <message>
         <source>Left</source>
-        <translation type="unfinished"></translation>
+        <translation>Izquierda</translation>
     </message>
     <message>
         <source>Right</source>
-        <translation type="unfinished"></translation>
+        <translation>Derecha</translation>
     </message>
     <message>
         <source>Show the taskbar on all displays</source>
-        <translation type="unfinished"></translation>
+        <translation>Mostrar la barra de tareas en todas las pantallas</translation>
     </message>
     <message>
         <source>With multiple monitors: Start, apps and the clock on each one; notification area on the main one</source>
-        <translation type="unfinished"></translation>
+        <translation>Con varios monitores: Inicio, aplicaciones y reloj en cada uno; área de notificaciones en el principal</translation>
     </message>
     <message>
         <source>Show desktop from taskbar corner</source>
-        <translation type="unfinished"></translation>
+        <translation>Mostrar el escritorio desde la esquina de la barra de tareas</translation>
     </message>
     <message>
         <source>Click the far-right edge of any taskbar to show or restore your windows (also with Super+D)</source>
-        <translation type="unfinished"></translation>
+        <translation>Haz clic en el borde del extremo derecho de cualquier barra de tareas para mostrar o restaurar tus ventanas (también con Super+D)</translation>
     </message>
     <message>
         <source>End task</source>
-        <translation type="unfinished"></translation>
+        <translation>Finalizar tarea</translation>
     </message>
     <message>
         <source>In the taskbar buttons&apos; menu, to close an app that isn&apos;t responding right away</source>
-        <translation type="unfinished"></translation>
+        <translation>En el menú de los botones de la barra de tareas, para cerrar de inmediato una aplicación que no responde</translation>
     </message>
     <message>
         <source>Styles</source>
-        <translation type="unfinished"></translation>
+        <translation>Estilos</translation>
     </message>
     <message>
         <source>Taskbar</source>
-        <translation type="unfinished"></translation>
+        <translation>Barra de tareas</translation>
     </message>
     <message>
         <source>Quick settings and notification center</source>
-        <translation type="unfinished"></translation>
+        <translation>Ajustes rápidos y centro de notificaciones</translation>
     </message>
     <message>
         <source>Related settings</source>
-        <translation type="unfinished"></translation>
+        <translation>Configuración relacionada</translation>
     </message>
     <message>
         <source>24-hour or 12-hour, in Date &amp; time</source>
-        <translation type="unfinished"></translation>
+        <translation>24 horas o 12 horas, en Fecha y hora</translation>
     </message>
     <message>
         <source>Notifications</source>
-        <translation type="unfinished"></translation>
+        <translation>Notificaciones</translation>
     </message>
     <message>
         <source>Do not disturb, the number of notifications next to the clock</source>
-        <translation type="unfinished"></translation>
+        <translation>No molestar, el número de notificaciones junto al reloj</translation>
     </message>
 </context>
 <context>
     <name>ThemeGallery</name>
     <message>
         <source>%1 is in use</source>
-        <translation type="unfinished"></translation>
+        <translation>%1 está en uso</translation>
     </message>
     <message>
         <source>Vela can&apos;t use this file: too large, or for another version</source>
-        <translation type="unfinished"></translation>
+        <translation>Vela no puede usar este archivo: es demasiado grande o es de otra versión</translation>
     </message>
     <message>
         <source>Original author: %1</source>
-        <translation type="unfinished"></translation>
+        <translation>Autor original: %1</translation>
     </message>
 </context>
 <context>
     <name>ThemeInUseCard</name>
     <message>
         <source>From the theme</source>
-        <translation type="unfinished"></translation>
+        <translation>Del tema</translation>
     </message>
     <message>
         <source>&quot;%1&quot; isn&apos;t installed</source>
-        <translation type="unfinished"></translation>
+        <translation>&quot;%1&quot; no está instalado</translation>
     </message>
     <message>
         <source>In use: %1</source>
-        <translation type="unfinished"></translation>
+        <translation>En uso: %1</translation>
     </message>
     <message>
         <source>The theme, and the styles and accent color over it</source>
-        <translation type="unfinished"></translation>
+        <translation>El tema, y los estilos y el color de énfasis sobre él</translation>
     </message>
     <message>
         <source>Taskbar</source>
-        <translation type="unfinished"></translation>
+        <translation>Barra de tareas</translation>
     </message>
     <message>
         <source>Start menu</source>
-        <translation type="unfinished"></translation>
+        <translation>Menú Inicio</translation>
     </message>
     <message>
         <source>Quick settings and notification center</source>
-        <translation type="unfinished"></translation>
+        <translation>Ajustes rápidos y centro de notificaciones</translation>
     </message>
     <message>
         <source>Accent color</source>
-        <translation type="unfinished"></translation>
+        <translation>Color de énfasis</translation>
     </message>
     <message>
         <source>The theme&apos;s</source>
-        <translation type="unfinished"></translation>
+        <translation>El tema está</translation>
     </message>
     <message>
         <source>The theme&apos;s in dark mode, the wallpaper&apos;s in light mode</source>
-        <translation type="unfinished"></translation>
+        <translation>El tema está en modo oscuro, el fondo de pantalla está en modo claro</translation>
     </message>
     <message>
         <source>The theme&apos;s in dark mode, yours in light mode</source>
-        <translation type="unfinished"></translation>
+        <translation>El tema está en modo oscuro, el tuyo en modo claro</translation>
     </message>
     <message>
         <source>The theme&apos;s in light mode, the wallpaper&apos;s in dark mode</source>
-        <translation type="unfinished"></translation>
+        <translation>El tema está en modo claro, el fondo de pantalla está en modo oscuro</translation>
     </message>
     <message>
         <source>The theme&apos;s in light mode, yours in dark mode</source>
-        <translation type="unfinished"></translation>
+        <translation>El tema está en modo claro, el tuyo en modo oscuro</translation>
     </message>
     <message>
         <source>From the wallpaper</source>
-        <translation type="unfinished"></translation>
+        <translation>Del fondo de pantalla</translation>
     </message>
     <message>
         <source>From the wallpaper in dark mode, yours in light mode</source>
-        <translation type="unfinished"></translation>
+        <translation>Del fondo de pantalla en modo oscuro, el tuyo en modo claro</translation>
     </message>
     <message>
         <source>From the wallpaper in light mode, yours in dark mode</source>
-        <translation type="unfinished"></translation>
+        <translation>Del fondo de pantalla en modo claro, el tuyo en modo oscuro</translation>
     </message>
     <message>
         <source>Yours</source>
-        <translation type="unfinished"></translation>
+        <translation>Tuyo</translation>
     </message>
 </context>
 <context>
     <name>ThemesPage</name>
     <message>
         <source>not a key=value line</source>
-        <translation type="unfinished"></translation>
+        <translation>no es una línea clave=valor</translation>
     </message>
     <message>
         <source>%1 is not a theme token</source>
-        <translation type="unfinished"></translation>
+        <translation>%1 no es un token de tema</translation>
     </message>
     <message>
         <source>%1 needs a color like #RRGGBB, not &quot;%2&quot;</source>
-        <translation type="unfinished"></translation>
+        <translation>%1 necesita un color como #RRGGBB, no «%2»</translation>
     </message>
     <message>
         <source>%1 needs a number, not &quot;%2&quot;</source>
-        <translation type="unfinished"></translation>
+        <translation>%1 necesita un número, no &quot;%2&quot;</translation>
     </message>
     <message>
         <source>%1=%2 isn&apos;t one of Vela&apos;s layouts</source>
-        <translation type="unfinished"></translation>
+        <translation>%1=%2 no es uno de los diseños de Vela</translation>
     </message>
     <message>
         <source>%1 belongs to another surface than this style&apos;s</source>
-        <translation type="unfinished"></translation>
+        <translation>%1 pertenece a una superficie distinta de la de este estilo</translation>
     </message>
     <message>
         <source>inherits=%1 is not a theme name</source>
-        <translation type="unfinished"></translation>
+        <translation>inherits=%1 no es un nombre de tema</translation>
     </message>
     <message>
         <source>inherits=%1, which isn&apos;t installed</source>
-        <translation type="unfinished"></translation>
+        <translation>inherits=%1, que no está instalado</translation>
     </message>
     <message>
         <source>inherits=%1, which inherits back from this theme</source>
-        <translation type="unfinished"></translation>
+        <translation>inherits=%1, que a su vez hereda de este tema</translation>
     </message>
     <message>
         <source>inherits=%1 makes too long a chain of themes</source>
-        <translation type="unfinished"></translation>
+        <translation>inherits=%1 crea una cadena de temas demasiado larga</translation>
     </message>
     <message>
         <source>schema-version=%1 isn&apos;t a format this Vela reads: the file isn&apos;t used</source>
-        <translation type="unfinished"></translation>
+        <translation>schema-version=%1 no es un formato que Vela pueda leer: el archivo no se utiliza</translation>
     </message>
     <message>
         <source>larger than 64 KiB: the file isn&apos;t used</source>
-        <translation type="unfinished"></translation>
+        <translation>mayor de 64 KiB: el archivo no se usa</translation>
     </message>
     <message>
         <source>&quot;%1&quot; isn&apos;t installed</source>
-        <translation type="unfinished"></translation>
+        <translation>&quot;%1&quot; no está instalado</translation>
     </message>
     <message>
         <source>vela.conf names a theme Vela can&apos;t find: Vela&apos;s own look is used</source>
-        <translation type="unfinished"></translation>
+        <translation>vela.conf indica un tema que Vela no encuentra: se usa el aspecto propio de Vela</translation>
     </message>
     <message>
         <source>This theme has problems</source>
-        <translation type="unfinished"></translation>
+        <translation>Este tema tiene problemas</translation>
     </message>
     <message>
         <source>Vela uses what it can and skips the rest</source>
-        <translation type="unfinished"></translation>
+        <translation>Vela aprovecha lo que puede y omite el resto</translation>
     </message>
     <message>
         <source>System default (%1)</source>
-        <translation type="unfinished"></translation>
+        <translation>Predeterminado del sistema (%1)</translation>
     </message>
     <message>
         <source>System appearance</source>
-        <translation type="unfinished"></translation>
+        <translation>Apariencia del sistema</translation>
     </message>
     <message>
         <source>System font</source>
-        <translation type="unfinished"></translation>
+        <translation>Fuente del sistema</translation>
     </message>
     <message>
         <source>For Vela, the title bars, and KDE and Qt apps</source>
-        <translation type="unfinished"></translation>
+        <translation>Para Vela, las barras de título y las aplicaciones de KDE y Qt</translation>
     </message>
     <message>
         <source>Find a font</source>
-        <translation type="unfinished"></translation>
+        <translation>Buscar una fuente</translation>
     </message>
     <message>
         <source>Icon theme</source>
-        <translation type="unfinished"></translation>
+        <translation>Tema del icono</translation>
     </message>
     <message>
         <source>For Vela, the title bars, and KDE and Qt apps. Vela shows its light or dark version to match the mode</source>
-        <translation type="unfinished"></translation>
+        <translation>Para Vela, las barras de título y las aplicaciones de KDE y Qt. Vela muestra su versión clara u oscura según el modo</translation>
     </message>
     <message>
         <source>Cursor theme</source>
-        <translation type="unfinished"></translation>
+        <translation>Tema del cursor</translation>
     </message>
     <message>
         <source>The pointer, in every app</source>
-        <translation type="unfinished"></translation>
+        <translation>El puntero, en todas las aplicaciones</translation>
     </message>
     <message>
         <source>Cursor size</source>
-        <translation type="unfinished"></translation>
+        <translation>Tamaño del cursor</translation>
     </message>
     <message>
         <source>In pixels at 100% scale, one of the sizes the cursor theme is drawn at</source>
-        <translation type="unfinished"></translation>
+        <translation>En píxeles a escala del 100 %, uno de los tamaños con los que se dibuja el tema de cursores</translation>
     </message>
 </context>
 <context>
     <name>TimeLanguagePage</name>
     <message>
         <source>Date &amp; time</source>
-        <translation type="unfinished"></translation>
+        <translation>Fecha y hora</translation>
     </message>
     <message>
         <source>Time zone, automatic clock settings, time format</source>
-        <translation type="unfinished"></translation>
+        <translation>Zona horaria, ajustes automáticos del reloj, formato de hora</translation>
     </message>
     <message>
         <source>Vela language</source>
-        <translation type="unfinished"></translation>
+        <translation>Idioma de vela</translation>
     </message>
     <message>
         <source>The language of Vela&apos;s menus, windows and settings</source>
-        <translation type="unfinished"></translation>
+        <translation>El idioma de los menús, las ventanas y los ajustes de Vela</translation>
     </message>
     <message>
         <source>Same as the system</source>
-        <translation type="unfinished"></translation>
+        <translation>Igual que el sistema</translation>
     </message>
 </context>
 <context>
     <name>TouchpadPage</name>
     <message>
         <source>Switch apps and show the desktop</source>
-        <translation type="unfinished"></translation>
+        <translation>Cambiar de aplicación y mostrar el escritorio</translation>
     </message>
     <message>
         <source>Switch desktops and show the desktop</source>
-        <translation type="unfinished"></translation>
+        <translation>Cambiar de escritorio y mostrar el escritorio</translation>
     </message>
     <message>
         <source>Nothing</source>
-        <translation type="unfinished"></translation>
+        <translation>Nada</translation>
     </message>
     <message>
         <source>No touchpad</source>
-        <translation type="unfinished"></translation>
+        <translation>Sin panel táctil</translation>
     </message>
     <message>
         <source>These settings apply when there&apos;s a touchpad, for example on a laptop.</source>
-        <translation type="unfinished"></translation>
+        <translation>Estos ajustes se aplican cuando hay un panel táctil, por ejemplo en un portátil.</translation>
     </message>
     <message>
         <source>Touchpad</source>
-        <translation type="unfinished"></translation>
+        <translation>Panel táctil</translation>
     </message>
     <message>
         <source>Leave the touchpad on when a mouse is connected</source>
-        <translation type="unfinished"></translation>
+        <translation>Dejar el panel táctil activado cuando haya un ratón conectado</translation>
     </message>
     <message>
         <source>Cursor speed</source>
-        <translation type="unfinished"></translation>
+        <translation>Velocidad del cursor</translation>
     </message>
     <message>
         <source>Taps and scrolling</source>
-        <translation type="unfinished"></translation>
+        <translation>Toques y desplazamiento</translation>
     </message>
     <message>
         <source>Tap with a single finger to single-click</source>
-        <translation type="unfinished"></translation>
+        <translation>Toca con un solo dedo para hacer un solo clic</translation>
     </message>
     <message>
         <source>Two fingers for a right-click, tap and drag to move things</source>
-        <translation type="unfinished"></translation>
+        <translation>Dos dedos para hacer clic derecho, toca y arrastra para mover cosas</translation>
     </message>
     <message>
         <source>Scrolling direction</source>
-        <translation type="unfinished"></translation>
+        <translation>Dirección de desplazamiento</translation>
     </message>
     <message>
         <source>With two fingers: moving them down</source>
-        <translation type="unfinished"></translation>
+        <translation>Con dos dedos: moviéndolos hacia abajo</translation>
     </message>
     <message>
         <source>Content goes up</source>
-        <translation type="unfinished"></translation>
+        <translation>El contenido sube</translation>
     </message>
     <message>
         <source>Content goes down</source>
-        <translation type="unfinished"></translation>
+        <translation>El contenido baja</translation>
     </message>
     <message>
         <source>Gestures</source>
-        <translation type="unfinished"></translation>
+        <translation>Gestos</translation>
     </message>
     <message>
         <source>Three-finger gestures</source>
-        <translation type="unfinished"></translation>
+        <translation>Gestos con tres dedos</translation>
     </message>
     <message>
         <source>Up: Task view; down: the desktop; sideways:</source>
-        <translation type="unfinished"></translation>
+        <translation>Arriba: Vista de tareas; abajo: el escritorio; de lado:</translation>
     </message>
     <message>
         <source>Four-finger gestures</source>
-        <translation type="unfinished"></translation>
+        <translation>Gestos con cuatro dedos</translation>
     </message>
 </context>
 <context>
     <name>UndoBar</name>
     <message>
         <source>Undo</source>
-        <translation type="unfinished"></translation>
+        <translation>Deshacer</translation>
     </message>
     <message>
         <source>Close</source>
-        <translation type="unfinished"></translation>
+        <translation>Cerrar</translation>
     </message>
 </context>
 <context>
     <name>UpdateOptions</name>
     <message>
         <source>Beta</source>
-        <translation type="unfinished"></translation>
+        <translation>Beta</translation>
     </message>
     <message>
         <source>Experimental</source>
-        <translation type="unfinished"></translation>
+        <translation>Experimental</translation>
     </message>
     <message>
         <source>More options</source>
-        <translation type="unfinished"></translation>
+        <translation>Más opciones</translation>
     </message>
     <message>
         <source>Check for updates automatically</source>
-        <translation type="unfinished"></translation>
+        <translation>Buscar actualizaciones automáticamente</translation>
     </message>
     <message>
         <source>Not on metered connections</source>
-        <translation type="unfinished"></translation>
+        <translation>No en conexiones de uso medido</translation>
     </message>
     <message>
         <source>Update channel</source>
-        <translation type="unfinished"></translation>
+        <translation>Canal de actualización</translation>
     </message>
     <message>
         <source>Tested, signed releases</source>
-        <translation type="unfinished"></translation>
+        <translation>Versiones probadas y firmadas</translation>
     </message>
     <message>
         <source>The latest development version, as it&apos;s made</source>
-        <translation type="unfinished"></translation>
+        <translation>La última versión de desarrollo, a medida que se crea</translation>
     </message>
     <message>
         <source>Advanced options</source>
-        <translation type="unfinished"></translation>
+        <translation>Opciones avanzadas</translation>
     </message>
     <message>
         <source>Install from another repository, branch or commit</source>
-        <translation type="unfinished"></translation>
+        <translation>Instalar desde otro repositorio, rama o commit</translation>
     </message>
     <message>
         <source>Source: a repository URL or a folder</source>
-        <translation type="unfinished"></translation>
+        <translation>Fuente: una URL de repositorio o una carpeta</translation>
     </message>
     <message>
         <source>Source</source>
-        <translation type="unfinished"></translation>
+        <translation>Fuente</translation>
     </message>
     <message>
         <source>Branch or commit</source>
-        <translation type="unfinished"></translation>
+        <translation>Rama o commit</translation>
     </message>
     <message>
         <source>The default branch</source>
-        <translation type="unfinished"></translation>
+        <translation>La rama predeterminada</translation>
     </message>
     <message>
         <source>Install this revision</source>
-        <translation type="unfinished"></translation>
+        <translation>Instalar esta revisión</translation>
     </message>
     <message>
         <source>Installed version</source>
-        <translation type="unfinished"></translation>
+        <translation>Versión instalada</translation>
     </message>
     <message>
         <source>%1, %2 channel</source>
-        <translation type="unfinished"></translation>
+        <translation>%1, canal %2</translation>
     </message>
     <message>
         <source>Not installed from a package</source>
-        <translation type="unfinished"></translation>
+        <translation>No instalado desde un paquete</translation>
     </message>
     <message>
         <source>Switch to Beta?</source>
-        <translation type="unfinished"></translation>
+        <translation>¿Cambiar a la versión beta?</translation>
     </message>
     <message>
         <source>Switch to Experimental?</source>
-        <translation type="unfinished"></translation>
+        <translation>¿Cambiar a Experimental?</translation>
     </message>
     <message>
         <source>Switch</source>
-        <translation type="unfinished"></translation>
+        <translation>Cambiar</translation>
     </message>
     <message>
         <source>Cancel</source>
-        <translation type="unfinished"></translation>
+        <translation>Cancelar</translation>
     </message>
     <message>
         <source>Beta installs tested, signed releases. The vela-git package is replaced by vela, and Vela may go back to an older version than the one you have.</source>
-        <translation type="unfinished"></translation>
+        <translation>Beta instala versiones probadas y firmadas. El paquete vela-git es reemplazado por vela, y Vela puede volver a una versión anterior a la que tienes.</translation>
     </message>
     <message>
         <source>Experimental installs the latest development version, downloaded or built on this PC. It changes often and may be less stable. The vela package is replaced by vela-git.</source>
-        <translation type="unfinished"></translation>
+        <translation>Experimental instala la última versión de desarrollo, descargada o compilada en este PC. Cambia con frecuencia y puede ser menos estable. El paquete vela se sustituye por vela-git.</translation>
     </message>
     <message>
         <source>The update runs in a terminal, where your password is asked for.</source>
-        <translation type="unfinished"></translation>
+        <translation>La actualización se ejecuta en una terminal, donde se solicita tu contraseña.</translation>
     </message>
     <message>
         <source>Automatic check frequency</source>
-        <translation type="unfinished"></translation>
+        <translation>Frecuencia de comprobación automática</translation>
     </message>
     <message>
         <source>How often Vela checks for updates</source>
-        <translation type="unfinished"></translation>
+        <translation>Con qué frecuencia Vela busca actualizaciones</translation>
     </message>
     <message>
         <source>Used when automatic checks are enabled</source>
-        <translation type="unfinished"></translation>
+        <translation>Se utiliza cuando las comprobaciones automáticas están activadas</translation>
     </message>
     <message>
         <source>Every 6 hours</source>
-        <translation type="unfinished"></translation>
+        <translation>Cada 6 horas</translation>
     </message>
     <message>
         <source>Every 12 hours</source>
-        <translation type="unfinished"></translation>
+        <translation>Cada 12 horas</translation>
     </message>
     <message>
         <source>Every 24 hours</source>
-        <translation type="unfinished"></translation>
+        <translation>Cada 24 horas</translation>
     </message>
     <message>
         <source>Every 48 hours</source>
-        <translation type="unfinished"></translation>
+        <translation>Cada 48 horas</translation>
     </message>
     <message>
         <source>Every 7 days</source>
-        <translation type="unfinished"></translation>
+        <translation>Cada 7 días</translation>
     </message>
 </context>
 <context>
     <name>UpdateStatusCard</name>
     <message>
         <source>getting ready</source>
-        <translation type="unfinished"></translation>
+        <translation>preparándose</translation>
     </message>
     <message>
         <source>downloading</source>
-        <translation type="unfinished"></translation>
+        <translation>descargando</translation>
     </message>
     <message>
         <source>verifying</source>
-        <translation type="unfinished"></translation>
+        <translation>verificando</translation>
     </message>
     <message>
         <source>building</source>
-        <translation type="unfinished"></translation>
+        <translation>compilando</translation>
     </message>
     <message>
         <source>installing</source>
-        <translation type="unfinished"></translation>
+        <translation>instalando</translation>
     </message>
     <message>
         <source>Last checked: today, %1</source>
-        <translation type="unfinished"></translation>
+        <translation>Última comprobación: hoy, %1</translation>
     </message>
     <message>
         <source>Last checked: yesterday, %1</source>
-        <translation type="unfinished"></translation>
+        <translation>Última comprobación: ayer, %1</translation>
     </message>
     <message>
         <source>Last checked: %1, %2</source>
-        <translation type="unfinished"></translation>
+        <translation>Última comprobación: %1, %2</translation>
     </message>
     <message>
         <source>The update service isn&apos;t running</source>
-        <translation type="unfinished"></translation>
+        <translation>El servicio de actualización no se está ejecutando</translation>
     </message>
     <message>
         <source>Checking for updates...</source>
-        <translation type="unfinished"></translation>
+        <translation>Buscando actualizaciones...</translation>
     </message>
     <message>
         <source>Opening the terminal...</source>
-        <translation type="unfinished"></translation>
+        <translation>Abriendo el terminal...</translation>
     </message>
     <message>
         <source>Updating in the terminal: %1</source>
-        <translation type="unfinished"></translation>
+        <translation>Actualizando en el terminal: %1</translation>
     </message>
     <message>
         <source>Updating in the terminal</source>
-        <translation type="unfinished"></translation>
+        <translation>Actualizando en el terminal</translation>
     </message>
     <message>
         <source>Vela %1 is available</source>
-        <translation type="unfinished"></translation>
+        <translation>Vela %1 está disponible</translation>
     </message>
     <message>
         <source>You&apos;re up to date</source>
-        <translation type="unfinished"></translation>
+        <translation>Estás al día</translation>
     </message>
     <message>
         <source>You have a newer version than the latest release</source>
-        <translation type="unfinished"></translation>
+        <translation>Tienes una versión más reciente que la última publicada</translation>
     </message>
     <message>
         <source>Development build: not installed from a package</source>
-        <translation type="unfinished"></translation>
+        <translation>Compilación de desarrollo: no instalada desde un paquete</translation>
     </message>
     <message>
         <source>Couldn&apos;t check for updates</source>
-        <translation type="unfinished"></translation>
+        <translation>No se pudo buscar actualizaciones</translation>
     </message>
     <message>
         <source>Updates haven&apos;t been checked yet</source>
-        <translation type="unfinished"></translation>
+        <translation>Aún no se han comprobado las actualizaciones</translation>
     </message>
     <message>
         <source>Vela can&apos;t check for updates or install them until it starts again.</source>
-        <translation type="unfinished"></translation>
+        <translation>Vela no puede buscar actualizaciones ni instalarlas hasta que se reinicie.</translation>
     </message>
     <message>
         <source>Follow the update in the terminal window. Your password is asked for there.</source>
-        <translation type="unfinished"></translation>
+        <translation>Sigue la actualización en la ventana del terminal. Allí se te solicita la contraseña.</translation>
     </message>
     <message>
         <source>Install now</source>
-        <translation type="unfinished"></translation>
+        <translation>Instalar ahora</translation>
     </message>
     <message>
         <source>Check for updates</source>
-        <translation type="unfinished"></translation>
+        <translation>Buscar actualizaciones</translation>
     </message>
     <message>
         <source>Sign out to finish updating. Until then, the version you signed in with keeps running.</source>
-        <translation type="unfinished"></translation>
+        <translation>Cierra la sesión para terminar de actualizar. Hasta entonces, la versión con la que iniciaste sesión seguirá ejecutándose.</translation>
     </message>
     <message>
         <source>Couldn&apos;t check for updates: %1</source>
-        <translation type="unfinished"></translation>
+        <translation>No se pudo buscar actualizaciones: %1</translation>
     </message>
     <message>
         <source>The last update didn&apos;t finish: %1</source>
-        <translation type="unfinished"></translation>
+        <translation>La última actualización no se completó: %1</translation>
     </message>
     <message>
         <source>Next automatic check: %1</source>
-        <translation type="unfinished"></translation>
+        <translation>Próxima comprobación automática: %1</translation>
     </message>
     <message>
         <source>Next check: waiting for a fully connected, unmetered network</source>
-        <translation type="unfinished"></translation>
+        <translation>Próxima comprobación: esperando una red totalmente conectada y sin límite de datos</translation>
     </message>
     <message>
         <source>Check again</source>
-        <translation type="unfinished"></translation>
+        <translation>Volver a comprobar</translation>
     </message>
 </context>
 <context>
     <name>VolumeMixerPage</name>
     <message>
         <source>Default</source>
-        <translation type="unfinished"></translation>
+        <translation>Predeterminado</translation>
     </message>
     <message>
         <source>Output device</source>
-        <translation type="unfinished"></translation>
+        <translation>Dispositivo de salida</translation>
     </message>
     <message>
         <source>Input device</source>
-        <translation type="unfinished"></translation>
+        <translation>Dispositivo de entrada</translation>
     </message>
     <message>
         <source>Unmute</source>
-        <translation type="unfinished"></translation>
+        <translation>Reactivar sonido</translation>
     </message>
     <message>
         <source>Mute</source>
-        <translation type="unfinished"></translation>
+        <translation>Desactivar sonido</translation>
     </message>
     <message>
         <source>Sound isn&apos;t available</source>
-        <translation type="unfinished"></translation>
+        <translation>El sonido no está disponible</translation>
     </message>
     <message>
         <source>PipeWire isn&apos;t running. Vela keeps trying to reach it.</source>
-        <translation type="unfinished"></translation>
+        <translation>PipeWire no se está ejecutando. Vela sigue intentando conectarse con él.</translation>
     </message>
     <message>
         <source>System</source>
-        <translation type="unfinished"></translation>
+        <translation>Sistema</translation>
     </message>
     <message>
         <source>Apps</source>
-        <translation type="unfinished"></translation>
+        <translation>Aplicaciones</translation>
     </message>
     <message>
         <source>No apps are playing or recording sound</source>
-        <translation type="unfinished"></translation>
+        <translation>Ninguna aplicación está reproduciendo ni grabando sonido</translation>
     </message>
     <message>
         <source>Apps appear here while they use sound.</source>
-        <translation type="unfinished"></translation>
+        <translation>Las aplicaciones aparecen aquí mientras utilizan sonido.</translation>
     </message>
     <message>
         <source>Playing and recording</source>
-        <translation type="unfinished"></translation>
+        <translation>Reproduciendo y grabando</translation>
     </message>
     <message>
         <source>Recording</source>
-        <translation type="unfinished"></translation>
+        <translation>Grabando</translation>
     </message>
     <message>
         <source>Reset</source>
