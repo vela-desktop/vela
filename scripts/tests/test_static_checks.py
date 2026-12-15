@@ -78,28 +78,38 @@ raise SystemExit(f"unexpected engine invocation: {{args!r}}")
 
 class CiLocalCliTests(unittest.TestCase):
     def test_list_reports_every_executable_lane(self):
-        res = subprocess.run(
-            ["bash", str(CI_LOCAL), "--list"],
-            cwd=ROOT,
-            check=True,
-            capture_output=True,
-            text=True,
-        )
-        expected = sorted(
-            p.stem for p in LANE_DIR.glob("*.sh") if os.access(p, os.X_OK)
-        )
-        self.assertEqual(res.stdout.splitlines(), expected)
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "repo"
+            _init_repo(repo)
+            for script in LANE_DIR.glob("*.sh"):
+                shutil.copy2(script, repo / "scripts" / "ci" / "static" / script.name)
+            (repo / "scripts" / "ci" / "static" / "dummy.sh").unlink()
+
+            res = subprocess.run(
+                ["bash", "scripts/ci-local.sh", "--list"],
+                cwd=repo,
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            expected = sorted(
+                p.stem for p in LANE_DIR.glob("*.sh") if os.access(p, os.X_OK)
+            )
+            self.assertEqual(res.stdout.splitlines(), expected)
 
     def test_help_mentions_disable_label(self):
-        res = subprocess.run(
-            ["bash", str(CI_LOCAL), "--help"],
-            cwd=ROOT,
-            check=True,
-            capture_output=True,
-            text=True,
-        )
-        self.assertIn("VELA_CI_ENGINE", res.stdout)
-        self.assertIn("VELA_CI_DISABLE_LABEL=1", res.stdout)
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "repo"
+            _init_repo(repo)
+            res = subprocess.run(
+                ["bash", "scripts/ci-local.sh", "--help"],
+                cwd=repo,
+                check=True,
+                capture_output=True,
+                text=True,
+            )
+            self.assertIn("VELA_CI_ENGINE", res.stdout)
+            self.assertIn("VELA_CI_DISABLE_LABEL=1", res.stdout)
 
     def test_rejects_invalid_arguments(self):
         cases = [
@@ -108,16 +118,19 @@ class CiLocalCliTests(unittest.TestCase):
             (["not-a-lane"], "no lane"),
             (["--base", "refs/heads/does-not-exist-9999"], "unknown base"),
         ]
-        for args, expected_err in cases:
-            with self.subTest(args=args):
-                res = subprocess.run(
-                    ["bash", str(CI_LOCAL), *args],
-                    cwd=ROOT,
-                    capture_output=True,
-                    text=True,
-                )
-                self.assertEqual(res.returncode, 2)
-                self.assertIn(expected_err, res.stderr)
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "repo"
+            _init_repo(repo)
+            for args, expected_err in cases:
+                with self.subTest(args=args):
+                    res = subprocess.run(
+                        ["bash", "scripts/ci-local.sh", *args],
+                        cwd=repo,
+                        capture_output=True,
+                        text=True,
+                    )
+                    self.assertEqual(res.returncode, 2)
+                    self.assertIn(expected_err, res.stderr)
 
 
 class CiLocalEngineTests(unittest.TestCase):
