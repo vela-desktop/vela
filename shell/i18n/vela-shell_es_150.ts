@@ -1387,7 +1387,7 @@
     </message>
     <message>
         <source>notifications count number badge unread taskbar clock</source>
-        <translation>notificaciones recuento número insignia sin leer barra de tareas reloj</translation>
+        <translation>notificaciones recuento número emblema sin leer barra de tareas reloj</translation>
     </message>
     <message>
         <source>screen off sleep idle battery energy saver lock</source>
@@ -2097,46 +2097,46 @@
     <name>StartShortcuts</name>
     <message>
         <source>Settings</source>
-        <translation type="unfinished"></translation>
+        <translation>Configuración</translation>
     </message>
     <message>
         <source>Files</source>
-        <translation type="unfinished"></translation>
+        <translation>Archivos</translation>
     </message>
     <message>
         <source>Documents</source>
-        <translation type="unfinished"></translation>
+        <translation>Documentos</translation>
     </message>
     <message>
         <source>Downloads</source>
-        <translation type="unfinished"></translation>
+        <translation>Descargas</translation>
     </message>
     <message>
         <source>Pictures</source>
-        <translation type="unfinished"></translation>
+        <translation>Imágenes</translation>
     </message>
     <message>
         <source>Music</source>
-        <translation type="unfinished"></translation>
+        <translation>Música</translation>
     </message>
     <message>
         <source>Videos</source>
-        <translation type="unfinished"></translation>
+        <translation>Vídeos</translation>
     </message>
     <message>
         <source>Home folder</source>
-        <translation type="unfinished"></translation>
+        <translation>Carpeta personal</translation>
     </message>
     <message>
         <source>Recycle Bin</source>
-        <translation type="unfinished"></translation>
+        <translation>Papelera de reciclaje</translation>
     </message>
 </context>
 <context>
     <name>System</name>
     <message>
         <source>; echo; read -r -p &apos;Press Enter to close&apos; _</source>
-        <translation type="unfinished"></translation>
+        <translation>; echo; read -r -p &apos;Pulsa Intro para cerrar&apos; _</translation>
     </message>
 </context>
 <context>
