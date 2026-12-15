@@ -15,6 +15,21 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 CI_LOCAL = ROOT / "scripts" / "ci-local.sh"
 LANE_DIR = ROOT / "scripts" / "ci" / "static"
+_GIT_REPO_ENV = (
+    "GIT_DIR",
+    "GIT_WORK_TREE",
+    "GIT_INDEX_FILE",
+    "GIT_COMMON_DIR",
+    "GIT_OBJECT_DIRECTORY",
+    "GIT_ALTERNATE_OBJECT_DIRECTORIES",
+)
+
+
+def _git_env(extra: dict[str, str] | None = None) -> dict[str, str]:
+    env = {k: v for k, v in os.environ.items() if k not in _GIT_REPO_ENV}
+    if extra:
+        env.update(extra)
+    return env
 
 
 def _git(repo: Path, *args: str) -> str:
@@ -23,6 +38,7 @@ def _git(repo: Path, *args: str) -> str:
         check=True,
         capture_output=True,
         text=True,
+        env=_git_env(),
     )
     return res.stdout.strip()
 
@@ -32,6 +48,7 @@ def _init_repo(repo: Path) -> str:
     _git(repo, "init", "-q", "-b", "main")
     _git(repo, "config", "user.email", "test@example.invalid")
     _git(repo, "config", "user.name", "Test")
+    _git(repo, "config", "commit.gpgsign", "false")
     (repo / "scripts" / "ci" / "static").mkdir(parents=True)
     (repo / ".github" / "images" / "static").mkdir(parents=True)
     shutil.copy2(CI_LOCAL, repo / "scripts" / "ci-local.sh")
@@ -88,6 +105,7 @@ class CiLocalCliTests(unittest.TestCase):
             res = subprocess.run(
                 ["bash", "scripts/ci-local.sh", "--list"],
                 cwd=repo,
+                env=_git_env(),
                 check=True,
                 capture_output=True,
                 text=True,
@@ -104,6 +122,7 @@ class CiLocalCliTests(unittest.TestCase):
             res = subprocess.run(
                 ["bash", "scripts/ci-local.sh", "--help"],
                 cwd=repo,
+                env=_git_env(),
                 check=True,
                 capture_output=True,
                 text=True,
@@ -126,6 +145,7 @@ class CiLocalCliTests(unittest.TestCase):
                     res = subprocess.run(
                         ["bash", "scripts/ci-local.sh", *args],
                         cwd=repo,
+                        env=_git_env(),
                         capture_output=True,
                         text=True,
                     )
@@ -292,6 +312,7 @@ python3 -c 'import json, os, sys; open(sys.argv[3], "w", encoding="utf-8").write
                 res = subprocess.run(
                     ["bash", "scripts/ci/static/clang-format.sh", "main"],
                     cwd=wt_repo,
+                    env=_git_env(),
                     capture_output=True,
                     text=True,
                 )
@@ -314,6 +335,7 @@ python3 -c 'import json, os, sys; open(sys.argv[3], "w", encoding="utf-8").write
             clean = subprocess.run(
                 ["bash", "scripts/ci/static/whitespace.sh", "main"],
                 cwd=repo,
+                env=_git_env(),
                 capture_output=True,
                 text=True,
             )
@@ -325,6 +347,7 @@ python3 -c 'import json, os, sys; open(sys.argv[3], "w", encoding="utf-8").write
             dirty = subprocess.run(
                 ["bash", "scripts/ci/static/whitespace.sh", "main"],
                 cwd=repo,
+                env=_git_env(),
                 capture_output=True,
                 text=True,
             )

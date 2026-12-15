@@ -36,10 +36,13 @@ jobs:
           BEFORE: ${{ github.event_name == 'push' && github.event.before || '' }}
         run: |
           # PR merge commits have the target as their first parent. A new
-          # branch or a force-push whose previous tip is unreachable falls
-          # back to the latest commit.
+          # branch has no previous tip, so check only its latest commit.
           base='HEAD^1'
-          if [[ -n "$BEFORE" && ! "$BEFORE" =~ ^0+$ ]] && git rev-parse --verify --quiet "$BEFORE^{commit}" >/dev/null; then
+          if [[ -n "$BEFORE" && ! "$BEFORE" =~ ^0+$ ]]; then
+            if ! git rev-parse --verify --quiet "$BEFORE^{commit}" >/dev/null; then
+              echo "Static checks: previous tip $BEFORE is not in local history; refusing to narrow the check to HEAD^1" >&2
+              exit 1
+            fi
             base=$BEFORE
           fi
           bash scripts/ci-local.sh --base "$base"
