@@ -94,6 +94,7 @@ Requires:       python3 >= 3.13
 Requires:       xorg-x11-server-Xwayland
 Requires:       pipewire
 Requires:       wireplumber
+Requires:       bsdtar
 Requires:       hicolor-icon-theme
 # ScreenCast and Screenshot use the wlr backend selected in vela-portals.conf.
 Requires:       xdg-desktop-portal-wlr
