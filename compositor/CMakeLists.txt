@@ -236,9 +236,10 @@ target_compile_definitions(vela-compositor-objects PRIVATE WLR_USE_UNSTABLE
 target_compile_options(vela-compositor-objects PRIVATE -Wall -Wextra -Wno-unused-parameter
     -Wno-missing-field-initializers)
 set_target_properties(vela-compositor-objects PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
-# Logind lock hints and initial lid state are best-effort.
+# Logind lock hints, initial lid state and session bus idle inhibition are best-effort.
 pkg_check_modules(VELA_COMPOSITOR_SYSTEMD IMPORTED_TARGET libsystemd)
 if(VELA_COMPOSITOR_SYSTEMD_FOUND)
+    target_sources(vela-compositor-objects PRIVATE src/screensaver.c)
     target_compile_definitions(vela-compositor-objects PRIVATE VELA_HAVE_LOGIND=1)
     target_link_libraries(vela-compositor-objects PUBLIC PkgConfig::VELA_COMPOSITOR_SYSTEMD)
 endif()
@@ -749,6 +750,23 @@ if(VELA_BUILD_TOOLS)
     set_tests_properties(compositor.process PROPERTIES TIMEOUT 30)
 
     if(VELA_COMPOSITOR_SYSTEMD_FOUND)
+        add_executable(vela-screensaver-test tests/screensaver_test.c)
+        target_include_directories(vela-screensaver-test PRIVATE src ${VELA_GENERATED_DIR})
+        target_compile_definitions(vela-screensaver-test PRIVATE WLR_USE_UNSTABLE)
+        target_compile_options(vela-screensaver-test PRIVATE -Wall -Wextra -Wno-unused-parameter -Werror)
+        target_link_libraries(vela-screensaver-test PRIVATE vela-compositor-test-core vela-pure
+            PkgConfig::WLROOTS PkgConfig::WAYLAND_SERVER PkgConfig::PIXMAN PkgConfig::VELA_COMPOSITOR_SYSTEMD)
+        target_link_options(vela-screensaver-test PRIVATE -Wl,--wrap=sd_bus_open_user -Wl,--wrap=wl_event_source_timer_update)
+        add_test(NAME compositor.screensaver
+            COMMAND ${Python3_EXECUTABLE} -c
+                "import subprocess, sys
+from harness import PrivateBus, isolate_from_host
+isolate_from_host()
+with PrivateBus() as bus: subprocess.run([sys.argv[1], bus.address], check=True, timeout=10)"
+                $<TARGET_FILE:vela-screensaver-test>
+            WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}/tests/functional)
+        set_tests_properties(compositor.screensaver PROPERTIES TIMEOUT 20)
+
         add_executable(vela-bluetooth-hint-test tests/bluetooth_hint_test.c src/bluetooth.c)
         target_include_directories(vela-bluetooth-hint-test PRIVATE src ${VELA_GENERATED_DIR})
         target_compile_definitions(vela-bluetooth-hint-test PRIVATE WLR_USE_UNSTABLE VELA_HAVE_LOGIND=1)

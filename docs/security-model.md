@@ -138,6 +138,38 @@ the app writes. The functional tests trust a private directory instead of
 `/usr` (`VELA_TEST_PROMPT_DIR`), honoured only with `VELA_TEST_COMMANDS` on
 the headless backend.
 
+## Application requests to stay awake
+
+On the 0.3.0 development branch, the compositor serves the
+[freedesktop idle inhibition API](https://specifications.freedesktop.org/idle-inhibit/latest/)
+on the session bus when built with libsystemd. It owns
+`org.freedesktop.ScreenSaver` only in a real desktop session. Nested and
+headless instances leave the host alone. If the name is taken, Vela neither
+replaces the owner nor queues behind it.
+
+- A client with bus access can call `Inhibit(application, reason)` on
+  `/org/freedesktop/ScreenSaver` or the legacy `/ScreenSaver` path. Each
+  request returns a separate unsigned 32-bit cookie. Only the same bus
+  connection can release it with `UnInhibit(cookie)`. Disconnecting releases
+  all of that connection's requests. Losing the bus clears all requests.
+- While the desktop is unlocked, a request prevents idle locking, display
+  power-off due to inactivity and idle notifications. The last release starts
+  a fresh timeout. Steam and SDL also use `SimulateUserActivity()` to reset
+  the timeout once. These calls cannot unlock the session, wake a dark display,
+  block a manual lock or delay locking before sleep.
+- The bus protocol identifies a connection, with no associated Wayland
+  surface. A minimized game can therefore keep the session awake until it
+  releases its cookie or disconnects. Inferring activity from fullscreen or
+  frame rate would also keep paused games awake and miss controller input.
+  The user's Caffeine setting and timer remain independent.
+
+The compositor retains only the bus-assigned sender and cookie, up to 32
+requests per connection and 256 total. It processes at most 16 bus messages
+per batch and uses socket readiness and deadlines instead of polling.
+`compositor.screensaver` exercises the service and idle timer on a private
+bus with two clients, including name conflicts, disconnects, locked state
+and Caffeine. It also checks that a held request leaves the loop quiet.
+
 ## Screen lock across crashes
 
 - The locked state lives in a sealed shared page owned by the supervisor and
