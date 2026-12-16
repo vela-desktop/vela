@@ -12,7 +12,13 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 - X11 games under Wine, such as STRAFE, regain focus and resume after
   switching away and back: Vela now tells X11 windows when they are
-  minimized or restored.
+  minimized or restored. A fullscreen game restored from the taskbar or
+  with Alt+Tab no longer minimizes itself again at once, and one Alt+Tab
+  brings back a fullscreen game that minimized itself when left. A game that
+  locked the mouse lets it go as soon as it is minimized, so the cursor is
+  back on the desktop right away. An X11 game still playing music while it
+  is minimized, covered or on another desktop no longer stutters. Thanks to
+  @20plays.
 
 - The authorization dialog's own code no longer leaves copies of the password
   in freed memory: the answer it sends, the line the agent reads and the

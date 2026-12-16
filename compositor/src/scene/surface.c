@@ -60,6 +60,16 @@ static void log_extent_rejection(struct wlr_surface *surface)
     wl_client_add_destroy_listener(client, listener);
 }
 
+// No output paces it, and it waits for a frame callback: its owner may want
+// to send one (scene.h, unpaced).
+static void report_unpaced(struct vela_surface_state *state)
+{
+    struct vela_scene *scene = state->scene;
+    if (scene->unpaced && !state->pacing && !wl_list_empty(&state->surface->current.frame_callback_list)) {
+        scene->unpaced(state->surface, scene->unpaced_data);
+    }
+}
+
 // From the commit to the damage of the outputs showing it.
 static void handle_commit(struct wl_listener *listener, void *data)
 {
@@ -77,6 +87,7 @@ static void handle_commit(struct wl_listener *listener, void *data)
     if (!shown) {
         vela_scene_changed(state->scene);
     }
+    report_unpaced(state);
 }
 
 static void handle_surface_destroy(struct wlr_addon *addon)
@@ -135,7 +146,11 @@ static void refresh(struct vela_surface_state *state)
             pacing = on->output;
         }
     }
+    const bool lost_pacing = state->pacing && !pacing;
     state->pacing = pacing;
+    if (lost_pacing) {
+        report_unpaced(state);
+    }
     if (!primary) {
         // It isn't visible anywhere (minimized, off screen): no leave, so that
         // showing up on the same output again changes nothing for the app.
