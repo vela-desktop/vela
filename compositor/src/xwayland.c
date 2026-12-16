@@ -843,16 +843,15 @@ static void handle_request_minimize(struct wl_listener *listener, void *data)
     struct vela_view *view = wl_container_of(listener, view, request_minimize);
     struct wlr_xwayland_minimize_event *event = data;
     const bool focused = vela_views_focused(view->server) == view;
-    if (event->minimize && !view->minimized && focused && view->restored_fullscreen_ns != 0
+    if (event->minimize && !view->minimized && focused && view->fullscreen && view->restored_fullscreen_ns != 0
         && vela_now_ns() - view->restored_fullscreen_ns < STALE_MINIMIZE_NS) {
         // Wine applies a restore asynchronously: if the game moves its window
         // (a D3D mode switch on activation) before Wine has, Wine sends back
         // the Iconic state it still has. Honoring it minimizes the game just
         // restored, and every restore turns into a fight (issue #383). A game
         // minimizes itself when it loses focus, not while focused: answer
-        // with the real state, and Wine completes the restore. Only after a
-        // restore in fullscreen, where the window has no minimize button of
-        // its own: a click on one is the user's.
+        // with the real state, and Wine completes the restore. Once the
+        // window leaves fullscreen, its own minimize button must work again.
         wlr_log(WLR_DEBUG, "Xwayland: window 0x%x asked to minimize right after its restore, answered Normal",
             view->x11->window_id);
         wlr_xwayland_surface_set_minimized(view->x11, false);

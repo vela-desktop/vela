@@ -609,11 +609,7 @@ class X11(unittest.TestCase):
         self.vela.wait_for(lambda s: any(w["title"] == "vela-x11" and w["fullscreen"] and not w["minimized"]
                                          for w in s.windows), what="shown again in fullscreen")
 
-    def test_stale_minimize_right_after_restore_is_refused(self):
-        # Wine restores asynchronously: a game that moves its window as it
-        # is activated (a D3D mode switch) makes Wine send back the Iconic
-        # state it still has. Honored, it minimized the game just restored,
-        # on every taskbar click or Alt+Tab (issue #383).
+    def restore_fullscreen_game(self):
         view_id, xid = self.open_x11_xid("stale", "--start-fullscreen", 300, 200)
         self.vela.wait_for(lambda s: s["focused"] == view_id and s.window(view_id)["fullscreen"], what="the game")
         self.x11_control("--iconify", xid)
@@ -622,8 +618,16 @@ class X11(unittest.TestCase):
         # restores, so the time waited for the state counts too.
         restored = time.monotonic()
         self.vela.command(f"window {view_id} activate")
-        self.vela.wait_for(lambda s: s["focused"] == view_id and not s.window(view_id)["minimized"],
-                           what="restored", interval=0.01)
+        self.vela.wait_for(lambda s: s["focused"] == view_id and not s.window(view_id)["minimized"]
+                           and s.window(view_id)["fullscreen"], what="restored in fullscreen", interval=0.01)
+        return view_id, xid, restored
+
+    def test_stale_minimize_right_after_restore_is_refused(self):
+        # Wine restores asynchronously: a game that moves its window as it
+        # is activated (a D3D mode switch) makes Wine send back the Iconic
+        # state it still has. Honored, it minimized the game just restored,
+        # on every taskbar click or Alt+Tab (issue #383).
+        view_id, xid, restored = self.restore_fullscreen_game()
         # --iconify fails unless WM_STATE answers it: refused, it still is.
         self.x11_control("--iconify", xid)
         if time.monotonic() - restored > 0.8:
@@ -636,6 +640,16 @@ class X11(unittest.TestCase):
         time.sleep(1.2)
         self.x11_control("--iconify", xid)
         self.vela.wait_for(lambda s: s.window(view_id)["minimized"], what="minimized by the app later")
+
+    def test_minimize_after_leaving_fullscreen_right_after_restore(self):
+        view_id, xid, restored = self.restore_fullscreen_game()
+        self.x11_control("--fullscreen", xid, "off")
+        self.vela.wait_for(lambda s: s["focused"] == view_id and not s.window(view_id)["fullscreen"],
+                           what="focused window after fullscreen exit", interval=0.01)
+        self.x11_control("--iconify", xid)
+        if time.monotonic() - restored > 0.8:
+            self.skipTest("the request came too late after the restore to test it")
+        self.wait_wm_state(xid, "iconic hidden", "minimize honored after leaving fullscreen")
 
     def test_own_minimize_right_after_restore_is_honored(self):
         # Only a window restored in fullscreen gets the guard: a windowed
