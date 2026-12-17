@@ -301,8 +301,14 @@ The tester needs a version of `vela-update` that already supports these options.
 
 ### Integrity of downloaded packages
 
+Both verification steps look for Cosign in `/usr/bin` and then `/usr/local/bin`.
+The executable and its parent directories must be owned by root and must
+not allow group or other users to write to them.
+
 For official downloads the updater checks signed provenance before caching
-a package. After authorization, the installer copies the input to a new
+a package. After authorization, a helper reads the cache with the invoking
+user's permissions, leaving standard input available for package manager
+prompts. The installer copies the input to a new
 private directory under `/var/tmp`, checks its length and SHA-256 against the
 first verification and repeats the Cosign check on that copy. The native
 package manager installs the same file. Allow disk space for one extra copy
@@ -315,7 +321,8 @@ start from a trusted checkout. Both updater scripts pin the SHA-256 of
 update both pins with the output of `sha256sum packaging/verify-attestation.py`.
 
 Local builds trust the selected source and build environment. They have no
-GitHub attestation. Experimental builds from source for third-party repositories.
+GitHub attestation. For third-party repositories Experimental skips binary
+lookups during both checks and updates and builds locally.
 
 The last three packages per channel stay in `~/.cache/vela-update/packages/`.
 Other programs running as your user can change these files. For retries and

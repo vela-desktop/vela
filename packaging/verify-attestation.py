@@ -17,6 +17,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import stat
 import subprocess
 import sys
@@ -24,6 +25,28 @@ import tempfile
 from urllib.parse import urlsplit
 
 ISSUER = "https://token.actions.githubusercontent.com"
+COSIGN_PATHS = (Path("/usr/bin/cosign"), Path("/usr/local/bin/cosign"))
+
+
+def root_controlled(path: Path) -> bool:
+    info = path.stat()
+    return info.st_uid == 0 and not info.st_mode & 0o022
+
+
+def system_cosign() -> str:
+    """Use the same system installation before and after authorization."""
+    for path in COSIGN_PATHS:
+        try:
+            if not path.is_file() or not os.access(path, os.X_OK):
+                continue
+            # A local installation can be managed by a non-root user. Never
+            # run it as root in that case, even if it is on the user's PATH.
+            resolved = path.resolve(strict=True)
+            if all(root_controlled(p) for p in (resolved, *resolved.parents, *path.parents)):
+                return str(resolved)
+        except OSError:
+            continue
+    raise ValueError("install a root-owned cosign in /usr/bin or /usr/local/bin")
 
 
 def curl(url: str) -> bytes:
@@ -31,7 +54,7 @@ def curl(url: str) -> bytes:
     the hosts bundle_candidates allows are ever contacted."""
     return subprocess.check_output(
         ["curl", "-fsS", "--retry", "1", "--connect-timeout", "5",
-         "--max-time", "30", url], stderr=subprocess.PIPE
+         "--max-time", "30", url], stdin=subprocess.DEVNULL, stderr=subprocess.PIPE
     )
 
 
@@ -187,6 +210,7 @@ def verify_snapshot(package: Path, digest: str, repository: str, commit: str,
     else:
         shared.extend(["--certificate-identity-regexp",
                        "^" + re.escape(identity) + r"@refs/heads/[A-Za-z0-9_./-]+$"])
+    cosign = system_cosign()
     errors = []
     for candidate in bundle_candidates(repository, digest):
         try:
@@ -199,10 +223,10 @@ def verify_snapshot(package: Path, digest: str, repository: str, commit: str,
                 bundle.write_text(json.dumps(evidence), encoding="utf-8")
                 # The build's SLSA provenance: cosign 3 checks the predicate
                 # type, and its default ("custom") matches no attestation.
-                command = ["cosign", "verify-blob-attestation",
+                command = [cosign, "verify-blob-attestation",
                            "--bundle", str(bundle), "--type", "slsaprovenance1",
                            *shared, "--", str(package)]
-                subprocess.run(command, check=True, stdout=subprocess.DEVNULL,
+                subprocess.run(command, check=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
                                stderr=subprocess.PIPE, timeout=90)
                 validate_signed_provenance(evidence, digest)
                 return
@@ -228,8 +252,44 @@ INSTALLERS = {
 }
 
 
-def install_snapshot(source, command: list[str], expected: str, size: int, commit: str,
-                     kind: str, release_tag: str | None) -> None:
+@contextmanager
+def cached_package(path: Path, uid: int, gid: int):
+    """Read the cache as the caller, leaving stdin available for the installer."""
+    read_fd, write_fd = os.pipe()
+    try:
+        pid = os.fork()
+    except OSError:
+        os.close(read_fd)
+        os.close(write_fd)
+        raise
+    if pid == 0:
+        try:
+            os.close(read_fd)
+            if uid != os.geteuid():
+                os.setgroups([])
+                os.setgid(gid)
+                os.setuid(uid)
+            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_NOCTTY)
+            with os.fdopen(fd, "rb") as source, os.fdopen(write_fd, "wb") as stream:
+                if not stat.S_ISREG(os.fstat(fd).st_mode):
+                    os._exit(1)
+                shutil.copyfileobj(source, stream, 1024 * 1024)
+        except BaseException:
+            os._exit(1)
+        os._exit(0)
+
+    os.close(write_fd)
+    try:
+        with os.fdopen(read_fd, "rb") as source:
+            yield source
+    finally:
+        _, status = os.waitpid(pid, 0)
+    if status != 0:
+        raise ValueError("cannot read the cached package as the invoking user")
+
+
+def install_snapshot(path: Path, command: list[str], expected: str, size: int, commit: str,
+                     kind: str, release_tag: str | None, uid: int, gid: int) -> None:
     suffix = INSTALLERS.get(tuple(command))
     if not suffix or size < 0 or not re.fullmatch(r"[a-f0-9]{64}", expected):
         raise ValueError("invalid installation request")
@@ -241,7 +301,7 @@ def install_snapshot(source, command: list[str], expected: str, size: int, commi
     with tempfile.TemporaryDirectory(prefix="vela-install-", dir="/var/tmp") as temp:
         package = Path(temp) / ("package" + suffix)
         digest = hashlib.sha256()
-        with package.open("xb") as target:
+        with cached_package(path, uid, gid) as source, package.open("xb") as target:
             # Cap privileged writes even if the input grows during authorization.
             while chunk := source.read(min(size + 1, 1024 * 1024)):
                 size -= len(chunk)
@@ -252,18 +312,18 @@ def install_snapshot(source, command: list[str], expected: str, size: int, commi
         if size or digest.hexdigest() != expected:
             raise ValueError("package differs from the verified download")
         verify_snapshot(package, expected, "vela-desktop/vela", commit, kind, release_tag)
-        # stdin carried the package. Give interactive pacman its terminal
-        # back, and never feed package data to a prompt or install script.
-        try:
-            terminal = open("/dev/tty", "rb")
-        except OSError:
-            terminal = open(os.devnull, "rb")
-        with terminal:
-            subprocess.run([*command, str(package)], stdin=terminal, check=True)
+        subprocess.run([*command, str(package)], check=True)
 
 
 def main() -> int:
     """Validate CLI parameters and fail closed when any attestation check fails."""
+    if sys.argv[1:] == ["--check-cosign"]:
+        try:
+            system_cosign()
+            return 0
+        except ValueError as exc:
+            print(f"vela-update: {exc}", file=sys.stderr)
+            return 1
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--repository")
     parser.add_argument("--commit", required=True)
@@ -272,20 +332,23 @@ def main() -> int:
     parser.add_argument("--sha256")
     parser.add_argument("--size", type=int)
     parser.add_argument("--install", nargs=argparse.REMAINDER)
-    parser.add_argument("package", type=Path, nargs="?", help="regular file inside the current directory")
+    parser.add_argument("package", type=Path, nargs="?", help="local file to verify or absolute cache path to install")
     args = parser.parse_args()
     try:
         if args.install is not None:
-            if os.geteuid() != 0 or args.package or args.repository or not args.sha256 or args.size is None:
+            if (os.geteuid() != 0 or not args.package or not args.package.is_absolute()
+                    or args.repository or not args.sha256 or args.size is None):
                 raise ValueError("invalid privileged installation request")
             # Ignore the invoking user's tool search path, curl config, Cosign
             # trust settings and temporary directories, even with sudo -E.
+            uid = int(os.environ.get("SUDO_UID", os.getuid()))
+            gid = int(os.environ.get("SUDO_GID", os.getgid()))
             os.chdir("/")
             os.environ.clear()
             os.environ.update(PATH="/usr/sbin:/usr/bin:/sbin:/bin", HOME="/root", LANG="C.UTF-8")
             tempfile.tempdir = "/var/tmp"
-            install_snapshot(sys.stdin.buffer, args.install, args.sha256, args.size,
-                             args.commit, args.kind, args.release_tag)
+            install_snapshot(args.package, args.install, args.sha256, args.size,
+                             args.commit, args.kind, args.release_tag, uid, gid)
         else:
             if not args.package or not args.repository or args.sha256 or args.size is not None:
                 raise ValueError("expected repository and package for verification")

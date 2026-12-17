@@ -33,6 +33,29 @@ def bundle(digest: str, runner: str = "github-hosted") -> dict:
     }}
 
 
+class SystemCosignTests(unittest.TestCase):
+    def setUp(self):
+        self.local = Path("/usr/local/bin/cosign")
+        self.enterContext(patch.object(Path, "is_file", lambda path: path == self.local))
+        self.enterContext(patch.object(Path, "resolve", lambda path, **kw: path))
+        self.enterContext(patch.object(os, "access", return_value=True))
+
+    def test_system_local_installation_works_without_path(self):
+        with patch.dict(os.environ, PATH="/usr/bin"), \
+                patch.object(Path, "stat", return_value=os.stat_result((0o755,) + (0,) * 9)):
+            self.assertEqual(verification.system_cosign(), str(self.local))
+
+    def test_reject_user_owned_executable_and_writable_parent(self):
+        for unsafe, uid, mode in [(self.local, 1000, 0o755), (self.local.parent, 0, 0o775)]:
+            def metadata(path):
+                owner, permissions = (uid, mode) if path == unsafe else (0, 0o755)
+                return os.stat_result((permissions, 0, 0, 0, owner, 0, 0, 0, 0, 0))
+
+            with self.subTest(unsafe=unsafe), patch.object(Path, "stat", metadata), \
+                    self.assertRaisesRegex(ValueError, "root-owned cosign"):
+                verification.system_cosign()
+
+
 class VerificationTests(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
@@ -45,6 +68,7 @@ class VerificationTests(unittest.TestCase):
         self.digest = hashlib.sha256(self.package.read_bytes()).hexdigest()
         self.size = self.package.stat().st_size
         self.commit = "a" * 40
+        self.enterContext(patch.object(verification, "system_cosign", return_value="cosign"))
 
     def test_install_uses_the_same_private_inode_as_cosign(self):
         original = self.package.read_bytes()
@@ -62,20 +86,22 @@ class VerificationTests(unittest.TestCase):
                 self.assertEqual(path.read_bytes(), original)
                 identity = (path, path.stat().st_dev, path.stat().st_ino)
                 if command[0] == "cosign":
+                    self.assertEqual(kwargs["stdin"], subprocess.DEVNULL)
                     self.assertIn("vela-desktop/vela", command)
                     self.assertIn(self.commit, command)
                     self.assertIn("refs/tags/v0.2.0", command)
                     verified.append(identity)
                     self.package.write_bytes(b"changed cache")
                 else:
+                    self.assertIsNone(kwargs.get("stdin"), "inherit the original confirmation stream")
                     self.assertEqual(command[:-1], manager)
                     self.assertEqual(verified, [identity])
 
-            with self.subTest(manager=manager), self.package.open("rb") as source, \
+            with self.subTest(manager=manager), \
                  patch.object(verification, "bundle_candidates", return_value=[bundle(self.digest)]), \
                  patch.object(verification.subprocess, "run", side_effect=check) as run:
-                verification.install_snapshot(source, manager, self.digest, self.size,
-                                              self.commit, "release", "v0.2.0")
+                verification.install_snapshot(self.package, manager, self.digest, self.size,
+                                              self.commit, "release", "v0.2.0", os.getuid(), os.getgid())
                 self.assertEqual(run.call_count, 2)
                 self.assertFalse(verified[0][0].parent.exists())
 
@@ -86,21 +112,31 @@ class VerificationTests(unittest.TestCase):
                                           (["pacman", "-U"], self.digest, self.size - 1),
                                           (["pacman", "-U"], self.digest, self.size + 1),
                                           (["dnf", "remove"], self.digest, self.size)]:
-                with self.package.open("rb") as source, self.assertRaises(ValueError):
-                    verification.install_snapshot(source, manager, digest, size, self.commit, "workflow", None)
+                with self.assertRaises(ValueError):
+                    verification.install_snapshot(self.package, manager, digest, size, self.commit,
+                                                  "workflow", None, os.getuid(), os.getgid())
             verify.assert_not_called()
             run.assert_not_called()
 
     def test_install_rechecks_provenance_and_cleans_up_on_rejection(self):
-        with self.package.open("rb") as source, \
-             patch.object(verification, "verify_snapshot", side_effect=ValueError("rejected")) as verify, \
+        with patch.object(verification, "verify_snapshot", side_effect=ValueError("rejected")) as verify, \
              patch.object(verification.subprocess, "run") as run, self.assertRaisesRegex(ValueError, "rejected"):
-            verification.install_snapshot(source, ["dnf", "reinstall", "-y"], self.digest, self.size,
-                                          self.commit, "workflow", None)
+            verification.install_snapshot(self.package, ["dnf", "reinstall", "-y"], self.digest, self.size,
+                                          self.commit, "workflow", None, os.getuid(), os.getgid())
         path, *policy = verify.call_args.args
         self.assertEqual(policy, [self.digest, "vela-desktop/vela", self.commit, "workflow", None])
         self.assertFalse(path.parent.exists())
         run.assert_not_called()
+
+    def test_cache_reader_rejects_fifo_and_symlink_without_blocking(self):
+        fifo = self.package.with_name("fifo")
+        os.mkfifo(fifo)
+        link = self.package.with_name("link")
+        link.symlink_to(self.package)
+        for path in (fifo, link):
+            with self.subTest(path=path), self.assertRaisesRegex(ValueError, "cannot read"), \
+                 verification.cached_package(path, os.getuid(), os.getgid()) as stream:
+                stream.read()
 
     def test_curl_does_not_follow_redirects(self):
         url = f"https://api.github.com/repos/vela-desktop/vela/attestations/sha256:{self.digest}"

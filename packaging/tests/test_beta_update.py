@@ -12,6 +12,8 @@ import subprocess
 import tempfile
 import unittest
 
+from updater_fixture import install_test_verifier
+
 ROOT = Path(__file__).resolve().parents[2]
 UPDATER = ROOT / "packaging/vela-update-beta"
 COMMIT = "b" * 40
@@ -113,13 +115,16 @@ elif name in ("dnf", "apt-get"):
     sys.exit(0)
 elif name == "sudo":
     assert args[:4] == ["/usr/bin/python3", "-I", "-S", "-c"]
-    data = sys.stdin.buffer.read()
+    if "TEST_CONFIRM" in os.environ:
+        assert sys.stdin.read() == os.environ["TEST_CONFIRM"]
+    cache = pathlib.Path(args[args.index("--install") - 1])
+    data = cache.read_bytes()
     assert int(args[args.index("--size") + 1]) == len(data)
     assert args[args.index("--sha256") + 1] == hashlib.sha256(data).hexdigest()
     assert args[args.index("--release-tag") + 1].startswith("v0.")
     assert args[args.index("--commit") + 1] == os.environ["TEST_COMMIT"]
     # Record the installer selection and unprivileged input, not a root pathname.
-    args = args[args.index("--install") + 1:] + [os.readlink("/proc/self/fd/0")]
+    args = args[args.index("--install") + 1:] + [str(cache)]
     with open(os.environ["TEST_UNEXPECTED_SUDO"], "w") as f:
         json.dump(args, f)
     sys.exit(1 if os.environ.get("TEST_FAIL_INSTALL") else 0)
@@ -150,8 +155,7 @@ class BetaUpdateTests(unittest.TestCase):
         self.assertEqual(original.count("/etc/os-release"), 2)
         self.script.write_text(original.replace("/etc/os-release", str(self.os_release)))
         self.verified = self.root / "verified.json"
-        verifier = scripts / "verify-attestation.py"
-        shutil.copyfile(ROOT / "packaging/verify-attestation.py", verifier)
+        install_test_verifier(self.script, bindir)
         shutil.copyfile(ROOT / "packaging/vela-update-state", scripts / "vela-update-state")
         self.state = self.root / ".local/state/vela-update"
         self.calls = self.root / "sudo-called"
@@ -338,6 +342,24 @@ class BetaUpdateTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(result.stdout)["commit"], COMMIT)
         self.assertNotIn("packaging recipe", result.stdout.lower())
+
+    def test_arch_confirmation_reaches_sudo_on_stdin(self):
+        self.env.update(TEST_SIGNED_MANIFEST="1", TEST_CONFIRM="y\n" * 20)
+        result = subprocess.run(["sh", str(self.script)], env=self.env, input=self.env["TEST_CONFIRM"],
+                                capture_output=True, text=True, timeout=20)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(json.loads(self.calls.read_text())[:-1], ["pacman", "-U"])
+
+    def test_user_only_cosign_rejected_before_authorization(self):
+        self.env["TEST_SIGNED_MANIFEST"] = "1"
+        user_bin = self.root / "user-bin"
+        user_bin.mkdir()
+        (self.root / "bin/cosign").rename(user_bin / "cosign")
+        self.env["PATH"] = f"{user_bin}:{self.env['PATH']}"
+        result = self.run_update()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("cosign", result.stderr.lower())
+        self.assertFalse(self.calls.exists())
 
     def test_signed_arch_beta_installs_successfully(self):
         self.env["TEST_SIGNED_MANIFEST"] = "1"

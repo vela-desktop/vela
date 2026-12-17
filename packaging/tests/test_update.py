@@ -17,6 +17,8 @@ import termios
 import time
 import unittest
 
+from updater_fixture import install_test_verifier
+
 
 ROOT = Path(__file__).resolve().parents[2]
 UPDATER = ROOT / "packaging/vela-update"
@@ -342,11 +344,12 @@ elif name == "sudo":
     if "--install" in args:
         import hashlib
         assert args[:4] == ["/usr/bin/python3", "-I", "-S", "-c"]
-        data = sys.stdin.buffer.read()
+        cache = pathlib.Path(args[args.index("--install") - 1])
+        data = cache.read_bytes()
         assert int(args[args.index("--size") + 1]) == len(data)
         assert args[args.index("--sha256") + 1] == hashlib.sha256(data).hexdigest()
         assert args[args.index("--kind") + 1] == ("release" if os.environ.get("TEST_RELEASE_SHA") else "workflow")
-        args = args[args.index("--install") + 1:] + [os.readlink("/proc/self/fd/0")]
+        args = args[args.index("--install") + 1:] + [str(cache)]
     # Whether a package install is of a package makepkg built here, not one
     # downloaded: only a verified download may ever be installed.
     package = pathlib.Path(args[-1]) if args[:1] == ["pacman"] and "-U" in args else None
@@ -389,7 +392,7 @@ class UpdateFixture(unittest.TestCase):
         self.assertEqual(script.count("/etc/os-release"), 2)
         self.update_script.write_text(
             script.replace("/etc/os-release", str(self.os_release)))
-        shutil.copyfile(ROOT / "packaging/verify-attestation.py", bin_dir / "verify-attestation.py")
+        install_test_verifier(self.update_script, bin_dir)
         shutil.copyfile(ROOT / "packaging/vela-update-state", bin_dir / "vela-update-state")
         self.state = self.directory / "home/.local/state/vela-update"
         self.calls_file = self.directory / "calls.jsonl"
@@ -420,7 +423,7 @@ class UpdateFixture(unittest.TestCase):
         self.pkgbuild = packaging / "PKGBUILD"
         self.pkgbuild.write_text((ROOT / "packaging/arch/PKGBUILD").read_text())
         shutil.copyfile(self.update_script, self.source / "packaging/vela-update")
-        shutil.copyfile(ROOT / "packaging/verify-attestation.py", self.source / "packaging/verify-attestation.py")
+        shutil.copyfile(bin_dir / "verify-attestation.py", self.source / "packaging/verify-attestation.py")
         shutil.copyfile(ROOT / "packaging/vela-update-state", self.source / "packaging/vela-update-state")
         self.base = self.commit("base")
         self.pkgbuild.write_text(self.pkgbuild.read_text() + "\n# main package\n")
@@ -689,6 +692,16 @@ class UpdateRevision(UpdateFixture):
         self.assertEqual(self.calls("makepkg"), [])
         self.run_update("--commit", self.nvidia, "--force", "--build")
         self.assertEqual(self.calls("makepkg")[0]["sha"], self.nvidia)
+
+    def test_fork_skips_all_binary_lookups_and_builds_locally(self):
+        self.git("remote", "set-url", "origin", "https://github.com/example/vela.git")
+        self.env.update(TEST_CI_RUN="123", TEST_DOWNLOAD_SHA=self.main[:7])
+        checked = self.run_update("--check", "--download")
+        self.assertNotIn("already has the package", checked.stdout)
+        self.assertEqual(self.calls("curl") + self.calls("gh"), [])
+        self.run_update("--download")
+        self.assertEqual(self.calls("curl") + self.calls("gh") + self.calls("cosign"), [])
+        self.assertEqual(self.calls("makepkg")[0]["sha"], self.main)
 
     def test_download_uses_selected_commit(self):
         self.env.update(TEST_CI_RUN="123", TEST_DOWNLOAD_SHA=self.nvidia[:7])

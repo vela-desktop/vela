@@ -391,7 +391,14 @@ showBetaRecipe() {
 showBetaRecipe
 
 # Installation requires signed provenance. Fail before transferring the binary.
-if ! command -v cosign >/dev/null 2>&1; then
+verifier=""
+for candidate in "$(dirname "$0")/verify-attestation.py" \
+    /usr/lib/vela/verify-attestation.py /usr/libexec/vela/verify-attestation.py; do
+    if [ -f "$candidate" ]; then verifier="$candidate"; break; fi
+done
+[ -n "$verifier" ] || fail missing-tool "missing Sigstore verifier"
+verifier="$(CDPATH='' cd -P -- "$(dirname "$verifier")" && pwd)/$(basename "$verifier")"
+if ! python3 -I "$verifier" --check-cosign; then
     fail missing-tool "cosign is required to install signed Beta packages"
 fi
 
@@ -423,13 +430,6 @@ printf '%s  %s\n' "$digest" "$package" > "$work/SHA256SUMS"
 if ! (cd "$work" && sha256sum -c --status SHA256SUMS); then
     fail verification-failed "the package doesn't match its checksum"
 fi
-verifier=""
-for candidate in "$(dirname "$0")/verify-attestation.py" \
-    /usr/lib/vela/verify-attestation.py /usr/libexec/vela/verify-attestation.py; do
-    if [ -f "$candidate" ]; then verifier="$candidate"; break; fi
-done
-[ -n "$verifier" ] || fail missing-tool "missing Sigstore verifier"
-verifier="$(CDPATH='' cd -P -- "$(dirname "$verifier")" && pwd)/$(basename "$verifier")"
 if ! verified=$(cd "$work" && python3 -I "$verifier" --repository "$REPO" --commit "$latestFull" \
     --kind release --release-tag "$tag" "./$package"); then
     fail verification-failed "the package's signed provenance was rejected"
@@ -452,7 +452,7 @@ prune() {
 }
 installVerified() {
     set -- --commit "$latestFull" --kind release --release-tag "$tag" \
-        --sha256 "${verified%:*}" --size "${verified#*:}" --install "$@"
+        --sha256 "${verified%:*}" --size "${verified#*:}" "$cached" --install "$@"
     # A checkout is trusted at bootstrap, but a writable Python pathname
     # must never be reopened by root. Pin the exact source passed to -c.
     case "$verifier" in
@@ -461,13 +461,13 @@ installVerified() {
         *)
             code=$(cat "$verifier") || return 1
             checksum=$(printf '%s\n' "$code" | /usr/bin/sha256sum) || return 1
-            if [ "${checksum%% *}" != "71f5fe6912553f314eeaa89da8328ced66cb190df81ba39029bcdce677114dcf" ]; then
+            if [ "${checksum%% *}" != "25e94dbd47c7a533be72259011f4d1f83c59e7456ad5db3baae2282a7a9f7939" ]; then
                 echo "vela-update: bootstrap verifier does not match this updater" >&2
                 return 1
             fi
             set -- -c "$code" "$@" ;;
     esac
-    sudo /usr/bin/python3 -I -S "$@" < "$cached"
+    sudo /usr/bin/python3 -I -S "$@"
 }
 phase installing
 case "$backend" in
