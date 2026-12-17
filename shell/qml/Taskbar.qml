@@ -837,11 +837,9 @@ Window {
                             function onYChanged() { task.reportGeometry() }
                         }
 
-                        Image {
+                        Icon {
                             anchors.fill: parent
                             source: Theme.icons + encodeURIComponent(task.iconName)
-                            sourceSize: Qt.size(width, height)
-                            smooth: true
                             mipmap: true
                         }
                     }
@@ -936,7 +934,6 @@ Window {
             x: root.vertical ? Math.round((parent.width - width) / 2) : 7
             y: root.vertical ? 6 : Math.round((parent.height - height) / 2)
             name: "document-save"
-            size: 16
         }
         Text {
             x: root.vertical ? Math.round((parent.width - width) / 2) : parent.width - width - 6
@@ -1396,12 +1393,9 @@ Window {
             opacity: caffeineMouse.containsMouse ? 1 : 0
             Behavior on opacity { NumberAnimation { duration: Theme.fast } }
         }
-        Image {
+        Icon {
             anchors.centerIn: parent
-            width: 16
-            height: 16
-            source: Theme.icons + "kteatime-symbolic"
-            sourceSize: Qt.size(width, height)
+            name: "kteatime-symbolic"
             opacity: Access.caffeine ? 1 : 0.45
             Behavior on opacity { NumberAnimation { duration: Theme.fast } }
         }

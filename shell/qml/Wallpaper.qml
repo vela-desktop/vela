@@ -572,12 +572,10 @@ Window {
                         width: Desktop.iconPixels
                         height: Desktop.iconPixels
 
-                        Image {
+                        Icon {
                             anchors.fill: parent
                             visible: preview.status !== Image.Ready
                             source: Theme.fileIcons + encodeURIComponent(icon.iconName)
-                            sourceSize: Qt.size(Desktop.iconPixels, Desktop.iconPixels)
-                            smooth: true
                             mipmap: true
                         }
                         Image {

@@ -30,13 +30,11 @@ Flickable {
         color: rowMouse.containsMouse ? Theme.hoverLayer : Theme.restLayer
         Accessible.role: Accessible.ListItem
         Accessible.name: row.modelData.name
-        Image {
+        Icon {
             x: 8
             anchors.verticalCenter: parent.verticalCenter
-            width: 16
-            height: 16
+            size: 16
             source: Theme.fileIcons + encodeURIComponent(row.modelData.icon)
-            sourceSize: Qt.size(width, height)
         }
         Text {
             x: 34
@@ -119,13 +117,11 @@ Flickable {
                     color: tileMouse.containsMouse ? Theme.hoverLayer : Theme.restLayer
                     Accessible.role: Accessible.ListItem
                     Accessible.name: tile.modelData.name
-                    Image {
+                    Icon {
                         x: 10
                         anchors.verticalCenter: parent.verticalCenter
-                        width: 40
-                        height: 40
+                        size: 40
                         source: Theme.fileIcons + encodeURIComponent(tile.modelData.icon)
-                        sourceSize: Qt.size(width, height)
                     }
                     Column {
                         x: 60

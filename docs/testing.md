@@ -606,6 +606,24 @@ sh scripts/test-sharpness.sh 1 1.25 1.5 1.75 2
 
 The test exercises normal, snapped, maximized and restored window states so fractional-scale correctness is checked across window-management transitions rather than only in a static scene.
 
+Two additional tests cover live scale changes on an existing desktop.
+
+- [`functional-outputs`](../tests/functional/test_outputs.py) keeps a
+  Wayland window still and checks that the client draws a buffer at the new
+  scale after each change. A fresh client at every scale misses stale
+  notifications to windows whose coverage stays the same.
+- [`functional-shell-taskbar`](../tests/functional/test_shell_taskbar.py)
+  supplies a checkerboard SVG in a private theme. `TaskbarIconPixels` checks
+  the final pixels of the network icon and the Win+X menu's search icon at
+  100%, 125%, 150%, 175%, 200% and back to 100%. Each square covers whole
+  pixels so filtering on either axis shows up as mixed colours. Keep a
+  case where the logical window size times the scale has a fractional
+  remainder, such as 1920 pixels at 175%.
+
+The [layout test](../common/tests/tst_pixelalignment.qml) in `controls`
+also moves and reparents ancestors, resizes the slot and checks the icon's
+offset during scrolling and after motion stops.
+
 ## Messages to the shell
 
 The compositor tells the Qt shell what to show (Start, Alt+Tab, the window menu,

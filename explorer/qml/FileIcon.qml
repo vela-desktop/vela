@@ -21,14 +21,12 @@ Item {
     height: size
     opacity: cut ? 0.5 : 1
 
-    Image {
+    Icon {
         id: themed
         anchors.fill: parent
         visible: !thumb.visible
         source: Theme.fileIcons + encodeURIComponent(icon.iconName)
-        sourceSize: Qt.size(icon.size, icon.size)
         asynchronous: icon.size > 32
-        smooth: true
     }
     Image {
         id: thumb
@@ -43,12 +41,10 @@ Item {
         cache: false
     }
     // The shortcut arrow.
-    Image {
+    Icon {
         visible: icon.link
         anchors { left: parent.left; bottom: parent.bottom }
-        width: Math.max(10, Math.round(icon.size * 0.4))
-        height: width
-        source: Theme.icons + "emblem-symbolic-link"
-        sourceSize: Qt.size(width, height)
+        size: Math.max(10, Math.round(icon.size * 0.4))
+        name: "emblem-symbolic-link"
     }
 }

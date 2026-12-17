@@ -54,13 +54,11 @@ Flickable {
             radius: 1.5
             color: Theme.accentFill
         }
-        Image {
+        Icon {
             x: 12 + entry.indent
             anchors.verticalCenter: parent.verticalCenter
-            width: 16
-            height: 16
+            size: 16
             source: Theme.fileIcons + encodeURIComponent(entry.icon)
-            sourceSize: Qt.size(width, height)
         }
         Text {
             objectName: "label"

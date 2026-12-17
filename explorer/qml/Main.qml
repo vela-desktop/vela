@@ -220,13 +220,11 @@ Window {
                         transform: Translate { x: tabButton.dragOffset }
                         Accessible.role: Accessible.PageTab
                         Accessible.name: tabButton.modelData.title
-                        Image {
+                        Icon {
                             x: 12
                             anchors.verticalCenter: parent.verticalCenter
-                            width: 16
-                            height: 16
+                            size: 16
                             source: Theme.fileIcons + encodeURIComponent(tabButton.modelData.icon)
-                            sourceSize: Qt.size(width, height)
                         }
                         Text {
                             x: 36

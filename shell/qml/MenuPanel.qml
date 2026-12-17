@@ -412,14 +412,12 @@ Item {
                             anchors.verticalCenter: parent.verticalCenter
                             visible: panel.hasIcons
                             opacity: row.usable ? 1 : 0.4
-                            Image {
+                            Icon {
                                 anchors.fill: parent
                                 visible: row.entry.checked === undefined && !!row.entry.icon
                                 source: row.entry.icon
                                     ? (row.entry.icon.indexOf(":") > 0 ? Theme.versionedIcon(row.entry.icon) : Theme.icons + encodeURIComponent(row.entry.icon))
                                     : ""
-                                sourceSize: Qt.size(width, height)
-                                smooth: true
                             }
                             Shape {
                                 anchors.fill: parent

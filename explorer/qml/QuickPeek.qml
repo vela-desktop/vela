@@ -191,12 +191,10 @@ Item {
                     || (peek.kind === "pdf" && pdf.status === Loader.Error)
                     || (peek.kind === "media" && mediaLoader.status === Loader.Error)
                 spacing: 12
-                Image {
+                Icon {
                     anchors.horizontalCenter: parent.horizontalCenter
-                    width: 128
-                    height: 128
+                    size: 128
                     source: peek.result ? Theme.fileIcons + encodeURIComponent(peek.result.icon) : ""
-                    sourceSize: Qt.size(width, height)
                 }
                 Text {
                     anchors.horizontalCenter: parent.horizontalCenter

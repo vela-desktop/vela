@@ -111,13 +111,11 @@ Item {
                                 id: crumbContent
                                 anchors.centerIn: parent
                                 spacing: 6
-                                Image {
+                                Icon {
                                     visible: !!crumb.modelData.icon
                                     anchors.verticalCenter: parent.verticalCenter
-                                    width: 16
-                                    height: 16
+                                    size: 16
                                     source: crumb.modelData.icon ? Theme.fileIcons + crumb.modelData.icon : ""
-                                    sourceSize: Qt.size(width, height)
                                 }
                                 Text {
                                     anchors.verticalCenter: parent.verticalCenter

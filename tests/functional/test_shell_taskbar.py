@@ -10,17 +10,83 @@ each stays well within its CTest timeout.
 
 import os
 import re
+import shutil
 import subprocess
 import time
 import sys
 import unittest
 
-from harness import TIME_SCALE, tool
+from harness import Image, TIME_SCALE, tool
 
 import test_shell
 from test_shell import SHELL
 
 HERE = os.path.dirname(os.path.abspath(__file__))
+
+
+class TaskbarIconPixels(test_shell.RealShell):
+    """The actual Qt icon provider, taskbar layout and compositor (#370)."""
+
+    def prepare_shell(self):
+        # Each square covers whole pixels at all tested scales. A second
+        # filtering pass mixes red and green at the joins on either axis.
+        theme = os.path.join(self.vela.env["XDG_DATA_HOME"], "icons", "stripes")
+        os.makedirs(os.path.join(theme, "scalable"))
+        with open(os.path.join(theme, "index.theme"), "w") as index:
+            index.write("[Icon Theme]\nName=stripes\nInherits=breeze-dark\nDirectories=scalable\n"
+                        "[scalable]\nSize=16\nType=Scalable\nMinSize=16\nMaxSize=32\n")
+        with open(os.path.join(theme, "scalable", "network-offline.svg"), "w") as icon:
+            icon.write('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">'
+                       '<rect width="16" height="16" fill="#f00"/>'
+                       '<path fill="#0f0" d="M4 0h4v4H4zM12 0h4v4h-4zM0 4h4v4H0zM8 4h4v4H8z'
+                       'M4 8h4v4H4zM12 8h4v4h-4zM0 12h4v4H0zM8 12h4v4H8z"/></svg>')
+        shutil.copyfile(icon.name, os.path.join(theme, "scalable", "search.svg"))
+        with open(os.path.join(self.vela.env["XDG_CONFIG_HOME"], "kdeglobals"), "w") as config:
+            config.write("[Icons]\nTheme=stripes\n")
+
+    def test_icon_pixels_survive_scale_changes(self):
+        for scale in (1, 1.25, 1.5, 1.75, 2, 1):
+            with self.subTest(scale=scale):
+                self.vela.randr("--output", "HEADLESS-1", "--scale", scale)
+                side = round(16 * scale)
+                # The shell must finish relaying out the bar before opening
+                # a popup anchored to it. During the change the compositor
+                # can still be showing the previous buffer stretched.
+                self.wait_for_icon("network", side, (1520, 1000, 400, 80))
+                with self.input_session() as send:
+                    send("key", "super+x")
+                    self.vela.wait_for(lambda s: self.mapped(s, "vela-context-menu"), what="Win+X menu")
+                    try:
+                        self.wait_for_icon("search", side, (0, 680, 1480, 300))
+                    finally:
+                        send("key", "Escape")
+                        self.vela.wait_for(lambda s: not self.mapped(s, "vela-context-menu"), what="menu dismissed")
+
+    def wait_for_icon(self, name, side, region):
+        path = os.path.join(self.vela.directory, name + ".png")
+
+        def ready(_):
+            self.vela.screenshot(path, region=region)
+            image = Image.read(path)
+            # Locate the first red square independent of font and menu height.
+            for top, row in enumerate(image.rows[:image.height - side + 1]):
+                start = row.find(b"\xff\x00\x00" * 4)
+                if start >= 0 and start // 3 + side <= image.width:
+                    return self.checkerboard(image, start // 3, top, side)
+            return False
+
+        self.vela.wait_for(ready, read_state=False, what=f"unfiltered {side}px {name} icon")
+
+    @staticmethod
+    def checkerboard(image, left, top, side):
+        cell = side // 4
+        for y in range(side):
+            for x in range(side):
+                red, green, _ = image.at(left + x, top + y)
+                light = (x // cell + y // cell) % 2
+                if (green - red if light else red - green) < 248:
+                    return False
+        return True
 
 
 @unittest.skipUnless(os.path.exists(SHELL), "vela-shell not built (VELA_BUILD_SHELL=OFF)")

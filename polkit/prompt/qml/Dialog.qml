@@ -171,10 +171,8 @@ Window {
                             x: 24
                             width: parent.width - 48
                             spacing: 16
-                            Image {
-                                width: 40
-                                height: 40
-                                sourceSize: Qt.size(width, height)
+                            Icon {
+                                size: 40
                                 source: {
                                     const icon = Request.appIcon !== "" ? Request.appIcon
                                                : Request.iconName !== "" ? Request.iconName : "application-x-executable"

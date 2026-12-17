@@ -316,13 +316,11 @@ Window {
                         height: 40
                         radius: Theme.nested(Theme.radiusOverlay, 4, Theme.radius) // 4 inside the list
                         color: resultMouse.containsMouse ? Theme.subtleHover : Theme.subtleRest
-                        Image {
+                        Icon {
                             x: 10
                             anchors.verticalCenter: parent.verticalCenter
-                            width: 16
-                            height: 16
+                            size: 16
                             source: Theme.fileIcons + encodeURIComponent(root.pages[result.modelData.page].icon)
-                            sourceSize: Qt.size(width, height)
                         }
                         Text {
                             x: 38
