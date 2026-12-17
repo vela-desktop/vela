@@ -198,7 +198,6 @@ target_link_libraries(vela-settings PRIVATE vela-alloc
     vela-terminal-lookup # Default apps > Terminal (common/terminal)
     vela-settings-inhibit # keyboard-shortcuts-inhibit, while recording
     PkgConfig::DISPLAYS_WAYLAND
-    vela-wayland-window
     PkgConfig::XKBREGISTRY
     PkgConfig::XKBCOMMON
     vela-displays
@@ -292,9 +291,13 @@ if(VELA_BUILD_TOOLS)
         src/customshortcuts.h)
     target_include_directories(vela-customshortcuts-test PRIVATE src)
     target_compile_options(vela-customshortcuts-test PRIVATE -Wall -Wextra)
-    target_link_libraries(vela-customshortcuts-test PRIVATE vela-shortcuts vela-settings-inhibit vela-wayland-window
+    target_link_libraries(vela-customshortcuts-test PRIVATE vela-shortcuts vela-settings-inhibit
         Qt6::Gui Qt6::Test)
     add_test(NAME settings-customshortcuts COMMAND vela-customshortcuts-test)
+    # Check the recorder independently while Vela.Controls still needs the window bridge.
+    add_test(NAME settings-customshortcuts-imports
+        COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/scripts/check-qt-imports.py
+            --nm ${CMAKE_NM} $<TARGET_FILE:vela-customshortcuts-test>)
 
     # Settings > About's reading of the system files and of lspci.
     qt_add_executable(vela-systeminfo-test tests/systeminfo_test.cpp src/systeminfo.h)
