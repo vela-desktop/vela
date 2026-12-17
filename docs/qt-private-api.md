@@ -1,8 +1,8 @@
 # Removing private Qt imports from Vela
 
-> **Status:** Accepted. **Checked:** 17 December 2026, `37269e39`.
+> **Status:** Accepted. **Checked:** 18 December 2026, draft #395.
 >
-> **Remaining:** Measure the QML compiler change, implement surface discovery
+> **Remaining:** Validate the integrated QML changes, implement surface discovery
 > and verify the resulting packages against a Qt upgrade. See [Stages](#stages).
 
 Vela 0.3 on `main` should keep starting after a distribution upgrades Qt
@@ -18,9 +18,9 @@ works with the distribution's libraries.
 | Stage | State in this draft | Exit condition |
 |---|---|---|
 | 1. Shortcut recording | Implemented | The recorder uses keyboard focus and its standalone test links without the private window bridge. |
-| 2. QML compilation | Experiment only | Accept bytecode after measuring the same workloads on both builds, or record the regression and keep native compilation. |
+| 2. QML compilation | Bytecode and shell optimizations in draft | Repeat the 60 Hz notification latency and energy tests and compare the integrated build with main. |
 | 3. Window surfaces | Protocol prototype only | Verify discovery on the real shell, Settings and authorization prompt before deleting the bridge. |
-| 4. Build and packaging | Import check on the recorder test only | Check all four linked programs, production build dependencies and upgrades before retiring the Arch notice. |
+| 4. Build and packaging | Full recorder and AOT application checks | Check all four linked programs, production build dependencies and upgrades before retiring the Arch notice. |
 
 Stages 2 and 3 address independent dependencies. Stage 1 alone leaves
 Settings linked to the bridge through Vela.Controls.
@@ -44,8 +44,11 @@ counted with `nm -D -C -u`:
 | vela-polkit-prompt | 35 | 3 | 6 |
 
 The columns overlap. Three AOT imports and all three window imports carry
-the private version. Other AOT helpers have ordinary symbol versions. A
-symbol count alone cannot establish compatibility across Qt versions.
+the private version. Other AOT helpers have ordinary symbol versions.
+In the integrated Release build on Qt 6.12.1, all four programs have
+zero AOT imports and three remaining private imports each, all from
+`QWaylandWindow`. A symbol count alone cannot establish compatibility
+across Qt versions.
 On Arch the prompt is installed under `/usr/lib/vela`. In builds use target
 paths so a different libexec directory works too.
 
@@ -84,49 +87,122 @@ and a missing manager. Keep the same virtual keyboard for each sequence.
 
 ## 2. QML compilation and performance
 
-[Qt's bytecode mode](https://doc.qt.io/qt-6/qt-add-qml-module.html)
-keeps the bytecode cache and omits the native code for bindings and
-functions. For the candidate set the following target property on
-`vela-controls`, `vela-bluetooth-ui`, `vela-shell`, `vela-settings`,
-`vela-files` and `vela-polkit-prompt`:
+This draft builds the six production QML modules in
+[bytecode mode](https://doc.qt.io/qt-6/qt-add-qml-module.html).
+[The build](../CMakeLists.txt) sets `QT_QMLCACHEGEN_ARGUMENTS` to
+`--only-bytecode` on the four applications above, `vela-controls` and
+`vela-bluetooth-ui`. Keep QML and JavaScript sources embedded so Qt can
+recompile if it discards a cached unit after an upgrade. Avoid
+`DISCARD_QML_CONTENTS`. `NO_CACHEGEN` would lose precompiled bytecode too.
 
-```cmake
-set_property(TARGET ${target} PROPERTY QT_QMLCACHEGEN_ARGUMENTS "--only-bytecode")
-```
+### What the draft changes in the shell
 
-Keep QML and JavaScript sources embedded. Qt can discard compiled units
-after an upgrade and recompile from source. Avoid `DISCARD_QML_CONTENTS`.
-`NO_CACHEGEN` would also lose the precompiled bytecode.
+The combined candidate (M) addresses work done on every animation frame.
 
-An exploratory build at `-O1` with bytecode and a different Wayland bridge
-removed all observed AOT imports. The shell executable went from 17.11 to
-5.18 MiB. Two variables changed. File size measures neither executed code
-nor launch time. The production compiler settings remain unchanged.
+- [PanelMotion](../common/controls/PanelMotion.qml) reads the animated
+  progress only on axes with a nonzero offset or a nonidentity scale.
+- Only the taskbar on the display showing Start highlights its button.
+  This saves updates on other displays. The integrated version binds the
+  output to the window's screen so it can also follow output changes.
+  The measured prototype sampled it on open.
+- [Shadow](../common/controls/Shadow.qml) caches the strips of Quick
+  Settings and both notification center panels in Vulkan layers aligned
+  to the window at rest. Filtering is smooth only in motion. Contents and
+  compositor blur remain live. Start keeps direct drawing after a cached
+  variant showed a seam at 125%. The layers cost memory and may increase
+  overdraw or clip shadows during expressive overshoot.
 
-**Decision experiment.** Follow [Performance](performance.md). Build the
-same revision in two worktree-local build directories with identical
-release flags, differing only in the property above. Compare the final
-combined candidate with current main as well. Verify executable paths,
-compiler, Qt, GPU, driver, renderer, refresh, scale, theme and power mode.
-Use isolated sessions with the same inputs and separate caches. Record
-cold and warm results separately. Alternate build order over at least
-30 paired runs per workload and report median, p95 and missed frames.
+### Local measurements, 17–18 December 2026
 
-- Measure launch to first presented frame for shell, Settings and Files.
-  Exercise the prompt with the test agent only.
-- Open Start by Super and by click. Measure input to first visible change
-  and to the settled panel. Repeat with Quick Settings and the notification
-  center, both within and beyond the ten-second graphics retention window.
-- Measure frame intervals and CPU time over the full entrance and exit,
-  including a reversal. Include 60 Hz and high refresh, mixed outputs and
-  fractional scale. Check idle CPU after the animation.
+A is the AOT build at `45da6590` in this draft. B changes only the
+compiler property. M adds the three shell changes above to B. The results
+below describe the prototypes before integration. Keep the two comparisons
+separate. They do not isolate the cost of each optimization.
 
-Proposed acceptance budgets are at most 5% regression in median launch
-time and CPU per sequence, at most 1 ms more p95 input latency, and no
-reproducible increase in missed frames or p95 frame interval. Repeat noisy
-comparisons. Record raw sample counts, failures and hardware gaps before
-deciding. If the cost exceeds budget, retain AOT and the rebuild guidance
-while investigating the expensive bindings.
+Release builds with GCC 16.2.1, x86-64-v3, Qt 6.12.1, Ryzen 9 9950X in
+performance mode, Radeon RX 9070 XT and Mesa RADV 26.3.2 on CachyOS.
+One instrumented compositor build, Vulkan, threaded Qt Quick, headless
+outputs and virtual vblank with `VELA_SYNC_FILE=0`. Each row uses 30
+matched pairs in alternating order. Times in ms, arrows from A to the
+candidate. The first presented frame containing a layer can still be
+transparent. This approximates response time and excludes physical scanout.
+
+**Compiler alone, A → B.** 480 launches at 1080p, 180 Hz, 100%. Cold
+means a fresh process with an empty XDG cache. Warm reuses the cache on
+restart. The OS page cache is shared. Shell launch ends when both wallpaper
+and taskbar have appeared. The prompt uses synthetic input.
+
+| Application | Cold median | Warm median | Warm p95 |
+|---|---:|---:|---:|
+| Shell | 374.92 → 369.30 | 139.47 → 134.11 | 148.61 → 140.20 |
+| Settings | 555.63 → 553.64 | 111.89 → 111.11 | 116.80 → 116.59 |
+| Files | 338.89 → 334.39 | 111.12 → 111.24 | 112.44 → 116.34 |
+| Prompt | 288.80 → 289.28 | 74.20 → 74.40 | 74.94 → 75.33 |
+
+Across 960 panel sequences, median shell CPU for an eight-action block
+changed by −0.53% at 60 Hz and +1.82% at 180 Hz. CPU p95 rose by 11.8%
+and 9.2% with substantial drift. Frame interval p95 stayed at one refresh.
+In 600 follow-up sequences with matched input phase the three initial
+budget overruns did not recur.
+
+**Combined shell, A → M.** Single uses 1080p at 60 Hz and 100%. Mixed
+uses 1440p at 180 Hz and 125% plus 1080p at 60 Hz and 100%. Use isolated
+sessions, 180 synthetic desktop entries, fixed wallpaper, left-aligned
+taskbar and empty notification history. Sum shell process CPU across all
+actions in a cycle before taking medians. Misses count primary output
+vblanks across all cycles per build.
+
+| Profile and graphics state | CPU median | Change | CPU p95 | Misses |
+|---|---:|---:|---:|---:|
+| Single, retained | 62.40 → 62.27 | −0.20% | 71.35 → 70.93 | 0 → 0 |
+| Mixed, retained | 128.86 → 117.07 | −9.15% | 143.70 → 135.77 | 0 → 1 |
+| Single, first | 73.65 → 73.89 | +0.34% | 81.09 → 80.67 | 8 → 13 |
+| Single, released | 60.28 → 60.72 | +0.73% | 65.51 → 67.93 | 0 → 0 |
+| Mixed, first | 106.73 → 100.45 | −5.88% | 120.58 → 121.79 | 0 → 0 |
+| Mixed, released | 90.21 → 85.74 | −4.96% | 102.65 → 93.11 | 1 → 1 |
+
+- Retained uses 480 sequences with graphics resident. Each cycle includes
+  a Start click, a Start reversal, Quick Settings and Notifications.
+- First and released use 120 fresh shells and 720 sequences. Rotate panel
+  order, match input phase and use Super, Super+A and Super+N. Close after
+  420 ms and allow 290 ms for exit. Confirm release and rebuild in the
+  logs after the ten-second retention window. Reopen Start by taskbar
+  click and the other panels by keyboard. Cold shell launch medians were
+  422.33 → 422.22 single and 420.28 → 422.35 mixed.
+
+The mixed profile saved CPU in all three cycles. For the first cycle
+the paired 95% bootstrap interval for the median difference was −7.54 to
+−3.27 ms. Single was inconclusive at −1.19 to +2.28 ms. At 60 Hz the
+notification center exceeded the +1 ms input p95 budget on first open
+(34.90 → 39.76) and after release (24.81 → 26.33). Both intervals for
+the difference include zero. First-open misses for this panel rose from
+1 to 7. Repeat under quiet conditions before deciding.
+
+**GPU and visual checks.** Shell graphics engine time from DRM fdinfo for
+the first three-action cycle was 3.309 → 3.064 ms single and 7.447 → 7.488 ms
+mixed. The four intervals for first and released cycles include zero.
+Median resident shell VRAM after the third close rose by 2.66 MiB single
+and 4.35–4.44 MiB mixed. An unrelated GPU workload remained active during
+the cold series. All 120 idle samples showed flat shell and compositor
+graphics counters, yet median device utilization was 87.7%. The separate
+power check saw 299 W at 94% utilization after the sessions exited.
+Energy per cycle remains unknown.
+
+Settled screenshots at 100% and 125% differed by at most two channel
+levels. At 150% and 360 Hz a larger difference in the Start icon did not
+recur in reverse order. Verify moving edges, expressive overshoot, output
+removal and reversal on the integrated build. Repeat with the shadow
+layers disabled to separate their cost.
+
+### Before merge
+
+Follow [Performance](performance.md) and rerun against current main with
+identical build settings. Include a slower CPU, physical outputs and VRR.
+Check idle CPU and device energy with a quiet baseline. Keep the limits of
++5% median launch time and CPU per sequence, +1 ms p95 input latency and
+no reproducible increase in missed frames or p95 frame interval. Revisit
+the changes if a regression repeats. The draft keeps the rebuild guidance
+until both private dependencies and the upgrade checks are resolved.
 
 ## 3. Discover each client's own surfaces
 
@@ -229,9 +305,11 @@ Report unsupported hardware separately.
    on. Review Fedora, Ubuntu and CI build dependencies separately.
 2. Run [the import check](../scripts/check-qt-imports.py) on linked ELF
    targets. It rejects private version tags, `QQmlPrivate::AOT` helpers and
-   `QNativeInterface::Private`. Today CTest checks the standalone recorder.
-   Extend it to the four production targets after migration, including
-   release builds with tools off. Exercise both passing and failing binaries.
+   `QNativeInterface::Private`. CTest runs the full check on
+   the standalone recorder and `--qml-only` on each built application.
+   The latter rejects AOT helpers while the window bridge is still linked.
+   Remove that restriction after migration and check release builds with
+   tools off too. Exercise both passing and failing binaries.
    The [static image](static-checks.md) has neither build artifacts nor the
    Qt toolchain. Put source checks for forbidden includes and links in
    `scripts/ci/static` and check actual binaries in build and package tests.
