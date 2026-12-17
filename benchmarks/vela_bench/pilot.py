@@ -278,8 +278,8 @@ def begin(host, targets=None, seconds=30, assume_yes=False, layout=Layout(), pre
         request = block_request(layout, campaign_run_id, campaign_block_id, next(iter(plan["targets"])))
         if request.get('vela_runtime_environment', {}) != runtime_environment(plan, next(iter(plan['targets']))):
             raise BenchError('Pilot runtime flags differ from the immutable campaign')
-        if not calibrate:
-            raise BenchError("Campaign blocks require fresh instrument calibration")
+        if not calibrate and not (request["measurement_executed"] and request["block"]["phase"] == "overhead" and controlled and not presentation_probe):
+            raise BenchError("Only resource blocks may omit input/capture calibration")
         if request["measurement_executed"] and request["block"]["phase"] == "slow-apps":
             producer = layout.helper.parent / "vela-slowgpu"
             if str(producer) not in record["files"]:
@@ -303,12 +303,15 @@ def begin(host, targets=None, seconds=30, assume_yes=False, layout=Layout(), pre
             trusted(path)
         if str(layout.helper.parent / "vela-bench-desktop") not in record["files"]:
             raise BenchError("Install controlled-session instruments first: setup --tools-dir BUILD/tools")
-    if calibrate or fault:
-        needed = ("vela-bench-input", "vela-screen-dump") if calibrate else ("vela-bench-input",)
+    resource_interaction = bool(request and request['measurement_executed'] and request['block']['phase'] == 'overhead')
+    if calibrate or fault or resource_interaction:
+        needed = list(("vela-bench-input", "vela-screen-dump") if calibrate else ("vela-bench-input",))
+        if resource_interaction:
+            needed += ['vela-pattern', 'vela-bench-probe']
         for name in needed:
             path = layout.helper.parent / name
             if str(path) not in record["files"]:
-                raise BenchError("Install required input/capture instruments first: setup --tools-dir BUILD/tools")
+                raise BenchError("Install required input/resource instruments first: setup --tools-dir BUILD/tools")
             trusted(path)
         require_uinput()
     user = check_account(record, host, layout)
@@ -724,7 +727,9 @@ def worker(host, layout=Layout()):
             if request:
                 from .campaign import block_request
                 targets = list(state["plan"]["targets"])
-                if (len(targets) != 1 or not state["plan"].get("instrument_calibration")
+                resource_only = (request.get('measurement_executed') is True and request.get('block', {}).get('phase') == 'overhead'
+                                 and state['plan'].get('instrument_calibration') is False and state['plan'].get('presentation_probe') is False)
+                if (len(targets) != 1 or (not state["plan"].get("instrument_calibration") and not resource_only)
                         or not state["plan"].get("controlled_conditions") or state.get("fault")
                         or request != block_request(layout, state["campaign_run_id"], request["block"]["id"], targets[0])):
                     raise BenchError("Worker exercise request changed before takeover")
@@ -794,6 +799,9 @@ def worker(host, layout=Layout()):
                 atomic_json(directory / f"{target}-desktop-profile.json", profile)
                 cursor_profile = prepare_cursor_profile(layout, record)
                 atomic_json(directory / f"{target}-cursor-profile.json", cursor_profile)
+                if request and request["workload"] in ('p3-desktop-observation-v2', 'p3-desktop-observation-v3'):
+                    from .desktop import prepare_scene
+                    prepare_scene(layout, record)
                 marker = layout.home / ".pilot-profile"
                 marker.write_text(target + "\n")
                 os.chown(marker, record["uid"], record["gid"])
@@ -866,9 +874,14 @@ def worker(host, layout=Layout()):
                     phase = request["block"]["phase"]
                     update(directory, state, "measure" if request["measurement_executed"] else "exercise", target=target, scenario=phase)
                     if request["measurement_executed"] and not diagnostic_failures:
-                        from .workloads import implementation
-                        run_workload = implementation(phase).run_workload
-                        measured = run_workload(host, record, directory, target, layout,
+                        if request["workload"] in ('p3-desktop-observation-v2', 'p3-desktop-observation-v3'):
+                            from .desktop import run_observation as run_workload
+                        else:
+                            from .workloads import implementation
+                            run_workload = implementation(phase).run_workload
+                        workload_record = (dict(record, corpus_inventory=request['corpus_inventory'])
+                                           if 'corpus_inventory' in request else record)
+                        measured = run_workload(host, workload_record, directory, target, layout,
                             state["conditions_snapshot"]["profile"], phase, health,
                             progress=lambda label: update(directory, state, "measure", target=target, scenario=phase + '/' + label))
                         if measured["status"] != "passed":
@@ -1468,14 +1481,16 @@ def launcher_main(argv=None):
     campaign_results.add_argument("--execution-id")
     child = sub.add_parser("_session")
     child.add_argument("target", choices=("vela", "plasma"))
+    sub.add_parser("_resource-workload")
     capture = sub.add_parser("_capture")
     capture.add_argument("target", choices=("vela", "plasma"))
     capture.add_argument("primary")
+    capture.add_argument("--one", action="store_true")
     qualify = sub.add_parser("qualify")
     qualify.add_argument("--target", action="append", choices=("vela", "plasma"))
     qualify.add_argument("--yes", action="store_true")
     campaign = sub.add_parser("campaign")
-    campaign.add_argument("--case", choices=("calibrate", "all", "calibration", "crash", "hang"), default="calibrate")
+    campaign.add_argument("--case", choices=("calibrate", "all", "calibration", "crash", "hang", "observe"), default="calibrate")
     campaign.add_argument("--target", action="append", choices=("vela", "plasma"))
     campaign_ids = campaign.add_mutually_exclusive_group()
     campaign_ids.add_argument("--resume")
@@ -1492,12 +1507,20 @@ def launcher_main(argv=None):
     args = parser.parse_args(argv)
     host = Host()
     try:
+        if args.command == "_resource-workload":
+            user = pwd.getpwnam(ACCOUNT)
+            if os.getuid() != user.pw_uid or os.geteuid() != user.pw_uid or user.pw_uid == 0:
+                raise BenchError("Local workload requires reserved unprivileged UID")
+            check_profile_environment(os.environ, user.pw_dir, f"/run/user/{user.pw_uid}")
+            from .resources import hash_client
+            print(json.dumps(hash_client()), flush=True)
+            return 0
         if args.command == "_capture":
             user = pwd.getpwnam(ACCOUNT)
             if os.getuid() != user.pw_uid or os.geteuid() != user.pw_uid or user.pw_uid == 0:
                 raise BenchError("Capture may only run as the reserved unprivileged account")
             check_profile_environment(os.environ, user.pw_dir, f"/run/user/{user.pw_uid}")
-            capture_worker(args.target, args.primary, Layout())
+            capture_worker(args.target, args.primary, Layout(), count=1 if args.one else 12)
             return 0
         if args.command == "_session":
             print("vela-benchmark-session: " + json.dumps({"stage": "entry", "pid": os.getpid(),

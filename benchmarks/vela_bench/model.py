@@ -151,22 +151,22 @@ def make_plan(campaign, discovery, *, phases=None, targets=None, fast=False, exe
             "includes": (["fresh profile", "session launch", "calibration", "measurement", "cleanup", "report"]
                          if blocks else ["host discovery", "plan validation", "report"]),
             "retries": 0}, "environment_fingerprint": fingerprint(discovery["environment"])}
-    from .measurements import PHASES as AVAILABLE, SPEC, VERSION
     if exercise:
         plan["execution_mode"] = "exercise"
         plan["estimate"]["basis"] = "provisional instrument-control allowances; uncalibrated"
         plan["estimate"]["includes"] = ["fresh profile", "session launch", "instrument controls", "cleanup", "report"]
-    elif all(name in AVAILABLE for name in selected):
+    elif any(name in MEASUREMENTS for name in selected):
+        from .workloads import PHASES as AVAILABLE, implementation
         plan["execution_mode"] = "measure"
         plan["scenario_revision"] = "fixed-measurement-phases-v1"
         plan["measurement_scope"] = "fixed-native-workloads; family coverage remains partial"
         for block in blocks:
-            requirements = ["input", "presentation", "instrument-calibration"]
-            if block["phase"] == "slow-apps":
-                requirements += ["delayed-gpu-producer-explicit-and-implicit",
-                                 "pinned-cpu-contention", "graphics-compute-contention"]
-            block.update(workload=VERSION, measurement_executed=True, measurement_spec=SPEC,
-                         requirements=requirements, deadline_seconds=900)
+            if block["phase"] in AVAILABLE:
+                module = implementation(block["phase"])
+                block.update(workload=module.VERSION, measurement_executed=True, measurement_spec=module.SPEC,
+                             requirements=(list(PHASES[block["phase"]]["requirements"]) if block["phase"] in ("scaling", "overhead") else ["input", "presentation", "instrument-calibration"]) +
+                             (["delayed-gpu-producer-explicit-and-implicit", "pinned-cpu-contention", "graphics-compute-contention"] if block["phase"] == "slow-apps" else []),
+                             deadline_seconds=900)
         plan["estimate"]["maximum_seconds"] = 10 + sum(x["deadline_seconds"] for x in blocks)
     if runtime:
         plan.update(vela_sync_test=True, vela_runtime_environment=runtime)

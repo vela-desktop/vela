@@ -281,7 +281,7 @@ class MeasurementCampaign(unittest.TestCase):
         output=export_campaign(self.layout.path('exports'),data,self.layout)
         self.assertEqual(read_export(output),data)
         text=(output/'report.html').read_text()
-        self.assertIn('P2 native-client measurements',text)
+        self.assertIn('Native benchmark measurements',text)
         self.assertIn('No p99',text)
         self.assertNotIn('Zero measurement blocks executed',text)
         from vela_bench.archive import read_json

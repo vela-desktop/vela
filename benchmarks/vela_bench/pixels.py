@@ -1,7 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Brando Giuffrida
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""Bounded, dependency-free PNG decoding and image hashing."""
+"""Bounded, dependency-free PNG decoding and coordinate-pattern pixel oracle."""
+from collections import Counter
 import hashlib
 from pathlib import Path
 import struct
@@ -113,3 +114,74 @@ def png_rgb(path):
             rgb[destination + 2:destination + row_bytes:3] = row[2::4]
         previous = row
     return width, height, rgb
+
+
+def png_bytes(width,height,rgb):
+    if (type(width) is not int or type(height) is not int or not 0<width<=8192 or not 0<height<=8192
+            or width*height>16777216 or len(rgb)!=width*height*3):
+        raise BenchError('Invalid unscaled RGB crop dimensions')
+    def chunk(kind,data):
+        return struct.pack('!I',len(data))+kind+data+struct.pack('!I',zlib.crc32(kind+data)&0xffffffff)
+    rows=b''.join(b'\0'+bytes(rgb[y*width*3:(y+1)*width*3]) for y in range(height))
+    return (b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('!IIBBBBB',width,height,8,2,0,0,0))
+            +chunk(b'IDAT',zlib.compress(rows,3))+chunk(b'IEND',b''))
+
+
+def pattern_metrics(path, metadata, output_size, scale):
+    width, height, rgb = png_rgb(path)
+    if [width,height] != list(output_size):
+        raise BenchError('Pattern capture is not physical output size')
+    keys = ('logical_width','logical_height','buffer_width','buffer_height','scale120','sequence')
+    if any(type(metadata.get(k)) is not int or metadata[k] <= 0 for k in keys):
+        raise BenchError('Invalid native pattern geometry')
+    if (metadata.get('event') != 'pattern' or metadata.get('method') != 'coordinate-pattern-v1'
+            or metadata.get('protocol') != 'wayland' or metadata.get('viewport') is not True
+            or metadata['scale120'] != round(scale*120)):
+        raise BenchError('Pattern did not receive the requested fractional scale')
+    bw, bh = metadata['buffer_width'], metadata['buffer_height']
+    if (bw != (metadata['logical_width']*metadata['scale120']+60)//120
+            or bh != (metadata['logical_height']*metadata['scale120']+60)//120
+            or bw > width+2 or bh > height+2):
+        raise BenchError('Pattern buffer/viewport does not fit the physical output')
+    votes = Counter()
+    # Voting only locates an unscaled coordinate field. The entire expected
+    # buffer rectangle is checked below, never just its surviving good pixels.
+    for y in range(0,height,4):
+        for x in range(0,width,4):
+            i=(y*width+x)*3
+            r,g,b=rgb[i:i+3]
+            px,py=r+256*(b>>4),g+256*(b&15)
+            ox,oy=x-px,y-py
+            if px < bw and py < bh and -2 <= ox <= width-bw+2 and -2 <= oy <= height-bh+2:
+                votes[(ox,oy)]+=1
+    if not votes:
+        raise BenchError('No complete identified coordinate pattern')
+    origin,count=votes.most_common(1)[0]
+    if count < max(8,bw*bh//64):
+        raise BenchError('Ambiguous or resampled coordinate pattern')
+    corner = int(8*scale+1.999999)
+    bad, checked, offscreen = 0, 0, 0
+    bounds=[bw,bh,-1,-1]
+    ox,oy=origin
+    for y in range(bh):
+        for x in range(bw):
+            if (x < corner or x >= bw-corner) and (y < corner or y >= bh-corner):
+                continue
+            if not (0<=ox+x<width and 0<=oy+y<height):
+                offscreen+=1
+                checked+=1
+                continue
+            i=((oy+y)*width+ox+x)*3
+            expected=(x&255,y&255,((x>>8)&15)*16+((y>>8)&15))
+            different=tuple(rgb[i:i+3]) != expected
+            bad += different
+            if not different:
+                bounds=[min(bounds[0],x),min(bounds[1],y),max(bounds[2],x),max(bounds[3],y)]
+            checked += 1
+    if not checked:
+        raise BenchError('Coordinate pattern has no pixels outside the excluded corners')
+    return {'origin':list(origin),'buffer_size':[bw,bh],'checked_pixels':checked,
+            'different_pixels':bad,'offscreen_pixels':offscreen,'excluded_corner_side_pixels':corner,
+            'matching_coordinate_extent_pixels':[bounds[2]-bounds[0]+1,bounds[3]-bounds[1]+1],
+            'geometry_verified':True,'pixel_equality':bad == 0 and offscreen == 0,
+            'scope':'native-wayland-coordinate-pattern-only','capture_resampled_by_suite':False}
