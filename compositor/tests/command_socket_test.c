@@ -109,7 +109,11 @@ static void pipelined_replies(struct vela_server *server)
     for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); ++i) {
         names[i] = name;
     }
-    struct vela_workspaces ws = { .names = names, .count = 96 };
+    int ids[96];
+    for (size_t i = 0; i < sizeof(ids) / sizeof(ids[0]); ++i) {
+        ids[i] = (int)i + 1;
+    }
+    struct vela_workspaces ws = { .names = names, .ids = ids, .count = 96 };
     server->workspaces = &ws;
     vela_buffer_append(&commands, "workspaces\n");
     vela_workspaces_json(server, &expected);

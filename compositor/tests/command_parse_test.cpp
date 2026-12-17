@@ -131,6 +131,18 @@ TEST(CommandParse, Workspaces)
     EXPECT_FALSE(parse("workspace switch 3x").valid);
     EXPECT_FALSE(parse("workspace close 99999999999").valid);
     EXPECT_FALSE(parse("workspace dance").valid);
+    parsed = parse("workspace rename-id 7 Vela benchmark fixture");
+    ASSERT_TRUE(parsed.valid);
+    EXPECT_EQ(parsed.data.workspace.verb, VELA_WORKSPACE_RENAME_ID);
+    EXPECT_EQ(parsed.data.workspace.a, 7);
+    EXPECT_STREQ(parsed.data.workspace.name, "Vela benchmark fixture");
+    parsed = parse("workspace close-id 7");
+    ASSERT_TRUE(parsed.valid);
+    EXPECT_EQ(parsed.data.workspace.verb, VELA_WORKSPACE_CLOSE_ID);
+    EXPECT_EQ(parsed.data.workspace.a, 7);
+    // Ids start at 1: 0 and below name no desktop.
+    EXPECT_FALSE(parse("workspace close-id 0").valid);
+    EXPECT_FALSE(parse("workspace rename-id -1 x").valid);
 }
 
 TEST(CommandParse, Brightness)

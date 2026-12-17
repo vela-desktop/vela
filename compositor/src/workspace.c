@@ -44,10 +44,17 @@ static void free_strings(char **items, int count)
     free(items);
 }
 
+// A desktop at the end, with an id of its own.
+static void append_desktop(struct vela_workspaces *ws, const char *name)
+{
+    ws->ids = vela_grow(ws->ids, &ws->id_capacity, ws->count + 1, sizeof(*ws->ids));
+    ws->ids[ws->count] = ++ws->next_id;
+    push_string(&ws->names, &ws->count, &ws->capacity, name);
+}
+
 static void add_desktop(void *data, const char *name)
 {
-    struct vela_workspaces *ws = data;
-    push_string(&ws->names, &ws->count, &ws->capacity, name);
+    append_desktop(data, name);
 }
 
 static void add_sticky_app(void *data, const char *app_id)
@@ -70,7 +77,7 @@ struct vela_workspaces *vela_workspaces_create(struct vela_server *server)
         wlr_log(WLR_ERROR, "desktop.conf could not be read; desktop changes will not be saved this session");
     }
     if (ws->count == 0) {
-        push_string(&ws->names, &ws->count, &ws->capacity, "");
+        append_desktop(ws, "");
     }
     return ws;
 }
@@ -81,6 +88,7 @@ void vela_workspaces_destroy(struct vela_workspaces *ws)
         return;
     }
     free_strings(ws->names, ws->count);
+    free(ws->ids);
     free_strings(ws->sticky_apps, ws->sticky_count);
     free(ws->outgoing);
     free(ws);
@@ -157,6 +165,10 @@ void vela_workspaces_json(struct vela_server *server, struct vela_buffer *out)
         workspace_name(ws, i, name, sizeof(name));
         vela_buffer_append(out, i ? "," : "");
         vela_buffer_append_json(out, name);
+    }
+    vela_buffer_append(out, "],\"ids\":[");
+    for (int i = 0; i < ws->count; ++i) {
+        vela_buffer_appendf(out, "%s%d", i ? "," : "", ws->ids[i]);
     }
     vela_buffer_append(out, "],\"windows\":{");
     bool first = true;
@@ -445,10 +457,20 @@ static void finish_switch(struct vela_server *server)
 int vela_workspaces_add(struct vela_server *server)
 {
     struct vela_workspaces *ws = server->workspaces;
-    push_string(&ws->names, &ws->count, &ws->capacity, "");
+    append_desktop(ws, "");
     save(ws);
     vela_workspaces_announce(server);
     return ws->count - 1;
+}
+
+int vela_workspaces_index_of(const struct vela_workspaces *ws, int id)
+{
+    for (int i = 0; i < ws->count; ++i) {
+        if (ws->ids[i] == id) {
+            return i;
+        }
+    }
+    return -1;
 }
 
 void vela_workspaces_remove(struct vela_server *server, int index)
@@ -468,6 +490,7 @@ void vela_workspaces_remove(struct vela_server *server, int index)
     }
     free(ws->names[index]);
     memmove(&ws->names[index], &ws->names[index + 1], (size_t)(ws->count - index - 1) * sizeof(*ws->names));
+    memmove(&ws->ids[index], &ws->ids[index + 1], (size_t)(ws->count - index - 1) * sizeof(*ws->ids));
     --ws->count;
     struct vela_view *view;
     wl_list_for_each (view, &server->views, link) {
@@ -543,12 +566,16 @@ void vela_workspaces_move(struct vela_server *server, int from, int to)
     finish_switch(server);
     // Default names follow the position; chosen ones follow the desktop.
     char *name = ws->names[from];
+    const int id = ws->ids[from];
     if (from < to) {
         memmove(&ws->names[from], &ws->names[from + 1], (size_t)(to - from) * sizeof(*ws->names));
+        memmove(&ws->ids[from], &ws->ids[from + 1], (size_t)(to - from) * sizeof(*ws->ids));
     } else {
         memmove(&ws->names[to + 1], &ws->names[to], (size_t)(from - to) * sizeof(*ws->names));
+        memmove(&ws->ids[to + 1], &ws->ids[to], (size_t)(from - to) * sizeof(*ws->ids));
     }
     ws->names[to] = name;
+    ws->ids[to] = id;
     struct vela_view *view;
     wl_list_for_each (view, &server->views, link) {
         view->workspace = moved_index(view->workspace, from, to);

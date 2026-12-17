@@ -599,8 +599,14 @@ void vela_server_destroy(struct vela_server *server)
         wlr_renderer_destroy(server->wlr_renderer);
         wlr_allocator_destroy(server->cursor_allocator);
         wlr_allocator_destroy(server->allocator);
-        vela_vulkan_destroy(server->vulkan); // last: everything else uses its device
-        wlr_log(WLR_INFO, "Shutdown: Vulkan resource cleanup complete");
+        // A failed idle wait in the renderer's teardown leaves its objects
+        // (and so the device) to process exit, like a failure before it.
+        if (!vela_vulkan_terminal_failure(server->vulkan) || vela_vulkan_device_lost(server->vulkan)) {
+            vela_vulkan_destroy(server->vulkan); // last: everything else uses its device
+            wlr_log(WLR_INFO, "Shutdown: Vulkan resource cleanup complete");
+        } else {
+            wlr_log(WLR_INFO, "WARNING: Shutdown: GPU completion unknown; leaving the Vulkan device to process exit");
+        }
     } else {
         wlr_log(WLR_INFO, "WARNING: Shutdown: skipping Vulkan resource cleanup (diagnostic override or unknown GPU completion)");
     }

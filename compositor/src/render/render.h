@@ -285,8 +285,9 @@ struct vela_texture {
 
 struct vela_texture *vela_texture_from_wlr_texture(struct wlr_texture *texture);
 struct wlr_texture *vela_texture_create(struct vela_renderer *renderer, struct wlr_buffer *buffer);
-// When the renderer closes: frees the Vulkan resources at once.
-void vela_texture_release(struct vela_texture *texture);
+// When the renderer closes: frees the Vulkan resources at once, or, when GPU
+// completion is unknown (`gpu_done` false), forgets them for process exit.
+void vela_texture_release(struct vela_texture *texture, bool gpu_done);
 
 // A CPU-visible block of memory for uploads and readbacks.
 struct vela_staging {
@@ -317,14 +318,23 @@ struct retired_image {
     VkImage image;
     VkImageView view;
     VkDeviceMemory memory;
+    struct wlr_buffer *buffer; // ownership until the import has been freed
 };
 
 // A semaphore used by a submission: free again when the timeline reaches
-// `point`. release: exportable as a sync_file (end of work).
+// `point`, or, with a `fence`, when that fence signals: the empty retirement
+// batch's own fence (the batch does not advance the timeline), or a fence
+// behind everything queued so far, when a binary semaphore whose export
+// failed must be destroyed (the timeline signal of the same batch is not
+// ordered with the binary one). `destroy` marks a semaphore whose sync_file
+// export failed: it may remain signaled and must be destroyed rather than
+// returned to the reuse pool. UINT64_MAX, no fence: only shutdown frees it.
 struct used_semaphore {
     uint64_t point;
     VkSemaphore semaphore;
+    VkFence fence;
     bool release;
+    bool destroy;
 };
 
 struct staging_chunk {
@@ -382,6 +392,21 @@ struct vela_renderer {
     struct used_semaphore *used_semaphores;
     int used_semaphore_count, used_semaphore_capacity;
     struct retired_image *retired;
+    // Imported dmabufs keep their buffer lock until their import is freed;
+    // their release must not wait for another output frame. retire_watch
+    // waits for a sync_file of the GPU reaching retire_watch_point;
+    // retire_timer polls without sync_files, after a sync_file fallback, and
+    // while a retirement fence (struct used_semaphore) has not signaled.
+    struct wl_event_source *retire_watch, *retire_timer;
+    int retire_watch_fd;
+    uint64_t retire_watch_point;
+    uint64_t retire_poll_point; // timer-polling target after watch/sync_file fallback
+    bool retire_timer_armed, destroying;
+    // A copy of the latest sync_file a submission exported for its end
+    // (completion_point, 0: none): a retirement up to that point waits on it
+    // without another submission.
+    int completion_fd;
+    uint64_t completion_point;
     int retired_count, retired_capacity;
     struct staging_chunk *staging;
     int staging_count, staging_capacity;
@@ -477,6 +502,9 @@ void vela_renderer_collect(struct vela_renderer *renderer);
 // and the work being recorded. view and memory can be VK_NULL_HANDLE.
 void vela_renderer_retire_image(struct vela_renderer *renderer, VkImage image, VkImageView view,
     VkDeviceMemory memory);
+// Takes the texture's buffer lock; releases it only after freeing its import.
+void vela_renderer_retire_buffer(
+    struct vela_renderer *renderer, VkImage image, VkImageView view, VkDeviceMemory memory, struct wlr_buffer *buffer);
 // Signals the next point of the syncobj timeline with `sync_file` (not closed;
 // -1: the work is already done). Returns the point, 0 without a timeline.
 uint64_t vela_renderer_signal_sync_point(struct vela_renderer *renderer, int sync_file);
