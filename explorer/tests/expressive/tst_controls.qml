@@ -84,6 +84,23 @@ Item {
             compare(copy.Accessible.name, "Copy")
         }
 
+        function test_archive_progress_is_animated() {
+            Ops.jobs = [{ id: 8, title: "Compressing", doneTitle: "Compressed", done: 0, total: 0,
+                          current: "audio.7z", finished: false, error: "" }]
+            tryVerify(() => findChild(panel, "transferJob:8") !== null)
+            const card = findChild(panel, "transferJob:8")
+            verify(card.indeterminate)
+            const fill = findChild(card, "transferTrack").children[0]
+            const startX = fill.x
+            if (Theme.animationEffects) {
+                tryVerify(() => fill.x !== startX)
+            } else {
+                wait(100)
+                compare(fill.x, startX)
+            }
+            Ops.jobs = []
+        }
+
         function test_transfer_card() {
             Ops.jobs = [{ id: 7, title: "Copying", doneTitle: "Copied", done: 50, total: 100,
                           current: "a.txt", finished: false, error: "" }]

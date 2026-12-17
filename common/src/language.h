@@ -3,14 +3,15 @@
 
 #pragma once
 
-// Vela's interface language: Italian or English.
+// Vela's interface language: English, Italian, Brazilian Portuguese or German.
 //
 // It's chosen in Settings > Time & language > Language, key language= of
-// ~/.config/vela/vela.conf: "it", "en" or nothing (like the system: Italian if
-// the system is in Italian, English otherwise). Strings in the code are in
-// English; Italian is a Qt translation (i18n/*_it.ts, compiled into the
-// executable). The default locale changes with the language: dates, months and
-// days follow the choice.
+// ~/.config/vela/vela.conf: "en", "it", "pt", "de" or nothing (like the
+// system: Italian if the system is in Italian, Brazilian Portuguese if it is
+// in Portuguese for Brazil, German if it is in German, English otherwise).
+// Strings in the code are in English; every other language is a Qt
+// translation (i18n/*_<lang>.ts, compiled into the executable). The default
+// locale changes with the language: dates, months and days follow the choice.
 //
 // Every app watches vela.conf: when the language changes, the translation is
 // reloaded and `changed` retranslates the interface (QQmlEngine::retranslate),
@@ -35,7 +36,7 @@ inline QString configPath()
     return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + QStringLiteral("/vela/vela.conf");
 }
 
-// The choice in vela.conf: "it", "en", or empty (like the system).
+// The choice in vela.conf: "en", "it", "pt", "de", or empty (like the system).
 inline QString configured()
 {
     QFile file(configPath());
@@ -52,11 +53,13 @@ inline QString configured()
             value = line.mid(7).trimmed();
         }
     }
-    return value == QLatin1String("it") || value == QLatin1String("en") || value == QLatin1String("pt") ? value
-                                                                                                        : QString();
+    return value == QLatin1String("it") || value == QLatin1String("en") || value == QLatin1String("pt")
+            || value == QLatin1String("de")
+        ? value
+        : QString();
 }
 
-// The language to use: "it", "pt" or "en".
+// The language to use: "it", "pt", "de" or "en".
 inline QString effective()
 {
     const QString chosen = configured();
@@ -70,11 +73,14 @@ inline QString effective()
     if (sys.language() == QLocale::Portuguese && sys.territory() == QLocale::Brazil) {
         return QStringLiteral("pt");
     }
+    if (sys.language() == QLocale::German) {
+        return QStringLiteral("de");
+    }
     return QStringLiteral("en");
 }
 
-// Loads translation `name` (the :/i18n/<name>_it.qm resource) and keeps it in
-// line with vela.conf. Call once, after creating the app.
+// Loads translation `name` (the :/i18n/<name>_<lang>.qm resource) and keeps
+// it in line with vela.conf. Call once, after creating the app.
 inline void install(const QString& name, std::function<void()> changed = {})
 {
     struct State {
@@ -99,13 +105,14 @@ inline void install(const QString& name, std::function<void()> changed = {})
         const QLocale::Territory territory = QLocale::system().territory();
         const QLocale defaultLocale = lang == QLatin1String("en") ? QLocale(QLocale::English, territory)
             : lang == QLatin1String("pt")                         ? QLocale(QLocale::Portuguese, QLocale::Brazil)
+            : lang == QLatin1String("de")                         ? QLocale(QLocale::German, territory)
                                                                   : QLocale(QLocale::Italian, territory);
         QLocale::setDefault(defaultLocale);
-        if (lang != QLatin1String("en")) {
-            state->translator = new QTranslator(QCoreApplication::instance());
-            if (state->translator->load(QStringLiteral(":/i18n/%1_%2.qm").arg(state->name, lang))) {
-                QCoreApplication::installTranslator(state->translator);
-            }
+        // English too: an app may ship name_en.qm with only the plural forms
+        // of its "%n item(s)" texts (qt_add_translations' PLURALS_TS_FILE).
+        state->translator = new QTranslator(QCoreApplication::instance());
+        if (state->translator->load(QStringLiteral(":/i18n/%1_%2.qm").arg(state->name, lang))) {
+            QCoreApplication::installTranslator(state->translator);
         }
         if (!first && state->changed) {
             state->changed();

@@ -31,10 +31,13 @@
   - changed-files:
       - any-glob-to-any-file:
           - '.github/workflows/**'
+          - '.github/images/**'
           - '.github/dependabot.yml'
           - '.github/labeler.yml'
           - '.github/dco.yml'
           - 'scripts/ci-check-package.sh'
+          - 'scripts/ci-local.sh'
+          - 'scripts/ci/**'
           - 'scripts/branch-freshness*'
 "area: tests":
   - changed-files:

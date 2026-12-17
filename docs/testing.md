@@ -41,12 +41,12 @@ xvfb-run -a env LIBGL_ALWAYS_SOFTWARE=1 ctest --test-dir build -L '^rhi$' --outp
 | **Settings** (`settings-displays`) | Native Wayland inventory and hotplug, modes, scale, rotation, dragged monitors snapping to an edge and overlapping layouts refused, confirmation-only persistence, explicit revert, compositor deadlines with the GUI thread blocked, client disconnection and SIGKILL, competing clients, failed commits and hotplug during preview. Uses real wlroots headless outputs and Vela’s output manager/preview; rendering and window rearrangement are stubbed. | No |
 | **Vela Report** (`reporting`, `reporting-gui`) | Guided CLI without a display, shared Qt worker and ZIP export, explicit collection boundaries, redaction, review exclusion, process identity, resource recording, bounded commands and archive failures. | No |
 | **Package updater** (`packaging-update`) | Public HTTPS defaults in both the updater and PKGBUILD, first run and cached fetches, migration of saved SSH URLs and old mirrors, local sources, branch/commit selection, exact CI artifacts, download fallback and failed fetch/build/install handling. Uses real Git repositories with simulated package tools. | No |
-| **Test infrastructure** (`functional-harness`) | Unexpected compositor exits, explicit intentional failure status, failed startup cleanup, reaping clients, a private bus activating nothing by default and stopping what it was given to activate (also a service ignoring SIGTERM) without passing it the host's display, all five PNG filters with known pixels, and exact bounds of changed pixels. | No |
+| **Test infrastructure** (`functional-harness`) | Unexpected compositor exits, explicit intentional failure status, failed startup cleanup, reaping clients, a private bus activating nothing by default and stopping what it was given to activate (also a service ignoring SIGTERM) without passing it the host's display, the environment the functional tests run in (only the kept variables, private directories, no system bus, the host's applications and installed Vela hidden), all five PNG filters with known pixels, and exact bounds of changed pixels. | No |
 | **Scripts and documentation** (`script-tests`, `documentation`, `shared-values`, `qml-motion`) | Distribution metrics, API failures without partial writes, offline Markdown links/anchors and build dependency lists; the motion durations and curve written in both `motion.h` and `Theme.qml` agreeing ([visual coherence](visual-coherence.md#64-one-duration-scale-written-twice-and-checked-d10)); QML durations that aren't `Theme` tokens and state colors or backgrounds' opacities that don't fade, failing ([§6.11](visual-coherence.md#611-keeping-it-so)). | No |
 | **Functional** (`functional`) | Opening and manipulating windows (Wayland and X11), menus (popups and X11 override-redirect menus) kept where they belong, resizing from the invisible borders (not where a game or a menu covers them), the pointer at rest following windows that open under it (X11 ones rising as they open), close above it or go fullscreen over a border (a pointer an app locked stays with it), keyboard Move/Resize, the window menu, drag-to-edge snap with Snap Assist, snap layouts and snap groups, snap, maximize/restore, minimize/Alt+Tab, virtual desktops, Vela's title bar (text, buttons, double click, the shell's Mica colors and accent, the buttons' fading hover, no seam with Settings' content), every window animation from every trigger (with the app's images in its snapshots), the shell's panels entering animated (Start, Quick Settings, Notification Center, Task View, captured at 300% duration), dialogs and panels leaving animated and menus and Task View at once, hidden panels giving their graphics back 10 s after they close (not while open or reopened) and looking the same reopened, the exit, shadow room and blur during the slide of Start, Quick Settings, Notification Center and clipboard, Quick Settings' page heights, animation durations following `animation-duration`, shell layers (reserved space, live blur, Vela's acrylic only on `vela-` surfaces and a plain blur for other clients), partial redraws identical to full redraws, output hotplug, per-output scale and position set like Settings does, accessibility quick settings (night light and its schedule, color filters, magnifier, sticky keys), Super alone opening Start, the media and volume keys (held volume keys repeat), the mouse's side buttons as Back and Forward in Vela's apps (File Explorer, also with the focus elsewhere or on an inactive window), lock/unlock, screen power, compositor crash recovery, a shell that crashes (restarted, then given up) or exits cleanly (left alone), and an app whose GPU finishes 150 ms late (explicit and implicit sync) without a missed vblank, and the polkit agent (below). | Yes |
 | **Audio** (`audio-*`) | The private PipeWire and WirePlumber the audio tests run on ([audio](audio.md#11-tests)): fake devices, defaults, streams following the default output, recording, levels, restarts and isolation from the user's audio. On it, the `vela-audio` library: the model, changes from outside, the volume's grid and 100% cap, balance, values shown at once and the server winning, microphone actions shown only once confirmed, apps grouped by program with their volume, mute, output and input, devices appearing, PipeWire and WirePlumber restarts; a Bluetooth headset's battery from a fake `vela-bluetooth`, matched by address. The shell's sound keys on it: volume keys, the microphone key whose indicator waits for the server, the wheel on a taskbar button. | No |
 | **Bluetooth** (`bluetooth.*`, `bluetooth-daemon`, `bluetooth-client`, `bluetooth-shell`) | GoogleTest: BlueZ's errors in plain words, an Add's steps, rfkill switches on a fake `/sys` (the adapter's own, platform ones, the event written), the sandbox checks on a fake `/proc`, Vela's executables, device types and names. Then the real `vela-bluetooth` against a fake BlueZ and a fake logind on private buses ([Bluetooth](bluetooth.md#11-tests)): the model and a `bluetoothd` restart, the adapter in use and the one remembered, every operation and each early ending, Cancel, one Add at a time, power with retries and refusals, only the adapter's own rfkill switch unblocked, hard blocks, a platform switch with no adapter, the agent and every kind of question, the session in the background or locked, search leases (each way one ends, the Discoverable filter only when nobody else searches, "still visible" and "Stop being visible", an Add suspending discovery, restarts three times a minute), `dbus-send` unable to draw Vela's questions; after each case, no operation, question or lease left open and no adapter-wide setting written. On the same daemon: the client library (`Vela.Bluetooth`), and the shell's side: questions as the dialog or a notification with its actions, Settings handing a question over, the "still visible" notification and airplane mode. | No |
-| **Polkit agent / GoogleTest** (`polkit.*`) | The agent's queue, cancellations by polkit and by the user, a crashed dialog counting as "No", retries after a wrong password, sessions that fail by themselves, identity order and choice, the dialog protocol. | No |
+| **Polkit agent / GoogleTest** (`polkit.*`) | The agent's queue, cancellations by polkit and by the user, a crashed dialog counting as "No", retries after a wrong password, sessions that fail by themselves, identity order and choice, the dialog protocol, and no block freed by Vela's code holding the password, as typed or escaped, long, short or with escaped characters in the middle (`polkit.Secret.*`, its own executable with a replaced `operator delete`; skipped under Valgrind, which replaces it in turn). | No |
 | **Sharpness** (`sharpness`) | Pixel-level checks that windows reach the expected physical pixels across fractional scales and common window states. | Yes |
 
 `ctest --test-dir build -N` lists the CTest entries of a build.
@@ -160,7 +160,9 @@ ctest --test-dir build -R '^reporting' --output-on-failure
 ```
 
 Functional session tests, one ctest entry per module of `tests/functional`
-(`test_shell.py` is `functional-shell`):
+(`test_shell.py` is `functional-shell`; the real shell's other modules,
+`test_shell_notifications.py`, `test_shell_outputs.py`, `test_shell_taskbar.py`
+and `test_shell_look.py`, are `functional-shell-notifications` and so on):
 
 ```sh
 ctest --test-dir build -L '^functional$' --output-on-failure
@@ -460,8 +462,54 @@ symlinks are skipped during opt-in import.
 They retain the host runtime directory (for Wayland sockets) and session D-Bus,
 so they are **not** a security boundary. By default they use fresh Vela settings;
 set `VELA_TEST_COPY_CONFIG=1` to import a private copy of Vela's existing settings.
-The automated functional harness uses the same private-home/XDG-path policy,
-but may explicitly override it for specialized fixtures.
+The automated functional harness goes further: it takes nothing of the host
+session (see below), and may explicitly override that for specialized fixtures.
+
+### What the tests take from the machine
+
+`run.py` (what ctest runs) replaces its environment with
+`hermetic_environment()` (`tests/functional/harness.py`) before loading the
+tests, so the sessions, tools and helpers they start all inherit it. A result
+must not depend on the machine running the tests or on the session they are
+started from: in December 2026 the AMD runner failed eleven cases of
+`functional-brightness` and `functional-shell` on every commit because the
+machine's mouse had a low battery, and the shell, on the real system bus,
+showed that notification over the panels under test.
+
+Kept from the environment (`KEPT_VARIABLES`): `PATH`, the user, `TMPDIR`,
+`LD_LIBRARY_PATH`, `PYTHONPATH`, the analyzers' settings (`*SAN_OPTIONS`,
+`LLVM_PROFILE_FILE`, `GCOV_PREFIX`), the GPU driver's (`VK_*`, `MESA_*`,
+`RADV_*`, `__GL*`, `__NV*`, …), `QSG_INFO`, `QT_FORCE_STDERR_LOGGING` and the
+tests' own knobs (`VELA_BUILD`, `VELA_TEST_*`, `VELA_GPU_*`, …). Everything
+else is replaced or left out:
+
+| Of the host | In the tests |
+| --- | --- |
+| Session bus | None: a test that needs one starts a `PrivateBus` |
+| System bus (UPower's batteries, NetworkManager, BlueZ, logind, polkit) | `DBUS_SYSTEM_BUS_ADDRESS` names a socket that doesn't exist; fakes (`fake_polkitd.py`, the Bluetooth suite's) pass their own |
+| `XDG_RUNTIME_DIR` (PipeWire, Wayland and X11 sockets, user services) | A private one; the audio tests start their own PipeWire |
+| Home, `XDG_*_HOME` | Private (each `Session` then gets its own) |
+| `XDG_CONFIG_DIRS` (`/etc/xdg`, Plasma's `kdedefaults`) | An empty directory |
+| `XDG_DATA_DIRS` | `/usr/local/share` and `/usr/share` without `applications`, `desktop-directories`, `vela` (an installed Vela's themes and pictures), `xdg-desktop-portal` and `dbus-1`; tests write their `.desktop` files in `XDG_DATA_HOME` |
+| Keyboard layout (`/etc/X11/xorg.conf.d/00-keyboard.conf`) | `VELA_LOCALED_KEYBOARD` names a missing file: `us`, unless a test chooses one in `vela.conf` |
+| Distribution (`os-release`) | `VELA_OS_RELEASE` names a missing file; a test may pass its own |
+| Batteries (`/sys/class/power_supply`, the Win+X menu) | `VELA_POWER_SUPPLY` names an empty directory: a desktop |
+| Language, time zone, Qt and KDE settings, cursor theme, `QT_*`, `XKB_*` | `LANG=C.UTF-8`, `TZ=UTC`, nothing else |
+
+What stays the machine's: the GPU and its driver (what the GPU suites are
+for), the installed programs, libraries, fonts and icon themes, and the user
+and limits the tests run as. This is isolation for repeatable results, not a
+sandbox: the processes still see the host's filesystem and devices, and no
+namespace or container separates them (the rented NVIDIA runners can't
+create user namespaces anyway).
+
+`test_shell.HostIsolation` checks the real shell's own environment
+(`/proc/<pid>/environ`) and that a fresh session shows no notification;
+`HostIsolationControl` gives the same shell a system bus whose fake UPower
+(`fake_upower.py`) has a mouse at 10%, and expects the notification, so the
+first check means something on machines without a wireless mouse too. The recording scripts (`scripts/recording_core.py`
+and the promo and before-after ones) use `Session` without this isolation,
+since they film the host's apps.
 
 
 ```sh
@@ -516,7 +564,7 @@ with Session(scale=1.25) as vela:
 `tests/functional/test_polkit.py` never talks to the real polkitd or PAM: a wrong password sent to PAM can lock the account (`pam_faillock`).
 
 - **The dialog** (`vela-polkit-prompt`) is started by the test, which plays the agent over its stdin/stdout ([protocol](polkit-agent.md#5-agent--prompt-protocol)). Covered: veil and dialog on the right outputs, the keyboard kept by the dialog while windows open, shortcuts switched off, clicks outside going nowhere, answers, "try again", Esc, cancellation by the agent, a dead agent, unavailable authentication, choosing another identity, a keyboard Move ended by the dialog.
-- **The agent** (`vela-polkit-agent`) is started by the compositor (`VELA_POLKIT_AGENT`) and registers with `fake_polkitd.py`, a fake polkitd on a private D-Bus bus passed as `DBUS_SYSTEM_BUS_ADDRESS`. `VELA_POLKIT_TEST_PASSWORD` replaces PAM with a session that accepts one password; the agent refuses that mode unless the authority reports itself as the fake one. Covered: registration for the session in Vela's language, authorizing after a wrong password, "No", a request withdrawn by polkit, a crashed dialog counting as "No", queued requests, restart after a crash, no restart when another agent owns the session, test mode refused against another authority.
+- **The agent** (`vela-polkit-agent`) is started by the compositor (`VELA_POLKIT_AGENT`) and registers with `fake_polkitd.py`, a fake polkitd on a private D-Bus bus passed as `DBUS_SYSTEM_BUS_ADDRESS`. `VELA_POLKIT_TEST_PASSWORD` replaces PAM with a session that accepts one password; the agent refuses that mode unless the authority reports itself as the fake one. Covered: registration for the session in Vela's language, authorizing after a wrong password, "No", a request withdrawn by polkit, a crashed dialog counting as "No", queued requests, restart after a crash, no restart when another agent owns the session, registering again when polkitd restarts, test mode refused against another authority.
 
 The agent tests need `dbus-python` and `dbus-daemon`; without them they are skipped.
 Strict self-hosted GPU CI treats these skips as failures. On the Arch/CachyOS AMD
@@ -641,7 +689,7 @@ connected to the session the tests run in. The bus runs without the host's
 (SIGTERM, then SIGKILL), also after a failed test or setup. A program that
 leaves the group itself (`setsid`) is not followed.
 
-`tests/functional/test_shell.py` runs the actual Qt shell with a private D-Bus
+`tests/functional/test_shell.py` and its `test_shell_*.py` siblings run the actual Qt shell with a private D-Bus
 session and isolated configuration, using threaded Vulkan rendering, CPU
 compositor synchronization and a 100 Hz output. The custom shortcut test checks
 that the shell renders with Vulkan while the launched process inherits the original
@@ -698,7 +746,10 @@ Reporter fixtures separately check protocol errors and shell restarts without
 descriptor exhaustion, including removing derived summaries during review.
 
 `sharpness-cpu` repeats the pixel comparison at all five scales with
-`VELA_SYNC_FILE=0`, so CPU compatibility must preserve exactly the same pixels.
+`VELA_SYNC_FILE=0` (`run.py --sharpness --sync-file=0`: an argument, since
+the isolated environment keeps no `VELA_SYNC_FILE` of the host's), so CPU
+compatibility must preserve exactly the same pixels; it fails if the
+compositor's log doesn't confirm CPU synchronization.
 Both sharpness suites honor `VELA_BUILD`, including build paths with spaces,
 and fail immediately if an executable is missing.
 
@@ -725,7 +776,7 @@ client cycle through 600 app ids with `vela-pattern --cycle-app-ids`.
 | `command` | `vela_command_next_line`, `vela_command_parse_line` (`compositor/src/command_parse.c`) | IPC lines on the compositor command socket |
 | `icons` | `vela_icon_theme_dirs_read`, `vela_icon_theme_chain_build`, `vela_icon_png_size_acceptable` (`compositor/src/icon_theme.c`) | Icon theme `index.theme`, PNG `IHDR` headers, client `app_id`s |
 | `notifications` | `sanitizeNotificationBody`, `decodeNotificationImage` (`shell/src/notification_parse.cpp`) | D-Bus notification markup and raw `image-data` payloads |
-| `themefile` | `vela::themes::read`, `taskbarLayout`, `blurLook` (`shell/src/themefile.h`) | Theme and surface-style `.conf` files |
+| `themefile` | `vela::themes::read`, `taskbarLayout`, `blurLook` (`common/src/themefile.h`) | Theme and surface-style `.conf` files |
 | `calculator` | `Calculator::looksLikeCalculation`, `Calculator::evaluate` (`shell/src/calculator.cpp`) | Start search arithmetic and unit-conversion queries |
 
 Each target also checks properties, not only crashes. For example, a DDC

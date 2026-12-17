@@ -205,9 +205,8 @@ public:
 
     QPixmap requestPixmap(const QString& id, QSize* size, const QSize& requestedSize) override
     {
-        const int extent = requestedSize.isValid()
-            ? std::max({ requestedSize.width(), requestedSize.height(), 8 })
-            : 64;
+        const int extent =
+            requestedSize.isValid() ? std::max({ requestedSize.width(), requestedSize.height(), 8 }) : 64;
         // "v<n>/" first: the icon theme's revision (Theme.iconRevision), only
         // there so that a new theme changes the address and QML asks again.
         QString key = id;

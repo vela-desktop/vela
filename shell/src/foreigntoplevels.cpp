@@ -6,10 +6,9 @@
 #include <QGuiApplication>
 #include <QWindow>
 #include <QtGui/qguiapplication_platform.h>
-// Qt private API (KDE uses it too): the only way to get a window's wl_surface.
-// It can change between minor Qt versions.
-#include <QtGui/qpa/qplatformwindow_p.h>
 #include <wayland-client-core.h>
+
+#include "waylandwindow.h"
 
 namespace {
 
@@ -68,15 +67,15 @@ void ForeignToplevel::setButtonRect(QWindow* panel, const QRect& rect)
     if (!panel || (m_buttonRects.contains(panel) && m_buttonRects.value(panel) == rect)) {
         return;
     }
-    auto* wayland = panel->nativeInterface<QNativeInterface::Private::QWaylandWindow>();
-    if (!wayland || !wayland->surface() || !isInitialized()) {
+    wl_surface* surface = vela::wayland::surface(panel);
+    if (!surface || !isInitialized()) {
         return;
     }
     if (!m_buttonRects.contains(panel)) {
         connect(panel, &QObject::destroyed, this, [this, panel] { m_buttonRects.remove(panel); });
     }
     m_buttonRects.insert(panel, rect);
-    set_rectangle(wayland->surface(), rect.x(), rect.y(), rect.width(), rect.height());
+    set_rectangle(surface, rect.x(), rect.y(), rect.width(), rect.height());
 }
 
 void ForeignToplevel::zwlr_foreign_toplevel_handle_v1_title(const QString& value)

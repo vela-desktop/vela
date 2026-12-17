@@ -437,6 +437,27 @@ game's buffer) as soon as the game commits. It is turned off in Settings
 - `wp_presentation` receives the real presentation times.
 - Hidden surfaces (covered, minimized, on another workspace) don't receive
   callbacks: apps stop drawing and consuming.
+- Except X11 windows that no output paces: minimized, fully covered, on
+  another workspace or flying back from the taskbar. Xwayland doesn't stop an
+  X11 app when callbacks stop: it waits up to a second for each frame. A game
+  that keeps running while hidden (a splash video, for example) stalled a
+  second at a time, its music repeating. Such a window gets a callback 33 ms
+  after each commit that asks for one (`xwayland.c`, through the scene's
+  `unpaced` hook), so about 30 Hz while it draws and nothing while it doesn't.
+  Partly covered windows keep following their output.
+- Measured headless on an AMD RX 9070 XT (RADV, Mesa 26.3.2), Xwayland
+  24.1.15 and wlroots 0.20.2, with `vela-x11-present` flipping (December
+  2026). The wait per frame went from 1000 ms to 33 ms for a minimized window,
+  a window fully covered by a fullscreen one, and a window on another
+  workspace. Right after a restore it is 33 ms. A visible window stays at
+  16 ms on a 60 Hz output.
+- Cost. A hidden X11 window that draws nothing costs nothing: 0 voluntary
+  context switches a second in the compositor. A fixed 30 Hz timer, tried
+  first in PR #387, measured 30.2 a second for as long as any X11 window was
+  minimized. A hidden app that keeps drawing now does so at up to 30 frames a
+  second instead of 1, and the compositor wakes once per frame. This replaces
+  the earlier note that covered windows were already paced by Xwayland at
+  17 ms: measured, they waited 1000 ms like minimized ones.
 
 ## 5. The scene
 
@@ -570,14 +591,30 @@ buffers: primary output and window-capture allocations always use the
 normal GBM SCANOUT/RENDERING path. Instead, each DRM output with exactly one
 advertised cursor size (at most 256x256), ARGB8888 LINEAR cursor plane support,
 and Vulkan ARGB8888 LINEAR rendering support gets a dedicated cursor
-swapchain. Its allocator uses `GBM_BO_USE_CURSOR | GBM_BO_USE_WRITE`.
+swapchain. Its allocator asks GBM for `GBM_BO_USE_CURSOR`, and for
+`GBM_BO_USE_CURSOR | GBM_BO_USE_WRITE` only if that is refused. Vulkan draws
+the cursor, never `gbm_bo_write()`, and Mesa serves `WRITE` with a dumb
+buffer, which the render node the allocator opens can't create (`EACCES`):
+asked first, it left the cursor in software on every Mesa GPU.
+wlroots drops the cursor swapchain when an output is turned off, and a cursor
+update while it is off makes a new one with the ordinary allocator; when the
+output is on again, Vela replaces it with the dedicated one.
+A cursor buffer Vulkan can't import moves on to the next flags too, like one
+GBM refuses.
+
+To see which cursor an output uses: the log has a line at every change
+between `hardware` and `software` cursor, with the reason when Vela knows it
+(its own software lock for the color filter or a capture, no cursor plane, no
+hardware cursor buffer), and the allocator logs each attempt's reason, errno
+included, when cursor buffers stop or start being available. The state
+socket (and so Vela Report) gives each output's `cursor` (`hardware`,
+`software`, `none`) and `cursorBuffers` (`dedicated`, `ordinary`, `none`).
 
 Each cursor buffer is validated against the actual Vulkan DMA-BUF
-color-attachment import *before* it reaches a wlroots render pass. If GBM
-or Vulkan refuses the buffer, wlroots falls back to software for that update;
-a later cursor image update can retry the allocation. A single INFO message
-is logged for an allocator failure, but **future attempts are not globally
-disabled**. The swapchain belongs to its output,
+color-attachment import *before* it reaches a wlroots render pass. If every
+attempt is refused, wlroots falls back to software for that update; a later
+cursor image update can retry the allocation: **future attempts are never
+globally disabled**. The swapchain belongs to its output,
 so unplugging a monitor releases it independently from other displays.
 On drivers advertising multiple cursor sizes or unsupported formats, Vela
 conservatively uses wlroots' original path rather than guessing a size.
@@ -586,7 +623,17 @@ A successful allocation/import is **not** proof that the DRM cursor plane
 was used: verify the cursor plane on a real DRM/KMS NVIDIA session, then
 test a monitor hotplug, scale change, a small LINEAR window capture, and
 `VELA_DEBUG_LINEAR=1`. The GPU-free `compositor.cursor-policy` CTest covers
-the allocation policy; it cannot assert actual scanout.
+the allocation policy, `compositor.gbm-allocator` the attempts and the
+cursor log with GBM and the Vulkan probe replaced, and
+`compositor.cursor-plane` takes a fake DRM output with a cursor plane through
+on, off, a cursor update while off and on again on the real wlroots with its
+pixman renderer, and the cases that keep wlroots' own swapchain or the
+software cursor. `compositor.cursor-allocator` (label `gpu`) draws into real
+cursor buffers at 64, 128 and 256 px on the GPU's render node, then runs the
+same output life with them. Where Vulkan can't draw into ARGB8888 LINEAR (the
+NVIDIA proprietary driver on the GPU CI), it checks the fallback instead: the
+allocator refuses every cursor buffer, and the output keeps wlroots' own
+cursor. None can assert actual scanout.
 
 
 An output's time (vblank grid, learned latency, late-latching cost and
@@ -866,7 +913,7 @@ the window menu, a double click closes the window. The background is the Mica
 tint: the shell computes the bar's two colors (`mica <active> <inactive>`, §9.4)
 from the desktop wallpaper's average color, made safe for text and mixed with
 Windows 11's gray (more so when inactive), with the same formula Vela's apps use
-for their content (`shell/src/mica.h`), so bar and content meet without a seam.
+for their content (`common/src/mica.h`), so bar and content meet without a seam.
 The live blur behind the bar (§9.4, last point) is postponed: the solid tint is
 already close to Mica, which on Windows doesn't show the windows behind it.
 
@@ -959,7 +1006,7 @@ so every window blends with the desktop without any settings:
 
 **Today** the tint is the wallpaper's average color, and the shell, which owns
 the theme, computes the bar's colors itself: `mica #active #inactive` in the
-apps' mode, with `micaFromTint()` (`shell/src/mica.h`), the function Settings
+apps' mode, with `micaFromTint()` (`common/src/mica.h`), the function Settings
 and Files use for their content. The compositor draws what it receives; without
 a shell the bar keeps Windows 11's grays. `theme <shell> <apps> <accent>` also
 brings the accent, which the snap preview uses (a rectangle with radius 8

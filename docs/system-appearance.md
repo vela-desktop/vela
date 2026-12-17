@@ -174,7 +174,7 @@ still bound), and a text in a family of its own (a monospace one) keeps it.
 
 `[Icons] Theme` is the theme as chosen. Vela's apps show its light or dark
 variant to match the mode (`breeze` or `breeze-dark`, `applyIconTheme()` in
-`shell/src/iconprovider.h`). The variant is never written back. Before this
+`common/src/iconprovider.h`). The variant is never written back. Before this
 change, switching the mode wrote the variant into `kdeglobals` and replaced
 the user's choice. KDE apps follow the mode by themselves: KIconLoader
 recolors the theme's monochrome icons with the app's palette.

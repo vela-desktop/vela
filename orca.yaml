@@ -1,0 +1,11 @@
+scripts:
+  setup: |
+    bash scripts/orca-context.sh
+setupAgentStartupPolicy: wait-for-setup
+defaultTabs:
+  - title: Agent
+  - title: Vela
+    command: git status --short --branch && git worktree list
+worktree:
+  sharedDirectories:
+    - .vela-local

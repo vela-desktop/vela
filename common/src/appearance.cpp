@@ -95,7 +95,8 @@ void Appearance::watch()
     const QString shellConfig = QSettings(QStringLiteral("Vela"), QStringLiteral("vela-shell")).fileName();
     // The chosen theme and styles and what they inherit too: editing one shows
     // at once.
-    QStringList paths { shellConfig, wallpaperTintCachePath(), wallpaperColorCachePath(), vela::language::configPath() };
+    QStringList paths { shellConfig, wallpaperTintCachePath(), wallpaperColorCachePath(),
+        vela::language::configPath() };
     // KDE's icon theme and font, in kdeglobals or a Global Theme's defaults.
     paths += vela::kde::configFiles(QStringLiteral("kdeglobals"));
     paths += m_loaded.files();
@@ -224,14 +225,15 @@ void Appearance::reload()
         m_hiddenMenuEntries = hidden;
         emit hiddenMenuEntriesChanged();
     }
-    const QString key = m_mode == Mode::Shell ? QStringLiteral("appearance/shellTheme") : QStringLiteral("appearance/appTheme");
+    const QString key =
+        m_mode == Mode::Shell ? QStringLiteral("appearance/shellTheme") : QStringLiteral("appearance/appTheme");
     const bool light = shell.value(key).toString() == QLatin1String("light");
     QColor chosen(shell.value(QStringLiteral("appearance/accent")).toString());
     if (!chosen.isValid()) {
         chosen = vela::defaults::accent();
     }
-    const vela::accent::Source source
-        = vela::accent::sourceFromString(shell.value(QStringLiteral("appearance/accentSource")).toString());
+    const vela::accent::Source source =
+        vela::accent::sourceFromString(shell.value(QStringLiteral("appearance/accentSource")).toString());
     const QColor wallpaper = cachedWallpaperColor();
     const QColor tint = cachedWallpaperTint();
     const QColor mica = micaFromTint(tint, true, light);

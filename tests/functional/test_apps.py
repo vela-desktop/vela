@@ -1,9 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Brando Giuffrida
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""What every Vela app gets from common/ (vela-app): the mouse's side buttons
-as the Back and Forward commands, whatever has the focus. Checked on File
-Explorer, through its window title."""
+"""What Vela's Qt Quick apps get from Vela.Controls (NavigationShortcuts): the
+mouse's side buttons as the Back and Forward commands, whatever has the focus.
+Checked on File Explorer, through its window title."""
 
 import os
 import tempfile

@@ -613,12 +613,15 @@ class ReportingTests(unittest.TestCase):
                              "GPU0:\n\tdeviceName         = AMD Radeon RX 9070 XT\n\tdriverInfo         = Mesa 26.3.1\n")
         self.report.add_json("runtime", "session/runtime-state.json", {"state": {"outputs": [
             {"name": "DP-3", "modeWidth": 2560, "modeHeight": 1440, "refreshMhz": 179952, "scale": 1.25,
-             "adaptiveSync": True}]}})
+             "adaptiveSync": True, "cursor": "software"},
+            {"name": "HDMI-A-1", "modeWidth": 1920, "modeHeight": 1080, "refreshMhz": 74973, "scale": 1,
+             "cursor": "hardware"}]}})
         text = self.report.preview("issue.md")
         for expected in ("### What happened?", "The taskbar flickers.", "Expected: A steady taskbar.",
                          "### Steps to reproduce", "1. Open Firefox", "### Vela commit or package version",
                          "vela 0.2.0-1", "Fixture Linux", "7.3.6", "AMD Radeon RX 9070 XT, Mesa 26.3.1",
-                         "DP-3: 2560x1440@179.952, scale 1.25, adaptive sync", self.report.id):
+                         "DP-3: 2560x1440@179.952, scale 1.25, adaptive sync, software cursor",
+                         "HDMI-A-1: 1920x1080@74.973, scale 1\n", self.report.id):
             self.assertIn(expected, text)
         # In the archive too, redacted like everything else.
         self.report.description["steps"] = f"open {self.home}/private.txt"
@@ -626,6 +629,34 @@ class ReportingTests(unittest.TestCase):
             issue = archive.read("issue.md").decode()
         self.assertIn("<home>/private.txt", issue)
         self.assertNotIn(str(self.home), issue)
+
+    def test_cursor_words_survive_a_login_or_host_name_that_is_the_same_word(self):
+        self.report.redactor = Redactor(home=self.home, user="software", host="dedicated")
+        self.report.description = {"what_happened": "software (the login) and dedicated (the host) went away"}
+        self.report.add_json("runtime", "session/runtime-state.json", {"state": {"outputs": [
+            {"name": "DP-1", "modeWidth": 2560, "modeHeight": 1440, "scale": 1, "cursor": "software",
+             "cursorBuffers": "dedicated", "note": "software"},
+            {"name": "DP-2", "cursor": "dedicated", "cursorBuffers": "software"}]}})
+        outputs = json.loads(self.report.staged_text("session/runtime-state.json"))["state"]["outputs"]
+        self.assertEqual((outputs[0]["cursor"], outputs[0]["cursorBuffers"]), ("software", "dedicated"))
+        # Not one of that field's own words: redacted like any other text.
+        self.assertEqual(outputs[0]["note"], "<user>")
+        self.assertEqual((outputs[1]["cursor"], outputs[1]["cursorBuffers"]), ("<host>", "<user>"))
+        text = self.report.issue()
+        self.assertIn("DP-1: 2560x1440, scale 1, software cursor", text)
+        self.assertIn("<user> (the login) and <host> (the host) went away", text)
+        self.assertNotIn("\0", text)
+
+    def test_cursor_keys_survive_a_login_or_host_name_that_is_the_same_word(self):
+        self.report.redactor = Redactor(home=self.home, user="cursor", host="cursorBuffers")
+        self.report.add_json("runtime", "session/runtime-state.json", {"state": {"outputs": [
+            {"name": "DP-1", "modeWidth": 2560, "modeHeight": 1440, "scale": 1, "cursor": "software",
+             "cursorBuffers": "ordinary", "note": "cursor on cursorBuffers"}]}})
+        output = json.loads(self.report.staged_text("session/runtime-state.json"))["state"]["outputs"][0]
+        self.assertEqual((output["cursor"], output["cursorBuffers"]), ("software", "ordinary"))
+        # Values are still redacted like any other text.
+        self.assertEqual(output["note"], "<user> on <host>")
+        self.assertIn("DP-1: 2560x1440, scale 1, software cursor", self.report.issue())
 
     def test_issue_text_without_evidence_says_so(self):
         report = Report(self.environment, {"version": "0.2.0", "source_commit": "abc123"})
@@ -1044,7 +1075,8 @@ class ReportingTests(unittest.TestCase):
 
     def test_runtime_socket_uses_read_only_command_and_omits_titles(self):
         state = {"workspace": 1, "outputs": [{"name": "DP-1", "scale": 1.25, "serial": "secret", "refreshMhz": 179952,
-                                              "modeWidth": 2560, "adaptiveSync": True, "scanout": False}],
+                                              "modeWidth": 2560, "adaptiveSync": True, "scanout": False,
+                                              "cursor": "hardware", "cursorBuffers": "dedicated"}],
                  "windows": [{"app": "firefox", "title": "private document", "x": 10}],
                  "readback": {"pending": 0, "failed": 2, "note": "private"},
                  "unexpected": "private"}
@@ -1060,6 +1092,8 @@ class ReportingTests(unittest.TestCase):
         self.assertNotIn("serial", result["outputs"][0])
         self.assertEqual(result["outputs"][0]["refreshMhz"], 179952)
         self.assertTrue(result["outputs"][0]["adaptiveSync"])
+        self.assertEqual((result["outputs"][0]["cursor"], result["outputs"][0]["cursorBuffers"]),
+                         ("hardware", "dedicated"))
         self.assertEqual(result["readback"], {"pending": 0, "failed": 2})
         self.assertNotIn("private", json.dumps(result))
 

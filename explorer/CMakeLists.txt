@@ -1,11 +1,11 @@
 # SPDX-FileCopyrightText: 2026 Brando Giuffrida
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-# File Explorer (vela-files): Qt Quick without Qt Quick Controls, to start
-# fast. It reuses shell pieces: installed apps ("Open with"), thumbnails, KDE
-# service menus, system actions and the right-click menu component
-# (MenuPanel.qml, with menufilter.js).
-find_package(Qt6 6.5 REQUIRED COMPONENTS DBus Gui GuiPrivate Network Qml Quick QuickControls2 Svg)
+# File Explorer (vela-files): Qt Quick with QtQuick.Templates only (no full Qt
+# Quick Controls style), to start fast. It reuses shell pieces: installed apps
+# ("Open with"), thumbnails, KDE service menus, system actions and the
+# right-click menu component (MenuPanel.qml, with menufilter.js).
+find_package(Qt6 6.5 REQUIRED COMPONENTS DBus Gui Network Qml Quick QuickControls2 Svg)
 
 qt_standard_project_setup(REQUIRES 6.5)
 
@@ -43,13 +43,13 @@ add_library(vela-files-core OBJECT
     ${SHELL_SRC}/knownapps.h
     ${SHELL_SRC}/filethumbnails.cpp
     ${SHELL_SRC}/filethumbnails.h
-    ${SHELL_SRC}/iconprovider.h
+    ${PROJECT_SOURCE_DIR}/common/src/iconprovider.h
     ${SHELL_SRC}/links.h
     ${SHELL_SRC}/servicemenus.cpp
     ${SHELL_SRC}/servicemenus.h
     ${SHELL_SRC}/systemactions.cpp
     ${SHELL_SRC}/systemactions.h)
-target_include_directories(vela-files-core PUBLIC src ${SHELL_SRC})
+target_include_directories(vela-files-core PUBLIC src ${SHELL_SRC} ${PROJECT_SOURCE_DIR}/common/src)
 target_compile_options(vela-files-core PRIVATE -Wall -Wextra)
 if(FILES_HAVE_PDF)
     target_compile_definitions(vela-files-core PUBLIC VELA_FILES_PDF)
@@ -97,6 +97,7 @@ set(FILES_QML_FILES
     qml/ScrollBar.qml
     qml/PreviewPane.qml
     qml/QuickPeek.qml
+    qml/viewkeys.js
     ${PEEK_PDF_QML}
     ${PEEK_MEDIA_QML}
     ${PROJECT_SOURCE_DIR}/shell/qml/MenuPanel.qml
@@ -117,8 +118,7 @@ target_compile_options(vela-files PRIVATE -Wall -Wextra)
 target_link_libraries(vela-files PRIVATE vela-alloc
     vela-files-core
     vela-controls # Theme, Style (common/)
-    vela-controlsplugin
-    vela-app) # the mouse's Back and Forward buttons (common/)
+    vela-controlsplugin)
 
 # The tests (ctest): copies and moves without a UI, with the cases that must
 # never lose data (replace, disk full, type change).
@@ -143,6 +143,20 @@ if(VELA_BUILD_TOOLS)
     add_test(NAME files-foldermodel COMMAND vela-files-foldermodel-test)
     set_tests_properties(files-foldermodel PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QPA_PLATFORMTHEME=")
 
+    qt_add_executable(vela-files-places-test tests/places_test.cpp)
+    target_compile_options(vela-files-places-test PRIVATE -Wall -Wextra)
+    target_link_libraries(vela-files-places-test PRIVATE vela-files-core Qt6::Test)
+    find_program(DBUS_RUN_SESSION_EXECUTABLE dbus-run-session)
+    if(DBUS_RUN_SESSION_EXECUTABLE)
+        add_test(NAME files-places
+            COMMAND ${DBUS_RUN_SESSION_EXECUTABLE} -- $<TARGET_FILE:vela-files-places-test>)
+        set_tests_properties(files-places PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QPA_PLATFORMTHEME=")
+    else()
+        add_test(NAME files-places COMMAND vela-files-places-test)
+        set_tests_properties(files-places PROPERTIES
+            ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QPA_PLATFORMTHEME=;DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent")
+    endif()
+
     # The views under Qt Quick Test (tests/tst_*.qml), on the QML in qml/:
     # recycled delegates take their state without a fade.
     find_package(Qt6 6.5 REQUIRED COMPONENTS QuickTest)
@@ -165,14 +179,17 @@ endif()
 install(TARGETS vela-files RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES vela-files.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
 
-# Italian translation: strings in the code are in English, Italian lives
-# in i18n/vela-files_it.ts and ends up in the executable (:/i18n/vela-files_it.qm, see
-# shell/src/language.h). After changing texts:
+# Translations: strings in the code are in English. Each language has its
+# i18n/vela-files_<lang>.ts (it: Italian, pt: Brazilian Portuguese, de: German), compiled
+# into the executable as :/i18n/vela-files_<lang>.qm and loaded by
+# common/src/language.h. After changing texts:
 #   cmake --build build --target update_translations
 find_package(Qt6 6.7 REQUIRED COMPONENTS LinguistTools)
 qt_add_translations(TARGETS vela-files SOURCE_TARGETS vela-files vela-files-core vela-controls
-    TS_FILES i18n/vela-files_it.ts i18n/vela-files_pt.ts
+    TS_FILES i18n/vela-files_it.ts i18n/vela-files_pt.ts i18n/vela-files_de.ts
+    # English needs a file only for the plural forms of "%n item(s)".
+    PLURALS_TS_FILE i18n/vela-files_en.ts
     RESOURCE_PREFIX /i18n
     LUPDATE_TARGET vela-files_lupdate
     LRELEASE_TARGET vela-files_lrelease
-    LUPDATE_OPTIONS -source-language en -target-language it -no-obsolete -locations none)
+    LUPDATE_OPTIONS -source-language en -no-obsolete -locations none)

@@ -92,7 +92,9 @@ daemons, the terminal and Xwayland. Journal and crash filters use the kernel's
 15-byte process names (`vela-update-dae`).
 
 Live runtime state adds, per output, the mode in pixels, its refresh rate in
-mHz, adaptive sync, transform and the scanout/tearing flags, and the renderer's
+mHz, adaptive sync, transform, the scanout/tearing flags, which cursor it
+shows (`hardware`, `software` or `none`) and where its cursor buffers come
+from (`dedicated`, `ordinary` or `none`), and the renderer's
 numeric readback and upload counters. Window titles are never exported. Other-desktop and older-boot reports keep incident selectors
 separate from current machine information. A full installed Vela commit is
 not inferred from the reporter build; unavailable identity is recorded as

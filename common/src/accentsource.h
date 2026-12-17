@@ -52,11 +52,11 @@ struct Resolved {
 
 // Steps 2 and 3: the user's accent, the one Style.accent gives and Theme.qml
 // takes when the theme has no accent of its own.
-inline Resolved userAccent(const QVariantMap& theme, bool light, Source source, const QColor& chosen,
-    const QColor& wallpaper)
+inline Resolved userAccent(
+    const QVariantMap& theme, bool light, Source source, const QColor& chosen, const QColor& wallpaper)
 {
-    const bool themeAsks
-        = vela::themes::themed(theme, QStringLiteral("color-source"), light).toString() == QLatin1String("wallpaper");
+    const bool themeAsks =
+        vela::themes::themed(theme, QStringLiteral("color-source"), light).toString() == QLatin1String("wallpaper");
     const bool fromWallpaper = source == Source::Wallpaper || (source == Source::Theme && themeAsks);
     if (fromWallpaper && wallpaper.isValid()) {
         return { wallpaper, Origin::Wallpaper };
@@ -65,8 +65,8 @@ inline Resolved userAccent(const QVariantMap& theme, bool light, Source source, 
 }
 
 // The whole rule, step 1 included: the accent the interface shows.
-inline Resolved effectiveAccent(const QVariantMap& theme, bool light, Source source, const QColor& chosen,
-    const QColor& wallpaper)
+inline Resolved effectiveAccent(
+    const QVariantMap& theme, bool light, Source source, const QColor& chosen, const QColor& wallpaper)
 {
     const QVariant themed = vela::themes::themed(theme, QStringLiteral("accent"), light);
     if (themed.typeId() == QMetaType::QColor && themed.value<QColor>().isValid()) {
@@ -77,8 +77,8 @@ inline Resolved effectiveAccent(const QVariantMap& theme, bool light, Source sou
 
 // The source color of the tonal palette in a mode: the theme's `primary`,
 // else the effective accent.
-inline QColor schemeSource(const QVariantMap& theme, bool light, Source source, const QColor& chosen,
-    const QColor& wallpaper)
+inline QColor schemeSource(
+    const QVariantMap& theme, bool light, Source source, const QColor& chosen, const QColor& wallpaper)
 {
     const QVariant primary = vela::themes::themed(theme, QStringLiteral("primary"), light);
     if (primary.typeId() == QMetaType::QColor && primary.value<QColor>().isValid()) {

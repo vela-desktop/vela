@@ -11,6 +11,7 @@
 // Born when the backend announces a wlr_output (vela_output_create), dies with
 // it: the wlroots destroy frees everything, the scene frame included.
 
+#include "cursor_plane.h"
 #include "frame_clock.h"
 
 #include <stdbool.h>
@@ -121,8 +122,8 @@ struct vela_output {
 
     struct wl_listener frame_event;
     struct wl_listener request_state;
-    struct wl_listener commit; // retry optional cursor setup after a disabled output is re-enabled
-    bool cursor_setup_attempted;
+    struct wl_listener commit; // the cursor plane, the screen lock's black outputs
+    struct vela_cursor_plane cursor_plane;
     struct wl_listener present;
     struct wl_listener destroy;
 };

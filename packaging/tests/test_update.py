@@ -1489,6 +1489,18 @@ class UpdateReport(UpdateFixture):
         self.assertEqual(payload["installed_package"], "vela")
         self.assertEqual(payload["installed_version"], "0.1.0-1")
 
+    def test_version_comes_from_versions_conf(self):
+        # packaging/versions.conf wins over project(VERSION) at the selected
+        # commit; revisions from before it fall back to CMakeLists.txt.
+        self.git("checkout", "--quiet", "main")
+        (self.source / "CMakeLists.txt").write_text("project(vela\n    VERSION 0.1.0\n)\n")
+        self.commit("legacy version")
+        self.assertEqual(self.check_json()["version"], "0.1.0")
+        (self.source / "packaging/versions.conf").write_text(
+            "# comment\nVELA_VERSION=0.4.0\n")
+        self.commit("versions.conf")
+        self.assertEqual(self.check_json()["version"], "0.4.0")
+
     def test_json_needs_check(self):
         self.run_update("--json", status=2)
 

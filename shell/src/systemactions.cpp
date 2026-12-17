@@ -384,7 +384,10 @@ bool SystemActions::openStartShortcut(const QString& id) const
 
 bool SystemActions::isLaptop() const
 {
-    const QDir supplies(QStringLiteral("/sys/class/power_supply"));
+    // VELA_POWER_SUPPLY: another directory, the functional tests' empty one,
+    // so the menu is the same on a laptop running them.
+    const QString custom = qEnvironmentVariable("VELA_POWER_SUPPLY");
+    const QDir supplies(custom.isEmpty() ? QStringLiteral("/sys/class/power_supply") : custom);
     for (const QString& entry : supplies.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
         const auto read = [&](const char* file) {
             QFile f(supplies.filePath(entry) + u'/' + QLatin1String(file));

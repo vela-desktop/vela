@@ -3,8 +3,13 @@
 Every document in this directory, grouped by what it is for. The
 [project README](../README.md) links only the most important ones.
 
+## Contributor workspaces
+
+- [Vela in Orca](orca.md) covers optional local worktrees and private handoffs.
+
 ## Using Vela
 
+- [Project philosophy](philosophy.md) covers the audience, design goals and tradeoffs behind Vela.
 - [Features](features.md): what Vela does today, area by area.
 - [Installation and updates](installation.md): prerequisites, channels, updates and rollback.
 - [Keyboard shortcuts](shortcuts.md).
@@ -69,6 +74,7 @@ the current behavior.
 - [Performance methodology](performance.md): the scope of published numbers and how to reproduce them.
 - [Scene comparison benchmark](scene-diff-benchmark.md): the CPU benchmark of the scene diff.
 - [CI quality checks](ci-quality.md): sanitizers, static analysis, coverage and GPU CI.
+- [Static checks](static-checks.md): the formatting and lint lanes, run locally in the same image as CI.
 - [CI lanes](ci-lanes.md): native and Qt lanes, every analyser over all of its lane, and finding ceilings.
 - [Code quality integrations](code-quality-integrations.md): labeler, Codecov, SonarQube Cloud and DCO.
 

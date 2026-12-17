@@ -40,10 +40,11 @@ or the compositor's frame scheduling.
   brings Lowell137's pill taskbar, Start and quick settings this way).
 - `schema-version=1` and `inherits=<package-name>`; parent lookup within
   the same package family; maximum depth 16; no cycles.
-- Typed registry generated at build time from `Theme.qml` and `Styles.qml`
-  (`common/CMakeLists.txt`), and an explicit allowlist of official variants
-  (`shell/src/themefile.h`). Unknown keys, wrong value types, unknown
-  variants and a style's keys for another surface are skipped, with the
+- Typed registry generated at build time from `Theme.qml` and
+  `common/controls/surface-tokens.txt` (`common/CMakeLists.txt`, verified
+  against `Styles.qml` by `shell-themefile`), and an explicit allowlist of
+  official variants (`common/src/themefile.h`). Unknown keys, wrong value types,
+  unknown variants and a style's keys for another surface are skipped, with the
   file, the line and the reason in the log and in Settings.
 - User-provided per-surface styles cannot override unrelated surfaces.
 - Themes as cards with a picture, applied with one click and undone with
@@ -71,7 +72,7 @@ or the compositor's frame scheduling.
   `common/color/`, `vela-color`) from the theme's `primary` or the accent in
   use, which may be the wallpaper's color: the theme asks with
   `color-source=wallpaper`, the user chooses in Settings > Colors
-  (`appearance/accentSource`); one rule (`shell/src/accentsource.h`) for the
+  (`appearance/accentSource`); one rule (`common/src/accentsource.h`) for the
   shell, the apps and the lock screen. Colors says, in every state, where the
   accent in use comes from and why the palette is disabled when it is.
 - A theme without a picture previews in its own colors: `DesktopPreview`
@@ -138,7 +139,7 @@ data source, launch/search behavior and focus semantics as Vela Default.
 
 The `expressive` shell variants keep the default's data, keyboard,
 `PanelMotion` and blur, and replace only the delegates; their functional test
-is `ExpressiveShell` in `tests/functional/test_shell.py`, which also applies
+is `ExpressiveShell` in `tests/functional/test_shell_look.py`, which also applies
 the two Expressive style files over Vela Official. The expressive identifiers
 are independent: each works alone with any value of the others (the
 `*-expressive-<piece>` QML suites, [testing](testing.md)); a shell variant

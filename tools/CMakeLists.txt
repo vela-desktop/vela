@@ -186,7 +186,7 @@ add_custom_command(
     COMMAND ${TOOLS_GLSLC} --target-env=vulkan1.3 -O -mfmt=num -o ${TOOLS_SHADER}
         ${CMAKE_CURRENT_SOURCE_DIR}/shaders/slow.comp
     DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/slow.comp
-    COMMENT "Compilo lo shader di vela-slowgpu")
+    COMMENT "Compiling vela-slowgpu shader")
 set(CONTENTION_SHADER ${CMAKE_CURRENT_BINARY_DIR}/shaders/contention.comp.spv.inc)
 add_custom_command(OUTPUT ${CONTENTION_SHADER}
     COMMAND ${TOOLS_GLSLC} --target-env=vulkan1.3 -O -mfmt=num -o ${CONTENTION_SHADER}
@@ -218,6 +218,13 @@ add_executable(vela-bigbuffer vela-bigbuffer.c)
 target_link_libraries(vela-bigbuffer PRIVATE proto-xdg-shell proto-viewporter proto-linux-dmabuf
     PkgConfig::TOOLS_GBM PkgConfig::TOOLS_DRM)
 target_compile_options(vela-bigbuffer PRIVATE -Wall -Wextra -Wno-unused-parameter)
+
+# A layer surface hidden and shown again while a frame is held by its acquire
+# point (tests/functional/test_layers.py, issue #361).
+add_executable(vela-layer-remap vela-layer-remap.c)
+target_link_libraries(vela-layer-remap PRIVATE proto-layer-shell proto-xdg-shell proto-linux-dmabuf proto-linux-drm-syncobj
+    PkgConfig::TOOLS_GBM PkgConfig::TOOLS_DRM)
+target_compile_options(vela-layer-remap PRIVATE -Wall -Wextra -Wno-unused-parameter)
 endif()
 
 foreach(tool vela-windows vela-input vela-pattern vela-testlock vela-panel vela-randr)

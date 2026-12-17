@@ -15,7 +15,7 @@
 #include "output_key.h"
 #include "output_manager.h"
 #include "render/renderer.h"
-#include "render/cursor_policy.h"
+#include "cursor_plane.h"
 #include "scene/frame.h"
 #include "scene/scene.h"
 #include "server.h"
@@ -33,7 +33,6 @@
 #include <wlr/interfaces/wlr_output.h>
 #include <wlr/render/allocator.h>
 #include <wlr/render/drm_format_set.h>
-#include <wlr/render/swapchain.h>
 #include <wlr/backend/headless.h>
 #include <wlr/backend/wayland.h>
 #include <wlr/types/wlr_cursor.h>
@@ -183,47 +182,6 @@ static void handle_output_commit(struct wl_listener *listener, void *data);
 static void handle_destroy(struct wl_listener *listener, void *data);
 static bool start_virtual_vblank(struct vela_output *output);
 
-// wlroots uses the output allocator for both cursor and primary buffers, and
-// doesn't tell the allocator which it is requesting. Supply a *dedicated*
-// cursor swapchain only when the DRM backend exposes an unambiguous, fixed
-// cursor format/size. This preserves the ordinary allocator for captures and
-// primary buffers, even small LINEAR buffers.
-static void prepare_cursor_swapchain(struct vela_server *server, struct wlr_output *wlr)
-{
-    if (!server->cursor_allocator || !wlr_output_is_drm(wlr) || !wlr->impl->set_cursor
-        || !wlr->impl->get_cursor_sizes || !wlr->impl->get_cursor_formats || wlr->cursor_swapchain) {
-        return;
-    }
-
-    size_t count = 0;
-    const struct wlr_output_cursor_size *sizes = wlr->impl->get_cursor_sizes(wlr, &count);
-    const struct wlr_drm_format_set *formats
-        = wlr->impl->get_cursor_formats(wlr, WLR_BUFFER_CAP_DMABUF);
-    bool plane_linear = formats && wlr_drm_format_set_has(formats, DRM_FORMAT_ARGB8888, DRM_FORMAT_MOD_LINEAR);
-    bool vulkan_linear = wlr_drm_format_set_has(vela_renderer_render_formats(server->renderer),
-        DRM_FORMAT_ARGB8888, DRM_FORMAT_MOD_LINEAR);
-    int width = sizes && count == 1 ? sizes[0].width : 0;
-    int height = sizes && count == 1 ? sizes[0].height : 0;
-    if (!vela_cursor_swapchain_eligible(true, formats != NULL, count, width, height,
-            plane_linear, vulkan_linear)) {
-        return;
-    }
-
-    uint64_t linear = DRM_FORMAT_MOD_LINEAR;
-    const struct wlr_drm_format format = vela_cursor_swapchain_format(&linear);
-    struct wlr_swapchain *swapchain = wlr_swapchain_create(server->cursor_allocator, width, height, &format);
-    if (!swapchain) {
-        return; // wlroots keeps its ordinary software cursor fallback
-    }
-
-    // Buffers are allocated lazily and individually validated by the cursor
-    // allocator's Vulkan import probe. A transient failure causes software
-    // fallback for that update, but a later cursor update can try again.
-    wlr->cursor_swapchain = swapchain;
-    wlr_log(WLR_INFO, "Output %s: prepared %dx%d ARGB8888 LINEAR hardware cursor buffers",
-        wlr->name, width, height);
-}
-
 void vela_output_create(struct vela_server *server, struct wlr_output *wlr)
 {
     struct vela_output *output = VELA_NEW(struct vela_output);
@@ -260,10 +218,10 @@ void vela_output_create(struct vela_server *server, struct wlr_output *wlr)
             wlr->name, initial_ok, wlr->width, wlr->height);
     }
     wlr_output_state_finish(&state);
-    // Query the committed DRM/CRTC cursor plane, not an unconfigured output.
-    if (enabled) {
-        output->cursor_setup_attempted = true;
-        prepare_cursor_swapchain(server, wlr);
+    // The commit listener isn't there yet for this first commit.
+    if (output->drm_connector) {
+        vela_cursor_plane_committed(
+            &output->cursor_plane, wlr, server->cursor_allocator, vela_renderer_render_formats(server->renderer));
     }
     if (enabled) {
         wlr_log(WLR_INFO, "Output %s: %dx%d @ %.2f Hz, scale %.2f%s", wlr->name, wlr->width, wlr->height,
@@ -333,21 +291,19 @@ void vela_output_create(struct vela_server *server, struct wlr_output *wlr)
     vela_output_schedule_frame(output);
 }
 
-// A persisted disabled output is never initialized at creation. Check after
-// its first successful enable, rather than probing the cursor on every frame.
+// A persisted disabled output is never initialized at creation: its cursor
+// swapchain is prepared after its first successful enable.
 static void handle_output_commit(struct wl_listener *listener, void *data)
 {
     struct vela_output *output = wl_container_of(listener, output, commit);
     const struct wlr_output_event_commit *event = data;
-    if (!output->wlr->enabled) {
-        output->cursor_setup_attempted = false;
-        if (event->state->committed & WLR_OUTPUT_STATE_ENABLED) {
-            // A blanked output counts as black for an in-flight screen lock.
-            vela_server_output_rendered(output->server, output);
-        }
-    } else if (!output->cursor_setup_attempted) {
-        output->cursor_setup_attempted = true;
-        prepare_cursor_swapchain(output->server, output->wlr);
+    if (!output->wlr->enabled && (event->state->committed & WLR_OUTPUT_STATE_ENABLED)) {
+        // A blanked output counts as black for an in-flight screen lock.
+        vela_server_output_rendered(output->server, output);
+    }
+    if (output->drm_connector) {
+        vela_cursor_plane_committed(&output->cursor_plane, output->wlr, output->server->cursor_allocator,
+            vela_renderer_render_formats(output->server->renderer));
     }
 }
 

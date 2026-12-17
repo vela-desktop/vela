@@ -59,7 +59,8 @@ source=("$_name::git+${VELA_GIT_URL:-https://github.com/vela-desktop/vela.git#ta
 sha256sums=('SKIP')
 
 build() {
-    # vela-shell uses Qt6::GuiPrivate; rebuild the package after Qt upgrades.
+    # Vela's Qt Quick apps link Qt6::GuiPrivate (via vela-wayland-window);
+    # rebuild the package after Qt upgrades.
     # Do not pin qt6-base to an exact version on rolling Arch derivatives.
 
     # makepkg.conf gives the build options (CMAKE_BUILD_TYPE=None).

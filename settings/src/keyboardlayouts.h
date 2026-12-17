@@ -31,7 +31,7 @@ public:
     int revision() const { return m_revision; }
     int maxLayouts() const { return MaxLayouts; }
 
-    // "it" or "en": the language of the names (shell/src/language.h).
+    // "it" or "en": the language of the names (common/src/language.h).
     void setLanguage(const QString& language);
 
     // The groups matching `query` (every word, ignoring case and accents, in

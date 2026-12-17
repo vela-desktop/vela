@@ -29,7 +29,7 @@ Vela Settings preserves unrelated lines when it updates a key and asks the compo
 
 | Key | Default | Meaning |
 |---|---|---|
-| `language` | system | Interface language: `it`, `en`, or empty to follow the system (Italian if the system is Italian, English otherwise). |
+| `language` | system | Interface language: `it`, `en`, `pt` (Brazilian Portuguese), `de`, or empty to follow the system (Italian, Brazilian Portuguese or German if the system is in one of them, English otherwise). |
 | `theme` | `vela` | A theme's name (Settings > Personalization > Themes): `themes/<name>.conf`, see [Theme files](#theme-files). `vela` (or empty) is Vela Official, Vela's own look. |
 | `taskbar-style`, `startmenu-style`, `notifications-style` | empty | A style's name for that surface over the theme (Settings > Personalization > Taskbar for the taskbar and quick settings, > Start for the Start menu): `themes/taskbar/<name>.conf`, `themes/startmenu/`, `themes/notifications/`. Empty: as the theme draws it. |
 | `screen-off` | `10` | Minutes of inactivity before the idle action. `0` disables it. |
@@ -99,7 +99,7 @@ accent=#C4A7E7
 radius=6
 ```
 
-The first comment line names the file in Settings, and a `# Original author:` line among the first comments credits it there; every installed file has one. Each other key is a token: `dark.<token>` or `light.<token>` for one mode, `<token>` for both. A token left out keeps Vela's value, so with no theme and no style nothing changes. A token is a color (`#RRGGBB` or `#AARRGGBB`), a number or one of Vela's layouts, as its property in [`Theme.qml`](../common/controls/Theme.qml) or [`Styles.qml`](../shell/qml/Styles.qml) says. The list of tokens and their types is generated from both files at build time (`common/CMakeLists.txt`), so a token added there is themable at once. A theme may set any token; a style only its own surface's and the blur's.
+The first comment line names the file in Settings, and a `# Original author:` line among the first comments credits it there; every installed file has one. Each other key is a token: `dark.<token>` or `light.<token>` for one mode, `<token>` for both. A token left out keeps Vela's value, so with no theme and no style nothing changes. A token is a color (`#RRGGBB` or `#AARRGGBB`), a number or one of Vela's layouts, as its property in [`Theme.qml`](../common/controls/Theme.qml) or [`Styles.qml`](../shell/qml/Styles.qml) says. The list of tokens and their types is generated at build time (`common/CMakeLists.txt`) from `Theme.qml` and from [`surface-tokens.txt`](../common/controls/surface-tokens.txt), which lists the surface keys: a token added to `Theme.qml` is themable at once, one added to `Styles.qml` once it is listed there too (ctest `shell-themefile` fails until it is). A theme may set any token; a style only its own surface's and the blur's.
 
 - `inherits=<name>` starts from another file of the same kind (a theme from a theme, a taskbar style from a taskbar style): its tokens first, then this file's over them. A file of yours can inherit the installed one of the same name (`~/.config/vela/themes/vela.conf` with `inherits=vela`). A parent that isn't installed, or that inherits back, is left out and the file keeps its own tokens; a chain stops after 16 files.
 - `schema-version=1` is the format, optional. A file with another version is not used, nor what it inherits.

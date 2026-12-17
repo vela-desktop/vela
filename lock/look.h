@@ -5,7 +5,7 @@
 
 // What the lock screen takes from the theme and the accent (lock/main.cpp
 // draws with it): the effective accent, by the rule Style follows
-// (shell/src/accentsource.h), and under controls-variant=expressive Vela
+// (common/src/accentsource.h), and under controls-variant=expressive Vela
 // Expressive's look, with the tonal roles of that accent (Tonal Spot,
 // common/color/scheme.h). Pure functions over their inputs, for
 // lock/tests/test_lock_look.cpp; configuredLook() reads the files.
@@ -85,7 +85,7 @@ inline Look lookFrom(const QVariantMap& theme, bool light, vela::accent::Source 
 
 // The look the session has: vela.conf's theme, vela-shell.conf's accent
 // and the shell's wallpaper color cache, as Style reads them
-// (shell/src/appearance.cpp, the shell's mode).
+// (common/src/appearance.cpp, the shell's mode).
 inline Look configuredLook()
 {
     QSettings shell(QStringLiteral("Vela"), QStringLiteral("vela-shell"));

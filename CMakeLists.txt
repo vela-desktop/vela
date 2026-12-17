@@ -8,6 +8,9 @@ project(vela
     DESCRIPTION "A modern, fluid and sharp desktop environment for Linux"
     LANGUAGES C CXX)
 
+# Version metadata comes from packaging/versions.conf.
+include(cmake/VelaVersions.cmake)
+
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
@@ -18,6 +21,19 @@ include(cmake/VelaCpuTarget.cmake)
 
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE RelWithDebInfo CACHE STRING "Build type" FORCE)
+endif()
+
+# When generating a Debian package without explicit install paths, match
+# CPack's /usr prefix and the libexec/vela helper directory that vela-update
+# and vela-update-beta search. Placed before GNUInstallDirs so
+# CMAKE_INSTALL_FULL_LIBEXECDIR matches the packaged paths.
+if(VELA_PACKAGE_DEB)
+    if(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
+        set(CMAKE_INSTALL_PREFIX "/usr" CACHE PATH "Install path prefix" FORCE)
+    endif()
+    if(NOT DEFINED CMAKE_INSTALL_LIBEXECDIR)
+        set(CMAKE_INSTALL_LIBEXECDIR "libexec/vela" CACHE PATH "Private executable directory for Vela helpers")
+    endif()
 endif()
 
 include(GNUInstallDirs)
@@ -61,7 +77,7 @@ if(VELA_BUILD_TOOLS)
     add_test(NAME allocation-sites COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/scripts/check-allocations.py)
     # The context menu entries' keys: the menus' and Settings' (docs/renderer.md §14.12).
     add_test(NAME context-menu-keys COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/scripts/check-menu-keys.py)
-    # Reports only until the private controls are replaced (docs/visual-coherence.md §8).
+    # Enforces Theme motion tokens and fading state colors, failing on unexempted violations (docs/visual-coherence.md §6.11).
     add_test(NAME qml-motion COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/scripts/check-qml-motion.py)
     add_test(NAME functional-harness COMMAND ${Python3_EXECUTABLE} -m unittest discover
         -s ${PROJECT_SOURCE_DIR}/tests/harness -v)
@@ -87,9 +103,9 @@ if(VELA_BUILD_COMPOSITOR OR VELA_BUILD_SHELL)
     add_subdirectory(common/terminal)
 endif()
 if(VELA_BUILD_COMPOSITOR)
+    add_subdirectory(common/caller)
     add_subdirectory(compositor)
     add_subdirectory(brightness)
-    add_subdirectory(common/caller)
     add_subdirectory(bluetooth)
     add_subdirectory(updates)
     add_subdirectory(session)
@@ -99,6 +115,11 @@ if(VELA_BUILD_SHELL OR VELA_BUILD_CAPTURE_TOOLS OR VELA_BUILD_TOOLS)
     add_subdirectory(capture)
 endif()
 if(VELA_BUILD_SHELL)
+    # Qt's private Gui module, for vela-wayland-window (common/) alone. Found
+    # here so that its imported dependencies (XKB::XKB) are visible to every
+    # directory whose targets link it through vela-controls.
+    set(QT_NO_PRIVATE_MODULE_WARNING ON)
+    find_package(Qt6 6.5 REQUIRED COMPONENTS Gui GuiPrivate)
     add_subdirectory(common)
     add_subdirectory(shell)
     add_subdirectory(settings)
@@ -138,7 +159,8 @@ if(VELA_BUILD_TOOLS)
                 list(APPEND VELA_FUNCTIONAL_TESTS functional-${name})
             endforeach()
             add_test(NAME sharpness COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tests/functional/run.py --sharpness)
-            add_test(NAME sharpness-cpu COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tests/functional/run.py --sharpness)
+            add_test(NAME sharpness-cpu COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/tests/functional/run.py --sharpness
+                --sync-file=0)
             set_tests_properties(${VELA_FUNCTIONAL_TESTS} sharpness sharpness-cpu PROPERTIES
                 ENVIRONMENT "VELA_BUILD=${CMAKE_BINARY_DIR}"
                 SKIP_RETURN_CODE 77
@@ -146,7 +168,6 @@ if(VELA_BUILD_TOOLS)
                 LABELS gpu
                 RUN_SERIAL TRUE)
             set_property(TEST ${VELA_FUNCTIONAL_TESTS} APPEND PROPERTY LABELS functional)
-            set_property(TEST sharpness-cpu APPEND PROPERTY ENVIRONMENT "VELA_SYNC_FILE=0")
         endif()
     endif()
     # A private PipeWire and WirePlumber for the audio tests (docs/audio.md).
@@ -234,15 +255,21 @@ if(VELA_PACKAGE_DEB)
     # Vela uses Breeze by default; Qt needs the SVG icon engine to render it.
     # ScreenCast and Screenshot use wlr; this is required even without Recommends.
     set(CPACK_DEBIAN_PACKAGE_DEPENDS
-        "git, curl, apt, dpkg, sudo, util-linux, xdg-utils, xdg-terminal-exec, xdg-desktop-portal-wlr, breeze-icon-theme, qt6-svg-plugins, qt6-wayland, layer-shell-qt, xwayland, pipewire, wireplumber, polkitd, dbus-user-session, python3 (>= 3.13), python3-numpy, python3-pil, qml6-module-qtquick, qml6-module-qtquick-controls, qml6-module-qtquick-layouts, qml6-module-qtqml-workerscript")
+        "git, curl, apt, dpkg, sudo, util-linux, xdg-utils, xdg-terminal-exec, xdg-desktop-portal-wlr, breeze-icon-theme, qt6-svg-plugins, qt6-wayland, layer-shell-qt, xwayland, pipewire, wireplumber, polkitd, dbus-user-session, python3 (>= 3.13), qml6-module-qtquick, qml6-module-qtquick-controls, qml6-module-qtquick-layouts, qml6-module-qtqml-workerscript")
+    # Beta updates require cosign to verify signed release provenance, matching
+    # Arch's PKGBUILD.beta (Ubuntu 26.10 ships cosign in universe).
+    if(VELA_PACKAGE_CHANNEL STREQUAL "beta")
+        string(APPEND CPACK_DEBIAN_PACKAGE_DEPENDS ", cosign")
+    endif()
     # Bluetooth needs only BlueZ (docs/bluetooth.md §10), as Fedora's
     # Recommends and Arch's optional dependency. Settings > Updates runs
     # vela-update in a terminal (docs/updates.md §6.3): xdg-terminal-exec
     # (Depends) picks any one installed, Konsole by default. GTK remains a
     # recommended backend for generic portals; wlr is a hard dependency for
-    # screen capture (session/vela-portals.conf).
+    # screen capture (session/vela-portals.conf). qml6-module-qtmultimedia
+    # powers File Explorer's video/audio quick preview, matching Arch and Fedora.
     set(CPACK_DEBIAN_PACKAGE_RECOMMENDS
-        "bluez, konsole | x-terminal-emulator, xdg-desktop-portal, xdg-desktop-portal-gtk")
+        "bluez, konsole | x-terminal-emulator, qml6-module-qtmultimedia, xdg-desktop-portal, xdg-desktop-portal-gtk")
     # Unlike the native Arch/Fedora specs, CPack installs these explicitly.
     install(PROGRAMS "${PROJECT_SOURCE_DIR}/packaging/vela-update"
         DESTINATION "${CMAKE_INSTALL_BINDIR}")

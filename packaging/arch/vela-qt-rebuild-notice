@@ -4,6 +4,6 @@
 # Never rebuild Vela inside a pacman transaction: notify after upgrading Qt.
 
 printf '%s\n' \
-    ':: Vela: qt6-base was upgraded. vela-shell uses Qt private APIs.' \
+    ':: Vela: qt6-base was upgraded. Vela Qt Quick apps use Qt private APIs.' \
     ':: If Vela does not start after this update, rebuild it outside pacman:' \
     '::   vela-update --force --build' >&2

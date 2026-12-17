@@ -60,10 +60,10 @@ sha256sums=('SKIP')
 pkgver() {
     cd "$_name" || return 1
     local version count revision
-    # Accept normal CMake whitespace and trailing comments; reject empty output.
-    version=$(sed -nE 's/^[[:space:]]*VERSION[[:space:]]+([0-9]+(\.[0-9]+)+)([[:space:]]*(#.*|\))?)?$/\1/p' CMakeLists.txt | head -n 1)
+    # The single source of version metadata; reject empty output.
+    version=$(sed -n 's/^VELA_VERSION=\([0-9][0-9.]*\)$/\1/p' packaging/versions.conf | head -n 1)
     if [[ ! $version =~ ^[0-9]+(\.[0-9]+)+$ ]]; then
-        printf 'vela-git: unable to parse project VERSION from CMakeLists.txt\n' >&2
+        printf 'vela-git: unable to read VELA_VERSION from packaging/versions.conf\n' >&2
         return 1
     fi
     count=$(git rev-list --count HEAD) || return 1
@@ -72,7 +72,8 @@ pkgver() {
 }
 
 build() {
-    # vela-shell uses Qt6::GuiPrivate; rebuild the package after Qt upgrades.
+    # Vela's Qt Quick apps link Qt6::GuiPrivate (via vela-wayland-window);
+    # rebuild the package after Qt upgrades.
     # Do not pin qt6-base to an exact version on rolling Arch derivatives.
 
     # makepkg.conf gives the build options (CMAKE_BUILD_TYPE=None).

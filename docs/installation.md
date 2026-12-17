@@ -54,9 +54,10 @@ through DNF.
 
 **Fedora 45 Beta releases:** Installing or rolling back to a Beta release on
 Fedora 45 requires that release to publish a Fedora 45 RPM and its
-`SHA256SUMS-fedora-45` manifest. `v0.1.2` is the first Beta with them;
-`v0.1.0` and `v0.1.1` have none, so `vela-update` cannot install them or roll
-back to them on Fedora 45. Never substitute a Fedora 44 RPM.
+`SHA256SUMS-fedora-45` manifest. Fedora 45 packages are published from
+`v0.1.2` onward (including the current `v0.2.0` Beta); `v0.1.0` and `v0.1.1`
+have none, so `vela-update` cannot install them or roll back to them on
+Fedora 45. Never substitute a Fedora 44 RPM.
 
 **Fedora verification prerequisite:** Fedora 44 does not currently ship
 `cosign` in its default repositories. Install the official upstream Cosign RPM
@@ -99,6 +100,20 @@ installed directly without following the bootstrap commands above. It recommends
 disabled during installation, install those optional tools before using their
 respective updater modes. Cosign is installed separately (see above).
 
+The RPM also requires `bsdtar` on `main` (`0.3.0`, Fedora 44 and 45 `vela` and
+`vela-git` packages). Files (`vela-files`) invokes `bsdtar` for Compress and
+Extract All ([`explorer/src/fileops.cpp`](../explorer/src/fileops.cpp)), and
+Fedora ships the CLI in its own `bsdtar` package rather than with `libarchive`.
+Making it a weak dependency (`Recommends`) would break archive actions when
+weak dependencies are disabled, while linking `libarchive` directly was
+deferred to keep archive work isolated in the existing subprocess path.
+Verification: the Fedora 44 and 45 `fedora-package-smoke` CI jobs install the
+built RPM in fresh Fedora containers via DNF; the `explorer` CTest suite skips
+archive cases when `bsdtar` is absent
+([`explorer/tests/transfers.cpp`](../explorer/tests/transfers.cpp)), so manual
+Compress and Extract All checks on a clean Fedora 45 installation remain to be
+confirmed on-system before release.
+
 Fedora RPMs are built and installation-tested in separate Fedora 44 and 45
 containers before release. Vela verifies downloaded packages' Sigstore provenance
 before passing local RPMs to DNF; this is not an OpenPGP RPM signature. Vela's
@@ -124,8 +139,8 @@ git clone https://github.com/vela-desktop/vela.git vela-fedora-45
 
 Then run only the command for your installed package.
 
-**Beta (`vela`)**, which installs `v0.1.2` or a later Beta, the first with
-Fedora 45 RPMs:
+**Beta (`vela`)**, which installs the current Beta (`v0.2.0` or later;
+Fedora 45 RPMs are available from `v0.1.2` onward):
 
 ```sh
 sh vela-fedora-45/packaging/vela-update --channel beta
@@ -157,11 +172,11 @@ sh vela/packaging/vela-update --channel beta
 Beta downloads the release's DEB, verifies its checksum and signed
 provenance, and installs it with APT.
 
-On Beta `v0.1.2`, install the following packages for file choosers in
-sandboxed apps, screenshots and screen sharing. The Experimental DEB built
-from current `main` requires `xdg-desktop-portal-wlr` and recommends the
-other two, so on that channel this step is only needed if APT skips
-recommendations.
+Both the Beta `v0.2.0` and Experimental DEBs require `xdg-desktop-portal-wlr`
+and recommend `xdg-desktop-portal` and `xdg-desktop-portal-gtk`, so file
+choosers in sandboxed apps, screenshots and screen sharing work after a
+normal installation. Install them manually only if APT skips recommendations
+(or when still on Beta `0.1.0–0.1.2`):
 
 ```sh
 sudo apt install xdg-desktop-portal xdg-desktop-portal-gtk xdg-desktop-portal-wlr
@@ -231,14 +246,16 @@ its devices, and Vela changes nothing.
 **Settings > System > Updates** shows whether an update is available, what's
 new (Beta's release notes, or Experimental's commits) and the update channel.
 Automatic checks run daily by default, skip metered connections and notify
-you when an update is available. On Beta `v0.1.2`, you can turn these checks
-on or off. On Experimental, you can also choose an interval of 6, 12, 24 or
-48 hours or one week, and see when the next automatic check is due.
+you when an update is available. You can turn these checks on or off, choose
+an interval of 6, 12, 24 or 48 hours or one week, and see when the next
+automatic check is due. (Users still on `0.1.0–0.1.2` need the
+[one-time manual update step](release-channels.md#updating-older-beta-installations)
+to reach `v0.2.0`.)
 
 **Install now** runs `vela-update` in a terminal, where the package manager
-asks for your password and the build stays readable. The updater shipped with
-Experimental also shows the packaging recipe for the selected commit. If it
-opens in `less`, press `q` to continue. Updates started by hand in a terminal
+asks for your password and the build stays readable. The updater also shows
+the packaging recipe for the selected release or commit; if it opens in
+`less`, press `q` to continue. Updates started by hand in a terminal
 show on the page too. The terminal is the one chosen in Settings > Apps >
 Default apps, else the default of `xdg-terminal-exec` (a dependency of the
 package). After an update,

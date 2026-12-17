@@ -3,8 +3,7 @@
 
 # Vela's Settings app: Qt Quick, like the shell, whose pieces it partly reuses
 # (installed apps, system programs, system status).
-set(QT_NO_PRIVATE_MODULE_WARNING ON)
-find_package(Qt6 6.5 REQUIRED COMPONENTS DBus Gui GuiPrivate Network Qml Quick QuickControls2 Svg)
+find_package(Qt6 6.5 REQUIRED COMPONENTS DBus Gui Network Qml Quick QuickControls2 Svg)
 
 qt_standard_project_setup(REQUIRES 6.5)
 
@@ -87,8 +86,6 @@ qt_add_executable(vela-settings
     ${SHELL_SRC}/knownapps.cpp
     ${SHELL_SRC}/knownapps.h
     ${SHELL_SRC}/audioapps.h
-    ${SHELL_SRC}/iconprovider.h
-    ${SHELL_SRC}/mica.h
     ${SHELL_SRC}/network.cpp
     ${SHELL_SRC}/network.h
     ${SHELL_SRC}/desktopexec.h
@@ -199,7 +196,7 @@ target_link_libraries(vela-settings PRIVATE vela-alloc
     vela-terminal-lookup # Default apps > Terminal (common/terminal)
     vela-settings-inhibit # keyboard-shortcuts-inhibit, while recording
     PkgConfig::DISPLAYS_WAYLAND
-    Qt6::GuiPrivate
+    vela-wayland-window
     PkgConfig::XKBREGISTRY
     PkgConfig::XKBCOMMON
     vela-displays
@@ -212,7 +209,6 @@ target_link_libraries(vela-settings PRIVATE vela-alloc
     Qt6::Svg
     vela-controls # Theme, Button, TextBox, Style (common/)
     vela-controlsplugin
-    vela-app # the mouse's Back and Forward buttons (common/)
     vela-audio # the sound (common/audio, docs/audio.md)
     vela-bluetooth-client # Bluetooth (common/bluetooth, docs/bluetooth.md)
     vela-bluetooth-uiplugin
@@ -221,17 +217,18 @@ target_link_libraries(vela-settings PRIVATE vela-alloc
 install(TARGETS vela-settings RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES vela-settings.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
 
-# Italian translation: strings in the code are in English, Italian lives
-# in i18n/vela-settings_it.ts and ends up in the executable (:/i18n/vela-settings_it.qm, see
-# shell/src/language.h). After changing texts:
+# Translations: strings in the code are in English. Each language has its
+# i18n/vela-settings_<lang>.ts (it: Italian, pt: Brazilian Portuguese, de: German),
+# compiled into the executable as :/i18n/vela-settings_<lang>.qm and loaded by
+# common/src/language.h. After changing texts:
 #   cmake --build build --target update_translations
 find_package(Qt6 6.7 REQUIRED COMPONENTS LinguistTools)
 qt_add_translations(TARGETS vela-settings SOURCE_TARGETS vela-settings-catalog vela-settings vela-displays vela-controls vela-bluetooth-client vela-bluetooth-ui vela-updates-client
-    TS_FILES i18n/vela-settings_it.ts i18n/vela-settings_pt.ts
+    TS_FILES i18n/vela-settings_it.ts i18n/vela-settings_pt.ts i18n/vela-settings_de.ts
     RESOURCE_PREFIX /i18n
     LUPDATE_TARGET vela-settings_lupdate
     LRELEASE_TARGET vela-settings_lrelease
-    LUPDATE_OPTIONS -source-language en -target-language it -no-obsolete -locations none)
+    LUPDATE_OPTIONS -source-language en -no-obsolete -locations none)
 
 # Settings' own pieces (tests/tst_*.qml) under Qt Quick Test, with fake
 # Vela.Bluetooth and Vela.Updates, with animation effects on and off.
@@ -269,7 +266,7 @@ if(VELA_BUILD_TOOLS)
         src/preferences.cpp src/preferences.h src/keyboardoptions.cpp src/keyboardoptions.h
         ${PROJECT_SOURCE_DIR}/compositor/src/color.c
         ${PROJECT_SOURCE_DIR}/compositor/src/legacy_names.c)
-    target_include_directories(vela-preferences-test PRIVATE ${PROJECT_SOURCE_DIR}/common/tests src ${SHELL_SRC} ${PROJECT_SOURCE_DIR}/compositor/src)
+    target_include_directories(vela-preferences-test PRIVATE ${PROJECT_SOURCE_DIR}/common/tests ${PROJECT_SOURCE_DIR}/common/src src ${SHELL_SRC} ${PROJECT_SOURCE_DIR}/compositor/src)
     target_compile_options(vela-preferences-test PRIVATE -Wall -Wextra)
     target_compile_definitions(vela-preferences-test PRIVATE SETTINGS_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml")
     target_link_libraries(vela-preferences-test PRIVATE vela-theme-tokens vela-process vela-controls vela-controlsplugin
@@ -293,8 +290,8 @@ if(VELA_BUILD_TOOLS)
         src/customshortcuts.h)
     target_include_directories(vela-customshortcuts-test PRIVATE src)
     target_compile_options(vela-customshortcuts-test PRIVATE -Wall -Wextra)
-    target_link_libraries(vela-customshortcuts-test PRIVATE vela-shortcuts vela-settings-inhibit Qt6::Gui
-        Qt6::GuiPrivate Qt6::Test)
+    target_link_libraries(vela-customshortcuts-test PRIVATE vela-shortcuts vela-settings-inhibit vela-wayland-window
+        Qt6::Gui Qt6::Test)
     add_test(NAME settings-customshortcuts COMMAND vela-customshortcuts-test)
 
     # Settings > About's reading of the system files and of lspci.
@@ -305,7 +302,8 @@ if(VELA_BUILD_TOOLS)
     add_test(NAME settings-systeminfo COMMAND vela-systeminfo-test)
 
     # The keyboard layouts and where the layout in use comes from.
-    qt_add_executable(vela-keyboardlayouts-test tests/keyboardlayouts_test.cpp src/keyboardlayouts.cpp src/keyboardlayouts.h)
+    qt_add_executable(vela-keyboardlayouts-test tests/keyboardlayouts_test.cpp src/keyboardlayouts.cpp src/keyboardlayouts.h
+        src/keyboardoptions.cpp src/keyboardoptions.h)
     target_include_directories(vela-keyboardlayouts-test PRIVATE src)
     target_compile_options(vela-keyboardlayouts-test PRIVATE -Wall -Wextra)
     target_link_libraries(vela-keyboardlayouts-test PRIVATE Qt6::Core Qt6::Test PkgConfig::XKBREGISTRY)

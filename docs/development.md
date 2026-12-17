@@ -10,7 +10,7 @@ Vela requires CMake 3.22 or newer, Ninja, a C17 and C++20 compiler, wlroots 0.20
 
 ## Distribution dependencies
 
-These packages are for **building Vela from source**, not the runtime requirements of the [user installer](installation.md). Arch `vela-git` deliberately installs Core and Desktop together: Konsole, Breeze icons, `xdg-desktop-portal` and the wlr screen-capture backend are default dependencies. `xdg-desktop-portal-gtk` is installed for generic application portals, while `xdg-desktop-portal-kde` and Plasma Workspace are not required; an already installed KDE portal remains an optional fallback if GTK is missing. Optional extras include KDE Connect, BlueZ for native Bluetooth management, and Bluedevil plus BlueZ OBEX for file sending from Files. `vela-update --build` installs `base-devel` through pacman only when a local build is required; makepkg installs the selected PKGBUILD's other build dependencies. `git`, `curl`, `sudo` and `util-linux` are runtime dependencies of the updater. On unattended local builds pacman and makepkg use `--noconfirm` (sudo must already allow authentication without interaction); an installed pacman hook warns after `qt6-base` upgrades because `vela-shell` links `Qt6::GuiPrivate`, and `vela-update --force --build` rebuilds the current revision when Qt's private ABI changes. Keep them synchronized with the CI's build dependencies.
+These packages are for **building Vela from source**, not the runtime requirements of the [user installer](installation.md). Arch `vela-git` deliberately installs Core and Desktop together: Konsole, Breeze icons, `xdg-desktop-portal` and the wlr screen-capture backend are default dependencies. `xdg-desktop-portal-gtk` is installed for generic application portals, while `xdg-desktop-portal-kde` and Plasma Workspace are not required; an already installed KDE portal remains an optional fallback if GTK is missing. Optional extras include KDE Connect, BlueZ for native Bluetooth management, and Bluedevil plus BlueZ OBEX for file sending from Files. `vela-update --build` installs `base-devel` through pacman only when a local build is required; makepkg installs the selected PKGBUILD's other build dependencies. `git`, `curl`, `sudo` and `util-linux` are runtime dependencies of the updater. On unattended local builds pacman and makepkg use `--noconfirm` (sudo must already allow authentication without interaction); an installed pacman hook warns after `qt6-base` upgrades because Vela's Qt Quick apps link `Qt6::GuiPrivate` (through `vela-wayland-window`), and `vela-update --force --build` rebuilds the current revision when Qt's private ABI changes. Keep them synchronized with the CI's build dependencies.
 
 For manual source installations, build dependencies alone are insufficient:
 install the runtime portal backends separately, especially
@@ -66,7 +66,7 @@ sudo apt install --no-install-recommends \
     libpolkit-gobject-1-dev zlib1g-dev libgtest-dev libsystemd-dev \
     qt6-base-dev qt6-base-private-dev qt6-declarative-dev \
     qt6-svg-dev qt6-wayland-dev qt6-tools-dev qt6-tools-dev-tools \
-    qt6-l10n-tools liblayershellqtinterface-dev \
+    qt6-l10n-tools qt6-multimedia-dev liblayershellqtinterface-dev \
     libpipewire-0.3-dev libwireplumber-0.5-dev \
     dpkg-dev file python3 python3-numpy python3-pil dbus
 cmake -S . -B build -G Ninja \
@@ -97,7 +97,7 @@ sudo zypper install cmake ninja gcc-c++ wlroots-devel wayland-protocols-devel \
 ```
 </details>
 
-Optional: `qt6-multimedia` (Fedora: `qt6-qtmultimedia-devel`) plays videos and sounds in File Explorer's quick preview (Space); without it they show as an icon.
+Optional: `qt6-multimedia` (Fedora: `qt6-qtmultimedia-devel`, Ubuntu: `qt6-multimedia-dev`) plays videos and sounds in File Explorer's quick preview (Space); without it they show as an icon.
 
 ## Build commands
 
@@ -132,6 +132,30 @@ For example:
 cmake -B build -G Ninja -DVELA_BUILD_TOOLS=ON
 cmake --build build
 ```
+
+### Testing a build over an installed package
+
+The compositor finds its helper programs (`vela-session-env`, the polkit
+agent, Bluetooth, brightness, updates, the terminal) in the libexec directory
+it was configured with. The default, `/usr/local/libexec`, is not where the
+packages put them, so a `vela-compositor` built with the defaults and copied
+or installed over a package's `/usr` can miss them all. Without
+`vela-session-env`, the services that systemd and D-Bus start, such as the
+portals or a password manager, get no display. Configure such a build with
+the package's layout:
+
+| Installed package | Configure with |
+|---|---|
+| Arch | `-DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_LIBEXECDIR=lib/vela` |
+| Fedora, Ubuntu | `-DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_LIBEXECDIR=libexec/vela` |
+
+The compositor doesn't fall back to the package's helpers: they may come from
+another version than the compositor. A missing helper is logged as an error in
+the session log, `~/.local/state/vela/vela.log` by default
+(`$XDG_STATE_HOME/vela/vela.log` when that is set). The error names the
+compositor's own directory and the libexec directory it was configured with;
+the build directory, searched only when running from the build tree, isn't
+listed.
 
 ## Run Vela nested
 
@@ -263,6 +287,7 @@ The tools under `build/tools/` are small clients intended for development and fu
 | `vela-randr` | Configure outputs like Settings > Display (wlr-output-management): list them, or `--output NAME` with `--on`/`--off`, `--scale`, `--pos X,Y`, `--mode WxH`. |
 | `vela-testlock` | Test the lock path without requiring a password; it unlocks itself. |
 | `vela-slowgpu` | An app whose GPU finishes each frame late (Vulkan compute job, explicit or `--implicit` sync), to check that the screen never waits for it. |
+| `vela-layer-remap` | A layer surface hidden and shown again as Qt does (role destroyed, NULL buffer, new role on the same `wl_surface`) while `--frames N` of its frames are still held by their linux-drm-syncobj acquire point; `--raise` creates the new role in the bottom layer, moves it to the overlay in its initial commit and holds an empty commit behind it, under an opaque surface of its own in the top layer; `--keyboard` asks for the keyboard in that initial commit (the seat needs a keyboard) and checks that the new role gets it; fails on any protocol error, or if the compositor doesn't answer, the new role is not configured or its frame is not visible within 3 s (issue #361). |
 
 The compositor also exposes a command socket at:
 
@@ -514,6 +539,26 @@ and `vela-x11 --state XID below|skip-taskbar on|off` to exercise transitions
 without first unmapping the X11 window. Switching to override-redirect does
 not create a close-animation snapshot: the same surface remains visible.
 
+### Minimized state and Wine's WM_STATE sync
+
+Many fullscreen games minimize themselves when they lose focus. Wine then
+asks for `IconicState` (`WM_CHANGE_STATE`) and waits for the window
+manager's `WM_STATE` answer, ignoring `WM_TAKE_FOCUS` meanwhile: without
+an answer the game never gets focus back and stays paused. Vela mirrors
+every minimize and restore, whoever starts it, with
+`wlr_xwayland_surface_set_minimized`, before any focus change, so the
+`WM_STATE` write reaches the client before the take-focus. A request that
+changes nothing (already in that state, or not mapped) is still answered
+with the real state. A fullscreen window is minimized like any other, as
+on other desktops. wlroots keeps its minimized flag across an unmap, so
+Vela clears it on the map request of a window shown again: otherwise
+MapNotify would advertise `Iconic` for a visible window. The initial
+state (fullscreen, maximized) is read first, because clearing the flag
+deletes `_NET_WM_STATE` while the window is withdrawn. `test_x11.py`
+checks each case with `vela-x11 --iconify XID` (which fails without a
+`WM_STATE` answer), `--map XID on|off`, `--initial-fullscreen XID` and
+`--wm-state XID`.
+
 ## Project layout
 
 ```text
@@ -593,15 +638,15 @@ docs/               design and developer documentation
 
 ## Translations
 
-The interface is in English, Italian and Brazilian Portuguese. Strings in the code are written in English and wrapped for translation: `qsTr()` in QML, `QCoreApplication::translate()` (or `QT_TRANSLATE_NOOP` for tables) in C++. Each language lives in one Qt Linguist file per app; Vela's language code `pt` means Brazilian Portuguese (`pt_BR` for the system locale and for keyboard layout names):
+The interface is in English, Italian, Brazilian Portuguese and German. Strings in the code are written in English and wrapped for translation: `qsTr()` in QML, `QCoreApplication::translate()` (or `QT_TRANSLATE_NOOP` for tables) in C++. Each language lives in one Qt Linguist file per app; Vela's language code `pt` means Brazilian Portuguese (`pt_BR` for the system locale and for keyboard layout names), and `de` is German for every German-speaking region:
 
-| App | Italian | Brazilian Portuguese |
-|---|---|---|
-| Shell | `shell/i18n/vela-shell_it.ts` | `shell/i18n/vela-shell_pt.ts` |
-| Files | `explorer/i18n/vela-files_it.ts` | `explorer/i18n/vela-files_pt.ts` |
-| Settings | `settings/i18n/vela-settings_it.ts` | `settings/i18n/vela-settings_pt.ts` |
-| Lock screen | `lock/i18n/vela-lock_it.ts` | `lock/i18n/vela-lock_pt.ts` |
-| User Account Control (polkit) | `polkit/i18n/vela-polkit-prompt_it.ts` | `polkit/i18n/vela-polkit-prompt_pt.ts` |
+| App | Italian | Brazilian Portuguese | German |
+|---|---|---|---|
+| Shell | `shell/i18n/vela-shell_it.ts` | `shell/i18n/vela-shell_pt.ts` | `shell/i18n/vela-shell_de.ts` |
+| Files | `explorer/i18n/vela-files_it.ts` | `explorer/i18n/vela-files_pt.ts` | `explorer/i18n/vela-files_de.ts` |
+| Settings | `settings/i18n/vela-settings_it.ts` | `settings/i18n/vela-settings_pt.ts` | `settings/i18n/vela-settings_de.ts` |
+| Lock screen | `lock/i18n/vela-lock_it.ts` | `lock/i18n/vela-lock_pt.ts` | `lock/i18n/vela-lock_de.ts` |
+| User Account Control (polkit) | `polkit/i18n/vela-polkit-prompt_it.ts` | `polkit/i18n/vela-polkit-prompt_pt.ts` | `polkit/i18n/vela-polkit-prompt_de.ts` |
 
 The build compiles them and embeds them in each executable. After adding or changing text, refresh the files and translate the new entries (they are marked unfinished), for example with Qt Linguist:
 
@@ -610,7 +655,7 @@ cmake --build build --target update_translations
 linguist settings/i18n/vela-settings_it.ts
 ```
 
-The language is chosen in Settings → Time & language (`language=` in `vela.conf`, see [configuration.md](configuration.md)). Every app watches that file and retranslates itself without restarting (`shell/src/language.h`). Dates, months and weekdays follow the chosen language; number formats follow the system's region.
+The language is chosen in Settings → Time & language (`language=` in `vela.conf`, see [configuration.md](configuration.md)). Every app watches that file and retranslates itself without restarting (`common/src/language.h`). Dates, months and weekdays follow the chosen language; number formats follow the system's region.
 
 Two habits keep translation working:
 
@@ -642,8 +687,9 @@ Vela's Qt Quick interfaces share one module, `Vela.Controls` (`common/controls`)
 | `PanelMotion` | A panel's entrance, exit and turning back, and its blur `area` (`visibleArea`: cut to its window) ([§6.9](visual-coherence.md#69-panels-panelmotion-shadow-dialog-d14d18)) |
 | `Dialog` | A window's dialog: title, text, content, `buttons` and `chosen(value)` |
 | `StartIcon` | The Start button's icon: Vela's sail in the accent's colors, or the distribution's logo or a picture (`source`, as `shell/src/starticon.h` resolves Settings → Start's choice) |
+| `NavigationShortcuts` | Back and Forward for a window: `StandardKey.Back`/`Forward` and the mouse's side buttons (`common/src/navigationbuttons.cpp`), emitting `back()` and `forward()` |
 
-Every control and piece takes the theme's `controls-variant`: under `expressive` it draws Material 3 Expressive's shapes, sizes and state layers on `Theme`'s tonal roles (`Theme.primary`, `Theme.surfaceContainerLow` and the others, `Theme.expressive`), and a control's `styleVariant` overrides it for a preview ([configuration](configuration.md#expressive-look)). The roles come from `Style.tonal`, which `Appearance` (`shell/src/appearance.cpp`) computes with `vela-color` (`common/color/`): a static C++20 library without Qt, a port of Material Color Utilities (Apache-2.0, [common/color/LICENSE](../common/color/LICENSE)) with the HCT color space, tonal palettes, the Tonal Spot scheme and the quantizer and score that find a wallpaper's color. `shell/src/accentsource.h` holds the accent's one rule (the theme's, the wallpaper's, the chosen one), shared by `Appearance` and the lock screen.
+Every control and piece takes the theme's `controls-variant`: under `expressive` it draws Material 3 Expressive's shapes, sizes and state layers on `Theme`'s tonal roles (`Theme.primary`, `Theme.surfaceContainerLow` and the others, `Theme.expressive`), and a control's `styleVariant` overrides it for a preview ([configuration](configuration.md#expressive-look)). The roles come from `Style.tonal`, which `Appearance` (`common/src/appearance.cpp`) computes with `vela-color` (`common/color/`): a static C++20 library without Qt, a port of Material Color Utilities (Apache-2.0, [common/color/LICENSE](../common/color/LICENSE)) with the HCT color space, tonal palettes, the Tonal Spot scheme and the quantizer and score that find a wallpaper's color. `common/src/accentsource.h` holds the accent's one rule (the theme's, the wallpaper's, the chosen one), shared by `Appearance` and the lock screen.
 
 A control goes into `Vela.Controls` only when two programs use it; otherwise it stays with its program, built on Templates and `Fill`: Files' `ToolButton`, the shell's `CheckBox` and `MenuTextBox` (a `TextBox` with the right-click menu of `TextMenu`), Settings' `RadioButton`. Every shell panel is a `PanelMotion` holding its `Shadow` and its panel, in a window that leaves the shadow's `reach` around it; the shell's `ShadowRoom` makes a press in that room a press outside. A state color (hover, press, checked, selected) belongs to a `Fill`, and every duration is a `Theme` token: `scripts/check-qml-motion.py` (ctest `qml-motion`) fails on what doesn't, and a line that differs on purpose says why with a `// motion:` comment. A recycled delegate (`reuseItems`) sets its `Fill`'s `animated` to false when pooled and back to true when reused. The pieces are tested with Qt Quick Test (`common/tests`, ctest `controls` and `controls-no-effects`); the programs' own controls with the same runner (`shell/tests`, `settings/tests`) and Files' views with their own (`explorer/tests`, ctest `files-views`). Each suite's `tests/expressive/` folder holds the expressive look's tests, run under an expressive test theme by the `*-expressive` entries ([testing](testing.md)).
 

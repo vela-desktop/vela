@@ -10,6 +10,47 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- X11 games under Wine, such as STRAFE, regain focus and resume after
+  switching away and back: Vela now tells X11 windows when they are
+  minimized or restored. A fullscreen game restored from the taskbar or
+  with Alt+Tab no longer minimizes itself again at once, and one Alt+Tab
+  brings back a fullscreen game that minimized itself when left. A game that
+  locked the mouse lets it go as soon as it is minimized, so the cursor is
+  back on the desktop right away. An X11 game still playing music while it
+  is minimized, covered or on another desktop no longer stutters. Thanks to
+  @20plays.
+
+- A `vela-compositor` that can't find its session hook or a helper program,
+  such as one built for another install layout and copied over an installed
+  Vela, now logs an error that names the compositor's directory and the
+  libexec directory it searched, and how to build a matching one. The missing session hook, which leaves the services
+  that D-Bus and systemd start without a display, was only an INFO line. The
+  development guide lists the build options that match each package. Thanks to
+  @20plays.
+
+- German: the shell, Files, Settings, the lock screen and the authorization
+  prompt, chosen in Settings > Time and language or from the system's
+  language.
+
+- The authorization dialog's own code no longer leaves copies of the password
+  in freed memory: the answer it sends, the line the agent reads and the
+  answer the agent parses are wiped before they are freed. Qt's text field
+  and the libraries that take the password to PAM keep their own copies.
+
+- Ubuntu packages match Arch and Fedora: File Explorer's quick preview plays
+  videos and sounds (`qml6-module-qtmultimedia` is recommended), the Beta
+  package installs Cosign itself, and NumPy and Pillow, used only by tests,
+  are no longer installed. Fedora packages require `sudo`, which the
+  updater uses.
+
+- `VELA_CPU_TARGET` (such as `znver5` or `native`) now applies to local
+  Experimental builds on Fedora and Ubuntu too, not only on Arch.
+
+- The shell no longer restarts at random when a panel opens again while the
+  GPU is busy, such as when starting a browser: the compositor used to send
+  the panel a configure that it then forgot, and closed the shell for
+  acknowledging it. Thanks to @cyberdarius for the report.
+
 - The benchmark CLI adds campaign planning, resumable instrument checks and
   offline reports with verified evidence and preserved export checkpoints.
 

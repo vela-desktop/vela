@@ -1,17 +1,14 @@
 # SPDX-FileCopyrightText: 2026 Brando Giuffrida
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-# What every Vela app (shell, Settings, Files, lock screen) gets just by
-# linking vela-app: the mouse's side buttons as the Back and Forward commands
-# (navigationbuttons.cpp). An object library, so its startup function is
-# always linked in. GuiPrivate for one QPA call (the same as the keyboard's
-# Back key takes): after a Qt update the apps must be rebuilt.
-set(QT_NO_PRIVATE_MODULE_WARNING ON)
-find_package(Qt6 6.5 REQUIRED COMPONENTS Gui GuiPrivate)
-
-add_library(vela-app OBJECT navigationbuttons.cpp)
-target_compile_options(vela-app PRIVATE -Wall -Wextra)
-target_link_libraries(vela-app PUBLIC Qt6::Gui PRIVATE Qt6::GuiPrivate)
+# The single bridge to Qt's private QWaylandWindow native interface (a
+# window's wl_surface and its lifecycle, waylandwindow.cpp): the only
+# production target that links Qt6::GuiPrivate, found in the top-level
+# CMakeLists.txt. After a Qt update the apps must be rebuilt.
+add_library(vela-wayland-window STATIC src/waylandwindow.cpp src/waylandwindow.h)
+target_include_directories(vela-wayland-window PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_compile_options(vela-wayland-window PRIVATE -Wall -Wextra)
+target_link_libraries(vela-wayland-window PUBLIC Qt6::Gui PRIVATE Qt6::GuiPrivate)
 
 # Vela.Controls (docs/polkit-agent.md §8): theme, controls and blur shared by
 # Vela's Qt Quick interfaces (the shell, Settings, Files, the polkit dialog).
@@ -19,7 +16,7 @@ target_link_libraries(vela-app PUBLIC Qt6::Gui PRIVATE Qt6::GuiPrivate)
 # From C++: link vela-controls and vela-controlsplugin,
 # Q_IMPORT_QML_PLUGIN(Vela_ControlsPlugin) and, before loading QML,
 # vela::controls::install(engine, mode).
-find_package(Qt6 6.5 REQUIRED COMPONENTS DBus Gui GuiPrivate Qml Quick QuickControls2 Svg)
+find_package(Qt6 6.5 REQUIRED COMPONENTS DBus Gui Qml Quick QuickControls2 Svg)
 
 # Process-local environment defaults and external launches need only Qt Core.
 add_library(vela-process STATIC src/processenvironment.cpp)
@@ -75,20 +72,15 @@ find_program(WAYLAND_SCANNER NAMES wayland-scanner REQUIRED)
 
 qt_standard_project_setup(REQUIRES 6.5)
 
-set(SHELL_SRC ${PROJECT_SOURCE_DIR}/shell/src)
-
-# The tokens a theme file may set (shell/src/themefile.h), with their type:
-# every `readonly property <color|int|real|bool> <name>: ... themed("<token>"`
-# of Theme.qml (the shell's and the apps' colors and radii), and every key the
-# shell's surface styles read in Styles.qml (styles.size()/flag(): a number,
-# Theme.themed() in a color, real or string property: a color, a number or a
-# variant). Written at configure time, and
-# again whenever either file changes, so a token added there is themable at
-# once; a line in another shape stops the configuration instead of being
-# left out.
+# The tokens a theme file may set (common/src/themefile.h), with their type:
+# every `readonly property <color|int|real|bool|string> <name>: ... themed("<token>"`
+# of Theme.qml (the shared colors, radii and variants), plus the shell surface
+# style tokens declared in controls/surface-tokens.txt (verified against
+# shell/qml/Styles.qml by shell-themefile). Written at configure time and again
+# whenever either file changes.
 set(THEME_QML ${CMAKE_CURRENT_SOURCE_DIR}/controls/Theme.qml)
-set(STYLES_QML ${PROJECT_SOURCE_DIR}/shell/qml/Styles.qml)
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${THEME_QML} ${STYLES_QML})
+set(SURFACE_TOKENS ${CMAKE_CURRENT_SOURCE_DIR}/controls/surface-tokens.txt)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${THEME_QML} ${SURFACE_TOKENS})
 set(theme_tokens "")
 set(theme_token_names "")
 function(vela_theme_token name kind)
@@ -110,34 +102,24 @@ foreach(line IN LISTS themed_lines)
         vela_theme_token(${CMAKE_MATCH_2} Number)
     endif()
 endforeach()
-file(STRINGS ${STYLES_QML} styled_lines REGEX "themed\\(\"|styles\\.(size|flag)\\(\"")
-foreach(line IN LISTS styled_lines)
-    if(line MATCHES "styles\\.(size|flag)\\(\"([a-z0-9-]+)\"")
-        vela_theme_token(${CMAKE_MATCH_2} Number)
-    elseif(line MATCHES "readonly property color [A-Za-z0-9_]+: Theme\\.themed\\(\"([a-z0-9-]+)\"")
-        vela_theme_token(${CMAKE_MATCH_1} Color)
-    elseif(line MATCHES "readonly property real [A-Za-z0-9_]+: .*Theme\\.themed\\(\"([a-z0-9-]+)\"")
-        vela_theme_token(${CMAKE_MATCH_1} Number)
-    elseif(line MATCHES "readonly property string variant: Theme\\.themed\\(\"([a-z0-9-]+)\"")
-        vela_theme_token(${CMAKE_MATCH_1} Variant)
-    else()
-        message(FATAL_ERROR "Styles.qml: a key read in a shape themetokens.h doesn't know:\n${line}")
+file(STRINGS ${SURFACE_TOKENS} surface_token_lines)
+foreach(line IN LISTS surface_token_lines)
+    string(STRIP "${line}" trimmed)
+    if(trimmed STREQUAL "" OR trimmed MATCHES "^#")
+        continue()
     endif()
+    if(NOT trimmed MATCHES "^([a-z0-9-]+)[ \t]+(Color|Number|Variant)$")
+        message(FATAL_ERROR "surface-tokens.txt: unrecognized token line:\n${line}")
+    endif()
+    vela_theme_token(${CMAKE_MATCH_1} ${CMAKE_MATCH_2})
 endforeach()
-# The keys of the taskbar's layout: themefile.h's taskbarLayout() reads them,
-# the one rule for Styles.qml, Start's placement and Settings.
-vela_theme_token(taskbar-variant Variant)
-vela_theme_token(taskbar-margin Number)
-vela_theme_token(taskbar-radius Number)
-vela_theme_token(taskbar-fit Number)
-vela_theme_token(taskbar-edge Number)
 if(theme_tokens STREQUAL "")
     message(FATAL_ERROR "Theme.qml: no themed() token found")
 endif()
 set(THEME_TOKENS_DIR ${CMAKE_CURRENT_BINARY_DIR}/themetokens)
 file(CONFIGURE OUTPUT ${THEME_TOKENS_DIR}/themetokens.h CONTENT
 "// Generated by common/CMakeLists.txt from common/controls/Theme.qml and
-// shell/qml/Styles.qml: do not edit.
+// common/controls/surface-tokens.txt: do not edit.
 #pragma once
 
 namespace vela::themes {
@@ -157,7 +139,7 @@ inline constexpr Token tokens[] = {
 } // namespace vela::themes
 " @ONLY)
 add_library(vela-theme-tokens INTERFACE)
-target_include_directories(vela-theme-tokens INTERFACE ${THEME_TOKENS_DIR})
+target_include_directories(vela-theme-tokens INTERFACE ${THEME_TOKENS_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/src)
 
 # The blur (ext-background-effect-v1), as in the shell.
 set(CONTROLS_GENERATED_DIR ${CMAKE_CURRENT_BINARY_DIR}/protocols)
@@ -192,7 +174,8 @@ set(CONTROLS_QML_FILES
     controls/Shadow.qml
     controls/PanelMotion.qml
     controls/Dialog.qml
-    controls/StartIcon.qml)
+    controls/StartIcon.qml
+    controls/NavigationShortcuts.qml)
 foreach(file IN LISTS CONTROLS_QML_FILES)
     get_filename_component(name ${file} NAME)
     set_source_files_properties(${file} PROPERTIES QT_RESOURCE_ALIAS ${name})
@@ -207,16 +190,24 @@ qt_add_qml_module(vela-controls
     SOURCES
         src/controls.h
         src/controls.cpp
-        ${SHELL_SRC}/appearance.cpp
-        ${SHELL_SRC}/appearance.h
-        ${SHELL_SRC}/backgroundeffects.cpp
-        ${SHELL_SRC}/backgroundeffects.h
-        ${SHELL_SRC}/iconprovider.h
-        ${SHELL_SRC}/mica.h
+        src/accentsource.h
+        src/appearance.cpp
+        src/appearance.h
+        src/backgroundeffects.cpp
+        src/backgroundeffects.h
+        src/defaults.h
+        src/iconprovider.h
+        src/language.h
+        src/mica.h
+        src/navigationbuttons.cpp
+        src/navigationbuttons.h
+        src/systemfont.h
+        src/themefile.h
+        src/velaconf.h
         ${CONTROLS_GENERATED_DIR}/ext-background-effect-v1-client-protocol.h
         ${CONTROLS_GENERATED_DIR}/ext-background-effect-v1-protocol.c)
 
-target_include_directories(vela-controls PUBLIC src ${SHELL_SRC} PRIVATE ${CONTROLS_GENERATED_DIR})
+target_include_directories(vela-controls PUBLIC src PRIVATE ${CONTROLS_GENERATED_DIR})
 target_compile_options(vela-controls PRIVATE -Wall -Wextra)
 target_link_libraries(vela-controls PUBLIC
     vela-color # Style.tonal (appearance.cpp)
@@ -231,7 +222,7 @@ target_link_libraries(vela-controls PUBLIC
     Qt6::QuickControls2
     Qt6::Svg
     PRIVATE
-    Qt6::GuiPrivate # the windows' wl_surface (backgroundeffects.cpp)
+    vela-wayland-window # the windows' wl_surface (backgroundeffects.cpp)
     PkgConfig::CONTROLS_WAYLAND_CLIENT)
 
 # The shared pieces under Qt Quick Test (tests/tst_*.qml): their states,
@@ -263,8 +254,24 @@ if(VELA_BUILD_TOOLS)
         set_tests_properties(controls-expressive-${piece} PROPERTIES TIMEOUT 120 ENVIRONMENT "VELA_TEST_THEME=${piece}")
     endforeach()
 
-    # vela-color against Material Color Utilities' own results.
     find_package(Qt6 6.5 REQUIRED COMPONENTS Test)
+    # The mouse's side buttons as Back and Forward requests (navigationbuttons.cpp).
+    qt_add_executable(vela-navigation-buttons-test tests/navigation_buttons_test.cpp
+        src/navigationbuttons.cpp src/navigationbuttons.h)
+    target_include_directories(vela-navigation-buttons-test PRIVATE src)
+    target_compile_options(vela-navigation-buttons-test PRIVATE -Wall -Wextra)
+    target_link_libraries(vela-navigation-buttons-test PRIVATE Qt6::Gui Qt6::Test)
+    add_test(NAME navigation-buttons COMMAND vela-navigation-buttons-test)
+    set_tests_properties(navigation-buttons PROPERTIES TIMEOUT 30)
+
+    # The wl_surface bridge off Wayland (waylandwindow.cpp).
+    qt_add_executable(vela-wayland-window-test tests/wayland_window_test.cpp)
+    target_compile_options(vela-wayland-window-test PRIVATE -Wall -Wextra)
+    target_link_libraries(vela-wayland-window-test PRIVATE vela-wayland-window Qt6::Test)
+    add_test(NAME wayland-window COMMAND vela-wayland-window-test)
+    set_tests_properties(wayland-window PROPERTIES TIMEOUT 30)
+
+    # vela-color against Material Color Utilities' own results.
     qt_add_executable(vela-color-test tests/color_test.cpp)
     target_compile_options(vela-color-test PRIVATE -Wall -Wextra)
     target_link_libraries(vela-color-test PRIVATE vela-color Qt6::Test)

@@ -8,8 +8,8 @@
 #include <QRectF>
 #include <QtDebug>
 #include <QtGui/qguiapplication_platform.h>
-// Qt private API (as in foreigntoplevels.cpp): a window's wl_surface.
-#include <QtGui/qpa/qplatformwindow_p.h>
+
+#include "waylandwindow.h"
 
 #include <algorithm>
 #include <cmath>
@@ -127,7 +127,8 @@ void BackgroundEffects::setBlur(QWindow* window, const QVariantList& rects, qrea
 bool BackgroundEffects::eventFilter(QObject* watched, QEvent* event)
 {
     if (event->type() == QEvent::PlatformSurface
-        && static_cast<QPlatformSurfaceEvent*>(event)->surfaceEventType() == QPlatformSurfaceEvent::SurfaceAboutToBeDestroyed) {
+        && static_cast<QPlatformSurfaceEvent*>(event)->surfaceEventType()
+            == QPlatformSurfaceEvent::SurfaceAboutToBeDestroyed) {
         auto* window = qobject_cast<QWindow*>(watched);
         auto entry = m_entries.find(window);
         if (entry != m_entries.end()) {
@@ -140,12 +141,15 @@ bool BackgroundEffects::eventFilter(QObject* watched, QEvent* event)
     if (event->type() == QEvent::PlatformSurface
         && static_cast<QPlatformSurfaceEvent*>(event)->surfaceEventType() == QPlatformSurfaceEvent::SurfaceCreated) {
         // Right after the event: the native window has just been born.
-        QMetaObject::invokeMethod(this, [this, window = QPointer<QWindow>(qobject_cast<QWindow*>(watched))] {
-            if (window && m_entries.contains(window)) {
-                follow(m_entries[window]);
-                apply(m_entries[window]);
-            }
-        }, Qt::QueuedConnection);
+        QMetaObject::invokeMethod(
+            this,
+            [this, window = QPointer<QWindow>(qobject_cast<QWindow*>(watched))] {
+                if (window && m_entries.contains(window)) {
+                    follow(m_entries[window]);
+                    apply(m_entries[window]);
+                }
+            },
+            Qt::QueuedConnection);
     }
     return QObject::eventFilter(watched, event);
 }
@@ -157,22 +161,22 @@ void BackgroundEffects::follow(Entry& entry)
     if (entry.following || !entry.window) {
         return;
     }
-    auto* native = entry.window->nativeInterface<QNativeInterface::Private::QWaylandWindow>();
-    if (!native) {
-        return;
-    }
-    entry.following = true;
     QWindow* window = entry.window;
-    connect(native, &QNativeInterface::Private::QWaylandWindow::surfaceCreated, this, [this, window] {
-        if (m_entries.contains(window)) {
-            apply(m_entries[window]);
-        }
-    });
-    connect(native, &QNativeInterface::Private::QWaylandWindow::surfaceDestroyed, this, [this, window] {
-        if (m_entries.contains(window)) {
-            drop(m_entries[window]);
-        }
-    });
+    const bool ok = vela::wayland::followSurface(
+        window, this,
+        [this, window] {
+            if (m_entries.contains(window)) {
+                apply(m_entries[window]);
+            }
+        },
+        [this, window] {
+            if (m_entries.contains(window)) {
+                drop(m_entries[window]);
+            }
+        });
+    if (ok) {
+        entry.following = true;
+    }
 }
 
 void BackgroundEffects::drop(Entry& entry)
@@ -188,8 +192,7 @@ void BackgroundEffects::apply(Entry& entry)
     if (!m_manager || !m_compositor || !m_blurAvailable || !entry.window) {
         return;
     }
-    auto* native = entry.window->nativeInterface<QNativeInterface::Private::QWaylandWindow>();
-    wl_surface* surface = native ? native->surface() : nullptr;
+    wl_surface* surface = vela::wayland::surface(entry.window);
     if (!surface) {
         return; // the window isn't visible yet: applied at surfaceCreated
     }

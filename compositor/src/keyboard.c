@@ -51,10 +51,13 @@ static void copy(char *out, size_t size, const char *value)
     snprintf(out, size, "%s", value);
 }
 
-// From systemd-localed: Option "XkbLayout" "us".
+// From systemd-localed: Option "XkbLayout" "us". VELA_LOCALED_KEYBOARD names
+// another file: the functional tests' missing one, so no session of theirs
+// types with the layout of the machine running them.
 static void localed_keymap(struct keymap_names *names)
 {
-    FILE *file = fopen("/etc/X11/xorg.conf.d/00-keyboard.conf", "re");
+    const char *path = getenv("VELA_LOCALED_KEYBOARD");
+    FILE *file = fopen(path && *path ? path : "/etc/X11/xorg.conf.d/00-keyboard.conf", "re");
     if (!file) {
         return;
     }
