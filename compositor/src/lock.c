@@ -23,6 +23,7 @@
 #include "scene/scene.h"
 #include "scene/surface.h"
 #include "server.h"
+#include "screensaver.h"
 #include "bluetooth.h"
 #include "path_security.h"
 #include "util.h"
@@ -54,6 +55,18 @@
 #define SCREEN_OFF_AFTER_LOCK_MS 5000 // locked for inactivity: then it turns off
 
 static int handle_respawn(void *data);
+
+static bool session_inhibited(const struct vela_lock *lock)
+{
+    return lock->caffeine || (lock->dbus_inhibited && !lock->server->locked);
+}
+
+static void sync_idle_notifier(struct vela_lock *lock)
+{
+    if (lock->idle_notifier) {
+        wlr_idle_notifier_v1_set_inhibited(lock->idle_notifier, session_inhibited(lock));
+    }
+}
 
 // A surface of the lock program, as large as its output.
 struct lock_surface {
@@ -506,6 +519,7 @@ static void handle_unlock(struct wl_listener *listener, void *data)
     server->locked = false;
     // Only now may a crash restart the session unlocked.
     vela_lock_state_store(server->lock_state, false);
+    sync_idle_notifier(lock);
     vela_bluetooth_report_lock(server, false);
     if (server->runtime_dir_fd >= 0
         && !vela_lock_marker_remove_at(server->runtime_dir_fd, server->socket_name)) {
@@ -676,7 +690,7 @@ static int handle_idle_timer(void *data)
         vela_a11y_announce(server->a11y);
     }
     // An app is showing something (a video), or caffeine: try again later.
-    bool inhibited = lock->caffeine;
+    bool inhibited = session_inhibited(lock);
     struct wlr_idle_inhibitor_v1 *inhibitor;
     wl_list_for_each (inhibitor, &lock->idle_inhibit->inhibitors, link) {
         const struct vela_surface_state *state = vela_surface_state_get(inhibitor->surface);
@@ -757,6 +771,17 @@ void vela_lock_note_activity(struct vela_lock *lock)
     }
 }
 
+void vela_lock_screensaver_update(struct vela_lock *lock, bool inhibited)
+{
+    lock->dbus_inhibited = inhibited;
+    sync_idle_notifier(lock);
+    // A background app must not wake a dark display or postpone power-off
+    // after a manual lock. Start a fresh timeout after the last release.
+    if (!lock->server->locked && !lock->locking && !lock->screens_off) {
+        vela_lock_note_activity(lock);
+    }
+}
+
 // Arm from the monotonic deadline, rounding up whole milliseconds.
 static bool arm_caffeine_timer(struct vela_lock *lock, int64_t deadline_ns)
 {
@@ -783,9 +808,7 @@ void vela_lock_set_caffeine(struct vela_lock *lock, bool on)
     if (lock->caffeine_timer) {
         wl_event_source_timer_update(lock->caffeine_timer, 0);
     }
-    if (lock->idle_notifier) {
-        wlr_idle_notifier_v1_set_inhibited(lock->idle_notifier, on);
-    }
+    sync_idle_notifier(lock);
     // Turning it on wakes the outputs; turning it off starts the wait from zero.
     vela_lock_note_activity(lock);
     wlr_log(WLR_INFO, "Caffeine %s", on ? "on" : "off");
@@ -813,9 +836,7 @@ bool vela_lock_set_caffeine_for(struct vela_lock *lock, double minutes)
     lock->caffeine_until_ns = deadline_ns;
     lock->caffeine_duration_s = (int)ceil(minutes * 60.0);
     lock->caffeine = true;
-    if (lock->idle_notifier) {
-        wlr_idle_notifier_v1_set_inhibited(lock->idle_notifier, true);
-    }
+    sync_idle_notifier(lock);
     vela_lock_note_activity(lock);
     wlr_log(WLR_INFO, "Caffeine on for %.2f minutes", minutes);
     return true;
@@ -907,6 +928,12 @@ struct vela_lock *vela_lock_create(struct vela_server *server)
         }
         vela_lock_load_settings(lock);
     }
+#ifdef VELA_HAVE_LOGIND
+    // Nested and headless sessions may share the host desktop's bus.
+    if (server->session) {
+        lock->screensaver = vela_screensaver_create(lock);
+    }
+#endif
     return lock;
 }
 
@@ -917,6 +944,9 @@ void vela_lock_destroy(struct vela_lock *lock)
     if (!lock) {
         return;
     }
+#ifdef VELA_HAVE_LOGIND
+    vela_screensaver_destroy(lock->screensaver);
+#endif
     struct exiting_launcher *launcher, *next;
     wl_list_for_each_safe(launcher, next, &lock->exiting_launchers, link)
     {
@@ -965,6 +995,7 @@ void vela_lock_engage(struct vela_lock *lock)
     // First, before anything else can fail or crash: from here on a restart
     // starts locked even if the marker below cannot be created.
     vela_lock_state_store(server->lock_state, true);
+    sync_idle_notifier(lock);
     // The fatal path is reachable from now on: reserve what it needs.
     lock_reserve_fatal_waiting(lock);
     vela_bluetooth_report_lock(server, true);

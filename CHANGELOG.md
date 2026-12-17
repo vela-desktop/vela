@@ -10,6 +10,10 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- Steam, SDL games and media players can keep the screen on and prevent
+  automatic locking through `org.freedesktop.ScreenSaver`. Closing the app
+  releases its requests. You can still lock the screen at any time.
+
 - X11 games under Wine, such as STRAFE, regain focus and resume after
   switching away and back: Vela now tells X11 windows when they are
   minimized or restored. A fullscreen game restored from the taskbar or

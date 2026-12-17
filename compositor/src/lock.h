@@ -33,6 +33,7 @@
 struct vela_buffer;
 struct vela_output;
 struct vela_rect_node;
+struct vela_screensaver;
 struct vela_server;
 struct vela_tree;
 struct wlr_idle_inhibit_manager_v1;
@@ -89,6 +90,8 @@ struct vela_lock {
 
     struct wlr_idle_notifier_v1 *idle_notifier;
     struct wlr_idle_inhibit_manager_v1 *idle_inhibit;
+    struct vela_screensaver *screensaver;
+    bool dbus_inhibited; // owned by applications, independent of Caffeine
     struct wl_event_source *idle_timer; // only in the real session
     int screen_off_ms; // 0: never
     bool lock_on_idle;
@@ -120,6 +123,8 @@ void vela_lock_json(struct vela_server *server, struct vela_buffer *json);
 void vela_lock_engage(struct vela_lock *lock);
 // The user is here: turns the outputs back on and restarts the wait.
 void vela_lock_note_activity(struct vela_lock *lock);
+// First/last D-Bus inhibitor or a SimulateUserActivity request.
+void vela_lock_screensaver_update(struct vela_lock *lock, bool inhibited);
 // Caffeine: no inactivity (no lock, outputs on, apps never told idle).
 void vela_lock_set_caffeine(struct vela_lock *lock, bool on);
 // Caffeine for a while: accept only positive finite minutes and only if its
