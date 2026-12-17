@@ -143,7 +143,7 @@ if(VELA_BUILD_TOOLS)
     qt_add_executable(vela-files-places-test tests/places_test.cpp)
     target_compile_options(vela-files-places-test PRIVATE -Wall -Wextra)
     target_link_libraries(vela-files-places-test PRIVATE vela-files-core Qt6::Test)
-    vela_add_qt_test(NAME files-places COMMAND vela-files-places-test PRIVATE_DBUS)
+    vela_add_qt_test(NAME files-places COMMAND vela-files-places-test PRIVATE_DBUS ISOLATE_XDG)
 
     # The views under Qt Quick Test (tests/tst_*.qml), on the QML in qml/:
     # recycled delegates take their state without a fade.

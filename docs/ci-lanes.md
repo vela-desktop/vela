@@ -208,10 +208,11 @@ nightly, by hand, and on PRs that change the workflow, `ci-lanes.py`,
 test failure or Memcheck defect.
 
 `scripts/memcheck.sh LANE BUILD` takes the lane's tests from `ci-lanes.py`
-and keeps those whose command is a program of the build tree. Two native
-and twelve Qt tests start through Python or `dbus-run-session`, which would
-put the wrapper under Memcheck instead of Vela; they wait for a harness of
-their own.
+and keeps those that directly run a build-tree program, including tests
+with [XDG isolation](testing.md#qt-unit-test-isolation). For these,
+[`valgrind-ctest.sh`](../scripts/valgrind-ctest.sh) moves Valgrind inside
+the temporary environment so it checks the Qt binary. Tests started through
+other Python wrappers or `dbus-run-session` remain excluded.
 
 Failures in the first full run (45841386812) and after this stage (run
 46031469788, `073ffa14`):

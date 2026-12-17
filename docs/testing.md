@@ -864,25 +864,31 @@ Additional rendering switches such as `VELA_DEBUG_DAMAGE`, `VELA_DEBUG_SYNC`, `V
 
 Qt unit tests in `common/`, `shell/`, `settings/`, `explorer/` and `lock/` are
 registered through `vela_add_qt_test(...)` in
-[`cmake/VelaQtTest.cmake`](../cmake/VelaQtTest.cmake). By default, each test
-runs with:
+[`cmake/VelaQtTest.cmake`](../cmake/VelaQtTest.cmake). Each test defaults to
+`QT_QPA_PLATFORM=offscreen`, `QT_QPA_PLATFORMTHEME=generic` and
+`PIPEWIRE_REMOTE=vela-nonexistent`. CTest unsets `QT_WAYLAND_RECONNECT` and
+applies a 60 s timeout scaled by `VELA_TEST_TIMEOUT_SCALE`. Use `PLATFORM <name>`
+or `INHERIT_PLATFORM` for another platform and `KEEP_PIPEWIRE` for a private
+audio fixture.
 
-- `QT_QPA_PLATFORM=offscreen` (override with `PLATFORM <name>` or opt out with
-  `INHERIT_PLATFORM`);
-- `QT_QPA_PLATFORMTHEME=generic` (prevents loading the host desktop's platform
-  theme plugin, such as Plasma's);
-- `QT_WAYLAND_RECONNECT` unset;
-- `PIPEWIRE_REMOTE=vela-nonexistent` (opt out with `KEEP_PIPEWIRE`);
-- `DBUS_SESSION_BUS_ADDRESS` and `DBUS_SYSTEM_BUS_ADDRESS` pointed at a
-  nonexistent socket, unless `PRIVATE_DBUS` or `REQUIRE_PRIVATE_DBUS` wraps the
-  test in `dbus-run-session` (with `VELA_TEST_PRIVATE_BUS=1`);
-- optional `ISOLATE_XDG` private directories for `HOME`, `XDG_*_HOME` and
-  `XDG_CONFIG_DIRS`, and a default 60 s `TIMEOUT` (scaled by
-  `VELA_TEST_TIMEOUT_SCALE`).
+Both D-Bus addresses default to a nonexistent socket. `PRIVATE_DBUS` starts
+a private session bus and sets `VELA_TEST_PRIVATE_BUS=1` when
+`dbus-run-session` is available. Otherwise the session bus stays disabled
+and CTest clears the marker, even if the parent exported it.
+`REQUIRE_PRIVATE_DBUS` omits the test when the launcher is unavailable.
+The system bus stays disabled in either case.
 
-Tests keep their build-tree executable as CTest's command (or wrapped only by
-`dbus-run-session`), preserving `scripts/ci-lanes.py` lane classification and
-`scripts/memcheck.sh` eligibility.
+Use `ISOLATE_XDG` for a test that writes settings or opens local sockets.
+[`qt-test-xdg.py`](../scripts/qt-test-xdg.py) creates fresh mode-0700 directories
+for `HOME`, `XDG_*_HOME`, `XDG_CONFIG_DIRS` and `XDG_RUNTIME_DIR` before
+starting the test or its private bus. Explicit environment overrides take
+precedence. A short random path under `/tmp` keeps Unix socket names within
+the kernel limit and prevents concurrent runs from sharing locks or settings.
+The launcher removes the tree when the child exits.
+
+The CTest command includes the build-tree executable so
+[`ci-lanes.py`](../scripts/ci-lanes.py) can classify it. The XDG launcher
+runs outside [Memcheck](ci-lanes.md#stage-3-memcheck-per-lane).
 
 ## Continuous integration
 

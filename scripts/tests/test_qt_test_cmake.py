@@ -34,9 +34,16 @@ keys = [
     "XDG_DATA_HOME",
     "XDG_STATE_HOME",
     "XDG_CONFIG_DIRS",
+    "XDG_RUNTIME_DIR",
 ]
 data = {k: os.environ.get(k) for k in keys}
 data["argv"] = sys.argv[2:]
+if "check-xdg" in data["argv"]:
+    import stat
+    data["modes"] = {k: stat.S_IMODE(os.stat(data[k]).st_mode) for k in keys
+                     if k == "HOME" or k.startswith("XDG_")}
+    with open(os.path.join(data["XDG_STATE_HOME"], "first-run"), "x"):
+        pass
 with open(out, "w", encoding="utf-8") as fh:
     json.dump(data, fh)
 """
@@ -60,7 +67,6 @@ class VelaQtTestCMakeTests(unittest.TestCase):
         body: str,
         extra_args: list[str] | None = None,
         languages: str = "NONE",
-        env: dict[str, str] | None = None,
     ) -> subprocess.CompletedProcess[str]:
         cmakelists = (
             "cmake_minimum_required(VERSION 3.22)\n"
@@ -72,10 +78,16 @@ class VelaQtTestCMakeTests(unittest.TestCase):
         (self.src / "CMakeLists.txt").write_text(cmakelists, encoding="utf-8")
         cmake = shutil.which("cmake")
         assert cmake is not None
-        cmd = [cmake, "-S", str(self.src), "-B", str(self.build)]
+        if shutil.which("ninja"):
+            generator = "Ninja"
+        elif shutil.which("make"):
+            generator = "Unix Makefiles"
+        else:
+            self.skipTest("ninja or make required")
+        cmd = [cmake, "-G", generator, "-S", str(self.src), "-B", str(self.build)]
         if extra_args:
             cmd.extend(extra_args)
-        return subprocess.run(cmd, env=env, capture_output=True, text=True, timeout=60)
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=60)
 
     def ctest_json(self) -> dict[str, dict]:
         out = subprocess.check_output(
@@ -88,6 +100,8 @@ class VelaQtTestCMakeTests(unittest.TestCase):
     def run_ctest(self, pattern: str, host_env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
         env = dict(os.environ)
         env.update({
+            "VELA_TEST_PRIVATE_BUS": "stale",
+            "XDG_RUNTIME_DIR": "/host/runtime",
             "QT_QPA_PLATFORM": "wayland",
             "QT_QPA_PLATFORMTHEME": "kde",
             "QT_WAYLAND_RECONNECT": "1",
@@ -163,51 +177,77 @@ class VelaQtTestCMakeTests(unittest.TestCase):
         self.assertEqual(props["SKIP_RETURN_CODE"], 77)
         self.assertEqual(props["TIMEOUT"], 90.0)
 
-    def test_isolate_xdg_creates_private_directories(self):
-        out_file = self.root / "xdg.json"
+    def test_isolate_xdg_is_fresh_short_and_private(self):
+        names = ("qt/xdg", "qt_xdg")
+        res = self.configure("".join(
+            f'vela_add_qt_test(NAME "{name}" COMMAND "{sys.executable}" "{self.probe}" '
+            f'"{self.root}/{i}.json" check-xdg ISOLATE_XDG)\n'
+            for i, name in enumerate(names)
+        ))
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        roots = set()
+        for _ in range(2):
+            run = self.run_ctest("^qt[/_]xdg$", {"TMPDIR": str(self.build)})
+            self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+            for i in range(len(names)):
+                data = json.loads((self.root / f"{i}.json").read_text())
+                root = Path(data["HOME"]).parent
+                self.assertNotIn(root, roots)
+                roots.add(root)
+                self.assertFalse(root.exists())
+                self.assertLess(len(os.fsencode(data["XDG_RUNTIME_DIR"])), 40)
+                self.assertEqual(len(data["modes"]), 7)
+                for key, mode in data["modes"].items():
+                    self.assertEqual(Path(data[key]).parent, root)
+                    self.assertEqual(mode, 0o700)
+
+    def test_arguments_and_exit_status_survive_wrapping(self):
+        wrapper = self.root / "fake-dbus.sh"
+        wrapper.write_text('#!/bin/sh\nshift\nexec "$@"\n')
+        wrapper.chmod(0o755)
+        body = ""
+        for i, options in enumerate(("", "PRIVATE_DBUS", "ISOLATE_XDG", "PRIVATE_DBUS ISOLATE_XDG")):
+            body += (
+                f'vela_add_qt_test(NAME args-{i} COMMAND "{sys.executable}" "{self.probe}" '
+                f'"{self.root}/{i}.json" "" "one;two" "three four" "" {options})\n'
+                f'vela_add_qt_test(NAME fail-{i} COMMAND "{sys.executable}" -c '
+                f'"import sys; sys.exit(17)" {options})\n'
+            )
+        res = self.configure(body, [f"-DDBUS_RUN_SESSION_EXECUTABLE={wrapper}"])
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        run = self.run_ctest("^args-")
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        for i in range(4):
+            with self.subTest(i=i):
+                data = json.loads((self.root / f"{i}.json").read_text())
+                self.assertEqual(data["argv"], ["", "one;two", "three four", ""])
+                failure = self.run_ctest(f"^fail-{i}$")
+                self.assertNotEqual(failure.returncode, 0, failure.stdout + failure.stderr)
+                self.assertIn("Failed", failure.stdout)
+
+    def test_environment_modifications_and_xdg_overrides(self):
+        out_file = self.root / "modified.json"
         res = self.configure(
-            f'vela_add_qt_test(NAME qt-xdg COMMAND "{sys.executable}" "{self.probe.as_posix()}" "{out_file.as_posix()}" ISOLATE_XDG)\n'
+            f'vela_add_qt_test(NAME modified COMMAND "{sys.executable}" "{self.probe}" "{out_file}" '
+            'ISOLATE_XDG ENVIRONMENT "HOME=/custom" "VELA_TEST_THEME=one;two" '
+            'ENVIRONMENT_MODIFICATION "QT_WAYLAND_RECONNECT=set:0" '
+            '"XDG_DATA_HOME=set:/custom/data" "VELA_TEST_THEME=string_append:!")\n'
         )
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
-
-        run = self.run_ctest("^qt-xdg$")
+        run = self.run_ctest("^modified$")
         self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
-        observed = json.loads(out_file.read_text(encoding="utf-8"))
-        expected_root = str((self.build / "ctest-xdg" / "qt-xdg").resolve())
-        for var, sub in (
-            ("HOME", "home"),
-            ("XDG_CONFIG_HOME", "config"),
-            ("XDG_CACHE_HOME", "cache"),
-            ("XDG_DATA_HOME", "data"),
-            ("XDG_STATE_HOME", "state"),
-            ("XDG_CONFIG_DIRS", "config-dirs"),
-        ):
-            self.assertEqual(Path(observed[var]).resolve(), Path(expected_root) / sub)
-            self.assertTrue(Path(observed[var]).is_dir())
+        data = json.loads(out_file.read_text())
+        self.assertEqual(data["HOME"], "/custom")
+        self.assertEqual(data["XDG_DATA_HOME"], "/custom/data")
+        self.assertEqual(data["QT_WAYLAND_RECONNECT"], "0")
+        self.assertEqual(data["VELA_TEST_THEME"], "one;two!")
 
     def test_private_dbus_fallback_and_require_skip(self):
         out_file = self.root / "dbus-fallback.json"
-        make_prog = shutil.which("make") or shutil.which("ninja")
-        if not make_prog:
-            self.skipTest("make or ninja required")
-        ignore_dirs = {"/usr/bin", "/usr/sbin", "/bin", "/sbin", "/usr/local/bin", "/usr/local/sbin"}
-        found = shutil.which("dbus-run-session")
-        if found:
-            ignore_dirs.add(str(Path(found).parent))
-            ignore_dirs.add(str(Path(found).resolve().parent))
-        env = dict(os.environ, PATH="")
-        extra = [
-            f"-DCMAKE_MAKE_PROGRAM={make_prog}",
-            "-DCMAKE_IGNORE_PATH=" + ";".join(sorted(ignore_dirs)),
-            "-DCMAKE_SYSTEM_IGNORE_PATH=" + ";".join(sorted(ignore_dirs)),
-        ]
-        if Path(make_prog).name == "ninja":
-            extra.extend(["-G", "Ninja"])
         res = self.configure(
             f'vela_add_qt_test(NAME qt-dbus-opt COMMAND "{sys.executable}" "{self.probe.as_posix()}" "{out_file.as_posix()}" PRIVATE_DBUS)\n'
             f'vela_add_qt_test(NAME qt-dbus-req COMMAND "{sys.executable}" "{self.probe.as_posix()}" "{out_file.as_posix()}" REQUIRE_PRIVATE_DBUS)\n',
-            extra_args=extra,
-            env=env,
+            extra_args=["-DDBUS_RUN_SESSION_EXECUTABLE=OFF"],
         )
         self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
         tests = self.ctest_json()
@@ -266,6 +306,34 @@ class VelaQtTestCMakeTests(unittest.TestCase):
         self.assertEqual(cmd[1], "--")
         self.assertEqual(Path(cmd[2]).resolve(), (self.build / "dummy-target").resolve())
         self.assertEqual(cmd[3], "--flag")
+
+    def test_memcheck_runs_inside_xdg_and_preserves_arguments(self):
+        checker = ROOT / "scripts" / "valgrind-ctest.sh"
+        fake = self.root / "valgrind"
+        fake.write_text(
+            f"#!{sys.executable}\n"
+            "import json, os, sys\n"
+            "print(json.dumps([os.environ['XDG_RUNTIME_DIR'], *sys.argv[1:]]))\n"
+            "sys.exit(99)\n"
+        )
+        fake.chmod(0o755)
+        env = dict(os.environ, PATH=f"{self.root}{os.pathsep}{os.environ['PATH']}",
+                   XDG_RUNTIME_DIR="/host/runtime", VELA_TEST_XDG_KEEP="")
+        opts = ["--log-file=/tmp/a file", "--tool=memcheck"]
+        args = ["/build/qt-test", "--flag", "", "a;b"]
+        for isolated in (False, True):
+            with self.subTest(isolated=isolated):
+                launcher = [ROOT / "scripts" / "qt-test-xdg.py"] if isolated else []
+                run = subprocess.run([checker, *opts, *launcher, *args], env=env,
+                                     capture_output=True, text=True, timeout=10)
+                self.assertEqual(run.returncode, 99, run.stderr)
+                runtime, *received = json.loads(run.stdout)
+                self.assertEqual(received, opts + args)
+                if isolated:
+                    self.assertNotEqual(runtime, "/host/runtime")
+                    self.assertFalse(Path(runtime).exists())
+                else:
+                    self.assertEqual(runtime, "/host/runtime")
 
     def test_environment_overrides_do_not_duplicate_keys(self):
         res = self.configure(
