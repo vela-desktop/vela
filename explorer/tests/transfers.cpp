@@ -13,6 +13,7 @@
 #include "systemactions.h"
 #include "../src/transferlocks.h"
 
+#include <QClipboard>
 #include <QDateTime>
 #include <QDir>
 #include <QDirIterator>
@@ -158,6 +159,21 @@ private slots:
     {
         delete m_ops;
         delete m_dir;
+    }
+
+    void copyAsPath()
+    {
+        const QStringList paths { QStringLiteral("/a b/it's"), QStringLiteral("/$HOME/`name`/\"\\\nλ") };
+        m_ops->copyAsPath(paths);
+        const QString text = QGuiApplication::clipboard()->text();
+        QCOMPARE(text, QStringLiteral("'/a b/it'\\''s' '/$HOME/`name`/\"\\\nλ'"));
+        QProcess shell;
+        shell.start(QStringLiteral("/bin/sh"), { QStringLiteral("-c"), QStringLiteral("printf '%s\\0' ") + text });
+        QVERIFY(shell.waitForFinished());
+        QCOMPARE(shell.exitCode(), 0);
+        QCOMPARE(shell.readAllStandardOutput(), paths.join(QChar::Null).toUtf8() + '\0');
+        m_ops->copyAsPath({});
+        QVERIFY(QGuiApplication::clipboard()->text().isEmpty());
     }
 
     // Space on a FIFO with no writer: answered as "other", never opened

@@ -68,8 +68,9 @@ In 0.1:
 - the `vela-update` changes of §5.
 
 Not in 0.1: installing without a terminal, automatic installation, pausing
-updates, update history and rollback from the page (the cache keeps the
-last packages for rollback by hand), a "Terminal" entry in Default apps.
+updates, update history and rollback from the page (see the
+[rollback instructions](installation.md#integrity-of-downloaded-packages)),
+a "Terminal" entry in Default apps.
 
 ## 4. Decisions taken
 
