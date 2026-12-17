@@ -328,7 +328,10 @@ if(VELA_BUILD_TOOLS)
     target_include_directories(vela-searchresults-test PRIVATE src)
     target_compile_options(vela-searchresults-test PRIVATE -Wall -Wextra)
     target_link_libraries(vela-searchresults-test PRIVATE vela-process vela-settings-catalog Qt6::Core Qt6::Test)
-    vela_add_qt_test(NAME shell-searchresults COMMAND vela-searchresults-test)
+    # QProcess::startDetached forks a helper that exits with the test's live
+    # Qt connections. Check the owning process after its destructors run.
+    vela_add_qt_test(NAME shell-searchresults COMMAND vela-searchresults-test
+        ENVIRONMENT_MODIFICATION "VALGRIND_OPTS=string_append: --child-silent-after-fork=yes")
 
     qt_add_executable(vela-calculator-test tests/calculator.cpp src/calculator.cpp src/calculator.h)
     target_include_directories(vela-calculator-test PRIVATE src)

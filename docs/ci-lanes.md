@@ -240,6 +240,13 @@ What the failures were, and what removed them:
 - **Code generated at run time** has no symbols, and PCRE2's reads whole
   vectors past the end of a string: the script sets
   `QT_ENABLE_REGEXP_JIT=0` and `QV4_FORCE_INTERPRETER=1`.
+- **Detached launches.** In `shell-searchresults`, Qt forks a helper to
+  launch `true`. The helper exits with a copy of the live model connections.
+  Memcheck reported 416 bytes as possibly lost there, while the parent
+  freed the connections when the test ended. Only this test sets
+  `--child-silent-after-fork=yes` to silence child diagnostics between
+  fork and exec or exit. Both launches still run and Memcheck checks the
+  parent as usual.
 - **Debug information.** Memcheck needs glibc's, through debuginfod, and
   reads every library's the same way. With every test process downloading
   the same 500 MB at once, the Qt tests spent their timeouts waiting; the
