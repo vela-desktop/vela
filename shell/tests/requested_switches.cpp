@@ -31,12 +31,12 @@ namespace {
 
 const QString nm = QStringLiteral("org.freedesktop.NetworkManager");
 const QString nmPath = QStringLiteral("/org/freedesktop/NetworkManager");
-const QString nmActivePath = QStringLiteral("/org/freedesktop/NetworkManager/ActiveConnection/1");
-const QString nmApPath = QStringLiteral("/org/freedesktop/NetworkManager/AccessPoint/1");
-const QString upower = QStringLiteral("org.freedesktop.UPower");
-const QString upowerDisplayPath = QStringLiteral("/org/freedesktop/UPower/devices/DisplayDevice");
-const QString powerProfiles = QStringLiteral("org.freedesktop.UPower.PowerProfiles");
-const QString powerProfilesPath = QStringLiteral("/org/freedesktop/UPower/PowerProfiles");
+constexpr QLatin1StringView nmActivePath("/org/freedesktop/NetworkManager/ActiveConnection/1");
+constexpr QLatin1StringView nmApPath("/org/freedesktop/NetworkManager/AccessPoint/1");
+constexpr QLatin1StringView upower("org.freedesktop.UPower");
+constexpr QLatin1StringView upowerDisplayPath("/org/freedesktop/UPower/devices/DisplayDevice");
+constexpr QLatin1StringView powerProfiles("org.freedesktop.UPower.PowerProfiles");
+constexpr QLatin1StringView powerProfilesPath("/org/freedesktop/UPower/PowerProfiles");
 const QString properties = QStringLiteral("org.freedesktop.DBus.Properties");
 
 // How the fake service answers a Set.
@@ -116,7 +116,7 @@ public:
                     QDBusConnection(connection).send(message.createReply(QVariant::fromValue(pp)));
                     return;
                 }
-                const QString primaryPath = activeWifi ? nmActivePath : QStringLiteral("/");
+                const QString primaryPath = activeWifi ? QString(nmActivePath) : QStringLiteral("/");
                 QVariantMap all {
                     { QStringLiteral("State"), 70u },
                     { QStringLiteral("WirelessEnabled"), bool(wireless) },
@@ -289,6 +289,32 @@ private slots:
         QVERIFY(!status.wifiEnabled());
         QTRY_VERIFY(!fake->wireless);
         QVERIFY(status.airplaneMode());
+    }
+
+    void airplaneBeforeFirstNetworkReply()
+    {
+        fake->getAllDelayMs = 150;
+        vela::bluetooth::Bluetooth bluetooth(QDBusConnection(QStringLiteral("no-bluetooth")), true);
+        SystemStatus status(&bluetooth);
+        status.setAirplaneMode(true);
+        QVERIFY(status.airplaneMode());
+        QTRY_VERIFY(status.wifiAvailable());
+        QVERIFY(!status.wifiEnabled());
+        QTRY_VERIFY(!fake->wireless);
+        QVERIFY(status.airplaneMode());
+    }
+
+    void airplaneReversedBeforeFirstNetworkReply()
+    {
+        fake->getAllDelayMs = 150;
+        fake->wireless = false;
+        vela::bluetooth::Bluetooth bluetooth(QDBusConnection(QStringLiteral("no-bluetooth")), true);
+        SystemStatus status(&bluetooth);
+        status.setAirplaneMode(true);
+        status.setAirplaneMode(false);
+        QTRY_VERIFY(status.wifiAvailable());
+        QTRY_VERIFY(fake->wireless);
+        QVERIFY(!status.airplaneMode());
     }
 
     void wifiShowsAtOnceAndRefusedGoesBack()

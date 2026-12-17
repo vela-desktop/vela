@@ -15,7 +15,7 @@ namespace {
 
 const QString timedated = QStringLiteral("org.freedesktop.timedate1");
 const QString timedatedPath = QStringLiteral("/org/freedesktop/timedate1");
-const QString propertiesInterface = QStringLiteral("org.freedesktop.DBus.Properties");
+constexpr QLatin1StringView propertiesInterface("org.freedesktop.DBus.Properties");
 
 } // namespace
 

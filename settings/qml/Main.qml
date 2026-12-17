@@ -84,10 +84,11 @@ Window {
             return "system"
         }
         name = aliases[name] || name
-        return Catalog.pages[name] ? name : "home"
+        return pages[name] ? name : "home"
     }
 
-    property string current: resolvePage(Router.initialPage)
+    readonly property string initialPage: resolvePage(Router.initialPage)
+    property string current: initialPage
     readonly property string section: {
         let name = current
         while (pages[name] && pages[name].parent !== "") {
@@ -140,7 +141,7 @@ Window {
     // The pages visited, for Back and Forward like Windows 11's Settings:
     // Alt+arrows, the keyboard's Back/Forward keys and the mouse's side
     // buttons (common/src/navigationbuttons.cpp), whatever has the focus.
-    property var history: [resolvePage(Router.initialPage)]
+    property var history: [initialPage]
     property int historyIndex: 0
     function back() {
         if (historyIndex > 0) {
@@ -195,30 +196,10 @@ Window {
     }
 
     // --- search: "Find a setting" ---
-    // Translate the search index lazily on first non-empty query rather than
-    // mapping the full catalog during startup.
-    property string searchIndexLanguage: ""
-    property var cachedSearchIndex: []
-    function getSearchIndex(language) {
-        if (cachedSearchIndex.length === 0 || searchIndexLanguage !== language) {
-            cachedSearchIndex = Catalog.entries.map(e => ({
-                page: e.page,
-                reveal: e.reveal !== "" ? e.reveal : undefined,
-                text: catalogText(e.text, language),
-                keys: catalogText(e.keys, language)
-            }))
-            searchIndexLanguage = language
-        }
-        return cachedSearchIndex
-    }
-    readonly property var searchResults: {
-        const q = search.text.trim().toLowerCase()
-        if (q === "") {
-            return []
-        }
-        return getSearchIndex(Qt.uiLanguage)
-            .filter(e => e.text.toLowerCase().indexOf(q) >= 0 || e.keys.indexOf(q) >= 0)
-            .slice(0, 8)
+    SettingsSearch {
+        id: settingsSearch
+        catalog: Catalog
+        query: search.text
     }
 
     // --- navigation on the left ---
@@ -276,8 +257,8 @@ Window {
             placeholderText: qsTr("Find a setting")
             rightPadding: 36
             Keys.onReturnPressed: {
-                if (root.searchResults.length > 0) {
-                    root.navigate(root.searchResults[0].page, false, root.searchResults[0].reveal)
+                if (settingsSearch.results.length > 0) {
+                    root.navigate(settingsSearch.results[0].page, false, settingsSearch.results[0].reveal)
                 }
             }
             Keys.onEscapePressed: text = ""
@@ -310,7 +291,7 @@ Window {
 
         // Search results, below the box.
         Rectangle {
-            visible: root.searchResults.length > 0 && search.activeFocus
+            visible: settingsSearch.results.length > 0 && search.activeFocus
             x: search.x
             anchors.top: search.bottom
             anchors.topMargin: 4
@@ -327,7 +308,7 @@ Window {
                 y: 4
                 width: parent.width - 8
                 Repeater {
-                    model: root.searchResults
+                    model: settingsSearch.results
                     delegate: Fill {
                         id: result
                         required property var modelData

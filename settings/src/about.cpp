@@ -27,7 +27,7 @@ namespace {
 
 const QString hostnamed = QStringLiteral("org.freedesktop.hostname1");
 const QString hostnamedPath = QStringLiteral("/org/freedesktop/hostname1");
-const QString propertiesInterface = QStringLiteral("org.freedesktop.DBus.Properties");
+constexpr QLatin1StringView propertiesInterface("org.freedesktop.DBus.Properties");
 
 QVariantMap row(const QString& label, const QString& value)
 {
@@ -144,7 +144,8 @@ void About::fetchHost()
         const QVariantMap props = reply.value();
         const QString staticName = props.value(QStringLiteral("StaticHostname")).toString();
         bool hostnameUpdated = false;
-        if (!staticName.isEmpty() && staticName != m_hostname) {
+        // The startup snapshot can predate a successful rename. Keep its hardware details.
+        if (!m_renamed && !staticName.isEmpty() && staticName != m_hostname) {
             m_hostname = staticName;
             hostnameUpdated = true;
         }
@@ -283,6 +284,7 @@ void About::rename(const QString& name)
                     : QCoreApplication::translate("About", "Couldn't rename the PC: ") + reply.error().message());
             return;
         }
+        m_renamed = true;
         m_hostname = clean;
         if (m_detailsLoaded) {
             rebuildDevice();

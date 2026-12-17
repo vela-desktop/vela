@@ -26,6 +26,7 @@ class Bluetooth;
 class SystemStatus : public QObject {
     Q_OBJECT
     // Network
+    Q_PROPERTY(bool networkReady READ networkReady NOTIFY networkChanged)
     Q_PROPERTY(bool networkConnected READ networkConnected NOTIFY networkChanged)
     Q_PROPERTY(bool networkWireless READ networkWireless NOTIFY networkChanged)
     Q_PROPERTY(QString networkName READ networkName NOTIFY networkChanged)
@@ -56,6 +57,7 @@ public:
     explicit SystemStatus(vela::bluetooth::Bluetooth* bluetooth, QObject* parent = nullptr);
     ~SystemStatus() override;
 
+    bool networkReady() const { return m_networkReady; }
     bool networkConnected() const { return m_networkConnected; }
     bool networkWireless() const { return m_networkWireless; }
     QString networkName() const { return m_networkName; }
@@ -99,6 +101,10 @@ private Q_SLOTS:
     void refreshBluetooth();
 
 private:
+    void sendWifiRequest(bool on, Requested::Id request);
+
+    bool m_networkReady = false;
+    Requested::Id m_deferredWifi = 0;
     bool m_networkConnected = false;
     bool m_networkWireless = false;
     QString m_networkName;

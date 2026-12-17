@@ -17,25 +17,35 @@
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFile>
+#include <QJSValue>
+#include <QQmlComponent>
+#include <QQmlEngine>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QTimeZone>
 #include <QTimer>
+#include <QTranslator>
+
+#include <functional>
+#include <memory>
 
 namespace {
 
-const QString hostnamed = QStringLiteral("org.freedesktop.hostname1");
-const QString hostnamedPath = QStringLiteral("/org/freedesktop/hostname1");
-const QString timedated = QStringLiteral("org.freedesktop.timedate1");
-const QString timedatedPath = QStringLiteral("/org/freedesktop/timedate1");
-const QString watcherService = QStringLiteral("org.kde.StatusNotifierWatcher");
-const QString watcherPath = QStringLiteral("/StatusNotifierWatcher");
-const QString propertiesInterface = QStringLiteral("org.freedesktop.DBus.Properties");
+constexpr QLatin1StringView hostnamed("org.freedesktop.hostname1");
+constexpr QLatin1StringView hostnamedPath("/org/freedesktop/hostname1");
+constexpr QLatin1StringView timedated("org.freedesktop.timedate1");
+constexpr QLatin1StringView timedatedPath("/org/freedesktop/timedate1");
+constexpr QLatin1StringView watcherService("org.kde.StatusNotifierWatcher");
+constexpr QLatin1StringView watcherPath("/StatusNotifierWatcher");
+constexpr QLatin1StringView propertiesInterface("org.freedesktop.DBus.Properties");
 
 class DelayedService : public QDBusVirtualObject {
 public:
     QVariantMap properties;
     int delayMs = 0;
+    bool holdSnapshot = false;
+    std::function<void()> releaseSnapshot;
     int getAllCalls = 0;
     int getCalls = 0;
     QString lastRenamed;
@@ -51,7 +61,9 @@ public:
             auto reply = [conn = connection, message, snapshot] {
                 QDBusConnection(conn).send(message.createReply(QVariant::fromValue(snapshot)));
             };
-            if (delayMs > 0) {
+            if (holdSnapshot) {
+                releaseSnapshot = reply;
+            } else if (delayMs > 0) {
                 QTimer::singleShot(delayMs, this, reply);
             } else {
                 reply();
@@ -114,6 +126,47 @@ class StartupBackendsTest : public QObject {
     Q_OBJECT
 
 private slots:
+    void searchRetranslatesWithoutChangingEngineLanguage()
+    {
+        class Italian : public QTranslator {
+        public:
+            bool isEmpty() const override { return false; }
+            QString translate(const char* context, const char* source, const char*, int) const override
+            {
+                return QLatin1String(context) == QLatin1String("SettingsCatalog")
+                        && QLatin1String(source) == QLatin1String("Network")
+                    ? QStringLiteral("Rete")
+                    : QString();
+            }
+        } italian;
+        QQmlEngine engine;
+        QQmlComponent component(&engine, QUrl::fromLocalFile(QFINDTESTDATA("../qml/SettingsSearch.qml")));
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        const QVariantMap entry { { QStringLiteral("text"), QStringLiteral("Network") },
+            { QStringLiteral("keys"), QStringLiteral("wifi") }, { QStringLiteral("page"), QStringLiteral("network") },
+            { QStringLiteral("reveal"), QString() } };
+        const QVariantMap catalog { { QStringLiteral("entries"), QVariantList { entry } } };
+        std::unique_ptr<QObject> search(component.createWithInitialProperties(
+            { { QStringLiteral("catalog"), catalog }, { QStringLiteral("query"), QStringLiteral("net") } }));
+        QVERIFY2(search, qPrintable(component.errorString()));
+        auto first = [&] {
+            return search->property("results")
+                .value<QJSValue>()
+                .property(0)
+                .property(QStringLiteral("text"))
+                .toString();
+        };
+        QCOMPARE(first(), QStringLiteral("Network"));
+        QVERIFY(QCoreApplication::installTranslator(&italian));
+        engine.retranslate();
+        search->setProperty("query", QStringLiteral("rete"));
+        QCOMPARE(first(), QStringLiteral("Rete"));
+        QCoreApplication::removeTranslator(&italian);
+        engine.retranslate();
+        search->setProperty("query", QStringLiteral("wifi"));
+        QCOMPARE(first(), QStringLiteral("Network"));
+    }
+
     void aboutIsAsyncAndDefersGraphicsUntilDetails()
     {
         Peer peer(QStringLiteral("hostnamed-peer"), hostnamed, hostnamedPath,
@@ -164,6 +217,23 @@ private slots:
         QVERIFY(hasDeviceRow(about.device(), QStringLiteral("Device name"), QStringLiteral("vela-renamed")));
     }
 
+    void renameWinsOverLateHostDetails()
+    {
+        Peer peer(QStringLiteral("rename-peer"), hostnamed, hostnamedPath,
+            { { QStringLiteral("StaticHostname"), QStringLiteral("old-name") },
+                { QStringLiteral("HardwareModel"), QStringLiteral("Workstation") } });
+        peer.object.holdSnapshot = true;
+        About about(QDBusConnection::sessionBus(), {});
+        about.loadDetails();
+        QTRY_VERIFY(peer.object.releaseSnapshot);
+        about.rename(QStringLiteral("new-name"));
+        QTRY_COMPARE(about.hostname(), QStringLiteral("new-name"));
+        peer.object.releaseSnapshot();
+        QTRY_COMPARE(about.model(), QStringLiteral("Workstation"));
+        QCOMPARE(about.hostname(), QStringLiteral("new-name"));
+        QVERIFY(hasDeviceRow(about.device(), QStringLiteral("Device name"), QStringLiteral("new-name")));
+    }
+
     void dateTimeIsLazyAndAsync()
     {
         Peer peer(QStringLiteral("timedated-peer"), timedated, timedatedPath,
@@ -178,7 +248,8 @@ private slots:
         QTest::qWait(50);
         QCOMPARE(peer.object.getAllCalls, 0);
         QVERIFY(!dt.available());
-        QVERIFY(!dt.timezone().isEmpty());
+        // Minimal systems may have no configured local zone before timedated replies.
+        QCOMPARE(dt.timezone(), QString::fromUtf8(QTimeZone::systemTimeZoneId()));
 
         QElapsedTimer timer;
         timer.start();

@@ -102,6 +102,8 @@ target_include_directories(vela-settings PRIVATE ${SHELL_SRC} ${PROJECT_SOURCE_D
 
 set(SETTINGS_QML_FILES
     qml/Main.qml
+    qml/SettingsSearch.qml
+    qml/NetworkStartup.qml
     qml/NavigationEntry.qml
     qml/Card.qml
     qml/BrightnessCard.qml
@@ -347,7 +349,7 @@ if(VELA_BUILD_TOOLS)
         target_include_directories(vela-startup-backends-test PRIVATE src ${SHELL_SRC})
         target_compile_definitions(vela-startup-backends-test PRIVATE VELA_VERSION="${PROJECT_VERSION}")
         target_compile_options(vela-startup-backends-test PRIVATE -Wall -Wextra)
-        target_link_libraries(vela-startup-backends-test PRIVATE vela-process Qt6::DBus Qt6::Gui Qt6::Test)
+        target_link_libraries(vela-startup-backends-test PRIVATE vela-process Qt6::DBus Qt6::Gui Qt6::Qml Qt6::Test)
         add_test(NAME settings-startup-backends
             COMMAND ${DBUS_RUN_SESSION_EXECUTABLE} -- $<TARGET_FILE:vela-startup-backends-test>)
         set_tests_properties(settings-startup-backends PROPERTIES TIMEOUT 30)
