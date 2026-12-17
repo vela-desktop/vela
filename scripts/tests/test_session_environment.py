@@ -30,6 +30,20 @@ if "is-active" in sys.argv:
     sys.exit(0 if os.environ.get("VELA_ENV_TEST_ACTIVE") == "1" else 1)
 if "cat" in sys.argv:
     sys.exit(1)
+# The user manager's environment: the hook records what it imported and
+# unsets on stop only what still holds that value.
+manager = pathlib.Path(os.environ["VELA_ENV_TEST_LOG"]).with_name("manager.env")
+values = dict(line.split("=", 1) for line in manager.read_text().splitlines()) if manager.exists() else {}
+if pathlib.Path(sys.argv[0]).name == "systemctl":
+    if "import-environment" in sys.argv:
+        names = sys.argv[sys.argv.index("import-environment") + 1:]
+        values.update({name: os.environ[name] for name in names if name in os.environ})
+    elif "unset-environment" in sys.argv:
+        for name in sys.argv[sys.argv.index("unset-environment") + 1:]:
+            values.pop(name, None)
+    elif "show-environment" in sys.argv:
+        print("\\n".join(f"{name}={value}" for name, value in values.items()))
+    manager.write_text("".join(f"{name}={value}\\n" for name, value in values.items()))
 '''
         for name in ("systemctl", "dbus-update-activation-environment"):
             path = self.bin / name
