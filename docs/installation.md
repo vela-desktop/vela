@@ -331,6 +331,12 @@ Use `vela-update --channel beta --tag=v0.x.y --force` with the exact published
 tag, or `vela-update --channel experimental --commit SHA --force` with the
 desired revision.
 
+On Fedora, a forced Beta update uses `dnf reinstall` for the exact installed
+RPM and `dnf install` when the package release changes, including after a
+Fedora upgrade. On Ubuntu, forcing the current Beta adds `--reinstall` to
+the APT transaction. Both paths use the same verified private copy as a
+first installation.
+
 ## Other distributions
 
 Manual source installations do **not** resolve runtime package dependencies.

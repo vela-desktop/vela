@@ -182,11 +182,6 @@ while True:
     sha = subprocess.check_output(["git", "-C", "checkout", "rev-parse", "HEAD"], text=True).strip()
     record(sha=sha, url=url, pkgbuild=pathlib.Path("PKGBUILD").read_text(),
            makeflags=os.environ.get("MAKEFLAGS"), argv=args)
-    if os.environ.get("TEST_FAIL_BUILD_INSTALL"):
-        dest = pathlib.Path(os.environ["PKGDEST"])
-        dest.mkdir(parents=True, exist_ok=True)
-        (dest / ("vela-git-0.1.0.r1.g" + sha[:7] + "-1-x86_64.pkg.tar.zst")).write_bytes(BUILT)
-        sys.exit(1)
     if "--install" not in args:
         # Channel transitions build without installing, then let the updater
         # use a single pacman conflict-replacement transaction.
@@ -1364,10 +1359,25 @@ class UpdateFailures(UpdateFixture):
         self.assertEqual(self.calls("sudo"), [])
 
     def test_built_package_with_failed_install_is_kept_for_retry(self):
-        self.env["TEST_FAIL_BUILD_INSTALL"] = "1"
+        self.env["TEST_FAIL_INSTALL"] = "1"
         result = self.run_update("--build", status=1)
         self.assertIn("the package is ready but wasn't installed", result.stderr)
+        self.assertIn("vela-update --channel experimental --commit " + self.main, result.stderr)
+        self.assertNotIn("sudo pacman", result.stderr)
         self.assertEqual(len(list((self.mirror.parent / "packages").glob("*.pkg.tar.zst"))), 1)
+
+    def test_build_failure_never_offers_a_previous_download_for_manual_install(self):
+        self.env.update(TEST_CI_RUN="123", TEST_DOWNLOAD_SHA=self.main[:7], TEST_FAIL_INSTALL="1")
+        self.run_update("--download", status=1)
+        cached, = self.cached_downloads()
+        installs = self.calls("sudo")
+        self.env.update(TEST_FAIL_INSTALL="0", TEST_FAIL_BUILD="1")
+        result = self.run_update("--build", "--force", status=1)
+        self.assertNotIn(str(cached), result.stderr)
+        self.assertNotIn("sudo pacman", result.stderr)
+        self.assertEqual(self.calls("sudo"), installs)
+        state = json.loads((self.state / "install.json").read_text())
+        self.assertEqual(state["error"]["code"], "build-failed")
 
     def test_failed_download_install_is_reported_and_package_kept(self):
         self.env.update(TEST_CI_RUN="123", TEST_DOWNLOAD_SHA=self.main[:7], TEST_FAIL_INSTALL="1")
@@ -1576,7 +1586,7 @@ class UpdateReport(UpdateFixture):
 
     def test_failed_installs_record_why(self):
         for variable, code in (("TEST_FAIL_BUILD", "build-failed"),
-                               ("TEST_FAIL_BUILD_INSTALL", "install-failed")):
+                               ("TEST_FAIL_INSTALL", "install-failed")):
             with self.subTest(code=code):
                 self.env[variable] = "1"
                 self.run_update("--build", status=1)

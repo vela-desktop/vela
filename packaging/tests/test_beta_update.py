@@ -395,6 +395,35 @@ class BetaUpdateTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn(".fc45.x86_64.rpm", json.loads(self.calls.read_text())[-1])
 
+    def test_force_reinstalls_the_same_native_beta(self):
+        cases = [
+            ("fedora", "44", "0.1.11-1.fc44", ["dnf", "reinstall", "-y"]),
+            ("fedora", "45", "0.1.11-1.fc45", ["dnf", "reinstall", "-y"]),
+            ("ubuntu", "26.10", "0.1.11", ["apt-get", "install", "-y", "--allow-downgrades", "--reinstall"]),
+        ]
+        for distro, release, installed, command in cases:
+            with self.subTest(distro=distro, release=release):
+                self.configure_os(distro, release)
+                self.env.update(TEST_INSTALLED=installed, TEST_SIGNED_MANIFEST="1")
+                self.calls.unlink(missing_ok=True)
+                result = self.run_update("--tag=v0.1.11")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertFalse(self.calls.exists())
+                result = self.run_update("--tag=v0.1.11", "--force")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(json.loads(self.calls.read_text())[:-1], command)
+
+    def test_force_keeps_install_for_a_different_rpm_release(self):
+        self.configure_os("fedora", "45")
+        for installed in ("0.1.11-1.fc44", "0.1.11-2.fc45", "0.1.9-1.fc45", "0.2.0-1.fc45"):
+            with self.subTest(installed=installed):
+                self.env.update(TEST_INSTALLED=installed, TEST_SIGNED_MANIFEST="1")
+                self.calls.unlink(missing_ok=True)
+                result = self.run_update("--tag=v0.1.11", "--force")
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertEqual(json.loads(self.calls.read_text())[:-1],
+                                 ["dnf", "install", "-y", "--allowerasing"])
+
     def test_fedora_distro_upgrade_reinstalls_same_version_for_new_release(self):
         self.configure_os("fedora", "45")
         self.env["TEST_INSTALLED"] = "0.1.11-1.fc44"

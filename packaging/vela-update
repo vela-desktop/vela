@@ -384,7 +384,7 @@ installPackage() {
         *)
             code=$(cat "$verifier") || return 1
             checksum=$(printf '%s\n' "$code" | /usr/bin/sha256sum) || return 1
-            if [ "${checksum%% *}" != "25e94dbd47c7a533be72259011f4d1f83c59e7456ad5db3baae2282a7a9f7939" ]; then
+            if [ "${checksum%% *}" != "a114104a726fe378ecf682c10979b010219df6cc7b551fe6cbcfcbf27e771a60" ]; then
                 echo "vela-update: bootstrap verifier does not match this updater" >&2
                 return 1
             fi
@@ -399,15 +399,6 @@ archPackages() {
     # ls -t: newest first by modification time, which a glob can't sort.
     # shellcheck disable=SC2010 # package file names are ours, no newlines
     ls -t "$1"/vela-git-[0-9]*${2:+".g$2"}-*.pkg.tar.* 2> /dev/null | grep -v '\.sig$' || true
-}
-packageLabel() {
-    if [ "$backend" = arch ]; then
-        printf '%s' 'sudo pacman -U'
-    elif [ "$backend" = fedora ]; then
-        printf '%s' 'sudo dnf install'
-    else
-        printf '%s' 'sudo apt-get install -y --allow-downgrades --reinstall'
-    fi
 }
 
 # Serialize every cache/config operation, including --check. Two updater
@@ -1282,8 +1273,6 @@ if [ "$backend" = arch ] && [ "$build_ok" = 1 ]; then
     if [ -z "$built" ]; then
         echo "vela-update: makepkg produced no package for the selected revision" >&2
         build_ok=0
-    elif ! installPackage "$built"; then
-        build_ok=0
     fi
 fi
 if [ "$backend" = ubuntu ] && [ "$build_ok" = 1 ]; then
@@ -1304,7 +1293,6 @@ if [ "$backend" = ubuntu ] && [ "$build_ok" = 1 ]; then
         if [ "$build_ok" = 1 ]; then
             mv -f "$built" "$PACKAGES/"
             built="$PACKAGES/$(basename "$built")"
-            if ! installPackage "$built"; then build_ok=0; fi
         fi
     fi
 fi
@@ -1316,25 +1304,16 @@ if [ "$backend" = fedora ] && [ "$build_ok" = 1 ]; then
     else
         mv -f "$built" "$PACKAGES/"
         built="$PACKAGES/$(basename "$built")"
-        if ! installPackage "$built"; then build_ok=0; fi
     fi
 fi
 if [ "$build_ok" = 0 ]; then
-    echo >&2
-    if [ "$backend" = arch ]; then
-        built=$(archPackages "$PACKAGES" "$latest" | head -n 1)
-    elif [ "$backend" = fedora ]; then
-        built=$(ls -t "$PACKAGES"/vela-git-[0-9]*."g$latest".*.x86_64.rpm 2>/dev/null | head -n 1)
-    else
-        built=$(ls -t "$PACKAGES"/vela-git_*+git"$latest"_*.deb 2>/dev/null | head -n 1)
-    fi
-    if [ -n "$built" ]; then
-        echo "   To install it: $(packageLabel) $built" >&2
-        fail install-failed "the package is ready but wasn't installed."
-    fi
+    # A cached file for this revision may belong to a previous download.
     echo "If the compiler crashed (\"internal compiler error\"), try again" >&2
     echo "with fewer parallel jobs: vela-update --jobs 2" >&2
     fail build-failed "the update failed (see the messages above)."
+fi
+if ! installPackage "$built"; then
+    fail install-failed "the package is ready but wasn't installed. Retry with vela-update --channel experimental --commit $latestFull --force"
 fi
 cd "$CACHE"
 rm -rf -- "$WORK"

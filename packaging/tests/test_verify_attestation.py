@@ -74,7 +74,9 @@ class VerificationTests(unittest.TestCase):
         original = self.package.read_bytes()
         for manager, suffix in [(["pacman", "-U"], ".pkg.tar.zst"),
                                 (["dnf", "install", "-y"], ".rpm"),
-                                (["apt-get", "install", "-y", "--allow-downgrades"], ".deb")]:
+                                (["dnf", "reinstall", "-y"], ".rpm"),
+                                (["apt-get", "install", "-y", "--allow-downgrades"], ".deb"),
+                                (["apt-get", "install", "-y", "--allow-downgrades", "--reinstall"], ".deb")]:
             self.package.write_bytes(original)
             verified = []
 
