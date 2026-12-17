@@ -860,6 +860,30 @@ errors emitted during compositor shutdown.
 
 Additional rendering switches such as `VELA_DEBUG_DAMAGE`, `VELA_DEBUG_SYNC`, `VELA_DEBUG_LINEAR` and `VELA_DEBUG_SCANOUT` are documented in [configuration.md](configuration.md).
 
+## Qt unit test isolation
+
+Qt unit tests in `common/`, `shell/`, `settings/`, `explorer/` and `lock/` are
+registered through `vela_add_qt_test(...)` in
+[`cmake/VelaQtTest.cmake`](../cmake/VelaQtTest.cmake). By default, each test
+runs with:
+
+- `QT_QPA_PLATFORM=offscreen` (override with `PLATFORM <name>` or opt out with
+  `INHERIT_PLATFORM`);
+- `QT_QPA_PLATFORMTHEME=generic` (prevents loading the host desktop's platform
+  theme plugin, such as Plasma's);
+- `QT_WAYLAND_RECONNECT` unset;
+- `PIPEWIRE_REMOTE=vela-nonexistent` (opt out with `KEEP_PIPEWIRE`);
+- `DBUS_SESSION_BUS_ADDRESS` and `DBUS_SYSTEM_BUS_ADDRESS` pointed at a
+  nonexistent socket, unless `PRIVATE_DBUS` or `REQUIRE_PRIVATE_DBUS` wraps the
+  test in `dbus-run-session` (with `VELA_TEST_PRIVATE_BUS=1`);
+- optional `ISOLATE_XDG` private directories for `HOME`, `XDG_*_HOME` and
+  `XDG_CONFIG_DIRS`, and a default 60 s `TIMEOUT` (scaled by
+  `VELA_TEST_TIMEOUT_SCALE`).
+
+Tests keep their build-tree executable as CTest's command (or wrapped only by
+`dbus-run-session`), preserving `scripts/ci-lanes.py` lane classification and
+`scripts/memcheck.sh` eligibility.
+
 ## Continuous integration
 
 GitHub Actions builds Vela and runs every test that does not require a real DRM/Vulkan device. The GPU-dependent suites remain registered in CTest but are reported as skipped on hosted runners.
