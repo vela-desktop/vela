@@ -10,6 +10,10 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- Icons in the system tray and across Vela stay sharp at 100% and fractional
+  scales. Open Wayland windows now redraw at the new scale when you change
+  it, even if the windows stay in place. Thanks to @juan-giovanolli (#370).
+
 - X11 games under Wine, such as STRAFE, regain focus and resume after
   switching away and back: Vela now tells X11 windows when they are
   minimized or restored. A fullscreen game restored from the taskbar or
