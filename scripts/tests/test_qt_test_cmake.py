@@ -225,6 +225,30 @@ class VelaQtTestCMakeTests(unittest.TestCase):
                 self.assertNotEqual(failure.returncode, 0, failure.stdout + failure.stderr)
                 self.assertIn("Failed", failure.stdout)
 
+    def test_xdg_rejects_unregistered_commands_and_arguments(self):
+        marker = self.root / "ran.json"
+        res = self.configure(
+            f'vela_add_qt_test(NAME guarded COMMAND "{sys.executable}" "{self.probe}" '
+            f'"{marker}" expected ISOLATE_XDG)\n'
+        )
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        entry = self.ctest_json()["guarded"]
+        cmd = entry["command"]
+        props = {p["name"]: p["value"] for p in entry["properties"]}
+        env = dict(os.environ, **dict(pair.split("=", 1) for pair in props["ENVIRONMENT"]))
+        for case, command, context in (
+            ("unregistered", cmd, {"PATH": os.defpath}),
+            ("program", [cmd[0], "/bin/true", *cmd[2:]], env),
+            ("changed", [*cmd[:-1], "unexpected"], env),
+            ("extra", [*cmd, "--extra"], env),
+            ("missing", cmd[:-1], env),
+        ):
+            with self.subTest(case=case):
+                run = subprocess.run(command, cwd=self.build, env=context, timeout=10,
+                                     capture_output=True, text=True)
+                self.assertEqual(run.returncode, 2, run.stderr)
+                self.assertFalse(marker.exists())
+
     def test_environment_modifications_and_xdg_overrides(self):
         out_file = self.root / "modified.json"
         res = self.configure(
@@ -321,9 +345,11 @@ class VelaQtTestCMakeTests(unittest.TestCase):
                    XDG_RUNTIME_DIR="/host/runtime", VELA_TEST_XDG_KEEP="")
         opts = ["--log-file=/tmp/a file", "--tool=memcheck"]
         args = ["/build/qt-test", "--flag", "", "a;b"]
+        env["VELA_TEST_XDG_ARGC"] = str(len(args))
+        env.update({f"VELA_TEST_XDG_ARG_{i}": value for i, value in enumerate(args)})
         for isolated in (False, True):
             with self.subTest(isolated=isolated):
-                launcher = [ROOT / "scripts" / "qt-test-xdg.py"] if isolated else []
+                launcher = [ROOT / "scripts" / "qt-test-xdg.sh"] if isolated else []
                 run = subprocess.run([checker, *opts, *launcher, *args], env=env,
                                      capture_output=True, text=True, timeout=10)
                 self.assertEqual(run.returncode, 99, run.stderr)

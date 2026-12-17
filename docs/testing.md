@@ -879,7 +879,9 @@ and CTest clears the marker, even if the parent exported it.
 The system bus stays disabled in either case.
 
 Use `ISOLATE_XDG` for a test that writes settings or opens local sockets.
-[`qt-test-xdg.py`](../scripts/qt-test-xdg.py) creates fresh mode-0700 directories
+[`qt-test-xdg.sh`](../scripts/qt-test-xdg.sh) checks the executable and every
+argument against the command registered by CMake. It rejects missing or
+changed arguments before creating fresh mode-0700 directories
 for `HOME`, `XDG_*_HOME`, `XDG_CONFIG_DIRS` and `XDG_RUNTIME_DIR` before
 starting the test or its private bus. Explicit environment overrides take
 precedence. A short random path under `/tmp` keeps Unix socket names within

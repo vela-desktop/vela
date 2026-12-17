@@ -9,9 +9,12 @@ while [[ $1 == -* ]]; do
     options+=("$1")
     shift
 done
-if [[ $1 == "${BASH_SOURCE[0]%/*}/qt-test-xdg.py" ]]; then
-    launcher=$1
+if [[ $1 == "${BASH_SOURCE[0]%/*}/qt-test-xdg.sh" ]]; then
+    # shellcheck source=scripts/qt-test-xdg.sh
+    source "${BASH_SOURCE[0]%/*}/qt-test-xdg.sh"
     shift
-    exec "$launcher" valgrind "${options[@]}" "$@"
+    prepare_qt_test "$@"
+    valgrind "${options[@]}" "${qt_command[@]}"
+else
+    exec valgrind "${options[@]}" "$@"
 fi
-exec valgrind "${options[@]}" "$@"

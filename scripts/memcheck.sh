@@ -4,7 +4,7 @@
 #
 # One CPU lane's tests (docs/ci-lanes.md) under Valgrind Memcheck, from a
 # configured, built tree: check build-tree executables, including those
-# using qt-test-xdg.py. Other launchers such as dbus-run-session need a
+# using qt-test-xdg.sh. Other launchers such as dbus-run-session need a
 # separate harness. Fail on any failed test or Memcheck defect.
 #
 #   memcheck.sh native|qt BUILD
@@ -50,7 +50,7 @@ if not names:
 print(f"{len(names)} tests under Memcheck", file=sys.stderr)
 programs.write_text("".join(f"{path}\n" for path in sorted(paths)))
 print("^(" + "|".join(re.escape(name) for name in names) + ")$")
-' "$build" "$build/memcheck-$lane.programs" "$here/qt-test-xdg.py")
+' "$build" "$build/memcheck-$lane.programs" "$here/qt-test-xdg.sh")
 
 # Memcheck reads each library's debug information through debuginfod, and
 # every test process would download the same files at once: fetch them first.
