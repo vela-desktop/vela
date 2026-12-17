@@ -8,10 +8,17 @@
 #
 # The user's systemd manager is one for all their sessions: if another
 # graphical session is already active (Plasma on another console, while trying
-# Vela from a VT), nothing is touched, so as not to break it.
+# Vela from a VT), nothing is touched, so as not to break it. A session that
+# starts after Vela overwrites the shared variables; Vela's exit then leaves
+# them to it.
 
 VARS="WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP KDE_SESSION_VERSION VELA_SECRET_BACKEND QT_WAYLAND_RECONNECT XDG_SESSION_TYPE XDG_SESSION_DESKTOP QT_QPA_PLATFORMTHEME XDG_MENU_PREFIX XDG_CONFIG_DIRS XCURSOR_THEME XCURSOR_SIZE"
 STATE="${XDG_RUNTIME_DIR:-/tmp}/vela-session-${WAYLAND_DISPLAY:-none}"
+# The variables as this session left them in the user manager, one
+# "NAME=value" line each in show-environment's own quoting. On stop only
+# those still holding exactly that value are removed: a GNOME or Plasma
+# session started meanwhile for the same user may have replaced them.
+ENV_STATE="$STATE.env"
 # TEMPORARY: vela-session has chosen GNOME or KWallet before this hook.
 # Restoring the apps of the last Plasma session is ksmserver's job, not ours; its autostart
 # entry is turned off for the duration of the session.
@@ -22,6 +29,55 @@ command -v systemctl > /dev/null || exit 0
 # The startup hook holds this only through environment/state updates. Provider
 # queries run outside it; their short side effects take the same lock again.
 vela_credential_lock || exit 1
+
+# Records the imported variables' values as the manager now reports them.
+vela_session_record_environment()
+{
+    record_tmp=$(mktemp "$STATE.env.XXXXXX") || return 0
+    systemctl --user show-environment 2> /dev/null | while IFS= read -r line; do
+        for name in $1; do
+            case "$line" in
+                "$name="*) printf '%s\n' "$line" ;;
+            esac
+        done
+    done > "$record_tmp"
+    mv -f "$record_tmp" "$ENV_STATE"
+}
+
+# Unsets what this session imported, without touching another session's.
+# While the manager still names this session's display, every recorded
+# variable that keeps its value is ours. Once another session replaced the
+# display, values such as KDE_SESSION_VERSION=6 or XDG_SESSION_TYPE=wayland
+# may be that session's too: only markers that can belong to Vela alone go.
+vela_session_unset_own_environment()
+{
+    if [ ! -r "$ENV_STATE" ]; then
+        # No record (a session started by an older Vela): leave the shared
+        # manager alone rather than risk another session's variables.
+        echo "vela-session-env: no record of the imported environment, leaving it" >&2
+        return 0
+    fi
+    current=$(systemctl --user show-environment 2> /dev/null) || current=
+    current_display=$(printf '%s\n' "$current" | grep -E '^WAYLAND_DISPLAY=')
+    recorded_display=$(grep -E '^WAYLAND_DISPLAY=' "$ENV_STATE")
+    ours=0
+    [ -n "$recorded_display" ] && [ "$current_display" = "$recorded_display" ] && ours=1
+    owned=""
+    while IFS= read -r line; do
+        [ -n "$line" ] || continue
+        printf '%s\n' "$current" | grep -Fqx -e "$line" || continue
+        if [ "$ours" -eq 0 ]; then
+            case "$line" in
+                VELA_SECRET_BACKEND=*|XDG_CURRENT_DESKTOP=Vela*|XDG_SESSION_DESKTOP=vela) ;;
+                *) continue ;;
+            esac
+        fi
+        owned="$owned ${line%%=*}"
+    done < "$ENV_STATE"
+    rm -f "$ENV_STATE"
+    # shellcheck disable=SC2086
+    [ -z "$owned" ] || systemctl --user unset-environment $owned
+}
 
 case "$1" in
 start)
@@ -54,6 +110,7 @@ start)
     if [ "${VELA_SECRET_BACKEND:-kwallet}" = gnome ]; then
         systemctl --user unset-environment KDE_SESSION_VERSION
     fi
+    vela_session_record_environment "$SYSTEMD_SET"
     if command -v dbus-update-activation-environment > /dev/null; then
         # shellcheck disable=SC2086
         dbus-update-activation-environment $SET
@@ -159,8 +216,7 @@ stop)
         systemctl --user --no-block stop vela-session.target
     fi
     systemctl --user -q unmask --runtime "$RESTORE" 2> /dev/null
-    # shellcheck disable=SC2086
-    systemctl --user unset-environment $VARS MESA_LOADER_DRIVER_OVERRIDE
+    vela_session_unset_own_environment
     ;;
 *)
     echo "Usage: vela-session-env start|stop" >&2

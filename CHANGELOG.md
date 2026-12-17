@@ -10,6 +10,12 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- Logging out of Vela while a Plasma or GNOME session of the same user is
+  still running no longer breaks that session: Vela used to clear the display
+  and desktop variables in the user's shared systemd environment even after
+  the other session had replaced them, so apps started there afterwards could
+  not find their display. Vela now removes only what is still its own.
+
 - The updater now verifies the signed provenance of the exact package it
   installs after authorization, on both Beta and Experimental downloads.
   Experimental no longer suggests installing cached files directly after

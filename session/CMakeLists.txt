@@ -29,6 +29,10 @@ if(VELA_BUILD_TOOLS)
             ${CMAKE_CURRENT_SOURCE_DIR}/vela-session-env
             ${CMAKE_CURRENT_SOURCE_DIR}/vela-kwallet-compat.service)
     set_tests_properties(session.credential-compat PROPERTIES TIMEOUT 30)
+    add_test(NAME session.session-env
+        COMMAND /bin/sh ${CMAKE_CURRENT_SOURCE_DIR}/tests/session-env.sh
+            ${CMAKE_CURRENT_SOURCE_DIR}/vela-session-env)
+    set_tests_properties(session.session-env PROPERTIES TIMEOUT 30)
     add_executable(vela-credential-pending-fixture tests/credential-pending.c)
     set_target_properties(vela-credential-pending-fixture PROPERTIES OUTPUT_NAME ksecretd)
     add_test(NAME session.credential-pending

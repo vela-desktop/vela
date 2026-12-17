@@ -1,0 +1,155 @@
+#!/bin/sh
+# SPDX-FileCopyrightText: 2026 Vela contributors
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# vela-session-env against a stateful mock of the user manager's environment:
+# on exit Vela removes what it imported, but never the variables another
+# session (GNOME, Plasma) set in the same manager after Vela started.
+# Usage: session-env.sh SESSION_ENV_HOOK
+set -eu
+
+hook=$1
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+mockbin="$tmp/bin"
+mkdir -p "$mockbin" "$tmp/runtime"
+chmod 700 "$tmp/runtime"
+manager="$tmp/manager-environment"
+
+# systemctl --user {import,unset,show}-environment on a file; the rest succeeds.
+cat > "$mockbin/systemctl" <<'EOF'
+#!/bin/sh
+[ "$1" = --user ] && shift
+[ "$1" = -q ] && shift
+command=$1
+shift
+case "$command" in
+import-environment)
+    for name in "$@"; do
+        eval "value=\${$name-}"
+        grep -v "^$name=" "$MOCK_MANAGER" > "$MOCK_MANAGER.new" || :
+        printf '%s=%s\n' "$name" "$value" >> "$MOCK_MANAGER.new"
+        mv "$MOCK_MANAGER.new" "$MOCK_MANAGER"
+    done ;;
+unset-environment)
+    for name in "$@"; do
+        grep -v "^$name=" "$MOCK_MANAGER" > "$MOCK_MANAGER.new" || :
+        mv "$MOCK_MANAGER.new" "$MOCK_MANAGER"
+    done ;;
+show-environment)
+    sort "$MOCK_MANAGER" ;;
+is-active)
+    [ "${MOCK_GRAPHICAL_ACTIVE:-0}" = 1 ]; exit ;;
+esac
+exit 0
+EOF
+# The credential check finds the selected provider already running.
+cat > "$mockbin/busctl" <<'EOF'
+#!/bin/sh
+case "$*" in
+    *NameHasOwner*) printf '%s\n' 'b true' ;;
+    *) printf '%s\n' 'u 1234' ;;
+esac
+EOF
+cat > "$mockbin/readlink" <<'EOF'
+#!/bin/sh
+printf '%s\n' /usr/bin/ksecretd
+EOF
+for tool in dbus-update-activation-environment notify-send vela-settings; do
+    printf '#!/bin/sh\nexit 0\n' > "$mockbin/$tool"
+done
+chmod 700 "$mockbin/"*
+export PATH="$mockbin:$PATH" MOCK_MANAGER="$manager"
+XDG_RUNTIME_DIR="$tmp/runtime"
+
+# Only the session's own variables: nothing from the developer's desktop.
+vela_env()
+{
+    env -i PATH="$PATH" HOME="$tmp" MOCK_MANAGER="$MOCK_MANAGER" \
+        MOCK_GRAPHICAL_ACTIVE="${MOCK_GRAPHICAL_ACTIVE:-0}" XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" \
+        VELA_SECRET_BACKEND=kwallet VELA_SECRET_CONFIGURED=1 \
+        WAYLAND_DISPLAY=wayland-7 DISPLAY=:3 XDG_CURRENT_DESKTOP=Vela:KDE \
+        KDE_SESSION_VERSION=6 XDG_SESSION_TYPE=wayland XDG_SESSION_DESKTOP=vela \
+        QT_QPA_PLATFORMTHEME=kde "$@"
+}
+hook_start()
+{
+    # The hook's credential worker runs in the background: wait for it.
+    vela_env sh -c '. "$0"; wait' "$hook" start
+}
+hook_stop()
+{
+    vela_env sh "$hook" stop
+}
+has()
+{
+    grep -Fqx -e "$1" "$manager"
+}
+fail()
+{
+    echo "session-env: $*" >&2
+    sort "$manager" >&2
+    exit 1
+}
+
+# 1. Vela alone: everything it imported is removed, other variables stay.
+printf '%s\n' SSH_AUTH_SOCK=/run/user/1000/ssh PATH=/usr/bin > "$manager"
+hook_start
+has WAYLAND_DISPLAY=wayland-7 || fail "start did not import WAYLAND_DISPLAY"
+has VELA_SECRET_BACKEND=kwallet || fail "start did not import VELA_SECRET_BACKEND"
+hook_stop
+for name in WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP KDE_SESSION_VERSION \
+    VELA_SECRET_BACKEND XDG_SESSION_TYPE XDG_SESSION_DESKTOP QT_QPA_PLATFORMTHEME; do
+    ! grep -q "^$name=" "$manager" || fail "alone: $name left after stop"
+done
+has SSH_AUTH_SOCK=/run/user/1000/ssh || fail "alone: unrelated variable removed"
+[ ! -e "$XDG_RUNTIME_DIR/vela-session-wayland-7.env" ] || fail "record not removed"
+
+# 2. Plasma logs in after Vela and imports its own environment, partly with
+# the same values. Vela's exit must leave Plasma's session intact and remove
+# only what can be Vela's alone.
+: > "$manager"
+hook_start
+for line in WAYLAND_DISPLAY=wayland-1 XDG_CURRENT_DESKTOP=KDE XDG_SESSION_DESKTOP=plasma \
+    KDE_SESSION_VERSION=6 XDG_SESSION_TYPE=wayland; do
+    grep -v "^${line%%=*}=" "$manager" > "$manager.new" || :
+    printf '%s\n' "$line" >> "$manager.new"
+    mv "$manager.new" "$manager"
+done
+hook_stop
+for line in WAYLAND_DISPLAY=wayland-1 XDG_CURRENT_DESKTOP=KDE XDG_SESSION_DESKTOP=plasma \
+    KDE_SESSION_VERSION=6 XDG_SESSION_TYPE=wayland QT_QPA_PLATFORMTHEME=kde; do
+    has "$line" || fail "after Plasma: Vela's stop removed $line"
+done
+! grep -q '^VELA_SECRET_BACKEND=' "$manager" || fail "after Plasma: VELA_SECRET_BACKEND left"
+
+# 3. A GNOME session came and went (its exit unsets WAYLAND_DISPLAY) but left
+# XDG_CURRENT_DESKTOP=GNOME: Vela neither removes GNOME's value nor claims
+# the display; its own marker still goes.
+: > "$manager"
+hook_start
+grep -v '^WAYLAND_DISPLAY=' "$manager" | grep -v '^XDG_CURRENT_DESKTOP=' > "$manager.new" || :
+printf '%s\n' XDG_CURRENT_DESKTOP=GNOME >> "$manager.new"
+mv "$manager.new" "$manager"
+hook_stop
+has XDG_CURRENT_DESKTOP=GNOME || fail "after GNOME: removed GNOME's XDG_CURRENT_DESKTOP"
+! grep -q '^VELA_SECRET_BACKEND=' "$manager" || fail "after GNOME: VELA_SECRET_BACKEND left"
+
+# 4. Another graphical session was active when Vela started: nothing is
+# imported, and stop touches nothing.
+printf '%s\n' WAYLAND_DISPLAY=wayland-0 XDG_CURRENT_DESKTOP=GNOME > "$manager"
+cp "$manager" "$tmp/before"
+export MOCK_GRAPHICAL_ACTIVE=1
+hook_start
+hook_stop
+unset MOCK_GRAPHICAL_ACTIVE
+cmp -s "$manager" "$tmp/before" || fail "concurrent: manager environment changed"
+
+# 5. A session started by an older Vela (no record): stop leaves the manager.
+printf '%s\n' WAYLAND_DISPLAY=wayland-7 XDG_CURRENT_DESKTOP=Vela:KDE > "$manager"
+cp "$manager" "$tmp/before"
+printf '%s\n' legacy-token > "$XDG_RUNTIME_DIR/vela-session-wayland-7"
+hook_stop
+cmp -s "$manager" "$tmp/before" || fail "legacy: manager environment changed without a record"
+
+echo "session-env: ok"
