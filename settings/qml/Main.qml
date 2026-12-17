@@ -23,9 +23,12 @@ Window {
     readonly property var glass: Theme.background.a < 1 ? [Qt.rect(0, 0, width, height)] : []
     onGlassChanged: Effects.setBlur(root, glass)
 
+    property bool seenInactive: false
     onActiveChanged: {
         Theme.windowActive = active
-        if (active) {
+        if (!active) {
+            seenInactive = true
+        } else if (seenInactive) {
             Prefs.reload() // the shell may have changed something (Do not disturb...)
         }
     }
@@ -76,7 +79,16 @@ Window {
         navigate("sound-device")
     }
 
-    property string current: "home"
+    function resolvePage(name) {
+        if (name === "credential-setup") {
+            return "system"
+        }
+        name = aliases[name] || name
+        return pages[name] ? name : "home"
+    }
+
+    readonly property string initialPage: resolvePage(Router.initialPage)
+    property string current: initialPage
     readonly property string section: {
         let name = current
         while (pages[name] && pages[name].parent !== "") {
@@ -129,8 +141,8 @@ Window {
     // The pages visited, for Back and Forward like Windows 11's Settings:
     // Alt+arrows, the keyboard's Back/Forward keys and the mouse's side
     // buttons (common/src/navigationbuttons.cpp), whatever has the focus.
-    property var history: []
-    property int historyIndex: -1
+    property var history: [initialPage]
+    property int historyIndex: 0
     function back() {
         if (historyIndex > 0) {
             historyIndex--
@@ -163,10 +175,8 @@ Window {
         if (glass.length) {
             Effects.setBlur(root, glass)
         }
-        if (Router.initialPage === "credential-setup") {
-            showCredentialSetup()
-        } else {
-            navigate(Router.initialPage)
+        if (Router.initialPage === "credential-setup" && !Prefs.secretBackendConfigured) {
+            credentialSetupDialog.open()
         }
     }
 
@@ -186,18 +196,10 @@ Window {
     }
 
     // --- search: "Find a setting" ---
-    readonly property var searchIndex: Catalog.entries.map(e => ({
-        page: e.page,
-        reveal: e.reveal !== "" ? e.reveal : undefined,
-        text: catalogText(e.text, Qt.uiLanguage),
-        keys: catalogText(e.keys, Qt.uiLanguage)
-    }))
-    readonly property var searchResults: {
-        const q = search.text.trim().toLowerCase()
-        if (q === "") {
-            return []
-        }
-        return searchIndex.filter(e => e.text.toLowerCase().indexOf(q) >= 0 || e.keys.indexOf(q) >= 0).slice(0, 8)
+    SettingsSearch {
+        id: settingsSearch
+        catalog: Catalog
+        query: search.text
     }
 
     // --- navigation on the left ---
@@ -255,8 +257,8 @@ Window {
             placeholderText: qsTr("Find a setting")
             rightPadding: 36
             Keys.onReturnPressed: {
-                if (root.searchResults.length > 0) {
-                    root.navigate(root.searchResults[0].page, false, root.searchResults[0].reveal)
+                if (settingsSearch.results.length > 0) {
+                    root.navigate(settingsSearch.results[0].page, false, settingsSearch.results[0].reveal)
                 }
             }
             Keys.onEscapePressed: text = ""
@@ -289,7 +291,7 @@ Window {
 
         // Search results, below the box.
         Rectangle {
-            visible: root.searchResults.length > 0 && search.activeFocus
+            visible: settingsSearch.results.length > 0 && search.activeFocus
             x: search.x
             anchors.top: search.bottom
             anchors.topMargin: 4
@@ -306,7 +308,7 @@ Window {
                 y: 4
                 width: parent.width - 8
                 Repeater {
-                    model: root.searchResults
+                    model: settingsSearch.results
                     delegate: Fill {
                         id: result
                         required property var modelData

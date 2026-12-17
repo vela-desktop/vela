@@ -11,6 +11,8 @@
 #include <QString>
 #include <QVariantMap>
 
+#include <optional>
+
 namespace vela::bluetooth {
 class Bluetooth;
 }
@@ -26,6 +28,7 @@ class Bluetooth;
 class SystemStatus : public QObject {
     Q_OBJECT
     // Network
+    Q_PROPERTY(bool networkReady READ networkReady NOTIFY networkChanged)
     Q_PROPERTY(bool networkConnected READ networkConnected NOTIFY networkChanged)
     Q_PROPERTY(bool networkWireless READ networkWireless NOTIFY networkChanged)
     Q_PROPERTY(QString networkName READ networkName NOTIFY networkChanged)
@@ -56,13 +59,14 @@ public:
     explicit SystemStatus(vela::bluetooth::Bluetooth* bluetooth, QObject* parent = nullptr);
     ~SystemStatus() override;
 
+    bool networkReady() const { return m_networkReady; }
     bool networkConnected() const { return m_networkConnected; }
     bool networkWireless() const { return m_networkWireless; }
     QString networkName() const { return m_networkName; }
     int wifiStrength() const { return m_wifiStrength; }
     bool wifiAvailable() const { return m_wifiAvailable; }
     // What the user asked for until NetworkManager has done it (requested.h).
-    bool wifiEnabled() const { return m_wifiRequest.value(m_wifiEnabled); }
+    bool wifiEnabled() const { return m_deferredWifi.value_or(m_wifiRequest.value(m_wifiEnabled)); }
     Q_INVOKABLE void setWifiEnabled(bool on);
 
     // Airplane mode: no Wi-Fi or Bluetooth.
@@ -99,6 +103,8 @@ private Q_SLOTS:
     void refreshBluetooth();
 
 private:
+    bool m_networkReady = false;
+    std::optional<bool> m_deferredWifi;
     bool m_networkConnected = false;
     bool m_networkWireless = false;
     QString m_networkName;
@@ -119,4 +125,8 @@ private:
     bool m_powerProfilesAvailable = false;
     QString m_powerProfile;
     QStringList m_powerProfiles;
+
+    int m_networkGeneration = 0;
+    int m_batteryGeneration = 0;
+    int m_powerProfileGeneration = 0;
 };

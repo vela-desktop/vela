@@ -191,14 +191,16 @@ const wl_registry_listener registryListener {
 } // namespace
 
 CustomShortcuts::CustomShortcuts(
-    AppsSource apps, LayoutsSource layouts, ModesSource modes, Written written, QObject* parent)
+    AppsSource apps, LayoutsSource layouts, ModesSource modes, Written written, QObject* parent, bool loadNow)
     : QObject(parent)
     , m_apps(std::move(apps))
     , m_layouts(std::move(layouts))
     , m_modes(std::move(modes))
     , m_written(std::move(written))
 {
-    reload();
+    if (loadNow) {
+        reload();
+    }
 }
 
 CustomShortcuts::~CustomShortcuts()
@@ -218,8 +220,27 @@ QString CustomShortcuts::path()
     return vela_custom_path(out, sizeof(out)) ? QString::fromUtf8(out) : QString();
 }
 
+void CustomShortcuts::ensureLoaded() const
+{
+    if (!m_loaded) {
+        const_cast<CustomShortcuts*>(this)->loadFromDisk(false);
+    }
+}
+
+QVariantList CustomShortcuts::items() const
+{
+    ensureLoaded();
+    return m_items;
+}
+
 void CustomShortcuts::reload()
 {
+    loadFromDisk(true);
+}
+
+void CustomShortcuts::loadFromDisk(bool notify)
+{
+    m_loaded = true;
     m_lines.clear();
     m_snapshot = readShortcuts(path());
     if (m_snapshot) {
@@ -242,13 +263,25 @@ void CustomShortcuts::reload()
             m_lines.append(line);
         }
     }
-    refreshItems();
+    rebuildItems(notify);
 }
 
 void CustomShortcuts::refreshItems()
 {
-    const QVariantList layouts = m_layouts ? m_layouts() : QVariantList();
-    const QVariantList installed = m_apps ? m_apps() : QVariantList();
+    if (!m_loaded) {
+        return;
+    }
+    rebuildItems(true);
+}
+
+void CustomShortcuts::rebuildItems(bool notify)
+{
+    const bool hasCombos =
+        std::any_of(m_lines.cbegin(), m_lines.cend(), [](const Line& l) { return !l.combo.isEmpty(); });
+    const bool hasAppShortcuts = std::any_of(m_lines.cbegin(), m_lines.cend(),
+        [](const Line& l) { return !l.combo.isEmpty() && l.kind == QLatin1String("app"); });
+    const QVariantList layouts = hasCombos && m_layouts ? m_layouts() : QVariantList();
+    const QVariantList installed = hasAppShortcuts && m_apps ? m_apps() : QVariantList();
     m_items.clear();
     for (const Line& line : std::as_const(m_lines)) {
         if (line.combo.isEmpty()) {
@@ -276,7 +309,9 @@ void CustomShortcuts::refreshItems()
         }
         m_items.append(item);
     }
-    emit changed();
+    if (notify) {
+        emit changed();
+    }
 }
 
 QString CustomShortcuts::labelFor(const QString& combo, const QVariantList& layouts)
@@ -359,6 +394,7 @@ QVariantMap CustomShortcuts::press(int scanCode, int modifiers) const
 
 QVariantMap CustomShortcuts::pressWithState(int scanCode, xkb_state* state) const
 {
+    ensureLoaded();
     if (!state || scanCode < 8 || isModifier(xkb_state_key_get_one_sym(state, scanCode))) {
         return { { QStringLiteral("state"), QStringLiteral("modifier") } };
     }
@@ -489,6 +525,7 @@ bool CustomShortcuts::write(const QList<Line>& lines)
 
 bool CustomShortcuts::save(int index, const QString& combo, const QString& kind, const QString& target)
 {
+    ensureLoaded();
     vela_combo parsed {};
     char normalized[128];
     if (!vela_combo_parse(combo.toUtf8().constData(), &parsed)
@@ -526,6 +563,7 @@ bool CustomShortcuts::save(int index, const QString& combo, const QString& kind,
 
 bool CustomShortcuts::full() const
 {
+    ensureLoaded();
     return m_items.size() >= VELA_CUSTOM_MAX;
 }
 
@@ -549,6 +587,7 @@ qsizetype CustomShortcuts::lineOf(int index) const
 
 bool CustomShortcuts::remove(int index)
 {
+    ensureLoaded();
     const qsizetype removed = lineOf(index);
     if (removed < 0) {
         return false;
