@@ -1,36 +1,36 @@
 {
-  "collected_at": "2026-12-16T14:21:26+00:00",
+  "collected_at": "2026-12-17T09:47:38+00:00",
   "coverage": "top_10_only",
   "items": [
     {
-      "count": 35,
+      "count": 38,
       "referrer": "velade.org",
       "uniques": 23
     },
     {
       "count": 33,
-      "referrer": "github.com",
-      "uniques": 17
-    },
-    {
-      "count": 30,
-      "referrer": "reddit.com",
-      "uniques": 26
-    },
-    {
-      "count": 29,
       "referrer": "Google",
-      "uniques": 26
+      "uniques": 28
     },
     {
-      "count": 16,
-      "referrer": "com.reddit.frontpage",
-      "uniques": 13
+      "count": 31,
+      "referrer": "github.com",
+      "uniques": 18
+    },
+    {
+      "count": 19,
+      "referrer": "reddit.com",
+      "uniques": 16
     },
     {
       "count": 11,
       "referrer": "DuckDuckGo",
       "uniques": 4
+    },
+    {
+      "count": 9,
+      "referrer": "com.reddit.frontpage",
+      "uniques": 8
     },
     {
       "count": 8,
@@ -43,13 +43,13 @@
       "uniques": 3
     },
     {
-      "count": 3,
-      "referrer": "youtube.com",
-      "uniques": 3
+      "count": 2,
+      "referrer": "chatgpt.com",
+      "uniques": 2
     },
     {
       "count": 2,
-      "referrer": "chatgpt.com",
+      "referrer": "forum.endeavouros.com",
       "uniques": 2
     }
   ],
