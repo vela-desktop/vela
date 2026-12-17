@@ -162,11 +162,11 @@ Window {
 
     // The login session requests this page until a valid preference is saved.
     // Opening Settings later, or forwarding to an already-running instance,
-    // must obey the same rule; the implicit KWallet fallback is not consent.
+    // must obey the same rule; the provisional backend is not consent.
     function showCredentialSetup() {
         Prefs.reload()
         root.navigate("system")
-        if (!Prefs.secretBackendConfigured) {
+        if (Prefs.secretBackendChoiceNeeded) {
             credentialSetupDialog.open()
         }
     }
@@ -175,7 +175,7 @@ Window {
         if (glass.length) {
             Effects.setBlur(root, glass)
         }
-        if (Router.initialPage === "credential-setup" && !Prefs.secretBackendConfigured) {
+        if (Router.initialPage === "credential-setup" && Prefs.secretBackendChoiceNeeded) {
             credentialSetupDialog.open()
         }
     }
@@ -391,22 +391,20 @@ Window {
             anchors { horizontalCenter: pageLoader.horizontalCenter; bottom: parent.bottom; bottomMargin: 24 }
         }
     }
-    // TEMPORARY until Vela Secrets: explicit provider selection on the first
-    // login and every subsequent login where secret-backend is still unset.
-    // Neither Enter nor dismissing this dialog silently chooses KWallet.
+    // TEMPORARY until Vela Secrets: explicit provider selection on every
+    // login while both providers are installed and secret-backend is unset.
+    // Neither Enter nor dismissing this dialog silently chooses one.
     Dialog {
         id: credentialSetupDialog
         objectName: "credentialSetupDialog"
         parent: root.contentItem
         dialogWidth: 560
         title: qsTr("Choose your password manager")
-        text: qsTr("Vela needs to know which existing password store your apps should use. KWallet is only a temporary fallback until you choose. No passwords will be transferred. Your choice will take effect after signing out and back in.")
-            + ((!Prefs.isSecretBackendInstalled("kwallet") || !Prefs.isSecretBackendInstalled("gnome"))
-                ? qsTr(" Unavailable providers are disabled; install the desired provider first.")
-                : "")
+        text: qsTr("Both KWallet and GNOME's password manager are installed, and Vela should use only one of them. Until you choose, this session uses %1 provisionally and leaves the other one running, so apps may save passwords in different places. Choose the one that holds your passwords: Vela remembers it and, from your next login, uses only that one. No passwords are transferred.")
+            .arg(Prefs.activeSecretBackend === "gnome" ? qsTr("GNOME Keyring or oo7") : qsTr("KWallet"))
         buttons: [
             { text: qsTr("KWallet (KDE)"), value: "kwallet", enabled: Prefs.isSecretBackendInstalled("kwallet") },
-            { text: qsTr("GNOME Keyring"), value: "gnome", enabled: Prefs.isSecretBackendInstalled("gnome") },
+            { text: qsTr("GNOME (Keyring/oo7)"), value: "gnome", enabled: Prefs.isSecretBackendInstalled("gnome") },
             { text: qsTr("Decide later"), value: "cancel" }
         ]
         onChosen: value => {

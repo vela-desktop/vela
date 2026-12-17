@@ -79,6 +79,30 @@ vela_session_unset_own_environment()
     [ -z "$owned" ] || systemctl --user unset-environment $owned
 }
 
+# Undoes what the credential worker recorded (ensure-backend's
+# vela_credential_record): runtime masks of the other provider's units,
+# sockets it stopped, and provider units Vela started.
+vela_session_release_units()
+{
+    [ -r "$STATE.units" ] || return 0
+    while read -r action unit; do
+        case "$unit" in
+            ''|*[!A-Za-z0-9@._-]*) continue ;;
+        esac
+        [ "$action" = masked ] && systemctl --user -q unmask --runtime "$unit" 2> /dev/null
+    done < "$STATE.units"
+    while read -r action unit; do
+        case "$unit" in
+            ''|*[!A-Za-z0-9@._-]*) continue ;;
+        esac
+        case "$action" in
+            started) systemctl --user --no-block stop "$unit" 2> /dev/null ;;
+            restart) systemctl --user --no-block start "$unit" 2> /dev/null ;;
+        esac
+    done < "$STATE.units"
+    rm -f "$STATE.units"
+}
+
 case "$1" in
 start)
     # The active session may be ours, if the compositor was restarted after a
@@ -135,6 +159,8 @@ start)
             exit 1
         fi
         [ -z "${XDG_RUNTIME_DIR:-}" ] || rm -f "$XDG_RUNTIME_DIR/vela-credential-compat.status"
+        # Left by a session whose stop never ran.
+        vela_session_release_units
         printf '%s\n' "$session_token" > "$STATE"
     fi
     systemctl --user -q mask --runtime "$RESTORE" 2> /dev/null
@@ -153,12 +179,17 @@ start)
             credential_issue=0
             case "${VELA_SECRET_BACKEND:-kwallet}" in
                 gnome)
-                    vela_credential_ensure gnome /usr/bin/gnome-keyring-daemon \
-                        vela-gnome-keyring-compat.service || credential_issue=1 ;;
-                kwallet)
-                    vela_credential_ensure kwallet /usr/bin/ksecretd \
-                        vela-kwallet-compat.service || credential_issue=1 ;;
+                    # shellcheck disable=SC2046
+                    set -- gnome $(vela_credential_gnome_provider) ;;
+                *) set -- kwallet /usr/bin/ksecretd vela-kwallet-compat.service ;;
             esac
+            # Only the user's saved choice stops the other provider. A
+            # provisional backend (both installed, no choice yet) leaves
+            # both running; Settings asks the user to choose.
+            if [ "${VELA_SECRET_CONFIGURED:-0}" = 1 ] && vela_credential_installed "$1"; then
+                vela_credential_claim "$1"
+            fi
+            vela_credential_ensure "$@" || credential_issue=1
             # Keep autostart activation behind provider verification, while
             # allowing the compositor itself to dispatch the provider's GUI.
             vela_credential_action vela_credential_activate_session
@@ -174,10 +205,12 @@ start)
         systemctl --user --no-block start vela-session.target
     fi
     if [ "$FIRST_START" -eq 1 ] && [ "${VELA_SECRET_CONFIGURED:-0}" = 0 ]; then
-        # An implicit KWallet fallback is NOT an explicit user decision.
-        # Show an actual choice dialog on every new login until the preference
-        # is saved; never write a preference automatically. Only this first
-        # session start launches the dialog, not supervised compositor restarts.
+        # Both provider families are installed and none was chosen: the
+        # provisional backend is NOT an explicit user decision. Show the
+        # choice dialog on every new login until the preference is saved;
+        # never write a preference automatically. With a single family
+        # (VELA_SECRET_CONFIGURED=auto) there is nothing to ask. Only this
+        # first session start launches the dialog, not compositor restarts.
         (
             exec 9>&-
             # Capture the identity of the login that scheduled this child.
@@ -212,6 +245,7 @@ stop)
     [ -z "${XDG_RUNTIME_DIR:-}" ] || rm -f "$XDG_RUNTIME_DIR/vela-credential-compat.status"
     # Only the services started by Vela. Other user/PAM-owned daemons remain.
     systemctl --user --no-block stop vela-gnome-keyring-compat.service vela-kwallet-compat.service 2> /dev/null
+    vela_session_release_units
     if systemctl --user cat vela-session.target > /dev/null 2>&1; then
         systemctl --user --no-block stop vela-session.target
     fi

@@ -2105,9 +2105,25 @@ bool Preferences::isSecretBackendInstalled(const QString& backend) const
     if (backend != QLatin1String("gnome") && backend != QLatin1String("kwallet")) {
         return false;
     }
-    const QString binary = backend == QLatin1String("gnome")
-        ? QStringLiteral("/usr/bin/gnome-keyring-daemon") : QStringLiteral("/usr/bin/ksecretd");
-    return QFileInfo(binary).isExecutable();
+    // As vela_credential_installed in session/credential-compat/ensure-backend:
+    // GNOME's Secret Service is GNOME Keyring or oo7 (Fedora 45's default).
+    const QStringList binaries = backend == QLatin1String("gnome")
+        ? QStringList { QStringLiteral("/usr/bin/gnome-keyring-daemon"), QStringLiteral("/usr/libexec/oo7-daemon"),
+              QStringLiteral("/usr/lib/oo7-daemon") }
+        : QStringList { QStringLiteral("/usr/bin/ksecretd") };
+    for (const QString& binary : binaries) {
+        if (QFileInfo(binary).isExecutable()) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool Preferences::secretBackendChoiceNeeded() const
+{
+    // With a single provider family the session picks it on its own.
+    return !m_secretBackendConfigured && isSecretBackendInstalled(QStringLiteral("kwallet"))
+        && isSecretBackendInstalled(QStringLiteral("gnome"));
 }
 
 bool Preferences::secretBackendInstalled() const

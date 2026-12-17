@@ -39,43 +39,100 @@ trap 'rm -rf "$tmp"' EXIT HUP INT TERM
 mkdir -p "$tmp/vela" "$tmp/runtime"
 export HOME="$tmp" XDG_CONFIG_HOME="$tmp" XDG_RUNTIME_DIR="$tmp/runtime"
 
+# "! command" never stops a "set -e" script: assert absence with refute.
+refute()
+{
+    if "$@"; then
+        echo "unexpectedly true: $*" >&2
+        exit 1
+    fi
+}
+
+# Fake installations, so detection never depends on the host's packages.
+for root in both kwallet gnome-keyring oo7-fedora oo7-arch none; do
+    mkdir -p "$tmp/roots/$root/usr/bin" "$tmp/roots/$root/usr/libexec" "$tmp/roots/$root/usr/lib"
+done
+for file in both/usr/bin/ksecretd both/usr/bin/gnome-keyring-daemon kwallet/usr/bin/ksecretd \
+    gnome-keyring/usr/bin/gnome-keyring-daemon oo7-fedora/usr/libexec/oo7-daemon \
+    oo7-arch/usr/lib/oo7-daemon; do
+    : > "$tmp/roots/$file"
+    chmod 700 "$tmp/roots/$file"
+done
+# A non-executable file is not an installed provider.
+: > "$tmp/roots/none/usr/bin/ksecretd"
+
+# check BACKEND DESKTOP KDE_SESSION_VERSION CONFIGURED [ROOT [SECRETS_OWNER]]
 check()
 {
     wanted=$1
     desktop=$2
     kde=$3
     configured=$4
+    owner=${6:-none}
     (
         XDG_CURRENT_DESKTOP=Other
         KDE_SESSION_VERSION=8
-        export XDG_CURRENT_DESKTOP KDE_SESSION_VERSION
+        VELA_CREDENTIAL_TEST_ROOT="$tmp/roots/${5:-both}"
+        export XDG_CURRENT_DESKTOP KDE_SESSION_VERSION VELA_CREDENTIAL_TEST_ROOT
+        # The owner of org.freedesktop.secrets, never the host's.
+        busctl()
+        {
+            case "$*" in
+                *NameHasOwner*) if [ "$owner" = none ]; then echo 'b false'; else echo 'b true'; fi ;;
+                *) echo 'u 4321' ;;
+            esac
+        }
+        readlink()
+        {
+            case "$owner" in
+                gnome) echo /usr/libexec/oo7-daemon ;;
+                kwallet) echo /usr/bin/ksecretd ;;
+                *) echo /usr/bin/other-keyring ;;
+            esac
+        }
+        # shellcheck source=session/credential-compat/ensure-backend
+        . "$ensure"
         # shellcheck source=session/credential-compat/select-backend
         . "$compat"
-        [ "$VELA_SECRET_BACKEND" = "$wanted" ]
-        [ "$XDG_CURRENT_DESKTOP" = "$desktop" ]
-        [ "${KDE_SESSION_VERSION-unset}" = "$kde" ]
-        [ "$VELA_SECRET_CONFIGURED" = "$configured" ]
-    )
+        # "set -e" does not apply inside the left side of "||": one test.
+        [ "$VELA_SECRET_BACKEND" = "$wanted" ] && [ "$XDG_CURRENT_DESKTOP" = "$desktop" ] &&
+            [ "${KDE_SESSION_VERSION-unset}" = "$kde" ] && [ "$VELA_SECRET_CONFIGURED" = "$configured" ]
+    ) || { echo "selection: expected $*" >&2; return 1; }
 }
 
-# The old KWallet default is retained, but does not count as an explicit
-# first-login decision. A user choosing KWallet must persist that decision.
+# Both families installed and no saved choice: a provisional backend, not
+# an explicit decision. KWallet as before, unless GNOME's provider (PAM may
+# have unlocked it) already owns Secret Service.
 check kwallet Vela:KDE 6 0
+check kwallet Vela:KDE 6 0 both kwallet
+check kwallet Vela:KDE 6 0 both other
+check gnome Vela:GNOME unset 0 both gnome
+# A single installed family is chosen automatically, with nothing to ask.
+check kwallet Vela:KDE 6 auto kwallet
+check gnome Vela:GNOME unset auto gnome-keyring
+check gnome Vela:GNOME unset auto oo7-fedora
+check gnome Vela:GNOME unset auto oo7-arch
+check kwallet Vela:KDE 6 auto kwallet gnome
+check kwallet Vela:KDE 6 auto none
 printf '%s\n' 'secret-backend=gnome' > "$tmp/vela/vela.conf"
 check gnome Vela:GNOME unset 1
+check gnome Vela:GNOME unset 1 both kwallet
+check gnome Vela:GNOME unset 1 kwallet
 printf '%s\n' 'secret-backend=gnome' 'secret-backend=kwallet' > "$tmp/vela/vela.conf"
 check kwallet Vela:KDE 6 1
+check kwallet Vela:KDE 6 1 both gnome
 printf '%s\n' 'secret-backend=kwallet' 'secret-backend=gnome' > "$tmp/vela/vela.conf"
 check gnome Vela:GNOME unset 1
 printf '%s\n' 'secret-backend=invalid' > "$tmp/vela/vela.conf"
 check kwallet Vela:KDE 6 0
+check gnome Vela:GNOME unset auto oo7-fedora
 printf '%s\n' '# secret-backend=gnome' > "$tmp/vela/vela.conf"
 check kwallet Vela:KDE 6 0
 
 # Keep the launcher, installed unit, and Settings in agreement about the
 # KDE Secret Service daemon. kwalletd6 is a separate native API wrapper.
 if [ "$#" -ge 4 ]; then
-    grep -q 'vela_credential_ensure kwallet /usr/bin/ksecretd' "$hook"
+    grep -q 'set -- kwallet /usr/bin/ksecretd vela-kwallet-compat.service' "$hook"
     grep -q '^ConditionFileIsExecutable=/usr/bin/ksecretd$' "$4"
     grep -q '^ExecStart=/usr/bin/ksecretd$' "$4"
 fi
@@ -129,6 +186,185 @@ unset PAM_KWALLET5_LOGIN
     rm "$proc/net/unix"
     [ "$(vela_credential_kwallet_pending "$proc")" = unknown ]
     [ "$(vela_credential_kwallet_pending "$tmp/absent-proc")" = unknown ]
+)
+
+# Provider families and installed providers, including oo7 as GNOME's.
+[ "$(vela_credential_family /usr/libexec/oo7-daemon)" = gnome ]
+[ "$(vela_credential_family '/usr/lib/oo7-daemon (deleted)')" = gnome ]
+[ "$(vela_credential_family /usr/bin/gnome-keyring-daemon)" = gnome ]
+[ "$(vela_credential_family /usr/bin/ksecretd)" = kwallet ]
+[ "$(vela_credential_family /usr/bin/keepassxc)" = other ]
+(
+    VELA_CREDENTIAL_TEST_ROOT="$tmp/roots/oo7-fedora"
+    vela_credential_installed gnome
+    refute vela_credential_installed kwallet
+    [ "$(vela_credential_gnome_provider)" = '/usr/libexec/oo7-daemon oo7-daemon.service' ]
+    VELA_CREDENTIAL_TEST_ROOT="$tmp/roots/oo7-arch"
+    [ "$(vela_credential_gnome_provider)" = '/usr/lib/oo7-daemon oo7-daemon.service' ]
+    VELA_CREDENTIAL_TEST_ROOT="$tmp/roots/both"
+    vela_credential_installed gnome
+    vela_credential_installed kwallet
+    [ "$(vela_credential_gnome_provider)" = '/usr/bin/gnome-keyring-daemon vela-gnome-keyring-compat.service' ]
+    VELA_CREDENTIAL_TEST_ROOT="$tmp/roots/none"
+    refute vela_credential_installed gnome
+    refute vela_credential_installed kwallet
+)
+
+# The explicit choice stops the other family's provider. The competitor is
+# a real process of this test (a sleep), so the signal itself is verified;
+# its executable name and the bus are mocked. Nothing on the host is touched.
+# logind as the claim sees it: this login (c2) and MOCK_OTHER_SESSION,
+# "TYPE STATE" of a second login c3 of the same user, if any.
+mkdir -p "$tmp/claimbin"
+cat > "$tmp/claimbin/loginctl" <<'MOCK'
+#!/bin/sh
+case "$*" in
+    show-user*) [ -n "${MOCK_OTHER_SESSION:-}" ] && echo 'c2 c3' || echo c2 ;;
+    'show-session c3 -p Type --value') echo "${MOCK_OTHER_SESSION%% *}" ;;
+    'show-session c3 -p State --value') echo "${MOCK_OTHER_SESSION#* }" ;;
+    'show-session c2 -p Type --value') echo wayland ;;
+    *) echo active ;;
+esac
+MOCK
+chmod 700 "$tmp/claimbin/loginctl"
+claim_case()
+(
+    # claim_case CHOSEN COMPETITOR_EXE GRAPHICAL_ACTIVE TOKEN [OTHER_SESSION]
+    chosen=$1
+    competitor_exe=$2
+    claim_graphical=$3
+    PATH="$tmp/claimbin:$PATH"
+    XDG_SESSION_ID=c2
+    MOCK_OTHER_SESSION=${5:-}
+    export MOCK_OTHER_SESSION
+    VELA_CREDENTIAL_SESSION_STATE="$tmp/claim/session"
+    VELA_CREDENTIAL_SESSION_TOKEN=$4
+    rm -rf "$tmp/claim"
+    mkdir -p "$tmp/claim"
+    printf '%s\n' claim-login > "$VELA_CREDENTIAL_SESSION_STATE"
+    claim_calls="$tmp/claim/systemctl"
+    : > "$claim_calls"
+    /bin/sleep 30 &
+    competitor=$!
+    printf '%s\n' "$competitor" > "$tmp/claim/pid"
+    alive()
+    {
+        state=$(cut -d' ' -f3 "/proc/$competitor/stat" 2>/dev/null) || return 1
+        [ -n "$state" ] && [ "$state" != Z ]
+    }
+    busctl()
+    {
+        case "$*" in
+            *NameHasOwner*) if alive; then echo 'b true'; else echo 'b false'; fi ;;
+            *) echo "u $competitor" ;;
+        esac
+    }
+    readlink()
+    {
+        [ "$1" = "/proc/$competitor/exe" ] || return 1
+        printf '%s\n' "$competitor_exe"
+    }
+    systemctl()
+    {
+        printf '%s\n' "$*" >> "$claim_calls"
+        case "$*" in
+            *'is-active graphical-session.target') [ "$claim_graphical" = 1 ] ;;
+            *'show -p LoadState --value oo7-daemon.service') echo not-found ;;
+            *'show -p LoadState --value '*) echo loaded ;;
+            *'is-active gnome-keyring-daemon.socket') return 0 ;;
+            *'is-active '*) return 1 ;;
+            *) return 0 ;;
+        esac
+    }
+    sleep() { /bin/sleep 0.01; }
+    vela_credential_claim "$chosen" 2> /dev/null
+    if alive; then
+        echo alive > "$tmp/claim/result"
+        kill "$competitor"
+    else
+        echo stopped > "$tmp/claim/result"
+    fi
+    wait "$competitor" 2> /dev/null || :
+)
+# KWallet chosen; GNOME Keyring started by PAM owns Secret Service.
+claim_case kwallet /usr/bin/gnome-keyring-daemon 0 claim-login
+[ "$(cat "$tmp/claim/result")" = stopped ]
+grep -qx -- '--user -q mask --runtime gnome-keyring-daemon.socket' "$tmp/claim/systemctl"
+grep -qx -- '--user -q mask --runtime gnome-keyring-daemon.service' "$tmp/claim/systemctl"
+grep -qx -- '--user --no-block stop gnome-keyring-daemon.socket' "$tmp/claim/systemctl"
+refute grep -q 'mask --runtime oo7-daemon.service' "$tmp/claim/systemctl"
+refute grep -q 'stop gnome-keyring-daemon.service' "$tmp/claim/systemctl"
+[ "$(cat "$tmp/claim/session.units")" = "masked gnome-keyring-daemon.socket
+restart gnome-keyring-daemon.socket
+masked gnome-keyring-daemon.service" ]
+# oo7 (Fedora) is GNOME's family too.
+claim_case kwallet /usr/libexec/oo7-daemon 0 claim-login
+[ "$(cat "$tmp/claim/result")" = stopped ]
+# GNOME chosen; PAM's ksecretd owns it. KWallet has no units to mask.
+claim_case gnome /usr/bin/ksecretd 0 claim-login
+[ "$(cat "$tmp/claim/result")" = stopped ]
+refute grep -q 'mask' "$tmp/claim/systemctl"
+[ ! -e "$tmp/claim/session.units" ]
+# The chosen family, or a provider Vela does not know, stays.
+claim_case kwallet /usr/bin/ksecretd 0 claim-login
+[ "$(cat "$tmp/claim/result")" = alive ]
+claim_case gnome /usr/libexec/oo7-daemon 0 claim-login
+[ "$(cat "$tmp/claim/result")" = alive ]
+claim_case kwallet /usr/bin/keepassxc 0 claim-login
+[ "$(cat "$tmp/claim/result")" = alive ]
+# Another desktop became active: its provider and units are left alone.
+claim_case kwallet /usr/bin/gnome-keyring-daemon 1 claim-login
+[ "$(cat "$tmp/claim/result")" = alive ]
+refute grep -q 'mask\|stop' "$tmp/claim/systemctl"
+# A desktop logind lists, even before its graphical-session.target, keeps
+# its provider; so does a login logind cannot be asked about.
+claim_case kwallet /usr/bin/gnome-keyring-daemon 0 claim-login 'wayland online'
+[ "$(cat "$tmp/claim/result")" = alive ]
+refute grep -q 'mask\|stop' "$tmp/claim/systemctl"
+claim_case kwallet /usr/bin/gnome-keyring-daemon 0 claim-login 'x11 active'
+[ "$(cat "$tmp/claim/result")" = alive ]
+# A text console, or a desktop already logging out, is no reason to wait.
+claim_case kwallet /usr/bin/gnome-keyring-daemon 0 claim-login 'tty active'
+[ "$(cat "$tmp/claim/result")" = stopped ]
+claim_case kwallet /usr/bin/gnome-keyring-daemon 0 claim-login 'wayland closing'
+[ "$(cat "$tmp/claim/result")" = stopped ]
+(
+    unset XDG_SESSION_ID
+    vela_credential_other_graphical
+)
+# A worker from an earlier login on the same display does nothing.
+claim_case kwallet /usr/bin/gnome-keyring-daemon 0 earlier-login
+[ "$(cat "$tmp/claim/result")" = alive ]
+[ ! -s "$tmp/claim/systemctl" ]
+
+# pam_kwallet_init runs only for a waiting pam_kwallet listener.
+(
+    PAM_KWALLET5_LOGIN="$tmp/pam.socket"
+    init_log="$tmp/kwallet-init"
+    : > "$init_log"
+    vela_credential_kwallet_pending() { printf '%s\n' "$init_pending"; }
+    timeout() { shift; printf '%s\n' "$*" >> "$init_log"; }
+    init_pending=none
+    vela_credential_kwallet_init 2> /dev/null
+    [ ! -s "$init_log" ]
+    init_pending=pending
+    VELA_CREDENTIAL_TEST_ROOT="$tmp/roots/none"
+    vela_credential_kwallet_init 2> /dev/null
+    [ ! -s "$init_log" ]
+    for init_path in usr/libexec/pam_kwallet_init usr/lib/pam_kwallet_init; do
+        mkdir -p "$tmp/init-root/${init_path%/*}"
+        : > "$tmp/init-root/$init_path"
+        chmod 700 "$tmp/init-root/$init_path"
+        VELA_CREDENTIAL_TEST_ROOT="$tmp/init-root"
+        : > "$init_log"
+        vela_credential_kwallet_init
+        [ "$(cat "$init_log")" = "$tmp/init-root/$init_path" ]
+        rm "$tmp/init-root/$init_path"
+    done
+    unset PAM_KWALLET5_LOGIN
+    : > "$init_log"
+    vela_credential_kwallet_init
+    [ ! -s "$init_log" ]
 )
 
 binary="$tmp/daemon"
@@ -432,6 +668,32 @@ fi
     )
 )
 
+# A waiting pam_kwallet receives the session's environment before Vela looks
+# for a provider: its ksecretd then registers with the unlocked wallet.
+(
+    PAM_KWALLET5_LOGIN="$tmp/pam.socket"
+    VELA_CREDENTIAL_TEST_ROOT="$tmp/init-root"
+    mkdir -p "$tmp/init-root/usr/libexec"
+    : > "$tmp/init-root/usr/libexec/pam_kwallet_init"
+    chmod 700 "$tmp/init-root/usr/libexec/pam_kwallet_init"
+    timeout()
+    {
+        shift
+        printf '%s\n' "$1" > "$tmp/init-called"
+        MOCK_PENDING=none
+        MOCK_OWNER=ksecretd
+    }
+    MOCK_OWNER=none
+    MOCK_NATIVE_OWNER=none
+    MOCK_PENDING=pending
+    MOCK_FAIL=0
+    : > "$calls"
+    vela_credential_ensure kwallet "$binary" kwallet.service
+    [ "$(cat "$status")" = ok ]
+    [ "$(cat "$tmp/init-called")" = "$tmp/init-root/usr/libexec/pam_kwallet_init" ]
+    [ ! -s "$calls" ]
+)
+
 # Run the actual session hook in an isolated user-manager fixture to verify
 # that the first start probes the owner once, restarts do not, and a competing
 # graphical session is left untouched. No real systemd or keyring is contacted.
@@ -562,6 +824,10 @@ exec /usr/bin/flock "$@"
 EOF
 chmod 700 "$mockbin/"*
 export PATH="$mockbin:$PATH"
+cp "$tmp/claimbin/loginctl" "$mockbin/loginctl"
+export XDG_SESSION_ID=c2
+# No provider installed: the hook's claim stays off unless a case asks.
+export VELA_CREDENTIAL_TEST_ROOT="$tmp/roots/none"
 export MOCK_BUS_CALLS="$tmp/bus-calls" MOCK_SYSTEMCTL_CALLS="$tmp/systemctl-calls"
 export MOCK_SETTINGS_CALLS="$tmp/settings-calls" MOCK_NOTIFICATION_CALLS="$tmp/notification-calls"
 : > "$MOCK_NOTIFICATION_CALLS"
@@ -814,5 +1080,44 @@ for action_kind in target status notification; do
     sh "$hook" stop
     unset MOCK_PROVIDER_WAIT_MARKER MOCK_PROVIDER_SIGNAL
 done
+
+# Only the saved choice claims Secret Service from the other family; the
+# provisional backend (both installed, no choice) leaves both running.
+export VELA_CREDENTIAL_TEST_ROOT="$tmp/roots/both" VELA_SECRET_BACKEND=kwallet
+for configured in 1 0; do
+    VELA_SECRET_CONFIGURED=$configured
+    export VELA_SECRET_CONFIGURED
+    : > "$MOCK_SYSTEMCTL_CALLS"
+    hook_start
+    sh "$hook" stop
+    if [ "$configured" = 1 ]; then
+        grep -q 'show -p LoadState --value gnome-keyring-daemon.socket' "$MOCK_SYSTEMCTL_CALLS"
+    else
+        refute grep -q 'LoadState' "$MOCK_SYSTEMCTL_CALLS"
+    fi
+done
+VELA_SECRET_CONFIGURED=1
+export VELA_SECRET_CONFIGURED VELA_CREDENTIAL_TEST_ROOT="$tmp/roots/none"
+
+# Logout undoes exactly what the worker recorded, and nothing malformed.
+hook_start
+units="$XDG_RUNTIME_DIR/vela-session-wayland-73.units"
+printf '%s\n' 'masked gnome-keyring-daemon.socket' 'restart gnome-keyring-daemon.socket' \
+    'masked oo7-daemon.service' 'started oo7-daemon.service' 'masked x;touch${IFS}owned' > "$units"
+: > "$MOCK_SYSTEMCTL_CALLS"
+sh "$hook" stop
+grep -qx -- '--user -q unmask --runtime gnome-keyring-daemon.socket' "$MOCK_SYSTEMCTL_CALLS"
+grep -qx -- '--user -q unmask --runtime oo7-daemon.service' "$MOCK_SYSTEMCTL_CALLS"
+grep -qx -- '--user --no-block start gnome-keyring-daemon.socket' "$MOCK_SYSTEMCTL_CALLS"
+grep -qx -- '--user --no-block stop oo7-daemon.service' "$MOCK_SYSTEMCTL_CALLS"
+refute grep -q 'touch' "$MOCK_SYSTEMCTL_CALLS"
+[ ! -e "$units" ]
+# Masks left by a session whose stop never ran are undone at the next login.
+printf '%s\n' 'masked gnome-keyring-daemon.service' > "$units"
+: > "$MOCK_SYSTEMCTL_CALLS"
+hook_start
+grep -qx -- '--user -q unmask --runtime gnome-keyring-daemon.service' "$MOCK_SYSTEMCTL_CALLS"
+[ ! -e "$units" ]
+sh "$hook" stop
 
 echo "credential selection, prompt/retry/logout safety, owner validation and restart lifecycle OK"

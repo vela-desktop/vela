@@ -2,8 +2,11 @@
 # SPDX-FileCopyrightText: 2026 Vela contributors
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# TEMPORARY until Vela Secrets. Source from vela-session-env on FIRST_START only.
-# Never read credentials or terminate a daemon owned by PAM or another desktop.
+# TEMPORARY until Vela Secrets. Sourced by vela-session (provider detection,
+# before select-backend) and by vela-session-env (on FIRST_START only).
+# Never read credentials. A daemon of the other provider family is stopped
+# only for an explicit choice, and only while no other graphical session is
+# active: another desktop's provider is never touched.
 
 vela_credential_session_current()
 {
@@ -66,11 +69,10 @@ vela_credential_notify_issue()
     fi
 }
 
-vela_credential_owner()
+# Prints the PID owning a bus name, "none" or "unknown".
+vela_credential_owner_pid()
 {
     # Do not autoactivate either service while identifying the current owner.
-    # KWallet's native API (kwalletd6) and Secret Service (ksecretd) are
-    # separate in recent KDE versions; both names must be distinguishable.
     bus_name=${1:-org.freedesktop.secrets}
     # Asking the bus daemon for the PID does NOT activate the secrets service.
     if ! command -v busctl >/dev/null 2>&1; then
@@ -104,16 +106,35 @@ vela_credential_owner()
     case "$2" in
         ''|*[!0-9]*) printf '%s\n' unknown; return ;;
     esac
-    executable=$(readlink "/proc/$2/exe" 2>/dev/null) || {
-        printf '%s\n' unknown
-        return
-    }
-    case "$executable" in
+    printf '%s\n' "$2"
+}
+
+# The provider family of an executable path: gnome (GNOME Keyring or oo7,
+# both GNOME's Secret Service), kwallet, or other.
+vela_credential_family()
+{
+    case "$1" in
         */gnome-keyring-daemon|*/gnome-keyring-daemon\ \(deleted\)) printf '%s\n' gnome ;;
+        */oo7-daemon|*/oo7-daemon\ \(deleted\)) printf '%s\n' gnome ;;
         */kwalletd6|*/kwalletd6\ \(deleted\)|*/ksecretd|*/ksecretd\ \(deleted\))
             printf '%s\n' kwallet ;;
         *) printf '%s\n' other ;;
     esac
+}
+
+vela_credential_owner()
+{
+    # KWallet's native API (kwalletd6) and Secret Service (ksecretd) are
+    # separate in recent KDE versions; both names must be distinguishable.
+    pid=$(vela_credential_owner_pid "${1:-org.freedesktop.secrets}")
+    case "$pid" in
+        none|unknown) printf '%s\n' "$pid"; return ;;
+    esac
+    executable=$(readlink "/proc/$pid/exe" 2>/dev/null) || {
+        printf '%s\n' unknown
+        return
+    }
+    vela_credential_family "$executable"
 }
 
 vela_credential_kwallet_pending()
@@ -191,6 +212,178 @@ vela_credential_kwallet_pending()
     printf '%s\n' none
 )
 
+# Whether a provider family's Secret Service daemon is installed. GNOME's
+# family is GNOME Keyring or oo7 (Fedora 45's default). The test root is only
+# for the regression tests.
+vela_credential_installed()
+{
+    root=${VELA_CREDENTIAL_TEST_ROOT:-}
+    case "$1" in
+        kwallet) [ -x "$root/usr/bin/ksecretd" ] ;;
+        gnome)
+            [ -x "$root/usr/bin/gnome-keyring-daemon" ] ||
+                [ -x "$root/usr/libexec/oo7-daemon" ] ||
+                [ -x "$root/usr/lib/oo7-daemon" ] ;;
+        *) return 1 ;;
+    esac
+}
+
+# The GNOME provider Vela starts when none is running: "binary unit".
+# GNOME Keyring through Vela's own unit, else oo7 through its packaged unit.
+vela_credential_gnome_provider()
+{
+    root=${VELA_CREDENTIAL_TEST_ROOT:-}
+    for binary in /usr/libexec/oo7-daemon /usr/lib/oo7-daemon; do
+        if [ ! -x "$root/usr/bin/gnome-keyring-daemon" ] && [ -x "$root$binary" ]; then
+            printf '%s %s\n' "$binary" oo7-daemon.service
+            return
+        fi
+    done
+    printf '%s %s\n' /usr/bin/gnome-keyring-daemon vela-gnome-keyring-compat.service
+}
+
+# Appends "action unit" to the session's record, which vela-session-env's
+# stop undoes: masked (unmask), started (stop), restart (start again).
+vela_credential_record()
+{
+    [ -n "${VELA_CREDENTIAL_SESSION_STATE:-}" ] || return 0
+    printf '%s %s\n' "$1" "$2" >> "$VELA_CREDENTIAL_SESSION_STATE.units"
+}
+
+vela_credential_mask()
+{
+    systemctl --user -q mask --runtime "$1" || return 1
+    vela_credential_record masked "$1"
+}
+
+vela_credential_stop_unit()
+{
+    systemctl --user --no-block stop "$1" || return 1
+    # A listening socket only waits for clients; it comes back at logout.
+    # A stopped daemon is started again on demand by the next session.
+    case "$1" in
+        *.socket) vela_credential_record restart "$1" ;;
+    esac
+}
+
+vela_credential_signal()
+{
+    kill -TERM "$1" 2>/dev/null || return 1
+    echo "vela-session-env: stopped the $2 Secret Service (pid $1), $3 was chosen" >&2
+}
+
+# Systemd units that start the other family's Secret Service. KWallet's
+# ksecretd is started by PAM or D-Bus activation, never by a unit.
+vela_credential_competitor_units()
+{
+    case "$1" in
+        kwallet) printf '%s\n' gnome-keyring-daemon.socket gnome-keyring-daemon.service oo7-daemon.service ;;
+    esac
+}
+
+# Whether logind lists another graphical login of this user besides this
+# one. A desktop still starting, or stuck before graphical-session.target,
+# counts too. When this login or the answer is unknown, assume there is one.
+vela_credential_other_graphical()
+{
+    [ -n "${XDG_SESSION_ID:-}" ] || return 0
+    sessions=$(timeout 5 loginctl show-user "$(id -u)" -p Sessions --value 2>/dev/null) || return 0
+    for session in $sessions; do
+        [ "$session" != "$XDG_SESSION_ID" ] || continue
+        type=$(timeout 5 loginctl show-session "$session" -p Type --value 2>/dev/null) || return 0
+        case "$type" in
+            wayland|x11|mir) ;;
+            *) continue ;;
+        esac
+        state=$(timeout 5 loginctl show-session "$session" -p State --value 2>/dev/null) || return 0
+        [ "$state" = closing ] || return 0
+    done
+    return 1
+}
+
+# An explicit choice with Vela as the only graphical session: keep the other
+# family's units from starting for this session, and stop its daemon if PAM,
+# a unit or D-Bus activation already gave it Secret Service. Without this,
+# PAM modules of an installed desktop (Plasma Login also loads
+# pam_gnome_keyring) leave apps on a provider the user did not choose.
+vela_credential_claim()
+(
+    backend=$1
+    # Only a session that can undo the masks at logout.
+    [ -n "${VELA_CREDENTIAL_SESSION_STATE:-}" ] || exit 0
+    vela_credential_session_current || exit 0
+    # Vela activates graphical-session.target after this check: an active
+    # target belongs to another desktop that started meanwhile. logind also
+    # sees a desktop that has not reached the target (yet).
+    if systemctl --user -q is-active graphical-session.target || vela_credential_other_graphical; then
+        echo "vela-session-env: another graphical session is active, leaving its password manager" >&2
+        exit 0
+    fi
+    stopped=0
+    for unit in $(vela_credential_competitor_units "$backend"); do
+        load=$(systemctl --user show -p LoadState --value "$unit" 2>/dev/null) || continue
+        [ "$load" = loaded ] || continue
+        vela_credential_action vela_credential_mask "$unit" || continue
+        if systemctl --user -q is-active "$unit"; then
+            vela_credential_action vela_credential_stop_unit "$unit" && stopped=1
+        fi
+    done
+    user_id=$(id -u) || exit 0
+    # Units stop asynchronously: give them a second before signalling.
+    signal_at=1
+    [ "$stopped" -eq 1 ] && signal_at=6
+    attempt=1
+    while [ "$attempt" -le 20 ]; do
+        vela_credential_session_current || exit 0
+        pid=$(vela_credential_owner_pid)
+        case "$pid" in none|unknown) exit 0 ;; esac
+        executable=$(readlink "/proc/$pid/exe" 2>/dev/null) || exit 0
+        family=$(vela_credential_family "$executable")
+        # The chosen family, or a provider Vela does not know: leave it.
+        case "$family" in gnome|kwallet) ;; *) exit 0 ;; esac
+        [ "$family" != "$backend" ] || exit 0
+        if [ "$attempt" -eq "$signal_at" ]; then
+            effective_uid=
+            while read -r key _real effective _rest; do
+                [ "$key" = Uid: ] && { effective_uid=$effective; break; }
+            done < "/proc/$pid/status" 2>/dev/null
+            # Only this user's own daemon, still the bus owner just checked.
+            [ "$effective_uid" = "$user_id" ] || exit 0
+            vela_credential_action vela_credential_signal "$pid" "$family" "$backend" || exit 0
+        fi
+        sleep 0.2
+        attempt=$((attempt + 1))
+    done
+    echo "vela-session-env: the $family Secret Service did not exit" >&2
+)
+
+# pam_kwallet hands the login password to a ksecretd that waits for the
+# session's environment; Plasma sends it with pam_kwallet_init. Without it
+# that ksecretd never registers and the wallet is not unlocked at login.
+vela_credential_kwallet_init()
+{
+    [ -n "${PAM_KWALLET5_LOGIN:-}" ] || return 0
+    [ "$(vela_credential_kwallet_pending)" = pending ] || return 0
+    root=${VELA_CREDENTIAL_TEST_ROOT:-}
+    for init in "$root"/usr/libexec/pam_kwallet_init "$root"/usr/lib/pam_kwallet_init \
+        "$root"/usr/lib/*/libexec/pam_kwallet_init; do
+        [ -x "$init" ] || continue
+        vela_credential_session_current || return 0
+        timeout 10 "$init" < /dev/null > /dev/null 2>&1 ||
+            echo "vela-session-env: $init failed" >&2
+        return 0
+    done
+    echo "vela-session-env: pam_kwallet is waiting, but pam_kwallet_init is not installed" >&2
+}
+
+vela_credential_start_unit()
+{
+    systemctl --user --no-block start "$1" || return 1
+    # oo7's unit is the distribution's: only this record lets logout tell
+    # it apart from one PAM or the distribution started.
+    vela_credential_record started "$1"
+}
+
 vela_credential_mark()
 {
     vela_credential_action vela_credential_write_status "$@"
@@ -263,6 +456,7 @@ vela_credential_ensure()
     esac
 
     if [ "$backend" = kwallet ]; then
+        vela_credential_kwallet_init
         # PAM can be waiting for its hash/environment without owning any bus
         # name yet (notably KWallet 6.14). Never race it with a fresh provider.
         attempt=0
@@ -305,7 +499,7 @@ vela_credential_ensure()
         exit 1
     fi
     vela_credential_session_current || exit 0
-    if ! vela_credential_action systemctl --user --no-block start "$unit"; then
+    if ! vela_credential_action vela_credential_start_unit "$unit"; then
         vela_credential_mark failed "cannot start $unit"
         exit 1
     fi

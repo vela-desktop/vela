@@ -149,6 +149,9 @@ class Preferences : public QObject {
     Q_PROPERTY(QString secretBackend READ secretBackend WRITE setSecretBackend NOTIFY secretBackendChanged)
     Q_PROPERTY(bool secretBackendConfigured READ secretBackendConfigured NOTIFY secretBackendChanged)
     Q_PROPERTY(bool secretBackendInstalled READ secretBackendInstalled NOTIFY secretBackendChanged)
+    // No saved choice while both KWallet and GNOME's provider are installed:
+    // the session's backend is provisional until the user chooses.
+    Q_PROPERTY(bool secretBackendChoiceNeeded READ secretBackendChoiceNeeded NOTIFY secretBackendChanged)
     Q_PROPERTY(QString credentialStatus READ credentialStatus NOTIFY secretBackendChanged)
     Q_PROPERTY(QString activeSecretBackend READ activeSecretBackend CONSTANT)
     // theme= in vela.conf: a theme's file name without .conf (themes/,
@@ -375,6 +378,7 @@ public:
     QString secretBackend() const { return m_secretBackend; }
     bool secretBackendConfigured() const { return m_secretBackendConfigured; }
     bool secretBackendInstalled() const;
+    bool secretBackendChoiceNeeded() const;
     // Check both choices separately before presenting first-login options.
     Q_INVOKABLE bool isSecretBackendInstalled(const QString& backend) const;
     QString credentialStatus() const;
