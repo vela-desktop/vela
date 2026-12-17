@@ -5346,28 +5346,28 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
     </message>
     <message>
         <source>Reset</source>
-        <translation type="unfinished"></translation>
+        <translation>Restablecer</translation>
     </message>
     <message>
         <source>Every app uses the default output and input again</source>
-        <translation type="unfinished"></translation>
+        <translation>Todas las aplicaciones vuelven a usar la salida y la entrada predeterminadas</translation>
     </message>
 </context>
 <context>
     <name>WhatsNew</name>
     <message>
         <source>What&apos;s new</source>
-        <translation type="unfinished"></translation>
+        <translation>Novedades</translation>
     </message>
     <message>
         <source>Vela %1</source>
-        <translation type="unfinished"></translation>
+        <translation>Vela %1</translation>
     </message>
     <message numerus="yes">
         <source>and %n more</source>
-        <translation type="unfinished">
-            <numerusform></numerusform>
-            <numerusform></numerusform>
+        <translation>
+            <numerusform>y %n más</numerusform>
+            <numerusform>y %n más</numerusform>
         </translation>
     </message>
 </context>
@@ -5375,7 +5375,7 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
     <name>vela::bluetooth::Bluetooth</name>
     <message>
         <source>Bluetooth is busy. Try again in a moment.</source>
-        <translation type="unfinished"></translation>
+        <translation>El Bluetooth está ocupado. Inténtalo de nuevo en un momento.</translation>
     </message>
     <message>
         <source>Wait for %1 to finish pairing.</source>
@@ -5383,122 +5383,122 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
     </message>
     <message>
         <source>Bluetooth can&apos;t be changed while the screen is locked or another session is in use.</source>
-        <translation type="unfinished"></translation>
+        <translation>No se puede cambiar el Bluetooth mientras la pantalla está bloqueada o hay otra sesión en uso.</translation>
     </message>
     <message>
         <source>This app isn&apos;t allowed to change Bluetooth.</source>
-        <translation type="unfinished"></translation>
+        <translation>Esta aplicación no tiene permiso para cambiar el Bluetooth.</translation>
     </message>
     <message>
         <source>There&apos;s no Bluetooth adapter.</source>
-        <translation type="unfinished"></translation>
+        <translation>No hay ningún adaptador Bluetooth.</translation>
     </message>
     <message>
         <source>The device isn&apos;t there anymore.</source>
-        <translation type="unfinished"></translation>
+        <translation>El dispositivo ya no está ahí.</translation>
     </message>
     <message>
         <source>That code isn&apos;t valid.</source>
-        <translation type="unfinished"></translation>
+        <translation>Ese código no es válido.</translation>
     </message>
     <message>
         <source>That name can&apos;t be used. Use up to 248 characters, without control characters.</source>
-        <translation type="unfinished"></translation>
+        <translation>Ese nombre no se puede usar. Utiliza hasta 248 caracteres, sin caracteres de control.</translation>
     </message>
     <message>
         <source>Bluetooth isn&apos;t responding.</source>
-        <translation type="unfinished"></translation>
+        <translation>El Bluetooth no responde.</translation>
     </message>
 </context>
 <context>
     <name>vela::updates::Updates</name>
     <message>
         <source>Another update is already running.</source>
-        <translation type="unfinished"></translation>
+        <translation>Ya se está ejecutando otra actualización.</translation>
     </message>
     <message>
         <source>Vela can&apos;t update itself on this system.</source>
-        <translation type="unfinished"></translation>
+        <translation>Vela no puede actualizarse a sí mismo en este sistema.</translation>
     </message>
     <message>
         <source>A program needed to update Vela isn&apos;t installed.</source>
-        <translation type="unfinished"></translation>
+        <translation>No está instalado un programa necesario para actualizar Vela.</translation>
     </message>
     <message>
         <source>Couldn&apos;t connect. Check your internet connection.</source>
-        <translation type="unfinished"></translation>
+        <translation>No se pudo conectar. Comprueba tu conexión a internet.</translation>
     </message>
     <message>
         <source>GitHub is limiting requests. Try again later.</source>
-        <translation type="unfinished"></translation>
+        <translation>GitHub está limitando las solicitudes. Inténtalo de nuevo más tarde.</translation>
     </message>
     <message>
         <source>No Beta release has been published yet.</source>
-        <translation type="unfinished"></translation>
+        <translation>Todavía no se ha publicado ninguna versión beta.</translation>
     </message>
     <message>
         <source>The update wasn&apos;t found.</source>
-        <translation type="unfinished"></translation>
+        <translation>No se encontró la actualización.</translation>
     </message>
     <message>
         <source>The installed version is newer than the update.</source>
-        <translation type="unfinished"></translation>
+        <translation>La versión instalada es más reciente que la actualización.</translation>
     </message>
     <message>
         <source>The update couldn&apos;t be verified, so it wasn&apos;t installed.</source>
-        <translation type="unfinished"></translation>
+        <translation>No se pudo verificar la actualización, por lo que no se instaló.</translation>
     </message>
     <message>
         <source>Building the update failed.</source>
-        <translation type="unfinished"></translation>
+        <translation>Error al compilar la actualización.</translation>
     </message>
     <message>
         <source>The package manager didn&apos;t install the update.</source>
-        <translation type="unfinished"></translation>
+        <translation>El gestor de paquetes no instaló la actualización.</translation>
     </message>
     <message>
         <source>The update was interrupted.</source>
-        <translation type="unfinished"></translation>
+        <translation>La actualización se interrumpió.</translation>
     </message>
     <message>
         <source>The terminal didn&apos;t start the update.</source>
-        <translation type="unfinished"></translation>
+        <translation>El terminal no inició la actualización.</translation>
     </message>
     <message>
         <source>Something went wrong.</source>
-        <translation type="unfinished"></translation>
+        <translation>Algo salió mal.</translation>
     </message>
     <message>
         <source>An update or a check is already running.</source>
-        <translation type="unfinished"></translation>
+        <translation>Ya se está ejecutando una actualización o una comprobación.</translation>
     </message>
     <message>
         <source>Vela can&apos;t update to that: %1</source>
-        <translation type="unfinished"></translation>
+        <translation>Vela no puede actualizarse a eso: %1</translation>
     </message>
     <message>
         <source>Couldn&apos;t open a terminal to run the update.</source>
-        <translation type="unfinished"></translation>
+        <translation>No se pudo abrir un terminal para ejecutar la actualización.</translation>
     </message>
     <message>
         <source>This app isn&apos;t allowed to update Vela.</source>
-        <translation type="unfinished"></translation>
+        <translation>Esta aplicación no tiene permiso para actualizar Vela.</translation>
     </message>
     <message>
         <source>Couldn&apos;t start vela-update.</source>
-        <translation type="unfinished"></translation>
+        <translation>No se pudo iniciar vela-update.</translation>
     </message>
     <message>
         <source>The update service isn&apos;t responding.</source>
-        <translation type="unfinished"></translation>
+        <translation>El servicio de actualización no responde.</translation>
     </message>
     <message>
         <source>This automatic update check frequency isn&apos;t supported.</source>
-        <translation type="unfinished"></translation>
+        <translation>Esta frecuencia de comprobación de actualizaciones automáticas no es compatible.</translation>
     </message>
     <message>
         <source>Couldn&apos;t save the automatic update check frequency.</source>
-        <translation type="unfinished"></translation>
+        <translation>No se pudo guardar la frecuencia de comprobación de actualizaciones automáticas.</translation>
     </message>
 </context>
 </TS>
