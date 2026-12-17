@@ -18,6 +18,7 @@
 #include <QIcon>
 #include <QImage>
 #include <QSaveFile>
+#include <QScopeGuard>
 #include <QSettings>
 #include <QSignalSpy>
 #include <QTemporaryDir>
@@ -254,6 +255,57 @@ private slots:
         QVERIFY(!saved);
         QCOMPARE(config.taskbarTrayShown(), QStringList());
         QCOMPARE(taskbar.count(), 0);
+    }
+
+    // The quick settings' Dark mode tile: both modes saved at once, as
+    // Settings' "Choose your mode" (Preferences::setShellTheme and
+    // setAppTheme), and the desktop's appearance helpers told as its app
+    // mode does (the portal's color scheme, KDE's color scheme).
+    void savesBothThemesAtOnce()
+    {
+        const QByteArray originalPath = qgetenv("PATH");
+        const auto restore = qScopeGuard([&] {
+            qputenv("PATH", originalPath);
+            qunsetenv("VELA_TEST_MODE_PROBE");
+        });
+        const QString bin = home().filePath(QStringLiteral("theme-bin"));
+        const QString probe = home().filePath(QStringLiteral("theme-probe"));
+        QVERIFY(QFile::remove(probe) || !QFileInfo::exists(probe));
+        for (const QString& helper : { QStringLiteral("gsettings"), QStringLiteral("plasma-apply-colorscheme") }) {
+            const QString relative = QStringLiteral("theme-bin/") + helper;
+            QVERIFY(writeFile(relative, "#!/bin/sh\nprintf '%s\\n' \"$*\" >> \"$VELA_TEST_MODE_PROBE\"\n"));
+            QVERIFY(QFile::setPermissions(home().filePath(relative),
+                QFileDevice::ReadOwner | QFileDevice::WriteOwner | QFileDevice::ExeOwner));
+        }
+        qputenv("PATH", bin.toUtf8());
+        qputenv("VELA_TEST_MODE_PROBE", probe.toUtf8());
+
+        Config config;
+        QSignalSpy theme(&config, &Config::themeChanged);
+        QVERIFY(config.setThemes(QStringLiteral("light")));
+        QCOMPARE(theme.count(), 1); // without waiting for the file watcher
+        QCOMPARE(config.shellTheme(), QStringLiteral("light"));
+        QCOMPARE(config.appTheme(), QStringLiteral("light"));
+        QSettings settings(confPath(), QSettings::IniFormat);
+        QCOMPARE(settings.value(QStringLiteral("appearance/shellTheme")).toString(), QStringLiteral("light"));
+        QCOMPARE(settings.value(QStringLiteral("appearance/appTheme")).toString(), QStringLiteral("light"));
+        // The same mode again: nothing to write or tell.
+        QVERIFY(config.setThemes(QStringLiteral("light")));
+        QCOMPARE(theme.count(), 1);
+        // Anything else is refused, without writing.
+        QVERIFY(!config.setThemes(QStringLiteral("solarized")));
+        QCOMPARE(theme.count(), 1);
+        // Dark, and the desktop's helpers told, as Settings' choice does.
+        QVERIFY(config.setThemes(QStringLiteral("dark")));
+        QCOMPARE(theme.count(), 2);
+        const auto calls = [&] {
+            QFile file(probe);
+            return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(calls().contains("set org.gnome.desktop.interface color-scheme prefer-light"), 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(calls().contains("BreezeLight"), 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(calls().contains("set org.gnome.desktop.interface color-scheme prefer-dark"), 5000);
+        QTRY_VERIFY_WITH_TIMEOUT(calls().contains("BreezeDark"), 5000);
     }
 
     void readsTheTaskbarPosition()

@@ -85,7 +85,8 @@ changes as the desktop evolves. For the complete key reference see
   pins you reorder by dragging; Lock, Hibernate and folder shortcuts beside Power; every
   part reachable from the keyboard. Also a Super+X power-user menu.
 - **Quick settings** (Super+A): Wi-Fi network picker, Bluetooth, airplane mode, power
-  mode, Night light, accessibility, brightness, volume and battery, and a sound page
+  mode (energy saver, balanced or best performance), Night light, dark mode,
+  accessibility, brightness, volume and battery, and a sound page
   (Super+Ctrl+V) to pick the output, see Bluetooth headsets' charge, and set each app's
   volume and output.
 - **Media, volume and microphone keys** that work whatever has the focus, with an

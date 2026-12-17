@@ -986,8 +986,20 @@
         <translation>Risparmio energia</translation>
     </message>
     <message>
+        <source>Balanced</source>
+        <translation>Bilanciato</translation>
+    </message>
+    <message>
+        <source>Best performance</source>
+        <translation>Migliori prestazioni</translation>
+    </message>
+    <message>
         <source>Night light</source>
         <translation>Luce notturna</translation>
+    </message>
+    <message>
+        <source>Dark mode</source>
+        <translation>Modalità scura</translation>
     </message>
     <message>
         <source>Accessibility</source>
@@ -1060,6 +1072,14 @@
     <message>
         <source>More display settings</source>
         <translation>Altre impostazioni dello schermo</translation>
+    </message>
+    <message>
+        <source>Power mode</source>
+        <translation>Modalità di risparmio energia</translation>
+    </message>
+    <message>
+        <source>More power settings</source>
+        <translation>Altre impostazioni di risparmio energia</translation>
     </message>
     <message>
         <source>Settings</source>
