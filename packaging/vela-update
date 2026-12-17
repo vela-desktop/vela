@@ -375,7 +375,7 @@ installPackage() {
         return
     fi
     set -- --commit "$latestFull" --kind "$install_kind" \
-        --sha256 "${verified%:*}" --size "${verified#*:}" "$cached" --install "$@"
+        --sha256 "${verified%:*}" --size "${verified#*:}" "${cached##*/}" --install "$@"
     # A checkout is trusted at bootstrap, but a writable Python pathname
     # must never be reopened by root. Pin the exact source passed to -c.
     case "$verifier" in
@@ -384,13 +384,13 @@ installPackage() {
         *)
             code=$(cat "$verifier") || return 1
             checksum=$(printf '%s\n' "$code" | /usr/bin/sha256sum) || return 1
-            if [ "${checksum%% *}" != "a114104a726fe378ecf682c10979b010219df6cc7b551fe6cbcfcbf27e771a60" ]; then
+            if [ "${checksum%% *}" != "87b49f129155724eaa9b8b26bffd30552d34258290fa132b8cc56edeb40733fa" ]; then
                 echo "vela-update: bootstrap verifier does not match this updater" >&2
                 return 1
             fi
             set -- -c "$code" "$@" ;;
     esac
-    sudo /usr/bin/python3 -I -S "$@"
+    (cd "$PACKAGES" && sudo /usr/bin/python3 -I -S "$@")
 }
 # The newest Arch package of vela-git itself in directory $1, for revision $2
 # when given: never its -debug split package (makepkg.conf's "debug" option)

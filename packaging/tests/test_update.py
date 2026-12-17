@@ -340,6 +340,8 @@ elif name == "sudo":
         import hashlib
         assert args[:4] == ["/usr/bin/python3", "-I", "-S", "-c"]
         cache = pathlib.Path(args[args.index("--install") - 1])
+        assert cache.parts == (cache.name,) and pathlib.Path.cwd().name == "packages"
+        cache = cache.absolute()
         data = cache.read_bytes()
         assert int(args[args.index("--size") + 1]) == len(data)
         assert args[args.index("--sha256") + 1] == hashlib.sha256(data).hexdigest()

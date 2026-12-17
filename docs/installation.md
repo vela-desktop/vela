@@ -309,7 +309,7 @@ For official downloads the updater checks signed provenance before caching
 a package. After authorization, a helper reads the cache with the invoking
 user's permissions, leaving standard input available for package manager
 prompts. The installer copies the input to a new
-private directory under `/var/tmp`, checks its length and SHA-256 against the
+private directory under `/var/cache`, checks its length and SHA-256 against the
 first verification and repeats the Cosign check on that copy. The native
 package manager installs the same file. Allow disk space for one extra copy
 and network access to the attestation service during installation. A failure

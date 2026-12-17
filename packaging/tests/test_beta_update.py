@@ -118,6 +118,8 @@ elif name == "sudo":
     if "TEST_CONFIRM" in os.environ:
         assert sys.stdin.read() == os.environ["TEST_CONFIRM"]
     cache = pathlib.Path(args[args.index("--install") - 1])
+    assert cache.parts == (cache.name,) and pathlib.Path.cwd().name == "packages"
+    cache = cache.absolute()
     data = cache.read_bytes()
     assert int(args[args.index("--size") + 1]) == len(data)
     assert args[args.index("--sha256") + 1] == hashlib.sha256(data).hexdigest()

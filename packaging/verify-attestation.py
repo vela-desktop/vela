@@ -11,7 +11,7 @@ from __future__ import annotations
 
 import argparse
 import base64
-from contextlib import contextmanager
+from contextlib import chdir, contextmanager
 import hashlib
 import json
 import os
@@ -26,6 +26,7 @@ from urllib.parse import urlsplit
 
 ISSUER = "https://token.actions.githubusercontent.com"
 COSIGN_PATHS = (Path("/usr/bin/cosign"), Path("/usr/local/bin/cosign"))
+STAGING_ROOT = Path("/var/cache")
 
 
 def root_controlled(path: Path) -> bool:
@@ -214,7 +215,7 @@ def verify_snapshot(package: Path, digest: str, repository: str, commit: str,
     errors = []
     for candidate in bundle_candidates(repository, digest):
         try:
-            with tempfile.TemporaryDirectory(prefix="vela-attestation-") as temp:
+            with tempfile.TemporaryDirectory(prefix="vela-attestation-", dir=package.parent) as temp:
                 bundle = Path(temp) / "bundle.json"
                 if isinstance(candidate, dict):
                     evidence = candidate
@@ -270,7 +271,11 @@ def cached_package(path: Path, uid: int, gid: int):
                 os.setgroups([])
                 os.setgid(gid)
                 os.setuid(uid)
-            fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_NOCTTY)
+            # Select a single entry from the inherited cache directory. Never
+            # follow a caller-supplied path or a link substituted before open.
+            with os.scandir(".") as entries:
+                name = next(entry.name for entry in entries if entry.name == path.name)
+            fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_NOCTTY)
             with os.fdopen(fd, "rb") as source, os.fdopen(write_fd, "wb") as stream:
                 if not stat.S_ISREG(os.fstat(fd).st_mode):
                     os._exit(1)
@@ -289,18 +294,18 @@ def cached_package(path: Path, uid: int, gid: int):
         raise ValueError("cannot read the cached package as the invoking user")
 
 
-def install_snapshot(path: Path, command: list[str], expected: str, size: int, commit: str,
+def install_snapshot(path: Path, requested: list[str], expected: str, size: int, commit: str,
                      kind: str, release_tag: str | None, uid: int, gid: int) -> None:
-    suffix = INSTALLERS.get(tuple(command))
-    if not suffix or size < 0 or not re.fullmatch(r"[a-f0-9]{64}", expected):
+    # Execute only a fixed argument vector from the table, never CLI strings.
+    command = next((argv for argv in INSTALLERS if argv == tuple(requested)), None)
+    if (command is None or path.parts != (path.name,) or path.name == ".."
+            or size < 0 or not re.fullmatch(r"[a-f0-9]{64}", expected)):
         raise ValueError("invalid installation request")
     if not re.fullmatch(r"[a-f0-9]{40}", commit) or (release_tag and kind != "release"):
         raise ValueError("invalid installation revision")
-    # /var/tmp is on disk even on systems with a small tmpfs at /tmp.
-    # No user-controlled directory component or pre-existing writable fd
-    # can refer to this new inode. Keep the directory until the manager exits.
-    with tempfile.TemporaryDirectory(prefix="vela-install-", dir="/var/tmp") as temp:
-        package = Path(temp) / ("package" + suffix)
+    # Keep both the package and its evidence on disk under a trusted parent.
+    with tempfile.TemporaryDirectory(prefix="vela-install-", dir=STAGING_ROOT) as temp:
+        package = Path(temp) / ("package" + INSTALLERS[command])
         digest = hashlib.sha256()
         with cached_package(path, uid, gid) as source, package.open("xb") as target:
             # Cap privileged writes even if the input grows during authorization.
@@ -312,8 +317,9 @@ def install_snapshot(path: Path, command: list[str], expected: str, size: int, c
                 target.write(chunk)
         if size or digest.hexdigest() != expected:
             raise ValueError("package differs from the verified download")
-        verify_snapshot(package, expected, "vela-desktop/vela", commit, kind, release_tag)
-        subprocess.run([*command, str(package)], check=True)
+        with chdir("/"):
+            verify_snapshot(package, expected, "vela-desktop/vela", commit, kind, release_tag)
+            subprocess.run([*command, str(package)], check=True)
 
 
 def main() -> int:
@@ -333,21 +339,19 @@ def main() -> int:
     parser.add_argument("--sha256")
     parser.add_argument("--size", type=int)
     parser.add_argument("--install", nargs=argparse.REMAINDER)
-    parser.add_argument("package", type=Path, nargs="?", help="local file to verify or absolute cache path to install")
+    parser.add_argument("package", type=Path, nargs="?", help="local file to verify or cache filename to install")
     args = parser.parse_args()
     try:
         if args.install is not None:
-            if (os.geteuid() != 0 or not args.package or not args.package.is_absolute()
+            if (os.geteuid() != 0 or not args.package or not root_controlled(STAGING_ROOT)
                     or args.repository or not args.sha256 or args.size is None):
                 raise ValueError("invalid privileged installation request")
             # Ignore the invoking user's tool search path, curl config, Cosign
             # trust settings and temporary directories, even with sudo -E.
             uid = int(os.environ.get("SUDO_UID", os.getuid()))
             gid = int(os.environ.get("SUDO_GID", os.getgid()))
-            os.chdir("/")
             os.environ.clear()
             os.environ.update(PATH="/usr/sbin:/usr/bin:/sbin:/bin", HOME="/root", LANG="C.UTF-8")
-            tempfile.tempdir = "/var/tmp"
             install_snapshot(args.package, args.install, args.sha256, args.size,
                              args.commit, args.kind, args.release_tag, uid, gid)
         else:
