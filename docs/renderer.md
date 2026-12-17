@@ -1386,6 +1386,19 @@ new window", "Open file location" (shortcuts), "Pin to Quick access" and
 Refresh, Undo, Paste, Paste shortcut, New, Open in Terminal, the entries apps
 add, and Properties.
 
+In Vela 0.3.0, **Copy as path** (Ctrl+Shift+C) in Files and on the desktop
+formats the selection for pasting after a command in a POSIX shell. The old
+format used double quotes, which still allow variable and command expansion,
+and newlines between paths, which can start separate commands. The
+[shared helper](../common/shellquote.h) now single-quotes each path, escapes
+embedded apostrophes and separates arguments with spaces. The desktop skips
+the virtual Trash icon.
+
+The `files-copies` test passed the clipboard text through `/bin/sh` and
+recovered each original path as one argument, including a path with a newline.
+The `shell-desktop-clipboard` test confirmed that filtering out Trash preserves
+selection order and duplicate paths.
+
 ### 14.10 Task View and notifications
 
 With virtual desktops (milestone 3, done: `shell/qml/TaskView.qml`,

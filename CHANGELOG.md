@@ -14,6 +14,15 @@ under "Unreleased" in the pull request that makes a user-visible change.
   scales. Open Wayland windows now redraw at the new scale when you change
   it, even if the windows stay in place. Thanks to @juan-giovanolli (#370).
 
+- The updater now verifies the signed provenance of the exact package it
+  installs after authorization, on both Beta and Experimental downloads.
+  Experimental no longer suggests installing cached files directly after
+  a failed build. On Fedora and Ubuntu, Beta `--force` now reinstalls an
+  already installed version.
+
+- **Copy as path** in Files and on the desktop now quotes each path for a
+  POSIX shell. Pasting several paths passes them as separate arguments.
+
 - X11 games under Wine, such as STRAFE, regain focus and resume after
   switching away and back: Vela now tells X11 windows when they are
   minimized or restored. A fullscreen game restored from the taskbar or
