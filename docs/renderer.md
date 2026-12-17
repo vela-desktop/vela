@@ -1365,9 +1365,7 @@ never received the release).
   Delete), then "Open", "Open with" ›, "Pin to Start", "Add to Favorites",
   "Compress to" › ("ZIP file", "7z file", "TAR file"), "Copy as path", "Open in
   Terminal" (folders), "Create shortcut"; the entries apps add; "Properties",
-  always last when shown. In Files and on the desktop, **Copy as path**
-  (Ctrl+Shift+C) quotes each path as one POSIX shell argument and separates
-  multiple arguments with spaces. The desktop skips the virtual Trash icon.
+  always last when shown.
 - **The entries apps add** are KDE's *service menus* (`kio/servicemenus`), a
   group of their own before Properties; those with an `X-KDE-Submenu` stay in
   that submenu. Windows 11 puts them behind "Show more options", a second,
@@ -1379,6 +1377,19 @@ new window", "Open file location" (shortcuts), "Pin to Quick access" and
 "Extract all" (archives) of its own; the folder's empty space has View, Sort by,
 Refresh, Undo, Paste, Paste shortcut, New, Open in Terminal, the entries apps
 add, and Properties.
+
+In Vela 0.3.0, **Copy as path** (Ctrl+Shift+C) in Files and on the desktop
+formats the selection for pasting after a command in a POSIX shell. The old
+format used double quotes, which still allow variable and command expansion,
+and newlines between paths, which can start separate commands. The
+[shared helper](../common/shellquote.h) now single-quotes each path, escapes
+embedded apostrophes and separates arguments with spaces. The desktop skips
+the virtual Trash icon.
+
+The `files-copies` test passed the clipboard text through `/bin/sh` and
+recovered each original path as one argument, including a path with a newline.
+The `shell-desktop-clipboard` test confirmed that filtering out Trash preserves
+selection order and duplicate paths.
 
 ### 14.10 Task View and notifications
 
