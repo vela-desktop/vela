@@ -120,10 +120,9 @@ QDBusPendingCallWatcher* DateTime::call(const QString& method, const QVariantLis
             m_ntpWrite = nullptr;
         } else if (w == m_timezoneWrite) {
             m_timezoneWrite = nullptr;
-        } else {
-            return; // A newer request for this field superseded this one.
         }
-        refresh(); // Reconcile success, refusal and timeout with the service.
+        // Even a superseded write can change the service if authorized last.
+        refresh();
     });
     return watcher;
 }

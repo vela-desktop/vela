@@ -340,15 +340,38 @@ private slots:
         dt.setNtp(true);
         QTRY_COMPARE(peer.object.writes.size(), 2);
         peer.object.properties.insert(QStringLiteral("NTP"), false);
+        QSignalSpy changed(&dt, &DateTime::changed);
         QVERIFY(peer.connection.send(peer.object.writes.first().createErrorReply(
             QStringLiteral("org.freedesktop.DBus.Error.AccessDenied"), QStringLiteral("denied"))));
-        QSignalSpy changed(&dt, &DateTime::changed);
-        dt.refresh();
         QTRY_VERIFY(!changed.isEmpty());
         QVERIFY(dt.ntp());
         QVERIFY(peer.connection.send(peer.object.writes.last().createErrorReply(
             QStringLiteral("org.freedesktop.DBus.Error.AccessDenied"), QStringLiteral("denied"))));
         QTRY_VERIFY(!dt.ntp());
+    }
+
+    void lateTimezoneWriteRefreshesAfterReversal()
+    {
+        const QString rome = QStringLiteral("Europe/Rome");
+        const QString paris = QStringLiteral("Europe/Paris");
+        Peer peer(QStringLiteral("timezone-reversal-peer"), timedated, timedatedPath,
+            { { QStringLiteral("Timezone"), rome } });
+        DateTime dt(QDBusConnection::sessionBus());
+        dt.refresh();
+        QTRY_VERIFY(dt.available());
+        dt.setTimezone(paris);
+        dt.setTimezone(rome);
+        QTRY_COMPARE(peer.object.writes.size(), 2);
+
+        // Returning to Rome completes while the first request still awaits authorization.
+        QSignalSpy changed(&dt, &DateTime::changed);
+        QVERIFY(peer.connection.send(peer.object.writes.last().createReply()));
+        QTRY_VERIFY(!changed.isEmpty());
+        QCOMPARE(dt.timezone(), rome);
+
+        peer.object.properties.insert(QStringLiteral("Timezone"), paris);
+        QVERIFY(peer.connection.send(peer.object.writes.first().createReply()));
+        QTRY_COMPARE(dt.timezone(), paris);
     }
 
     void timeWriteWithoutBusReverts()
