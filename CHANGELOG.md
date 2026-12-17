@@ -10,6 +10,9 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- **Copy as path** in Files and on the desktop now quotes each path for a
+  POSIX shell. Pasting several paths passes them as separate arguments.
+
 - X11 games under Wine, such as STRAFE, regain focus and resume after
   switching away and back: Vela now tells X11 windows when they are
   minimized or restored. A fullscreen game restored from the taskbar or

@@ -1365,7 +1365,9 @@ never received the release).
   Delete), then "Open", "Open with" ›, "Pin to Start", "Add to Favorites",
   "Compress to" › ("ZIP file", "7z file", "TAR file"), "Copy as path", "Open in
   Terminal" (folders), "Create shortcut"; the entries apps add; "Properties",
-  always last when shown.
+  always last when shown. In Files and on the desktop, **Copy as path**
+  (Ctrl+Shift+C) quotes each path as one POSIX shell argument and separates
+  multiple arguments with spaces. The desktop skips the virtual Trash icon.
 - **The entries apps add** are KDE's *service menus* (`kio/servicemenus`), a
   group of their own before Properties; those with an `X-KDE-Submenu` stay in
   that submenu. Windows 11 puts them behind "Show more options", a second,
