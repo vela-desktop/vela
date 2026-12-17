@@ -145,6 +145,14 @@ logical, not the other way around. A half-screen snap on a 2560 px monitor at
 - The cursor has the right size on every output (cursor theme loaded for every
   scale in use).
 
+When committing a new scale (0.3.0, #370), the first frame uses the pending
+scale while wlroots still reports the old one. The [surface report](../compositor/src/scene/surface.c)
+therefore caches the committed scale alongside coverage. On the next frame,
+unchanged overlap and visibility alone cannot suppress a scale update.
+Otherwise a stationary client can keep the previous buffer until the next
+mode change. The [live scale tests](testing.md#sharpness-testing) exercise
+both client notification and [icon placement](visual-coherence.md) inside Qt.
+
 ### 3.7 The shell
 
 (S2: Qt 6 already uses `fractional-scale-v1` and the PassThrough rounding policy

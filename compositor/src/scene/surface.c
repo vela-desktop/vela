@@ -186,17 +186,21 @@ void vela_surface_report(struct wlr_surface *surface, struct wlr_output *output,
         if (on->output != output) {
             continue;
         }
-        if (on->overlap == overlap && on->visible == visible) {
+        // A mode change builds the frame at the pending scale before
+        // wlroots commits it. The next frame can have identical coverage
+        // but must notify even stationary clients of the committed scale.
+        if (on->overlap == overlap && on->visible == visible && on->scale == output->scale) {
             return;
         }
         on->overlap = overlap;
         on->visible = visible;
+        on->scale = output->scale;
         refresh(state);
         return;
     }
     state->outputs = vela_grow(state->outputs, &state->output_capacity, state->output_count + 1,
         sizeof(*state->outputs));
-    state->outputs[state->output_count++] = (struct vela_surface_on_output) { output, overlap, visible };
+    state->outputs[state->output_count++] = (struct vela_surface_on_output) { output, overlap, visible, output->scale };
     refresh(state);
 }
 

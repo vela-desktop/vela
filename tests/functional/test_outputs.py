@@ -97,6 +97,16 @@ class Outputs(unittest.TestCase):
         self.assertEqual((dialog["x"], dialog["y"], dialog["w"], dialog["h"]),
                          (second["x"], second["y"], second["w"], second["h"]))
 
+    def test_stationary_window_redraws_at_each_committed_scale(self):
+        log = self.vela.next_client_log()
+        self.vela.open_window(320, 240)
+        for scale in (1.25, 1.5, 1.75, 2, 1):
+            with self.subTest(scale=scale):
+                start = os.path.getsize(log)
+                self.vela.randr("--output", "HEADLESS-1", "--scale", scale)
+                expected = f"scale {round(120 * scale)}/120, buffer {round(320 * scale)}x{round(240 * scale)}"
+                self.vela.wait_for_client_log(log, lambda text: expected in text[start:], expected)
+
     def test_hotplug_with_its_own_scale(self):
         state = self.add_second()
         scales = {output["name"]: output["scale"] for output in state["outputs"]}
