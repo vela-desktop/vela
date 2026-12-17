@@ -442,7 +442,10 @@ link or file) and *Edit* and *Remove*. *Add a shortcut* opens a dialog:
    A combination without Win asks to confirm (§9.3).
 
 The page is `settings/qml/pages/KeyboardShortcutsPage.qml`, its model
-`settings/src/customshortcuts.h`.
+`settings/src/customshortcuts.h`. The recorder requests inhibition on the
+surface supplied by `wl_keyboard.enter` while the requested window has
+focus. Leaving that surface releases the inhibitor even if another
+Settings window takes focus. See [the Qt migration](qt-private-api.md#1-shortcut-recording).
 
 ### 9.2 Matching a key
 

@@ -156,8 +156,8 @@ bool BackgroundEffects::eventFilter(QObject* watched, QEvent* event)
 
 void BackgroundEffects::follow(Entry& entry)
 {
-    // The wl_surface changes when the window hides and comes back: it's
-    // followed.
+    // A quick reopen can reuse the wl_surface with a new role. Follow
+    // the surface itself so a replacement gets its own effect.
     if (entry.following || !entry.window) {
         return;
     }

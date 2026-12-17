@@ -39,6 +39,7 @@ Each design document opens with a status header (see [below](#status-headers)).
   - [Host allocation policy](memory-allocation-policy.md): how C code obtains memory and fails when it cannot.
   - [Compositor security model](security-model.md): trust boundaries, privileged protocols and the lock across crashes.
 - **Shell and appearance**
+  - [Removing private Qt imports](qt-private-api.md) covers shortcut recording, surface discovery, QML compilation and upgrade tests.
   - [Visual coherence](visual-coherence.md): one look and one motion across the compositor, the shell and Vela's apps.
   - [Theme system](theme-system.md): themes, styles and their contract.
   - [System appearance](system-appearance.md): the system font, icon theme and cursor theme shared with KDE and Qt apps, without KDE.
