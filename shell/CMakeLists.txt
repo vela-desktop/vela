@@ -365,6 +365,15 @@ if(VELA_BUILD_TOOLS)
     target_link_libraries(vela-servicemenus-test PRIVATE vela-process Qt6::Core Qt6::Test)
     vela_add_qt_test(NAME shell-service-menus COMMAND vela-servicemenus-test TIMEOUT 15)
 
+    qt_add_executable(vela-desktop-clipboard-test tests/desktopclipboard.cpp src/desktopmodel.cpp src/desktopmodel.h
+        src/appmodel.cpp src/appmodel.h src/appsearch.cpp src/appusage.cpp src/knownapps.cpp
+        src/systemactions.cpp src/systemactions.h)
+    target_include_directories(vela-desktop-clipboard-test PRIVATE src)
+    target_compile_options(vela-desktop-clipboard-test PRIVATE -Wall -Wextra)
+    target_link_libraries(vela-desktop-clipboard-test PRIVATE vela-process Qt6::DBus Qt6::Gui Qt6::Network Qt6::Test)
+    add_test(NAME shell-desktop-clipboard COMMAND vela-desktop-clipboard-test)
+    set_tests_properties(shell-desktop-clipboard PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 15)
+
     qt_add_executable(vela-mimeapps-test tests/mimeapps.cpp src/mimeapps.h)
     target_include_directories(vela-mimeapps-test PRIVATE src)
     target_compile_options(vela-mimeapps-test PRIVATE -Wall -Wextra)
