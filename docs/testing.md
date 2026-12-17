@@ -271,9 +271,15 @@ pass as perfectly smooth motion.
 [`functional-settings-text`](../tests/functional/test_settings_text.py)
 checks the final pixels of a real Settings window on a headless GPU output.
 It captures four navigation labels in a fresh process at each scale, with
-the same font and driver as the live test. Each reference must contain text
-in all four rows and stay unchanged across two captures. The 100% window
-then stays open through 125%, 150%, 175%, 200% and back to 100%. Once Qt
+the same font and driver as the live test. The test sets `QT_HASH_SEED=0`
+only for these Settings processes. Randomized hashing can change glyph
+pixels even between fresh launches at the same scale. Each reference must
+contain text in all four rows and stay unchanged across two captures.
+
+The window opened at 200% fits at every scale. It stays in place through
+100%, 125%, 150%, 175%, 200% and back to 100%. Starting with a window
+centered at 100% would let the compositor move and resize it at 200%,
+triggering a redraw that can hide a missed scale notification. Once Qt
 has redrawn, each RGB channel must match its reference within one level
 out of 255. This catches a stale client buffer after a scale change (#370)
 without storing machine-specific screenshots. If the navigation layout

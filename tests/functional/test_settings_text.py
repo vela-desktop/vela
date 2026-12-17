@@ -3,6 +3,7 @@
 
 """Compare Settings' own text after live scale changes with a fresh window."""
 
+from collections import Counter
 import math
 import os
 import unittest
@@ -12,7 +13,7 @@ from harness import BUILD, Image, PrivateBus, Session, TIME_SCALE
 
 
 SETTINGS = os.path.join(BUILD, "settings", "vela-settings")
-SCALES = (1.25, 1.5, 1.75, 2, 1)
+SCALES = (1, 1.25, 1.5, 1.75, 2)
 
 
 @unittest.skipUnless(os.path.exists(SETTINGS), "Settings not built (VELA_BUILD_SHELL=OFF)")
@@ -54,91 +55,50 @@ class SettingsText(unittest.TestCase):
         self.vela.wait_for(ready, what=f"four stable Settings labels at {scale}")
         return previous
 
-    def check_labels(self, window, scale, expected):
-        difference = None
+    def check_labels(self, window, scale, expected, frame):
+        differences = Counter()
 
         def matches(state):
-            nonlocal difference
-            rows = self.labels(state.window(window), scale)
-            difference = max((abs(a - b) for row, ref in zip(rows, expected, strict=True) if row != ref
-                              for a, b in zip(row, ref, strict=True)), default=0)
-            return difference <= 1
+            nonlocal differences
+            w = state.window(window)
+            self.assertEqual((w["x"], w["y"], w["w"], w["h"]), frame, "Settings moved or resized")
+            rows = self.labels(w, scale)
+            differences = Counter(abs(a - b) for row, ref in zip(rows, expected, strict=True) if row != ref
+                                  for a, b in zip(row, ref, strict=True) if a != b)
+            return max(differences, default=0) <= 1
 
         # A scale change can briefly show the previous buffer stretched.
-        # Allow one level per RGB channel for rounding in the glyph shader.
+        # Allow one level of rounding per RGB channel.
         try:
             self.vela.wait_for(matches, what=f"Settings text matching a fresh window at {scale}")
         except harness.TimeoutError as error:
-            self.fail(f"{error}\nLast maximum channel difference at {scale}: {difference}/255")
+            self.fail(f"{error}\nSettings frame {frame} at {scale}, maximum RGB difference "
+                      f"{max(differences, default=0)}/255, channel counts by difference: {dict(differences)}")
 
     def test_labels_survive_live_scale_changes(self):
-        env = dict(self.vela.client_env, QT_QPA_PLATFORM="wayland", QT_WAYLAND_RECONNECT="0")
+        # Randomized Qt hashing can change glyph rasterization across
+        # processes, even for two fresh windows at the same scale.
+        env = dict(self.vela.client_env, QT_QPA_PLATFORM="wayland", QT_WAYLAND_RECONNECT="0", QT_HASH_SEED="0")
         references = {}
+        sizes = set()
         for scale in SCALES:
             self.set_scale(scale)
             window = self.vela.open_window(command=[SETTINGS], env=env, timeout=15)
             references[scale] = self.reference(window, scale)
-            if scale != 1:
+            w = self.vela.state().window(window)
+            sizes.add((w["w"], w["h"]))
+            if scale != SCALES[-1]:
                 # Settings is single-instance. Wait for the process to
                 # exit before trying to start it at the next scale.
                 self.vela.close_window(window)
                 self.vela.clients[-1].wait(timeout=5 * TIME_SCALE)
 
-        # Keep the 100% window open through the full round trip.
-        for scale in SCALES:
+        # Start with the window centered at 200% so it fits at every
+        # scale. A window centered at 100% gets moved and resized at 200%,
+        # which can change the pixels and trigger an unrelated redraw.
+        self.assertEqual(len(sizes), 1, f"Settings reference sizes differ: {sizes}")
+        frame = (w["x"], w["y"], w["w"], w["h"])
+        for scale in (*SCALES, 1):
             with self.subTest(scale=scale):
                 self.set_scale(scale)
-                self.check_labels(window, scale, references[scale])
-
-    def test_measure_label_variation(self):
-        """Separate fresh-process variation from changes in frame size at 200%."""
-        env = dict(self.vela.client_env, QT_QPA_PLATFORM="wayland", QT_WAYLAND_RECONNECT="0")
-
-        def launch(scale):
-            self.set_scale(scale)
-            return self.vela.open_window(command=[SETTINGS], env=env, timeout=15)
-
-        def close(window):
-            self.vela.close_window(window)
-            self.vela.clients[-1].wait(timeout=5 * TIME_SCALE)
-
-        def sample(window):
-            self.vela.wait_still(window)
-            rows = self.reference(window, 2)
-            w = self.vela.state().window(window)
-            return (w["x"], w["y"], w["w"], w["h"]), rows
-
-        def measure(case, first, second):
-            geometry, expected = first
-            actual, rows = second
-            delta = [(max(abs(row[i + c] - ref[i + c]) for c in range(3)), i // 3, y,
-                      tuple(ref[i:i + 3]), tuple(row[i:i + 3]))
-                     for y, (row, ref) in enumerate(zip(rows, expected, strict=True)) if row != ref
-                     for i in range(0, len(row), 3) if row[i:i + 3] != ref[i:i + 3]]
-            print(f"Text probe {case} {geometry} -> {actual}: {len(delta)} changed pixels, "
-                  f"{sum(d[0] > 1 for d in delta)} above one, worst (delta, x, y, RGB before and after) "
-                  f"{sorted(delta, reverse=True)[:3]}", flush=True)
-
-        for seed in ("random", "fixed"):
-            if seed == "fixed":
-                env["QT_HASH_SEED"] = "0"
-            window = launch(2)
-            fresh = sample(window)
-            close(window)
-            for _ in range(5):
-                window = launch(2)
-                current = sample(window)
-                measure(f"{seed} fresh", fresh, current)
-                for scale in (1, 1.25, 1.5, 1.75, 2):
-                    self.set_scale(scale)
-                    self.reference(window, scale)
-                live = sample(window)
-                measure(f"{seed} stationary", current, live)
-                close(window)
-                window = launch(1)
-                for scale in (1.25, 1.5, 1.75, 2):
-                    self.set_scale(scale)
-                    self.reference(window, scale)
-                resized = sample(window)
-                measure(f"{seed} resized", fresh, resized)
-                close(window)
+                self.check_labels(window, scale, references[scale], frame)
