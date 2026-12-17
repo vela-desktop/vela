@@ -29,9 +29,10 @@ Item {
 
         function corners(item) {
             const list = []
-            for (let i = 4; i < item.children.length; ++i) {
-                if (item.children[i].width !== undefined && item.children[i].index !== undefined)
-                    list.push(item.children[i])
+            const pieces = findChild(item, "shadowStrips").children
+            for (let i = 4; i < pieces.length; ++i) {
+                if (pieces[i].width !== undefined && pieces[i].index !== undefined)
+                    list.push(pieces[i])
             }
             return list
         }
