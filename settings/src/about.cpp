@@ -143,11 +143,12 @@ void About::fetchHost()
         }
         const QVariantMap props = reply.value();
         const QString staticName = props.value(QStringLiteral("StaticHostname")).toString();
+        // A successful rename may have confirmed the static name before this snapshot arrived.
         bool hostnameUpdated = false;
-        // The startup snapshot can predate a successful rename. Keep its hardware details.
-        if (!m_renamed && !staticName.isEmpty() && staticName != m_hostname) {
+        if (!m_staticHostnameKnown && !staticName.isEmpty()) {
+            hostnameUpdated = staticName != m_hostname;
             m_hostname = staticName;
-            hostnameUpdated = true;
+            m_staticHostnameKnown = true;
         }
         const QString vendor = props.value(QStringLiteral("HardwareVendor")).toString();
         const QString hardware = props.value(QStringLiteral("HardwareModel")).toString();
@@ -268,7 +269,7 @@ QString About::userName() const
 void About::rename(const QString& name)
 {
     const QString clean = name.trimmed();
-    if (clean.isEmpty() || clean == m_hostname) {
+    if (clean.isEmpty() || (m_staticHostnameKnown && clean == m_hostname)) {
         return;
     }
     QDBusMessage call = QDBusMessage::createMethodCall(hostnamed, hostnamedPath, hostnamed, QStringLiteral("SetStaticHostname"));
@@ -284,7 +285,7 @@ void About::rename(const QString& name)
                     : QCoreApplication::translate("About", "Couldn't rename the PC: ") + reply.error().message());
             return;
         }
-        m_renamed = true;
+        m_staticHostnameKnown = true;
         m_hostname = clean;
         if (m_detailsLoaded) {
             rebuildDevice();

@@ -11,6 +11,8 @@
 #include <QString>
 #include <QVariantMap>
 
+#include <optional>
+
 namespace vela::bluetooth {
 class Bluetooth;
 }
@@ -64,7 +66,7 @@ public:
     int wifiStrength() const { return m_wifiStrength; }
     bool wifiAvailable() const { return m_wifiAvailable; }
     // What the user asked for until NetworkManager has done it (requested.h).
-    bool wifiEnabled() const { return m_wifiRequest.value(m_wifiEnabled); }
+    bool wifiEnabled() const { return m_deferredWifi.value_or(m_wifiRequest.value(m_wifiEnabled)); }
     Q_INVOKABLE void setWifiEnabled(bool on);
 
     // Airplane mode: no Wi-Fi or Bluetooth.
@@ -101,10 +103,8 @@ private Q_SLOTS:
     void refreshBluetooth();
 
 private:
-    void sendWifiRequest(bool on, Requested::Id request);
-
     bool m_networkReady = false;
-    Requested::Id m_deferredWifi = 0;
+    std::optional<bool> m_deferredWifi;
     bool m_networkConnected = false;
     bool m_networkWireless = false;
     QString m_networkName;

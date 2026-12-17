@@ -7,6 +7,8 @@
 #include <QObject>
 #include <QStringList>
 
+class QDBusPendingCallWatcher;
+
 // Time & language > Date & time, with systemd-timedated: time zone and
 // automatic sync (NTP). Changing them asks for the password (polkit).
 class DateTime : public QObject {
@@ -37,10 +39,12 @@ signals:
     void changed();
 
 private:
-    void call(const QString& method, const QVariantList& arguments);
+    QDBusPendingCallWatcher* call(const QString& method, const QVariantList& arguments);
 
     QDBusConnection m_bus;
-    int m_generation = 0;
+    quint64 m_generation = 0;
+    QDBusPendingCallWatcher* m_ntpWrite = nullptr;
+    QDBusPendingCallWatcher* m_timezoneWrite = nullptr;
     bool m_available = false;
     QString m_timezone;
     bool m_ntp = false;

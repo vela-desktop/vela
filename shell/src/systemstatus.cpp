@@ -117,11 +117,10 @@ void SystemStatus::refreshNetwork()
             return;
         }
         m_networkReady = true;
-        const Requested::Id deferred = std::exchange(m_deferredWifi, 0);
+        const auto deferred = std::exchange(m_deferredWifi, std::nullopt);
         if (!props) {
             m_networkConnected = false;
             m_wifiEnabled = false;
-            m_wifiRequest.refused(deferred);
             m_wifiAvailable = false;
             m_networkName.clear();
             m_networkWireless = false;
@@ -134,14 +133,8 @@ void SystemStatus::refreshNetwork()
         m_wifiEnabled = props->value(QStringLiteral("WirelessEnabled")).toBool();
         m_wifiRequest.reported(m_wifiEnabled);
         m_wifiAvailable = props->value(QStringLiteral("WirelessHardwareEnabled")).toBool();
-        // Bluetooth can expose the airplane switch before NetworkManager replies.
-        // Only send the last request if it is still pending and the radio exists.
-        if (m_wifiRequest.pending(deferred)) {
-            if (m_wifiAvailable) {
-                sendWifiRequest(*m_wifiRequest.wanted(), deferred);
-            } else {
-                m_wifiRequest.refused(deferred);
-            }
+        if (deferred && m_wifiAvailable && *deferred != m_wifiEnabled) {
+            setWifiEnabled(*deferred);
         }
         const QDBusObjectPath primary =
             qvariant_cast<QDBusObjectPath>(props->value(QStringLiteral("PrimaryConnection")));
@@ -196,16 +189,14 @@ void SystemStatus::refreshNetwork()
 
 void SystemStatus::setWifiEnabled(bool on)
 {
-    const Requested::Id request = m_wifiRequest.ask(on);
+    // Bluetooth can expose airplane mode before the first network snapshot.
+    // Show the latest intent now, but time only the actual Set request.
     if (!m_networkReady) {
-        m_deferredWifi = request;
+        m_deferredWifi = on;
+        emit networkChanged();
         return;
     }
-    sendWifiRequest(on, request);
-}
-
-void SystemStatus::sendWifiRequest(bool on, Requested::Id request)
-{
+    const Requested::Id request = m_wifiRequest.ask(on);
     QDBusMessage call = QDBusMessage::createMethodCall(nm, nmPath, propertiesInterface, QStringLiteral("Set"));
     call << nm << QStringLiteral("WirelessEnabled") << QVariant::fromValue(QDBusVariant(on));
     auto* reply = new QDBusPendingCallWatcher(QDBusConnection::systemBus().asyncCall(call), this);
@@ -251,7 +242,7 @@ bool SystemStatus::airplaneMode() const
     const bool bluetooth = m_bluetooth->running()
         ? (m_bluetooth->available() || m_bluetooth->platformBlocked()) : m_bluetoothWasPresent;
     const bool powered = m_bluetooth->running() ? m_bluetooth->powered() : m_bluetoothWasPowered;
-    const bool wifi = m_wifiAvailable || (!m_networkReady && m_wifiRequest.wanted().has_value());
+    const bool wifi = m_wifiAvailable || m_deferredWifi.has_value();
     return (!wifi || !wifiEnabled()) && (!bluetooth || !powered) && (wifi || bluetooth);
 }
 

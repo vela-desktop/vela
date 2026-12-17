@@ -65,6 +65,6 @@ private:
     QVariantList m_system;
     QString m_model;
     QString m_chassisIcon = QStringLiteral("computer");
-    bool m_renamed = false;
+    bool m_staticHostnameKnown = false;
     bool m_detailsLoaded = false;
 };

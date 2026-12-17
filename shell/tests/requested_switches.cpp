@@ -293,12 +293,13 @@ private slots:
 
     void airplaneBeforeFirstNetworkReply()
     {
-        fake->getAllDelayMs = 150;
+        // The first snapshot takes longer than the five-second Set timeout.
+        fake->getAllDelayMs = 6000;
         vela::bluetooth::Bluetooth bluetooth(QDBusConnection(QStringLiteral("no-bluetooth")), true);
         SystemStatus status(&bluetooth);
         status.setAirplaneMode(true);
         QVERIFY(status.airplaneMode());
-        QTRY_VERIFY(status.wifiAvailable());
+        QTRY_VERIFY_WITH_TIMEOUT(status.wifiAvailable(), 9000);
         QVERIFY(!status.wifiEnabled());
         QTRY_VERIFY(!fake->wireless);
         QVERIFY(status.airplaneMode());

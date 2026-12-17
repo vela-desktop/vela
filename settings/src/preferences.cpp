@@ -324,7 +324,7 @@ Preferences::Preferences(QObject* parent, WatchMode watchMode)
     connect(&m_kdeWatcher, &QFileSystemWatcher::directoryChanged, &m_kdeDebounce, qOverload<>(&QTimer::start));
     if (watchMode == WatchMode::Eager) {
         m_distribution = vela::start::distribution();
-        startWatching();
+        attachExternalWatchers();
     }
 }
 
@@ -333,10 +333,22 @@ void Preferences::startWatching()
     if (m_watchingExternal) {
         return;
     }
+    attachExternalWatchers();
+    // A page may have resolved a theme before its files were watched.
+    ++m_themesRevision;
+    emit themesChanged();
+}
+
+void Preferences::attachExternalWatchers()
+{
     m_watchingExternal = true;
     watchThemes();
     watchKde();
-    m_desktopSnapshot = desktopSnapshot();
+    if (m_desktopSnapshot.isEmpty()) {
+        m_desktopSnapshot = desktopSnapshot();
+    } else {
+        checkDesktopThemes();
+    }
 }
 
 void Preferences::watchKde()

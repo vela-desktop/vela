@@ -35,8 +35,10 @@ DateTime::DateTime(const QDBusConnection& bus, QObject* parent)
 
 void DateTime::refresh()
 {
-    const int generation = ++m_generation;
+    const quint64 generation = ++m_generation;
     if (!m_bus.isConnected()) {
+        m_ntpWrite = nullptr;
+        m_timezoneWrite = nullptr;
         m_available = false;
         m_timezone = QString::fromUtf8(QTimeZone::systemTimeZoneId());
         m_ntp = false;
@@ -54,21 +56,19 @@ void DateTime::refresh()
             return;
         }
         const QDBusPendingReply<QVariantMap> reply = *w;
-        if (reply.isError()) {
-            m_available = false;
-            m_timezone = QString::fromUtf8(QTimeZone::systemTimeZoneId());
-            m_ntp = false;
-            m_canNtp = false;
-            emit changed();
-            return;
+        const QVariantMap props = reply.isError() ? QVariantMap() : reply.value();
+        m_available = !reply.isError();
+        // Reopening the page or finishing one write can refresh both fields
+        // while the other is still waiting for authorization.
+        if (!m_timezoneWrite) {
+            m_timezone = props.value(QStringLiteral("Timezone")).toString();
+            if (m_timezone.isEmpty()) {
+                m_timezone = QString::fromUtf8(QTimeZone::systemTimeZoneId());
+            }
         }
-        const QVariantMap props = reply.value();
-        m_available = true;
-        m_timezone = props.value(QStringLiteral("Timezone")).toString();
-        if (m_timezone.isEmpty()) {
-            m_timezone = QString::fromUtf8(QTimeZone::systemTimeZoneId());
+        if (!m_ntpWrite) {
+            m_ntp = props.value(QStringLiteral("NTP")).toBool();
         }
-        m_ntp = props.value(QStringLiteral("NTP")).toBool();
         m_canNtp = props.value(QStringLiteral("CanNTP")).toBool();
         emit changed();
     });
@@ -103,24 +103,45 @@ QString DateTime::describe(const QString& zone) const
         .arg(QString(zone).replace(u'_', u' '));
 }
 
-void DateTime::call(const QString& method, const QVariantList& arguments)
+QDBusPendingCallWatcher* DateTime::call(const QString& method, const QVariantList& arguments)
 {
+    if (!m_bus.isConnected()) {
+        refresh();
+        return nullptr;
+    }
+    ++m_generation; // A read made before this request can no longer publish its snapshot.
     QDBusMessage message = QDBusMessage::createMethodCall(timedated, timedatedPath, timedated, method);
     message.setArguments(arguments);
     message.setInteractiveAuthorizationAllowed(true);
     auto* watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(message, 120000), this);
     connect(watcher, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher* w) {
         w->deleteLater();
-        refresh(); // whether it worked or not, the page shows how things really are
+        if (w == m_ntpWrite) {
+            m_ntpWrite = nullptr;
+        } else if (w == m_timezoneWrite) {
+            m_timezoneWrite = nullptr;
+        } else {
+            return; // A newer request for this field superseded this one.
+        }
+        refresh(); // Reconcile success, refusal and timeout with the service.
     });
+    return watcher;
 }
 
 void DateTime::setNtp(bool on)
 {
-    call(QStringLiteral("SetNTP"), { on, true });
+    m_ntpWrite = call(QStringLiteral("SetNTP"), { on, true });
+    if (m_ntpWrite) {
+        m_ntp = on;
+        emit changed();
+    }
 }
 
 void DateTime::setTimezone(const QString& zone)
 {
-    call(QStringLiteral("SetTimezone"), { zone, true });
+    m_timezoneWrite = call(QStringLiteral("SetTimezone"), { zone, true });
+    if (m_timezoneWrite) {
+        m_timezone = zone;
+        emit changed();
+    }
 }

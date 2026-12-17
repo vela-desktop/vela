@@ -49,6 +49,7 @@ public:
     int getAllCalls = 0;
     int getCalls = 0;
     QString lastRenamed;
+    QList<QDBusMessage> writes;
     QDBusConnection connection { QString() };
 
     QString introspect(const QString&) const override { return {}; }
@@ -74,6 +75,12 @@ public:
             ++getCalls;
             const QString name = message.arguments().value(1).toString();
             connection.send(message.createReply(QVariant::fromValue(QDBusVariant(properties.value(name)))));
+            return true;
+        }
+        if (message.interface() == timedated
+            && (message.member() == QLatin1String("SetNTP") || message.member() == QLatin1String("SetTimezone"))) {
+            message.setDelayedReply(true);
+            writes.append(message);
             return true;
         }
         if (message.interface() == hostnamed && message.member() == QLatin1String("SetStaticHostname")) {
@@ -234,6 +241,25 @@ private slots:
         QVERIFY(hasDeviceRow(about.device(), QStringLiteral("Device name"), QStringLiteral("new-name")));
     }
 
+    void renameToRuntimeNameBeforeHostDetails()
+    {
+        Peer peer(QStringLiteral("fallback-peer"), hostnamed, hostnamedPath,
+            { { QStringLiteral("StaticHostname"), QStringLiteral("static-name") },
+                { QStringLiteral("HardwareModel"), QStringLiteral("Workstation") } });
+        peer.object.holdSnapshot = true;
+        About about(QDBusConnection::sessionBus(), {});
+        QTRY_VERIFY(peer.object.releaseSnapshot);
+        const QString runtime = about.hostname();
+        QVERIFY(!runtime.isEmpty());
+        QSignalSpy renamed(&about, &About::hostnameChanged);
+        about.rename(runtime);
+        QTRY_COMPARE_WITH_TIMEOUT(peer.object.lastRenamed, runtime, 1500);
+        QTRY_COMPARE(renamed.count(), 1);
+        peer.object.releaseSnapshot();
+        QTRY_COMPARE(about.model(), QStringLiteral("Workstation"));
+        QCOMPARE(about.hostname(), runtime);
+    }
+
     void dateTimeIsLazyAndAsync()
     {
         Peer peer(QStringLiteral("timedated-peer"), timedated, timedatedPath,
@@ -261,6 +287,76 @@ private slots:
         QVERIFY(dt.ntp());
         QVERIFY(dt.canNtp());
         QCOMPARE(peer.object.getAllCalls, 1);
+    }
+
+    void timeWritesOutliveOlderSnapshots()
+    {
+        Peer peer(QStringLiteral("time-write-peer"), timedated, timedatedPath,
+            { { QStringLiteral("Timezone"), QStringLiteral("Europe/Rome") }, { QStringLiteral("NTP"), true },
+                { QStringLiteral("CanNTP"), true } });
+        DateTime dt(QDBusConnection::sessionBus());
+        dt.refresh();
+        QTRY_VERIFY(dt.available());
+
+        peer.object.holdSnapshot = true;
+        dt.refresh();
+        QTRY_VERIFY(peer.object.releaseSnapshot);
+        dt.setNtp(false);
+        dt.setTimezone(QStringLiteral("Europe/Paris"));
+        QVERIFY(!dt.ntp());
+        QCOMPARE(dt.timezone(), QStringLiteral("Europe/Paris"));
+        QTRY_COMPARE(peer.object.writes.size(), 2);
+
+        QSignalSpy changed(&dt, &DateTime::changed);
+        peer.object.holdSnapshot = false;
+        peer.object.releaseSnapshot();
+        QTest::qWait(100);
+        QCOMPARE(changed.count(), 0);
+        // Reopening the page while authorization is pending must also preserve both fields.
+        dt.refresh();
+        QTRY_COMPARE(changed.count(), 1);
+        QVERIFY(!dt.ntp());
+        QCOMPARE(dt.timezone(), QStringLiteral("Europe/Paris"));
+
+        // A refusal restores just the failed setting while the other write waits.
+        QVERIFY(peer.connection.send(peer.object.writes.at(0).createErrorReply(
+            QStringLiteral("org.freedesktop.DBus.Error.AccessDenied"), QStringLiteral("denied"))));
+        QTRY_VERIFY(dt.ntp());
+        QCOMPARE(dt.timezone(), QStringLiteral("Europe/Paris"));
+        peer.object.properties.insert(QStringLiteral("Timezone"), QStringLiteral("Europe/Paris"));
+        QVERIFY(peer.connection.send(peer.object.writes.at(1).createReply()));
+        QTRY_COMPARE(changed.count(), 3);
+        QCOMPARE(dt.timezone(), QStringLiteral("Europe/Paris"));
+    }
+
+    void timeWriteReversalIgnoresOlderRefusal()
+    {
+        Peer peer(QStringLiteral("time-reversal-peer"), timedated, timedatedPath,
+            { { QStringLiteral("NTP"), true }, { QStringLiteral("CanNTP"), true } });
+        DateTime dt(QDBusConnection::sessionBus());
+        dt.refresh();
+        QTRY_VERIFY(dt.available());
+        dt.setNtp(false);
+        dt.setNtp(true);
+        QTRY_COMPARE(peer.object.writes.size(), 2);
+        peer.object.properties.insert(QStringLiteral("NTP"), false);
+        QVERIFY(peer.connection.send(peer.object.writes.first().createErrorReply(
+            QStringLiteral("org.freedesktop.DBus.Error.AccessDenied"), QStringLiteral("denied"))));
+        QSignalSpy changed(&dt, &DateTime::changed);
+        dt.refresh();
+        QTRY_VERIFY(!changed.isEmpty());
+        QVERIFY(dt.ntp());
+        QVERIFY(peer.connection.send(peer.object.writes.last().createErrorReply(
+            QStringLiteral("org.freedesktop.DBus.Error.AccessDenied"), QStringLiteral("denied"))));
+        QTRY_VERIFY(!dt.ntp());
+    }
+
+    void timeWriteWithoutBusReverts()
+    {
+        DateTime dt(QDBusConnection(QStringLiteral("no-time-service")));
+        const QString zone = dt.timezone();
+        dt.setTimezone(QStringLiteral("Test/Unavailable"));
+        QTRY_COMPARE_WITH_TIMEOUT(dt.timezone(), zone, 1000);
     }
 
     void trayIconsDeferredDoesNotQueryUntilStarted()

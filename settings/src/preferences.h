@@ -567,6 +567,7 @@ private:
     void reloadCompositor(); // vela.conf and the compositor's state
     void queryCompositor(); // night light, magnifier...: the current state
     void watchConfig();
+    void attachExternalWatchers();
     void watchThemes();
     bool saveLayouts();
     QString m_saveError;

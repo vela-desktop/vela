@@ -1974,6 +1974,45 @@ private slots:
         QCOMPARE(prefs.saveError(), QString());
     }
 
+    void deferredWatchingReconcilesDesktopChanges()
+    {
+        const QString path = QStringLiteral("config/kcminputrc");
+        const auto restore = qScopeGuard([&] { QFile::remove(home().filePath(path)); });
+        QVERIFY(writeFile(path, "[Mouse]\ncursorSize=24\n"));
+        Preferences prefs(nullptr, Preferences::WatchMode::Deferred);
+        prefs.refreshDesktopThemes();
+        QCOMPARE(prefs.cursorSize(), 24);
+        QSignalSpy desktop(&prefs, &Preferences::desktopThemesChanged);
+        QVERIFY(writeFile(path, "[Mouse]\ncursorSize=48\n"));
+        prefs.startWatching();
+        QCOMPARE(desktop.count(), 1);
+        QCOMPARE(prefs.cursorSize(), 48);
+        prefs.startWatching();
+        prefs.reload();
+        QCOMPARE(desktop.count(), 1);
+    }
+
+    void deferredWatchingInvalidatesResolvedThemesOnce()
+    {
+        const QString path = QStringLiteral("config/vela/themes/vela-deferred-test.conf");
+        QVERIFY(writeFile(path, "# Test theme\n"));
+        Preferences prefs(nullptr, Preferences::WatchMode::Deferred);
+        const auto installed = [&] {
+            return prefs.resolveTheme(QStringLiteral("vela-deferred-test")).value(QStringLiteral("installed")).toBool();
+        };
+        QVERIFY(installed());
+        const int before = prefs.themesRevision();
+        QSignalSpy themes(&prefs, &Preferences::themesChanged);
+        QSignalSpy desktop(&prefs, &Preferences::desktopThemesChanged);
+        QVERIFY(QFile::remove(home().filePath(path)));
+        prefs.startWatching();
+        prefs.startWatching();
+        QCOMPARE(prefs.themesRevision(), before + 1);
+        QCOMPARE(themes.count(), 1);
+        QCOMPARE(desktop.count(), 0);
+        QVERIFY(!installed());
+    }
+
     void deferredWatchingAttachesOnStartWatching()
     {
         Preferences prefs(nullptr, Preferences::WatchMode::Deferred);
@@ -1983,6 +2022,7 @@ private slots:
         QCOMPARE(themesChanged.count(), 0);
 
         prefs.startWatching();
+        themesChanged.clear();
         QVERIFY(writeFile(QStringLiteral("data/vela/themes/deferred-b.conf"), "name = Deferred B\n"));
         QTRY_VERIFY_WITH_TIMEOUT(themesChanged.count() >= 1, 1500);
     }
