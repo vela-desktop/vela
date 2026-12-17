@@ -130,8 +130,7 @@ def package_snapshot(package: Path):
                     digest.update(chunk)
                     target.write(chunk)
             yield snapshot, digest.hexdigest()
-            # The updater installs the original download after this helper
-            # returns. Reject in-place edits and pathname replacement as well.
+            # Reject changes before admitting the download to the cache.
             expected = (before.st_dev, before.st_ino, before.st_size,
                         before.st_mtime_ns, before.st_ctime_ns)
             for current in (os.fstat(source.fileno()), package.lstat(), selected.stat()):
@@ -148,7 +147,7 @@ def package_snapshot(package: Path):
                 raise ValueError("package pathname changed during signature verification")
 
 
-def verify(package: Path, repository: str, commit: str, kind: str, release_tag: str | None = None) -> None:
+def verify(package: Path, repository: str, commit: str, kind: str, release_tag: str | None = None) -> tuple[str, int]:
     """Verify a package against GitHub-hosted Sigstore provenance and source identity."""
     if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository):
         raise ValueError("invalid GitHub repository")
@@ -158,6 +157,8 @@ def verify(package: Path, repository: str, commit: str, kind: str, release_tag: 
         raise ValueError("invalid verification kind")
     with package_snapshot(package) as (snapshot, digest):
         verify_snapshot(snapshot, digest, repository, commit, kind, release_tag)
+        size = snapshot.stat().st_size
+    return digest, size
 
 
 def verify_snapshot(package: Path, digest: str, repository: str, commit: str,
@@ -214,20 +215,86 @@ def verify_snapshot(package: Path, digest: str, repository: str, commit: str,
                      + "; ".join(errors[:3]))
 
 
+# Keep the privileged interface closed. The final path is always generated
+# here, never supplied by the caller or looked up in the download cache.
+INSTALLERS = {
+    ("pacman", "-U"): ".pkg.tar.zst",
+    ("pacman", "-U", "--noconfirm"): ".pkg.tar.zst",
+    ("pacman", "--noconfirm", "--ask=4", "-U"): ".pkg.tar.zst",
+    ("dnf", "install", "-y"): ".rpm",
+    ("dnf", "install", "-y", "--allowerasing"): ".rpm",
+    ("dnf", "reinstall", "-y"): ".rpm",
+    ("apt-get", "install", "-y", "--allow-downgrades"): ".deb",
+}
+
+
+def install_snapshot(source, command: list[str], expected: str, size: int, commit: str,
+                     kind: str, release_tag: str | None) -> None:
+    suffix = INSTALLERS.get(tuple(command))
+    if not suffix or size < 0 or not re.fullmatch(r"[a-f0-9]{64}", expected):
+        raise ValueError("invalid installation request")
+    if not re.fullmatch(r"[a-f0-9]{40}", commit) or (release_tag and kind != "release"):
+        raise ValueError("invalid installation revision")
+    # /var/tmp is on disk even on systems with a small tmpfs at /tmp.
+    # No user-controlled directory component or pre-existing writable fd
+    # can refer to this new inode. Keep the directory until the manager exits.
+    with tempfile.TemporaryDirectory(prefix="vela-install-", dir="/var/tmp") as temp:
+        package = Path(temp) / ("package" + suffix)
+        digest = hashlib.sha256()
+        with package.open("xb") as target:
+            # Cap privileged writes even if the input grows during authorization.
+            while chunk := source.read(min(size + 1, 1024 * 1024)):
+                size -= len(chunk)
+                if size < 0:
+                    raise ValueError("package exceeds verified size")
+                digest.update(chunk)
+                target.write(chunk)
+        if size or digest.hexdigest() != expected:
+            raise ValueError("package differs from the verified download")
+        verify_snapshot(package, expected, "vela-desktop/vela", commit, kind, release_tag)
+        # stdin carried the package. Give interactive pacman its terminal
+        # back, and never feed package data to a prompt or install script.
+        try:
+            terminal = open("/dev/tty", "rb")
+        except OSError:
+            terminal = open(os.devnull, "rb")
+        with terminal:
+            subprocess.run([*command, str(package)], stdin=terminal, check=True)
+
+
 def main() -> int:
     """Validate CLI parameters and fail closed when any attestation check fails."""
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--repository", required=True)
+    parser.add_argument("--repository")
     parser.add_argument("--commit", required=True)
     parser.add_argument("--kind", required=True, choices=("release", "workflow"))
     parser.add_argument("--release-tag", default=None)
-    parser.add_argument("package", type=Path, help="regular package file inside the current directory")
+    parser.add_argument("--sha256")
+    parser.add_argument("--size", type=int)
+    parser.add_argument("--install", nargs=argparse.REMAINDER)
+    parser.add_argument("package", type=Path, nargs="?", help="regular file inside the current directory")
     args = parser.parse_args()
     try:
-        verify(args.package, args.repository, args.commit, args.kind, args.release_tag)
+        if args.install is not None:
+            if os.geteuid() != 0 or args.package or args.repository or not args.sha256 or args.size is None:
+                raise ValueError("invalid privileged installation request")
+            # Ignore the invoking user's tool search path, curl config, Cosign
+            # trust settings and temporary directories, even with sudo -E.
+            os.chdir("/")
+            os.environ.clear()
+            os.environ.update(PATH="/usr/sbin:/usr/bin:/sbin:/bin", HOME="/root", LANG="C.UTF-8")
+            tempfile.tempdir = "/var/tmp"
+            install_snapshot(sys.stdin.buffer, args.install, args.sha256, args.size,
+                             args.commit, args.kind, args.release_tag)
+        else:
+            if not args.package or not args.repository or args.sha256 or args.size is not None:
+                raise ValueError("expected repository and package for verification")
+            digest, size = verify(args.package, args.repository, args.commit, args.kind, args.release_tag)
+            print(f"{digest}:{size}")
     except (ValueError, OSError, subprocess.CalledProcessError,
             subprocess.TimeoutExpired, json.JSONDecodeError) as exc:
-        print(f"vela-update: attestation verification failed: {exc}", file=sys.stderr)
+        operation = "verified installation" if args.install is not None else "attestation verification"
+        print(f"vela-update: {operation} failed: {exc}", file=sys.stderr)
         return 1
     return 0
 

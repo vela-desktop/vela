@@ -21,6 +21,15 @@ name = pathlib.Path(sys.argv[0]).name
 args = sys.argv[1:]
 if name == "curl":
     url = args[-1]
+    if "/attestations/sha256:" in url:
+        import base64
+        statement = {"predicateType": "https://slsa.dev/provenance/v1",
+                     "subject": [{"digest": {"sha256": hashlib.sha256(b"verified-beta-test-payload").hexdigest()}}],
+                     "predicate": {"buildDefinition": {"internalParameters":
+                                  {"github": {"runner_environment": "github-hosted"}}}}}
+        payload = base64.b64encode(json.dumps(statement).encode()).decode()
+        print(json.dumps({"attestations": [{"bundle": {"dsseEnvelope": {"payload": payload}}}]}))
+        sys.exit(0)
     output = pathlib.Path(args[args.index("-o") + 1])
     def respond(data):
         output.write_bytes(data)
@@ -97,9 +106,20 @@ elif name == "dpkg-query":
     print("install ok installed\t" + os.environ["TEST_INSTALLED"])
 elif name == "flock":
     sys.exit(1 if os.environ.get("TEST_BUSY") else 0)
-elif name in ("dnf", "apt-get", "cosign"):
+elif name == "cosign":
+    pathlib.Path(os.environ["TEST_VERIFIED"]).write_text(json.dumps(args))
+    sys.exit(1 if os.environ.get("TEST_REJECT_ATTEST") else 0)
+elif name in ("dnf", "apt-get"):
     sys.exit(0)
 elif name == "sudo":
+    assert args[:4] == ["/usr/bin/python3", "-I", "-S", "-c"]
+    data = sys.stdin.buffer.read()
+    assert int(args[args.index("--size") + 1]) == len(data)
+    assert args[args.index("--sha256") + 1] == hashlib.sha256(data).hexdigest()
+    assert args[args.index("--release-tag") + 1].startswith("v0.")
+    assert args[args.index("--commit") + 1] == os.environ["TEST_COMMIT"]
+    # Record the installer selection and unprivileged input, not a root pathname.
+    args = args[args.index("--install") + 1:] + [os.readlink("/proc/self/fd/0")]
     with open(os.environ["TEST_UNEXPECTED_SUDO"], "w") as f:
         json.dump(args, f)
     sys.exit(1 if os.environ.get("TEST_FAIL_INSTALL") else 0)
@@ -131,11 +151,7 @@ class BetaUpdateTests(unittest.TestCase):
         self.script.write_text(original.replace("/etc/os-release", str(self.os_release)))
         self.verified = self.root / "verified.json"
         verifier = scripts / "verify-attestation.py"
-        verifier.write_text('#!/usr/bin/env python3\n'
-                            'import json,os,sys,pathlib\n'
-                            'pathlib.Path(os.environ["TEST_VERIFIED"]).write_text(json.dumps(sys.argv[1:]))\n'
-                            'sys.exit(1 if os.environ.get("TEST_REJECT_ATTEST") else 0)\n')
-        verifier.chmod(0o755)
+        shutil.copyfile(ROOT / "packaging/verify-attestation.py", verifier)
         shutil.copyfile(ROOT / "packaging/vela-update-state", scripts / "vela-update-state")
         self.state = self.root / ".local/state/vela-update"
         self.calls = self.root / "sudo-called"
@@ -329,8 +345,8 @@ class BetaUpdateTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(json.loads(self.calls.read_text())[:2], ["pacman", "-U"])
         verified = json.loads(self.verified.read_text())
-        self.assertEqual(verified[verified.index("--release-tag") + 1], "v0.1.11")
-        self.assertEqual(verified[verified.index("--commit") + 1], COMMIT)
+        self.assertEqual(verified[verified.index("--certificate-github-workflow-ref") + 1], "refs/tags/v0.1.11")
+        self.assertEqual(verified[verified.index("--certificate-github-workflow-sha") + 1], COMMIT)
 
 
     def test_arch_experimental_to_beta_replaces_in_one_transaction(self):
@@ -401,9 +417,9 @@ class BetaUpdateTests(unittest.TestCase):
                         Path(args[-1]).name,
                         f"vela-{project_version}-1.fc{fedora_release}.x86_64.rpm")
                     verification = json.loads(self.verified.read_text())
-                    self.assertEqual(verification[verification.index("--release-tag") + 1],
-                                     "v" + project_version)
-                    self.assertEqual(verification[verification.index("--commit") + 1],
+                    self.assertEqual(verification[verification.index("--certificate-github-workflow-ref") + 1],
+                                     "refs/tags/v" + project_version)
+                    self.assertEqual(verification[verification.index("--certificate-github-workflow-sha") + 1],
                                      COMMIT)
 
     def test_fedora_45_same_beta_version_migrates_fc44_for_both_release_lines(self):
@@ -481,6 +497,15 @@ class BetaUpdateTests(unittest.TestCase):
         self.assertTrue(self.verified.exists())
         self.assertFalse(self.calls.exists())
 
+    def test_modified_bootstrap_verifier_never_runs_under_sudo(self):
+        self.env["TEST_SIGNED_MANIFEST"] = "1"
+        with (self.script.parent / "verify-attestation.py").open("a") as script:
+            script.write("# unexpected change\n")
+        result = self.run_update()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("bootstrap verifier", result.stderr)
+        self.assertFalse(self.calls.exists())
+
     def test_verified_package_is_kept_for_rollback(self):
         packages = self.root / "cache/vela-update/packages"
         packages.mkdir(parents=True)
@@ -509,7 +534,8 @@ class BetaUpdateTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         cached = self.root / "cache/vela-update/packages/vela-0.1.11-1-x86_64.pkg.tar.zst"
         self.assertTrue(cached.is_file())
-        self.assertIn("To install it: sudo pacman -U " + str(cached), result.stderr)
+        self.assertIn("vela-update --channel beta --tag=v0.1.11 --force", result.stderr)
+        self.assertNotIn("sudo pacman", result.stderr)
 
     def test_unverified_package_is_never_kept(self):
         self.env["TEST_SIGNED_MANIFEST"] = "1"

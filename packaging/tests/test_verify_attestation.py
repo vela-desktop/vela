@@ -43,7 +43,64 @@ class VerificationTests(unittest.TestCase):
         self.package = Path(self.directory.name) / "vela-git.rpm"
         self.package.write_bytes(b"test binary content")
         self.digest = hashlib.sha256(self.package.read_bytes()).hexdigest()
+        self.size = self.package.stat().st_size
         self.commit = "a" * 40
+
+    def test_install_uses_the_same_private_inode_as_cosign(self):
+        original = self.package.read_bytes()
+        for manager, suffix in [(["pacman", "-U"], ".pkg.tar.zst"),
+                                (["dnf", "install", "-y"], ".rpm"),
+                                (["apt-get", "install", "-y", "--allow-downgrades"], ".deb")]:
+            self.package.write_bytes(original)
+            verified = []
+
+            def check(command, **kwargs):
+                path = Path(command[-1])
+                self.assertTrue(path.name.endswith(suffix))
+                self.assertEqual(stat.S_IMODE(path.parent.stat().st_mode), 0o700)
+                self.assertNotEqual(path, self.package)
+                self.assertEqual(path.read_bytes(), original)
+                identity = (path, path.stat().st_dev, path.stat().st_ino)
+                if command[0] == "cosign":
+                    self.assertIn("vela-desktop/vela", command)
+                    self.assertIn(self.commit, command)
+                    self.assertIn("refs/tags/v0.2.0", command)
+                    verified.append(identity)
+                    self.package.write_bytes(b"changed cache")
+                else:
+                    self.assertEqual(command[:-1], manager)
+                    self.assertEqual(verified, [identity])
+
+            with self.subTest(manager=manager), self.package.open("rb") as source, \
+                 patch.object(verification, "bundle_candidates", return_value=[bundle(self.digest)]), \
+                 patch.object(verification.subprocess, "run", side_effect=check) as run:
+                verification.install_snapshot(source, manager, self.digest, self.size,
+                                              self.commit, "release", "v0.2.0")
+                self.assertEqual(run.call_count, 2)
+                self.assertFalse(verified[0][0].parent.exists())
+
+    def test_changed_download_or_invalid_manager_stops_before_verification(self):
+        with patch.object(verification, "verify_snapshot") as verify, \
+             patch.object(verification.subprocess, "run") as run:
+            for manager, digest, size in [(["pacman", "-U"], "0" * 64, self.size),
+                                          (["pacman", "-U"], self.digest, self.size - 1),
+                                          (["pacman", "-U"], self.digest, self.size + 1),
+                                          (["dnf", "remove"], self.digest, self.size)]:
+                with self.package.open("rb") as source, self.assertRaises(ValueError):
+                    verification.install_snapshot(source, manager, digest, size, self.commit, "workflow", None)
+            verify.assert_not_called()
+            run.assert_not_called()
+
+    def test_install_rechecks_provenance_and_cleans_up_on_rejection(self):
+        with self.package.open("rb") as source, \
+             patch.object(verification, "verify_snapshot", side_effect=ValueError("rejected")) as verify, \
+             patch.object(verification.subprocess, "run") as run, self.assertRaisesRegex(ValueError, "rejected"):
+            verification.install_snapshot(source, ["dnf", "reinstall", "-y"], self.digest, self.size,
+                                          self.commit, "workflow", None)
+        path, *policy = verify.call_args.args
+        self.assertEqual(policy, [self.digest, "vela-desktop/vela", self.commit, "workflow", None])
+        self.assertFalse(path.parent.exists())
+        run.assert_not_called()
 
     def test_curl_does_not_follow_redirects(self):
         url = f"https://api.github.com/repos/vela-desktop/vela/attestations/sha256:{self.digest}"

@@ -339,6 +339,14 @@ elif name == "curl":
     else:
         sys.exit(22)
 elif name == "sudo":
+    if "--install" in args:
+        import hashlib
+        assert args[:4] == ["/usr/bin/python3", "-I", "-S", "-c"]
+        data = sys.stdin.buffer.read()
+        assert int(args[args.index("--size") + 1]) == len(data)
+        assert args[args.index("--sha256") + 1] == hashlib.sha256(data).hexdigest()
+        assert args[args.index("--kind") + 1] == ("release" if os.environ.get("TEST_RELEASE_SHA") else "workflow")
+        args = args[args.index("--install") + 1:] + [os.readlink("/proc/self/fd/0")]
     # Whether a package install is of a package makepkg built here, not one
     # downloaded: only a verified download may ever be installed.
     package = pathlib.Path(args[-1]) if args[:1] == ["pacman"] and "-U" in args else None

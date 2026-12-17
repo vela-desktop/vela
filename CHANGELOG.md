@@ -10,6 +10,9 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- The updater now verifies the signed provenance of the exact package it
+  installs after authorization, on both Beta and Experimental downloads.
+
 - **Copy as path** in Files and on the desktop now quotes each path for a
   POSIX shell. Pasting several paths passes them as separate arguments.
 
