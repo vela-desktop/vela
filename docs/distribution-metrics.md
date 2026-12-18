@@ -40,6 +40,25 @@ missing or future observation is null. A release without a publication time
 has no milestones. This works with existing snapshots and reads at most two
 UTC dates per milestone. It assumes numbered release tags are never reused.
 
+### Sampling decisions for the main collector (schema 1)
+
+The collector on `main` allows one daily collection interval after each target
+because scheduled runs can start late. Requiring an exact timestamp would
+discard most samples. Accepting the next observation without a cutoff could
+count several extra days of downloads. Before replacing a daily release
+snapshot, the collector saves the earlier observation under its UTC time.
+Milestones use the first qualifying sample across runs. Daily deltas still
+use the last sample of the previous observed day.
+
+Daily means and medians use observed days because a missing day gives no
+evidence of zero traffic. Filling gaps with zeros would depress both figures.
+Growth comparisons require full windows so that both periods cover equal time.
+
+The rerun regression test retains 7 downloads at 46 hours after collections
+at 47, 49 and 72 hours. Replaying the 17 December 2026 archive preserved the
+existing summary fields and produced 62 packages at 181.1 hours for v0.2.0.
+Its 24-hour observation remained empty.
+
 ### Repository and community activity
 
 The collector samples stars, forks and watchers (GitHub's `subscribers_count`)
@@ -74,7 +93,8 @@ bot accounts and records without an author.
 | data/referrers.json | Latest rolling-14-day top-ten referral sources |
 | data/popular-paths.json | Latest rolling-14-day top-ten paths |
 | data/discovery-snapshots/YYYY-MM-DD.json | Archived overlapping top-ten windows |
-| data/release-snapshots/YYYY-MM-DD.json | Individual asset counters by day |
+| data/release-snapshots/YYYY-MM-DD.json | Latest asset counters for that UTC day |
+| data/release-snapshots/YYYY-MM-DD/HHMMSS.json | Earlier observations replaced by same-day runs |
 | data/release-asset-history.json | Highest observed counter for each asset ID |
 
 JSON documents include `schema_version: 1` and collection timestamps.

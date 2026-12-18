@@ -186,23 +186,46 @@ def package_counts(assets, field="downloads"):
     return {"total": sum(counts.values()), "by_distribution": counts}
 
 
-def release_milestones(tag, published, snapshots, current):
+def write_release_snapshot(snapshots, day, snapshot):
+    daily = snapshots / f"{day}.json"
+    previous = read_json(daily, None)
+    if previous and previous != snapshot:
+        # Keep the original observation before replacing the daily delta baseline.
+        stamp = datetime.fromisoformat(previous["collected_at"])
+        earlier = snapshots / day / f"{stamp:%H%M%S}.json"
+        if not earlier.exists():
+            write_json(earlier, previous)
+    write_json(daily, snapshot)
+
+
+def milestone_samples(snapshots, target, current):
     # A late workflow can cross midnight. Compare actual instants, never filenames alone.
+    now = datetime.fromisoformat(current["collected_at"])
+    if target > now:
+        return
+    limit = target + timedelta(days=1)
+    for date in (target.date(), limit.date()):
+        if date > now.date():
+            break
+        samples = [read_json(path, None) for path in (snapshots / date.isoformat()).glob("*.json")]
+        daily = read_json(snapshots / f"{date}.json", None)
+        if daily:
+            samples.append(daily)
+        if date == now.date():
+            samples.append(current)
+        for sample in sorted(samples, key=lambda s: datetime.fromisoformat(s["collected_at"])):
+            observed = datetime.fromisoformat(sample["collected_at"])
+            if target <= observed < limit and observed <= now:
+                yield observed, sample
+
+
+def release_milestones(tag, published, snapshots, current):
     result = {}
     for days in MILESTONES:
         target = published + timedelta(days=days)
         key = f"{days}d"
         result[key] = None
-        if target > datetime.fromisoformat(current["collected_at"]):
-            continue
-        for date in (target.date(), target.date() + timedelta(days=1)):
-            path = snapshots / f"{date}.json"
-            sample = current if date.isoformat() == current["collected_at"][:10] else read_json(path, None)
-            if not sample:
-                continue
-            observed = datetime.fromisoformat(sample["collected_at"])
-            if not target <= observed < target + timedelta(days=1):
-                continue
+        for observed, sample in milestone_samples(snapshots, target, current):
             items = [a for a in sample["assets"].values() if a["release_tag"] == tag]
             if items:
                 result[key] = {
@@ -467,7 +490,7 @@ def collect(repo, output, releases_token, traffic_token, now=None):
             **common, "referrers": referrers, "popular_paths": paths,
         })
     write_json(data / "release-asset-history.json", asset_history)
-    write_json(snapshots / f"{day}.json", snapshot)
+    write_release_snapshot(snapshots, day, snapshot)
     write_json(activity_path, archive)
     write_json(data / "latest.json", latest)
     write_json(data / "summary.json", summary)

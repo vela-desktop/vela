@@ -110,6 +110,47 @@ class MetricsTests(unittest.TestCase):
             self.assertIsNone(result["30d"])
             self.assertIsNone(m.release_milestones("absent", NOW, path, sample(336, 0))["1d"])
 
+    def test_same_day_reruns_keep_first_milestone_and_latest_daily_counters(self):
+        published = datetime(2026, 10, 1, 12, tzinfo=UTC)
+
+        def release_api(url, token):
+            response = api(url, token)
+            if "/releases?" in url:
+                response[0]["published_at"] = published.isoformat()
+            if "/releases/20/assets?" in url:
+                response[0]["download_count"] = downloads
+            return response
+
+        with tempfile.TemporaryDirectory() as temp, patch.object(m, "github_json", side_effect=release_api):
+            out = Path(temp)
+            # The first three observations share a UTC date. Only the first two qualify.
+            for hours, downloads in [(46, 7), (47, 9), (49, 12), (72, 15)]:
+                with self.subTest(hours=hours):
+                    now = published + timedelta(hours=hours)
+                    latest = m.collect("vela-desktop/vela", out, "gh", "", now)
+                    summary = json.loads((out / "data/summary.json").read_text())
+                    release = summary["releases"]["by_release"][0]
+                    sample = release["package_milestones"]["1d"]
+                    self.assertIsNotNone(sample)
+                    self.assertEqual(sample["age_hours"], 46)
+                    self.assertEqual(sample["total"], 7)
+                    self.assertIn("7 (46h)", (out / "README.md").read_text())
+                    self.assertEqual(release["packages"]["total"], downloads)
+            self.assertEqual(latest["downloads_since_previous_snapshot"], 3)
+
+    def test_rerun_can_reach_a_milestone_after_an_early_sample(self):
+        published = datetime(2026, 10, 9, 1, tzinfo=UTC)
+        with tempfile.TemporaryDirectory() as temp, patch.object(m, "github_json", side_effect=api):
+            out = Path(temp)
+            for hours in (23, 24, 25, 50):
+                m.collect("vela-desktop/vela", out, "gh", "", published + timedelta(hours=hours))
+                summary = json.loads((out / "data/summary.json").read_text())
+                sample = summary["releases"]["by_release"][0]["package_milestones"]["1d"]
+                if hours < 24:
+                    self.assertIsNone(sample)
+                else:
+                    self.assertEqual(sample["age_hours"], 24)
+
     def test_community_counts_people_once_and_uses_event_dates(self):
         def issue(uid, days, name="contributor", kind="User"):
             return {"user": {"id": uid, "login": name, "type": kind},
