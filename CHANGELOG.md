@@ -15,8 +15,9 @@ under "Unreleased" in the pull request that makes a user-visible change.
   Keyring (or oo7) together, so apps saved passwords in different places
   and Vela warned that the password manager was unavailable. With a choice
   saved in Settings > System, Vela now stops the other one when it signs in,
-  and KWallet is unlocked with the login password as in Plasma. With only
-  one of them installed Vela uses it without asking; with both installed
+  and KWallet is unlocked with the login password as in Plasma. If Plasma or
+  GNOME then logs in alongside Vela, its password manager can start again.
+  With only one of them installed Vela uses it without asking; with both installed
   and no choice yet, a window explains that the session is provisional
   until you choose.
 

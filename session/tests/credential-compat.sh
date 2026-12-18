@@ -248,6 +248,8 @@ claim_case()
     rm -rf "$tmp/claim"
     mkdir -p "$tmp/claim"
     printf '%s\n' claim-login > "$VELA_CREDENTIAL_SESSION_STATE"
+    # An undo record that cannot be written.
+    [ "$race" != record ] || mkdir "$VELA_CREDENTIAL_SESSION_STATE.units"
     claim_calls="$tmp/claim/systemctl"
     : > "$claim_calls"
     /bin/sleep 30 &
@@ -279,6 +281,12 @@ claim_case()
     readlink()
     {
         [ "$1" = "/proc/$competitor/exe" ] || return 1
+        if [ "$race" = kill ]; then
+            # Six lookups lead to the signal; the seventh validates its
+            # target, after the check that precedes the signal.
+            echo lookup >> "$tmp/claim/lookups"
+            [ "$(wc -l < "$tmp/claim/lookups")" -lt 7 ] || : > "$MOCK_LATE_LOGIN"
+        fi
         printf '%s\n' "$competitor_exe"
     }
     systemctl()
@@ -288,7 +296,12 @@ claim_case()
             *'is-active graphical-session.target')
                 [ "$claim_graphical" = 1 ] || [ -e "$tmp/claim/active" ] ;;
             *'mask --runtime gnome-keyring-daemon.socket')
-                if [ "$race" = stop ]; then : > "$tmp/claim/active"; fi ;;
+                if [ "$race" = stop ]; then : > "$tmp/claim/active"; fi
+                if [ "$race" = record-socket ]; then
+                    # The next undo record, the socket's restart, fails.
+                    mv "$VELA_CREDENTIAL_SESSION_STATE.units" "$tmp/claim/units-before"
+                    mkdir "$VELA_CREDENTIAL_SESSION_STATE.units"
+                fi ;;
             *'show -p LoadState --value gnome-keyring-daemon.service')
                 if [ "$race" = mask ]; then : > "$MOCK_LATE_LOGIN"; fi
                 echo loaded ;;
@@ -385,10 +398,76 @@ for race in owner-none owner-unknown; do
     grep -q 'start gnome-keyring-daemon.socket' "$tmp/claim/systemctl"
     [ ! -e "$tmp/claim/session.units" ]
 done
+# A desktop logging in while the signal validates its target keeps its
+# provider: the last check comes after that validation.
+claim_case kwallet /usr/bin/gnome-keyring-daemon 0 claim-login '' kill
+[ "$(cat "$tmp/claim/result")" = alive ]
+grep -qx -- '--user -q unmask --runtime gnome-keyring-daemon.service' "$tmp/claim/systemctl"
+[ ! -e "$tmp/claim/session.units" ]
+# Without an undo record nothing is masked or stopped.
+claim_case kwallet /usr/bin/gnome-keyring-daemon 0 claim-login '' record
+refute grep -q 'mask --runtime\|stop gnome-keyring' "$tmp/claim/systemctl"
+claim_case kwallet /usr/bin/gnome-keyring-daemon 0 claim-login '' record-socket
+grep -qx -- '--user -q mask --runtime gnome-keyring-daemon.socket' "$tmp/claim/systemctl"
+refute grep -q 'stop gnome-keyring-daemon.socket' "$tmp/claim/systemctl"
 # A worker from an earlier login on the same display does nothing.
 claim_case kwallet /usr/bin/gnome-keyring-daemon 0 earlier-login
 [ "$(cat "$tmp/claim/result")" = alive ]
 [ ! -s "$tmp/claim/systemctl" ]
+
+# After the claim, logind's SessionNew wakes the watcher. Each wait ends
+# as scripted in $tmp/watch/script, one line per wait: "quiet" (timeout or
+# a login of no concern), "login" (another desktop), "ended" (this session
+# logged out) or "fail" (busctl without wait).
+watch_case()
+(
+    PATH="$tmp/claimbin:$PATH"
+    XDG_SESSION_ID=c2
+    MOCK_LATE_LOGIN="$tmp/watch/late"
+    export MOCK_LATE_LOGIN
+    VELA_CREDENTIAL_SESSION_STATE="$tmp/watch/session"
+    VELA_CREDENTIAL_SESSION_TOKEN=watch-login
+    printf '%s\n' watch-login > "$VELA_CREDENTIAL_SESSION_STATE"
+    printf '%s\n' 'masked gnome-keyring-daemon.service' > "$VELA_CREDENTIAL_SESSION_STATE.units"
+    : > "$tmp/watch/systemctl"
+    : > "$tmp/watch/busctl"
+    busctl()
+    {
+        printf '%s\n' "$*" >> "$tmp/watch/busctl"
+        step=$(sed -n "$(wc -l < "$tmp/watch/busctl")p" "$tmp/watch/script")
+        case "$step" in
+            login) : > "$MOCK_LATE_LOGIN" ;;
+            ended) printf '%s\n' later-login > "$VELA_CREDENTIAL_SESSION_STATE" ;;
+            fail) return 1 ;;
+            quiet) ;;
+            *) echo "watcher waited too often" >&2; return 1 ;;
+        esac
+    }
+    systemctl()
+    {
+        printf '%s\n' "$*" >> "$tmp/watch/systemctl"
+    }
+    vela_credential_watch_logins 2> /dev/null
+)
+rm -rf "$tmp/watch"
+mkdir -p "$tmp/watch"
+printf '%s\n' quiet login > "$tmp/watch/script"
+watch_case
+[ "$(wc -l < "$tmp/watch/busctl")" -eq 2 ]
+grep -qx -- '--system --quiet --timeout=300 wait org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager SessionNew' "$tmp/watch/busctl"
+grep -qx -- '--user -q unmask --runtime gnome-keyring-daemon.service' "$tmp/watch/systemctl"
+[ ! -e "$tmp/watch/session.units" ]
+# A later login on the same display replays the record itself; a busctl
+# without wait leaves the masks to logout.
+for end in ended fail; do
+    rm -rf "$tmp/watch"
+    mkdir -p "$tmp/watch"
+    printf '%s\n' quiet "$end" > "$tmp/watch/script"
+    watch_case
+    [ "$(wc -l < "$tmp/watch/busctl")" -eq 2 ]
+    [ ! -s "$tmp/watch/systemctl" ]
+    [ -s "$tmp/watch/session.units" ]
+done
 
 # An external client queues oo7 between the idle check and StartUnit.
 # Both callers get job 27, even with mode "fail". Its invocation belongs
@@ -854,6 +933,8 @@ case "$*" in
         [ "${MOCK_GRAPHICAL_ACTIVE:-0}" = 1 ] ;;
     *'show -p InvocationID --value oo7-daemon.service')
         echo "${MOCK_INVOCATION:-one}" ;;
+    *'show -p LoadState --value '*)
+        [ -z "${MOCK_LOADED:-}" ] || echo loaded ;;
     *) exit 0 ;;
 esac
 EOF
@@ -867,6 +948,7 @@ if [ -n "${MOCK_PROVIDER_WAIT_MARKER:-}" ] && [ -f "$MOCK_PROVIDER_WAIT_MARKER" 
 fi
 printf '%s\n' "$*" >> "$MOCK_BUS_CALLS"
 case "$*" in
+    *' wait '*) exit 1 ;;
     *NameHasOwner*) printf '%s\n' 'b true' ;;
     *) printf '%s\n' 'u 1234' ;;
 esac
@@ -1205,10 +1287,23 @@ for configured in 1 0; do
     VELA_SECRET_CONFIGURED=$configured
     export VELA_SECRET_CONFIGURED
     : > "$MOCK_SYSTEMCTL_CALLS"
+    : > "$MOCK_BUS_CALLS"
+    export MOCK_LOADED=1
     hook_start
+    unset MOCK_LOADED
+    if [ "$configured" = 1 ]; then
+        # The masks start the watcher for later logins.
+        i=0
+        while ! grep -q 'SessionNew' "$MOCK_BUS_CALLS" && [ "$i" -lt 500 ]; do
+            /bin/sleep 0.01
+            i=$((i + 1))
+        done
+        grep -q 'wait org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager SessionNew' "$MOCK_BUS_CALLS"
+    fi
     sh "$hook" stop
     if [ "$configured" = 1 ]; then
         grep -q 'show -p LoadState --value gnome-keyring-daemon.socket' "$MOCK_SYSTEMCTL_CALLS"
+        grep -qx -- '--user -q unmask --runtime gnome-keyring-daemon.socket' "$MOCK_SYSTEMCTL_CALLS"
     else
         refute grep -q 'LoadState' "$MOCK_SYSTEMCTL_CALLS"
     fi

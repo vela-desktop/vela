@@ -19,6 +19,7 @@ manager="$tmp/manager-environment"
 # systemctl --user {import,unset,show}-environment on a file; the rest succeeds.
 cat > "$mockbin/systemctl" <<'EOF'
 #!/bin/sh
+printf '%s\n' "$*" >> "$MOCK_CALLS"
 [ "$1" = --user ] && shift
 [ "$1" = -q ] && shift
 command=$1
@@ -66,13 +67,14 @@ for tool in dbus-update-activation-environment notify-send vela-settings; do
     printf '#!/bin/sh\nexit 0\n' > "$mockbin/$tool"
 done
 chmod 700 "$mockbin/"*
-export PATH="$mockbin:$PATH" MOCK_MANAGER="$manager"
+export PATH="$mockbin:$PATH" MOCK_MANAGER="$manager" MOCK_CALLS="$tmp/systemctl-calls"
 XDG_RUNTIME_DIR="$tmp/runtime"
 
 # Only the session's own variables: nothing from the developer's desktop.
 vela_env()
 {
-    env -i PATH="$PATH" HOME="$tmp" MOCK_MANAGER="$MOCK_MANAGER" \
+    env -i PATH="$PATH" HOME="$tmp" MOCK_MANAGER="$MOCK_MANAGER" MOCK_CALLS="$MOCK_CALLS" \
+        VELA_LOGIN_ID="${VELA_LOGIN_ID-}" \
         MOCK_GRAPHICAL_ACTIVE="${MOCK_GRAPHICAL_ACTIVE:-0}" XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" \
         VELA_SECRET_BACKEND=kwallet VELA_SECRET_CONFIGURED=1 \
         MOCK_IMPORT_RACE="${MOCK_IMPORT_RACE:-0}" XCURSOR_THEME="Fancy Cursor" \
@@ -153,12 +155,44 @@ hook_stop
 unset MOCK_GRAPHICAL_ACTIVE
 cmp -s "$manager" "$tmp/before" || fail "concurrent: manager environment changed"
 
-# 5. A session started by an older Vela (no record): stop leaves the manager.
+# 5. A session started by an older Vela (no record): stop leaves the
+# manager but still tears down Vela's own units.
 printf '%s\n' WAYLAND_DISPLAY=wayland-7 XDG_CURRENT_DESKTOP=Vela:KDE > "$manager"
 cp "$manager" "$tmp/before"
 printf '%s\n' legacy-token > "$XDG_RUNTIME_DIR/vela-session-wayland-7"
+: > "$MOCK_CALLS"
 hook_stop
 cmp -s "$manager" "$tmp/before" || fail "legacy: manager environment changed without a record"
+grep -q 'stop vela-gnome-keyring-compat.service vela-kwallet-compat.service' "$MOCK_CALLS" ||
+    fail "legacy: compatibility services left running"
+grep -q 'stop vela-session.target' "$MOCK_CALLS" || fail "legacy: vela-session.target left running"
+grep -q 'unmask --runtime app-org.kde.plasma' "$MOCK_CALLS" || fail "legacy: restore mask left"
+[ ! -e "$XDG_RUNTIME_DIR/vela-session-wayland-7" ] || fail "legacy: state left"
+# A stop from another, newer login on the same display is not this one's.
+VELA_LOGIN_ID=first hook_start
+: > "$MOCK_CALLS"
+VELA_LOGIN_ID=second hook_stop
+! grep -q 'vela-session.target' "$MOCK_CALLS" || fail "stopped another login's session"
+VELA_LOGIN_ID=first hook_stop
+
+# 6. A login whose stop never ran: the next login on the same display
+# removes what it imported and still holds, even what it imports no more.
+: > "$manager"
+VELA_LOGIN_ID=first hook_start
+MOCK_DISPLAY='' VELA_LOGIN_ID=second hook_start
+has DISPLAY=:3 && fail "missed stop: the previous login's DISPLAY outlived it"
+has WAYLAND_DISPLAY=wayland-7 || fail "missed stop: the new login lost its display"
+VELA_LOGIN_ID=second hook_stop
+grep -q '^XDG_CURRENT_DESKTOP=' "$manager" && fail "missed stop: new login's variables left"
+# With another desktop running, only Vela's markers of the old login go,
+# even when that desktop runs on X11 and leaves Vela's WAYLAND_DISPLAY.
+VELA_LOGIN_ID=first hook_start
+sed -i 's/^DISPLAY=.*/DISPLAY=:0/;s/^XDG_CURRENT_DESKTOP=.*/XDG_CURRENT_DESKTOP=KDE/' "$manager"
+MOCK_GRAPHICAL_ACTIVE=1 VELA_LOGIN_ID=second hook_start
+has KDE_SESSION_VERSION=6 || fail "missed stop: removed a shared value of another desktop"
+has XDG_CURRENT_DESKTOP=KDE || fail "missed stop: removed another desktop's name"
+grep -q '^VELA_SECRET_BACKEND=' "$manager" && fail "missed stop: Vela's marker left"
+[ ! -e "$XDG_RUNTIME_DIR/vela-session-wayland-7.env" ] || fail "missed stop: record left"
 
 # Another desktop can win between the import and saving the record.
 : > "$manager"

@@ -250,27 +250,39 @@ vela_credential_record()
     printf '%s %s\n' "$1" "$2" >> "$VELA_CREDENTIAL_SESSION_STATE.units"
 }
 
+# Record before acting: logout and the next login undo only what the
+# record lists, and undoing a change that failed is harmless.
 vela_credential_mask()
 {
-    systemctl --user -q mask --runtime "$1" || return 1
-    vela_credential_record masked "$1"
+    vela_credential_record masked "$1" || return 1
+    systemctl --user -q mask --runtime "$1"
 }
 
 vela_credential_stop_unit()
 {
-    systemctl --user --no-block stop "$1" || return 1
     # A listening socket only waits for clients; it comes back at logout.
     # A stopped daemon is started again on demand by the next session.
     case "$1" in
-        *.socket) vela_credential_record restart "$1" ;;
+        *.socket) vela_credential_record restart "$1" || return 1 ;;
     esac
+    systemctl --user --no-block stop "$1"
+}
+
+vela_credential_owner_is()
+{
+    [ "$(vela_credential_owner_pid)" = "$1" ] &&
+        [ "$(vela_credential_family "$(readlink "/proc/$1/exe" 2>/dev/null)")" = "$2" ]
 }
 
 vela_credential_signal()
 {
-    # The logind checks can take time. Revalidate the owner after them.
-    [ "$(vela_credential_owner_pid)" = "$1" ] || return 1
-    [ "$(vela_credential_family "$(readlink "/proc/$1/exe" 2>/dev/null)")" = "$2" ] || return 1
+    # Validate the owner, check for another desktop right before the
+    # signal, and validate again: the logind checks can take time.
+    vela_credential_owner_is "$1" "$2" || return 1
+    if vela_credential_claim_conflict; then
+        return 2
+    fi
+    vela_credential_owner_is "$1" "$2" || return 1
     kill -TERM "$1" 2>/dev/null || return 1
     echo "vela-session-env: stopped the $2 Secret Service (pid $1), $3 was chosen" >&2
 }
@@ -336,17 +348,54 @@ vela_credential_release_units()
     fi
 )
 
+# Whether another desktop is active during the claim. If so, it gets back
+# the units this session masked or stopped.
+vela_credential_claim_conflict()
+{
+    systemctl --user -q is-active graphical-session.target || vela_credential_other_graphical || return 1
+    echo "vela-session-env: another graphical session is active, leaving its password manager" >&2
+    vela_credential_release_units "$VELA_CREDENTIAL_SESSION_STATE.units" || :
+    return 0
+}
+
 # A valid Vela token says nothing about other desktops. Recheck under
-# the lock immediately before each action, including the delayed signal.
+# the lock immediately before each action; the signal checks once more.
 vela_credential_claim_action()
 {
-    if systemctl --user -q is-active graphical-session.target || vela_credential_other_graphical; then
-        echo "vela-session-env: another graphical session is active, leaving its password manager" >&2
-        vela_credential_release_units "$VELA_CREDENTIAL_SESSION_STATE.units"
+    if vela_credential_claim_conflict; then
         return 2
     fi
     "$@"
 }
+
+# After the claim Vela's own session holds graphical-session.target, so
+# only logind can tell that another desktop logged in.
+vela_credential_release_for_login()
+{
+    vela_credential_other_graphical || return 0
+    echo "vela-session-env: another graphical session logged in, releasing its password manager" >&2
+    vela_credential_release_units "$VELA_CREDENTIAL_SESSION_STATE.units" || :
+}
+
+# A desktop that logs in after the claim needs its provider's units back.
+# Instead of polling, wait for logind's SessionNew (busctl wait, systemd
+# 257 or later; older versions keep the masks until logout). The timeout
+# only bounds how long a watcher outlives its session and catches a login
+# that arrived before the wait subscribed.
+vela_credential_watch_logins()
+(
+    [ -n "${VELA_CREDENTIAL_SESSION_STATE:-}" ] || exit 0
+    command -v busctl >/dev/null 2>&1 || exit 0
+    while [ -s "$VELA_CREDENTIAL_SESSION_STATE.units" ] && vela_credential_session_current; do
+        busctl --system --quiet --timeout=300 wait org.freedesktop.login1 \
+            /org/freedesktop/login1 org.freedesktop.login1.Manager SessionNew \
+            > /dev/null 2>&1 || {
+            echo "vela-session-env: cannot watch for other logins, the masks stay until logout" >&2
+            exit 0
+        }
+        vela_credential_action vela_credential_release_for_login || :
+    done
+)
 
 # An explicit choice with Vela as the only graphical session: keep the other
 # family's units from starting for this session, and stop its daemon if PAM,

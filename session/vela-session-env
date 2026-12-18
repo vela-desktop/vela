@@ -59,6 +59,7 @@ vela_session_record_environment()
 # variable that keeps its value is ours. Once another session replaced the
 # display, values such as KDE_SESSION_VERSION=6 or XDG_SESSION_TYPE=wayland
 # may be that session's too: only markers that can belong to Vela alone go.
+# "shared" limits the cleanup to those markers while another desktop runs.
 vela_session_unset_own_environment()
 {
     if [ ! -r "$ENV_STATE" ]; then
@@ -72,6 +73,7 @@ vela_session_unset_own_environment()
     recorded_display=$(grep -E '^WAYLAND_DISPLAY=' "$ENV_STATE")
     ours=0
     [ -n "$recorded_display" ] && [ "$current_display" = "$recorded_display" ] && ours=1
+    [ "${1:-}" != shared ] || ours=0
     set --
     while IFS= read -r line; do
         case " $VARS MESA_LOADER_DRIVER_OVERRIDE " in
@@ -95,21 +97,31 @@ vela_session_unset_own_environment()
 # display must not inherit the previous worker, even after a missed stop.
 login_id=${VELA_LOGIN_ID:-${XDG_SESSION_ID:-standalone}}
 FIRST_START=1
-if [ -r "$STATE" ] && IFS=: read -r previous_login previous_token < "$STATE" &&
-    [ "$previous_login" = "$login_id" ] && [ -n "$previous_token" ]; then
-    FIRST_START=0
+LEGACY_STATE=0
+if [ -r "$STATE" ] && IFS=: read -r previous_login previous_token < "$STATE"; then
+    if [ "$previous_login" = "$login_id" ] && [ -n "$previous_token" ]; then
+        FIRST_START=0
+    elif [ -n "$previous_login" ] && [ -z "$previous_token" ]; then
+        # A token without login: this session started before an upgrade.
+        LEGACY_STATE=1
+    fi
 fi
 
 case "$1" in
 start)
     if [ "$FIRST_START" -eq 1 ]; then
-        rm -f "$STATE" "$ENV_STATE"
+        rm -f "$STATE"
         vela_credential_release_units "$STATE.units"
         if systemctl --user -q is-active graphical-session.target; then
+            # A previous login whose stop never ran: only its own markers.
+            [ ! -r "$ENV_STATE" ] || vela_session_unset_own_environment shared
             echo "vela-session-env: another graphical session is already running, leaving it alone" >&2
             vela_credential_unlock
             exit 0
         fi
+        # A previous login whose stop never ran: what it imported and still
+        # holds would outlive it where this login imports nothing.
+        [ ! -r "$ENV_STATE" ] || vela_session_unset_own_environment
     fi
     # Only the variables that have a value.
     SET=""
@@ -182,6 +194,8 @@ start)
             # both running; Settings asks the user to choose.
             if [ "${VELA_SECRET_CONFIGURED:-0}" = 1 ] && vela_credential_installed "$1"; then
                 vela_credential_claim "$1"
+                # Until this session ends or another desktop logs in.
+                vela_credential_watch_logins &
             fi
             vela_credential_ensure "$@" || credential_issue=1
             # Keep autostart activation behind provider verification, while
@@ -231,7 +245,9 @@ start)
     fi
     ;;
 stop)
-    if [ "$FIRST_START" -eq 1 ]; then
+    # A session from before an upgrade still owns Vela's units. Without a
+    # record, its environment stays untouched (see above).
+    if [ "$FIRST_START" -eq 1 ] && [ "$LEGACY_STATE" -eq 0 ]; then
         vela_credential_unlock
         exit 0
     fi

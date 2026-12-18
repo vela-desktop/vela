@@ -51,7 +51,14 @@ owner using `busctl --user` and `GetConnectionUnixProcessID`:
    assumes another session and stops nothing. Vela checks again before
    each mask, stop and signal, and once more when the claim ends, whatever
    the owner lookup found. If another desktop appears during the claim,
-   Vela undoes the masks and restarts the sockets it stopped.
+   Vela undoes the masks and restarts the sockets it stopped. Each mask
+   and socket stop is recorded before it is made, so logout can undo it.
+   After the claim a watcher waits for logind's `SessionNew` signal
+   (`busctl wait`, systemd 257 or later) and gives the units back as soon
+   as another Wayland or X11 login of the user appears. With an older
+   systemd they stay masked until Vela logs out. The watcher also wakes
+   every five minutes, which catches a login that arrived before it
+   subscribed and bounds how long it outlives the session.
    Installed desktops' PAM
    modules start their providers for any session: Plasma Login loads `pam_gnome_keyring`
    too once GNOME is installed, and Arch enables `gnome-keyring-daemon.socket`
@@ -111,7 +118,9 @@ failures. This state is removed at session teardown.
 At logout Vela stops the two Vela-owned compatibility units, removes the
 runtime masks and restarts the sockets recorded in
 `$XDG_RUNTIME_DIR/vela-session-$WAYLAND_DISPLAY.units`. Daemons Vela stopped
-can start again on demand through PAM or activation.
+can start again on demand through PAM or activation. A session started
+before an upgrade, whose state file has no login ID, gets the same
+teardown; its environment stays because it has no record of the import.
 
 The user manager controls the lifetime of the distribution's
 `oo7-daemon.service`. Even after an idle check, systemd can merge Vela's
