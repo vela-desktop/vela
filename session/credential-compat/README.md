@@ -49,7 +49,8 @@ owner using `busctl --user` and `GetConnectionUnixProcessID`:
    that logind lists and is not closing: a desktop still starting has no
    target yet. If logind or this login's `XDG_SESSION_ID` is unknown, Vela
    assumes another session and stops nothing. Vela checks again before
-   each mask, stop and signal. If another desktop appears during the claim,
+   each mask, stop and signal, and once more when the claim ends, whatever
+   the owner lookup found. If another desktop appears during the claim,
    Vela undoes the masks and restarts the sockets it stopped.
    Installed desktops' PAM
    modules start their providers for any session: Plasma Login loads `pam_gnome_keyring`

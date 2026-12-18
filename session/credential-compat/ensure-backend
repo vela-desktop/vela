@@ -366,6 +366,18 @@ vela_credential_claim()
         echo "vela-session-env: another graphical session is active, leaving its password manager" >&2
         exit 0
     fi
+    vela_credential_claim_competitor "$backend"
+    # The claim can end on any lookup, including an owner that is already
+    # gone. A desktop that appeared after the last action still gets its
+    # provider's units back.
+    vela_credential_action vela_credential_claim_action true || :
+)
+
+# Masks and stops the other family's units, then signals its daemon if it
+# still owns Secret Service. Every action rechecks for another desktop.
+vela_credential_claim_competitor()
+(
+    backend=$1
     stopped=0
     for unit in $(vela_credential_competitor_units "$backend"); do
         load=$(systemctl --user show -p LoadState --value "$unit" 2>/dev/null) || continue

@@ -260,6 +260,17 @@ claim_case()
     }
     busctl()
     {
+        case "$race" in
+            owner-none|owner-unknown)
+                # The competitor exits and a desktop logs in while the
+                # claim looks up the owner.
+                : > "$MOCK_LATE_LOGIN"
+                kill "$competitor" 2> /dev/null
+                wait "$competitor" 2> /dev/null
+                [ "$race" = owner-none ] || return 1
+                echo 'b false'
+                return ;;
+        esac
         case "$*" in
             *NameHasOwner*) if alive; then echo 'b true'; else echo 'b false'; fi ;;
             *) echo "u $competitor" ;;
@@ -362,6 +373,16 @@ for race in stop mask signal; do
     if [ "$race" != signal ]; then
         refute grep -q ' -q mask --runtime gnome-keyring-daemon.service' "$tmp/claim/systemctl"
     fi
+    [ ! -e "$tmp/claim/session.units" ]
+done
+# A second desktop appears while the claim looks up an owner that is
+# already gone or cannot be identified: the masks do not outlive the claim.
+for race in owner-none owner-unknown; do
+    claim_case kwallet /usr/bin/gnome-keyring-daemon 0 claim-login '' "$race"
+    grep -qx -- '--user -q mask --runtime gnome-keyring-daemon.service' "$tmp/claim/systemctl"
+    grep -qx -- '--user -q unmask --runtime gnome-keyring-daemon.socket' "$tmp/claim/systemctl"
+    grep -qx -- '--user -q unmask --runtime gnome-keyring-daemon.service' "$tmp/claim/systemctl"
+    grep -q 'start gnome-keyring-daemon.socket' "$tmp/claim/systemctl"
     [ ! -e "$tmp/claim/session.units" ]
 done
 # A worker from an earlier login on the same display does nothing.
