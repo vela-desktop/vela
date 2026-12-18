@@ -2381,27 +2381,31 @@ Specifiche sistema
     </message>
     <message>
         <source>Choose your password manager</source>
-        <translation type="unfinished"></translation>
+        <translation>Scegli il gestore delle password</translation>
     </message>
     <message>
-        <source>Vela needs to know which existing password store your apps should use. KWallet is only a temporary fallback until you choose. No passwords will be transferred. Your choice will take effect after signing out and back in.</source>
-        <translation type="unfinished"></translation>
+        <source>Both KWallet and GNOME&apos;s password manager are installed, and Vela should use only one of them. Until you choose, this session uses %1 provisionally and leaves the other one running, so apps may save passwords in different places. Choose the one that holds your passwords. Vela remembers your choice for your next login. To use just this manager, sign out of all other graphical sessions. No passwords are transferred.</source>
+        <translation>Sono installati sia KWallet sia il gestore delle password di GNOME, e Vela dovrebbe usarne uno solo. Finché non scegli, questa sessione usa provvisoriamente %1 e lascia attivo l&apos;altro, quindi le app potrebbero salvare le password in posti diversi. Scegli quello che contiene le tue password. Vela ricorda la tua scelta per il prossimo accesso. Per usare solo questo gestore, chiudi tutte le altre sessioni grafiche. Nessuna password viene trasferita.</translation>
     </message>
     <message>
-        <source> Unavailable providers are disabled; install the desired provider first.</source>
-        <translation type="unfinished"></translation>
+        <source>GNOME Keyring or oo7</source>
+        <translation>GNOME Keyring o oo7</translation>
+    </message>
+    <message>
+        <source>KWallet</source>
+        <translation>KWallet</translation>
     </message>
     <message>
         <source>KWallet (KDE)</source>
-        <translation type="unfinished"></translation>
+        <translation>KWallet (KDE)</translation>
     </message>
     <message>
-        <source>GNOME Keyring</source>
-        <translation type="unfinished"></translation>
+        <source>GNOME (Keyring/oo7)</source>
+        <translation>GNOME (Keyring/oo7)</translation>
     </message>
     <message>
         <source>Decide later</source>
-        <translation type="unfinished"></translation>
+        <translation>Decidi più tardi</translation>
     </message>
     <message>
         <source>Local account</source>
@@ -4417,51 +4421,55 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
     </message>
     <message>
         <source>Password manager (temporary)</source>
-        <translation type="unfinished"></translation>
+        <translation>Gestore delle password (temporaneo)</translation>
     </message>
     <message>
-        <source>Choose your password manager. The temporary KWallet fallback is not installed on this computer. No passwords are transferred; sign out and back in after choosing.</source>
-        <translation type="unfinished"></translation>
+        <source>No supported password manager is installed. Install KWallet, GNOME Keyring or oo7, then sign out and back in.</source>
+        <translation>Non è installato nessun gestore delle password supportato. Installa KWallet, GNOME Keyring o oo7, poi esci e accedi di nuovo.</translation>
     </message>
     <message>
-        <source>Choose your existing password manager. KWallet is used only as a fallback until you choose. No passwords are transferred; sign out and back in to apply.</source>
-        <translation type="unfinished"></translation>
+        <source>Both KWallet and GNOME&apos;s password manager are installed. Until you choose, Vela uses one provisionally and leaves the other running, so apps may save passwords in different places. No passwords are transferred; the choice applies from the next login.</source>
+        <translation>Sono installati sia KWallet sia il gestore delle password di GNOME. Finché non scegli, Vela ne usa uno provvisoriamente e lascia attivo l&apos;altro, quindi le app potrebbero salvare le password in posti diversi. Nessuna password viene trasferita; la scelta vale dal prossimo accesso.</translation>
     </message>
     <message>
         <source>The selected password manager is not installed. Install it or choose the other provider, then sign out and back in.</source>
-        <translation type="unfinished"></translation>
+        <translation>Il gestore delle password scelto non è installato. Installalo o scegli l&apos;altro, poi esci e accedi di nuovo.</translation>
     </message>
     <message>
         <source>This password manager will be used after signing out and back in. The running session still uses the previous choice.</source>
-        <translation type="unfinished"></translation>
+        <translation>Questo gestore delle password verrà usato dopo che sarai uscito e avrai effettuato di nuovo l&apos;accesso. La sessione in corso usa ancora la scelta precedente.</translation>
     </message>
     <message>
         <source>Another password manager owns Secret Service. Your choice is not active; check the Vela session log. No passwords were migrated.</source>
-        <translation type="unfinished"></translation>
+        <translation>Un altro gestore delle password controlla Secret Service. La tua scelta non è attiva; controlla il log della sessione di Vela. Nessuna password è stata trasferita.</translation>
     </message>
     <message>
         <source>KWallet&apos;s native API is available, but Secret Service is not. Some KDE/Chromium apps may work, but libsecret clients may fail. Enable KWallet&apos;s Secret Service support and sign in again.</source>
-        <translation type="unfinished"></translation>
+        <translation>L&apos;API nativa di KWallet è disponibile, ma Secret Service no. Alcune app KDE/Chromium potrebbero funzionare, ma i client libsecret potrebbero non riuscirci. Attiva il supporto Secret Service di KWallet e accedi di nuovo.</translation>
     </message>
     <message>
         <source>The selected password manager could not be verified or started. Check the session log. Changing the choice requires a new login.</source>
-        <translation type="unfinished"></translation>
+        <translation>Impossibile verificare o avviare il gestore delle password scelto. Controlla il log della sessione. Per cambiare la scelta serve un nuovo accesso.</translation>
+    </message>
+    <message>
+        <source>Vela uses the only password manager installed. No passwords are transferred.</source>
+        <translation>Vela usa l&apos;unico gestore delle password installato. Nessuna password viene trasferita.</translation>
     </message>
     <message>
         <source>Use this existing password store for apps. No passwords are transferred. Changes take effect after signing out and back in.</source>
-        <translation type="unfinished"></translation>
+        <translation>Le app usano questo archivio delle password esistente. Nessuna password viene trasferita. Le modifiche hanno effetto dopo essere usciti e aver effettuato di nuovo l&apos;accesso.</translation>
     </message>
     <message>
         <source>KWallet (KDE)</source>
-        <translation type="unfinished"></translation>
+        <translation>KWallet (KDE)</translation>
     </message>
     <message>
-        <source>GNOME Keyring</source>
-        <translation type="unfinished"></translation>
+        <source>GNOME (Keyring/oo7)</source>
+        <translation>GNOME (Keyring/oo7)</translation>
     </message>
     <message>
         <source>Select password manager</source>
-        <translation type="unfinished"></translation>
+        <translation>Seleziona il gestore delle password</translation>
     </message>
     <message>
         <source>Updates</source>

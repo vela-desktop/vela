@@ -35,9 +35,28 @@ with open(os.environ["VELA_ENV_TEST_LOG"], "a") as log:
     log.write(json.dumps({"tool": pathlib.Path(sys.argv[0]).name, "args": sys.argv[1:],
                           "mesa": os.environ.get("MESA_LOADER_DRIVER_OVERRIDE")}) + "\\n")
 if "is-active" in sys.argv:
+    # Another desktop's graphical-session.target, never Vela's own target.
+    if "vela-session.target" in sys.argv:
+        sys.exit(1)
     sys.exit(0 if os.environ.get("VELA_ENV_TEST_ACTIVE") == "1" else 1)
 if "cat" in sys.argv:
     sys.exit(1)
+# The user manager's environment: the hook records what it imported and
+# unsets on stop only what still holds that value.
+manager = pathlib.Path(os.environ["VELA_ENV_TEST_LOG"]).with_name("manager.env")
+values = dict(line.split("=", 1) for line in manager.read_text().splitlines()) if manager.exists() else {}
+if pathlib.Path(sys.argv[0]).name == "systemctl":
+    if "import-environment" in sys.argv:
+        names = sys.argv[sys.argv.index("import-environment") + 1:]
+        values.update({name: os.environ[name] for name in names if name in os.environ})
+    elif "unset-environment" in sys.argv:
+        for name in sys.argv[sys.argv.index("unset-environment") + 1:]:
+            key, sep, expected = name.partition("=")
+            if not sep or values.get(key) == expected:
+                values.pop(key, None)
+    elif "show-environment" in sys.argv:
+        print("\\n".join(f"{name}={value}" for name, value in values.items()))
+    manager.write_text("".join(f"{name}={value}\\n" for name, value in values.items()))
 '''
         # Simulate an existing KWallet owner on first login. The real bus
         # and notification service must never participate in a Mesa test.
@@ -49,7 +68,9 @@ if "cat" in sys.argv:
                         XDG_RUNTIME_DIR=str(self.root), WAYLAND_DISPLAY="wayland-test",
                         VELA_ENV_TEST_LOG=str(self.log), VELA_ENV_TEST_ACTIVE="0",
                         VELA_SECRET_CONFIGURED="1", VELA_SECRET_BACKEND="kwallet")
-        self.env.pop("MESA_LOADER_DRIVER_OVERRIDE", None)
+        # Nothing from the developer's own login reaches the hook's logind checks.
+        for name in ("MESA_LOADER_DRIVER_OVERRIDE", "XDG_SESSION_ID", "VELA_LOGIN_ID"):
+            self.env.pop(name, None)
 
     def run_hook(self, action):
         subprocess.run(["/bin/sh", str(HOOK), action], env=self.env, check=True, timeout=10,
@@ -73,7 +94,7 @@ if "cat" in sys.argv:
         self.run_hook("stop")
         calls = self.calls()
         self.assertTrue(any("unset-environment" in call["args"]
-                            and "MESA_LOADER_DRIVER_OVERRIDE" in call["args"] for call in calls))
+                            and "MESA_LOADER_DRIVER_OVERRIDE=zink" in call["args"] for call in calls))
         self.assertFalse(any(call["tool"] == "dbus-update-activation-environment" for call in calls))
         self.assertFalse((self.root / "vela-session-wayland-test").exists())
 
@@ -103,8 +124,8 @@ if "cat" in sys.argv:
         self.run_hook("start")
         self.run_hook("stop")
         calls = self.calls()
-        self.assertEqual(len(calls), 1)
-        self.assertIn("is-active", calls[0]["args"])
+        self.assertTrue(calls)
+        self.assertTrue(all("is-active" in call["args"] for call in calls))
         self.assertFalse((self.root / "vela-session-wayland-test").exists())
 
 
