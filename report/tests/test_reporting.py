@@ -920,6 +920,8 @@ class ReportingTests(unittest.TestCase):
         selector = helperdir / "credential-compat/select-backend"
         selector.parent.mkdir()
         selector.write_bytes((project / "session/credential-compat/select-backend").read_bytes())
+        (helperdir / "credential-compat/ensure-backend").write_bytes(
+            (project / "session/credential-compat/ensure-backend").read_bytes())
         config_home = self.home / ".config"
         config_home.mkdir()
         template = project / "session/vela-session.in"
