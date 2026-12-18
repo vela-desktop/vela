@@ -30,14 +30,21 @@ import-environment)
         grep -v "^$name=" "$MOCK_MANAGER" > "$MOCK_MANAGER.new" || :
         printf '%s=%s\n' "$name" "$value" >> "$MOCK_MANAGER.new"
         mv "$MOCK_MANAGER.new" "$MOCK_MANAGER"
-    done ;;
+    done
+    if [ "${MOCK_IMPORT_RACE:-0}" = 1 ]; then
+        sed -i 's/^WAYLAND_DISPLAY=.*/WAYLAND_DISPLAY=wayland-9/;s/^XDG_CURRENT_DESKTOP=.*/XDG_CURRENT_DESKTOP=KDE/' "$MOCK_MANAGER"
+    fi ;;
 unset-environment)
     for name in "$@"; do
+        case "$name" in
+            *=*) grep -Fqx -e "$name" "$MOCK_MANAGER" || continue; name=${name%%=*} ;;
+        esac
         grep -v "^$name=" "$MOCK_MANAGER" > "$MOCK_MANAGER.new" || :
         mv "$MOCK_MANAGER.new" "$MOCK_MANAGER"
     done ;;
 show-environment)
-    sort "$MOCK_MANAGER" ;;
+    # systemctl quotes values containing whitespace.
+    sort "$MOCK_MANAGER" | sed "s/^XCURSOR_THEME=Fancy Cursor$/XCURSOR_THEME=\$'Fancy Cursor'/" ;;
 is-active)
     [ "${MOCK_GRAPHICAL_ACTIVE:-0}" = 1 ]; exit ;;
 esac
@@ -68,7 +75,8 @@ vela_env()
     env -i PATH="$PATH" HOME="$tmp" MOCK_MANAGER="$MOCK_MANAGER" \
         MOCK_GRAPHICAL_ACTIVE="${MOCK_GRAPHICAL_ACTIVE:-0}" XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" \
         VELA_SECRET_BACKEND=kwallet VELA_SECRET_CONFIGURED=1 \
-        WAYLAND_DISPLAY=wayland-7 DISPLAY=:3 XDG_CURRENT_DESKTOP=Vela:KDE \
+        MOCK_IMPORT_RACE="${MOCK_IMPORT_RACE:-0}" XCURSOR_THEME="Fancy Cursor" \
+        WAYLAND_DISPLAY=wayland-7 DISPLAY="${MOCK_DISPLAY-:3}" XDG_CURRENT_DESKTOP=Vela:KDE \
         KDE_SESSION_VERSION=6 XDG_SESSION_TYPE=wayland XDG_SESSION_DESKTOP=vela \
         QT_QPA_PLATFORMTHEME=kde "$@"
 }
@@ -151,5 +159,27 @@ cp "$manager" "$tmp/before"
 printf '%s\n' legacy-token > "$XDG_RUNTIME_DIR/vela-session-wayland-7"
 hook_stop
 cmp -s "$manager" "$tmp/before" || fail "legacy: manager environment changed without a record"
+
+# Another desktop can win between the import and saving the record.
+: > "$manager"
+MOCK_IMPORT_RACE=1 hook_start
+hook_stop
+has WAYLAND_DISPLAY=wayland-9 || fail "claimed another desktop's display during import"
+has XDG_CURRENT_DESKTOP=KDE || fail "claimed another desktop's name during import"
+has KDE_SESSION_VERSION=6 || fail "removed a shared value during import"
+
+# A restart without Xwayland omits DISPLAY. Keep the original value for
+# conditional removal, even when the manager quotes other imports.
+: > "$manager"
+hook_start
+MOCK_DISPLAY='' hook_start
+hook_stop
+has DISPLAY=:3 && fail "restart lost the earlier DISPLAY"
+has 'XCURSOR_THEME=Fancy Cursor' && fail "quoted value left behind"
+hook_start
+MOCK_DISPLAY='' hook_start
+sed -i 's/^DISPLAY=.*/DISPLAY=:8/' "$manager"
+hook_stop
+has DISPLAY=:8 || fail "removed a replaced DISPLAY"
 
 echo "session-env: ok"

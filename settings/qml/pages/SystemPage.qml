@@ -46,7 +46,7 @@ Page {
             // is read from Prefs once.
             readonly property bool configured: Prefs.secretBackendConfigured
             readonly property bool choiceNeeded: Prefs.secretBackendChoiceNeeded
-            readonly property bool noneInstalled: !Prefs.isSecretBackendInstalled("kwallet") && !Prefs.isSecretBackendInstalled("gnome")
+            readonly property bool noneInstalled: !Prefs.anySecretBackendInstalled
             readonly property bool automatic: !configured && !choiceNeeded
             readonly property string selected: Prefs.secretBackend
             readonly property string active: Prefs.activeSecretBackend

@@ -400,7 +400,7 @@ Window {
         parent: root.contentItem
         dialogWidth: 560
         title: qsTr("Choose your password manager")
-        text: qsTr("Both KWallet and GNOME's password manager are installed, and Vela should use only one of them. Until you choose, this session uses %1 provisionally and leaves the other one running, so apps may save passwords in different places. Choose the one that holds your passwords: Vela remembers it and, from your next login, uses only that one. No passwords are transferred.")
+        text: qsTr("Both KWallet and GNOME's password manager are installed, and Vela should use only one of them. Until you choose, this session uses %1 provisionally and leaves the other one running, so apps may save passwords in different places. Choose the one that holds your passwords. Vela remembers your choice for your next login. To use just this manager, sign out of all other graphical sessions. No passwords are transferred.")
             .arg(Prefs.activeSecretBackend === "gnome" ? qsTr("GNOME Keyring or oo7") : qsTr("KWallet"))
         buttons: [
             { text: qsTr("KWallet (KDE)"), value: "kwallet", enabled: Prefs.isSecretBackendInstalled("kwallet") },

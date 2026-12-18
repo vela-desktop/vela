@@ -2384,8 +2384,8 @@ Specifiche sistema
         <translation>Scegli il gestore delle password</translation>
     </message>
     <message>
-        <source>Both KWallet and GNOME&apos;s password manager are installed, and Vela should use only one of them. Until you choose, this session uses %1 provisionally and leaves the other one running, so apps may save passwords in different places. Choose the one that holds your passwords: Vela remembers it and, from your next login, uses only that one. No passwords are transferred.</source>
-        <translation>Sono installati sia KWallet sia il gestore delle password di GNOME, e Vela dovrebbe usarne uno solo. Finché non scegli, questa sessione usa provvisoriamente %1 e lascia attivo l&apos;altro, quindi le app potrebbero salvare le password in posti diversi. Scegli quello che contiene le tue password: Vela lo ricorda e, dal prossimo accesso, usa solo quello. Nessuna password viene trasferita.</translation>
+        <source>Both KWallet and GNOME&apos;s password manager are installed, and Vela should use only one of them. Until you choose, this session uses %1 provisionally and leaves the other one running, so apps may save passwords in different places. Choose the one that holds your passwords. Vela remembers your choice for your next login. To use just this manager, sign out of all other graphical sessions. No passwords are transferred.</source>
+        <translation>Sono installati sia KWallet sia il gestore delle password di GNOME, e Vela dovrebbe usarne uno solo. Finché non scegli, questa sessione usa provvisoriamente %1 e lascia attivo l&apos;altro, quindi le app potrebbero salvare le password in posti diversi. Scegli quello che contiene le tue password. Vela ricorda la tua scelta per il prossimo accesso. Per usare solo questo gestore, chiudi tutte le altre sessioni grafiche. Nessuna password viene trasferita.</translation>
     </message>
     <message>
         <source>GNOME Keyring or oo7</source>

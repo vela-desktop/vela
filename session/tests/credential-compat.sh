@@ -218,6 +218,10 @@ unset PAM_KWALLET5_LOGIN
 mkdir -p "$tmp/claimbin"
 cat > "$tmp/claimbin/loginctl" <<'MOCK'
 #!/bin/sh
+[ "${MOCK_LOGIND_ERROR:-0}" = 0 ] || exit 1
+if [ -n "${MOCK_LATE_LOGIN:-}" ] && [ -f "$MOCK_LATE_LOGIN" ]; then
+    MOCK_OTHER_SESSION='wayland online'
+fi
 case "$*" in
     show-user*) [ -n "${MOCK_OTHER_SESSION:-}" ] && echo 'c2 c3' || echo c2 ;;
     'show-session c3 -p Type --value') echo "${MOCK_OTHER_SESSION%% *}" ;;
@@ -233,6 +237,8 @@ claim_case()
     chosen=$1
     competitor_exe=$2
     claim_graphical=$3
+    race=${6:-}
+    export MOCK_LATE_LOGIN="$tmp/claim/late"
     PATH="$tmp/claimbin:$PATH"
     XDG_SESSION_ID=c2
     MOCK_OTHER_SESSION=${5:-}
@@ -268,7 +274,13 @@ claim_case()
     {
         printf '%s\n' "$*" >> "$claim_calls"
         case "$*" in
-            *'is-active graphical-session.target') [ "$claim_graphical" = 1 ] ;;
+            *'is-active graphical-session.target')
+                [ "$claim_graphical" = 1 ] || [ -e "$tmp/claim/active" ] ;;
+            *'mask --runtime gnome-keyring-daemon.socket')
+                if [ "$race" = stop ]; then : > "$tmp/claim/active"; fi ;;
+            *'show -p LoadState --value gnome-keyring-daemon.service')
+                if [ "$race" = mask ]; then : > "$MOCK_LATE_LOGIN"; fi
+                echo loaded ;;
             *'show -p LoadState --value oo7-daemon.service') echo not-found ;;
             *'show -p LoadState --value '*) echo loaded ;;
             *'is-active gnome-keyring-daemon.socket') return 0 ;;
@@ -276,7 +288,11 @@ claim_case()
             *) return 0 ;;
         esac
     }
-    sleep() { /bin/sleep 0.01; }
+    sleep()
+    {
+        if [ "$race" = signal ]; then : > "$MOCK_LATE_LOGIN"; fi
+        /bin/sleep 0.01
+    }
     vela_credential_claim "$chosen" 2> /dev/null
     if alive; then
         echo alive > "$tmp/claim/result"
@@ -332,11 +348,68 @@ claim_case kwallet /usr/bin/gnome-keyring-daemon 0 claim-login 'wayland closing'
     unset XDG_SESSION_ID
     vela_credential_other_graphical
 )
+# A second desktop appears after the initial guard, before a later
+# mask, the socket stop, or the delayed SIGTERM.
+for race in stop mask signal; do
+    claim_case kwallet /usr/bin/gnome-keyring-daemon 0 claim-login '' "$race"
+    [ "$(cat "$tmp/claim/result")" = alive ]
+    grep -qx -- '--user -q unmask --runtime gnome-keyring-daemon.socket' "$tmp/claim/systemctl"
+    if [ "$race" = stop ]; then
+        refute grep -q 'stop gnome-keyring-daemon.socket' "$tmp/claim/systemctl"
+    else
+        grep -q 'start gnome-keyring-daemon.socket' "$tmp/claim/systemctl"
+    fi
+    if [ "$race" != signal ]; then
+        refute grep -q ' -q mask --runtime gnome-keyring-daemon.service' "$tmp/claim/systemctl"
+    fi
+    [ ! -e "$tmp/claim/session.units" ]
+done
 # A worker from an earlier login on the same display does nothing.
 claim_case kwallet /usr/bin/gnome-keyring-daemon 0 earlier-login
 [ "$(cat "$tmp/claim/result")" = alive ]
 [ ! -s "$tmp/claim/systemctl" ]
 
+# Only an idle oo7 unit and the invocation of our own pending start
+# job qualify for cleanup. A redundant start can also return success.
+(
+    VELA_CREDENTIAL_SESSION_STATE="$tmp/oo7"
+    oo7_log="$tmp/oo7-starts"
+    oo7_record="$VELA_CREDENTIAL_SESSION_STATE.units"
+    busctl()
+    {
+        case "$*" in
+            *NameHasOwner*) echo 'b false' ;;
+            *'StartUnit ss oo7-daemon.service fail')
+                echo start >> "$oo7_log"
+                echo 'o "/org/freedesktop/systemd1/job/27"' ;;
+            *) return 1 ;;
+        esac
+    }
+    systemctl()
+    {
+        case "$*" in
+            *'show -p ActiveState -p Job '*) printf 'ActiveState=%s\nJob=%s\n' "$active" "$job_before" ;;
+            *'show -p Job -p InvocationID '*) printf 'Job=%s\nInvocationID=%s\n' "$job_after" "$instance" ;;
+            *) echo "$*" >> "$oo7_log" ;;
+        esac
+    }
+    active=active job_before='' job_after=27 instance=one
+    vela_credential_start_unit oo7-daemon.service
+    active=activating
+    vela_credential_start_unit oo7-daemon.service
+    active=inactive job_before=18
+    vela_credential_start_unit oo7-daemon.service
+    [ ! -e "$oo7_log" ]
+    [ ! -e "$oo7_record" ]
+    job_before=
+    for job_after in '' 28; do
+        vela_credential_start_unit oo7-daemon.service
+        [ ! -e "$oo7_record" ]
+    done
+    job_after=27
+    vela_credential_start_unit oo7-daemon.service
+    [ "$(cat "$oo7_record")" = 'started oo7-daemon.service one' ]
+)
 # pam_kwallet_init runs only for a waiting pam_kwallet listener.
 (
     PAM_KWALLET5_LOGIN="$tmp/pam.socket"
@@ -729,6 +802,7 @@ mkdir -p "$mockbin" "$tmp/hook-runtime"
 cat > "$mockbin/systemctl" <<'EOF'
 #!/bin/sh
 printf '%s\n' "$*" >> "$MOCK_SYSTEMCTL_CALLS"
+[ "$*" != "${MOCK_FAIL_ACTION:-}" ] || exit 1
 if [ "$*" = '--user cat vela-session.target' ] &&
     [ "${MOCK_ACTION_KIND:-}" = target ] && [ -f "$MOCK_ACTION_WAIT" ]; then
     : > "$MOCK_ACTION_SIGNAL"
@@ -737,6 +811,8 @@ fi
 case "$*" in
     *'is-active graphical-session.target')
         [ "${MOCK_GRAPHICAL_ACTIVE:-0}" = 1 ] ;;
+    *'show -p InvocationID --value oo7-daemon.service')
+        echo "${MOCK_INVOCATION:-one}" ;;
     *) exit 0 ;;
 esac
 EOF
@@ -1103,19 +1179,61 @@ export VELA_SECRET_CONFIGURED VELA_CREDENTIAL_TEST_ROOT="$tmp/roots/none"
 hook_start
 units="$XDG_RUNTIME_DIR/vela-session-wayland-73.units"
 printf '%s\n' 'masked gnome-keyring-daemon.socket' 'restart gnome-keyring-daemon.socket' \
-    'masked oo7-daemon.service' 'started oo7-daemon.service' 'masked x;touch${IFS}owned' > "$units"
+    'masked oo7-daemon.service' 'started oo7-daemon.service one' 'masked x;touch${IFS}owned' > "$units"
 : > "$MOCK_SYSTEMCTL_CALLS"
 sh "$hook" stop
 grep -qx -- '--user -q unmask --runtime gnome-keyring-daemon.socket' "$MOCK_SYSTEMCTL_CALLS"
 grep -qx -- '--user -q unmask --runtime oo7-daemon.service' "$MOCK_SYSTEMCTL_CALLS"
-grep -qx -- '--user --no-block start gnome-keyring-daemon.socket' "$MOCK_SYSTEMCTL_CALLS"
+grep -qx -- '--user start gnome-keyring-daemon.socket' "$MOCK_SYSTEMCTL_CALLS"
 grep -qx -- '--user --no-block stop oo7-daemon.service' "$MOCK_SYSTEMCTL_CALLS"
 refute grep -q 'touch' "$MOCK_SYSTEMCTL_CALLS"
 [ ! -e "$units" ]
-# Masks left by a session whose stop never ran are undone at the next login.
+# Even a Vela-started oo7 is shared once another desktop has logged in.
+for other in online unknown replaced; do
+    hook_start
+    echo 'started oo7-daemon.service one' > "$units"
+    : > "$MOCK_SYSTEMCTL_CALLS"
+    if [ "$other" = online ]; then
+        MOCK_OTHER_SESSION='x11 active' sh "$hook" stop
+    elif [ "$other" = replaced ]; then
+        MOCK_INVOCATION=two sh "$hook" stop
+    else
+        MOCK_LOGIND_ERROR=1 sh "$hook" stop
+    fi
+    refute grep -q 'stop oo7-daemon.service' "$MOCK_SYSTEMCTL_CALLS"
+    [ ! -e "$units" ]
+done
+
+# An interrupted logout keeps only failed actions, including a failed retry.
+hook_start
+printf '%s\n' 'masked gnome-keyring-daemon.service' 'masked oo7-daemon.service' \
+    'restart gnome-keyring-daemon.socket' > "$units"
+MOCK_FAIL_ACTION='--user -q unmask --runtime oo7-daemon.service' sh "$hook" stop
+[ "$(cat "$units")" = 'masked oo7-daemon.service' ]
+echo 'restart gnome-keyring-daemon.socket' >> "$units"
+MOCK_FAIL_ACTION='--user start gnome-keyring-daemon.socket' hook_start
+[ "$(cat "$units")" = 'restart gnome-keyring-daemon.socket' ]
+sh "$hook" stop
+[ ! -e "$units" ]
+
+# A crash can leave BOTH the state and the units. Only a fresh launcher
+# should replay the journal and start a new credential worker.
+export VELA_LOGIN_ID=first
+hook_start
+state=${units%.units}
+old_token=$(cat "$state")
 printf '%s\n' 'masked gnome-keyring-daemon.service' > "$units"
 : > "$MOCK_SYSTEMCTL_CALLS"
+: > "$MOCK_BUS_CALLS"
 hook_start
+[ -e "$units" ]
+[ ! -s "$MOCK_BUS_CALLS" ]
+export VELA_LOGIN_ID=second
+hook_start
+[ "$(cat "$state")" != "$old_token" ]
+[ -s "$MOCK_BUS_CALLS" ]
+VELA_LOGIN_ID=first sh "$hook" stop
+[ -e "$state" ]
 grep -qx -- '--user -q unmask --runtime gnome-keyring-daemon.service' "$MOCK_SYSTEMCTL_CALLS"
 [ ! -e "$units" ]
 sh "$hook" stop

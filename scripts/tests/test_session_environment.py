@@ -48,7 +48,9 @@ if pathlib.Path(sys.argv[0]).name == "systemctl":
         values.update({name: os.environ[name] for name in names if name in os.environ})
     elif "unset-environment" in sys.argv:
         for name in sys.argv[sys.argv.index("unset-environment") + 1:]:
-            values.pop(name, None)
+            key, sep, expected = name.partition("=")
+            if not sep or values.get(key) == expected:
+                values.pop(key, None)
     elif "show-environment" in sys.argv:
         print("\\n".join(f"{name}={value}" for name, value in values.items()))
     manager.write_text("".join(f"{name}={value}\\n" for name, value in values.items()))
@@ -87,7 +89,7 @@ if pathlib.Path(sys.argv[0]).name == "systemctl":
         self.run_hook("stop")
         calls = self.calls()
         self.assertTrue(any("unset-environment" in call["args"]
-                            and "MESA_LOADER_DRIVER_OVERRIDE" in call["args"] for call in calls))
+                            and "MESA_LOADER_DRIVER_OVERRIDE=zink" in call["args"] for call in calls))
         self.assertFalse(any(call["tool"] == "dbus-update-activation-environment" for call in calls))
         self.assertFalse((self.root / "vela-session-wayland-test").exists())
 

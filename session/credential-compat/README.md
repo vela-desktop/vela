@@ -48,7 +48,10 @@ owner using `busctl --user` and `GetConnectionUnixProcessID`:
    `graphical-session.target`, or any other Wayland/X11 login of the user
    that logind lists and is not closing: a desktop still starting has no
    target yet. If logind or this login's `XDG_SESSION_ID` is unknown, Vela
-   assumes another session and stops nothing. Installed desktops' PAM
+   assumes another session and stops nothing. Vela checks again before
+   each mask, stop and signal. If another desktop appears during the claim,
+   Vela undoes the masks and restarts the sockets it stopped.
+   Installed desktops' PAM
    modules start their providers for any session: Plasma Login loads `pam_gnome_keyring`
    too once GNOME is installed, and Arch enables `gnome-keyring-daemon.socket`
    globally. When KWallet is chosen, the GNOME family's units
@@ -107,11 +110,19 @@ failures. This state is removed at session teardown.
 At logout Vela stops the two Vela-owned compatibility units and undoes what
 the worker recorded in `$XDG_RUNTIME_DIR/vela-session-$WAYLAND_DISPLAY.units`:
 it unmasks the runtime masks, starts again the sockets it stopped, and stops
-`oo7-daemon.service` only if Vela started it. Daemons it stopped are started
-again on demand by the next session's PAM or activation. A record left by a
-session whose stop never ran is undone at the next login. Other PAM/user
-daemon processes are not stopped at logout. A supervised compositor restart
-keeps the initial selection and does not re-run the provider startup. The
+`oo7-daemon.service` only for the recorded invocation and only when logind
+can exclude another graphical login. A successful start request can be a
+no-op. Vela checks that the unit was idle with no job and records its
+`InvocationID` only while the returned systemd start job is still pending.
+If ownership is uncertain, Vela leaves oo7 running, even on verification
+failure. Daemons Vela stopped can start again on demand through PAM or
+activation.
+
+The launcher generates a new `VELA_LOGIN_ID` for every login. On a reused
+display a fresh launcher replays the unit record even if the previous
+session left its state file behind. Failed restoration actions remain in
+the record for retry. A supervised compositor restart inherits the same
+login ID, keeps the initial selection and skips provider startup. The
 GNOME `--start` command can reuse a daemon initialized or unlocked by PAM.
 KWallet's `ksecretd` can be started by PAM before Vela; if it already owns
 Secret Service, or is still awaiting its PAM handoff, Vela does not launch or
@@ -142,14 +153,16 @@ configuration. Avoid adding GNOME-only units to Vela's package dependencies.
 CPU-only deterministic tests:
 
 ```sh
-ctest --test-dir build -R '^session\.credential-(compat|pending)$' --output-on-failure
+ctest --test-dir build -R '^session\.(credential-(compat|pending)|session-env)$' --output-on-failure
 ```
 
 They cover explicit/unset/invalid selection, automatic and provisional
 selection over fake installations (including oo7 on Fedora and Arch paths),
 claiming Secret Service from a real competitor process with mocked bus and
 systemd, its refusal for the chosen family, unknown providers, another
-active session and an earlier login, `pam_kwallet_init`, the logout record, a
+active session and an earlier login, a login during the claim, oo7 job and
+invocation changes, failed restoration and missed logout, a concurrent
+environment import, a restart without Xwayland, `pam_kwallet_init`, a
 pre-existing PAM daemon, a wrong bus owner, a missing daemon, failed systemd
 start, an unrecognizable D-Bus response, native-only KWallet and ksecretd
 ownership, pending PAM registration/exit/timeout, read-only process and listener

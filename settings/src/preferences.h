@@ -148,6 +148,7 @@ class Preferences : public QObject {
     // TEMPORARY until Vela Secrets: selected at the next graphical login.
     Q_PROPERTY(QString secretBackend READ secretBackend WRITE setSecretBackend NOTIFY secretBackendChanged)
     Q_PROPERTY(bool secretBackendConfigured READ secretBackendConfigured NOTIFY secretBackendChanged)
+    Q_PROPERTY(bool anySecretBackendInstalled READ anySecretBackendInstalled NOTIFY secretBackendChanged)
     Q_PROPERTY(bool secretBackendInstalled READ secretBackendInstalled NOTIFY secretBackendChanged)
     // No saved choice while both KWallet and GNOME's provider are installed:
     // the session's backend is provisional until the user chooses.
@@ -377,6 +378,7 @@ public:
     void setLanguage(const QString& language);
     QString secretBackend() const { return m_secretBackend; }
     bool secretBackendConfigured() const { return m_secretBackendConfigured; }
+    bool anySecretBackendInstalled() const;
     bool secretBackendInstalled() const;
     bool secretBackendChoiceNeeded() const;
     // Check both choices separately before presenting first-login options.

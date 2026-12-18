@@ -23,6 +23,9 @@ if ! "@CMAKE_INSTALL_FULL_LIBEXECDIR@/vela-cpu-check"; then
     echo "vela-session: CPU compatibility preflight failed; compositor not started" >&2
     exit 1
 fi
+# One identity per launcher, inherited across supervised compositor restarts.
+VELA_LOGIN_ID=$(cat /proc/sys/kernel/random/uuid) || exit 1
+export VELA_LOGIN_ID
 # TEMPORARY until Vela Secrets: fix the credential backend for the entire
 # session before the compositor (or any graphical autostart) is launched.
 . "@CMAKE_INSTALL_FULL_LIBEXECDIR@/credential-compat/ensure-backend"

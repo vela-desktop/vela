@@ -2126,6 +2126,11 @@ bool Preferences::secretBackendChoiceNeeded() const
         && isSecretBackendInstalled(QStringLiteral("gnome"));
 }
 
+bool Preferences::anySecretBackendInstalled() const
+{
+    return isSecretBackendInstalled(QStringLiteral("kwallet")) || isSecretBackendInstalled(QStringLiteral("gnome"));
+}
+
 bool Preferences::secretBackendInstalled() const
 {
     return isSecretBackendInstalled(m_secretBackend);

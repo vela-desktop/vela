@@ -268,6 +268,9 @@ vela_credential_stop_unit()
 
 vela_credential_signal()
 {
+    # The logind checks can take time. Revalidate the owner after them.
+    [ "$(vela_credential_owner_pid)" = "$1" ] || return 1
+    [ "$(vela_credential_family "$(readlink "/proc/$1/exe" 2>/dev/null)")" = "$2" ] || return 1
     kill -TERM "$1" 2>/dev/null || return 1
     echo "vela-session-env: stopped the $2 Secret Service (pid $1), $3 was chosen" >&2
 }
@@ -288,10 +291,12 @@ vela_credential_other_graphical()
 {
     [ -n "${XDG_SESSION_ID:-}" ] || return 0
     sessions=$(timeout 5 loginctl show-user "$(id -u)" -p Sessions --value 2>/dev/null) || return 0
+    case " $sessions " in *" $XDG_SESSION_ID "*) ;; *) return 0 ;; esac
     for session in $sessions; do
         [ "$session" != "$XDG_SESSION_ID" ] || continue
         type=$(timeout 5 loginctl show-session "$session" -p Type --value 2>/dev/null) || return 0
         case "$type" in
+            '') return 0 ;;
             wayland|x11|mir) ;;
             *) continue ;;
         esac
@@ -299,6 +304,56 @@ vela_credential_other_graphical()
         [ "$state" = closing ] || return 0
     done
     return 1
+}
+
+# Called under the session lock at logout, on a fresh login after a
+# missed stop, and when a concurrent login interrupts a claim. Always
+# unmask before restarting sockets. Keep failed work for the next retry.
+vela_credential_release_units()
+(
+    journal=$1
+    [ -r "$journal" ] || exit 0
+    retry=$(mktemp "$journal.XXXXXX") || exit 1
+    for phase in masked restart started; do
+        while read -r action unit invocation; do
+            [ "$action" = "$phase" ] || continue
+            case "$action $unit" in
+                'masked gnome-keyring-daemon.socket'|'masked gnome-keyring-daemon.service'|'masked oo7-daemon.service')
+                    systemctl --user -q unmask --runtime "$unit" && continue ;;
+                'restart gnome-keyring-daemon.socket')
+                    systemctl --user start "$unit" && continue ;;
+                'started oo7-daemon.service')
+                    # The target can be Vela's own here. Only logind can
+                    # exclude a second desktop using this shared provider.
+                    [ -n "$invocation" ] || continue
+                    vela_credential_other_graphical && continue
+                    current=$(systemctl --user show -p InvocationID --value "$unit") || current=unknown
+                    if [ "$current" != unknown ]; then
+                        [ "$current" = "$invocation" ] || continue
+                        systemctl --user --no-block stop "$unit" && continue
+                    fi ;;
+                *) continue ;;
+            esac
+            printf '%s %s%s\n' "$action" "$unit" "${invocation:+ $invocation}" >> "$retry" || exit 1
+        done < "$journal"
+    done
+    if [ -s "$retry" ]; then
+        mv -f "$retry" "$journal"
+    else
+        rm -f "$retry" "$journal"
+    fi
+)
+
+# A valid Vela token says nothing about other desktops. Recheck under
+# the lock immediately before each action, including the delayed signal.
+vela_credential_claim_action()
+{
+    if systemctl --user -q is-active graphical-session.target || vela_credential_other_graphical; then
+        echo "vela-session-env: another graphical session is active, leaving its password manager" >&2
+        vela_credential_release_units "$VELA_CREDENTIAL_SESSION_STATE.units"
+        return 2
+    fi
+    "$@"
 }
 
 # An explicit choice with Vela as the only graphical session: keep the other
@@ -323,10 +378,16 @@ vela_credential_claim()
     for unit in $(vela_credential_competitor_units "$backend"); do
         load=$(systemctl --user show -p LoadState --value "$unit" 2>/dev/null) || continue
         [ "$load" = loaded ] || continue
-        vela_credential_action vela_credential_mask "$unit" || continue
-        if systemctl --user -q is-active "$unit"; then
-            vela_credential_action vela_credential_stop_unit "$unit" && stopped=1
-        fi
+        vela_credential_action vela_credential_claim_action vela_credential_mask "$unit" || {
+            [ "$?" -eq 2 ] && exit 0
+            continue
+        }
+        systemctl --user -q is-active "$unit" || continue
+        vela_credential_action vela_credential_claim_action vela_credential_stop_unit "$unit" || {
+            [ "$?" -eq 2 ] && exit 0
+            continue
+        }
+        stopped=1
     done
     user_id=$(id -u) || exit 0
     # Units stop asynchronously: give them a second before signalling.
@@ -349,7 +410,7 @@ vela_credential_claim()
             done < "/proc/$pid/status" 2>/dev/null
             # Only this user's own daemon, still the bus owner just checked.
             [ "$effective_uid" = "$user_id" ] || exit 0
-            vela_credential_action vela_credential_signal "$pid" "$family" "$backend" || exit 0
+            vela_credential_action vela_credential_claim_action vela_credential_signal "$pid" "$family" "$backend" || exit 0
         fi
         sleep 0.2
         attempt=$((attempt + 1))
@@ -378,10 +439,35 @@ vela_credential_kwallet_init()
 
 vela_credential_start_unit()
 {
-    systemctl --user --no-block start "$1" || return 1
-    # oo7's unit is the distribution's: only this record lets logout tell
-    # it apart from one PAM or the distribution started.
-    vela_credential_record started "$1"
+    if [ "$1" != oo7-daemon.service ]; then
+        systemctl --user --no-block start "$1"
+        return $?
+    fi
+
+    # An external activation may have won since ensure's owner lookup.
+    # An active unit or pending job belongs to someone else. Leave it to
+    # finish and let ensure verify the bus owner as usual.
+    [ "$(vela_credential_owner_pid)" = none ] || return 0
+    before=$(systemctl --user show -p ActiveState -p Job "$1") || return 1
+    case "$before" in
+        'ActiveState=inactive
+Job='|'ActiveState=failed
+Job=') ;;
+        *) return 0 ;;
+    esac
+    # StartUnit is nonblocking and returns the job path. A successful
+    # request alone (including a no-op) does not identify an invocation.
+    job=$(busctl --user call org.freedesktop.systemd1 /org/freedesktop/systemd1 \
+        org.freedesktop.systemd1.Manager StartUnit ss "$1" fail) || return 1
+    job_id=$(printf '%s\n' "$job" | sed -n 's|^o "/org/freedesktop/systemd1/job/\([0-9][0-9]*\)"$|\1|p')
+    [ -n "$job_id" ] || return 0
+    after=$(systemctl --user show -p Job -p InvocationID "$1") || return 0
+    # If the job already disappeared, ownership is uncertain. In particular
+    # never acquire an already running instance via a redundant start.
+    case "$after" in
+        "Job=$job_id
+InvocationID="?*) vela_credential_record started "$1 ${after#*InvocationID=}" ;;
+    esac
 }
 
 vela_credential_mark()
@@ -504,12 +590,16 @@ vela_credential_ensure()
         exit 1
     fi
 
-    # From here on only, the unit was started by Vela. If verification
-    # fails, stop OUR unit rather than leaving a second competing daemon.
-    # An already-existing PAM-owned provider never reaches this branch.
+    # Verification failure cannot justify stopping an external activation.
+    # The GNOME path has no competitor units, only its own oo7 record.
     vela_credential_stop_started_unit()
     {
-        vela_credential_action systemctl --user --no-block stop "$unit" >/dev/null 2>&1 || :
+        if [ "$unit" = oo7-daemon.service ]; then
+            [ -n "${VELA_CREDENTIAL_SESSION_STATE:-}" ] || return 0
+            vela_credential_action vela_credential_release_units "$VELA_CREDENTIAL_SESSION_STATE.units"
+        else
+            vela_credential_action systemctl --user --no-block stop "$unit" >/dev/null 2>&1 || :
+        fi
     }
 
     # systemctl start can succeed even if a unit is skipped by a Condition,
