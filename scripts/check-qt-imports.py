@@ -19,7 +19,6 @@ FORBIDDEN = re.compile(
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--nm", default="nm")
-    parser.add_argument("--qml-only", action="store_true", help="check only generated QML AOT helpers")
     parser.add_argument("binaries", nargs="+")
     args = parser.parse_args()
     failed = False
@@ -30,7 +29,7 @@ def main():
             failed = True
             continue
         for line in result.stdout.splitlines():
-            if AOT.search(line) or (not args.qml_only and FORBIDDEN.search(line)):
+            if AOT.search(line) or FORBIDDEN.search(line):
                 print(f"{binary}: {line.strip()}", file=sys.stderr)
                 failed = True
     return int(failed)

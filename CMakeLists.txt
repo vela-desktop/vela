@@ -115,11 +115,6 @@ if(VELA_BUILD_SHELL OR VELA_BUILD_CAPTURE_TOOLS OR VELA_BUILD_TOOLS)
     add_subdirectory(capture)
 endif()
 if(VELA_BUILD_SHELL)
-    # Qt's private Gui module, for vela-wayland-window (common/) alone. Found
-    # here so that its imported dependencies (XKB::XKB) are visible to every
-    # directory whose targets link it through vela-controls.
-    set(QT_NO_PRIVATE_MODULE_WARNING ON)
-    find_package(Qt6 6.5 REQUIRED COMPONENTS Gui GuiPrivate)
     add_subdirectory(common)
     add_subdirectory(shell)
     add_subdirectory(settings)
@@ -154,9 +149,9 @@ if(VELA_BUILD_SHELL)
     endforeach()
     if(VELA_BUILD_TOOLS)
         foreach(app IN LISTS vela_qml_apps)
-            add_test(NAME ${app}-qml-imports
+            add_test(NAME ${app}-qt-imports
                 COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/scripts/check-qt-imports.py
-                    --nm ${CMAKE_NM} --qml-only $<TARGET_FILE:${app}>)
+                    --nm ${CMAKE_NM} $<TARGET_FILE:${app}>)
         endforeach()
     endif()
 endif()
