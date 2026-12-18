@@ -369,31 +369,44 @@ claim_case kwallet /usr/bin/gnome-keyring-daemon 0 earlier-login
 [ "$(cat "$tmp/claim/result")" = alive ]
 [ ! -s "$tmp/claim/systemctl" ]
 
-# Only an idle oo7 unit and the invocation of our own pending start
-# job qualify for cleanup. A redundant start can also return success.
+# An external client queues oo7 between the idle check and StartUnit.
+# Both callers get job 27, even with mode "fail". Its invocation belongs
+# to the shared user manager throughout verification and logout.
 (
     VELA_CREDENTIAL_SESSION_STATE="$tmp/oo7"
     oo7_log="$tmp/oo7-starts"
     oo7_record="$VELA_CREDENTIAL_SESSION_STATE.units"
+    oo7_binary="$tmp/roots/oo7-fedora/usr/libexec/oo7-daemon"
     busctl()
     {
         case "$*" in
-            *NameHasOwner*) echo 'b false' ;;
+            *NameHasOwner*)
+                if [ -e "$oo7_log" ] && [ "$registered" = yes ]; then
+                    echo 'b true'
+                else
+                    echo 'b false'
+                fi ;;
+            *GetConnectionUnixProcessID*) echo 'u 1234' ;;
             *'StartUnit ss oo7-daemon.service fail')
                 echo start >> "$oo7_log"
                 echo 'o "/org/freedesktop/systemd1/job/27"' ;;
             *) return 1 ;;
         esac
     }
+    readlink() { echo /usr/libexec/oo7-daemon; }
+    sleep() { :; }
     systemctl()
     {
         case "$*" in
             *'show -p ActiveState -p Job '*) printf 'ActiveState=%s\nJob=%s\n' "$active" "$job_before" ;;
-            *'show -p Job -p InvocationID '*) printf 'Job=%s\nInvocationID=%s\n' "$job_after" "$instance" ;;
+            *'show -p Job -p InvocationID '*) printf 'Job=27\nInvocationID=external\n' ;;
+            *'show -p InvocationID --value '*) echo external ;;
             *) echo "$*" >> "$oo7_log" ;;
         esac
     }
-    active=active job_before='' job_after=27 instance=one
+    vela_credential_other_graphical() { return 1; }
+    registered=yes
+    active=active job_before=''
     vela_credential_start_unit oo7-daemon.service
     active=activating
     vela_credential_start_unit oo7-daemon.service
@@ -401,14 +414,21 @@ claim_case kwallet /usr/bin/gnome-keyring-daemon 0 earlier-login
     vela_credential_start_unit oo7-daemon.service
     [ ! -e "$oo7_log" ]
     [ ! -e "$oo7_record" ]
+
     job_before=
-    for job_after in '' 28; do
-        vela_credential_start_unit oo7-daemon.service
-        [ ! -e "$oo7_record" ]
-    done
-    job_after=27
-    vela_credential_start_unit oo7-daemon.service
-    [ "$(cat "$oo7_record")" = 'started oo7-daemon.service one' ]
+    vela_credential_ensure gnome "$oo7_binary" oo7-daemon.service
+    [ "$(cat "$XDG_RUNTIME_DIR/vela-credential-compat.status")" = ok ]
+    [ ! -e "$oo7_record" ] || { echo "claimed a merged oo7 job" >&2; exit 1; }
+    vela_credential_release_units "$oo7_record"
+    [ "$(cat "$oo7_log")" = start ]
+
+    # A verification timeout also cannot authorize stopping this job.
+    rm "$oo7_log"
+    registered=no
+    refute vela_credential_ensure gnome "$oo7_binary" oo7-daemon.service
+    [ "$(cat "$XDG_RUNTIME_DIR/vela-credential-compat.status")" = failed ]
+    [ "$(cat "$oo7_log")" = start ]
+    [ ! -e "$oo7_record" ]
 )
 # pam_kwallet_init runs only for a waiting pam_kwallet listener.
 (
@@ -1175,7 +1195,8 @@ done
 VELA_SECRET_CONFIGURED=1
 export VELA_SECRET_CONFIGURED VELA_CREDENTIAL_TEST_ROOT="$tmp/roots/none"
 
-# Logout undoes exactly what the worker recorded, and nothing malformed.
+# Logout restores masks and sockets. Ignore malformed actions and legacy
+# oo7 stop records, even with a matching invocation and no other login.
 hook_start
 units="$XDG_RUNTIME_DIR/vela-session-wayland-73.units"
 printf '%s\n' 'masked gnome-keyring-daemon.socket' 'restart gnome-keyring-daemon.socket' \
@@ -1185,10 +1206,10 @@ sh "$hook" stop
 grep -qx -- '--user -q unmask --runtime gnome-keyring-daemon.socket' "$MOCK_SYSTEMCTL_CALLS"
 grep -qx -- '--user -q unmask --runtime oo7-daemon.service' "$MOCK_SYSTEMCTL_CALLS"
 grep -qx -- '--user start gnome-keyring-daemon.socket' "$MOCK_SYSTEMCTL_CALLS"
-grep -qx -- '--user --no-block stop oo7-daemon.service' "$MOCK_SYSTEMCTL_CALLS"
+refute grep -q 'stop oo7-daemon.service' "$MOCK_SYSTEMCTL_CALLS"
 refute grep -q 'touch' "$MOCK_SYSTEMCTL_CALLS"
 [ ! -e "$units" ]
-# Even a Vela-started oo7 is shared once another desktop has logged in.
+# Legacy stop records are discarded in concurrent sessions too.
 for other in online unknown replaced; do
     hook_start
     echo 'started oo7-daemon.service one' > "$units"

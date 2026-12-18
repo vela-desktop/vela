@@ -90,8 +90,8 @@ owner using `busctl --user` and `GetConnectionUnixProcessID`:
    contents, file descriptors or credentials.
 5. If no compatible Secret Service owner or pending KWallet exists, check the selected daemon
    executable explicitly (for KWallet, `/usr/bin/ksecretd`, not
-   `/usr/bin/kwalletd6`). Start the matching Vela-owned systemd unit,
-   then verify the bus owner.
+   `/usr/bin/kwalletd6`). Start the matching compatibility unit or the
+   distribution's oo7 unit, then verify the bus owner.
    `ConditionFileIsExecutable` and a successful `systemctl start` on their
    own **do not** prove that the provider is usable.
 6. Recheck Secret Service after the final verification wait, before native-only
@@ -107,16 +107,19 @@ for actual provider failures is best effort after Vela's notification server
 starts. The missing-choice dialog is separate from those warnings. Logs also explain
 failures. This state is removed at session teardown.
 
-At logout Vela stops the two Vela-owned compatibility units and undoes what
-the worker recorded in `$XDG_RUNTIME_DIR/vela-session-$WAYLAND_DISPLAY.units`:
-it unmasks the runtime masks, starts again the sockets it stopped, and stops
-`oo7-daemon.service` only for the recorded invocation and only when logind
-can exclude another graphical login. A successful start request can be a
-no-op. Vela checks that the unit was idle with no job and records its
-`InvocationID` only while the returned systemd start job is still pending.
-If ownership is uncertain, Vela leaves oo7 running, even on verification
-failure. Daemons Vela stopped can start again on demand through PAM or
-activation.
+At logout Vela stops the two Vela-owned compatibility units, removes the
+runtime masks and restarts the sockets recorded in
+`$XDG_RUNTIME_DIR/vela-session-$WAYLAND_DISPLAY.units`. Daemons Vela stopped
+can start again on demand through PAM or activation.
+
+The user manager controls the lifetime of the distribution's
+`oo7-daemon.service`. Even after an idle check, systemd can merge Vela's
+`StartUnit` request with another client's job in mode `fail`. Both callers
+then see the same job and `InvocationID`. Vela verifies the bus owner but
+leaves oo7 running on verification failure and logout, including when
+replaying an older session's `started` record. This supersedes the earlier
+cleanup by invocation ID. The separate rules for an explicit KWallet
+choice at login still apply.
 
 The launcher generates a new `VELA_LOGIN_ID` for every login. On a reused
 display a fresh launcher replays the unit record even if the previous
@@ -160,8 +163,8 @@ They cover explicit/unset/invalid selection, automatic and provisional
 selection over fake installations (including oo7 on Fedora and Arch paths),
 claiming Secret Service from a real competitor process with mocked bus and
 systemd, its refusal for the chosen family, unknown providers, another
-active session and an earlier login, a login during the claim, oo7 job and
-invocation changes, failed restoration and missed logout, a concurrent
+active session and an earlier login, a login during the claim, merged oo7
+start jobs and legacy stop records, failed restoration and missed logout, a concurrent
 environment import, a restart without Xwayland, `pam_kwallet_init`, a
 pre-existing PAM daemon, a wrong bus owner, a missing daemon, failed systemd
 start, an unrecognizable D-Bus response, native-only KWallet and ksecretd

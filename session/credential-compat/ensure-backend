@@ -243,7 +243,7 @@ vela_credential_gnome_provider()
 }
 
 # Appends "action unit" to the session's record, which vela-session-env's
-# stop undoes: masked (unmask), started (stop), restart (start again).
+# stop undoes: masked (unmask), restart (start again).
 vela_credential_record()
 {
     [ -n "${VELA_CREDENTIAL_SESSION_STATE:-}" ] || return 0
@@ -314,27 +314,19 @@ vela_credential_release_units()
     journal=$1
     [ -r "$journal" ] || exit 0
     retry=$(mktemp "$journal.XXXXXX") || exit 1
-    for phase in masked restart started; do
-        while read -r action unit invocation; do
+    # Discard legacy "started" records. Even a matching invocation
+    # could belong to another client's merged oo7 start job.
+    for phase in masked restart; do
+        while read -r action unit; do
             [ "$action" = "$phase" ] || continue
             case "$action $unit" in
                 'masked gnome-keyring-daemon.socket'|'masked gnome-keyring-daemon.service'|'masked oo7-daemon.service')
                     systemctl --user -q unmask --runtime "$unit" && continue ;;
                 'restart gnome-keyring-daemon.socket')
                     systemctl --user start "$unit" && continue ;;
-                'started oo7-daemon.service')
-                    # The target can be Vela's own here. Only logind can
-                    # exclude a second desktop using this shared provider.
-                    [ -n "$invocation" ] || continue
-                    vela_credential_other_graphical && continue
-                    current=$(systemctl --user show -p InvocationID --value "$unit") || current=unknown
-                    if [ "$current" != unknown ]; then
-                        [ "$current" = "$invocation" ] || continue
-                        systemctl --user --no-block stop "$unit" && continue
-                    fi ;;
                 *) continue ;;
             esac
-            printf '%s %s%s\n' "$action" "$unit" "${invocation:+ $invocation}" >> "$retry" || exit 1
+            printf '%s %s\n' "$action" "$unit" >> "$retry" || exit 1
         done < "$journal"
     done
     if [ -s "$retry" ]; then
@@ -455,19 +447,11 @@ Job='|'ActiveState=failed
 Job=') ;;
         *) return 0 ;;
     esac
-    # StartUnit is nonblocking and returns the job path. A successful
-    # request alone (including a no-op) does not identify an invocation.
-    job=$(busctl --user call org.freedesktop.systemd1 /org/freedesktop/systemd1 \
-        org.freedesktop.systemd1.Manager StartUnit ss "$1" fail) || return 1
-    job_id=$(printf '%s\n' "$job" | sed -n 's|^o "/org/freedesktop/systemd1/job/\([0-9][0-9]*\)"$|\1|p')
-    [ -n "$job_id" ] || return 0
-    after=$(systemctl --user show -p Job -p InvocationID "$1") || return 0
-    # If the job already disappeared, ownership is uncertain. In particular
-    # never acquire an already running instance via a redundant start.
-    case "$after" in
-        "Job=$job_id
-InvocationID="?*) vela_credential_record started "$1 ${after#*InvocationID=}" ;;
-    esac
+    # Even mode "fail" can merge this request with a concurrent start.
+    # Neither the job nor the InvocationID proves who initiated it. Leave
+    # the packaged service's lifetime to the user manager.
+    busctl --user call org.freedesktop.systemd1 /org/freedesktop/systemd1 \
+        org.freedesktop.systemd1.Manager StartUnit ss "$1" fail >/dev/null
 }
 
 vela_credential_mark()
@@ -590,16 +574,11 @@ vela_credential_ensure()
         exit 1
     fi
 
-    # Verification failure cannot justify stopping an external activation.
-    # The GNOME path has no competitor units, only its own oo7 record.
+    # Only Vela's private units may be stopped on verification failure.
     vela_credential_stop_started_unit()
     {
-        if [ "$unit" = oo7-daemon.service ]; then
-            [ -n "${VELA_CREDENTIAL_SESSION_STATE:-}" ] || return 0
-            vela_credential_action vela_credential_release_units "$VELA_CREDENTIAL_SESSION_STATE.units"
-        else
-            vela_credential_action systemctl --user --no-block stop "$unit" >/dev/null 2>&1 || :
-        fi
+        [ "$unit" != oo7-daemon.service ] || return 0
+        vela_credential_action systemctl --user --no-block stop "$unit" >/dev/null 2>&1 || :
     }
 
     # systemctl start can succeed even if a unit is skipped by a Condition,
