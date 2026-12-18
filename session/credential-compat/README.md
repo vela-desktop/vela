@@ -124,15 +124,24 @@ runtime masks and restarts the sockets recorded in
 can start again on demand through PAM or activation. A session started
 before an upgrade has a state file without login ID, and its launcher sets
 no `VELA_LOGIN_ID`: a compositor restart keeps that session, and its logout
-gets the same teardown. Its environment stays, as it has no record of the
-import. A launcher that sets `VELA_LOGIN_ID` treats such a file as stale.
+gets the same teardown. Logout removes only the environment a restart
+after the upgrade imported and recorded; without such a record the
+environment stays. A launcher that sets `VELA_LOGIN_ID` treats such a file
+as stale.
 
 A new login normally leaves alone an active `graphical-session.target`,
 which belongs to another desktop. When `vela-session.target` is active too
 and logind lists no other graphical login, an earlier Vela login missed its
-stop: the new login stops that target and starts normally. If logind
-cannot answer, the target stays. An environment cleanup that the user
-manager refuses keeps its record, so the next login or logout retries it.
+stop: the new login starts normally, and its credential worker first stops
+that target and the compatibility units, waiting for them, before it
+checks the password manager. If logind cannot answer, the target stays.
+
+An environment cleanup that fails keeps its record: when the user manager
+refuses the request, or cannot report its environment to attribute the
+values. A new login retries the record of its own display, and those of
+other displays whose state file is gone, with their unit records. A
+display whose state file remains (a login still running, or one that
+crashed) is left to its own next login.
 
 The user manager controls the lifetime of the distribution's
 `oo7-daemon.service`. Even after an idle check, systemd can merge Vela's

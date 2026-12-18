@@ -45,6 +45,7 @@ unset-environment)
         mv "$MOCK_MANAGER.new" "$MOCK_MANAGER"
     done ;;
 show-environment)
+    [ "${MOCK_SHOW_FAIL:-0}" = 0 ] || exit 1
     # systemctl quotes values containing whitespace.
     sort "$MOCK_MANAGER" | sed "s/^XCURSOR_THEME=Fancy Cursor$/XCURSOR_THEME=\$'Fancy Cursor'/" ;;
 is-active)
@@ -59,6 +60,7 @@ EOF
 # The credential check finds the selected provider already running.
 cat > "$mockbin/busctl" <<'EOF'
 #!/bin/sh
+printf 'busctl %s\n' "$*" >> "$MOCK_CALLS"
 case "$*" in
     *NameHasOwner*) printf '%s\n' 'b true' ;;
     *) printf '%s\n' 'u 1234' ;;
@@ -91,11 +93,11 @@ vela_env()
     env -i PATH="$PATH" HOME="$tmp" MOCK_MANAGER="$MOCK_MANAGER" MOCK_CALLS="$MOCK_CALLS" \
         VELA_LOGIN_ID="${VELA_LOGIN_ID-}" XDG_SESSION_ID="${XDG_SESSION_ID-}" \
         MOCK_VELA_TARGET_ACTIVE="${MOCK_VELA_TARGET_ACTIVE:-0}" MOCK_UNSET_FAIL="${MOCK_UNSET_FAIL:-0}" \
-        MOCK_OTHER_SESSION="${MOCK_OTHER_SESSION-}" \
+        MOCK_OTHER_SESSION="${MOCK_OTHER_SESSION-}" MOCK_SHOW_FAIL="${MOCK_SHOW_FAIL:-0}" \
         MOCK_GRAPHICAL_ACTIVE="${MOCK_GRAPHICAL_ACTIVE:-0}" XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" \
         VELA_SECRET_BACKEND=kwallet VELA_SECRET_CONFIGURED=1 \
         MOCK_IMPORT_RACE="${MOCK_IMPORT_RACE:-0}" XCURSOR_THEME="Fancy Cursor" \
-        WAYLAND_DISPLAY=wayland-7 DISPLAY="${MOCK_DISPLAY-:3}" XDG_CURRENT_DESKTOP=Vela:KDE \
+        WAYLAND_DISPLAY="${MOCK_WAYLAND:-wayland-7}" DISPLAY="${MOCK_DISPLAY-:3}" XDG_CURRENT_DESKTOP=Vela:KDE \
         KDE_SESSION_VERSION=6 XDG_SESSION_TYPE=wayland XDG_SESSION_DESKTOP=vela \
         QT_QPA_PLATFORMTHEME=kde "$@"
 }
@@ -260,7 +262,14 @@ VELA_LOGIN_ID=second hook_stop
 VELA_LOGIN_ID=first hook_start
 : > "$MOCK_CALLS"
 MOCK_GRAPHICAL_ACTIVE=1 MOCK_VELA_TARGET_ACTIVE=1 XDG_SESSION_ID=c2 VELA_LOGIN_ID=second hook_start
-grep -q 'stop vela-session.target' "$MOCK_CALLS" || fail "stale target: not replaced"
+# The worker waits for the earlier login's target and compatibility units
+# to stop before it asks who owns Secret Service.
+stale_stop='--user stop vela-gnome-keyring-compat.service vela-kwallet-compat.service vela-session.target'
+stop_line=$(grep -nFx -e "$stale_stop" "$MOCK_CALLS" | cut -d: -f1)
+owner_line=$(grep -n '^busctl ' "$MOCK_CALLS" | head -1 | cut -d: -f1)
+[ -n "$stop_line" ] || fail "stale target: not replaced"
+[ -n "$owner_line" ] && [ "$stop_line" -lt "$owner_line" ] || fail "stale target: owner checked before its stop"
+grep -q -- '--no-block stop vela-session.target' "$MOCK_CALLS" && fail "stale target: stop not awaited"
 case "$(cat "$state")" in second:*) ;; *) fail "stale target: new login not recorded" ;; esac
 has WAYLAND_DISPLAY=wayland-7 || fail "stale target: environment not imported"
 VELA_LOGIN_ID=second hook_stop
@@ -292,5 +301,40 @@ MOCK_UNSET_FAIL=1 VELA_LOGIN_ID=first hook_stop
 VELA_LOGIN_ID=second hook_start
 VELA_LOGIN_ID=second hook_stop
 grep -q '^XDG_CURRENT_DESKTOP=' "$manager" && fail "refused cleanup at logout: variables left"
+
+# 10. A manager that cannot report its environment: nothing can be
+# attributed, so nothing is removed and the record stays for a retry.
+: > "$manager"
+VELA_LOGIN_ID=first hook_start
+MOCK_SHOW_FAIL=1 VELA_LOGIN_ID=first hook_stop
+[ -s "$state.env" ] || fail "unreadable manager: record dropped"
+has VELA_SECRET_BACKEND=kwallet || fail "unreadable manager: removed values it could not attribute"
+VELA_LOGIN_ID=second hook_start
+VELA_LOGIN_ID=second hook_stop
+grep -q '^DISPLAY=' "$manager" && fail "unreadable manager: the retry left DISPLAY"
+
+# 11. A login on another display retries the records of a finished login
+# whose cleanup failed, but never those of a display that still has one.
+other_state="$XDG_RUNTIME_DIR/vela-session-wayland-8"
+: > "$manager"
+VELA_LOGIN_ID=first hook_start
+MOCK_UNSET_FAIL=1 VELA_LOGIN_ID=first hook_stop
+printf '%s\n' 'masked gnome-keyring-daemon.service' > "$state.units"
+: > "$MOCK_CALLS"
+MOCK_WAYLAND=wayland-8 MOCK_DISPLAY='' VELA_LOGIN_ID=second hook_start
+has DISPLAY=:3 && fail "other display: the finished login's DISPLAY survived"
+[ ! -e "$state.env" ] || fail "other display: environment record left"
+[ ! -e "$state.units" ] || fail "other display: unit record left"
+grep -qx -- '--user -q unmask --runtime gnome-keyring-daemon.service' "$MOCK_CALLS" ||
+    fail "other display: masks of the finished login left"
+[ -e "$other_state" ] || fail "other display: new login not recorded"
+MOCK_WAYLAND=wayland-8 VELA_LOGIN_ID=second hook_stop
+: > "$manager"
+VELA_LOGIN_ID=first hook_start
+printf '%s\n' 'masked gnome-keyring-daemon.service' > "$state.units"
+MOCK_WAYLAND=wayland-8 VELA_LOGIN_ID=second hook_start
+[ -s "$state.env" ] && [ -s "$state.units" ] || fail "other display: a running login's records touched"
+MOCK_WAYLAND=wayland-8 VELA_LOGIN_ID=second hook_stop
+VELA_LOGIN_ID=first hook_stop
 
 echo "session-env: ok"
