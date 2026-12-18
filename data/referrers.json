@@ -1,26 +1,26 @@
 {
-  "collected_at": "2026-12-17T09:47:38+00:00",
+  "collected_at": "2026-12-18T09:34:26+00:00",
   "coverage": "top_10_only",
   "items": [
     {
-      "count": 38,
-      "referrer": "velade.org",
-      "uniques": 23
-    },
-    {
-      "count": 33,
+      "count": 37,
       "referrer": "Google",
-      "uniques": 28
+      "uniques": 30
     },
     {
-      "count": 31,
-      "referrer": "github.com",
+      "count": 30,
+      "referrer": "velade.org",
       "uniques": 18
     },
     {
-      "count": 19,
-      "referrer": "reddit.com",
+      "count": 29,
+      "referrer": "github.com",
       "uniques": 16
+    },
+    {
+      "count": 11,
+      "referrer": "reddit.com",
+      "uniques": 9
     },
     {
       "count": 11,
@@ -33,9 +33,9 @@
       "uniques": 8
     },
     {
-      "count": 8,
+      "count": 6,
       "referrer": "search.brave.com",
-      "uniques": 4
+      "uniques": 3
     },
     {
       "count": 3,
@@ -49,7 +49,7 @@
     },
     {
       "count": 2,
-      "referrer": "forum.endeavouros.com",
+      "referrer": "youtube.com",
       "uniques": 2
     }
   ],
