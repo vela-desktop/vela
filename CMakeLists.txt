@@ -145,8 +145,15 @@ if(VELA_BUILD_SHELL)
         # This test embeds the production taskbar and notification center.
         list(APPEND vela_qml_modules vela-taskbar-test)
     endif()
+    set(vela_cachegen_args --only-bytecode)
+    # Qt 6.12 emits an AOT validator even with no native bindings. In
+    # unoptimized builds it still imports a private Qt QML symbol.
+    get_directory_property(vela_qt_version DIRECTORY common DEFINITION Qt6_VERSION)
+    if(vela_qt_version VERSION_GREATER_EQUAL 6.12)
+        list(APPEND vela_cachegen_args --no-aot-validation)
+    endif()
     foreach(target IN LISTS vela_qml_modules)
-        set_property(TARGET ${target} PROPERTY QT_QMLCACHEGEN_ARGUMENTS "--only-bytecode")
+        set_property(TARGET ${target} PROPERTY QT_QMLCACHEGEN_ARGUMENTS ${vela_cachegen_args})
     endforeach()
     if(VELA_BUILD_TOOLS)
         foreach(app IN LISTS vela_qml_apps)

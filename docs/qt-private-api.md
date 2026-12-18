@@ -96,6 +96,14 @@ This draft builds the six production QML modules in
 recompile if it discards a cached unit after an upgrade. Avoid
 `DISCARD_QML_CONTENTS`. `NO_CACHEGEN` would lose precompiled bytecode too.
 
+On Qt 6.12 and later, also pass `--no-aot-validation` in bytecode mode.
+Qt 6.12.1 generates a validator even when the list of native bindings is
+empty. Release builds optimize it away. In Debug builds with coverage
+or sanitizers, all four applications still imported the private
+`AOTLookupValidation::validateLookupSignature` helper. Disabling the
+unused validator removed that import in both builds. Keep the ELF checks
+enabled in each configuration.
+
 ### What the draft changes in the shell
 
 The combined candidate (M) addresses work done on every animation frame.
