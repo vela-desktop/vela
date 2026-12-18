@@ -23,6 +23,14 @@ class SessionEnvironment(unittest.TestCase):
         self.log = self.root / "calls.jsonl"
         fake = '''#!/usr/bin/python3
 import json, os, pathlib, sys
+if sys.argv[0].endswith("/busctl"):
+    print("b true" if "NameHasOwner" in sys.argv else "u 42")
+    sys.exit(0)
+if sys.argv[0].endswith("/readlink"):
+    if sys.argv[1:] != ["/proc/42/exe"]:
+        sys.exit(1)
+    print("/usr/bin/ksecretd")
+    sys.exit(0)
 with open(os.environ["VELA_ENV_TEST_LOG"], "a") as log:
     log.write(json.dumps({"tool": pathlib.Path(sys.argv[0]).name, "args": sys.argv[1:],
                           "mesa": os.environ.get("MESA_LOADER_DRIVER_OVERRIDE")}) + "\\n")
@@ -45,16 +53,12 @@ if pathlib.Path(sys.argv[0]).name == "systemctl":
         print("\\n".join(f"{name}={value}" for name, value in values.items()))
     manager.write_text("".join(f"{name}={value}\\n" for name, value in values.items()))
 '''
-        for name in ("systemctl", "dbus-update-activation-environment"):
+        # Simulate an existing KWallet owner on first login. The real bus
+        # and notification service must never participate in a Mesa test.
+        for name in ("systemctl", "dbus-update-activation-environment", "busctl", "readlink"):
             path = self.bin / name
             path.write_text(fake)
             path.chmod(0o755)
-        # These tests exercise Mesa activation, not the first-login credential
-        # wizard. An undecided backend launches the Settings prompt in the
-        # background, and its inherited stderr pipe can keep subprocess.run's
-        # capture_output open until the prompt retries finish (CTest: 30s).
-        # Credential prompt/lifecycle behaviour has its own shell regression
-        # suite: session.credential-compat.
         self.env = dict(os.environ, PATH=str(self.bin) + os.pathsep + os.defpath,
                         XDG_RUNTIME_DIR=str(self.root), WAYLAND_DISPLAY="wayland-test",
                         VELA_ENV_TEST_LOG=str(self.log), VELA_ENV_TEST_ACTIVE="0",
@@ -62,7 +66,7 @@ if pathlib.Path(sys.argv[0]).name == "systemctl":
         self.env.pop("MESA_LOADER_DRIVER_OVERRIDE", None)
 
     def run_hook(self, action):
-        subprocess.run(["/bin/sh", str(HOOK), action], env=self.env, check=True,
+        subprocess.run(["/bin/sh", str(HOOK), action], env=self.env, check=True, timeout=10,
                        capture_output=True, text=True)
 
     def calls(self):
