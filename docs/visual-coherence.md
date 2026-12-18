@@ -440,8 +440,13 @@ state stop.
 The morph's radius goes from the source's to the destination's, like position
 and size: one more pair of values in `snapshot.c`'s `struct animation`.
 
-**Verified** with the animation log: the source's radius on the first frame,
-the destination's on the last.
+[`MorphCorners`](../tests/functional/test_animation.py) checks the source
+radius on the first frame and interpolates the expected radius at each
+logged progress value. A late frame can arrive after the wall clock has
+retired the snapshot, so the last sample can fall short of the end. The
+test checks the destination radius on the live window when it takes over.
+At 60 Hz a missed frame during restore left the last sample at 7.981
+while the restored window had the correct radius of 8.
 
 Snapping (Win+arrows, dragging to an edge, a layout's zone) and unsnapping
 morph the same way, as on Windows 11; leaving a snap or maximized by dragging
