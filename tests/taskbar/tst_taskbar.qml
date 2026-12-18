@@ -27,6 +27,7 @@ Item {
             Tray.clear()
             Tray.activatedRow = -1
             Shell.startMenuOpen = false
+            Menus.startOutput = ""
             Config.taskView = true
             Config.taskbarAlignment = "center"
             Config.clockDate = false
@@ -333,6 +334,21 @@ Item {
             compare(start.mapToItem(b.contentItem, 0, 0).x, x)
             mouseClick(start)
             verify(Shell.startMenuOpen)
+        }
+
+        function test_start_is_active_only_on_the_display_showing_it() {
+            const b = bar(1280)
+            const start = child(b, "startButton")
+            Menus.startOutput = b.screenName
+            verify(!start.active)
+            Shell.startMenuOpen = true
+            verify(start.active)
+            Menus.startOutput = b.screenName + "-other"
+            verify(!start.active)
+            Menus.startOutput = b.screenName
+            verify(start.active)
+            Shell.startMenuOpen = false
+            verify(!start.active)
         }
 
         function test_multiwindow_click_and_shortcuts() {

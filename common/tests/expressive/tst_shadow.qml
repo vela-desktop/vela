@@ -18,6 +18,56 @@ Item {
     Item { id: small; x: 400; y: 100; width: 30; height: 20 }
     Shadow { id: smallShadow; target: small; radius: Theme.shapeExtraLarge }
 
+    PanelMotion {
+        id: motion
+        x: 12
+        y: 12
+        width: root.width - 24
+        height: root.height - 24
+        Item { id: tray; anchors.fill: parent }
+        Shadow { id: cached; target: tray; panelMotion: motion }
+    }
+
+    TestCase {
+        name: "ShadowTravel"
+        when: windowShown
+
+        function test_overshoot_data() {
+            return [
+                { tag: "bottom", dx: 0, dy: 48 },
+                { tag: "top", dx: 0, dy: -48 },
+                { tag: "right", dx: 24, dy: 0 },
+                { tag: "left", dx: -24, dy: 0 }
+            ]
+        }
+
+        function test_overshoot(data) {
+            motion.offset = Qt.point(data.dx, data.dy)
+            motion.away = 0
+            const strips = findChild(cached, "shadowStrips")
+            const cache = strips.parent
+            const w = cache.width
+            const h = cache.height
+            // Only the entry edge needs room. Four units keep it aligned
+            // to physical pixels at 125% and 150%.
+            const margin = Theme.spatialMotion && Theme.animationEffects ? 4 : 0
+            compare(w, root.width + (data.dx ? margin : 0))
+            compare(h, root.height + (data.dy ? margin : 0))
+            compare(cache.mapToItem(root, 0, 0),
+                    Qt.point(data.dx < 0 ? -margin : 0, data.dy < 0 ? -margin : 0))
+
+            // Freeze the entrance at its furthest point past rest.
+            motion.away = -motion.overshoot
+            const start = cache.mapToItem(root, 0, 0)
+            const end = cache.mapToItem(root, w, h)
+            verify(start.x <= 0 && start.y <= 0, "missing top or left shadow")
+            verify(end.x >= root.width && end.y >= root.height, "missing bottom or right shadow")
+            compare(cache.width, w)
+            compare(cache.height, h)
+            compare(strips.mapToItem(tray, 0, 0), Qt.point(-cached.reach, -cached.reach))
+        }
+    }
+
     TestCase {
         name: "ShadowExpressive"
         when: windowShown
@@ -29,9 +79,10 @@ Item {
 
         function corners(item) {
             const list = []
-            for (let i = 4; i < item.children.length; ++i) {
-                if (item.children[i].width !== undefined && item.children[i].index !== undefined)
-                    list.push(item.children[i])
+            const pieces = findChild(item, "shadowStrips").children
+            for (let i = 4; i < pieces.length; ++i) {
+                if (pieces[i].width !== undefined && pieces[i].index !== undefined)
+                    list.push(pieces[i])
             }
             return list
         }

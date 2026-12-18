@@ -20,8 +20,6 @@ extern "C" {
 #include <QSaveFile>
 #include <QWindow>
 
-#include "waylandwindow.h"
-
 #include <linux/input-event-codes.h>
 #include <sys/mman.h>
 #include <unistd.h>
@@ -618,18 +616,24 @@ void CustomShortcuts::bindManager()
 
 void CustomShortcuts::startRecording(QWindow* window)
 {
+    QPointer<QWindow> target(window);
     stopRecording();
+    if (!target || target != QGuiApplication::focusWindow()) {
+        return;
+    }
     bindManager();
+    if (!target || target != QGuiApplication::focusWindow() || m_keyboard) {
+        return; // the registry roundtrip can dispatch a focus change or another recording
+    }
     auto* wayland = qGuiApp->nativeInterface<QNativeInterface::QWaylandApplication>();
-    wl_surface* surface = vela::wayland::surface(window);
     wl_seat* seat = wayland ? wayland->seat() : nullptr;
     if (seat && wayland->keyboard()) {
         // Qt exposes scan codes, but the active group and custom keymap come from the seat.
         static const wl_keyboard_listener listener {
             [](void* data, wl_keyboard*, uint32_t format, int fd, uint32_t size) {
-                auto** state = static_cast<xkb_state**>(data);
-                xkb_state_unref(*state);
-                *state = nullptr;
+                auto*& state = static_cast<CustomShortcuts*>(data)->m_state;
+                xkb_state_unref(state);
+                state = nullptr;
                 if (format == WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1 && size > 0) {
                     void* map = mmap(nullptr, size, PROT_READ, MAP_PRIVATE, fd, 0);
                     if (map != MAP_FAILED) {
@@ -637,7 +641,7 @@ void CustomShortcuts::startRecording(QWindow* window)
                         auto* keymap = context ? xkb_keymap_new_from_buffer(context, static_cast<const char*>(map),
                                                      size - 1, XKB_KEYMAP_FORMAT_TEXT_V1, XKB_KEYMAP_COMPILE_NO_FLAGS)
                                                : nullptr;
-                        *state = keymap ? xkb_state_new(keymap) : nullptr;
+                        state = keymap ? xkb_state_new(keymap) : nullptr;
                         xkb_keymap_unref(keymap);
                         xkb_context_unref(context);
                         munmap(map, size);
@@ -645,26 +649,35 @@ void CustomShortcuts::startRecording(QWindow* window)
                 }
                 close(fd);
             },
-            [](void*, wl_keyboard*, uint32_t, wl_surface*, wl_array*) {},
-            [](void*, wl_keyboard*, uint32_t, wl_surface*) {},
+            [](void* data, wl_keyboard*, uint32_t, wl_surface* surface, wl_array*) {
+                auto* self = static_cast<CustomShortcuts*>(data);
+                // Borrow the focused surface only during enter. Qt owns its lifetime.
+                if (surface && self->m_manager && !self->m_inhibitor && self->m_window
+                    && self->m_window == QGuiApplication::focusWindow()) {
+                    self->m_inhibitor = zwp_keyboard_shortcuts_inhibit_manager_v1_inhibit_shortcuts(
+                        self->m_manager, surface, self->m_seat);
+                    emit self->recordingChanged();
+                }
+            },
+            [](void* data, wl_keyboard*, uint32_t, wl_surface*) {
+                // A later enter could be for another window of this client.
+                static_cast<CustomShortcuts*>(data)->stopRecording();
+            },
             [](void*, wl_keyboard*, uint32_t, uint32_t, uint32_t, uint32_t) {},
             [](void* data, wl_keyboard*, uint32_t, uint32_t depressed, uint32_t latched, uint32_t locked,
                 uint32_t group) {
-                if (auto* state = *static_cast<xkb_state**>(data)) {
+                if (auto* state = static_cast<CustomShortcuts*>(data)->m_state) {
                     xkb_state_update_mask(state, depressed, latched, locked, 0, 0, group);
                 }
             },
             [](void*, wl_keyboard*, int32_t, int32_t) {},
         };
+        m_window = target;
+        m_seat = seat;
         m_keyboard = wl_seat_get_keyboard(seat);
-        wl_keyboard_add_listener(m_keyboard, &listener, &m_state);
+        wl_keyboard_add_listener(m_keyboard, &listener, this);
         wl_display_roundtrip(wayland->display());
     }
-    if (!m_manager || !surface || !seat) {
-        return; // Win still acts while recording: the other keys are recorded
-    }
-    m_inhibitor = zwp_keyboard_shortcuts_inhibit_manager_v1_inhibit_shortcuts(m_manager, surface, seat);
-    emit recordingChanged();
 }
 
 void CustomShortcuts::stopRecording()
@@ -672,6 +685,8 @@ void CustomShortcuts::stopRecording()
     if (m_keyboard) {
         wl_keyboard_release(m_keyboard);
         m_keyboard = nullptr;
+        m_seat = nullptr;
+        m_window.clear();
         xkb_state_unref(m_state);
         m_state = nullptr;
     }

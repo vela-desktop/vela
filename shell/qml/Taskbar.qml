@@ -659,7 +659,7 @@ Window {
             TaskbarButton {
                 id: startButton
                 objectName: "startButton"
-                active: Shell.startMenuOpen
+                active: Shell.startMenuOpen && Menus.startOutput === root.screenName
                 onClicked: { root.fromHere(); Shell.toggleStartMenu() }
                 onRightClicked: root.openWinX(false)
                 // Vela's sail, the distribution's logo or a picture (Settings > Start).

@@ -122,10 +122,11 @@ That is not worth the change in how text looks.
 `releaseHiddenPanel` starts a 10-second timer when a panel hides:
 
 - **Hidden,** the window keeps its `wl_surface`, swapchain and `QRhi`.
-  LayerShellQt destroys the layer role and detaches the buffer.
+  LayerShellQt destroys the layer role and detaches the buffer. Vela
+  releases the discovery watch and blur object, keeping the region.
 - **Shown again within 10 s,** the timer stops and the surface gets a new
-  layer role, configured before its first buffer. The blur object stays bound
-  to the surface and receives its region again. On another display (Start
+  layer role, configured before its first buffer. [Surface discovery](qt-private-api.md)
+  binds a fresh blur object and reapplies the region. On another display (Start
   from the second taskbar, or a panel opened from the keyboard on the display
   in use), Qt recreates the window for its new screen: the panel opens on a
   new surface and the old one goes, while the `QRhi` stays.
@@ -170,7 +171,7 @@ The functional tests cover each trigger:
     in the power menu, Sign out's: Shapes on the curve renderer.
 - `test_reopened_menu_keeps_its_surface_and_blur` and
   `test_other_panels_reopen_on_their_kept_surface`: a new layer role on the
-  same surface, configured before its buffer, with Start's blur.
+  same surface, discovered before configure, with blur before its buffer.
 - `test_a_kept_panel_reopens_on_the_display_in_use`: Start and Quick
   Settings, kept, open on the display in use; on the same display on their
   kept surface, on another one on a new surface, the old one destroyed.

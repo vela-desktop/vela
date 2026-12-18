@@ -57,6 +57,10 @@ notification area, screen sharing, microphone, Caffeine, the system icons
 (network, volume, battery: quick settings), the clock with the
 notification count, the show-desktop strip.
 
+While Start is open, only the taskbar on the display showing the menu
+highlights its Start button. The indicator follows the menu if the output
+changes.
+
 On an app button:
 
 | Input | Does |

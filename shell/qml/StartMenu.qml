@@ -362,6 +362,13 @@ Window {
         }
     }
 
+    // Follow screen changes while open, including output removal.
+    Binding {
+        target: Menus
+        property: "startOutput"
+        value: root.screen ? root.screen.name : ""
+    }
+
     function open() {
         // A second Super can reopen the menu while it is still closing: it
         // turns back from where it is, as it was.

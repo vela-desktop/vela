@@ -21,6 +21,7 @@
 
 class QWindow;
 struct wl_registry;
+struct wl_seat;
 struct zwp_keyboard_shortcuts_inhibit_manager_v1;
 struct zwp_keyboard_shortcuts_inhibitor_v1;
 struct wl_keyboard;
@@ -123,6 +124,8 @@ private:
     QList<Line> m_lines;
     QVariantList m_items;
     bool m_loaded = false;
+    QPointer<QWindow> m_window;
+    wl_seat* m_seat = nullptr;
     wl_keyboard* m_keyboard = nullptr;
     xkb_state* m_state = nullptr;
     wl_registry* m_registry = nullptr;

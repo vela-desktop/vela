@@ -1,17 +1,26 @@
 # SPDX-FileCopyrightText: 2026 Brando Giuffrida
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""What Vela's Qt Quick apps get from Vela.Controls (NavigationShortcuts): the
-mouse's side buttons as the Back and Forward commands, whatever has the focus.
-Checked on File Explorer, through its window title."""
+"""Focus changes while recording shortcuts in Settings and navigating Files
+with the mouse's side buttons. Check navigation through the window title."""
 
 import os
+import subprocess
 import tempfile
 import unittest
 
-from harness import BUILD, Session
+from harness import BUILD, TIME_SCALE, PrivateBus, Session
 
 FILES = os.path.join(BUILD, "explorer", "vela-files")
+RECORDER = os.path.join(BUILD, "settings", "vela-customshortcuts-test")
+
+
+@unittest.skipUnless(os.path.exists(RECORDER), "Settings tests not built (VELA_BUILD_SHELL=OFF)")
+class ShortcutRecording(unittest.TestCase):
+    def test_inhibition_ends_on_keyboard_leave(self):
+        with PrivateBus() as bus, Session(env={"DBUS_SESSION_BUS_ADDRESS": bus.address}) as vela, vela.input_session():
+            env = dict(vela.client_env, QT_QPA_PLATFORM="wayland")
+            subprocess.run([RECORDER, "--wayland"], env=env, check=True, timeout=30 * TIME_SCALE)
 
 
 @unittest.skipUnless(os.path.exists(FILES), "vela-files not built (VELA_BUILD_SHELL=OFF)")

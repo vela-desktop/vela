@@ -3,6 +3,16 @@
 #
 # TEMPORARY: sourced by vela-session, to be removed when Vela Secrets ships.
 # This file intentionally does not start daemons or inspect users' passwords.
+# It uses vela_credential_installed and vela_credential_owner: source
+# ensure-backend first.
+#
+# VELA_SECRET_CONFIGURED tells the session how the backend was chosen:
+#   1     the user's saved choice (secret-backend in vela.conf);
+#   auto  no saved choice, and only one provider family is installed
+#         (or none): that one, with nothing to ask;
+#   0     no saved choice with both installed: provisional until the user
+#         chooses. The provider already owning Secret Service is kept (PAM
+#         may have unlocked it), else KWallet as before; nothing is stopped.
 
 vela_credential_backend=kwallet
 VELA_SECRET_CONFIGURED=0
@@ -21,6 +31,19 @@ if [ -r "$vela_credential_file" ]; then
                 ;;
         esac
     done < "$vela_credential_file"
+fi
+
+if [ "$VELA_SECRET_CONFIGURED" = 0 ]; then
+    if ! vela_credential_installed kwallet; then
+        vela_credential_installed gnome && vela_credential_backend=gnome
+        VELA_SECRET_CONFIGURED=auto
+    elif ! vela_credential_installed gnome; then
+        VELA_SECRET_CONFIGURED=auto
+    else
+        case "$(vela_credential_owner)" in
+            gnome) vela_credential_backend=gnome ;;
+        esac
+    fi
 fi
 
 VELA_SECRET_BACKEND=$vela_credential_backend

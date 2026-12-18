@@ -110,8 +110,8 @@ class UbuntuBuildDepends(unittest.TestCase):
                             workflow, re.S)
         self.assertIsNotNone(command, "ubuntu.yml's dependency install step")
         installed = command.group(1).replace("\\", " ").split()
-        # ccache only speeds up CI rebuilds; a local build doesn't need it.
-        ci_only = {"ccache"}
+        # CI also builds the RHI glyph test with private Qt headers.
+        ci_only = {"ccache", "qt6-base-private-dev"}
         self.assertTrue(ci_only <= set(installed), "CI-only tool no longer installed")
         installed = [name for name in installed if name not in ci_only]
         self.assertEqual(sorted(installed), sorted(listed))
@@ -121,7 +121,9 @@ class UbuntuBuildDepends(unittest.TestCase):
         match = re.search(r'build_depends="([^"]+)"', update)
         self.assertIsNotNone(match, "vela-update fallback build_depends not found")
         fallback = match.group(1).split()
-        self.assertEqual(sorted(fallback), sorted(self.listed_packages()))
+        # Only revisions predating build-depends use the fallback. They
+        # still compile the old Qt private window bridge.
+        self.assertEqual(sorted(fallback), sorted(self.listed_packages() + ["qt6-base-private-dev"]))
 
     def test_build_depends_omits_gpu_test_only_python_packages(self):
         listed = set(self.listed_packages())

@@ -14,6 +14,30 @@ under "Unreleased" in the pull request that makes a user-visible change.
   scales. Open Wayland windows now redraw at the new scale when you change
   it, even if the windows stay in place. Thanks to @juan-giovanolli (#370).
 
+- The shell, Settings, Files and authorization prompt no longer link
+  directly to private Qt APIs, reducing the risk of startup failures after
+  Qt updates. Settings uses an opaque background outside Vela.
+
+- Quick Settings and Notification Center keep their shadows as they
+  slide past their resting position with Expressive motion enabled.
+
+- Vela uses only the password manager you chose. On a computer with both
+  Plasma and GNOME installed, the login could start KWallet and GNOME
+  Keyring (or oo7) together, so apps saved passwords in different places
+  and Vela warned that the password manager was unavailable. With a choice
+  saved in Settings > System, Vela now stops the other one when it signs in,
+  and KWallet is unlocked with the login password as in Plasma. If Plasma or
+  GNOME then logs in alongside Vela, its password manager can start again.
+  With only one of them installed Vela uses it without asking; with both installed
+  and no choice yet, a window explains that the session is provisional
+  until you choose.
+
+- Logging out of Vela while a Plasma or GNOME session of the same user is
+  still running no longer breaks that session: Vela used to clear the display
+  and desktop variables in the user's shared systemd environment even after
+  the other session had replaced them, so apps started there afterwards could
+  not find their display. Vela now removes only what is still its own.
+
 - The updater now verifies the signed provenance of the exact package it
   installs after authorization, on both Beta and Experimental downloads.
   Experimental no longer suggests installing cached files directly after

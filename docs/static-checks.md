@@ -20,6 +20,7 @@ Every executable `scripts/ci/static/<lane>.sh` is a lane. It runs from the repos
 |---|---|
 | `clang-format` | `.clang-format` on the C and C++ lines changed since the base, with clang-format 18 through [`format-changed.sh`](../scripts/format-changed.sh) |
 | `docs` | [`check-docs.py`](../scripts/check-docs.py): local links, anchors and build dependency lists |
+| `qt-private` | Private Qt GUI headers, native interfaces and CMake links outside the RHI glyph test. See [Qt import checks](qt-private-api.md) for the linked binaries. |
 | `ruff` | Ruff with the rules and version of [`ruff.toml`](../ruff.toml) |
 | `shellcheck` | The syntax of every tracked shell script, then ShellCheck at warning level |
 | `whitespace` | `git diff --check` on the lines changed since the base |

@@ -1478,6 +1478,7 @@ static void handle_client_commit(struct wl_listener *listener, void *data)
 static void handle_destroy(struct wl_listener *listener, void *data)
 {
     struct vela_view *view = wl_container_of(listener, view, destroy);
+    vela_discovery_remove(&view->server->discovery, &view->discovery);
     vela_view_destroy(view);
 }
 
@@ -1560,6 +1561,7 @@ static void handle_new_toplevel(struct wl_listener *listener, void *data)
     xdg->base->data = view; // to get back to the parent window
 
     struct wlr_surface *surface = xdg->base->surface;
+    vela_discovery_add(&server->discovery, &view->discovery, surface->resource, NULL, NULL);
     vela_listen(&surface->events.map, &view->map, handle_map);
     vela_listen(&surface->events.unmap, &view->unmap, handle_unmap);
     vela_listen(&surface->events.commit, &view->commit, handle_commit);

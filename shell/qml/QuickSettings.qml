@@ -525,6 +525,7 @@ Window {
 
         Shadow {
             id: shadow
+            panelMotion: motion
             target: panel
         }
 

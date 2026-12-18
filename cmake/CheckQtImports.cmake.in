@@ -1,0 +1,12 @@
+# SPDX-FileCopyrightText: 2026 Brando Giuffrida
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# cmake -P CheckQtImports.cmake -- <target>. Keep the target a separate
+# argument so ci-lanes.py can identify the Qt binary. llvm-nm rejects "--".
+if(NOT CMAKE_ARGC EQUAL 5 OR NOT IS_ABSOLUTE "${CMAKE_ARGV4}")
+    message(FATAL_ERROR "Expected one absolute target path")
+endif()
+execute_process(
+    COMMAND "@CMAKE_NM@" -D -C -u "${CMAKE_ARGV4}"
+    COMMAND "@Python3_EXECUTABLE@" "@PROJECT_SOURCE_DIR@/scripts/check-qt-imports.py"
+    COMMAND_ERROR_IS_FATAL ANY)

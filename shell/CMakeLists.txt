@@ -222,7 +222,7 @@ target_link_libraries(vela-shell PRIVATE vela-notification-parse vela-alloc
     Qt6::Svg
     Qt6::WaylandClient
     PkgConfig::SHELL_WAYLAND_CLIENT
-    vela-wayland-window # the taskbar's wl_surface (see foreigntoplevels.cpp)
+    vela-surface-discovery # the taskbar's wl_surface (see foreigntoplevels.cpp)
     LayerShellQt::Interface
     vela-controls # Theme, Button, Style, Effects (common/)
     vela-controlsplugin
@@ -470,7 +470,7 @@ if(VELA_BUILD_TOOLS)
         target_include_directories(vela-taskbarmodel-test PRIVATE ${PROJECT_SOURCE_DIR}/common/tests src
             ${CMAKE_CURRENT_BINARY_DIR})
         target_compile_options(vela-taskbarmodel-test PRIVATE -Wall -Wextra)
-        target_link_libraries(vela-taskbarmodel-test PRIVATE vela-process vela-wayland-window Qt6::DBus Qt6::Gui Qt6::Network
+        target_link_libraries(vela-taskbarmodel-test PRIVATE vela-process vela-surface-discovery Qt6::DBus Qt6::Gui Qt6::Network
             Qt6::WaylandClient Qt6::Test)
         vela_add_qt_test(NAME shell-taskbarmodel COMMAND vela-taskbarmodel-test REQUIRE_PRIVATE_DBUS TIMEOUT 60)
     endif()

@@ -339,6 +339,20 @@ private slots:
         write("[appearance]\nappTheme=dark\n");
     }
 
+    void passwordManagerAvailabilityOnReload()
+    {
+        Preferences prefs;
+        const QMetaProperty installed =
+            prefs.metaObject()->property(prefs.metaObject()->indexOfProperty("anySecretBackendInstalled"));
+        QVERIFY(installed.hasNotifySignal());
+        QSignalSpy changed(&prefs, installed.notifySignal());
+        prefs.reload();
+        QVERIFY(!changed.isEmpty());
+        QCOMPARE(installed.read(&prefs).toBool(),
+            prefs.isSecretBackendInstalled(QStringLiteral("kwallet"))
+                || prefs.isSecretBackendInstalled(QStringLiteral("gnome")));
+    }
+
     void defaultsBeforeAnyChoice()
     {
         Preferences prefs;
