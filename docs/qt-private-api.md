@@ -2,8 +2,8 @@
 
 > **Status:** Accepted. **Checked:** 18 December 2026, draft #395.
 >
-> **Remaining:** Validate the integrated QML changes, implement surface discovery
-> and verify the resulting packages against a Qt upgrade. See [Stages](#stages).
+> **Remaining:** Repeat performance measurements and verify unchanged
+> packages across a coordinated Qt upgrade. See [Stages](#stages).
 
 Vela 0.3 on `main` should keep starting after a distribution upgrades Qt
 without making users rebuild their desktop for a change to Qt internals.
@@ -19,11 +19,11 @@ works with the distribution's libraries.
 |---|---|---|
 | 1. Shortcut recording | Implemented | The recorder uses keyboard focus and its standalone test links without the private window bridge. |
 | 2. QML compilation | Bytecode and shell optimizations in draft | Repeat the 60 Hz notification latency and energy tests and compare the integrated build with main. |
-| 3. Window surfaces | Protocol prototype only | Verify discovery on the real shell, Settings and authorization prompt before deleting the bridge. |
-| 4. Build and packaging | Full recorder and AOT application checks | Check all four linked programs, production build dependencies and upgrades before retiring the Arch notice. |
+| 3. Window surfaces | Implemented | The compositor identifies the client's own roles. The shell, Settings and prompt use the standard protocols without the private bridge. |
+| 4. Build and packaging | Source and ELF checks implemented | Verify distro builds and upgrades before retiring the Arch notice. |
 
-Stages 2 and 3 address independent dependencies. Stage 1 alone leaves
-Settings linked to the bridge through Vela.Controls.
+Stages 2 and 3 address independent dependencies. The last three private
+imports came through Vela.Controls, including in Files.
 
 ## Baseline and scope
 
@@ -45,10 +45,11 @@ counted with `nm -D -C -u`:
 
 The columns overlap. Three AOT imports and all three window imports carry
 the private version. Other AOT helpers have ordinary symbol versions.
-In the integrated Release build on Qt 6.12.1, all four programs have
-zero AOT imports and three remaining private imports each, all from
-`QWaylandWindow`. A symbol count alone cannot establish compatibility
-across Qt versions.
+With bytecode alone (commit `2a7aeb02`), each application still imported
+three private `QWaylandWindow` symbols. With discovery, **all three columns
+are zero for every application** in Qt 6.12.1 Release builds with tools
+both enabled and disabled. A symbol count alone cannot establish
+compatibility across Qt versions.
 On Arch the prompt is installed under `/usr/lib/vela`. In builds use target
 paths so a different libexec directory works too.
 
@@ -206,113 +207,94 @@ until both private dependencies and the upgrade checks are resolved.
 
 ## 3. Discover each client's own surfaces
 
-The proposed `vela_surface_discovery_v1` global only announces existing
-objects on the client's Qt Wayland connection. It takes no requests to
-look up arbitrary IDs. Use two events so the event name identifies the role.
-
-| Event | Arguments | Client association |
-|---|---|---|
-| `layer_surface` | surface, namespace, nullable requested output | Match the configured layer scope and output on this connection. |
-| `toplevel_surface` | surface | Match the single eligible Settings main window. |
-
-Send the existing `wl_surface` as an object argument, never a new object
-or a numeric ID. Verify ownership of **every** resource against the
-subscribing `wl_client` before sending. Apply the [global policy](security-model.md)
-and test with two clients using identical namespaces. No PID, title,
-app ID or namespace grants authority. Drop listeners on disconnect.
-Keep standard protocols available to third-party clients.
+The [discovery protocol](../protocols/vela-surface-discovery-v1.xml)
+returns an existing `wl_surface` on Qt's own connection. It carries no blur
+or animation state. The [server](../compositor/src/discovery.c) checks
+the surface's owning `wl_client` against the subscriber for every match.
+The [global policy](security-model.md) hides discovery from sandboxed
+clients and Xwayland. Standard protocols remain available independently.
 
 ### Association and ordering
 
-- Register each window before showing it. In [layer creation](../compositor/src/layer.c)
-  preserve the original requested output before Vela chooses one under the
-  cursor. Null means the compositor chooses. Use the effective LayerShellQt
-  request, including its default to the window's screen. The
-  [shell controller](../shell/src/shellcontroller.cpp) can explicitly
-  retarget a panel. Never hard-code Start as always requesting null.
-- Handle one taskbar and one polkit veil per requested output. The polkit
-  dialog requests the active screen. On hotplug invalidate associations
-  before reusing a screen. wlroots exposes the resolved output and a client
-  may have bound it more than once. Verify the client-side mapping against
-  Qt's `QWaylandScreen::output()`. If the original proxy cannot be identified,
-  use an unambiguous output identity or decline the match. Never substitute
-  an unrelated client's output resource.
-- Settings currently needs one main toplevel with full-window glass.
-  Exclude popups. If more than one eligible window or surface exists,
-  suspend the association until it is unique. Multiple independent toplevel
-  regions need a future explicit association. Titles and app IDs can change
-  or coincide.
-- Bind on Qt's default queue before creating roles. Announce a role before
-  its initial configure, on the same connection. For a late bind, replay
-  live roles and request an update. Late replay cannot guarantee blur on
-  the first buffer. Avoid blocking roundtrips on panel open. A separate
-  event queue can dispatch after configure even with correct wire order.
+| Request | Unique match among the client's live roles |
+|---|---|
+| `watch_layer(scope, output)` | Layer namespace and requested output name, empty for compositor choice |
+| `watch_toplevel()` | One xdg_toplevel, excluding popups |
 
-### Lifetime and consumers
+The [layer hook](../compositor/src/layer.c) records the request before
+choosing the output under the cursor. An output name works across multiple
+bindings of the same output. The shell reads the effective LayerShellQt
+screen on every show, including its fallback to the window's screen.
+Taskbars and prompt veils specify an output. The prompt dialog leaves
+the choice to the compositor. Settings has a single main window. Multiple
+independently blurred toplevels would need a stronger association.
 
-Qt owns each surface. Ignore null objects from events queued across
-destruction. Use public `QPlatformSurfaceEvent` notifications and guarded
-window references to invalidate mappings on platform teardown. A role,
-a platform window and a Wayland surface have distinct lifetimes. Track
-the current generation, discard stale notifications and clear borrowed
-references on hide or teardown before use. Validate delayed events and
-rapid remaps before relying on the two-event design. If ordering cannot
-disambiguate generations, extend the protocol before shipping.
+The original two broadcast events could leave a stale role announcement
+in the queue at a rapid reopen. Instead, [SurfaceWatch](../common/src/surfacewatch.cpp)
+creates a watch per showing on Qt's default queue. It destroys the watch
+on hide or public `QPlatformSurfaceEvent` teardown. Queued events for the
+old proxy cannot reach its replacement. A role can disappear while Qt
+keeps its surface, and a destroyed surface's numeric ID can be reused.
 
-A quick reopen can give the same surface a new role. Reconcile duplicate
-events without creating a second live background effect. Reapply the
-latest region on remap even if the rectangle is unchanged. After
-[graphics release](shell-graphics-memory.md) or an output move, discard
-the old effect and bind the replacement. Numeric IDs can be reused.
+Each watch gets a nullable `surface` event on creation, change and
+`refresh`. The server includes unmapped roles, so a late subscription can
+recover. For an existing watch, role creation triggers the event before
+initial configure. Late registration cannot guarantee first-buffer blur.
+Zero or multiple matches revoke the association. A proxy destroyed before
+dispatch can also arrive as null. The GUI thread uses the borrowed object
+only during event dispatch. Qt retains ownership. No synchronous round
+trip is needed.
+
+### Consumers and evidence
 
 - [BackgroundEffects](../common/src/backgroundeffects.cpp) keeps the latest
-  requested region, including rounded and empty regions. Wait for discovery
-  and blur capability in either order. Keep the existing
-  [commit handling](../compositor/src/scene/effects.c). Without discovery,
-  use opaque fallbacks, including Settings with Window Glass on another
-  compositor. This loses external blur until Qt exposes a public API.
-- [ForeignToplevel](../shell/src/foreigntoplevels.cpp) must replay pending
-  button rectangles on discovery and invalidate its per-window cache on
-  replacement. Preserve empty rectangles and the compositor's fallback
-  target. Continue using standard `set_rectangle`.
-- Files never requests blur. Avoid eager discovery there, including through
-  [controls installation](../common/src/controls.cpp).
+  rounded or empty region across role changes. It keeps at most one
+  live standard effect per window and drops it on invalidation. An entering
+  panel can start with an empty region, so bind the effect on discovery
+  before the first visible region needs it. The compositor's existing
+  [commit handling](../compositor/src/scene/effects.c) still applies.
+  Without discovery, panels and Settings use opaque backgrounds. Window
+  Glass loses blur on other compositors. Files registers no windows.
+- [ForeignToplevel](../shell/src/foreigntoplevels.cpp) keeps dirty button
+  rectangles per panel and sends standard `set_rectangle` requests on
+  discovery. Later changes share an asynchronous refresh per taskbar.
+  Losing the role marks all its rectangles dirty for replay. Without a
+  match the compositor retains its fallback target.
+- The [socket test](../compositor/tests/discovery_test.c) uses two clients
+  with identical namespaces, different requested outputs, a role change on
+  a retained surface, a stale queued event, late binding, ambiguity,
+  destroyed proxies and disconnect. It simulates the role hooks.
+- On Qt 6.12.1 and wlroots 0.20, [real shell traces](../tests/functional/test_shell.py)
+  check discovery before configure and blur before the first buffer on
+  repeated panel openings. They check destruction explicitly across output
+  moves. [Pixel tests](../tests/functional/test_shell_look.py) cover moving
+  panels and reopening after graphics release. The headless Vulkan tests
+  also cover Window Glass in Settings, minimize on both taskbars and a
+  [mock prompt](../tests/functional/test_polkit.py) with a veil on the
+  other output. The integrated build passed 49 targeted CPU tests
+  and 16 headless functional tests. These replace the raster prototype
+  as evidence for discovery.
 
-**Evidence and remaining tests.** A Qt 6.12.1 raster probe on wlroots 0.20
-used Vela's effects code. On both roles the trace showed the blur request
-before the first buffer on initial show, quick reopen and explicit
-destruction followed by show. No surface destroy occurred between the
-first two mappings. The third followed an explicit destroy. Suppressing
-the event removed all three applications of blur. This probe exercised
-one window at a time and did not verify Vulkan presentation or matching.
-
-Extend `PanelGraphics` and `PanelBlur` in
-[the shell tests](../tests/functional/test_shell_look.py). Check first-frame
-pixels and protocol order, repeated hide/show, destruction before dispatch,
-duplicate roles, late binding, disconnect, output removal and migration.
-Exercise keyboard and pointer triggers, minimize on each taskbar, the
-prompt and veils, and Settings resize and theme changes. Cover 100%, 125%
-and 150% at available rates from 60 to 360 Hz, mixed refresh and VRR.
-Report unsupported hardware separately.
+Remaining coverage includes external compositors, Settings live theme
+changes and the physical display matrix at 100%, 125% and 150%, 60–360 Hz,
+mixed refresh and VRR. Headless checks do not establish presentation
+timing or energy use.
 
 ## 4. Build, CI and release gates
 
-1. After moving both consumers, delete `vela-wayland-window`, its links
-   and obsolete test. Replace its coverage with discovery tests. Remove
-   the top-level private lookup and warning suppression. Keep
-   `Qt6::GuiPrivate` local to the optional RHI text test. Build all consumers
-   with tools off and private development headers absent, then with tools
-   on. Review Fedora, Ubuntu and CI build dependencies separately.
-2. Run [the import check](../scripts/check-qt-imports.py) on linked ELF
-   targets. It rejects private version tags, `QQmlPrivate::AOT` helpers and
-   `QNativeInterface::Private`. CTest runs the full check on
-   the standalone recorder and `--qml-only` on each built application.
-   The latter rejects AOT helpers while the window bridge is still linked.
-   Remove that restriction after migration and check release builds with
-   tools off too. Exercise both passing and failing binaries.
-   The [static image](static-checks.md) has neither build artifacts nor the
-   Qt toolchain. Put source checks for forbidden includes and links in
-   `scripts/ci/static` and check actual binaries in build and package tests.
+1. Production builds omit the private bridge and private Qt lookup.
+   Only the [RHI glyph test](../common/tests/text_rendering.cmake) uses
+   `Qt6::GuiPrivate` with tools enabled. Fedora and Ubuntu package builds
+   drop the private header requirement. The updater keeps it for old
+   Ubuntu revisions without a dependency list. A clean tools-off build
+   passed with Qt6GuiPrivate lookup disabled on a host with headers
+   installed. Verify on distro images without the headers too.
+2. The [static lane](../scripts/ci/static/qt-private.sh) checks sources
+   and CMake. CTest runs the [ELF check](../scripts/check-qt-imports.py)
+   on the recorder and all four applications. It rejects private version
+   tags, `QQmlPrivate::AOT` and `QNativeInterface::Private`. GNU nm and
+   llvm-nm passed on both builds. The previous four binaries fail the
+   stricter check. Run it on packaged binaries too.
 3. In disposable systems build against one Qt release, upgrade Qt Base,
    Declarative, Wayland and LayerShellQt together, then launch the unchanged
    packages with cold and warm caches. Test shell login, recovery, Files,
