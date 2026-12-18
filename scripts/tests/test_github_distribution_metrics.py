@@ -17,8 +17,14 @@ NOW = datetime(2026, 10, 10, 3, 17, tzinfo=UTC)
 
 
 def api(url, token):
+    if url.endswith("/vela-desktop/vela"):
+        return {"stargazers_count": 160, "watchers_count": 160, "subscribers_count": 3, "forks_count": 11}
+    if "/actions/runs?" in url:
+        return {"total_count": 40}
+    if "/issues?" in url:
+        return []
     if url.endswith("/releases?per_page=100&page=1"):
-        return [{"id": 20, "tag_name": "v1"}]
+        return [{"id": 20, "tag_name": "v1", "published_at": "2026-10-09T01:00:00Z"}]
     if "/releases/20/assets?" in url:
         return [{"id": 7, "name": "vela.rpm", "download_count": 10}]
     for kind in ("clones", "views"):
@@ -59,6 +65,85 @@ class MetricsTests(unittest.TestCase):
         del series[(NOW.date() - timedelta(days=2)).isoformat()]
         self.assertIsNone(m.summarize_traffic({"clones": series, "views": series}, NOW.date())["clones"]["growth_vs_previous_7_days_percent"])
 
+    def test_monthly_traffic_distinguishes_spikes_and_gaps(self):
+        series = {(NOW.date() - timedelta(days=i)).isoformat(): {"count": 10, "uniques": 1}
+                  for i in range(1, 61)}
+        series["2026-10-09"] = {"count": 40, "uniques": 31}
+        series["2026-10-10"] = {"count": 500, "uniques": 200}
+        result = m.summarize_traffic({"views": series}, NOW.date())
+        self.assertEqual(result["views"]["growth_vs_previous_30_days_percent"], 10)
+        month = result["views"]["last_30_complete_days"]
+        self.assertEqual(month["mean_daily_uniques"], 2)
+        self.assertEqual(month["median_daily_uniques"], 1)
+        self.assertIsNone(result["clones"]["last_30_complete_days"]["median_daily_uniques"])
+        del series["2026-08-15"]
+        views = m.summarize_traffic({"views": series}, NOW.date())["views"]
+        self.assertIsNone(views["growth_vs_previous_30_days_percent"])
+        self.assertEqual(views["previous_30_complete_days"]["observed_days"], 29)
+
+    def test_packages_exclude_checksums_and_signatures(self):
+        assets = [{"name": name, "downloads": i} for i, name in enumerate([
+            "vela.pkg.tar.zst", "vela.fc44.rpm", "vela.fc45.rpm", "vela.deb",
+            "SHA256SUMS", "SHA256SUMS-fedora", "vela.deb.sig", "source.tar.gz",
+        ], 1)]
+        self.assertEqual(m.package_counts(assets), {
+            "total": 10, "by_distribution": {"arch": 1, "fedora": 5, "ubuntu": 4},
+        })
+
+    def test_milestones_use_actual_age_and_ignore_missing_or_late_data(self):
+        def sample(hours, downloads):
+            return {"collected_at": (NOW + timedelta(hours=hours)).isoformat(), "assets": {
+                "1": {"name": "vela.deb", "downloads": downloads, "release_tag": "v1"},
+                "2": {"name": "vela.rpm", "downloads": 50, "release_tag": "v2"},
+            }}
+
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp)
+            m.write_json(path / "2026-10-11.json", sample(23, 1))
+            m.write_json(path / "2026-10-12.json", sample(46, 7))
+            m.write_json(path / "2026-10-18.json", sample(192, 90))
+            result = m.release_milestones("v1", NOW, path, sample(336, 17))
+            self.assertEqual(result["1d"]["age_hours"], 46)
+            self.assertEqual(result["1d"]["total"], 7)
+            self.assertIsNone(result["7d"])
+            self.assertEqual(result["14d"]["total"], 17)
+            self.assertIsNone(result["30d"])
+            self.assertIsNone(m.release_milestones("absent", NOW, path, sample(336, 0))["1d"])
+
+    def test_community_counts_people_once_and_uses_event_dates(self):
+        def issue(uid, days, name="contributor", kind="User"):
+            return {"user": {"id": uid, "login": name, "type": kind},
+                    "created_at": (NOW - timedelta(days=days)).isoformat(), "closed_at": None}
+
+        end = NOW.replace(hour=0, minute=0)
+        items = [
+            issue(1, 40), issue(1, 30), issue(1, 2), issue(2, 1),
+            issue(3, 5, "BrandoDev"), issue(4, 5, "automation", "Bot"), issue(5, 0),
+            {**issue(6, 32), "closed_at": (NOW - timedelta(days=29)).isoformat()},
+            {**issue(7, 45), "pull_request": {"merged_at": (NOW - timedelta(days=2)).isoformat()}},
+            {**issue(2, 3), "pull_request": {"merged_at": None}},
+        ]
+        result = m.community_window(items, end)
+        self.assertEqual(result["issues_opened"], 3)
+        self.assertEqual(result["issues_closed"], 1)
+        self.assertEqual(result["median_hours_to_close"], 72)
+        self.assertEqual(result["pull_requests_opened"], 1)
+        self.assertEqual(result["pull_requests_merged"], 1)
+        self.assertEqual(result["authors"], 2)
+        self.assertEqual(result["new_authors"], 1)
+        self.assertEqual(result["returning_authors"], 1)
+
+    def test_workflow_history_backfills_only_missing_days_and_refreshes_yesterday(self):
+        runs = {"2026-09-01": 9, "2026-10-04": 0, "2026-10-09": 8}
+        with patch.object(m, "github_json", side_effect=api) as get:
+            recent = m.workflow_runs("https://api.github.com/repos/vela-desktop/vela", "gh", NOW.date(), runs)
+            self.assertEqual(get.call_count, 6)
+            self.assertEqual(len(recent), 7)
+            self.assertNotIn("2026-10-10", recent)
+            self.assertEqual(recent["2026-10-04"], 0)
+            self.assertEqual(recent["2026-10-09"], 40)
+            self.assertEqual(runs["2026-09-01"], 9)
+
     def test_collection_schema_and_missing_token(self):
         with tempfile.TemporaryDirectory() as temp, patch.object(m, "github_json", side_effect=api):
             out = Path(temp)
@@ -66,6 +151,13 @@ class MetricsTests(unittest.TestCase):
             self.assertIsNone(first["downloads_since_previous_snapshot"])
             s = json.loads((out / "data/summary.json").read_text())
             self.assertEqual(s["schema_version"], 1)
+            self.assertEqual(s["activity"]["repository"]["watchers"], 3)
+            self.assertEqual(s["releases"]["packages"]["total"], 10)
+            self.assertEqual(s["releases"]["by_release"][0]["package_milestones"]["1d"]["total"], 10)
+            archive = json.loads((out / "data/activity-daily.json").read_text())
+            self.assertEqual(archive["repository"]["2026-10-10"]["stars"], 160)
+            self.assertIn("| v1 | 0 | 10 | 0 | 10 |", (out / "README.md").read_text())
+            self.assertIn("| Page views | — | — |", (out / "README.md").read_text())
             self.assertEqual(s["top_referrers"][0]["referrer"], "Google")
             self.assertEqual(s["popular_paths"][0]["path"], "/vela-desktop/vela")
             self.assertTrue((out / "data/discovery-snapshots/2026-10-10.json").exists())
@@ -85,6 +177,18 @@ class MetricsTests(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 m.collect("vela-desktop/vela", Path(temp), "", "token", NOW)
             self.assertFalse((Path(temp) / "data").exists())
+
+    def test_invalid_run_count_leaves_archive_untouched(self):
+        def invalid(url, token):
+            if "/actions/runs?" in url:
+                return {"total_count": False}
+            return api(url, token)
+
+        with tempfile.TemporaryDirectory() as temp, patch.object(m, "github_json", side_effect=invalid):
+            out = Path(temp)
+            with self.assertRaisesRegex(ValueError, "workflow_runs"):
+                m.collect("vela-desktop/vela", out, "gh", "", NOW)
+            self.assertFalse((out / "data").exists())
 
     def test_auth_fails_fast_and_5xx_retries(self):
         def denied(request, timeout):
