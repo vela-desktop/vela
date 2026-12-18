@@ -300,6 +300,7 @@ static bool init(struct vela_server *server)
     server->capture_watch = vela_capture_watch_create(server, server->copy_capture, screencopy);
     // The blur behind panels and apps that ask for it (§8.3).
     vela_background_effects_init(display, server->scene);
+    vela_discovery_init(&server->discovery, display);
     vela_layers_init(server); // the shell pieces (layer.c)
     // Seat, cursor, mice, keyboards, gestures (input.c).
     server->input = vela_input_create(server);
