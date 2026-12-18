@@ -242,6 +242,7 @@ too.
 
 ```sh
 ctest --test-dir build -R '^text-rendering-rhi$' --output-on-failure
+ctest --test-dir build -R '^functional-settings-text$' --output-on-failure
 build/common/vela-text-rendering-test --capture-dir /tmp/vela-text-frames
 ```
 
@@ -267,7 +268,24 @@ not a general font legibility or sharpness score.
 The pressed endpoint must differ from rest, so a broken scale binding cannot
 pass as perfectly smooth motion.
 
-The optional captures contain resting, pressed, scrolled, transparent,
+[`functional-settings-text`](../tests/functional/test_settings_text.py)
+checks the final pixels of a real Settings window on a headless GPU output.
+It captures four navigation labels in a fresh process at each scale, with
+the same font and driver as the live test. The test sets `QT_HASH_SEED=0`
+only for these Settings processes. Randomized hashing can change glyph
+pixels even between fresh launches at the same scale. Each reference must
+contain text in all four rows and stay unchanged across two captures.
+
+The window opened at 200% fits at every scale. It stays in place through
+100%, 125%, 150%, 175%, 200% and back to 100%. Starting with a window
+centered at 100% would let the compositor move and resize it at 200%,
+triggering a redraw that can hide a missed scale notification. Once Qt
+has redrawn, each RGB channel must match its reference within one level
+out of 255. This catches a stale client buffer after a scale change (#370)
+without storing machine-specific screenshots. If the navigation layout
+changes, check the text region in `SettingsText.labels`.
+
+The optional RHI captures contain resting, pressed, scrolled, transparent,
 colored-translucent and native pressed text at each size and scale. Inspect the PNGs at their native
 size; hardware-specific results and subjective resting font preference still
 need observation in a real session. `shell-controls` also presses the actual
@@ -275,7 +293,7 @@ Start tile with both mouse buttons, checks that its text metrics and renderer
 stay constant, and verifies activation versus context-menu signals. Both suites
 use private configuration and cache directories.
 
-The Arch build job runs the pixel test under Xvfb with Mesa software OpenGL and
+The Arch build job runs the RHI test under Xvfb with Mesa software OpenGL and
 DejaVu fonts, and uploads frames and a comparison report as `text-rendering-frames`.
 It invokes the binary directly, so a missing context (exit 77) fails CI rather
 than silently skipping. It is still required in hosted CI but no longer
@@ -605,6 +623,26 @@ sh scripts/test-sharpness.sh 1 1.25 1.5 1.75 2
 ```
 
 The test exercises normal, snapped, maximized and restored window states so fractional-scale correctness is checked across window-management transitions rather than only in a static scene.
+
+Three additional tests cover live scale changes on an existing desktop.
+
+- [`functional-outputs`](../tests/functional/test_outputs.py) keeps a
+  Wayland window still and checks that the client draws a buffer at the new
+  scale after each change. A fresh client at every scale misses stale
+  notifications to windows whose coverage stays the same.
+- [`functional-settings-text`](#qt-quick-text-rendering) compares real
+  Settings labels after each change with a window opened at that scale.
+- [`functional-shell-taskbar`](../tests/functional/test_shell_taskbar.py)
+  supplies a checkerboard SVG in a private theme. `TaskbarIconPixels` checks
+  the final pixels of the network icon and the Win+X menu's search icon at
+  100%, 125%, 150%, 175%, 200% and back to 100%. Each square covers whole
+  pixels so filtering on either axis shows up as mixed colours. Keep a
+  case where the logical window size times the scale has a fractional
+  remainder, such as 1920 pixels at 175%.
+
+The [layout test](../common/tests/tst_pixelalignment.qml) in `controls`
+also moves and reparents ancestors, resizes the slot and checks the icon's
+offset during scrolling and after motion stops.
 
 ## Messages to the shell
 

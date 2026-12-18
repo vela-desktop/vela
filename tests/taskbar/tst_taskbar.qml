@@ -420,6 +420,37 @@ Item {
             verify(Menus.preview && Menus.preview.cycling)
         }
 
+        function test_failed_cycle_send_discards_the_previous_choice() {
+            addApps(1)
+            Tasks.setProperty(0, "windowCount", 2)
+            const b = bar(900)
+            Shell.primaryScreen = b.screenName
+            const task = child(b, "taskButton-0")
+            task.recordCycleChoice("first", true)
+            compare(task.pendingCycleWindow, "first")
+            task.recordCycleChoice("second", false)
+            Shell.taskbarAppRequested(0, "activate", b.screenName)
+            compare(Tasks.activatedRows, [0])
+            compare(Menus.preview, null)
+        }
+
+        function test_unconfirmed_cycle_choice_only_affects_immediate_reopens() {
+            addApps(1)
+            Tasks.setProperty(0, "windowCount", 2)
+            const b = bar(900)
+            Shell.primaryScreen = b.screenName
+            const task = child(b, "taskButton-0")
+            task.recordCycleChoice("second", true)
+            Shell.taskbarAppRequested(0, "activate", b.screenName)
+            compare(Menus.preview.startingWindow, "second")
+            Menus.preview = null
+            // The compositor got the command but never granted focus.
+            tryCompare(task, "pendingCycleWindow", "", 1500)
+            Shell.taskbarAppRequested(0, "activate", b.screenName)
+            compare(Tasks.activatedRows, [0])
+            compare(Menus.preview, null)
+        }
+
         function test_attention_and_badge_roles() {
             addApps(1)
             Tasks.setProperty(0, "attention", true)

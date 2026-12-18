@@ -10,6 +10,10 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- Icons in the system tray and across Vela stay sharp at 100% and fractional
+  scales. Open Wayland windows now redraw at the new scale when you change
+  it, even if the windows stay in place. Thanks to @juan-giovanolli (#370).
+
 - The shell, Settings, Files and authorization prompt no longer link
   directly to private Qt APIs, reducing the risk of startup failures after
   Qt updates. Settings uses an opaque background outside Vela.

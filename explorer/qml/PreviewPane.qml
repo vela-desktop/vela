@@ -123,13 +123,11 @@ Item {
                     asynchronous: true
                     cache: false
                 }
-                Image {
+                Icon {
                     anchors.centerIn: parent
                     visible: thumb.status !== Image.Ready
-                    width: 96
-                    height: 96
+                    size: 96
                     source: pane.file ? Theme.fileIcons + encodeURIComponent(pane.info.icon) : ""
-                    sourceSize: Qt.size(width, height)
                 }
             }
             Text {
@@ -188,13 +186,11 @@ Item {
                     asynchronous: true
                     cache: false
                 }
-                Image {
+                Icon {
                     anchors.centerIn: parent
                     visible: detailsThumb.status !== Image.Ready
-                    width: 96
-                    height: 96
+                    size: 96
                     source: pane.info ? Theme.fileIcons + encodeURIComponent(pane.info.icon) : ""
-                    sourceSize: Qt.size(width, height)
                 }
             }
             Text {

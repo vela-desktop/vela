@@ -35,13 +35,11 @@ Item {
         visible: player.hasVideo
         MouseArea { anchors.fill: parent; onClicked: media.toggle() }
     }
-    Image {
+    Icon {
         anchors.centerIn: video
         visible: !player.hasVideo
-        width: 128
-        height: 128
+        size: 128
         source: media.icon !== "" ? Theme.fileIcons + encodeURIComponent(media.icon) : ""
-        sourceSize: Qt.size(width, height)
     }
     Row {
         id: bar

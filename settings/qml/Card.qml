@@ -98,14 +98,12 @@ Fill {
         width: parent.width - 32
         height: card.title !== "" || card.icon !== "" ? Math.max(textColumn.height, trailingRow.height, 20) : 0
 
-        Image {
+        Icon {
             id: iconImage
             visible: card.icon !== ""
             anchors.verticalCenter: parent.verticalCenter
-            width: 20
-            height: 20
+            size: 20
             source: card.icon !== "" ? (card.icon.indexOf("://") >= 0 ? card.icon : Theme.icons + encodeURIComponent(card.icon)) : ""
-            sourceSize: Qt.size(width, height)
         }
         Column {
             id: textColumn

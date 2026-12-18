@@ -49,13 +49,11 @@ Flickable {
                     color: folderMouse.containsMouse ? Theme.hoverLayer : Theme.restLayer
                     Accessible.role: Accessible.ListItem
                     Accessible.name: folder.modelData.name
-                    Image {
+                    Icon {
                         x: 10
                         anchors.verticalCenter: parent.verticalCenter
-                        width: 36
-                        height: 36
+                        size: 36
                         source: Theme.fileIcons + encodeURIComponent(folder.modelData.icon)
-                        sourceSize: Qt.size(width, height)
                     }
                     Text {
                         x: 56
@@ -106,13 +104,11 @@ Flickable {
                     color: driveMouse.containsMouse ? Theme.hoverLayer : Theme.restLayer
                     Accessible.role: Accessible.ListItem
                     Accessible.name: drive.modelData.name
-                    Image {
+                    Icon {
                         x: 10
                         anchors.verticalCenter: parent.verticalCenter
-                        width: 40
-                        height: 40
+                        size: 40
                         source: Theme.fileIcons + encodeURIComponent(drive.modelData.icon)
-                        sourceSize: Qt.size(width, height)
                     }
                     Column {
                         x: 60

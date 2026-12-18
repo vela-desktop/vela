@@ -205,6 +205,8 @@ qt_add_qml_module(vela-controls
         src/mica.h
         src/navigationbuttons.cpp
         src/navigationbuttons.h
+        src/pixelaligneditem.cpp
+        src/pixelaligneditem.h
         src/systemfont.h
         src/themefile.h
         src/velaconf.h

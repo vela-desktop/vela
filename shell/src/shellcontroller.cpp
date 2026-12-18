@@ -578,9 +578,9 @@ void ShellController::moveStartPin(const QString& id, const QString& beforeId)
     }
 }
 
-void ShellController::windowAction(const QString& window, const QString& action)
+bool ShellController::windowAction(const QString& window, const QString& action)
 {
-    sendToCompositor("window " + window.toLatin1() + ' ' + action.toLatin1());
+    return sendToCompositor("window " + window.toLatin1() + ' ' + action.toLatin1());
 }
 
 QDateTime ShellController::now() const
