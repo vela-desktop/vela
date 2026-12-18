@@ -133,8 +133,11 @@ A new login normally leaves alone an active `graphical-session.target`,
 which belongs to another desktop. When `vela-session.target` is active too
 and logind lists no other graphical login, an earlier Vela login missed its
 stop: the new login starts normally, and its credential worker first stops
-that target and the compatibility units, waiting for them, before it
-checks the password manager. If logind cannot answer, the target stays.
+that target and the compatibility units before it checks the password
+manager. It submits the stop under the session lock, only while its login
+is still current, so a later login's units are never stopped, and waits
+outside the lock until the units are down (at most 90 seconds). If logind
+cannot answer, the target stays.
 
 An environment cleanup that fails keeps its record: when the user manager
 refuses the request, or cannot report its environment to attribute the

@@ -121,6 +121,37 @@ vela_session_recover_other_displays()
     done
 }
 
+# What an earlier Vela login left running when it missed its stop.
+STALE_UNITS="vela-gnome-keyring-compat.service vela-kwallet-compat.service vela-session.target"
+
+# Submitted by the credential worker under the session lock, after its
+# token check (vela_credential_action): a later login cannot have started
+# these units in between.
+vela_session_stop_stale()
+{
+    # shellcheck disable=SC2086
+    systemctl --user --no-block stop $STALE_UNITS
+}
+
+# Waits, outside the lock, until the stale units are down, so the owner
+# check does not find the earlier login's provider about to exit. Gives up
+# when this login is replaced, or after 90 seconds like a unit's stop.
+vela_session_wait_stale_stopped()
+{
+    waited=0
+    while vela_credential_session_current && [ "$waited" -lt 450 ]; do
+        # shellcheck disable=SC2086
+        states=$(systemctl --user show -p ActiveState --value $STALE_UNITS 2> /dev/null) || return 1
+        case " $(printf '%s' "$states" | tr '\n' ' ') " in
+            *" active "*|*" activating "*|*" deactivating "*|*" reloading "*) ;;
+            *) return 0 ;;
+        esac
+        sleep 0.2
+        waited=$((waited + 1))
+    done
+    return 1
+}
+
 # The launcher survives compositor restarts. A new launcher on a reused
 # display must not inherit the previous worker, even after a missed stop.
 login_id=${VELA_LOGIN_ID:-${XDG_SESSION_ID:-standalone}}
@@ -222,11 +253,9 @@ start)
             VELA_CREDENTIAL_SESSION_TOKEN=$session_token
             vela_credential_session_current || exit 0
             if [ "$STALE_SESSION" -eq 1 ]; then
-                # Wait until the earlier login's provider has stopped: the
-                # owner check below must not find it about to exit. Off the
-                # hook's path, bounded like a unit's stop.
-                timeout 90 systemctl --user stop vela-gnome-keyring-compat.service \
-                    vela-kwallet-compat.service vela-session.target ||
+                # Off the hook's path: submit under the lock, wait outside.
+                vela_credential_action vela_session_stop_stale || :
+                vela_session_wait_stale_stopped ||
                     echo "vela-session-env: the earlier login's session did not stop in time" >&2
             fi
             credential_issue=0

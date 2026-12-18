@@ -48,6 +48,14 @@ show-environment)
     [ "${MOCK_SHOW_FAIL:-0}" = 0 ] || exit 1
     # systemctl quotes values containing whitespace.
     sort "$MOCK_MANAGER" | sed "s/^XCURSOR_THEME=Fancy Cursor$/XCURSOR_THEME=\$'Fancy Cursor'/" ;;
+show)
+    # One answer per call: still stopping while MOCK_STOPPING has lines.
+    if [ -n "${MOCK_STOPPING:-}" ] && [ -s "$MOCK_STOPPING" ]; then
+        sed -i 1d "$MOCK_STOPPING"
+        printf '%s\n' inactive inactive deactivating
+    else
+        printf '%s\n' inactive inactive inactive
+    fi ;;
 is-active)
     case "$*" in
         *vela-session.target) [ "${MOCK_VELA_TARGET_ACTIVE:-0}" = 1 ] ;;
@@ -67,6 +75,18 @@ case "$*" in
 esac
 EOF
 # logind: this login (c2) and MOCK_OTHER_SESSION, "TYPE STATE" of c3.
+# A later launch replaces this login right after its worker checked it.
+cat > "$mockbin/cat" <<'EOF'
+#!/bin/sh
+if [ "$#" -eq 1 ] && [ -n "${MOCK_REPLACE_AFTER_READ:-}" ] && [ "$1" = "$MOCK_REPLACE_AFTER_READ" ] &&
+    [ ! -e "$1.replaced" ]; then
+    /bin/cat "$1"
+    : > "$1.replaced"
+    printf '%s\n' replacement:login > "$1"
+    exit 0
+fi
+exec /bin/cat "$@"
+EOF
 cat > "$mockbin/loginctl" <<'EOF'
 #!/bin/sh
 case "$*" in
@@ -94,6 +114,7 @@ vela_env()
         VELA_LOGIN_ID="${VELA_LOGIN_ID-}" XDG_SESSION_ID="${XDG_SESSION_ID-}" \
         MOCK_VELA_TARGET_ACTIVE="${MOCK_VELA_TARGET_ACTIVE:-0}" MOCK_UNSET_FAIL="${MOCK_UNSET_FAIL:-0}" \
         MOCK_OTHER_SESSION="${MOCK_OTHER_SESSION-}" MOCK_SHOW_FAIL="${MOCK_SHOW_FAIL:-0}" \
+        MOCK_STOPPING="${MOCK_STOPPING-}" MOCK_REPLACE_AFTER_READ="${MOCK_REPLACE_AFTER_READ-}" \
         MOCK_GRAPHICAL_ACTIVE="${MOCK_GRAPHICAL_ACTIVE:-0}" XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" \
         VELA_SECRET_BACKEND=kwallet VELA_SECRET_CONFIGURED=1 \
         MOCK_IMPORT_RACE="${MOCK_IMPORT_RACE:-0}" XCURSOR_THEME="Fancy Cursor" \
@@ -261,18 +282,36 @@ VELA_LOGIN_ID=second hook_stop
 : > "$manager"
 VELA_LOGIN_ID=first hook_start
 : > "$MOCK_CALLS"
-MOCK_GRAPHICAL_ACTIVE=1 MOCK_VELA_TARGET_ACTIVE=1 XDG_SESSION_ID=c2 VELA_LOGIN_ID=second hook_start
-# The worker waits for the earlier login's target and compatibility units
-# to stop before it asks who owns Secret Service.
-stale_stop='--user stop vela-gnome-keyring-compat.service vela-kwallet-compat.service vela-session.target'
+printf '%s\n' stopping stopping > "$tmp/stopping"
+MOCK_STOPPING="$tmp/stopping" MOCK_GRAPHICAL_ACTIVE=1 MOCK_VELA_TARGET_ACTIVE=1 XDG_SESSION_ID=c2 \
+    VELA_LOGIN_ID=second hook_start
+# The worker submits the stop of the earlier login's target and
+# compatibility units, and waits until they are down before it asks who
+# owns Secret Service.
+stale_stop='--user --no-block stop vela-gnome-keyring-compat.service vela-kwallet-compat.service vela-session.target'
+stale_state='--user show -p ActiveState --value vela-gnome-keyring-compat.service vela-kwallet-compat.service vela-session.target'
 stop_line=$(grep -nFx -e "$stale_stop" "$MOCK_CALLS" | cut -d: -f1)
+waited=$(grep -cFx -e "$stale_state" "$MOCK_CALLS" || :)
+last_wait=$(grep -nFx -e "$stale_state" "$MOCK_CALLS" | tail -1 | cut -d: -f1)
 owner_line=$(grep -n '^busctl ' "$MOCK_CALLS" | head -1 | cut -d: -f1)
 [ -n "$stop_line" ] || fail "stale target: not replaced"
-[ -n "$owner_line" ] && [ "$stop_line" -lt "$owner_line" ] || fail "stale target: owner checked before its stop"
-grep -q -- '--no-block stop vela-session.target' "$MOCK_CALLS" && fail "stale target: stop not awaited"
+[ "$waited" -eq 3 ] || fail "stale target: waited $waited times, not until the units stopped"
+[ "$stop_line" -lt "$last_wait" ] && [ -n "$owner_line" ] && [ "$last_wait" -lt "$owner_line" ] ||
+    fail "stale target: owner checked before its stop"
 case "$(cat "$state")" in second:*) ;; *) fail "stale target: new login not recorded" ;; esac
 has WAYLAND_DISPLAY=wayland-7 || fail "stale target: environment not imported"
 VELA_LOGIN_ID=second hook_stop
+# A worker replaced by a later launch after its own check must not stop
+# that launch's provider and target.
+: > "$manager"
+VELA_LOGIN_ID=first hook_start
+: > "$MOCK_CALLS"
+MOCK_REPLACE_AFTER_READ="$state" MOCK_GRAPHICAL_ACTIVE=1 MOCK_VELA_TARGET_ACTIVE=1 XDG_SESSION_ID=c2 \
+    VELA_LOGIN_ID=second hook_start
+[ -e "$state.replaced" ] || fail "stale target: the replacement was not simulated"
+grep -q 'stop vela-gnome-keyring-compat.service' "$MOCK_CALLS" && fail "stale target: an obsolete worker stopped a later login"
+rm -f "$state.replaced"
+VELA_LOGIN_ID=replacement hook_stop
 # Another desktop in logind, or no answer about it: left alone.
 for other in 'wayland online' unknown; do
     : > "$manager"
