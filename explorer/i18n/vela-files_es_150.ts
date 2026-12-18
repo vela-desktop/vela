@@ -343,423 +343,423 @@
     </message>
     <message>
         <source>!Couldn&apos;t rename &quot;%1&quot;.</source>
-        <translation type="unfinished"></translation>
+        <translation>!No se pudo cambiar el nombre de &quot;%1&quot;.</translation>
     </message>
     <message>
         <source>Rename</source>
-        <translation type="unfinished"></translation>
+        <translation>Cambiar nombre</translation>
     </message>
     <message>
         <source>Delete</source>
-        <translation type="unfinished"></translation>
+        <translation>Eliminar</translation>
     </message>
     <message>
         <source>Couldn&apos;t move &quot;%1&quot; to the Recycle Bin.</source>
-        <translation type="unfinished"></translation>
+        <translation>No se pudo mover &quot;%1&quot; a la Papelera de reciclaje.</translation>
     </message>
     <message>
         <source>Couldn&apos;t delete &quot;%1&quot;.</source>
-        <translation type="unfinished"></translation>
+        <translation>No se pudo eliminar &quot;%1&quot;.</translation>
     </message>
     <message>
         <source>Couldn&apos;t empty the Recycle Bin (%1 items could not be deleted).</source>
-        <translation type="unfinished"></translation>
+        <translation>No se pudo vaciar la Papelera de reciclaje (no se pudieron eliminar %1 elementos).</translation>
     </message>
     <message>
         <source>Compress</source>
-        <translation type="unfinished"></translation>
+        <translation>Comprimir</translation>
     </message>
     <message>
         <source>Extract</source>
-        <translation type="unfinished"></translation>
+        <translation>Extraer</translation>
     </message>
     <message>
         <source>Couldn&apos;t create a shortcut to &quot;%1&quot;.</source>
-        <translation type="unfinished"></translation>
+        <translation>No se pudo crear un acceso directo a &quot;%1&quot;.</translation>
     </message>
     <message>
         <source>Couldn&apos;t create shortcuts here.</source>
-        <translation type="unfinished"></translation>
+        <translation>No se pudieron crear accesos directos aquí.</translation>
     </message>
     <message>
         <source>File folder</source>
-        <translation type="unfinished"></translation>
+        <translation>Carpeta de archivos</translation>
     </message>
     <message>
         <source>%1 bytes</source>
-        <translation type="unfinished"></translation>
+        <translation>%1 bytes</translation>
     </message>
     <message>
         <source>Local Disk</source>
-        <translation type="unfinished"></translation>
+        <translation>Disco Local</translation>
     </message>
     <message>
         <source>Recycle Bin</source>
-        <translation type="unfinished"></translation>
+        <translation>Papelera de reciclaje</translation>
     </message>
     <message>
         <source>Volume of </source>
-        <translation type="unfinished"></translation>
+        <translation>Volumen de </translation>
     </message>
     <message>
         <source>Couldn&apos;t open the drive: </source>
-        <translation type="unfinished"></translation>
+        <translation>No se pudo abrir la unidad: </translation>
     </message>
     <message>
         <source>Couldn&apos;t find the drive.</source>
-        <translation type="unfinished"></translation>
+        <translation>No se pudo encontrar la unidad.</translation>
     </message>
     <message>
         <source>The drive is in use: close any open files and try again.</source>
-        <translation type="unfinished"></translation>
+        <translation>La unidad está en uso: cierre los archivos abiertos e inténtelo de nuevo.</translation>
     </message>
     <message>
         <source>Couldn&apos;t eject the drive: </source>
-        <translation type="unfinished"></translation>
+        <translation>No se pudo expulsar la unidad: </translation>
     </message>
     <message>
         <source>File transfer did not start</source>
-        <translation type="unfinished"></translation>
+        <translation>La transferencia de archivos no se inició</translation>
     </message>
 </context>
 <context>
     <name>HomePage</name>
     <message>
         <source>&amp;Open</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Abrir</translation>
     </message>
     <message>
         <source>Open file &amp;location</source>
-        <translation type="unfinished"></translation>
+        <translation>Abrir &amp;ubicación de archivo</translation>
     </message>
     <message>
         <source>Remove from &amp;Favorites</source>
-        <translation type="unfinished"></translation>
+        <translation>Quitar de &amp;Favoritos</translation>
     </message>
     <message>
         <source>Add to &amp;Favorites</source>
-        <translation type="unfinished"></translation>
+        <translation>Agregar a &amp;Favoritos</translation>
     </message>
     <message>
         <source>&amp;Share</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Compartir</translation>
     </message>
     <message>
         <source>Copy as &amp;path</source>
-        <translation type="unfinished"></translation>
+        <translation>Copiar como &amp;ruta</translation>
     </message>
     <message>
         <source>P&amp;roperties</source>
-        <translation type="unfinished"></translation>
+        <translation>P&amp;ropiedades</translation>
     </message>
     <message>
         <source>Quick access</source>
-        <translation type="unfinished"></translation>
+        <translation>Acceso rápido</translation>
     </message>
     <message>
         <source>Pinned</source>
-        <translation type="unfinished"></translation>
+        <translation>Anclado</translation>
     </message>
     <message>
         <source>Open in new &amp;tab</source>
-        <translation type="unfinished"></translation>
+        <translation>Abrir en una nueva &amp;pestaña</translation>
     </message>
     <message>
         <source>&amp;Unpin from Quick access</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Desanclar de Acceso rápido</translation>
     </message>
     <message>
         <source>Favorites</source>
-        <translation type="unfinished"></translation>
+        <translation>Favoritos</translation>
     </message>
     <message>
         <source>After you&apos;ve added some files to Favorites, we&apos;ll show them here.</source>
-        <translation type="unfinished"></translation>
+        <translation>Después de que agregues algunos archivos a Favoritos, los mostraremos aquí.</translation>
     </message>
     <message>
         <source>Recent</source>
-        <translation type="unfinished"></translation>
+        <translation>Recientes</translation>
     </message>
     <message>
         <source>Files you&apos;ve opened recently will show up here.</source>
-        <translation type="unfinished"></translation>
+        <translation>Los archivos que has abierto recientemente aparecerán aquí.</translation>
     </message>
 </context>
 <context>
     <name>IconView</name>
     <message>
         <source>No items match your search.</source>
-        <translation type="unfinished"></translation>
+        <translation>Ningún elemento coincide con tu búsqueda.</translation>
     </message>
     <message>
         <source>This folder is empty.</source>
-        <translation type="unfinished"></translation>
+        <translation>Esta carpeta está vacía.</translation>
     </message>
     <message>
         <source>Can&apos;t find this folder.</source>
-        <translation type="unfinished"></translation>
+        <translation>No se encuentra esta carpeta.</translation>
     </message>
 </context>
 <context>
     <name>Main</name>
     <message>
         <source>File transfer in progress</source>
-        <translation type="unfinished"></translation>
+        <translation>Transferencia de archivos en curso</translation>
     </message>
     <message>
         <source>Files are still being copied or moved. Keep File Explorer open until they finish, or cancel the transfer first.</source>
-        <translation type="unfinished"></translation>
+        <translation>Los archivos todavía se están copiando o moviendo. Mantén abierto el Explorador de archivos hasta que terminen, o cancela primero la transferencia.</translation>
     </message>
     <message>
         <source>Keep copying</source>
-        <translation type="unfinished"></translation>
+        <translation>Seguir copiando</translation>
     </message>
     <message>
         <source> - File Explorer</source>
-        <translation type="unfinished"></translation>
+        <translation> - Explorador de archivos</translation>
     </message>
     <message>
         <source>File Explorer</source>
-        <translation type="unfinished"></translation>
+        <translation>Explorador de archivos</translation>
     </message>
     <message>
         <source>&amp;Duplicate tab</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Duplicar pestaña</translation>
     </message>
     <message>
         <source>Move to new &amp;window</source>
-        <translation type="unfinished"></translation>
+        <translation>Mover a una nueva &amp;ventana</translation>
     </message>
     <message>
         <source>&amp;Close tab</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Cerrar pestaña</translation>
     </message>
     <message>
         <source>Close &amp;other tabs</source>
-        <translation type="unfinished"></translation>
+        <translation>Cerrar &amp;otras pestañas</translation>
     </message>
     <message>
         <source>Cancel</source>
-        <translation type="unfinished"></translation>
+        <translation>Cancelar</translation>
     </message>
     <message>
         <source>Replace or skip files</source>
-        <translation type="unfinished"></translation>
+        <translation>Reemplazar u omitir archivos</translation>
     </message>
     <message>
         <source>The destination already has a file named &quot;</source>
-        <translation type="unfinished"></translation>
+        <translation>El destino ya tiene un archivo llamado &quot;</translation>
     </message>
     <message>
         <source>The destination already has </source>
-        <translation type="unfinished"></translation>
+        <translation>El destino ya tiene </translation>
     </message>
     <message>
         <source> files with the same name (&quot;</source>
-        <translation type="unfinished"></translation>
+        <translation> archivos con el mismo nombre (&quot;</translation>
     </message>
     <message>
         <source>&quot; and others).</source>
-        <translation type="unfinished"></translation>
+        <translation>&quot; y otros).</translation>
     </message>
     <message>
         <source>Replace</source>
-        <translation type="unfinished"></translation>
+        <translation>Reemplazar</translation>
     </message>
     <message>
         <source>Skip</source>
-        <translation type="unfinished"></translation>
+        <translation>Omitir</translation>
     </message>
     <message>
         <source>Keep both</source>
-        <translation type="unfinished"></translation>
+        <translation>Conservar ambos</translation>
     </message>
 </context>
 <context>
     <name>NavPane</name>
     <message>
         <source>&amp;Open</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Abrir</translation>
     </message>
     <message>
         <source>Open in new &amp;tab</source>
-        <translation type="unfinished"></translation>
+        <translation>Abrir en una nueva &amp;pestaña</translation>
     </message>
     <message>
         <source>Open in new &amp;window</source>
-        <translation type="unfinished"></translation>
+        <translation>Abrir en una &amp;ventana nueva</translation>
     </message>
     <message>
         <source>&amp;Unpin from Quick access</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Desanclar de Acceso rápido</translation>
     </message>
     <message>
         <source>Pin to &amp;Quick access</source>
-        <translation type="unfinished"></translation>
+        <translation>Anclar a &amp;Acceso rápido</translation>
     </message>
     <message>
         <source>Open in &amp;Terminal</source>
-        <translation type="unfinished"></translation>
+        <translation>Abrir en &amp;Terminal</translation>
     </message>
     <message>
         <source>E&amp;ject</source>
-        <translation type="unfinished"></translation>
+        <translation>E&amp;xpulsar</translation>
     </message>
     <message>
         <source>P&amp;roperties</source>
-        <translation type="unfinished"></translation>
+        <translation>P&amp;ropiedades</translation>
     </message>
     <message>
         <source>&amp;Empty Recycle Bin</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Vaciar la Papelera de reciclaje</translation>
     </message>
     <message>
         <source>Home</source>
-        <translation type="unfinished"></translation>
+        <translation>Inicio</translation>
     </message>
     <message>
         <source>This PC</source>
-        <translation type="unfinished"></translation>
+        <translation>Este ordenador</translation>
     </message>
     <message>
         <source>Recycle Bin</source>
-        <translation type="unfinished"></translation>
+        <translation>Papelera de reciclaje</translation>
     </message>
 </context>
 <context>
     <name>PeekMedia</name>
     <message>
         <source>Back 10 seconds</source>
-        <translation type="unfinished"></translation>
+        <translation>Retroceder 10 segundos</translation>
     </message>
     <message>
         <source>Pause</source>
-        <translation type="unfinished"></translation>
+        <translation>Pausa</translation>
     </message>
     <message>
         <source>Play</source>
-        <translation type="unfinished"></translation>
+        <translation>Reproducir</translation>
     </message>
     <message>
         <source>Forward 10 seconds</source>
-        <translation type="unfinished"></translation>
+        <translation>Avanzar 10 segundos</translation>
     </message>
     <message>
         <source>Speed</source>
-        <translation type="unfinished"></translation>
+        <translation>Velocidad</translation>
     </message>
     <message>
         <source>Unmute</source>
-        <translation type="unfinished"></translation>
+        <translation>Activar sonido</translation>
     </message>
     <message>
         <source>Mute</source>
-        <translation type="unfinished"></translation>
+        <translation>Silenciar</translation>
     </message>
 </context>
 <context>
     <name>PreviewPane</name>
     <message>
         <source> items selected</source>
-        <translation type="unfinished"></translation>
+        <translation> elementos seleccionados</translation>
     </message>
     <message>
         <source>Select a file to preview.</source>
-        <translation type="unfinished"></translation>
+        <translation>Selecciona un archivo para obtener una vista previa.</translation>
     </message>
     <message>
         <source>No preview available.</source>
-        <translation type="unfinished"></translation>
+        <translation>Vista previa no disponible.</translation>
     </message>
     <message>
         <source>Total size: </source>
-        <translation type="unfinished"></translation>
+        <translation>Tamaño total: </translation>
     </message>
     <message>
         <source>Properties</source>
-        <translation type="unfinished"></translation>
+        <translation>Propiedades</translation>
     </message>
     <message>
         <source>Size</source>
-        <translation type="unfinished"></translation>
+        <translation>Tamaño</translation>
     </message>
     <message>
         <source>Dimensions</source>
-        <translation type="unfinished"></translation>
+        <translation>Dimensiones</translation>
     </message>
     <message>
         <source> x </source>
-        <translation type="unfinished"></translation>
+        <translation> x </translation>
     </message>
     <message>
         <source>Items</source>
-        <translation type="unfinished"></translation>
+        <translation>Elementos</translation>
     </message>
     <message>
         <source>Date modified</source>
-        <translation type="unfinished"></translation>
+        <translation>Fecha de modificación</translation>
     </message>
     <message>
         <source>Date created</source>
-        <translation type="unfinished"></translation>
+        <translation>Fecha de creación</translation>
     </message>
     <message>
         <source>Target</source>
-        <translation type="unfinished"></translation>
+        <translation>Destino</translation>
     </message>
     <message>
         <source>Location</source>
-        <translation type="unfinished"></translation>
+        <translation>Ubicación</translation>
     </message>
 </context>
 <context>
     <name>ProgressPanel</name>
     <message>
         <source>Dismiss</source>
-        <translation type="unfinished"></translation>
+        <translation>Descartar</translation>
     </message>
     <message>
         <source>Cancel transfer</source>
-        <translation type="unfinished"></translation>
+        <translation>Cancelar transferencia</translation>
     </message>
     <message>
         <source>Transfer incomplete</source>
-        <translation type="unfinished"></translation>
+        <translation>Transferencia incompleta</translation>
     </message>
     <message>
         <source>Completed</source>
-        <translation type="unfinished"></translation>
+        <translation>Completado</translation>
     </message>
     <message>
         <source>Preparing transfer…</source>
-        <translation type="unfinished"></translation>
+        <translation>Preparando transferencia…</translation>
     </message>
     <message>
         <source>% complete</source>
-        <translation type="unfinished"></translation>
+        <translation>% completado</translation>
     </message>
 </context>
 <context>
     <name>QuickPeek</name>
     <message>
         <source> items, </source>
-        <translation type="unfinished"></translation>
+        <translation> elementos, </translation>
     </message>
     <message>
         <source>Previous page (Page Up)</source>
-        <translation type="unfinished"></translation>
+        <translation>Página anterior (Re Pág)</translation>
     </message>
     <message>
         <source>Next page (Page Down)</source>
-        <translation type="unfinished"></translation>
+        <translation>Página siguiente (Av Pág)</translation>
     </message>
     <message>
         <source> x </source>
-        <translation type="unfinished"></translation>
+        <translation> x </translation>
     </message>
     <message>
         <source>first 64 KB</source>
-        <translation type="unfinished"></translation>
+        <translation>primeros 64 KB</translation>
     </message>
 </context>
 <context>
@@ -805,23 +805,23 @@
     <name>StatusBar</name>
     <message>
         <source>item</source>
-        <translation type="unfinished"></translation>
+        <translation>elemento</translation>
     </message>
     <message>
         <source>items</source>
-        <translation type="unfinished"></translation>
+        <translation>elementos</translation>
     </message>
     <message>
         <source>item selected</source>
-        <translation type="unfinished"></translation>
+        <translation>elemento seleccionado</translation>
     </message>
     <message>
         <source>items selected</source>
-        <translation type="unfinished"></translation>
+        <translation>elementos seleccionados</translation>
     </message>
     <message>
         <source>      Loading...</source>
-        <translation type="unfinished"></translation>
+        <translation>      Cargando...</translation>
     </message>
 </context>
 <context>
@@ -846,346 +846,346 @@
     <name>TabPage</name>
     <message>
         <source>Home</source>
-        <translation type="unfinished"></translation>
+        <translation>Inicio</translation>
     </message>
     <message>
         <source>This PC</source>
-        <translation type="unfinished"></translation>
+        <translation>Este ordenador</translation>
     </message>
     <message>
         <source>these </source>
-        <translation type="unfinished"></translation>
+        <translation>estos </translation>
     </message>
     <message>
         <source> items</source>
-        <translation type="unfinished"></translation>
+        <translation> elementos</translation>
     </message>
     <message>
         <source>Permanently delete </source>
-        <translation type="unfinished"></translation>
+        <translation>Eliminar permanentemente </translation>
     </message>
     <message>
         <source>This can&apos;t be undone.</source>
-        <translation type="unfinished"></translation>
+        <translation>Esto no se puede deshacer.</translation>
     </message>
     <message>
         <source>Delete</source>
-        <translation type="unfinished"></translation>
+        <translation>Eliminar</translation>
     </message>
     <message>
         <source>Empty the Recycle Bin?</source>
-        <translation type="unfinished"></translation>
+        <translation>¿Vaciar la Papelera de reciclaje?</translation>
     </message>
     <message>
         <source>All the items in the Recycle Bin will be permanently deleted.</source>
-        <translation type="unfinished"></translation>
+        <translation>Todos los elementos de la Papelera de reciclaje se eliminarán permanentemente.</translation>
     </message>
     <message>
         <source>Empty</source>
-        <translation type="unfinished"></translation>
+        <translation>Vaciar</translation>
     </message>
     <message>
         <source>&amp;Folder</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Carpeta</translation>
     </message>
     <message>
         <source>Ctrl+Shift+N</source>
-        <translation type="unfinished"></translation>
+        <translation>Ctrl+Shift+N</translation>
     </message>
     <message>
         <source>&amp;Shortcut</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Acceso directo</translation>
     </message>
     <message>
         <source>&amp;Text Document</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Documento de Texto</translation>
     </message>
     <message>
         <source>&amp;Name</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Nombre</translation>
     </message>
     <message>
         <source>&amp;Date modified</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Fecha de modificación</translation>
     </message>
     <message>
         <source>&amp;Type</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Tipo</translation>
     </message>
     <message>
         <source>Si&amp;ze</source>
-        <translation type="unfinished"></translation>
+        <translation>Ta&amp;maño</translation>
     </message>
     <message>
         <source>&amp;Ascending</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Ascendente</translation>
     </message>
     <message>
         <source>D&amp;escending</source>
-        <translation type="unfinished"></translation>
+        <translation>D&amp;escendente</translation>
     </message>
     <message>
         <source>&amp;Large icons</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Iconos grandes</translation>
     </message>
     <message>
         <source>Ctrl+Shift+2</source>
-        <translation type="unfinished"></translation>
+        <translation>Ctrl+Shift+2</translation>
     </message>
     <message>
         <source>&amp;Medium icons</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Iconos medianos</translation>
     </message>
     <message>
         <source>Ctrl+Shift+3</source>
-        <translation type="unfinished"></translation>
+        <translation>Ctrl+Shift+3</translation>
     </message>
     <message>
         <source>&amp;Small icons</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Iconos pequeños</translation>
     </message>
     <message>
         <source>Ctrl+Shift+4</source>
-        <translation type="unfinished"></translation>
+        <translation>Ctrl+Shift+4</translation>
     </message>
     <message>
         <source>&amp;Details</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Detalles</translation>
     </message>
     <message>
         <source>Ctrl+Shift+6</source>
-        <translation type="unfinished"></translation>
+        <translation>Ctrl+Shift+6</translation>
     </message>
     <message>
         <source>S&amp;how</source>
-        <translation type="unfinished"></translation>
+        <translation>M&amp;ostrar</translation>
     </message>
     <message>
         <source>&amp;Preview pane</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Panel de vista previa</translation>
     </message>
     <message>
         <source>&amp;Details pane</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Panel de detalles</translation>
     </message>
     <message>
         <source>Alt+Shift+P</source>
-        <translation type="unfinished"></translation>
+        <translation>Alt+Shift+P</translation>
     </message>
     <message>
         <source>&amp;Hidden items</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Elementos ocultos</translation>
     </message>
     <message>
         <source>Select &amp;all</source>
-        <translation type="unfinished"></translation>
+        <translation>Seleccionar &amp;todo</translation>
     </message>
     <message>
         <source>Select &amp;none</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Deseleccionar todo</translation>
     </message>
     <message>
         <source>&amp;Invert selection</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Invertir selección</translation>
     </message>
     <message>
         <source>Open in &amp;Terminal</source>
-        <translation type="unfinished"></translation>
+        <translation>Abrir en &amp;Terminal</translation>
     </message>
     <message>
         <source>P&amp;roperties</source>
-        <translation type="unfinished"></translation>
+        <translation>P&amp;ropiedades</translation>
     </message>
     <message>
         <source>Alt+Enter</source>
-        <translation type="unfinished"></translation>
+        <translation>Alt+Intro</translation>
     </message>
     <message>
         <source>&amp;Restore</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Restaurar</translation>
     </message>
     <message>
         <source>Cu&amp;t</source>
-        <translation type="unfinished"></translation>
+        <translation>Cor&amp;tar</translation>
     </message>
     <message>
         <source>&amp;Delete permanently</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Eliminar permanentemente</translation>
     </message>
     <message>
         <source>Del</source>
-        <translation type="unfinished"></translation>
+        <translation>Supr</translation>
     </message>
     <message>
         <source>Cut</source>
-        <translation type="unfinished"></translation>
+        <translation>Cortar</translation>
     </message>
     <message>
         <source>Copy</source>
-        <translation type="unfinished"></translation>
+        <translation>Copiar</translation>
     </message>
     <message>
         <source>Rename</source>
-        <translation type="unfinished"></translation>
+        <translation>Cambiar nombre</translation>
     </message>
     <message>
         <source>Share</source>
-        <translation type="unfinished"></translation>
+        <translation>Compartir</translation>
     </message>
     <message>
         <source>&amp;Open</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Abrir</translation>
     </message>
     <message>
         <source>Enter</source>
-        <translation type="unfinished"></translation>
+        <translation>Intro</translation>
     </message>
     <message>
         <source>Open in new &amp;tab</source>
-        <translation type="unfinished"></translation>
+        <translation>Abrir en una &amp;pestaña nueva</translation>
     </message>
     <message>
         <source>Open in new &amp;window</source>
-        <translation type="unfinished"></translation>
+        <translation>Abrir en una nueva &amp;ventana</translation>
     </message>
     <message>
         <source>Choose another app</source>
-        <translation type="unfinished"></translation>
+        <translation>Elige otra aplicación</translation>
     </message>
     <message>
         <source>Open &amp;with</source>
-        <translation type="unfinished"></translation>
+        <translation>Abrir &amp;con</translation>
     </message>
     <message>
         <source>Open file &amp;location</source>
-        <translation type="unfinished"></translation>
+        <translation>Abrir ubicación del &amp;archivo</translation>
     </message>
     <message>
         <source>Remove from &amp;Favorites</source>
-        <translation type="unfinished"></translation>
+        <translation>Quitar de &amp;Favoritos</translation>
     </message>
     <message>
         <source>Add to &amp;Favorites</source>
-        <translation type="unfinished"></translation>
+        <translation>Añadir a &amp;Favoritos</translation>
     </message>
     <message>
         <source>Unpin from &amp;Quick access</source>
-        <translation type="unfinished"></translation>
+        <translation>Desanclar de &amp;Acceso rápido</translation>
     </message>
     <message>
         <source>Pin to &amp;Quick access</source>
-        <translation type="unfinished"></translation>
+        <translation>Anclar a &amp;Acceso rápido</translation>
     </message>
     <message>
         <source>Extract &amp;all...</source>
-        <translation type="unfinished"></translation>
+        <translation>Extraer &amp;todo...</translation>
     </message>
     <message>
         <source>Co&amp;mpress to</source>
-        <translation type="unfinished"></translation>
+        <translation>Co&amp;mprimir a</translation>
     </message>
     <message>
         <source>&amp;ZIP file</source>
-        <translation type="unfinished"></translation>
+        <translation>Archivo &amp;ZIP</translation>
     </message>
     <message>
         <source>&amp;7z file</source>
-        <translation type="unfinished"></translation>
+        <translation>Archivo &amp;7z</translation>
     </message>
     <message>
         <source>&amp;TAR file</source>
-        <translation type="unfinished"></translation>
+        <translation>Archivo &amp;TAR</translation>
     </message>
     <message>
         <source>Copy as &amp;path</source>
-        <translation type="unfinished"></translation>
+        <translation>Copiar como &amp;ruta</translation>
     </message>
     <message>
         <source>Ctrl+Shift+C</source>
-        <translation type="unfinished"></translation>
+        <translation>Ctrl+Shift+C</translation>
     </message>
     <message>
         <source>Create &amp;shortcut</source>
-        <translation type="unfinished"></translation>
+        <translation>Crear &amp;acceso directo</translation>
     </message>
     <message>
         <source>&amp;View</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Visualizar</translation>
     </message>
     <message>
         <source>S&amp;ort by</source>
-        <translation type="unfinished"></translation>
+        <translation>O&amp;rdenar por</translation>
     </message>
     <message>
         <source>R&amp;efresh</source>
-        <translation type="unfinished"></translation>
+        <translation>Act&amp;ualizar</translation>
     </message>
     <message>
         <source>&amp;Empty Recycle Bin</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Vaciar la papelera de reciclaje</translation>
     </message>
     <message>
         <source>&amp;Undo </source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Deshacer </translation>
     </message>
     <message>
         <source>&amp;Paste</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Pegar</translation>
     </message>
     <message>
         <source>&amp;New</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Nuevo</translation>
     </message>
     <message>
         <source>Paste &amp;shortcut</source>
-        <translation type="unfinished"></translation>
+        <translation>Pegar &amp;acceso directo</translation>
     </message>
     <message>
         <source> drives</source>
-        <translation type="unfinished"></translation>
+        <translation> unidades</translation>
     </message>
 </context>
 <context>
     <name>ThisPcPage</name>
     <message>
         <source>Folders</source>
-        <translation type="unfinished"></translation>
+        <translation>Carpetas</translation>
     </message>
     <message>
         <source>Devices and drives</source>
-        <translation type="unfinished"></translation>
+        <translation>Dispositivos y unidades</translation>
     </message>
     <message>
         <source>Opening...</source>
-        <translation type="unfinished"></translation>
+        <translation>Abriendo...</translation>
     </message>
     <message>
         <source>, not opened yet</source>
-        <translation type="unfinished"></translation>
+        <translation>, aún sin abrir</translation>
     </message>
     <message>
         <source> free of </source>
-        <translation type="unfinished"></translation>
+        <translation> libre de </translation>
     </message>
     <message>
         <source>&amp;Open</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Abrir</translation>
     </message>
     <message>
         <source>Open in new &amp;tab</source>
-        <translation type="unfinished"></translation>
+        <translation>Abrir en una &amp;pestaña nueva</translation>
     </message>
     <message>
         <source>Open in &amp;Terminal</source>
-        <translation type="unfinished"></translation>
+        <translation>Abrir en &amp;Terminal</translation>
     </message>
     <message>
         <source>E&amp;ject</source>
-        <translation type="unfinished"></translation>
+        <translation>E&amp;xpulsar</translation>
     </message>
     <message>
         <source>P&amp;roperties</source>
-        <translation type="unfinished"></translation>
+        <translation>P&amp;ropiedades</translation>
     </message>
 </context>
 </TS>
