@@ -743,6 +743,18 @@ Window {
                         // before Wayland reports the window just chosen.
                         property string pendingCycleWindow: ""
                         readonly property string cycleWindow: pendingCycleWindow || activeWindowId
+                        function recordCycleChoice(windowId, sent) {
+                            pendingCycleWindow = sent && windowId !== activeWindowId ? windowId : ""
+                            if (pendingCycleWindow) cycleExpiry.restart()
+                        }
+                        onPendingCycleWindowChanged: if (!pendingCycleWindow) cycleExpiry.stop()
+                        // Delivery does not guarantee focus (e.g. X11 BELOW).
+                        // Bound the optimistic choice to one compositor IPC timeout.
+                        Timer {
+                            id: cycleExpiry
+                            interval: 300
+                            onTriggered: task.pendingCycleWindow = ""
+                        }
                         onActiveWindowIdChanged: {
                             if (activeWindowId === pendingCycleWindow) pendingCycleWindow = ""
                         }

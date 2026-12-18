@@ -72,12 +72,7 @@ Window {
         function onSuperReleased() {
             if (Menus.preview && Menus.preview.cycling) {
                 const card = windowCards.itemAt(root.selected)
-                if (card) {
-                    const button = Menus.preview.button
-                    const chosen = root.windows[root.selected].id
-                    button.pendingCycleWindow = chosen === button.activeWindowId ? "" : chosen
-                    card.activated()
-                }
+                if (card) card.activated()
             }
         }
     }
@@ -380,7 +375,9 @@ Window {
                             title: modelData.title
                             icon: modelData.icon
                             onActivated: {
-                                Shell.windowAction(modelData.id, "activate")
+                                const sent = Shell.windowAction(modelData.id, "activate")
+                                if (Menus.preview && Menus.preview.cycling)
+                                    Menus.preview.button.recordCycleChoice(modelData.id, sent)
                                 Menus.preview = null
                             }
                             onCloseRequested: Shell.windowAction(modelData.id, "close")

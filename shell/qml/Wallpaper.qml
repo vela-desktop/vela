@@ -570,10 +570,10 @@ Window {
                     Item {
                         anchors.horizontalCenter: parent.horizontalCenter
                         width: Desktop.iconPixels
-                        height: Desktop.iconPixels
+                        height: width
 
                         Icon {
-                            anchors.fill: parent
+                            size: Desktop.iconPixels
                             visible: preview.status !== Image.Ready
                             source: Theme.fileIcons + encodeURIComponent(icon.iconName)
                             mipmap: true

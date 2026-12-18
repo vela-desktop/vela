@@ -252,12 +252,15 @@ buttons.
 
 On a quick release and re-press, the next shortcut can reach the shell
 socket before Wayland reports the chosen window as active. The button
-remembers that choice until activation or removal, so cycling continues
-from the right window without delaying the shortcut. Qt can also deliver
-the previous chooser's focus loss after the new one opens. Only dismiss
-on a focus loss after this opening received focus. If Qt combines the
-keyboard enter and leave, the app losing and regaining focus also closes
-the chooser.
+remembers the choice only if the shell sent the command. Activation or
+removal clears it immediately. If the compositor refuses focus (for
+example, an X11 window marked BELOW), the choice expires after 300 ms,
+the shell's command timeout. Cycling never waits for confirmation.
+
+Qt can deliver the previous chooser's focus loss after the new one opens.
+Only dismiss on a focus loss after this opening received focus. If Qt
+combines the keyboard enter and leave, the app losing and regaining focus
+also closes the chooser.
 
 ### 7.4 Numbers on the buttons
 
