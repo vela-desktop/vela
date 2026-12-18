@@ -5,51 +5,51 @@
     <name>AddressBar</name>
     <message>
         <source>Home</source>
-        <translation type="unfinished"></translation>
+        <translation>Inicio</translation>
     </message>
     <message>
         <source>This PC</source>
-        <translation type="unfinished"></translation>
+        <translation>Este ordenador</translation>
     </message>
     <message>
         <source>Recycle Bin</source>
-        <translation type="unfinished"></translation>
+        <translation>Papelera de reciclaje</translation>
     </message>
     <message>
         <source>Local Disk</source>
-        <translation type="unfinished"></translation>
+        <translation>Disco Local</translation>
     </message>
     <message>
         <source>Back (Alt+Left Arrow)</source>
-        <translation type="unfinished"></translation>
+        <translation>Volver (Alt+Flecha izquierda)</translation>
     </message>
     <message>
         <source>Forward (Alt+Right Arrow)</source>
-        <translation type="unfinished"></translation>
+        <translation>Adelante (Alt+Flecha derecha)</translation>
     </message>
     <message>
         <source>Up (Alt+Up Arrow)</source>
-        <translation type="unfinished"></translation>
+        <translation>Arriba (Alt+Flecha arriba)</translation>
     </message>
     <message>
         <source>Refresh (F5)</source>
-        <translation type="unfinished"></translation>
+        <translation>Actualizar (F5)</translation>
     </message>
     <message>
         <source>No folders</source>
-        <translation type="unfinished"></translation>
+        <translation>Sin carpetas</translation>
     </message>
     <message>
         <source>Can&apos;t find &quot;</source>
-        <translation type="unfinished"></translation>
+        <translation>No se encuentra &quot;</translation>
     </message>
     <message>
         <source>&quot;. Check the spelling and try again.</source>
-        <translation type="unfinished"></translation>
+        <translation>&quot;. Revisa la ortografía e inténtalo de nuevo.</translation>
     </message>
     <message>
         <source>Search </source>
-        <translation type="unfinished"></translation>
+        <translation>Buscar en </translation>
     </message>
 </context>
 <context>
@@ -63,117 +63,117 @@
     <name>CommandBar</name>
     <message>
         <source>New</source>
-        <translation type="unfinished"></translation>
+        <translation>Nuevo</translation>
     </message>
     <message>
         <source>Cut (Ctrl+X)</source>
-        <translation type="unfinished"></translation>
+        <translation>Cortar (Ctrl+X)</translation>
     </message>
     <message>
         <source>Copy (Ctrl+C)</source>
-        <translation type="unfinished"></translation>
+        <translation>Copiar (Ctrl+C)</translation>
     </message>
     <message>
         <source>Paste (Ctrl+V)</source>
-        <translation type="unfinished"></translation>
+        <translation>Pegar (Ctrl+V)</translation>
     </message>
     <message>
         <source>Rename (F2)</source>
-        <translation type="unfinished"></translation>
+        <translation>Cambiar nombre (F2)</translation>
     </message>
     <message>
         <source>Share</source>
-        <translation type="unfinished"></translation>
+        <translation>Compartir</translation>
     </message>
     <message>
         <source>Delete (Del)</source>
-        <translation type="unfinished"></translation>
+        <translation>Suprimir (Supr)</translation>
     </message>
     <message>
         <source>Empty Recycle Bin</source>
-        <translation type="unfinished"></translation>
+        <translation>Vaciar Papelera de reciclaje</translation>
     </message>
     <message>
         <source>Restore the selected items</source>
-        <translation type="unfinished"></translation>
+        <translation>Restaurar los elementos seleccionados</translation>
     </message>
     <message>
         <source>Sort</source>
-        <translation type="unfinished"></translation>
+        <translation>Ordenar</translation>
     </message>
     <message>
         <source>View</source>
-        <translation type="unfinished"></translation>
+        <translation>Visualizar</translation>
     </message>
     <message>
         <source>See more</source>
-        <translation type="unfinished"></translation>
+        <translation>Ver más</translation>
     </message>
     <message>
         <source>Details</source>
-        <translation type="unfinished"></translation>
+        <translation>Detalles</translation>
     </message>
     <message>
         <source>Details pane (Alt+Shift+P)</source>
-        <translation type="unfinished"></translation>
+        <translation>Panel de detalles (Alt+Mayús+P)</translation>
     </message>
 </context>
 <context>
     <name>Desktop</name>
     <message>
         <source> - Shortcut.</source>
-        <translation type="unfinished"></translation>
+        <translation> - Acceso directo.</translation>
     </message>
     <message>
         <source> - Shortcut</source>
-        <translation type="unfinished"></translation>
+        <translation> - Acceso directo</translation>
     </message>
     <message>
         <source>Can&apos;t find the file &quot;%1&quot;.</source>
-        <translation type="unfinished"></translation>
+        <translation>No se puede encontrar el archivo &quot;%1&quot;.</translation>
     </message>
     <message>
         <source>Couldn&apos;t create the shortcut here.</source>
-        <translation type="unfinished"></translation>
+        <translation>No se pudo crear el acceso directo aquí.</translation>
     </message>
 </context>
 <context>
     <name>DetailsView</name>
     <message>
         <source>Name</source>
-        <translation type="unfinished"></translation>
+        <translation>Nombre</translation>
     </message>
     <message>
         <source>Location</source>
-        <translation type="unfinished"></translation>
+        <translation>Ubicación</translation>
     </message>
     <message>
         <source>Original location</source>
-        <translation type="unfinished"></translation>
+        <translation>Ubicación original</translation>
     </message>
     <message>
         <source>Date modified</source>
-        <translation type="unfinished"></translation>
+        <translation>Fecha de modificación</translation>
     </message>
     <message>
         <source>Type</source>
-        <translation type="unfinished"></translation>
+        <translation>Tipo</translation>
     </message>
     <message>
         <source>Size</source>
-        <translation type="unfinished"></translation>
+        <translation>Tamaño</translation>
     </message>
     <message>
         <source>No items match your search.</source>
-        <translation type="unfinished"></translation>
+        <translation>Ningún elemento coincide con tu búsqueda.</translation>
     </message>
     <message>
         <source>This folder is empty.</source>
-        <translation type="unfinished"></translation>
+        <translation>Esta carpeta está vacía.</translation>
     </message>
     <message>
         <source>Can&apos;t find this folder.</source>
-        <translation type="unfinished"></translation>
+        <translation>No se encuentra esta carpeta.</translation>
     </message>
 </context>
 <context>
@@ -187,159 +187,159 @@
     <name>Files</name>
     <message>
         <source>A drive is being ejected or the transfer lock is unavailable. Try again.</source>
-        <translation type="unfinished"></translation>
+        <translation>Se está expulsando una unidad o el bloqueo de transferencia no está disponible. Inténtalo de nuevo.</translation>
     </message>
     <message>
         <source>Invalid transfer request.</source>
-        <translation type="unfinished"></translation>
+        <translation>Solicitud de transferencia no válida.</translation>
     </message>
     <message>
         <source>The destination folder does not exist.</source>
-        <translation type="unfinished"></translation>
+        <translation>La carpeta de destino no existe.</translation>
     </message>
     <message>
         <source>The source files are no longer available.</source>
-        <translation type="unfinished"></translation>
+        <translation>Los archivos de origen ya no están disponibles.</translation>
     </message>
     <message>
         <source>Could not open the file transfer window.</source>
-        <translation type="unfinished"></translation>
+        <translation>No se pudo abrir la ventana de transferencia de archivos.</translation>
     </message>
     <message>
         <source>This drive is being ejected. Wait for ejection to finish before transferring files.</source>
-        <translation type="unfinished"></translation>
+        <translation>Se está expulsando esta unidad. Espere a que termine la expulsión antes de transferir archivos.</translation>
     </message>
     <message>
         <source>Drive ejection is already in progress.</source>
-        <translation type="unfinished"></translation>
+        <translation>La expulsión de la unidad ya está en curso.</translation>
     </message>
     <message>
         <source>A file transfer is using this drive. Wait for it to finish or cancel it before ejecting.</source>
-        <translation type="unfinished"></translation>
+        <translation>Una transferencia de archivos está usando esta unidad. Espere a que termine o cancélela antes de expulsarla.</translation>
     </message>
     <message>
         <source>File Explorer</source>
-        <translation type="unfinished"></translation>
+        <translation>Explorador de archivos</translation>
     </message>
     <message>
         <source> - Copy.</source>
-        <translation type="unfinished"></translation>
+        <translation> - Copiar.</translation>
     </message>
     <message>
         <source> - Copy</source>
-        <translation type="unfinished"></translation>
+        <translation> - Copiar</translation>
     </message>
     <message>
         <source>1 item</source>
-        <translation type="unfinished"></translation>
+        <translation>1 elemento</translation>
     </message>
     <message>
         <source>%1 items</source>
-        <translation type="unfinished"></translation>
+        <translation>%1 elementos</translation>
     </message>
     <message>
         <source>Moving %1 to %2</source>
-        <translation type="unfinished"></translation>
+        <translation>Moviendo %1 a %2</translation>
     </message>
     <message>
         <source>Copying %1 to %2</source>
-        <translation type="unfinished"></translation>
+        <translation>Copiando %1 a %2</translation>
     </message>
     <message>
         <source>Done: %1 to %2</source>
-        <translation type="unfinished"></translation>
+        <translation>Hecho %1 a %2</translation>
     </message>
     <message>
         <source>Move</source>
-        <translation type="unfinished"></translation>
+        <translation>Mover</translation>
     </message>
     <message>
         <source>Copy</source>
-        <translation type="unfinished"></translation>
+        <translation>Copiar</translation>
     </message>
     <message>
         <source>Couldn&apos;t create the link %1</source>
-        <translation type="unfinished"></translation>
+        <translation>No se pudo crear el enlace %1</translation>
     </message>
     <message>
         <source>Couldn&apos;t create the folder %1</source>
-        <translation type="unfinished"></translation>
+        <translation>No se pudo crear la carpeta %1</translation>
     </message>
     <message>
         <source>Couldn&apos;t read %1</source>
-        <translation type="unfinished"></translation>
+        <translation>No se pudo leer %1</translation>
     </message>
     <message>
         <source>Couldn&apos;t write to %1</source>
-        <translation type="unfinished"></translation>
+        <translation>No se pudo escribir en %1</translation>
     </message>
     <message>
         <source>Error reading %1</source>
-        <translation type="unfinished"></translation>
+        <translation>Error al leer %1</translation>
     </message>
     <message>
         <source>Out of space or error writing %1</source>
-        <translation type="unfinished"></translation>
+        <translation>Sin espacio o error al escribir %1</translation>
     </message>
     <message>
         <source>Couldn&apos;t write %1</source>
-        <translation type="unfinished"></translation>
+        <translation>No se pudo escribir %1</translation>
     </message>
     <message>
         <source>Replaced %1, but couldn&apos;t remove the old item at %2</source>
-        <translation type="unfinished"></translation>
+        <translation>Se reemplazó %1, pero no se pudo eliminar el elemento anterior en %2</translation>
     </message>
     <message>
         <source>Couldn&apos;t remove the temporary item %1</source>
-        <translation type="unfinished"></translation>
+        <translation>No se pudo quitar el elemento temporal %1</translation>
     </message>
     <message>
         <source>Copied %1, but couldn&apos;t remove the source %2</source>
-        <translation type="unfinished"></translation>
+        <translation>Se copió %1, pero no se pudo eliminar el origen %2</translation>
     </message>
     <message>
         <source>The destination folder is inside the source folder.</source>
-        <translation type="unfinished"></translation>
+        <translation>La carpeta de destino está dentro de la carpeta de origen.</translation>
     </message>
     <message>
         <source>Canceled</source>
-        <translation type="unfinished"></translation>
+        <translation>Cancelado</translation>
     </message>
     <message>
         <source>“%1” is a program, but it can&apos;t be run. In Properties, turn on “Allow executing as a program”.</source>
-        <translation type="unfinished"></translation>
+        <translation>“%1” es un programa, pero no se puede ejecutar. En Propiedades, activa “Permitir ejecutar como un programa”.</translation>
     </message>
     <message>
         <source>Couldn&apos;t start “%1”.</source>
-        <translation type="unfinished"></translation>
+        <translation>No se pudo iniciar &quot;%1&quot;.</translation>
     </message>
     <message>
         <source>New folder</source>
-        <translation type="unfinished"></translation>
+        <translation>Nueva carpeta</translation>
     </message>
     <message>
         <source>Couldn&apos;t create a folder here.</source>
-        <translation type="unfinished"></translation>
+        <translation>No se pudo crear una carpeta aquí.</translation>
     </message>
     <message>
         <source>New</source>
-        <translation type="unfinished"></translation>
+        <translation>Nuevo</translation>
     </message>
     <message>
         <source>New Text Document.txt</source>
-        <translation type="unfinished"></translation>
+        <translation>Nuevo Documento de Texto.txt</translation>
     </message>
     <message>
         <source>Couldn&apos;t create a file here.</source>
-        <translation type="unfinished"></translation>
+        <translation>No se pudo crear un archivo aquí.</translation>
     </message>
     <message>
         <source>!A name can&apos;t contain the / character</source>
-        <translation type="unfinished"></translation>
+        <translation>!Un nombre no puede contener el carácter /</translation>
     </message>
     <message>
         <source>!This folder already contains an item named &quot;%1&quot;.</source>
-        <translation type="unfinished"></translation>
+        <translation>!Esta carpeta ya contiene un elemento llamado &quot;%1&quot;.</translation>
     </message>
     <message>
         <source>!Couldn&apos;t rename &quot;%1&quot;.</source>
