@@ -415,59 +415,63 @@ claim_case kwallet /usr/bin/gnome-keyring-daemon 0 earlier-login
 [ "$(cat "$tmp/claim/result")" = alive ]
 [ ! -s "$tmp/claim/systemctl" ]
 
-# After the claim, logind's SessionNew wakes the watcher. Each wait ends
-# as scripted in $tmp/watch/script, one line per wait: "quiet" (timeout or
-# a login of no concern), "login" (another desktop), "ended" (this session
-# logged out) or "fail" (busctl without wait).
+# After the claim, vela-login-watch waits for another login. A fake helper
+# records its argument and exits as a case asks: 0 another desktop, 1 this
+# login ended, 2 logins cannot be watched, "relogin" a later Vela login on
+# the same display before another desktop appears.
 watch_case()
 (
-    PATH="$tmp/claimbin:$PATH"
+    # watch_case HELPER_RESULT [UNITS]
     XDG_SESSION_ID=c2
-    MOCK_LATE_LOGIN="$tmp/watch/late"
-    export MOCK_LATE_LOGIN
     VELA_CREDENTIAL_SESSION_STATE="$tmp/watch/session"
-    VELA_CREDENTIAL_SESSION_TOKEN=watch-login
+    VELA_CREDENTIAL_SESSION_TOKEN='watch-login'
+    rm -rf "$tmp/watch"
+    mkdir -p "$tmp/watch"
     printf '%s\n' watch-login > "$VELA_CREDENTIAL_SESSION_STATE"
-    printf '%s\n' 'masked gnome-keyring-daemon.service' > "$VELA_CREDENTIAL_SESSION_STATE.units"
+    if [ "${2-masked}" = masked ]; then
+        printf '%s\n' 'masked gnome-keyring-daemon.service' > "$VELA_CREDENTIAL_SESSION_STATE.units"
+    else
+        : > "$VELA_CREDENTIAL_SESSION_STATE.units"
+    fi
     : > "$tmp/watch/systemctl"
-    : > "$tmp/watch/busctl"
-    busctl()
-    {
-        printf '%s\n' "$*" >> "$tmp/watch/busctl"
-        step=$(sed -n "$(wc -l < "$tmp/watch/busctl")p" "$tmp/watch/script")
-        case "$step" in
-            login) : > "$MOCK_LATE_LOGIN" ;;
-            ended) printf '%s\n' later-login > "$VELA_CREDENTIAL_SESSION_STATE" ;;
-            fail) return 1 ;;
-            quiet) ;;
-            *) echo "watcher waited too often" >&2; return 1 ;;
-        esac
-    }
+    helper="$tmp/watch/vela-login-watch"
+    if [ "$1" != missing ]; then
+        {
+            echo '#!/bin/sh'
+            echo "printf '%s\\n' \"\$*\" >> '$tmp/watch/helper'"
+            if [ "$1" = relogin ]; then
+                echo "echo later-login > '$VELA_CREDENTIAL_SESSION_STATE'"
+                echo 'exit 0'
+            else
+                echo "exit $1"
+            fi
+        } > "$helper"
+        chmod 700 "$helper"
+    fi
     systemctl()
     {
         printf '%s\n' "$*" >> "$tmp/watch/systemctl"
     }
-    vela_credential_watch_logins 2> /dev/null
+    vela_credential_watch_logins "$helper" 2> /dev/null
 )
-rm -rf "$tmp/watch"
-mkdir -p "$tmp/watch"
-printf '%s\n' quiet login > "$tmp/watch/script"
-watch_case
-[ "$(wc -l < "$tmp/watch/busctl")" -eq 2 ]
-grep -qx -- '--system --quiet --timeout=300 wait org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager SessionNew' "$tmp/watch/busctl"
+watch_case 0
+[ "$(cat "$tmp/watch/helper")" = c2 ]
 grep -qx -- '--user -q unmask --runtime gnome-keyring-daemon.service' "$tmp/watch/systemctl"
 [ ! -e "$tmp/watch/session.units" ]
-# A later login on the same display replays the record itself; a busctl
-# without wait leaves the masks to logout.
-for end in ended fail; do
-    rm -rf "$tmp/watch"
-    mkdir -p "$tmp/watch"
-    printf '%s\n' quiet "$end" > "$tmp/watch/script"
-    watch_case
-    [ "$(wc -l < "$tmp/watch/busctl")" -eq 2 ]
+# This login ended, logins cannot be watched, or a later login owns the
+# display: the masks stay for logout or that login's replay.
+for result in 1 2 relogin; do
+    watch_case "$result"
+    [ -s "$tmp/watch/helper" ]
     [ ! -s "$tmp/watch/systemctl" ]
     [ -s "$tmp/watch/session.units" ]
 done
+# Without the helper, or with nothing masked, there is nothing to watch.
+watch_case missing
+[ ! -s "$tmp/watch/systemctl" ]
+[ -s "$tmp/watch/session.units" ]
+watch_case 0 none
+[ ! -e "$tmp/watch/helper" ]
 
 # An external client queues oo7 between the idle check and StartUnit.
 # Both callers get job 27, even with mode "fail". Its invocation belongs
@@ -931,6 +935,8 @@ fi
 case "$*" in
     *'is-active graphical-session.target')
         [ "${MOCK_GRAPHICAL_ACTIVE:-0}" = 1 ] ;;
+    *'is-active vela-session.target')
+        [ "${MOCK_VELA_TARGET_ACTIVE:-0}" = 1 ] ;;
     *'show -p InvocationID --value oo7-daemon.service')
         echo "${MOCK_INVOCATION:-one}" ;;
     *'show -p LoadState --value '*)
@@ -948,7 +954,6 @@ if [ -n "${MOCK_PROVIDER_WAIT_MARKER:-}" ] && [ -f "$MOCK_PROVIDER_WAIT_MARKER" 
 fi
 printf '%s\n' "$*" >> "$MOCK_BUS_CALLS"
 case "$*" in
-    *' wait '*) exit 1 ;;
     *NameHasOwner*) printf '%s\n' 'b true' ;;
     *) printf '%s\n' 'u 1234' ;;
 esac
@@ -1283,24 +1288,35 @@ done
 # Only the saved choice claims Secret Service from the other family; the
 # provisional backend (both installed, no choice) leaves both running.
 export VELA_CREDENTIAL_TEST_ROOT="$tmp/roots/both" VELA_SECRET_BACKEND=kwallet
+# The worker starts the login watcher installed next to the hook.
+mkdir -p "$tmp/hookdir/credential-compat"
+cp "$hook" "$tmp/hookdir/vela-session-env"
+cp "$ensure" "$tmp/hookdir/credential-compat/ensure-backend"
+{
+    echo '#!/bin/sh'
+    echo "printf '%s\\n' \"\$*\" >> '$tmp/hookdir/watched'"
+    echo 'exit 1'
+} > "$tmp/hookdir/vela-login-watch"
+chmod 700 "$tmp/hookdir/vela-login-watch"
 for configured in 1 0; do
     VELA_SECRET_CONFIGURED=$configured
     export VELA_SECRET_CONFIGURED
     : > "$MOCK_SYSTEMCTL_CALLS"
     : > "$MOCK_BUS_CALLS"
     export MOCK_LOADED=1
-    hook_start
+    rm -f "$tmp/hookdir/watched"
+    sh -c '. "$0"; wait' "$tmp/hookdir/vela-session-env" start
     unset MOCK_LOADED
     if [ "$configured" = 1 ]; then
         # The masks start the watcher for later logins.
         i=0
-        while ! grep -q 'SessionNew' "$MOCK_BUS_CALLS" && [ "$i" -lt 500 ]; do
+        while [ ! -s "$tmp/hookdir/watched" ] && [ "$i" -lt 500 ]; do
             /bin/sleep 0.01
             i=$((i + 1))
         done
-        grep -q 'wait org.freedesktop.login1 /org/freedesktop/login1 org.freedesktop.login1.Manager SessionNew' "$MOCK_BUS_CALLS"
+        [ "$(cat "$tmp/hookdir/watched")" = c2 ]
     fi
-    sh "$hook" stop
+    sh "$tmp/hookdir/vela-session-env" stop
     if [ "$configured" = 1 ]; then
         grep -q 'show -p LoadState --value gnome-keyring-daemon.socket' "$MOCK_SYSTEMCTL_CALLS"
         grep -qx -- '--user -q unmask --runtime gnome-keyring-daemon.socket' "$MOCK_SYSTEMCTL_CALLS"

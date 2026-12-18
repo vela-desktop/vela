@@ -368,33 +368,30 @@ vela_credential_claim_action()
     "$@"
 }
 
-# After the claim Vela's own session holds graphical-session.target, so
-# only logind can tell that another desktop logged in.
+# Another desktop logged in after the claim: it gets its provider's units
+# back. vela-login-watch has already asked logind, under its own monitor.
 vela_credential_release_for_login()
 {
-    vela_credential_other_graphical || return 0
     echo "vela-session-env: another graphical session logged in, releasing its password manager" >&2
     vela_credential_release_units "$VELA_CREDENTIAL_SESSION_STATE.units" || :
 }
 
-# A desktop that logs in after the claim needs its provider's units back.
-# Instead of polling, wait for logind's SessionNew (busctl wait, systemd
-# 257 or later; older versions keep the masks until logout). The timeout
-# only bounds how long a watcher outlives its session and catches a login
-# that arrived before the wait subscribed.
+# Waits, without polling, until another graphical login of the user appears
+# or this login ends. vela-login-watch arms its logind monitor before the
+# first check, so a login during the start of the watch is not missed.
+# Without the helper (built without libsystemd) the masks stay until logout.
 vela_credential_watch_logins()
 (
-    [ -n "${VELA_CREDENTIAL_SESSION_STATE:-}" ] || exit 0
-    command -v busctl >/dev/null 2>&1 || exit 0
-    while [ -s "$VELA_CREDENTIAL_SESSION_STATE.units" ] && vela_credential_session_current; do
-        busctl --system --quiet --timeout=300 wait org.freedesktop.login1 \
-            /org/freedesktop/login1 org.freedesktop.login1.Manager SessionNew \
-            > /dev/null 2>&1 || {
-            echo "vela-session-env: cannot watch for other logins, the masks stay until logout" >&2
-            exit 0
-        }
-        vela_credential_action vela_credential_release_for_login || :
-    done
+    watch=$1
+    [ -n "${VELA_CREDENTIAL_SESSION_STATE:-}" ] && [ -n "${XDG_SESSION_ID:-}" ] || exit 0
+    [ -s "$VELA_CREDENTIAL_SESSION_STATE.units" ] || exit 0
+    if [ ! -x "$watch" ]; then
+        echo "vela-session-env: cannot watch for other logins, the masks stay until logout" >&2
+        exit 0
+    fi
+    # 0: another desktop; 1: this login ended; 2: logins cannot be watched.
+    "$watch" "$XDG_SESSION_ID" || exit 0
+    vela_credential_action vela_credential_release_for_login
 )
 
 # An explicit choice with Vela as the only graphical session: keep the other

@@ -36,6 +36,7 @@ import-environment)
         sed -i 's/^WAYLAND_DISPLAY=.*/WAYLAND_DISPLAY=wayland-9/;s/^XDG_CURRENT_DESKTOP=.*/XDG_CURRENT_DESKTOP=KDE/' "$MOCK_MANAGER"
     fi ;;
 unset-environment)
+    [ "${MOCK_UNSET_FAIL:-0}" = 0 ] || exit 1
     for name in "$@"; do
         case "$name" in
             *=*) grep -Fqx -e "$name" "$MOCK_MANAGER" || continue; name=${name%%=*} ;;
@@ -47,7 +48,11 @@ show-environment)
     # systemctl quotes values containing whitespace.
     sort "$MOCK_MANAGER" | sed "s/^XCURSOR_THEME=Fancy Cursor$/XCURSOR_THEME=\$'Fancy Cursor'/" ;;
 is-active)
-    [ "${MOCK_GRAPHICAL_ACTIVE:-0}" = 1 ]; exit ;;
+    case "$*" in
+        *vela-session.target) [ "${MOCK_VELA_TARGET_ACTIVE:-0}" = 1 ] ;;
+        *) [ "${MOCK_GRAPHICAL_ACTIVE:-0}" = 1 ] ;;
+    esac
+    exit ;;
 esac
 exit 0
 EOF
@@ -57,6 +62,16 @@ cat > "$mockbin/busctl" <<'EOF'
 case "$*" in
     *NameHasOwner*) printf '%s\n' 'b true' ;;
     *) printf '%s\n' 'u 1234' ;;
+esac
+EOF
+# logind: this login (c2) and MOCK_OTHER_SESSION, "TYPE STATE" of c3.
+cat > "$mockbin/loginctl" <<'EOF'
+#!/bin/sh
+case "$*" in
+    show-user*) [ -n "${MOCK_OTHER_SESSION:-}" ] && echo 'c2 c3' || echo c2 ;;
+    'show-session c3 -p Type --value') echo "${MOCK_OTHER_SESSION%% *}" ;;
+    'show-session c3 -p State --value') echo "${MOCK_OTHER_SESSION#* }" ;;
+    *) echo active ;;
 esac
 EOF
 cat > "$mockbin/readlink" <<'EOF'
@@ -74,7 +89,9 @@ XDG_RUNTIME_DIR="$tmp/runtime"
 vela_env()
 {
     env -i PATH="$PATH" HOME="$tmp" MOCK_MANAGER="$MOCK_MANAGER" MOCK_CALLS="$MOCK_CALLS" \
-        VELA_LOGIN_ID="${VELA_LOGIN_ID-}" \
+        VELA_LOGIN_ID="${VELA_LOGIN_ID-}" XDG_SESSION_ID="${XDG_SESSION_ID-}" \
+        MOCK_VELA_TARGET_ACTIVE="${MOCK_VELA_TARGET_ACTIVE:-0}" MOCK_UNSET_FAIL="${MOCK_UNSET_FAIL:-0}" \
+        MOCK_OTHER_SESSION="${MOCK_OTHER_SESSION-}" \
         MOCK_GRAPHICAL_ACTIVE="${MOCK_GRAPHICAL_ACTIVE:-0}" XDG_RUNTIME_DIR="$XDG_RUNTIME_DIR" \
         VELA_SECRET_BACKEND=kwallet VELA_SECRET_CONFIGURED=1 \
         MOCK_IMPORT_RACE="${MOCK_IMPORT_RACE:-0}" XCURSOR_THEME="Fancy Cursor" \
@@ -215,5 +232,65 @@ MOCK_DISPLAY='' hook_start
 sed -i 's/^DISPLAY=.*/DISPLAY=:8/' "$manager"
 hook_stop
 has DISPLAY=:8 || fail "removed a replaced DISPLAY"
+
+state="$XDG_RUNTIME_DIR/vela-session-wayland-7"
+
+# 7. A session from before an upgrade restarts its compositor: its launcher
+# sets no login ID and its own target is still active. It keeps the
+# session, and its logout still tears it down.
+: > "$manager"
+printf '%s\n' legacy-token > "$state"
+MOCK_GRAPHICAL_ACTIVE=1 MOCK_VELA_TARGET_ACTIVE=1 hook_start
+has WAYLAND_DISPLAY=wayland-7 || fail "pre-upgrade restart: environment not imported"
+[ "$(cat "$state")" = legacy-token ] || fail "pre-upgrade restart: state replaced"
+: > "$MOCK_CALLS"
+hook_stop
+grep -q 'stop vela-session.target' "$MOCK_CALLS" || fail "pre-upgrade restart: no teardown"
+[ ! -e "$state" ] || fail "pre-upgrade restart: state left"
+has WAYLAND_DISPLAY=wayland-7 && fail "pre-upgrade restart: imported environment left"
+# A new launcher after the upgrade is a new login.
+printf '%s\n' legacy-token > "$state"
+VELA_LOGIN_ID=second hook_start
+case "$(cat "$state")" in second:*) ;; *) fail "legacy state kept by a new login" ;; esac
+VELA_LOGIN_ID=second hook_stop
+
+# 8. An earlier Vela login missed its stop and left its target active.
+# With no other login in logind, the new login replaces it.
+: > "$manager"
+VELA_LOGIN_ID=first hook_start
+: > "$MOCK_CALLS"
+MOCK_GRAPHICAL_ACTIVE=1 MOCK_VELA_TARGET_ACTIVE=1 XDG_SESSION_ID=c2 VELA_LOGIN_ID=second hook_start
+grep -q 'stop vela-session.target' "$MOCK_CALLS" || fail "stale target: not replaced"
+case "$(cat "$state")" in second:*) ;; *) fail "stale target: new login not recorded" ;; esac
+has WAYLAND_DISPLAY=wayland-7 || fail "stale target: environment not imported"
+VELA_LOGIN_ID=second hook_stop
+# Another desktop in logind, or no answer about it: left alone.
+for other in 'wayland online' unknown; do
+    : > "$manager"
+    VELA_LOGIN_ID=first hook_start
+    : > "$MOCK_CALLS"
+    if [ "$other" = unknown ]; then
+        MOCK_GRAPHICAL_ACTIVE=1 MOCK_VELA_TARGET_ACTIVE=1 VELA_LOGIN_ID=second hook_start
+    else
+        MOCK_OTHER_SESSION=$other MOCK_GRAPHICAL_ACTIVE=1 MOCK_VELA_TARGET_ACTIVE=1 \
+            XDG_SESSION_ID=c2 VELA_LOGIN_ID=second hook_start
+    fi
+    grep -q 'stop vela-session.target' "$MOCK_CALLS" && fail "replaced the target of another desktop ($other)"
+    [ ! -e "$state" ] || fail "another desktop ($other): state written"
+done
+
+# 9. A cleanup the manager refuses keeps its record for the next attempt.
+: > "$manager"
+VELA_LOGIN_ID=first hook_start
+MOCK_UNSET_FAIL=1 MOCK_DISPLAY='' VELA_LOGIN_ID=second hook_start
+has DISPLAY=:3 || fail "refused cleanup: the mock removed DISPLAY"
+VELA_LOGIN_ID=second hook_stop
+has DISPLAY=:3 && fail "refused cleanup at login lost the earlier DISPLAY"
+VELA_LOGIN_ID=first hook_start
+MOCK_UNSET_FAIL=1 VELA_LOGIN_ID=first hook_stop
+[ -s "$state.env" ] || fail "refused cleanup at logout lost the record"
+VELA_LOGIN_ID=second hook_start
+VELA_LOGIN_ID=second hook_stop
+grep -q '^XDG_CURRENT_DESKTOP=' "$manager" && fail "refused cleanup at logout: variables left"
 
 echo "session-env: ok"

@@ -53,12 +53,15 @@ owner using `busctl --user` and `GetConnectionUnixProcessID`:
    the owner lookup found. If another desktop appears during the claim,
    Vela undoes the masks and restarts the sockets it stopped. Each mask
    and socket stop is recorded before it is made, so logout can undo it.
-   After the claim a watcher waits for logind's `SessionNew` signal
-   (`busctl wait`, systemd 257 or later) and gives the units back as soon
-   as another Wayland or X11 login of the user appears. With an older
-   systemd they stay masked until Vela logs out. The watcher also wakes
-   every five minutes, which catches a login that arrived before it
-   subscribed and bounds how long it outlives the session.
+   After the claim `vela-login-watch` (libexec, built with libsystemd)
+   gives the units back as soon as another Wayland, X11 or Mir login of
+   the user appears, with the same rules as the checks above. It arms an
+   `sd_login_monitor` before its first check, so a login while the watch
+   starts is not missed, and it sleeps until logind changes a session: no
+   polling. It ends with Vela's login. A build without libsystemd has no
+   watcher, and the masks stay until Vela logs out. This replaces the
+   earlier `busctl wait` watcher, which could miss a login before it had
+   subscribed.
    Installed desktops' PAM
    modules start their providers for any session: Plasma Login loads `pam_gnome_keyring`
    too once GNOME is installed, and Arch enables `gnome-keyring-daemon.socket`
@@ -119,8 +122,17 @@ At logout Vela stops the two Vela-owned compatibility units, removes the
 runtime masks and restarts the sockets recorded in
 `$XDG_RUNTIME_DIR/vela-session-$WAYLAND_DISPLAY.units`. Daemons Vela stopped
 can start again on demand through PAM or activation. A session started
-before an upgrade, whose state file has no login ID, gets the same
-teardown; its environment stays because it has no record of the import.
+before an upgrade has a state file without login ID, and its launcher sets
+no `VELA_LOGIN_ID`: a compositor restart keeps that session, and its logout
+gets the same teardown. Its environment stays, as it has no record of the
+import. A launcher that sets `VELA_LOGIN_ID` treats such a file as stale.
+
+A new login normally leaves alone an active `graphical-session.target`,
+which belongs to another desktop. When `vela-session.target` is active too
+and logind lists no other graphical login, an earlier Vela login missed its
+stop: the new login stops that target and starts normally. If logind
+cannot answer, the target stays. An environment cleanup that the user
+manager refuses keeps its record, so the next login or logout retries it.
 
 The user manager controls the lifetime of the distribution's
 `oo7-daemon.service`. Even after an idle check, systemd can merge Vela's

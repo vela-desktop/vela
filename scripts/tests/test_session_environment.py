@@ -35,6 +35,9 @@ with open(os.environ["VELA_ENV_TEST_LOG"], "a") as log:
     log.write(json.dumps({"tool": pathlib.Path(sys.argv[0]).name, "args": sys.argv[1:],
                           "mesa": os.environ.get("MESA_LOADER_DRIVER_OVERRIDE")}) + "\\n")
 if "is-active" in sys.argv:
+    # Another desktop's graphical-session.target, never Vela's own target.
+    if "vela-session.target" in sys.argv:
+        sys.exit(1)
     sys.exit(0 if os.environ.get("VELA_ENV_TEST_ACTIVE") == "1" else 1)
 if "cat" in sys.argv:
     sys.exit(1)
@@ -65,7 +68,9 @@ if pathlib.Path(sys.argv[0]).name == "systemctl":
                         XDG_RUNTIME_DIR=str(self.root), WAYLAND_DISPLAY="wayland-test",
                         VELA_ENV_TEST_LOG=str(self.log), VELA_ENV_TEST_ACTIVE="0",
                         VELA_SECRET_CONFIGURED="1", VELA_SECRET_BACKEND="kwallet")
-        self.env.pop("MESA_LOADER_DRIVER_OVERRIDE", None)
+        # Nothing from the developer's own login reaches the hook's logind checks.
+        for name in ("MESA_LOADER_DRIVER_OVERRIDE", "XDG_SESSION_ID", "VELA_LOGIN_ID"):
+            self.env.pop(name, None)
 
     def run_hook(self, action):
         subprocess.run(["/bin/sh", str(HOOK), action], env=self.env, check=True, timeout=10,
@@ -119,8 +124,8 @@ if pathlib.Path(sys.argv[0]).name == "systemctl":
         self.run_hook("start")
         self.run_hook("stop")
         calls = self.calls()
-        self.assertEqual(len(calls), 1)
-        self.assertIn("is-active", calls[0]["args"])
+        self.assertTrue(calls)
+        self.assertTrue(all("is-active" in call["args"] for call in calls))
         self.assertFalse((self.root / "vela-session-wayland-test").exists())
 
 
