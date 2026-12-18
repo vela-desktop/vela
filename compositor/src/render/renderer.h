@@ -132,6 +132,9 @@ struct vela_upload_stats {
     int chunks_max; // the budget, in chunks of the same size
     uint64_t in_place, deferred, replaced, completed, abandoned, pieces;
     uint64_t rejected; // client buffers refused for their size
+    // First uploads completed for a pass wlroots draws once (the hardware
+    // cursor), from the upload margin; and those the margin had no room for.
+    uint64_t one_shot, one_shot_missed;
 };
 struct vela_upload_stats vela_renderer_upload_stats(const struct vela_renderer *renderer);
 // A client buffer refused for its size (a shm buffer above the device's image

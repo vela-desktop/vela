@@ -852,6 +852,37 @@ and `scene/surface.c`, and against wlroots 0.20.2's `wlr_compositor.c` and
   rather than its previous, differently sized content, which would also
   need its previous geometry. A half-updated image is never drawn in
   either case.
+- **Textures that wlroots draws once (issue #400).** Waiting for a later
+  frame assumes that a later frame draws the texture again. A pass that
+  wlroots starts (`begin_buffer_pass`, marked `one_shot`) draws its buffer
+  only once: wlroots renders the hardware cursor into the cursor plane's
+  buffer when the image changes (`render_cursor_buffer`), and afterwards it
+  only moves the plane. A cursor texture that came while other uploads
+  waited, at login for instance, was left out of that one draw, and the
+  plane showed a transparent cursor until the cursor's name changed. This
+  became visible on Mesa GPUs once they used hardware cursors (#367).
+  Software cursors are drawn again every frame. In a one-shot pass,
+  `prepare_texture` now calls `vela_texture_upload_now`. A texture with no
+  content yet, up to `VELA_UPLOAD_MARGIN_TEXTURE_BYTES` (a 256×256 ARGB
+  cursor, the largest `render/cursor_policy.h` accepts), has the rest of
+  its upload recorded at once, ahead of the queue, and switches to its
+  image before the draw. Pieces already copied are kept. The copy is
+  staged in the **upload margin**, a single chunk of
+  `VELA_UPLOAD_MARGIN_BYTES` (1 MiB) outside the budget. It is allocated
+  at the first such copy and then kept, because cursor changes recur. It
+  is filled like a chunk and starts over once the GPU has read it, so four
+  of the largest cursors can be in flight at once. When copies still in
+  flight leave no room in the margin, the texture is drawn without it, as
+  before. That case is counted in `one_shot_missed` and logged (the 1st,
+  2nd, 4th, 8th... time, since a client can set cursor images faster
+  than the GPU copies them). `state` reports `upload.one_shot` and
+  `upload.one_shot_missed`. Alternatives
+  that were not chosen: letting small new textures skip the queue (this
+  changes the order for every client, and still defers the upload when the
+  budget is in flight); re-setting the cursor once the upload completes
+  (this works in the wrong layer and leaves frames without a cursor); and
+  waiting for the GPU in the pass (this stalls the compositor on a pointer
+  hover).
 - **Progress.** Uploads are served oldest first, strictly: while one is
   waiting, a new upload waits behind it even if it would fit, so a small
   update can be delayed by the uploads ahead of it (by the length of the
@@ -1176,7 +1207,11 @@ change, so it only shrinks, down to empty. `--write-baseline` rewrites it.
   a pending upload, a second surface completing within three frames while
   another commits above the budget every frame, staging in flight with the
   GPU behind, a lost device with uploads pending, and no allocation once
-  warm. Each of these was broken on purpose and the test failed: the
+  warm. The one-shot draw of a cursor texture (issue #400) is covered in
+  four cases: behind a busy queue, with the whole budget in flight, with
+  its own upload half done, and above the margin's limit, where the queue
+  brings the texture as before. Without `vela_texture_upload_now`, the
+  first three fail and the fourth is unchanged. Each of these was broken on purpose and the test failed: the
   budget ignored when allocating a chunk or when planning a copy, chunks
   reused while in flight, the deferred pieces copied into the shown image,
   the switch made before the last piece, the copy of the shown image

@@ -811,14 +811,14 @@ static VkDeviceSize align_piece(VkDeviceSize offset)
 
 static bool upload_chunk_idle(const struct staging_chunk *chunk, uint64_t done)
 {
-    return !chunk->readback && !chunk->readers && chunk->point != UINT64_MAX && chunk->point <= done;
+    return !chunk->readback && !chunk->margin && !chunk->readers && chunk->point != UINT64_MAX && chunk->point <= done;
 }
 
 static int upload_chunk_count(const struct vela_renderer *r)
 {
     int count = 0;
     for (int i = 0; i < r->staging_count; ++i) {
-        count += !r->staging[i].readback;
+        count += !r->staging[i].readback && !r->staging[i].margin;
     }
     return count;
 }
@@ -916,6 +916,34 @@ bool vela_renderer_reserve_upload(struct vela_renderer *r, const pixman_box32_t 
         int chunks = upload_chunk_count(r);
         if (chunks > r->upload_stats.chunks_peak) r->upload_stats.chunks_peak = chunks;
     }
+    return true;
+}
+
+bool vela_renderer_stage_margin(struct vela_renderer *r, VkDeviceSize size, struct vela_staging *out)
+{
+    if (vela_vulkan_unusable(r->vk) || size == 0 || size > VELA_UPLOAD_MARGIN_BYTES) return false;
+    uint64_t done = vela_renderer_completed(r);
+    if (vela_vulkan_unusable(r->vk)) return false;
+    struct staging_chunk *margin = NULL;
+    for (int i = 0; i < r->staging_count && !margin; ++i) {
+        if (r->staging[i].margin) margin = &r->staging[i];
+    }
+    if (!margin) {
+        margin = new_staging_chunk(r, VELA_UPLOAD_MARGIN_BYTES, false);
+        if (!margin) return false;
+        margin->margin = true;
+    } else if (margin->point != UINT64_MAX && margin->point <= done) {
+        margin->used = 0; // the GPU has copied all of it
+    }
+    // Filled from the start, like a chunk: what the GPU still reads is
+    // before `used`, what comes now goes after it.
+    if (margin->size - margin->used < size) return false;
+    margin->point = UINT64_MAX; // in use by commands not submitted yet
+    out->buffer = margin->buffer;
+    out->offset = margin->used;
+    out->data = margin->data + margin->used;
+    VkDeviceSize end = align_piece(margin->used + size);
+    margin->used = end < margin->size ? end : margin->size;
     return true;
 }
 
@@ -1326,7 +1354,8 @@ void vela_renderer_collect(struct vela_renderer *r)
         struct staging_chunk chunk = r->staging[i];
         bool unused = !chunk.readers && chunk.point != UINT64_MAX && chunk.point <= done;
         bool resting = chunk.readback || now - chunk.staged_at > VELA_UPLOAD_IDLE_NS;
-        if (unused && ++idle[chunk.readback] > IDLE_STAGING_CHUNKS_KEPT && resting) {
+        // The upload margin stays: cursor changes come again and again.
+        if (unused && !chunk.margin && ++idle[chunk.readback] > IDLE_STAGING_CHUNKS_KEPT && resting) {
             if (chunk.buffer == r->upload_chunk) r->upload_chunk = VK_NULL_HANDLE;
             vkDestroyBuffer(device, chunk.buffer, NULL);
             vkFreeMemory(device, chunk.memory, NULL);
@@ -1562,6 +1591,8 @@ static struct wlr_render_pass *begin_buffer_pass(struct wlr_renderer *wlr, struc
     if (!pass) {
         return NULL;
     }
+    // wlroots' own drawings (the hardware cursor's buffer) are made once.
+    vela_pass_set_one_shot(pass);
     if (options && options->signal_timeline) {
         vela_pass_signal_on_done(pass, options->signal_timeline, options->signal_point);
     }
