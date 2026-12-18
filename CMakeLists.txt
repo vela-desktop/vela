@@ -59,6 +59,7 @@ if(VELA_BUILD_FUZZERS AND NOT VELA_BUILD_COMPOSITOR AND NOT VELA_BUILD_SHELL)
 endif()
 if(VELA_BUILD_TOOLS)
     enable_testing()
+    include(cmake/VelaQtTest.cmake)
     find_package(Python3 3.13 REQUIRED COMPONENTS Interpreter)
     add_test(NAME benchmark-core COMMAND ${Python3_EXECUTABLE} -m unittest discover
         -s ${PROJECT_SOURCE_DIR}/benchmarks/tests -v)
