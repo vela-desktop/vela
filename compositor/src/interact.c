@@ -15,6 +15,7 @@
 #include "scene/surface.h"
 #include "server.h"
 #include "snap.h"
+#include "touch_policy.h"
 #include "util.h"
 #include "view.h"
 
@@ -24,6 +25,7 @@
 #include <string.h>
 #include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_cursor.h>
+#include <wlr/types/wlr_data_device.h>
 #include <wlr/types/wlr_keyboard.h>
 #include <wlr/types/wlr_layer_shell_v1.h>
 #include <wlr/types/wlr_pointer.h>
@@ -35,9 +37,12 @@
 
 static void finish_keyboard(struct vela_server *server, bool confirm);
 
-#define BORDER_BAND 8.0 // outside the window, like Windows 11
+#define BORDER_BAND 8.0 // outside the window
 #define BORDER_INNER 4.0 // at the top also inside the title bar
 #define BORDER_CORNER 16.0 // corners also take a stretch of the sides
+// A fingertip covers far more than a cursor's hotspot (docs/touch.md §5.5).
+#define TOUCH_BORDER_BAND 16.0
+#define TOUCH_BORDER_CORNER 24.0
 #define DOUBLE_CLICK_MS 400
 
 struct vela_interaction *vela_interaction_create(void)
@@ -72,8 +77,11 @@ static const char *resize_cursor(uint32_t edges)
 
 // The windows of `tree` from the topmost: true at the first one covering the
 // point or with its border there (*found: that window, NULL if it covers it).
-static bool border_in(struct vela_tree *tree, double lx, double ly, struct vela_view **found, uint32_t *edges)
+static bool border_in(
+    struct vela_tree *tree, double lx, double ly, bool touch, struct vela_view **found, uint32_t *edges)
 {
+    const double band = touch ? TOUCH_BORDER_BAND : BORDER_BAND;
+    const double corner = touch ? TOUCH_BORDER_CORNER : BORDER_CORNER;
     struct vela_node *child;
     wl_list_for_each_reverse (child, &tree->children, link) {
         struct vela_view *view = view_of(child->data);
@@ -87,8 +95,8 @@ static bool border_in(struct vela_tree *tree, double lx, double ly, struct vela_
             *found = NULL; // the window covers the point
             return true;
         }
-        if (!resizable || lx < f.x - BORDER_BAND || lx >= f.x + f.width + BORDER_BAND || ly < f.y - BORDER_BAND
-            || ly >= f.y + f.height + BORDER_BAND) {
+        if (!resizable || lx < f.x - band || lx >= f.x + f.width + band || ly < f.y - band
+            || ly >= f.y + f.height + band) {
             continue;
         }
         bool left = lx < f.x;
@@ -96,12 +104,12 @@ static bool border_in(struct vela_tree *tree, double lx, double ly, struct vela_
         bool top = ly < f.y + (inside ? BORDER_INNER : 0.0);
         bool bottom = ly >= f.y + f.height;
         if (top || bottom) {
-            left = left || lx < f.x + BORDER_CORNER;
-            right = right || (!left && lx >= f.x + f.width - BORDER_CORNER);
+            left = left || lx < f.x + corner;
+            right = right || (!left && lx >= f.x + f.width - corner);
         }
         if (left || right) {
-            top = top || ly < f.y + BORDER_CORNER;
-            bottom = bottom || (!top && ly >= f.y + f.height - BORDER_CORNER);
+            top = top || ly < f.y + corner;
+            bottom = bottom || (!top && ly >= f.y + f.height - corner);
         }
         *edges = (top ? WLR_EDGE_TOP : 0) | (bottom ? WLR_EDGE_BOTTOM : 0) | (left ? WLR_EDGE_LEFT : 0)
             | (right ? WLR_EDGE_RIGHT : 0);
@@ -111,17 +119,18 @@ static bool border_in(struct vela_tree *tree, double lx, double ly, struct vela_
     return false;
 }
 
-// The invisible borders to resize windows with Vela's bar, like Windows 11:
-// the window and the edges (WLR_EDGE_*) under the point, or NULL.
+// The invisible borders to resize windows with Vela's bar: the window and
+// the edges (WLR_EDGE_*) under the point, or NULL. Wider for a finger.
 static struct vela_view *resize_border_at(struct vela_server *server, double lx, double ly, uint32_t *edges)
 {
     *edges = 0;
+    const bool touch = server->interaction->touch;
     // From the topmost window: the first covering the point wins. A game in
     // front has its own layer, above the windows: the borders of the ones
     // it covers are not there.
     struct vela_view *view = NULL;
-    if (!border_in(server->layers.fullscreen, lx, ly, &view, edges)) {
-        border_in(server->layers.windows, lx, ly, &view, edges);
+    if (!border_in(server->layers.fullscreen, lx, ly, touch, &view, edges)) {
+        border_in(server->layers.windows, lx, ly, touch, &view, edges);
     }
     if (!view) {
         return NULL;
@@ -219,6 +228,13 @@ void vela_interact_motion(struct vela_server *server, uint32_t time_msec)
             memset(&interaction->last_title_click, 0, sizeof(interaction->last_title_click));
         }
         vela_interact_begin(server, dragged, VELA_CURSOR_MOVE, 0, true);
+        if (interaction->touch && server->cursor_mode == VELA_CURSOR_MOVE) {
+            // A finger crosses its wider tolerance in one step (docs/touch.md
+            // §5.3): held from the point first touched, the window stays under
+            // it instead of trailing by that step for the whole drag.
+            interaction->grab_x -= cursor->x - interaction->pending_title_drag.x;
+            interaction->grab_y -= cursor->y - interaction->pending_title_drag.y;
+        }
     }
     struct vela_view *grabbed = server->grabbed;
     if (server->cursor_mode == VELA_CURSOR_MOVE && grabbed) {
@@ -366,6 +382,28 @@ void vela_interact_rebase(struct vela_server *server)
     }
 }
 
+// The second click of a double click on the same part of `view`, or, for a
+// finger, the second tap: its own time, and a distance (docs/touch.md §5.5).
+static bool second_click(
+    struct vela_interaction *interaction, struct vela_view *view, uint32_t time_msec, double x, double y, bool icon)
+{
+    const struct vela_view *last = icon ? interaction->last_icon_click.view : interaction->last_title_click.view;
+    uint32_t last_time = icon ? interaction->last_icon_click.time_msec : interaction->last_title_click.time_msec;
+    double last_x = icon ? interaction->last_icon_click.x : interaction->last_title_click.x;
+    double last_y = icon ? interaction->last_icon_click.y : interaction->last_title_click.y;
+    if (last != view) {
+        return false;
+    }
+    if (!interaction->touch) {
+        return time_msec - last_time < DOUBLE_CLICK_MS;
+    }
+    struct vela_touch_settings settings;
+    vela_touch_settings_default(&settings);
+    settings.double_tap_ms = interaction->touch_double_tap_ms;
+    settings.tolerance = interaction->touch_tolerance;
+    return vela_touch_double_tap(last_time, last_x, last_y, time_msec, x, y, &settings);
+}
+
 static void decoration_press(struct vela_server *server, struct vela_view *view, uint32_t time_msec)
 {
     struct vela_interaction *interaction = server->interaction;
@@ -384,10 +422,11 @@ static void decoration_press(struct vela_server *server, struct vela_view *view,
     case VELA_DECORATION_ICON: {
         // Like Windows: a click on the icon opens the window menu, a double
         // click closes the window.
-        bool double_click = interaction->last_icon_click.view == view
-            && time_msec - interaction->last_icon_click.time_msec < DOUBLE_CLICK_MS;
+        bool double_click = second_click(interaction, view, time_msec, cursor->x, cursor->y, true);
         interaction->last_icon_click.view = view;
         interaction->last_icon_click.time_msec = time_msec;
+        interaction->last_icon_click.x = cursor->x;
+        interaction->last_icon_click.y = cursor->y;
         if (double_click) {
             memset(&interaction->last_icon_click, 0, sizeof(interaction->last_icon_click));
             vela_view_close(view);
@@ -400,10 +439,11 @@ static void decoration_press(struct vela_server *server, struct vela_view *view,
     }
     case VELA_DECORATION_TITLE: {
         // Double click: maximize or restore, like Windows.
-        bool double_click = interaction->last_title_click.view == view
-            && time_msec - interaction->last_title_click.time_msec < DOUBLE_CLICK_MS;
+        bool double_click = second_click(interaction, view, time_msec, cursor->x, cursor->y, false);
         interaction->last_title_click.view = view;
         interaction->last_title_click.time_msec = time_msec;
+        interaction->last_title_click.x = cursor->x;
+        interaction->last_title_click.y = cursor->y;
         if (double_click) {
             memset(&interaction->last_title_click, 0, sizeof(interaction->last_title_click));
             vela_view_set_maximized(view, !view->maximized, true);
@@ -538,10 +578,17 @@ void vela_interact_button(struct vela_server *server, struct wlr_pointer_button_
             decoration_press(server, view, event->time_msec);
             return;
         }
-        if (event->button == BTN_RIGHT
-            && vela_decoration_part_at(view->decoration, cursor->x, cursor->y) == VELA_DECORATION_TITLE) {
+        enum vela_decoration_part part = vela_decoration_part_at(view->decoration, cursor->x, cursor->y);
+        if (event->button == BTN_RIGHT && (part == VELA_DECORATION_TITLE || part == VELA_DECORATION_ICON)) {
             vela_focus_view(server, view);
             vela_window_menu_show(server, view, cursor->x, cursor->y, false);
+            return;
+        }
+        // Press and hold on Maximize (a right click by touch): the snap
+        // layouts the mouse gets by hovering (docs/touch.md §5.5).
+        if (event->button == BTN_RIGHT && part == VELA_DECORATION_MAXIMIZE && interaction->touch) {
+            vela_focus_view(server, view);
+            vela_snap_show_layouts(server, view, false);
             return;
         }
     }
@@ -757,6 +804,54 @@ void vela_interact_cancel_for_lock(struct vela_server *server)
     server->grabbed = NULL;
     server->input->super_tap = false;
     memset(&server->input->implicit_grab, 0, sizeof(server->input->implicit_grab));
+}
+
+bool vela_interact_touch_owned(struct vela_server *server, double lx, double ly)
+{
+    if (server->locked) {
+        return false; // only the lock's surfaces take input
+    }
+    struct vela_interaction *interaction = server->interaction;
+    bool touch = interaction->touch;
+    interaction->touch = true;
+    uint32_t edges = 0;
+    bool border = resize_border_at(server, lx, ly, &edges) != NULL;
+    interaction->touch = touch;
+    if (border) {
+        return true;
+    }
+    struct vela_hit hit = vela_scene_at(server->scene, lx, ly);
+    struct vela_view *view = hit.surface ? NULL : view_of(hit.owner);
+    return view && view->decoration;
+}
+
+void vela_interact_abandon_press(struct vela_server *server, uint32_t time_msec)
+{
+    struct vela_interaction *interaction = server->interaction;
+    struct wlr_seat *seat = server->seat;
+    // A drag the press started ends first, through its cancellation (as on
+    // the lock): the releases below would reach its grab and drop. The drag
+    // may be destroyed by that call: don't access it afterwards.
+    if (seat->drag && seat->drag->grab_type == WLR_DRAG_GRAB_KEYBOARD_POINTER) {
+        wlr_seat_pointer_end_grab(seat);
+    }
+    // Leave first: the releases below then reach no client, and only the
+    // seat forgets the buttons.
+    wlr_seat_pointer_clear_focus(seat);
+    // A button pressed twice (two devices) needs two releases: bounded, in
+    // case the seat ever kept one.
+    for (int i = 0; i < 64 && seat->pointer_state.button_count > 0; ++i) {
+        wlr_seat_pointer_notify_button(
+            seat, time_msec, seat->pointer_state.buttons[0].button, WL_POINTER_BUTTON_STATE_RELEASED);
+    }
+    memset(&server->input->implicit_grab, 0, sizeof(server->input->implicit_grab));
+    if (server->cursor_mode == VELA_CURSOR_MOVE) {
+        vela_snap_end_zone(server, false);
+    }
+    server->cursor_mode = VELA_CURSOR_PASSTHROUGH;
+    server->grabbed = NULL;
+    interaction->modifier_grab = false;
+    memset(&interaction->pending_title_drag, 0, sizeof(interaction->pending_title_drag));
 }
 
 void vela_interact_forget(struct vela_server *server, struct vela_view *view)

@@ -9,6 +9,7 @@
 #include <errno.h>
 #include <limits.h>
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -425,6 +426,206 @@ bool vela_command_parse_window(const char *arguments, struct vela_window_args *o
     return true;
 }
 
+// ----------------------------------------------- test-touch and test-pen --
+
+#define TEST_INPUT_WORDS 6
+
+// Splits `text` at single spaces into at most TEST_INPUT_WORDS words of at
+// most 31 characters: the number of words, or -1 if it doesn't fit.
+static int test_input_words(const char *text, char words[TEST_INPUT_WORDS][VELA_TEST_INPUT_NAME])
+{
+    int count = 0;
+    while (*text) {
+        const char *end = strchr(text, ' ');
+        size_t length = end ? (size_t)(end - text) : strlen(text);
+        if (length == 0 || length >= VELA_TEST_INPUT_NAME || count == TEST_INPUT_WORDS) {
+            return -1;
+        }
+        memcpy(words[count], text, length);
+        words[count][length] = '\0';
+        ++count;
+        text += length;
+        if (*text == ' ') {
+            ++text;
+            if (!*text) {
+                return -1; // a trailing space
+            }
+        }
+    }
+    return count;
+}
+
+static bool test_input_name(const char *name)
+{
+    if (!*name) {
+        return false;
+    }
+    for (const char *c = name; *c; ++c) {
+        if (!isalnum((unsigned char)*c) && *c != '-' && *c != '_') {
+            return false;
+        }
+    }
+    return true;
+}
+
+bool vela_command_parse_test_output_add(const char *arguments, struct vela_test_output_add *out)
+{
+    *out = (struct vela_test_output_add) { 0 };
+    int consumed = 0;
+    if (!arguments || sscanf(arguments, "add %dx%d%n", &out->width, &out->height, &consumed) != 2 || out->width <= 0
+        || out->height <= 0) {
+        return false;
+    }
+    // From where the size ends, not from the first space: "add  1280x720"
+    // has one before it.
+    const char *rest = arguments + consumed;
+    if (*rest == '@') {
+        char *end = NULL;
+        out->hz = strtod(rest + 1, &end);
+        if (end == rest + 1 || !(out->hz > 0.0) || out->hz > 1000.0) {
+            return false;
+        }
+        rest = end;
+    }
+    if (*rest && !isspace((unsigned char)*rest)) {
+        return false; // "add 1280x720x3", "add 1280x720@60Hz"
+    }
+    char extra[2];
+    int fields = sscanf(rest, " %63s %1s", out->name, extra);
+    return fields <= 1; // EOF (-1), nothing, or a name alone
+}
+
+static bool test_input_number(const char *text, double min, double max, double *out)
+{
+    char *end = NULL;
+    errno = 0;
+    double value = strtod(text, &end);
+    if (end == text || *end || errno == ERANGE || !isfinite(value) || value < min || value > max) {
+        return false;
+    }
+    *out = value;
+    return true;
+}
+
+static bool test_input_point(const char *x, const char *y, struct vela_test_input *out)
+{
+    return test_input_number(x, 0.0, 1.0, &out->x) && test_input_number(y, 0.0, 1.0, &out->y);
+}
+
+static bool test_input_finger(const char *text, struct vela_test_input *out)
+{
+    double id = 0.0;
+    if (!test_input_number(text, 0.0, 63.0, &id) || id != floor(id)) {
+        return false;
+    }
+    out->id = (int)id;
+    return true;
+}
+
+static bool parse_test_touch(char words[TEST_INPUT_WORDS][VELA_TEST_INPUT_NAME], int count, struct vela_test_input *out)
+{
+    const char *verb = words[1];
+    if (strcmp(verb, "remove") == 0 && count == 2) {
+        out->verb = VELA_TEST_INPUT_REMOVE;
+        return true;
+    }
+    if (strcmp(verb, "cancel") == 0 && count == 2) {
+        out->verb = VELA_TEST_INPUT_CANCEL;
+        return true;
+    }
+    if (strcmp(verb, "up") == 0 && count == 3) {
+        out->verb = VELA_TEST_INPUT_UP;
+        return test_input_finger(words[2], out);
+    }
+    if ((strcmp(verb, "down") == 0 || strcmp(verb, "move") == 0) && count == 5) {
+        out->verb = strcmp(verb, "down") == 0 ? VELA_TEST_INPUT_DOWN : VELA_TEST_INPUT_MOVE;
+        return test_input_finger(words[2], out) && test_input_point(words[3], words[4], out);
+    }
+    return false;
+}
+
+static bool parse_test_pen(char words[TEST_INPUT_WORDS][VELA_TEST_INPUT_NAME], int count, struct vela_test_input *out)
+{
+    const char *verb = words[1];
+    static const struct {
+        const char *word;
+        enum vela_test_input_verb verb;
+    } bare[] = {
+        { "remove", VELA_TEST_INPUT_REMOVE },
+        { "out", VELA_TEST_INPUT_OUT },
+        { "down", VELA_TEST_INPUT_TIP },
+        { "up", VELA_TEST_INPUT_UP },
+    };
+    for (size_t i = 0; i < sizeof(bare) / sizeof(bare[0]); ++i) {
+        if (strcmp(verb, bare[i].word) == 0) {
+            out->verb = bare[i].verb;
+            return count == 2;
+        }
+    }
+    if ((strcmp(verb, "in") == 0 || strcmp(verb, "move") == 0) && count == 4) {
+        out->verb = strcmp(verb, "in") == 0 ? VELA_TEST_INPUT_IN : VELA_TEST_INPUT_MOVE;
+        return test_input_point(words[2], words[3], out);
+    }
+    if (strcmp(verb, "button") == 0 && count == 4) {
+        // The barrel buttons, from the tip: BTN_STYLUS, BTN_STYLUS2,
+        // BTN_STYLUS3 (linux/input-event-codes.h).
+        static const uint32_t codes[] = { 0x14b, 0x14c, 0x149 };
+        double number = 0.0;
+        if (!test_input_number(words[2], 1.0, 3.0, &number) || number != floor(number)) {
+            return false;
+        }
+        out->verb = VELA_TEST_INPUT_BUTTON;
+        out->button = codes[(int)number - 1];
+        out->pressed = strcmp(words[3], "pressed") == 0;
+        return out->pressed || strcmp(words[3], "released") == 0;
+    }
+    if (strcmp(verb, "tool") == 0 && count == 3) {
+        out->verb = VELA_TEST_INPUT_TOOL;
+        out->eraser = strcmp(words[2], "eraser") == 0;
+        return out->eraser || strcmp(words[2], "pen") == 0;
+    }
+    if (strcmp(verb, "pressure") == 0 && count == 3) {
+        out->verb = VELA_TEST_INPUT_PRESSURE;
+        return test_input_number(words[2], 0.0, 1.0, &out->value);
+    }
+    if (strcmp(verb, "distance") == 0 && count == 3) {
+        out->verb = VELA_TEST_INPUT_DISTANCE;
+        return test_input_number(words[2], 0.0, 1.0, &out->value);
+    }
+    if (strcmp(verb, "rotation") == 0 && count == 3) {
+        out->verb = VELA_TEST_INPUT_ROTATION;
+        return test_input_number(words[2], 0.0, 360.0, &out->value);
+    }
+    if (strcmp(verb, "tilt") == 0 && count == 4) {
+        out->verb = VELA_TEST_INPUT_TILT;
+        return test_input_number(words[2], -90.0, 90.0, &out->x) && test_input_number(words[3], -90.0, 90.0, &out->y);
+    }
+    return false;
+}
+
+bool vela_command_parse_test_input(const char *arguments, bool pen, struct vela_test_input *out)
+{
+    *out = (struct vela_test_input) { .pen = pen };
+    char words[TEST_INPUT_WORDS][VELA_TEST_INPUT_NAME];
+    int count = arguments ? test_input_words(arguments, words) : -1;
+    if (count < 2) {
+        return false;
+    }
+    if (strcmp(words[0], "add") == 0) {
+        out->verb = VELA_TEST_INPUT_ADD;
+        out->internal = count == 3 && strcmp(words[2], "internal") == 0;
+        snprintf(out->name, sizeof(out->name), "%s", words[1]);
+        // "add" itself is no name: "test-touch add remove" would create a
+        // device named "remove", and commands for "add" would create one.
+        return test_input_name(out->name) && strcmp(out->name, "add") != 0 && (count == 2 || out->internal);
+    }
+    if (!test_input_name(words[0])) {
+        return false;
+    }
+    snprintf(out->name, sizeof(out->name), "%s", words[0]);
+    return pen ? parse_test_pen(words, count, out) : parse_test_touch(words, count, out);
+}
+
 enum vela_command_kind vela_command_parse_line(const char *line, struct vela_command_parsed *out)
 {
     *out = (struct vela_command_parsed) { .kind = VELA_CMD_EMPTY, .valid = false };
@@ -538,6 +739,10 @@ enum vela_command_kind vela_command_parse_line(const char *line, struct vela_com
         out->kind = VELA_CMD_TEST_OUTPUT;
         out->data.text = line + 12;
         out->valid = true;
+    } else if (starts_with(line, "test-touch ") || starts_with(line, "test-pen ")) {
+        const bool pen = starts_with(line, "test-pen ");
+        out->kind = VELA_CMD_TEST_INPUT;
+        out->valid = vela_command_parse_test_input(line + (pen ? 9 : 11), pen, &out->data.test_input);
     } else if (strcmp(line, "test-title-line-box on") == 0 || strcmp(line, "test-title-line-box off") == 0) {
         out->kind = VELA_CMD_TEST_TITLE_LINE_BOX;
         out->data.flag = strcmp(line, "test-title-line-box on") == 0;

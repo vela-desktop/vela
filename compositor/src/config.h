@@ -43,6 +43,12 @@
 //   touchpad-speed=10, touchpad-tap=yes, touchpad-natural-scroll=yes
 //   touchpad-three-fingers=app  gestures: app, desktop, no
 //   touchpad-four-fingers=desktop
+//   touchscreen=yes          touchscreens and pens (docs/touch.md §5.10)
+//   touchscreen-output=      connector for those not built in, with 2+ outputs
+//   touch-hold=yes           press and hold = right click (emulated apps)
+//   touch-hold-time=500      300-2000 ms
+//   touch-double-tap-time=500  200-1500 ms
+//   touch-tolerance=8        4-32 logical px a tap or hold may move
 //   language=                it, en, or empty (like the system)
 //   polkit-agent=yes         start Vela's polkit agent (docs/polkit-agent.md)
 //   brightness=yes           drive the monitors' brightness (docs/brightness.md)

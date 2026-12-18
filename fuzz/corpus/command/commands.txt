@@ -35,5 +35,16 @@ reload-config
 test-output add 1920 1080
 test-power off
 test-title-line-box on
+test-output add 1920x1080 eDP-1
+test-touch add screen internal
+test-touch screen down 0 0.5 0.25
+test-touch screen move 0 0.75 0.25
+test-touch screen up 0
+test-touch screen cancel
+test-pen add pen
+test-pen pen in 0.5 0.5
+test-pen pen button 2 pressed
+test-pen pen tool eraser
+test-pen pen tilt -45 30
 lock
 logout
