@@ -250,6 +250,15 @@ buttons.
   held, moves the highlight; releasing Super activates it**, like Alt+Tab.
   Esc closes them. With `clickActive=next`: the next window.
 
+On a quick release and re-press, the next shortcut can reach the shell
+socket before Wayland reports the chosen window as active. The button
+remembers that choice until activation or removal, so cycling continues
+from the right window without delaying the shortcut. Qt can also deliver
+the previous chooser's focus loss after the new one opens. Only dismiss
+on a focus loss after this opening received focus. If Qt combines the
+keyboard enter and leave, the app losing and regaining focus also closes
+the chooser.
+
 ### 7.4 Numbers on the buttons
 
 While Super is held for 500 ms with no other key, the first ten buttons
@@ -559,10 +568,11 @@ real-session checks at the end use the listed apps and physical displays.
 - **Settings** (`preferences_test`, `tst_*`): each key read and written,
   unknown values, the disabled states.
 - **Functional, headless** (`functional-shell-taskbar`): Super+N on a pinned app,
-  a running one and one with several windows; Super+Shift+N; a drag from
-  Files over a button to the window; an app dragged from Start to the bar;
-  the reserved space and a maximized window with the bar on each edge. An
-  X11 client asking for attention is in `functional-x11-native`.
+  a running one and one with several windows, including immediate reopens
+  and focus returning to the app as the chooser opens. Also Super+Shift+N,
+  a drag from Files over a button to the window, an app dragged from Start
+  to the bar, the reserved space and a maximized window with the bar on
+  each edge. An X11 client asking for attention is in `functional-x11-native`.
 - **By hand, in a real session**: Telegram, Discord, Thunderbird, Steam and
   Firefox badges (§10.1); a chat app asking for attention over a
   fullscreen game; two displays.

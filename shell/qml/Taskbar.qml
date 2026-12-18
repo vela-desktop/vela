@@ -258,7 +258,7 @@ Window {
 
     function openPreviews(task, latched, cycling, spring) {
         Menus.preview = { button: task, center: root.centerOnScreen(task), screen: root.screenName, latched: latched,
-                          cycling: !!cycling, startingWindow: cycling ? task.activeWindowId : "", spring: !!spring }
+                          cycling: !!cycling, startingWindow: cycling ? task.cycleWindow : "", spring: !!spring }
     }
 
     function activateButton(task) {
@@ -296,7 +296,7 @@ Window {
                 root.openAbove(root.jumpList(task), task, true, { keyboard: true, minWidth: 256, rebuild: () => root.jumpList(task) })
             } else if (Menus.preview && Menus.preview.cycling && Menus.preview.button === task) {
                 Menus.advancePreview()
-            } else if (task.windowActive && task.windowCount > 1 && !task.attention &&
+            } else if ((task.windowActive || task.pendingCycleWindow !== "") && task.windowCount > 1 && !task.attention &&
                        Config.taskbarClickActive !== "next") {
                 root.openPreviews(task, true, true)
             } else {
@@ -739,6 +739,16 @@ Window {
                         required property var windowIds
                         required property bool attention
                         required property string activeWindowId
+                        // The next Super+N can arrive over the command socket
+                        // before Wayland reports the window just chosen.
+                        property string pendingCycleWindow: ""
+                        readonly property string cycleWindow: pendingCycleWindow || activeWindowId
+                        onActiveWindowIdChanged: {
+                            if (activeWindowId === pendingCycleWindow) pendingCycleWindow = ""
+                        }
+                        onWindowIdsChanged: {
+                            if (pendingCycleWindow && !windowIds.includes(pendingCycleWindow)) pendingCycleWindow = ""
+                        }
                         required property bool pinned
                         required property bool hasWindows
                         dropHighlighted: appDrop.containsDrag && appDrop.hoveredButton === task && !appDrop.pinning

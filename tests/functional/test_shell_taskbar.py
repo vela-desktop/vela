@@ -111,6 +111,37 @@ class TaskbarShortcuts(test_shell.RealShell):
             self.vela.wait_for(lambda s: s["focused"] == first and not self.mapped(s, "vela-taskbar-preview"),
                                what="the next taskbar result")
 
+    def test_taskbar_number_reopens_immediately_after_super_release(self):
+        first = self.vela.open_window(app_id="taskbar-reopen")
+        second = self.vela.open_window(app_id="taskbar-reopen")
+        preview = "vela-taskbar-preview"
+        with self.input_session() as send:
+            send("keydown", "super", "key", "1")
+            self.vela.wait_for(lambda s: s["focusedLayer"] == preview, what="the initial chooser")
+            for chosen in (first, second, first):
+                # No round trip between choosing a window and reopening.
+                # The stacking order distinguishes the new chooser from
+                # the previous one, which can still be mapped.
+                send("keyup", "super", "keydown", "super", "key", "1")
+                self.vela.wait_for(lambda s: s["focusedLayer"] == preview and s.windows[0]["id"] == chosen,
+                                   what=f"the chooser reopened over {chosen}")
+            send("keyup", "super")
+            self.vela.wait_for(lambda s: s["focused"] == second and not self.mapped(s, preview),
+                               what="the last choice activated and the chooser closed")
+
+    def test_taskbar_chooser_closes_when_the_app_immediately_regains_focus(self):
+        self.vela.open_window(app_id="taskbar-refocus")
+        second = self.vela.open_window(app_id="taskbar-refocus")
+        preview = "vela-taskbar-preview"
+        with self.input_session() as send:
+            send("keydown", "super", "key", "1")
+            self.vela.wait_for(lambda s: s["focusedLayer"] == preview, interval=0.001,
+                               what="the chooser took keyboard focus")
+            self.vela.command(f"window {second} activate")
+            self.vela.wait_for(lambda s: s["focused"] == second and not self.mapped(s, preview),
+                               what="the chooser closed on a real focus loss")
+            send("keyup", "super")
+
     def test_taskbar_cycling_keeps_the_chosen_window_when_another_closes(self):
         first = self.vela.open_window(app_id="taskbar-cycle-close")
         second = self.vela.open_window(app_id="taskbar-cycle-close")
