@@ -5,7 +5,7 @@
     <name>Alphabet</name>
     <message>
         <source>Alphabet</source>
-        <translation type="unfinished"></translation>
+        <translation>Alfabeto</translation>
     </message>
 </context>
 <context>
@@ -19,140 +19,140 @@
     <name>AppRow</name>
     <message>
         <source>%1, new</source>
-        <translation type="unfinished"></translation>
+        <translation>%1, nuevo</translation>
     </message>
     <message>
         <source>New</source>
-        <translation type="unfinished"></translation>
+        <translation>Nuevo</translation>
     </message>
 </context>
 <context>
     <name>BatteryNotices</name>
     <message>
         <source>Mouse</source>
-        <translation type="unfinished"></translation>
+        <translation>Ratón</translation>
     </message>
     <message>
         <source>Keyboard</source>
-        <translation type="unfinished"></translation>
+        <translation>Teclado</translation>
     </message>
     <message>
         <source>Phone</source>
-        <translation type="unfinished"></translation>
+        <translation>Teléfono</translation>
     </message>
     <message>
         <source>Tablet</source>
-        <translation type="unfinished"></translation>
+        <translation>Tableta</translation>
     </message>
     <message>
         <source>Game controller</source>
-        <translation type="unfinished"></translation>
+        <translation>Mando de videojuegos</translation>
     </message>
     <message>
         <source>Pen</source>
-        <translation type="unfinished"></translation>
+        <translation>Lápiz</translation>
     </message>
     <message>
         <source>Touchpad</source>
-        <translation type="unfinished"></translation>
+        <translation>Panel táctil</translation>
     </message>
     <message>
         <source>Headset</source>
-        <translation type="unfinished"></translation>
+        <translation>Auriculares con micrófono</translation>
     </message>
     <message>
         <source>Speakers</source>
-        <translation type="unfinished"></translation>
+        <translation>Altavoces</translation>
     </message>
     <message>
         <source>Headphones</source>
-        <translation type="unfinished"></translation>
+        <translation>Auriculares</translation>
     </message>
     <message>
         <source>Remote control</source>
-        <translation type="unfinished"></translation>
+        <translation>Mando a distancia</translation>
     </message>
     <message>
         <source>Wireless device</source>
-        <translation type="unfinished"></translation>
+        <translation>Dispositivo inalámbrico</translation>
     </message>
     <message>
         <source>Power</source>
-        <translation type="unfinished"></translation>
+        <translation>Energía</translation>
     </message>
     <message>
         <source>Battery critically low</source>
-        <translation type="unfinished"></translation>
+        <translation>Nivel de batería crítico</translation>
     </message>
     <message>
         <source>Battery low</source>
-        <translation type="unfinished"></translation>
+        <translation>Batería baja</translation>
     </message>
     <message>
         <source>%1% remaining. Plug in your PC now.</source>
-        <translation type="unfinished"></translation>
+        <translation>Queda un %1% de batería. Conecta tu PC al cargador ahora.</translation>
     </message>
     <message>
         <source>%1% remaining. Plug in your PC.</source>
-        <translation type="unfinished"></translation>
+        <translation>Queda un %1% de batería. Conecta tu PC al cargador.</translation>
     </message>
     <message>
         <source>Plug in your PC now.</source>
-        <translation type="unfinished"></translation>
+        <translation>Conecta tu PC al cargador ahora.</translation>
     </message>
     <message>
         <source>Plug in your PC.</source>
-        <translation type="unfinished"></translation>
+        <translation>Conecta tu PC al cargador.</translation>
     </message>
     <message>
         <source>Devices</source>
-        <translation type="unfinished"></translation>
+        <translation>Dispositivos</translation>
     </message>
     <message>
         <source>%1 battery is critical</source>
-        <translation type="unfinished"></translation>
+        <translation>La batería está al %1, nivel crítico</translation>
     </message>
     <message>
         <source>%1 battery is low</source>
-        <translation type="unfinished"></translation>
+        <translation>La batería está al %1, nivel bajo</translation>
     </message>
     <message>
         <source>%1% remaining. Recharge the device now.</source>
-        <translation type="unfinished"></translation>
+        <translation>Queda un %1% de batería. Recarga el dispositivo ahora.</translation>
     </message>
     <message>
         <source>%1% remaining. Recharge the device soon.</source>
-        <translation type="unfinished"></translation>
+        <translation>Queda un %1% de batería. Recarga el dispositivo pronto.</translation>
     </message>
     <message>
         <source>Recharge the device now.</source>
-        <translation type="unfinished"></translation>
+        <translation>Recarga el dispositivo ahora.</translation>
     </message>
     <message>
         <source>Recharge the device soon.</source>
-        <translation type="unfinished"></translation>
+        <translation>Recarga el dispositivo pronto.</translation>
     </message>
 </context>
 <context>
     <name>BluetoothDevices</name>
     <message>
         <source>Cancel</source>
-        <translation type="unfinished"></translation>
+        <translation>Cancelar</translation>
     </message>
     <message>
         <source>Disconnect</source>
-        <translation type="unfinished"></translation>
+        <translation>Desconectar</translation>
     </message>
     <message>
         <source>Connect</source>
-        <translation type="unfinished"></translation>
+        <translation>Conectar</translation>
     </message>
 </context>
 <context>
     <name>BluetoothDialog</name>
     <message>
         <source>Bluetooth</source>
-        <translation type="unfinished"></translation>
+        <translation>Bluetooth</translation>
     </message>
 </context>
 <context>
@@ -163,7 +163,7 @@
     </message>
     <message>
         <source>Check that %1 shows %2.</source>
-        <translation type="unfinished"></translation>
+        <translation>Compruebe que %1 muestra %2.</translation>
     </message>
     <message>
         <source>Pair</source>
@@ -171,7 +171,7 @@
     </message>
     <message>
         <source>Deny</source>
-        <translation type="unfinished"></translation>
+        <translation>Denegar</translation>
     </message>
     <message>
         <source>%1 wants to pair with this PC.</source>
@@ -179,47 +179,47 @@
     </message>
     <message>
         <source>Allow %1 to use %2?</source>
-        <translation type="unfinished"></translation>
+        <translation>¿Deseas permitir que %1 use %2?</translation>
     </message>
     <message>
         <source>Allow</source>
-        <translation type="unfinished"></translation>
+        <translation>Permitir</translation>
     </message>
     <message>
         <source>Type the 6-digit code shown on %1.</source>
-        <translation type="unfinished"></translation>
+        <translation>Escribe el código de 6 dígitos que se muestra en %1.</translation>
     </message>
     <message>
         <source>Type the PIN for %1.</source>
-        <translation type="unfinished"></translation>
+        <translation>Escribe el PIN de %1.</translation>
     </message>
     <message>
         <source>Enter code</source>
-        <translation type="unfinished"></translation>
+        <translation>Introduce el código</translation>
     </message>
     <message>
         <source>Type %1 on %2, then press Enter on it.</source>
-        <translation type="unfinished"></translation>
+        <translation>Escribe %1 en %2 y, a continuación, pulsa Intro en él.</translation>
     </message>
     <message>
         <source>Cancel</source>
-        <translation type="unfinished"></translation>
+        <translation>Cancelar</translation>
     </message>
     <message>
         <source>Bluetooth</source>
-        <translation type="unfinished"></translation>
+        <translation>Bluetooth</translation>
     </message>
     <message>
         <source>Your PC is still visible to nearby devices</source>
-        <translation type="unfinished"></translation>
+        <translation>Tu ordenador sigue siendo visible para los dispositivos cercanos</translation>
     </message>
     <message>
         <source>Another app is searching for devices.</source>
-        <translation type="unfinished"></translation>
+        <translation>Otra aplicación está buscando dispositivos.</translation>
     </message>
     <message>
         <source>Stop being visible</source>
-        <translation type="unfinished"></translation>
+        <translation>Dejar de ser visible</translation>
     </message>
 </context>
 <context>
@@ -289,192 +289,192 @@
     <name>Calculator</name>
     <message>
         <source>in|to</source>
-        <translation type="unfinished"></translation>
+        <translation>en|a</translation>
     </message>
 </context>
 <context>
     <name>CapsLockOsd</name>
     <message>
         <source>Caps Lock on</source>
-        <translation type="unfinished"></translation>
+        <translation>Bloq Mayús activado</translation>
     </message>
     <message>
         <source>Caps Lock off</source>
-        <translation type="unfinished"></translation>
+        <translation>Bloq Mayús desactivado</translation>
     </message>
 </context>
 <context>
     <name>ClipboardList</name>
     <message>
         <source>See more</source>
-        <translation type="unfinished"></translation>
+        <translation>Ver más</translation>
     </message>
 </context>
 <context>
     <name>ClipboardPanel</name>
     <message>
         <source>Clipboard</source>
-        <translation type="unfinished"></translation>
+        <translation>Portapapeles</translation>
     </message>
     <message>
         <source>Clear all</source>
-        <translation type="unfinished"></translation>
+        <translation>Borrar todo</translation>
     </message>
     <message>
         <source>Clipboard history</source>
-        <translation type="unfinished"></translation>
+        <translation>Historial del portapapeles</translation>
     </message>
     <message>
         <source>You can&apos;t see your clipboard history. Turn it on to find what you copy here and paste it again.</source>
-        <translation type="unfinished"></translation>
+        <translation>No puedes ver tu historial del portapapeles. Actívalo para encontrar lo que copias aquí y volver a pegarlo.</translation>
     </message>
     <message>
         <source>Turn on</source>
-        <translation type="unfinished"></translation>
+        <translation>Activar</translation>
     </message>
     <message>
         <source>There&apos;s nothing here. When you copy something, you&apos;ll find it here to paste it again.</source>
-        <translation type="unfinished"></translation>
+        <translation>Aquí no hay nada. Cuando copies algo, lo encontrarás aquí para volver a pegarlo.</translation>
     </message>
     <message>
         <source>&amp;Unpin</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Desanclar</translation>
     </message>
     <message>
         <source>&amp;Pin</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Anclar</translation>
     </message>
     <message>
         <source>&amp;Delete</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Eliminar</translation>
     </message>
     <message>
         <source>Del</source>
-        <translation type="unfinished"></translation>
+        <translation>Supr</translation>
     </message>
 </context>
 <context>
     <name>ConfirmDialog</name>
     <message>
         <source>Yes</source>
-        <translation type="unfinished"></translation>
+        <translation>Sí</translation>
     </message>
     <message>
         <source>No</source>
-        <translation type="unfinished"></translation>
+        <translation>No</translation>
     </message>
 </context>
 <context>
     <name>CrashNotices</name>
     <message>
         <source>The display server stopped and was restarted. Apps that couldn&apos;t reconnect were closed.</source>
-        <translation type="unfinished"></translation>
+        <translation>El servidor de visualización se detuvo y se reinició. Las aplicaciones que no pudieron reconectarse se cerraron.</translation>
     </message>
     <message>
         <source>The taskbar and desktop stopped and were restarted.</source>
-        <translation type="unfinished"></translation>
+        <translation>La barra de tareas y el escritorio se detuvieron y se reiniciaron.</translation>
     </message>
     <message numerus="yes">
         <source>It happened %n times.</source>
-        <translation type="unfinished">
-            <numerusform></numerusform>
-            <numerusform></numerusform>
+        <translation>
+            <numerusform>Ocurrió %n vez.</numerusform>
+            <numerusform>Ocurrió %n veces.</numerusform>
         </translation>
     </message>
     <message>
         <source>You can help improve Vela by creating a diagnostic report.</source>
-        <translation type="unfinished"></translation>
+        <translation>Puedes ayudar a mejorar Vela creando un informe de diagnóstico.</translation>
     </message>
     <message>
         <source>Create report</source>
-        <translation type="unfinished"></translation>
+        <translation>Crear informe</translation>
     </message>
     <message>
         <source>You can help improve Vela by reporting it at github.com/vela-desktop/vela/issues.</source>
-        <translation type="unfinished"></translation>
+        <translation>Puedes ayudar a mejorar Vela informando del problema en github.com/vela-desktop/vela/issues.</translation>
     </message>
     <message>
         <source>Vela recovered from an error</source>
-        <translation type="unfinished"></translation>
+        <translation>Vela se recuperó de un error</translation>
     </message>
     <message>
         <source>Couldn&apos;t open Vela Report</source>
-        <translation type="unfinished"></translation>
+        <translation>No se pudo abrir Vela Report</translation>
     </message>
     <message>
         <source>Run vela-report in a terminal to create the report.</source>
-        <translation type="unfinished"></translation>
+        <translation>Ejecuta vela-report en una terminal para crear el informe.</translation>
     </message>
 </context>
 <context>
     <name>Desktop</name>
     <message>
         <source>Couldn&apos;t start “%1”.</source>
-        <translation type="unfinished"></translation>
+        <translation>No se pudo iniciar «%1».</translation>
     </message>
     <message>
         <source>“%1” is a program, but it can&apos;t be run. In Properties, turn on “Allow executing as a program”.</source>
-        <translation type="unfinished"></translation>
+        <translation>“%1” es un programa, pero no se puede ejecutar. En Propiedades, activa «Permitir ejecutar como programa».</translation>
     </message>
     <message>
         <source>Check the executable format and required libraries.</source>
-        <translation type="unfinished"></translation>
+        <translation>Comprueba el formato del ejecutable y las librerías necesarias.</translation>
     </message>
     <message>
         <source>Could not launch Vela Files to transfer the selected items.</source>
-        <translation type="unfinished"></translation>
+        <translation>No se pudo iniciar Vela Files para transferir los elementos seleccionados.</translation>
     </message>
     <message>
         <source>Couldn&apos;t create the shortcut.</source>
-        <translation type="unfinished"></translation>
+        <translation>No se pudo crear el acceso directo.</translation>
     </message>
     <message>
         <source>Vela Files did not confirm that the transfer window opened.</source>
-        <translation type="unfinished"></translation>
+        <translation>Vela Files no confirmó que se hubiera abierto la ventana de transferencia.</translation>
     </message>
     <message>
         <source>Recycle Bin</source>
-        <translation type="unfinished"></translation>
+        <translation>Papelera de reciclaje</translation>
     </message>
     <message>
         <source>Rename</source>
-        <translation type="unfinished"></translation>
+        <translation>Cambiar nombre</translation>
     </message>
     <message>
         <source>Delete</source>
-        <translation type="unfinished"></translation>
+        <translation>Eliminar</translation>
     </message>
     <message>
         <source>New folder</source>
-        <translation type="unfinished"></translation>
+        <translation>Nueva carpeta</translation>
     </message>
     <message>
         <source>New</source>
-        <translation type="unfinished"></translation>
+        <translation>Nuevo</translation>
     </message>
     <message>
         <source>New Text Document.txt</source>
-        <translation type="unfinished"></translation>
+        <translation>Nuevo documento de texto.txt</translation>
     </message>
     <message>
         <source>Compress</source>
-        <translation type="unfinished"></translation>
+        <translation>Comprimir</translation>
     </message>
     <message>
         <source> - Shortcut.</source>
-        <translation type="unfinished"></translation>
+        <translation> - Acceso directo.</translation>
     </message>
     <message>
         <source> - Shortcut</source>
-        <translation type="unfinished"></translation>
+        <translation> - Acceso directo</translation>
     </message>
     <message>
         <source>Can&apos;t find the file &quot;%1&quot;.</source>
-        <translation type="unfinished"></translation>
+        <translation>No se puede encontrar el archivo &quot;%1&quot;.</translation>
     </message>
     <message>
         <source>Couldn&apos;t create the shortcut here.</source>
-        <translation type="unfinished"></translation>
+        <translation>No se pudo crear el acceso directo aquí.</translation>
     </message>
 </context>
 <context>
@@ -520,15 +520,15 @@
     <name>FileDialogs</name>
     <message>
         <source>Share</source>
-        <translation type="unfinished"></translation>
+        <translation>Compartir</translation>
     </message>
     <message>
         <source> items</source>
-        <translation type="unfinished"></translation>
+        <translation> elementos</translation>
     </message>
     <message>
         <source>Nearby sharing</source>
-        <translation type="unfinished"></translation>
+        <translation>Compartir con dispositivos cercanos</translation>
     </message>
     <message>
         <source>To send files to your phone or another computer, install KDE Connect and pair them.</source>
@@ -536,7 +536,7 @@
     </message>
     <message>
         <source>Looking for devices...</source>
-        <translation type="unfinished"></translation>
+        <translation>Buscando dispositivos...</translation>
     </message>
     <message>
         <source>No devices nearby. Pair your phone or computer with KDE Connect.</source>
@@ -544,138 +544,138 @@
     </message>
     <message>
         <source>Share using</source>
-        <translation type="unfinished"></translation>
+        <translation>Compartir mediante</translation>
     </message>
     <message>
         <source>Email</source>
-        <translation type="unfinished"></translation>
+        <translation>Correo electrónico</translation>
     </message>
     <message>
         <source>No apps to share with.</source>
-        <translation type="unfinished"></translation>
+        <translation>No hay aplicaciones con las que compartir.</translation>
     </message>
     <message>
         <source>Select an app to open this file</source>
-        <translation type="unfinished"></translation>
+        <translation>Selecciona una aplicación para abrir este archivo</translation>
     </message>
     <message>
         <source>Suggested apps</source>
-        <translation type="unfinished"></translation>
+        <translation>Aplicaciones sugeridas</translation>
     </message>
     <message>
         <source>Other apps</source>
-        <translation type="unfinished"></translation>
+        <translation>Otras aplicaciones</translation>
     </message>
     <message>
         <source>Always</source>
-        <translation type="unfinished"></translation>
+        <translation>Siempre</translation>
     </message>
     <message>
         <source>Just once</source>
-        <translation type="unfinished"></translation>
+        <translation>Sólo una vez</translation>
     </message>
     <message>
         <source>What item would you like to create a shortcut for?</source>
-        <translation type="unfinished"></translation>
+        <translation>¿Para qué elemento te gustaría crear un acceso directo?</translation>
     </message>
     <message>
         <source>What would you like to name the shortcut?</source>
-        <translation type="unfinished"></translation>
+        <translation>¿Cómo te gustaría llamar al atajo?</translation>
     </message>
     <message>
         <source>You can create shortcuts to files, folders and programs, on this computer or on a network, and to Internet addresses.</source>
-        <translation type="unfinished"></translation>
+        <translation>Puedes crear accesos directos a archivos, carpetas y programas, en este equipo o en una red, y a direcciones de Internet.</translation>
     </message>
     <message>
         <source>Type the location of the item:</source>
-        <translation type="unfinished"></translation>
+        <translation>Escribe la ubicación del elemento:</translation>
     </message>
     <message>
         <source>Type a name for this shortcut:</source>
-        <translation type="unfinished"></translation>
+        <translation>Escribe un nombre para este acceso directo:</translation>
     </message>
     <message>
         <source>Next</source>
-        <translation type="unfinished"></translation>
+        <translation>Siguiente</translation>
     </message>
     <message>
         <source>Finish</source>
-        <translation type="unfinished"></translation>
+        <translation>Terminar</translation>
     </message>
     <message>
         <source>Cancel</source>
-        <translation type="unfinished"></translation>
+        <translation>Cancelar</translation>
     </message>
     <message>
         <source>Back</source>
-        <translation type="unfinished"></translation>
+        <translation>Volver</translation>
     </message>
 </context>
 <context>
     <name>Menus</name>
     <message>
         <source>&amp;Undo</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Deshacer</translation>
     </message>
     <message>
         <source>Cu&amp;t</source>
-        <translation type="unfinished"></translation>
+        <translation>Recor&amp;tar</translation>
     </message>
     <message>
         <source>&amp;Copy</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Copiar</translation>
     </message>
     <message>
         <source>&amp;Paste</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Pegar</translation>
     </message>
     <message>
         <source>&amp;Delete</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Eliminar</translation>
     </message>
     <message>
         <source>Del</source>
-        <translation type="unfinished"></translation>
+        <translation>Supr</translation>
     </message>
     <message>
         <source>Select &amp;all</source>
-        <translation type="unfinished"></translation>
+        <translation>Seleccionar &amp;todo</translation>
     </message>
     <message>
         <source>&amp;Restore</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Restaurar</translation>
     </message>
     <message>
         <source>&amp;Move</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Mover</translation>
     </message>
     <message>
         <source>&amp;Size</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Tamaño</translation>
     </message>
     <message>
         <source>Mi&amp;nimize</source>
-        <translation type="unfinished"></translation>
+        <translation>Mi&amp;nimizar</translation>
     </message>
     <message>
         <source>Ma&amp;ximize</source>
-        <translation type="unfinished"></translation>
+        <translation>Ma&amp;ximizar</translation>
     </message>
     <message>
         <source>&amp;New desktop</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Nuevo escritorio</translation>
     </message>
     <message>
         <source>Move to &amp;desktop</source>
-        <translation type="unfinished"></translation>
+        <translation>Mover al &amp;escritorio</translation>
     </message>
     <message>
         <source>Show on &amp;all desktops</source>
-        <translation type="unfinished"></translation>
+        <translation>Mostrar en &amp;todos los escritorios</translation>
     </message>
     <message>
         <source>&amp;Close</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Cerrar</translation>
     </message>
 </context>
 <context>
@@ -701,353 +701,353 @@
     <name>NotificationCenter</name>
     <message>
         <source>Notifications</source>
-        <translation type="unfinished"></translation>
+        <translation>Notificaciones</translation>
     </message>
     <message>
         <source>Silenced while your screen is shared</source>
-        <translation type="unfinished"></translation>
+        <translation>Silenciadas mientras se comparte tu pantalla</translation>
     </message>
     <message>
         <source>Do not disturb</source>
-        <translation type="unfinished"></translation>
+        <translation>No molestar</translation>
     </message>
     <message>
         <source>Clear all</source>
-        <translation type="unfinished"></translation>
+        <translation>Limpiar todo</translation>
     </message>
 </context>
 <context>
     <name>NotificationList</name>
     <message>
         <source>No new notifications</source>
-        <translation type="unfinished"></translation>
+        <translation>No hay notificaciones nuevas</translation>
     </message>
 </context>
 <context>
     <name>NotificationToast</name>
     <message>
         <source>Close</source>
-        <translation type="unfinished"></translation>
+        <translation>Cerrar</translation>
     </message>
 </context>
 <context>
     <name>Properties</name>
     <message>
         <source>%1 (%2 bytes)</source>
-        <translation type="unfinished"></translation>
+        <translation>%1 (%2 bytes)</translation>
     </message>
     <message>
         <source>File folder</source>
-        <translation type="unfinished"></translation>
+        <translation>Carpeta de archivos</translation>
     </message>
     <message>
         <source>Multiple types</source>
-        <translation type="unfinished"></translation>
+        <translation>Múltiples tipos</translation>
     </message>
     <message>
         <source>%1 items</source>
-        <translation type="unfinished"></translation>
+        <translation>%1 elementos</translation>
     </message>
 </context>
 <context>
     <name>PropertiesDialog</name>
     <message>
         <source>Calculating…</source>
-        <translation type="unfinished"></translation>
+        <translation>Calculando…</translation>
     </message>
     <message>
         <source> file, </source>
-        <translation type="unfinished"></translation>
+        <translation> archivo, </translation>
     </message>
     <message>
         <source> files, </source>
-        <translation type="unfinished"></translation>
+        <translation> archivos, </translation>
     </message>
     <message>
         <source> folder</source>
-        <translation type="unfinished"></translation>
+        <translation> carpeta</translation>
     </message>
     <message>
         <source> folders</source>
-        <translation type="unfinished"></translation>
+        <translation> carpetas</translation>
     </message>
     <message>
         <source>Properties - </source>
-        <translation type="unfinished"></translation>
+        <translation>Propiedades - </translation>
     </message>
     <message>
         <source>General</source>
-        <translation type="unfinished"></translation>
+        <translation>General</translation>
     </message>
     <message>
         <source>Permissions</source>
-        <translation type="unfinished"></translation>
+        <translation>Permisos</translation>
     </message>
     <message>
         <source>Details</source>
-        <translation type="unfinished"></translation>
+        <translation>Detalles</translation>
     </message>
     <message>
         <source>Type:</source>
-        <translation type="unfinished"></translation>
+        <translation>Tipo:</translation>
     </message>
     <message>
         <source>Opens with:</source>
-        <translation type="unfinished"></translation>
+        <translation>Se abre con:</translation>
     </message>
     <message>
         <source>Change…</source>
-        <translation type="unfinished"></translation>
+        <translation>Cambiar…</translation>
     </message>
     <message>
         <source>Location:</source>
-        <translation type="unfinished"></translation>
+        <translation>Ubicación:</translation>
     </message>
     <message>
         <source>Size:</source>
-        <translation type="unfinished"></translation>
+        <translation>Tamaño:</translation>
     </message>
     <message>
         <source>Size on disk:</source>
-        <translation type="unfinished"></translation>
+        <translation>Tamaño en disco:</translation>
     </message>
     <message>
         <source>Contains:</source>
-        <translation type="unfinished"></translation>
+        <translation>Contiene:</translation>
     </message>
     <message>
         <source>Created:</source>
-        <translation type="unfinished"></translation>
+        <translation>Creado el:</translation>
     </message>
     <message>
         <source>Modified:</source>
-        <translation type="unfinished"></translation>
+        <translation>Modificado el:</translation>
     </message>
     <message>
         <source>Accessed:</source>
-        <translation type="unfinished"></translation>
+        <translation>Último acceso:</translation>
     </message>
     <message>
         <source>Attributes:</source>
-        <translation type="unfinished"></translation>
+        <translation>Atributos:</translation>
     </message>
     <message>
         <source>Read-only</source>
-        <translation type="unfinished"></translation>
+        <translation>Sólo lectura</translation>
     </message>
     <message>
         <source>Hidden</source>
-        <translation type="unfinished"></translation>
+        <translation>Oculto</translation>
     </message>
     <message>
         <source>Allow executing as a program</source>
-        <translation type="unfinished"></translation>
+        <translation>Permitir ejecutar como programa</translation>
     </message>
     <message>
         <source>Owner:</source>
-        <translation type="unfinished"></translation>
+        <translation>Propietario:</translation>
     </message>
     <message>
         <source>Group:</source>
-        <translation type="unfinished"></translation>
+        <translation>Grupo:</translation>
     </message>
     <message>
         <source>Who can do what:</source>
-        <translation type="unfinished"></translation>
+        <translation>Quién puede hacer qué:</translation>
     </message>
     <message>
         <source>Only the owner can change the permissions.</source>
-        <translation type="unfinished"></translation>
+        <translation>Solo el propietario puede cambiar los permisos.</translation>
     </message>
     <message>
         <source>Owner</source>
-        <translation type="unfinished"></translation>
+        <translation>Propietario</translation>
     </message>
     <message>
         <source>Group</source>
-        <translation type="unfinished"></translation>
+        <translation>Grupo</translation>
     </message>
     <message>
         <source>Others</source>
-        <translation type="unfinished"></translation>
+        <translation>Otros</translation>
     </message>
     <message>
         <source>Read</source>
-        <translation type="unfinished"></translation>
+        <translation>Lectura</translation>
     </message>
     <message>
         <source>Write</source>
-        <translation type="unfinished"></translation>
+        <translation>Escritura</translation>
     </message>
     <message>
         <source>Open</source>
-        <translation type="unfinished"></translation>
+        <translation>Abrir</translation>
     </message>
     <message>
         <source>Execute</source>
-        <translation type="unfinished"></translation>
+        <translation>Ejecutar</translation>
     </message>
     <message>
         <source>Name:</source>
-        <translation type="unfinished"></translation>
+        <translation>Nombre:</translation>
     </message>
     <message>
         <source>MIME type:</source>
-        <translation type="unfinished"></translation>
+        <translation>Tipo MIME:</translation>
     </message>
     <message>
         <source> pixels</source>
-        <translation type="unfinished"></translation>
+        <translation> píxeles</translation>
     </message>
     <message>
         <source>File size:</source>
-        <translation type="unfinished"></translation>
+        <translation>Tamaño del archivo:</translation>
     </message>
     <message>
         <source>Cancel</source>
-        <translation type="unfinished"></translation>
+        <translation>Cancelar</translation>
     </message>
     <message>
         <source>Apply</source>
-        <translation type="unfinished"></translation>
+        <translation>Aplicar</translation>
     </message>
 </context>
 <context>
     <name>QsTile</name>
     <message>
         <source>%1 settings</source>
-        <translation type="unfinished"></translation>
+        <translation>Configuraciones de %1</translation>
     </message>
 </context>
 <context>
     <name>QuickSettings</name>
     <message>
         <source>Default output</source>
-        <translation type="unfinished"></translation>
+        <translation>Salida predeterminada</translation>
     </message>
     <message>
         <source>Default input</source>
-        <translation type="unfinished"></translation>
+        <translation>Entrada predeterminada</translation>
     </message>
     <message>
         <source>Unmute</source>
-        <translation type="unfinished"></translation>
+        <translation>Activar sonido</translation>
     </message>
     <message>
         <source>Mute</source>
-        <translation type="unfinished"></translation>
+        <translation>Silenciar</translation>
     </message>
     <message>
         <source>Brightness of %1</source>
-        <translation type="unfinished"></translation>
+        <translation>Brillo de %1</translation>
     </message>
     <message>
         <source>Brightness</source>
-        <translation type="unfinished"></translation>
+        <translation>Brillo</translation>
     </message>
     <message>
         <source>Brightness of each display</source>
-        <translation type="unfinished"></translation>
+        <translation>Brillo de cada pantalla</translation>
     </message>
     <message>
         <source>This display isn&apos;t responding</source>
-        <translation type="unfinished"></translation>
+        <translation>Esta pantalla no responde</translation>
     </message>
     <message>
         <source>The display didn&apos;t accept the change</source>
-        <translation type="unfinished"></translation>
+        <translation>La pantalla no aceptó el cambio</translation>
     </message>
     <message>
         <source>Back</source>
-        <translation type="unfinished"></translation>
+        <translation>Volver</translation>
     </message>
     <message>
         <source>Wi-Fi</source>
-        <translation type="unfinished"></translation>
+        <translation>Wi-Fi</translation>
     </message>
     <message>
         <source>Network</source>
-        <translation type="unfinished"></translation>
+        <translation>Red</translation>
     </message>
     <message>
         <source>Not connected</source>
-        <translation type="unfinished"></translation>
+        <translation>No conectado</translation>
     </message>
     <message>
         <source>Bluetooth</source>
-        <translation type="unfinished"></translation>
+        <translation>Bluetooth</translation>
     </message>
     <message>
         <source>Airplane mode</source>
-        <translation type="unfinished"></translation>
+        <translation>Modo avión</translation>
     </message>
     <message>
         <source>Energy saver</source>
-        <translation type="unfinished"></translation>
+        <translation>Ahorro de energía</translation>
     </message>
     <message>
         <source>Night light</source>
-        <translation type="unfinished"></translation>
+        <translation>Luz nocturna</translation>
     </message>
     <message>
         <source>Accessibility</source>
-        <translation type="unfinished"></translation>
+        <translation>Accesibilidad</translation>
     </message>
     <message>
         <source>Wi-Fi is turned off.</source>
-        <translation type="unfinished"></translation>
+        <translation>El Wi-Fi está desactivado.</translation>
     </message>
     <message>
         <source>Looking for networks...</source>
-        <translation type="unfinished"></translation>
+        <translation>Buscando redes...</translation>
     </message>
     <message>
         <source>No networks found.</source>
-        <translation type="unfinished"></translation>
+        <translation>No se encontraron redes.</translation>
     </message>
     <message>
         <source>Connecting...</source>
-        <translation type="unfinished"></translation>
+        <translation>Conectando...</translation>
     </message>
     <message>
         <source>Connected, secured</source>
-        <translation type="unfinished"></translation>
+        <translation>Conectado, protegida</translation>
     </message>
     <message>
         <source>Connected</source>
-        <translation type="unfinished"></translation>
+        <translation>Conectado</translation>
     </message>
     <message>
         <source>Secured</source>
-        <translation type="unfinished"></translation>
+        <translation>Protegida</translation>
     </message>
     <message>
         <source>Open</source>
-        <translation type="unfinished"></translation>
+        <translation>Abierta</translation>
     </message>
     <message>
         <source>Enter the network security key</source>
-        <translation type="unfinished"></translation>
+        <translation>Introduce la clave de seguridad de red</translation>
     </message>
     <message>
         <source>Disconnect</source>
-        <translation type="unfinished"></translation>
+        <translation>Desconectar</translation>
     </message>
     <message>
         <source>Next</source>
-        <translation type="unfinished"></translation>
+        <translation>Siguiente</translation>
     </message>
     <message>
         <source>Connect</source>
-        <translation type="unfinished"></translation>
+        <translation>Conectar</translation>
     </message>
     <message>
         <source>More Wi-Fi settings</source>
-        <translation type="unfinished"></translation>
+        <translation>Más ajustes de Wi-Fi</translation>
     </message>
     <message>
         <source>Bluetooth is turned off.</source>
-        <translation type="unfinished"></translation>
+        <translation>El Bluetooth está desactivado.</translation>
     </message>
     <message>
         <source>No paired devices.</source>
@@ -1055,96 +1055,96 @@
     </message>
     <message>
         <source>More Bluetooth settings</source>
-        <translation type="unfinished"></translation>
+        <translation>Más ajustes de Bluetooth</translation>
     </message>
     <message>
         <source>More display settings</source>
-        <translation type="unfinished"></translation>
+        <translation>Más opciones de pantalla</translation>
     </message>
     <message>
         <source>Settings</source>
-        <translation type="unfinished"></translation>
+        <translation>Configuración</translation>
     </message>
     <message>
         <source>Sound output</source>
-        <translation type="unfinished"></translation>
+        <translation>Salida de sonido</translation>
     </message>
     <message>
         <source>Volume mixer</source>
-        <translation type="unfinished"></translation>
+        <translation>Mezclador de volumen</translation>
     </message>
     <message>
         <source>Speakers</source>
-        <translation type="unfinished"></translation>
+        <translation>Altavoces</translation>
     </message>
     <message>
         <source>No apps are playing sound.</source>
-        <translation type="unfinished"></translation>
+        <translation>Ninguna aplicación está reproduciendo sonido.</translation>
     </message>
     <message>
         <source>More volume settings</source>
-        <translation type="unfinished"></translation>
+        <translation>Más ajustes de volumen</translation>
     </message>
     <message>
         <source>Magnifier</source>
-        <translation type="unfinished"></translation>
+        <translation>Lupa</translation>
     </message>
     <message>
         <source>Color filters</source>
-        <translation type="unfinished"></translation>
+        <translation>Filtros de color</translation>
     </message>
     <message>
         <source>Sticky keys</source>
-        <translation type="unfinished"></translation>
+        <translation>Teclas especiales</translation>
     </message>
     <message>
         <source>More accessibility settings</source>
-        <translation type="unfinished"></translation>
+        <translation>Más opciones de accesibilidad</translation>
     </message>
 </context>
 <context>
     <name>QuickSettingsTile</name>
     <message>
         <source>%1 settings</source>
-        <translation type="unfinished"></translation>
+        <translation>Configuraciones de %1</translation>
     </message>
 </context>
 <context>
     <name>ScreenSharing</name>
     <message>
         <source>Your screen</source>
-        <translation type="unfinished"></translation>
+        <translation>Tu pantalla</translation>
     </message>
     <message>
         <source>A window</source>
-        <translation type="unfinished"></translation>
+        <translation>Una ventana</translation>
     </message>
     <message>
         <source>A window of %1</source>
-        <translation type="unfinished"></translation>
+        <translation>Una ventana de %1</translation>
     </message>
     <message>
         <source>An app</source>
-        <translation type="unfinished"></translation>
+        <translation>Una aplicación</translation>
     </message>
     <message>
         <source>%1 is sharing your screen</source>
-        <translation type="unfinished"></translation>
+        <translation>%1 está compartiendo tu pantalla</translation>
     </message>
     <message>
         <source>%1 is sharing a window</source>
-        <translation type="unfinished"></translation>
+        <translation>%1 está compartiendo una ventana</translation>
     </message>
     <message>
         <source>These apps are sharing your screen:</source>
-        <translation type="unfinished"></translation>
+        <translation>Estas aplicaciones están compartiendo tu pantalla:</translation>
     </message>
 </context>
 <context>
     <name>Session</name>
     <message>
         <source>Lock the screen before suspending</source>
-        <translation type="unfinished"></translation>
+        <translation>Bloquear la pantalla antes de suspender</translation>
     </message>
 </context>
 <context>
@@ -1830,267 +1830,267 @@
     <name>Shell</name>
     <message>
         <source>File transfer complete</source>
-        <translation type="unfinished"></translation>
+        <translation>Transferencia de archivos completada</translation>
     </message>
     <message>
         <source>File transfer interrupted</source>
-        <translation type="unfinished"></translation>
+        <translation>Transferencia de archivos interrumpida</translation>
     </message>
     <message>
         <source>File Explorer closed before this transfer finished.</source>
-        <translation type="unfinished"></translation>
+        <translation>El Explorador de archivos se cerró antes de que finalizara esta transferencia.</translation>
     </message>
     <message>
         <source>Couldn&apos;t hibernate</source>
-        <translation type="unfinished"></translation>
+        <translation>No se pudo hibernar</translation>
     </message>
     <message>
         <source>Couldn&apos;t sleep</source>
-        <translation type="unfinished"></translation>
+        <translation>No se pudo suspender</translation>
     </message>
 </context>
 <context>
     <name>Snip</name>
     <message>
         <source>Snipping Tool</source>
-        <translation type="unfinished"></translation>
+        <translation>Herramienta de Recortes</translation>
     </message>
     <message>
         <source>Screenshot copied to clipboard</source>
-        <translation type="unfinished"></translation>
+        <translation>Captura de pantalla copiada al portapapeles</translation>
     </message>
     <message>
         <source>Saved to Pictures &gt; Screenshot. Click to open it.</source>
-        <translation type="unfinished"></translation>
+        <translation>Guardado en Imágenes &gt; Capturas de pantalla. Haz clic para abrirlo.</translation>
     </message>
     <message>
         <source>Couldn&apos;t save it to Pictures &gt; Screenshot.</source>
-        <translation type="unfinished"></translation>
+        <translation>No se pudo guardar en Imágenes &gt; Capturas de pantalla.</translation>
     </message>
     <message>
         <source>Open</source>
-        <translation type="unfinished"></translation>
+        <translation>Abrir</translation>
     </message>
 </context>
 <context>
     <name>SnipOverlay</name>
     <message>
         <source>Rectangle</source>
-        <translation type="unfinished"></translation>
+        <translation>Rectángulo</translation>
     </message>
     <message>
         <source>Window</source>
-        <translation type="unfinished"></translation>
+        <translation>Ventana</translation>
     </message>
     <message>
         <source>Full screen</source>
-        <translation type="unfinished"></translation>
+        <translation>Pantalla completa</translation>
     </message>
 </context>
 <context>
     <name>SourceChooser</name>
     <message>
         <source>Choose what to share</source>
-        <translation type="unfinished"></translation>
+        <translation>Elige qué compartir</translation>
     </message>
     <message>
         <source>An app wants to see your screen. It will only see what you choose here.</source>
-        <translation type="unfinished"></translation>
+        <translation>Una aplicación quiere ver tu pantalla. Solo verá lo que elijas aquí.</translation>
     </message>
     <message>
         <source>Full screen</source>
-        <translation type="unfinished"></translation>
+        <translation>Pantalla completa</translation>
     </message>
     <message>
         <source>Window</source>
-        <translation type="unfinished"></translation>
+        <translation>Ventana</translation>
     </message>
     <message>
         <source>No screens</source>
-        <translation type="unfinished"></translation>
+        <translation>No hay pantallas</translation>
     </message>
     <message>
         <source>No open windows</source>
-        <translation type="unfinished"></translation>
+        <translation>No hay ventanas abiertas</translation>
     </message>
     <message>
         <source>Share</source>
-        <translation type="unfinished"></translation>
+        <translation>Compartir</translation>
     </message>
     <message>
         <source>Cancel</source>
-        <translation type="unfinished"></translation>
+        <translation>Cancelar</translation>
     </message>
 </context>
 <context>
     <name>StartMenu</name>
     <message>
         <source>Recent</source>
-        <translation type="unfinished"></translation>
+        <translation>Recientes</translation>
     </message>
     <message>
         <source>Tasks</source>
-        <translation type="unfinished"></translation>
+        <translation>Tareas</translation>
     </message>
     <message>
         <source>Unpin from &amp;taskbar</source>
-        <translation type="unfinished"></translation>
+        <translation>Desanclar de la &amp;barra de tareas</translation>
     </message>
     <message>
         <source>Pin to &amp;taskbar</source>
-        <translation type="unfinished"></translation>
+        <translation>Anclar a la &amp;barra de tareas</translation>
     </message>
     <message>
         <source>Add to &amp;desktop</source>
-        <translation type="unfinished"></translation>
+        <translation>Añadir al &amp;escritorio</translation>
     </message>
     <message>
         <source>Open file &amp;location</source>
-        <translation type="unfinished"></translation>
+        <translation>Abrir &amp;ubicación del archivo</translation>
     </message>
     <message>
         <source>&amp;Uninstall</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Desinstalar</translation>
     </message>
     <message>
         <source>&amp;Unpin from Start</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Desanclar de Inicio</translation>
     </message>
     <message>
         <source>Move to &amp;front</source>
-        <translation type="unfinished"></translation>
+        <translation>Mover al &amp;frente</translation>
     </message>
     <message>
         <source>&amp;Pin to Start</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Anclar a Inicio</translation>
     </message>
     <message>
         <source>Couldn&apos;t find this application&apos;s launcher.</source>
-        <translation type="unfinished"></translation>
+        <translation>No se pudo encontrar el lanzador de esta aplicación.</translation>
     </message>
     <message>
         <source>Pinned</source>
-        <translation type="unfinished"></translation>
+        <translation>Ancladas</translation>
     </message>
     <message>
         <source>All apps</source>
-        <translation type="unfinished"></translation>
+        <translation>Todas las aplicaciones</translation>
     </message>
     <message>
         <source>No apps found</source>
-        <translation type="unfinished"></translation>
+        <translation>No se encontraron aplicaciones</translation>
     </message>
     <message>
         <source>Apps</source>
-        <translation type="unfinished"></translation>
+        <translation>Aplicaciones</translation>
     </message>
     <message>
         <source>Windows</source>
-        <translation type="unfinished"></translation>
+        <translation>Ventanas</translation>
     </message>
     <message>
         <source>Settings</source>
-        <translation type="unfinished"></translation>
+        <translation>Configuración</translation>
     </message>
     <message>
         <source>Calculator</source>
-        <translation type="unfinished"></translation>
+        <translation>Calculadora</translation>
     </message>
     <message>
         <source>No results</source>
-        <translation type="unfinished"></translation>
+        <translation>No hay resultados</translation>
     </message>
     <message>
         <source>Power</source>
-        <translation type="unfinished"></translation>
+        <translation>Encender</translation>
     </message>
     <message>
         <source>Sleep</source>
-        <translation type="unfinished"></translation>
+        <translation>Suspender</translation>
     </message>
     <message>
         <source>Sign out</source>
-        <translation type="unfinished"></translation>
+        <translation>Cerrar sesión</translation>
     </message>
     <message>
         <source>Restart</source>
-        <translation type="unfinished"></translation>
+        <translation>Reiniciar</translation>
     </message>
     <message>
         <source>Shut down</source>
-        <translation type="unfinished"></translation>
+        <translation>Apagar</translation>
     </message>
     <message>
         <source>Search apps, settings and windows</source>
-        <translation type="unfinished"></translation>
+        <translation>Buscar aplicaciones, ajustes y ventanas</translation>
     </message>
     <message>
         <source>Search apps and windows</source>
-        <translation type="unfinished"></translation>
+        <translation>Buscar aplicaciones y ventanas</translation>
     </message>
     <message>
         <source>&amp;Copy</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Copiar</translation>
     </message>
     <message>
         <source>Copy &amp;expression</source>
-        <translation type="unfinished"></translation>
+        <translation>Copiar &amp;expresión</translation>
     </message>
     <message>
         <source>&amp;Hide from Start</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Ocultar del Inicio</translation>
     </message>
     <message>
         <source>pinned app</source>
-        <translation type="unfinished"></translation>
+        <translation>aplicación anclada</translation>
     </message>
     <message>
         <source>app</source>
-        <translation type="unfinished"></translation>
+        <translation>aplicación</translation>
     </message>
     <message>
         <source>window</source>
-        <translation type="unfinished"></translation>
+        <translation>ventana</translation>
     </message>
     <message>
         <source>setting</source>
-        <translation type="unfinished"></translation>
+        <translation>configuración</translation>
     </message>
     <message>
         <source>result</source>
-        <translation type="unfinished"></translation>
+        <translation>resultado</translation>
     </message>
     <message>
         <source>button</source>
-        <translation type="unfinished"></translation>
+        <translation>botón</translation>
     </message>
     <message>
         <source>%1, %2, %3 of %4</source>
-        <translation type="unfinished"></translation>
+        <translation>%1, %2, %3 de %4</translation>
     </message>
     <message>
         <source>%1, %2 of %3</source>
-        <translation type="unfinished"></translation>
+        <translation>%1, %2 de %3</translation>
     </message>
     <message>
         <source>More shortcuts</source>
-        <translation type="unfinished"></translation>
+        <translation>Más atajos</translation>
     </message>
     <message>
         <source>Lock</source>
-        <translation type="unfinished"></translation>
+        <translation>Bloquear</translation>
     </message>
     <message>
         <source>Hibernate</source>
-        <translation type="unfinished"></translation>
+        <translation>Hibernar</translation>
     </message>
     <message>
         <source>Apps starting with %1</source>
-        <translation type="unfinished"></translation>
+        <translation>Aplicaciones que comienzan con %1</translation>
     </message>
     <message>
         <source>Show all apps</source>
-        <translation type="unfinished"></translation>
+        <translation>Mostrar todas las aplicaciones</translation>
     </message>
 </context>
 <context>
@@ -2143,633 +2143,633 @@
     <name>TaskView</name>
     <message>
         <source>&amp;New desktop</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Nuevo escritorio</translation>
     </message>
     <message>
         <source>Snap &amp;left</source>
-        <translation type="unfinished"></translation>
+        <translation>Ajustar a la &amp;izquierda</translation>
     </message>
     <message>
         <source>Snap &amp;right</source>
-        <translation type="unfinished"></translation>
+        <translation>Ajustar a la &amp;derecha</translation>
     </message>
     <message>
         <source>&amp;Move to</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Mover a</translation>
     </message>
     <message>
         <source>&amp;Show this window on all desktops</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Mostrar esta ventana en todos los escritorios</translation>
     </message>
     <message>
         <source>Show windows from this &amp;app on all desktops</source>
-        <translation type="unfinished"></translation>
+        <translation>Mostrar ventanas de esta &amp;aplicación en todos los escritorios</translation>
     </message>
     <message>
         <source>&amp;Close</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Cerrar</translation>
     </message>
     <message>
         <source>&amp;Rename</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Cambiar nombre</translation>
     </message>
     <message>
         <source>Choose &amp;background</source>
-        <translation type="unfinished"></translation>
+        <translation>Elegir &amp;fondo</translation>
     </message>
     <message>
         <source>Move &amp;left</source>
-        <translation type="unfinished"></translation>
+        <translation>Mover a la &amp;izquierda</translation>
     </message>
     <message>
         <source>Move r&amp;ight</source>
-        <translation type="unfinished"></translation>
+        <translation>Mover a la d&amp;erecha</translation>
     </message>
     <message>
         <source>No open windows on this desktop</source>
-        <translation type="unfinished"></translation>
+        <translation>No hay ventanas abiertas en este escritorio</translation>
     </message>
     <message>
         <source>New desktop</source>
-        <translation type="unfinished"></translation>
+        <translation>Nuevo escritorio</translation>
     </message>
 </context>
 <context>
     <name>Taskbar</name>
     <message>
         <source>%1 needs attention</source>
-        <translation type="unfinished"></translation>
+        <translation>%1 requiere atención</translation>
     </message>
     <message>
         <source>Show hidden icons</source>
-        <translation type="unfinished"></translation>
+        <translation>Mostrar iconos ocultos</translation>
     </message>
     <message>
         <source>1 minute remaining</source>
-        <translation type="unfinished"></translation>
+        <translation>Queda 1 minuto</translation>
     </message>
     <message>
         <source>%1 minutes remaining</source>
-        <translation type="unfinished"></translation>
+        <translation>%1 minutos restantes</translation>
     </message>
     <message>
         <source>%1 h remaining</source>
-        <translation type="unfinished"></translation>
+        <translation>%1 h restantes</translation>
     </message>
     <message>
         <source>%1 h %2 min remaining</source>
-        <translation type="unfinished"></translation>
+        <translation>Quedan %1 h %2 min</translation>
     </message>
     <message>
         <source>Caffeine: off</source>
-        <translation type="unfinished"></translation>
+        <translation>Cafeína: desactivada</translation>
     </message>
     <message>
         <source>Caffeine: %1</source>
-        <translation type="unfinished"></translation>
+        <translation>Cafeína: %1</translation>
     </message>
     <message>
         <source>Caffeine: keeping the computer awake</source>
-        <translation type="unfinished"></translation>
+        <translation>Cafeína: mantener el ordenador activo</translation>
     </message>
     <message>
         <source>15 minutes</source>
-        <translation type="unfinished"></translation>
+        <translation>15 minutos</translation>
     </message>
     <message>
         <source>30 minutes</source>
-        <translation type="unfinished"></translation>
+        <translation>30 minutos</translation>
     </message>
     <message>
         <source>1 hour</source>
-        <translation type="unfinished"></translation>
+        <translation>1 hora</translation>
     </message>
     <message>
         <source>2 hours</source>
-        <translation type="unfinished"></translation>
+        <translation>2 horas</translation>
     </message>
     <message>
         <source>3 hours</source>
-        <translation type="unfinished"></translation>
+        <translation>3 horas</translation>
     </message>
     <message>
         <source>5 hours</source>
-        <translation type="unfinished"></translation>
+        <translation>5 horas</translation>
     </message>
     <message>
         <source>8 hours</source>
-        <translation type="unfinished"></translation>
+        <translation>8 horas</translation>
     </message>
     <message>
         <source>&amp;Indefinitely</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Indefinidamente</translation>
     </message>
     <message>
         <source>Turn &amp;off</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Desactivar</translation>
     </message>
     <message>
         <source>&amp;Power settings</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Configuración de energía</translation>
     </message>
     <message>
         <source>&amp;Open</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Abrir</translation>
     </message>
     <message>
         <source>&amp;Remove from this list</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Eliminar de esta lista</translation>
     </message>
     <message>
         <source>&amp;Pin to this list</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Anclar a esta lista</translation>
     </message>
     <message>
         <source>Remove from &amp;list</source>
-        <translation type="unfinished"></translation>
+        <translation>Eliminar de la &amp;lista</translation>
     </message>
     <message>
         <source>Pinned</source>
-        <translation type="unfinished"></translation>
+        <translation>Anclados</translation>
     </message>
     <message>
         <source>Recent</source>
-        <translation type="unfinished"></translation>
+        <translation>Recientes</translation>
     </message>
     <message>
         <source>Tasks</source>
-        <translation type="unfinished"></translation>
+        <translation>Tareas</translation>
     </message>
     <message>
         <source>Unpin from taskbar</source>
-        <translation type="unfinished"></translation>
+        <translation>Desanclar de la barra de tareas</translation>
     </message>
     <message>
         <source>Pin to taskbar</source>
-        <translation type="unfinished"></translation>
+        <translation>Anclar a la barra de tareas</translation>
     </message>
     <message>
         <source>End task</source>
-        <translation type="unfinished"></translation>
+        <translation>Finalizar Tarea</translation>
     </message>
     <message>
         <source>Close all windows</source>
-        <translation type="unfinished"></translation>
+        <translation>Cerrar todas las ventanas</translation>
     </message>
     <message>
         <source>Close window</source>
-        <translation type="unfinished"></translation>
+        <translation>Cerrar ventana</translation>
     </message>
     <message>
         <source>Insta&amp;lled apps</source>
-        <translation type="unfinished"></translation>
+        <translation>Aplicaciones insta&amp;ladas</translation>
     </message>
     <message>
         <source>Mobility &amp;Center</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Centro de Mobilidad</translation>
     </message>
     <message>
         <source>P&amp;ower options</source>
-        <translation type="unfinished"></translation>
+        <translation>Configuración de E&amp;nergía</translation>
     </message>
     <message>
         <source>E&amp;vent viewer</source>
-        <translation type="unfinished"></translation>
+        <translation>Visor de E&amp;ventos</translation>
     </message>
     <message>
         <source>S&amp;ystem</source>
-        <translation type="unfinished"></translation>
+        <translation>S&amp;istema</translation>
     </message>
     <message>
         <source>Net&amp;work connections</source>
-        <translation type="unfinished"></translation>
+        <translation>Conexiones de r&amp;ed</translation>
     </message>
     <message>
         <source>&amp;Terminal</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Terminal</translation>
     </message>
     <message>
         <source>Terminal (&amp;Admin)</source>
-        <translation type="unfinished"></translation>
+        <translation>Terminal (&amp;Administrador)</translation>
     </message>
     <message>
         <source>Task manage&amp;r</source>
-        <translation type="unfinished"></translation>
+        <translation>Administrado&amp;r de tareas</translation>
     </message>
     <message>
         <source>Setti&amp;ngs</source>
-        <translation type="unfinished"></translation>
+        <translation>Configu&amp;ración</translation>
     </message>
     <message>
         <source>File &amp;Explorer</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Explorador de Archivos</translation>
     </message>
     <message>
         <source>&amp;Search</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Buscar</translation>
     </message>
     <message>
         <source>Sh&amp;ut down or sign out</source>
-        <translation type="unfinished"></translation>
+        <translation>Ap&amp;agar o cerrar sesión</translation>
     </message>
     <message>
         <source>Sign &amp;out</source>
-        <translation type="unfinished"></translation>
+        <translation>Cerrar &amp;sesión</translation>
     </message>
     <message>
         <source>S&amp;leep</source>
-        <translation type="unfinished"></translation>
+        <translation>S&amp;uspender</translation>
     </message>
     <message>
         <source>Sh&amp;ut down</source>
-        <translation type="unfinished"></translation>
+        <translation>Ap&amp;agar</translation>
     </message>
     <message>
         <source>&amp;Restart</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Reiniciar</translation>
     </message>
     <message>
         <source>&amp;Desktop</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Escritorio</translation>
     </message>
     <message>
         <source>&amp;Hide in the drawer</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Ocultar en el cajón</translation>
     </message>
     <message>
         <source>&amp;Show on the taskbar</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Mostrar en la barra de tareas</translation>
     </message>
     <message>
         <source>Task &amp;manager</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Administrador de tareas</translation>
     </message>
     <message>
         <source>Taskbar &amp;settings</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Configuración de la barra de tareas</translation>
     </message>
     <message>
         <source>Task view</source>
-        <translation type="unfinished"></translation>
+        <translation>Vista de tareas</translation>
     </message>
     <message>
         <source>File transfers</source>
-        <translation type="unfinished"></translation>
+        <translation>Tranferencia de archivos</translation>
     </message>
     <message>
         <source>Transfer removed</source>
-        <translation type="unfinished"></translation>
+        <translation>Transferencia eliminada</translation>
     </message>
     <message>
         <source>Finished</source>
-        <translation type="unfinished"></translation>
+        <translation>Terminada</translation>
     </message>
     <message>
         <source>Preparing</source>
-        <translation type="unfinished"></translation>
+        <translation>Preparando</translation>
     </message>
     <message>
         <source>Bytes transferred</source>
-        <translation type="unfinished"></translation>
+        <translation>Bytes transferidos</translation>
     </message>
     <message>
         <source>calculating</source>
-        <translation type="unfinished"></translation>
+        <translation>calculando</translation>
     </message>
     <message>
         <source>Calculating speed</source>
-        <translation type="unfinished"></translation>
+        <translation>Calculando velocidad</translation>
     </message>
     <message>
         <source>Transfer finished</source>
-        <translation type="unfinished"></translation>
+        <translation>Transferencia terminada</translation>
     </message>
     <message>
         <source>Calculating transfer speed…</source>
-        <translation type="unfinished"></translation>
+        <translation>Calculando velocidad de transferencia…</translation>
     </message>
     <message>
         <source>time unknown</source>
-        <translation type="unfinished"></translation>
+        <translation>tiempo desconocido</translation>
     </message>
     <message>
         <source>%1 seconds remaining</source>
-        <translation type="unfinished"></translation>
+        <translation>%1 segundos restantes</translation>
     </message>
     <message>
         <source>Cancel transfer</source>
-        <translation type="unfinished"></translation>
+        <translation>Cancelar transferencia</translation>
     </message>
     <message>
         <source>Screen sharing</source>
-        <translation type="unfinished"></translation>
+        <translation>Compartir pantalla</translation>
     </message>
     <message>
         <source>Notifications are silenced meanwhile</source>
-        <translation type="unfinished"></translation>
+        <translation>Mientras tanto, las notificaciones están silenciadas</translation>
     </message>
     <message>
         <source>%1 is using your microphone</source>
-        <translation type="unfinished"></translation>
+        <translation>%1 está usando tu micrófono</translation>
     </message>
     <message>
         <source>These apps are using your microphone:</source>
-        <translation type="unfinished"></translation>
+        <translation>Estas aplicaciones están usando tu micrófono:</translation>
     </message>
     <message>
         <source>Open volume &amp;mixer</source>
-        <translation type="unfinished"></translation>
+        <translation>Abrir &amp;mezclador de volumen</translation>
     </message>
     <message>
         <source>&amp;Sound settings</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Configuración de sonido</translation>
     </message>
     <message>
         <source>&amp;Network and Internet settings</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Configuración de red e Internet</translation>
     </message>
     <message>
         <source>&amp;Adjust date and time</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Ajustar fecha y hora</translation>
     </message>
     <message>
         <source>&amp;Notification settings</source>
-        <translation type="unfinished"></translation>
+        <translation>Configuración de &amp;notificaciones</translation>
     </message>
     <message>
         <source>Show desktop</source>
-        <translation type="unfinished"></translation>
+        <translation>Mostrar escritorio</translation>
     </message>
 </context>
 <context>
     <name>TaskbarApps</name>
     <message>
         <source>Previous apps</source>
-        <translation type="unfinished"></translation>
+        <translation>Aplicaciones anteriores</translation>
     </message>
     <message>
         <source>Next apps</source>
-        <translation type="unfinished"></translation>
+        <translation>Aplicaciones siguientes</translation>
     </message>
 </context>
 <context>
     <name>UpdateNotices</name>
     <message>
         <source>Updates</source>
-        <translation type="unfinished"></translation>
+        <translation>Actualizaciones</translation>
     </message>
     <message>
         <source>Vela %1 is available</source>
-        <translation type="unfinished"></translation>
+        <translation>Vela %1 está disponible</translation>
     </message>
     <message>
         <source>Open Updates to see what&apos;s new and install it.</source>
-        <translation type="unfinished"></translation>
+        <translation>Abre Actualizaciones para ver las novedades e instalarlas.</translation>
     </message>
     <message>
         <source>Open Updates</source>
-        <translation type="unfinished"></translation>
+        <translation>Abrir actualizaciones</translation>
     </message>
     <message>
         <source>Sign out to finish updating</source>
-        <translation type="unfinished"></translation>
+        <translation>Cierra sesión para terminar de actualizar</translation>
     </message>
     <message>
         <source>Vela was updated. Sign out and sign in again to use the new version.</source>
-        <translation type="unfinished"></translation>
+        <translation>Vela se ha actualizado. Cierra sesión y vuelve a iniciar sesión para usar la nueva versión.</translation>
     </message>
     <message>
         <source>Sign out</source>
-        <translation type="unfinished"></translation>
+        <translation>Cerrar sesión</translation>
     </message>
 </context>
 <context>
     <name>VolumeOsd</name>
     <message>
         <source>Microphone off</source>
-        <translation type="unfinished"></translation>
+        <translation>Micrófono desactivado</translation>
     </message>
     <message>
         <source>Microphone on</source>
-        <translation type="unfinished"></translation>
+        <translation>Micrófono activado</translation>
     </message>
 </context>
 <context>
     <name>Wallpaper</name>
     <message>
         <source>&amp;Paste</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Pegar</translation>
     </message>
     <message>
         <source>Paste &amp;shortcut</source>
-        <translation type="unfinished"></translation>
+        <translation>Pegar &amp;acceso directo</translation>
     </message>
     <message>
         <source>&amp;Undo </source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Deshacer </translation>
     </message>
     <message>
         <source>&amp;New</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Nuevo</translation>
     </message>
     <message>
         <source>&amp;Display settings</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Configuración de pantalla</translation>
     </message>
     <message>
         <source>&amp;Personalize</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Personalizar</translation>
     </message>
     <message>
         <source>&amp;Open</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Abrir</translation>
     </message>
     <message>
         <source>Open &amp;with</source>
-        <translation type="unfinished"></translation>
+        <translation>Abrir &amp;con</translation>
     </message>
     <message>
         <source>Create &amp;shortcut</source>
-        <translation type="unfinished"></translation>
+        <translation>Crear &amp;acceso directo</translation>
     </message>
     <message>
         <source>P&amp;roperties</source>
-        <translation type="unfinished"></translation>
+        <translation>P&amp;ropiedades</translation>
     </message>
     <message>
         <source>&amp;Folder</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Carpeta</translation>
     </message>
     <message>
         <source>&amp;Shortcut</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Acceso directo</translation>
     </message>
     <message>
         <source>&amp;Text Document</source>
-        <translation type="unfinished"></translation>
+        <translation>Documento de &amp;texto</translation>
     </message>
     <message>
         <source>&amp;View</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Visualizar</translation>
     </message>
     <message>
         <source>&amp;Large icons</source>
-        <translation type="unfinished"></translation>
+        <translation>Iconos &amp;grandes</translation>
     </message>
     <message>
         <source>Ctrl+Shift+2</source>
-        <translation type="unfinished"></translation>
+        <translation>Ctrl+Shift+2</translation>
     </message>
     <message>
         <source>&amp;Medium icons</source>
-        <translation type="unfinished"></translation>
+        <translation>Iconos &amp;medianos</translation>
     </message>
     <message>
         <source>Ctrl+Shift+3</source>
-        <translation type="unfinished"></translation>
+        <translation>Ctrl+Shift+3</translation>
     </message>
     <message>
         <source>&amp;Small icons</source>
-        <translation type="unfinished"></translation>
+        <translation>Iconos &amp;pequeños</translation>
     </message>
     <message>
         <source>Ctrl+Shift+4</source>
-        <translation type="unfinished"></translation>
+        <translation>Ctrl+Shift+4</translation>
     </message>
     <message>
         <source>&amp;Auto arrange icons</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Organizar iconos automáticamente</translation>
     </message>
     <message>
         <source>Al&amp;ign icons to grid</source>
-        <translation type="unfinished"></translation>
+        <translation>Al&amp;inear iconos en la cuadrícula</translation>
     </message>
     <message>
         <source>Show desktop &amp;icons</source>
-        <translation type="unfinished"></translation>
+        <translation>Mostrar los &amp;iconos del escritorio</translation>
     </message>
     <message>
         <source>S&amp;ort by</source>
-        <translation type="unfinished"></translation>
+        <translation>O&amp;rdenar por</translation>
     </message>
     <message>
         <source>&amp;Name</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Nombre</translation>
     </message>
     <message>
         <source>&amp;Size</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Tamaño</translation>
     </message>
     <message>
         <source>Item &amp;type</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Tipo de elemento</translation>
     </message>
     <message>
         <source>Date &amp;modified</source>
-        <translation type="unfinished"></translation>
+        <translation>Fecha de &amp;modificación</translation>
     </message>
     <message>
         <source>R&amp;efresh</source>
-        <translation type="unfinished"></translation>
+        <translation>Ac&amp;tualizar</translation>
     </message>
     <message>
         <source>Open in &amp;Terminal</source>
-        <translation type="unfinished"></translation>
+        <translation>Abrir en &amp;Terminal</translation>
     </message>
     <message>
         <source>Remove from &amp;Favorites</source>
-        <translation type="unfinished"></translation>
+        <translation>Eliminar de &amp;Favoritos</translation>
     </message>
     <message>
         <source>Add to &amp;Favorites</source>
-        <translation type="unfinished"></translation>
+        <translation>Añadire a &amp;Favoritos</translation>
     </message>
     <message>
         <source>Enter</source>
-        <translation type="unfinished"></translation>
+        <translation>Intro</translation>
     </message>
     <message>
         <source>&amp;Empty Recycle Bin</source>
-        <translation type="unfinished"></translation>
+        <translation>&amp;Vaciar Papelera de reciclaje</translation>
     </message>
     <message>
         <source>Alt+Enter</source>
-        <translation type="unfinished"></translation>
+        <translation>Alt+Intro</translation>
     </message>
     <message>
         <source>Cut</source>
-        <translation type="unfinished"></translation>
+        <translation>Cortar</translation>
     </message>
     <message>
         <source>Copy</source>
-        <translation type="unfinished"></translation>
+        <translation>Copiar</translation>
     </message>
     <message>
         <source>Rename</source>
-        <translation type="unfinished"></translation>
+        <translation>Cambiar nombre</translation>
     </message>
     <message>
         <source>Share</source>
-        <translation type="unfinished"></translation>
+        <translation>Compartir</translation>
     </message>
     <message>
         <source>Delete</source>
-        <translation type="unfinished"></translation>
+        <translation>Eliminar</translation>
     </message>
     <message>
         <source>Choose another app</source>
-        <translation type="unfinished"></translation>
+        <translation>Elige otra aplicación</translation>
     </message>
     <message>
         <source>Unpin from &amp;Start</source>
-        <translation type="unfinished"></translation>
+        <translation>Desanclar de &amp;Inicio</translation>
     </message>
     <message>
         <source>Pin to &amp;Start</source>
-        <translation type="unfinished"></translation>
+        <translation>Anclar a &amp;Inicio</translation>
     </message>
     <message>
         <source>Co&amp;mpress to</source>
-        <translation type="unfinished"></translation>
+        <translation>Co&amp;mprimir a</translation>
     </message>
     <message>
         <source>&amp;ZIP file</source>
-        <translation type="unfinished"></translation>
+        <translation>archivo &amp;ZIP</translation>
     </message>
     <message>
         <source>&amp;7z file</source>
-        <translation type="unfinished"></translation>
+        <translation>archivo &amp;7z</translation>
     </message>
     <message>
         <source>&amp;TAR file</source>
-        <translation type="unfinished"></translation>
+        <translation>archivo &amp;TAR</translation>
     </message>
     <message>
         <source>Copy as &amp;path</source>
-        <translation type="unfinished"></translation>
+        <translation>Copiar como &amp;ruta</translation>
     </message>
     <message>
         <source>Ctrl+Shift+C</source>
-        <translation type="unfinished"></translation>
+        <translation>Ctrl+Shift+C</translation>
     </message>
     <message>
         <source>Delete multiple items</source>
-        <translation type="unfinished"></translation>
+        <translation>Eliminar varios elementos</translation>
     </message>
     <message>
         <source>Permanently delete all the items in the Recycle Bin?</source>
-        <translation type="unfinished"></translation>
+        <translation>¿Deseas eliminar permanentemente todos los elementos de la Papelera de reciclaje?</translation>
     </message>
     <message>
         <source>Yes</source>
-        <translation type="unfinished"></translation>
+        <translation>Sí</translation>
     </message>
 </context>
 <context>
     <name>vela::bluetooth::Bluetooth</name>
     <message>
         <source>Bluetooth is busy. Try again in a moment.</source>
-        <translation type="unfinished"></translation>
+        <translation>El Bluetooth está ocupado. Inténtalo de nuevo en un momento.</translation>
     </message>
     <message>
         <source>Wait for %1 to finish pairing.</source>
@@ -2777,31 +2777,31 @@
     </message>
     <message>
         <source>Bluetooth can&apos;t be changed while the screen is locked or another session is in use.</source>
-        <translation type="unfinished"></translation>
+        <translation>No se puede cambiar el Bluetooth mientras la pantalla está bloqueada o hay otra sesión en uso.</translation>
     </message>
     <message>
         <source>This app isn&apos;t allowed to change Bluetooth.</source>
-        <translation type="unfinished"></translation>
+        <translation>Esta aplicación no tiene permiso para cambiar el Bluetooth.</translation>
     </message>
     <message>
         <source>There&apos;s no Bluetooth adapter.</source>
-        <translation type="unfinished"></translation>
+        <translation>No hay ningún adaptador Bluetooth.</translation>
     </message>
     <message>
         <source>The device isn&apos;t there anymore.</source>
-        <translation type="unfinished"></translation>
+        <translation>El dispositivo ya no está ahí.</translation>
     </message>
     <message>
         <source>That code isn&apos;t valid.</source>
-        <translation type="unfinished"></translation>
+        <translation>Ese código no es válido.</translation>
     </message>
     <message>
         <source>That name can&apos;t be used. Use up to 248 characters, without control characters.</source>
-        <translation type="unfinished"></translation>
+        <translation>Ese nombre no se puede usar. Utiliza hasta 248 caracteres, sin caracteres de control.</translation>
     </message>
     <message>
         <source>Bluetooth isn&apos;t responding.</source>
-        <translation type="unfinished"></translation>
+        <translation>El Bluetooth no responde.</translation>
     </message>
 </context>
 </TS>
