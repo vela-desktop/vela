@@ -67,12 +67,13 @@ class VelaQtTestCMakeTests(unittest.TestCase):
         body: str,
         extra_args: list[str] | None = None,
         languages: str = "NONE",
+        module: Path = MODULE,
     ) -> subprocess.CompletedProcess[str]:
         cmakelists = (
             "cmake_minimum_required(VERSION 3.22)\n"
             f"project(vela_qt_test_helper LANGUAGES {languages})\n"
             "enable_testing()\n"
-            f'include("{MODULE.as_posix()}")\n'
+            f'include("{module.as_posix()}")\n'
             + body
         )
         (self.src / "CMakeLists.txt").write_text(cmakelists, encoding="utf-8")
@@ -330,6 +331,20 @@ class VelaQtTestCMakeTests(unittest.TestCase):
         self.assertEqual(cmd[1], "--")
         self.assertEqual(Path(cmd[2]).resolve(), (self.build / "dummy-target").resolve())
         self.assertEqual(cmd[3], "--flag")
+
+    def test_symlinked_checkout_registers_the_launcher_memcheck_expects(self):
+        checkout = self.root / "checkout"
+        checkout.symlink_to(ROOT, target_is_directory=True)
+        res = self.configure(
+            'vela_add_qt_test(NAME qt-alias COMMAND "${CMAKE_COMMAND}" -E true ISOLATE_XDG)\n',
+            module=checkout / "cmake/VelaQtTest.cmake",
+        )
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        run = self.run_ctest("^qt-alias$")
+        self.assertEqual(run.returncode, 0, run.stdout + run.stderr)
+        # Memcheck compares the registered command literally, before resolving the executable.
+        launcher = self.ctest_json()["qt-alias"]["command"][0]
+        self.assertEqual(launcher, str(ROOT / "scripts/qt-test-xdg.sh"))
 
     def test_memcheck_runs_inside_xdg_and_preserves_arguments(self):
         checker = ROOT / "scripts" / "valgrind-ctest.sh"

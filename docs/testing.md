@@ -862,6 +862,11 @@ Additional rendering switches such as `VELA_DEBUG_DAMAGE`, `VELA_DEBUG_SYNC`, `V
 
 ## Qt unit test isolation
 
+On `main` for Vela 0.3.0, a shared CMake helper keeps the same isolation
+defaults for local and CI runs. Repeating environment lists in each module
+made it easy to miss a setting. Setting them once for the entire CTest run
+would also affect integration tests that need a display or a session bus.
+
 Qt unit tests in `common/`, `shell/`, `settings/`, `explorer/` and `lock/` are
 registered through `vela_add_qt_test(...)` in
 [`cmake/VelaQtTest.cmake`](../cmake/VelaQtTest.cmake). Each test defaults to
@@ -890,7 +895,16 @@ The launcher removes the tree when the child exits.
 
 The CTest command includes the build-tree executable so
 [`ci-lanes.py`](../scripts/ci-lanes.py) can classify it. The XDG launcher
-runs outside [Memcheck](ci-lanes.md#stage-3-memcheck-per-lane).
+runs outside [Memcheck](ci-lanes.md#stage-3-memcheck-per-lane). CMake
+resolves directory symlinks when registering the launcher because Memcheck
+compares its path literally. With an unresolved checkout alias, the test
+passed under CTest but Memcheck omitted it.
+
+For the 0.3.0 change, all 13 tests in
+[`test_qt_test_cmake.py`](../scripts/tests/test_qt_test_cmake.py) passed,
+including the host environment, opt-out and symlink cases. With the source
+directory accessed through a symlink, Valgrind 3.25.1 ran both a minimal
+isolated Qt test and `lock-drawing` with zero Memcheck defects.
 
 ## Continuous integration
 
