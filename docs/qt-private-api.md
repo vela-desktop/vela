@@ -298,11 +298,15 @@ timing or energy use.
    passed with Qt6GuiPrivate lookup disabled on a host with headers
    installed. Verify on distro images without the headers too.
 2. The [static lane](../scripts/ci/static/qt-private.sh) checks sources
-   and CMake. CTest runs the [ELF check](../scripts/check-qt-imports.py)
-   on the recorder and all four applications. It rejects private version
+   and CMake. For the recorder and all four applications, [CTest](../cmake/CheckQtImports.cmake.in)
+   runs the toolchain's `nm` on an absolute target path and pipes its output
+   to the [ELF check](../scripts/check-qt-imports.py). Either command failing
+   or an empty symbol list fails the test. The check rejects private version
    tags, `QQmlPrivate::AOT` and `QNativeInterface::Private`. GNU nm and
    llvm-nm passed on both builds. The previous four binaries fail the
-   stricter check. Run it on packaged binaries too.
+   stricter check. For a packaged binary, use
+   `cmake -P build/CheckQtImports.cmake -- /absolute/path/to/binary`
+   after configuring with tools enabled.
 3. In disposable systems build against one Qt release, upgrade Qt Base,
    Declarative, Wayland and LayerShellQt together, then launch the unchanged
    packages with cold and warm caches. Test shell login, recovery, Files,

@@ -286,9 +286,7 @@ if(VELA_BUILD_TOOLS)
         Qt6::Gui Qt6::Test)
     vela_add_qt_test(NAME settings-customshortcuts COMMAND vela-customshortcuts-test)
     # Check the recorder independently of Vela.Controls.
-    add_test(NAME settings-customshortcuts-imports
-        COMMAND ${Python3_EXECUTABLE} ${PROJECT_SOURCE_DIR}/scripts/check-qt-imports.py
-            --nm ${CMAKE_NM} $<TARGET_FILE:vela-customshortcuts-test>)
+    vela_add_qt_import_test(settings-customshortcuts-imports vela-customshortcuts-test)
 
     # Settings > About's reading of the system files and of lspci.
     qt_add_executable(vela-systeminfo-test tests/systeminfo_test.cpp src/systeminfo.h)

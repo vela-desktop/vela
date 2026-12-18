@@ -1,11 +1,9 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 Brando Giuffrida
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Reject direct private Qt imports in the given linked ELF targets."""
+"""Reject private Qt imports in the output of nm -D -C -u on stdin."""
 
-import argparse
 import re
-import subprocess
 import sys
 
 # Several generated QML helpers carry the ordinary Qt_6 symbol version.
@@ -17,21 +15,17 @@ FORBIDDEN = re.compile(
 
 
 def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--nm", default="nm")
-    parser.add_argument("binaries", nargs="+")
-    args = parser.parse_args()
+    seen = False
     failed = False
-    for binary in args.binaries:
-        result = subprocess.run([args.nm, "-D", "-C", "-u", binary], capture_output=True, text=True)
-        if result.returncode or not result.stdout.strip():
-            print(f"{binary}: cannot read dynamic imports: {result.stderr.strip()}", file=sys.stderr)
-            failed = True
+    for line in sys.stdin:
+        if not line.strip():
             continue
-        for line in result.stdout.splitlines():
-            if AOT.search(line) or FORBIDDEN.search(line):
-                print(f"{binary}: {line.strip()}", file=sys.stderr)
-                failed = True
+        seen = True
+        if AOT.search(line) or FORBIDDEN.search(line):
+            print(line.strip(), file=sys.stderr)
+            failed = True
+    if not seen:
+        sys.exit("No dynamic imports to check")
     return int(failed)
 
 
