@@ -259,15 +259,39 @@ def summarize_releases(releases, snapshots, current):
     return result
 
 
-def community_window(items, end):
+def is_external_author(item):
+    author = item["user"]
+    return bool(author and author["type"] == "User" and author["login"].casefold() != "brandodev")
+
+
+def issue_closures(api, token, items, oldest, end):
+    closures = {}
+    for item in items:
+        if "pull_request" in item or not is_external_author(item):
+            continue
+        if datetime.fromisoformat(item["created_at"]) >= end:
+            continue
+        latest = max(
+            (datetime.fromisoformat(stamp) for stamp in (item.get("updated_at"), item.get("closed_at")) if stamp),
+            default=None,
+        )
+        if latest is not None and latest < oldest:
+            continue
+        number = natural(item["number"], "issue.number")
+        events = paginate(api + f"/issues/{number}/events", token)
+        closures[number] = [event["created_at"] for event in events if event.get("event") == "closed"]
+    return closures
+
+
+def community_window(items, end, closures=None):
     start = end - timedelta(days=30)
     previous, active = set(), set()
     issues = pulls = merged = 0
     close_times = []
     for item in items:
-        author = item["user"]
-        if not author or author["type"] != "User" or author["login"].casefold() == "brandodev":
+        if not is_external_author(item):
             continue
+        author = item["user"]
         created = datetime.fromisoformat(item["created_at"])
         is_pull = "pull_request" in item
         if created < start:
@@ -284,10 +308,15 @@ def community_window(items, end):
             stamp = item["pull_request"]["merged_at"]
             if stamp and start <= datetime.fromisoformat(stamp) < end:
                 merged += 1
-        elif item["closed_at"]:
-            closed = datetime.fromisoformat(item["closed_at"])
-            if start <= closed < end:
-                close_times.append((closed - created).total_seconds() / 3600)
+        else:
+            if closures is None:
+                stamps = [item["closed_at"]] if item["closed_at"] else []
+            else:
+                stamps = closures.get(item["number"], ())
+            for stamp in stamps:
+                closed = datetime.fromisoformat(stamp)
+                if start <= closed < end:
+                    close_times.append((closed - created).total_seconds() / 3600)
 
     return {
         "start_date": start.date().isoformat(), "end_date": (end - timedelta(days=1)).date().isoformat(),
@@ -321,9 +350,10 @@ def repository_activity(api, token, now, archive):
     # The issues endpoint includes PRs. Read in creation order to keep pages stable.
     items = list(paginate(api + "/issues?state=all&sort=created&direction=asc", token))
     end = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    closures = issue_closures(api, token, items, end - timedelta(days=60), end)
     community = {
-        "last_30_complete_days": community_window(items, end),
-        "previous_30_complete_days": community_window(items, end - timedelta(days=30)),
+        "last_30_complete_days": community_window(items, end, closures),
+        "previous_30_complete_days": community_window(items, end - timedelta(days=30), closures),
     }
     return {
         "repository": counts, "community": community,
@@ -331,7 +361,47 @@ def repository_activity(api, token, now, archive):
     }
 
 
-def render_readme(summary):
+def format_links(items):
+    links = [f"[{label}]({target})" for label, target in items]
+    links[0] = f"[{items[0][0][0].upper()}{items[0][0][1:]}]({items[0][1]})"
+    if len(links) == 1:
+        return links[0]
+    return ", ".join(links[:-1]) + " and " + links[-1]
+
+
+def archive_links(data, traffic_ok):
+    def has_file(name):
+        return traffic_ok or (data is not None and (data / name).is_file())
+
+    has_discovery = traffic_ok or (
+        data is not None
+        and (data / "discovery-snapshots").is_dir()
+        and any((data / "discovery-snapshots").glob("*.json"))
+    )
+    links = [
+        "- [Summary](data/summary.json) and [collection status](data/latest.json)",
+        "- [Repository and workflow history](data/activity-daily.json)",
+    ]
+    if has_file("traffic-daily.json"):
+        links.append("- [Daily traffic](data/traffic-daily.json)")
+    discovery = [
+        (label, f"data/{target}")
+        for label, target, present in [
+            ("referrers", "referrers.json", has_file("referrers.json")),
+            ("popular paths", "popular-paths.json", has_file("popular-paths.json")),
+            ("overlapping 14-day rankings", "discovery-snapshots/", has_discovery),
+        ]
+        if present
+    ]
+    if discovery:
+        links.append("- " + format_links(discovery))
+    links.append(
+        "- [Release snapshots](data/release-snapshots/) and [observed maxima](data/release-asset-history.json)"
+    )
+    return links
+
+
+def render_readme(summary, data=None):
     releases = summary["releases"]
     activity = summary["activity"]
     counts = activity["repository"]
@@ -376,18 +446,14 @@ def render_readme(summary):
     ]:
         values = [activity["community"][period][key] for period in periods]
         lines.append(f"| {label} | " + " | ".join("—" if v is None else str(v) for v in values) + " |")
+    traffic_ok = summary["sources"]["traffic"]["status"] == "ok"
     lines += [
         "", "Authors opened issues or PRs. Counts exclude BrandoDev and bot accounts.",
         f'GitHub recorded {sum(activity["last_7_days_workflow_runs"].values())} workflow runs '
         "in the last seven full UTC days.",
         "Clones can include CI. No Vela runtime telemetry is collected.", "",
         "## Archive", "",
-        "- [Summary](data/summary.json) and [collection status](data/latest.json)",
-        "- [Repository and workflow history](data/activity-daily.json)",
-        "- [Daily traffic](data/traffic-daily.json)",
-        "- [Referrers](data/referrers.json), [popular paths](data/popular-paths.json) and "
-        "[overlapping 14-day rankings](data/discovery-snapshots/)",
-        "- [Release snapshots](data/release-snapshots/) and [observed maxima](data/release-asset-history.json)",
+        *archive_links(data, traffic_ok),
         "", "Gaps are unknown. Daily uniques cannot be added to estimate distinct people.", "",
     ]
     return "\n".join(lines)
@@ -476,7 +542,7 @@ def collect(repo, output, releases_token, traffic_token, now=None):
         "popular_paths": paths,
     }
 
-    readme = render_readme(summary)
+    readme = render_readme(summary, data)
     # Validate every upstream response before changing any output file.
     if traffic_status == "ok":
         write_json(traffic_path, history)

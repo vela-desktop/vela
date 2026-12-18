@@ -174,6 +174,108 @@ class MetricsTests(unittest.TestCase):
         self.assertEqual(result["new_authors"], 1)
         self.assertEqual(result["returning_authors"], 1)
 
+    def test_reopened_issue_closures_stay_in_activity_counts(self):
+        end = NOW.replace(hour=0, minute=0)
+        issues = [
+            # Closed in last window, then reopened (closed_at is None).
+            {"number": 10, "user": {"id": 1, "login": "alice", "type": "User"},
+             "created_at": (end - timedelta(days=20)).isoformat(),
+             "updated_at": (end - timedelta(days=5)).isoformat(), "closed_at": None},
+            # Closed in previous window, reopened, closed again in last window.
+            {"number": 11, "user": {"id": 2, "login": "bob", "type": "User"},
+             "created_at": (end - timedelta(days=50)).isoformat(),
+             "updated_at": (end - timedelta(days=2)).isoformat(),
+             "closed_at": (end - timedelta(days=2)).isoformat()},
+            # Untouched before the 60-day range: events should not be fetched.
+            {"number": 12, "user": {"id": 3, "login": "carol", "type": "User"},
+             "created_at": (end - timedelta(days=90)).isoformat(),
+             "updated_at": (end - timedelta(days=61)).isoformat(),
+             "closed_at": (end - timedelta(days=61)).isoformat()},
+            # Created during today's incomplete day: events should not be fetched.
+            {"number": 13, "user": {"id": 4, "login": "dave", "type": "User"},
+             "created_at": (end + timedelta(hours=1)).isoformat(),
+             "updated_at": (end + timedelta(hours=1)).isoformat(), "closed_at": None},
+            # Excluded authors and PRs: events should not be fetched.
+            {"number": 14, "user": {"id": 5, "login": "BrandoDev", "type": "User"},
+             "created_at": (end - timedelta(days=5)).isoformat(),
+             "updated_at": (end - timedelta(days=1)).isoformat(), "closed_at": None},
+            {"number": 15, "user": {"id": 6, "login": "bot", "type": "Bot"},
+             "created_at": (end - timedelta(days=5)).isoformat(),
+             "updated_at": (end - timedelta(days=1)).isoformat(), "closed_at": None},
+            {"number": 16, "user": {"id": 7, "login": "erin", "type": "User"},
+             "created_at": (end - timedelta(days=5)).isoformat(),
+             "updated_at": (end - timedelta(days=1)).isoformat(), "closed_at": None,
+             "pull_request": {"merged_at": None}},
+        ]
+        events_by_number = {
+            10: [
+                {"event": "closed", "created_at": (end - timedelta(days=18)).isoformat()},
+                {"event": "reopened", "created_at": (end - timedelta(days=5)).isoformat()},
+            ],
+            11: [
+                {"event": "closed", "created_at": (end - timedelta(days=45)).isoformat()},
+                {"event": "reopened", "created_at": (end - timedelta(days=10)).isoformat()},
+                {"event": "closed", "created_at": (end - timedelta(days=2)).isoformat()},
+            ],
+        }
+        fetched = []
+
+        def activity_api(url, token):
+            if "/issues?" in url:
+                return issues
+            for number, events in events_by_number.items():
+                if f"/issues/{number}/events?" in url:
+                    fetched.append(number)
+                    return events
+            if "/events?" in url:
+                raise AssertionError(f"Unexpected event fetch: {url}")
+            return api(url, token)
+
+        with patch.object(m, "github_json", side_effect=activity_api):
+            result = m.repository_activity("https://api.github.com/repos/vela-desktop/vela", "gh", NOW, {})
+        self.assertEqual(fetched, [10, 11])
+        recent = result["community"]["last_30_complete_days"]
+        previous = result["community"]["previous_30_complete_days"]
+        self.assertEqual(recent["issues_closed"], 2)
+        self.assertEqual(recent["median_hours_to_close"], 600.0)
+        self.assertEqual(previous["issues_closed"], 1)
+        self.assertEqual(previous["median_hours_to_close"], 120.0)
+
+    def test_readme_links_only_existing_traffic_outputs(self):
+        traffic_targets = (
+            "data/traffic-daily.json",
+            "data/referrers.json",
+            "data/popular-paths.json",
+            "data/discovery-snapshots/",
+        )
+        with tempfile.TemporaryDirectory() as temp, patch.object(m, "github_json", side_effect=api):
+            fresh = Path(temp) / "fresh"
+            m.collect("vela-desktop/vela", fresh, "release", "", NOW)
+            fresh_readme = (fresh / "README.md").read_text()
+            for target in traffic_targets:
+                self.assertNotIn(target, fresh_readme)
+            self.assertIn("data/summary.json", fresh_readme)
+            self.assertIn("data/activity-daily.json", fresh_readme)
+            self.assertIn("data/release-snapshots/", fresh_readme)
+
+            existing = Path(temp) / "existing"
+            m.collect("vela-desktop/vela", existing, "release", "traffic", NOW)
+            m.collect("vela-desktop/vela", existing, "release", "", NOW + timedelta(days=1))
+            preserved_readme = (existing / "README.md").read_text()
+            for target in traffic_targets:
+                self.assertIn(target, preserved_readme)
+
+            partial = Path(temp) / "partial"
+            m.write_json(partial / "data/traffic-daily.json", {"schema_version": 1, "clones": {}, "views": {}})
+            m.write_json(partial / "data/popular-paths.json", {"schema_version": 1, "items": []})
+            (partial / "data/discovery-snapshots").mkdir(parents=True)
+            m.collect("vela-desktop/vela", partial, "release", "", NOW)
+            partial_readme = (partial / "README.md").read_text()
+            self.assertIn("- [Daily traffic](data/traffic-daily.json)", partial_readme)
+            self.assertIn("- [Popular paths](data/popular-paths.json)", partial_readme)
+            self.assertNotIn("data/referrers.json", partial_readme)
+            self.assertNotIn("data/discovery-snapshots/", partial_readme)
+
     def test_workflow_history_backfills_only_missing_days_and_refreshes_yesterday(self):
         runs = {"2026-09-01": 9, "2026-10-04": 0, "2026-10-09": 8}
         with patch.object(m, "github_json", side_effect=api) as get:

@@ -54,6 +54,12 @@ Daily means and medians use observed days because a missing day gives no
 evidence of zero traffic. Filling gaps with zeros would depress both figures.
 Growth comparisons require full windows so that both periods cover equal time.
 
+Issue closures use per-issue `closed` events for external issues active in the
+60-day comparison range instead of `closed_at` or the repository-wide events
+feed. Reading `closed_at` alone drops closures once an issue is reopened,
+persisting observed `closed_at` values in the archive misses same-day
+reopenings, and the repository-wide feed mixes in PR and label events.
+
 The rerun regression test retains 7 downloads at 46 hours after collections
 at 47, 49 and 72 hours. Replaying the 17 December 2026 archive preserved the
 existing summary fields and produced 62 packages at 181.1 hours for v0.2.0.
@@ -77,10 +83,12 @@ bot accounts and records without an author.
 - An author opened at least one issue or PR in the window. Returning authors
   had already opened one before the window. New authors had no earlier record.
 - Each opening, issue closure and PR merge belongs to its own event date,
-  even when the opening falls outside the window. For issues, GitHub's current
-  `closed_at` determines both the closure date and the time since creation.
-  Reopening an issue can change a later calculation for the same period.
-  Median hours to close is null if no issues closed.
+  even when the opening falls outside the window. For external issues updated
+  within the 60-day comparison range, the collector reads GitHub's issue
+  events endpoint and counts each `closed` event on its own date, measuring
+  time to close from issue creation. Reopening an issue does not remove an
+  earlier closure from its period. Median hours to close is null if no issues
+  closed.
 
 ## Public output on the separate metrics branch
 
@@ -121,8 +129,9 @@ The collection job uses the built-in `GITHUB_TOKEN` with `actions: read`,
 `issues: read` and `contents: write`. The pull request test job stays read-only.
 Only the traffic requests use the PAT. Without the PAT, release metrics
 are still collected but traffic is marked `not_configured` rather than zero;
-previous traffic history remains archived. A configured but invalid PAT fails
-the collection instead of committing misleading partial results.
+previous traffic history remains archived. The generated README links only
+to traffic outputs that exist in the archive. A configured but invalid PAT
+fails the collection instead of committing misleading partial results.
 
 ## Validation
 
