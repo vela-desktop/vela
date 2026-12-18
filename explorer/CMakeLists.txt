@@ -132,30 +132,18 @@ if(VELA_BUILD_TOOLS)
     target_link_options(vela-files-test PRIVATE "LINKER:--wrap=renameat2")
     qt_add_executable(vela-files-peek-test tests/peek.cpp)
     target_link_libraries(vela-files-peek-test PRIVATE vela-files-core Qt6::Test)
-    add_test(NAME files-peek COMMAND vela-files-peek-test)
-    set_tests_properties(files-peek PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-    add_test(NAME files-copies COMMAND vela-files-test)
-    set_tests_properties(files-copies PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    vela_add_qt_test(NAME files-peek COMMAND vela-files-peek-test ISOLATE_XDG)
+    vela_add_qt_test(NAME files-copies COMMAND vela-files-test ISOLATE_XDG TIMEOUT 120)
     # The icons the folder's entries show, on an icon theme of the test's own.
     qt_add_executable(vela-files-foldermodel-test tests/foldermodel_test.cpp)
     target_compile_options(vela-files-foldermodel-test PRIVATE -Wall -Wextra)
     target_link_libraries(vela-files-foldermodel-test PRIVATE vela-files-core Qt6::Test)
-    add_test(NAME files-foldermodel COMMAND vela-files-foldermodel-test)
-    set_tests_properties(files-foldermodel PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QPA_PLATFORMTHEME=")
+    vela_add_qt_test(NAME files-foldermodel COMMAND vela-files-foldermodel-test ISOLATE_XDG)
 
     qt_add_executable(vela-files-places-test tests/places_test.cpp)
     target_compile_options(vela-files-places-test PRIVATE -Wall -Wextra)
     target_link_libraries(vela-files-places-test PRIVATE vela-files-core Qt6::Test)
-    find_program(DBUS_RUN_SESSION_EXECUTABLE dbus-run-session)
-    if(DBUS_RUN_SESSION_EXECUTABLE)
-        add_test(NAME files-places
-            COMMAND ${DBUS_RUN_SESSION_EXECUTABLE} -- $<TARGET_FILE:vela-files-places-test>)
-        set_tests_properties(files-places PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QPA_PLATFORMTHEME=")
-    else()
-        add_test(NAME files-places COMMAND vela-files-places-test)
-        set_tests_properties(files-places PROPERTIES
-            ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QPA_PLATFORMTHEME=;DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent")
-    endif()
+    vela_add_qt_test(NAME files-places COMMAND vela-files-places-test PRIVATE_DBUS ISOLATE_XDG)
 
     # The views under Qt Quick Test (tests/tst_*.qml), on the QML in qml/:
     # recycled delegates take their state without a fade.
@@ -165,15 +153,16 @@ if(VELA_BUILD_TOOLS)
     target_compile_options(vela-files-views-test PRIVATE -Wall -Wextra)
     target_include_directories(vela-files-views-test PRIVATE ${PROJECT_SOURCE_DIR}/common/tests)
     target_link_libraries(vela-files-views-test PRIVATE vela-files-core vela-controls vela-controlsplugin Qt6::QuickTest)
-    add_test(NAME files-views COMMAND vela-files-views-test)
-    set_tests_properties(files-views PROPERTIES TIMEOUT 120)
+    vela_add_qt_test(NAME files-views COMMAND vela-files-views-test TIMEOUT 120)
     # Under a theme of expressive controls and motion (common/tests/quicktest.h,
     # VELA_TEST_THEME), on tests/expressive/ only.
-    add_test(NAME files-views-expressive COMMAND vela-files-views-test -input ${CMAKE_CURRENT_SOURCE_DIR}/tests/expressive)
-    set_tests_properties(files-views-expressive PROPERTIES TIMEOUT 120 ENVIRONMENT "VELA_TEST_THEME=expressive")
+    vela_add_qt_test(NAME files-views-expressive
+        COMMAND vela-files-views-test -input ${CMAKE_CURRENT_SOURCE_DIR}/tests/expressive
+        TIMEOUT 120 ENVIRONMENT "VELA_TEST_THEME=expressive")
     # The expressive controls alone.
-    add_test(NAME files-views-expressive-controls COMMAND vela-files-views-test -input ${CMAKE_CURRENT_SOURCE_DIR}/tests/expressive)
-    set_tests_properties(files-views-expressive-controls PROPERTIES TIMEOUT 120 ENVIRONMENT "VELA_TEST_THEME=controls")
+    vela_add_qt_test(NAME files-views-expressive-controls
+        COMMAND vela-files-views-test -input ${CMAKE_CURRENT_SOURCE_DIR}/tests/expressive
+        TIMEOUT 120 ENVIRONMENT "VELA_TEST_THEME=controls")
 endif()
 
 install(TARGETS vela-files RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
