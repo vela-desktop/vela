@@ -34,7 +34,6 @@ zlib1g-dev
 libgtest-dev
 libsystemd-dev
 qt6-base-dev
-qt6-base-private-dev
 qt6-declarative-dev
 qt6-svg-dev
 qt6-wayland-dev

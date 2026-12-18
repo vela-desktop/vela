@@ -13,9 +13,9 @@ Window {
     height: 760
     minimumWidth: 760
     minimumHeight: 500
-    visible: true
+    visible: false // main.cpp registers the toplevel before showing it
     title: qsTr("Settings")
-    color: Theme.background
+    color: Effects.blurAvailable ? Theme.background : Qt.rgba(Theme.background.r, Theme.background.g, Theme.background.b, 1)
 
     // A theme's see-through background (Window Glass) is glass: the
     // compositor blurs what is behind the window. Vela's own is opaque and

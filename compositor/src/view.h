@@ -19,6 +19,7 @@
 #include <wayland-server-core.h>
 #include <wlr/util/box.h>
 
+#include "discovery.h"
 #include "motion.h"
 #include "snap.h"
 
@@ -53,6 +54,7 @@ struct vela_owner {
 
 struct vela_view {
     struct vela_owner owner; // first field: the tree's vela_node.data
+    struct vela_discovery_role discovery;
     struct wl_list link; // vela_server.views, while mapped
     struct vela_server *server;
     struct wlr_xdg_toplevel *xdg; // one of the two

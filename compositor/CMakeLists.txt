@@ -67,6 +67,7 @@ endfunction()
 
 vela_own_protocol(${WAYLAND_PROTOCOLS_DIR}/staging/ext-background-effect/ext-background-effect-v1.xml
     ext-background-effect-v1)
+vela_own_protocol(${PROJECT_SOURCE_DIR}/protocols/vela-surface-discovery-v1.xml vela-surface-discovery-v1)
 vela_own_protocol(${PROJECT_SOURCE_DIR}/protocols/vela-output-preview-v1.xml vela-output-preview-v1)
 vela_own_protocol(${PROJECT_SOURCE_DIR}/protocols/vela-toplevel-identifier-v1.xml vela-toplevel-identifier-v1)
 vela_own_protocol(${WAYLAND_PROTOCOLS_DIR}/staging/ext-image-capture-source/ext-image-capture-source-v1.xml
@@ -178,6 +179,7 @@ add_library(vela-compositor-objects OBJECT
     src/input.c
     src/interact.c
     src/keyboard.c
+    src/discovery.c
     src/layer.c
     src/lock.c
     src/main.c
@@ -637,6 +639,24 @@ if(VELA_BUILD_TOOLS)
         PkgConfig::WAYLAND_CLIENT PkgConfig::PIXMAN)
     set_target_properties(vela-x11-root-test PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
     add_test(NAME compositor.x11-root COMMAND vela-x11-root-test)
+
+    # Same-client surface discovery over private sockets, without a GPU.
+    set(discovery_xml ${PROJECT_SOURCE_DIR}/protocols/vela-surface-discovery-v1.xml)
+    set(discovery_client ${VELA_GENERATED_DIR}/vela-surface-discovery-v1-client-protocol.h)
+    add_custom_command(OUTPUT ${discovery_client}
+        COMMAND ${WAYLAND_SCANNER} client-header ${discovery_xml} ${discovery_client}
+        DEPENDS ${discovery_xml})
+    add_executable(vela-discovery-test tests/discovery_test.c src/discovery.c ${discovery_client}
+        ${VELA_GENERATED_DIR}/vela-surface-discovery-v1-protocol.c
+        ${VELA_GENERATED_DIR}/vela-surface-discovery-v1-protocol.h)
+    target_include_directories(vela-discovery-test PRIVATE src ${VELA_GENERATED_DIR})
+    target_compile_definitions(vela-discovery-test PRIVATE WLR_USE_UNSTABLE _GNU_SOURCE)
+    target_compile_options(vela-discovery-test PRIVATE -Wall -Wextra -Wno-unused-parameter)
+    target_link_libraries(vela-discovery-test PRIVATE vela-alloc PkgConfig::WLROOTS
+        PkgConfig::WAYLAND_SERVER PkgConfig::WAYLAND_CLIENT)
+    set_target_properties(vela-discovery-test PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+    add_test(NAME compositor.discovery COMMAND vela-discovery-test)
+    set_tests_properties(compositor.discovery PROPERTIES TIMEOUT 10)
 
     # App activation over real Wayland sockets with wlroots' token/serial
     # validation; focus effects are observed without rendering or a GPU.

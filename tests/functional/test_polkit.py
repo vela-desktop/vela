@@ -14,6 +14,7 @@ a test session instead of PAM (VELA_POLKIT_TEST_PASSWORD).
 """
 
 import os
+import re
 import select
 import shutil
 import signal
@@ -323,7 +324,9 @@ class PromptKeyboardReplugged(unittest.TestCase):
 
 class PromptOnTwoOutputs(unittest.TestCase):
     def test_dialog_under_the_pointer_and_veils_elsewhere(self):
-        with Session(scale="HEADLESS-1=1,HEADLESS-2=1") as vela:
+        with PrivateBus() as bus, Session(scale="HEADLESS-1=1,HEADLESS-2=1",
+                                         env={"DBUS_SESSION_BUS_ADDRESS": bus.address}) as vela:
+            vela.client_env["WAYLAND_DEBUG"] = "client"
             vela.command("test-output add 1920x1080")
             state = vela.wait_for(lambda s: len(s["outputs"]) == 2, what="two outputs")
             second = next(o for o in state["outputs"] if o["name"] == "HEADLESS-2")
@@ -337,6 +340,19 @@ class PromptOnTwoOutputs(unittest.TestCase):
                 return sorted(item["output"] for item in s["layers"]
                               if item["namespace"] == "vela-polkit-veil" and item["mapped"])
             vela.wait_for(lambda s: veils(s) == ["HEADLESS-1"], what="a veil only on the other output")
+            for scope, output in (("vela-polkit", ""), ("vela-polkit-veil", "HEADLESS-1")):
+                trace = vela.log_text()
+                self.assertRegex(trace, rf'watch_layer\(new id vela_surface_watch_v1[@#]\d+, "{scope}", "{output}"\)')
+                role = re.search(r'get_layer_surface\(new id zwlr_layer_surface_v1[@#]\d+, '
+                                 rf'wl_surface([@#]\d+).*?"{scope}"', trace)
+                self.assertIsNotNone(role)
+                surface = re.escape(role[1])
+                self.assertRegex(trace, rf'vela_surface_watch_v1[@#]\d+\.surface\(wl_surface{surface}\)')
+                effect = re.search(r'get_background_effect\(new id ext_background_effect_surface_v1'
+                                   rf'([@#]\d+), wl_surface{surface}\)', trace)
+                self.assertIsNotNone(effect)
+                self.assertRegex(trace, rf'ext_background_effect_surface_v1{re.escape(effect[1])}'
+                                        r'\.set_blur_region\(wl_region')
             prompt.send("done")
             prompt.wait_exit()
             vela.wait_for(no_prompt, what="dialog and veils gone")

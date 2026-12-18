@@ -18,6 +18,7 @@
 #include <wlr/render/pass.h>
 #include <wlr/util/box.h>
 
+#include "discovery.h"
 #include "process.h"
 #include "scene/ready.h"
 #include "shell.h"
@@ -131,6 +132,7 @@ struct vela_server {
 
     struct vela_layers layers;
     struct wlr_layer_shell_v1 *layer_shell;
+    struct vela_discovery discovery;
     struct wl_list layer_surfaces; // vela_layer_surface.link (layer.h)
     struct wl_listener new_layer_surface;
     struct wlr_seat *seat;

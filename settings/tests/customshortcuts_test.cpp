@@ -11,6 +11,9 @@
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
+#include <QGuiApplication>
+#include <QRasterWindow>
+#include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
 
@@ -320,5 +323,52 @@ private slots:
     }
 };
 
-QTEST_GUILESS_MAIN(CustomShortcutsTest)
+// Run only in the functional harness with a private seat and two real
+// surfaces on one Qt connection. The CPU suite stays display-independent.
+class RecordingTest : public QObject {
+    Q_OBJECT
+
+private slots:
+    void inhibitionEndsOnLeave()
+    {
+        QRasterWindow first;
+        QRasterWindow second;
+        first.resize(320, 200);
+        second.resize(320, 200);
+        first.show();
+        QTRY_COMPARE(QGuiApplication::focusWindow(), &first);
+
+        CustomShortcuts shortcuts({}, {}, {}, {}, nullptr, false);
+        QSignalSpy changes(&shortcuts, &CustomShortcuts::recordingChanged);
+        shortcuts.startRecording(&second);
+        QVERIFY(!shortcuts.recording());
+        shortcuts.startRecording(&first);
+        QTRY_VERIFY(shortcuts.recording());
+        second.show();
+        QTRY_COMPARE(QGuiApplication::focusWindow(), &second);
+        QTRY_VERIFY(!shortcuts.recording());
+        QCOMPARE(changes.size(), 2);
+
+        shortcuts.startRecording(&first);
+        QVERIFY(!shortcuts.recording());
+        shortcuts.startRecording(&second);
+        QTRY_VERIFY(shortcuts.recording());
+        shortcuts.stopRecording();
+        shortcuts.stopRecording();
+        QCOMPARE(changes.size(), 4);
+        QVERIFY(!shortcuts.recording());
+    }
+};
+
+int main(int argc, char** argv)
+{
+    if (argc == 2 && qstrcmp(argv[1], "--wayland") == 0) {
+        QGuiApplication app(argc, argv);
+        RecordingTest test;
+        return QTest::qExec(&test, 1, argv);
+    }
+    QCoreApplication app(argc, argv);
+    CustomShortcutsTest test;
+    return QTest::qExec(&test, argc, argv);
+}
 #include "customshortcuts_test.moc"

@@ -104,10 +104,12 @@ Window {
             // the other, which is translucent.
             Shadow {
                 id: notificationsShadow
+                panelMotion: motion
                 target: notifications
                 below: 6
             }
             Shadow {
+                panelMotion: motion
                 target: calendar
                 above: 6
             }

@@ -1,15 +1,6 @@
 # SPDX-FileCopyrightText: 2026 Brando Giuffrida
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-# The single bridge to Qt's private QWaylandWindow native interface (a
-# window's wl_surface and its lifecycle, waylandwindow.cpp): the only
-# production target that links Qt6::GuiPrivate, found in the top-level
-# CMakeLists.txt. After a Qt update the apps must be rebuilt.
-add_library(vela-wayland-window STATIC src/waylandwindow.cpp src/waylandwindow.h)
-target_include_directories(vela-wayland-window PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
-target_compile_options(vela-wayland-window PRIVATE -Wall -Wextra)
-target_link_libraries(vela-wayland-window PUBLIC Qt6::Gui PRIVATE Qt6::GuiPrivate)
-
 # Vela.Controls (docs/polkit-agent.md §8): theme, controls and blur shared by
 # Vela's Qt Quick interfaces (the shell, Settings, Files, the polkit dialog).
 #
@@ -153,6 +144,19 @@ add_custom_command(
     DEPENDS ${xml}
     COMMENT "Generating the ext-background-effect-v1 client")
 
+set(discovery_xml ${PROJECT_SOURCE_DIR}/protocols/vela-surface-discovery-v1.xml)
+set(discovery_protocol ${CONTROLS_GENERATED_DIR}/vela-surface-discovery-v1)
+add_custom_command(
+    OUTPUT ${discovery_protocol}-client-protocol.h ${discovery_protocol}-protocol.c
+    COMMAND ${WAYLAND_SCANNER} client-header ${discovery_xml} ${discovery_protocol}-client-protocol.h
+    COMMAND ${WAYLAND_SCANNER} private-code ${discovery_xml} ${discovery_protocol}-protocol.c
+    DEPENDS ${discovery_xml})
+add_library(vela-surface-discovery STATIC src/surfacewatch.cpp src/surfacewatch.h
+    ${discovery_protocol}-client-protocol.h ${discovery_protocol}-protocol.c)
+target_compile_options(vela-surface-discovery PRIVATE -Wall -Wextra)
+target_include_directories(vela-surface-discovery PUBLIC src PRIVATE ${CONTROLS_GENERATED_DIR})
+target_link_libraries(vela-surface-discovery PUBLIC Qt6::Gui PRIVATE PkgConfig::CONTROLS_WAYLAND_CLIENT)
+
 qt_add_library(vela-controls STATIC)
 
 set(CONTROLS_QML_FILES
@@ -222,7 +226,7 @@ target_link_libraries(vela-controls PUBLIC
     Qt6::QuickControls2
     Qt6::Svg
     PRIVATE
-    vela-wayland-window # the windows' wl_surface (backgroundeffects.cpp)
+    vela-surface-discovery
     PkgConfig::CONTROLS_WAYLAND_CLIENT)
 
 # The shared pieces under Qt Quick Test (tests/tst_*.qml): their states,
@@ -263,12 +267,6 @@ if(VELA_BUILD_TOOLS)
     target_link_libraries(vela-navigation-buttons-test PRIVATE Qt6::Gui Qt6::Test)
     vela_add_qt_test(NAME navigation-buttons COMMAND vela-navigation-buttons-test TIMEOUT 30)
 
-    # The wl_surface bridge off Wayland (waylandwindow.cpp).
-    qt_add_executable(vela-wayland-window-test tests/wayland_window_test.cpp)
-    target_compile_options(vela-wayland-window-test PRIVATE -Wall -Wextra)
-    target_link_libraries(vela-wayland-window-test PRIVATE vela-wayland-window Qt6::Test)
-    vela_add_qt_test(NAME wayland-window COMMAND vela-wayland-window-test TIMEOUT 30)
-
     # vela-color against Material Color Utilities' own results.
     qt_add_executable(vela-color-test tests/color_test.cpp)
     target_compile_options(vela-color-test PRIVATE -Wall -Wextra)
@@ -298,21 +296,7 @@ if(VELA_BUILD_TOOLS)
     target_link_libraries(vela-process-launch-test PRIVATE vela-process)
     vela_add_qt_test(NAME process-launch-environment COMMAND vela-process-launch-test TIMEOUT 30)
 
-    # Qt Quick glyph shader coverage uses OpenGL RHI (Mesa software under
-    # Xvfb in hosted CI), not the compositor's real Vulkan GPU. Keep this
-    # separate from real-GPU tests; never fall back to the software painter.
-    if(Qt6_VERSION VERSION_GREATER_EQUAL 6.6)
-        qt_add_executable(vela-text-rendering-test tests/text_rendering.cpp)
-        target_compile_definitions(vela-text-rendering-test PRIVATE
-            TEXT_SCENE="${CMAKE_CURRENT_SOURCE_DIR}/tests/TextRenderingScene.qml")
-        target_compile_options(vela-text-rendering-test PRIVATE -Wall -Wextra)
-        target_link_libraries(vela-text-rendering-test PRIVATE
-            vela-controls vela-controlsplugin Qt6::GuiPrivate)
-        vela_add_qt_test(NAME text-rendering-rhi COMMAND vela-text-rendering-test
-            TIMEOUT 60 SKIP_RETURN_CODE 77 LABELS rhi)
-    else()
-        message(STATUS "Qt ${Qt6_VERSION}: RHI glyph test requires Qt >= 6.6")
-    endif()
+    include(tests/text_rendering.cmake)
 endif()
 
 # vela-audio: the audio backend of the shell and Settings (docs/audio.md).
