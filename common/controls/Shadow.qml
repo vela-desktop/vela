@@ -30,8 +30,16 @@ Item {
     // texture to the window at rest to keep fractional edges on its pixel grid.
     property PanelMotion panelMotion: null
     readonly property Item viewport: panelMotion ? panelMotion.parent : null
-    readonly property real padX: panelMotion ? panelMotion.x + x : 0
-    readonly property real padY: panelMotion ? panelMotion.y + y : 0
+    // The cache travels with the panel. Extend its trailing edge far enough
+    // to cover the entrance overshoot, without resizing it on each frame.
+    // Four logical units span whole pixels at every 25% scale step.
+    function extra(offset) {
+        return Math.sign(offset) * 4 * Math.ceil(Math.abs(offset) * panelMotion.overshoot / 4)
+    }
+    readonly property real extraX: panelMotion ? extra(panelMotion.offset.x) : 0
+    readonly property real extraY: panelMotion ? extra(panelMotion.offset.y) : 0
+    readonly property real padX: panelMotion ? panelMotion.x + x - Math.min(0, extraX) : 0
+    readonly property real padY: panelMotion ? panelMotion.y + y - Math.min(0, extraY) : 0
     anchors.fill: target
     anchors.margins: -reach
 
@@ -63,8 +71,8 @@ Item {
     Item {
         x: -root.padX
         y: -root.padY
-        width: root.viewport ? root.viewport.width : root.width
-        height: root.viewport ? root.viewport.height : root.height
+        width: root.viewport ? root.viewport.width + Math.abs(root.extraX) : root.width
+        height: root.viewport ? root.viewport.height + Math.abs(root.extraY) : root.height
         layer.enabled: root.viewport !== null && GraphicsInfo.api === GraphicsInfo.Vulkan
         layer.smooth: root.panelMotion ? root.panelMotion.moving : false
         Item {

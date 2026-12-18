@@ -119,7 +119,11 @@ The combined candidate (M) addresses work done on every animation frame.
   to the window at rest. Filtering is smooth only in motion. Contents and
   compositor blur remain live. Start keeps direct drawing after a cached
   variant showed a seam at 125%. The layers cost memory and may increase
-  overdraw or clip shadows during expressive overshoot.
+  overdraw. The original window-sized cache clipped the trailing edge
+  during expressive overshoot. Each layer now extends only on the entry
+  side by the maximum overshoot rounded up to a multiple of four logical
+  units. This keeps the cache aligned at 25% scale steps without resizing
+  it during the animation. Default motion and disabled effects add no margin.
 
 ### Local measurements, 17–18 December 2026
 
@@ -199,9 +203,16 @@ Energy per cycle remains unknown.
 
 Settled screenshots at 100% and 125% differed by at most two channel
 levels. At 150% and 360 Hz a larger difference in the Start icon did not
-recur in reverse order. Verify moving edges, expressive overshoot, output
-removal and reversal on the integrated build. Repeat with the shadow
-layers disabled to separate their cost.
+recur in reverse order. Verify output removal and reversal on the
+integrated build. Repeat with the shadow layers disabled to separate their cost.
+
+The [shadow test](../common/tests/expressive/tst_shadow.qml) freezes the
+entrance at peak overshoot. All four directions failed before padding
+and passed afterwards. In a separate headless Vulkan comparison at 100%,
+125% and 150%, Quick Settings retained its bottom shadow over a white
+wallpaper. At 150% the notification center also retained its right shadow
+with default controls and expressive motion. The sampled edges of both
+panels at rest were unchanged at all three scales.
 
 ### Before merge
 

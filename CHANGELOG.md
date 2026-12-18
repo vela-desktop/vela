@@ -10,6 +10,13 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- The shell, Settings, Files and authorization prompt no longer link
+  directly to private Qt APIs, reducing the risk of startup failures after
+  Qt updates. Settings uses an opaque background outside Vela.
+
+- Quick Settings and Notification Center keep their shadows as they
+  slide past their resting position with Expressive motion enabled.
+
 - Vela uses only the password manager you chose. On a computer with both
   Plasma and GNOME installed, the login could start KWallet and GNOME
   Keyring (or oo7) together, so apps saved passwords in different places
