@@ -846,6 +846,52 @@ errors emitted during compositor shutdown.
 
 Additional rendering switches such as `VELA_DEBUG_DAMAGE`, `VELA_DEBUG_SYNC`, `VELA_DEBUG_LINEAR` and `VELA_DEBUG_SCANOUT` are documented in [configuration.md](configuration.md).
 
+## Qt unit test isolation
+
+On `main` for Vela 0.3.0, a shared CMake helper keeps the same isolation
+defaults for local and CI runs. Repeating environment lists in each module
+made it easy to miss a setting. Setting them once for the entire CTest run
+would also affect integration tests that need a display or a session bus.
+
+Qt unit tests in `common/`, `shell/`, `settings/`, `explorer/` and `lock/` are
+registered through `vela_add_qt_test(...)` in
+[`cmake/VelaQtTest.cmake`](../cmake/VelaQtTest.cmake). Each test defaults to
+`QT_QPA_PLATFORM=offscreen`, `QT_QPA_PLATFORMTHEME=generic` and
+`PIPEWIRE_REMOTE=vela-nonexistent`. CTest unsets `QT_WAYLAND_RECONNECT` and
+applies a 60 s timeout scaled by `VELA_TEST_TIMEOUT_SCALE`. Use `PLATFORM <name>`
+or `INHERIT_PLATFORM` for another platform and `KEEP_PIPEWIRE` for a private
+audio fixture.
+
+Both D-Bus addresses default to a nonexistent socket. `PRIVATE_DBUS` starts
+a private session bus and sets `VELA_TEST_PRIVATE_BUS=1` when
+`dbus-run-session` is available. Otherwise the session bus stays disabled
+and CTest clears the marker, even if the parent exported it.
+`REQUIRE_PRIVATE_DBUS` omits the test when the launcher is unavailable.
+The system bus stays disabled in either case.
+
+Use `ISOLATE_XDG` for a test that writes settings or opens local sockets.
+[`qt-test-xdg.sh`](../scripts/qt-test-xdg.sh) checks the executable and every
+argument against the command registered by CMake. It rejects missing or
+changed arguments before creating fresh mode-0700 directories
+for `HOME`, `XDG_*_HOME`, `XDG_CONFIG_DIRS` and `XDG_RUNTIME_DIR` before
+starting the test or its private bus. Explicit environment overrides take
+precedence. A short random path under `/tmp` keeps Unix socket names within
+the kernel limit and prevents concurrent runs from sharing locks or settings.
+The launcher removes the tree when the child exits.
+
+The CTest command includes the build-tree executable so
+[`ci-lanes.py`](../scripts/ci-lanes.py) can classify it. The XDG launcher
+runs outside [Memcheck](ci-lanes.md#stage-3-memcheck-per-lane). CMake
+resolves directory symlinks when registering the launcher because Memcheck
+compares its path literally. With an unresolved checkout alias, the test
+passed under CTest but Memcheck omitted it.
+
+For the 0.3.0 change, all 13 tests in
+[`test_qt_test_cmake.py`](../scripts/tests/test_qt_test_cmake.py) passed,
+including the host environment, opt-out and symlink cases. With the source
+directory accessed through a symlink, Valgrind 3.25.1 ran both a minimal
+isolated Qt test and `lock-drawing` with zero Memcheck defects.
+
 ## Continuous integration
 
 GitHub Actions builds Vela and runs every test that does not require a real DRM/Vulkan device. The GPU-dependent suites remain registered in CTest but are reported as skipped on hosted runners.

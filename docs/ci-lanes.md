@@ -200,10 +200,11 @@ nightly, by hand, and on PRs that change the workflow, `ci-lanes.py`,
 test failure or Memcheck defect.
 
 `scripts/memcheck.sh LANE BUILD` takes the lane's tests from `ci-lanes.py`
-and keeps those whose command is a program of the build tree. Two native
-and twelve Qt tests start through Python or `dbus-run-session`, which would
-put the wrapper under Memcheck instead of Vela; they wait for a harness of
-their own.
+and keeps those that directly run a build-tree program, including tests
+with [XDG isolation](testing.md#qt-unit-test-isolation). For these,
+[`valgrind-ctest.sh`](../scripts/valgrind-ctest.sh) moves Valgrind inside
+the temporary environment so it checks the Qt binary. Tests started through
+other Python wrappers or `dbus-run-session` remain excluded.
 
 Failures in the first full run (45841386812) and after this stage (run
 46031469788, `073ffa14`):
@@ -231,6 +232,13 @@ What the failures were, and what removed them:
 - **Code generated at run time** has no symbols, and PCRE2's reads whole
   vectors past the end of a string: the script sets
   `QT_ENABLE_REGEXP_JIT=0` and `QV4_FORCE_INTERPRETER=1`.
+- **Detached launches.** In `shell-searchresults`, Qt forks a helper to
+  launch `true`. The helper exits with a copy of the live model connections.
+  Memcheck reported 416 bytes as possibly lost there, while the parent
+  freed the connections when the test ended. Only this test sets
+  `--child-silent-after-fork=yes` to silence child diagnostics between
+  fork and exec or exit. Both launches still run and Memcheck checks the
+  parent as usual.
 - **Debug information.** Memcheck needs glibc's, through debuginfod, and
   reads every library's the same way. With every test process downloading
   the same 500 MB at once, the Qt tests spent their timeouts waiting; the
