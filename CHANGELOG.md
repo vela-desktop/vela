@@ -13,9 +13,11 @@ under "Unreleased" in the pull request that makes a user-visible change.
 - When a move requires copying, Files leaves newly added files behind
   if the copy did not include them. If copying or syncing an item fails,
   Files keeps that item's source. Files checks that an item approved
-  for replacement still matches and protects names that another program
-  claims during the transfer. Files no longer offers to undo a merged
-  move by moving the entire destination folder.
+  for replacement still matches. For a previously free name, Files
+  refuses to overwrite an item another program creates. An approved
+  replacement can still race a change between the last check and the
+  rename. Files no longer offers to undo a merged move by moving the
+  entire destination folder.
 
 - Icons in the system tray and across Vela stay sharp at 100% and fractional
   scales. Open Wayland windows now redraw at the new scale when you change

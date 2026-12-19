@@ -133,6 +133,7 @@ on its staging file, so a write-only drop folder need not be listable.
 When the first item is a folder or a symlink, Files can use an unnamed
 file in that directory for `syncfs`. If neither the directory nor an
 unnamed file can be opened, the transfer stops before writing that item.
+The drop-folder tests probe `O_TMPFILE` only for rows that need it.
 Merges stop at a different destination filesystem because syncing the
 parent filesystem would leave the nested writes unchecked. Files rechecks
 the destination folder before each child. A source enumeration error stops
@@ -162,7 +163,10 @@ file, Files also reads the old file before and after the exchange to
 compare digests. This catches a same-size write with a restored timestamp
 even if it happens before the first post-exchange lookup. Files checks
 the published tree after reading the displaced file, then rechecks the
-displaced file's metadata just before unlinking it.
+displaced file's metadata just before unlinking it. Files also checks
+the published folder itself after verifying its children. A symlink to
+the moved folder would still resolve the same child names. Cancellation
+during the final lookup must stop deletion.
 
 For type exchanges, Copy hashes each regular file as it writes, including
 children of a staged folder. It compares the written bytes with the file
@@ -188,6 +192,19 @@ and reports its path. Failed staging removes only recorded entries and
 empty folders. An already missing entry counts as removed. A new nested
 file prevents removal of its parent.
 
+For new directories, `mkdirat` alone does not identify the new inode.
+Files pins the parent and watches it with inotify from before creation
+through the first lookup. It requires a single creation for that name
+and rejects a move, deletion, lost events or a mount substitution.
+An unverified directory may remain for inspection. This check covers
+local filesystem events. Changes made remotely may not generate events.
+
+A write-only folder cannot be watched. Files tries to move an empty,
+verified folder from the temporary directory or the drop folder's parent
+with `RENAME_NOREPLACE`. This requires a usable location on the same
+mount. Files refuses the fallback if it cannot rule out setgid or default
+ACL inheritance that the rename could bypass.
+
 The `files-copies` tests inject `EXDEV`, a competing writer and `syncfs`
 errors at the syscall boundaries. The scan hook covers both `lstat` and
 glibc's `lstat64` with `_FILE_OFFSET_BITS=64`. It waits for the shutdown
@@ -212,7 +229,8 @@ To catch a same-size edit before that lookup, copy-based moves reread
 the source and destination in bounded chunks after sync. For exchanges
 this includes every copied child before the old item is removed. Files
 rechecks the metadata before source cleanup. Same-device renames avoid
-the extra reads.
+the extra reads. For an approved replacement, Files rechecks the
+destination after looking up the source and before the rename.
 
 A direct move onto another hard link to the same file reports an error
 and leaves both names intact because the rename would silently do nothing.
@@ -236,9 +254,11 @@ enumeration, temporary file handling, publication and cleanup. On
 `16adec82`, 11 cases failed with restricted staging permissions, link
 substitution and edits during folder cleanup. On `db2c8f70`, 11 cases
 failed with edits and cancellation during staging, hard-linked merge
-destinations and write-only drop folders. With the fixes applied, the
-transfer suite passed all 194 checks on the `main` candidate based on
-`01d9c2ef`, 176 on the local backport to `f74b2270` and 177 on the local
+destinations and write-only drop folders. On `1b20f03e`, 16 cases failed
+during merges, exchanges and cleanup. Ten cases failed on `b8272450`
+during directory creation, publication and cancellation. With the fixes
+applied, the transfer suite passed all 222 checks on the `main` candidate
+based on `01d9c2ef`, 204 on the local backport to `f74b2270` and 205 on the local
 backport to `c00b8bdf` (#396). The tests use hard links to exercise aliases
 and inject write errors. They do not simulate power loss or test a
 case-insensitive volume. A concurrent change can still race the final

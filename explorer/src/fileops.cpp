@@ -52,8 +52,10 @@
 
 #include <fcntl.h>
 #include <limits.h>
+#include <sys/inotify.h>
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
+#include <sys/xattr.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -334,6 +336,151 @@ struct CleanupFolders {
     }
 };
 
+// mkdir does not return the inode it created. Observe the parent from
+// before mkdir through the first lookup. Reject any intervening change
+// to this name, including an exchange with another empty directory.
+class DirectoryCreator {
+    int events = -1;
+    QString unverified;
+
+    bool createdOnce(int watch, const QByteArray& name) const
+    {
+        if (::inotify_rm_watch(events, watch) != 0) {
+            return false;
+        }
+        bool created = false;
+        alignas(inotify_event) char buffer[4096];
+        for (;;) {
+            const auto count = ::read(events, buffer, sizeof(buffer));
+            if (count < 0 && errno == EINTR) {
+                continue;
+            }
+            if (count <= 0) {
+                return false;
+            }
+            for (ssize_t pos = 0; pos < count;) {
+                const auto* event = reinterpret_cast<const inotify_event*>(buffer + pos);
+                pos += sizeof(inotify_event) + event->len;
+                if (event->wd != watch) {
+                    return false; // Includes queue overflow.
+                }
+                if (event->mask & IN_IGNORED) {
+                    return created;
+                }
+                if (!event->len) {
+                    return false;
+                }
+                if (name == event->name) {
+                    if (created || event->mask != (IN_CREATE | IN_ISDIR)) {
+                        return false;
+                    }
+                    created = true;
+                }
+            }
+        }
+    }
+
+    // A rename would bypass the drop folder's group and ACL inheritance.
+    // Use this fallback only for directories with ordinary inheritance.
+    static bool plainInheritance(const QByteArray& path, const struct stat& folder)
+    {
+        return !(folder.st_mode & S_ISGID) && ::getxattr(path.constData(), "system.posix_acl_default", nullptr, 0) < 0
+            && (errno == ENODATA || errno == EOPNOTSUPP);
+    }
+
+    // Write-only folders cannot be watched. Move only an empty, verified
+    // directory into place. TMPDIR may be on a different mount.
+    std::optional<ino_t> createInDrop(int fd, const QByteArray& name, const QDir& sibling, dev_t device)
+    {
+        for (const auto& parent : { QDir::temp(), sibling }) {
+            const auto temp = temporaryName(parent.filePath(QStringLiteral("folder")));
+            const auto inode = create(temp, device, 0700, false);
+            if (!inode) {
+                if (!unverified.isEmpty()) {
+                    return {};
+                }
+                continue;
+            }
+            const auto bytes = QFile::encodeName(temp);
+            const auto owned = [&] { return CleanupFolders::matches(bytes, { device, *inode }); };
+            unverified = temp;
+            if (!owned()) {
+                return {};
+            }
+            if (::renameat2(AT_FDCWD, bytes.constData(), fd, name.constData(), RENAME_NOREPLACE) == 0) {
+                unverified.clear();
+                return inode;
+            }
+            const int failure = errno;
+            if (!owned() || ::rmdir(bytes.constData()) != 0) {
+                return {};
+            }
+            unverified.clear();
+            if (failure != EXDEV) {
+                return {};
+            }
+        }
+        return {};
+    }
+
+public:
+    DirectoryCreator() = default;
+    Q_DISABLE_COPY_MOVE(DirectoryCreator)
+    const QString& unverifiedPath() const { return unverified; }
+    ~DirectoryCreator()
+    {
+        if (events >= 0) {
+            ::close(events);
+        }
+    }
+
+    std::optional<ino_t> create(const QString& path, dev_t device, mode_t mode, bool allowDrop = true)
+    {
+        const QFileInfo target(path);
+        const auto parent = QFile::encodeName(target.absolutePath());
+        const auto name = QFile::encodeName(target.fileName());
+        const int fd = ::open(parent.constData(), O_PATH | O_DIRECTORY | O_CLOEXEC);
+        if (fd < 0) {
+            return {};
+        }
+        const auto closeParent = qScopeGuard([fd] { ::close(fd); });
+        struct stat folder { };
+        if (::fstat(fd, &folder) != 0 || folder.st_dev != device) {
+            return {};
+        }
+        if (events < 0) {
+            events = ::inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+            if (events < 0) {
+                return {};
+            }
+        }
+        const auto pinned = QByteArray("/proc/self/fd/") + QByteArray::number(fd);
+        if (!allowDrop && !plainInheritance(pinned, folder)) {
+            return {};
+        }
+        const int watch = ::inotify_add_watch(
+            events, pinned.constData(), IN_ONLYDIR | IN_CREATE | IN_DELETE | IN_MOVE | IN_DELETE_SELF | IN_MOVE_SELF);
+        if (watch < 0) {
+            if (!allowDrop || errno != EACCES || !plainInheritance(pinned, folder)) {
+                return {};
+            }
+            return createInDrop(fd, name, QFileInfo(target.absolutePath()).dir(), device);
+        }
+        const auto child = pinned + '/' + name;
+        struct stat item { };
+        const bool made = ::mkdirat(fd, name.constData(), mode) == 0;
+        const bool inspected = made && ::lstat(child.constData(), &item) == 0;
+        if (!createdOnce(watch, name) || !inspected || !S_ISDIR(item.st_mode) || item.st_dev != device
+            || !CleanupFolders::matches(child, { device, item.st_ino })) {
+            if (made) {
+                unverified = path;
+            }
+            return {};
+        }
+        return item.st_ino;
+    }
+};
+
 bool removeCopiedSources(const QList<CopiedSource>& entries, const QString& destination, dev_t syncDevice,
     const std::atomic_bool& stop, bool contentsVerified)
 {
@@ -375,7 +522,7 @@ bool removeCopiedSources(const QList<CopiedSource>& entries, const QString& dest
         // device. Only the source tree is being removed.
         if (stop.load() || !sources.parentsMatch(entries.first().path, it->path)
             || !destinations.parentsMatch(target, published, true) || !it->publishedAt(published, syncDevice, &expected)
-            || !it->matches(true, expected)
+            || !it->matches(true, expected) || stop.load()
             || ::unlinkat(AT_FDCWD, it->path.constData(), it->directory ? AT_REMOVEDIR : 0) != 0) {
             return false;
         }
@@ -1102,13 +1249,14 @@ struct FileOps::ReplacementTree {
             }
             // A scan, a digest read or an earlier unlink can outlive
             // the verified replacement. Stop before discarding more data.
-            if (stop.load() || !checks.replacementUnchanged() || !parents.parentsMatch(root, path)
+            if (stop.load() || !checks.replacementUnchanged() || !parents.parentsMatch(root, path) || stop.load()
                 || ::unlinkat(AT_FDCWD, path.constData(), it->directory ? AT_REMOVEDIR : 0) != 0) {
                 return false;
             }
         }
         // Even an empty directory may have been replaced since the scan.
-        return !stop.load() && checks.replacementUnchanged() && sameRoot(root) && ::rmdir(root.constData()) == 0;
+        return !stop.load() && checks.replacementUnchanged() && sameRoot(root) && !stop.load()
+            && ::rmdir(root.constData()) == 0;
     }
 };
 
@@ -1150,7 +1298,9 @@ bool FileOps::Conflict::removeExchanged(
         return replacement && replacement->rootIdentity == exchanged.identity
             && replacement->remove(root, checks, stop);
     }
-    return !stop.load() && QFile::remove(path);
+    // A symlink to the moved folder can still resolve every child we
+    // verified. Recheck the published root itself after the last lookup.
+    return checks.replacementUnchanged() && !stop.load() && QFile::remove(path);
 }
 
 // Before copying or moving: is there already something with the same name?
@@ -1448,6 +1598,7 @@ void FileOps::startTransfer(const Transfer& transfer, const QString& policy)
             return false;
         };
         std::optional<Staging> staging;
+        DirectoryCreator directories;
         QString visibleRoot;
         const auto recordPublishedCopy = [&](const QString& path, ino_t inode) {
             if (staging) {
@@ -1595,8 +1746,9 @@ void FileOps::startTransfer(const Transfer& transfer, const QString& policy)
                 }
                 // A nested mount would put writes outside the filesystem
                 // covered by syncDestination(). Never remove sources on that basis.
+                const auto created = replace ? std::nullopt : directories.create(to, syncDevice, 0777);
                 if (replace ? (target.isSymLink() || !target.isDir() || (approval && !approval->matches(to, true)))
-                            : !QDir().mkdir(to)) {
+                            : !created) {
                     error = QCoreApplication::translate("Files", "Couldn't create the folder %1").arg(to);
                     return false;
                 }
@@ -1605,7 +1757,7 @@ void FileOps::startTransfer(const Transfer& transfer, const QString& policy)
                 }
                 // Bind all subsequent child writes to the approved directory,
                 // even if its name changed hands after matches().
-                if (!recordDestination(to, S_IFDIR)
+                if (!recordDestination(to, S_IFDIR) || (created && *created != preparedInode)
                     || (approval && approval->identity != qMakePair<quint64, quint64>(preparedDevice, preparedInode))
                     || (staging && staged
                         && (staging->entries.isEmpty()
@@ -1799,10 +1951,13 @@ void FileOps::startTransfer(const Transfer& transfer, const QString& policy)
                 // already refer to the same inode. Do not record an Undo.
                 if (approval) {
                     const auto original = Conflict::read(QFile::encodeName(source));
-                    if (!original || original->identity == approval->identity) {
+                    if (!original || original->identity == approval->identity || !approval->matches(destination)) {
                         error = QCoreApplication::translate("Files", "Couldn't write %1").arg(destination);
                         break;
                     }
+                }
+                if (job->cancelled) {
+                    break;
                 }
                 if (publish(source, destination, replacing)) {
                     done += 1;
@@ -1850,16 +2005,14 @@ void FileOps::startTransfer(const Transfer& transfer, const QString& policy)
                 // entire copy next to the destination before publishing it.
                 const QString temporary = temporaryName(destination);
                 const auto stagingPath = QFile::encodeName(temporary);
-                if (sourceIsDir && ::mkdir(stagingPath.constData(), 0700) != 0) {
+                const auto rootInode = sourceIsDir ? directories.create(temporary, syncDevice, 0700) : std::nullopt;
+                if (sourceIsDir && !rootInode) {
                     error = QCoreApplication::translate("Files", "Couldn't write to %1").arg(transfer.directory);
                 } else {
                     staging.emplace();
                     staging->verifyWrites = replacing && !transfer.move;
-                    if (sourceIsDir) {
-                        const auto folder = Conflict::read(stagingPath);
-                        if (folder && folder->directory && folder->identity.first == syncDevice) {
-                            staging->entries.append({ stagingPath, *folder });
-                        }
+                    if (rootInode) {
+                        staging->record(stagingPath, syncDevice, *rootInode);
                     }
                     copied = (!sourceIsDir || !staging->entries.isEmpty()) && copyOne(source, temporary, nullptr, true);
                     if (copied && sourceIsDir) {
@@ -1883,12 +2036,12 @@ void FileOps::startTransfer(const Transfer& transfer, const QString& policy)
                             if (copied) {
                                 const auto exchanged = Conflict::read(stagingPath);
                                 const auto targetPath = QFile::encodeName(destination);
-                                if (approval->directory) {
-                                    checks.publishedPath = targetPath;
-                                    checks.published = Conflict::read(targetPath);
-                                }
-                                const bool published =
-                                    !transfer.move || copiedSources.first().recordPublication(targetPath, syncDevice);
+                                checks.publishedPath = targetPath;
+                                checks.published = Conflict::read(targetPath);
+                                const bool published = checks.published && checks.published->directory == sourceIsDir
+                                    && checks.published->identity == staging->entries.constFirst().second.identity
+                                    && (!transfer.move
+                                        || copiedSources.first().recordPublication(targetPath, syncDevice));
                                 if (firstArrived.isEmpty()) {
                                     firstArrived = destination;
                                 }
@@ -1937,6 +2090,12 @@ void FileOps::startTransfer(const Transfer& transfer, const QString& policy)
                 if (!copied && error.isEmpty() && !job->cancelled) {
                     error = QCoreApplication::translate("Files", "Couldn't write %1").arg(destination);
                 }
+            }
+            if (!directories.unverifiedPath().isEmpty() && !error.contains(directories.unverifiedPath())) {
+                if (!error.isEmpty()) {
+                    error += u'\n';
+                }
+                error += QCoreApplication::translate("Files", "Couldn't write %1").arg(directories.unverifiedPath());
             }
             if (!copied || !error.isEmpty()) {
                 break;

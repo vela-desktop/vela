@@ -54,6 +54,7 @@ struct SyncGate {
     QSemaphore waiting;
     QSemaphore resume;
     std::atomic<int> arrivals { 0 };
+    std::atomic<bool> timedOut { false };
 };
 
 // Configured before submitting jobs, inspected after their completion.
@@ -69,6 +70,7 @@ struct TransferFault {
     QByteArray redirectTarget;
     QByteArray editDestination;
     QByteArray oldLookup;
+    std::function<bool()> onLookup;
     QByteArray substituteDirectory;
     int lookupCountdown = 1;
     QByteArray publishedChild;
@@ -80,8 +82,11 @@ struct TransferFault {
     std::function<void(const char*, const char*, unsigned)> afterRename;
     std::function<bool()> onSync;
     std::function<int(int)> beforeDataSync;
+    bool crossMountTemp = false;
+    QByteArray firstTemp;
     bool claimStage = false;
-    QByteArray linkSubstitutePath;
+    QByteArray substitutePath;
+    bool substituteChild = false;
     bool competingFolder = false;
     bool addAfterExchange = false;
     int failSync = 0;
@@ -149,16 +154,27 @@ extern "C" int __real_lstat(const char* path, struct stat* st);
 static void observeScan(const char* path)
 {
     auto& fault = transferFault();
-    if (fault.oldLookup == path && !fault.inserted && --fault.lookupCountdown == 0) {
-        fault.inserted = fault.substituteDirectory.isEmpty()
-            ? editKeepingMtime(fault.publishedChild)
-            : __real_renameat2(AT_FDCWD, fault.substituteDirectory.constData(), AT_FDCWD, path, RENAME_EXCHANGE) == 0;
+    const bool match = fault.oldLookup == path && !fault.inserted;
+    if (match) {
+        --fault.lookupCountdown;
     }
-    if (!fault.linkSubstitutePath.isEmpty() && !fault.inserted && QByteArrayView(path).contains(".vela-copy-")) {
-        // Swap in the competing entry before Files first inspects the link.
+    if (match && fault.lookupCountdown == 0) {
+        if (fault.onLookup) {
+            fault.inserted = fault.onLookup();
+        } else if (fault.substituteDirectory.isEmpty()) {
+            fault.inserted = editKeepingMtime(fault.publishedChild);
+        } else {
+            fault.inserted =
+                __real_renameat2(AT_FDCWD, fault.substituteDirectory.constData(), AT_FDCWD, path, RENAME_EXCHANGE) == 0;
+        }
+    }
+    if (!fault.substitutePath.isEmpty() && !fault.inserted
+        && (fault.substituteChild ? QByteArrayView(path).endsWith("/newdir")
+                                  : QByteArrayView(path).contains(".vela-copy-"))) {
+        // Swap in the competing entry before Files first inspects the new entry.
         // Both names must exist and neither is ever vacant.
         fault.inserted =
-            __real_renameat2(AT_FDCWD, fault.linkSubstitutePath.constData(), AT_FDCWD, path, RENAME_EXCHANGE) == 0;
+            __real_renameat2(AT_FDCWD, fault.substitutePath.constData(), AT_FDCWD, path, RENAME_EXCHANGE) == 0;
     }
     if (fault.scan && QByteArrayView(path).startsWith(fault.scanPrefix) && ++fault.scan->arrivals == 1) {
         fault.scan->waiting.release();
@@ -249,6 +265,7 @@ extern "C" int __wrap_syncfs(int fd)
     if (fault.gate && ++fault.gate->arrivals <= 4) {
         fault.gate->waiting.release();
         if (!fault.gate->resume.tryAcquire(1, 10000)) {
+            fault.gate->timedOut = true;
             errno = ETIMEDOUT;
             return -1;
         }
@@ -266,9 +283,12 @@ extern "C" int __wrap_syncfs(int fd)
     if (!fault.lateSource.isEmpty() && !fault.inserted) {
         fault.inserted = createConcurrentFile(fault.lateSource);
     }
-    if (fault.failSync && ++fault.syncs == fault.failSync) {
-        errno = EIO;
-        return -1;
+    if (fault.failSync) {
+        ++fault.syncs;
+        if (fault.syncs == fault.failSync) {
+            errno = EIO;
+            return -1;
+        }
     }
     return __real_syncfs(fd);
 }
@@ -276,6 +296,12 @@ extern "C" int __wrap_syncfs(int fd)
 extern "C" int __wrap_renameat2(int oldfd, const char* from, int newfd, const char* to, unsigned int flags)
 {
     auto& state = transferFault();
+    if (state.crossMountTemp && !state.inserted && newfd != AT_FDCWD && flags == RENAME_NOREPLACE) {
+        state.firstTemp = QByteArray(from);
+        state.inserted = true;
+        errno = EXDEV;
+        return -1;
+    }
     if (state.claimStage && !state.inserted && QByteArrayView(to).contains(".vela-copy-")) {
         const QByteArray path(to);
         if (QFileInfo::exists(QFile::decodeName(path))) {
@@ -1081,6 +1107,7 @@ private slots:
         const bool prompted = QTest::qWaitFor([&] { return !prompts.isEmpty(); }, 2000);
         fault.gate->resume.release(4);
         QTRY_COMPARE(m_ops->activeJobCount(), 0);
+        QVERIFY(!fault.gate->timedOut.load());
         QCOMPARE(fault.gate->arrivals.load(), 4);
         QVERIFY(busy);
         QVERIFY(prompted);
@@ -1454,6 +1481,15 @@ private slots:
             QVERIFY(QFile::link(QStringLiteral("plain"), path("a/item")));
         }
         QVERIFY(QDir().mkpath(path("b")));
+        if (!fileFirst) {
+            const auto directory = QFile::encodeName(path("b"));
+            const int fd = ::open(directory.constData(), O_TMPFILE | O_WRONLY | O_EXCL | O_CLOEXEC, 0600);
+            if (fd < 0 && (errno == EOPNOTSUPP || errno == EISDIR || errno == EINVAL)) {
+                QSKIP("The destination filesystem does not support O_TMPFILE");
+            }
+            QVERIFY(fd >= 0);
+            ::close(fd);
+        }
         QVERIFY(QFile::setPermissions(path("b"), QFile::WriteOwner | QFile::ExeOwner));
         QStringList sources { path("a/item"), path("a/plain") };
         if (fileFirst) {
@@ -1618,7 +1654,7 @@ private slots:
         }
         if (phase == "link-lookup") {
             write(path("b/substitute"), "concurrent");
-            fault.linkSubstitutePath = QFile::encodeName(path("b/substitute"));
+            fault.substitutePath = QFile::encodeName(path("b/substitute"));
         } else if (stage) {
             fault.claimStage = true;
         } else {
@@ -1677,7 +1713,7 @@ private slots:
         QVERIFY(QFile::link(QStringLiteral("target"), path("a/item")));
         if (substitute) {
             QVERIFY(QFile::link(QStringLiteral("otherX"), path("b/substitute")));
-            fault.linkSubstitutePath = QFile::encodeName(path("b/substitute"));
+            fault.substitutePath = QFile::encodeName(path("b/substitute"));
         }
         const auto error = transfer({ path("a/item") }, path("b"), action);
         QCOMPARE(fault.inserted, substitute);
@@ -2077,14 +2113,19 @@ private slots:
             QVERIFY(QDir().mkpath(path("b")));
             fault.crossDeviceSource = QFile::encodeName(source);
         }
+        // The link points to itself until the exchange puts the directory at its target.
+        const auto saved = path("saved");
+        const auto encoded = QFile::encodeName(saved);
+        QCOMPARE(::symlink(encoded.constData(), encoded.constData()), 0);
         fault.cleanup = std::make_unique<SyncGate>();
         m_ops->drop({ QUrl::fromLocalFile(source).toString() }, path("b"), 2);
         QVERIFY(QTest::qWaitFor([this] { return fault.cleanup->waiting.tryAcquire(); }, 5000));
         const auto staged = leftovers(path("b"));
         const auto root = phase == "source" ? source : phase == "destination" ? dest : staged.value(0);
-        const auto saved = path("saved");
-        const bool changed =
-            !root.isEmpty() && QDir().rename(root + "/sub", saved) && QFile::link(saved, root + "/sub");
+        const bool changed = !root.isEmpty()
+            && __real_renameat2(AT_FDCWD, encoded.constData(), AT_FDCWD, QFile::encodeName(root + "/sub").constData(),
+                   RENAME_EXCHANGE)
+                == 0;
         fault.cleanup->resume.release();
         QTRY_COMPARE(m_ops->activeJobCount(), 0);
         QVERIFY(changed);
@@ -2163,6 +2204,192 @@ private slots:
         QCOMPARE(staged.size(), substitute ? 1 : 0);
         if (substitute) {
             QCOMPARE(read(staged.first()), "concurrent");
+        }
+        QVERIFY(m_ops->undoText().isEmpty());
+    }
+
+    void dropFolderOnDifferentMount()
+    {
+        if (::geteuid() == 0) {
+            QSKIP("Root can read a write-only directory");
+        }
+        write(path("a/file"), "first");
+        write(path("a/item/child"), "source");
+        QVERIFY(QDir().mkpath(path("b")));
+        QVERIFY(QFile::setPermissions(path("b"), QFile::WriteOwner | QFile::ExeOwner));
+        fault.crossMountTemp = true;
+        const auto error = transfer({ path("a/file"), path("a/item") }, path("b"), 1);
+        QVERIFY(QFile::setPermissions(path("b"), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+        QVERIFY(fault.inserted);
+        QVERIFY(!fault.firstTemp.isEmpty());
+        QVERIFY(!QFileInfo::exists(QFile::decodeName(fault.firstTemp)));
+        QCOMPARE(error, QString());
+        QCOMPARE(read(path("b/item/child")), "source");
+        QVERIFY(leftovers(m_dir->path()).isEmpty());
+    }
+
+    void changedBeforeDirectoryRecord_data()
+    {
+        QTest::addColumn<QString>("kind");
+        QTest::newRow("root") << QStringLiteral("root");
+        QTest::newRow("cleanup") << QStringLiteral("cleanup");
+        QTest::newRow("child") << QStringLiteral("child");
+        QTest::newRow("merge") << QStringLiteral("merge");
+    }
+
+    void changedBeforeDirectoryRecord()
+    {
+        QFETCH(QString, kind);
+        const bool child = kind == "child" || kind == "merge";
+        const auto source = path("a/tree");
+        const auto other = path("b/other");
+        QVERIFY(QDir().mkpath(other));
+        if (kind == "cleanup") {
+            QVERIFY(QDir().mkpath(source));
+            QCOMPARE(::mkfifo(QFile::encodeName(source + "/pipe").constData(), 0600), 0);
+        } else {
+            write(source + (child ? "/newdir/file" : "/file"), "source");
+        }
+        if (kind == "merge") {
+            write(path("b/tree/keep"), "original");
+        }
+        fault.substitutePath = QFile::encodeName(other);
+        fault.substituteChild = child;
+        QSignalSpy created(m_ops, &FileOps::created);
+        const auto error = transfer({ source }, path("b"), 1);
+        QVERIFY(fault.inserted);
+        QVERIFY(!error.isEmpty());
+        QCOMPARE(created.count(), 0);
+        QVERIFY(QFileInfo(other).isDir());
+        QString retained;
+        if (kind == "merge") {
+            retained = path("b/tree/newdir");
+            QCOMPARE(read(path("b/tree/keep")), "original");
+        } else {
+            QVERIFY(!QFileInfo::exists(path("b/tree")));
+            const auto staged = leftovers(path("b"));
+            QCOMPARE(staged.size(), 1);
+            retained = staged.first() + (child ? "/newdir" : "");
+        }
+        QVERIFY(error.contains(retained));
+        QVERIFY(QFileInfo(retained).isDir());
+        QVERIFY(QDir(retained).isEmpty());
+        QVERIFY(m_ops->undoText().isEmpty());
+    }
+
+    void changedBeforeSameDeviceRename()
+    {
+        write(path("a/item"), "source");
+        write(path("b/item"), "before");
+        write(path("other"), "writer");
+        // The worker checks the source device twice, then looks up the
+        // source inode after the initial destination approval check.
+        fault.oldLookup = QFile::encodeName(path("a/item"));
+        fault.lookupCountdown = 3;
+        fault.onLookup = [other = QFile::encodeName(path("other")), dest = QFile::encodeName(path("b/item"))] {
+            return __real_rename(other.constData(), dest.constData()) == 0;
+        };
+        QSignalSpy created(m_ops, &FileOps::created);
+        QVERIFY(!transfer({ path("a/item") }, path("b"), 2).isEmpty());
+        QVERIFY(fault.inserted);
+        QCOMPARE(read(path("a/item")), "source");
+        QCOMPARE(read(path("b/item")), "writer");
+        QCOMPARE(created.count(), 0);
+        QVERIFY(m_ops->undoText().isEmpty());
+    }
+
+    void redirectedPublishedFolder_data() { fileReplacesFolder_data(); }
+
+    void redirectedPublishedFolder()
+    {
+        QFETCH(int, action);
+        write(path("a/item/child"), "source");
+        write(path("b/item"), "before");
+        const auto saved = QFile::encodeName(path("saved"));
+        QCOMPARE(::symlink(saved.constData(), saved.constData()), 0);
+        fault.afterRename = [this, action, saved](const char*, const char* to, unsigned flags) {
+            if (flags == RENAME_EXCHANGE) {
+                fault.oldLookup = QByteArray(to) + "/child";
+                // A move checks the bytes first. Redirect the folder only
+                // during the final metadata pass, after it checked the root.
+                fault.lookupCountdown = action == 2 ? 2 : 1;
+                fault.onLookup = [root = QByteArray(to), saved] {
+                    return __real_renameat2(AT_FDCWD, root.constData(), AT_FDCWD, saved.constData(), RENAME_EXCHANGE)
+                        == 0;
+                };
+            }
+        };
+        const auto error = transfer({ path("a/item") }, path("b"), action);
+        QVERIFY(fault.inserted);
+        const auto staged = leftovers(path("b"));
+        QCOMPARE(staged.size(), 1);
+        QVERIFY(error.contains(staged.first()));
+        QCOMPARE(read(staged.first()), "before");
+        QVERIFY(QFileInfo(path("b/item")).isSymLink());
+        QCOMPARE(read(path("saved/child")), "source");
+        QCOMPARE(read(path("a/item/child")), "source");
+        QVERIFY(m_ops->undoText().isEmpty());
+    }
+
+    void cancelDuringCleanupLookup_data()
+    {
+        QTest::addColumn<QString>("phase");
+        for (const char* phase : { "source", "child", "root" }) {
+            QTest::newRow(phase) << QString::fromLatin1(phase);
+        }
+    }
+
+    void cancelDuringCleanupLookup()
+    {
+        QFETCH(QString, phase);
+        write(path("a/item"), "source");
+        const auto waiting = std::make_shared<SyncGate>();
+        fault.onLookup = [waiting] {
+            waiting->waiting.release();
+            return waiting->resume.tryAcquire(1, 10000);
+        };
+        const bool moving = phase == "source";
+        if (moving) {
+            QVERIFY(QDir().mkpath(path("b")));
+            fault.crossDeviceSource = QFile::encodeName(path("a/item"));
+            fault.onSync = [this] {
+                fault.oldLookup = fault.crossDeviceSource;
+                // Byte comparison, metadata pass, final pre-unlink check.
+                fault.lookupCountdown = 3;
+                return false;
+            };
+        } else {
+            QVERIFY(QDir().mkpath(path("b/item")));
+            if (phase == "child") {
+                write(path("b/item/child"), "keep");
+            }
+            fault.afterRename = [this](const char*, const char* to, unsigned flags) {
+                if (flags == RENAME_EXCHANGE) {
+                    fault.onSync = [this, target = QByteArray(to)] {
+                        fault.oldLookup = target;
+                        // Two digest checks, then one check after the scan
+                        // and one immediately before unlink or rmdir.
+                        fault.lookupCountdown = 4;
+                        return false;
+                    };
+                }
+            };
+        }
+        m_ops->drop({ QUrl::fromLocalFile(path("a/item")).toString() }, path("b"), moving ? 2 : 1);
+        QVERIFY(QTest::qWaitFor([&] { return waiting->waiting.tryAcquire(); }, 5000));
+        m_ops->cancelJob(m_ops->jobs().constLast().toMap().value("id").toInt());
+        waiting->resume.release();
+        QTRY_COMPARE(m_ops->activeJobCount(), 0);
+        QVERIFY(fault.inserted);
+        QCOMPARE(read(path("a/item")), "source");
+        QCOMPARE(read(path("b/item")), "source");
+        if (!moving) {
+            const auto staged = leftovers(path("b"));
+            QCOMPARE(staged.size(), 1);
+            QVERIFY(QFileInfo(staged.first()).isDir());
+            if (phase == "child") {
+                QCOMPARE(read(staged.first() + "/child"), "keep");
+            }
         }
         QVERIFY(m_ops->undoText().isEmpty());
     }
