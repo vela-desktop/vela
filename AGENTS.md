@@ -40,10 +40,18 @@ Review the full diff against the target branch before the first push, before pus
 
 Verify each finding against the code and check related paths for the same defect. If the same class of defect appears in successive reviews, audit the affected subsystem before pushing again. After two consecutive rounds of fixes and pushes with unresolved failures, reassess the approach. Consult the user before changing scope, architecture or product behavior beyond the request.
 
+When the user asks for an audit followed by an external review, such as a CodeRabbit full review, complete these steps in order.
+
+1. Finish the audit, including any independent reviews. Fix confirmed issues within scope, add regression tests and review the resulting diff again.
+2. Run the relevant tests and checks. Commit and push the verified fixes to the task branch. If no changes are needed, skip the commit and push.
+3. Read the PR head from the hosting service. Verify that it matches the tested local commit and that no task changes remain unpublished. Only then send the requested review command, once for that commit.
+
+If a confirmed issue remains unresolved, a required check fails or the head changes, hold the review request. Resolve the problem and repeat the affected steps, or report what blocks progress. Respect explicit limits on edits and publication.
+
 ## Deliver and hand off
 
 - Follow [CONTRIBUTING.md](CONTRIBUTING.md) for formatting, CI, DCO and PR scope. Stage only intended files. Target main by default. Check [release channels](docs/release-channels.md) for branch-specific fixes. Read the branch version from `packaging/versions.conf`.
-- Keep requests for status, audits and discussion read-only unless the user also requests changes. Follow [SECURITY.md](SECURITY.md) for private disclosure.
+- Keep standalone audits, status checks and discussions read-only. For an audit followed by external review, follow the sequence above. Follow [SECURITY.md](SECURITY.md) for private disclosure.
 - When asked to implement or fix a change, agents should commit verified work, push the task branch (including its first push) and open a draft PR without asking again, unless the user limits delivery. Update an existing PR for the task in place. Verify the remote head and check CI and review feedback on that commit. Apply the same checks and push verified fixes within the requested scope.
 - Require explicit approval for marking a PR ready, merging a specific PR, posting public comments, pushing directly to `main` or `release/*`, rewriting history, force-pushing, deleting remote branches, tagging, releasing or publishing other artifacts. Use squash merges for approved Vela PRs.
 - Document durable decisions in the relevant subsystem guide with the rationale, affected branch or version, alternatives and verification evidence. Mark superseded guidance explicitly. Keep credentials, private paths, raw logs and personal preferences out of Git.
