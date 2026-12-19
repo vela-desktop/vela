@@ -74,6 +74,10 @@ pkgver() {
 build() {
     # Do not pin qt6-base to an exact version on rolling Arch derivatives.
 
+    # Keep allocation diagnostics useful without embedding the builder's home.
+    export CFLAGS="$CFLAGS -ffile-prefix-map=$srcdir=/usr/src/debug/$pkgname"
+    export CXXFLAGS="$CXXFLAGS -ffile-prefix-map=$srcdir=/usr/src/debug/$pkgname"
+
     # makepkg.conf gives the build options (CMAKE_BUILD_TYPE=None).
     cmake -B build -S "$_name" \
         -DCMAKE_BUILD_TYPE=None \
@@ -81,7 +85,7 @@ build() {
         -DCMAKE_INSTALL_PREFIX=/usr \
         -DCMAKE_INSTALL_LIBEXECDIR=lib/vela \
         -DVELA_BUILD_TOOLS=OFF \
-        -Wno-dev
+        -DVELA_BUILD_TREE_PATHS=OFF
     cmake --build build
 }
 

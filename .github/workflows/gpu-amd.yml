@@ -161,7 +161,7 @@ jobs:
           jobs="$(nproc)"
           if (( jobs > 8 )); then jobs=8; fi
           ccache --zero-stats
-          cmake --build "$RUNNER_TEMP/vela-gpu-build" --parallel "$jobs"
+          cmake --build "$RUNNER_TEMP/vela-gpu-build" --target vela-gpu-tests --parallel "$jobs"
           ccache --show-stats
 
       - name: Real GPU functional and sharpness suites

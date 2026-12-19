@@ -218,9 +218,12 @@ static bool flags_of(const char *rest, char *flags, size_t size)
         if (rest[0] != '[' || rest[1] != '$' || !close) {
             return false;
         }
-        for (const char *p = rest + 2; p < close && used + 1 < size; ++p) {
-            flags[used++] = *p;
-        }
+        // Keep validating later suffixes even when the flag buffer is full.
+        const size_t count = (size_t)(close - (rest + 2));
+        const size_t available = size - 1 - used;
+        const size_t length = count < available ? count : available;
+        memcpy(flags + used, rest + 2, length);
+        used += length;
         flags[used] = '\0';
         rest = close + 1;
     }

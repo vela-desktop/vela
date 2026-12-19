@@ -45,13 +45,57 @@ class CIUpdaterTestOwnership(unittest.TestCase):
 
     def test_package_builds_start_early_but_beta_waits_for_contracts(self):
         build = (ROOT / ".github/workflows/build.yml").read_text()
-        for name in ("package", "fedora-package"):
+        for name in ("package", "fedora-package", "fedora-package-45"):
             with self.subTest(job=name):
                 self.assertRegex(build, rf"(?m)^  {name}:\n    needs: changes$")
         publish = build.split("\n  publish-beta:\n", 1)[1]
         dependencies = re.search(r"(?m)^    needs: \[([^\]]+)\]$", publish)
         self.assertIsNotNone(dependencies)
         self.assertIn("packaging-tests", dependencies[1].split(", "))
+
+    def test_each_smoke_waits_only_for_its_package_and_release_metadata(self):
+        build = (ROOT / ".github/workflows/build.yml").read_text()
+        publish = build.split("\n  publish-beta:\n", 1)[1]
+        needs = re.search(r"(?m)^    needs: \[([^\]]+)\]$", publish)[1].split(", ")
+        for package, smoke in (("package", "package-smoke"),
+                               ("fedora-package", "fedora-package-smoke"),
+                               ("fedora-package-45", "fedora-package-smoke-45")):
+            with self.subTest(job=smoke):
+                self.assertIn(f"\n  {smoke}:\n    needs: [changes, {package}]\n", build)
+                self.assertIn(package, needs)
+                self.assertIn(smoke, needs)
+
+    def test_source_filter_on_the_pr_merge_and_without_parents(self):
+        script = ROOT / "scripts/ci/source-changes.sh"
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+
+            def git(*args):
+                return subprocess.check_output(
+                    ["git", "-c", "user.name=Test", "-c", "user.email=test@example.org",
+                     "-c", "commit.gpgsign=false", *args], cwd=root, text=True).strip()
+
+            def check(expected, event="pull_request"):
+                output = root / "output"
+                output.write_text("")
+                env = dict(os.environ, GITHUB_EVENT_NAME=event, GITHUB_OUTPUT=str(output))
+                subprocess.run(["bash", script], cwd=root, env=env, check=True)
+                self.assertEqual(output.read_text().strip(), f"heavy={expected}")
+
+            git("init", "--quiet", "-b", "base")
+            (root / "file.c").write_text("code")
+            git("add", "file.c")
+            git("commit", "-qm", "base")
+            check("true")
+            for branch, path, expected in (("docs", "README.md", "false"), ("source", "new.c", "true")):
+                git("switch", "-qc", branch)
+                (root / path).write_text("change")
+                git("add", path)
+                git("commit", "-qm", branch)
+                git("switch", "-q", "base")
+                git("merge", "--no-ff", "-qm", "merge", branch)
+                check(expected)
+                check("true", "push")
 
     def test_fedora_beta_tag_pipeline_is_version_independent(self):
         # 0.1.2 is built from release/0.1 and 0.2.0 from main. Neither
@@ -161,7 +205,7 @@ class BetaReleaseNotes(unittest.TestCase):
         changes = build.split("\n  changes:\n", 1)[1].split("\n\n  ", 1)[0]
         self.assertIn("if: steps.release.outputs.beta_version != ''", changes)
         notes_command = 'scripts/release-notes.py "$VERSION" --source-ref "$GITHUB_REF_NAME"'
-        self.assertIn(notes_command + '\n', changes)
+        self.assertIn("        run: python3 -I " + notes_command, changes.splitlines())
         publish = build.split("\n  publish-beta:\n", 1)[1].split("\n\n  ", 1)[0]
         self.assertIn(notes_command + ' > release-notes.txt', publish)
         self.assertLess(publish.index("release-notes.txt"), publish.index("- name: Publish signed Beta release"))

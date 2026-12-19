@@ -343,3 +343,5 @@ void SystemStatus::setPowerProfile(const QString& profile)
         QStringLiteral("/org/freedesktop/UPower/PowerProfiles"), QStringLiteral("org.freedesktop.UPower.PowerProfiles"),
         QStringLiteral("ActiveProfile"), profile);
 }
+
+#include "moc_systemstatus.cpp"

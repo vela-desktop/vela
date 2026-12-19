@@ -64,10 +64,25 @@ analyser would then never see it.
 
 ## Stage 1: sanitizers per lane (done)
 
-`asan-ubsan` keeps one instrumented build and runs one ctest step per lane,
-each with its own JUnit file. Every step runs even when an earlier one
-failed, so a native failure does not hide the Qt results. Runner time stays
-the same.
+On main (0.3.0), `asan-ubsan` builds `vela-cpu-tests` once. The target
+includes the launchers' helpers, audio fixtures and applications checked
+for private Qt imports. `ci-lanes.py check` rejects missing CPU commands,
+undiscovered GoogleTest binaries and missing build-tree inputs. When adding
+a fixture, declare its dependency and compare all three test lists against
+a complete build with the same options.
+
+[`sanitizer-tests.sh`](../scripts/ci/sanitizer-tests.sh) runs Scripts in
+parallel with Native and Qt. Scripts uses a separate CTest root to avoid
+concurrent writes to the same logs and cost data. Native and Qt run in
+sequence, starting expensive cases early. All three produce JUnit reports
+and each can fail the job. Build owns `packaging-update` except during a
+manual sanitizer run.
+
+On a Ryzen 9 9950X with GCC 16.2.1, Ninja, Debug, ASan and UBSan, the full
+build used 2.65 GB for 698 compilation commands. The CPU target used 2.55 GB
+for 652 commands and 2.26 GB with `-gz=zstd` compressing debug information.
+All three registered the same 450 Native, 107 Qt and 13 Scripts tests with
+GPU tools disabled. These sizes exclude ccache.
 
 Summed test times under ASan/UBSan, from the JUnit report of the `main`
 push of `889acefa` (run 45840870212):
@@ -81,16 +96,35 @@ push of `889acefa` (run 45840870212):
 ## Stage 2: every analyser over all of its lane (done)
 
 [`scripts/static-analysis.sh`](../scripts/static-analysis.sh) runs one lane
-over a full Clang build, and the same command reproduces a job locally. In
-the Static Analysis workflow:
+over a Clang compilation database. In the Static Analysis workflow:
 
-- `static-analysis` runs the native lane and keeps the name the `Main
-  protection` ruleset requires;
-- `static-analysis-qt-part` runs the Qt lane in four parts on four runners:
-  clang-tidy split in three shards (`--only clang-tidy --shard I/3`, every
-  third file by name) and the other analysers (`--only tools`);
-- `static-analysis-qt` gathers the parts' logs and compares the whole lane
-  with its ceilings. It fails if a shard's log is missing.
+- Both lanes split clang-tidy across three runners (`--only clang-tidy
+  --shard I/3`, every third file by name). Native shards generate protocol
+  headers and embedded shaders with `bash scripts/ci/native-headers.sh BUILD`.
+- Native cppcheck runs alongside those shards. Its full Clang build still
+  checks every executable and the ELF-based test partition.
+- Qt cppcheck and Clazy run together (`--only cppcheck-clazy`). A separate
+  runner builds and checks every QML module (`--only qmllint`).
+- `static-analysis` and `static-analysis-qt` collect their respective logs
+  and compare the entire lane with its ceilings. A failed job or a missing
+  log fails the comparison. The native check retains the name required by
+  the `Main protection` ruleset.
+
+On main (0.3.0), the shards check tracked sources with
+`ci-lanes.py check BUILD --sources-only`. To reproduce Qt preparation:
+
+```sh
+cmake -S . -B build-analysis-qt -G Ninja -DCMAKE_BUILD_TYPE=Debug \
+    -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
+    -DCMAKE_GLOBAL_AUTOGEN_TARGET=ON -DCMAKE_AUTOGEN_ORIGIN_DEPENDS=OFF
+cmake --build build-analysis-qt --target autogen vela-capture vela-lock
+```
+
+The global target generates moc output without first linking the applications.
+Capture and Lock supply additional Wayland headers. The qmllint job also builds
+the dependencies of `all_qmllint`. Keep normal build dependencies in the
+full Clang job. Verify changes to generated headers with a clean Qt build
+and compare the Qt compilation database and findings against a full build.
 
 | Analyser | Native lane | Qt lane |
 |---|---|---|
@@ -202,10 +236,22 @@ separate change.
 
 ## Stage 3: Memcheck per lane
 
-`valgrind.yml` runs each CPU lane under Valgrind Memcheck on its own runner:
-nightly, by hand, and on PRs that change the workflow, `ci-lanes.py`,
-`scripts/memcheck.sh` or `scripts/valgrind.supp`. Both lanes fail on any
-test failure or Memcheck defect.
+`valgrind.yml` runs nightly, by hand and on PRs touching the workflow,
+the Memcheck target definitions, selection scripts, launcher or suppressions.
+On main (0.3.0), three runners build `vela-memcheck-native`,
+`vela-memcheck-qt` and `vela-memcheck-notifications` separately. They run
+`scripts/memcheck.sh LANE BUILD --split` with identical defect checks. CTest
+starts expensive cases first when timeouts are scaled. The long notification
+replay runs in parallel with the remaining Qt tests. Without `--split` a
+local Qt run on a full build still includes the replay.
+
+The full Arch build runs `ci-lanes.py check BUILD --memcheck-targets`
+to catch new programs missing from the partial builds. When adding a helper,
+declare the dependency on its test target. To verify the split, compare
+`ci-lanes.py memcheck BUILD --lane LANE --split` across three clean builds
+with the two unsplit lists on a full build using the same options
+(`-DVELA_BUILD_GPU_TEST_TOOLS=OFF`). On PR #403 the same 531 tests
+were selected once each (446 native, 84 Qt and one replay).
 
 `scripts/memcheck.sh LANE BUILD` takes the lane's tests from `ci-lanes.py`
 and keeps those that directly run a build-tree program, including tests
@@ -267,8 +313,19 @@ What the failures were, and what removed them:
   running, which kept CTest waiting for the whole timeout. The test's
   children now end with it (`tests/bluetooth/children.h`).
 
-The build uses ccache, like the other Arch jobs: 15 minutes with an empty
-cache.
+## Compiler caches
+
+On main (0.3.0), Ninja builds use configuration-specific key prefixes.
+Switching from Make changes compilation working directories and invalidates
+debug objects. Only restore archives with the same prefix. Pushes publish
+under their commit SHA. PRs use the base SHA so subsequent pushes to the
+same PR can reuse an archive while the base stays fixed. The first run
+after a key change or eviction can be cold. Check both the restored archive
+and ccache's object hit rate when comparing times.
+
+Each Memcheck runner caches its own subset. In Static Analysis the full
+Clang job publishes the cache, Qt jobs only restore it and native
+header-only jobs skip the download.
 
 ## Wall time
 
@@ -287,7 +344,7 @@ before this change:
 would save about 20 s, at the cost of a second build. They are not part of
 this plan.
 
-The static-analysis jobs build everything with Clang. Their first run on a
+The static-analysis jobs originally built everything with Clang. Their first run on a
 hosted runner, before the Qt lane was split, with a cold compiler cache:
 
 | Job | Build | Analysis | Total |
@@ -309,8 +366,41 @@ On the first run after the split, with a warm cache:
 | `static-analysis-qt`, the comparison | – | seconds |
 
 From its first job's start to its comparison, the Qt lane took 6 minutes.
-The native lane, in one job, is now the longer of the two. A cold cache costs
-one build per runner, in parallel.
+The native lane, in one job, was the longer of the two. These measurements
+predate the change to generate only the inputs needed by the Qt jobs.
+
+### Build comparison for 0.3.0
+
+All three clean builds with tests enabled compiled the same 419 distinct
+first-party files. Repeats count compilations beyond the first per source.
+
+| Build | Compile commands | First-party repeats | Elapsed |
+|---|---:|---:|---:|
+| Baseline (`6652e30c`) | 953 | 137 | 295 s |
+| Shared models, protocols and QML bytecode batches (`82955b14`) | 710 | 63 | 206 s |
+| Additional shared models and inline moc output | 705 | 38 | 170 s |
+
+One run per tree on a Ryzen 9 9950X with four cores, GCC 16.2.1, Ninja,
+`RelWithDebInfo` and no compiler cache. This includes linking and excludes
+configuration. Other local checks ran during the measurements. Use hosted
+runs to judge workflow wall time. The total includes empty AUTOMOC files,
+which are cheap to compile. Fixtures with different instrumentation still
+need separate compilations.
+
+With `VELA_BUILD_TOOLS=OFF` on the same machine and settings, clean builds
+took 124 s at `6652e30c`, 76 s at `82955b14` and 73 s with the additional
+models. The first and last builds compiled the same 220 distinct first-party
+files, with 18 and 2 repeats respectively.
+
+The AMD, Intel and NVIDIA workflows build `vela-gpu-tests` before selecting
+the `gpu` label. Locally this required 418 compile commands, including the
+367 for `vela-desktop`. The filtered CTest listing matched all 37 entries
+from the full build. The CPU jobs still build the complete suite.
+
+With Clang 23 in Debug mode, each Qt shard prepared 15 objects. The tools
+job built another 152 for `all_qmllint`. All 167 Qt translation units passed
+a syntax check after preparation. The local QML findings matched the full
+baseline after normalizing paths.
 
 ## Not in this plan
 

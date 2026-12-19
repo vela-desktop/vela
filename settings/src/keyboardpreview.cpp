@@ -481,3 +481,5 @@ QString KeyboardPreview::clipboardText() const
     const QClipboard* clipboard = QGuiApplication::clipboard();
     return clipboard ? clipboard->text() : QString();
 }
+
+#include "moc_keyboardpreview.cpp"
