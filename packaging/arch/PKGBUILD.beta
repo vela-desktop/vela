@@ -65,10 +65,12 @@ build() {
     # unquoted debug mapping so paths with spaces stay one compiler argument.
     local map="-ffile-prefix-map=$srcdir=${DBGSRCDIR:-/usr/src/debug}/${pkgbase:-$pkgname}" quoted
     local cflags=" ${CFLAGS-} " cxxflags=" ${CXXFLAGS-} "
+    # Make and Ninja consume dollars before the shell sees the quotes.
+    quoted="${map//\$/\$\$}"
     # Quote for the build shell. Bash %q can emit $'...' under LC_ALL=C,
     # which Ninja treats as an invalid escape. Reopen quotes at apostrophes.
     local apostrophe="'\\''"
-    quoted="'${map//\'/"$apostrophe"}'"
+    quoted="'${quoted//\'/"$apostrophe"}'"
     export CFLAGS="${cflags/" $map "/ }$quoted"
     export CXXFLAGS="${cxxflags/" $map "/ }$quoted"
 

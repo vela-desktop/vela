@@ -108,7 +108,7 @@ class ArchBuildFlags(unittest.TestCase):
     def check_build(self, recipe, package, generator):
         # Exercise the real build() with a tiny project, without fetching or
         # installing packages. makepkg adds its own raw mapping with debug on.
-        with tempfile.TemporaryDirectory(prefix="città d'arte ") as tmp:
+        with tempfile.TemporaryDirectory(prefix="città d'arte price$tag ") as tmp:
             root = Path(tmp)
             source = root / "vela"
             source.mkdir()
@@ -119,7 +119,7 @@ class ArchBuildFlags(unittest.TestCase):
             env = {"HOME": tmp, "PATH": os.environ["PATH"], "srcdir": tmp, "pkgbase": package}
             env.update(LC_ALL="C", CMAKE_GENERATOR=generator)
             if recipe == "PKGBUILD.beta":
-                env["DBGSRCDIR"] = "/custom debug"
+                env["DBGSRCDIR"] = "/custom debug$dir"
             destination = f"{env.get('DBGSRCDIR', '/usr/src/debug')}/{package}"
             for suffix, flags in (("c", "CFLAGS"), ("cpp", "CXXFLAGS")):
                 (source / f"probe.{suffix}").write_text(
@@ -128,10 +128,17 @@ class ArchBuildFlags(unittest.TestCase):
                 env[flags] = f"-O2 -DKEEP_{flags}"
                 if "DBGSRCDIR" in env:
                     env[flags] += f" -g -ffile-prefix-map={tmp}={destination}"
-            result = subprocess.run(
-                ["bash", "-ec", 'source "$1"; build', "bash", ROOT / "packaging/arch" / recipe],
-                cwd=root, env=env, capture_output=True, text=True, timeout=30)
-            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            # The first CMake probe exceeded 30 seconds on a hosted runner.
+            # Keep its progress in the failure report if it stalls again.
+            try:
+                result = subprocess.run(
+                    ["bash", "-ec", 'source "$1"; build', "bash", ROOT / "packaging/arch" / recipe],
+                    cwd=root, env=env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                    text=True, timeout=120)
+            except subprocess.TimeoutExpired as exc:
+                output = (exc.stdout or b"").decode(errors="replace")
+                self.fail(f"Arch build timed out after {exc.timeout}s\n{output}")
+            self.assertEqual(result.returncode, 0, result.stdout)
             archive = (root / "build/libpaths.a").read_bytes()
             self.assertNotIn(tmp.encode(), archive)
             for suffix in ("c", "cpp"):
