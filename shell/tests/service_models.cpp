@@ -157,8 +157,8 @@ class ServiceModels : public QObject {
     QVariantMap cache() const
     {
         QVariantMap result;
-        for (const QString& property : { "devices", "wifiNetworks" }) {
-            result.insert(property, m_model->property(property.toLatin1().constData()));
+        for (const char* property : { "devices", "wifiNetworks" }) {
+            result.insert(QString::fromLatin1(property), m_model->property(property));
         }
         return result;
     }
@@ -173,7 +173,7 @@ class ServiceModels : public QObject {
     }
     void gateReads()
     {
-        for (const QString& key : { "devices", "details", "known", "wifi" }) {
+        for (const char* key : { "devices", "details", "known", "wifi" }) {
             option(key, "gate", "release");
         }
     }
@@ -255,8 +255,8 @@ private slots:
     void failedRefreshKeepsCache_data()
     {
         QTest::addColumn<QString>("failure");
-        for (const QString& failure : { "exit", "invalid", "timeout" }) {
-            QTest::newRow(failure.toLatin1().constData()) << failure;
+        for (const char* failure : { "exit", "invalid", "timeout" }) {
+            QTest::newRow(failure) << QString::fromLatin1(failure);
         }
     }
     void failedRefreshKeepsCache()

@@ -26,6 +26,16 @@ ctest --test-dir build -L '^gpu$' --output-on-failure  # Real-GPU suites
 xvfb-run -a env LIBGL_ALWAYS_SOFTWARE=1 ctest --test-dir build -L '^rhi$' --output-on-failure # Qt RHI via Mesa
 ```
 
+With test tools enabled, build `vela-cpu-tests` before running only the
+CPU suites with `-LE 'gpu|rhi'`. Use the default build for RHI or for
+an unfiltered CTest run.
+
+For a development tree configured with the compositor and test tools, use
+`cmake --build build --target vela-gpu-tests` before running only the
+`gpu` label. This builds the desktop, clients and fixtures used by the GPU
+jobs. When a Python test starts a new binary or loads a module by path, add
+the dependency to this target. Use the full build when collecting coverage.
+
 ## Test suites
 
 | Suite | What it covers | GPU required |
@@ -194,16 +204,19 @@ ctest --test-dir build -R '^functional-shell$' --output-on-failure
 Package and updater contracts (also runnable without building Vela):
 
 ```sh
-python3 -m unittest discover -s packaging/tests -v
+python3 scripts/ci/packaging-tests.py
 ctest --test-dir build -R '^packaging-update$' --output-on-failure
 ```
 
-These tests require Python 3.13+, Git, Bash and a POSIX shell. Each scenario uses
-temporary repositories and an isolated home/config/cache. Git's global and
-system configuration is disabled; only file transport is allowed. The test
-adapter records the requested clone/fetch URL, rejects SSH and unexpected
-repositories, and maps the expected public HTTPS URL to a real local Git
-repository. Package builds, authentication, artifact downloads and installation
+Both commands run up to four classes in parallel. To debug a failure
+serially, run `python3 -m unittest discover -s packaging/tests -v`.
+These tests require Python 3.13+, Git, Bash and a POSIX shell. The Arch
+compiler flag check also uses CMake, C and C++ compilers and Make or Ninja.
+Each scenario uses temporary repositories and an isolated home/config/cache.
+Git's global and system configuration is disabled. Only file transport is
+allowed. The test adapter records the requested clone/fetch URL, rejects
+SSH and unexpected repositories, and maps the expected public HTTPS URL to
+a real local Git repository. Package builds, authentication, downloads and installation
 are simulated, so the suite needs no network, GPU, Arch installation, SSH keys,
 GitHub login or administrator privileges.
 

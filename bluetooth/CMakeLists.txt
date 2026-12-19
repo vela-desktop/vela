@@ -43,10 +43,13 @@ set_target_properties(vela-bluetooth PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRE
 target_link_libraries(vela-bluetooth PRIVATE vela-bluetooth-core)
 target_compile_definitions(vela-bluetooth PRIVATE
     VELA_BT_SHELL="${CMAKE_INSTALL_FULL_BINDIR}/vela-shell"
-    VELA_BT_SETTINGS="${CMAKE_INSTALL_FULL_BINDIR}/vela-settings"
-    VELA_BT_BUILD_SELF="${CMAKE_CURRENT_BINARY_DIR}/vela-bluetooth"
-    VELA_BT_BUILD_SHELL="${CMAKE_BINARY_DIR}/shell/vela-shell"
-    VELA_BT_BUILD_SETTINGS="${CMAKE_BINARY_DIR}/settings/vela-settings")
+    VELA_BT_SETTINGS="${CMAKE_INSTALL_FULL_BINDIR}/vela-settings")
+if(VELA_BUILD_TREE_PATHS)
+    target_compile_definitions(vela-bluetooth PRIVATE
+        VELA_BT_BUILD_SELF="${CMAKE_CURRENT_BINARY_DIR}/vela-bluetooth"
+        VELA_BT_BUILD_SHELL="${CMAKE_BINARY_DIR}/shell/vela-shell"
+        VELA_BT_BUILD_SETTINGS="${CMAKE_BINARY_DIR}/settings/vela-settings")
+endif()
 install(TARGETS vela-bluetooth RUNTIME DESTINATION ${CMAKE_INSTALL_LIBEXECDIR})
 
 if(VELA_BUILD_TOOLS)

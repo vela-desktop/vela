@@ -644,3 +644,5 @@ void TaskbarModel::toggleDesktop()
     }
     m_hiddenByDesktop.clear();
 }
+
+#include "moc_taskbarmodel.cpp"

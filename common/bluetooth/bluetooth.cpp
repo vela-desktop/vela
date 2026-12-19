@@ -655,3 +655,5 @@ void Bluetooth::endSearch(bool ended)
 }
 
 } // namespace vela::bluetooth
+
+#include "moc_bluetooth.cpp"

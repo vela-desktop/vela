@@ -144,3 +144,5 @@ void DateTime::setTimezone(const QString& zone)
         emit changed();
     }
 }
+
+#include "moc_datetime.cpp"
