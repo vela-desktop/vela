@@ -1,0 +1,83 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Enable "Allow GitHub Actions to create and approve pull requests".
+# Reserve automation/qt-catalogs for this workflow. Weblate uses its own branch.
+name: Refresh Qt translation catalogs
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '**/*.qml'
+      - '**/*.js'
+      - '**/*.mjs'
+      - '**/*.cpp'
+      - '**/*.cc'
+      - '**/*.cxx'
+      - '**/*.c'
+      - '**/*.h'
+      - '**/*.hpp'
+      - '**/*.cmake'
+      - '**/CMakeLists.txt'
+      - '*/i18n/*.ts'
+      - '.github/workflows/update-translations.yml'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: vela-qt-catalogs
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    if: github.repository == 'vela-desktop/vela' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      pull-requests: write
+    container: archlinux@sha256:522dd24e4a16f41afe71c7561febe519f7575404c291565e9f0be823d1794ca4
+    env:
+      DEPENDENCIES: >-
+        base-devel git cmake ccache shaderc vulkan-headers vulkan-icd-loader gtest python
+        wayland wayland-protocols wlroots0.20 libxkbcommon pixman libinput libdrm
+        mesa freetype2 harfbuzz fontconfig librsvg cairo zlib pam polkit
+        qt6-base qt6-declarative qt6-svg qt6-wayland qt6-tools qt6-multimedia layer-shell-qt
+        hicolor-icon-theme shared-mime-info xorg-xwayland pipewire wireplumber systemd-libs
+    steps:
+      - name: Install build dependencies
+        run: pacman -Syu --noconfirm --needed $DEPENDENCIES openssh
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          persist-credentials: false
+
+      - name: Update the five Qt Linguist catalogs
+        shell: bash
+        run: |
+          set -euo pipefail
+          cmake -S . -B "$RUNNER_TEMP/vela-build" \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DVELA_BUILD_SHELL=ON -DVELA_BUILD_POLKIT=ON -DVELA_BUILD_TOOLS=ON
+          cmake --build "$RUNNER_TEMP/vela-build" --target update_translations
+
+      - name: Create or refresh the catalog PR
+        uses: peter-evans/create-pull-request@197560e40247a4a511e4a792e6dbcfbcabd37b03 # v8
+        with:
+          base: main
+          branch: automation/qt-catalogs
+          signoff: true
+          title: 'i18n: Refresh Qt source strings'
+          commit-message: 'i18n: Refresh Qt source strings'
+          body: |
+            Generated with Vela's update_translations target on main.
+            Review changes to existing translations and any removed strings.
+            Merging this PR makes the updated catalogs available to Weblate.
+            Submit translations through Weblate. This branch is regenerated.
+          add-paths: |
+            shell/i18n/vela-shell_*.ts
+            explorer/i18n/vela-files_*.ts
+            settings/i18n/vela-settings_*.ts
+            lock/i18n/vela-lock_*.ts
+            polkit/i18n/vela-polkit-prompt_*.ts

@@ -10,6 +10,9 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- Settings now offers new translation languages as soon as any Vela app
+  ships a catalog. Apps without that translation fall back to English.
+
 - Icons in the system tray and across Vela stay sharp at 100% and fractional
   scales. Open Wayland windows now redraw at the new scale when you change
   it, even if the windows stay in place. Thanks to @juan-giovanolli (#370).

@@ -236,11 +236,7 @@ void KeyboardLayouts::translate()
         }
         entry.search = fold(parts.join(u' '));
     }
-    const QLocale collatorLocale = m_language == QLatin1String("it") ? QLocale(QLocale::Italian)
-        : m_language == QLatin1String("pt")                          ? QLocale(QLocale::Portuguese, QLocale::Brazil)
-        : m_language == QLatin1String("de")                          ? QLocale(QLocale::German)
-                                                                     : QLocale(QLocale::English);
-    QCollator collator(collatorLocale);
+    QCollator collator { QLocale(m_language) };
     collator.setCaseSensitivity(Qt::CaseInsensitive);
     std::sort(m_groups.begin(), m_groups.end(), [&](const Group& a, const Group& b) {
         return collator.compare(m_entries.at(a.layout).name, m_entries.at(b.layout).name) < 0;

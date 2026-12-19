@@ -10,6 +10,7 @@
 
 #include "defaults.h"
 #include "kdeconfig.h"
+#include "language.h"
 #include "controls.h"
 #include "preferences.h"
 #include "privatehome.h"
@@ -203,6 +204,30 @@ class PreferencesTest : public QObject {
     }
 
 private slots:
+    void interfaceLanguages()
+    {
+        using namespace vela::language;
+        const QStringList codes { QStringLiteral("en"), QStringLiteral("pt"), QStringLiteral("fr"),
+            QStringLiteral("es_ES"), QStringLiteral("de") };
+        QCOMPARE(systemLanguage(QLocale(QStringLiteral("es_ES")), codes), QStringLiteral("es_ES"));
+        QCOMPARE(systemLanguage(QLocale(QStringLiteral("fr_CA")), codes), QStringLiteral("fr"));
+        QCOMPARE(systemLanguage(QLocale(QStringLiteral("de_AT")), codes), QStringLiteral("de"));
+        QCOMPARE(systemLanguage(QLocale(QStringLiteral("pt_BR")), codes), QStringLiteral("pt"));
+        QCOMPARE(systemLanguage(QLocale(QStringLiteral("pt_PT")), codes), QStringLiteral("en"));
+        QCOMPARE(localeFor(QStringLiteral("es_ES")).territory(), QLocale::Spain);
+
+        Preferences prefs;
+        QStringList listed;
+        const QVariantList entries = prefs.languages();
+        for (const QVariant& entry : entries) {
+            const QVariantMap item = entry.toMap();
+            QVERIFY(!item.value(QStringLiteral("text")).toString().isEmpty());
+            listed.append(item.value(QStringLiteral("code")).toString());
+        }
+        QCOMPARE(listed, available());
+        QCOMPARE(listed.count(QStringLiteral("en")), 1);
+    }
+
     void taskbarSettings()
     {
         write("[appearance]\nappTheme=dark\n"

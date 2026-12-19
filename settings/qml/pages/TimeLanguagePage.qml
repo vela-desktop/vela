@@ -18,9 +18,14 @@ Page {
             description: qsTr("The language of Vela's menus, windows and settings")
             // Language names stay in their own language, like on Windows.
             trailing: Choice {
-                model: [qsTr("Same as the system"), "Italiano", "English", "Português (Brasil)", "Deutsch"]
-                currentIndex: Math.max(0, ["", "it", "en", "pt", "de"].indexOf(Prefs.language))
-                onChosen: index => Prefs.language = ["", "it", "en", "pt", "de"][index]
+                model: {
+                    const entries = [{ code: "", text: qsTr("Same as the system") }]
+                    for (const language of Prefs.languages)
+                        entries.push(language)
+                    return entries
+                }
+                currentIndex: Math.max(0, model.findIndex(entry => entry.code === Prefs.language))
+                onChosen: index => Prefs.language = model[index].code
             }
         }
     }
