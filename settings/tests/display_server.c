@@ -20,7 +20,7 @@
 #include <wlr/types/wlr_output_layout.h>
 #include <wlr/types/wlr_output_management_v1.h>
 
-static char fail_name[64];
+static char fail_name[128];
 static int failures_left;
 static int fixture_width = 1920, fixture_height = 1080;
 
@@ -170,7 +170,7 @@ static void layout_changed(struct wl_listener *listener, void *data)
 static int command(int fd, uint32_t mask, void *data)
 {
     struct vela_server *server = data;
-    char line[128] = {0};
+    char line[sizeof(fail_name)] = { 0 };
     ssize_t n = read(fd, line, sizeof(line) - 1);
     if (n <= 0) { wl_display_terminate(server->display); return 0; }
     line[strcspn(line, "\n")] = '\0';
