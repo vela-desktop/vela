@@ -53,6 +53,7 @@
 #include <fcntl.h>
 #include <limits.h>
 #include <sys/stat.h>
+#include <sys/sysmacros.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -304,6 +305,35 @@ bool verifyCopies(const QList<CopiedSource>& entries, const QByteArray& target, 
     return !entries.isEmpty() && !stop.load();
 }
 
+// A moved directory can be replaced by a symlink back to itself. Checking
+// the child's inode alone would then authorize deletion outside the tree.
+struct CleanupFolders {
+    using Identity = QPair<quint64, quint64>;
+    QHash<QByteArray, Identity> folders;
+
+    static bool matches(const QByteArray& path, const Identity& identity, bool allowMount = false)
+    {
+        struct statx info { };
+        // A bind mount can have the same device as its parent.
+        return ::statx(AT_FDCWD, path.constData(), AT_SYMLINK_NOFOLLOW | AT_NO_AUTOMOUNT, STATX_TYPE | STATX_INO, &info)
+            == 0
+            && S_ISDIR(info.stx_mode) && (allowMount || !(info.stx_attributes & STATX_ATTR_MOUNT_ROOT))
+            && makedev(info.stx_dev_major, info.stx_dev_minor) == identity.first && info.stx_ino == identity.second;
+    }
+
+    bool parentsMatch(const QByteArray& root, const QByteArray& path, bool allowMount = false) const
+    {
+        for (auto end = path.indexOf('/', root.size()); end >= 0; end = path.indexOf('/', end + 1)) {
+            const auto parent = path.left(end);
+            const auto expected = folders.constFind(parent);
+            if (expected == folders.cend() || !matches(parent, *expected, allowMount)) {
+                return false;
+            }
+        }
+        return true;
+    }
+};
+
 bool removeCopiedSources(const QList<CopiedSource>& entries, const QString& destination, dev_t syncDevice,
     const std::atomic_bool& stop, bool contentsVerified)
 {
@@ -314,6 +344,14 @@ bool removeCopiedSources(const QList<CopiedSource>& entries, const QString& dest
         return false;
     }
     QHash<QPair<dev_t, ino_t>, CopiedSource::Links> unlinked;
+    CleanupFolders sources;
+    CleanupFolders destinations;
+    for (const auto& entry : entries) {
+        if (entry.directory) {
+            sources.folders.insert(entry.path, { entry.device, entry.inode });
+            destinations.folders.insert(publishedPath(entries, entry, target), { syncDevice, entry.publishedInode });
+        }
+    }
     for (auto it = entries.crbegin(); it != entries.crend(); ++it) {
         const auto key = qMakePair(it->device, it->inode);
         const auto expected = unlinked.value(key, it->links);
@@ -333,8 +371,11 @@ bool removeCopiedSources(const QList<CopiedSource>& entries, const QString& dest
                 ::close(fd);
             }
         });
-        // rmdir also protects new children arriving after the check above.
-        if (stop.load() || !it->publishedAt(published, syncDevice, &expected) || !it->matches(true, expected)
+        // A merge may publish into an approved bind mount on the same
+        // device. Only the source tree is being removed.
+        if (stop.load() || !sources.parentsMatch(entries.first().path, it->path)
+            || !destinations.parentsMatch(target, published, true) || !it->publishedAt(published, syncDevice, &expected)
+            || !it->matches(true, expected)
             || ::unlinkat(AT_FDCWD, it->path.constData(), it->directory ? AT_REMOVEDIR : 0) != 0) {
             return false;
         }
@@ -905,14 +946,14 @@ struct FileOps::Staging {
         if (entries.isEmpty()) {
             return !Conflict::read(root) && errno == ENOENT;
         }
-        // Check parents before looking up children. A directory can change
-        // timestamps as the job populates it, but must keep its identity.
+        CleanupFolders parents;
         for (const auto& [path, item] : entries) {
             if (item.directory) {
                 const auto current = Conflict::read(path);
                 if (current ? current->identity != item.identity : errno != ENOENT) {
                     return false;
                 }
+                parents.folders.insert(path, item.identity);
             }
         }
         bool complete = true;
@@ -923,6 +964,7 @@ struct FileOps::Staging {
                 continue;
             }
             if (!current || current->identity != item.identity || (!item.directory && *current != item)
+                || !parents.parentsMatch(root, path)
                 || (::unlinkat(AT_FDCWD, path.constData(), item.directory ? AT_REMOVEDIR : 0) != 0
                     && errno != ENOENT)) {
                 complete = false;
@@ -953,11 +995,23 @@ struct FileOps::Exchange {
 // subfolder need not change the root's timestamps. Keep this inventory
 // separate from the names approved for a folder merge.
 struct FileOps::ReplacementTree {
+    QPair<quint64, quint64> rootIdentity;
     QMap<QByteArray, Conflict> entries;
+
+    bool sameRoot(const QByteArray& root) const
+    {
+        const auto current = Conflict::read(root);
+        return current && current->directory && current->identity == rootIdentity;
+    }
 
     static std::shared_ptr<ReplacementTree> scan(const QByteArray& root, const std::atomic_bool& stop)
     {
+        const auto folder = Conflict::read(root);
+        if (!folder || !folder->directory || stop.load()) {
+            return {};
+        }
         auto tree = std::make_shared<ReplacementTree>();
+        tree->rootIdentity = folder->identity;
         // Unlike QDirIterator, report failures opening or reading a directory.
         // The default iterator does not descend into directory symlinks.
         std::error_code error;
@@ -965,19 +1019,21 @@ struct FileOps::ReplacementTree {
         while (!error && !stop.load() && it != std::filesystem::recursive_directory_iterator()) {
             const auto path = QByteArray::fromStdString(it->path().native());
             const auto entry = Conflict::read(path);
-            if (!entry) {
+            // Never descend into a filesystem outside the exchange's sync.
+            if (!entry || entry->identity.first != tree->rootIdentity.first
+                || (entry->directory && !CleanupFolders::matches(path, entry->identity))) {
                 return {};
             }
             tree->entries.insert(path.mid(root.size()), *entry);
             it.increment(error);
         }
-        return error || stop.load() ? nullptr : tree;
+        return error || stop.load() || !tree->sameRoot(root) ? nullptr : tree;
     }
 
     bool matches(const QByteArray& root, const std::atomic_bool& stop) const
     {
         const auto current = scan(root, stop);
-        return current && current->entries == entries;
+        return current && current->rootIdentity == rootIdentity && current->entries == entries;
     }
 
     bool prepare(const QByteArray& root, Exchange& checks, const std::atomic_bool& stop) const
@@ -1017,6 +1073,13 @@ struct FileOps::ReplacementTree {
         // Reverse lexical order puts children before parents. Never perform
         // a fresh recursive delete that could pick up an unapproved arrival.
         QSet<QPair<quint64, quint64>> unlinked;
+        CleanupFolders parents;
+        parents.folders.insert(root, rootIdentity);
+        for (auto it = entries.cbegin(); it != entries.cend(); ++it) {
+            if (it->directory) {
+                parents.folders.insert(root + it.key(), it->identity);
+            }
+        }
         for (auto it = entries.cend(); it != entries.cbegin();) {
             --it;
             const auto path = root + it.key();
@@ -1039,12 +1102,13 @@ struct FileOps::ReplacementTree {
             }
             // A scan, a digest read or an earlier unlink can outlive
             // the verified replacement. Stop before discarding more data.
-            if (stop.load() || !checks.replacementUnchanged()
+            if (stop.load() || !checks.replacementUnchanged() || !parents.parentsMatch(root, path)
                 || ::unlinkat(AT_FDCWD, path.constData(), it->directory ? AT_REMOVEDIR : 0) != 0) {
                 return false;
             }
         }
-        return !stop.load() && checks.replacementUnchanged() && ::rmdir(root.constData()) == 0;
+        // Even an empty directory may have been replaced since the scan.
+        return !stop.load() && checks.replacementUnchanged() && sameRoot(root) && ::rmdir(root.constData()) == 0;
     }
 };
 
@@ -1083,7 +1147,8 @@ bool FileOps::Conflict::removeExchanged(
         return false;
     }
     if (directory) {
-        return replacement && replacement->remove(root, checks, stop);
+        return replacement && replacement->rootIdentity == exchanged.identity
+            && replacement->remove(root, checks, stop);
     }
     return !stop.load() && QFile::remove(path);
 }
@@ -1449,7 +1514,7 @@ void FileOps::startTransfer(const Transfer& transfer, const QString& policy)
                 }
                 copiedSources.append(CopiedSource { path, st.st_dev, st.st_ino, st.st_mtim, { st.st_ctim, st.st_nlink },
                     st.st_size, S_ISDIR(st.st_mode), S_ISLNK(st.st_mode) });
-                if (approval && S_ISREG(st.st_mode)
+                if (approval && (S_ISREG(st.st_mode) || S_ISLNK(st.st_mode))
                     && approval->identity == qMakePair<quint64, quint64>(st.st_dev, st.st_ino)) {
                     // A merge may already have the desired hard link. Never
                     // unlink the source if both paths name the very same entry.
@@ -1465,7 +1530,7 @@ void FileOps::startTransfer(const Transfer& transfer, const QString& policy)
                     }
                     copiedSources.last().publishedInode = st.st_ino;
                     copiedSources.last().publishedChange = st.st_ctim;
-                    done += std::max<qint64>(1, st.st_size);
+                    done += S_ISLNK(st.st_mode) ? 1 : std::max<qint64>(1, st.st_size);
                     return true;
                 }
             }
@@ -1519,6 +1584,15 @@ void FileOps::startTransfer(const Transfer& transfer, const QString& policy)
             }
             if (info.isDir()) {
                 const QFileInfo target(to);
+                // A symlink or bind mount can alias the source's parent.
+                // Merging a directory into itself would replace its own children.
+                if (approval) {
+                    const auto source = Conflict::read(QFile::encodeName(from));
+                    if (!source || source->identity == approval->identity) {
+                        error = QCoreApplication::translate("Files", "Couldn't create the folder %1").arg(to);
+                        return false;
+                    }
+                }
                 // A nested mount would put writes outside the filesystem
                 // covered by syncDestination(). Never remove sources on that basis.
                 if (replace ? (target.isSymLink() || !target.isDir() || (approval && !approval->matches(to, true)))
@@ -1529,7 +1603,10 @@ void FileOps::startTransfer(const Transfer& transfer, const QString& policy)
                 if (!replace && !staging && firstArrived.isEmpty()) {
                     firstArrived = visibleRoot;
                 }
+                // Bind all subsequent child writes to the approved directory,
+                // even if its name changed hands after matches().
                 if (!recordDestination(to, S_IFDIR)
+                    || (approval && approval->identity != qMakePair<quint64, quint64>(preparedDevice, preparedInode))
                     || (staging && staged
                         && (staging->entries.isEmpty()
                             || staging->entries.constFirst().second.identity.second != preparedInode))
@@ -1831,9 +1908,19 @@ void FileOps::startTransfer(const Transfer& transfer, const QString& policy)
                                     if (!error.isEmpty()) {
                                         error += u'\n';
                                     }
-                                    error += QCoreApplication::translate(
-                                        "Files", "Replaced %1, but couldn't remove the old item at %2")
-                                                 .arg(destination, temporary);
+                                    // The old item can move again while sync or
+                                    // cleanup is in progress. Never point the
+                                    // user at an unrelated recovery path.
+                                    const auto retained = Conflict::read(stagingPath);
+                                    if (retained && retained->identity == approval->identity) {
+                                        error += QCoreApplication::translate(
+                                            "Files", "Replaced %1, but couldn't remove the old item at %2")
+                                                     .arg(destination, temporary);
+                                    } else {
+                                        error += QCoreApplication::translate(
+                                            "Files", "Replaced %1, but couldn't locate the old item")
+                                                     .arg(destination);
+                                    }
                                 }
                             }
                         } else {

@@ -123,6 +123,9 @@ own approvals because the folder timestamps can change. Replacing the
 first of several hard links changes the inode's change time. Before
 replacing a later name, even in a different folder in the same selection,
 Files checks the original identity, size, modification time and contents.
+A merge must use the approved folder, and that folder must be distinct
+from the source even when the paths differ. A move can reuse an approved
+hard link to the same regular file or symbolic link.
 A merged move cannot be undone as a whole because that would also move
 unrelated files out of the destination. A filesystem without `RENAME_NOREPLACE` may reject
 a new name. An ordinary file copy can call `syncfs` through a descriptor
@@ -136,16 +139,21 @@ the destination folder before each child. A source enumeration error stops
 the copy so an unreadable folder cannot pass as an empty replacement.
 
 When a file or symlink replaces a folder, the conflict worker records
-the whole destination tree before the prompt. A nested change can leave
-the root timestamps untouched. Files checks the tree before the exchange
+the whole destination tree before the prompt. It rejects entries on
+another device and directories reported as mount points before descending
+into them. A merge into an approved bind mount on the same device can
+proceed because it preserves the destination folder. A nested change can
+leave the root timestamps untouched. Files checks the tree before the exchange
 and again at the old folder's staging path after sync. Cleanup unlinks
 only recorded names, children first, and removes only empty directories.
 For repeated hard links to a regular file in that tree, Files compares
 each name's contents against a digest taken before the exchange. A read
 failure before the exchange leaves the original folder in place. If a
 read fails during cleanup, some children may already be gone. Files
-reports the staging path of the remaining folder. Cancellation stops
-further removals, including the final `rmdir`.
+rechecks the recorded parent directories before each removal and the
+displaced folder's identity before removing it. A link pointing to a
+moved folder must never authorize cleanup under the new path.
+Cancellation stops further removals, including the final `rmdir`.
 
 An exchange changes the old item's change time. Files verifies its size
 and modification time against the approval and checks for further changes
@@ -185,9 +193,11 @@ errors at the syscall boundaries. The scan hook covers both `lstat` and
 glibc's `lstat64` with `_FILE_OFFSET_BITS=64`. It waits for the shutdown
 flag with a timeout. Tests cover merged folders, changes to the source
 during sync, and failures before and after a type exchange.
-After a failed post-exchange sync, both the source and the old item at the
-reported staging path must survive. Files announces the first published
-item even if verification or sync fails. In a merge, publishing a child
+After a failed post-exchange sync, Files retains the source and reports
+the staging path only if it still identifies the displaced item. If the
+old item has moved, Files reports that it could not locate it.
+Files announces the first published item even if verification or sync
+fails. In a merge, publishing a child
 or creating a subfolder selects the visible merge folder even if copying
 the next entry fails. A pre-existing subfolder or private staging path
 does not trigger this notification. The job reports completion

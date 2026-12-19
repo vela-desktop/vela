@@ -11,8 +11,8 @@ under "Unreleased" in the pull request that makes a user-visible change.
 ## Unreleased
 
 - When a move requires copying, Files leaves newly added files behind
-  if the copy did not include them. It keeps the originals if the
-  destination reports a write error. Files checks that an item approved
+  if the copy did not include them. If copying or syncing an item fails,
+  Files keeps that item's source. Files checks that an item approved
   for replacement still matches and protects names that another program
   claims during the transfer. Files no longer offers to undo a merged
   move by moving the entire destination folder.
