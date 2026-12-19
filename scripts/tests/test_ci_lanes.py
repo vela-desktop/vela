@@ -73,6 +73,7 @@ class Lanes(unittest.TestCase):
 
         self.assertEqual(selected("qt"), ["shell", "fuzz-replay.notifications"])
         self.assertEqual(selected("qt", "--split"), ["shell"])
+        self.assertEqual(selected("qt", "--split", "--with-programs"), [f"shell\t{qt}"])
         self.assertEqual(selected("notifications", "--split"), ["fuzz-replay.notifications"])
         self.assertEqual(selected("native", "--split"), ["core"])
 

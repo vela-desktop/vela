@@ -20,8 +20,8 @@ lane=$1
 build=$(realpath "$2")
 here=$(dirname "$(realpath "$0")")
 
-regex=$(python3 "$here/ci-lanes.py" memcheck "$build" --lane "$lane" "${@:3}" \
-    --programs "$build/memcheck-$lane.programs" |
+listing=$(python3 "$here/ci-lanes.py" memcheck "$build" --lane "$lane" "${@:3}" --with-programs)
+regex=$(cut -f1 <<< "$listing" |
     python3 -c 'import re, sys
 print("^(" + "|".join(re.escape(name) for name in sys.stdin.read().splitlines()) + ")$")')
 
@@ -30,7 +30,8 @@ print("^(" + "|".join(re.escape(name) for name in sys.stdin.read().splitlines())
 if [[ -n ${DEBUGINFOD_URLS:-} ]]; then
     # Keep the prefetched symbols available after the XDG launcher changes HOME.
     export DEBUGINFOD_CACHE_PATH="${DEBUGINFOD_CACHE_PATH:-${XDG_CACHE_HOME:-$HOME/.cache}/debuginfod_client}"
-    xargs -r ldd < "$build/memcheck-$lane.programs" | awk '$3 ~ /^\// { print $3 }' | sort -u |
+    cut -f2- <<< "$listing" | sort -u | xargs -r -d '\n' ldd |
+        awk '$3 ~ /^\// { print $3 }' | sort -u |
         xargs -r -P 8 -n 1 debuginfod-find debuginfo > /dev/null 2>&1 || true
 fi
 

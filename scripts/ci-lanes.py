@@ -275,7 +275,8 @@ def main(argv: list[str] | None = None) -> int:
     memcheck.add_argument("build", type=Path)
     memcheck.add_argument("--lane", choices=(*SOURCE_LANES, "notifications"), required=True)
     memcheck.add_argument("--split", action="store_true", help="run the notification replay separately from Qt")
-    memcheck.add_argument("--programs", type=Path, help="write paths for debuginfod prefetch")
+    memcheck.add_argument("--with-programs", action="store_true",
+                          help="append the program path after a tab for debuginfod prefetch")
     compdb = commands.add_parser("compdb", help="compile_commands.json of one lane")
     compdb.add_argument("build", type=Path)
     compdb.add_argument("--lane", choices=SOURCE_LANES, required=True)
@@ -304,12 +305,9 @@ def main(argv: list[str] | None = None) -> int:
         selected = [(name, program) for lane, name, program in build.memcheck_programs() if lane in lanes]
         if not selected:
             sys.exit(f"no programs for Memcheck in {args.lane}")
-        if args.programs:
-            paths = sorted({path for _, path in selected})
-            args.programs.write_text("".join(f"{path}\n" for path in paths))
         print(f"{len(selected)} tests under Memcheck", file=sys.stderr)
-        for name, _ in selected:
-            print(name)
+        for name, program in selected:
+            print(f"{name}\t{program}" if args.with_programs else name)
         return 0
     if args.command == "compdb":
         entries = build.source_lanes()[args.lane]
