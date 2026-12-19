@@ -241,7 +241,7 @@ void vela_snapshots_finish(struct vela_server *server)
 
 static void cancel_animation(struct animation *animation)
 {
-    if (animation->kind == VELA_SNAPSHOT_MORPH) {
+    if (animation->owner && animation->kind == VELA_SNAPSHOT_MORPH) {
         vela_node_set_opacity(&animation->owner->tree->node, 1.0f);
     }
     animation_destroy(animation);
