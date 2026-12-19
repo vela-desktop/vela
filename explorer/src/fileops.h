@@ -157,6 +157,8 @@ private:
     };
     struct Job;
     struct ReplacementTree;
+    struct Exchange;
+    struct Staging;
     struct Conflict {
         QPair<quint64, quint64> identity; // Device and inode, without following a symlink.
         qint64 changedSeconds = 0;
@@ -172,8 +174,9 @@ private:
         static std::optional<Conflict> read(const QByteArray& path);
         bool matches(const QString& path, bool merging = false) const;
         bool sameItem(const Conflict& other) const;
-        bool canExchange(const QString& path, const std::atomic_bool& stop) const;
-        bool removeExchanged(const QString& path, const Conflict& exchanged, const std::atomic_bool& stop) const;
+        bool prepareExchange(const QString& path, Exchange& checks, const std::atomic_bool& stop) const;
+        bool removeExchanged(
+            const QString& path, const Conflict& exchanged, const Exchange& checks, const std::atomic_bool& stop) const;
         bool operator==(const Conflict&) const = default;
     };
     struct Transfer {

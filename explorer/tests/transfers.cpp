@@ -759,7 +759,7 @@ private slots:
     void changedAtPublication_data()
     {
         QTest::addColumn<QString>("kind");
-        for (const char* kind : { "same-size", "resized", "symlink", "exchange", "merge" }) {
+        for (const char* kind : { "same-size", "resized", "symlink", "exchange", "merge", "merge-resized" }) {
             QTest::newRow(kind) << QString::fromLatin1(kind);
         }
     }
@@ -769,7 +769,7 @@ private slots:
         QFETCH(QString, kind);
         const QString source = path("a/item");
         const QString dest = path("b/item");
-        const QString suffix = kind == "merge" ? "/child" : "";
+        const QString suffix = kind.startsWith("merge") ? "/child" : "";
         QVERIFY(QDir().mkpath(path("b")));
         if (kind == "symlink") {
             write(path("a/before"), "target");
@@ -777,7 +777,7 @@ private slots:
         } else {
             write(source + suffix, "before");
         }
-        if (kind == "exchange" || kind == "merge") {
+        if (kind == "exchange" || !suffix.isEmpty()) {
             write(dest + "/keep", "old");
         }
         fault.crossDeviceSource = QFile::encodeName(source);
@@ -791,7 +791,7 @@ private slots:
                     __real_rename(to, (target + ".saved").constData()) == 0 && ::symlink("edited", to) == 0;
             } else {
                 QFile file(QFile::decodeName(to));
-                const QByteArray bytes = kind == "resized" ? "longer!" : "edited";
+                const QByteArray bytes = kind.endsWith("resized") ? "longer!" : "edited";
                 fault.inserted = file.open(QIODevice::WriteOnly) && file.write(bytes) == bytes.size() && file.flush();
             }
         };
@@ -805,12 +805,10 @@ private slots:
             QCOMPARE(QFileInfo(dest).readSymLink(), QStringLiteral("edited"));
         } else {
             QCOMPARE(read(source + suffix), "before");
-            QCOMPARE(read(dest + suffix), kind == "resized" ? "longer!" : "edited");
+            QCOMPARE(read(dest + suffix), kind.endsWith("resized") ? "longer!" : "edited");
         }
-        if (kind != "merge") {
-            QCOMPARE(created.count(), 1);
-            QCOMPARE(created.first().first().toString(), dest);
-        }
+        QCOMPARE(created.count(), 1);
+        QCOMPARE(created.first().first().toString(), dest);
         if (kind == "exchange") {
             const auto staged = leftovers(path("b"));
             QCOMPARE(staged.size(), 1);
@@ -1264,6 +1262,113 @@ private slots:
         QVERIFY(leftovers(m_dir->path()).isEmpty());
     }
 
+    void moveOntoOwnHardLink()
+    {
+        write(path("a/item"), "source");
+        QVERIFY(QDir().mkpath(path("b")));
+        QCOMPARE(
+            ::link(QFile::encodeName(path("a/item")).constData(), QFile::encodeName(path("b/item")).constData()), 0);
+        QSignalSpy created(m_ops, &FileOps::created);
+        const QString error = transfer({ path("a/item") }, path("b"), 2);
+        QVERIFY(error.contains(path("b/item")));
+        QCOMPARE(read(path("a/item")), "source");
+        QCOMPARE(read(path("b/item")), "source");
+        QCOMPARE(created.count(), 0);
+        QVERIFY(m_ops->undoText().isEmpty());
+    }
+
+    void unreadableReplacement_data()
+    {
+        QTest::addColumn<bool>("folder");
+        QTest::newRow("repeated-links") << true;
+        QTest::newRow("regular-file") << false;
+    }
+
+    void unreadableReplacement()
+    {
+        if (::geteuid() == 0) {
+            QSKIP("Root can read mode-000 files");
+        }
+        QFETCH(bool, folder);
+        const auto old = path(folder ? "b/item/a" : "b/item");
+        const auto source = path(folder ? "a/item" : "a/item/new");
+        write(source, "source");
+        write(old, "old");
+        if (folder) {
+            QCOMPARE(::link(QFile::encodeName(old).constData(), QFile::encodeName(path("b/item/z")).constData()), 0);
+        }
+        QVERIFY(QFile::setPermissions(old, {}));
+        QSignalSpy created(m_ops, &FileOps::created);
+        const QString error = transfer({ path("a/item") }, path("b"), 2);
+        QCOMPARE(created.count(), 0);
+        QVERIFY(!error.isEmpty());
+        QVERIFY(QFile::setPermissions(old, QFile::ReadOwner | QFile::WriteOwner));
+        QCOMPARE(read(old), "old");
+        QCOMPARE(read(source), "source");
+        QVERIFY(leftovers(path("b")).isEmpty());
+        QVERIFY(m_ops->undoText().isEmpty());
+    }
+
+    void replacedBeforeStagingLookup_data()
+    {
+        QTest::addColumn<bool>("symlink");
+        QTest::newRow("file") << false;
+        QTest::newRow("symlink") << true;
+    }
+
+    void replacedBeforeStagingLookup()
+    {
+        QFETCH(bool, symlink);
+        write(path("b/item/inside"), "old");
+        if (symlink) {
+            write(path("a/target"), "source");
+            QVERIFY(QFile::link(QStringLiteral("target"), path("a/item")));
+        } else {
+            write(path("a/item"), "source");
+        }
+        fault.afterRename = [this, saved = QFile::encodeName(path("b/saved"))](
+                                const char*, const char* to, unsigned flags) {
+            if (flags != RENAME_EXCHANGE && !fault.inserted) {
+                fault.inserted = __real_rename(to, saved.constData()) == 0 && createConcurrentFile(to);
+            }
+        };
+        QSignalSpy created(m_ops, &FileOps::created);
+        const auto error = transfer({ path("a/item") }, path("b"), 1);
+        QVERIFY(fault.inserted);
+        QCOMPARE(created.count(), 0);
+        QCOMPARE(read(path("b/item/inside")), "old");
+        const auto staged = leftovers(path("b"));
+        QCOMPARE(staged.size(), 1);
+        QVERIFY(error.contains(staged.first()));
+        QCOMPARE(read(staged.first()), "concurrent");
+        QVERIFY(m_ops->undoText().isEmpty());
+    }
+
+    void failedStagingPreservesNewChildren_data() { fileReplacesFolder_data(); }
+
+    void failedStagingPreservesNewChildren()
+    {
+        QFETCH(int, action);
+        write(path("a/item/sub/child"), "source");
+        write(path("b/item"), "old");
+        fault.failSync = 1;
+        fault.onSync = [dir = path("b")] {
+            const auto staged = leftovers(dir);
+            return staged.size() == 1 && createConcurrentFile(QFile::encodeName(staged.first() + "/sub/new"));
+        };
+        QSignalSpy created(m_ops, &FileOps::created);
+        const auto error = transfer({ path("a/item") }, path("b"), action);
+        QVERIFY(fault.inserted);
+        QCOMPARE(created.count(), 0);
+        QCOMPARE(read(path("b/item")), "old");
+        QCOMPARE(read(path("a/item/sub/child")), "source");
+        const auto staged = leftovers(path("b"));
+        QCOMPARE(staged.size(), 1);
+        QVERIFY(error.contains(staged.first()));
+        QCOMPARE(read(staged.first() + "/sub/new"), "concurrent");
+        QVERIFY(m_ops->undoText().isEmpty());
+    }
+
     void replacedStagingName_data()
     {
         QTest::addColumn<int>("action");
@@ -1305,7 +1410,8 @@ private slots:
     void changedAfterExchange_data()
     {
         QTest::addColumn<QString>("kind");
-        for (const char* kind : { "old", "old-same-size", "child", "staged-child", "hard-link" }) {
+        for (const char* kind :
+            { "old", "old-same-size", "old-before-stat", "child", "copy-child", "staged-child", "hard-link" }) {
             QTest::newRow(kind) << QString::fromLatin1(kind);
         }
     }
@@ -1330,7 +1436,9 @@ private slots:
                     fault.editSource = from;
                 } else if (kind == "old-same-size") {
                     fault.onSync = [name = QByteArray(from)] { return editKeepingMtime(name); };
-                } else if (kind == "child") {
+                } else if (kind == "old-before-stat") {
+                    fault.inserted = editKeepingMtime(from);
+                } else if (kind == "child" || kind == "copy-child") {
                     fault.editSource = QByteArray(to) + "/sub/child";
                 } else if (kind == "hard-link") {
                     fault.editDuringCleanup = QByteArray(from) + "/a";
@@ -1339,7 +1447,7 @@ private slots:
                 fault.editSource = to;
             }
         };
-        const QString error = transfer({ path("a/item") }, path("b"), 2);
+        const QString error = transfer({ path("a/item") }, path("b"), kind == "copy-child" ? 1 : 2);
         QVERIFY(fault.inserted);
         const auto staged = leftovers(path("b"));
         QCOMPARE(staged.size(), 1);
@@ -1351,7 +1459,7 @@ private slots:
         } else {
             QCOMPARE(read(staged.first()),
                 kind == "old"                 ? "before edit"
-                    : kind == "old-same-size" ? "edited"
+                    : kind.startsWith("old-") ? "edited"
                                               : "before");
         }
         QVERIFY(m_ops->undoText().isEmpty());

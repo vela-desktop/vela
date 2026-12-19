@@ -133,14 +133,23 @@ the root timestamps untouched. Files checks the tree before the exchange
 and again at the old folder's staging path after sync. Cleanup unlinks
 only recorded names, children first, and removes only empty directories.
 For repeated hard links to a regular file in that tree, Files compares
-each name's contents against a digest taken before the first unlink.
+each name's contents against a digest taken before the exchange. If
+the file cannot be read, the original folder stays in place.
 Cancellation stops further removals, including the final `rmdir`. If
 cleanup stops, the error gives the retained folder's path.
 
 An exchange changes the old item's change time. Files verifies its size
 and modification time against the approval and checks for further changes
-since the exchange before deleting it. If another process claims the
-staging name during sync, Files leaves the new occupant alone.
+since the exchange before deleting it. For a folder replacing a regular
+file, Files also reads the old file before and after the exchange to
+compare digests. This catches a same-size write with a restored timestamp
+even if it happens before the first post-exchange lookup.
+
+Copies and moves record the inode of each staged file or symlink before
+renaming it into place. Files checks the published tree before removing
+the old item. Failed staging removes only recorded entries and empty
+folders. If a writer took a staging name or added a nested file, the
+error identifies the retained path.
 
 The `files-copies` tests inject `EXDEV`, a competing writer and `syncfs`
 errors at the syscall boundaries. The scan hook covers both `lstat` and
@@ -149,7 +158,8 @@ flag with a timeout. Tests cover merged folders, changes to the source
 during sync, and failures before and after a type exchange.
 After a failed post-exchange sync, both the source and the old item at the
 reported staging path must survive. Files announces the first published
-item even if verification or sync fails. The job reports completion
+item even if verification or sync fails. In a merge, publishing a child
+selects the visible merge folder. The job reports completion
 after the Undo decision.
 
 Before removing a move source, Files checks the destination against the
@@ -163,6 +173,8 @@ this includes every copied child before the old item is removed. Files
 rechecks the metadata before source cleanup. Same-device renames avoid
 the extra reads.
 
+A direct move onto another hard link to the same file reports an error
+and leaves both names intact because the rename would silently do nothing.
 A merge keeps an existing hard link to the source in a distinct
 directory. Removing one source link changes
 the inode's change time, which can hide a concurrent write. Before removing
@@ -176,10 +188,12 @@ The original 17 regression cases failed on both `main` at `c066da65` and
 On `400a01ea`, seven cases reproduced changes to published files, changes
 inside replaced folders and failed cleanup of hard-linked symlinks. The
 scan shutdown test also failed in a large-file build. On `04f15120`,
-15 more cases failed at publication, exchange and cleanup. With the
-fixes applied, the transfer suite passed all 137 checks on the `main`
-candidate based on `01d9c2ef`, 119 on the local backport to `f74b2270`
-and 120 on the local backport to `c00b8bdf` (#396). The tests use hard links to exercise
+15 more cases failed at publication, exchange and cleanup. Ten cases
+failed on `ef268df3` covering staging ownership, exchange integrity,
+hard links and merge notifications. With the fixes applied, the transfer
+suite passed all 147 checks on the `main` candidate based on `01d9c2ef`,
+129 on the local backport to `f74b2270` and 130 on the local backport
+to `c00b8bdf` (#396). The tests use hard links to exercise
 aliases and inject write errors. They do not simulate power loss or test a
 case-insensitive volume. A concurrent change can still race the final
 check and rename or unlink.
