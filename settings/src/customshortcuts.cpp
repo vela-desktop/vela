@@ -700,3 +700,5 @@ void CustomShortcuts::stopRecording()
     }
     emit recordingChanged();
 }
+
+#include "moc_customshortcuts.cpp"

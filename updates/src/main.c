@@ -58,6 +58,7 @@ static const char *command(void)
         return custom;
     }
 #endif
+#ifdef VELA_UP_BUILD_SELF
     char self[PATH_MAX];
     ssize_t length = readlink("/proc/self/exe", self, sizeof(self) - 1);
     if (length > 0) {
@@ -66,6 +67,7 @@ static const char *command(void)
             return VELA_UP_SOURCE_COMMAND;
         }
     }
+#endif
     return VELA_UP_COMMAND;
 }
 

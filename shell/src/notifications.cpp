@@ -486,3 +486,5 @@ QImage NotificationImageProvider::requestImage(const QString& id, QSize* size, c
     }
     return image.scaled(requestedSize, Qt::KeepAspectRatio, Qt::SmoothTransformation);
 }
+
+#include "moc_notifications.cpp"
