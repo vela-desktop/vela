@@ -640,22 +640,49 @@ docs/               design and developer documentation
 
 ## Translations
 
-The interface is in English, Italian, Brazilian Portuguese and German. Strings in the code are written in English and wrapped for translation: `qsTr()` in QML, `QCoreApplication::translate()` (or `QT_TRANSLATE_NOOP` for tables) in C++. Each language lives in one Qt Linguist file per app; Vela's language code `pt` means Brazilian Portuguese (`pt_BR` for the system locale and for keyboard layout names), and `de` is German for every German-speaking region:
+Write source strings in English using `qsTr()` in QML and
+`QCoreApplication::translate()` or `QT_TRANSLATE_NOOP` in C++. Each Weblate
+component tracks Qt Linguist catalogs on `main`.
 
-| App | Italian | Brazilian Portuguese | German |
-|---|---|---|---|
-| Shell | `shell/i18n/vela-shell_it.ts` | `shell/i18n/vela-shell_pt.ts` | `shell/i18n/vela-shell_de.ts` |
-| Files | `explorer/i18n/vela-files_it.ts` | `explorer/i18n/vela-files_pt.ts` | `explorer/i18n/vela-files_de.ts` |
-| Settings | `settings/i18n/vela-settings_it.ts` | `settings/i18n/vela-settings_pt.ts` | `settings/i18n/vela-settings_de.ts` |
-| Lock screen | `lock/i18n/vela-lock_it.ts` | `lock/i18n/vela-lock_pt.ts` | `lock/i18n/vela-lock_de.ts` |
-| User Account Control (polkit) | `polkit/i18n/vela-polkit-prompt_it.ts` | `polkit/i18n/vela-polkit-prompt_pt.ts` | `polkit/i18n/vela-polkit-prompt_de.ts` |
+| Component | File mask |
+|---|---|
+| Shell | `shell/i18n/vela-shell_*.ts` |
+| Files | `explorer/i18n/vela-files_*.ts` |
+| Settings | `settings/i18n/vela-settings_*.ts` |
+| Lock screen | `lock/i18n/vela-lock_*.ts` |
+| Authorization prompt | `polkit/i18n/vela-polkit-prompt_*.ts` |
 
-The build compiles them and embeds them in each executable. After adding or changing text, refresh the files and translate the new entries (they are marked unfinished), for example with Qt Linguist:
+Use a language code such as `fr`, `es_ES`, `zh_Hant` or `es_419` in place
+of `*`. Keep the same suffix across components. Vela reserves `pt` for
+Brazilian Portuguese and `en` for English. Exclude `vela-files_en.ts`
+from translation in Weblate. It holds English plurals only.
+
+CMake discovers each app's files at configure time and checks for additions
+and removals on incremental builds. All catalogs receive source updates,
+including empty ones. Settings offers a language once at least one enabled
+app has a finished, nonempty translation. Editing the first or last such
+entry updates the list on the next build. Apps without a usable catalog
+fall back to English, including the English plural forms in Files.
+
+The system option follows Qt's preferred UI languages. For Spanish in
+Spain, Vela tries `es_ES`, then Weblate's European Spanish (`es_150`),
+then generic `es`. Other Spanish regions do not use this European fallback.
+
+After changing strings, update the catalogs and review the new entries:
 
 ```sh
 cmake --build build --target update_translations
 linguist settings/i18n/vela-settings_it.ts
 ```
+
+[Refresh Qt translation catalogs](../.github/workflows/update-translations.yml)
+also runs on relevant pushes to `main` and on manual dispatch from `main`.
+It opens or updates a PR from `automation/qt-catalogs` when the catalog
+files change. Reserve that branch for generated changes. The workflow
+uses `GITHUB_TOKEN` and needs **Allow GitHub Actions to create and approve
+pull requests** in the repository's Actions settings. Review removals
+before merging. After merge, the GitHub App webhook updates Weblate.
+Weblate submits translated strings through its own separate PR.
 
 The language is chosen in Settings → Time & language (`language=` in `vela.conf`, see [configuration.md](configuration.md)). Every app watches that file and retranslates itself without restarting (`common/src/language.h`). Dates, months and weekdays follow the chosen language; number formats follow the system's region.
 

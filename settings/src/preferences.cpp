@@ -6,6 +6,7 @@
 
 #include "keyboardlayouts.h"
 #include "keyboardoptions.h"
+#include "language.h"
 
 #include "../../common/taskbarsettings.h"
 #include "../../common/privatefile.h"
@@ -2088,6 +2089,27 @@ void Preferences::setLockOnIdle(bool on)
         keepOrRestore(saveCompositorKeys(QStringList { QStringLiteral("lock-on-idle") }), m_lockOnIdle, previous);
         emit idleChanged();
     }
+}
+
+QVariantList Preferences::languages() const
+{
+    QVariantList entries;
+    for (const QString& code : vela::language::available()) {
+        QString label = QLocale(code).nativeLanguageName();
+        if (label.isEmpty() || label == QLatin1String("C")) {
+            label = code;
+        } else if (code == QLatin1String("en")) {
+            label = QStringLiteral("English");
+        } else if (code == QLatin1String("pt")) {
+            label = QStringLiteral("Português (Brasil)");
+        } else if (code == QLatin1String("es_150") || code == QLatin1String("es-150")) {
+            label = QStringLiteral("Español (Europa)");
+        } else if (code.contains(u'_') || code.contains(u'-')) {
+            label += QStringLiteral(" (%1)").arg(code);
+        }
+        entries.append(QVariantMap { { QStringLiteral("code"), code }, { QStringLiteral("text"), label } });
+    }
+    return entries;
 }
 
 void Preferences::setLanguage(const QString& language)

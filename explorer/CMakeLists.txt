@@ -168,17 +168,6 @@ endif()
 install(TARGETS vela-files RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES vela-files.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
 
-# Translations: strings in the code are in English. Each language has its
-# i18n/vela-files_<lang>.ts (it: Italian, pt: Brazilian Portuguese, de: German), compiled
-# into the executable as :/i18n/vela-files_<lang>.qm and loaded by
-# common/src/language.h. After changing texts:
-#   cmake --build build --target update_translations
-find_package(Qt6 6.7 REQUIRED COMPONENTS LinguistTools)
-qt_add_translations(TARGETS vela-files SOURCE_TARGETS vela-files vela-files-core vela-controls
-    TS_FILES i18n/vela-files_it.ts i18n/vela-files_pt.ts i18n/vela-files_de.ts
-    # English needs a file only for the plural forms of "%n item(s)".
-    PLURALS_TS_FILE i18n/vela-files_en.ts
-    RESOURCE_PREFIX /i18n
-    LUPDATE_TARGET vela-files_lupdate
-    LRELEASE_TARGET vela-files_lrelease
-    LUPDATE_OPTIONS -source-language en -no-obsolete -locations none)
+vela_add_translations(vela-files i18n
+    SOURCE_TARGETS vela-files vela-files-core vela-controls
+    PLURALS_TS_FILE i18n/vela-files_en.ts)
