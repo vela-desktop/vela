@@ -112,6 +112,17 @@ cmake --build build
 
 Without an explicit build type, Vela defaults to `RelWithDebInfo`.
 
+To build just the desktop, including the session helpers, from the same
+development tree, run `cmake --build build --target vela-desktop`. A later
+`cmake --build build` adds the tools and tests and reuses the desktop objects.
+For a fresh build where you will never need the tests, you can also omit
+test dependencies at configuration time:
+
+```sh
+cmake -B build-desktop -G Ninja -DVELA_BUILD_TOOLS=OFF
+cmake --build build-desktop
+```
+
 Useful CMake options:
 
 The table lists CMake variable names, without the command-line `-D` prefix.

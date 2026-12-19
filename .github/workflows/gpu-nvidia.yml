@@ -355,7 +355,7 @@ jobs:
           # Respect container CPU quota, affinity and available memory rather
           # than treating nproc as a guarantee of CPU or RAM resources.
           jobs="$(python3 scripts/ci-nvidia-build-jobs.py)"
-          cmake --build "$RUNNER_TEMP/vela-gpu-build" --parallel "$jobs"
+          cmake --build "$RUNNER_TEMP/vela-gpu-build" --target vela-gpu-tests --parallel "$jobs"
 
       - name: Real GPU functional and sharpness suites
         shell: bash

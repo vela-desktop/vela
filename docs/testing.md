@@ -26,6 +26,13 @@ ctest --test-dir build -L '^gpu$' --output-on-failure  # Real-GPU suites
 xvfb-run -a env LIBGL_ALWAYS_SOFTWARE=1 ctest --test-dir build -L '^rhi$' --output-on-failure # Qt RHI via Mesa
 ```
 
+For a development tree configured with the compositor and test tools, use
+`cmake --build build --target vela-gpu-tests` before running only the
+`gpu` label. This builds the desktop, clients and fixtures used by the GPU
+jobs. When a Python test starts a new binary or loads a module by path, add
+the dependency to this target. Build the default target before running the
+CPU or RHI suites.
+
 ## Test suites
 
 | Suite | What it covers | GPU required |

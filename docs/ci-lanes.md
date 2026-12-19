@@ -330,19 +330,34 @@ predate the change to generate only the inputs needed by the Qt jobs.
 
 ### Build comparison for 0.3.0
 
-A local clean build with tests enabled went from 953 compile commands at
-`6652e30c` to 710. Both builds compiled the same 419 distinct first-party
-files. The changes share application models and generated protocol code,
-and batch generated QML bytecode within each module. Separate compilations
-remain for fixtures with different flags and instrumentation.
+All three clean builds with tests enabled compiled the same 419 distinct
+first-party files. Repeats count compilations beyond the first per source.
+
+| Build | Compile commands | First-party repeats | Elapsed |
+|---|---:|---:|---:|
+| Baseline (`6652e30c`) | 953 | 137 | 295 s |
+| Shared models, protocols and QML bytecode batches (`82955b14`) | 710 | 63 | 206 s |
+| Additional shared models and inline moc output | 705 | 38 | 170 s |
 
 One run per tree on a Ryzen 9 9950X with four cores, GCC 16.2.1, Ninja,
-`RelWithDebInfo` and no compiler cache took 295 s and 206 s respectively.
-This includes linking and excludes configuration. Other local checks ran
-during both measurements. Use hosted runs to judge workflow wall time.
+`RelWithDebInfo` and no compiler cache. This includes linking and excludes
+configuration. Other local checks ran during the measurements. Use hosted
+runs to judge workflow wall time. The total includes empty AUTOMOC files,
+which are cheap to compile. Fixtures with different instrumentation still
+need separate compilations.
+
+With `VELA_BUILD_TOOLS=OFF` on the same machine and settings, clean builds
+took 124 s at `6652e30c`, 76 s at `82955b14` and 73 s with the additional
+models. The first and last builds compiled the same 220 distinct first-party
+files, with 18 and 2 repeats respectively.
+
+The AMD, Intel and NVIDIA workflows build `vela-gpu-tests` before selecting
+the `gpu` label. Locally this required 418 compile commands, including the
+367 for `vela-desktop`. The filtered CTest listing matched all 37 entries
+from the full build. The CPU jobs still build the complete suite.
 
 With Clang 23 in Debug mode, each Qt shard prepared 15 objects. The tools
-job built another 108 for `all_qmllint`. All 167 Qt translation units passed
+job built another 152 for `all_qmllint`. All 167 Qt translation units passed
 a syntax check after preparation. The local QML findings matched the full
 baseline after normalizing paths.
 

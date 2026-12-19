@@ -202,11 +202,40 @@ endif()
 if(VELA_BUILD_TOOLS OR VELA_BUILD_CAPTURE_TOOLS)
     add_subdirectory(tools)
 endif()
+
+# Build the desktop from a development tree without first building every
+# test executable. Keep optional components in sync with install(TARGETS).
+add_custom_target(vela-desktop)
+foreach(program IN ITEMS vela-compositor vela-brightness vela-bluetooth vela-update-daemon
+        vela-login-watch vela-terminal vela-shell vela-settings vela-files vela-lock
+        vela-polkit-agent vela-polkit-prompt vela-report-gui)
+    if(TARGET ${program})
+        add_dependencies(vela-desktop ${program})
+    endif()
+endforeach()
+
 if(VELA_BUILD_TOOLS)
     # The functional and sharpness tests, in sessions without a display
     # (tests/functional): they need the compositor and a GPU; without a GPU
     # they are reported as skipped (code 77).
     if(VELA_BUILD_COMPOSITOR)
+        # Python launches these helpers and loads the fault-injection
+        # modules by path, so CMake cannot infer the dependencies.
+        add_custom_target(vela-gpu-tests)
+        add_dependencies(vela-gpu-tests vela-desktop vela-cursor-allocator-test
+            vela-compositor-alloc-count vela-pixman-fail-preload
+            vela-getline-fail-preload vela-libc-fail-preload)
+        if(VELA_BUILD_SHELL)
+            add_dependencies(vela-gpu-tests vela-displays-test vela-customshortcuts-test)
+        endif()
+        get_property(clients DIRECTORY tools PROPERTY BUILDSYSTEM_TARGETS)
+        foreach(client IN LISTS clients)
+            get_target_property(kind ${client} TYPE)
+            if(kind STREQUAL "EXECUTABLE")
+                add_dependencies(vela-gpu-tests ${client})
+            endif()
+        endforeach()
+
         if(Python3_FOUND)
             # One entry per module (test_shell.py becomes functional-shell),
             # so each stays well within its timeout however the suite grows.
