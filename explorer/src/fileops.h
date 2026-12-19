@@ -4,6 +4,7 @@
 #pragma once
 
 #include <QAbstractItemModel>
+#include <QHash>
 #include <QObject>
 #include <QSet>
 #include <QStringList>
@@ -146,6 +147,7 @@ signals:
     void failed(const QString& message);
 
 private:
+    friend class Transfers;
     struct UndoStep {
         QString label;
         QList<QPair<QString, QString>> moves; // (where it is now, where it was)
@@ -154,6 +156,29 @@ private:
         QStringList originals; // and where they came from
     };
     struct Job;
+    struct ReplacementTree;
+    struct Exchange;
+    struct Staging;
+    struct Conflict {
+        QPair<quint64, quint64> identity; // Device and inode, without following a symlink.
+        qint64 changedSeconds = 0;
+        long changedNanos = 0;
+        qint64 modifiedSeconds = 0;
+        long modifiedNanos = 0;
+        qint64 size = 0;
+        bool directory = false;
+        bool regular = false;
+        bool shared = false;
+        std::shared_ptr<const ReplacementTree> replacement;
+
+        static std::optional<Conflict> read(const QByteArray& path);
+        bool matches(const QString& path, bool merging = false) const;
+        bool sameItem(const Conflict& other) const;
+        bool prepareExchange(const QString& path, Exchange& checks, const std::atomic_bool& stop) const;
+        bool removeExchanged(
+            const QString& path, const Conflict& exchanged, const Exchange& checks, const std::atomic_bool& stop) const;
+        bool operator==(const Conflict&) const = default;
+    };
     struct Transfer {
         QStringList sources;
         QString directory;
@@ -165,6 +190,7 @@ private:
         // With a single source: its name at the destination (Restore and
         // Undo bring an item back under its original name).
         QString targetName;
+        QHash<QString, Conflict> conflicts;
     };
 
     void publishJob(int id, bool snapshot = false) const;
@@ -194,6 +220,8 @@ private:
     bool m_awaitingConflict = false;
     std::function<bool(const QStringList&, const QString&)> m_ejectGuard;
     QThreadPool m_transferPool;
+    std::shared_ptr<std::atomic_bool> m_stopConflictScan = std::make_shared<std::atomic_bool>(false);
+    QThreadPool m_conflictPool;
     QThreadPool m_metadataPool;
     QList<std::shared_ptr<UndoStep>> m_pendingTrash;
     int m_pendingCommands = 0;
