@@ -78,8 +78,7 @@ struct TransferFault {
     std::function<bool()> onSync;
     std::function<int(int)> beforeDataSync;
     bool claimStage = false;
-    bool claimLink = false;
-    QByteArray substituteLink;
+    QByteArray linkSubstitutePath;
     bool competingFolder = false;
     bool addAfterExchange = false;
     int failSync = 0;
@@ -150,13 +149,11 @@ static void observeScan(const char* path)
     if (fault.oldLookup == path && !fault.inserted && --fault.lookupCountdown == 0) {
         fault.inserted = editKeepingMtime(fault.publishedChild);
     }
-    if (fault.claimLink && !fault.inserted && QByteArrayView(path).contains(".vela-copy-")) {
-        char target;
-        if (::readlink(path, &target, 1) == 1) {
-            fault.inserted = ::unlink(path) == 0
-                && (fault.substituteLink.isEmpty() ? createConcurrentFile(path)
-                                                   : ::symlink(fault.substituteLink.constData(), path) == 0);
-        }
+    if (!fault.linkSubstitutePath.isEmpty() && !fault.inserted && QByteArrayView(path).contains(".vela-copy-")) {
+        // Swap in the competing entry before Files first inspects the link.
+        // Both names must exist and neither is ever vacant.
+        fault.inserted =
+            __real_renameat2(AT_FDCWD, fault.linkSubstitutePath.constData(), AT_FDCWD, path, RENAME_EXCHANGE) == 0;
     }
     if (fault.scan && QByteArrayView(path).startsWith(fault.scanPrefix) && ++fault.scan->arrivals == 1) {
         fault.scan->waiting.release();
@@ -1384,7 +1381,8 @@ private slots:
             write(path("a/item"), "source");
         }
         if (phase == "link-lookup") {
-            fault.claimLink = true;
+            write(path("b/substitute"), "concurrent");
+            fault.linkSubstitutePath = QFile::encodeName(path("b/substitute"));
         } else if (stage) {
             fault.claimStage = true;
         } else {
@@ -1406,6 +1404,9 @@ private slots:
         QSignalSpy created(m_ops, &FileOps::created);
         const auto error = transfer({ path("a/item") }, path("b"), 1);
         QVERIFY(fault.inserted);
+        if (phase == "link-lookup") {
+            QCOMPARE(QFileInfo(path("b/substitute")).readSymLink(), QStringLiteral("target"));
+        }
         QCOMPARE(read(old), "old");
         bool retained = false;
         const auto remaining = leftovers(path("b"));
@@ -1438,12 +1439,15 @@ private slots:
         // The relative link becomes dangling in b. Its bytes must not change.
         write(path("a/target"), "source");
         QVERIFY(QFile::link(QStringLiteral("target"), path("a/item")));
-        fault.claimLink = substitute;
-        fault.substituteLink = "otherX";
+        if (substitute) {
+            QVERIFY(QFile::link(QStringLiteral("otherX"), path("b/substitute")));
+            fault.linkSubstitutePath = QFile::encodeName(path("b/substitute"));
+        }
         const auto error = transfer({ path("a/item") }, path("b"), action);
         QCOMPARE(fault.inserted, substitute);
         const auto retained = leftovers(path("b"));
         if (substitute) {
+            QCOMPARE(QFileInfo(path("b/substitute")).readSymLink(), QStringLiteral("target"));
             QCOMPARE(read(path("b/item/keep")), "old");
             QCOMPARE(retained.size(), 1);
             QCOMPARE(QFileInfo(retained.first()).readSymLink(), QStringLiteral("otherX"));
@@ -1461,20 +1465,22 @@ private slots:
     {
         write(path("a/item"), "source");
         write(path("b/item/keep"), "old");
-        // Model the final mode without requiring a second user's file.
+        // Deny reopening for read while keeping the fixture private.
         fault.afterRename = [this](const char*, const char* to, unsigned flags) {
             if (flags != RENAME_EXCHANGE && QByteArrayView(to).contains(".vela-copy-")) {
-                fault.inserted = ::chmod(to, 0004) == 0;
+                fault.inserted = ::chmod(to, 0200) == 0;
             }
         };
         const auto error = transfer({ path("a/item") }, path("b"), 1);
         QVERIFY(fault.inserted);
         QCOMPARE(error, QString());
         struct stat st { };
-        const auto item = QFile::encodeName(path("b/item"));
-        QCOMPARE(::stat(item.constData(), &st), 0);
-        QCOMPARE(st.st_mode & 0777, 0004);
-        QCOMPARE(::chmod(item.constData(), 0600), 0);
+        QFile item(path("b/item"));
+        QVERIFY(item.open(QIODevice::WriteOnly | QIODevice::ExistingOnly | QIODevice::Append));
+        QCOMPARE(::fstat(item.handle(), &st), 0);
+        QCOMPARE(st.st_mode & 0777, 0200);
+        QCOMPARE(::fchmod(item.handle(), 0600), 0);
+        item.close();
         QCOMPARE(read(path("b/item")), "source");
         QVERIFY(leftovers(path("b")).isEmpty());
     }
