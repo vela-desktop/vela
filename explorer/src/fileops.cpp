@@ -142,10 +142,9 @@ bool openRegularFile(QFile& file, const QByteArray& path)
     return true;
 }
 
-QByteArray fileDigest(const QByteArray& path, qint64 size, const std::atomic_bool& stop)
+QByteArray fileDigest(QFile& file, qint64 size, const std::atomic_bool& stop)
 {
-    QFile file;
-    if (!openRegularFile(file, path) || file.size() != size) {
+    if (!file.seek(0) || file.size() != size) {
         return {};
     }
     QCryptographicHash hash(QCryptographicHash::Sha256);
@@ -164,6 +163,19 @@ QByteArray fileDigest(const QByteArray& path, qint64 size, const std::atomic_boo
     return hash.result();
 }
 
+QByteArray fileDigest(const QByteArray& path, qint64 size, const std::atomic_bool& stop)
+{
+    QFile file;
+    return openRegularFile(file, path) ? fileDigest(file, size, stop) : QByteArray();
+}
+
+QByteArray rawLinkTarget(const QByteArray& path)
+{
+    char target[PATH_MAX];
+    const auto length = ::readlink(path.constData(), target, sizeof(target));
+    return length > 0 && length < PATH_MAX ? QByteArray(target, length) : QByteArray();
+}
+
 // A writer can change bytes before we observe the new ctime after a
 // rename or an unlink. Compare against the source, independently of ctime.
 bool sameContents(
@@ -172,11 +184,8 @@ bool sameContents(
     if (symlink) {
         // Compare the stored targets, including relative and dangling links.
         // Reject truncation even if the two prefixes happen to match.
-        char original[PATH_MAX];
-        char copy[PATH_MAX];
-        return size > 0 && size < PATH_MAX && ::readlink(source.constData(), original, sizeof(original)) == size
-            && ::readlink(destination.constData(), copy, sizeof(copy)) == size
-            && QByteArrayView(original, size) == QByteArrayView(copy, size);
+        const auto original = rawLinkTarget(source);
+        return size > 0 && original.size() == size && original == rawLinkTarget(destination);
     }
     QFile original;
     QFile copy;
@@ -830,6 +839,7 @@ bool FileOps::Conflict::matches(const QString& path, bool merging) const
 // entries created by this job, parents first, even for an ordinary copy.
 struct FileOps::Staging {
     QList<QPair<QByteArray, Conflict>> entries;
+    QFile rootFile;
     QByteArray rootDigest;
 
     bool record(const QByteArray& path, dev_t device, ino_t inode)
@@ -851,15 +861,15 @@ struct FileOps::Staging {
     // of the post-rename lookup. Move already compares against the source.
     bool prepareCopy(const std::atomic_bool& stop)
     {
-        const auto& [root, expected] = entries.constFirst();
+        const auto& expected = entries.constFirst().second;
         if (!expected.regular) {
             return true;
         }
-        rootDigest = fileDigest(root, expected.size, stop);
+        rootDigest = fileDigest(rootFile, expected.size, stop);
         return !rootDigest.isEmpty();
     }
 
-    bool publishedAt(const QByteArray& target, const std::atomic_bool& stop) const
+    bool publishedAt(const QByteArray& target, const std::atomic_bool& stop)
     {
         const auto& [root, expected] = entries.constFirst();
         const auto published = Conflict::read(target);
@@ -867,7 +877,7 @@ struct FileOps::Staging {
             return false;
         }
         if (expected.regular
-            && (fileDigest(target, expected.size, stop) != rootDigest || Conflict::read(target) != published)) {
+            && (fileDigest(rootFile, expected.size, stop) != rootDigest || Conflict::read(target) != published)) {
             return false;
         }
         // Only the root was renamed. Children kept their relative paths.
@@ -921,6 +931,10 @@ struct FileOps::Staging {
 struct FileOps::Exchange {
     QByteArray oldFile;
     QHash<QPair<quint64, quint64>, QByteArray> repeatedLinks;
+    QByteArray publishedPath;
+    std::optional<Conflict> published;
+
+    bool replacementUnchanged() const { return published && Conflict::read(publishedPath) == published; }
 
     bool verifyOldFile(const QByteArray& path, const Conflict& exchanged, const std::atomic_bool& stop) const
     {
@@ -991,7 +1005,7 @@ struct FileOps::ReplacementTree {
 
     bool remove(const QByteArray& root, const Exchange& checks, const std::atomic_bool& stop) const
     {
-        if (!matches(root, stop)) {
+        if (!matches(root, stop) || !checks.replacementUnchanged()) {
             return false;
         }
         // Reverse lexical order puts children before parents. Never perform
@@ -1017,11 +1031,14 @@ struct FileOps::ReplacementTree {
                 }
                 unlinked.insert(it->identity);
             }
-            if (stop.load() || ::unlinkat(AT_FDCWD, path.constData(), it->directory ? AT_REMOVEDIR : 0) != 0) {
+            // A scan, a digest read or an earlier unlink can outlive
+            // the verified replacement. Stop before discarding more data.
+            if (stop.load() || !checks.replacementUnchanged()
+                || ::unlinkat(AT_FDCWD, path.constData(), it->directory ? AT_REMOVEDIR : 0) != 0) {
                 return false;
             }
         }
-        return !stop.load() && ::rmdir(root.constData()) == 0;
+        return !stop.load() && checks.replacementUnchanged() && ::rmdir(root.constData()) == 0;
     }
 };
 
@@ -1399,15 +1416,18 @@ void FileOps::startTransfer(const Transfer& transfer, const QString& policy)
                     return true;
                 }
             }
-            const auto stillOwned = [&](const std::optional<Conflict>& current) {
+            QByteArray intendedLink;
+            const auto stillOwned = [&](const QByteArray& path, const std::optional<Conflict>& current) {
                 return current && current->identity == qMakePair<quint64, quint64>(preparedDevice, preparedInode)
+                    && (intendedLink.isEmpty() || rawLinkTarget(path) == intendedLink)
                     && (!beforeSync || *current == *beforeSync);
             };
             const auto publishPrepared = [&](const QString& name) {
                 // A staged file has a fresh name too. Only an explicit
                 // conflict approval allows replacement.
-                return !job->cancelled && stillOwned(Conflict::read(QFile::encodeName(name)))
-                    && (!approval || approval->matches(to)) && publish(name, to, approval != nullptr);
+                const auto path = QFile::encodeName(name);
+                return !job->cancelled && stillOwned(path, Conflict::read(path)) && (!approval || approval->matches(to))
+                    && publish(name, to, approval != nullptr);
             };
             const auto discardPrepared = [&](const QString& name) {
                 const auto path = QFile::encodeName(name);
@@ -1415,7 +1435,7 @@ void FileOps::startTransfer(const Transfer& transfer, const QString& policy)
                 if (!current && errno == ENOENT) {
                     return;
                 }
-                if (!stillOwned(current) || (::unlink(path.constData()) != 0 && errno != ENOENT)) {
+                if (!stillOwned(path, current) || (::unlink(path.constData()) != 0 && errno != ENOENT)) {
                     if (!error.isEmpty()) {
                         error += u'\n';
                     }
@@ -1424,8 +1444,11 @@ void FileOps::startTransfer(const Transfer& transfer, const QString& policy)
             };
             if (info.isSymLink()) {
                 const QString temporary = temporaryName(to);
-                // Create the link exclusively. A relative target stays relative.
-                const bool created = QFile::link(info.readSymLink(), temporary);
+                // A different link may already occupy the name at the
+                // first lookup. Preserve and compare the raw target bytes.
+                intendedLink = rawLinkTarget(QFile::encodeName(from));
+                const bool created = !intendedLink.isEmpty()
+                    && ::symlink(intendedLink.constData(), QFile::encodeName(temporary).constData()) == 0;
                 if (!created || !recordDestination(temporary, S_IFLNK) || !publishPrepared(temporary)) {
                     if (!job->cancelled) {
                         error = QCoreApplication::translate("Files", "Couldn't create the link %1").arg(to);
@@ -1502,8 +1525,14 @@ void FileOps::startTransfer(const Transfer& transfer, const QString& policy)
                 return false;
             }
             const QString temporary = temporaryName(to);
-            QFile out(temporary);
-            if (!out.open(QIODevice::WriteOnly | QIODevice::NewOnly, QFile::ReadOwner | QFile::WriteOwner)) {
+            // Keep the staging descriptor for both digest reads. The
+            // final permissions may prevent reopening the copy by name.
+            const bool verifyRoot = staged && !transfer.move;
+            QFile localFile;
+            QFile& out = verifyRoot ? staging->rootFile : localFile;
+            out.setFileName(temporary);
+            const auto access = verifyRoot ? QIODevice::ReadWrite : QIODevice::WriteOnly;
+            if (!out.open(access | QIODevice::NewOnly, QFile::ReadOwner | QFile::WriteOwner)) {
                 error = QCoreApplication::translate("Files", "Couldn't write to %1").arg(QFileInfo(to).absolutePath());
                 return false;
             }
@@ -1700,6 +1729,10 @@ void FileOps::startTransfer(const Transfer& transfer, const QString& policy)
                             if (copied) {
                                 const auto exchanged = Conflict::read(stagingPath);
                                 const auto targetPath = QFile::encodeName(destination);
+                                if (approval->directory) {
+                                    checks.publishedPath = targetPath;
+                                    checks.published = Conflict::read(targetPath);
+                                }
                                 const bool published =
                                     !transfer.move || copiedSources.first().recordPublication(targetPath, syncDevice);
                                 if (firstArrived.isEmpty()) {

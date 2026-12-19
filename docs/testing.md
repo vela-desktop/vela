@@ -150,15 +150,24 @@ even if it happens before the first post-exchange lookup. Files checks
 the published tree after reading the displaced file, then rechecks the
 displaced file's metadata just before unlinking it. In the other direction,
 when Copy replaces a folder with a regular file, Files compares a digest
-of the completed staging file with the published file after sync. These
-checks precede cleanup in type exchanges. A regular file replacing another
-regular file uses a single rename that immediately replaces the old name.
+of the completed staging file with the published file after sync. Both
+reads use the original descriptor because the final mode may prevent
+reopening the copy. The test sets that mode on the staged file before
+Files records it. A regular file replacing another regular file uses a
+single rename that immediately replaces the old name.
+
+During cleanup of a displaced folder, Copy and Move recheck the published
+item's identity and metadata after scanning the old tree and before each
+removal, including the final `rmdir`. This catches edits during a hard
+link digest read without rereading the entire replacement for each child.
 
 Files creates temporary files and symlinks exclusively and checks their
-device and inode before publication or cleanup. If another writer takes
-the name, Files leaves the entry alone and reports its path. Failed staging
-removes only recorded entries and empty folders. An already missing entry
-counts as removed. A new nested file prevents removal of its parent.
+device and inode before publication or cleanup. For a symlink, Files also
+compares the raw target bytes. A relative target can become dangling in
+the new folder. If Files detects a substitute, it leaves the entry alone
+and reports its path. Failed staging removes only recorded entries and
+empty folders. An already missing entry counts as removed. A new nested
+file prevents removal of its parent.
 
 The `files-copies` tests inject `EXDEV`, a competing writer and `syncfs`
 errors at the syscall boundaries. The scan hook covers both `lstat` and
@@ -202,11 +211,13 @@ scan shutdown test also failed in a large-file build. On `04f15120`,
 15 more cases failed at publication, exchange and cleanup. Ten cases
 failed on `ef268df3` covering staging ownership, exchange integrity,
 hard links and merge notifications. On `95f75b93`, 16 cases failed during
-enumeration, temporary file handling, publication and cleanup. With the
-fixes applied, the transfer suite passed all 165 checks on the `main`
-candidate based on `01d9c2ef`, 147 on the local backport to `f74b2270`
-and 148 on the local backport to `c00b8bdf` (#396). The tests use hard links to exercise
-aliases and inject write errors. They do not simulate power loss or test a
+enumeration, temporary file handling, publication and cleanup. On
+`16adec82`, 11 cases failed with restricted staging permissions, link
+substitution and edits during folder cleanup. With the fixes applied, the
+transfer suite passed all 177 checks on the `main` candidate based on
+`01d9c2ef`, 159 on the local backport to `f74b2270` and 160 on the local
+backport to `c00b8bdf` (#396). The tests use hard links to exercise aliases
+and inject write errors. They do not simulate power loss or test a
 case-insensitive volume. A concurrent change can still race the final
 check and rename or unlink.
 
