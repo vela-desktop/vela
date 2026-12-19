@@ -2102,6 +2102,8 @@ QVariantList Preferences::languages() const
             label = QStringLiteral("English");
         } else if (code == QLatin1String("pt")) {
             label = QStringLiteral("Português (Brasil)");
+        } else if (code == QLatin1String("es_150") || code == QLatin1String("es-150")) {
+            label = QStringLiteral("Español (Europa)");
         } else if (code.contains(u'_') || code.contains(u'-')) {
             label += QStringLiteral(" (%1)").arg(code);
         }

@@ -1,5 +1,14 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
+# Let Qt normalize TS markup and discard empty and obsolete messages.
+# Unfinished drafts retain their type attribute in the filtered output.
+function(vela_read_translations path result)
+    get_target_property(lconvert Qt6::lconvert LOCATION)
+    execute_process(COMMAND "${lconvert}" -no-obsolete -no-untranslated -of ts -i "${path}"
+        OUTPUT_VARIABLE filtered COMMAND_ERROR_IS_FATAL ANY)
+    set(${result} "${filtered}" PARENT_SCOPE)
+endfunction()
+
 # Each app owns its catalogs. A new locale can arrive in one Weblate
 # component before the others. Never manufacture empty TS files for them.
 function(vela_add_translations target directory)
@@ -17,8 +26,17 @@ function(vela_add_translations target directory)
             # Files has a separate English plurals-only catalog.
             continue()
         endif()
+        # Empty catalogs still need lupdate. A first or last translation
+        # can change the picker without adding or removing a file.
         list(APPEND translations "${path}")
-        set_property(GLOBAL APPEND PROPERTY VELA_TRANSLATION_CODES "${code}")
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${path}")
+        get_property(enabled GLOBAL PROPERTY VELA_TRANSLATION_CODES)
+        if(NOT code IN_LIST enabled)
+            vela_read_translations("${path}" filtered)
+            if(filtered MATCHES "<translation>[ \t\r\n]*([^ \t\r\n<]|<[a-z])")
+                set_property(GLOBAL APPEND PROPERTY VELA_TRANSLATION_CODES "${code}")
+            endif()
+        endif()
     endforeach()
 
     qt_add_translations(TARGETS ${target} ${ARGN}
@@ -32,7 +50,6 @@ endfunction()
 # Write one allowlist for the language picker and all consumers of vela.conf.
 function(vela_write_languages)
     get_property(codes GLOBAL PROPERTY VELA_TRANSLATION_CODES)
-    list(REMOVE_DUPLICATES codes)
     list(SORT codes)
     list(PREPEND codes en)
     list(JOIN codes "," languages)

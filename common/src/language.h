@@ -73,6 +73,15 @@ inline QString systemLanguage(const QLocale& locale, const QStringList& codes)
                 return code;
             }
         }
+        // Weblate uses UN M49 region 150 for European Spanish. Prefer a
+        // Spain-specific catalog and never apply this alias to Latin America.
+        if (tag.compare(QLatin1String("es-ES"), Qt::CaseInsensitive) == 0) {
+            for (const QString& code : codes) {
+                if (code == QLatin1String("es_150") || code == QLatin1String("es-150")) {
+                    return code;
+                }
+            }
+        }
     }
     return QStringLiteral("en");
 }
@@ -124,7 +133,8 @@ inline void install(const QString& name, std::function<void()> changed = {})
         const QString prefix = QStringLiteral(":/i18n/%1_").arg(state->name);
         const QString path = prefix + lang + QStringLiteral(".qm");
         state->translator = new QTranslator(QCoreApplication::instance());
-        if (state->translator->load(QFile::exists(path) ? path : prefix + QStringLiteral("en.qm"))) {
+        const bool translated = QFile::exists(path) && state->translator->load(path) && !state->translator->isEmpty();
+        if (translated || (lang != QLatin1String("en") && state->translator->load(prefix + QStringLiteral("en.qm")))) {
             QCoreApplication::installTranslator(state->translator);
         }
         if (!first && state->changed) {

@@ -658,11 +658,15 @@ Brazilian Portuguese and `en` for English. Exclude `vela-files_en.ts`
 from translation in Weblate. It holds English plurals only.
 
 CMake discovers each app's files at configure time and checks for additions
-and removals on incremental builds. It embeds the compiled catalogs in
-that app. Settings lists the union of the enabled apps' languages so a
-translation can ship one component at a time. Apps without a matching
-catalog use English. The system option follows Qt's preferred UI languages
-and falls back to English.
+and removals on incremental builds. All catalogs receive source updates,
+including empty ones. Settings offers a language once at least one enabled
+app has a finished, nonempty translation. Editing the first or last such
+entry updates the list on the next build. Apps without a usable catalog
+fall back to English, including the English plural forms in Files.
+
+The system option follows Qt's preferred UI languages. For Spanish in
+Spain, Vela tries `es_ES`, then Weblate's European Spanish (`es_150`),
+then generic `es`. Other Spanish regions do not use this European fallback.
 
 After changing strings, update the catalogs and review the new entries:
 

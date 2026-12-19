@@ -209,7 +209,13 @@ private slots:
         using namespace vela::language;
         const QStringList codes { QStringLiteral("en"), QStringLiteral("pt"), QStringLiteral("fr"),
             QStringLiteral("es_ES"), QStringLiteral("de") };
-        QCOMPARE(systemLanguage(QLocale(QStringLiteral("es_ES")), codes), QStringLiteral("es_ES"));
+        const QLocale spain(QStringLiteral("es_ES"));
+        const QStringList european { QStringLiteral("en"), QStringLiteral("es_150"), QStringLiteral("es") };
+        QCOMPARE(systemLanguage(spain, european), QStringLiteral("es_150"));
+        QCOMPARE(systemLanguage(spain, european + codes), QStringLiteral("es_ES"));
+        QCOMPARE(systemLanguage(spain, { QStringLiteral("es-150") }), QStringLiteral("es-150"));
+        QCOMPARE(systemLanguage(QLocale(QStringLiteral("es_MX")), european), QStringLiteral("es"));
+        QCOMPARE(systemLanguage(QLocale(QStringLiteral("es_AR")), { QStringLiteral("es_150") }), QStringLiteral("en"));
         QCOMPARE(systemLanguage(QLocale(QStringLiteral("fr_CA")), codes), QStringLiteral("fr"));
         QCOMPARE(systemLanguage(QLocale(QStringLiteral("de_AT")), codes), QStringLiteral("de"));
         QCOMPARE(systemLanguage(QLocale(QStringLiteral("pt_BR")), codes), QStringLiteral("pt"));
