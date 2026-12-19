@@ -7,6 +7,7 @@
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -91,6 +92,45 @@ def arch_array(path, name):
     if not match:
         raise AssertionError(f"{name}=(...) not found in {path}")
     return re.findall(r"'([^']+)'", match.group(1))
+
+
+class ArchBuildFlags(unittest.TestCase):
+    def test_build_paths_with_spaces_are_remapped_in_c_and_cxx(self):
+        if not (all(shutil.which(tool) for tool in ("cmake", "cc", "c++"))
+                and (shutil.which("make") or shutil.which("ninja"))):
+            self.skipTest("Arch flag checks require CMake, C and C++ compilers and Make or Ninja")
+        # Exercise the real build() with a tiny project, without fetching or
+        # installing packages. makepkg adds its own raw mapping with debug on.
+        for recipe, package in (("PKGBUILD", "vela-git"), ("PKGBUILD.beta", "vela")):
+            with self.subTest(recipe=recipe), tempfile.TemporaryDirectory(prefix="vela build ") as tmp:
+                root = Path(tmp)
+                source = root / "vela"
+                source.mkdir()
+                (source / "CMakeLists.txt").write_text(
+                    "cmake_minimum_required(VERSION 3.22)\n"
+                    "project(paths LANGUAGES C CXX)\n"
+                    "add_library(paths STATIC probe.c probe.cpp)\n")
+                env = {"HOME": tmp, "PATH": os.environ["PATH"], "srcdir": tmp, "pkgbase": package}
+                if not shutil.which("make"):
+                    env["CMAKE_GENERATOR"] = "Ninja"
+                if recipe == "PKGBUILD.beta":
+                    env["DBGSRCDIR"] = "/custom debug"
+                destination = f"{env.get('DBGSRCDIR', '/usr/src/debug')}/{package}"
+                for suffix, flags in (("c", "CFLAGS"), ("cpp", "CXXFLAGS")):
+                    (source / f"probe.{suffix}").write_text(
+                        f"#ifndef KEEP_{flags}\n#error lost makepkg flags\n#endif\n"
+                        f"const char *path_{suffix} = __FILE__;\n")
+                    env[flags] = f"-O2 -DKEEP_{flags}"
+                    if "DBGSRCDIR" in env:
+                        env[flags] += f" -g -ffile-prefix-map={tmp}={destination}"
+                result = subprocess.run(
+                    ["bash", "-ec", 'source "$1"; build', "bash", ROOT / "packaging/arch" / recipe],
+                    cwd=root, env=env, capture_output=True, text=True, timeout=30)
+                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                archive = (root / "build/libpaths.a").read_bytes()
+                self.assertNotIn(tmp.encode(), archive)
+                for suffix in ("c", "cpp"):
+                    self.assertIn(f"{destination}/vela/probe.{suffix}\0".encode(), archive)
 
 
 class UbuntuBuildDepends(unittest.TestCase):
