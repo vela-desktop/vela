@@ -27,8 +27,9 @@ struct vela_keyboard {
     struct vela_input *input;
     struct wlr_keyboard *wlr;
     // Presses owned by the compositor until their corresponding releases.
-    uint32_t handled[WLR_KEYBOARD_KEYS_CAP];
+    uint32_t *handled;
     size_t handled_count;
+    size_t handled_capacity;
     bool restoring; // sticky keys: the modifiers are being put back
     // Caps Lock and Num Lock are being set from the seat's (§8.1): the
     // change is not news to share again.

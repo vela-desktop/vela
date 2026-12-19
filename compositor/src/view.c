@@ -1509,14 +1509,15 @@ static void handle_destroy(struct wl_listener *listener, void *data)
 static void handle_request_move(struct wl_listener *listener, void *data)
 {
     struct vela_view *view = wl_container_of(listener, view, request_move);
-    vela_interact_begin(view->server, view, VELA_CURSOR_MOVE, 0, false);
+    struct wlr_xdg_toplevel_move_event *event = data;
+    vela_interact_begin_xdg(view, VELA_CURSOR_MOVE, 0, event->seat, event->serial);
 }
 
 static void handle_request_resize(struct wl_listener *listener, void *data)
 {
     struct vela_view *view = wl_container_of(listener, view, request_resize);
     struct wlr_xdg_toplevel_resize_event *event = data;
-    vela_interact_begin(view->server, view, VELA_CURSOR_RESIZE, event->edges, false);
+    vela_interact_begin_xdg(view, VELA_CURSOR_RESIZE, event->edges, event->seat, event->serial);
 }
 
 static void handle_request_maximize(struct wl_listener *listener, void *data)
@@ -1816,9 +1817,12 @@ void vela_views_check_outputs(struct vela_server *server)
         struct wlr_box frame = vela_view_frame_box(view);
         // The old fullscreen size can reach into a different output after
         // a mode change. Sample just inside the origin to allow for rounding
-        // at an open edge (vela_place_axis).
-        double cx = frame.x + (view->fullscreen ? 1.0 : frame.width / 2.0);
-        double cy = frame.y + (view->fullscreen ? 1.0 : frame.height / 2.0);
+        // at an open edge (vela_place_axis), but never past the center
+        // of a frame only one logical unit wide or high.
+        double dx = frame.width / 2.0;
+        double dy = frame.height / 2.0;
+        double cx = frame.x + (view->fullscreen ? fmin(1.0, dx) : dx);
+        double cy = frame.y + (view->fullscreen ? fmin(1.0, dy) : dy);
         // The output it was moved away from is back: it returns there.
         const struct vela_seen_output *home = view->home_output[0] ? seen_output(now, n, view->home_output) : NULL;
         if (home) {

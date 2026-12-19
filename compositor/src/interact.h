@@ -14,12 +14,14 @@
 // the rest here.
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
+#include <wlr/types/wlr_pointer.h>
 #include <wlr/util/box.h>
 
 struct vela_server;
 struct vela_view;
-struct wlr_pointer_button_event;
+struct wlr_seat_client;
 
 struct vela_interaction {
     // The grabbed point, relative to the window origin (move) or to the moving
@@ -29,6 +31,14 @@ struct vela_interaction {
     struct wlr_box grab_box; // the frame when resizing started
     uint32_t resize_edges;
     uint32_t grab_button; // Vela took this press and will take its release
+    // An XDG move or resize names a press by serial, even if another
+    // button started the seat's implicit grab.
+    struct {
+        uint32_t serial;
+        uint32_t button;
+    } presses[WLR_POINTER_BUTTONS_CAP];
+    size_t press_count;
+    uint32_t client_button;
     // Vela's title bar under the mouse, and the last clicks on title and icon
     // (for double clicks).
     struct vela_view *hovered_decoration;
@@ -71,6 +81,8 @@ void vela_interact_button(struct vela_server *server, struct wlr_pointer_button_
 // only from the window under the pointer (from_modifier: false).
 void vela_interact_begin(struct vela_server *server, struct vela_view *view, int mode, uint32_t edges,
     bool from_modifier);
+void vela_interact_begin_xdg(
+    struct vela_view *view, int mode, uint32_t edges, struct wlr_seat_client *seat, uint32_t serial);
 
 // Keyboard "Move"/"Size" (mode: enum vela_cursor_mode).
 void vela_interact_begin_keyboard(struct vela_server *server, struct vela_view *view, int mode);

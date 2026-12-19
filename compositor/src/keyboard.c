@@ -467,9 +467,12 @@ static void handle_key(struct wl_listener *listener, void *data)
     // out of its enter until we know the press belongs to the client.
     bool handled = release_handled(keyboard, event->keycode);
     if (pressed) {
-        if (keyboard->handled_count < WLR_KEYBOARD_KEYS_CAP) {
-            keyboard->handled[keyboard->handled_count++] = event->keycode;
+        // wlroots still delivers key events beyond its keycodes array.
+        if (keyboard->handled_count == keyboard->handled_capacity) {
+            keyboard->handled = vela_grow(keyboard->handled, &keyboard->handled_capacity, keyboard->handled_count + 1,
+                sizeof(*keyboard->handled));
         }
+        keyboard->handled[keyboard->handled_count++] = event->keycode;
         handled = false;
     }
 
@@ -584,6 +587,8 @@ static void handle_destroy(struct wl_listener *listener, void *data)
 struct vela_keyboard *vela_keyboard_create(struct vela_input *input, struct wlr_keyboard *wlr)
 {
     struct vela_keyboard *keyboard = VELA_NEW(struct vela_keyboard);
+    keyboard->handled_capacity = WLR_KEYBOARD_KEYS_CAP;
+    keyboard->handled = VELA_NEW_N(uint32_t, keyboard->handled_capacity);
     keyboard->input = input;
     keyboard->wlr = wlr;
     keyboard->is_virtual = wlr_input_device_get_virtual_keyboard(&wlr->base) != NULL;
@@ -624,5 +629,6 @@ void vela_keyboard_destroy(struct vela_keyboard *keyboard)
     if (keyboard->repeat) {
         wl_event_source_remove(keyboard->repeat);
     }
+    free(keyboard->handled);
     free(keyboard);
 }

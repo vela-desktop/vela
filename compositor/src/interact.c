@@ -421,6 +421,28 @@ static void decoration_press(struct vela_server *server, struct vela_view *view,
     }
 }
 
+static void notify_button(struct vela_server *server, struct wlr_pointer_button_event *event)
+{
+    struct vela_interaction *interaction = server->interaction;
+    struct wlr_seat *seat = server->seat;
+    size_t before = seat->pointer_state.button_count;
+    uint32_t serial = wlr_seat_pointer_notify_button(seat, event->time_msec, event->button, event->state);
+    // Two devices can hold the same button. Track the first press and
+    // final release, just as the seat does.
+    if (seat->pointer_state.button_count > before && serial && interaction->press_count < WLR_POINTER_BUTTONS_CAP) {
+        size_t i = interaction->press_count++;
+        interaction->presses[i].serial = serial;
+        interaction->presses[i].button = event->button;
+    } else if (seat->pointer_state.button_count < before) {
+        for (size_t i = 0; i < interaction->press_count; ++i) {
+            if (interaction->presses[i].button == event->button) {
+                interaction->presses[i] = interaction->presses[--interaction->press_count];
+                break;
+            }
+        }
+    }
+}
+
 void vela_interact_button(struct vela_server *server, struct wlr_pointer_button_event *event)
 {
     struct vela_interaction *interaction = server->interaction;
@@ -445,18 +467,19 @@ void vela_interact_button(struct vela_server *server, struct wlr_pointer_button_
     }
 
     // For client-initiated moves and resizes, the seat owns the press.
-    // Use its initiating button to protect the drag, but leave grab_button
-    // unset so the matching release still goes to the client below.
+    // XDG identifies the initiating press. XWayland has no request serial,
+    // so keep using the seat's grab there. Leave grab_button unset so the
+    // matching release still goes to the client below.
     uint32_t drag_button = interaction->grab_button;
     if (!drag_button && server->grabbed && !interaction->keyboard.view && seat->pointer_state.button_count > 0) {
-        drag_button = seat->pointer_state.grab_button;
+        drag_button = server->grabbed->xdg ? interaction->client_button : seat->pointer_state.grab_button;
     }
     // A second button cannot take over a drag or end it on release.
     // Only finish presses the seat already saw. wlroots ignores unmatched
     // releases, including any that arrive after our own button is up.
     if (drag_button && event->button != drag_button) {
         if (!pressed) {
-            wlr_seat_pointer_notify_button(seat, event->time_msec, event->button, event->state);
+            notify_button(server, event);
         }
         return;
     }
@@ -533,7 +556,7 @@ void vela_interact_button(struct vela_server *server, struct wlr_pointer_button_
             input->implicit_grab.origin_x = cursor->x - seat->pointer_state.sx / density;
             input->implicit_grab.origin_y = cursor->y - seat->pointer_state.sy / density;
         }
-        wlr_seat_pointer_notify_button(seat, event->time_msec, event->button, event->state);
+        notify_button(server, event);
     }
 
     if (!pressed) {
@@ -572,6 +595,23 @@ void vela_interact_button(struct vela_server *server, struct wlr_pointer_button_
         struct vela_layer_surface *layer = (struct vela_layer_surface *)owner;
         if (vela_layer_surface_wants_keyboard(layer)) {
             vela_focus_layer(server, layer);
+        }
+    }
+}
+
+void vela_interact_begin_xdg(
+    struct vela_view *view, int mode, uint32_t edges, struct wlr_seat_client *seat, uint32_t serial)
+{
+    struct vela_server *server = view->server;
+    struct vela_interaction *interaction = server->interaction;
+    if (server->grabbed || seat != server->seat->pointer_state.focused_client) {
+        return;
+    }
+    for (size_t i = 0; i < interaction->press_count; ++i) {
+        if (interaction->presses[i].serial == serial) {
+            interaction->client_button = interaction->presses[i].button;
+            vela_interact_begin(server, view, mode, edges, false);
+            return;
         }
     }
 }
@@ -774,6 +814,7 @@ void vela_interact_cancel_for_lock(struct vela_server *server)
     memset(&interaction->last_title_click, 0, sizeof(interaction->last_title_click));
     memset(&interaction->last_icon_click, 0, sizeof(interaction->last_icon_click));
     interaction->grab_button = 0;
+    interaction->press_count = 0;
     server->cursor_mode = VELA_CURSOR_PASSTHROUGH;
     server->grabbed = NULL;
     server->input->super_tap = false;

@@ -81,31 +81,46 @@ class Interaction(unittest.TestCase):
             buttons = [line.split()[2:4] for line in file if line.startswith("vela-pattern: pointer-button ")]
         self.assertEqual(buttons, [["272", "1"], ["272", "0"], ["275", "1"], ["275", "0"]])
 
-    def client_drag(self, button, code, field):
+    def client_drag(self, button, code, field, earlier_press=False):
         log = self.vela.next_client_log()
         window = self.vela.open_window(command=[tool("vela-pattern"), "--drag-window", "400", "300"])
         start = self.vela.state().window(window)[field]
         with self.vela.input_session() as send:
-            send("move", *self.center(window), "down", button)
+            send("move", *self.center(window))
+            if earlier_press:
+                send("down", "middle")
+            send("down", button)
             self.wait_click(log, lambda text: "vela-pattern: drag requested" in text, "the client's drag request")
             send("rel", 30, 0)
             self.vela.wait_for(lambda s: s.window(window)[field] == start + 30, what="the drag started")
-            # One extra button ends before the drag, another after it.
-            send("click", "middle", "down", "back", "rel", 40, 0, "up", button,
-                 "rel", 20, 0, "up", "back", "click", "forward")
+            if earlier_press:
+                send("rel", 40, 0, "up", button, "rel", 20, 0, "up", "middle", "click", "forward")
+            else:
+                # One extra button ends before the drag, another after it.
+                send("click", "middle", "down", "back", "rel", 40, 0, "up", button,
+                     "rel", 20, 0, "up", "back", "click", "forward")
             self.wait_click(log, lambda text: "vela-pattern: pointer-button 276 0 window" in text.splitlines(),
                             "the next click delivered after the drag")
         x, _, width, _ = self.vela.wait_still(window)
         self.assertEqual(x if field == "x" else width, start + 70)
         with open(log, encoding="utf-8") as file:
             buttons = [line.split()[2:4] for line in file if line.startswith("vela-pattern: pointer-button ")]
-        self.assertEqual(buttons, [[code, "1"], [code, "0"], ["276", "1"], ["276", "0"]])
+        expected = [[code, "1"], [code, "0"]]
+        if earlier_press:
+            expected = [["274", "1"], *expected, ["274", "0"]]
+        self.assertEqual(buttons, [*expected, ["276", "1"], ["276", "0"]])
 
     def test_client_move_ends_on_its_own_release(self):
         self.client_drag("left", "272", "x")
 
     def test_client_resize_ends_on_its_own_release(self):
         self.client_drag("right", "273", "w")
+
+    def test_client_move_with_middle_held(self):
+        self.client_drag("left", "272", "x", earlier_press=True)
+
+    def test_client_resize_with_middle_held(self):
+        self.client_drag("right", "273", "w", earlier_press=True)
 
     def hide_during_super_drag(self, earlier_press):
         below, below_log = self.pattern_clicks(500, 400)
@@ -377,6 +392,26 @@ class Interaction(unittest.TestCase):
         with open(log, encoding="utf-8") as file:
             keys = [line.split()[2:] for line in file if line.startswith("vela-pattern: key ")]
         self.assertEqual(keys, [[code, state] for code in ("30", "106", "48") for state in ("1", "0")])
+
+    def test_keyboard_move_beyond_the_seat_key_limit(self):
+        log = self.vela.next_client_log()
+        self.vela.open_focused(command=[tool("vela-pattern"), "--log-keys", "400", "300"])
+        with self.vela.input_session() as send:
+            send("keydown", "space")
+            self.vela.wait_for_client_log(log, lambda text: "vela-pattern: key 57 1" in text, "Space held in the app")
+            self.vela.keyboard_interaction("move")
+            held = "abcdefghijklmnopqrstuvwxyz123456"
+            for key in held:
+                send("keydown", key)
+            # wlroots still sends events beyond its 32 tracked keycodes.
+            send("key", "7", "keyup", "space", "key", "Return")
+            for key in held:
+                send("keyup", key)
+            send("key", "b")
+            self.vela.wait_for_client_log(log, lambda text: "vela-pattern: key 48 0" in text, "B after the move")
+        with open(log, encoding="utf-8") as file:
+            keys = [line.split()[2:] for line in file if line.startswith("vela-pattern: key ")]
+        self.assertEqual(keys, [[code, state] for code in ("57", "48") for state in ("1", "0")])
 
     def test_desktop_shortcut_does_not_type_an_arrow_in_the_new_window(self):
         self.vela.open_window()

@@ -14,6 +14,16 @@ import unittest
 from harness import BUILD, Session, tool
 
 
+class NarrowOutput(unittest.TestCase):
+    def test_fullscreen_on_one_unit_output(self):
+        with Session(size="1x900@60") as vela:
+            window = vela.open_window(command=[tool("vela-pattern"), "--fullscreen-parent", "640", "480"])
+            self.assertEqual(vela.wait_still(window), (0, 0, 1, 900))
+            vela.command("test-output add 1920x1080")
+            vela.wait_for(lambda s: len(s["outputs"]) == 2, what="a neighbor at x=1")
+            self.assertEqual(vela.wait_still(window), (0, 0, 1, 900))
+
+
 class Outputs(unittest.TestCase):
     def setUp(self):
         self.vela = Session(scale="HEADLESS-1=1,HEADLESS-2=1.5", size="1920x1080@60")
