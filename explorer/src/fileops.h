@@ -147,6 +147,7 @@ signals:
     void failed(const QString& message);
 
 private:
+    friend class Transfers;
     struct UndoStep {
         QString label;
         QList<QPair<QString, QString>> moves; // (where it is now, where it was)
@@ -160,14 +161,19 @@ private:
         QPair<quint64, quint64> identity; // Device and inode, without following a symlink.
         qint64 changedSeconds = 0;
         long changedNanos = 0;
+        qint64 modifiedSeconds = 0;
+        long modifiedNanos = 0;
         qint64 size = 0;
         bool directory = false;
+        bool regular = false;
+        bool shared = false;
         std::shared_ptr<const ReplacementTree> replacement;
 
         static std::optional<Conflict> read(const QByteArray& path);
         bool matches(const QString& path, bool merging = false) const;
+        bool sameItem(const Conflict& other) const;
         bool canExchange(const QString& path, const std::atomic_bool& stop) const;
-        bool removeExchanged(const QString& path, const std::atomic_bool& stop) const;
+        bool removeExchanged(const QString& path, const Conflict& exchanged, const std::atomic_bool& stop) const;
         bool operator==(const Conflict&) const = default;
     };
     struct Transfer {
