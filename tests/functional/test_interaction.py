@@ -243,6 +243,40 @@ class Interaction(unittest.TestCase):
         self.vela.wait_for(lambda s: s["keyboardInteraction"] is None, what="the move over")
         self.assertEqual(self.vela.state().window(window)["x"], x + 30)
 
+    def test_keyboard_move_pairs_releases_with_their_presses(self):
+        log = self.vela.next_client_log()
+        self.vela.open_focused(command=[tool("vela-pattern"), "--log-keys", "400", "300"])
+        with self.vela.input_session() as send:
+            send("keydown", "a")
+            self.vela.wait_for_client_log(log, lambda text: "vela-pattern: key 30 1" in text, "A held in the app")
+            self.vela.keyboard_interaction("move")
+            # A is the app's. Right and Return are the compositor's even
+            # when released after the Move. A new Right is the app's again.
+            send("keyup", "a", "keydown", "Right", "key", "Return", "keyup", "Right", "key", "Right", "key", "b")
+            self.vela.wait_for_client_log(log, lambda text: "vela-pattern: key 48 0" in text, "B after the move")
+        with open(log, encoding="utf-8") as file:
+            keys = [line.split()[2:] for line in file if line.startswith("vela-pattern: key ")]
+        self.assertEqual(keys, [[code, state] for code in ("30", "106", "48") for state in ("1", "0")])
+
+    def test_desktop_shortcut_does_not_type_an_arrow_in_the_new_window(self):
+        self.vela.open_window()
+        self.vela.command("workspace new switch")
+        self.vela.wait_for(lambda s: s["workspace"] == 1, what="desktop 2")
+        log = self.vela.next_client_log()
+        window = self.vela.open_focused(command=[tool("vela-pattern"), "--log-keys", "400", "300"])
+        self.vela.command("workspace switch 0")
+        self.vela.wait_for(lambda s: s["workspace"] == 0, what="desktop 1")
+        with self.vela.input_session() as send:
+            send("keydown", "super", "keydown", "ctrl", "keydown", "Right")
+            self.vela.wait_for(lambda s: s["focused"] == window, what="window on desktop 2")
+            send("keyup", "Right", "keyup", "ctrl", "keyup", "super", "key", "a")
+            self.vela.wait_for_client_log(log, lambda text: "vela-pattern: key 30 0" in text, "A on desktop 2")
+        with open(log, encoding="utf-8") as file:
+            lines = file.read().splitlines()
+        enters = [line.split()[2:] for line in lines if line.startswith("vela-pattern: keyboard-enter")]
+        self.assertCountEqual(enters[-1], ["125", "29"])  # Super, Ctrl
+        self.assertNotIn("vela-pattern: key 106 0", lines)
+
     def test_keyboard_resize(self):
         window = self.vela.open_window(300, 200, decorated=True)
         _, _, w, _ = self.frame(window)

@@ -43,15 +43,3 @@ const char *vela_super_number_verb(enum vela_super_number_action action)
     default: return NULL;
     }
 }
-
-size_t vela_super_numbers_filter(const uint32_t *keycodes, size_t count, uint16_t handled, uint32_t *out)
-{
-    size_t kept = 0;
-    for (size_t i = 0; i < count; ++i) {
-        const int index = vela_super_number_index(keycodes[i]);
-        if (index < 0 || !(handled & (1u << index))) {
-            out[kept++] = keycodes[i];
-        }
-    }
-    return kept;
-}

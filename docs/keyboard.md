@@ -476,6 +476,16 @@ the compositor will run:
   pressed; the Latin fallback makes a letter combination reachable from
   any of them.
 
+**Focus changes during a shortcut.** On 0.3 the compositor tracks the
+presses it consumes per keyboard, including Move and Size commands.
+The previous digit-only filter let a desktop-switch arrow appear in
+`wl_keyboard.enter` on the new desktop. Vela marks the key before
+dispatch because the binding can change focus immediately. It removes
+the mark if the client gets the press and otherwise consumes the
+matching release. A key held by the client before Move or Size still
+gets its release. The [interaction tests](../tests/functional/test_interaction.py)
+check the events received by a Wayland client.
+
 The file (§9.4) stores letters as their lowercase keysym name and the
 other keys by their XKB key name (`AE01` for the 1 key, `FK05`, `RTRN`),
 which is position, not symbol. Settings shows each with the symbol the

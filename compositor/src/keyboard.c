@@ -434,6 +434,17 @@ static bool handle_super_number(struct vela_input *input, unsigned index, uint8_
     return true;
 }
 
+static bool release_handled(struct vela_keyboard *keyboard, uint32_t code)
+{
+    for (size_t i = 0; i < keyboard->handled_count; ++i) {
+        if (keyboard->handled[i] == code) {
+            keyboard->handled[i] = keyboard->handled[--keyboard->handled_count];
+            return true;
+        }
+    }
+    return false;
+}
+
 static void handle_key(struct wl_listener *listener, void *data)
 {
     struct vela_keyboard *keyboard = wl_container_of(listener, keyboard, key);
@@ -452,22 +463,24 @@ static void handle_key(struct wl_listener *listener, void *data)
         stop_repeat(keyboard);
     }
 
-    // The release of a number Super took is the compositor's, even when it
-    // comes during a keyboard Move: its bit goes first, or the next plain
-    // press would reach the app without its release.
-    const int number = vela_super_number_index(event->keycode);
-    const uint16_t number_bit = number >= 0 ? (uint16_t)(1u << number) : 0;
-    const bool number_released = !pressed && (keyboard->handled_numbers & number_bit);
-    if (number_released) {
-        keyboard->handled_numbers &= (uint16_t)~number_bit;
+    // A binding can focus another surface synchronously. Keep this key
+    // out of its enter until we know the press belongs to the client.
+    bool handled = release_handled(keyboard, event->keycode);
+    if (pressed) {
+        if (keyboard->handled_count < WLR_KEYBOARD_KEYS_CAP) {
+            keyboard->handled[keyboard->handled_count++] = event->keycode;
+        }
+        handled = false;
     }
 
-    // Keyboard "Move"/"Size": all keys belong to the compositor.
-    if (vela_interact_keyboard(server, syms, count, mods, pressed)) {
+    // Move/Size owns new presses. Releases still belong to whoever took
+    // the press, even if the operation started or ended in between.
+    if (vela_interact_keyboard(server, syms, count, mods, pressed) && pressed) {
+        input->super_tap = false;
+        vela_input_hide_super_hints(input);
         return;
     }
 
-    bool handled = false;
     // A focused app that keeps the shortcuts (virtual machine, remote desktop)
     // also gets the Super key alone.
     // The polkit dialog turns them off too (vela_focus_modal_layer).
@@ -504,20 +517,10 @@ static void handle_key(struct wl_listener *listener, void *data)
     if (try_bindings) {
         input->super_tap = false;
     }
-    if (number >= 0) {
-        if (pressed && !inhibited) {
-            // Taken before the action runs: a desktop switch focuses the
-            // window there now, and its enter must leave this key out
-            // (vela_input_keyboard_enter).
-            keyboard->handled_numbers |= number_bit;
-            const uint8_t held = keyboard->wlr->xkb_state ? vela_shortcut_mods(keyboard->wlr->xkb_state) : 0;
-            handled = handle_super_number(input, (unsigned)number, held);
-            if (!handled) {
-                keyboard->handled_numbers &= (uint16_t)~number_bit;
-            }
-        } else if (number_released) {
-            handled = true;
-        }
+    const int number = vela_super_number_index(event->keycode);
+    if (number >= 0 && pressed && !inhibited) {
+        const uint8_t held = keyboard->wlr->xkb_state ? vela_shortcut_mods(keyboard->wlr->xkb_state) : 0;
+        handled = handle_super_number(input, (unsigned)number, held);
     }
     for (int i = 0; i < count; ++i) {
         if (pressed) {
@@ -564,6 +567,9 @@ static void handle_key(struct wl_listener *listener, void *data)
         }
     }
     if (!handled) {
+        if (pressed) {
+            release_handled(keyboard, event->keycode);
+        }
         wlr_seat_set_keyboard(server->seat, keyboard->wlr);
         wlr_seat_keyboard_notify_key(server->seat, event->time_msec, event->keycode, event->state);
     }
