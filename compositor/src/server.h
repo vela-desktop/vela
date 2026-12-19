@@ -100,6 +100,9 @@ enum vela_cursor_mode {
 struct vela_server {
     struct wl_display *display;
     struct wl_event_loop *loop;
+    struct wl_event_source *redraw_signal;
+    struct wl_event_source *interrupt_signal;
+    struct wl_event_source *terminate_signal;
     struct wlr_backend *backend;
     struct wlr_session *session; // only in the real session (DRM): VT switching
     // Vela's renderer (docs/renderer.md): our own Vulkan device, the renderer
