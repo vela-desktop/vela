@@ -140,6 +140,9 @@ class Durations(unittest.TestCase):
 
     def play(self, vela, factor=1.0):
         """Every window animation once; their logged durations."""
+        # The previous run ends a drag at (700, 400). A desktop sliding
+        # under that stationary point can trigger a title button hover.
+        vela.input("move", 10, 10)
         mark = len(vela.log_text())
         window = vela.open_window(400, 300, decorated=True)
         vela.wait_for(lambda s: s["focused"] == window)

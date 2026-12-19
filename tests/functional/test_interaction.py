@@ -52,6 +52,64 @@ class Interaction(unittest.TestCase):
                         "move", x + 100, y, "sleep", "100", "up")
         time.sleep(0.2)
 
+    def test_title_click_leaves_the_border_resizable(self):
+        window = self.vela.open_window(300, 200, decorated=True)
+        x, y, w, h = self.frame(window)
+        # A click on Vela's title must not leave the seat thinking the
+        # button is still down. The very next drag can use the resize band.
+        self.vela.input("move", x + 100, y + 16, "click")
+        self.drag_border(x + w + 4, y + h // 2)
+        self.vela.wait_for(lambda s: s.window(window)["w"] == w + 100, what="border resize after a title click")
+
+    def test_another_button_does_not_end_a_resize(self):
+        window = self.vela.open_window(300, 200, decorated=True)
+        x, y, w, h = self.frame(window)
+        grab_x, grab_y = x + w + 4, y + h // 2
+        self.vela.input("move", grab_x, grab_y, "down", "move", grab_x + 50, grab_y,
+                        "click", "middle", "move", grab_x + 100, grab_y, "up")
+        self.vela.wait_for(lambda s: s.window(window)["w"] == w + 100, what="resize until the left button is up")
+
+    def test_super_drag_keeps_other_buttons_from_the_app(self):
+        window, log = self.pattern_clicks(300, 200)
+        # The second button can be released before or after the drag ends.
+        # A distinct final button marks the end of the sequence in the log.
+        self.vela.input("move", *self.center(window), "keydown", "super", "down", "click", "middle",
+                        "down", "right", "up", "left", "up", "right", "keyup", "super", "click", "click", "back")
+        self.wait_click(log, lambda text: "vela-pattern: pointer-button 275 0 window" in text.splitlines(),
+                        "the Back button released after the drag")
+        with open(log, encoding="utf-8") as file:
+            buttons = [line.split()[2:4] for line in file if line.startswith("vela-pattern: pointer-button ")]
+        self.assertEqual(buttons, [["272", "1"], ["272", "0"], ["275", "1"], ["275", "0"]])
+
+    def hide_during_super_drag(self, earlier_press):
+        below, below_log = self.pattern_clicks(500, 400)
+        above, above_log = self.pattern_clicks(300, 200)
+        x = self.frame(above)[0]
+        with self.vela.input_session() as send:
+            send("move", *self.center(above))
+            if earlier_press:
+                send("down", "middle")
+            send("keydown", "super", "down", "rel", 20, 0)
+            self.vela.wait_for(lambda s: s.window(above)["x"] == x + 20, what="the Super drag started")
+            self.vela.command(f"window {above} move-to-new")
+            self.vela.wait_for(lambda s: s.window(above)["workspace"] == 1 and s["focused"] == below,
+                               what="the dragged window sent away")
+            # Release and click in place. No motion should be needed to
+            # reach the newly exposed window.
+            send("up", "keyup", "super")
+            if earlier_press:
+                send("up", "middle")
+                self.wait_click(above_log, lambda text: "vela-pattern: pointer-button 274 0 window" in text.splitlines(),
+                                "the window that took the middle press also gets its release")
+            send("click")
+            self.wait_click(below_log, pattern_clicked())
+
+    def test_hidden_super_drag_retargets_the_next_click(self):
+        self.hide_during_super_drag(earlier_press=False)
+
+    def test_hidden_super_drag_preserves_an_earlier_press(self):
+        self.hide_during_super_drag(earlier_press=True)
+
     def centered(self, width, height, title_bar=0):
         """Where a new window opens: centered on the output (its surface)."""
         output = self.vela.state().output
@@ -174,19 +232,43 @@ class Interaction(unittest.TestCase):
             press = tuple(map(int, f.readline().split()))
         self.assertEqual(press, (x - left, y - top - 32, x, y))
 
+    def open_pointer_locked_game(self):
+        log = self.vela.next_client_log()
+        game = self.vela.open_window(command=[tool("vela-pattern"), "--lock-pointer", "500", "400"])
+        self.vela.input("move", *self.center(game))
+        self.wait_click(log, lambda text: "vela-pattern: pointer-locked" in text.splitlines(), "the pointer locked")
+        return game, log
+
     def test_locked_pointer_leaves_a_minimized_app(self):
         # A game that minimizes itself when Alt+Tab leaves it (Wine) must not
         # keep the pointer, hidden and still, until it lets go on its own.
-        below, below_log = self.pattern_clicks(700, 600)
-        self.vela.wait_still(below)
-        log = self.vela.next_client_log()
-        game = self.vela.open_window(command=[tool("vela-pattern"), "--lock-pointer", "500", "400"])
-        self.vela.wait_still(game)
-        self.vela.input("move", *self.center(game))
-        self.wait_click(log, lambda text: "vela-pattern: pointer-locked" in text.splitlines(), "the pointer locked")
+        _, below_log = self.pattern_clicks(700, 600)
+        game, log = self.open_pointer_locked_game()
         self.vela.command(f"window {game} minimize")
         self.wait_click(log, lambda text: "vela-pattern: pointer-unlocked" in text.splitlines(),
                         "the pointer let go as the game is minimized")
+        self.click_reaches(below_log, pattern_clicked())
+
+    def test_locked_pointer_leaves_a_hidden_desktop(self):
+        below, below_log = self.pattern_clicks(700, 600)
+        self.vela.keys("super+ctrl+d")
+        self.vela.wait_for(lambda s: s["workspace"] == 1, what="a new desktop")
+        _, log = self.open_pointer_locked_game()
+        self.vela.keys("super+ctrl+Left")
+        self.vela.wait_for(lambda s: s["workspace"] == 0 and s["focused"] == below, what="the original desktop")
+        self.wait_click(log, lambda text: "vela-pattern: pointer-unlocked" in text.splitlines(),
+                        "the pointer freed by switching desktops")
+        self.vela.wait_still(below)
+        self.click_reaches(below_log, pattern_clicked())
+
+    def test_locked_pointer_leaves_an_app_sent_to_another_desktop(self):
+        below, below_log = self.pattern_clicks(700, 600)
+        game, log = self.open_pointer_locked_game()
+        self.vela.command(f"window {game} move-to-new")
+        self.vela.wait_for(lambda s: s.window(game)["workspace"] == 1 and s["focused"] == below,
+                           what="the game sent to a new desktop")
+        self.wait_click(log, lambda text: "vela-pattern: pointer-unlocked" in text.splitlines(),
+                        "the pointer freed by moving the game away")
         self.click_reaches(below_log, pattern_clicked())
 
     def test_locked_pointer_stays_with_its_app(self):
@@ -242,6 +324,18 @@ class Interaction(unittest.TestCase):
         self.vela.keys("Left", "Left", "Escape")
         self.vela.wait_for(lambda s: s["keyboardInteraction"] is None, what="the move over")
         self.assertEqual(self.vela.state().window(window)["x"], x + 30)
+
+    def test_minimizing_during_keyboard_resize_returns_the_keyboard(self):
+        below = self.vela.open_window()
+        window = self.vela.open_window()
+        self.vela.keyboard_interaction("resize")
+        # A client can minimize itself before an arrow selects a resize edge.
+        self.vela.command(f"window {window} minimize")
+        state = self.vela.wait_for(lambda s: s.window(window)["minimized"] and s["focused"] == below,
+                                   what="the other window focused")
+        self.assertIsNone(state["keyboardInteraction"])
+        self.vela.keys("super+up")
+        self.vela.wait_for(lambda s: s.window(below)["maximized"], what="the shortcut reaches the other window")
 
     def test_keyboard_move_pairs_releases_with_their_presses(self):
         log = self.vela.next_client_log()

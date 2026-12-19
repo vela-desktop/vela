@@ -1362,6 +1362,13 @@ grab**: while a button is held, the pointer stays with the surface it was presse
 on, even on another output (without it, a selection rectangle leaving the output
 never received the release).
 
+Vela keeps both the press and the release of a title-bar click or a
+compositor drag. Forwarding just the press to the seat left its button
+count elevated and blocked the next border resize. During a drag started
+on Vela's title bar, a resize border or with Super, only the initiating
+button ends the drag. The [interaction tests](../tests/functional/test_interaction.py)
+also check the next click after the dragged window disappears.
+
 - **Background**: "View" › ("Large icons", "Medium icons", "Small icons", "Auto
   arrange icons", "Align icons to grid", "Show desktop icons"); "Sort by" ›
   ("Name", "Size", "Item type", "Date modified"); "Refresh"; "Undo …" (the last
@@ -1409,6 +1416,13 @@ With virtual desktops (milestone 3, done: `shell/qml/TaskView.qml`,
   on all desktops", "Close".
 - **A desktop preview**: "Rename", "Choose background", "Move left", "Move
   right", "Close".
+
+On 0.3 a window leaving the current desktop gives up its pointer constraint
+and any Move or Size operation. Switching desktops dismisses Alt+Tab and
+cancels snapshots of hidden windows so a restore animation cannot make a
+window reappear on the wrong desktop. Pinning a window during the slide
+moves it back to the interactive layer immediately. The
+[window tests](../tests/functional/test_windows.py) check both pixels and focus.
 
 Notifications (the "…" menu of the popup and of the notification center): "Turn
 off all notifications for <app>", "Go to notification settings".

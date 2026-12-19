@@ -10,7 +10,6 @@
 #include "command.h"
 #include "interact.h"
 #include "focus.h"
-#include "input.h"
 #include "bindings.h"
 #include "decoration.h"
 #include "layer.h"
@@ -1114,7 +1113,7 @@ void vela_view_set_fullscreen(struct vela_view *view, bool on)
 
 void vela_view_finish_restore(struct vela_view *view)
 {
-    if (view->mapped && !view->minimized) {
+    if (view->mapped && !view->minimized && vela_view_on_current_workspace(view)) {
         vela_node_set_enabled(&view->tree->node, true);
     }
 }
@@ -1148,17 +1147,8 @@ void vela_view_set_minimized(struct vela_view *view, bool on)
     vela_view_finish_open_animation(view);
     bool was_focused = vela_views_focused(server) == view;
     vela_node_set_enabled(&view->tree->node, false);
-    // A pointer the app locked or confined can't stay on a window no longer
-    // shown: let go, it goes to what is under it (vela_interact_rebase()). A
-    // game minimizing itself as Alt+Tab leaves it would keep it, still and
-    // hidden, until it let go on its own.
-    vela_input_release_constraint(server->input, vela_view_surface(view));
+    vela_interact_hide_view(view);
     vela_snapshot_animate(server, view, VELA_SNAPSHOT_MINIMIZE);
-    if (server->grabbed == view) { // it was being dragged
-        vela_snap_end_zone(server, false);
-        server->grabbed = NULL;
-        server->cursor_mode = VELA_CURSOR_PASSTHROUGH;
-    }
     wl_list_remove(&view->link);
     wl_list_insert(server->views.prev, &view->link);
     if (was_focused) {

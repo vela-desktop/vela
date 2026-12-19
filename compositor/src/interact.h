@@ -28,7 +28,7 @@ struct vela_interaction {
     double grab_y;
     struct wlr_box grab_box; // the frame when resizing started
     uint32_t resize_edges;
-    bool modifier_grab; // the press didn't reach the app: neither does the release
+    uint32_t grab_button; // Vela took this press and will take its release
     // Vela's title bar under the mouse, and the last clicks on title and icon
     // (for double clicks).
     struct vela_view *hovered_decoration;
@@ -85,6 +85,9 @@ void vela_interact_cancel_for_lock(struct vela_server *server);
 // Refresh the lock-surface pointer focus without synthesizing mouse movement.
 void vela_interact_retarget_lock_pointer(struct vela_server *server);
 
+// A minimized window or one leaving the current desktop gives up its
+// keyboard operation, pointer constraint and pending or active drag.
+void vela_interact_hide_view(struct vela_view *view);
 // The window goes away: forget it.
 void vela_interact_forget(struct vela_server *server, struct vela_view *view);
 

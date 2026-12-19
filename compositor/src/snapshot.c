@@ -10,6 +10,7 @@
 #include "server.h"
 #include "util.h"
 #include "view.h"
+#include "workspace.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -199,6 +200,7 @@ struct animation {
     struct wl_list link; // vela_server.snapshot_animations
     enum vela_snapshot_kind kind;
     struct vela_view *owner; // the window, while it exists (not for closing)
+    bool sticky_close; // the window was pinned to all desktops when it closed
     struct vela_snapshot *snapshot;
     struct vela_tween tween;
     double from_x, from_y, to_x, to_y; // center
@@ -237,17 +239,35 @@ void vela_snapshots_finish(struct vela_server *server)
     }
 }
 
+static void cancel_animation(struct animation *animation)
+{
+    if (animation->kind == VELA_SNAPSHOT_MORPH) {
+        vela_node_set_opacity(&animation->owner->tree->node, 1.0f);
+    }
+    animation_destroy(animation);
+}
+
 void vela_snapshot_cancel(struct vela_server *server, struct vela_view *view)
 {
     struct animation *animation, *next;
     wl_list_for_each_safe (animation, next, &server->snapshot_animations, link) {
-        if (animation->owner != view) {
-            continue;
+        if (animation->owner == view) {
+            cancel_animation(animation);
         }
-        if (animation->kind == VELA_SNAPSHOT_MORPH) {
-            vela_node_set_opacity(&view->tree->node, 1.0f);
+    }
+}
+
+void vela_snapshots_cancel_hidden(struct vela_server *server)
+{
+    struct animation *animation, *next;
+    wl_list_for_each_safe(animation, next, &server->snapshot_animations, link)
+    {
+        // A close has no live owner. It started on the desktop we just
+        // left, so only a window pinned to all desktops can keep fading.
+        bool visible = animation->owner ? vela_view_on_current_workspace(animation->owner) : animation->sticky_close;
+        if (!visible) {
+            cancel_animation(animation);
         }
-        animation_destroy(animation);
     }
 }
 
@@ -257,6 +277,7 @@ static struct animation *animation_create(struct vela_view *view, enum vela_snap
     struct animation *animation = VELA_NEW(struct animation);
     animation->kind = kind;
     animation->owner = kind == VELA_SNAPSHOT_CLOSE ? NULL : view;
+    animation->sticky_close = kind == VELA_SNAPSHOT_CLOSE && view->sticky;
     animation->snapshot = snapshot_create(tree->node.parent, &tree->node, frame);
     animation->from_x = frame.x + frame.width / 2.0;
     animation->from_y = frame.y + frame.height / 2.0;
@@ -273,6 +294,11 @@ static struct animation *animation_create(struct vela_view *view, enum vela_snap
 
 bool vela_snapshot_animate(struct vela_server *server, struct vela_view *view, enum vela_snapshot_kind kind)
 {
+    // A client can minimize or close after losing focus on a desktop
+    // switch. A copy of its disabled tree would still draw here.
+    if (!vela_view_on_current_workspace(view)) {
+        return false;
+    }
     struct wlr_box frame = vela_view_frame_box(view);
     if (frame.width <= 0 || frame.height <= 0) {
         return false;
