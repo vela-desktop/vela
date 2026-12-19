@@ -153,6 +153,20 @@ Otherwise a stationary client can keep the previous buffer until the next
 mode change. The [live scale tests](testing.md#sharpness-testing) exercise
 both client notification and [icon placement](visual-coherence.md) inside Qt.
 
+On the 0.3 branch Vela resizes fullscreen Wayland windows after the
+entire display layout has settled. It compares the new dimensions with
+the last size requested from the client. This lets a preview rollback
+supersede a resize even while the old buffer is still visible.
+When an output disappears, Vela moves the normal
+frame along with a maximized, snapped or fullscreen window. It remembers
+the normal position relative to the original output so Restore works on
+the remaining display. It fits the saved size only on Restore, so a
+temporary move to a smaller output preserves the original dimensions.
+The frame already includes Vela's title bar. The hotplug tests in
+[`test_outputs.py`](../tests/functional/test_outputs.py) check actual frame
+coordinates because a window outside the layout can still report the
+output under the pointer.
+
 ### 3.7 The shell
 
 (S2: Qt 6 already uses `fractional-scale-v1` and the PassThrough rounding policy
@@ -261,14 +275,19 @@ scaling themselves".
   pixel density. Outputs never overlap; next to one with a smaller scale there
   can be a gap, which nothing can be put in. With 1080p at 100% above 1440p at
   125% the root is 2560×2790, with the 1440p at (0, 1350).
-- **Each X11 window is in pixels of its output** (the one holding the center of
-  its frame, or of its rectangle in the root for menus): one X11 pixel is
+- **Each X11 window is in pixels of its output** (normally the one holding the
+  center of its frame, or of its rectangle in the root for menus): one X11 pixel is
   1/scale logical units. The surface has that *density* (`scene/surface.h`),
   which the drawing (§3.3: a fullscreen game is a 1:1 copy, and goes to direct
   scanout), hit testing, the implicit grab, pointer constraints and relative
-  motion all apply. Sizes Vela chooses (maximized, snapped, fullscreen) are
-  logical and become pixels; a window moved onto an output with another scale
-  keeps its logical size and gets as many pixels as it takes there.
+  motion all apply. Maximized and snapped sizes are logical and become pixels.
+  A window moved onto an output with another scale keeps its logical size.
+  For fullscreen X11 windows, 0.3 uses the frame origin to select the output
+  while the client is still resizing. It sends the exact RandR dimensions
+  directly. Rounding through logical units could turn 2560 pixels at 150%
+  into 2561 and shift the game left by one pixel. The
+  [native X11 tests](../tests/functional/test_x11_native.py) check both
+  this case and a narrow display between two larger ones.
 - **Xft.dpi** = 96 × the largest scale, appended on a line of its own to the
   root's resources (`RESOURCE_MANAGER`) when the window manager starts, before
   Xwayland accepts other clients, and when that scale changes. A client that

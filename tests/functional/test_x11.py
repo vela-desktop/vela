@@ -595,6 +595,23 @@ class X11(unittest.TestCase):
                            what="shown again")
         self.wait_wm_state(xid, "normal", "Normal once shown again")
 
+    def test_remapped_fullscreen_game_resets_native_position(self):
+        # A withdrawn client can move its X window before mapping it again.
+        # The last configure sent while mapped no longer describes it.
+        view_id, xid = self.open_x11_xid("remap-move", "--start-fullscreen", 640, 480)
+        self.vela.wait_for(lambda s: s.window(view_id)["fullscreen"], what="the fullscreen game")
+        self.assertEqual(self.x11_geometry(xid), (0, 0, 1920, 1080))
+        self.x11_control("--map", xid, "off")
+        self.vela.wait_for(lambda s: not s.has(view_id), what="withdrawn")
+        self.x11_control("--move", xid, 100, 50)
+        self.vela.wait_for(lambda _: self.x11_geometry(xid)[:2] == (100, 50), read_state=False,
+                           what="X11 move while withdrawn")
+        self.x11_control("--initial-fullscreen", xid)
+        self.x11_control("--map", xid, "on")
+        self.vela.wait_for(lambda s: any(w["fullscreen"] for w in s.windows), what="fullscreen again")
+        self.vela.wait_for(lambda _: self.x11_geometry(xid) == (0, 0, 1920, 1080), read_state=False,
+                           what="the remapped game at the output origin")
+
     def test_remap_after_minimize_keeps_initial_fullscreen(self):
         # Clearing the stale minimized flag while withdrawn rewrites
         # _NET_WM_STATE: the initial state the client set before mapping

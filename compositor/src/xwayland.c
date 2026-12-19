@@ -408,9 +408,14 @@ static void set_view_density(struct vela_view *view, double density)
     }
 }
 
-// The output a window is on, from the center of its frame.
+// Fullscreen follows the output it was placed on. Until Xwayland
+// acknowledges the resize, its old frame can span the next output.
 static const struct vela_x11_output *view_root_output(struct vela_view *view)
 {
+    if (view->fullscreen) {
+        struct vela_output *output = vela_view_output(view);
+        return output ? vela_x11_root_output(view->server->x11_root, output->wlr) : NULL;
+    }
     struct wlr_box frame = vela_view_frame_box(view);
     return root_output_at(view->server, frame.x + frame.width / 2.0, frame.y + frame.height / 2.0);
 }
@@ -633,12 +638,16 @@ void vela_view_sync_x11(struct vela_view *view)
     double x = 0.0;
     double y = 0.0;
     to_root(o, view->tree->node.x, view->tree->node.y, &x, &y);
-    const struct wlr_box wanted = {
-        .x = (int)lround(x),
-        .y = (int)lround(y),
-        .width = view->x11_width > 0.0 ? (int)lround(view->x11_width * d) : x11->width,
-        .height = view->x11_height > 0.0 ? (int)lround(view->x11_height * d) : x11->height,
-    };
+    struct wlr_box wanted = { .x = (int)lround(x), .y = (int)lround(y) };
+    if (view->fullscreen && o) {
+        // Keep the native RandR size even when no integer logical size
+        // scales to it (e.g. 2560 pixels at 150%).
+        wanted.width = o->pixel_width;
+        wanted.height = o->pixel_height;
+    } else {
+        wanted.width = view->x11_width > 0.0 ? (int)lround(view->x11_width * d) : x11->width;
+        wanted.height = view->x11_height > 0.0 ? (int)lround(view->x11_height * d) : x11->height;
+    }
     const struct wlr_box *sent = &view->x11_sent;
     if (wanted.width <= 0 || wanted.height <= 0
         || (wanted.x == sent->x && wanted.y == sent->y && wanted.width == sent->width
@@ -758,6 +767,9 @@ static void handle_request_configure(struct wl_listener *listener, void *data)
         // it's its "normal" size).
         view->x11_initial = (struct wlr_box) { event->x, event->y, event->width, event->height };
         wlr_xwayland_surface_configure(view->x11, event->x, event->y, event->width, event->height);
+        // A withdrawn window can move between two maps of the same XID.
+        // Compare the next configure with this one, not the last mapped one.
+        view->x11_sent = view->x11_initial;
         return;
     }
     if (view->maximized || view->fullscreen || !vela_snap_is_none(view->snap)) {

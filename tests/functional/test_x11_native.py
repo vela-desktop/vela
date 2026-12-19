@@ -175,6 +175,36 @@ class X11Native(unittest.TestCase):
         wrong = [(x, y) for y in range(0, 1440, 3) for x in range(2560) if image.at(x, y) != checker(x, y)]
         self.assertEqual(wrong[:5], [], f"{len(wrong)} pixels differ from the game's")
 
+    def test_fullscreen_game_at_nonintegral_logical_width(self):
+        # 2560 / 1.5 = 1706 2/3. An integer logical configure would give
+        # 2559 or 2561 pixels. With a neighbour on the right, the extra
+        # pixel would also push the game one pixel left of the output.
+        self.vela.randr("--output", "HEADLESS-1", "--scale", "1.5")
+        self.vela.wait_for(lambda s: s.output["scale"] == 1.5, what="150% scale")
+        self.vela.command("test-output add 1920x1080")
+        self.vela.wait_for(lambda s: len(s["outputs"]) == 2, what="second output")
+        self.vela.input("move", 500, 300)
+        view, xid, _ = self.open_x11("--start-fullscreen", 600, 450)
+        self.vela.wait_for(lambda s: s.window(view)["fullscreen"], what="fullscreen at 150%")
+        self.assertEqual(self.geometry(xid), (0, 0, 2560, 1440))
+        self.x11("--fullscreen", xid, "off")
+        self.vela.wait_for(lambda s: not s.window(view)["fullscreen"], what="windowed")
+        self.x11("--fullscreen", xid, "on")
+        self.vela.wait_for(lambda s: s.window(view)["fullscreen"], what="fullscreen again")
+        self.wait_geometry(xid, (0, 0, 2560, 1440))
+
+    def test_fullscreen_game_on_a_narrow_middle_output(self):
+        # A stale frame from either neighbour has its centre outside
+        # the 800x600 output. It must not choose the game's resolution.
+        self.vela.command("test-output add 800x600")
+        self.vela.wait_for(lambda s: len(s["outputs"]) == 2, what="narrow output")
+        self.vela.command("test-output add 1920x1080")
+        self.vela.wait_for(lambda s: len(s["outputs"]) == 3, what="right neighbour")
+        self.vela.input("move", 2200, 250)
+        view, xid, _ = self.open_x11("--start-fullscreen", 640, 480)
+        self.wait_geometry(xid, (2560, 0, 800, 600))
+        self.assertEqual(self.vela.state().window(view)["output"], "HEADLESS-2")
+
     def test_window_is_in_pixels_of_its_output(self):
         view, xid, clicks = self.open_x11("--checker", 400, 300)
         w = self.vela.state().window(view)

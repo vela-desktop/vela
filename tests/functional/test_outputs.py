@@ -107,6 +107,69 @@ class Outputs(unittest.TestCase):
                 expected = f"scale {round(120 * scale)}/120, buffer {round(320 * scale)}x{round(240 * scale)}"
                 self.vela.wait_for_client_log(log, lambda text: expected in text[start:], expected)
 
+    def test_fullscreen_follows_scale_changes(self):
+        window = self.vela.open_window(command=[tool("vela-pattern"), "--fullscreen-parent", "640", "480"])
+        for scale in (1.25, 1.5, 1, 2):
+            if scale == 2:
+                # The old frame's center lands on the second output at
+                # 200%. The pointer there cannot identify the first either.
+                self.add_second()
+                self.vela.input("move", 2100, 300)
+            self.vela.randr("--output", "HEADLESS-1", "--scale", scale)
+            self.vela.wait_for(lambda s: s.output["scale"] == scale and s.window(window)["fullscreen"]
+                               and s.window(window)["output"] == "HEADLESS-1"
+                               and all(s.window(window)[k] == s.output[k] for k in ("x", "y", "w", "h")),
+                               what=f"fullscreen geometry at scale {scale}")
+
+    def test_fullscreen_scale_rollback_before_client_commit(self):
+        log = self.vela.next_client_log()
+        window = self.vela.open_window(command=[tool("vela-pattern"), "--fullscreen-parent", "640", "480"])
+        client = self.vela.clients[-1]
+        start = os.path.getsize(log)
+        client.send_signal(signal.SIGSTOP)
+        try:
+            self.vela.randr("--output", "HEADLESS-1", "--scale", 1.5)
+            self.vela.randr("--output", "HEADLESS-1", "--scale", 1)
+        finally:
+            client.send_signal(signal.SIGCONT)
+        # The old frame already fills the screen. Wait until the client
+        # has drawn both configures before checking the final geometry.
+        self.vela.wait_for_client_log(log, lambda text: "1920x1080 logical" in
+                                      text[start:].partition("1280x720 logical")[2],
+                                      "the fullscreen client drawing the rollback after the resize")
+        self.assertEqual(self.vela.wait_still(window), (0, 0, 1920, 1080))
+
+    def test_fullscreen_survives_swapping_outputs(self):
+        self.vela.command("test-output add 1920x900")
+        self.vela.wait_for(lambda s: len(s["outputs"]) == 2, what="second output")
+        self.vela.randr("--output", "HEADLESS-2", "--scale", 1)
+        command = [tool("vela-pattern"), "--fullscreen-parent", "640", "480"]
+        self.vela.input("move", 500, 300)
+        first = self.vela.open_window(command=command)
+        self.vela.input("move", 2400, 300)
+        second = self.vela.open_window(command=command)
+        # The two outputs trade origins. Each client must keep its own
+        # height even while the other output occupies its old coordinates.
+        self.vela.randr("--output", "HEADLESS-2", "--pos", "-1920,0")
+        self.assertEqual(self.vela.wait_still(first), (1920, 0, 1920, 1080))
+        self.assertEqual(self.vela.wait_still(second), (0, 0, 1920, 900))
+
+    def test_restore_after_scaling_keeps_the_window_reachable(self):
+        window = self.vela.open_window(320, 240, decorated=True)
+        frame = self.vela.state().window(window)
+        self.vela.input("move", frame["x"] + 50, frame["y"] + 50, "keydown", "super", "down",
+                        "move", 1580, 780, "up", "keyup", "super")
+        self.vela.wait_for(lambda s: s.window(window)["x"] > 1400, what="near the bottom right")
+        self.vela.keys("super+up")
+        self.vela.wait_for(lambda s: s.window(window)["w"] == 1920, what="maximized")
+        self.vela.randr("--output", "HEADLESS-1", "--scale", "1.5")
+        self.vela.wait_for(lambda s: s.window(window)["w"] == 1280, what="maximized at 150%")
+        self.vela.keys("super+down")
+        state = self.vela.wait_for(lambda s: s.window(window)["w"] == frame["w"], what="normal size")
+        restored = state.window(window)
+        self.assertLessEqual(restored["x"] + restored["w"], state.output["w"])
+        self.assertLessEqual(restored["y"] + restored["h"], state.output["h"])
+
     def test_hotplug_with_its_own_scale(self):
         state = self.add_second()
         scales = {output["name"]: output["scale"] for output in state["outputs"]}
@@ -215,6 +278,53 @@ class Outputs(unittest.TestCase):
         state = self.vela.wait_for(lambda s: s.window(window)["output"] == "HEADLESS-2", what="back on its output")
         back = state.window(window)
         self.assertEqual((back["x"], back["y"]), (placed["x"], placed["y"]))
+
+    def test_restore_after_rescue_keeps_the_window_reachable(self):
+        state = self.add_second()
+        second = next(o for o in state["outputs"] if o["name"] == "HEADLESS-2")
+        window = self.vela.open_window(300, 200, decorated=True)
+        self.move_window_to_second(window, second)
+        normal = self.vela.state().window(window)
+        self.vela.keys("super+up")
+        self.vela.wait_for(lambda s: s.window(window)["w"] == second["w"], what="maximized on the second output")
+        self.vela.randr("--output", "HEADLESS-2", "--off")
+        self.vela.wait_for(lambda s: s.window(window)["w"] == s.output["w"], what="maximized on the surviving output")
+        self.vela.keys("super+down")
+        state = self.vela.wait_for(lambda s: s.window(window)["w"] == normal["w"], what="restored normal size")
+        frame = state.window(window)
+        # The reported output alone is insufficient: it falls back to the
+        # cursor's output even for a window outside the layout.
+        self.assertEqual((frame["x"], frame["y"]), (normal["x"] - second["x"], normal["y"] - second["y"]))
+        self.assertEqual(frame["h"], normal["h"])
+        self.vela.randr("--output", "HEADLESS-2", "--on")
+        state = self.vela.wait_for(lambda s: s.window(window)["output"] == "HEADLESS-2", what="returned home")
+        self.assertEqual((state.window(window)["x"], state.window(window)["y"]), (normal["x"], normal["y"]))
+
+    def test_restore_after_return_to_larger_output(self):
+        self.vela.command("test-output add 2560x1440")
+        self.vela.wait_for(lambda s: len(s["outputs"]) == 2, what="second output")
+        self.vela.randr("--output", "HEADLESS-2", "--scale", 1)
+        self.vela.input("move", 2400, 300)
+        window = self.vela.open_window(2200, 1200, decorated=True)
+        normal = self.vela.state().window(window)
+        self.assertEqual(normal["w"], 2200)
+        self.vela.command(f"window {window} maximize")
+        self.vela.wait_for(lambda s: s.window(window)["w"] == 2560, what="maximized on the larger output")
+        self.vela.randr("--output", "HEADLESS-2", "--off")
+        self.vela.wait_for(lambda s: s.window(window)["w"] == 1920, what="rescued to the smaller output")
+        self.vela.randr("--output", "HEADLESS-2", "--on")
+        self.vela.wait_for(lambda s: s.window(window)["w"] == 2560, what="back on the larger output")
+        self.vela.command(f"window {window} restore")
+        self.assertEqual(self.vela.wait_still(window), tuple(normal[k] for k in ("x", "y", "w", "h")))
+
+    def test_rescued_decorated_window_uses_the_whole_height(self):
+        self.add_second()
+        window = self.vela.open_window(480, 900, decorated=True)
+        self.vela.command("test-output remove HEADLESS-1")
+        state = self.vela.wait_for(lambda s: len(s["outputs"]) == 1 and s.window(window)["h"] <= s.output["h"],
+                                   what="decorated frame fitted to the smaller output")
+        frame = state.window(window)
+        self.assertEqual((frame["y"], frame["h"]), (state.output["y"], state.output["h"]))
 
     def test_scale_and_position_like_settings(self):
         self.add_second()
