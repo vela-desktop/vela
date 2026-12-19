@@ -530,31 +530,6 @@ static void switch_image(struct vela_texture *texture, VkCommandBuffer cmd)
     finish_upload(texture);
 }
 
-// The pending upload's buffer, for reading its pixels. An upload whose buffer
-// can't be read as the texture expects is abandoned: false.
-static bool begin_source(struct vela_texture *texture, void **data, size_t *stride)
-{
-    struct vela_upload *upload = &texture->upload;
-    uint32_t bpp = texture->format->bytes_per_pixel;
-    uint32_t drm_format = 0;
-    if (!wlr_buffer_begin_data_ptr_access(upload->source, WLR_BUFFER_DATA_PTR_ACCESS_READ, data, &drm_format, stride)) {
-        abandon_upload(texture, "the buffer can't be read any more");
-        return false;
-    }
-    if (drm_format != texture->format->drm) {
-        wlr_buffer_end_data_ptr_access(upload->source);
-        abandon_upload(texture, "the buffer changed format");
-        return false;
-    }
-    if (upload->source->width != (int)texture->base.width || upload->source->height != (int)texture->base.height
-        || !vela_shm_layout_valid(upload->source->width, upload->source->height, *stride, bpp)) {
-        wlr_buffer_end_data_ptr_access(upload->source);
-        abandon_upload(texture, "the buffer's rows don't hold its pixels");
-        return false;
-    }
-    return true;
-}
-
 struct vela_upload_progress vela_renderer_continue_uploads(struct vela_renderer *renderer)
 {
     struct vela_upload_progress progress = { 0 };
@@ -573,8 +548,24 @@ struct vela_upload_progress vela_renderer_continue_uploads(struct vela_renderer 
         }
         if (!cmd && !(cmd = vela_renderer_upload_commands(renderer))) break;
         void *data = NULL;
+        uint32_t drm_format = 0;
         size_t stride = 0;
-        if (!begin_source(texture, &data, &stride)) continue;
+        if (!wlr_buffer_begin_data_ptr_access(upload->source, WLR_BUFFER_DATA_PTR_ACCESS_READ, &data, &drm_format,
+                &stride)) {
+            abandon_upload(texture, "the buffer can't be read any more");
+            continue;
+        }
+        if (drm_format != texture->format->drm) {
+            wlr_buffer_end_data_ptr_access(upload->source);
+            abandon_upload(texture, "the buffer changed format");
+            continue;
+        }
+        if (upload->source->width != (int)texture->base.width || upload->source->height != (int)texture->base.height
+            || !vela_shm_layout_valid(upload->source->width, upload->source->height, stride, bpp)) {
+            wlr_buffer_end_data_ptr_access(upload->source);
+            abandon_upload(texture, "the buffer's rows don't hold its pixels");
+            continue;
+        }
         start_pieces(texture, cmd);
         VkImage image = upload->image ? upload->image : texture->image;
         while (upload->rect < upload->rect_count) {
@@ -597,75 +588,6 @@ struct vela_upload_progress vela_renderer_continue_uploads(struct vela_renderer 
     }
     progress.pending = wl_list_length(&renderer->uploads);
     return progress;
-}
-
-bool vela_texture_upload_now(struct vela_texture *texture)
-{
-    if (texture->foreign || texture->uploaded) return true;
-    struct vela_renderer *renderer = texture->renderer;
-    struct vela_upload *upload = &texture->upload;
-    // No content and nothing pending (its first upload was abandoned), or an
-    // update for an image already shown: nothing to do here.
-    if (!renderer || !upload->source || upload->image || vela_vulkan_unusable(renderer->vk)) return false;
-    uint32_t bpp = texture->format->bytes_per_pixel;
-    if ((size_t)texture->base.width * texture->base.height * bpp > VELA_UPLOAD_MARGIN_TEXTURE_BYTES) return false;
-
-    // What is left to copy, staged all at once: never half an image.
-    VkDeviceSize size = 0;
-    for (int i = upload->rect; i < upload->rect_count; ++i) {
-        const pixman_box32_t *rect = &upload->rects[i];
-        int32_t first = i == upload->rect ? upload->row : rect->y1;
-        size += ((VkDeviceSize)(rect->x2 - rect->x1) * bpp * (VkDeviceSize)(rect->y2 - first) + 15) & ~(VkDeviceSize)15;
-    }
-    struct vela_staging staging = { 0 };
-    if (size > 0 && !vela_renderer_stage_margin(renderer, size, &staging)) {
-        // A client can set cursor images faster than the GPU copies them:
-        // the 1st, 2nd, 4th, 8th... miss is logged.
-        uint64_t missed = ++renderer->upload_stats.one_shot_missed;
-        if ((missed & (missed - 1)) == 0) {
-            wlr_log(WLR_ERROR,
-                "Texture: no room in the upload margin for a %ux%u texture drawn once: drawn without it (%" PRIu64
-                " so far)",
-                texture->base.width, texture->base.height, missed);
-        }
-        return false;
-    }
-    VkCommandBuffer cmd = vela_renderer_upload_commands(renderer);
-    if (!cmd) return false;
-    void *data = NULL;
-    size_t stride = 0;
-    if (!begin_source(texture, &data, &stride)) return false;
-    // Pieces already recorded (by vela_renderer_continue_uploads) stay: the
-    // copy goes on from the next row.
-    start_pieces(texture, cmd);
-    VkDeviceSize offset = 0;
-    for (; upload->rect < upload->rect_count; ++upload->rect) {
-        const pixman_box32_t *rect = &upload->rects[upload->rect];
-        int32_t first = upload->row;
-        uint32_t width = (uint32_t)(rect->x2 - rect->x1);
-        uint32_t rows = (uint32_t)(rect->y2 - first);
-        size_t row_bytes = (size_t)width * bpp;
-        const uint8_t *src = (const uint8_t *)data + (size_t)first * stride + (size_t)rect->x1 * bpp;
-        for (uint32_t y = 0; y < rows; ++y) {
-            memcpy(staging.data + offset + y * row_bytes, src + y * stride, row_bytes);
-        }
-        if (width > 0 && rows > 0) {
-            const VkBufferImageCopy copy = {
-                .bufferOffset = staging.offset + offset,
-                .imageSubresource = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1 },
-                .imageOffset = { rect->x1, first, 0 },
-                .imageExtent = { width, rows, 1 },
-            };
-            vkCmdCopyBufferToImage(cmd, staging.buffer, texture->image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
-        }
-        offset += ((VkDeviceSize)row_bytes * rows + 15) & ~(VkDeviceSize)15;
-        if (upload->rect + 1 < upload->rect_count) upload->row = upload->rects[upload->rect + 1].y1;
-    }
-    wlr_buffer_end_data_ptr_access(upload->source);
-    ++upload->frames;
-    ++renderer->upload_stats.one_shot;
-    switch_image(texture, cmd); // last: it releases the buffer to its client
-    return true;
 }
 
 static bool shm_format_supported(const struct vela_vulkan *vk, uint32_t drm)

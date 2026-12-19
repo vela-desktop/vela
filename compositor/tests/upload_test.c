@@ -41,7 +41,6 @@ struct fake_buffer {
     struct fake_memory *memory;
     bool destroyed;
     bool readback; // readback staging, outside the upload budget
-    bool margin; // the upload margin, outside the budget too
 };
 
 struct fake_image {
@@ -95,7 +94,6 @@ static int live_images, live_memory; // created minus destroyed
 // The largest upload staging allocated at once, the largest piece copied.
 static size_t staging_bytes, staging_peak, largest_piece, upload_chunk_size;
 static int images_created, imports, piece_copies;
-static int margin_buffers; // upload margins allocated (and not destroyed)
 
 static void *make(size_t size)
 {
@@ -278,8 +276,7 @@ VKAPI_ATTR void VKAPI_CALL vkDestroyBuffer(VkDevice device, VkBuffer buffer, con
     struct fake_buffer *fake = (struct fake_buffer *)buffer;
     assert(!fake->destroyed);
     fake->destroyed = true;
-    if (fake->margin) --margin_buffers;
-    if (fake->memory && !fake->readback && !fake->margin) staging_bytes -= fake->size;
+    if (fake->memory && !fake->readback) staging_bytes -= fake->size;
 }
 VKAPI_ATTR void VKAPI_CALL vkGetBufferMemoryRequirements(VkDevice device, VkBuffer buffer,
     VkMemoryRequirements *requirements)
@@ -294,9 +291,7 @@ VKAPI_ATTR VkResult VKAPI_CALL vkBindBufferMemory(VkDevice device, VkBuffer buff
     fake->memory = (struct fake_memory *)memory;
     // Readbacks stage whole chunks; uploads, pieces within their budget.
     fake->readback = fake->size == STAGING_CHUNK_SIZE;
-    fake->margin = fake->size == VELA_UPLOAD_MARGIN_BYTES;
-    if (fake->margin) assert(++margin_buffers == 1); // one, kept
-    if (fake->readback || fake->margin) return VK_SUCCESS;
+    if (fake->readback) return VK_SUCCESS;
     staging_bytes += fake->size;
     if (staging_bytes > staging_peak) staging_peak = staging_bytes;
     if (!upload_chunk_size) upload_chunk_size = fake->size;
@@ -389,8 +384,7 @@ VKAPI_ATTR void VKAPI_CALL vkCmdCopyBufferToImage(VkCommandBuffer cmd, VkBuffer 
         const VkBufferImageCopy *r = &regions[i];
         assert(r->bufferRowLength == 0 && r->bufferImageHeight == 0); // tightly packed rows
         size_t bytes = (size_t)r->imageExtent.width * r->imageExtent.height * BPP;
-        // No piece larger than one; a copy from the margin, no larger than it.
-        assert(bytes <= (((struct fake_buffer *)buffer)->margin ? VELA_UPLOAD_MARGIN_BYTES : VELA_UPLOAD_PIECE_BYTES));
+        assert(bytes <= VELA_UPLOAD_PIECE_BYTES); // no piece larger than one
         assert(r->bufferOffset % 16 == 0);
         if (bytes > largest_piece) largest_piece = bytes;
         ++piece_copies;
@@ -661,7 +655,6 @@ static void fixture_init(struct fixture *f)
     f->output = new_target(1920, 1080);
     staging_bytes = staging_peak = largest_piece = upload_chunk_size = 0;
     images_created = imports = piece_copies = 0;
-    margin_buffers = 0;
 }
 
 static void fixture_finish(struct fixture *f)
@@ -1199,154 +1192,6 @@ static void uploads_allocate_nothing_once_warm(void)
     fixture_finish(&f);
 }
 
-// A texture wlroots draws only once, into a buffer of its own, must be drawn
-// even when it comes while other uploads wait (issue #400). wlroots makes
-// the hardware cursor this way (render_cursor_buffer() in
-// types/output/cursor.c): it creates a texture from the theme image, clears
-// the cursor plane's buffer and draws the texture into it, and then only
-// moves the plane. It doesn't draw that image again: an xcursor with the same
-// name is not set again. A draw that leaves the texture out puts a
-// transparent cursor on the plane for the rest of the session.
-
-// An image from the cursor theme, as wlroots makes a texture of it.
-static struct surface *theme_image(struct fixture *f, struct shm_buffer *image)
-{
-    struct surface *s = &f->surfaces[f->surface_count++];
-    s->width = image->base.width;
-    s->height = image->base.height;
-    remember(s, image);
-    s->texture = wlr_texture_from_buffer(&f->renderer->base, &image->base);
-    assert(s->texture);
-    return s;
-}
-
-// Its one draw onto the cursor plane's buffer, as wlroots does it. Returns
-// how many times the draw read the whole image.
-static int draw_once(struct fixture *f, struct surface *s)
-{
-    int before = s->shown[0];
-    struct wlr_buffer *plane = new_target(s->width, s->height);
-    struct wlr_render_pass *pass =
-        wlr_renderer_begin_buffer_pass(&f->renderer->base, plane, &(struct wlr_buffer_pass_options) { 0 });
-    assert(pass);
-    wlr_render_pass_add_rect(pass,
-        &(struct wlr_render_rect_options) {
-            .box = { 0, 0, s->width, s->height },
-            .blend_mode = WLR_RENDER_BLEND_MODE_NONE,
-        });
-    wlr_render_pass_add_texture(pass,
-        &(struct wlr_render_texture_options) {
-            .texture = s->texture,
-            .dst_box = { 0, 0, s->width, s->height },
-        });
-    assert(wlr_render_pass_submit(pass));
-    complete_gpu(f->renderer->last_point);
-    wlr_buffer_unlock(plane);
-    wlr_buffer_drop(plane);
-    return s->shown[0] - before;
-}
-
-// The queue holds the rest: everything completes, whole, within the budget.
-static void finish_queue(struct fixture *f)
-{
-    for (int i = 0; i < 8 && frame(f).pending; ++i) { }
-    assert(wl_list_empty(&f->renderer->uploads));
-    frame(f);
-    for (int i = 0; i < f->surface_count; ++i) assert(f->surfaces[i].shown[0] >= 1);
-    assert(staging_peak <= BUDGET && f->renderer->upload_stats.chunks_peak <= VELA_UPLOAD_MAX_CHUNKS);
-}
-
-// At login the wallpaper and the panels upload at the same time: one buffer
-// above the budget keeps the queue busy while the arrow comes. Its one draw
-// copies it from the margin, outside the budget, and shows all of it.
-static void one_shot_draw_shows_a_texture_behind_pending_uploads(void)
-{
-    struct fixture f;
-    fixture_init(&f);
-    struct shm_buffer *wallpaper = new_shm(256, 2 * BUDGET / (256 * BPP) + 30, 1);
-    attach(&f, wallpaper);
-    assert(!wl_list_empty(&f.renderer->uploads));
-    struct shm_buffer *arrow = new_shm(64, 64, 7);
-    struct surface *cursor = theme_image(&f, arrow);
-    if (draw_once(&f, cursor) != 1) {
-        fprintf(stderr, "the one-shot draw left out a texture behind pending uploads: transparent cursor\n");
-        abort();
-    }
-    assert(own(cursor)->uploaded && released(arrow) && margin_buffers == 1);
-    assert(f.renderer->upload_stats.one_shot == 1 && f.renderer->upload_stats.one_shot_missed == 0);
-    assert(staging_bytes <= BUDGET); // the margin is not part of it
-    // Drawn again (wlroots doesn't, a frame may): nothing more is copied.
-    int pieces = piece_copies;
-    assert(draw_once(&f, cursor) == 1 && piece_copies == pieces && f.renderer->upload_stats.one_shot == 1);
-    finish_queue(&f);
-    drop_shm(wallpaper);
-    drop_shm(arrow);
-    fixture_finish(&f);
-}
-
-// The budget is used up by copies the GPU hasn't run yet: the margin still
-// has room for the arrow.
-static void one_shot_draw_with_the_budget_in_flight(void)
-{
-    struct fixture f;
-    fixture_init(&f);
-    gpu_lag = true;
-    struct shm_buffer *wallpaper = new_shm(256, 3 * BUDGET / (256 * BPP), 1);
-    attach(&f, wallpaper);
-    vela_renderer_continue_uploads(f.renderer);
-    assert(staging_bytes == BUDGET && upload_chunk_count(f.renderer) == VELA_UPLOAD_MAX_CHUNKS);
-    struct shm_buffer *arrow = new_shm(64, 64, 7);
-    struct surface *cursor = theme_image(&f, arrow);
-    assert(!own(cursor)->uploaded);
-    assert(draw_once(&f, cursor) == 1 && staging_peak <= BUDGET);
-    gpu_lag = false;
-    complete_gpu(f.renderer->last_point);
-    finish_queue(&f);
-    drop_shm(wallpaper);
-    drop_shm(arrow);
-    fixture_finish(&f);
-}
-
-// The arrow's own upload has started: the pieces the budget allowed are
-// copied, the rest waits. The one draw copies the rest from the margin and
-// shows the whole image, never half of it. 256x256 is the largest the
-// margin takes (VELA_UPLOAD_MARGIN_TEXTURE_BYTES).
-static void one_shot_draw_completes_a_started_upload(void)
-{
-    struct fixture f;
-    fixture_init(&f);
-    // Seven chunks of the budget: one is left for the arrow.
-    struct shm_buffer *wallpaper = new_shm(256, 7 * VELA_UPLOAD_PIECE_BYTES / (256 * BPP), 1);
-    attach(&f, wallpaper);
-    struct shm_buffer *arrow = new_shm(256, 256, 7);
-    struct surface *cursor = theme_image(&f, arrow);
-    frame(&f);
-    assert(own(cursor)->upload.started && own(cursor)->upload.row > 0 && !own(cursor)->uploaded);
-    assert(draw_once(&f, cursor) == 1 && own(cursor)->uploaded && released(arrow));
-    finish_queue(&f);
-    drop_shm(wallpaper);
-    drop_shm(arrow);
-    fixture_finish(&f);
-}
-
-// A larger texture is no cursor: it isn't copied out of turn, the queue
-// brings it as before, and the margin isn't even allocated.
-static void one_shot_draw_leaves_large_textures_to_the_queue(void)
-{
-    struct fixture f;
-    fixture_init(&f);
-    struct shm_buffer *wallpaper = new_shm(256, 2 * BUDGET / (256 * BPP) + 30, 1);
-    attach(&f, wallpaper);
-    struct shm_buffer *large = new_shm(512, 256, 7);
-    struct surface *s = theme_image(&f, large);
-    assert(draw_once(&f, s) == 0 && !own(s)->uploaded && !released(large));
-    assert(f.renderer->upload_stats.one_shot == 0 && margin_buffers == 0);
-    finish_queue(&f);
-    drop_shm(wallpaper);
-    drop_shm(large);
-    fixture_finish(&f);
-}
-
 // wlroots' synchronous read of a shown texture, and the deferred capture
 // (vela_renderer_readback), bring back what the client committed; a capture
 // cancelled by the lock reports a failure, once.
@@ -1414,10 +1259,6 @@ int main(void)
     in_flight_staging_counts();
     device_loss_releases_pending_uploads();
     uploads_allocate_nothing_once_warm();
-    one_shot_draw_shows_a_texture_behind_pending_uploads();
-    one_shot_draw_with_the_budget_in_flight();
-    one_shot_draw_completes_a_started_upload();
-    one_shot_draw_leaves_large_textures_to_the_queue();
     readbacks_return_the_committed_pixels();
     printf("upload: all passed\n");
     return 0;

@@ -83,9 +83,6 @@ struct vela_pass {
     int timing_slot;
     bool filtered;
     float filter[12];
-    // Started by wlroots (begin_buffer_pass): it draws the buffer only once,
-    // so a texture can't wait for its upload (vela_texture_upload_now).
-    bool one_shot;
 };
 
 static const struct wlr_render_pass_impl pass_impl;
@@ -155,7 +152,6 @@ struct vela_pass *vela_renderer_begin_pass(struct vela_renderer *renderer, struc
     pass->target = target;
     pass->buffer = wlr_buffer_lock(buffer);
     pass->timing_slot = -1;
-    pass->one_shot = false;
     return pass;
 }
 
@@ -260,11 +256,6 @@ void vela_pass_measure(struct vela_pass *pass)
     }
 }
 
-void vela_pass_set_one_shot(struct vela_pass *pass)
-{
-    pass->one_shot = true;
-}
-
 void vela_pass_signal_on_done(struct vela_pass *pass, struct wlr_drm_syncobj_timeline *timeline, uint64_t point)
 {
     if (pass->signal_timeline) {
@@ -319,11 +310,7 @@ static void add_draw(struct vela_pass *pass, const struct draw *draw, const stru
 static bool prepare_texture(struct vela_pass *pass, const struct vela_texture_draw *in, struct draw *draw)
 {
     struct vela_texture *texture = vela_texture_from_wlr_texture(in->texture);
-    // An image still being uploaded for the first time has nothing to show:
-    // a later frame shows it, but a one-shot pass has no later frame.
-    if (texture && pass->one_shot) {
-        vela_texture_upload_now(texture);
-    }
+    // An image still being uploaded for the first time has nothing to show.
     if (!texture || !texture->view || (!texture->foreign && !texture->uploaded) || in->dst.width <= 0
         || in->dst.height <= 0 || in->alpha <= 0.0f) {
         return false;

@@ -231,15 +231,6 @@ struct vela_target {
 // The damage of an update is copied as at most this many rectangles (more
 // become the one that contains them).
 #define VELA_UPLOAD_MAX_RECTS 16
-// The upload margin: one chunk of its own, outside the budget, for the first
-// content of a texture that wlroots draws only once (vela_texture_upload_now,
-// issue #400). It holds the largest such texture, a 256x256 cursor
-// (render/cursor_policy.h), four times over, so a few cursor changes can be
-// in flight on the GPU at once. Allocated at the first use, then kept.
-#ifndef VELA_UPLOAD_MARGIN_BYTES
-#define VELA_UPLOAD_MARGIN_BYTES (1024u * 1024u)
-#endif
-#define VELA_UPLOAD_MARGIN_TEXTURE_BYTES (256u * 256u * 4u)
 
 // A texture: a buffer's content ready to be read by shaders.
 // - dmabuf: imported as it is, without copies; one import per buffer
@@ -294,16 +285,6 @@ struct vela_texture {
 
 struct vela_texture *vela_texture_from_wlr_texture(struct wlr_texture *texture);
 struct wlr_texture *vela_texture_create(struct vela_renderer *renderer, struct wlr_buffer *buffer);
-// A pass that wlroots draws only once (the hardware cursor's buffer) can't
-// leave out a texture whose first content waits in the upload queue: nothing
-// draws that buffer again when the upload completes (issue #400). The rest of
-// the upload is recorded now, from the upload margin, and the texture switches
-// to its image. Only for a texture with no content yet, up to
-// VELA_UPLOAD_MARGIN_TEXTURE_BYTES. Returns whether the texture has a complete
-// content to draw.
-bool vela_texture_upload_now(struct vela_texture *texture);
-// The pass is one of those (pass.c): its textures are uploaded when drawn.
-void vela_pass_set_one_shot(struct vela_pass *pass);
 // When the renderer closes: frees the Vulkan resources at once.
 void vela_texture_release(struct vela_texture *texture);
 
@@ -356,7 +337,6 @@ struct staging_chunk {
     uint64_t point; // last submission reading it; UINT64_MAX: in use by commands not submitted yet
     unsigned readers; // pending CPU readbacks: GPU completion alone cannot recycle the slice
     bool readback; // memory the CPU reads quickly (cached), for copies from the GPU
-    bool margin; // the upload margin (VELA_UPLOAD_MARGIN_BYTES): outside the budget, never freed while in use
     int64_t staged_at; // upload chunks: when a piece last went into it (CLOCK_MONOTONIC)
 };
 
@@ -472,9 +452,6 @@ bool vela_renderer_stage_rows(struct vela_renderer *renderer, size_t row_bytes, 
 // for them until the next submission. Nothing is staged.
 bool vela_renderer_reserve_upload(struct vela_renderer *renderer, const pixman_box32_t *rects, int count,
     uint32_t bytes_per_pixel);
-// `size` bytes of the upload margin (VELA_UPLOAD_MARGIN_BYTES), all at once or
-// none: false when the copies still in flight on the GPU leave no room.
-bool vela_renderer_stage_margin(struct vela_renderer *renderer, VkDeviceSize size, struct vela_staging *out);
 // The same for copies the CPU reads back (captures): cached memory, where
 // reading is many times faster than from the uncached memory uploads use.
 bool vela_renderer_stage_readback(struct vela_renderer *renderer, VkDeviceSize size, struct vela_staging *out);
