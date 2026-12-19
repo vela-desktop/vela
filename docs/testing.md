@@ -96,6 +96,28 @@ source. A process killed before that cleanup may leave a hidden
 tests kill a separate process at the syscall boundary; they do not simulate
 power loss. Directory-to-directory replacements still merge file by file.
 
+For moves that require copying, Files records each source entry before
+copying it. After syncing the destination it checks the recorded identities
+and timestamps, unlinks only copied entries and removes only empty directories.
+A fresh recursive deletion could include files added during the transfer.
+Same-filesystem renames skip the list. New names use `RENAME_NOREPLACE`
+because an existence check alone cannot reserve them.
+
+For folder merges, a worker lists overlapping names before the conflict
+dialog opens. Each approved name can be replaced once. A merged move
+cannot be undone as a whole because that would also move unrelated files
+out of the destination. A filesystem without `RENAME_NOREPLACE` may reject
+a new name. The destination directory must be readable for `syncfs`.
+Merges stop at a different destination filesystem because syncing the
+parent filesystem would leave the nested writes unchecked.
+
+The `files-copies` tests inject `EXDEV`, a competing writer and `syncfs`
+errors at the syscall boundaries. They cover merged folders, changes to
+the source during sync, and failures before and after a type exchange.
+After a failed post-exchange sync, both the source and the old item at the
+reported staging path must survive. These checks cover concurrent changes
+at those boundaries. They do not provide a snapshot of a live directory.
+
 The `shell-service-models` suite starts fake `nmcli` clients, with a private
 D-Bus bus (`dbus-daemon` is required). It verifies that refresh calls return
 while the service is waiting, GUI-thread timers continue firing, cached

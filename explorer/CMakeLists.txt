@@ -127,9 +127,8 @@ if(VELA_BUILD_TOOLS)
     qt_add_executable(vela-files-test tests/transfers.cpp)
     target_compile_options(vela-files-test PRIVATE -Wall -Wextra)
     target_link_libraries(vela-files-test PRIVATE vela-files-core Qt6::Test)
-    # Fault injection and process interruption at the atomic replacement's
-    # syscall boundary, without adding test hooks to the application.
-    target_link_options(vela-files-test PRIVATE "LINKER:--wrap=renameat2")
+    # Inject competing writers and disk errors at the actual syscall boundaries.
+    target_link_options(vela-files-test PRIVATE "LINKER:--wrap=renameat2" "LINKER:--wrap=rename" "LINKER:--wrap=syncfs")
     qt_add_executable(vela-files-peek-test tests/peek.cpp)
     target_link_libraries(vela-files-peek-test PRIVATE vela-files-core Qt6::Test)
     vela_add_qt_test(NAME files-peek COMMAND vela-files-peek-test ISOLATE_XDG)

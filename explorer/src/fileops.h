@@ -165,6 +165,7 @@ private:
         // With a single source: its name at the destination (Restore and
         // Undo bring an item back under its original name).
         QString targetName;
+        QSet<QString> conflicts; // Only the names covered by the user's Replace choice.
     };
 
     void publishJob(int id, bool snapshot = false) const;
