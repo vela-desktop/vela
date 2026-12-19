@@ -75,8 +75,11 @@ a complete build with the same options.
 parallel with Native and Qt. Scripts uses a separate CTest root to avoid
 concurrent writes to the same logs and cost data. Native and Qt run in
 sequence, starting expensive cases early. All three produce JUnit reports
-and each can fail the job. Build owns `packaging-update` except during a
-manual sanitizer run.
+and each can fail the job. Build owns the packaging suite on PRs and
+branch pushes. A manual sanitizer run includes `packaging-update` in
+Scripts. It uses the same four-worker runner as Build. CTest gives it
+600 seconds because the parallel suite alone took 153 seconds in CI
+before adding the concurrent sanitizer load.
 
 On a Ryzen 9 9950X with GCC 16.2.1, Ninja, Debug, ASan and UBSan, the full
 build used 2.65 GB for 698 compilation commands. The CPU target used 2.55 GB
@@ -394,10 +397,12 @@ took 124 s at `6652e30c`, 76 s at `82955b14` and 73 s with the additional
 models. The first and last builds compiled the same 220 distinct first-party
 files, with 18 and 2 repeats respectively.
 
-The AMD, Intel and NVIDIA workflows build `vela-gpu-tests` before selecting
-the `gpu` label. Locally this required 418 compile commands, including the
-367 for `vela-desktop`. The filtered CTest listing matched all 37 entries
-from the full build. The CPU jobs still build the complete suite.
+For ordinary runs the AMD, Intel and NVIDIA workflows build `vela-gpu-tests`
+before selecting the `gpu` label. Locally this required 418 compile commands,
+including 367 for `vela-desktop`. The filtered CTest listing matched all 37 entries
+from the full build. GPU coverage runs build `all` so unexecuted sources
+still contribute to the coverage denominator. Use `vela-cpu-tests` for
+the CPU suites and the default build for RHI.
 
 With Clang 23 in Debug mode, each Qt shard prepared 15 objects. The tools
 job built another 152 for `all_qmllint`. All 167 Qt translation units passed

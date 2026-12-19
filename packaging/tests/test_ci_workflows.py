@@ -15,12 +15,37 @@ import sys
 import tempfile
 import textwrap
 import unittest
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
 class CIUpdaterTestOwnership(unittest.TestCase):
+    def test_build_dependencies_wait_for_the_source_filter(self):
+        workflows = ROOT / ".github/workflows"
+        for filename, jobs in {
+            "build.yml": ("build", "package", "fedora-package"),
+            "fedora.yml": ("fedora",),
+            "static-analysis.yml": ("native-part", "qt-part"),
+            "sanitizers.yml": ("asan-ubsan",),
+        }.items():
+            workflow = (workflows / filename).read_text()
+            for name in jobs:
+                with self.subTest(workflow=filename, job=name):
+                    job = workflow.split(f"\n  {name}:\n", 1)[1]
+                    job = re.split(r"\n  [\w-]+:\n", job, maxsplit=1)[0]
+                    steps = job.split("\n      - ")[1:]
+                    source = next(i for i, step in enumerate(steps)
+                                  if "id: sources" in step or step.startswith("*sources"))
+                    if name == "qt-part":
+                        self.assertGreater(steps.index("*dependencies"), source)
+                        continue
+                    dependencies = next(i for i, step in enumerate(steps)
+                                        if "$DEPENDENCIES" in step or "cmake ninja" in step)
+                    self.assertGreater(dependencies, source)
+                    self.assertIn("if: steps.sources.outputs.heavy == 'true'", steps[dependencies])
+
     def test_parallel_runner_discovers_classes_once_and_reports_failure(self):
         with tempfile.TemporaryDirectory() as work:
             root = Path(work)
@@ -99,16 +124,22 @@ class CIUpdaterTestOwnership(unittest.TestCase):
         script = ROOT / "scripts/ci/source-changes.sh"
         with tempfile.TemporaryDirectory() as work:
             root = Path(work)
+            # A hook can point Git at the caller's index even after changing cwd.
+            index = root / "caller-index"
+            index.write_bytes(b"sentinel")
+            self.enterContext(patch.dict(os.environ, GIT_INDEX_FILE=str(index)))
+            git_env = {"PATH": os.environ["PATH"], "HOME": work,
+                       "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
 
             def git(*args):
                 return subprocess.check_output(
                     ["git", "-c", "user.name=Test", "-c", "user.email=test@example.org",
-                     "-c", "commit.gpgsign=false", *args], cwd=root, text=True).strip()
+                     "-c", "commit.gpgsign=false", *args], cwd=root, env=git_env, text=True).strip()
 
             def check(expected, event="pull_request"):
                 output = root / "output"
                 output.write_text("")
-                env = dict(os.environ, GITHUB_EVENT_NAME=event, GITHUB_OUTPUT=str(output))
+                env = dict(git_env, GITHUB_EVENT_NAME=event, GITHUB_OUTPUT=str(output))
                 subprocess.run(["bash", script], cwd=root, env=env, check=True)
                 self.assertEqual(output.read_text().strip(), f"heavy={expected}")
 
@@ -126,6 +157,7 @@ class CIUpdaterTestOwnership(unittest.TestCase):
                 git("merge", "--no-ff", "-qm", "merge", branch)
                 check(expected)
                 check("true", "push")
+            self.assertEqual(index.read_bytes(), b"sentinel")
 
     def test_fedora_beta_tag_pipeline_is_version_independent(self):
         # 0.1.2 is built from release/0.1 and 0.2.0 from main. Neither

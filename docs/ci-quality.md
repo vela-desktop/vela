@@ -61,11 +61,12 @@ a fresh container and check its runtime dependencies and files. Each Fedora
 release starts its smoke test as soon as its own RPM is available. Both
 install checks and both RPMs still gate Beta publication.
 
-On main (0.3.0), Build, Static Analysis and Sanitizer Tests check for
-documentation-only PRs within the jobs after checkout. This overlaps runner
-startup and dependency installation. A missing merge parent or a failed diff
-runs all checks. Release tags still require version and changelog validation
-before the Build jobs start.
+On main (0.3.0), Build (including Fedora), Static Analysis and Sanitizer
+Tests start their runners in parallel. Each container installs Git for
+checkout and checks the PR merge diff before installing build dependencies.
+Documentation-only PRs skip those dependencies and the build steps. A missing
+merge parent or a failed diff runs all checks. Release tags still require
+version and changelog validation before the Build jobs start.
 
 ## Static analysis
 
@@ -380,10 +381,12 @@ failure, without generating or publishing a (partial) report.
 The [coverage guide](code-quality-integrations.md#codecov-first-party-cc-coverage-cpu-and-optional-gpus)
 describes GCC line coverage filtered to production C/C++ sources and
 subsystem summaries. The existing GPU test workflows have an optional
-**Collect coverage** dispatch input (off by default). When enabled, their
-instrumented builds collect real AMD/NVIDIA execution hits only if the
-full GPU suite passes with no skips. The report is transferred as a GitHub
-artifact to a separate GitHub-hosted Codecov uploader, never uploaded
+**Collect coverage** dispatch input (off by default). Ordinary GPU runs
+build `vela-gpu-tests`. With coverage enabled, AMD, Intel and NVIDIA build
+`all` to preserve the coverage denominator. For example, without the fuzz
+replay targets gcovr would omit unexecuted lines in `fuzz/`. A report is
+generated only when the full GPU suite passes with no skips. It is transferred
+as a GitHub artifact to a separate GitHub-hosted Codecov uploader, never uploaded
 with extra privileges from a self-hosted runner. Install `gcovr` and GCC
 on the runners before opting in; ordinary manual GPU tests are unchanged.
 Codecov GPU flags are tied to the sampled commit SHA and not carried forward.

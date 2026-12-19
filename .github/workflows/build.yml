@@ -140,14 +140,18 @@ jobs:
     runs-on: ubuntu-latest
     container: archlinux@sha256:522dd24e4a16f41afe71c7561febe519f7575404c291565e9f0be823d1794ca4
     steps:
-      - name: Dependencies
-        run: pacman -Syu --noconfirm --needed $DEPENDENCIES openssh xorg-server-xvfb xorg-xauth ttf-dejavu
-
+      - &arch-git
+        name: Install Git for checkout and path filtering
+        run: pacman -Syu --noconfirm --needed git
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 3
       - *sources
+      - name: Dependencies
+        if: steps.sources.outputs.heavy == 'true'
+        run: pacman -S --noconfirm --needed $DEPENDENCIES openssh xorg-server-xvfb xorg-xauth ttf-dejavu
+
       - name: ccache cache
         if: steps.sources.outputs.heavy == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -227,9 +231,16 @@ jobs:
       CCACHE_DIR: ${{ github.workspace }}/.ccache-package
       CCACHE_MAXSIZE: 350M
     steps:
+      - *arch-git
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # the package version counts commits
+      - *sources
       - name: Dependencies
+        if: steps.sources.outputs.heavy == 'true'
         run: |
-          pacman -Syu --noconfirm --needed $DEPENDENCIES
+          pacman -S --noconfirm --needed $DEPENDENCIES
           # makepkg runs unprivileged without --syncdeps: install only the
           # additional *runtime* desktop packages needed by the PKGBUILD.
           # cosign is a hard dependency of PKGBUILD.beta (tag builds only).
@@ -237,11 +248,6 @@ jobs:
             konsole breeze-icons xdg-desktop-portal xdg-desktop-portal-gtk \
             xdg-desktop-portal-wlr xdg-utils xdg-terminal-exec cosign
 
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0 # the package version counts commits
-      - *sources
       - name: Restore Arch package compiler cache
         if: steps.sources.outputs.heavy == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -433,7 +439,15 @@ jobs:
       attestations: write
       artifact-metadata: write
     steps: &rpm-build
+      - name: Install Git for checkout and path filtering
+        run: dnf install -y git-core
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - *sources
       - name: Install RPM packaging dependencies
+        if: steps.sources.outputs.heavy == 'true'
         run: >-
           dnf install -y
           git rpm-build dnf5-plugins ccache cmake ninja-build gcc gcc-c++ pkgconf-pkg-config
@@ -445,11 +459,7 @@ jobs:
           qt6-qtbase-devel qt6-qtbase-private-devel qt6-qtdeclarative-devel
           qt6-qtsvg-devel qt6-qtwayland-devel qt6-qttools-devel
           layer-shell-qt-devel python3 pipewire-devel wireplumber-devel systemd-devel
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0
-      - *sources
+
       - name: Restore Fedora RPM compiler cache
         if: steps.sources.outputs.heavy == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

@@ -124,7 +124,8 @@ cmake --build build-desktop
 ```
 
 For the CPU test suite, use `cmake --build build --target vela-cpu-tests`
-with test tools enabled. Run `ctest --test-dir build -LE 'gpu|rhi'`.
+with test tools enabled. Run `ctest --test-dir build -LE 'gpu|rhi' --output-on-failure`.
+Use the default build for RHI or for an unfiltered [CTest run](testing.md).
 For smaller Debug builds with GCC and binutils supporting Zstandard, add
 `-DCMAKE_BUILD_TYPE=Debug "-DCMAKE_C_FLAGS_DEBUG=-g -gz=zstd"
 "-DCMAKE_CXX_FLAGS_DEBUG=-g -gz=zstd"` at configure time. These options

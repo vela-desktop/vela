@@ -53,7 +53,17 @@ jobs:
       CCACHE_DIR: ${{ github.workspace }}/.ccache-fedora
       CCACHE_MAXSIZE: 350M
     steps:
+      - name: Install Git for checkout and path filtering
+        run: dnf install -y git-core
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 3
+      - id: sources
+        shell: bash
+        run: bash scripts/ci/source-changes.sh
       - name: Install dependencies
+        if: steps.sources.outputs.heavy == 'true'
         run: >-
           dnf install -y
           git cmake ninja-build ccache gcc gcc-c++ pkgconf-pkg-config
@@ -68,13 +78,6 @@ jobs:
           gtest-devel python3 dbus-daemon shared-mime-info
           pipewire-devel wireplumber-devel pipewire pipewire-utils wireplumber systemd-devel
 
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 3
-      - id: sources
-        shell: bash
-        run: bash scripts/ci/source-changes.sh
       - name: Restore Fedora compiler cache
         if: steps.sources.outputs.heavy == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0

@@ -45,17 +45,9 @@ jobs:
           - part: cppcheck
             args: --only tools
     steps:
-      - &dependencies
-        name: Dependencies
-        run: >-
-          pacman -Syu --noconfirm --needed
-          base-devel git cmake ninja ccache python clang clang-tools-extra clazy cppcheck
-          shaderc vulkan-headers vulkan-icd-loader gtest openssh
-          wayland wayland-protocols wlroots0.20 libxkbcommon pixman libinput libdrm mesa
-          freetype2 harfbuzz fontconfig librsvg cairo zlib pam polkit
-          qt6-base qt6-declarative qt6-svg qt6-wayland qt6-tools qt6-multimedia layer-shell-qt
-          libevdev libkscreen hicolor-icon-theme pipewire wireplumber systemd-libs
-
+      - &git
+        name: Install Git for checkout and path filtering
+        run: pacman -Syu --noconfirm --needed git
       - &checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -65,6 +57,17 @@ jobs:
         id: sources
         shell: bash
         run: bash scripts/ci/source-changes.sh
+      - &dependencies
+        name: Dependencies
+        if: steps.sources.outputs.heavy == 'true'
+        run: >-
+          pacman -S --noconfirm --needed
+          base-devel git cmake ninja ccache python clang clang-tools-extra clazy cppcheck
+          shaderc vulkan-headers vulkan-icd-loader gtest openssh
+          wayland wayland-protocols wlroots0.20 libxkbcommon pixman libinput libdrm mesa
+          freetype2 harfbuzz fontconfig librsvg cairo zlib pam polkit
+          qt6-base qt6-declarative qt6-svg qt6-wayland qt6-tools qt6-multimedia layer-shell-qt
+          libevdev libkscreen hicolor-icon-theme pipewire wireplumber systemd-libs
 
       # ci-lanes.py lists the tracked sources with git; the checkout belongs
       # to another user than the container's root.
@@ -156,9 +159,10 @@ jobs:
           - part: qmllint
             args: --only qmllint
     steps:
-      - *dependencies
+      - *git
       - *checkout
       - *sources
+      - *dependencies
       - *trust
       - name: Reuse the full Clang cache without saving a partial build
         if: steps.sources.outputs.heavy == 'true'

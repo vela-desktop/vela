@@ -66,9 +66,11 @@ if(VELA_BUILD_TOOLS)
         -s ${PROJECT_SOURCE_DIR}/benchmarks/tests -v)
     set_tests_properties(benchmark-core PROPERTIES
         ENVIRONMENT "PYTHONPATH=${PROJECT_SOURCE_DIR}/benchmarks" TIMEOUT 30)
-    add_test(NAME packaging-update COMMAND ${Python3_EXECUTABLE} -m unittest discover
-        -s ${PROJECT_SOURCE_DIR}/packaging/tests -v)
-    set_tests_properties(packaging-update PROPERTIES TIMEOUT 120 LABELS distro-packaging)
+    # Use the same class-level parallelism as Build. On hosted runners the
+    # suite took 153 seconds even before contention with sanitizer tests.
+    add_test(NAME packaging-update COMMAND ${Python3_EXECUTABLE}
+        "${PROJECT_SOURCE_DIR}/scripts/ci/packaging-tests.py")
+    set_tests_properties(packaging-update PROPERTIES TIMEOUT 600 PROCESSORS 4 LABELS distro-packaging)
     add_test(NAME script-tests COMMAND ${Python3_EXECUTABLE} -m unittest discover
         -s ${PROJECT_SOURCE_DIR}/scripts/tests -v)
     # The script suite runs Git and release-signing subprocesses under parallel CI load.
