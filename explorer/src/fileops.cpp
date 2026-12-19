@@ -116,27 +116,32 @@ bool removeAny(const QString& path)
 // Only copy-based moves need a removal list. Record parents before children
 // so that cleanup can remove them in reverse order without a recursive delete.
 struct CopiedSource {
+    struct Links {
+        timespec changed {};
+        nlink_t count = 0;
+    };
+
     QByteArray path;
     dev_t device = 0;
     ino_t inode = 0;
     timespec modified {};
-    timespec changed {};
+    Links links;
     off_t size = 0;
     bool directory = false;
 
-    bool matches(bool removing) const
+    bool matches(bool removing, const Links& expected) const
     {
         struct stat st { };
         if (::lstat(path.constData(), &st) != 0 || st.st_dev != device || st.st_ino != inode) {
             return false;
         }
-        // Removing children changes the directory's timestamps. Unlinking
-        // another hard link also changes ctime without changing file data.
+        // Removing children changes the directory's timestamps and link count.
         if (removing && directory) {
             return true;
         }
         return st.st_size == size && st.st_mtim.tv_sec == modified.tv_sec && st.st_mtim.tv_nsec == modified.tv_nsec
-            && (removing || (st.st_ctim.tv_sec == changed.tv_sec && st.st_ctim.tv_nsec == changed.tv_nsec));
+            && st.st_nlink == expected.count && st.st_ctim.tv_sec == expected.changed.tv_sec
+            && st.st_ctim.tv_nsec == expected.changed.tv_nsec;
     }
 };
 
@@ -144,14 +149,38 @@ bool removeCopiedSources(const QList<CopiedSource>& entries)
 {
     // Detect edits during the copy or sync before removing anything.
     for (const auto& entry : entries) {
-        if (!entry.matches(false)) {
+        if (!entry.matches(false, entry.links)) {
             return false;
         }
     }
+    QHash<QPair<dev_t, ino_t>, CopiedSource::Links> unlinked;
     for (auto it = entries.crbegin(); it != entries.crend(); ++it) {
-        // rmdir also protects new children arriving after the check above.
-        if (!it->matches(true) || ::unlinkat(AT_FDCWD, it->path.constData(), it->directory ? AT_REMOVEDIR : 0) != 0) {
+        const auto key = qMakePair(it->device, it->inode);
+        const auto expected = unlinked.value(key, it->links);
+        // For hard links, observe the ctime caused by our own unlink through
+        // the original inode. Other entries still need their original ctime.
+        const bool shared = !it->directory && expected.count > 1;
+        const int fd = shared ? ::open(it->path.constData(), O_PATH | O_NOFOLLOW | O_CLOEXEC) : -1;
+        if (shared && fd < 0) {
             return false;
+        }
+        const auto closeLink = qScopeGuard([fd] {
+            if (fd >= 0) {
+                ::close(fd);
+            }
+        });
+        // rmdir also protects new children arriving after the check above.
+        if (!it->matches(true, expected)
+            || ::unlinkat(AT_FDCWD, it->path.constData(), it->directory ? AT_REMOVEDIR : 0) != 0) {
+            return false;
+        }
+        if (shared) {
+            struct stat st { };
+            if (::fstat(fd, &st) != 0 || st.st_dev != it->device || st.st_ino != it->inode
+                || st.st_nlink != expected.count - 1) {
+                return false;
+            }
+            unlinked.insert(key, { st.st_ctim, st.st_nlink });
         }
     }
     return true;
@@ -439,6 +468,7 @@ FileOps::FileOps(AppModel* apps, QObject* parent)
     , m_previewGeneration(std::make_shared<std::atomic<quint64>>(0))
 {
     m_transferPool.setMaxThreadCount(4);
+    m_conflictPool.setMaxThreadCount(1);
     // Recycle Bin, Restore and Undo are renames: one at a time, in the order
     // asked, and never queued behind long copies.
     m_metadataPool.setMaxThreadCount(1);
@@ -469,6 +499,7 @@ FileOps::~FileOps()
     m_metadataPool.clear();
     m_restorePool.clear();
     m_transferPool.clear();
+    m_conflictPool.clear();
 }
 
 std::shared_ptr<FileOps::Job> FileOps::createJob(
@@ -618,6 +649,26 @@ void FileOps::dismissJob(int id)
     }
 }
 
+std::optional<FileOps::Conflict> FileOps::Conflict::read(const QString& path)
+{
+    struct stat st { };
+    if (::lstat(QFile::encodeName(path).constData(), &st) != 0) {
+        return std::nullopt;
+    }
+    return Conflict { { st.st_dev, st.st_ino }, st.st_ctim.tv_sec, st.st_ctim.tv_nsec, st.st_size };
+}
+
+bool FileOps::Conflict::matches(const QString& path, bool merging) const
+{
+    const auto current = read(path);
+    // Directory timestamps can change as children arrive. Each child has
+    // its own approval, and a merge must still use the scanned directory.
+    return current && current->identity == identity
+        && (merging
+            || (current->changedSeconds == changedSeconds && current->changedNanos == changedNanos
+                && current->size == size));
+}
+
 // Before copying or moving: is there already something with the same name?
 void FileOps::requestTransfer(const Transfer& transfer)
 {
@@ -652,8 +703,8 @@ void FileOps::promptNextConflict()
                 continue;
             }
             const QString dest = QDir(next.directory).filePath(info.fileName());
-            if (entryExists(dest) && !next.conflicts.contains(dest)) {
-                next.conflicts.insert(dest);
+            if (const auto entry = Conflict::read(dest); entry && !next.conflicts.contains(dest)) {
+                next.conflicts.insert(dest, *entry);
                 const QFileInfo target(dest);
                 if (!info.isSymLink() && info.isDir() && !target.isSymLink() && target.isDir()) {
                     merges.append({ source, dest });
@@ -676,17 +727,18 @@ void FileOps::promptNextConflict()
         // Inspect only overlapping directories, off the UI thread. A file
         // appearing while the prompt is open must not become replaceable.
         QPointer<FileOps> self(this);
-        m_transferPool.start([self, merges, conflicts, first, names = std::exchange(next.conflicts, {})]() mutable {
+        m_conflictPool.start([self, merges, conflicts, first, names = std::exchange(next.conflicts, {})]() mutable {
             while (!merges.isEmpty()) {
                 const auto [source, dest] = merges.takeLast();
                 QDirIterator entries(source, QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot);
                 while (entries.hasNext()) {
                     entries.next();
                     const QString path = QDir(dest).filePath(entries.fileName());
-                    if (!entryExists(path)) {
+                    const auto entry = Conflict::read(path);
+                    if (!entry) {
                         continue;
                     }
-                    names.insert(path);
+                    names.insert(path, *entry);
                     const QFileInfo target(path);
                     if (!entries.fileInfo().isSymLink() && entries.fileInfo().isDir() && !target.isSymLink()
                         && target.isDir()) {
@@ -811,7 +863,17 @@ void FileOps::startTransfer(const Transfer& transfer, const QString& policy)
         QString firstArrived;
 
         QList<CopiedSource> copiedSources;
-        QSet<QString> replacements = transfer.conflicts;
+        // Different spellings can refer to one entry on a case-insensitive
+        // volume. Only one source can consume that replacement.
+        QSet<QPair<quint64, quint64>> claimed;
+        const auto claim = [&](const QString& path) -> const Conflict* {
+            const auto entry = transfer.conflicts.constFind(path);
+            if (entry == transfer.conflicts.cend() || claimed.contains(entry->identity)) {
+                return nullptr;
+            }
+            claimed.insert(entry->identity);
+            return &entry.value();
+        };
         // Open before the first write so syncfs observes writeback errors
         // throughout the transfer. Rename-only moves need no extra descriptor.
         int syncFd = -1;
@@ -830,6 +892,12 @@ void FileOps::startTransfer(const Transfer& transfer, const QString& policy)
             }
             return false;
         };
+        const auto onSyncDevice = [&](const QString& path) {
+            struct stat filesystem { };
+            struct stat item { };
+            return ::fstat(syncFd, &filesystem) == 0 && ::lstat(QFile::encodeName(path).constData(), &item) == 0
+                && filesystem.st_dev == item.st_dev;
+        };
         bool pendingCopies = false;
 
         // Copies `from` to `to` without ever leaving `to` half-written. A file
@@ -838,9 +906,10 @@ void FileOps::startTransfer(const Transfer& transfer, const QString& policy)
         // name existed, it stays intact until that moment. Errors, a full disk
         // and cancelling remove the temporary. Folders are created (or, if
         // they exist, merged) and copied file by file.
-        std::function<bool(const QString&, const QString&, bool)> copyOne = [&](const QString& from, const QString& to,
-                                                                                bool replace) {
+        using CopyOne = std::function<bool(const QString&, const QString&, const Conflict*, bool)>;
+        CopyOne copyOne = [&](const QString& from, const QString& to, const Conflict* approval, bool staged) {
             const QFileInfo info(from);
+            const bool replace = staged || approval;
             if (job->cancelled) {
                 return false;
             }
@@ -851,8 +920,8 @@ void FileOps::startTransfer(const Transfer& transfer, const QString& policy)
                     error = QCoreApplication::translate("Files", "Couldn't read %1").arg(from);
                     return false;
                 }
-                copiedSources.append(CopiedSource {
-                    path, st.st_dev, st.st_ino, st.st_mtim, st.st_ctim, st.st_size, S_ISDIR(st.st_mode) });
+                copiedSources.append(CopiedSource { path, st.st_dev, st.st_ino, st.st_mtim, { st.st_ctim, st.st_nlink },
+                    st.st_size, S_ISDIR(st.st_mode) });
             }
             if (info.isSymLink()) {
                 const QString temporary = makeTemporary(to, false);
@@ -860,7 +929,7 @@ void FileOps::startTransfer(const Transfer& transfer, const QString& policy)
                 // The target as written: a relative link stays relative and
                 // points to the file next to it, in the copy.
                 if (temporary.isEmpty() || !QFile::link(info.readSymLink(), temporary)
-                    || !publish(temporary, to, replace)) {
+                    || (approval && !approval->matches(to)) || !publish(temporary, to, replace)) {
                     QFile::remove(temporary);
                     error = QCoreApplication::translate("Files", "Couldn't create the link %1").arg(to);
                     return false;
@@ -872,7 +941,8 @@ void FileOps::startTransfer(const Transfer& transfer, const QString& policy)
                 const QFileInfo target(to);
                 // A nested mount would put writes outside the filesystem
                 // covered by syncDestination(). Never remove sources on that basis.
-                if (replace ? (target.isSymLink() || !target.isDir() || !sameDevice(to, transfer.directory))
+                if (replace ? (target.isSymLink() || !target.isDir() || !onSyncDevice(to)
+                                  || (approval && !approval->matches(to, true)))
                             : !QDir().mkdir(to)) {
                     error = QCoreApplication::translate("Files", "Couldn't create the folder %1").arg(to);
                     return false;
@@ -881,8 +951,7 @@ void FileOps::startTransfer(const Transfer& transfer, const QString& policy)
                     QDir::AllEntries | QDir::Hidden | QDir::System | QDir::NoDotAndDotDot);
                 for (const QFileInfo& child : children) {
                     const QString dest = QDir(to).filePath(child.fileName());
-                    if (!copyOne(child.absoluteFilePath(), dest,
-                            replace && replacements.remove(dest) && entryExists(dest))) {
+                    if (!copyOne(child.absoluteFilePath(), dest, approval ? claim(dest) : nullptr, false)) {
                         return false;
                     }
                 }
@@ -945,7 +1014,7 @@ void FileOps::startTransfer(const Transfer& transfer, const QString& policy)
                 return fail(QCoreApplication::translate("Files", "Out of space or error writing %1").arg(info.fileName()));
             }
             out.close();
-            if (!publish(temporary, to, replace)) {
+            if ((approval && !approval->matches(to)) || !publish(temporary, to, replace)) {
                 QFile::remove(temporary);
                 error = QCoreApplication::translate("Files", "Couldn't write %1").arg(to);
                 return false;
@@ -979,28 +1048,31 @@ void FileOps::startTransfer(const Transfer& transfer, const QString& policy)
             }
             QString name =
                 transfer.targetName.isEmpty() || transfer.sources.size() != 1 ? info.fileName() : transfer.targetName;
-            bool replacing = false;
-            const bool approved = replacements.remove(target.filePath(name));
+            const Conflict* approval = nullptr;
             if (sameDir) {
                 name = uniqueNameIn(transfer.directory, copyName(info));
             } else if (entryExists(target.filePath(name))) {
                 if (policy == QLatin1String("skip")) {
                     continue;
                 }
-                if (policy != QLatin1String("replace") || !approved) {
+                if (policy == QLatin1String("replace")) {
+                    approval = claim(target.filePath(name));
+                }
+                if (!approval) {
                     name = uniqueNameIn(transfer.directory, name);
-                } else {
-                    // Replace: the old one stays until the new one is ready
-                    // (two folders are merged instead).
-                    replacing = true;
                 }
             }
+            const bool replacing = approval != nullptr;
             const QString destination = target.filePath(name);
             const QFileInfo existing(destination);
             const bool existingIsDir = existing.isDir() && !existing.isSymLink();
             const bool existingPresent = entryExists(destination);
             const bool merging = replacing && sourceIsDir && existingIsDir;
             post(done, total, info.fileName(), false, QString());
+            if (approval && !approval->matches(destination, merging)) {
+                error = QCoreApplication::translate("Files", "Couldn't write %1").arg(destination);
+                break;
+            }
 
             // Move on the same disk: a rename, which replaces an existing file
             // or symlink atomically (folders and different types go through the
@@ -1039,7 +1111,7 @@ void FileOps::startTransfer(const Transfer& transfer, const QString& policy)
             if (merging || (!sourceIsDir && (!replacing || sameKind))) {
                 // Merging folders, or a file (also replacing another file):
                 // atomic file by file.
-                copied = copyOne(source, destination, replacing);
+                copied = copyOne(source, destination, approval, false);
             } else {
                 // A new folder, or one type replacing another: prepare the
                 // entire copy next to the destination before publishing it.
@@ -1047,21 +1119,24 @@ void FileOps::startTransfer(const Transfer& transfer, const QString& policy)
                 if (temporary.isEmpty()) {
                     error = QCoreApplication::translate("Files", "Couldn't write to %1").arg(transfer.directory);
                 } else {
-                    copied = copyOne(source, temporary, true);
+                    copied = copyOne(source, temporary, nullptr, true);
                     if (copied && replacing) {
                         // Write the staged tree before exchanging the names.
                         copied = syncDestination();
                     }
                     copied = copied && !job->cancelled;
                     if (copied) {
-                        if (replacing) {
-                            copied = exchangeWith(temporary, destination);
+                        if (approval) {
+                            copied = approval->matches(destination) && exchangeWith(temporary, destination);
                             if (copied) {
+                                if (firstArrived.isEmpty()) {
+                                    firstArrived = destination;
+                                }
                                 // `temporary` now holds the old destination.
                                 // Persist the exchange before removing it. A
                                 // process killed here leaves both items intact.
                                 synced = syncDestination();
-                                if (!synced || !removeAny(temporary)) {
+                                if (!synced || !onSyncDevice(destination) || !removeAny(temporary)) {
                                     if (!error.isEmpty()) {
                                         error += u'\n';
                                     }
@@ -1094,7 +1169,7 @@ void FileOps::startTransfer(const Transfer& transfer, const QString& policy)
                 if ((!synced && !syncDestination()) || job->cancelled) {
                     break;
                 }
-                if (!removeCopiedSources(copiedSources)) {
+                if (!onSyncDevice(destination) || !removeCopiedSources(copiedSources)) {
                     error = QCoreApplication::translate("Files", "Copied %1, but couldn't remove the source %2")
                                 .arg(destination, source);
                 } else if (!merging) {
@@ -1131,8 +1206,6 @@ void FileOps::startTransfer(const Transfer& transfer, const QString& policy)
         // publishes completion. Retained result cards must not block eject.
         job->deviceLocks.reset();
         const QString result = error.isEmpty() && cancelled ? QCoreApplication::translate("Files", "Canceled") : error;
-        // Preserve progress on cancellation/failure; never claim 100%.
-        post(error.isEmpty() && !cancelled ? total : done, total, QString(), true, result);
         QMetaObject::invokeMethod(
             qApp,
             [self, step, firstArrived, fromDesktop = transfer.fromDesktop, recordUndo = transfer.recordUndo,
@@ -1171,6 +1244,9 @@ void FileOps::startTransfer(const Transfer& transfer, const QString& policy)
                 }
             },
             Qt::QueuedConnection);
+        // Queue completion after the Undo decision and arrival notification.
+        // Preserve progress on cancellation/failure, never claim 100%.
+        post(error.isEmpty() && !cancelled ? total : done, total, QString(), true, result);
     });
 }
 

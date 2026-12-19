@@ -4,6 +4,7 @@
 #pragma once
 
 #include <QAbstractItemModel>
+#include <QHash>
 #include <QObject>
 #include <QSet>
 #include <QStringList>
@@ -154,6 +155,15 @@ private:
         QStringList originals; // and where they came from
     };
     struct Job;
+    struct Conflict {
+        QPair<quint64, quint64> identity; // Device and inode, without following a symlink.
+        qint64 changedSeconds = 0;
+        long changedNanos = 0;
+        qint64 size = 0;
+
+        static std::optional<Conflict> read(const QString& path);
+        bool matches(const QString& path, bool merging = false) const;
+    };
     struct Transfer {
         QStringList sources;
         QString directory;
@@ -165,7 +175,7 @@ private:
         // With a single source: its name at the destination (Restore and
         // Undo bring an item back under its original name).
         QString targetName;
-        QSet<QString> conflicts; // Only the names covered by the user's Replace choice.
+        QHash<QString, Conflict> conflicts;
     };
 
     void publishJob(int id, bool snapshot = false) const;
@@ -195,6 +205,7 @@ private:
     bool m_awaitingConflict = false;
     std::function<bool(const QStringList&, const QString&)> m_ejectGuard;
     QThreadPool m_transferPool;
+    QThreadPool m_conflictPool;
     QThreadPool m_metadataPool;
     QList<std::shared_ptr<UndoStep>> m_pendingTrash;
     int m_pendingCommands = 0;

@@ -10,11 +10,12 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
-- Files keeps newly added files in the source folder during a move and
-  stops before deleting the originals if the destination reports a write
-  error. A copy or move to a free name no longer overwrites a file another
-  program creates there while the transfer is running. Files no longer
-  offers to undo a merged move by moving the entire destination folder.
+- When a move requires copying, Files leaves newly added files behind
+  if the copy did not include them. It keeps the originals if the
+  destination reports a write error. Files checks that an item approved
+  for replacement still matches and protects names that another program
+  claims during the transfer. Files no longer offers to undo a merged
+  move by moving the entire destination folder.
 
 - Icons in the system tray and across Vela stay sharp at 100% and fractional
   scales. Open Wayland windows now redraw at the new scale when you change
