@@ -46,7 +46,6 @@ if(TARGET vela-audio)
             TIMEOUT 180)
     endforeach()
     # The shell's sound keys, on the library.
-    target_sources(vela-audio-keys-test PRIVATE ${PROJECT_SOURCE_DIR}/shell/src/soundkeys.cpp
-        ${PROJECT_SOURCE_DIR}/shell/src/soundkeys.h)
+    target_link_libraries(vela-audio-keys-test PRIVATE vela-sound-keys)
     target_include_directories(vela-audio-keys-test PRIVATE ${PROJECT_SOURCE_DIR}/shell/src)
 endif()

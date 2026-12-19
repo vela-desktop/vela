@@ -132,3 +132,5 @@ void BatteryNotices::show(const BatteryReading& reading, BatteryAlerts::Level le
     const uint id = m_notifications->Notify(app, 0, icon, title, body, {}, hints, critical && reading.system ? 0 : -1);
     m_shown.insert(reading.id, id);
 }
+
+#include "moc_batterynotices.cpp"

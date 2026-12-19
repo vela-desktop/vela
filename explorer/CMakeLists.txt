@@ -33,22 +33,8 @@ add_library(vela-files-core OBJECT
     src/places.cpp
     src/places.h
     ${PROJECT_SOURCE_DIR}/common/filetransferrequest.h # its notification's title is translated here
-    ${SHELL_SRC}/appmodel.cpp
-    ${SHELL_SRC}/appmodel.h
-    ${SHELL_SRC}/appsearch.cpp
-    ${SHELL_SRC}/appsearch.h
-    ${SHELL_SRC}/appusage.cpp
-    ${SHELL_SRC}/appusage.h
-    ${SHELL_SRC}/knownapps.cpp
-    ${SHELL_SRC}/knownapps.h
-    ${SHELL_SRC}/filethumbnails.cpp
-    ${SHELL_SRC}/filethumbnails.h
     ${SHELL_SRC}/iconprovider.h
-    ${SHELL_SRC}/links.h
-    ${SHELL_SRC}/servicemenus.cpp
-    ${SHELL_SRC}/servicemenus.h
-    ${SHELL_SRC}/systemactions.cpp
-    ${SHELL_SRC}/systemactions.h)
+    ${SHELL_SRC}/links.h)
 target_include_directories(vela-files-core PUBLIC src ${SHELL_SRC})
 target_compile_options(vela-files-core PRIVATE -Wall -Wextra)
 if(FILES_HAVE_PDF)
@@ -58,6 +44,7 @@ if(FILES_HAVE_MEDIA)
     target_compile_definitions(vela-files-core PUBLIC VELA_FILES_MEDIA)
 endif()
 target_link_libraries(vela-files-core PUBLIC
+    vela-apps vela-system-actions vela-service-menus vela-thumbnails
     vela-process
     Qt6::DBus
     Qt6::Gui
@@ -169,6 +156,7 @@ install(FILES vela-files.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applicatio
 #   cmake --build build --target update_translations
 find_package(Qt6 6.7 REQUIRED COMPONENTS LinguistTools)
 qt_add_translations(TARGETS vela-files SOURCE_TARGETS vela-files vela-files-core vela-controls
+    vela-apps vela-system-actions vela-service-menus vela-thumbnails
     TS_FILES i18n/vela-files_it.ts i18n/vela-files_pt.ts
     RESOURCE_PREFIX /i18n
     LUPDATE_TARGET vela-files_lupdate

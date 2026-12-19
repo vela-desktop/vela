@@ -609,9 +609,13 @@ void DesktopModel::openOnScreen(const QStringList& paths, const QString& screen)
                     continue;
                 }
                 const QString app = defaultAppFor(QMimeDatabase().mimeTypeForFile(info).name());
-                if (app.isEmpty() || !m_apps->launchWithFile(app, QUrl::fromLocalFile(path).toString()))
-                    if (screen.isEmpty()) emit chooseAppRequested(path);
-                    else emit chooseAppOnScreenRequested(path, screen);
+                if (app.isEmpty() || !m_apps->launchWithFile(app, QUrl::fromLocalFile(path).toString())) {
+                    if (screen.isEmpty()) {
+                        emit chooseAppRequested(path);
+                    } else {
+                        emit chooseAppOnScreenRequested(path, screen);
+                    }
+                }
             } else {
                 qWarning("vela-shell: no handler for %s", qPrintable(path));
             }
@@ -1021,3 +1025,5 @@ void DesktopModel::drop(const QStringList& urls, const QString& target, qreal x,
         }
     }
 }
+
+#include "moc_desktopmodel.cpp"

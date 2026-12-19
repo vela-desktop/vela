@@ -358,3 +358,5 @@ QVariantMap KeyboardLayouts::source() const
     }
     return sourceFrom(qEnvironmentVariable("XKB_DEFAULT_LAYOUT"), qEnvironmentVariable("XKB_DEFAULT_VARIANT"), localed);
 }
+
+#include "moc_keyboardlayouts.cpp"

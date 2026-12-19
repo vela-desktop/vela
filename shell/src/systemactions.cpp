@@ -497,3 +497,5 @@ void SystemActions::uninstall(const QString& desktopFile) const
         spawn(QStringLiteral("plasma-discover --application ") + quote(QStringLiteral("appstream://") + id));
     }
 }
+
+#include "moc_systemactions.cpp"

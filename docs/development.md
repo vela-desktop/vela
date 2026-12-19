@@ -110,6 +110,26 @@ cmake --build build
 
 Without an explicit build type, Vela defaults to `RelWithDebInfo`.
 
+To build just the desktop, including the session helpers, from the same
+development tree, run `cmake --build build --target vela-desktop`. A later
+`cmake --build build` adds the tools and tests and reuses the desktop objects.
+For a fresh build where you will never need the tests, you can also omit
+test dependencies at configuration time:
+
+```sh
+cmake -B build-desktop -G Ninja -DVELA_BUILD_TOOLS=OFF
+cmake --build build-desktop
+```
+
+For the CPU test suite, use `cmake --build build --target vela-cpu-tests`
+with test tools enabled. Run `ctest --test-dir build -LE 'gpu|rhi' --output-on-failure`.
+Use the default build for RHI or for an unfiltered [CTest run](testing.md).
+For smaller Debug builds with GCC and binutils supporting Zstandard, add
+`-DCMAKE_BUILD_TYPE=Debug "-DCMAKE_C_FLAGS_DEBUG=-g -gz=zstd"
+"-DCMAKE_CXX_FLAGS_DEBUG=-g -gz=zstd"` at configure time. These options
+replace the Debug flags, so preserve any other flags you need.
+See [CI lanes](ci-lanes.md) for measurements.
+
 Useful CMake options:
 
 The table lists CMake variable names, without the command-line `-D` prefix.
@@ -120,6 +140,7 @@ To set an option when configuring a build, use `-DNAME=VALUE` (for example,
 |---|---:|---|
 | `VELA_BUILD_COMPOSITOR` | `ON` | Build the Wayland compositor and session integration. |
 | `VELA_BUILD_SHELL` | `ON` | Build the Qt Quick shell, Settings, Files and lock screen. |
+| `VELA_BUILD_TREE_PATHS` | `ON` | Allow the Bluetooth and update daemons to use sibling binaries and the source updater when run from the build tree. Arch packages disable this and map compiler paths to `/usr/src/debug` to keep temporary directories out of executables. |
 | `VELA_BUILD_TOOLS` | `ON` | Build development tools and enable the CTest suites. |
 | `VELA_BUILD_REPORT` | `ON` | Install the standalone diagnostic reporter; requires Python 3.13 or newer. |
 | `VELA_REPORT_GUI` | Same as `VELA_BUILD_SHELL` | Build the ordinary Qt Widgets reporting window, also usable in other desktops. |
@@ -132,6 +153,26 @@ For example:
 cmake -B build -G Ninja -DVELA_BUILD_TOOLS=ON
 cmake --build build
 ```
+
+### Keeping builds incremental
+
+Link the shell model libraries from applications and their
+tests. Listing the same source and QObject header in each executable repeats
+both compilation and moc work. Include the library in each relevant
+`qt_add_translations(SOURCE_TARGETS ...)` list too. Keep separate builds for
+different instrumentation, such as the libFuzzer targets.
+
+For a model with a single QObject header, use `vela_add_model` and include
+the corresponding `moc_name.cpp` at the end of `name.cpp`. CMake's AUTOMOC
+still generates the file. The compiler then parses the Qt headers once for
+the implementation and meta-object together. Keep the fixture's definitions
+and Qt Test dependency on the test executable.
+
+CMake groups up to eight generated QML bytecode files per compilation within
+each module. This saves repeated parsing of Qt headers while keeping hand-written
+sources individually visible to the analysers. Changing a QML file rebuilds
+its group. Configure with `-DCMAKE_UNITY_BUILD=OFF` to compare individual
+compilations or diagnose a Qt generator change.
 
 ## Run Vela nested
 
