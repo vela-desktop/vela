@@ -1,14 +1,45 @@
-# Vela distribution metrics archive
+# Vela distribution metrics
 
-Public aggregate GitHub statistics; no Vela runtime telemetry.
+Updated 2026-12-19T09:11:41+00:00 · 162 stars · 11 forks · 0 watchers
 
-- data/summary.json: dashboard-friendly trends and release breakdown.
-- data/latest.json: latest collection status and counts.
-- data/traffic-daily.json: persistent per-day clone/view history.
-- data/referrers.json and data/popular-paths.json: latest rolling top-ten lists.
-- data/discovery-snapshots/: archived overlapping rolling-window rankings.
-- data/release-snapshots/: daily Release asset counters.
-- data/release-asset-history.json: observed maxima, including removed assets.
+## Package downloads
 
-Gaps are unknown, not zero. Daily unique counts cannot be added together.
-Observed maxima are not exact all-time downloads.
+| Release | Arch | Fedora | Ubuntu | Total | 24h | 7d | 14d | 30d |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| v0.2.0 | 67 | 27 | 18 | 112 | — | 62 (181.1h) | 83 (357.75h) | — |
+| v0.1.2 | 41 | 18 | 16 | 75 | 17 (37.89h) | 44 (183.87h) | 71 (359.2h) | 75 (731.98h) |
+| v0.1.1 | 44 | 12 | 18 | 74 | 15 (40.26h) | 40 (184.28h) | 67 (353.06h) | 74 (729.6h) |
+| v0.1.0 | 20 | 3 | 6 | 29 | 19 (39.91h) | 25 (183.19h) | 29 (351.7h) | — |
+
+Numbered releases only. Each milestone shows the first archived count within 24 hours
+of reaching that age, with actual hours since publication. A dash means no sample.
+Counts exclude checksums and include repeat downloads and automation.
+
+## Activity
+
+| Metric | Last 30 full UTC days | Previous 30 |
+| --- | ---: | ---: |
+| Page views | 1607 | 2856 |
+| Median daily visitors | 14.5 | 15.5 |
+| Clones | 27300 | 35957 |
+| External issues opened | 15 | 6 |
+| External issues closed | 14 | 5 |
+| Median hours to close an issue | 31.86 | 65.63 |
+| External PRs opened | 0 | 0 |
+| External PRs merged | 0 | 0 |
+| New authors | 5 | 5 |
+| Returning authors | 1 | 0 |
+
+Authors opened issues or PRs. Counts exclude BrandoDev and bot accounts.
+GitHub recorded 1436 workflow runs in the last seven full UTC days.
+Clones can include CI. No Vela runtime telemetry is collected.
+
+## Archive
+
+- [Summary](data/summary.json) and [collection status](data/latest.json)
+- [Repository and workflow history](data/activity-daily.json)
+- [Daily traffic](data/traffic-daily.json)
+- [Referrers](data/referrers.json), [popular paths](data/popular-paths.json) and [overlapping 14-day rankings](data/discovery-snapshots/)
+- [Release snapshots](data/release-snapshots/) and [observed maxima](data/release-asset-history.json)
+
+Gaps are unknown. Daily uniques cannot be added to estimate distinct people.
