@@ -102,9 +102,167 @@ destination stays in place; there is no delete-then-rename fallback. After a
 successful exchange, the old item is removed from the hidden staging path. If
 that removal fails, the job reports the remaining path and a move retains its
 source. A process killed before that cleanup may leave a hidden
-`.name.vela-copy-XXXXXX` item containing the old destination. These interruption
+`.name.vela-copy-*` item containing the old destination. These interruption
 tests kill a separate process at the syscall boundary; they do not simulate
 power loss. Directory-to-directory replacements still merge file by file.
+
+For moves that require copying, Files records each source entry before
+copying it. After syncing the destination it checks the recorded identities
+and timestamps, unlinks only copied entries and removes only empty directories.
+A fresh recursive deletion could include files added during the transfer.
+Same-filesystem renames skip the list. New names use `RENAME_NOREPLACE`
+because an existence check alone cannot reserve them.
+
+For folder merges, a separate worker scans overlapping names before the
+conflict dialog opens, even when every transfer worker is busy. On shutdown
+the worker stops between entries after the current filesystem call returns.
+Files records the device and inode of each conflict and checks them again
+before replacement. Top-level aliases share one approval. For files,
+Files also checks size and change time. For merges, children have their
+own approvals because the folder timestamps can change. Replacing the
+first of several hard links changes the inode's change time. Before
+replacing a later name, even in a different folder in the same selection,
+Files checks the original identity, size, modification time and contents.
+A merge must use the approved folder, and that folder must be distinct
+from the source even when the paths differ. A move can reuse an approved
+hard link to the same regular file or symbolic link.
+A merged move cannot be undone as a whole because that would also move
+unrelated files out of the destination. A filesystem without `RENAME_NOREPLACE` may reject
+a new name. An ordinary file copy can call `syncfs` through a descriptor
+on its staging file, so a write-only drop folder need not be listable.
+When the first item is a folder or a symlink, Files can use an unnamed
+file in that directory for `syncfs`. If neither the directory nor an
+unnamed file can be opened, the transfer stops before writing that item.
+The drop-folder tests probe `O_TMPFILE` only for rows that need it.
+Merges stop at a different destination filesystem because syncing the
+parent filesystem would leave the nested writes unchecked. Files rechecks
+the destination folder before each child. A source enumeration error stops
+the copy so an unreadable folder cannot pass as an empty replacement.
+
+When a file or symlink replaces a folder, the conflict worker records
+the whole destination tree before the prompt. It rejects entries on
+another device and directories reported as mount points before descending
+into them. A merge into an approved bind mount on the same device can
+proceed because it preserves the destination folder. A nested change can
+leave the root timestamps untouched. Files checks the tree before the exchange
+and again at the old folder's staging path after sync. Cleanup unlinks
+only recorded names, children first, and removes only empty directories.
+For repeated hard links to a regular file in that tree, Files compares
+each name's contents against a digest taken before the exchange. A read
+failure before the exchange leaves the original folder in place. If a
+read fails during cleanup, some children may already be gone. Files
+rechecks the recorded parent directories before each removal and the
+displaced folder's identity before removing it. A link pointing to a
+moved folder must never authorize cleanup under the new path.
+Cancellation stops further removals, including the final `rmdir`.
+
+An exchange changes the old item's change time. Files verifies its size
+and modification time against the approval and checks for further changes
+since the exchange before deleting it. For a folder replacing a regular
+file, Files also reads the old file before and after the exchange to
+compare digests. This catches a same-size write with a restored timestamp
+even if it happens before the first post-exchange lookup. Files checks
+the published tree after reading the displaced file, then rechecks the
+displaced file's metadata just before unlinking it. Files also checks
+the published folder itself after verifying its children. A symlink to
+the moved folder would still resolve the same child names. Cancellation
+during the final lookup must stop deletion.
+
+For type exchanges, Copy hashes each regular file as it writes, including
+children of a staged folder. It compares the written bytes with the file
+after its internal rename. This catches changes before the first lookup.
+If cancellation interrupts that check, Files reports the path of the
+unverified temporary and keeps the existing destination.
+When a regular file replaces a folder, Copy checks its digest again after
+the exchange and sync. These reads use the original descriptor because
+the final mode may prevent reopening the copy. A regular file replacing
+another regular file uses a single rename that immediately replaces the
+old name.
+
+During cleanup of a displaced folder, Copy and Move recheck the published
+item's identity and metadata after scanning the old tree and before each
+removal, including the final `rmdir`. This catches edits during a hard
+link digest read without rereading the entire replacement for each child.
+
+Files creates temporary files and symlinks exclusively and checks their
+device and inode before publication or cleanup. For a symlink, Files also
+compares the raw target bytes. A relative target can become dangling in
+the new folder. If Files detects a substitute, it leaves the entry alone
+and reports its path. Failed staging removes only recorded entries and
+empty folders. An already missing entry counts as removed. A new nested
+file prevents removal of its parent.
+
+For new directories, `mkdirat` alone does not identify the new inode.
+Files pins the parent and watches it with inotify from before creation
+through the first lookup. It requires a single creation for that name
+and rejects a move, deletion, lost events or a mount substitution.
+An unverified directory may remain for inspection. This check covers
+local filesystem events. Changes made remotely may not generate events.
+
+A write-only folder cannot be watched. Files tries to move an empty,
+verified folder from the temporary directory or the drop folder's parent
+with `RENAME_NOREPLACE`. This requires a usable location on the same
+mount. Files refuses the fallback if it cannot rule out setgid or default
+ACL inheritance that the rename could bypass.
+
+The `files-copies` tests inject `EXDEV`, a competing writer and `syncfs`
+errors at the syscall boundaries. The scan hook covers both `lstat` and
+glibc's `lstat64` with `_FILE_OFFSET_BITS=64`. It waits for the shutdown
+flag with a timeout. Tests cover merged folders, changes to the source
+during sync, and failures before and after a type exchange.
+After a failed post-exchange sync, Files retains the source and reports
+the staging path only if it still identifies the displaced item. If the
+old item has moved, Files reports that it could not locate it.
+Files announces the first published item even if verification or sync
+fails. In a merge, publishing a child
+or creating a subfolder selects the visible merge folder even if copying
+the next entry fails. A pre-existing subfolder or private staging path
+does not trigger this notification. The job reports completion
+after the Undo decision.
+
+Before removing a move source, Files checks the destination against the
+synced device and the inode recorded before publication, including each
+child in a merge. For files and symlinks it also checks size and change
+time after sync and immediately before unlinking the source. The baseline
+is taken after publication because renaming changes the inode's change time.
+To catch a same-size edit before that lookup, copy-based moves reread
+the source and destination in bounded chunks after sync. For exchanges
+this includes every copied child before the old item is removed. Files
+rechecks the metadata before source cleanup. Same-device renames avoid
+the extra reads. For an approved replacement, Files rechecks the
+destination after looking up the source and before the rename.
+
+A direct move onto another hard link to the same file reports an error
+and leaves both names intact because the rename would silently do nothing.
+A merge keeps an existing hard link to the source in a distinct
+directory. Removing one source link changes
+the inode's change time, which can hide a concurrent write. Before removing
+another link, Files also compares its bytes with the copy. For symlinks
+it compares the stored targets without following them. A mismatch or
+an unreadable copy stops cleanup and leaves the remaining source intact.
+
+The original 17 regression cases failed on both `main` at `c066da65` and
+`release/0.2` at `f74b2270`. Follow-up tests reproduced 13 failures on
+`4a7e87a4` and 12 on `12f63eb5` before the additional checks above.
+On `400a01ea`, seven cases reproduced changes to published files, changes
+inside replaced folders and failed cleanup of hard-linked symlinks. The
+scan shutdown test also failed in a large-file build. On `04f15120`,
+15 more cases failed at publication, exchange and cleanup. Ten cases
+failed on `ef268df3` covering staging ownership, exchange integrity,
+hard links and merge notifications. On `95f75b93`, 16 cases failed during
+enumeration, temporary file handling, publication and cleanup. On
+`16adec82`, 11 cases failed with restricted staging permissions, link
+substitution and edits during folder cleanup. On `db2c8f70`, 11 cases
+failed with edits and cancellation during staging, hard-linked merge
+destinations and write-only drop folders. On `1b20f03e`, 16 cases failed
+during merges, exchanges and cleanup. Ten cases failed on `b8272450`
+during directory creation, publication and cancellation. With the fixes
+applied, the transfer suite passed all 222 checks on the `main` candidate
+based on `01d9c2ef`, 204 on the local backport to `f74b2270` and 205 on the local
+backport to `c00b8bdf` (#396). The tests use hard links to exercise aliases
+and inject write errors. They do not simulate power loss or test a
+case-insensitive volume. A concurrent change can still race the final
+check and rename or unlink.
 
 The `shell-service-models` suite starts fake `nmcli` clients, with a private
 D-Bus bus (`dbus-daemon` is required). It verifies that refresh calls return
