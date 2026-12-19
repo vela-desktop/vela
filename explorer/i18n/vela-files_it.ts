@@ -290,6 +290,10 @@
         <translation>%1 sostituito, ma impossibile rimuovere il vecchio elemento in %2</translation>
     </message>
     <message>
+        <source>Replaced %1, but couldn&apos;t locate the old item</source>
+        <translation>%1 sostituito, ma non è stato possibile trovare il vecchio elemento</translation>
+    </message>
+    <message>
         <source>Couldn&apos;t remove the temporary item %1</source>
         <translation>Impossibile rimuovere l&apos;elemento temporaneo %1</translation>
     </message>
@@ -300,6 +304,10 @@
     <message>
         <source>The destination folder is inside the source folder.</source>
         <translation>La cartella di destinazione è dentro quella di origine.</translation>
+    </message>
+    <message>
+        <source>Couldn&apos;t copy special file %1</source>
+        <translation>Impossibile copiare il file speciale %1</translation>
     </message>
     <message>
         <source>Canceled</source>

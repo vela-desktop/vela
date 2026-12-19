@@ -290,12 +290,20 @@
             <translation>%1 substituído, mas não foi possível remover o item antigo em %2</translation>
         </message>
         <message>
+            <source>Replaced %1, but couldn't locate the old item</source>
+            <translation type="unfinished"></translation>
+        </message>
+        <message>
             <source>Couldn't remove the temporary item %1</source>
             <translation>Não foi possível remover o item temporário %1</translation>
         </message>
         <message>
             <source>Copied %1, but couldn't remove the source %2</source>
             <translation>%1 copiado, mas não foi possível remover a origem %2</translation>
+        </message>
+        <message>
+            <source>Couldn't copy special file %1</source>
+            <translation>Não foi possível copiar o arquivo especial %1</translation>
         </message>
         <message>
             <source>The destination folder is inside the source folder.</source>

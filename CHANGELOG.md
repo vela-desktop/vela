@@ -10,6 +10,18 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- When a move requires copying, Files leaves newly added files behind
+  if the copy did not include them. If copying or syncing an item fails,
+  Files keeps that item's source. Files checks that an item approved
+  for replacement still matches. For a previously free name, Files
+  refuses to overwrite an item another program creates. An approved
+  replacement can still race a change between the last check and the
+  rename. Files no longer offers to undo a merged move by moving the
+  entire destination folder (#407).
+
+- Copying a named pipe or another special file in Files now reports an
+  error instead of blocking the transfer (#407).
+
 ## 0.2.0 — 1 December 2026
 
 - Brazilian Portuguese: the shell, Files, Settings, the lock screen and the
