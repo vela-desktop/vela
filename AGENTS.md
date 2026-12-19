@@ -30,9 +30,29 @@ Read the [Vela philosophy](docs/philosophy.md) before proposing features, settin
 - Reproduce regressions on the base where feasible and show that the test catches the original failure. Exercise relevant real triggers including keyboard, mouse, taskbar, Qt clients and multiple outputs. For display work cover 100%, 125% and 150% scaling and relevant refresh rates from 60 to 360 Hz, including VRR where available. Report hardware gaps explicitly.
 - Distinguish passed, skipped, not run and not applicable. CPU results cannot establish GPU behavior. For documentation changes run `python3 scripts/check-docs.py` and `git diff --check`.
 
+## Review before external feedback
+
+Review the full diff against the target branch before the first push, before pushing substantial revisions and before requesting external review. Reuse an audit if the diff and base are unchanged. Choose the depth by the impact of a failure.
+
+- **Routine changes** such as documentation and translations need a self-review and the applicable checks above.
+- **Behavior changes** need an audit of every path that relies on the same assumption, including unchanged code. State what must remain true, test the failure on the base where feasible and verify both the fix and a working case that must stay unchanged.
+- **High-risk changes** involving data integrity, authentication, updates, compositor state or concurrency also need two independent reviews. Use separate subagents when available. Ask one to check correctness, ownership and recovery, and the other to check regressions, coverage and compatibility. Inject relevant failures, cancellation and concurrent changes at state transitions. Report untested paths and residual risks.
+
+Verify each finding against the code and check related paths for the same defect. If the same class of defect appears in successive reviews, audit the affected subsystem before pushing again. After two consecutive rounds of fixes and pushes with unresolved failures, reassess the approach. Consult the user before changing scope, architecture or product behavior beyond the request.
+
+When the user asks for an audit followed by an external review, such as a CodeRabbit full review, complete these steps in order.
+
+1. Finish the audit, including any independent reviews. Fix confirmed issues within scope, add regression tests and review the resulting diff again.
+2. Run the relevant tests and checks. Commit and push the verified fixes to the task branch. If no changes are needed, skip the commit and push.
+3. Read the PR head from the hosting service. Verify that it matches the tested local commit and that no task changes remain unpublished. Only then send the requested review command, once for that commit.
+
+If a confirmed issue remains unresolved, a required check fails or the head changes, hold the review request. Resolve the problem and repeat the affected steps, or report what blocks progress. Respect explicit limits on edits and publication.
+
 ## Deliver and hand off
 
 - Follow [CONTRIBUTING.md](CONTRIBUTING.md) for formatting, CI, DCO and PR scope. Stage only intended files. Target main by default. Check [release channels](docs/release-channels.md) for branch-specific fixes. Read the branch version from `packaging/versions.conf`.
-- Obtain explicit authorization before pushing, publishing, merging a specific PR, tagging or releasing. Use squash merges for approved Vela PRs. Follow [SECURITY.md](SECURITY.md) for private disclosure.
+- Keep standalone audits, status checks and discussions read-only. For an audit followed by external review, follow the sequence above. Follow [SECURITY.md](SECURITY.md) for private disclosure.
+- When asked to implement or fix a change, agents should commit verified work, push the task branch (including its first push) and open a draft PR without asking again, unless the user limits delivery. Update an existing PR for the task in place. Verify the remote head and check CI and review feedback on that commit. Apply the same checks and push verified fixes within the requested scope.
+- Require explicit approval for marking a PR ready, merging a specific PR, posting public comments, pushing directly to `main` or `release/*`, rewriting history, force-pushing, deleting remote branches, tagging, releasing or publishing other artifacts. Use squash merges for approved Vela PRs.
 - Document durable decisions in the relevant subsystem guide with the rationale, affected branch or version, alternatives and verification evidence. Mark superseded guidance explicitly. Keep credentials, private paths, raw logs and personal preferences out of Git.
 - Before closing, check for reusable discoveries, invalidated facts, lasting user corrections and unfinished work. Use the version-checked writer in [Orca](docs/orca.md#shared-memory) for shared local notes. For unfinished work leave the branch, base SHA, changed files, tests, blockers and next action in a handoff. State what remains uncertain.
