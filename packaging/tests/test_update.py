@@ -397,6 +397,8 @@ class UpdateFixture(unittest.TestCase):
         # controls. Git is restricted to file transport even if a stub errs.
         self.env = {key: value for key, value in os.environ.items()
                     if not key.startswith(("GIT_", "TEST_", "VELA_", "SSH_", "GH_"))}
+        # Keep updater state under this test's HOME even in parallel runs.
+        self.env.pop("XDG_STATE_HOME", None)
         self.env.update(PATH=f"{bin_dir}:{os.environ['PATH']}",
                         HOME=str(self.directory / "home"),
                         XDG_CONFIG_HOME=str(self.directory / "config"),

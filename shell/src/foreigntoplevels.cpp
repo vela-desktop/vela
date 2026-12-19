@@ -220,3 +220,5 @@ void ForeignToplevelManager::adopt(ForeignToplevel* window, uint32_t handleId)
         }
     });
 }
+
+#include "moc_foreigntoplevels.cpp"

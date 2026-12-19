@@ -180,6 +180,8 @@ class BetaUpdateTests(unittest.TestCase):
                     "TEST_PACKAGE": "vela-0.1.11-1-x86_64.pkg.tar.zst",
                     "TEST_MANIFEST": "SHA256SUMS",
                     "TEST_INSTALLED": ""}
+        # Keep updater state under this test's HOME even in parallel runs.
+        self.env.pop("XDG_STATE_HOME", None)
 
     def run_update(self, *args):
         return subprocess.run(["sh", str(self.script), *args], env=self.env,
