@@ -153,8 +153,8 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ccache
-          key: ccache-${{ github.sha }}
-          restore-keys: ccache-
+          key: ccache-arch-relwithdebinfo-ninja-v2-${{ github.event.pull_request.base.sha || github.sha }}
+          restore-keys: ccache-arch-relwithdebinfo-ninja-v2-
 
       - name: Configure
         if: steps.sources.outputs.heavy == 'true'
@@ -174,6 +174,8 @@ jobs:
           ccache --zero-stats
           cmake --build build -j "$(nproc)"
           ccache --show-stats
+          # Only a full build can detect omissions from partial Memcheck builds.
+          python3 scripts/ci-lanes.py check build --memcheck-targets
 
       - name: Tests
         if: steps.sources.outputs.heavy == 'true'
@@ -245,9 +247,8 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ccache-package
-          key: ccache-arch-package-v1-${{ github.sha }}
-          restore-keys: |
-            ccache-arch-package-v1-
+          key: ccache-arch-package-ninja-v2-${{ github.event.pull_request.base.sha || github.sha }}
+          restore-keys: ccache-arch-package-ninja-v2-
 
       # makepkg doesn't run as root: a dedicated user, which takes Vela from
       # this copy of the repository.
@@ -454,8 +455,8 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ccache-fedora-rpm
-          key: ccache-fedora${{ matrix.fedora }}-rpm-v1-${{ github.sha }}
-          restore-keys: ccache-fedora${{ matrix.fedora }}-rpm-v1-
+          key: ccache-fedora${{ matrix.fedora }}-rpm-ninja-v2-${{ github.event.pull_request.base.sha || github.sha }}
+          restore-keys: ccache-fedora${{ matrix.fedora }}-rpm-ninja-v2-
       - name: Create exact-commit source archive
         if: steps.sources.outputs.heavy == 'true'
         shell: bash

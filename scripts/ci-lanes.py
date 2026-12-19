@@ -161,6 +161,26 @@ class Build:
             lanes[self.test_lane(test)].append(test["name"])
         return lanes
 
+    def missing_cpu_inputs(self, tests: list[dict]) -> list[str]:
+        """A missing program in a partial build must not turn a test into a script."""
+        failures = []
+        for test in tests:
+            name = test["name"]
+            command = test.get("command")
+            if not command or name.endswith("_NOT_BUILT"):
+                failures.append(f"{name}: CPU test executable was not built")
+                continue
+            paths = set(command)
+            for prop in test.get("properties", []):
+                if prop["name"] == "ENVIRONMENT":
+                    for entry in prop["value"]:
+                        paths.update(entry.partition("=")[2].split(os.pathsep))
+            for value in sorted(paths):
+                path = Path(value)
+                if self.inside_build(path) and not path.exists():
+                    failures.append(f"{name}: missing CPU test input {path}")
+        return failures
+
     def memcheck_programs(self):
         """The XDG launcher runs outside Valgrind. Other wrappers need their own harness."""
         launcher = str(self.source / "scripts" / "qt-test-xdg.sh")
@@ -228,7 +248,9 @@ def check(build: Build, with_sources: bool = False) -> list[str]:
     cpu = subprocess.run(
         ["ctest", "--test-dir", str(build.build), "--show-only=json-v1", "-LE", "|".join(sorted(GPU_LABELS))],
         check=True, capture_output=True, text=True).stdout
-    expected = {test["name"] for test in json.loads(cpu)["tests"]}
+    cpu_tests = json.loads(cpu)["tests"]
+    failures += build.missing_cpu_inputs(cpu_tests)
+    expected = {test["name"] for test in cpu_tests}
     selected = {name for lane in TEST_LANES for name in lanes[lane]}
     for name in sorted(expected - selected):
         failures.append(f"CPU test in no CPU lane: {name}")

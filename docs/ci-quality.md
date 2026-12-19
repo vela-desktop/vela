@@ -76,7 +76,8 @@ See [CI lanes](ci-lanes.md). No GPU is necessary.
 
 [Sanitizer Tests](../.github/workflows/sanitizers.yml) builds with
 AddressSanitizer and UndefinedBehaviorSanitizer and runs the CPU-only CTest
-suites one lane at a time (native, Qt, scripts), each with its own report. It deliberately excludes functional and sharpness tests, which
+suites with a separate report per lane. Scripts runs alongside Native and
+Qt as described in [CI lanes](ci-lanes.md). It excludes functional and sharpness tests, which
 need a real GPU exposing Vulkan 1.4 and a DRM render node.
 
 ## Standalone package test (manual only)

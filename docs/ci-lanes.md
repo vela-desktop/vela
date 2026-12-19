@@ -64,10 +64,25 @@ analyser would then never see it.
 
 ## Stage 1: sanitizers per lane (done)
 
-`asan-ubsan` keeps one instrumented build and runs one ctest step per lane,
-each with its own JUnit file. Every step runs even when an earlier one
-failed, so a native failure does not hide the Qt results. Runner time stays
-the same.
+On main (0.3.0), `asan-ubsan` builds `vela-cpu-tests` once. The target
+includes the launchers' helpers, audio fixtures and applications checked
+for private Qt imports. `ci-lanes.py check` rejects missing CPU commands,
+undiscovered GoogleTest binaries and missing build-tree inputs. When adding
+a fixture, declare its dependency and compare all three test lists against
+a complete build with the same options.
+
+[`sanitizer-tests.sh`](../scripts/ci/sanitizer-tests.sh) runs Scripts in
+parallel with Native and Qt. Scripts uses a separate CTest root to avoid
+concurrent writes to the same logs and cost data. Native and Qt run in
+sequence, starting expensive cases early. All three produce JUnit reports
+and each can fail the job. Build owns `packaging-update` except during a
+manual sanitizer run.
+
+On a Ryzen 9 9950X with GCC 16.2.1, Ninja, Debug, ASan and UBSan, the full
+build used 2.65 GB for 698 compilation commands. The CPU target used 2.55 GB
+for 652 commands and 2.26 GB with `-gz=zstd` compressing debug information.
+All three registered the same 450 Native, 107 Qt and 13 Scripts tests with
+GPU tools disabled. These sizes exclude ccache.
 
 Summed test times under ASan/UBSan, from the JUnit report of the `main`
 push of `889acefa` (run 45840870212):
@@ -230,7 +245,7 @@ starts expensive cases first when timeouts are scaled. The long notification
 replay runs in parallel with the remaining Qt tests. Without `--split` a
 local Qt run on a full build still includes the replay.
 
-The full sanitizer build runs `ci-lanes.py check BUILD --memcheck-targets`
+The full Arch build runs `ci-lanes.py check BUILD --memcheck-targets`
 to catch new programs missing from the partial builds. When adding a helper,
 declare the dependency on its test target. To verify the split, compare
 `ci-lanes.py memcheck BUILD --lane LANE --split` across three clean builds
@@ -298,8 +313,19 @@ What the failures were, and what removed them:
   running, which kept CTest waiting for the whole timeout. The test's
   children now end with it (`tests/bluetooth/children.h`).
 
-The build uses ccache, like the other Arch jobs: 15 minutes with an empty
-cache.
+## Compiler caches
+
+On main (0.3.0), Ninja builds use configuration-specific key prefixes.
+Switching from Make changes compilation working directories and invalidates
+debug objects. Only restore archives with the same prefix. Pushes publish
+under their commit SHA. PRs use the base SHA so subsequent pushes to the
+same PR can reuse an archive while the base stays fixed. The first run
+after a key change or eviction can be cold. Check both the restored archive
+and ccache's object hit rate when comparing times.
+
+Each Memcheck runner caches its own subset. In Static Analysis the full
+Clang job publishes the cache, Qt jobs only restore it and native
+header-only jobs skip the download.
 
 ## Wall time
 

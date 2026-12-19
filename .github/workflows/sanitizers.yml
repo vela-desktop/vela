@@ -45,9 +45,8 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ccache-sanitizers
-          key: ccache-arch-asan-ubsan-debug-v2-${{ github.event.pull_request.base.sha || github.sha }}
-          restore-keys: |
-            ccache-arch-asan-ubsan-debug-v2-
+          key: ccache-arch-asan-ubsan-debug-ninja-v3-${{ github.event.pull_request.base.sha || github.sha }}
+          restore-keys: ccache-arch-asan-ubsan-debug-ninja-v3-
 
       - name: Configure ASan and UBSan
         if: steps.sources.outputs.heavy == 'true'
@@ -57,6 +56,8 @@ jobs:
           -DVELA_BUILD_GPU_TEST_TOOLS=OFF
           -DCMAKE_C_COMPILER_LAUNCHER=ccache
           -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
+          "-DCMAKE_C_FLAGS_DEBUG=-g -gz=zstd"
+          "-DCMAKE_CXX_FLAGS_DEBUG=-g -gz=zstd"
           -DCMAKE_C_FLAGS=-fsanitize=address,undefined\ -fno-omit-frame-pointer
           -DCMAKE_CXX_FLAGS=-fsanitize=address,undefined\ -fno-omit-frame-pointer
           -DCMAKE_EXE_LINKER_FLAGS=-fsanitize=address,undefined
@@ -67,7 +68,8 @@ jobs:
           ccache --zero-stats
           # Every core of the runner (4 on hosted ones). An ASan build peaks around
           # 3.4 GB at 4 jobs, its tests around 1.1 GB: far below the runner's 16 GB.
-          cmake --build build-sanitized --parallel "$(nproc)"
+          cmake --build build-sanitized --target vela-cpu-tests --parallel "$(nproc)"
+          du -sh build-sanitized "$CCACHE_DIR"
       - name: Compiler cache statistics
         if: "always() && steps.sources.outputs.heavy == 'true'"
         run: |
@@ -81,37 +83,14 @@ jobs:
       - name: Split the tests into lanes
         if: steps.sources.outputs.heavy == 'true'
         run: |
-          python3 scripts/ci-lanes.py check build-sanitized --memcheck-targets
+          python3 scripts/ci-lanes.py check build-sanitized
           for lane in native qt scripts; do
             python3 scripts/ci-lanes.py tests build-sanitized --lane "$lane" > "build-sanitized/lane-$lane.txt"
           done
 
-      - name: Native lane sanitizer tests
+      - name: Run sanitizer tests with the Scripts lane in parallel
         if: steps.sources.outputs.heavy == 'true'
-        run: >-
-          ctest --test-dir build-sanitized --output-on-failure --parallel "$(nproc)" --timeout 180
-          --tests-from-file "$GITHUB_WORKSPACE/build-sanitized/lane-native.txt"
-          --output-junit "$GITHUB_WORKSPACE/build-sanitized/sanitizer-native.xml"
-
-      - name: Qt lane sanitizer tests
-        if: "!cancelled() && steps.sources.outputs.heavy == 'true'"
-        run: >-
-          ctest --test-dir build-sanitized --output-on-failure --parallel "$(nproc)" --timeout 180
-          --tests-from-file "$GITHUB_WORKSPACE/build-sanitized/lane-qt.txt"
-          --output-junit "$GITHUB_WORKSPACE/build-sanitized/sanitizer-qt.xml"
-
-      - name: Scripts lane sanitizer tests
-        if: "!cancelled() && steps.sources.outputs.heavy == 'true'"
-        run: |
-          # The Build workflow owns packaging-update on PRs and on main.
-          # Keep explicit workflow_dispatch runs self-contained.
-          exclude='^$'
-          if [ "$GITHUB_EVENT_NAME" != workflow_dispatch ]; then
-            exclude='^packaging-update$'
-          fi
-          ctest --test-dir build-sanitized --output-on-failure --parallel "$(nproc)" --timeout 180 \
-            --tests-from-file "$GITHUB_WORKSPACE/build-sanitized/lane-scripts.txt" -E "$exclude" \
-            --output-junit "$GITHUB_WORKSPACE/build-sanitized/sanitizer-scripts.xml"
+        run: bash scripts/ci/sanitizer-tests.sh build-sanitized
 
       - name: Upload sanitizer test timings
         if: "always() && steps.sources.outputs.heavy == 'true'"
@@ -128,6 +107,8 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sanitizer-ctest-logs
-          path: build-sanitized/Testing/Temporary/
+          path: |
+            build-sanitized/Testing/Temporary/
+            build-sanitized/ctest-scripts/Testing/Temporary/
           if-no-files-found: ignore
           retention-days: 14

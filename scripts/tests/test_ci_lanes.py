@@ -5,6 +5,7 @@ import io
 import json
 import os
 import shutil
+import subprocess
 import sys
 import tempfile
 from pathlib import Path
@@ -88,6 +89,21 @@ class Lanes(unittest.TestCase):
             manifest.write_text(f"native {program}\n")
             self.assertEqual(self.lanes.check_memcheck_targets(), [])
 
+    def test_partial_build_checks_discovery_wrappers_and_helpers(self):
+        helper = self.build / "fixture"
+        script = test("wrapped", ["/usr/bin/python3", str(helper)])
+        launcher = test("launcher", [self.program("core", False)])
+        launcher["properties"].append({"name": "ENVIRONMENT", "value": [f"LD_PRELOAD=/lib/asan.so:{helper}"]})
+        tests = [test("missing", []), test("unit_NOT_BUILT", ["dummy"]), script, launcher]
+        self.assertEqual(self.lanes.missing_cpu_inputs(tests), [
+            "missing: CPU test executable was not built",
+            "unit_NOT_BUILT: CPU test executable was not built",
+            f"wrapped: missing CPU test input {helper}",
+            f"launcher: missing CPU test input {helper}",
+        ])
+        helper.touch()
+        self.assertEqual(self.lanes.missing_cpu_inputs([script, launcher]), [])
+
     def test_one_qt_program_is_enough(self):
         both = test("t", [self.program("daemon", False), self.program("client", True)])
         self.assertEqual(self.lanes.test_lane(both), "qt")
@@ -141,6 +157,40 @@ class Lanes(unittest.TestCase):
                  for lane, entries in lanes.items()}
         self.assertEqual(files["native"], ["compositor/src/a.c", "compositor/src/color.c"])
         self.assertEqual(files["qt"], ["shell/src/b.cpp", "compositor/src/color.c"])
+
+
+class SanitizerRunner(unittest.TestCase):
+    def test_runs_every_lane_and_propagates_each_failure(self):
+        script = Path(__file__).parents[1] / "ci" / "sanitizer-tests.sh"
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            ctest = root / "ctest"
+            ctest.write_text("""#!/bin/sh
+case "$*" in
+    *lane-native.txt*) lane=native ;;
+    *lane-qt.txt*) lane=qt ;;
+    *lane-scripts.txt*) lane=scripts ;;
+    *) exit 2 ;;
+esac
+echo "$*" > "$lane.args"
+test "$lane" != "$FAIL_LANE"
+""")
+            ctest.chmod(0o700)
+            for fail in ("native", "qt", "scripts", ""):
+                with self.subTest(fail=fail):
+                    build = root / (fail or "all-pass")
+                    build.mkdir()
+                    event = "pull_request" if fail else "workflow_dispatch"
+                    env = dict(os.environ, PATH=work + os.pathsep + os.environ["PATH"],
+                               FAIL_LANE=fail, GITHUB_EVENT_NAME=event)
+                    result = subprocess.run(["bash", script, build], env=env, timeout=15)
+                    self.assertEqual(result.returncode, int(bool(fail)))
+                    for lane in ("native", "qt", "scripts"):
+                        args = (build / f"{lane}.args").read_text()
+                        self.assertIn(f"sanitizer-{lane}.xml", args)
+                        if lane == "scripts":
+                            self.assertIn("--test-dir ctest-scripts", args)
+                            self.assertEqual("^packaging-update$" in args, bool(fail))
 
 
 class Needed(unittest.TestCase):

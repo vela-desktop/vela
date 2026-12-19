@@ -123,6 +123,14 @@ cmake -B build-desktop -G Ninja -DVELA_BUILD_TOOLS=OFF
 cmake --build build-desktop
 ```
 
+For the CPU test suite, use `cmake --build build --target vela-cpu-tests`
+with test tools enabled. Run `ctest --test-dir build -LE 'gpu|rhi'`.
+For smaller Debug builds with GCC and binutils supporting Zstandard, add
+`-DCMAKE_BUILD_TYPE=Debug "-DCMAKE_C_FLAGS_DEBUG=-g -gz=zstd"
+"-DCMAKE_CXX_FLAGS_DEBUG=-g -gz=zstd"` at configure time. These options
+replace the Debug flags, so preserve any other flags you need.
+See [CI lanes](ci-lanes.md) for measurements.
+
 Useful CMake options:
 
 The table lists CMake variable names, without the command-line `-D` prefix.

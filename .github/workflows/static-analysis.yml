@@ -73,15 +73,14 @@ jobs:
         if: steps.sources.outputs.heavy == 'true'
         run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
 
-      - &cache
-        name: Restore analysis compiler cache
-        if: steps.sources.outputs.heavy == 'true'
+      # The full Clang build owns the cache. Header-only shards need no objects.
+      - name: Restore analysis compiler cache
+        if: steps.sources.outputs.heavy == 'true' && matrix.part == 'cppcheck'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
+        with: &analysis-cache
           path: .ccache-analysis
-          key: ccache-arch-clang-analysis-v1-${{ github.event.pull_request.base.sha || github.sha }}
-          restore-keys: |
-            ccache-arch-clang-analysis-v1-
+          key: ccache-arch-clang-analysis-ninja-v2-${{ github.event.pull_request.base.sha || github.sha }}
+          restore-keys: ccache-arch-clang-analysis-ninja-v2-
 
       - &configure
         name: Configure with Clang
@@ -161,7 +160,10 @@ jobs:
       - *checkout
       - *sources
       - *trust
-      - *cache
+      - name: Reuse the full Clang cache without saving a partial build
+        if: steps.sources.outputs.heavy == 'true'
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with: *analysis-cache
       - *configure
       - name: Prepare Qt analysis inputs
         if: steps.sources.outputs.heavy == 'true'

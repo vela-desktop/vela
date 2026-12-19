@@ -80,9 +80,8 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ccache-fedora
-          key: ccache-fedora${{ matrix.fedora }}-relwithdebinfo-v1-${{ github.sha }}
-          restore-keys: |
-            ccache-fedora${{ matrix.fedora }}-relwithdebinfo-v1-
+          key: ccache-fedora${{ matrix.fedora }}-relwithdebinfo-ninja-v2-${{ github.event.pull_request.base.sha || github.sha }}
+          restore-keys: ccache-fedora${{ matrix.fedora }}-relwithdebinfo-ninja-v2-
 
       - name: Configure
         if: steps.sources.outputs.heavy == 'true'
