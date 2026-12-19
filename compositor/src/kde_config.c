@@ -206,26 +206,32 @@ static char *trim(char *text)
     return text;
 }
 
-// The flags of a suffix made only of "[$x]" parts (written to `flags`, ""
-// when there is none); false when another bracket is in it: a locale
-// ("key[it]") or a subgroup ("[group][sub]").
-static bool flags_of(const char *rest, char *flags, size_t size)
+struct kde_flags {
+    bool immutable;
+    bool deleted;
+};
+
+// Keep only the flags we use, regardless of suffix length. Check every
+// bracket so a trailing locale or subgroup still excludes the entry.
+static bool flags_of(const char *rest, struct kde_flags *flags)
 {
-    size_t used = 0;
-    flags[0] = '\0';
     while (*rest) {
-        const char *close = strchr(rest, ']');
-        if (rest[0] != '[' || rest[1] != '$' || !close) {
+        if (rest[0] != '[' || rest[1] != '$') {
             return false;
         }
-        // Keep validating later suffixes even when the flag buffer is full.
-        const size_t count = (size_t)(close - (rest + 2));
-        const size_t available = size - 1 - used;
-        const size_t length = count < available ? count : available;
-        memcpy(flags + used, rest + 2, length);
-        used += length;
-        flags[used] = '\0';
-        rest = close + 1;
+        rest += 2;
+        while (*rest && *rest != ']') {
+            if (*rest == 'i') {
+                flags->immutable = true;
+            } else if (*rest == 'd') {
+                flags->deleted = true;
+            }
+            ++rest;
+        }
+        if (!*rest) {
+            return false;
+        }
+        ++rest;
     }
     return true;
 }
@@ -294,8 +300,8 @@ static bool read_one(FILE *file, const char *group, const char *const *keys, cha
     size_t capacity = 0;
     ssize_t n = 0;
     int status;
-    char flags[16];
     while ((status = vela_read_line(file, &raw, &capacity, &n)) > 0) {
+        struct kde_flags flags = { 0 };
         char *line = trim(raw);
         if (!*line || *line == '#') {
             continue;
@@ -310,10 +316,10 @@ static bool read_one(FILE *file, const char *group, const char *const *keys, cha
             char *close = strchr(line, ']');
             in_group = false;
             section_locked = false;
-            if (close && flags_of(close + 1, flags, sizeof(flags))) {
+            if (close && flags_of(close + 1, &flags)) {
                 *close = '\0';
                 in_group = strcmp(line + 1, group) == 0;
-                section_locked = in_group && strchr(flags, 'i');
+                section_locked = in_group && flags.immutable;
                 group_locked = group_locked || section_locked;
             }
             continue;
@@ -332,17 +338,15 @@ static bool read_one(FILE *file, const char *group, const char *const *keys, cha
         }
         char *key = trim(line);
         char *bracket = strchr(key, '[');
-        flags[0] = '\0';
         if (bracket) {
-            if (!flags_of(bracket, flags, sizeof(flags))) {
+            if (!flags_of(bracket, &flags)) {
                 continue; // a locale
             }
             *bracket = '\0';
         }
         // KConfig writes a deleted key as "key[$d]", with no '='; any other
         // line without one is no entry.
-        const bool deleted = strchr(flags, 'd') != NULL;
-        if (!eq && !deleted) {
+        if (!eq && !flags.deleted) {
             continue;
         }
         for (int k = 0; k < key_count; ++k) {
@@ -350,7 +354,7 @@ static bool read_one(FILE *file, const char *group, const char *const *keys, cha
                 continue;
             }
             values[k][0] = '\0';
-            if (!deleted) {
+            if (!flags.deleted) {
                 // Decoded whole before it is measured: a value that doesn't
                 // fit counts as none, never as a part of itself.
                 char *decoded = vela_strdup(value);
@@ -360,7 +364,7 @@ static bool read_one(FILE *file, const char *group, const char *const *keys, cha
                 }
                 free(decoded);
             }
-            if (strchr(flags, 'i') || section_locked || *file_locked) {
+            if (flags.immutable || section_locked || *file_locked) {
                 marked[k] = true;
             }
         }
