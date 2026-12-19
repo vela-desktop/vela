@@ -18,6 +18,7 @@
 #include <wlr/render/pass.h>
 #include <wlr/util/box.h>
 
+#include "discovery.h"
 #include "process.h"
 #include "scene/ready.h"
 #include "shell.h"
@@ -131,6 +132,7 @@ struct vela_server {
 
     struct vela_layers layers;
     struct wlr_layer_shell_v1 *layer_shell;
+    struct vela_discovery discovery;
     struct wl_list layer_surfaces; // vela_layer_surface.link (layer.h)
     struct wl_listener new_layer_surface;
     struct wlr_seat *seat;
@@ -198,6 +200,10 @@ struct vela_server {
     // the state an app sets before mapping (xwayland.c)
     uint32_t xwayland_state_atoms[4];
     struct wl_event_source *xwayland_property_timer; // non-blocking property reply polling
+    // Paces the X11 windows that no output paces, while they ask for frames
+    // (xwayland.c); armed: a tick is due.
+    struct wl_event_source *xwayland_hidden_timer;
+    bool xwayland_hidden_armed;
     // The outputs as Xwayland sees them, in pixels (x11_root.h).
     struct vela_x11_root *x11_root;
     int xwayland_dpi; // the Xft.dpi published (xwayland.c), 0: none yet

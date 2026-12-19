@@ -3,15 +3,32 @@
 
 import QtQuick
 
-// An icon of the theme (Theme.icons), drawn at its size in the output's own
-// pixels: `name` is the theme's name, `size` its side in units. `onAccent`:
-// the variant for an accent background. No name, no image.
-Image {
+// A theme icon, or an explicit source (file icons, tray pixmaps, etc.).
+// Layout and the provider use the logical size. Only the drawn image moves
+// to the window's pixel grid, independently of sibling text and icons.
+PixelAlignedItem {
+    id: slot
     property string name
     property int size: 16
     property bool onAccent: false
+    property url source: name === "" ? "" : (onAccent ? Theme.iconsOnAccent : Theme.icons) + encodeURIComponent(name)
+    readonly property size sourceSize: Qt.size(width, height)
+    property alias asynchronous: picture.asynchronous
+    property alias cache: picture.cache
+    property alias mipmap: picture.mipmap
+    property alias fillMode: picture.fillMode
+
     width: size
     height: size
-    source: name === "" ? "" : (onAccent ? Theme.iconsOnAccent : Theme.icons) + encodeURIComponent(name)
-    sourceSize: Qt.size(width, height)
+
+    Image {
+        id: picture
+        x: slot.pixelRect.x
+        y: slot.pixelRect.y
+        width: slot.pixelRect.width
+        height: slot.pixelRect.height
+        source: slot.source
+        sourceSize: slot.sourceSize
+        smooth: slot.smooth
+    }
 }

@@ -362,6 +362,11 @@ bool vela_snapshots_tick(struct vela_server *server, double now_ms, double wall_
             bool restored = a->kind == VELA_SNAPSHOT_RESTORE;
             if (a->kind == VELA_SNAPSHOT_MORPH) {
                 vela_node_set_opacity(&owner->tree->node, 1.0f);
+                if (vela_motion_logger) {
+                    const struct vela_shape *shape = &owner->tree->shape;
+                    wlr_log(WLR_INFO, "animation: morph #%u window radius %.3f", a->tween.serial,
+                        shape->enabled ? shape->radius : 0.0);
+                }
             }
             animation_destroy(a);
             if (restored && owner) {

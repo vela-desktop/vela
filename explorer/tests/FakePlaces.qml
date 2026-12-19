@@ -19,9 +19,13 @@ QtObject {
         { icon: "drive-removable-media", name: "USB", path: "", volume: "usb-1", mounted: false, removable: true, device: "/dev/sdb1" }
     ]
     property var pinned: ["/home/ada/Documents", "/home/ada/Pictures"]
+    property var recent: []
 
     function isPinned(path) { return pinned.indexOf(path) >= 0 }
     function pin(path) { pinned = pinned.concat([path]) }
     function unpin(path) { pinned = pinned.filter(p => p !== path) }
+    function allFavorites(paths) { return false }
+    function isMediaFolder(path) { return path === "/home/ada/Pictures" }
+    function refreshRecent() {}
     function eject(device) {}
 }

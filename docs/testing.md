@@ -46,7 +46,7 @@ xvfb-run -a env LIBGL_ALWAYS_SOFTWARE=1 ctest --test-dir build -L '^rhi$' --outp
 | **Functional** (`functional`) | Opening and manipulating windows (Wayland and X11), menus (popups and X11 override-redirect menus) kept where they belong, resizing from the invisible borders (not where a game or a menu covers them), the pointer at rest following windows that open under it (X11 ones rising as they open), close above it or go fullscreen over a border (a pointer an app locked stays with it), keyboard Move/Resize, the window menu, drag-to-edge snap with Snap Assist, snap layouts and snap groups, snap, maximize/restore, minimize/Alt+Tab, virtual desktops, Vela's title bar (text, buttons, double click, the shell's Mica colors and accent, the buttons' fading hover, no seam with Settings' content), every window animation from every trigger (with the app's images in its snapshots), the shell's panels entering animated (Start, Quick Settings, Notification Center, Task View, captured at 300% duration), dialogs and panels leaving animated and menus and Task View at once, hidden panels giving their graphics back 10 s after they close (not while open or reopened) and looking the same reopened, the exit, shadow room and blur during the slide of Start, Quick Settings, Notification Center and clipboard, Quick Settings' page heights, animation durations following `animation-duration`, shell layers (reserved space, live blur, Vela's acrylic only on `vela-` surfaces and a plain blur for other clients), partial redraws identical to full redraws, output hotplug, per-output scale and position set like Settings does, accessibility quick settings (night light and its schedule, color filters, magnifier, sticky keys), Super alone opening Start, the media and volume keys (held volume keys repeat), the mouse's side buttons as Back and Forward in Vela's apps (File Explorer, also with the focus elsewhere or on an inactive window), lock/unlock, screen power, compositor crash recovery, a shell that crashes (restarted, then given up) or exits cleanly (left alone), and an app whose GPU finishes 150 ms late (explicit and implicit sync) without a missed vblank, and the polkit agent (below). | Yes |
 | **Audio** (`audio-*`) | The private PipeWire and WirePlumber the audio tests run on ([audio](audio.md#11-tests)): fake devices, defaults, streams following the default output, recording, levels, restarts and isolation from the user's audio. On it, the `vela-audio` library: the model, changes from outside, the volume's grid and 100% cap, balance, values shown at once and the server winning, microphone actions shown only once confirmed, apps grouped by program with their volume, mute, output and input, devices appearing, PipeWire and WirePlumber restarts; a Bluetooth headset's battery from a fake `vela-bluetooth`, matched by address. The shell's sound keys on it: volume keys, the microphone key whose indicator waits for the server, the wheel on a taskbar button. | No |
 | **Bluetooth** (`bluetooth.*`, `bluetooth-daemon`, `bluetooth-client`, `bluetooth-shell`) | GoogleTest: BlueZ's errors in plain words, an Add's steps, rfkill switches on a fake `/sys` (the adapter's own, platform ones, the event written), the sandbox checks on a fake `/proc`, Vela's executables, device types and names. Then the real `vela-bluetooth` against a fake BlueZ and a fake logind on private buses ([Bluetooth](bluetooth.md#11-tests)): the model and a `bluetoothd` restart, the adapter in use and the one remembered, every operation and each early ending, Cancel, one Add at a time, power with retries and refusals, only the adapter's own rfkill switch unblocked, hard blocks, a platform switch with no adapter, the agent and every kind of question, the session in the background or locked, search leases (each way one ends, the Discoverable filter only when nobody else searches, "still visible" and "Stop being visible", an Add suspending discovery, restarts three times a minute), `dbus-send` unable to draw Vela's questions; after each case, no operation, question or lease left open and no adapter-wide setting written. On the same daemon: the client library (`Vela.Bluetooth`), and the shell's side: questions as the dialog or a notification with its actions, Settings handing a question over, the "still visible" notification and airplane mode. | No |
-| **Polkit agent / GoogleTest** (`polkit.*`) | The agent's queue, cancellations by polkit and by the user, a crashed dialog counting as "No", retries after a wrong password, sessions that fail by themselves, identity order and choice, the dialog protocol. | No |
+| **Polkit agent / GoogleTest** (`polkit.*`) | The agent's queue, cancellations by polkit and by the user, a crashed dialog counting as "No", retries after a wrong password, sessions that fail by themselves, identity order and choice, the dialog protocol, and no block freed by Vela's code holding the password, as typed or escaped, long, short or with escaped characters in the middle (`polkit.Secret.*`, its own executable with a replaced `operator delete`; skipped under Valgrind, which replaces it in turn). | No |
 | **Sharpness** (`sharpness`) | Pixel-level checks that windows reach the expected physical pixels across fractional scales and common window states. | Yes |
 
 `ctest --test-dir build -N` lists the CTest entries of a build.
@@ -242,6 +242,7 @@ too.
 
 ```sh
 ctest --test-dir build -R '^text-rendering-rhi$' --output-on-failure
+ctest --test-dir build -R '^functional-settings-text$' --output-on-failure
 build/common/vela-text-rendering-test --capture-dir /tmp/vela-text-frames
 ```
 
@@ -267,7 +268,24 @@ not a general font legibility or sharpness score.
 The pressed endpoint must differ from rest, so a broken scale binding cannot
 pass as perfectly smooth motion.
 
-The optional captures contain resting, pressed, scrolled, transparent,
+[`functional-settings-text`](../tests/functional/test_settings_text.py)
+checks the final pixels of a real Settings window on a headless GPU output.
+It captures four navigation labels in a fresh process at each scale, with
+the same font and driver as the live test. The test sets `QT_HASH_SEED=0`
+only for these Settings processes. Randomized hashing can change glyph
+pixels even between fresh launches at the same scale. Each reference must
+contain text in all four rows and stay unchanged across two captures.
+
+The window opened at 200% fits at every scale. It stays in place through
+100%, 125%, 150%, 175%, 200% and back to 100%. Starting with a window
+centered at 100% would let the compositor move and resize it at 200%,
+triggering a redraw that can hide a missed scale notification. Once Qt
+has redrawn, each RGB channel must match its reference within one level
+out of 255. This catches a stale client buffer after a scale change (#370)
+without storing machine-specific screenshots. If the navigation layout
+changes, check the text region in `SettingsText.labels`.
+
+The optional RHI captures contain resting, pressed, scrolled, transparent,
 colored-translucent and native pressed text at each size and scale. Inspect the PNGs at their native
 size; hardware-specific results and subjective resting font preference still
 need observation in a real session. `shell-controls` also presses the actual
@@ -275,7 +293,7 @@ Start tile with both mouse buttons, checks that its text metrics and renderer
 stay constant, and verifies activation versus context-menu signals. Both suites
 use private configuration and cache directories.
 
-The Arch build job runs the pixel test under Xvfb with Mesa software OpenGL and
+The Arch build job runs the RHI test under Xvfb with Mesa software OpenGL and
 DejaVu fonts, and uploads frames and a comparison report as `text-rendering-frames`.
 It invokes the binary directly, so a missing context (exit 77) fails CI rather
 than silently skipping. It is still required in hosted CI but no longer
@@ -564,7 +582,7 @@ with Session(scale=1.25) as vela:
 `tests/functional/test_polkit.py` never talks to the real polkitd or PAM: a wrong password sent to PAM can lock the account (`pam_faillock`).
 
 - **The dialog** (`vela-polkit-prompt`) is started by the test, which plays the agent over its stdin/stdout ([protocol](polkit-agent.md#5-agent--prompt-protocol)). Covered: veil and dialog on the right outputs, the keyboard kept by the dialog while windows open, shortcuts switched off, clicks outside going nowhere, answers, "try again", Esc, cancellation by the agent, a dead agent, unavailable authentication, choosing another identity, a keyboard Move ended by the dialog.
-- **The agent** (`vela-polkit-agent`) is started by the compositor (`VELA_POLKIT_AGENT`) and registers with `fake_polkitd.py`, a fake polkitd on a private D-Bus bus passed as `DBUS_SYSTEM_BUS_ADDRESS`. `VELA_POLKIT_TEST_PASSWORD` replaces PAM with a session that accepts one password; the agent refuses that mode unless the authority reports itself as the fake one. Covered: registration for the session in Vela's language, authorizing after a wrong password, "No", a request withdrawn by polkit, a crashed dialog counting as "No", queued requests, restart after a crash, no restart when another agent owns the session, test mode refused against another authority.
+- **The agent** (`vela-polkit-agent`) is started by the compositor (`VELA_POLKIT_AGENT`) and registers with `fake_polkitd.py`, a fake polkitd on a private D-Bus bus passed as `DBUS_SYSTEM_BUS_ADDRESS`. `VELA_POLKIT_TEST_PASSWORD` replaces PAM with a session that accepts one password; the agent refuses that mode unless the authority reports itself as the fake one. Covered: registration for the session in Vela's language, authorizing after a wrong password, "No", a request withdrawn by polkit, a crashed dialog counting as "No", queued requests, restart after a crash, no restart when another agent owns the session, registering again when polkitd restarts, test mode refused against another authority.
 
 The agent tests need `dbus-python` and `dbus-daemon`; without them they are skipped.
 Strict self-hosted GPU CI treats these skips as failures. On the Arch/CachyOS AMD
@@ -605,6 +623,26 @@ sh scripts/test-sharpness.sh 1 1.25 1.5 1.75 2
 ```
 
 The test exercises normal, snapped, maximized and restored window states so fractional-scale correctness is checked across window-management transitions rather than only in a static scene.
+
+Three additional tests cover live scale changes on an existing desktop.
+
+- [`functional-outputs`](../tests/functional/test_outputs.py) keeps a
+  Wayland window still and checks that the client draws a buffer at the new
+  scale after each change. A fresh client at every scale misses stale
+  notifications to windows whose coverage stays the same.
+- [`functional-settings-text`](#qt-quick-text-rendering) compares real
+  Settings labels after each change with a window opened at that scale.
+- [`functional-shell-taskbar`](../tests/functional/test_shell_taskbar.py)
+  supplies a checkerboard SVG in a private theme. `TaskbarIconPixels` checks
+  the final pixels of the network icon and the Win+X menu's search icon at
+  100%, 125%, 150%, 175%, 200% and back to 100%. Each square covers whole
+  pixels so filtering on either axis shows up as mixed colours. Keep a
+  case where the logical window size times the scale has a fractional
+  remainder, such as 1920 pixels at 175%.
+
+The [layout test](../common/tests/tst_pixelalignment.qml) in `controls`
+also moves and reparents ancestors, resizes the slot and checks the icon's
+offset during scrolling and after motion stops.
 
 ## Messages to the shell
 
@@ -859,6 +897,52 @@ layers to be enabled and fails on logged Vulkan validation errors, including
 errors emitted during compositor shutdown.
 
 Additional rendering switches such as `VELA_DEBUG_DAMAGE`, `VELA_DEBUG_SYNC`, `VELA_DEBUG_LINEAR` and `VELA_DEBUG_SCANOUT` are documented in [configuration.md](configuration.md).
+
+## Qt unit test isolation
+
+On `main` for Vela 0.3.0, a shared CMake helper keeps the same isolation
+defaults for local and CI runs. Repeating environment lists in each module
+made it easy to miss a setting. Setting them once for the entire CTest run
+would also affect integration tests that need a display or a session bus.
+
+Qt unit tests in `common/`, `shell/`, `settings/`, `explorer/` and `lock/` are
+registered through `vela_add_qt_test(...)` in
+[`cmake/VelaQtTest.cmake`](../cmake/VelaQtTest.cmake). Each test defaults to
+`QT_QPA_PLATFORM=offscreen`, `QT_QPA_PLATFORMTHEME=generic` and
+`PIPEWIRE_REMOTE=vela-nonexistent`. CTest unsets `QT_WAYLAND_RECONNECT` and
+applies a 60 s timeout scaled by `VELA_TEST_TIMEOUT_SCALE`. Use `PLATFORM <name>`
+or `INHERIT_PLATFORM` for another platform and `KEEP_PIPEWIRE` for a private
+audio fixture.
+
+Both D-Bus addresses default to a nonexistent socket. `PRIVATE_DBUS` starts
+a private session bus and sets `VELA_TEST_PRIVATE_BUS=1` when
+`dbus-run-session` is available. Otherwise the session bus stays disabled
+and CTest clears the marker, even if the parent exported it.
+`REQUIRE_PRIVATE_DBUS` omits the test when the launcher is unavailable.
+The system bus stays disabled in either case.
+
+Use `ISOLATE_XDG` for a test that writes settings or opens local sockets.
+[`qt-test-xdg.sh`](../scripts/qt-test-xdg.sh) checks the executable and every
+argument against the command registered by CMake. It rejects missing or
+changed arguments before creating fresh mode-0700 directories
+for `HOME`, `XDG_*_HOME`, `XDG_CONFIG_DIRS` and `XDG_RUNTIME_DIR` before
+starting the test or its private bus. Explicit environment overrides take
+precedence. A short random path under `/tmp` keeps Unix socket names within
+the kernel limit and prevents concurrent runs from sharing locks or settings.
+The launcher removes the tree when the child exits.
+
+The CTest command includes the build-tree executable so
+[`ci-lanes.py`](../scripts/ci-lanes.py) can classify it. The XDG launcher
+runs outside [Memcheck](ci-lanes.md#stage-3-memcheck-per-lane). CMake
+resolves directory symlinks when registering the launcher because Memcheck
+compares its path literally. With an unresolved checkout alias, the test
+passed under CTest but Memcheck omitted it.
+
+For the 0.3.0 change, all 13 tests in
+[`test_qt_test_cmake.py`](../scripts/tests/test_qt_test_cmake.py) passed,
+including the host environment, opt-out and symlink cases. With the source
+directory accessed through a symlink, Valgrind 3.25.1 ran both a minimal
+isolated Qt test and `lock-drawing` with zero Memcheck defects.
 
 ## Continuous integration
 

@@ -102,6 +102,8 @@ target_include_directories(vela-settings PRIVATE ${SHELL_SRC} ${PROJECT_SOURCE_D
 
 set(SETTINGS_QML_FILES
     qml/Main.qml
+    qml/SettingsSearch.qml
+    qml/NetworkStartup.qml
     qml/NavigationEntry.qml
     qml/Card.qml
     qml/BrightnessCard.qml
@@ -196,7 +198,6 @@ target_link_libraries(vela-settings PRIVATE vela-alloc
     vela-terminal-lookup # Default apps > Terminal (common/terminal)
     vela-settings-inhibit # keyboard-shortcuts-inhibit, while recording
     PkgConfig::DISPLAYS_WAYLAND
-    vela-wayland-window
     PkgConfig::XKBREGISTRY
     PkgConfig::XKBCOMMON
     vela-displays
@@ -242,21 +243,21 @@ if(VELA_BUILD_TOOLS)
     target_compile_options(vela-settings-test PRIVATE -Wall -Wextra)
     target_include_directories(vela-settings-test PRIVATE ${PROJECT_SOURCE_DIR}/common/tests)
     target_link_libraries(vela-settings-test PRIVATE vela-controls vela-controlsplugin vela-bluetooth-uiplugin Qt6::QuickTest)
-    add_test(NAME settings-controls COMMAND vela-settings-test)
-    add_test(NAME settings-controls-no-effects COMMAND vela-settings-test)
-    set_tests_properties(settings-controls-no-effects PROPERTIES ENVIRONMENT "VELA_TEST_ANIMATION_EFFECTS=no")
-    set_tests_properties(settings-controls settings-controls-no-effects PROPERTIES TIMEOUT 60)
+    vela_add_qt_test(NAME settings-controls COMMAND vela-settings-test TIMEOUT 60)
+    vela_add_qt_test(NAME settings-controls-no-effects COMMAND vela-settings-test TIMEOUT 60
+        ENVIRONMENT "VELA_TEST_ANIMATION_EFFECTS=no")
     # Under a theme of expressive controls and motion (common/tests/quicktest.h,
     # VELA_TEST_THEME), on tests/expressive/ only.
-    add_test(NAME settings-controls-expressive COMMAND vela-settings-test -input ${CMAKE_CURRENT_SOURCE_DIR}/tests/expressive)
-    add_test(NAME settings-controls-expressive-no-effects COMMAND vela-settings-test -input ${CMAKE_CURRENT_SOURCE_DIR}/tests/expressive)
-    set_tests_properties(settings-controls-expressive PROPERTIES ENVIRONMENT "VELA_TEST_THEME=expressive")
-    set_tests_properties(settings-controls-expressive-no-effects PROPERTIES
-        ENVIRONMENT "VELA_TEST_THEME=expressive;VELA_TEST_ANIMATION_EFFECTS=no")
-    set_tests_properties(settings-controls-expressive settings-controls-expressive-no-effects PROPERTIES TIMEOUT 60)
+    vela_add_qt_test(NAME settings-controls-expressive
+        COMMAND vela-settings-test -input ${CMAKE_CURRENT_SOURCE_DIR}/tests/expressive
+        TIMEOUT 60 ENVIRONMENT "VELA_TEST_THEME=expressive")
+    vela_add_qt_test(NAME settings-controls-expressive-no-effects
+        COMMAND vela-settings-test -input ${CMAKE_CURRENT_SOURCE_DIR}/tests/expressive
+        TIMEOUT 60 ENVIRONMENT "VELA_TEST_THEME=expressive" "VELA_TEST_ANIMATION_EFFECTS=no")
     # The expressive controls alone.
-    add_test(NAME settings-controls-expressive-controls COMMAND vela-settings-test -input ${CMAKE_CURRENT_SOURCE_DIR}/tests/expressive)
-    set_tests_properties(settings-controls-expressive-controls PROPERTIES TIMEOUT 60 ENVIRONMENT "VELA_TEST_THEME=controls")
+    vela_add_qt_test(NAME settings-controls-expressive-controls
+        COMMAND vela-settings-test -input ${CMAKE_CURRENT_SOURCE_DIR}/tests/expressive
+        TIMEOUT 60 ENVIRONMENT "VELA_TEST_THEME=controls")
 endif()
 
 # Preferences on a private vela-shell.conf: Personalization's choices.
@@ -273,33 +274,26 @@ if(VELA_BUILD_TOOLS)
         Qt6::DBus Qt6::Gui Qt6::Network Qt6::Quick Qt6::Test)
     # KDE's change signals (icons, fonts, cursor) on a bus of its own, never
     # to the apps of the session running the tests.
-    find_program(DBUS_RUN_SESSION_EXECUTABLE dbus-run-session)
     # Without dbus-run-session: no bus at all, and the D-Bus parts skipped.
-    if(DBUS_RUN_SESSION_EXECUTABLE)
-        add_test(NAME settings-preferences
-            COMMAND ${DBUS_RUN_SESSION_EXECUTABLE} -- $<TARGET_FILE:vela-preferences-test>)
-        set_tests_properties(settings-preferences PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-    else()
-        add_test(NAME settings-preferences COMMAND vela-preferences-test)
-        set_tests_properties(settings-preferences PROPERTIES
-            ENVIRONMENT "QT_QPA_PLATFORM=offscreen;DBUS_SESSION_BUS_ADDRESS=unix:path=/nonexistent")
-    endif()
+    vela_add_qt_test(NAME settings-preferences COMMAND vela-preferences-test PRIVATE_DBUS TIMEOUT 120)
 
     # Custom shortcuts: recording, refusals, the file (docs/keyboard.md §9).
     qt_add_executable(vela-customshortcuts-test tests/customshortcuts_test.cpp src/customshortcuts.cpp
         src/customshortcuts.h)
     target_include_directories(vela-customshortcuts-test PRIVATE src)
     target_compile_options(vela-customshortcuts-test PRIVATE -Wall -Wextra)
-    target_link_libraries(vela-customshortcuts-test PRIVATE vela-shortcuts vela-settings-inhibit vela-wayland-window
+    target_link_libraries(vela-customshortcuts-test PRIVATE vela-shortcuts vela-settings-inhibit
         Qt6::Gui Qt6::Test)
-    add_test(NAME settings-customshortcuts COMMAND vela-customshortcuts-test)
+    vela_add_qt_test(NAME settings-customshortcuts COMMAND vela-customshortcuts-test)
+    # Check the recorder independently of Vela.Controls.
+    vela_add_qt_import_test(settings-customshortcuts-imports vela-customshortcuts-test)
 
     # Settings > About's reading of the system files and of lspci.
     qt_add_executable(vela-systeminfo-test tests/systeminfo_test.cpp src/systeminfo.h)
     target_include_directories(vela-systeminfo-test PRIVATE src)
     target_compile_options(vela-systeminfo-test PRIVATE -Wall -Wextra)
     target_link_libraries(vela-systeminfo-test PRIVATE Qt6::Core Qt6::Test)
-    add_test(NAME settings-systeminfo COMMAND vela-systeminfo-test)
+    vela_add_qt_test(NAME settings-systeminfo COMMAND vela-systeminfo-test)
 
     # The keyboard layouts and where the layout in use comes from.
     qt_add_executable(vela-keyboardlayouts-test tests/keyboardlayouts_test.cpp src/keyboardlayouts.cpp src/keyboardlayouts.h
@@ -308,20 +302,19 @@ if(VELA_BUILD_TOOLS)
     target_compile_options(vela-keyboardlayouts-test PRIVATE -Wall -Wextra)
     target_link_libraries(vela-keyboardlayouts-test PRIVATE Qt6::Core Qt6::Test PkgConfig::XKBREGISTRY)
     target_compile_definitions(vela-keyboardlayouts-test PRIVATE KEYBOARD_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/keyboard")
-    add_test(NAME settings-keyboardlayouts COMMAND vela-keyboardlayouts-test)
+    vela_add_qt_test(NAME settings-keyboardlayouts COMMAND vela-keyboardlayouts-test)
     # Keyboard > Typing's keys over the XKB options.
     qt_add_executable(vela-keyboardoptions-test tests/keyboardoptions_test.cpp src/keyboardoptions.cpp src/keyboardoptions.h)
     target_include_directories(vela-keyboardoptions-test PRIVATE src)
     target_compile_options(vela-keyboardoptions-test PRIVATE -Wall -Wextra)
     target_link_libraries(vela-keyboardoptions-test PRIVATE Qt6::Core Qt6::Test)
-    add_test(NAME settings-keyboardoptions COMMAND vela-keyboardoptions-test)
+    vela_add_qt_test(NAME settings-keyboardoptions COMMAND vela-keyboardoptions-test)
     # Trying a layout: its keymap, drawing and typing (system XKB data).
     qt_add_executable(vela-keyboardpreview-test tests/keyboardpreview_test.cpp src/keyboardpreview.cpp src/keyboardpreview.h)
     target_include_directories(vela-keyboardpreview-test PRIVATE src)
     target_compile_options(vela-keyboardpreview-test PRIVATE -Wall -Wextra)
     target_link_libraries(vela-keyboardpreview-test PRIVATE Qt6::Gui Qt6::Test PkgConfig::XKBCOMMON)
-    add_test(NAME settings-keyboardpreview COMMAND vela-keyboardpreview-test)
-    set_tests_properties(settings-keyboardpreview PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    vela_add_qt_test(NAME settings-keyboardpreview COMMAND vela-keyboardpreview-test ISOLATE_XDG)
 
     # The notification area's icons, from a fake watcher on a private bus.
     find_program(DBUS_RUN_SESSION_EXECUTABLE dbus-run-session)
@@ -331,8 +324,24 @@ if(VELA_BUILD_TOOLS)
         target_include_directories(vela-trayicons-test PRIVATE src ${PROJECT_SOURCE_DIR}/common/tests)
         target_compile_options(vela-trayicons-test PRIVATE -Wall -Wextra)
         target_link_libraries(vela-trayicons-test PRIVATE Qt6::DBus Qt6::Test)
-        add_test(NAME settings-trayicons COMMAND ${DBUS_RUN_SESSION_EXECUTABLE} -- $<TARGET_FILE:vela-trayicons-test>)
-        set_tests_properties(settings-trayicons PROPERTIES TIMEOUT 30)
+        vela_add_qt_test(NAME settings-trayicons COMMAND vela-trayicons-test REQUIRE_PRIVATE_DBUS TIMEOUT 30)
+
+        # Startup-sensitive backends: async D-Bus, deferred GPU probe and lazy loading.
+        qt_add_executable(vela-startup-backends-test tests/startup_backends_test.cpp
+            src/about.cpp src/about.h src/systeminfo.h
+            src/datetime.cpp src/datetime.h
+            src/trayicons.cpp src/trayicons.h
+            ${SHELL_SRC}/appmodel.cpp ${SHELL_SRC}/appmodel.h
+            ${SHELL_SRC}/appsearch.cpp ${SHELL_SRC}/appsearch.h
+            ${SHELL_SRC}/appusage.cpp ${SHELL_SRC}/appusage.h
+            ${SHELL_SRC}/knownapps.cpp ${SHELL_SRC}/knownapps.h
+            ${SHELL_SRC}/desktopexec.h)
+        target_include_directories(vela-startup-backends-test PRIVATE src ${SHELL_SRC})
+        target_compile_definitions(vela-startup-backends-test PRIVATE VELA_VERSION="${PROJECT_VERSION}")
+        target_compile_options(vela-startup-backends-test PRIVATE -Wall -Wextra)
+        target_link_libraries(vela-startup-backends-test PRIVATE vela-process Qt6::DBus Qt6::Gui Qt6::Qml Qt6::Test)
+        vela_add_qt_test(NAME settings-startup-backends COMMAND vela-startup-backends-test
+            REQUIRE_PRIVATE_DBUS TIMEOUT 30)
     endif()
 endif()
 
@@ -345,6 +354,5 @@ if(VELA_BUILD_TOOLS AND VELA_BUILD_COMPOSITOR)
     target_link_options(vela-displays-test PRIVATE
         -Wl,--wrap=wl_display_flush -Wl,--wrap=wl_display_dispatch -Wl,--wrap=wl_display_disconnect)
     add_dependencies(vela-displays-test vela-display-test-server)
-    add_test(NAME settings-displays COMMAND vela-displays-test $<TARGET_FILE:vela-display-test-server>)
-    set_tests_properties(settings-displays PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60)
+    vela_add_qt_test(NAME settings-displays COMMAND vela-displays-test $<TARGET_FILE:vela-display-test-server> TIMEOUT 60)
 endif()

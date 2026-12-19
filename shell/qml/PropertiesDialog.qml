@@ -229,11 +229,9 @@ Window {
 
                 Row {
                     spacing: 16
-                    Image {
-                        width: 40
-                        height: 40
+                    Icon {
+                        size: 40
                         source: Theme.fileIcons + encodeURIComponent(root.info.icon || "unknown")
-                        sourceSize: Qt.size(width, height)
                     }
                     Rectangle {
                         anchors.verticalCenter: parent.verticalCenter

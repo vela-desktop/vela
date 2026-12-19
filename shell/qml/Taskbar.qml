@@ -258,7 +258,7 @@ Window {
 
     function openPreviews(task, latched, cycling, spring) {
         Menus.preview = { button: task, center: root.centerOnScreen(task), screen: root.screenName, latched: latched,
-                          cycling: !!cycling, startingWindow: cycling ? task.activeWindowId : "", spring: !!spring }
+                          cycling: !!cycling, startingWindow: cycling ? task.cycleWindow : "", spring: !!spring }
     }
 
     function activateButton(task) {
@@ -296,7 +296,7 @@ Window {
                 root.openAbove(root.jumpList(task), task, true, { keyboard: true, minWidth: 256, rebuild: () => root.jumpList(task) })
             } else if (Menus.preview && Menus.preview.cycling && Menus.preview.button === task) {
                 Menus.advancePreview()
-            } else if (task.windowActive && task.windowCount > 1 && !task.attention &&
+            } else if ((task.windowActive || task.pendingCycleWindow !== "") && task.windowCount > 1 && !task.attention &&
                        Config.taskbarClickActive !== "next") {
                 root.openPreviews(task, true, true)
             } else {
@@ -659,7 +659,7 @@ Window {
             TaskbarButton {
                 id: startButton
                 objectName: "startButton"
-                active: Shell.startMenuOpen
+                active: Shell.startMenuOpen && Menus.startOutput === root.screenName
                 onClicked: { root.fromHere(); Shell.toggleStartMenu() }
                 onRightClicked: root.openWinX(false)
                 // Vela's sail, the distribution's logo or a picture (Settings > Start).
@@ -739,6 +739,28 @@ Window {
                         required property var windowIds
                         required property bool attention
                         required property string activeWindowId
+                        // The next Super+N can arrive over the command socket
+                        // before Wayland reports the window just chosen.
+                        property string pendingCycleWindow: ""
+                        readonly property string cycleWindow: pendingCycleWindow || activeWindowId
+                        function recordCycleChoice(windowId, sent) {
+                            pendingCycleWindow = sent && windowId !== activeWindowId ? windowId : ""
+                            if (pendingCycleWindow) cycleExpiry.restart()
+                        }
+                        onPendingCycleWindowChanged: if (!pendingCycleWindow) cycleExpiry.stop()
+                        // Delivery does not guarantee focus (e.g. X11 BELOW).
+                        // Bound the optimistic choice to one compositor IPC timeout.
+                        Timer {
+                            id: cycleExpiry
+                            interval: 300
+                            onTriggered: task.pendingCycleWindow = ""
+                        }
+                        onActiveWindowIdChanged: {
+                            if (activeWindowId === pendingCycleWindow) pendingCycleWindow = ""
+                        }
+                        onWindowIdsChanged: {
+                            if (pendingCycleWindow && !windowIds.includes(pendingCycleWindow)) pendingCycleWindow = ""
+                        }
                         required property bool pinned
                         required property bool hasWindows
                         dropHighlighted: appDrop.containsDrag && appDrop.hoveredButton === task && !appDrop.pinning
@@ -837,11 +859,9 @@ Window {
                             function onYChanged() { task.reportGeometry() }
                         }
 
-                        Image {
+                        Icon {
                             anchors.fill: parent
                             source: Theme.icons + encodeURIComponent(task.iconName)
-                            sourceSize: Qt.size(width, height)
-                            smooth: true
                             mipmap: true
                         }
                     }
@@ -936,7 +956,6 @@ Window {
             x: root.vertical ? Math.round((parent.width - width) / 2) : 7
             y: root.vertical ? 6 : Math.round((parent.height - height) / 2)
             name: "document-save"
-            size: 16
         }
         Text {
             x: root.vertical ? Math.round((parent.width - width) / 2) : parent.width - width - 6
@@ -1396,12 +1415,9 @@ Window {
             opacity: caffeineMouse.containsMouse ? 1 : 0
             Behavior on opacity { NumberAnimation { duration: Theme.fast } }
         }
-        Image {
+        Icon {
             anchors.centerIn: parent
-            width: 16
-            height: 16
-            source: Theme.icons + "kteatime-symbolic"
-            sourceSize: Qt.size(width, height)
+            name: "kteatime-symbolic"
             opacity: Access.caffeine ? 1 : 0.45
             Behavior on opacity { NumberAnimation { duration: Theme.fast } }
         }

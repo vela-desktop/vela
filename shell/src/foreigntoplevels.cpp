@@ -8,7 +8,7 @@
 #include <QtGui/qguiapplication_platform.h>
 #include <wayland-client-core.h>
 
-#include "waylandwindow.h"
+#include "surfacewatch.h"
 
 namespace {
 
@@ -64,18 +64,33 @@ void ForeignToplevel::requestClose()
 
 void ForeignToplevel::setButtonRect(QWindow* panel, const QRect& rect)
 {
-    if (!panel || (m_buttonRects.contains(panel) && m_buttonRects.value(panel) == rect)) {
+    if (!panel || !isInitialized()) {
         return;
     }
-    wl_surface* surface = vela::wayland::surface(panel);
-    if (!surface || !isInitialized()) {
+    auto it = m_buttonRects.find(panel);
+    if (it != m_buttonRects.end() && it->rect == rect) {
         return;
     }
-    if (!m_buttonRects.contains(panel)) {
+    auto* watch = SurfaceWatch::get(panel);
+    if (it == m_buttonRects.end()) {
         connect(panel, &QObject::destroyed, this, [this, panel] { m_buttonRects.remove(panel); });
+        connect(watch, &SurfaceWatch::lost, this, [this, panel] {
+            auto button = m_buttonRects.find(panel);
+            if (button != m_buttonRects.end()) {
+                button->dirty = true;
+            }
+        });
+        connect(watch, &SurfaceWatch::ready, this, [this, panel](wl_surface* surface) {
+            auto button = m_buttonRects.find(panel);
+            if (button != m_buttonRects.end() && button->dirty && isInitialized()) {
+                const QRect& r = button->rect;
+                set_rectangle(surface, r.x(), r.y(), r.width(), r.height());
+                button->dirty = false;
+            }
+        });
     }
-    m_buttonRects.insert(panel, rect);
-    set_rectangle(surface, rect.x(), rect.y(), rect.width(), rect.height());
+    m_buttonRects.insert(panel, Button { rect });
+    watch->refresh();
 }
 
 void ForeignToplevel::zwlr_foreign_toplevel_handle_v1_title(const QString& value)

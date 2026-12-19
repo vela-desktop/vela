@@ -71,16 +71,17 @@ Item {
     signal closed()
 
     opacity: 0
+    // Keep inactive axes independent of the per-frame away value.
     transform: [
         Scale {
             origin.x: motion.width / 2
             origin.y: motion.height / 2
-            xScale: 1 + (motion.scaleFrom - 1) * Theme.motion * motion.away
+            xScale: motion.scaleFrom === 1 ? 1 : 1 + (motion.scaleFrom - 1) * Theme.motion * motion.away
             yScale: xScale
         },
         Translate {
-            x: motion.offset.x * Theme.motion * motion.away
-            y: motion.offset.y * Theme.motion * motion.away
+            x: motion.offset.x === 0 ? 0 : motion.offset.x * Theme.motion * motion.away
+            y: motion.offset.y === 0 ? 0 : motion.offset.y * Theme.motion * motion.away
         }
     ]
 

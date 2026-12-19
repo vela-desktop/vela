@@ -19,6 +19,7 @@
 #include <wayland-server-core.h>
 #include <wlr/util/box.h>
 
+#include "discovery.h"
 #include "motion.h"
 #include "snap.h"
 
@@ -53,6 +54,7 @@ struct vela_owner {
 
 struct vela_view {
     struct vela_owner owner; // first field: the tree's vela_node.data
+    struct vela_discovery_role discovery;
     struct wl_list link; // vela_server.views, while mapped
     struct vela_server *server;
     struct wlr_xdg_toplevel *xdg; // one of the two
@@ -73,6 +75,10 @@ struct vela_view {
     bool maximized;
     bool fullscreen;
     bool minimized;
+    // When Vela last restored it in fullscreen (CLOCK_MONOTONIC ns, 0: not
+    // since its last restore): an X11 client's minimize request just after
+    // is its stale state (xwayland.c).
+    int64_t restored_fullscreen_ns;
     struct vela_snap snap; // where it is, if snapped (snap.h)
     // Snap group, like Windows 11: the windows arranged together with Snap
     // Assist; the taskbar shows them and brings them forward together. 0:

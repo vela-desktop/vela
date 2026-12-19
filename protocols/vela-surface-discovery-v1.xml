@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<protocol name="vela_surface_discovery_v1">
+  <copyright>
+    SPDX-FileCopyrightText: 2026 Brando Giuffrida
+    SPDX-License-Identifier: GPL-3.0-or-later
+  </copyright>
+  <interface name="vela_surface_discovery_v1" version="1">
+    <description summary="discover existing surfaces on this connection">
+      Each watch follows a role on the requesting client's own connection.
+      Create a fresh watch for each showing of a window. A watch can be
+      created before or after the corresponding role.
+    </description>
+    <request name="watch_layer">
+      <arg name="id" type="new_id" interface="vela_surface_watch_v1"/>
+      <arg name="scope" type="string" summary="layer namespace"/>
+      <arg name="output" type="string" summary="requested wl_output.name, empty if the compositor chooses"/>
+    </request>
+    <request name="watch_toplevel">
+      <description summary="watch the client's sole xdg_toplevel">
+        Popups are excluded. Multiple live toplevels are ambiguous.
+      </description>
+      <arg name="id" type="new_id" interface="vela_surface_watch_v1"/>
+    </request>
+    <request name="destroy" type="destructor"/>
+  </interface>
+  <interface name="vela_surface_watch_v1" version="1">
+    <request name="refresh">
+      <description summary="repeat the current result">
+        Allows a client to use the borrowed object only during dispatch.
+      </description>
+    </request>
+    <request name="destroy" type="destructor"/>
+    <event name="surface">
+      <description summary="the unique matching surface or null">
+        Sent on creation, on changes and in response to refresh. Null
+        means no unique match or a proxy already destroyed by the client.
+        A role's removal invalidates the association even if its surface
+        survives. The toolkit retains ownership of the wl_surface.
+      </description>
+      <arg name="surface" type="object" interface="wl_surface" allow-null="true"/>
+    </event>
+  </interface>
+</protocol>

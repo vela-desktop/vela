@@ -1,8 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Brando Giuffrida
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-# Vela's Qt Quick apps link Qt6::GuiPrivate (via vela-wayland-window), which is
-# not ABI-stable across Qt upgrades.
+# Keep the advisory until the package upgrade tests in docs/qt-private-api.md pass.
 [Trigger]
 Operation = Upgrade
 Type = Package

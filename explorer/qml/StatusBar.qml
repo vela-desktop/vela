@@ -4,8 +4,8 @@
 import QtQuick
 import Vela.Controls
 
-// The bottom line, like Windows: how many items, how many selected and how
-// much they weigh; Details and Large icons on the right.
+// Bottom status line: item count, selection count and size, plus Details and
+// Large icons quick toggles on the right.
 Item {
     id: bar
     property var model: null
@@ -14,22 +14,18 @@ Item {
     signal viewRequested(string mode)
     height: 28
 
-    function plural(n, one, many) {
-        return n === 1 ? "1 " + one : n + " " + many
-    }
-
     Text {
         anchors { left: parent.left; leftMargin: 16; verticalCenter: parent.verticalCenter }
         color: Theme.text
         font.pixelSize: Theme.fontCaption
         text: {
             if (!bar.model) return bar.message
-            let s = bar.plural(bar.model.count, qsTr("item"), qsTr("items"))
+            let s = qsTr("%n item(s)", "", bar.model.count)
             if (bar.model.selectionCount > 0) {
-                s += "      " + bar.plural(bar.model.selectionCount, qsTr("item selected"), qsTr("items selected"))
+                s += "      " + qsTr("%n item(s) selected", "", bar.model.selectionCount)
                 if (bar.model.selectionSize > 0) s += "  " + Ops.formatSize(bar.model.selectionSize)
             }
-            if (bar.model.loading) s += qsTr("      Loading...")
+            if (bar.model.loading) s += "      " + qsTr("Loading...")
             return s
         }
     }
@@ -41,6 +37,7 @@ Item {
             width: 28
             height: 24
             icon.name: "view-list-details"
+            tooltip: qsTr("Details")
             checked: bar.viewMode === "details"
             onClicked: bar.viewRequested("details")
         }
@@ -48,6 +45,7 @@ Item {
             width: 28
             height: 24
             icon.name: "view-list-icons"
+            tooltip: qsTr("Large icons")
             checked: bar.viewMode === "large"
             onClicked: bar.viewRequested("large")
         }

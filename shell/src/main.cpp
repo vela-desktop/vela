@@ -238,11 +238,22 @@ LayerWindow::Anchors trayCorner(const QString& position)
     return side | (position == QLatin1String("left") ? LayerWindow::AnchorLeft : LayerWindow::AnchorRight);
 }
 
+// Match the output requested when LayerShellQt assigns the role, including
+// a panel explicitly retargeted since its last showing.
+void trackPanel(QQuickWindow* window, LayerWindow* layer)
+{
+    EffectsForeign::instance->registerWindow(window, layer->scope(), [window, layer] {
+        QScreen* screen = layer->screen() ? layer->screen() : window->screen();
+        return screen ? screen->name() : QString();
+    });
+}
+
 void setupTaskbar(QQuickWindow* window, QScreen* screen, const Config* config)
 {
     LayerWindow* layer = LayerWindow::get(window);
     layer->setScreen(screen); // one per output (ScreenWindows)
     layer->setScope(QStringLiteral("vela-taskbar"));
+    trackPanel(window, layer);
     layer->setLayer(LayerWindow::LayerTop);
     layer->setKeyboardInteractivity(LayerWindow::KeyboardInteractivityNone);
     // Along its edge, the whole side; it reserves its thickness, so maximized
@@ -382,6 +393,7 @@ QQuickWindow* loadPanel(QQmlApplicationEngine& engine, const Panel& panel)
     }
     LayerWindow* layer = LayerWindow::get(window);
     layer->setScope(QString::fromLatin1(panel.scope));
+    trackPanel(window, layer);
     layer->setLayer(panel.layer);
     layer->setAnchors(panel.anchors);
     layer->setExclusiveZone(panel.exclusiveZone);

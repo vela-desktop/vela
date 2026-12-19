@@ -60,6 +60,16 @@ static void log_extent_rejection(struct wlr_surface *surface)
     wl_client_add_destroy_listener(client, listener);
 }
 
+// No output paces it, and it waits for a frame callback: its owner may want
+// to send one (scene.h, unpaced).
+static void report_unpaced(struct vela_surface_state *state)
+{
+    struct vela_scene *scene = state->scene;
+    if (scene->unpaced && !state->pacing && !wl_list_empty(&state->surface->current.frame_callback_list)) {
+        scene->unpaced(state->surface, scene->unpaced_data);
+    }
+}
+
 // From the commit to the damage of the outputs showing it.
 static void handle_commit(struct wl_listener *listener, void *data)
 {
@@ -77,6 +87,7 @@ static void handle_commit(struct wl_listener *listener, void *data)
     if (!shown) {
         vela_scene_changed(state->scene);
     }
+    report_unpaced(state);
 }
 
 static void handle_surface_destroy(struct wlr_addon *addon)
@@ -135,7 +146,11 @@ static void refresh(struct vela_surface_state *state)
             pacing = on->output;
         }
     }
+    const bool lost_pacing = state->pacing && !pacing;
     state->pacing = pacing;
+    if (lost_pacing) {
+        report_unpaced(state);
+    }
     if (!primary) {
         // It isn't visible anywhere (minimized, off screen): no leave, so that
         // showing up on the same output again changes nothing for the app.
@@ -171,17 +186,21 @@ void vela_surface_report(struct wlr_surface *surface, struct wlr_output *output,
         if (on->output != output) {
             continue;
         }
-        if (on->overlap == overlap && on->visible == visible) {
+        // A mode change builds the frame at the pending scale before
+        // wlroots commits it. The next frame can have identical coverage
+        // but must notify even stationary clients of the committed scale.
+        if (on->overlap == overlap && on->visible == visible && on->scale == output->scale) {
             return;
         }
         on->overlap = overlap;
         on->visible = visible;
+        on->scale = output->scale;
         refresh(state);
         return;
     }
     state->outputs = vela_grow(state->outputs, &state->output_capacity, state->output_count + 1,
         sizeof(*state->outputs));
-    state->outputs[state->output_count++] = (struct vela_surface_on_output) { output, overlap, visible };
+    state->outputs[state->output_count++] = (struct vela_surface_on_output) { output, overlap, visible, output->scale };
     refresh(state);
 }
 

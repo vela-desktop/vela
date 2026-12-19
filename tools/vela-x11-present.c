@@ -9,13 +9,16 @@
 // Presents an orange pixmap until Xwayland flips it and prints
 // "orange MODE" (the Present completion mode, 1 = flip). After a line on
 // stdin it presents a green pixmap with an empty update region and prints
-// "green MODE": a flip shows the whole new pixmap, damaged or not.
+// "green MODE": a flip shows the whole new pixmap, damaged or not. Each
+// further line presents one more frame and prints "frame MS", how long it
+// took to complete (Xwayland waits for the frame callback).
 
 #include <errno.h>
 #include <stdbool.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <time.h>
 #include <unistd.h>
 #include <xcb/present.h>
 #include <xcb/xcb.h>
@@ -126,8 +129,19 @@ int main(int argc, char** argv)
     }
     printf("green %d\n", present(connection, extension->major_opcode, window, green, empty));
     fflush(stdout);
-    // Stay until the test ends.
-    while (fgets(line, sizeof line, stdin)) {
+    // Stay until the test ends, one frame per line.
+    for (int i = 0; fgets(line, sizeof line, stdin); i++) {
+        struct timespec start;
+        struct timespec end;
+        clock_gettime(CLOCK_MONOTONIC, &start);
+        if (present(connection, extension->major_opcode, window, i % 2 ? green : orange, XCB_NONE) < 0) {
+            fprintf(stderr, "vela-x11-present: the frame never completed (X connection lost)\n");
+            xcb_disconnect(connection);
+            return 1;
+        }
+        clock_gettime(CLOCK_MONOTONIC, &end);
+        printf("frame %lld\n", (long long)(end.tv_sec - start.tv_sec) * 1000 + (end.tv_nsec - start.tv_nsec) / 1000000);
+        fflush(stdout);
     }
     xcb_disconnect(connection);
     return 0;

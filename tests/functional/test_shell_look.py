@@ -109,7 +109,10 @@ class PanelGraphics(test_shell.RealShell):
         reopened = len(self.vela.log_text())
         self.toggle(True)
         cold = self.capture()
-        self.assertNotEqual(self.surface(reopened), surface, "reopened after the release on the old surface")
+        fresh = re.escape(self.surface(reopened))
+        trace = self.vela.log_text()[reopened:]
+        self.assertRegex(trace, rf'create_surface\(new id wl_surface{fresh}\)')
+        self.assertRegex(trace, rf'vela_surface_watch_v1[@#]\d+\.surface\(wl_surface{fresh}\)')
         # A new glyph cache, filled in another order: text antialiasing can
         # differ by a level or two.
         difference = max(abs(a - b) for new, old in zip(cold.rows, warm.rows) for a, b in zip(new, old))

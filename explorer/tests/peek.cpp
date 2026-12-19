@@ -31,6 +31,9 @@ private slots:
         QVERIFY(peek::looksLikeText("[section]\nkey = value\n"));
         QVERIFY(peek::looksLikeText(QString("çalışma: ok").toUtf8()));
         QVERIFY(peek::looksLikeText(QString("aé").toUtf8().chopped(1))); // cut inside the last character
+        QVERIFY(peek::looksLikeText(QByteArray("valid \xEF\xBF\xBD replacement")));
+        QVERIFY(!peek::looksLikeText(QByteArray("\xEF\xBF\xBD\xff\xfe binary")));
+        QVERIFY(!peek::looksLikeText(QByteArray("abc\xff")));
         QVERIFY(!peek::looksLikeText(QByteArray("\x89PNG\r\n\x1a\n\0\0", 10)));
         QVERIFY(!peek::looksLikeText(QByteArray("\xff\xfe\xfd text")));
         QVERIFY(!peek::looksLikeText(QByteArray()));

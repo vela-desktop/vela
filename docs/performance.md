@@ -140,3 +140,13 @@ results are archived.
 - Comparative visual quality is a separate future benchmark. No unrun comparison is claimed here.
 
 For methodology and the already archived CPU scene-diff benchmark see [scene-diff-benchmark.md](scene-diff-benchmark.md).
+
+## Files preview lifecycle
+
+In Vela 0.3.0, the Loader in `explorer/qml/TabPage.qml` creates the preview
+or details pane only while it is open in a supported location. Closing the
+pane destroys its selection connections. Keeping a hidden pane alive would
+require every selection handler to guard against starting filesystem work.
+The budget is zero new preview requests while closed. The `files-views`
+test `test_closed_preview_pane_does_no_io` checks three selection changes
+while closed, then one asynchronous request when the pane opens.

@@ -58,6 +58,9 @@ void configure(QWindow* window, bool dialog, QScreen* screen)
     } else {
         layer->setScreen(screen);
     }
+    // A null requested output stays null even after the dialog enters an output.
+    EffectsForeign::instance->registerWindow(
+        window, layer->scope(), [name = screen ? screen->name() : QString()] { return name; });
 }
 
 class Windows : public QObject {

@@ -397,6 +397,9 @@ private slots:
         fake->run([this] { logind->set(true, true); });
         QTRY_VERIFY(bluetooth->searchEnded());
         QVERIFY(!bluetooth->searching());
+        // SearchEnded can precede the Active update. Observe the lock so
+        // the wait after unlocking cannot accept the pre-lock value.
+        QTRY_VERIFY(!bluetooth->active());
         fake->run([this] { logind->set(true, false); });
         QTRY_VERIFY(bluetooth->active());
         bluetooth->startSearch();

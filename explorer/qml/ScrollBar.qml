@@ -4,8 +4,8 @@
 import QtQuick
 import Vela.Controls
 
-// The thin Windows 11 scroll bar for a non-draggable Flickable (file views:
-// dragging is for selecting): it widens on hover; the wheel scrolls the view.
+// Thin scroll bar for a non-draggable Flickable (file views where dragging
+// starts rubber-band selection): widens on hover; wheel scrolls the view.
 Item {
     id: bar
     property Flickable flickable

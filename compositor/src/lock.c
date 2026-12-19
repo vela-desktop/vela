@@ -1044,7 +1044,7 @@ void vela_lock_screen(struct vela_lock *lock)
         command[0] = '\0';
     }
     if (!command[0]) {
-        wlr_log(WLR_ERROR, "Lock: vela-lock not found; keeping desktop hidden and retrying");
+        wlr_log(WLR_ERROR, "Lock: no lock program; keeping desktop hidden and retrying");
         return;
     }
     wlr_log(WLR_INFO, "Locking the screen: %s", command);

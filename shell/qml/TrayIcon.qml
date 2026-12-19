@@ -42,13 +42,10 @@ Item {
         color: mouse.pressed ? Theme.subtlePressed
             : mouse.containsMouse || root.highlighted ? Theme.subtleHover : Theme.subtleRest
     }
-    Image {
+    Icon {
         anchors.centerIn: parent
-        width: 18
-        height: 18
+        size: 18
         source: Theme.versionedIcon(root.entry.icon)
-        sourceSize: Qt.size(width, height)
-        smooth: true
         mipmap: true
     }
     Rectangle {

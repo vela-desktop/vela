@@ -10,7 +10,9 @@ Vela requires CMake 3.22 or newer, Ninja, a C17 and C++20 compiler, wlroots 0.20
 
 ## Distribution dependencies
 
-These packages are for **building Vela from source**, not the runtime requirements of the [user installer](installation.md). Arch `vela-git` deliberately installs Core and Desktop together: Konsole, Breeze icons, `xdg-desktop-portal` and the wlr screen-capture backend are default dependencies. `xdg-desktop-portal-gtk` is installed for generic application portals, while `xdg-desktop-portal-kde` and Plasma Workspace are not required; an already installed KDE portal remains an optional fallback if GTK is missing. Optional extras include KDE Connect, BlueZ for native Bluetooth management, and Bluedevil plus BlueZ OBEX for file sending from Files. `vela-update --build` installs `base-devel` through pacman only when a local build is required; makepkg installs the selected PKGBUILD's other build dependencies. `git`, `curl`, `sudo` and `util-linux` are runtime dependencies of the updater. On unattended local builds pacman and makepkg use `--noconfirm` (sudo must already allow authentication without interaction); an installed pacman hook warns after `qt6-base` upgrades because Vela's Qt Quick apps link `Qt6::GuiPrivate` (through `vela-wayland-window`), and `vela-update --force --build` rebuilds the current revision when Qt's private ABI changes. Keep them synchronized with the CI's build dependencies.
+These packages are for **building Vela from source**, not the runtime requirements of the [user installer](installation.md). Arch `vela-git` deliberately installs Core and Desktop together: Konsole, Breeze icons, `xdg-desktop-portal` and the wlr screen-capture backend are default dependencies. `xdg-desktop-portal-gtk` is installed for generic application portals, while `xdg-desktop-portal-kde` and Plasma Workspace are not required; an already installed KDE portal remains an optional fallback if GTK is missing. Optional extras include KDE Connect, BlueZ for native Bluetooth management, and Bluedevil plus BlueZ OBEX for file sending from Files. `vela-update --build` installs `base-devel` through pacman only when a local build is required; makepkg installs the selected PKGBUILD's other build dependencies. `git`, `curl`, `sudo` and `util-linux` are runtime dependencies of the updater. On unattended local builds pacman and makepkg use `--noconfirm` (sudo must already allow authentication without interaction). The Arch advisory after a Qt upgrade remains until the [package upgrade checks](qt-private-api.md) pass. Check that the distribution's LayerShellQt matches Qt before trying a local rebuild with `vela-update --force --build`.
+
+The Fedora and Ubuntu development lists include private Qt headers for the RHI glyph test. Production builds with `VELA_BUILD_TOOLS=OFF` use public Qt headers only. Keep the development lists synchronized with CI.
 
 For manual source installations, build dependencies alone are insufficient:
 install the runtime portal backends separately, especially
@@ -132,6 +134,30 @@ For example:
 cmake -B build -G Ninja -DVELA_BUILD_TOOLS=ON
 cmake --build build
 ```
+
+### Testing a build over an installed package
+
+The compositor finds its helper programs (`vela-session-env`, the polkit
+agent, Bluetooth, brightness, updates, the terminal) in the libexec directory
+it was configured with. The default, `/usr/local/libexec`, is not where the
+packages put them, so a `vela-compositor` built with the defaults and copied
+or installed over a package's `/usr` can miss them all. Without
+`vela-session-env`, the services that systemd and D-Bus start, such as the
+portals or a password manager, get no display. Configure such a build with
+the package's layout:
+
+| Installed package | Configure with |
+|---|---|
+| Arch | `-DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_LIBEXECDIR=lib/vela` |
+| Fedora, Ubuntu | `-DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_LIBEXECDIR=libexec/vela` |
+
+The compositor doesn't fall back to the package's helpers: they may come from
+another version than the compositor. A missing helper is logged as an error in
+the session log, `~/.local/state/vela/vela.log` by default
+(`$XDG_STATE_HOME/vela/vela.log` when that is set). The error names the
+compositor's own directory and the libexec directory it was configured with;
+the build directory, searched only when running from the build tree, isn't
+listed.
 
 ## Run Vela nested
 
@@ -514,6 +540,26 @@ The mapped-state regression tests also use `vela-x11 --override-redirect XID on|
 and `vela-x11 --state XID below|skip-taskbar on|off` to exercise transitions
 without first unmapping the X11 window. Switching to override-redirect does
 not create a close-animation snapshot: the same surface remains visible.
+
+### Minimized state and Wine's WM_STATE sync
+
+Many fullscreen games minimize themselves when they lose focus. Wine then
+asks for `IconicState` (`WM_CHANGE_STATE`) and waits for the window
+manager's `WM_STATE` answer, ignoring `WM_TAKE_FOCUS` meanwhile: without
+an answer the game never gets focus back and stays paused. Vela mirrors
+every minimize and restore, whoever starts it, with
+`wlr_xwayland_surface_set_minimized`, before any focus change, so the
+`WM_STATE` write reaches the client before the take-focus. A request that
+changes nothing (already in that state, or not mapped) is still answered
+with the real state. A fullscreen window is minimized like any other, as
+on other desktops. wlroots keeps its minimized flag across an unmap, so
+Vela clears it on the map request of a window shown again: otherwise
+MapNotify would advertise `Iconic` for a visible window. The initial
+state (fullscreen, maximized) is read first, because clearing the flag
+deletes `_NET_WM_STATE` while the window is withdrawn. `test_x11.py`
+checks each case with `vela-x11 --iconify XID` (which fails without a
+`WM_STATE` answer), `--map XID on|off`, `--initial-fullscreen XID` and
+`--wm-state XID`.
 
 ## Project layout
 

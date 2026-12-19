@@ -145,6 +145,14 @@ logical, not the other way around. A half-screen snap on a 2560 px monitor at
 - The cursor has the right size on every output (cursor theme loaded for every
   scale in use).
 
+When committing a new scale (0.3.0, #370), the first frame uses the pending
+scale while wlroots still reports the old one. The [surface report](../compositor/src/scene/surface.c)
+therefore caches the committed scale alongside coverage. On the next frame,
+unchanged overlap and visibility alone cannot suppress a scale update.
+Otherwise a stationary client can keep the previous buffer until the next
+mode change. The [live scale tests](testing.md#sharpness-testing) exercise
+both client notification and [icon placement](visual-coherence.md) inside Qt.
+
 ### 3.7 The shell
 
 (S2: Qt 6 already uses `fractional-scale-v1` and the PassThrough rounding policy
@@ -437,6 +445,27 @@ game's buffer) as soon as the game commits. It is turned off in Settings
 - `wp_presentation` receives the real presentation times.
 - Hidden surfaces (covered, minimized, on another workspace) don't receive
   callbacks: apps stop drawing and consuming.
+- Except X11 windows that no output paces: minimized, fully covered, on
+  another workspace or flying back from the taskbar. Xwayland doesn't stop an
+  X11 app when callbacks stop: it waits up to a second for each frame. A game
+  that keeps running while hidden (a splash video, for example) stalled a
+  second at a time, its music repeating. Such a window gets a callback 33 ms
+  after each commit that asks for one (`xwayland.c`, through the scene's
+  `unpaced` hook), so about 30 Hz while it draws and nothing while it doesn't.
+  Partly covered windows keep following their output.
+- Measured headless on an AMD RX 9070 XT (RADV, Mesa 26.3.2), Xwayland
+  24.1.15 and wlroots 0.20.2, with `vela-x11-present` flipping (December
+  2026). The wait per frame went from 1000 ms to 33 ms for a minimized window,
+  a window fully covered by a fullscreen one, and a window on another
+  workspace. Right after a restore it is 33 ms. A visible window stays at
+  16 ms on a 60 Hz output.
+- Cost. A hidden X11 window that draws nothing costs nothing: 0 voluntary
+  context switches a second in the compositor. A fixed 30 Hz timer, tried
+  first in PR #387, measured 30.2 a second for as long as any X11 window was
+  minimized. A hidden app that keeps drawing now does so at up to 30 frames a
+  second instead of 1, and the compositor wakes once per frame. This replaces
+  the earlier note that covered windows were already paced by Xwayland at
+  17 ms: measured, they waited 1000 ms like minimized ones.
 
 ## 5. The scene
 
@@ -1356,6 +1385,19 @@ new window", "Open file location" (shortcuts), "Pin to Quick access" and
 "Extract all" (archives) of its own; the folder's empty space has View, Sort by,
 Refresh, Undo, Paste, Paste shortcut, New, Open in Terminal, the entries apps
 add, and Properties.
+
+In Vela 0.3.0, **Copy as path** (Ctrl+Shift+C) in Files and on the desktop
+formats the selection for pasting after a command in a POSIX shell. The old
+format used double quotes, which still allow variable and command expansion,
+and newlines between paths, which can start separate commands. The
+[shared helper](../common/shellquote.h) now single-quotes each path, escapes
+embedded apostrophes and separates arguments with spaces. The desktop skips
+the virtual Trash icon.
+
+The `files-copies` test passed the clipboard text through `/bin/sh` and
+recovered each original path as one argument, including a path with a newline.
+The `shell-desktop-clipboard` test confirmed that filtering out Trash preserves
+selection order and duplicate paths.
 
 ### 14.10 Task View and notifications
 
