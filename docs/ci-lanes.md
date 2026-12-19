@@ -83,17 +83,20 @@ push of `889acefa` (run 45840870212):
 [`scripts/static-analysis.sh`](../scripts/static-analysis.sh) runs one lane
 over a Clang compilation database. In the Static Analysis workflow:
 
-- `static-analysis` runs the native lane and keeps the name the `Main
-  protection` ruleset requires;
-- `static-analysis-qt-part` runs the Qt lane in four parts on four runners:
-  clang-tidy split in three shards (`--only clang-tidy --shard I/3`, every
-  third file by name) and the other analysers (`--only tools`);
-- `static-analysis-qt` gathers the parts' logs and compares the whole lane
-  with its ceilings. It fails if a shard's log is missing.
+- Both lanes split clang-tidy across three runners (`--only clang-tidy
+  --shard I/3`, every third file by name). Native shards generate protocol
+  headers and embedded shaders with `bash scripts/ci/native-headers.sh BUILD`.
+- Native cppcheck runs alongside those shards. Its full Clang build still
+  checks every executable and the ELF-based test partition.
+- Qt cppcheck and Clazy run together (`--only cppcheck-clazy`). A separate
+  runner builds and checks every QML module (`--only qmllint`).
+- `static-analysis` and `static-analysis-qt` collect their respective logs
+  and compare the entire lane with its ceilings. A failed job or a missing
+  log fails the comparison. The native check retains the name required by
+  the `Main protection` ruleset.
 
-On main (0.3.0), only the native job needs every executable to check the
-test lanes. The Qt jobs check the same tracked sources with
-`ci-lanes.py check BUILD --sources-only`. To reproduce their preparation:
+On main (0.3.0), the shards check tracked sources with
+`ci-lanes.py check BUILD --sources-only`. To reproduce Qt preparation:
 
 ```sh
 cmake -S . -B build-analysis-qt -G Ninja -DCMAKE_BUILD_TYPE=Debug \
@@ -103,7 +106,7 @@ cmake --build build-analysis-qt --target autogen vela-capture vela-lock
 ```
 
 The global target generates moc output without first linking the applications.
-Capture and Lock supply additional Wayland headers. The tools job also builds
+Capture and Lock supply additional Wayland headers. The qmllint job also builds
 the dependencies of `all_qmllint`. Keep normal build dependencies in the
 full Clang job. Verify changes to generated headers with a clean Qt build
 and compare the Qt compilation database and findings against a full build.
@@ -218,10 +221,22 @@ separate change.
 
 ## Stage 3: Memcheck per lane
 
-`valgrind.yml` runs each CPU lane under Valgrind Memcheck on its own runner:
-nightly, by hand, and on PRs that change the workflow, `ci-lanes.py`,
-`scripts/memcheck.sh` or `scripts/valgrind.supp`. Both lanes fail on any
-test failure or Memcheck defect.
+`valgrind.yml` runs nightly, by hand and on PRs touching the workflow,
+the Memcheck target definitions, selection scripts, launcher or suppressions.
+On main (0.3.0), three runners build `vela-memcheck-native`,
+`vela-memcheck-qt` and `vela-memcheck-notifications` separately. They run
+`scripts/memcheck.sh LANE BUILD --split` with identical defect checks. CTest
+starts expensive cases first when timeouts are scaled. The long notification
+replay runs in parallel with the remaining Qt tests. Without `--split` a
+local Qt run on a full build still includes the replay.
+
+The full sanitizer build runs `ci-lanes.py check BUILD --memcheck-targets`
+to catch new programs missing from the partial builds. When adding a helper,
+declare the dependency on its test target. To verify the split, compare
+`ci-lanes.py memcheck BUILD --lane LANE --split` across three clean builds
+with the two unsplit lists on a full build using the same options
+(`-DVELA_BUILD_GPU_TEST_TOOLS=OFF`). On PR #403 the same 531 tests
+were selected once each (446 native, 84 Qt and one replay).
 
 `scripts/memcheck.sh LANE BUILD` takes the lane's tests from `ci-lanes.py`
 and keeps those that directly run a build-tree program, including tests

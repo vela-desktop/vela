@@ -13,9 +13,11 @@ headers, native otherwise.
 
   ci-lanes.py tests BUILD --lane native|qt|scripts   test names, one per line
   ci-lanes.py compdb BUILD --lane native|qt          a compile_commands.json
+  ci-lanes.py memcheck BUILD --lane LANE [--split]  direct Memcheck tests
 
-Both write to standard output.
+These write to standard output.
   ci-lanes.py check BUILD [--sources]                the invariants, and counts
+  ci-lanes.py check BUILD --memcheck-targets        check partial builds against a full build
   ci-lanes.py check BUILD --sources-only             no test binaries required
 """
 from __future__ import annotations
@@ -159,6 +161,32 @@ class Build:
             lanes[self.test_lane(test)].append(test["name"])
         return lanes
 
+    def memcheck_programs(self):
+        """The XDG launcher runs outside Valgrind. Other wrappers need their own harness."""
+        launcher = str(self.source / "scripts" / "qt-test-xdg.sh")
+        for test in self.tests():
+            lane = self.test_lane(test)
+            command = test.get("command") or []
+            if lane not in SOURCE_LANES or not command:
+                continue
+            if command[0] == launcher:
+                command = command[1:]
+            program = Path(command[0]).resolve()
+            if not self.inside_build(program) or self.needs_qt(program) is None:
+                continue
+            if test["name"] == "fuzz-replay.notifications":
+                lane = "notifications"
+            yield lane, test["name"], program
+
+    def check_memcheck_targets(self) -> list[str]:
+        """Run on a full build. A partial build cannot detect missing executables."""
+        config = next(line.split("=", 1)[1] for line in (self.build / "CMakeCache.txt").read_text().splitlines()
+                      if line.startswith("CMAKE_BUILD_TYPE:"))
+        manifest = self.build / f"memcheck-targets-{config}.txt"
+        programs = set(manifest.read_text().splitlines())
+        return [f"{name}: add {program.name} to vela-memcheck-{lane}"
+                for lane, name, program in self.memcheck_programs() if f"{lane} {program}" not in programs]
+
     def first_party(self, source: Path) -> bool:
         return (source.suffix in SOURCE_SUFFIXES and source.is_relative_to(self.source)
                 and not self.inside_build(source)
@@ -243,11 +271,17 @@ def main(argv: list[str] | None = None) -> int:
     tests = commands.add_parser("tests", help="test names of one lane")
     tests.add_argument("build", type=Path)
     tests.add_argument("--lane", choices=TEST_LANES, required=True)
+    memcheck = commands.add_parser("memcheck", help="select directly checkable programs for Memcheck")
+    memcheck.add_argument("build", type=Path)
+    memcheck.add_argument("--lane", choices=(*SOURCE_LANES, "notifications"), required=True)
+    memcheck.add_argument("--split", action="store_true", help="run the notification replay separately from Qt")
+    memcheck.add_argument("--programs", type=Path, help="write paths for debuginfod prefetch")
     compdb = commands.add_parser("compdb", help="compile_commands.json of one lane")
     compdb.add_argument("build", type=Path)
     compdb.add_argument("--lane", choices=SOURCE_LANES, required=True)
     checks = commands.add_parser("check", help="every test in exactly one lane")
     checks.add_argument("build", type=Path)
+    checks.add_argument("--memcheck-targets", action="store_true", help="verify Memcheck targets on a full build")
     scope = checks.add_mutually_exclusive_group()
     scope.add_argument("--sources", action="store_true",
                        help="also check that every tracked C and C++ file is in compile_commands.json")
@@ -263,6 +297,20 @@ def main(argv: list[str] | None = None) -> int:
             return 1
         sys.stdout.write("".join(f"{name}\n" for name in names))
         return 0
+    if args.command == "memcheck":
+        lanes = {args.lane}
+        if args.lane == "qt" and not args.split:
+            lanes.add("notifications")
+        selected = [(name, program) for lane, name, program in build.memcheck_programs() if lane in lanes]
+        if not selected:
+            sys.exit(f"no programs for Memcheck in {args.lane}")
+        if args.programs:
+            paths = sorted({path for _, path in selected})
+            args.programs.write_text("".join(f"{path}\n" for path in paths))
+        print(f"{len(selected)} tests under Memcheck", file=sys.stderr)
+        for name, _ in selected:
+            print(name)
+        return 0
     if args.command == "compdb":
         entries = build.source_lanes()[args.lane]
         if not entries:
@@ -272,6 +320,8 @@ def main(argv: list[str] | None = None) -> int:
         print(f"{len(entries)} {args.lane} translation units", file=sys.stderr)
         return 0
     failures = check_sources(build) if args.sources_only else check(build, args.sources)
+    if args.memcheck_targets:
+        failures += build.check_memcheck_targets()
     for failure in failures:
         print(f"error: {failure}", file=sys.stderr)
     return 1 if failures else 0

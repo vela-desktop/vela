@@ -54,6 +54,39 @@ class Lanes(unittest.TestCase):
                             self.program("audio-test", False)])
         self.assertEqual(self.lanes.test_lane(script), "native")
 
+    def test_memcheck_splits_only_the_notification_replay(self):
+        launcher = str(self.source / "scripts" / "qt-test-xdg.sh")
+        qt = self.program("shell-test", True)
+        tests = [
+            test("shell", [launcher, qt]),
+            test("fuzz-replay.notifications", [self.program("replay", True)]),
+            test("gpu", [qt], ["gpu"]),
+            test("wrapped", ["/usr/bin/dbus-run-session", "--", qt]),
+            test("core", [self.program("core", False)]),
+        ]
+
+        def selected(lane, *options):
+            with patch.object(m.Build, "tests", return_value=tests), patch.object(
+                    m.Build, "needs_qt", staticmethod(self.lanes.needs_qt)), patch("sys.stdout", new_callable=io.StringIO) as out:
+                self.assertEqual(m.main(["memcheck", str(self.build), "--lane", lane, *options]), 0)
+                return out.getvalue().splitlines()
+
+        self.assertEqual(selected("qt"), ["shell", "fuzz-replay.notifications"])
+        self.assertEqual(selected("qt", "--split"), ["shell"])
+        self.assertEqual(selected("notifications", "--split"), ["fuzz-replay.notifications"])
+        self.assertEqual(selected("native", "--split"), ["core"])
+
+    def test_memcheck_targets_must_cover_the_full_build(self):
+        program = self.program("core-test", False)
+        with (self.build / "CMakeCache.txt").open("a") as cache:
+            cache.write("CMAKE_BUILD_TYPE:STRING=Debug\n")
+        manifest = self.build / "memcheck-targets-Debug.txt"
+        with patch.object(self.lanes, "tests", return_value=[test("core", [program])]):
+            manifest.write_text(f"qt {program}\n")
+            self.assertEqual(self.lanes.check_memcheck_targets(), ["core: add core-test to vela-memcheck-native"])
+            manifest.write_text(f"native {program}\n")
+            self.assertEqual(self.lanes.check_memcheck_targets(), [])
+
     def test_one_qt_program_is_enough(self):
         both = test("t", [self.program("daemon", False), self.program("client", True)])
         self.assertEqual(self.lanes.test_lane(both), "qt")

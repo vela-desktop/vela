@@ -273,6 +273,8 @@ if(VELA_BUILD_TOOLS)
         add_subdirectory(tests/updates)
     endif()
 
+    include(cmake/VelaMemcheck.cmake)
+
     # Memcheck runs a test tens of times slower: its workflow multiplies every
     # declared TIMEOUT (docs/ci-lanes.md, "Stage 3").
     set(VELA_TEST_TIMEOUT_SCALE 1 CACHE STRING "Multiply every declared test TIMEOUT by this")
@@ -283,6 +285,14 @@ if(VELA_BUILD_TOOLS)
         function(vela_scale_test_timeouts directory)
             get_property(tests DIRECTORY ${directory} PROPERTY TESTS)
             foreach(test IN LISTS tests)
+                # Start the longest Memcheck cases before the short tests.
+                if(test MATCHES "^(fuzz-replay[.]notifications|compositor[.]text)$")
+                    set_tests_properties(${test} DIRECTORY ${directory} PROPERTIES COST 3)
+                elseif(test MATCHES "^settings-(controls(-no-effects)?|customshortcuts)$")
+                    set_tests_properties(${test} DIRECTORY ${directory} PROPERTIES COST 2)
+                elseif(test MATCHES "^shell-(controls|taskbar)(-no-effects)?$")
+                    set_tests_properties(${test} DIRECTORY ${directory} PROPERTIES COST 1)
+                endif()
                 get_test_property(${test} TIMEOUT DIRECTORY ${directory} timeout)
                 if(timeout)
                     math(EXPR timeout "${timeout} * ${VELA_TEST_TIMEOUT_SCALE}")

@@ -14,37 +14,7 @@ concurrency:
   group: sanitizer-tests-${{ github.ref }}
   cancel-in-progress: true
 jobs:
-  changes:
-    runs-on: ubuntu-latest
-    outputs:
-      heavy: ${{ steps.paths.outputs.heavy }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 3
-      - id: paths
-        shell: bash
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-        run: |
-          set -euo pipefail
-          if [ "$EVENT_NAME" != pull_request ] || ! git rev-parse 'HEAD^2' >/dev/null 2>&1; then
-            echo 'heavy=true' >> "$GITHUB_OUTPUT"
-          else
-            # Capture all changed paths; avoid grep -q / SIGPIPE with pipefail.
-            non_docs=$(git diff --name-only 'HEAD^1' 'HEAD^2' |
-                grep -Ev '^(docs/|README\.md$|CONTRIBUTING\.md$|SECURITY\.md$|.*\.md$)' || true)
-            if [ -n "$non_docs" ]; then
-              echo 'heavy=true' >> "$GITHUB_OUTPUT"
-            else
-              echo 'heavy=false' >> "$GITHUB_OUTPUT"
-            fi
-          fi
-
   asan-ubsan:
-    needs: changes
-    if: needs.changes.outputs.heavy == 'true'
     runs-on: ubuntu-latest
     container: archlinux@sha256:522dd24e4a16f41afe71c7561febe519f7575404c291565e9f0be823d1794ca4
     env:
@@ -66,7 +36,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 3
+      - id: sources
+        shell: bash
+        run: bash scripts/ci/source-changes.sh
       - name: Restore sanitizer compiler cache
+        if: steps.sources.outputs.heavy == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ccache-sanitizers
@@ -75,6 +50,7 @@ jobs:
             ccache-arch-asan-ubsan-debug-v2-
 
       - name: Configure ASan and UBSan
+        if: steps.sources.outputs.heavy == 'true'
         run: >-
           cmake -S . -B build-sanitized -G Ninja -DCMAKE_BUILD_TYPE=Debug
           -DVELA_BUILD_TOOLS=ON
@@ -86,13 +62,14 @@ jobs:
           -DCMAKE_EXE_LINKER_FLAGS=-fsanitize=address,undefined
           -DCMAKE_SHARED_LINKER_FLAGS=-fsanitize=address,undefined
       - name: Build instrumented binaries
+        if: steps.sources.outputs.heavy == 'true'
         run: |
           ccache --zero-stats
           # Every core of the runner (4 on hosted ones). An ASan build peaks around
           # 3.4 GB at 4 jobs, its tests around 1.1 GB: far below the runner's 16 GB.
           cmake --build build-sanitized --parallel "$(nproc)"
       - name: Compiler cache statistics
-        if: always()
+        if: "always() && steps.sources.outputs.heavy == 'true'"
         run: |
           if command -v ccache >/dev/null 2>&1; then
             ccache --show-stats
@@ -102,27 +79,29 @@ jobs:
       # programs, programs linked to Qt, and repository scripts. The GPU and
       # Qt Quick RHI tests need a GPU or an OpenGL context and are in none.
       - name: Split the tests into lanes
+        if: steps.sources.outputs.heavy == 'true'
         run: |
-          python3 scripts/ci-lanes.py check build-sanitized
+          python3 scripts/ci-lanes.py check build-sanitized --memcheck-targets
           for lane in native qt scripts; do
             python3 scripts/ci-lanes.py tests build-sanitized --lane "$lane" > "build-sanitized/lane-$lane.txt"
           done
 
       - name: Native lane sanitizer tests
+        if: steps.sources.outputs.heavy == 'true'
         run: >-
           ctest --test-dir build-sanitized --output-on-failure --parallel "$(nproc)" --timeout 180
           --tests-from-file "$GITHUB_WORKSPACE/build-sanitized/lane-native.txt"
           --output-junit "$GITHUB_WORKSPACE/build-sanitized/sanitizer-native.xml"
 
       - name: Qt lane sanitizer tests
-        if: ${{ !cancelled() }}
+        if: "!cancelled() && steps.sources.outputs.heavy == 'true'"
         run: >-
           ctest --test-dir build-sanitized --output-on-failure --parallel "$(nproc)" --timeout 180
           --tests-from-file "$GITHUB_WORKSPACE/build-sanitized/lane-qt.txt"
           --output-junit "$GITHUB_WORKSPACE/build-sanitized/sanitizer-qt.xml"
 
       - name: Scripts lane sanitizer tests
-        if: ${{ !cancelled() }}
+        if: "!cancelled() && steps.sources.outputs.heavy == 'true'"
         run: |
           # The Build workflow owns packaging-update on PRs and on main.
           # Keep explicit workflow_dispatch runs self-contained.
@@ -135,7 +114,7 @@ jobs:
             --output-junit "$GITHUB_WORKSPACE/build-sanitized/sanitizer-scripts.xml"
 
       - name: Upload sanitizer test timings
-        if: always()
+        if: "always() && steps.sources.outputs.heavy == 'true'"
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sanitizer-ctest-results
@@ -145,7 +124,7 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
       - name: Save failed test logs
-        if: failure()
+        if: "failure() && steps.sources.outputs.heavy == 'true'"
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: sanitizer-ctest-logs

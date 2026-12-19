@@ -54,7 +54,15 @@ for the local command and test isolation details.
 
 Fedora's test jobs exercise real DNF transactions with fixture RPMs alongside
 the native package builds. The Fedora smoke jobs install the generated RPM in
-a fresh container and check its runtime dependencies and files.
+a fresh container and check its runtime dependencies and files. Each Fedora
+release starts its smoke test as soon as its own RPM is available. Both
+install checks and both RPMs still gate Beta publication.
+
+On main (0.3.0), Build, Static Analysis and Sanitizer Tests check for
+documentation-only PRs within the jobs after checkout. This overlaps runner
+startup and dependency installation. A missing merge parent or a failed diff
+runs all checks. Release tags still require version and changelog validation
+before the Build jobs start.
 
 ## Static analysis
 

@@ -13,6 +13,8 @@ on:
       - '.github/workflows/valgrind.yml'
       - 'scripts/ci-lanes.py'
       - 'scripts/memcheck.sh'
+      - 'cmake/VelaMemcheck.cmake'
+      - 'scripts/valgrind-ctest.sh'
       - 'scripts/valgrind.supp'
 
 permissions:
@@ -28,7 +30,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        lane: [native, qt]
+        lane: [native, qt, notifications]
     runs-on: ubuntu-latest
     timeout-minutes: 120
     container: archlinux@sha256:522dd24e4a16f41afe71c7561febe519f7575404c291565e9f0be823d1794ca4
@@ -76,10 +78,10 @@ jobs:
       - name: Build
         run: |
           ccache --zero-stats
-          cmake --build build-valgrind
+          cmake --build build-valgrind --target "vela-memcheck-$LANE"
           ccache --show-stats
       - name: Run the lane under Memcheck
-        run: bash scripts/memcheck.sh "$LANE" build-valgrind
+        run: bash scripts/memcheck.sh "$LANE" build-valgrind --split
       - name: Upload Memcheck logs
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -7,16 +7,16 @@
 # clang-tidy and cppcheck in both lanes; Clazy and qmllint in the Qt lane.
 # Each count is then held to its ceiling by ci-findings.py.
 #
-#   scripts/static-analysis.sh native|qt BUILD_DIR OUT_DIR [--only clang-tidy|tools] [--shard I/N]
+#   scripts/static-analysis.sh native|qt BUILD_DIR OUT_DIR [--only clang-tidy|tools|cppcheck-clazy|qmllint] [--shard I/N]
 #
-# --only runs clang-tidy alone, or the other analysers alone, and leaves the
+# --only selects a subset of analysers and leaves the
 # logs in OUT_DIR without comparing them: CI runs the parts on several
 # runners and compares in a last job. --shard I/N gives clang-tidy every
 # N-th translation unit, starting at the I-th.
 #
 # BUILD_DIR must be configured with Clang and CMAKE_EXPORT_COMPILE_COMMANDS
-# and fully built. Qt parts need only generated headers and moc output
-# (see the autogen, vela-capture and vela-lock targets in static-analysis.yml).
+# and fully built for the native tools job. Shards need only generated inputs
+# (see scripts/ci/native-headers.sh and static-analysis.yml).
 set -euo pipefail
 
 lane=${1:?lane: native or qt}
@@ -33,7 +33,7 @@ while (($#)); do
     esac
 done
 case $lane in native|qt) ;; *) echo "unknown lane: $lane" >&2; exit 2 ;; esac
-case $only in all|clang-tidy|tools) ;; *) echo "--only: clang-tidy or tools" >&2; exit 2 ;; esac
+case $lane:$only in *:all|*:clang-tidy|*:tools|qt:cppcheck-clazy|qt:qmllint) ;; *) echo "unsupported --only $only for $lane" >&2; exit 2 ;; esac
 [[ $shard =~ ^([1-9][0-9]*)/([1-9][0-9]*)$ ]] && ((BASH_REMATCH[1] <= BASH_REMATCH[2])) \
     || { echo "--shard: I/N with 1 <= I <= N" >&2; exit 2; }
 root=$(cd "$(dirname "$0")/.." && pwd)
@@ -44,7 +44,7 @@ out=$(realpath "$out")
 echo "$root" > "$out/source.txt"
 
 scope=--sources
-if [[ $lane == qt && $only != all ]]; then
+if [[ $only == clang-tidy || ( $lane == qt && $only != all ) ]]; then
     scope=--sources-only
 fi
 python3 "$root/scripts/ci-lanes.py" check "$build" "$scope"
@@ -68,7 +68,7 @@ print(f"clang-tidy shard {index}/{count}: {len(mine)} of {len(files)} files", fi
 PY
 
 logs=()
-if [[ $only != tools ]]; then
+if [[ $only == all || $only == clang-tidy ]]; then
     # The analyzer checkers scan-build enables by default, plus one bugprone check.
     checks='-*,clang-analyzer-core.*,clang-analyzer-cplusplus.*,clang-analyzer-deadcode.*'
     checks+=',clang-analyzer-nullability.*,clang-analyzer-unix.*'
@@ -89,7 +89,7 @@ if [[ $only != tools ]]; then
     logs+=(--clang-tidy "$tidy_log")
 fi
 
-if [[ $only != clang-tidy ]]; then
+if [[ $only != clang-tidy && $only != qmllint ]]; then
     # cppcheck reads each file with the definitions and project include paths
     # of its compile command, but not system headers: scripts/cppcheck/vela.cfg
     # spells out the system macros that change control flow.
@@ -126,15 +126,17 @@ if [[ $only != clang-tidy ]]; then
             || { cat "$out"/clazy/*.log | tail -50; exit 1; }
         cat "$out"/clazy/*.log > "$out/clazy.log"
         logs+=(--clazy "$out/clazy.log")
-
-        # qmllint over every QML module with the build's import paths. Its
-        # warnings leave the exit status at 0 and are counted like the others;
-        # a non-zero status is a failure to lint (a module that did not build,
-        # a crash, a missing all_qmllint) or an error-level finding.
-        LC_ALL=C cmake --build "$build" --target all_qmllint > "$out/qmllint.log" 2>&1 \
-            || { tail -50 "$out/qmllint.log"; echo "qmllint failed" >&2; exit 1; }
-        logs+=(--qmllint "$out/qmllint.log")
     fi
+fi
+
+if [[ $lane == qt && ( $only == all || $only == tools || $only == qmllint ) ]]; then
+    # qmllint over every QML module with the build's import paths. Its
+    # warnings leave the exit status at 0 and are counted like the others;
+    # a non-zero status is a failure to lint (a module that did not build,
+    # a crash, a missing all_qmllint) or an error-level finding.
+    LC_ALL=C cmake --build "$build" --target all_qmllint > "$out/qmllint.log" 2>&1 \
+        || { tail -50 "$out/qmllint.log"; echo "qmllint failed" >&2; exit 1; }
+    logs+=(--qmllint "$out/qmllint.log")
 fi
 
 if [[ $only == all ]]; then

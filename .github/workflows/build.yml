@@ -43,10 +43,10 @@ env:
 
 jobs:
   changes:
-    name: Detect source changes
+    name: Check release tag and notes
+    if: github.ref_type == 'tag'
     runs-on: ubuntu-latest
     outputs:
-      heavy: ${{ steps.detect.outputs.heavy }}
       # The Beta version a v0.x.y or rehearsal/v0.x.y tag builds; empty for
       # Experimental. Jobs read it instead of matching the ref themselves.
       beta_version: ${{ steps.release.outputs.beta_version }}
@@ -81,56 +81,50 @@ jobs:
         env:
           VERSION: ${{ steps.release.outputs.beta_version }}
         run: python3 -I scripts/release-notes.py "$VERSION" --source-ref "$GITHUB_REF_NAME"
-      - name: Skip costly jobs for documentation-only PRs
-        id: detect
-        shell: bash
-        env:
-          EVENT_NAME: ${{ github.event_name }}
-        run: |
-          set -euo pipefail
-          if [ "$EVENT_NAME" != pull_request ]; then
-            echo 'heavy=true' >> "$GITHUB_OUTPUT"
-          elif ! git rev-parse 'HEAD^2' >/dev/null 2>&1; then
-            # Fail open for unexpected checkout topology: run all checks.
-            echo 'heavy=true' >> "$GITHUB_OUTPUT"
-          else
-            # Capture all changed paths; avoid grep -q / SIGPIPE with pipefail.
-            non_docs=$(git diff --name-only 'HEAD^1' 'HEAD^2' |
-                grep -Ev '^(docs/|README\.md$|CONTRIBUTING\.md$|SECURITY\.md$|.*\.md$)' || true)
-            if [ -n "$non_docs" ]; then
-              echo 'heavy=true' >> "$GITHUB_OUTPUT"
-            else
-              echo 'heavy=false' >> "$GITHUB_OUTPUT"
-            fi
-          fi
 
+  # On PRs and branch pushes, the tag check is skipped without using a runner.
+  # Override the implicit success() requirement only for that case.
   packaging-tests:
     needs: changes
-    if: needs.changes.outputs.heavy == 'true'
+    if: &after-tag-check ${{ !cancelled() && (github.ref_type != 'tag' || needs.changes.result == 'success') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 3
+      - &sources
+        id: sources
+        shell: bash
+        run: bash scripts/ci/source-changes.sh
       - name: Set up minimum supported Python
+        if: steps.sources.outputs.heavy == 'true'
         uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.13'
       - name: Validate standalone Sigstore verifier syntax
+        if: steps.sources.outputs.heavy == 'true'
         run: python3 -m py_compile packaging/verify-attestation.py packaging/vela-update-state
       - name: Private session lifecycle and isolation (CPU-only)
+        if: steps.sources.outputs.heavy == 'true'
         run: python3 -m unittest discover -s scripts/tests -p 'test_private_session.py' -v
       - name: Functional harness contracts (CPU-only)
+        if: steps.sources.outputs.heavy == 'true'
         run: PYTHONPATH=tests/functional python3 -m unittest discover -s tests/harness -p 'test_harness.py' -v
       - name: Updater and package source contracts (no network or credentials)
+        if: steps.sources.outputs.heavy == 'true'
         run: python3 -m unittest discover -s packaging/tests -v
       - name: Validate GPU functional test Python syntax (even without hardware)
+        if: steps.sources.outputs.heavy == 'true'
         run: python3 -m compileall -q tests/functional
       - name: Reporter evidence contracts (no GPU or running session)
+        if: steps.sources.outputs.heavy == 'true'
         run: PYTHONPATH=report python3 -m unittest discover -s report/tests -v
       - name: Recording timeline and promo contracts (no GPU needed)
+        if: steps.sources.outputs.heavy == 'true'
         run: python3 -m unittest discover -s scripts/tests -p 'test_record*.py' -v
       - name: Package script syntax
+        if: steps.sources.outputs.heavy == 'true'
         run: |
           sh -n packaging/vela-update packaging/vela-update-beta
           sh -n session/vela-session.in scripts/test-sharpness.sh
@@ -142,7 +136,7 @@ jobs:
   # Independent of packaging contracts; both jobs gate Beta publication.
   build:
     needs: changes
-    if: needs.changes.outputs.heavy == 'true'
+    if: *after-tag-check
     runs-on: ubuntu-latest
     container: archlinux@sha256:522dd24e4a16f41afe71c7561febe519f7575404c291565e9f0be823d1794ca4
     steps:
@@ -152,8 +146,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
+          fetch-depth: 3
+      - *sources
       - name: ccache cache
+        if: steps.sources.outputs.heavy == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ccache
@@ -161,6 +157,7 @@ jobs:
           restore-keys: ccache-
 
       - name: Configure
+        if: steps.sources.outputs.heavy == 'true'
         run: >-
           cmake -B build -S . -G Ninja
           -DCMAKE_BUILD_TYPE=RelWithDebInfo
@@ -169,6 +166,7 @@ jobs:
           -DVELA_BUILD_TOOLS=ON
 
       - name: Build
+        if: steps.sources.outputs.heavy == 'true'
         env:
           CCACHE_DIR: ${{ github.workspace }}/.ccache
           CCACHE_MAXSIZE: 500M
@@ -178,11 +176,13 @@ jobs:
           ccache --show-stats
 
       - name: Tests
+        if: steps.sources.outputs.heavy == 'true'
         run: ctest --test-dir build --output-on-failure --parallel 4 -E '^packaging-update$'
 
       # Run the actual glyph shaders on CPU-only runners. Direct invocation
       # makes unavailable graphics (exit 77) fail here instead of silently skip.
       - name: Text rendering through Mesa RHI
+        if: steps.sources.outputs.heavy == 'true'
         env:
           LIBGL_ALWAYS_SOFTWARE: '1'
           QT_QPA_PLATFORMTHEME: generic
@@ -191,7 +191,7 @@ jobs:
           xvfb-run -a python3 scripts/compare-text-rendering.py build/common/vela-text-rendering-test --output build/text-rendering-frames/comparison
 
       - name: Text rendering frames
-        if: always()
+        if: "always() && steps.sources.outputs.heavy == 'true'"
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: text-rendering-frames
@@ -200,6 +200,7 @@ jobs:
           retention-days: 7
 
       - name: Scripts
+        if: steps.sources.outputs.heavy == 'true'
         run: |
           for script in packaging/vela-update packaging/vela-update-beta session/vela-session-env scripts/*.sh; do
             sh -n "$script"
@@ -209,7 +210,9 @@ jobs:
   # waits for the packaging contracts, builds and clean-install smoke tests.
   package:
     needs: changes
-    if: needs.changes.outputs.heavy == 'true'
+    if: *after-tag-check
+    outputs:
+      heavy: ${{ steps.sources.outputs.heavy }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -236,8 +239,9 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0 # the package version counts commits
-
+      - *sources
       - name: Restore Arch package compiler cache
+        if: steps.sources.outputs.heavy == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ccache-package
@@ -248,6 +252,7 @@ jobs:
       # makepkg doesn't run as root: a dedicated user, which takes Vela from
       # this copy of the repository.
       - name: Package
+        if: steps.sources.outputs.heavy == 'true'
         run: |
           useradd -m builder
           mkdir -p "$CCACHE_DIR"
@@ -277,13 +282,14 @@ jobs:
 
 
       - name: Compiler cache statistics
-        if: always()
+        if: "always() && steps.sources.outputs.heavy == 'true'"
         run: |
           if command -v ccache >/dev/null 2>&1; then
             ccache --show-stats
           fi
 
       - name: Assert exactly one package for this commit
+        if: steps.sources.outputs.heavy == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -301,12 +307,13 @@ jobs:
       # digest and the GitHub OIDC workflow/source identity.
       - name: Attest package build provenance
         # PR builds validate packaging, but only main/manual outputs are signed.
-        if: github.event_name != 'pull_request'
+        if: "github.event_name != 'pull_request' && steps.sources.outputs.heavy == 'true'"
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: /home/builder/pkgbuild/vela-*.pkg.tar.zst
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.sources.outputs.heavy == 'true'
         with:
           name: vela-git
           path: /home/builder/pkgbuild/vela-*.pkg.tar.zst
@@ -317,6 +324,7 @@ jobs:
   # independently rebuilt package in another workflow. This gates release.
   package-smoke:
     needs: [changes, package]
+    if: ${{ !cancelled() && needs.package.result == 'success' && needs.package.outputs.heavy == 'true' }}
     runs-on: ubuntu-latest
     container: archlinux@sha256:522dd24e4a16f41afe71c7561febe519f7575404c291565e9f0be823d1794ca4
     env:
@@ -391,7 +399,7 @@ jobs:
   # Fedora CTest and updater integration tests gate releases.
   fedora-tests:
     needs: changes
-    if: needs.changes.outputs.heavy == 'true'
+    if: *after-tag-check
     uses: ./.github/workflows/fedora.yml
     with:
       updater_fixtures: true
@@ -402,17 +410,16 @@ jobs:
   # Build native RPMs from the SAME revision as Arch for both supported Fedora releases.
   fedora-package:
     needs: changes
-    if: needs.changes.outputs.heavy == 'true'
-    strategy:
+    if: *after-tag-check
+    outputs:
+      heavy: ${{ steps.sources.outputs.heavy }}
+    strategy: &fedora44
       fail-fast: false
       matrix:
         include:
           - fedora: 44
             image: fedora@sha256:43b29f65a41eb9c35e1cd5323e3bdf3b655c2357a9f4f1ff2f9c2798e5045d80
             artifact: vela-fedora-rpm
-          - fedora: 45
-            image: fedora@sha256:aacbc26b38361ba0cb3d10f268da40b61b36aed6ed6fe5831a35871636bedb06
-            artifact: vela-fedora-45-rpm
     env:
       VELA_BETA_VERSION: ${{ needs.changes.outputs.beta_version }}
       CCACHE_DIR: ${{ github.workspace }}/.ccache-fedora-rpm
@@ -424,7 +431,7 @@ jobs:
       id-token: write
       attestations: write
       artifact-metadata: write
-    steps:
+    steps: &rpm-build
       - name: Install RPM packaging dependencies
         run: >-
           dnf install -y
@@ -441,13 +448,16 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      - *sources
       - name: Restore Fedora RPM compiler cache
+        if: steps.sources.outputs.heavy == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ccache-fedora-rpm
           key: ccache-fedora${{ matrix.fedora }}-rpm-v1-${{ github.sha }}
           restore-keys: ccache-fedora${{ matrix.fedora }}-rpm-v1-
       - name: Create exact-commit source archive
+        if: steps.sources.outputs.heavy == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -464,6 +474,7 @@ jobs:
           echo "VELA_RPM_VERSION=$version" >> "$GITHUB_ENV"
           git archive --format=tar.gz --prefix="vela-$version/" HEAD > "rpmbuild/SOURCES/vela-$version.tar.gz"
       - name: Build RPM
+        if: steps.sources.outputs.heavy == 'true'
         shell: bash
         run: |
           set -euo pipefail
@@ -494,16 +505,17 @@ jobs:
             echo "::error::RPM was not built for Fedora ${{ matrix.fedora }}"; exit 1;
           }
       - name: Fedora RPM ccache statistics
-        if: always()
+        if: "always() && steps.sources.outputs.heavy == 'true'"
         run: ccache --show-stats || true
       - name: Attest Fedora RPM provenance
-        if: github.event_name != 'pull_request'
+        if: "github.event_name != 'pull_request' && steps.sources.outputs.heavy == 'true'"
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: |
             rpmbuild/RPMS/x86_64/vela-git-[0-9]*.x86_64.rpm
             rpmbuild/RPMS/x86_64/vela-[0-9]*.x86_64.rpm
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.sources.outputs.heavy == 'true'
         with:
           name: ${{ matrix.artifact }}
           path: |
@@ -512,24 +524,41 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  # Install exactly the signed binary, not a second independently built RPM.
-  fedora-package-smoke:
-    needs: [changes, fedora-package]
-    strategy:
+  fedora-package-45:
+    needs: changes
+    if: *after-tag-check
+    outputs:
+      heavy: ${{ steps.sources.outputs.heavy }}
+    strategy: &fedora45
       fail-fast: false
       matrix:
         include:
-          - fedora: 44
-            image: fedora@sha256:43b29f65a41eb9c35e1cd5323e3bdf3b655c2357a9f4f1ff2f9c2798e5045d80
-            artifact: vela-fedora-rpm
           - fedora: 45
             image: fedora@sha256:aacbc26b38361ba0cb3d10f268da40b61b36aed6ed6fe5831a35871636bedb06
             artifact: vela-fedora-45-rpm
+    env:
+      VELA_BETA_VERSION: ${{ needs.changes.outputs.beta_version }}
+      CCACHE_DIR: ${{ github.workspace }}/.ccache-fedora-rpm
+      CCACHE_MAXSIZE: 500M
+    runs-on: ubuntu-latest
+    container: ${{ matrix.image }}
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+      artifact-metadata: write
+    steps: *rpm-build
+
+  # Install exactly the signed binary, not a second independently built RPM.
+  fedora-package-smoke:
+    needs: [changes, fedora-package]
+    if: ${{ !cancelled() && needs.fedora-package.result == 'success' && needs.fedora-package.outputs.heavy == 'true' }}
+    strategy: *fedora44
     runs-on: ubuntu-latest
     container: ${{ matrix.image }}
     env:
       VELA_BETA_VERSION: ${{ needs.changes.outputs.beta_version }}
-    steps:
+    steps: &rpm-smoke
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -607,6 +636,16 @@ jobs:
           test -x /usr/libexec/vela/vela-update-state
           sh -n /usr/bin/vela-update
 
+  fedora-package-smoke-45:
+    needs: [changes, fedora-package-45]
+    if: ${{ !cancelled() && needs.fedora-package-45.result == 'success' && needs.fedora-package-45.outputs.heavy == 'true' }}
+    strategy: *fedora45
+    runs-on: ubuntu-latest
+    container: ${{ matrix.image }}
+    env:
+      VELA_BETA_VERSION: ${{ needs.changes.outputs.beta_version }}
+    steps: *rpm-smoke
+
   # The exact Ubuntu Beta DEB must pass its clean-install smoke test.
   ubuntu-beta:
     needs: changes
@@ -625,7 +664,7 @@ jobs:
   # published (docs/release-automation.md §5, R2).
   beta-upgrade:
     name: Upgrade from the previous Beta (${{ matrix.distro }})
-    needs: [changes, package, fedora-package, ubuntu-beta]
+    needs: [changes, package, fedora-package, fedora-package-45, ubuntu-beta]
     if: github.event_name == 'push' && needs.changes.outputs.beta_version != ''
     strategy:
       fail-fast: false
@@ -666,7 +705,7 @@ jobs:
   # main keep ephemeral Experimental build artifacts without GitHub Releases.
   publish-beta:
     if: github.event_name == 'push' && needs.changes.outputs.beta_version != ''
-    needs: [changes, build, packaging-tests, package, package-smoke, fedora-tests, fedora-package, fedora-package-smoke, ubuntu-beta, beta-upgrade]
+    needs: [changes, build, packaging-tests, package, package-smoke, fedora-tests, fedora-package, fedora-package-smoke, fedora-package-45, fedora-package-smoke-45, ubuntu-beta, beta-upgrade]
     runs-on: ubuntu-latest
     permissions:
       contents: write

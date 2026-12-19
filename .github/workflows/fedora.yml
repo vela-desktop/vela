@@ -71,8 +71,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-
+          fetch-depth: 3
+      - id: sources
+        shell: bash
+        run: bash scripts/ci/source-changes.sh
       - name: Restore Fedora compiler cache
+        if: steps.sources.outputs.heavy == 'true'
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ccache-fedora
@@ -81,6 +85,7 @@ jobs:
             ccache-fedora${{ matrix.fedora }}-relwithdebinfo-v1-
 
       - name: Configure
+        if: steps.sources.outputs.heavy == 'true'
         run: >-
           cmake -S . -B build-fedora -G Ninja
           -DCMAKE_BUILD_TYPE=RelWithDebInfo
@@ -89,11 +94,12 @@ jobs:
           -DVELA_BUILD_TOOLS=ON
 
       - name: Build
+        if: steps.sources.outputs.heavy == 'true'
         run: |
           ccache --zero-stats
           cmake --build build-fedora --parallel "$(nproc)" # every core of the runner
       - name: Compiler cache statistics
-        if: always()
+        if: "always() && steps.sources.outputs.heavy == 'true'"
         run: |
           if command -v ccache >/dev/null 2>&1; then
             ccache --show-stats
@@ -101,9 +107,11 @@ jobs:
 
 
       - name: Install release-signing test dependency
+        if: steps.sources.outputs.heavy == 'true'
         run: dnf install -y openssh-clients
 
       - name: CPU-only tests
+        if: steps.sources.outputs.heavy == 'true'
         id: audio_cpu_tests
         env:
           QT_QPA_PLATFORM: offscreen
@@ -116,7 +124,7 @@ jobs:
           ctest --test-dir build-fedora --output-on-failure --parallel 4 -LE gpu -E '^packaging-update$'
 
       - name: Exercise the updater and DNF with fixture RPMs
-        if: inputs.updater_fixtures
+        if: "inputs.updater_fixtures && steps.sources.outputs.heavy == 'true'"
         shell: bash
         env:
           VELA_BETA_VERSION: ${{ inputs.beta_version }}
@@ -131,7 +139,7 @@ jobs:
       # On-demand diagnostics only; normal required CTest results stay unchanged.
       - name: Compare isolated and full audio-core runs (diagnostic, non-blocking)
         id: audio_diagnostics
-        if: ${{ inputs.audio_diagnostics && always() && steps.audio_cpu_tests.outcome != 'skipped' }}
+        if: "inputs.audio_diagnostics && always() && steps.audio_cpu_tests.outcome != 'skipped' && steps.sources.outputs.heavy == 'true'"
         continue-on-error: true
         env:
           QT_QPA_PLATFORM: offscreen
@@ -200,7 +208,7 @@ jobs:
           (( assertions + crashes + timeouts + other_errors == 0 ))
 
       - name: Upload audio diagnostic logs
-        if: ${{ inputs.audio_diagnostics && always() }}
+        if: "inputs.audio_diagnostics && always() && steps.sources.outputs.heavy == 'true'"
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: fedora-${{ matrix.fedora }}-audio-diagnostics
