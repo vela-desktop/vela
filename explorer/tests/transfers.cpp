@@ -68,6 +68,7 @@ struct TransferFault {
     std::unique_ptr<SyncGate> scan;
     std::unique_ptr<SyncGate> gate;
     bool competingFolder = false;
+    bool addAfterExchange = false;
     int failSync = 0;
     int syncs = 0;
     bool inserted = false;
@@ -117,7 +118,7 @@ extern "C" int __real_unlinkat(int fd, const char* name, int flags);
 extern "C" int __real_fdatasync(int fd);
 extern "C" int __real_lstat(const char* path, struct stat* st);
 
-extern "C" int __wrap_lstat(const char* path, struct stat* st)
+static void observeScan(const char* path)
 {
     auto& fault = transferFault();
     if (fault.scan && QByteArrayView(path).startsWith(fault.scanPrefix) && ++fault.scan->arrivals == 1) {
@@ -125,8 +126,23 @@ extern "C" int __wrap_lstat(const char* path, struct stat* st)
         // Hold the first lookup while the GUI thread destroys FileOps.
         QTest::qSleep(300);
     }
+}
+
+extern "C" int __wrap_lstat(const char* path, struct stat* st)
+{
+    observeScan(path);
     return __real_lstat(path, st);
 }
+
+#ifdef __GLIBC__
+// With _FILE_OFFSET_BITS=64 glibc redirects lstat to the large-file symbol.
+extern "C" int __real_lstat64(const char* path, struct stat64* st);
+extern "C" int __wrap_lstat64(const char* path, struct stat64* st)
+{
+    observeScan(path);
+    return __real_lstat64(path, st);
+}
+#endif
 
 extern "C" int __wrap_unlinkat(int fd, const char* name, int flags)
 {
@@ -177,6 +193,7 @@ extern "C" int __wrap_syncfs(int fd)
             && ::symlink(fault.redirectTarget.constData(), fault.redirectDirectory.constData()) == 0;
     }
     if (!fault.editSource.isEmpty() && !fault.inserted) {
+        QTest::qSleep(10); // Let the filesystem clock advance past publication.
         QFile file(QFile::decodeName(fault.editSource));
         fault.inserted = file.open(QIODevice::Append) && file.write(" edit") == 5 && file.flush();
     }
@@ -205,6 +222,10 @@ extern "C" int __wrap_renameat2(int oldfd, const char* from, int newfd, const ch
     const int result = __real_renameat2(oldfd, from, newfd, to, flags);
     if (flags == RENAME_EXCHANGE && result == 0) {
         pauseAtExchange(2);
+        auto& fault = transferFault();
+        if (fault.addAfterExchange) {
+            fault.inserted = createConcurrentFile(QByteArray(from) + "/sub/new");
+        }
     }
     return result;
 }
@@ -710,13 +731,81 @@ private slots:
         QVERIFY(m_ops->undoText().isEmpty());
     }
 
+    void changedPublishedFile_data()
+    {
+        QTest::addColumn<QString>("phase");
+        for (const char* phase : { "sync", "cleanup", "exchange" }) {
+            QTest::newRow(phase) << QString::fromLatin1(phase);
+        }
+    }
+
+    void changedPublishedFile()
+    {
+        QFETCH(QString, phase);
+        const bool merge = phase == "cleanup";
+        const QString source = path(merge ? "a/item/a" : "a/item");
+        const QString dest = path(merge ? "b/item/a" : "b/item");
+        write(source, "before");
+        QVERIFY(QDir().mkpath(path("b")));
+        if (merge) {
+            write(path("a/item/z"), "other");
+            write(path("b/item/existing"), "existing");
+            // Same length and restored mtime after the first unlink.
+            fault.editDuringCleanup = QFile::encodeName(dest);
+        } else {
+            if (phase == "exchange") {
+                write(dest + "/inside", "old");
+            }
+            fault.crossDeviceSource = QFile::encodeName(source);
+            fault.editSource = QFile::encodeName(dest);
+        }
+        const QString error = transfer({ path("a/item") }, path("b"), 2);
+        QVERIFY(fault.inserted);
+        QCOMPARE(read(dest), merge ? "edited" : "before edit");
+        QCOMPARE(read(source), "before");
+        QVERIFY(!error.isEmpty());
+        QVERIFY(m_ops->undoText().isEmpty());
+        if (phase == "exchange") {
+            const auto staged = leftovers(m_dir->path());
+            QCOMPARE(staged.size(), 1);
+            QCOMPARE(read(staged.first() + "/inside"), "old");
+        }
+    }
+
+    void cleanupHardLinkedSymlinks()
+    {
+        QVERIFY(QDir().mkpath(path("a/tree")));
+        QVERIFY(QFile::link(QStringLiteral("../missing"), path("a/tree/a")));
+        QCOMPARE(
+            ::link(QFile::encodeName(path("a/tree/a")).constData(), QFile::encodeName(path("a/tree/b")).constData()),
+            0);
+        write(path("b/tree/existing"), "existing");
+        QCOMPARE(transfer({ path("a/tree") }, path("b"), 2), QString());
+        QCOMPARE(QFileInfo(path("b/tree/a")).readSymLink(), QStringLiteral("../missing"));
+        QCOMPARE(QFileInfo(path("b/tree/b")).readSymLink(), QStringLiteral("../missing"));
+        QVERIFY(!QFileInfo::exists(path("a/tree")));
+    }
+
+    void cleanupAllowsOwnHardLinkChanges_data()
+    {
+        QTest::addColumn<bool>("existingLink");
+        QTest::newRow("fresh") << false;
+        QTest::newRow("existing") << true;
+    }
+
     void cleanupAllowsOwnHardLinkChanges()
     {
+        QFETCH(bool, existingLink);
         write(path("a/tree/a"), "data");
         QCOMPARE(
             ::link(QFile::encodeName(path("a/tree/a")).constData(), QFile::encodeName(path("a/tree/b")).constData()),
             0);
         write(path("b/tree/existing"), "existing");
+        if (existingLink) {
+            QCOMPARE(::link(QFile::encodeName(path("a/tree/a")).constData(),
+                         QFile::encodeName(path("b/tree/a")).constData()),
+                0);
+        }
         QCOMPARE(transfer({ path("a/tree") }, path("b"), 2), QString());
         QCOMPARE(read(path("b/tree/a")), "data");
         QCOMPARE(read(path("b/tree/b")), "data");
@@ -1086,6 +1175,52 @@ private slots:
         QVERIFY(leftovers(m_dir->path()).isEmpty());
     }
 
+    void changedReplacedFolder_data()
+    {
+        QTest::addColumn<QString>("phase");
+        for (const char* phase : { "prompt", "staging", "exchanged" }) {
+            QTest::newRow(phase) << QString::fromLatin1(phase);
+        }
+    }
+
+    void changedReplacedFolder()
+    {
+        QFETCH(QString, phase);
+        const QString dest = path("b/item");
+        write(path("a/item"), "source");
+        write(dest + "/sub/.old", "old");
+        if (phase == "prompt") {
+            disconnect(m_ops, &FileOps::conflict, this, nullptr);
+            connect(m_ops, &FileOps::conflict, this, [this, dest] {
+                write(dest + "/sub/.old", "changed");
+                m_ops->resolveConflict(QStringLiteral("replace"));
+            });
+        } else if (phase == "staging") {
+            fault.lateSource = QFile::encodeName(dest + "/sub/new");
+        } else {
+            fault.addAfterExchange = true;
+        }
+        const QString error = transfer({ path("a/item") }, path("b"), 2);
+        const auto staged = leftovers(m_dir->path());
+        QString retained = dest;
+        if (phase == "exchanged") {
+            QCOMPARE(read(dest), "source");
+            QCOMPARE(staged.size(), 1);
+            retained = staged.first();
+            QVERIFY(error.contains(retained));
+        } else {
+            QVERIFY(staged.isEmpty());
+            QVERIFY(error.contains(dest));
+        }
+        if (phase != "prompt") {
+            QVERIFY(fault.inserted);
+            QCOMPARE(read(retained + "/sub/new"), "concurrent");
+        }
+        QCOMPARE(read(retained + "/sub/.old"), phase == "prompt" ? "changed" : "old");
+        QCOMPARE(read(path("a/item")), "source");
+        QVERIFY(m_ops->undoText().isEmpty());
+    }
+
     void fileReplacesFolder_data()
     {
         QTest::addColumn<int>("action");
@@ -1098,9 +1233,16 @@ private slots:
         QFETCH(int, action);
         write(path("a/item"), "file");
         write(path("b/item/inside.txt"), "folder");
+        write(path("outside/keep"), "keep");
+        QVERIFY(QDir().mkpath(path("b/item/sub")));
+        QVERIFY(QFile::link(path("outside"), path("b/item/sub/link")));
+        QCOMPARE(::link(QFile::encodeName(path("b/item/inside.txt")).constData(),
+                     QFile::encodeName(path("b/item/sub/second")).constData()),
+            0);
         QCOMPARE(transfer({ path("a/item") }, path("b"), action), QString());
         QVERIFY(QFileInfo(path("b/item")).isFile());
         QCOMPARE(read(path("b/item")), QByteArray("file"));
+        QCOMPARE(read(path("outside/keep")), "keep");
         QCOMPARE(QFileInfo::exists(path("a/item")), action == 1);
         QVERIFY(leftovers(m_dir->path()).isEmpty());
     }

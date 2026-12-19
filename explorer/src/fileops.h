@@ -155,14 +155,20 @@ private:
         QStringList originals; // and where they came from
     };
     struct Job;
+    struct ReplacementTree;
     struct Conflict {
         QPair<quint64, quint64> identity; // Device and inode, without following a symlink.
         qint64 changedSeconds = 0;
         long changedNanos = 0;
         qint64 size = 0;
+        bool directory = false;
+        std::shared_ptr<const ReplacementTree> replacement;
 
-        static std::optional<Conflict> read(const QString& path);
+        static std::optional<Conflict> read(const QByteArray& path);
         bool matches(const QString& path, bool merging = false) const;
+        bool canExchange(const QString& path, const std::atomic_bool& stop) const;
+        bool removeExchanged(const QString& path, const std::atomic_bool& stop) const;
+        bool operator==(const Conflict&) const = default;
     };
     struct Transfer {
         QStringList sources;

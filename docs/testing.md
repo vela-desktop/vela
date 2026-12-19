@@ -127,8 +127,16 @@ on its staging file, so a write-only drop folder need not be listable.
 Merges stop at a different destination filesystem because syncing the
 parent filesystem would leave the nested writes unchecked.
 
+When a file or symlink replaces a folder, the conflict worker records
+the whole destination tree before the prompt. A nested change can leave
+the root timestamps untouched. Files checks the tree before the exchange
+and again at the old folder's staging path after sync. Cleanup unlinks
+only recorded names, children first, and removes only empty directories.
+If the second check fails, the error gives the retained folder's path.
+
 The `files-copies` tests inject `EXDEV`, a competing writer and `syncfs`
-errors at the syscall boundaries. They cover merged folders, changes to
+errors at the syscall boundaries. The scan hook covers both `lstat` and
+glibc's `lstat64` with `_FILE_OFFSET_BITS=64`. Tests cover merged folders, changes to
 the source during sync, and failures before and after a type exchange.
 After a failed post-exchange sync, both the source and the old item at the
 reported staging path must survive. Files announces the first published
@@ -137,19 +145,25 @@ the Undo decision.
 
 Before removing a move source, Files checks the destination against the
 synced device and the inode recorded before publication, including each
-child in a merge. This prevents a different item on the same filesystem
-from being used for cleanup or Undo. A merge keeps an existing hard link
+child in a merge. For files and symlinks it also checks size and change
+time after sync and immediately before unlinking the source. The baseline
+is taken after publication because renaming changes the inode's change time.
+A merge keeps an existing hard link
 to the source in a distinct directory. Removing one source link changes
 the inode's change time, which can hide a concurrent write. Before removing
-another link, Files also compares its bytes with the copy. A mismatch or
+another link, Files also compares its bytes with the copy. For symlinks
+it compares the stored targets without following them. A mismatch or
 an unreadable copy stops cleanup and leaves the remaining source intact.
 
 The original 17 regression cases failed on both `main` at `c066da65` and
 `release/0.2` at `f74b2270`. Follow-up tests reproduced 13 failures on
 `4a7e87a4` and 12 on `12f63eb5` before the additional checks above.
-With the fixes applied, the transfer suite passed all 114 checks on the
-`main` candidate based on `01d9c2ef`, 96 on the local backport to
-`f74b2270` and 97 on the local
+On `400a01ea`, seven cases reproduced changes to published files, changes
+inside replaced folders and failed cleanup of hard-linked symlinks. The
+scan shutdown test also failed in a large-file build. With the fixes
+applied, the transfer suite passed all 122 checks on the
+`main` candidate based on `01d9c2ef`, 104 on the local backport to
+`f74b2270` and 105 on the local
 backport to `c00b8bdf` (#396). The tests use hard links to exercise
 aliases and inject write errors. They do not simulate power loss or test a
 case-insensitive volume. A concurrent change can still race the final

@@ -116,7 +116,8 @@ if(VELA_BUILD_TOOLS)
     target_link_libraries(vela-files-test PRIVATE vela-files-core Qt6::Test)
     # Inject competing writers and disk errors at the actual syscall boundaries.
     target_link_options(vela-files-test PRIVATE "LINKER:--wrap=renameat2" "LINKER:--wrap=rename"
-        "LINKER:--wrap=syncfs" "LINKER:--wrap=unlinkat" "LINKER:--wrap=fdatasync" "LINKER:--wrap=lstat")
+        "LINKER:--wrap=syncfs" "LINKER:--wrap=unlinkat" "LINKER:--wrap=fdatasync"
+        "LINKER:--wrap=lstat" "LINKER:--wrap=lstat64")
     qt_add_executable(vela-files-peek-test tests/peek.cpp)
     target_link_libraries(vela-files-peek-test PRIVATE vela-files-core Qt6::Test)
     vela_add_qt_test(NAME files-peek COMMAND vela-files-peek-test ISOLATE_XDG)
