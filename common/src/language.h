@@ -67,8 +67,8 @@ inline QString systemLanguage(const QLocale& locale, const QStringList& codes)
     for (const QString& tag : tags) {
         for (const QString& code : codes) {
             // Vela's historical pt catalog is Brazilian Portuguese only.
-            const QString candidate = code == QLatin1String("pt") ? QStringLiteral("pt-BR")
-                                                                 : QString(code).replace(u'_', u'-');
+            const QString candidate =
+                code == QLatin1String("pt") ? QStringLiteral("pt-BR") : QString(code).replace(u'_', u'-');
             if (tag.compare(candidate, Qt::CaseInsensitive) == 0) {
                 return code;
             }
