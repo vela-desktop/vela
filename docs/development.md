@@ -122,6 +122,7 @@ To set an option when configuring a build, use `-DNAME=VALUE` (for example,
 |---|---:|---|
 | `VELA_BUILD_COMPOSITOR` | `ON` | Build the Wayland compositor and session integration. |
 | `VELA_BUILD_SHELL` | `ON` | Build the Qt Quick shell, Settings, Files and lock screen. |
+| `VELA_BUILD_TREE_PATHS` | `ON` | Allow the Bluetooth and update daemons to use sibling binaries and the source updater when run from the build tree. Arch packages disable this and map compiler paths to `/usr/src/debug` to keep temporary directories out of executables. |
 | `VELA_BUILD_TOOLS` | `ON` | Build development tools and enable the CTest suites. |
 | `VELA_BUILD_REPORT` | `ON` | Install the standalone diagnostic reporter; requires Python 3.13 or newer. |
 | `VELA_REPORT_GUI` | Same as `VELA_BUILD_SHELL` | Build the ordinary Qt Widgets reporting window, also usable in other desktops. |
@@ -134,6 +135,20 @@ For example:
 cmake -B build -G Ninja -DVELA_BUILD_TOOLS=ON
 cmake --build build
 ```
+
+### Keeping builds incremental
+
+On main (0.3.0), link the shell model libraries from applications and their
+tests. Listing the same source and QObject header in each executable repeats
+both compilation and moc work. Include the library in each relevant
+`qt_add_translations(SOURCE_TARGETS ...)` list too. Keep separate builds for
+different instrumentation, such as the libFuzzer targets.
+
+CMake groups up to eight generated QML bytecode files per compilation within
+each module. This saves repeated parsing of Qt headers while keeping hand-written
+sources individually visible to the analysers. Changing a QML file rebuilds
+its group. Configure with `-DCMAKE_UNITY_BUILD=OFF` to compare individual
+compilations or diagnose a Qt generator change.
 
 ### Testing a build over an installed package
 

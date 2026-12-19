@@ -51,6 +51,15 @@ target_compile_options(vela-displays PRIVATE -Wall -Wextra)
 
 set(SHELL_SRC ${PROJECT_SOURCE_DIR}/shell/src)
 
+# Compile the models and their Qt meta-objects once for the applications and tests.
+add_library(vela-keyboard-options STATIC src/keyboardoptions.cpp src/keyboardoptions.h)
+target_compile_options(vela-keyboard-options PRIVATE -Wall -Wextra)
+target_link_libraries(vela-keyboard-options PUBLIC Qt6::Core)
+
+add_library(vela-tray-icons STATIC src/trayicons.cpp src/trayicons.h)
+target_compile_options(vela-tray-icons PRIVATE -Wall -Wextra)
+target_link_libraries(vela-tray-icons PUBLIC Qt6::DBus)
+
 qt_add_executable(vela-settings
     src/main.cpp
     src/about.cpp
@@ -64,39 +73,17 @@ qt_add_executable(vela-settings
     src/defaultapps.h
     src/keyboardlayouts.cpp
     src/keyboardlayouts.h
-    src/keyboardoptions.cpp
-    src/keyboardoptions.h
     src/keyboardpreview.cpp
     src/keyboardpreview.h
     src/preferences.cpp
     src/preferences.h
     src/settingspages.h
-    src/trayicons.cpp
-    src/trayicons.h
     ${PROJECT_SOURCE_DIR}/compositor/src/color.c # night light's temperature, read as the compositor does
     ${PROJECT_SOURCE_DIR}/compositor/src/color.h
     ${PROJECT_SOURCE_DIR}/compositor/src/legacy_names.c
     ${PROJECT_SOURCE_DIR}/compositor/src/legacy_names.h
-    ${SHELL_SRC}/appmodel.cpp
-    ${SHELL_SRC}/appmodel.h
-    ${SHELL_SRC}/appsearch.cpp
-    ${SHELL_SRC}/appsearch.h
-    ${SHELL_SRC}/appusage.cpp
-    ${SHELL_SRC}/appusage.h
-    ${SHELL_SRC}/knownapps.cpp
-    ${SHELL_SRC}/knownapps.h
     ${SHELL_SRC}/audioapps.h
-    ${SHELL_SRC}/network.cpp
-    ${SHELL_SRC}/network.h
-    ${SHELL_SRC}/desktopexec.h
-    ${SHELL_SRC}/servicemenus.cpp # Personalization > Context menu lists them
-    ${SHELL_SRC}/servicemenus.h
-    ${SHELL_SRC}/systemactions.cpp
-    ${SHELL_SRC}/systemactions.h
-    ${SHELL_SRC}/systemstatus.cpp
-    ${SHELL_SRC}/systemstatus.h
-    ${SHELL_SRC}/brightness.cpp
-    ${SHELL_SRC}/brightness.h)
+    ${SHELL_SRC}/desktopexec.h)
 target_include_directories(vela-settings PRIVATE ${SHELL_SRC} ${PROJECT_SOURCE_DIR}/compositor/src
     ${DISPLAYS_GENERATED_DIR})
 
@@ -192,7 +179,10 @@ qt_add_resources(vela-settings "images"
     PREFIX "/vela"
     BASE ${PROJECT_SOURCE_DIR}
     FILES ${PROJECT_SOURCE_DIR}/images/vela_splash_169.svg)
-target_link_libraries(vela-settings PRIVATE vela-alloc
+target_link_libraries(vela-settings PRIVATE
+    vela-apps vela-system-actions vela-service-menus vela-network
+    vela-system-status vela-brightness-model vela-keyboard-options vela-tray-icons
+    vela-alloc
     vela-settings-catalog # Settings' pages (common/src/settingscatalog.h)
     vela-shortcuts # the matcher and Vela's shortcut table (common/shortcuts)
     vela-terminal-lookup # Default apps > Terminal (common/terminal)
@@ -225,6 +215,8 @@ install(FILES vela-settings.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applica
 #   cmake --build build --target update_translations
 find_package(Qt6 6.7 REQUIRED COMPONENTS LinguistTools)
 qt_add_translations(TARGETS vela-settings SOURCE_TARGETS vela-settings-catalog vela-settings vela-displays vela-controls vela-bluetooth-client vela-bluetooth-ui vela-updates-client
+    vela-apps vela-system-actions vela-service-menus vela-network
+    vela-system-status vela-brightness-model vela-keyboard-options vela-tray-icons
     TS_FILES i18n/vela-settings_it.ts i18n/vela-settings_pt.ts i18n/vela-settings_de.ts
     RESOURCE_PREFIX /i18n
     LUPDATE_TARGET vela-settings_lupdate
@@ -264,13 +256,13 @@ endif()
 if(VELA_BUILD_TOOLS)
     find_package(Qt6 6.5 REQUIRED COMPONENTS Test)
     qt_add_executable(vela-preferences-test tests/preferences_test.cpp
-        src/preferences.cpp src/preferences.h src/keyboardoptions.cpp src/keyboardoptions.h
+        src/preferences.cpp src/preferences.h
         ${PROJECT_SOURCE_DIR}/compositor/src/color.c
         ${PROJECT_SOURCE_DIR}/compositor/src/legacy_names.c)
     target_include_directories(vela-preferences-test PRIVATE ${PROJECT_SOURCE_DIR}/common/tests ${PROJECT_SOURCE_DIR}/common/src src ${SHELL_SRC} ${PROJECT_SOURCE_DIR}/compositor/src)
     target_compile_options(vela-preferences-test PRIVATE -Wall -Wextra)
     target_compile_definitions(vela-preferences-test PRIVATE SETTINGS_QML_DIR="${CMAKE_CURRENT_SOURCE_DIR}/qml")
-    target_link_libraries(vela-preferences-test PRIVATE vela-theme-tokens vela-process vela-controls vela-controlsplugin
+    target_link_libraries(vela-preferences-test PRIVATE vela-keyboard-options vela-theme-tokens vela-process vela-controls vela-controlsplugin
         Qt6::DBus Qt6::Gui Qt6::Network Qt6::Quick Qt6::Test)
     # KDE's change signals (icons, fonts, cursor) on a bus of its own, never
     # to the apps of the session running the tests.
@@ -296,18 +288,17 @@ if(VELA_BUILD_TOOLS)
     vela_add_qt_test(NAME settings-systeminfo COMMAND vela-systeminfo-test)
 
     # The keyboard layouts and where the layout in use comes from.
-    qt_add_executable(vela-keyboardlayouts-test tests/keyboardlayouts_test.cpp src/keyboardlayouts.cpp src/keyboardlayouts.h
-        src/keyboardoptions.cpp src/keyboardoptions.h)
+    qt_add_executable(vela-keyboardlayouts-test tests/keyboardlayouts_test.cpp src/keyboardlayouts.cpp src/keyboardlayouts.h)
     target_include_directories(vela-keyboardlayouts-test PRIVATE src)
     target_compile_options(vela-keyboardlayouts-test PRIVATE -Wall -Wextra)
-    target_link_libraries(vela-keyboardlayouts-test PRIVATE Qt6::Core Qt6::Test PkgConfig::XKBREGISTRY)
+    target_link_libraries(vela-keyboardlayouts-test PRIVATE vela-keyboard-options Qt6::Test PkgConfig::XKBREGISTRY)
     target_compile_definitions(vela-keyboardlayouts-test PRIVATE KEYBOARD_FIXTURES="${CMAKE_CURRENT_SOURCE_DIR}/tests/keyboard")
     vela_add_qt_test(NAME settings-keyboardlayouts COMMAND vela-keyboardlayouts-test)
     # Keyboard > Typing's keys over the XKB options.
-    qt_add_executable(vela-keyboardoptions-test tests/keyboardoptions_test.cpp src/keyboardoptions.cpp src/keyboardoptions.h)
+    qt_add_executable(vela-keyboardoptions-test tests/keyboardoptions_test.cpp)
     target_include_directories(vela-keyboardoptions-test PRIVATE src)
     target_compile_options(vela-keyboardoptions-test PRIVATE -Wall -Wextra)
-    target_link_libraries(vela-keyboardoptions-test PRIVATE Qt6::Core Qt6::Test)
+    target_link_libraries(vela-keyboardoptions-test PRIVATE vela-keyboard-options Qt6::Test)
     vela_add_qt_test(NAME settings-keyboardoptions COMMAND vela-keyboardoptions-test)
     # Trying a layout: its keymap, drawing and typing (system XKB data).
     qt_add_executable(vela-keyboardpreview-test tests/keyboardpreview_test.cpp src/keyboardpreview.cpp src/keyboardpreview.h)
@@ -319,27 +310,22 @@ if(VELA_BUILD_TOOLS)
     # The notification area's icons, from a fake watcher on a private bus.
     find_program(DBUS_RUN_SESSION_EXECUTABLE dbus-run-session)
     if(DBUS_RUN_SESSION_EXECUTABLE)
-        qt_add_executable(vela-trayicons-test tests/trayicons_test.cpp src/trayicons.cpp src/trayicons.h
+        qt_add_executable(vela-trayicons-test tests/trayicons_test.cpp
             ${PROJECT_SOURCE_DIR}/common/tests/sniproperties.h)
         target_include_directories(vela-trayicons-test PRIVATE src ${PROJECT_SOURCE_DIR}/common/tests)
         target_compile_options(vela-trayicons-test PRIVATE -Wall -Wextra)
-        target_link_libraries(vela-trayicons-test PRIVATE Qt6::DBus Qt6::Test)
+        target_link_libraries(vela-trayicons-test PRIVATE vela-tray-icons Qt6::Test)
         vela_add_qt_test(NAME settings-trayicons COMMAND vela-trayicons-test REQUIRE_PRIVATE_DBUS TIMEOUT 30)
 
         # Startup-sensitive backends: async D-Bus, deferred GPU probe and lazy loading.
         qt_add_executable(vela-startup-backends-test tests/startup_backends_test.cpp
             src/about.cpp src/about.h src/systeminfo.h
             src/datetime.cpp src/datetime.h
-            src/trayicons.cpp src/trayicons.h
-            ${SHELL_SRC}/appmodel.cpp ${SHELL_SRC}/appmodel.h
-            ${SHELL_SRC}/appsearch.cpp ${SHELL_SRC}/appsearch.h
-            ${SHELL_SRC}/appusage.cpp ${SHELL_SRC}/appusage.h
-            ${SHELL_SRC}/knownapps.cpp ${SHELL_SRC}/knownapps.h
             ${SHELL_SRC}/desktopexec.h)
         target_include_directories(vela-startup-backends-test PRIVATE src ${SHELL_SRC})
         target_compile_definitions(vela-startup-backends-test PRIVATE VELA_VERSION="${PROJECT_VERSION}")
         target_compile_options(vela-startup-backends-test PRIVATE -Wall -Wextra)
-        target_link_libraries(vela-startup-backends-test PRIVATE vela-process Qt6::DBus Qt6::Gui Qt6::Qml Qt6::Test)
+        target_link_libraries(vela-startup-backends-test PRIVATE vela-apps vela-tray-icons Qt6::Gui Qt6::Qml Qt6::Test)
         vela_add_qt_test(NAME settings-startup-backends COMMAND vela-startup-backends-test
             REQUIRE_PRIVATE_DBUS TIMEOUT 30)
     endif()

@@ -20,7 +20,7 @@ jobs:
       - name: Build dependencies
         run: >-
           pacman -Syu --noconfirm --needed
-          base-devel git cmake ccache python shaderc vulkan-headers wayland-protocols
+          base-devel git cmake ninja ccache python shaderc vulkan-headers wayland-protocols
           qt6-tools wlroots0.20 wayland libxkbcommon pixman libinput
           libdrm mesa vulkan-icd-loader freetype2 harfbuzz fontconfig
           librsvg cairo qt6-base qt6-declarative qt6-svg qt6-wayland
@@ -55,6 +55,7 @@ jobs:
             CCACHE_DIR=$CCACHE_DIR CCACHE_MAXSIZE=$CCACHE_MAXSIZE \
             CMAKE_C_COMPILER_LAUNCHER=ccache CMAKE_CXX_COMPILER_LAUNCHER=ccache \
             VELA_GIT_URL=file://$GITHUB_WORKSPACE MAKEFLAGS=-j2 \
+            CMAKE_GENERATOR=Ninja CMAKE_BUILD_PARALLEL_LEVEL=2 \
             makepkg --noconfirm"
 
       - name: Compiler cache statistics

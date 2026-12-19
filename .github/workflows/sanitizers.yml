@@ -57,7 +57,7 @@ jobs:
       - name: Dependencies
         run: >-
           pacman -Syu --noconfirm --needed
-          base-devel git cmake ccache shaderc vulkan-headers vulkan-icd-loader
+          base-devel git cmake ninja ccache shaderc vulkan-headers vulkan-icd-loader
           gtest python openssh wayland wayland-protocols wlroots0.20
           libxkbcommon pixman libinput libdrm mesa freetype2 harfbuzz
           fontconfig librsvg cairo zlib pam polkit qt6-base qt6-declarative
@@ -76,7 +76,7 @@ jobs:
 
       - name: Configure ASan and UBSan
         run: >-
-          cmake -S . -B build-sanitized -DCMAKE_BUILD_TYPE=Debug
+          cmake -S . -B build-sanitized -G Ninja -DCMAKE_BUILD_TYPE=Debug
           -DVELA_BUILD_TOOLS=ON
           -DVELA_BUILD_GPU_TEST_TOOLS=OFF
           -DCMAKE_C_COMPILER_LAUNCHER=ccache
