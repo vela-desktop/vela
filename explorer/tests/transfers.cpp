@@ -56,7 +56,12 @@ struct TransferFault {
     int syncs = 0;
     bool inserted = false;
 };
-TransferFault fault;
+
+TransferFault& transferFault()
+{
+    static TransferFault state;
+    return state;
+}
 
 bool createConcurrentFile(const QByteArray& name)
 {
@@ -66,6 +71,7 @@ bool createConcurrentFile(const QByteArray& name)
 
 bool interceptRename(const char* from, const char* to)
 {
+    auto& fault = transferFault();
     if (fault.crossDeviceSource == from) {
         errno = EXDEV;
         return true;
@@ -99,6 +105,7 @@ extern "C" int __wrap_rename(const char* from, const char* to)
 
 extern "C" int __wrap_syncfs(int fd)
 {
+    auto& fault = transferFault();
     if (!fault.editSource.isEmpty() && !fault.inserted) {
         QFile file(QFile::decodeName(fault.editSource));
         fault.inserted = file.open(QIODevice::Append) && file.write(" edit") == 5 && file.flush();
@@ -169,6 +176,7 @@ class Transfers : public QObject {
     Q_OBJECT
 
     AppModel m_apps;
+    TransferFault& fault = transferFault();
     FileOps* m_ops = nullptr;
     QTemporaryDir* m_dir = nullptr;
     QString m_policy = QStringLiteral("replace"); // the answer to conflicts

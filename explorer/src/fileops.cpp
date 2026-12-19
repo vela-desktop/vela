@@ -117,12 +117,12 @@ bool removeAny(const QString& path)
 // so that cleanup can remove them in reverse order without a recursive delete.
 struct CopiedSource {
     QByteArray path;
-    dev_t device;
-    ino_t inode;
-    timespec modified;
-    timespec changed;
-    off_t size;
-    bool directory;
+    dev_t device = 0;
+    ino_t inode = 0;
+    timespec modified {};
+    timespec changed {};
+    off_t size = 0;
+    bool directory = false;
 
     bool matches(bool removing) const
     {
@@ -646,7 +646,7 @@ void FileOps::promptNextConflict()
         QList<QPair<QString, QString>> merges;
         int conflicts = 0;
         QString first;
-        for (const QString& source : next.sources) {
+        for (const QString& source : std::as_const(next.sources)) {
             const QFileInfo info(source);
             if (info.absolutePath() == QDir(next.directory).absolutePath()) {
                 continue;
