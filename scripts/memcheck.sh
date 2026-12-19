@@ -40,7 +40,7 @@ fi
 export QT_ENABLE_REGEXP_JIT=0 QV4_FORCE_INTERPRETER=1
 
 checker=$(command -v valgrind)
-if [[ $lane == qt ]]; then
+if [[ $lane == qt || $lane == notifications ]]; then
     checker="$here/valgrind-ctest.sh"
 fi
 script="$build/memcheck-$lane.cmake"

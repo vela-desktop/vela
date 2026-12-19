@@ -41,6 +41,8 @@ jobs:
       CCACHE_DIR: ${{ github.workspace }}/.ccache-valgrind
       CCACHE_MAXSIZE: 1G
       LANE: ${{ matrix.lane }}
+      # The old notifications archive only contained the replay executable.
+      CACHE_LANE: ${{ matrix.lane == 'notifications' && 'notifications-qt' || matrix.lane }}
     steps:
       - name: Dependencies
         run: >-
@@ -65,8 +67,8 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ccache-valgrind
-          key: ccache-arch-valgrind-debug-ninja-v2-${{ matrix.lane }}-${{ github.event.pull_request.base.sha || github.sha }}
-          restore-keys: ccache-arch-valgrind-debug-ninja-v2-${{ matrix.lane }}-
+          key: ccache-arch-valgrind-debug-ninja-v2-${{ env.CACHE_LANE }}-${{ github.event.pull_request.base.sha || github.sha }}
+          restore-keys: ccache-arch-valgrind-debug-ninja-v2-${{ env.CACHE_LANE }}-
       # Debug, without sanitizers: Memcheck replaces the allocator itself.
       - name: Configure
         run: >-

@@ -49,11 +49,12 @@ function(vela_memcheck_targets)
             endif()
             if(target MATCHES "^vela-(cursor-allocator|text-rendering)-test$")
                 continue() # GPU and RHI
-            elseif(target STREQUAL "vela-fuzz-replay-notifications")
+            # Keep the other cores busy during the long notification replay.
+            elseif(target MATCHES "^vela-(fuzz-replay-(notifications|themefile)|(controls|customshortcuts|taskbar)-test)$")
                 set(lane notifications)
             elseif(dir MATCHES "^(common|shell|settings|explorer|tests/bluetooth|tests/updates)$"
                     OR (dir STREQUAL "lock" AND NOT target STREQUAL "vela-lock-security-tests")
-                    OR target MATCHES "^vela-fuzz-replay-(calculator|themefile)$")
+                    OR target STREQUAL "vela-fuzz-replay-calculator")
                 set(lane qt)
             else()
                 set(lane native)

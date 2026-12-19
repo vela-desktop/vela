@@ -36,6 +36,10 @@ SOURCE_LANES = ("native", "qt")
 GPU_LABELS = {"gpu", "rhi"}
 QT_LIBRARY = re.compile(r"^libQt6[A-Za-z0-9]*\.so")
 SOURCE_SUFFIXES = {".c", ".cc", ".cpp", ".cxx"}
+NOTIFICATION_PROGRAMS = {
+    "vela-fuzz-replay-notifications", "vela-fuzz-replay-themefile",
+    "vela-controls-test", "vela-customshortcuts-test", "vela-taskbar-test",
+}
 
 
 
@@ -194,7 +198,7 @@ class Build:
             program = Path(command[0]).resolve()
             if not self.inside_build(program) or self.needs_qt(program) is None:
                 continue
-            if test["name"] == "fuzz-replay.notifications":
+            if lane == "qt" and program.name in NOTIFICATION_PROGRAMS:
                 lane = "notifications"
             yield lane, test["name"], program
 
@@ -296,7 +300,7 @@ def main(argv: list[str] | None = None) -> int:
     memcheck = commands.add_parser("memcheck", help="select directly checkable programs for Memcheck")
     memcheck.add_argument("build", type=Path)
     memcheck.add_argument("--lane", choices=(*SOURCE_LANES, "notifications"), required=True)
-    memcheck.add_argument("--split", action="store_true", help="run the notification replay separately from Qt")
+    memcheck.add_argument("--split", action="store_true", help="split the notifications job out of the Qt lane")
     memcheck.add_argument("--with-programs", action="store_true",
                           help="append the program path after a tab for debuginfod prefetch")
     compdb = commands.add_parser("compdb", help="compile_commands.json of one lane")

@@ -241,9 +241,11 @@ the Memcheck target definitions, selection scripts, launcher or suppressions.
 On main (0.3.0), three runners build `vela-memcheck-native`,
 `vela-memcheck-qt` and `vela-memcheck-notifications` separately. They run
 `scripts/memcheck.sh LANE BUILD --split` with identical defect checks. CTest
-starts expensive cases first when timeouts are scaled. The long notification
-replay runs in parallel with the remaining Qt tests. Without `--split` a
-local Qt run on a full build still includes the replay.
+starts expensive cases first when timeouts are scaled. The notification
+replay occupies one core for most of its job. The same runner uses its other
+cores for controls, taskbar (including clock formats), custom shortcuts and
+the theme file replay. Moving whole executables keeps each test program in
+one build. Without `--split` a local Qt run on a full build includes both groups.
 
 The full Arch build runs `ci-lanes.py check BUILD --memcheck-targets`
 to catch new programs missing from the partial builds. When adding a helper,
@@ -251,7 +253,7 @@ declare the dependency on its test target. To verify the split, compare
 `ci-lanes.py memcheck BUILD --lane LANE --split` across three clean builds
 with the two unsplit lists on a full build using the same options
 (`-DVELA_BUILD_GPU_TEST_TOOLS=OFF`). On PR #403 the same 531 tests
-were selected once each (446 native, 84 Qt and one replay).
+were selected once each (446 native, 72 Qt and 13 in the notifications job).
 
 `scripts/memcheck.sh LANE BUILD` takes the lane's tests from `ci-lanes.py`
 and keeps those that directly run a build-tree program, including tests

@@ -55,12 +55,18 @@ class Lanes(unittest.TestCase):
                             self.program("audio-test", False)])
         self.assertEqual(self.lanes.test_lane(script), "native")
 
-    def test_memcheck_splits_only_the_notification_replay(self):
+    def test_memcheck_moves_whole_qt_programs_to_the_notifications_job(self):
         launcher = str(self.source / "scripts" / "qt-test-xdg.sh")
         qt = self.program("shell-test", True)
+        taskbar = self.program("vela-taskbar-test", True)
         tests = [
             test("shell", [launcher, qt]),
-            test("fuzz-replay.notifications", [self.program("replay", True)]),
+            test("fuzz-replay.notifications", [self.program("vela-fuzz-replay-notifications", True)]),
+            test("shell-taskbar", [launcher, taskbar]),
+            test("shell-clock-formats", [launcher, taskbar, "-input", "clock"]),
+            test("controls", [launcher, self.program("vela-controls-test", True)]),
+            test("settings-customshortcuts", [self.program("vela-customshortcuts-test", True)]),
+            test("fuzz-replay.themefile", [self.program("vela-fuzz-replay-themefile", True)]),
             test("gpu", [qt], ["gpu"]),
             test("wrapped", ["/usr/bin/dbus-run-session", "--", qt]),
             test("core", [self.program("core", False)]),
@@ -72,10 +78,12 @@ class Lanes(unittest.TestCase):
                 self.assertEqual(m.main(["memcheck", str(self.build), "--lane", lane, *options]), 0)
                 return out.getvalue().splitlines()
 
-        self.assertEqual(selected("qt"), ["shell", "fuzz-replay.notifications"])
+        moved = ["fuzz-replay.notifications", "shell-taskbar", "shell-clock-formats",
+                 "controls", "settings-customshortcuts", "fuzz-replay.themefile"]
+        self.assertEqual(selected("qt"), ["shell", *moved])
         self.assertEqual(selected("qt", "--split"), ["shell"])
         self.assertEqual(selected("qt", "--split", "--with-programs"), [f"shell\t{qt}"])
-        self.assertEqual(selected("notifications", "--split"), ["fuzz-replay.notifications"])
+        self.assertEqual(selected("notifications", "--split"), moved)
         self.assertEqual(selected("native", "--split"), ["core"])
 
     def test_memcheck_targets_must_cover_the_full_build(self):
