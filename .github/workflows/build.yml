@@ -113,7 +113,7 @@ jobs:
         run: PYTHONPATH=tests/functional python3 -m unittest discover -s tests/harness -p 'test_harness.py' -v
       - name: Updater and package source contracts (no network or credentials)
         if: steps.sources.outputs.heavy == 'true'
-        run: python3 -m unittest discover -s packaging/tests -v
+        run: python3 scripts/ci/packaging-tests.py
       - name: Validate GPU functional test Python syntax (even without hardware)
         if: steps.sources.outputs.heavy == 'true'
         run: python3 -m compileall -q tests/functional
@@ -483,6 +483,7 @@ jobs:
           dnf builddep -y --define "vela_version $VELA_RPM_VERSION" rpmbuild/SPECS/vela.spec
           channel=experimental
           if [[ -n "$VELA_BETA_VERSION" ]]; then channel=beta; fi
+          ccache --zero-stats
           rpmbuild -bb rpmbuild/SPECS/vela.spec \
             --define "vela_channel $channel" \
             --define "_topdir $GITHUB_WORKSPACE/rpmbuild" \

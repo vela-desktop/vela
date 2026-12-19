@@ -44,7 +44,10 @@ Codecov, SonarQube Cloud, the labeler and DCO are described in
 
 The [Build workflow](../.github/workflows/build.yml) runs the offline
 `packaging/tests` suite on Python 3.13 alongside the Arch and Fedora package
-builds. Beta publication requires the suite and the clean-install smoke tests
+builds. [The runner](../scripts/ci/packaging-tests.py) uses unittest discovery
+and runs up to four classes at a time in separate processes on the same host.
+This keeps class fixtures together while sharing the work in `test_update.py`
+across cores. Beta publication requires the suite and the clean-install smoke tests
 to pass. The hosted distro CTest jobs exclude `packaging-update` because Build
 owns the suite. It checks public HTTPS defaults, migration of old
 SSH configuration and mirrors, revision selection, CI artifact selection and

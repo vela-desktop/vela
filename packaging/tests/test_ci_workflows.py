@@ -9,7 +9,9 @@ import os
 from pathlib import Path
 import re
 import shlex
+import shutil
 import subprocess
+import sys
 import tempfile
 import textwrap
 import unittest
@@ -19,6 +21,34 @@ ROOT = Path(__file__).resolve().parents[2]
 
 
 class CIUpdaterTestOwnership(unittest.TestCase):
+    def test_parallel_runner_discovers_classes_once_and_reports_failure(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            script = Path("scripts/ci/packaging-tests.py")
+            (root / script.parent).mkdir(parents=True)
+            shutil.copyfile(ROOT / script, root / script)
+            tests = root / "packaging/tests"
+            tests.mkdir(parents=True)
+            (tests / "test_new.py").write_text(textwrap.dedent("""\
+                import unittest
+
+                class First(unittest.TestCase):
+                    def test_one(self):
+                        self.fail("sample failure")
+                    def test_two(self):
+                        pass
+
+                class Second(unittest.TestCase):
+                    def test_three(self):
+                        pass
+            """))
+            result = subprocess.run([sys.executable, script], cwd=root, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn("AssertionError: sample failure", result.stdout)
+            for name in ("test_one", "test_two", "test_three"):
+                lines = [line for line in result.stdout.splitlines() if line.startswith(f"{name} (test_new.")]
+                self.assertEqual(len(lines), 1, result.stdout)
+
     def test_build_job_names_are_unique(self):
         """Reject duplicated job keys instead of accepting a silently overwritten workflow."""
         jobs = (ROOT / ".github/workflows/build.yml").read_text().split("\njobs:\n", 1)[1]
@@ -119,7 +149,9 @@ class CIUpdaterTestOwnership(unittest.TestCase):
         # The packaging job runs on PRs and main pushes, independently of CTest.
         self.assertIn("  pull_request:", build)
         self.assertIn("  push:", build)
-        self.assertIn("python3 -m unittest discover -s packaging/tests -v", build)
+        command = "python3 scripts/ci/packaging-tests.py"
+        self.assertEqual(build.count(command), 1)
+        self.assertIn(command, build.split("\n  packaging-tests:\n", 1)[1].split("\n  build:\n", 1)[0])
         # Check the CTest arguments, not their literal formatting/order:
         # CI may add parallelism or other flags without rerunning updater tests.
         ctest_runs = [
