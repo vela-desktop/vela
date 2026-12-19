@@ -94,8 +94,8 @@ jobs:
           restore-keys: |
             ccache-arch-clang-analysis-v1-
 
-      # Everything that can be built, GPU test tools included, so that every
-      # tracked C and C++ file is compiled; ci-lanes.py checks that it is.
+      # Keep the same compilation database in all five jobs. Only the Qt
+      # matrix requests moc output without building each consumer's libraries.
       - &configure
         name: Configure with Clang
         run: >-
@@ -103,11 +103,12 @@ jobs:
           -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++
           -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache
           -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
+          -DCMAKE_GLOBAL_AUTOGEN_TARGET=ON
+          -DCMAKE_AUTOGEN_ORIGIN_DEPENDS=${{ matrix.part && 'OFF' || 'ON' }}
           -DVELA_BUILD_TOOLS=ON -DVELA_BUILD_GPU_TEST_TOOLS=ON
 
-      # The analysers need generated headers and moc output.
-      - &build
-        name: Build
+      # Check the test lanes against real binaries once, in the native job.
+      - name: Build
         run: |
           ccache --zero-stats
           cmake --build build-analysis
@@ -153,7 +154,13 @@ jobs:
       - *trust
       - *cache
       - *configure
-      - *build
+      # The lock screen and capture engine generate Wayland headers outside
+      # Qt autogen. all_qmllint builds its own additional dependencies.
+      - name: Prepare Qt analysis inputs
+        run: |
+          ccache --zero-stats
+          cmake --build build-analysis --target autogen vela-capture vela-lock
+          ccache --show-stats
       - name: Analyse part of the Qt lane
         env:
           PART_ARGS: ${{ matrix.args }}

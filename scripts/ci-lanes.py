@@ -16,6 +16,7 @@ headers, native otherwise.
 
 Both write to standard output.
   ci-lanes.py check BUILD [--sources]                the invariants, and counts
+  ci-lanes.py check BUILD --sources-only             no test binaries required
 """
 from __future__ import annotations
 
@@ -247,8 +248,11 @@ def main(argv: list[str] | None = None) -> int:
     compdb.add_argument("--lane", choices=SOURCE_LANES, required=True)
     checks = commands.add_parser("check", help="every test in exactly one lane")
     checks.add_argument("build", type=Path)
-    checks.add_argument("--sources", action="store_true",
-                        help="also check that every tracked C and C++ file is in compile_commands.json")
+    scope = checks.add_mutually_exclusive_group()
+    scope.add_argument("--sources", action="store_true",
+                       help="also check that every tracked C and C++ file is in compile_commands.json")
+    scope.add_argument("--sources-only", action="store_true",
+                       help="check the compilation database without inspecting test executables")
     args = parser.parse_args(argv)
 
     build = Build(args.build)
@@ -267,7 +271,7 @@ def main(argv: list[str] | None = None) -> int:
         sys.stdout.write(json.dumps(entries, indent=1) + "\n")
         print(f"{len(entries)} {args.lane} translation units", file=sys.stderr)
         return 0
-    failures = check(build, args.sources)
+    failures = check_sources(build) if args.sources_only else check(build, args.sources)
     for failure in failures:
         print(f"error: {failure}", file=sys.stderr)
     return 1 if failures else 0

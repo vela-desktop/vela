@@ -15,7 +15,8 @@
 # N-th translation unit, starting at the I-th.
 #
 # BUILD_DIR must be configured with Clang and CMAKE_EXPORT_COMPILE_COMMANDS
-# and fully built, so that generated headers and moc output exist.
+# and fully built. Qt parts need only generated headers and moc output
+# (see the autogen, vela-capture and vela-lock targets in static-analysis.yml).
 set -euo pipefail
 
 lane=${1:?lane: native or qt}
@@ -42,7 +43,11 @@ out=$(realpath "$out")
 # The source tree the logs name, for a comparison made on another runner.
 echo "$root" > "$out/source.txt"
 
-python3 "$root/scripts/ci-lanes.py" check "$build" --sources
+scope=--sources
+if [[ $lane == qt && $only != all ]]; then
+    scope=--sources-only
+fi
+python3 "$root/scripts/ci-lanes.py" check "$build" "$scope"
 python3 "$root/scripts/ci-lanes.py" compdb "$build" --lane "$lane" > "$out/compile_commands.json"
 python3 - "$out" "$shard" <<'PY'
 import json, sys

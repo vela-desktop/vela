@@ -81,8 +81,7 @@ push of `889acefa` (run 45840870212):
 ## Stage 2: every analyser over all of its lane (done)
 
 [`scripts/static-analysis.sh`](../scripts/static-analysis.sh) runs one lane
-over a full Clang build, and the same command reproduces a job locally. In
-the Static Analysis workflow:
+over a Clang compilation database. In the Static Analysis workflow:
 
 - `static-analysis` runs the native lane and keeps the name the `Main
   protection` ruleset requires;
@@ -91,6 +90,23 @@ the Static Analysis workflow:
   third file by name) and the other analysers (`--only tools`);
 - `static-analysis-qt` gathers the parts' logs and compares the whole lane
   with its ceilings. It fails if a shard's log is missing.
+
+On main (0.3.0), only the native job needs every executable to check the
+test lanes. The Qt jobs check the same tracked sources with
+`ci-lanes.py check BUILD --sources-only`. To reproduce their preparation:
+
+```sh
+cmake -S . -B build-analysis-qt -G Ninja -DCMAKE_BUILD_TYPE=Debug \
+    -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
+    -DCMAKE_GLOBAL_AUTOGEN_TARGET=ON -DCMAKE_AUTOGEN_ORIGIN_DEPENDS=OFF
+cmake --build build-analysis-qt --target autogen vela-capture vela-lock
+```
+
+The global target generates moc output without first linking the applications.
+Capture and Lock supply additional Wayland headers. The tools job also builds
+the dependencies of `all_qmllint`. Keep normal build dependencies in the
+full Clang job. Verify changes to generated headers with a clean Qt build
+and compare the Qt compilation database and findings against a full build.
 
 | Analyser | Native lane | Qt lane |
 |---|---|---|
@@ -287,7 +303,7 @@ before this change:
 would save about 20 s, at the cost of a second build. They are not part of
 this plan.
 
-The static-analysis jobs build everything with Clang. Their first run on a
+The static-analysis jobs originally built everything with Clang. Their first run on a
 hosted runner, before the Qt lane was split, with a cold compiler cache:
 
 | Job | Build | Analysis | Total |
@@ -309,8 +325,26 @@ On the first run after the split, with a warm cache:
 | `static-analysis-qt`, the comparison | – | seconds |
 
 From its first job's start to its comparison, the Qt lane took 6 minutes.
-The native lane, in one job, is now the longer of the two. A cold cache costs
-one build per runner, in parallel.
+The native lane, in one job, was the longer of the two. These measurements
+predate the change to generate only the inputs needed by the Qt jobs.
+
+### Build comparison for 0.3.0
+
+A local clean build with tests enabled went from 953 compile commands at
+`6652e30c` to 710. Both builds compiled the same 419 distinct first-party
+files. The changes share application models and generated protocol code,
+and batch generated QML bytecode within each module. Separate compilations
+remain for fixtures with different flags and instrumentation.
+
+One run per tree on a Ryzen 9 9950X with four cores, GCC 16.2.1, Ninja,
+`RelWithDebInfo` and no compiler cache took 295 s and 206 s respectively.
+This includes linking and excludes configuration. Other local checks ran
+during both measurements. Use hosted runs to judge workflow wall time.
+
+With Clang 23 in Debug mode, each Qt shard prepared 15 objects. The tools
+job built another 108 for `all_qmllint`. All 167 Qt translation units passed
+a syntax check after preparation. The local QML findings matched the full
+baseline after normalizing paths.
 
 ## Not in this plan
 

@@ -1,6 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Brando Giuffrida
 # SPDX-License-Identifier: GPL-3.0-or-later
 import importlib.util
+import io
 import json
 import os
 import shutil
@@ -8,6 +9,7 @@ import sys
 import tempfile
 from pathlib import Path
 import unittest
+from unittest.mock import patch
 
 spec = importlib.util.spec_from_file_location("lanes", Path(__file__).parents[1] / "ci-lanes.py")
 m = importlib.util.module_from_spec(spec)
@@ -67,6 +69,22 @@ class Lanes(unittest.TestCase):
         program = self.program("functional", True)
         self.assertEqual(self.lanes.test_lane(test("t", [program], ["functional", "gpu"])), "gpu")
         self.assertEqual(self.lanes.test_lane(test("t", [program], ["rhi"])), "gpu")
+
+    def test_sources_only_checks_coverage_without_test_binaries(self):
+        (self.build / "compile_commands.json").write_text(json.dumps([
+            {"directory": str(self.build), "file": str(self.source / "a.c"), "command": "clang -c a.c"},
+            {"directory": str(self.build), "file": str(self.source / "b.cpp"),
+             "command": "clang++ -I/usr/include/qt6/QtCore -c b.cpp"},
+        ]))
+        tracked = [self.source / "a.c", self.source / "b.cpp"]
+        with patch.object(m, "tracked_sources", return_value=tracked), patch.object(
+                m.Build, "tests", side_effect=AssertionError("unexpected test discovery")):
+            args = ["check", str(self.build), "--sources-only"]
+            self.assertEqual(m.main(args), 0)
+            tracked.append(self.source / "missing.cpp")
+            with patch("sys.stderr", new_callable=io.StringIO) as errors:
+                self.assertEqual(m.main(args), 1)
+                self.assertIn("missing.cpp", errors.getvalue())
 
     def test_translation_units(self):
         def entry(file, command):
