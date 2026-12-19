@@ -114,14 +114,16 @@ Same-filesystem renames skip the list. New names use `RENAME_NOREPLACE`
 because an existence check alone cannot reserve them.
 
 For folder merges, a separate worker scans overlapping names before the
-conflict dialog opens, even when every transfer worker is busy. Files
-records the device and inode of each conflict and checks them again
+conflict dialog opens, even when every transfer worker is busy. On shutdown
+the worker stops between entries after the current filesystem call returns.
+Files records the device and inode of each conflict and checks them again
 before replacement. Two spellings of the same identity share one approval.
 For files, it also checks size and change time. For merges, children have
 their own approvals because the folder timestamps can change. A merged move
 cannot be undone as a whole because that would also move unrelated files
 out of the destination. A filesystem without `RENAME_NOREPLACE` may reject
-a new name. The destination directory must be readable for `syncfs`.
+a new name. An ordinary file copy can call `syncfs` through a descriptor
+on its staging file, so a write-only drop folder need not be listable.
 Merges stop at a different destination filesystem because syncing the
 parent filesystem would leave the nested writes unchecked.
 
@@ -129,19 +131,25 @@ The `files-copies` tests inject `EXDEV`, a competing writer and `syncfs`
 errors at the syscall boundaries. They cover merged folders, changes to
 the source during sync, and failures before and after a type exchange.
 After a failed post-exchange sync, both the source and the old item at the
-reported staging path must survive. Files still announces the first
-published item so the view can select it.
-The job reports completion after the Undo decision. Before source cleanup,
-Files checks the destination against the open filesystem descriptor.
-During cleanup, it checks change time again before unlinking each file.
-For hard links it reads the new change time and link count through an open
-descriptor after removing a sibling link.
+reported staging path must survive. Files announces the first published
+item even if the subsequent sync fails. The job reports completion after
+the Undo decision.
+
+Before removing a move source, Files checks the destination against the
+synced device and the inode recorded before publication, including each
+child in a merge. This prevents a different item on the same filesystem
+from being used for cleanup or Undo. A merge keeps an existing hard link
+to the source in a distinct directory. Removing one source link changes
+the inode's change time, which can hide a concurrent write. Before removing
+another link, Files also compares its bytes with the copy. A mismatch or
+an unreadable copy stops cleanup and leaves the remaining source intact.
 
 The original 17 regression cases failed on both `main` at `c066da65` and
 `release/0.2` at `f74b2270`. Follow-up tests reproduced 13 failures on
-`4a7e87a4` before the additional checks above. With the fixes applied,
-the transfer suite passed all 104 checks on the `main` candidate based on
-`01d9c2ef`, 86 on the local backport to `f74b2270` and 87 on the local
+`4a7e87a4` and 12 on `12f63eb5` before the additional checks above.
+With the fixes applied, the transfer suite passed all 114 checks on the
+`main` candidate based on `01d9c2ef`, 96 on the local backport to
+`f74b2270` and 97 on the local
 backport to `c00b8bdf` (#396). The tests use hard links to exercise
 aliases and inject write errors. They do not simulate power loss or test a
 case-insensitive volume. A concurrent change can still race the final

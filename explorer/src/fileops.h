@@ -205,6 +205,7 @@ private:
     bool m_awaitingConflict = false;
     std::function<bool(const QStringList&, const QString&)> m_ejectGuard;
     QThreadPool m_transferPool;
+    std::shared_ptr<std::atomic_bool> m_stopConflictScan = std::make_shared<std::atomic_bool>(false);
     QThreadPool m_conflictPool;
     QThreadPool m_metadataPool;
     QList<std::shared_ptr<UndoStep>> m_pendingTrash;

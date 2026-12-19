@@ -51,6 +51,7 @@ int pauseExchange = 0; // child process only: 1 before exchange, 2 after
 struct SyncGate {
     QSemaphore waiting;
     QSemaphore resume;
+    std::atomic<int> arrivals { 0 };
 };
 
 // Configured before submitting jobs, inspected after their completion.
@@ -63,6 +64,8 @@ struct TransferFault {
     QByteArray redirectDirectory;
     QByteArray redirectTarget;
     QByteArray editDestination;
+    QByteArray scanPrefix;
+    std::unique_ptr<SyncGate> scan;
     std::unique_ptr<SyncGate> gate;
     bool competingFolder = false;
     int failSync = 0;
@@ -112,6 +115,18 @@ extern "C" int __real_rename(const char* from, const char* to);
 extern "C" int __real_syncfs(int fd);
 extern "C" int __real_unlinkat(int fd, const char* name, int flags);
 extern "C" int __real_fdatasync(int fd);
+extern "C" int __real_lstat(const char* path, struct stat* st);
+
+extern "C" int __wrap_lstat(const char* path, struct stat* st)
+{
+    auto& fault = transferFault();
+    if (fault.scan && QByteArrayView(path).startsWith(fault.scanPrefix) && ++fault.scan->arrivals == 1) {
+        fault.scan->waiting.release();
+        // Hold the first lookup while the GUI thread destroys FileOps.
+        QTest::qSleep(300);
+    }
+    return __real_lstat(path, st);
+}
 
 extern "C" int __wrap_unlinkat(int fd, const char* name, int flags)
 {
@@ -149,9 +164,12 @@ extern "C" int __wrap_rename(const char* from, const char* to)
 extern "C" int __wrap_syncfs(int fd)
 {
     auto& fault = transferFault();
-    if (fault.gate) {
+    if (fault.gate && ++fault.gate->arrivals <= 4) {
         fault.gate->waiting.release();
-        fault.gate->resume.acquire();
+        if (!fault.gate->resume.tryAcquire(1, 10000)) {
+            errno = ETIMEDOUT;
+            return -1;
+        }
     }
     if (!fault.redirectDirectory.isEmpty() && !fault.inserted) {
         fault.inserted =
@@ -398,6 +416,7 @@ private slots:
         } else {
             fault.lateSource = QFile::encodeName(source + "/sub/late");
         }
+        QSignalSpy created(m_ops, &FileOps::created);
         const QString error = transfer({ source }, path("b"), 2);
         QCOMPARE(read(path("b/tree/sub/original")), "data");
         if (merge) {
@@ -405,6 +424,8 @@ private slots:
         }
         if (syncError) {
             QCOMPARE(fault.syncs, 1);
+            QCOMPARE(created.count(), 1);
+            QCOMPARE(created.first().first().toString(), path("b/tree"));
         } else {
             QVERIFY(fault.inserted);
             QCOMPARE(read(source + "/sub/late"), "concurrent");
@@ -644,7 +665,11 @@ private slots:
         write(path("a/note"), "first");
         write(path("c/NOTE"), "second");
         write(path("b/note"), "old");
-        if (alias) {
+        if (QFileInfo::exists(path("b/NOTE"))) {
+            if (!alias) {
+                QSKIP("The destination cannot store case-distinct names");
+            }
+        } else if (alias) {
             // Exercise the same identity under two spellings without a special mount.
             QCOMPARE(
                 ::link(QFile::encodeName(path("b/note")).constData(), QFile::encodeName(path("b/NOTE")).constData()),
@@ -657,10 +682,24 @@ private slots:
         QCOMPARE(read(path(alias ? "b/NOTE (2)" : "b/NOTE")), "second");
     }
 
+    void cleanupChecksCtime_data()
+    {
+        QTest::addColumn<bool>("linked");
+        QTest::newRow("independent") << false;
+        QTest::newRow("hard-links") << true;
+    }
+
     void cleanupChecksCtime()
     {
+        QFETCH(bool, linked);
         write(path("a/tree/a"), "before");
-        write(path("a/tree/z"), "other");
+        if (linked) {
+            QCOMPARE(::link(QFile::encodeName(path("a/tree/a")).constData(),
+                         QFile::encodeName(path("a/tree/z")).constData()),
+                0);
+        } else {
+            write(path("a/tree/z"), "other");
+        }
         write(path("b/tree/existing"), "existing");
         fault.editDuringCleanup = QFile::encodeName(path("a/tree/a"));
         const QString error = transfer({ path("a/tree") }, path("b"), 2);
@@ -668,6 +707,7 @@ private slots:
         QCOMPARE(read(path("a/tree/a")), "edited");
         QCOMPARE(read(path("b/tree/a")), "before");
         QVERIFY(!error.isEmpty());
+        QVERIFY(m_ops->undoText().isEmpty());
     }
 
     void cleanupAllowsOwnHardLinkChanges()
@@ -683,25 +723,115 @@ private slots:
         QVERIFY(!QFileInfo::exists(path("a/tree")));
     }
 
-    void destinationRedirectedDuringSync()
+    void mergeExistingHardLink_data()
     {
-        QTemporaryDir other(QStringLiteral("/dev/shm/vela-transfer-XXXXXX"));
-        if (!other.isValid() || QStorageInfo(other.path()).device() == QStorageInfo(m_dir->path()).device()) {
-            QSKIP("Needs a second filesystem");
+        QTest::addColumn<bool>("syncError");
+        QTest::newRow("success") << false;
+        QTest::newRow("sync-failure") << true;
+    }
+
+    void mergeExistingHardLink()
+    {
+        QFETCH(bool, syncError);
+        const QString source = path("a/tree/file");
+        const QString dest = path("b/tree/file");
+        write(source, "original");
+        QVERIFY(QDir().mkpath(path("b/tree")));
+        QCOMPARE(::link(QFile::encodeName(source).constData(), QFile::encodeName(dest).constData()), 0);
+        struct stat before { };
+        QCOMPARE(::stat(QFile::encodeName(dest).constData(), &before), 0);
+        fault.failSync = syncError ? 1 : 0;
+        const QString error = transfer({ path("a/tree") }, path("b"), 2);
+        struct stat after { };
+        QCOMPARE(::stat(QFile::encodeName(dest).constData(), &after), 0);
+        QCOMPARE(after.st_ino, before.st_ino);
+        QCOMPARE(read(dest), "original");
+        QCOMPARE(!error.isEmpty(), syncError);
+        QCOMPARE(QFileInfo::exists(source), syncError);
+        QVERIFY(m_ops->undoText().isEmpty());
+    }
+
+    void copyIntoWriteOnlyDirectory_data() { mergeExistingHardLink_data(); }
+
+    void copyIntoWriteOnlyDirectory()
+    {
+        QFETCH(bool, syncError);
+        if (::geteuid() == 0) {
+            QSKIP("Root can read a write-only directory");
         }
         write(path("a/item"), "source");
-        write(other.filePath("item"), "other");
+        QVERIFY(QDir().mkpath(path("b")));
+        QVERIFY(QFile::setPermissions(path("b"), QFile::WriteOwner | QFile::ExeOwner));
+        fault.failSync = syncError ? 1 : 0;
+        const QString error = transfer({ path("a/item") }, path("b"), 1);
+        QVERIFY(QFile::setPermissions(path("b"), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+        QCOMPARE(read(path("b/item")), "source");
+        QCOMPARE(read(path("a/item")), "source");
+        QCOMPARE(!error.isEmpty(), syncError);
+        QCOMPARE(fault.syncs, syncError ? 1 : 0);
+    }
+
+    void destinationRedirectedDuringSync_data()
+    {
+        QTest::addColumn<QString>("kind");
+        for (const char* kind : { "cross-device", "same-device", "merge-child", "folder", "symlink" }) {
+            QTest::newRow(kind) << QString::fromLatin1(kind);
+        }
+    }
+
+    void destinationRedirectedDuringSync()
+    {
+        QFETCH(QString, kind);
+        const bool cross = kind == "cross-device";
+        const bool merge = kind == "merge-child";
+        const bool folder = kind == "folder";
+        const bool link = kind == "symlink";
+        QTemporaryDir other(cross ? QStringLiteral("/dev/shm/vela-transfer-XXXXXX") : path("other-XXXXXX"));
+        if (cross
+            && (!other.isValid() || QStorageInfo(other.path()).device() == QStorageInfo(m_dir->path()).device())) {
+            QSKIP("Needs a second filesystem");
+        }
+        QVERIFY(other.isValid());
+        const QString file = merge ? "item/sub/file" : folder ? "item/file" : "item";
+        if (link) {
+            write(path("target"), "source");
+            QVERIFY(QDir().mkpath(path("a")));
+            QVERIFY(QFile::link(path("target"), path("a/item")));
+        } else {
+            write(path("a/") + file, "source");
+        }
+        if (merge) {
+            write(path("b/item/sub/existing"), "existing");
+        }
+        const QString redirected = merge ? "file" : file;
+        write(other.filePath(redirected), "other");
         QVERIFY(QDir().mkpath(path("b")));
         fault.crossDeviceSource = QFile::encodeName(path("a/item"));
-        fault.redirectDirectory = QFile::encodeName(path("b"));
+        const QString directory = path(merge ? "b/item/sub" : "b");
+        fault.redirectDirectory = QFile::encodeName(directory);
         fault.redirectTarget = QFile::encodeName(other.path());
         const QString error = transfer({ path("a/item") }, path("b"), 2);
         QVERIFY(fault.inserted);
-        QCOMPARE(read(path("b.old/item")), "source");
-        QCOMPARE(read(path("a/item")), "source");
-        QCOMPARE(read(other.filePath("item")), "other");
+        QCOMPARE(read(directory + ".old/" + redirected), "source");
+        QCOMPARE(read(path("a/") + file), "source");
+        QCOMPARE(read(other.filePath(redirected)), "other");
         QVERIFY(!error.isEmpty());
         QVERIFY(m_ops->undoText().isEmpty());
+    }
+
+    void stopConflictScanOnShutdown()
+    {
+        for (int i = 0; i < 10; ++i) {
+            write(path("a/tree/" + QString::number(i)), "source");
+        }
+        QVERIFY(QDir().mkpath(path("b/tree")));
+        fault.scanPrefix = QFile::encodeName(path("b/tree/"));
+        fault.scan = std::make_unique<SyncGate>();
+        m_ops->drop({ QUrl::fromLocalFile(path("a/tree")).toString() }, path("b"), 1);
+        QVERIFY(fault.scan->waiting.tryAcquire(1, 5000));
+        delete m_ops;
+        m_ops = nullptr;
+        QCOMPARE(fault.scan->arrivals.load(), 1);
     }
 
     void mergePromptWhileTransfersBusy()
@@ -723,6 +853,7 @@ private slots:
         const bool prompted = QTest::qWaitFor([&] { return !prompts.isEmpty(); }, 2000);
         fault.gate->resume.release(4);
         QTRY_COMPARE(m_ops->activeJobCount(), 0);
+        QCOMPARE(fault.gate->arrivals.load(), 4);
         QVERIFY(busy);
         QVERIFY(prompted);
     }
