@@ -334,3 +334,5 @@ void Config::reload()
         emit batteryChanged();
     }
 }
+
+#include "moc_config.cpp"

@@ -144,6 +144,12 @@ both compilation and moc work. Include the library in each relevant
 `qt_add_translations(SOURCE_TARGETS ...)` list too. Keep separate builds for
 different instrumentation, such as the libFuzzer targets.
 
+For a model with a single QObject header, use `vela_add_model` and include
+the corresponding `moc_name.cpp` at the end of `name.cpp`. CMake's AUTOMOC
+still generates the file. The compiler then parses the Qt headers once for
+the implementation and meta-object together. Keep the fixture's definitions
+and Qt Test dependency on the test executable.
+
 CMake groups up to eight generated QML bytecode files per compilation within
 each module. This saves repeated parsing of Qt headers while keeping hand-written
 sources individually visible to the analysers. Changing a QML file rebuilds

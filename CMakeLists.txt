@@ -124,6 +124,14 @@ if(VELA_BUILD_SHELL)
                 -P "${PROJECT_BINARY_DIR}/CheckQtImports.cmake" -- "$<TARGET_FILE:${target}>")
         endfunction()
     endif()
+    # A model and its meta-object have the same dependencies in the app
+    # and in its tests. Keep test-only definitions on the executables.
+    function(vela_add_model target source)
+        add_library(${target} STATIC src/${source}.cpp src/${source}.h)
+        target_compile_options(${target} PRIVATE -Wall -Wextra)
+        target_link_libraries(${target} PUBLIC ${ARGN})
+    endfunction()
+
     add_subdirectory(common)
     add_subdirectory(shell)
     add_subdirectory(settings)

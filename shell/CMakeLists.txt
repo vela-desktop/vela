@@ -21,35 +21,17 @@ add_library(vela-apps STATIC
     src/knownapps.cpp src/knownapps.h)
 target_compile_options(vela-apps PRIVATE -Wall -Wextra)
 target_link_libraries(vela-apps PUBLIC vela-process)
-
-add_library(vela-notifications STATIC src/notifications.cpp src/notifications.h)
-target_compile_options(vela-notifications PRIVATE -Wall -Wextra)
-target_link_libraries(vela-notifications PUBLIC vela-notification-parse Qt6::DBus Qt6::Quick)
-
-add_library(vela-system-actions STATIC src/systemactions.cpp src/systemactions.h)
-target_compile_options(vela-system-actions PRIVATE -Wall -Wextra)
-target_link_libraries(vela-system-actions PUBLIC vela-process Qt6::DBus)
-
-add_library(vela-service-menus STATIC src/servicemenus.cpp src/servicemenus.h)
-target_compile_options(vela-service-menus PRIVATE -Wall -Wextra)
-target_link_libraries(vela-service-menus PUBLIC vela-process)
-
-add_library(vela-network STATIC src/network.cpp src/network.h)
-target_compile_options(vela-network PRIVATE -Wall -Wextra)
-target_link_libraries(vela-network PUBLIC vela-process Qt6::DBus)
+vela_add_model(vela-notifications notifications vela-notification-parse Qt6::DBus Qt6::Quick)
+vela_add_model(vela-system-actions systemactions vela-process Qt6::DBus)
+vela_add_model(vela-service-menus servicemenus vela-process)
+vela_add_model(vela-network network vela-process Qt6::DBus)
 
 add_library(vela-system-status STATIC src/systemstatus.cpp src/systemstatus.h)
 target_include_directories(vela-system-status PUBLIC ${PROJECT_SOURCE_DIR}/common/src)
 target_compile_options(vela-system-status PRIVATE -Wall -Wextra)
 target_link_libraries(vela-system-status PUBLIC vela-bluetooth-client)
-
-add_library(vela-brightness-model STATIC src/brightness.cpp src/brightness.h)
-target_compile_options(vela-brightness-model PRIVATE -Wall -Wextra)
-target_link_libraries(vela-brightness-model PUBLIC Qt6::Network)
-
-add_library(vela-thumbnails STATIC src/filethumbnails.cpp src/filethumbnails.h)
-target_compile_options(vela-thumbnails PRIVATE -Wall -Wextra)
-target_link_libraries(vela-thumbnails PUBLIC Qt6::Quick)
+vela_add_model(vela-brightness-model brightness Qt6::Network)
+vela_add_model(vela-thumbnails filethumbnails Qt6::Quick)
 
 add_library(vela-battery STATIC
     src/batteryalerts.cpp src/batteryalerts.h
@@ -62,17 +44,34 @@ target_compile_options(vela-shell-config PRIVATE -Wall -Wextra)
 target_include_directories(vela-shell-config PRIVATE ${PROJECT_SOURCE_DIR}/common/src)
 target_link_libraries(vela-shell-config PUBLIC Qt6::Gui)
 
-add_library(vela-calculator STATIC src/calculator.cpp src/calculator.h)
-target_compile_options(vela-calculator PRIVATE -Wall -Wextra)
-target_link_libraries(vela-calculator PUBLIC Qt6::Core)
+vela_add_model(vela-calculator calculator Qt6::Core)
+vela_add_model(vela-shell-controller shellcontroller vela-color Qt6::Gui Qt6::DBus Qt6::Network LayerShellQt::Interface)
+vela_add_model(vela-transfer-monitor transfermonitor Qt6::DBus)
+vela_add_model(vela-launcher-entry launcherentry Qt6::DBus)
+vela_add_model(vela-taskbar-model taskbarmodel vela-launcher-entry vela-apps vela-shell-config vela-toplevels Qt6::Network)
+vela_add_model(vela-tray tray Qt6::DBus Qt6::Quick)
+vela_add_model(vela-sleep-guard sleepguard Qt6::DBus Qt6::Network)
+vela_add_model(vela-battery-notices batterynotices vela-notifications vela-battery)
+vela_add_model(vela-search-results searchresults vela-apps vela-calculator vela-settings-catalog)
+vela_add_model(vela-desktop-model desktopmodel vela-apps vela-system-actions Qt6::Gui Qt6::Network)
+vela_add_model(vela-crash-notices crashnotices vela-notifications)
+vela_add_model(vela-screen-sharing screensharing Qt6::Gui Qt6::Network)
+vela_add_model(vela-accessibility accessibility Qt6::DBus Qt6::Gui Qt6::Network)
+vela_add_model(vela-sound-keys soundkeys vela-audio)
+vela_add_model(vela-bluetooth-prompts bluetoothprompts vela-notifications vela-bluetooth-client)
+vela_add_model(vela-update-notices updatenotices vela-notifications vela-updates-client)
+target_include_directories(vela-shell-controller PRIVATE ${PROJECT_SOURCE_DIR}/common/src)
+target_sources(vela-taskbar-model PRIVATE src/workspaces.cpp src/workspaces.h)
+
+set(vela_shell_models
+    vela-shell-controller vela-transfer-monitor vela-launcher-entry vela-taskbar-model
+    vela-tray vela-sleep-guard vela-battery-notices vela-search-results
+    vela-desktop-model vela-crash-notices vela-screen-sharing vela-accessibility
+    vela-sound-keys vela-bluetooth-prompts vela-update-notices)
 
 qt_add_executable(vela-shell
     src/main.cpp
-    src/accessibility.cpp
-    src/accessibility.h
     src/audioapps.h
-    src/batterynotices.cpp
-    src/batterynotices.h
     src/batterysettings.h
     src/desktopexec.h
     src/mimeapps.h
@@ -81,14 +80,10 @@ qt_add_executable(vela-shell
     src/snip.h
     src/shortcutrunner.cpp
     src/shortcutrunner.h
-    src/soundkeys.cpp
-    src/soundkeys.h
     src/fileactions.cpp
     src/fileactions.h
     src/fileproperties.cpp
     src/fileproperties.h
-    src/desktopmodel.cpp
-    src/desktopmodel.h
     src/jumplists.cpp
     src/jumplists.h
     src/links.h
@@ -96,36 +91,13 @@ qt_add_executable(vela-shell
     src/mediakeys.cpp
     src/mediakeys.h
     src/asyncprocess.h
-    src/bluetoothprompts.cpp
-    src/bluetoothprompts.h
-    src/updatenotices.cpp
-    src/updatenotices.h
-    src/crashnotices.cpp
-    src/crashnotices.h
-    src/shellcontroller.cpp
-    src/shellcontroller.h
-    src/searchresults.cpp
-    src/searchresults.h
-    src/sleepguard.cpp
-    src/sleepguard.h
     src/velatool.h
-    src/transfermonitor.cpp
-    src/transfermonitor.h
-    src/launcherentry.cpp
-    src/launcherentry.h
-    src/taskbarmodel.cpp
-    src/tray.cpp
-    src/taskbarmodel.h
     src/wallpaperprovider.h
     src/wallpapercolor.h
-    src/screensharing.cpp
-    src/screensharing.h
     src/screenwindows.cpp
     src/screenwindows.h
     src/windowcapture.cpp
-    src/windowcapture.h
-    src/workspaces.cpp
-    src/workspaces.h)
+    src/windowcapture.h)
 
 # The default wallpaper, inside the executable:
 # ":/vela/images/vela_splash_169.svg".
@@ -153,9 +125,7 @@ pkg_check_modules(SHELL_WAYLAND_PROTOCOLS REQUIRED wayland-protocols>=1.37)
 pkg_get_variable(SHELL_WAYLAND_PROTOCOLS_DIR wayland-protocols pkgdatadir)
 pkg_check_modules(SHELL_WAYLAND_CLIENT REQUIRED IMPORTED_TARGET wayland-client)
 find_program(WAYLAND_SCANNER NAMES wayland-scanner REQUIRED)
-add_library(vela-clipboard STATIC src/clipboard.cpp src/clipboard.h)
-target_compile_options(vela-clipboard PRIVATE -Wall -Wextra)
-target_link_libraries(vela-clipboard PUBLIC Qt6::Quick PRIVATE Qt6::DBus PkgConfig::SHELL_WAYLAND_CLIENT)
+vela_add_model(vela-clipboard clipboard Qt6::Quick PRIVATE Qt6::DBus PkgConfig::SHELL_WAYLAND_CLIENT)
 set(SHELL_GENERATED_DIR ${CMAKE_CURRENT_BINARY_DIR}/protocols)
 file(MAKE_DIRECTORY ${SHELL_GENERATED_DIR})
 foreach(name
@@ -242,6 +212,7 @@ qt_add_qml_module(vela-shell
 
 target_compile_options(vela-shell PRIVATE -Wall -Wextra)
 target_link_libraries(vela-shell PRIVATE
+    ${vela_shell_models}
     vela-apps vela-notifications vela-system-actions vela-service-menus
     vela-network vela-system-status vela-brightness-model vela-thumbnails
     vela-battery vela-shell-config vela-calculator vela-toplevels vela-clipboard
@@ -271,43 +242,41 @@ install(TARGETS vela-shell RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 # volume's steps and the animation effects switch Style reads.
 if(VELA_BUILD_TOOLS)
     find_package(Qt6 6.5 REQUIRED COMPONENTS Test)
-    qt_add_executable(vela-shell-controller-test tests/shellcontroller_test.cpp
-        src/shellcontroller.cpp src/shellcontroller.h)
+    qt_add_executable(vela-shell-controller-test tests/shellcontroller_test.cpp)
     target_include_directories(vela-shell-controller-test PRIVATE src ${PROJECT_SOURCE_DIR}/common/src)
     target_compile_options(vela-shell-controller-test PRIVATE -Wall -Wextra)
-    target_link_libraries(vela-shell-controller-test PRIVATE vela-color
-        Qt6::Gui Qt6::DBus Qt6::Network Qt6::Test LayerShellQt::Interface)
+    target_link_libraries(vela-shell-controller-test PRIVATE vela-shell-controller Qt6::Test)
     vela_add_qt_test(NAME shell-controller COMMAND vela-shell-controller-test TIMEOUT 15)
     qt_add_executable(vela-transfer-monitor-test
-        tests/transfers.cpp src/transfermonitor.cpp src/transfermonitor.h)
+        tests/transfers.cpp)
     target_include_directories(vela-transfer-monitor-test PRIVATE src)
     target_compile_options(vela-transfer-monitor-test PRIVATE -Wall -Wextra)
-    target_link_libraries(vela-transfer-monitor-test PRIVATE Qt6::Core Qt6::DBus Qt6::Test)
+    target_link_libraries(vela-transfer-monitor-test PRIVATE vela-transfer-monitor Qt6::Test)
     vela_add_qt_test(NAME shell-transfers COMMAND vela-transfer-monitor-test PRIVATE_DBUS)
 
     find_program(DBUS_RUN_SESSION_EXECUTABLE dbus-run-session)
     if(DBUS_RUN_SESSION_EXECUTABLE)
-        qt_add_executable(vela-launcherentry-test tests/launcherentry_test.cpp src/launcherentry.cpp src/launcherentry.h)
+        qt_add_executable(vela-launcherentry-test tests/launcherentry_test.cpp)
         target_include_directories(vela-launcherentry-test PRIVATE src)
         target_compile_options(vela-launcherentry-test PRIVATE -Wall -Wextra)
-        target_link_libraries(vela-launcherentry-test PRIVATE Qt6::DBus Qt6::Test)
+        target_link_libraries(vela-launcherentry-test PRIVATE vela-launcher-entry Qt6::Test)
         vela_add_qt_test(NAME shell-launcherentry COMMAND vela-launcherentry-test REQUIRE_PRIVATE_DBUS)
 
         # The notification area: the shell's watcher and fake apps' icons.
-        qt_add_executable(vela-tray-test tests/tray_test.cpp src/tray.cpp src/tray.h
+        qt_add_executable(vela-tray-test tests/tray_test.cpp
             ${PROJECT_SOURCE_DIR}/common/tests/sniproperties.h)
         target_include_directories(vela-tray-test PRIVATE src ${PROJECT_SOURCE_DIR}/common/tests)
         target_compile_options(vela-tray-test PRIVATE -Wall -Wextra)
-        target_link_libraries(vela-tray-test PRIVATE Qt6::DBus Qt6::Quick Qt6::Test)
+        target_link_libraries(vela-tray-test PRIVATE vela-tray Qt6::Test)
         vela_add_qt_test(NAME shell-tray COMMAND vela-tray-test REQUIRE_PRIVATE_DBUS ISOLATE_XDG TIMEOUT 30)
 
         # Lock before sleep (docs/start-menu.md §7.1), a fake logind on the
         # private bus and a fake compositor socket.
-        qt_add_executable(vela-sleepguard-test tests/sleepguard_test.cpp src/sleepguard.cpp src/sleepguard.h
+        qt_add_executable(vela-sleepguard-test tests/sleepguard_test.cpp
             src/compositorsocket.h)
         target_include_directories(vela-sleepguard-test PRIVATE src)
         target_compile_options(vela-sleepguard-test PRIVATE -Wall -Wextra)
-        target_link_libraries(vela-sleepguard-test PRIVATE Qt6::DBus Qt6::Network Qt6::Test)
+        target_link_libraries(vela-sleepguard-test PRIVATE vela-sleep-guard Qt6::Test)
         vela_add_qt_test(NAME shell-sleepguard COMMAND vela-sleepguard-test REQUIRE_PRIVATE_DBUS TIMEOUT 60)
     endif()
 
@@ -320,11 +289,10 @@ if(VELA_BUILD_TOOLS)
     vela_add_qt_test(NAME shell-battery-alerts COMMAND vela-battery-alerts-test)
     # ...and all of it against a fake UPower on a private bus, down to the
     # notifications shown.
-    qt_add_executable(vela-battery-notices-test tests/batterynotices.cpp
-        src/batterynotices.cpp src/batterynotices.h)
+    qt_add_executable(vela-battery-notices-test tests/batterynotices.cpp)
     target_include_directories(vela-battery-notices-test PRIVATE src)
     target_compile_options(vela-battery-notices-test PRIVATE -Wall -Wextra)
-    target_link_libraries(vela-battery-notices-test PRIVATE vela-notifications vela-battery Qt6::Test)
+    target_link_libraries(vela-battery-notices-test PRIVATE vela-battery-notices Qt6::Test)
     vela_add_qt_test(NAME shell-battery-notices COMMAND vela-battery-notices-test ISOLATE_XDG TIMEOUT 120)
 
     # Run the same ELF/AppImage classification used by desktop and Vela Files.
@@ -351,11 +319,11 @@ if(VELA_BUILD_TOOLS)
     target_link_libraries(vela-knownapps-test PRIVATE vela-apps Qt6::Test)
     vela_add_qt_test(NAME shell-knownapps COMMAND vela-knownapps-test)
 
-    qt_add_executable(vela-searchresults-test tests/searchresults.cpp src/searchresults.cpp src/searchresults.h
+    qt_add_executable(vela-searchresults-test tests/searchresults.cpp
         src/desktopexec.h src/listdiff.h src/mimeapps.h)
     target_include_directories(vela-searchresults-test PRIVATE src)
     target_compile_options(vela-searchresults-test PRIVATE -Wall -Wextra)
-    target_link_libraries(vela-searchresults-test PRIVATE vela-apps vela-calculator vela-settings-catalog Qt6::Test)
+    target_link_libraries(vela-searchresults-test PRIVATE vela-search-results Qt6::Test)
     # QProcess::startDetached forks a helper that exits with the test's live
     # Qt connections. Check the owning process after its destructors run.
     vela_add_qt_test(NAME shell-searchresults COMMAND vela-searchresults-test
@@ -392,10 +360,10 @@ if(VELA_BUILD_TOOLS)
     target_link_libraries(vela-servicemenus-test PRIVATE vela-service-menus Qt6::Test)
     vela_add_qt_test(NAME shell-service-menus COMMAND vela-servicemenus-test TIMEOUT 15)
 
-    qt_add_executable(vela-desktop-clipboard-test tests/desktopclipboard.cpp src/desktopmodel.cpp src/desktopmodel.h)
+    qt_add_executable(vela-desktop-clipboard-test tests/desktopclipboard.cpp)
     target_include_directories(vela-desktop-clipboard-test PRIVATE src)
     target_compile_options(vela-desktop-clipboard-test PRIVATE -Wall -Wextra)
-    target_link_libraries(vela-desktop-clipboard-test PRIVATE vela-apps vela-system-actions Qt6::Gui Qt6::Network Qt6::Test)
+    target_link_libraries(vela-desktop-clipboard-test PRIVATE vela-desktop-model Qt6::Test)
     add_test(NAME shell-desktop-clipboard COMMAND vela-desktop-clipboard-test)
     set_tests_properties(shell-desktop-clipboard PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 15)
 
@@ -479,15 +447,12 @@ if(VELA_BUILD_TOOLS)
     # with no handle), apps in a private home and badges on a private bus.
     if(DBUS_RUN_SESSION_EXECUTABLE)
         qt_add_executable(vela-taskbarmodel-test tests/taskbarmodel_test.cpp
-            src/taskbarmodel.cpp src/taskbarmodel.h
-         src/desktopexec.h src/mimeapps.h
+            src/desktopexec.h src/mimeapps.h
             src/batterysettings.h src/clockformat.h src/starticon.h ${PROJECT_SOURCE_DIR}/common/src/defaults.h
-            src/launcherentry.cpp src/launcherentry.h src/workspaces.cpp src/workspaces.h
             ${PROJECT_SOURCE_DIR}/common/tests/privatehome.h)
         target_include_directories(vela-taskbarmodel-test PRIVATE ${PROJECT_SOURCE_DIR}/common/tests src)
         target_compile_options(vela-taskbarmodel-test PRIVATE -Wall -Wextra)
-        target_link_libraries(vela-taskbarmodel-test PRIVATE vela-apps vela-shell-config vela-toplevels
-            Qt6::DBus Qt6::Gui Qt6::Network Qt6::WaylandClient Qt6::Test)
+        target_link_libraries(vela-taskbarmodel-test PRIVATE vela-taskbar-model Qt6::Test)
         vela_add_qt_test(NAME shell-taskbarmodel COMMAND vela-taskbarmodel-test REQUIRE_PRIVATE_DBUS TIMEOUT 60)
     endif()
 
@@ -586,10 +551,10 @@ if(VELA_BUILD_TOOLS)
 
     # After a failure Vela recovered from: a report offered once, unlocked
     # (docs/post-crash-notification.md).
-    qt_add_executable(vela-crash-notices-test tests/crashnotices.cpp src/crashnotices.cpp src/crashnotices.h)
+    qt_add_executable(vela-crash-notices-test tests/crashnotices.cpp)
     target_include_directories(vela-crash-notices-test PRIVATE ${PROJECT_SOURCE_DIR}/common/tests src)
     target_compile_options(vela-crash-notices-test PRIVATE -Wall -Wextra)
-    target_link_libraries(vela-crash-notices-test PRIVATE vela-notifications Qt6::Test)
+    target_link_libraries(vela-crash-notices-test PRIVATE vela-crash-notices Qt6::Test)
     vela_add_qt_test(NAME shell-crash-notices COMMAND vela-crash-notices-test)
 
     # Vela Report's window that can't open is said (the build's launcher,
@@ -609,10 +574,10 @@ if(VELA_BUILD_TOOLS)
     vela_add_qt_test(NAME shell-notification-image COMMAND vela-notification-image-test PRIVATE_DBUS)
 
     # Who shares the screen, named, against a fake compositor (docs/screen-sharing.md §5).
-    qt_add_executable(vela-screen-sharing-test tests/screensharing.cpp src/screensharing.cpp src/screensharing.h)
+    qt_add_executable(vela-screen-sharing-test tests/screensharing.cpp)
     target_include_directories(vela-screen-sharing-test PRIVATE src)
     target_compile_options(vela-screen-sharing-test PRIVATE -Wall -Wextra)
-    target_link_libraries(vela-screen-sharing-test PRIVATE Qt6::Gui Qt6::Network Qt6::Test)
+    target_link_libraries(vela-screen-sharing-test PRIVATE vela-screen-sharing Qt6::Test)
     vela_add_qt_test(NAME shell-screen-sharing COMMAND vela-screen-sharing-test)
 
     # The brightness model against a fake compositor socket (docs/brightness.md §9).
@@ -623,11 +588,11 @@ if(VELA_BUILD_TOOLS)
     vela_add_qt_test(NAME shell-brightness-model COMMAND vela-brightness-model-test TIMEOUT 60)
 
     # Accessibility and caffeine against a fake compositor socket.
-    qt_add_executable(vela-accessibility-test tests/accessibility_test.cpp src/accessibility.cpp src/accessibility.h
+    qt_add_executable(vela-accessibility-test tests/accessibility_test.cpp
         src/compositorsocket.h)
     target_include_directories(vela-accessibility-test PRIVATE src)
     target_compile_options(vela-accessibility-test PRIVATE -Wall -Wextra)
-    target_link_libraries(vela-accessibility-test PRIVATE Qt6::DBus Qt6::Gui Qt6::Network Qt6::Test)
+    target_link_libraries(vela-accessibility-test PRIVATE vela-accessibility Qt6::Test)
     vela_add_qt_test(NAME shell-accessibility COMMAND vela-accessibility-test TIMEOUT 60)
 
     qt_add_executable(vela-primary-output-test tests/primaryoutput.cpp ${PROJECT_SOURCE_DIR}/common/primaryoutput.h)
@@ -651,6 +616,7 @@ qt_add_translations(TARGETS vela-shell SOURCE_TARGETS vela-settings-catalog vela
     vela-apps vela-notifications vela-system-actions vela-service-menus
     vela-network vela-system-status vela-brightness-model vela-thumbnails
     vela-battery vela-shell-config vela-calculator vela-toplevels vela-clipboard
+    ${vela_shell_models}
     TS_FILES i18n/vela-shell_it.ts i18n/vela-shell_pt.ts i18n/vela-shell_de.ts
     RESOURCE_PREFIX /i18n
     LUPDATE_TARGET vela-shell_lupdate

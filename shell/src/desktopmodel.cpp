@@ -1022,3 +1022,5 @@ void DesktopModel::drop(const QStringList& urls, const QString& target, qreal x,
         }
     }
 }
+
+#include "moc_desktopmodel.cpp"

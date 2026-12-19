@@ -516,3 +516,5 @@ void Displays::revert()
         m_client->flush();
     }
 }
+
+#include "moc_displays.cpp"
