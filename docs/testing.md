@@ -102,7 +102,7 @@ destination stays in place; there is no delete-then-rename fallback. After a
 successful exchange, the old item is removed from the hidden staging path. If
 that removal fails, the job reports the remaining path and a move retains its
 source. A process killed before that cleanup may leave a hidden
-`.name.vela-copy-XXXXXX` item containing the old destination. These interruption
+`.name.vela-copy-*` item containing the old destination. These interruption
 tests kill a separate process at the syscall boundary; they do not simulate
 power loss. Directory-to-directory replacements still merge file by file.
 
@@ -125,7 +125,9 @@ out of the destination. A filesystem without `RENAME_NOREPLACE` may reject
 a new name. An ordinary file copy can call `syncfs` through a descriptor
 on its staging file, so a write-only drop folder need not be listable.
 Merges stop at a different destination filesystem because syncing the
-parent filesystem would leave the nested writes unchecked.
+parent filesystem would leave the nested writes unchecked. Files rechecks
+the destination folder before each child. A source enumeration error stops
+the copy so an unreadable folder cannot pass as an empty replacement.
 
 When a file or symlink replaces a folder, the conflict worker records
 the whole destination tree before the prompt. A nested change can leave
@@ -133,23 +135,30 @@ the root timestamps untouched. Files checks the tree before the exchange
 and again at the old folder's staging path after sync. Cleanup unlinks
 only recorded names, children first, and removes only empty directories.
 For repeated hard links to a regular file in that tree, Files compares
-each name's contents against a digest taken before the exchange. If
-the file cannot be read, the original folder stays in place.
-Cancellation stops further removals, including the final `rmdir`. If
-cleanup stops, the error gives the retained folder's path.
+each name's contents against a digest taken before the exchange. A read
+failure before the exchange leaves the original folder in place. If a
+read fails during cleanup, some children may already be gone. Files
+reports the staging path of the remaining folder. Cancellation stops
+further removals, including the final `rmdir`.
 
 An exchange changes the old item's change time. Files verifies its size
 and modification time against the approval and checks for further changes
 since the exchange before deleting it. For a folder replacing a regular
 file, Files also reads the old file before and after the exchange to
 compare digests. This catches a same-size write with a restored timestamp
-even if it happens before the first post-exchange lookup.
+even if it happens before the first post-exchange lookup. Files checks
+the published tree after reading the displaced file, then rechecks the
+displaced file's metadata just before unlinking it. In the other direction,
+when Copy replaces a folder with a regular file, Files compares a digest
+of the completed staging file with the published file after sync. These
+checks precede cleanup in type exchanges. A regular file replacing another
+regular file uses a single rename that immediately replaces the old name.
 
-Copies and moves record the inode of each staged file or symlink before
-renaming it into place. Files checks the published tree before removing
-the old item. Failed staging removes only recorded entries and empty
-folders. If a writer took a staging name or added a nested file, the
-error identifies the retained path.
+Files creates temporary files and symlinks exclusively and checks their
+device and inode before publication or cleanup. If another writer takes
+the name, Files leaves the entry alone and reports its path. Failed staging
+removes only recorded entries and empty folders. An already missing entry
+counts as removed. A new nested file prevents removal of its parent.
 
 The `files-copies` tests inject `EXDEV`, a competing writer and `syncfs`
 errors at the syscall boundaries. The scan hook covers both `lstat` and
@@ -159,7 +168,9 @@ during sync, and failures before and after a type exchange.
 After a failed post-exchange sync, both the source and the old item at the
 reported staging path must survive. Files announces the first published
 item even if verification or sync fails. In a merge, publishing a child
-selects the visible merge folder. The job reports completion
+or creating a subfolder selects the visible merge folder even if copying
+the next entry fails. A pre-existing subfolder or private staging path
+does not trigger this notification. The job reports completion
 after the Undo decision.
 
 Before removing a move source, Files checks the destination against the
@@ -190,10 +201,11 @@ inside replaced folders and failed cleanup of hard-linked symlinks. The
 scan shutdown test also failed in a large-file build. On `04f15120`,
 15 more cases failed at publication, exchange and cleanup. Ten cases
 failed on `ef268df3` covering staging ownership, exchange integrity,
-hard links and merge notifications. With the fixes applied, the transfer
-suite passed all 147 checks on the `main` candidate based on `01d9c2ef`,
-129 on the local backport to `f74b2270` and 130 on the local backport
-to `c00b8bdf` (#396). The tests use hard links to exercise
+hard links and merge notifications. On `95f75b93`, 16 cases failed during
+enumeration, temporary file handling, publication and cleanup. With the
+fixes applied, the transfer suite passed all 165 checks on the `main`
+candidate based on `01d9c2ef`, 147 on the local backport to `f74b2270`
+and 148 on the local backport to `c00b8bdf` (#396). The tests use hard links to exercise
 aliases and inject write errors. They do not simulate power loss or test a
 case-insensitive volume. A concurrent change can still race the final
 check and rename or unlink.

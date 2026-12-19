@@ -66,6 +66,8 @@ struct TransferFault {
     QByteArray redirectDirectory;
     QByteArray redirectTarget;
     QByteArray editDestination;
+    QByteArray oldLookup;
+    QByteArray publishedChild;
     QByteArray scanPrefix;
     std::unique_ptr<SyncGate> scan;
     std::shared_ptr<const std::atomic_bool> scanStop;
@@ -73,6 +75,9 @@ struct TransferFault {
     std::unique_ptr<SyncGate> cleanup;
     std::function<void(const char*, const char*, unsigned)> afterRename;
     std::function<bool()> onSync;
+    std::function<int(int)> beforeDataSync;
+    bool claimStage = false;
+    bool claimLink = false;
     bool competingFolder = false;
     bool addAfterExchange = false;
     int failSync = 0;
@@ -140,6 +145,15 @@ extern "C" int __real_lstat(const char* path, struct stat* st);
 static void observeScan(const char* path)
 {
     auto& fault = transferFault();
+    if (fault.oldLookup == path && !fault.inserted) {
+        fault.inserted = editKeepingMtime(fault.publishedChild);
+    }
+    if (fault.claimLink && !fault.inserted && QByteArrayView(path).contains(".vela-copy-")) {
+        char target;
+        if (::readlink(path, &target, 1) == 1) {
+            fault.inserted = ::unlink(path) == 0 && createConcurrentFile(path);
+        }
+    }
     if (fault.scan && QByteArrayView(path).startsWith(fault.scanPrefix) && ++fault.scan->arrivals == 1) {
         fault.scan->waiting.release();
         // The destructor joins this worker. Wait only for its stop
@@ -184,6 +198,9 @@ extern "C" int __wrap_unlinkat(int fd, const char* name, int flags)
 extern "C" int __wrap_fdatasync(int fd)
 {
     auto& fault = transferFault();
+    if (fault.beforeDataSync) {
+        return fault.beforeDataSync(fd);
+    }
     if (!fault.editDestination.isEmpty() && !fault.inserted) {
         QFile file(QFile::decodeName(fault.editDestination));
         fault.inserted = file.open(QIODevice::WriteOnly) && file.write("saved") == 5 && file.flush();
@@ -231,6 +248,14 @@ extern "C" int __wrap_syncfs(int fd)
 
 extern "C" int __wrap_renameat2(int oldfd, const char* from, int newfd, const char* to, unsigned int flags)
 {
+    auto& state = transferFault();
+    if (state.claimStage && !state.inserted && QByteArrayView(to).contains(".vela-copy-")) {
+        const QByteArray path(to);
+        if (QFileInfo::exists(QFile::decodeName(path))) {
+            __real_rename(to, (path + ".saved").constData());
+        }
+        state.inserted = createConcurrentFile(path);
+    }
     if (interceptRename(from, to)) {
         return -1;
     }
@@ -271,7 +296,7 @@ QByteArray read(const QString& path)
     return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray("<illeggibile>");
 }
 
-// The copy temporaries (".name.vela-copy-XXXXXX") left under `dir`.
+// The copy temporaries (".name.vela-copy-*") left under `dir`.
 QStringList leftovers(const QString& dir)
 {
     QStringList found;
@@ -1262,6 +1287,159 @@ private slots:
         QVERIFY(leftovers(m_dir->path()).isEmpty());
     }
 
+    void partialMergeArrival_data()
+    {
+        QTest::addColumn<bool>("existing");
+        QTest::newRow("created") << false;
+        QTest::newRow("existing") << true;
+    }
+
+    void partialMergeArrival()
+    {
+        QFETCH(bool, existing);
+        QVERIFY(QDir().mkpath(path("a/item/sub")));
+        QVERIFY(QDir().mkpath(path(existing ? "b/item/sub" : "b/item")));
+        QCOMPARE(::mkfifo(QFile::encodeName(path("a/item/sub/pipe")).constData(), 0600), 0);
+        QSignalSpy created(m_ops, &FileOps::created);
+        QVERIFY(!transfer({ path("a/item") }, path("b"), 1).isEmpty());
+        QVERIFY(QFileInfo(path("b/item/sub")).isDir());
+        QCOMPARE(created.count(), existing ? 0 : 1);
+        if (!existing) {
+            QCOMPARE(created.first().first().toString(), path("b/item"));
+        }
+        QVERIFY(m_ops->undoText().isEmpty());
+    }
+
+    void unreadableSourceTree_data() { fileReplacesFolder_data(); }
+
+    void unreadableSourceTree()
+    {
+        QFETCH(int, action);
+        if (::geteuid() == 0) {
+            QSKIP("Root can enumerate a mode-000 directory");
+        }
+        write(path("a/item/sub/child"), "source");
+        write(path("b/item"), "old");
+        QVERIFY(QFile::setPermissions(path("a/item/sub"), {}));
+        QSignalSpy created(m_ops, &FileOps::created);
+        const auto error = transfer({ path("a/item") }, path("b"), action);
+        QVERIFY(QFile::setPermissions(path("a/item/sub"), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+        QCOMPARE(read(path("a/item/sub/child")), "source");
+        QCOMPARE(read(path("b/item")), "old");
+        QVERIFY(!error.isEmpty());
+        QCOMPARE(created.count(), 0);
+        QVERIFY(m_ops->undoText().isEmpty());
+        QVERIFY(leftovers(path("b")).isEmpty());
+    }
+
+    void redirectedMerge_data() { fileReplacesFolder_data(); }
+
+    void redirectedMerge()
+    {
+        QFETCH(int, action);
+        write(path("a/item/a"), "first");
+        write(path("a/item/z"), "second");
+        write(path("b/item/keep"), "existing");
+        QVERIFY(QDir().mkpath(path("other")));
+        const auto dest = QFile::encodeName(path("b/item"));
+        const auto other = QFile::encodeName(path("other"));
+        fault.afterRename = [this, dest, other](const char*, const char* to, unsigned) {
+            if (dest + "/a" == to) {
+                fault.inserted = __real_rename(dest.constData(), (dest + ".old").constData()) == 0
+                    && ::symlink(other.constData(), dest.constData()) == 0;
+            }
+        };
+        const auto error = transfer({ path("a/item") }, path("b"), action);
+        QVERIFY(fault.inserted);
+        QVERIFY(!QFileInfo::exists(path("other/z")));
+        QCOMPARE(read(path("b/item.old/keep")), "existing");
+        QCOMPARE(read(path("a/item/z")), "second");
+        QVERIFY(!error.isEmpty());
+        QVERIFY(m_ops->undoText().isEmpty());
+    }
+
+    void claimedTemporary_data()
+    {
+        QTest::addColumn<QString>("phase");
+        for (const char* phase : { "publish", "failure", "edit", "stage", "link", "link-lookup" }) {
+            QTest::newRow(phase) << QString::fromLatin1(phase);
+        }
+    }
+
+    void claimedTemporary()
+    {
+        QFETCH(QString, phase);
+        const bool link = phase.startsWith("link");
+        const bool stage = phase == "stage" || link;
+        const QString old = path(stage ? "b/item/keep" : "b/item");
+        write(old, "old");
+        if (link) {
+            write(path("a/target"), "source");
+            QVERIFY(QFile::link(QStringLiteral("target"), path("a/item")));
+        } else {
+            write(path("a/item"), "source");
+        }
+        if (phase == "link-lookup") {
+            fault.claimLink = true;
+        } else if (stage) {
+            fault.claimStage = true;
+        } else {
+            fault.beforeDataSync = [this, phase](int fd) {
+                const auto name = QFile::encodeName(QFileInfo("/proc/self/fd/" + QString::number(fd)).symLinkTarget());
+                if (phase == "edit") {
+                    fault.inserted = editKeepingMtime(name);
+                    return __real_fdatasync(fd);
+                }
+                fault.inserted = !name.isEmpty() && __real_rename(name.constData(), (name + ".saved").constData()) == 0
+                    && createConcurrentFile(name);
+                if (phase == "failure") {
+                    errno = EIO;
+                    return -1;
+                }
+                return __real_fdatasync(fd);
+            };
+        }
+        QSignalSpy created(m_ops, &FileOps::created);
+        const auto error = transfer({ path("a/item") }, path("b"), 1);
+        QVERIFY(fault.inserted);
+        QCOMPARE(read(old), "old");
+        bool retained = false;
+        const auto remaining = leftovers(path("b"));
+        for (const auto& file : remaining) {
+            if (read(file) == (phase == "edit" ? "edited" : "concurrent")) {
+                QVERIFY(error.contains(file));
+                retained = true;
+            }
+        }
+        QVERIFY(retained);
+        QVERIFY(!error.isEmpty());
+        QCOMPARE(created.count(), 0);
+        QVERIFY(m_ops->undoText().isEmpty());
+    }
+
+    void cancelBeforePublication()
+    {
+        write(path("a/item"), "source");
+        write(path("b/item"), "old");
+        fault.gate = std::make_unique<SyncGate>();
+        fault.beforeDataSync = [this](int fd) {
+            fault.gate->waiting.release();
+            fault.inserted = fault.gate->resume.tryAcquire(1, 10000);
+            return __real_fdatasync(fd);
+        };
+        QSignalSpy created(m_ops, &FileOps::created);
+        m_ops->drop({ QUrl::fromLocalFile(path("a/item")).toString() }, path("b"), 1);
+        QVERIFY(QTest::qWaitFor([this] { return fault.gate->waiting.tryAcquire(); }, 5000));
+        m_ops->cancelJob(m_ops->jobs().constLast().toMap().value("id").toInt());
+        fault.gate->resume.release(2);
+        QTRY_COMPARE(m_ops->activeJobCount(), 0);
+        QVERIFY(fault.inserted);
+        QCOMPARE(read(path("b/item")), "old");
+        QCOMPARE(created.count(), 0);
+        QVERIFY(leftovers(path("b")).isEmpty());
+        QVERIFY(m_ops->undoText().isEmpty());
+    }
+
     void moveOntoOwnHardLink()
     {
         write(path("a/item"), "source");
@@ -1344,6 +1522,27 @@ private slots:
         QVERIFY(m_ops->undoText().isEmpty());
     }
 
+    void missingStagedChild()
+    {
+        write(path("a/item/sub/child"), "source");
+        write(path("b/item"), "old");
+        fault.failSync = 1;
+        fault.onSync = [dir = path("b")] {
+            const auto staged = leftovers(dir);
+            if (staged.size() != 1) {
+                return false;
+            }
+            return QFile::remove(staged.first() + "/sub/child");
+        };
+        const auto error = transfer({ path("a/item") }, path("b"), 1);
+        QVERIFY(fault.inserted);
+        QVERIFY(!error.isEmpty());
+        QVERIFY(!error.contains(".vela-copy-"));
+        QVERIFY(leftovers(path("b")).isEmpty());
+        QCOMPARE(read(path("b/item")), "old");
+        QCOMPARE(read(path("a/item/sub/child")), "source");
+    }
+
     void failedStagingPreservesNewChildren_data() { fileReplacesFolder_data(); }
 
     void failedStagingPreservesNewChildren()
@@ -1407,11 +1606,40 @@ private slots:
         QVERIFY(m_ops->undoText().isEmpty());
     }
 
+    void changedWhileCheckingOldFile_data() { fileReplacesFolder_data(); }
+
+    void changedWhileCheckingOldFile()
+    {
+        QFETCH(int, action);
+        write(path("a/item/sub/child"), "source");
+        write(path("b/item"), "before");
+        fault.afterRename = [this](const char* from, const char* to, unsigned flags) {
+            if (flags == RENAME_EXCHANGE) {
+                fault.publishedChild = QByteArray(to) + "/sub/child";
+                // Change a child as the worker starts checking the old
+                // file after sync, before it reads that file's bytes.
+                fault.onSync = [this, old = QByteArray(from)] {
+                    fault.oldLookup = old;
+                    return false;
+                };
+            }
+        };
+        const auto error = transfer({ path("a/item") }, path("b"), action);
+        QVERIFY(fault.inserted);
+        const auto staged = leftovers(path("b"));
+        QCOMPARE(staged.size(), 1);
+        QVERIFY(error.contains(staged.first()));
+        QCOMPARE(read(staged.first()), "before");
+        QCOMPARE(read(path("b/item/sub/child")), "edited");
+        QCOMPARE(read(path("a/item/sub/child")), "source");
+        QVERIFY(m_ops->undoText().isEmpty());
+    }
+
     void changedAfterExchange_data()
     {
         QTest::addColumn<QString>("kind");
-        for (const char* kind :
-            { "old", "old-same-size", "old-before-stat", "child", "copy-child", "staged-child", "hard-link" }) {
+        for (const char* kind : { "old", "old-same-size", "old-before-stat", "child", "copy-child", "staged-child",
+                 "hard-link", "copy-root", "copy-root-sync" }) {
             QTest::newRow(kind) << QString::fromLatin1(kind);
         }
     }
@@ -1420,19 +1648,26 @@ private slots:
     {
         QFETCH(QString, kind);
         const bool linked = kind == "hard-link";
-        const QString source = path(linked ? "a/item" : "a/item/sub/child");
+        const bool copyRoot = kind.startsWith("copy-root");
+        const QString source = path(linked || copyRoot ? "a/item" : "a/item/sub/child");
         write(source, "source");
         if (linked) {
             write(path("b/item/a"), "before");
             QCOMPARE(::link(QFile::encodeName(path("b/item/a")).constData(),
                          QFile::encodeName(path("b/item/z")).constData()),
                 0);
+        } else if (copyRoot) {
+            write(path("b/item/keep"), "old");
         } else {
             write(path("b/item"), "before");
         }
         fault.afterRename = [this, kind](const char* from, const char* to, unsigned flags) {
             if (flags == RENAME_EXCHANGE) {
-                if (kind == "old") {
+                if (kind == "copy-root") {
+                    fault.inserted = editKeepingMtime(to);
+                } else if (kind == "copy-root-sync") {
+                    fault.onSync = [name = QByteArray(to)] { return editKeepingMtime(name); };
+                } else if (kind == "old") {
                     fault.editSource = from;
                 } else if (kind == "old-same-size") {
                     fault.onSync = [name = QByteArray(from)] { return editKeepingMtime(name); };
@@ -1447,13 +1682,16 @@ private slots:
                 fault.editSource = to;
             }
         };
-        const QString error = transfer({ path("a/item") }, path("b"), kind == "copy-child" ? 1 : 2);
+        const QString error = transfer({ path("a/item") }, path("b"), kind.startsWith("copy-") ? 1 : 2);
         QVERIFY(fault.inserted);
         const auto staged = leftovers(path("b"));
         QCOMPARE(staged.size(), 1);
         QVERIFY(error.contains(staged.first()));
         QCOMPARE(read(source), "source");
-        if (linked) {
+        if (copyRoot) {
+            QCOMPARE(read(staged.first() + "/keep"), "old");
+            QCOMPARE(read(path("b/item")), "edited");
+        } else if (linked) {
             QCOMPARE(read(staged.first() + "/a"), "edited");
             QVERIFY(!QFileInfo::exists(staged.first() + "/z"));
         } else {
