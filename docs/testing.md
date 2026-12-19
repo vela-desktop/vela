@@ -117,13 +117,19 @@ For folder merges, a separate worker scans overlapping names before the
 conflict dialog opens, even when every transfer worker is busy. On shutdown
 the worker stops between entries after the current filesystem call returns.
 Files records the device and inode of each conflict and checks them again
-before replacement. Two spellings of the same identity share one approval.
-For files, it also checks size and change time. For merges, children have
-their own approvals because the folder timestamps can change. A merged move
-cannot be undone as a whole because that would also move unrelated files
-out of the destination. A filesystem without `RENAME_NOREPLACE` may reject
+before replacement. Top-level aliases share one approval. For files,
+Files also checks size and change time. For merges, children have their
+own approvals because the folder timestamps can change. Replacing the
+first of several hard links changes the inode's change time. Before
+replacing a later name, even in a different folder in the same selection,
+Files checks the original identity, size, modification time and contents.
+A merged move cannot be undone as a whole because that would also move
+unrelated files out of the destination. A filesystem without `RENAME_NOREPLACE` may reject
 a new name. An ordinary file copy can call `syncfs` through a descriptor
 on its staging file, so a write-only drop folder need not be listable.
+When the first item is a folder or a symlink, Files can use an unnamed
+file in that directory for `syncfs`. If neither the directory nor an
+unnamed file can be opened, the transfer stops before writing that item.
 Merges stop at a different destination filesystem because syncing the
 parent filesystem would leave the nested writes unchecked. Files rechecks
 the destination folder before each child. A source enumeration error stops
@@ -148,13 +154,18 @@ file, Files also reads the old file before and after the exchange to
 compare digests. This catches a same-size write with a restored timestamp
 even if it happens before the first post-exchange lookup. Files checks
 the published tree after reading the displaced file, then rechecks the
-displaced file's metadata just before unlinking it. In the other direction,
-when Copy replaces a folder with a regular file, Files compares a digest
-of the completed staging file with the published file after sync. Both
-reads use the original descriptor because the final mode may prevent
-reopening the copy. The test sets that mode on the staged file before
-Files records it. A regular file replacing another regular file uses a
-single rename that immediately replaces the old name.
+displaced file's metadata just before unlinking it.
+
+For type exchanges, Copy hashes each regular file as it writes, including
+children of a staged folder. It compares the written bytes with the file
+after its internal rename. This catches changes before the first lookup.
+If cancellation interrupts that check, Files reports the path of the
+unverified temporary and keeps the existing destination.
+When a regular file replaces a folder, Copy checks its digest again after
+the exchange and sync. These reads use the original descriptor because
+the final mode may prevent reopening the copy. A regular file replacing
+another regular file uses a single rename that immediately replaces the
+old name.
 
 During cleanup of a displaced folder, Copy and Move recheck the published
 item's identity and metadata after scanning the old tree and before each
@@ -213,9 +224,11 @@ failed on `ef268df3` covering staging ownership, exchange integrity,
 hard links and merge notifications. On `95f75b93`, 16 cases failed during
 enumeration, temporary file handling, publication and cleanup. On
 `16adec82`, 11 cases failed with restricted staging permissions, link
-substitution and edits during folder cleanup. With the fixes applied, the
-transfer suite passed all 177 checks on the `main` candidate based on
-`01d9c2ef`, 159 on the local backport to `f74b2270` and 160 on the local
+substitution and edits during folder cleanup. On `db2c8f70`, 11 cases
+failed with edits and cancellation during staging, hard-linked merge
+destinations and write-only drop folders. With the fixes applied, the
+transfer suite passed all 194 checks on the `main` candidate based on
+`01d9c2ef`, 176 on the local backport to `f74b2270` and 177 on the local
 backport to `c00b8bdf` (#396). The tests use hard links to exercise aliases
 and inject write errors. They do not simulate power loss or test a
 case-insensitive volume. A concurrent change can still race the final

@@ -1275,6 +1275,146 @@ private slots:
         QVERIFY(leftovers(m_dir->path()).isEmpty());
     }
 
+    void mergeHardLinkedTargets_data()
+    {
+        QTest::addColumn<int>("action");
+        QTest::addColumn<bool>("edit");
+        QTest::newRow("copy") << 1 << false;
+        QTest::newRow("move") << 2 << false;
+        QTest::newRow("edit-copy") << 1 << true;
+        QTest::newRow("edit-move") << 2 << true;
+    }
+
+    void mergeHardLinkedTargets()
+    {
+        QFETCH(int, action);
+        QFETCH(bool, edit);
+        write(path("a/tree/a"), "first");
+        write(path("a/tree/b"), "second");
+        write(path("b/tree/a"), "before");
+        const auto first = QFile::encodeName(path("b/tree/a"));
+        const auto second = QFile::encodeName(path("b/tree/b"));
+        QCOMPARE(::link(first.constData(), second.constData()), 0);
+        if (edit) {
+            fault.afterRename = [this, first, second](const char*, const char* to, unsigned) {
+                if (first == to) {
+                    fault.inserted = editKeepingMtime(second);
+                }
+            };
+        }
+        const auto error = transfer({ path("a/tree") }, path("b"), action);
+        QCOMPARE(fault.inserted, edit);
+        QCOMPARE(!error.isEmpty(), edit);
+        QCOMPARE(read(path("b/tree/a")), "first");
+        QCOMPARE(read(path("b/tree/b")), edit ? "edited" : "second");
+        QCOMPARE(QFileInfo::exists(path("a/tree/b")), edit || action == 1);
+        QVERIFY(m_ops->undoText().isEmpty());
+    }
+
+    void mergeHardLinksAcrossFolders_data() { fileReplacesFolder_data(); }
+
+    void mergeHardLinksAcrossFolders()
+    {
+        QFETCH(int, action);
+        write(path("a/one/item"), "first");
+        write(path("a/two/item"), "second");
+        write(path("b/one/item"), "before");
+        QVERIFY(QDir().mkpath(path("b/two")));
+        QCOMPARE(::link(QFile::encodeName(path("b/one/item")).constData(),
+                     QFile::encodeName(path("b/two/item")).constData()),
+            0);
+        QCOMPARE(transfer({ path("a/one"), path("a/two") }, path("b"), action), QString());
+        QCOMPARE(read(path("b/one/item")), "first");
+        QCOMPARE(read(path("b/two/item")), "second");
+        QCOMPARE(QFileInfo::exists(path("a/two/item")), action == 1);
+        QVERIFY(m_ops->undoText().isEmpty());
+    }
+
+    void copyIntoDropFolder_data()
+    {
+        QTest::addColumn<bool>("folder");
+        QTest::addColumn<bool>("fileFirst");
+        QTest::addColumn<bool>("syncError");
+        QTest::newRow("link-first") << false << false << false;
+        QTest::newRow("file-link") << false << true << false;
+        QTest::newRow("folder-first") << true << false << false;
+        QTest::newRow("file-folder") << true << true << false;
+        QTest::newRow("link-sync-error") << false << false << true;
+        QTest::newRow("folder-sync-error") << true << false << true;
+    }
+
+    void copyIntoDropFolder()
+    {
+        QFETCH(bool, folder);
+        QFETCH(bool, fileFirst);
+        QFETCH(bool, syncError);
+        if (::geteuid() == 0) {
+            QSKIP("Root can read a write-only directory");
+        }
+        write(path("a/plain"), "plain");
+        if (folder) {
+            write(path("a/item/child"), "source");
+        } else {
+            QVERIFY(QFile::link(QStringLiteral("plain"), path("a/item")));
+        }
+        QVERIFY(QDir().mkpath(path("b")));
+        QVERIFY(QFile::setPermissions(path("b"), QFile::WriteOwner | QFile::ExeOwner));
+        QStringList sources { path("a/item"), path("a/plain") };
+        if (fileFirst) {
+            sources.swapItemsAt(0, 1);
+        }
+        fault.failSync = syncError ? 1 : 0;
+        const auto error = transfer(sources, path("b"), 1);
+        QVERIFY(QFile::setPermissions(path("b"), QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner));
+        QCOMPARE(!error.isEmpty(), syncError);
+        QCOMPARE(fault.syncs, syncError ? 1 : 0);
+        QCOMPARE(read(path("b/plain")), "plain");
+        if (folder) {
+            QCOMPARE(read(path("b/item/child")), "source");
+        } else {
+            QCOMPARE(QFileInfo(path("b/item")).readSymLink(), QStringLiteral("plain"));
+        }
+        QVERIFY(leftovers(path("b")).isEmpty());
+    }
+
+    void changedBeforeStagingRecord_data()
+    {
+        QTest::addColumn<bool>("folder");
+        QTest::addColumn<int>("action");
+        QTest::newRow("file-copy") << false << 1;
+        QTest::newRow("tree-copy") << true << 1;
+        QTest::newRow("file-move") << false << 2;
+        QTest::newRow("tree-move") << true << 2;
+    }
+
+    void changedBeforeStagingRecord()
+    {
+        QFETCH(bool, folder);
+        QFETCH(int, action);
+        const auto source = path(folder ? "a/item/sub/child" : "a/item");
+        const auto old = path(folder ? "b/item" : "b/item/keep");
+        write(source, "source");
+        write(old, "old");
+        fault.afterRename = [this](const char*, const char* to, unsigned flags) {
+            if (flags != RENAME_EXCHANGE && QByteArrayView(to).contains(".vela-copy-") && !fault.inserted) {
+                fault.inserted = editKeepingMtime(to);
+            }
+        };
+        const auto error = transfer({ path("a/item") }, path("b"), action);
+        QVERIFY(fault.inserted);
+        const auto retained = leftovers(path("b"));
+        QCOMPARE(retained.size(), 1);
+        QVERIFY(error.contains(retained.first()));
+        QCOMPARE(read(source), "source");
+        if (action == 1) {
+            QCOMPARE(read(old), "old");
+            QCOMPARE(read(retained.first() + (folder ? "/sub/child" : "")), "edited");
+        } else {
+            QCOMPARE(read(retained.first() + (folder ? "" : "/keep")), "old");
+        }
+        QVERIFY(m_ops->undoText().isEmpty());
+    }
+
     void mergeFolders()
     {
         write(path("a/photo/new.jpg"), "new");
@@ -1483,6 +1623,32 @@ private slots:
         item.close();
         QCOMPARE(read(path("b/item")), "source");
         QVERIFY(leftovers(path("b")).isEmpty());
+    }
+
+    void cancelStagingVerification()
+    {
+        write(path("a/item"), "source");
+        write(path("b/item/keep"), "old");
+        fault.gate = std::make_unique<SyncGate>();
+        fault.afterRename = [this](const char*, const char*, unsigned flags) {
+            if (flags != RENAME_EXCHANGE) {
+                fault.gate->waiting.release();
+                fault.inserted = fault.gate->resume.tryAcquire(1, 10000);
+            }
+        };
+        m_ops->drop({ QUrl::fromLocalFile(path("a/item")).toString() }, path("b"), 1);
+        QVERIFY(QTest::qWaitFor([this] { return fault.gate->waiting.tryAcquire(); }, 5000));
+        m_ops->cancelJob(m_ops->jobs().constLast().toMap().value("id").toInt());
+        fault.gate->resume.release(2);
+        QTRY_COMPARE(m_ops->activeJobCount(), 0);
+        QVERIFY(fault.inserted);
+        QCOMPARE(read(path("b/item/keep")), "old");
+        const auto retained = leftovers(path("b"));
+        QCOMPARE(retained.size(), 1);
+        const auto error = m_ops->jobs().constLast().toMap().value("error").toString();
+        QVERIFY(error.startsWith(QCoreApplication::translate("Files", "Canceled")));
+        QVERIFY(error.contains(retained.first()));
+        QVERIFY(m_ops->undoText().isEmpty());
     }
 
     void cancelBeforePublication()
