@@ -41,6 +41,8 @@
 // --log-pointer: writes "vela-pattern: pointer-button BUTTON STATE SURFACE" to
 // stderr for every button event, SURFACE being "window" or "popup" (where
 // the clicks go).
+// --drag-window: ask the compositor to move on left press or resize the
+// right edge on right press, like an app with its own title bar. Logs buttons.
 // --lock-pointer: locks the pointer (pointer-constraints) once it enters the
 // window, as games do, and logs "vela-pattern: pointer-locked" and
 // "vela-pattern: pointer-unlocked"; a middle click lets the pointer go (the
@@ -56,6 +58,7 @@
 // compositor keeps (Super's numbers).
 
 #define _GNU_SOURCE
+#include <linux/input-event-codes.h>
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -119,6 +122,7 @@ static int transientMaximized;
 static int transientSiblings;
 static int fullscreenParent;
 static int logPointer;
+static int dragWindow;
 static int logKeys;
 static int lockPointer;
 static struct wl_seat* seat;
@@ -190,11 +194,32 @@ static void onPointerLeave(void* data, struct wl_pointer* pointer, uint32_t seri
     pointerSurface = NULL;
 }
 static void onPointerMotion(void* data, struct wl_pointer* pointer, uint32_t time, wl_fixed_t x, wl_fixed_t y) { }
+static void onDragStarted(void *data, struct wl_callback *callback, uint32_t serial)
+{
+    wl_callback_destroy(callback);
+    fprintf(stderr, "vela-pattern: drag requested\n");
+}
+static const struct wl_callback_listener dragListener = { .done = onDragStarted };
+
 static void onPointerButton(void* data, struct wl_pointer* pointer, uint32_t serial, uint32_t time, uint32_t button,
     uint32_t state)
 {
     const char* where = !pointerSurface ? "none" : pointerSurface == popupSurface ? "popup" : "window";
     fprintf(stderr, "vela-pattern: pointer-button %u %u %s\n", button, state, where);
+    if (dragWindow && pointerSurface == surface && state == WL_POINTER_BUTTON_STATE_PRESSED
+        && (button == BTN_LEFT || button == BTN_RIGHT)) {
+        if (button == BTN_LEFT) {
+            xdg_toplevel_move(toplevel, seat, serial);
+        } else {
+            xdg_toplevel_resize(toplevel, seat, serial, XDG_TOPLEVEL_RESIZE_EDGE_RIGHT);
+        }
+        // Let the test send motion only after Vela has handled the request.
+        struct wl_callback *sync = wl_display_sync(connection);
+        if (!sync || wl_callback_add_listener(sync, &dragListener, NULL) < 0) {
+            fprintf(stderr, "vela-pattern: cannot synchronize the drag request\n");
+            exit(1);
+        }
+    }
     if (lockedPointer && button == 0x112 && state == WL_POINTER_BUTTON_STATE_RELEASED) { // BTN_MIDDLE
         zwp_locked_pointer_v1_destroy(lockedPointer);
         lockedPointer = NULL;
@@ -601,6 +626,8 @@ int main(int argc, char** argv)
             logPointer = 1;
         } else if (!strcmp(argv[arg], "--log-pointer")) {
             logPointer = 1;
+        } else if (!strcmp(argv[arg], "--drag-window")) {
+            logPointer = dragWindow = 1;
         } else if (!strcmp(argv[arg], "--log-keys")) {
             logKeys = 1;
         } else if (!strcmp(argv[arg], "--lock-pointer")) {

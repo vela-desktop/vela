@@ -14,6 +14,9 @@ under "Unreleased" in the pull request that makes a user-visible change.
   ends any window move or resize. Hidden windows stay hidden during animations,
   and a desktop shortcut no longer sends an arrow key to the newly focused app.
 
+- Clicking another mouse button while moving or resizing a window no longer
+  interrupts the drag, including in Qt apps with their own title bars.
+
 - Fullscreen windows follow display scale changes, and X11 games use the
   exact display resolution at fractional scales. Maximized windows remember
   their normal size when a larger monitor disconnects and returns.

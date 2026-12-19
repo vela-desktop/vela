@@ -444,10 +444,17 @@ void vela_interact_button(struct vela_server *server, struct wlr_pointer_button_
         return;
     }
 
+    // For client-initiated moves and resizes, the seat owns the press.
+    // Use its initiating button to protect the drag, but leave grab_button
+    // unset so the matching release still goes to the client below.
+    uint32_t drag_button = interaction->grab_button;
+    if (!drag_button && server->grabbed && !interaction->keyboard.view && seat->pointer_state.button_count > 0) {
+        drag_button = seat->pointer_state.grab_button;
+    }
     // A second button cannot take over a drag or end it on release.
     // Only finish presses the seat already saw. wlroots ignores unmatched
     // releases, including any that arrive after our own button is up.
-    if (interaction->grab_button && event->button != interaction->grab_button) {
+    if (drag_button && event->button != drag_button) {
         if (!pressed) {
             wlr_seat_pointer_notify_button(seat, event->time_msec, event->button, event->state);
         }

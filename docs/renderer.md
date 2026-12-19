@@ -1383,10 +1383,13 @@ never received the release).
 
 Vela keeps both the press and the release of a title-bar click or a
 compositor drag. Forwarding just the press to the seat left its button
-count elevated and blocked the next border resize. During a drag started
-on Vela's title bar, a resize border or with Super, only the initiating
-button ends the drag. The [interaction tests](../tests/functional/test_interaction.py)
-also check the next click after the dragged window disappears.
+count elevated and blocked the next border resize. Only the initiating
+button ends a move or resize. When a client starts the operation, as
+Qt does with `QWindow::startSystemMove()` or `startSystemResize()`, the
+seat already owns the press. Vela uses the seat's grab button and lets
+the matching release reach the client. The
+[interaction tests](../tests/functional/test_interaction.py) check both
+release orders for extra buttons and the next click after a drag.
 
 - **Background**: "View" › ("Large icons", "Medium icons", "Small icons", "Auto
   arrange icons", "Align icons to grid", "Show desktop icons"); "Sort by" ›

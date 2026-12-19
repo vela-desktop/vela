@@ -81,6 +81,32 @@ class Interaction(unittest.TestCase):
             buttons = [line.split()[2:4] for line in file if line.startswith("vela-pattern: pointer-button ")]
         self.assertEqual(buttons, [["272", "1"], ["272", "0"], ["275", "1"], ["275", "0"]])
 
+    def client_drag(self, button, code, field):
+        log = self.vela.next_client_log()
+        window = self.vela.open_window(command=[tool("vela-pattern"), "--drag-window", "400", "300"])
+        start = self.vela.state().window(window)[field]
+        with self.vela.input_session() as send:
+            send("move", *self.center(window), "down", button)
+            self.wait_click(log, lambda text: "vela-pattern: drag requested" in text, "the client's drag request")
+            send("rel", 30, 0)
+            self.vela.wait_for(lambda s: s.window(window)[field] == start + 30, what="the drag started")
+            # One extra button ends before the drag, another after it.
+            send("click", "middle", "down", "back", "rel", 40, 0, "up", button,
+                 "rel", 20, 0, "up", "back", "click", "forward")
+            self.wait_click(log, lambda text: "vela-pattern: pointer-button 276 0 window" in text.splitlines(),
+                            "the next click delivered after the drag")
+        x, _, width, _ = self.vela.wait_still(window)
+        self.assertEqual(x if field == "x" else width, start + 70)
+        with open(log, encoding="utf-8") as file:
+            buttons = [line.split()[2:4] for line in file if line.startswith("vela-pattern: pointer-button ")]
+        self.assertEqual(buttons, [[code, "1"], [code, "0"], ["276", "1"], ["276", "0"]])
+
+    def test_client_move_ends_on_its_own_release(self):
+        self.client_drag("left", "272", "x")
+
+    def test_client_resize_ends_on_its_own_release(self):
+        self.client_drag("right", "273", "w")
+
     def hide_during_super_drag(self, earlier_press):
         below, below_log = self.pattern_clicks(500, 400)
         above, above_log = self.pattern_clicks(300, 200)
