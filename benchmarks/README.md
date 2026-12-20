@@ -1,21 +1,18 @@
 # Desktop benchmark implementation
 
-This implements the first parts of the [suite design](../docs/benchmark-suite.md).
-It provides read-only discovery/planning, preflight archives, a supervised
-TTY session launcher, native instruments, automated P0 acceptance cases and
-P1 phase/target/repetition execution with checkpoint/resume. **The five
-performance families remain incomplete.** P2 now provides native-client input,
-animation and paired GPU-producer measurements; their six-block real-TTY fast
-acceptance passed on the initial machine, with normal repetition acceptance
-deferred by the operator. P3's implemented desktop actions also passed fast
-acceptance across separate responsiveness and motion campaigns. P0 passed on
-the initial machine for Vela and Plasma Wayland
-on 2026-10-22: all eight real-TTY calibration/crash/hang blocks passed with
-verified restoration. This qualifies the declared instruments and recovery
-paths on that setup; it provides no desktop ranking or broader hardware claim.
-P1 campaign-core acceptance also passed on that setup: a four-block
-multi-phase `--fast` exercise and a six-block normal exercise. Headless tests
-do not establish real-TTY qualification.
+See the [P5 operator guide](suite.md) for a complete campaign, private VM
+runs, resume, cancellation, offline reporting and release comparisons.
+The [suite design](../docs/benchmark-suite.md) records the qualification
+history. The physical adapters cover installed Vela and Plasma Wayland.
+A single plan includes both neutral client measurements and native desktop
+observations, the scaling corpus and five resource workloads.
+
+P0 qualification passed on the initial machine on 2026-10-22, including
+the eight real-TTY calibration, crash and hang blocks with verified
+restoration. P1 exercises and earlier fast subsets of P2, P3 and P4 also
+have physical evidence. That evidence applies only to the versions tested.
+The integrated P5 campaign still needs independent physical qualification.
+Private development runs cannot supply it.
 
 ## Try the available commands
 
@@ -42,8 +39,10 @@ scripts/vela-bench compare benchmark-results/RUN_A benchmark-results/RUN_B
 
 `--output PATH` on `run` changes the parent directory. Each invocation
 creates a new archive. `--json` produces machine-readable output for every
-archive/planning command. `compare` currently reports metadata differences only;
-it cannot produce performance deltas or regression claims.
+archive/planning command. `compare` reports metadata differences for check
+archives. For two complete, compatible P5 selections it rechecks the raw
+evidence and computes descriptive block-level differences. Use
+`--target vela --output releases.html` to compare installed Vela releases.
 
 Normal planning schedules three repetitions per measurement family/target;
 `--fast` schedules one with the same block budgets and prerequisites.
@@ -55,7 +54,7 @@ Planning allowances and the native-resolution/highest-common-fixed-refresh
 policy are provisional. Discovery does not resolve the active primary
 monitor, scale, refresh or brightness from sysfs, and does not apply them.
 The explicit controlled-session adapters below resolve and verify those conditions. The printed duration
-range is uncalibrated; the measurement scenario revision is still `draft-1`.
+range is uncalibrated. The complete matrix uses `desktop-suite-v1`.
 
 Discovery inspects normal `vela.desktop`, `plasma.desktop` and `gnome.desktop`
 Wayland session entries, without executing their `Exec` commands. A discovered
@@ -474,9 +473,11 @@ After logging out of the personal desktop, from a real local TTY:
 sudo scripts/vela-bench run --phase responsiveness --phase motion --phase slow-apps --target vela --target plasma --fast
 ```
 
-One START executes six blocks. Without `--fast`, the same work runs in three
-fresh repetitions per phase/target (18 blocks). Estimates remain provisional;
-each block has the existing 600 s worker and 300 s recovery deadlines.
+One START executes twelve blocks. Each of these three phases has both a
+client and a desktop block per target. Without `--fast`, three fresh
+repetitions give 36 blocks. Estimates remain provisional. Each block has
+the existing 600 s worker and 300 s recovery deadlines.
+
 Select any one of those phases independently. The run performs fresh P0
 instrument controls before each measurement block. `--exercise` is still
 available but runs instrument controls only; omit it for actual P2 samples.
@@ -575,14 +576,11 @@ VELA_BUILD="$PWD/build-native-displays" python3 benchmarks/tests/contention_inte
 python3 benchmarks/tests/plasma_scaling_integration.py build-native-displays/tools/vela-bench-desktop --contention
 ```
 
-Reports record `execution_mode=measure`, the accepted measurement-block count,
-per-scenario raw-derived results and median/range of independent block p50/p95
-statistics. They do not pool actions/frames as repetitions, infer p99 or claim
-significance. Offline `status`/`report` revalidate raw P2 data and aggregates.
-Family coverage remains `partial-client-only`; full-suite completion and
-complete-family performance comparison stay false. Native shell response,
-window movement is separately observed by P3; P4 implements the partial
-scaling-pattern and session-resource workloads below.
+P5 reports keep the two tracks separate. They include raw-derived
+per-scenario results and independent block statistics. Actions and frames
+do not count as extra repetitions. Offline `status` and `report` recheck
+measurements and aggregates. Historical `execution_mode=measure` archives
+have client-only coverage of these phases.
 
 CPU and isolated native Wayland/GPU tests cover this implementation. A
 headless backend cannot qualify physical presentation timing; its test-only
@@ -594,30 +592,21 @@ Achieved producer GPU-duration medians were about 77–89 ms, within the declare
 75–225 ms gate; they must not be presented as achieved 150 ms loads.
 The operator deferred the normal three-repetition acceptance run and chose to
 continue with P3. The archived fast acceptance remains the available physical
-evidence; omitting `--fast` would run 18 blocks.
+evidence for the historical client-only selection.
 
 ## P3 native desktop observation
 
-For one command that refreshes the installed launcher, completes any pending
-recovery, then runs every implemented P2/P4 phase and P3, log out and use a local
-TTY:
-
-```sh
-sudo scripts/vela-bench run-all
-```
-
-One START authorizes both campaigns: Vela and Plasma, three complete repetitions,
-30 measurement blocks followed by 18 P3 blocks. Both campaigns retain their own
-reports and immutable evidence. Instruments for both selections are checked
-before measuring. A completed campaign with recovered failed blocks still yields
-to P3; the final command retains a failing exit status. Cancellation, incomplete
-restoration, integrity errors or a changed caller session stop the sequence.
-`run-all --dry-run` previews the schedule from the ordinary desktop. `--fast`
-selects one full repetition (16 blocks), and repeated `--target` options select
-desktops explicitly. `--yes` acknowledges the printed notice for automation.
-This requires the existing owned setup and instruments; measurement never builds
-or updates the target desktops. Each invocation starts fresh campaigns; resume
-their printed IDs individually with the existing `run` or `observe` command.
+Use the [P5 procedure](suite.md) for all measurements in one campaign.
+From a provisioned, signed-out local TTY run `sudo scripts/vela-bench run-all`.
+One START launches 48 blocks on Vela and Plasma with three complete
+repetitions. Each B1–B3 client block is followed by a fresh native desktop
+block. A single immutable plan, event journal and report cover both tracks.
+The command checks all instruments before measuring. Failed blocks can
+yield to later blocks after verified restoration. Any unresolved failure
+produces a nonzero exit. Cancellation or incomplete cleanup stops execution.
+Use `run-all --dry-run` for a preview, `--fast` for 16 blocks,
+`--target` to select desktops, and `sudo scripts/vela-bench resume RUN_ID`
+to continue an interrupted campaign.
 
 For a separate diagnostic run with both Vela comparison switches enabled:
 
@@ -641,13 +630,13 @@ command with environment variables does not select this mode: the supervised
 launcher deliberately sanitizes its environment. `--vela-sync-test` is also
 available for `session-test`, `qualify`, `plan`, `run` and `observe`.
 
-P3 has its own fixed observation workload, `p3-desktop-observation-v3`, and
+P3 has its own fixed observation workload, [`p3-desktop-observation-v4`](desktop-observation.md), and
 keeps its results separate from P2 client timings. It reuses the same
 supervised campaign, account isolation, calibration, condition verification,
 checkpoint/resume, restoration and offline export. It does not change the
 desktops' effects, shortcuts or animation settings.
 
-V3 records capture as enabled in observed CPU/GPU contention metrics; the v2
+V4 adds interval and action checks to the v3 capture policy. V3 records capture as enabled in observed CPU/GPU contention metrics; the v2
 reader retains its historical metadata. Original PNGs are decoded for legacy and
 current P3 audits. The identified scene marker also fits a 512-pixel snapped
 window on a 1024-pixel output, without dropping identity bits.
@@ -774,7 +763,7 @@ for reuse decisions, timing limitations and the P4 implementation order.
 
 ## P4 scaling pattern and session resources
 
-The fixed `p4-pattern-resources-v6` workloads now run through `run` with
+The fixed `p4-pattern-resources-v7` workloads now run through `run` with
 independent `scaling` and `overhead` selections. They use the same isolated
 sessions, immutable block receipts, three repetitions/default or one/`--fast`,
 checkpoint/resume, hardware restoration and raw-data re-audit. Initial fast
@@ -782,8 +771,10 @@ physical acceptance passed for the version 2 native scaling pattern and version 
 session-resource workloads on Vela/Plasma in separate campaigns. Version 4 adds
 window interactions, checked on private Vela/KWin sessions; physical acceptance
 of this extension remains open. Version 5 adds the controlled toolkit scaling
-corpus described below. Three-repetition acceptance is deferred while
-implementation continues; defaults remain three repetitions or one with `--fast`.
+corpus described below. Version 6 fixes pointer parking. Version 7 adds
+[a native application and accounting checks](resources.md) and
+[optional energy evidence](energy.md). Integrated physical qualification
+is pending.
 
 Build and refresh the installed instruments from the same checkout:
 
@@ -837,9 +828,9 @@ campaigns remain failed and are not resumed with the new workload.
 ten seconds after session readiness, then records a 30-second idle window,
 1,800 native client animation submissions, 12 maximize/restore cycles (24
 verified window actions), and a fixed local SHA-256 workload
-(16,384 hashes of the same 1 MiB corpus). The latter is synthetic work, not a
-browser/application benchmark. Completion evidence is checked against sampling
-intervals. Sampling is once per second without catch-up bursts. CPU comes
+(16,384 hashes of the same 1 MiB corpus). The fifth condition verifies 48
+table sorts, selections and scrolls in a local Qt application.
+Completion evidence is checked against sampling intervals. Sampling is once per second without catch-up bursts. CPU comes
 from the entire reserved UID's cgroup, including exited processes, expressed
 as seconds and percent of one logical CPU. Per-process PSS includes services
 outside the compositor child tree; process identity is PID plus start time.
@@ -855,8 +846,9 @@ Tick observations can miss exit CPU and are not a complete transport CPU total.
 No cost is subtracted. An unrelated process with the same name or cgroup is
 still refused; PID reuse, migration or command changes also invalidate data.
 Boundary errors now include the offending PID, start time, name and cgroup.
-Missing PSS/cgroup access fails explicitly. GPU/energy are `unsupported`, not
-zero; shared system services are not attributed to the desktop.
+Missing PSS/cgroup access fails explicitly. The report marks unavailable
+GPU and energy counters as `unsupported` and inventories shared services
+separately.
 
 The new `window-interaction` condition uses the target's default shortcuts on
 one native 401×301 pattern window, with a minimum 750 ms command interval.
@@ -905,10 +897,9 @@ Source identities remain separate; the old and current campaigns are not pooled.
 The HTML links original scaling captures and reports independent-block CPU/PSS
 and pixel-error statistics without pooling repetitions. Exports recompute
 pixel and resource metrics, workload completion and session UID binding.
-Coverage stays `partial-pattern-and-corpus-evidence` (or `partial-pattern-only` without supported clients) / `partial-session-resources` and
-`full_suite_complete=false`. Broader application coverage beyond the controlled corpus, resource
-interactions beyond maximize/restore, optional GPU/energy sources and complete-family
-comparison remain open.
+The complete selection requires every declared application backend and all
+five resource conditions. A missing mandatory backend prevents complete
+coverage. See [the acceptance fields](suite.md#read-and-compare-archives).
 
 ### Controlled Qt/GTK/browser/Xwayland scaling clients
 
@@ -922,6 +913,11 @@ build dependencies for their respective fixtures. The runner installs no
 packages. Missing clients are reported as unsupported, never as tested.
 
 Original output PNGs and unscaled physical-pixel crops are linked in HTML.
+The v7 controller waits 600 ms after the opening state and 700 ms after
+each action, followed each time by 200 ms without a new client state.
+The raw clock audit checks these intervals on both desktops. This separates
+opening from snap or maximize transitions. Every condition has a single
+final capture. A missing marker fails the condition and preserves the image.
 The raw audit binds tool/content/font hashes, toolkit/engine versions, source
 backend/UID/state and input receipts, and recomputes marker geometry and crop
 pixels. Text quality is visual evidence only. The browser uses a fresh
@@ -937,8 +933,8 @@ python3 benchmarks/tests/plasma_scaling_integration.py build-native-displays/too
 ```
 
 Both checks audit original pixels and source metadata. They do not qualify
-kernel uinput, PAM, logind or physical monitor restoration. The HTML keeps the
-family marked partial; the suite still has no complete performance ranking.
+kernel uinput, PAM, logind or physical monitor restoration. See the
+[private lab](suite.md#private-wayland-lab) to repeat the complete matrix.
 
 ### P1 scheduled block exercise
 
@@ -1229,10 +1225,13 @@ sudo scripts/vela-bench setup --update --tools-dir build-native-displays/tools
 The slow-apps preflight rejects an older producer before taking over the
 desktop. `run-all` refreshes launcher code; it does not build native tools.
 
-`full` adds the complete P2 slow-apps controller, the other two P3 phases on
-both desktops, P4 toolkit/corpus checks and native window-resource interactions.
-Older P2/P4 resource-accounting and some service transports remain fixture
-boundaries. The first quick pass before the incremental-build step took about
+`full` adds neutral P2 probes, the P2 slow-apps controller and the remaining
+P3 phases on both desktops, full toolkit scaling, native window interactions
+and all five private-slice B5 workloads. These fixtures have different
+accounting and input boundaries from the physical path. For repeated runs,
+see [the private Wayland lab](suite.md#private-wayland-lab).
+
+The first quick pass before the incremental-build step took about
 110 seconds on the development machine. Timings are development turnaround,
 not benchmark results. `--suite systemd` runs CPU and actual user-manager
 regressions without a build or GPU. `--list` previews the selected cases;

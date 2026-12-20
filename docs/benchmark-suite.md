@@ -5,37 +5,18 @@ compares Vela releases with one another. It measures responsiveness, motion,
 isolation from slow applications, fractional scaling and desktop overhead.
 The same scenarios and metric definitions serve both comparisons.
 
-> **Status:** implementation in progress, updated 2026-11-03. **P0 passed on
-> the initial machine for the installed Vela and Plasma Wayland sessions.**
-> All eight real-TTY qualification blocks passed, including independent
-> calibrations and worker crash/hang recovery for both desktops. P1 discovery,
-> planning, common block execution and checkpoint/resume are implemented.
-> **P1 campaign-core acceptance passed on the initial Vela/Plasma machine:**
-> a four-block multi-phase `--fast` exercise and a six-block normal exercise
-> verified phase scheduling, complete repetitions and restoration.
-> P2 client-measurement implementation is complete: input, animation, paired
-> GPU-producer tests and dedicated CPU/GPU contention, with raw-data audits
-> and independent-block statistics. The v2 contention extension is verified on
-> private compositors; its physical qualification remains open. Their
-> six-block real-TTY `--fast` acceptance passed on the initial Vela/Plasma
-> machine; the operator deferred normal three-repetition acceptance to proceed
-> with P3. P3's native launcher/window/desktop observation workload passed
-> real-TTY fast acceptance on that machine, across separate responsiveness
-> and motion campaigns under the historical v1 method. P3 v2 now completes
-> the coarse observation implementation: switcher/menu, window transitions,
-> workspace switching and paired observed loads, verified on private Vela/KWin.
-> Physical v2 qualification remains open. Full five-family coverage remains
-> incomplete. P4 now implements
-> the native Wayland scaling pattern and UID-wide CPU/PSS measurements, with
-> fast physical acceptance for the initial slices. The new capture-free window
-> interaction resource condition is development-tested on private Vela/KWin.
-> A controlled Qt/GTK/embedded-browser/Xwayland scaling corpus is implemented
-> with 100 additional cases per supported desktop/repetition and raw pixel audits.
-> Normal repetitions are deferred while implementation continues; P4 remains
-> partial and no complete-suite performance ranking is available.
-> Initial acceptance baseline: `eb85cb9`. The 2026-11-03 integration includes
-> upstream `cd7ea37`; historical hardware acceptance does not qualify the new
-> capture implementation or GPU-producer workload.
+> **P5 implementation, 2026-12-20.** One versioned campaign now covers all
+> five families on Vela and Plasma Wayland. It retains independent client and
+> native observation blocks, four application backends for scaling, five
+> resource conditions, and per-case evidence for offline comparison.
+> [Run the suite and interpret results](../benchmarks/suite.md).
+>
+> **Physical evidence.** The initial machine passed P0 and P1 and fast
+> subsets of earlier P2–P4 methods. Those runs predate the integrated
+> `desktop-suite-v1` plan and cannot qualify it. End-to-end P5 real-TTY
+> validation remains open. Private virtual runs have separate coverage flags.
+> Sections below on historical implementations describe their original
+> scope and must be read with their stated method versions.
 
 The [implementation guide](../benchmarks/README.md) documents current commands,
 capability limits and restoration. Start without interrupting the desktop:
@@ -51,13 +32,12 @@ Python 3.11+ is required. `run --phase check` is read-only; standalone
 `run --phase calibrate` is a supervised live campaign. `run --exercise`
 rehearses selected measurement-phase slots with fixed instrument controls,
 three repetitions by default or one with `--fast`. It does not measure those
-families. Ordinary `run --phase responsiveness`, `motion` and `slow-apps`
-requests execute P2's client scenarios; scaling/overhead execute P4's partial
-pattern/resource workloads, with independently selectable or mixed phases.
-`setup --tools-dir BUILD/tools`
-installs the four fixed instruments and, when built, the bounded `vela-slowgpu`
-producer with the dedicated account and
-root-owned launcher. From a real local TTY, `qualify` requires one Start and
+families. Ordinary `run` now schedules the complete matrix by default.
+Responsiveness, motion and slow-apps each execute a client and a native
+desktop block. Scaling and overhead each execute one platform block.
+Independent and mixed phase selections use the same per-block work.
+`setup --tools-dir BUILD/tools` installs the available native instruments
+with the dedicated account and root-owned launcher. From a real local TTY, `qualify` requires one Start and
 runs two independent instrument calibrations plus crash/hang recovery per
 desktop, with automatic offline evidence/report export. Completed blocks
 are hash-verified and retained by `--resume`; incomplete attempts restart
@@ -469,6 +449,15 @@ status as actual phase timings arrive. Keep the permitted retry budget
 finite and include it in the maximum expected duration.
 
 ### 5.2 Coordinator and session launcher
+
+> **Implementation note for P5.** The installed launcher keeps the existing
+> supervised per-block lifecycle. The authorized launcher coordinates from
+> the local TTY outside the disposable graphical login. Each systemd worker
+> performs a complete acquire, measure and restore cycle. This leaves an
+> auditable recovery boundary before proceeding to another desktop, with
+> the display manager restored between blocks. The description below records
+> the original continuous-seat design. Follow the [current operating
+> procedure](../benchmarks/suite.md) for takeover, cancellation and recovery.
 
 The Python coordinator must survive the graphical session it measures.
 Run it under systemd outside that session, unprivileged, with a small
@@ -1134,7 +1123,28 @@ relative changes; relative changes from near-zero baselines need care.
 | P4 Scaling and overhead | B4 pattern/corpus and B5 full-session accounting with optional energy sources | Reproducible pixel/geometry evidence; no peripheral battery accepted as computer energy; collector/process boundaries verified |
 | P5 Complete v1 | All five primary families, supported installed targets, archive comparison and operator documentation | One Start from a TTY uses the provisioned account, produces the complete offline report and restores initial service state; no provisioning/login prompts during measurement; Vela-version comparison uses archives across external updates; no side-by-side version manager or target build/install/update steps; every gap remains visible |
 
-**Current acceptance:** P0 passed on 2026-10-22 in campaign
+### P5 integrated campaign
+
+The [operator guide](../benchmarks/suite.md) is normative for current
+commands. The immutable plan expands each repetition into eight independent
+sessions per desktop using P2 v4, P3 v4 and P4 v7. Normal mode and fast
+mode exercise the same cases. A single acknowledgement covers the entire
+selected schedule, restoration and offline export. The report distinguishes
+execution, primary coverage, replication, comparison eligibility and missing
+optional sources. A client-only or observation-only archive cannot be
+promoted to a complete run. The offline reader reconstructs the schedule,
+reopens evidence and recomputes coverage and statistics. Version comparison
+uses two such archives collected across an external installation change.
+
+The [private lab](../benchmarks/suite.md#private-wayland-lab) runs the same
+case matrix with an explicit virtual scope. Separate controls, fixture input,
+virtual presentation and slice accounting cannot validate physical defaults
+or authorize a desktop ranking. The installed TTY path remains subject to
+the exclusive-seat, lifecycle, hardware and restoration checks above.
+
+### P0 and P1 historical acceptance
+
+P0 passed on 2026-10-22 in campaign
 `706ab1a3d71144959665b0b5c89b1397`, within the initial-machine Vela/Plasma
 scope described above. P1's common executor now carries phase/target/repetition
 blocks through supervised sessions, fresh calibration, durable completion,
