@@ -370,6 +370,9 @@ def render(output, data):
               '<p class="warn">Virtual outputs and fixture input. Physical acceptance and performance ranking are '
               'outside the scope of this archive.</p>', "<h2>Scope</h2><ul>",
               *["<li>" + _e(item) + "</li>" for item in LIMITS], "</ul>",
+              '<p>Animation intervals use the presentation timestamps reported to the client. A virtual backend '
+              'can report a commit before the compositor simulates the next refresh. An interval over 1.5 periods '
+              'counts a gap in this client stream. It cannot establish a missed display refresh.</p>',
               f'<p>Virtual matrix complete <b>{data["virtual_matrix_complete"]}</b></p>',
               _details("Selection and virtual output modes", _json([data["selection"], data["profiles"]])),
               _details("Compositor renderers", _json(data["renderers"])),

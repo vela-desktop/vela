@@ -249,6 +249,15 @@ PAM/VT or desktop restoration, or rank the installed desktops.
 `physical_acceptance`, `full_suite_complete` and
 `performance_comparison_available` always remain false in lab reports.
 
+Read motion gaps as intervals between the client's `wp_presentation`
+timestamps. A virtual backend can timestamp an update near output commit
+while Vela separately simulates delivery on its own vblank grid. The two
+intervals differ whenever the distance between those events changes.
+For example, at 144 Hz a 10.5 ms interval crosses the 1.5-period threshold.
+At 120 Hz the same interval falls below it. Check the actual distribution,
+refresh rate, discards and workload duration before drawing conclusions
+from the gap count. The private lab does not observe scanout.
+
 ### Isolated sensitivity check
 
 Run the same neutral workloads in two distinct private profiles to check

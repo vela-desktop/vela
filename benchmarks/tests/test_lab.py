@@ -217,6 +217,7 @@ class PrivateLab(unittest.TestCase):
         self.assertEqual(lab.main(["--audit", str(self.folder)]), 0)
         self.assertEqual(self.launch.call_count, 3)
         self.assertIn("Physical acceptance", (self.folder / "report.html").read_text())
+        self.assertIn("gap in this client stream", (self.folder / "report.html").read_text())
         folder = self.folder / "motion-vela-r1" / "attempt-1"
         (folder / "evidence" / "raw.json").write_text("{}")
         for mode in ("--audit", "--resume"):
