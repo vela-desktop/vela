@@ -777,6 +777,9 @@ class LiveCLI(unittest.TestCase):
         for fast, mode, repetitions in ((True, "fast", 1), (False, "normal", 3)):
             plan = fixture(fast=fast, phases=["overhead"])[0]
             manifest = {"stage": "running", "checkpoint_count": 0}
+            block = plan["blocks"][0]["id"]
+            manifest["progress"] = {"block": block, "target_version": "test", "attempt": 1,
+                                    "elapsed_seconds": 60, "estimated_remaining_seconds": 300}
             with (self.subTest(mode=mode), patch.object(campaign, "campaign_header", return_value=(plan, manifest)),
                   patch.object(campaign, "latest", side_effect=AssertionError("full audit"))):
                 output = io.StringIO()
@@ -789,6 +792,7 @@ class LiveCLI(unittest.TestCase):
                 with contextlib.redirect_stdout(output):
                     self.assertEqual(cli.main(["status", self.run_id]), 0)
                 self.assertIn(f"{mode} · {repetitions} repetition", output.getvalue())
+                self.assertEqual(output.getvalue().count(block), 1)
 
     def test_status_report_cancel_and_resume_suite_by_id(self):
         plan = fixture(phases=["motion"], sync=True, targets=["vela"])[0]

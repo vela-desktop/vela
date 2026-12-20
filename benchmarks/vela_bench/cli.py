@@ -501,11 +501,6 @@ def live_checkpoint(args):
                 schedule = f"{data['mode']} · {data['planned_repetitions']} {count_label} · "
             print(f"{run_id} · running · {schedule}{count if count is not None else '?'}/{data['scheduled_blocks']} "
                   "checkpoints · provisional, pending final audit")
-            step = data.get("progress")
-            if step:
-                print(f"{step['block']} · version {step['target_version']} · attempt {step['attempt']} · "
-                      f"at block start {step['elapsed_seconds'] / 60:.1f} min elapsed, "
-                      f"roughly {step['estimated_remaining_seconds'] / 60:.1f} min remaining")
         else:
             print(f"{run_id} · {data['stage']} · {sum(b['status'] == 'complete' for b in data['blocks'])}/"
                   f"{len(data['blocks'])} blocks accepted · full suite {data['full_suite_complete']}")
