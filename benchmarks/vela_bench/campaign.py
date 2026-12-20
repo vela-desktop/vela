@@ -1530,6 +1530,9 @@ def _read_export(directory):
     if manifest["kind"] != data.get("kind", "") + "-export":
         raise BenchError("Exported campaign kind changed")
     checkpoint = "revision" in data or "campaign-manifest.json" in files
+    # Native observation was introduced after checkpointed exports.
+    if not checkpoint and (data.get("execution_mode") == "observe" or data.get("plan", {}).get("case") == "observe"):
+        raise BenchError("Exported desktop observation has no verified checkpoint")
     plan = _verify_export_plan(directory, files, data) if checkpoint else data["plan"]
     frozen_plan = (_read_export_evidence(directory, files, "campaign-plan.json")
                    if "campaign-plan.json" in files else {})

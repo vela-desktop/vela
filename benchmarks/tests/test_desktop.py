@@ -270,6 +270,8 @@ else:
                 desktop.legacy.audit_observation(directory,'vela',profile,'responsiveness',
                                                  saved=sample,uid=1002,pixel_reader=lambda path,*args:originals[path.name])
             self.assertEqual(decoded.call_count,180)
+            self.assertTrue(all(call.kwargs['detector'] == desktop.LEGACY_DETECTOR
+                                for call in decoded.call_args_list))
             for broken in ('receipt','search','visible-content','clock'):
                 data=copy.deepcopy(sample)
                 if broken=='receipt':

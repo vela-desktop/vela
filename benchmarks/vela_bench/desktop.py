@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """P3 complete coarse desktop actions, including paired observed load cases."""
 import json
+import os
 from pathlib import Path
 import select
 import re
@@ -13,7 +14,7 @@ from . import BenchError,desktop_legacy as legacy,contention
 from .archive import atomic_json,read_json,decode_json
 from .calibration import Lines,stop_process
 from .diagnostics import user_command,stop_instrument
-from .desktop_pixels import evidence
+from .desktop_pixels import DETECTOR, LEGACY_DETECTOR, evidence
 from .measurements import PRODUCER_ACQUIRE_EVIDENCE, SPEC_V3 as P2_SPEC_V3
 from .measurements import producer_metrics
 from .pixels import PNGRowCache
@@ -21,15 +22,14 @@ from .platform_workloads import scaling_actions
 
 SCENE,LAUNCHED,DRAG_GRIP=legacy.SCENE,legacy.LAUNCHED,legacy.DRAG_GRIP
 PEER=0x715002
-prepare_scene=legacy.prepare_scene
 changed=legacy.changed
 marker=legacy.marker
 validate_frames=legacy.validate_frames
 # Keep the original raw action functions available for historical callers.
 action_metrics=legacy.action_metrics
-VERSION='p3-desktop-observation-v4'
+VERSION='p3-desktop-observation-v5'
 PHASES=('responsiveness','motion','slow-apps')
-SPEC_V3=dict(legacy.SPEC,version='p3-desktop-observation-v3',phases=list(PHASES),pixel_audit='native-marker-grid-from-original-png-v1',
+SPEC_V3=dict(legacy.SPEC,version='p3-desktop-observation-v3',phases=list(PHASES),pixel_audit=LEGACY_DETECTOR,
           menu_changed_tiles_minimum=4,producer_static_pixels=True,scene_method='native-desktop-scene-v2',alt_tab='held-native-switcher-and-identified-focus-return',
           window_menu={'vela':'Alt+Space','plasma':'Alt+F3'},
           motion=['drag','resize','snap-left','snap-right','maximize','restore','workspace-out','workspace-back'],
@@ -37,15 +37,49 @@ SPEC_V3=dict(legacy.SPEC,version='p3-desktop-observation-v3',phases=list(PHASES)
           loads=['explicit','implicit','cpu','gpu'],load_controls='fresh-launcher-and-window-drag-before-each-load',
           contention=dict(contention.SPEC,capture=True,controls='fresh-launcher-and-drag-without-load'),observed_stable_state='coarse-fingerprint-only; not-usable-or-animation-completion')
 SPEC_V2=dict(SPEC_V3,version='p3-desktop-observation-v2')
-SPEC=dict(SPEC_V3,version=VERSION,base=legacy.BASE_SPEC,timing='sampled-intervals-v1',
+SPEC_V4=dict(SPEC_V3,version='p3-desktop-observation-v4',base=legacy.BASE_SPEC,timing='sampled-intervals-v1',
           pointer_timing='identified-window-geometry-from-button-press',restore_timing='from-restore-after-observed-maximize',
           motion=['drag','panel-open','panel-close',*SPEC_V3['motion'][1:]],
           panel_motion='native-launcher-focus-and-endpoint-grid-transients-v1',
           menu_response='open-and-close',paired_effects='loaded-minus-control-intervals',
           producer_acquire_evidence=PRODUCER_ACQUIRE_EVIDENCE,
           contention=dict(SPEC_V3['contention'],maximum_idle_ns=contention.MAX_IDLE_NS))
-SPECS={spec['version']:spec for spec in (legacy.SPEC,SPEC_V2,SPEC_V3,SPEC)}
-EXTENDED_VERSIONS=(SPEC_V2['version'],SPEC_V3['version'],VERSION)
+SPEC = dict(SPEC_V4, version=VERSION, pixel_audit=DETECTOR,
+            workspaces='vela-disposable-pair-before-login-plasma-owned-id-v2')
+SPECS = {spec['version']: spec for spec in (legacy.SPEC, SPEC_V2, SPEC_V3, SPEC_V4, SPEC)}
+INTERVAL_VERSIONS = (SPEC_V4['version'], VERSION)
+EXTENDED_VERSIONS = (SPEC_V2['version'], SPEC_V3['version'], *INTERVAL_VERSIONS)
+
+
+def prepare_scene(layout, record, *, target=None, phase=None):
+    """Prepare a fresh, disposable home with no active target processes."""
+    legacy.prepare_scene(layout, record)
+    if target != 'vela' or phase != 'motion':
+        return
+    # Older Vela releases address workspaces by index. Provide the pair
+    # before login so the adapter never renames or closes an index that
+    # might have been reused. Both disappear with this block's home.
+    config = layout.home / '.config'
+    folder = config / 'vela'
+    folder.mkdir(mode=0o700, parents=True, exist_ok=True)
+    file = folder / 'desktop.conf'
+    with file.open('xb') as f:
+        f.write(b'desktop=\ndesktop=Vela benchmark fixture\n')
+    for path in (config, folder, file):
+        os.chown(path, record['uid'], record['gid'])
+
+
+def capture_reader(detector):
+    """Cache only within a single audit with one fixed detector."""
+    pixel_cache = {}
+    row_cache = PNGRowCache()
+
+    def read_pixels(path, raw, digest):
+        if digest not in pixel_cache:
+            pixel_cache[digest] = evidence(path, raw=raw, row_cache=row_cache, detector=detector)
+        return pixel_cache[digest]
+
+    return read_pixels
 
 
 def integer(row,key):
@@ -114,7 +148,7 @@ def visual_timing(rows,receipts,minimum=12,*,method=VERSION,restore=False):
         raise BenchError('Desktop action not covered by capture')
     if changed(rows[0]['tiles'],rows[1]['tiles'])>8:
         raise BenchError('Desktop pre-action state unsettled')
-    if method==VERSION:
+    if method in INTERVAL_VERSIONS:
         # Restore has its own stimulus. The earlier maximization is setup.
         if restore and (len(receipts)!=2 or receipts[0]['after_monotonic_ns']>rows[6]['begin_monotonic_ns']
                         or rows[6]['end_monotonic_ns']>receipts[1]['before_monotonic_ns']):
@@ -197,13 +231,15 @@ def check_motion_panel(opened, closed):
         raise BenchError('Launcher panel did not restore the same identified scene')
 
 
-def metrics(action,directory,target,profile,streams,uid,*,check_pixels=True,pixel_reader=legacy.decode_capture,method=VERSION):
+def metrics(action,directory,target,profile,streams,uid,*,check_pixels=True,pixel_reader=None,method=VERSION):
+    if check_pixels and pixel_reader is None:
+        pixel_reader = capture_reader(SPECS[method]['pixel_audit'])
     options={'pixel_reader':pixel_reader,'rectangles':True} if check_pixels else {}
     rows=validate_frames(action['captures'],target,profile,directory,action['id'],**options)
     kind=action['kind']
     receipts=action['injections']
     commands=[r.get('command') for r in receipts]
-    current=method==VERSION
+    current=method in INTERVAL_VERSIONS
     menu=kind=='menu-open' or (current and kind=='menu-close')
     result=visual_timing(rows,receipts,SPEC['menu_changed_tiles_minimum'] if menu else SPEC['changed_tiles_minimum'],
                          method=method,restore=kind=='restore')
@@ -412,9 +448,19 @@ class Controller:
         if self.active_injections is not None:
             self.active_injections.append(receipt)
         return receipt
-    def workspace(self,operation='state'):
-        return decode_json(self.host.run(user_command(self.record,self.layout,'display',
-            [str(self.layout.helper.parent/'vela-bench-desktop'),'--workspace',self.target,operation]),timeout=10).stdout)
+    def workspace(self, operation='state', owned_id=None):
+        if operation != 'state' and self.target != 'plasma':
+            raise BenchError('Vela workspace access is read-only')
+        args = [str(self.layout.helper.parent/'vela-bench-desktop'), '--workspace', self.target, operation]
+        if operation == 'remove':
+            if not isinstance(owned_id, str) or not re.fullmatch(r'[0-9A-Za-z{}-]{1,64}', owned_id):
+                raise BenchError('Workspace removal requires the created desktop ID')
+            args.append(owned_id)
+        elif operation not in ('state', 'create') or owned_id is not None:
+            raise BenchError('Invalid workspace operation')
+        # Let the 25 s helper unit finish its own rollback before the caller times out.
+        command = user_command(self.record, self.layout, 'display', args)
+        return decode_json(self.host.run(command, timeout=10 if operation == 'state' else 30).stdout)
     def capture(self,name,kind,callback):
         if self.progress:
             self.progress(name)
@@ -513,10 +559,23 @@ def ui_actions(c,prefix=''):
 
 
 def same_workspaces(a, b):
-    return all(a[key] == b[key] for key in ('count', 'ids', 'names'))
+    return (a.get('stable_ids') == b.get('stable_ids')
+            and all(a[key] == b[key] for key in ('count', 'ids', 'names')))
 
 
-def check_fixture(initial, prepared):
+def check_fixture(initial, prepared, *, require_identity=False):
+    # Archived observations predating stable_ids retain their original audit.
+    # A live run must have a creation receipt, even for an identically named pair.
+    if require_identity or 'stable_ids' in initial or 'stable_ids' in prepared:
+        if ('stable_ids' not in initial or initial['stable_ids'] != prepared.get('stable_ids')
+                or 'created_id' in initial or (initial['count'] > 1 and 'created_id' in prepared)):
+            raise BenchError('Workspace identity evidence changed')
+        if initial['count'] == 1 and (initial['target'] != 'plasma' or not initial['stable_ids']
+                or prepared['count'] != 2 or prepared.get('created_id') != prepared['ids'][1]):
+            raise BenchError('Missing workspace creation receipt')
+    if require_identity and initial['target'] == 'vela' and (
+            initial['count'] != 2 or initial['names'][1] != 'Vela benchmark fixture'):
+        raise BenchError('Vela did not load the disposable workspace pair')
     if initial['count'] == 1:
         expected = (prepared['count'] == 2 and prepared['ids'][:1] == initial['ids']
                     and prepared['names'] == initial['names'] + ['Vela benchmark fixture'])
@@ -527,8 +586,8 @@ def check_fixture(initial, prepared):
 
 
 def restore_workspaces(c, target, initial, prepared):
-    def read_state(operation='state'):
-        state = c.workspace(operation)
+    def read_state(*args):
+        state = c.workspace(*args)
         workspace_audit(state, target, c.record['uid'])
         return state
     expected = prepared or initial
@@ -544,7 +603,9 @@ def restore_workspaces(c, target, initial, prepared):
     if state['current_index'] != 0 or not same_workspaces(state, expected):
         raise BenchError('Workspace one not restored or topology changed, nothing removed')
     if initial['count'] == 1 and prepared is not None:
-        state = read_state('remove')
+        if target != 'plasma':
+            raise BenchError('Vela workspace access is read-only')
+        state = read_state('remove', prepared['created_id'])
     if state['current_index'] != 0 or not same_workspaces(state, initial):
         raise BenchError('Workspace state did not restore to initial topology')
     return state
@@ -556,13 +617,17 @@ def workspace_actions(c, target, result):
     workspace_audit(initial, target, c.record['uid'])
     if initial['current_index'] != 0:
         raise BenchError('Fresh desktop did not start on workspace one')
+    if target == 'vela' and initial['count'] < 2:
+        raise BenchError('Vela motion requires two preconfigured workspaces')
+    if 'stable_ids' not in initial:
+        raise BenchError('Workspace adapter lacks identity evidence')
     prepared = None
     failed = False
     try:
-        reported = c.workspace('create')
+        reported = c.workspace('create') if initial['count'] == 1 else c.workspace()
         result['workspace_prepared'] = reported
-        workspace_audit(reported, target, c.record['uid'])
-        check_fixture(initial, reported)
+        workspace_audit(reported, target, c.record['uid'], prepared=True)
+        check_fixture(initial, reported, require_identity=True)
         # A failed or unacknowledged creation does not grant ownership.
         prepared = reported
         c.start()
@@ -648,12 +713,12 @@ def loaded(c,mode):
 def observed_load_metrics(rows, mode, window, uid, *, capture, method=VERSION):
     # V2 and v3 predate the post-flush acquire and progress checks.
     if mode in ('explicit', 'implicit'):
-        if method==VERSION:
+        if method in INTERVAL_VERSIONS:
             if not rows or rows[0].get('desktop_static') is not True:
                 raise BenchError('Observed producer must keep exposed pixels static')
             return producer_metrics(rows, mode, window, uid=uid)
         return producer_metrics(rows, mode, window, uid=uid, method=P2_SPEC_V3['version'])
-    return contention.metrics(rows, mode, window, uid, capture=capture, verify_progress=method==VERSION)
+    return contention.metrics(rows, mode, window, uid, capture=capture, verify_progress=method in INTERVAL_VERSIONS)
 
 
 def run_observation(host,record,directory,target,layout,profile,phase,health,progress=None,*,on_instrument=None):
@@ -736,18 +801,11 @@ def audit_observation(directory,target,profile,phase):
     expected=([('alt-tab','alt-tab'),('window-menu','menu-open'),('window-menu-close','menu-close')] if phase=='responsiveness' else
               [('window-resize','resize'),*[(s,s) for s in ('snap-left','snap-right','maximize','restore','workspace-out','workspace-back')]] if phase=='motion' else
               [(mode+'-'+condition+'-'+name,kind) for mode in SPEC['loads'] for condition in ('control','loaded') for name,kind in (('launcher','launcher-open'),('launcher-close','launcher-close'),('drag','drag'))])
-    if phase=='motion' and method==VERSION:
+    if phase=='motion' and method in INTERVAL_VERSIONS:
         expected[:0]=[('panel-open','launcher-open'),('panel-close','launcher-close')]
     if [(a.get('id'),a.get('kind')) for a in saved['actions']]!=expected:
         raise BenchError('P3 extended action matrix incomplete')
-    # Reuse derived detector data for identical images. Similar images also
-    # share a bounded cache of decoded scanline segments within this audit.
-    pixel_cache={}
-    row_cache=PNGRowCache()
-    def read_pixels(path,raw,digest):
-        if digest not in pixel_cache:
-            pixel_cache[digest]=evidence(path,raw=raw,row_cache=row_cache)
-        return pixel_cache[digest]
+    read_pixels = capture_reader(spec['pixel_audit'])
     previous=-1
     for action in saved['actions']:
         if action['captures'][0]['begin_monotonic_ns']<previous:
@@ -756,7 +814,7 @@ def audit_observation(directory,target,profile,phase):
                                           pixel_reader=read_pixels,method=method):
             raise BenchError('P3 metrics differ from raw pixels/sources')
         previous=action['captures'][-1]['end_monotonic_ns']
-    if method==VERSION:
+    if method in INTERVAL_VERSIONS:
         legacy.check_input_sequence(saved['actions'])
     if phase in ('responsiveness','motion'):
         # Audit the original method from a separate immutable source file.
@@ -765,19 +823,19 @@ def audit_observation(directory,target,profile,phase):
         if saved.get('base')!=base:
             raise BenchError('P3 base evidence changed')
         legacy.audit_observation(directory,target,profile,phase,saved=base,uid=uid,pixel_reader=read_pixels,
-                                 intervals=method==VERSION)
+                                 intervals=method in INTERVAL_VERSIONS)
         if base['actions'][-1]['captures'][-1]['end_monotonic_ns']>saved['actions'][0]['captures'][0]['begin_monotonic_ns']:
             raise BenchError('P3 base/extension clocks overlap')
     if phase=='motion':
         before,prepared,after=(saved.get(k,{}) for k in ('workspace_initial','workspace_prepared','workspace_restored'))
         for value in (before,prepared,after):
-            workspace_audit(value,target,uid)
-        check_fixture(before,prepared)
+            workspace_audit(value,target,uid,prepared=value is prepared)
+        check_fixture(before, prepared, require_identity=method == VERSION)
         if not int(before['begin_monotonic_ns'])<=int(prepared['begin_monotonic_ns'])<=saved['actions'][-2]['captures'][0]['begin_monotonic_ns']<=int(after['begin_monotonic_ns']):
             raise BenchError('Workspace fixture clocks changed')
         if after['current_index']!=0 or not same_workspaces(before,after):
             raise BenchError('Workspace fixture restoration failed')
-        if method==VERSION:
+        if method in INTERVAL_VERSIONS:
             check_motion_panel(*saved['actions'][:2])
             restore,out,back=saved['actions'][-3:]
             if (restore['captures'][-1]['end_monotonic_ns']>int(before['begin_monotonic_ns'])
@@ -787,7 +845,7 @@ def audit_observation(directory,target,profile,phase):
                 raise BenchError('Workspace changes do not belong to the observed fixture')
     pairs=[(saved['actions'][1],saved['actions'][2])] if phase=='responsiveness' else [(saved['actions'][i],saved['actions'][i+1]) for i in range(0,24,3)] if phase=='slow-apps' else []
     for opened,closed in pairs:
-        if method==VERSION:
+        if method in INTERVAL_VERSIONS:
             minimum=SPEC['menu_changed_tiles_minimum'] if opened['kind']=='menu-open' else SPEC['changed_tiles_minimum']
             legacy.check_panel_pair(opened['captures'],closed['captures'],minimum)
         elif changed(opened['captures'][1]['tiles'],closed['captures'][-1]['tiles'])>8:
@@ -816,18 +874,28 @@ def audit_observation(directory,target,profile,phase):
     return saved
 
 
-def workspace_audit(value,target,uid):
+def workspace_audit(value,target,uid,*,prepared=False):
     if (value.get('schema')!=1 or value.get('event')!='workspace-state' or value.get('target')!=target or value.get('uid')!=uid
             or type(value.get('count')) is not int or not 1<=value['count']<=32
             or type(value.get('current_index')) is not int or not 0<=value['current_index']<value['count']
             or any(not isinstance(value.get(k),list) or len(value[k])!=value['count'] or any(not isinstance(v,str) for v in value[k]) for k in ('ids','names'))
             or len(set(value['ids']))!=value['count'] or not str(value.get('begin_monotonic_ns','')).isdigit()):
         raise BenchError('Invalid workspace source identity/topology')
+    if 'stable_ids' in value:
+        stable = value['stable_ids']
+        pattern = r'[1-9][0-9]*' if target == 'vela' else r'[0-9A-Za-z{}-]{1,64}'
+        if (type(stable) is not bool
+                or (stable and any(not re.fullmatch(pattern, item) for item in value['ids']))
+                or (not stable and (target != 'vela' or value['ids'] != [str(i) for i in range(value['count'])]))):
+            raise BenchError('Invalid workspace ID provenance')
+    if 'created_id' in value and (not prepared or target != 'plasma' or value.get('stable_ids') is not True
+            or value['count'] != 2 or value['created_id'] != value['ids'][1]):
+        raise BenchError('Invalid workspace creation receipt')
 
 
 def paired_effects(actions, *, method=VERSION):
     """Keep uncertainty in the difference between two sampled intervals."""
-    if method!=VERSION:
+    if method not in INTERVAL_VERSIONS:
         return historical_paired_effects(actions)
     pairs={}
     by_id={a['id']:a['metrics'] for a in actions}

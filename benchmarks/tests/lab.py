@@ -242,12 +242,17 @@ def digests(directory):
     return values
 
 
-def read_plan(output):
+def read_plan(output, *, historical=False):
     plan = read_json(output / "plan.json")
     if (not isinstance(plan, dict) or plan.get("kind") != KIND or plan.get("physical_acceptance") is not False
             or output.joinpath("plan.json").is_symlink()
-            or plan.get("limitations") != LIMITS or plan.get("blocks") != schedule(**plan["selection"])
+            or plan.get("limitations") != LIMITS or not isinstance(plan.get("blocks"), list)
             or plan.get("fingerprint") != fingerprint({k: v for k, v in plan.items() if k != "fingerprint"})):
+        raise BenchError("Private campaign selection or scope changed")
+    expected = schedule(**plan["selection"])
+    if historical:
+        expected = suite.archive_methods(expected, plan["blocks"])
+    if plan["blocks"] != expected:
         raise BenchError("Private campaign selection or scope changed")
     return plan
 
@@ -367,7 +372,7 @@ def render(output, data):
 def verify(output):
     with (output / "plan.json").open() as lock:
         fcntl.flock(lock.fileno(), fcntl.LOCK_SH | fcntl.LOCK_NB)
-        plan = read_plan(output)
+        plan = read_plan(output, historical=True)
         saved = read_json(output / "summary.json")
         completed = records(output, plan, reopen=True)
         data = summary(plan, completed, failed_records(output, plan, completed))

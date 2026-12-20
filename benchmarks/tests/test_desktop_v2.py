@@ -9,8 +9,8 @@ import unittest
 from unittest.mock import Mock, patch
 
 from vela_bench import BenchError,desktop
-from vela_bench.desktop_pixels import evidence
-from vela_bench.pixels import png_bytes
+from vela_bench.desktop_pixels import DETECTOR, LEGACY_DETECTOR, evidence
+from vela_bench.pixels import PNGRowCache, png_bytes
 
 PROFILE={'mode':{'width':1280,'height':720}}
 UID=1001
@@ -32,7 +32,7 @@ def picture(rect,identity=desktop.SCENE,duplicate=False):
         fill(x+32+bit*17,y,17,32,(255,255,255) if identity>>bit&1 else (32,40,48))
     fill(rect[0]+w-24,rect[1]+h-24,16,16,(200,80,120) if identity==desktop.SCENE else (200,120,80))
     if duplicate:
-        fill(20,650,16,16,(200,80,120))
+        fill(1100,650,16,16,(200,80,120))
     return png_bytes(width,height,rgb)
 
 
@@ -69,6 +69,28 @@ def resize(directory):
 
 
 class DesktopV2(unittest.TestCase):
+    def test_detector_policy_is_explicit_even_with_a_shared_png_cache(self):
+        from desktop_analyze_parity import HEIGHT, WIDTH, Picture, narrow_decoy
+
+        cache = PNGRowCache()
+        extra = Picture().scene(100, 120, 640, 360)
+        extra.fill(20, 20, 16, 16, (200, 80, 120))
+        cases = [
+            (Picture().scene(100, 120, 640, 360, drift=(3, -2, 1)), [100, 120, 640, 360], 1),
+            (extra, [100, 120, 640, 360], 1),
+            (narrow_decoy(), [200, 50, 400, 300], 0),
+        ]
+        for scene, rect, old_count in cases:
+            raw = png_bytes(WIDTH, HEIGHT, scene.rgb)
+            old = evidence(None, raw=raw, row_cache=cache, detector=LEGACY_DETECTOR)
+            current = evidence(None, raw=raw, row_cache=cache, detector=DETECTOR)
+            self.assertEqual(len(old['markers']), old_count)
+            self.assertEqual(old['rectangles'], {})
+            self.assertEqual(current['rectangles'], {str(desktop.SCENE): rect})
+            self.assertEqual(current['tiles'], old['tiles'])
+        with self.assertRaisesRegex(BenchError, 'Unknown desktop pixel detector'):
+            evidence(None, detector='unversioned')
+
     def test_binary_marker_tolerance_includes_low_green_bytes_and_excludes_outside_values(self):
         from vela_bench.pixels import png_rgb
         with tempfile.TemporaryDirectory() as temporary:

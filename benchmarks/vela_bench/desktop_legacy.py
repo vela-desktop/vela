@@ -88,8 +88,8 @@ def drag_path(origin, width, height):
 
 
 def decode_capture(path, raw, digest):
-    from .desktop_pixels import evidence
-    return evidence(path, raw=raw)
+    from .desktop_pixels import LEGACY_DETECTOR, evidence
+    return evidence(path, raw=raw, detector=LEGACY_DETECTOR)
 
 
 def validate_frames(rows, target, profile, directory, stem, *, partial=False, offset=0, previous_end=-1,

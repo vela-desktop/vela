@@ -237,11 +237,11 @@ class PanelMotion(unittest.TestCase):
                     'source_streams':{}} for kind in desktop.SPEC_V3['motion'][1:]]
         with tempfile.TemporaryDirectory() as temporary, patch.object(
                 desktop, 'metrics', side_effect=BenchError('reached metrics')):
-            for spec in (desktop.SPEC_V2, desktop.SPEC_V3, desktop.SPEC):
+            for spec in (desktop.SPEC_V2, desktop.SPEC_V3, desktop.SPEC_V4, desktop.SPEC):
                 saved = {'spec':spec, 'method':spec['version'], 'phase':'motion', 'uid':UID, 'status':'passed',
                          'failures':[], 'family_complete':False, 'uinput_cleanup':'passed', 'actions':actions}
                 atomic_json(Path(temporary)/'vela-desktop.json', saved)
-                message = 'matrix incomplete' if spec==desktop.SPEC else 'reached metrics'
+                message = 'matrix incomplete' if spec['version'] in desktop.INTERVAL_VERSIONS else 'reached metrics'
                 with self.assertRaisesRegex(BenchError, message):
                     desktop.audit_observation(temporary, 'vela', PROFILE, 'motion')
             saved['actions'] = [self.opened, self.closed, *actions]
@@ -253,19 +253,20 @@ class PanelMotion(unittest.TestCase):
 class WorkspaceFixture(unittest.TestCase):
     def setUp(self):
         self.initial = {'event':'workspace-state','schema':1,'target':'plasma','uid':UID,'current_index':0,
-                        'names':['Desktop 1'],'ids':['first'],'count':1,'begin_monotonic_ns':'100'}
-        self.prepared = dict(self.initial, count=2, ids=['first','added'], names=['Desktop 1','Vela benchmark fixture'])
+                        'names':['Desktop 1'],'ids':['first'],'count':1,'begin_monotonic_ns':'100','stable_ids':True}
+        self.pair = dict(self.initial, count=2, ids=['first','added'], names=['Desktop 1','Vela benchmark fixture'])
+        self.prepared = dict(self.pair, created_id='added')
         self.c = Mock(record={'uid':UID})
         self.result = {'failures':[]}
 
     def test_failed_switch_restores_and_removes_only_the_new_workspace(self):
-        second = dict(self.prepared, current_index=1)
-        self.c.workspace.side_effect = [self.initial, self.prepared, second, self.prepared, self.initial]
+        second = dict(self.pair, current_index=1)
+        self.c.workspace.side_effect = [self.initial, self.prepared, second, self.pair, self.initial]
         self.c.simple.side_effect = BenchError('capture failed')
         with patch.object(desktop.time, 'sleep'), self.assertRaisesRegex(BenchError, 'capture failed'):
             desktop.workspace_actions(self.c, 'plasma', self.result)
         self.c.pulse.assert_called_once_with('workspace-first-plasma')
-        self.c.workspace.assert_called_with('remove')
+        self.c.workspace.assert_called_with('remove', 'added')
         self.assertEqual(self.result['workspace_restored'], self.initial)
 
     def test_unacknowledged_or_replaced_workspace_is_left_untouched(self):
@@ -273,18 +274,102 @@ class WorkspaceFixture(unittest.TestCase):
             with self.subTest(failed=failed):
                 workspace = self.c.workspace = Mock()
                 workspace.side_effect = [self.initial, BenchError('creation failed') if failed else self.prepared,
-                                         dict(self.prepared, ids=['first','replacement'])]
+                                         dict(self.pair, ids=['first','replacement'])]
                 with self.assertRaisesRegex(BenchError, 'creation failed' if failed else 'topology changed'):
                     desktop.workspace_actions(self.c, 'plasma', self.result)
-                self.assertNotIn(('remove',), [call.args for call in workspace.call_args_list])
+                self.assertFalse(any(call.args[:1] == ('remove',) for call in workspace.call_args_list))
         self.assertIn('topology changed', self.result['failures'][0])
 
     def test_existing_second_workspace_is_never_removed(self):
-        original = dict(self.prepared, names=['Main','Other'])
+        original = dict(self.pair, names=['Main','Other'])
         self.c.workspace.return_value = original
         desktop.workspace_actions(self.c, 'plasma', self.result)
-        self.assertNotIn(('remove',), [call.args for call in self.c.workspace.call_args_list])
+        self.assertTrue(all(not call.args for call in self.c.workspace.call_args_list))
         self.assertEqual(self.result['workspace_restored'], original)
+
+    def test_creation_receipt_must_be_for_the_added_desktop(self):
+        for reported in (self.pair, dict(self.pair, created_id='first'), dict(self.pair, created_id='other')):
+            with self.subTest(reported=reported):
+                self.c.workspace = Mock(side_effect=[self.initial, reported, self.pair])
+                with self.assertRaisesRegex(BenchError, 'creation receipt'):
+                    desktop.workspace_actions(self.c, 'plasma', self.result)
+                self.c.start.assert_not_called()
+                self.assertEqual([call.args for call in self.c.workspace.call_args_list], [(), ('create',), ()])
+
+    def test_cleanup_error_alone_fails_and_does_not_replace_a_switch_error(self):
+        for failed in (False, True):
+            with self.subTest(failed=failed):
+                self.c.workspace = Mock(side_effect=[self.initial, self.prepared, self.pair, BenchError('remove failed')])
+                self.c.simple.side_effect = BenchError('switch failed') if failed else None
+                with self.assertRaisesRegex(BenchError, 'switch failed' if failed else 'Workspace cleanup: remove failed'):
+                    desktop.workspace_actions(self.c, 'plasma', self.result)
+                self.c.workspace.assert_called_with('remove', 'added')
+                self.assertNotIn('workspace_restored', self.result)
+        self.assertEqual(self.result['failures'], ['Workspace cleanup: remove failed'])
+
+    def test_preset_workspace_is_untouched_if_active_or_switch_back_fails(self):
+        second = dict(self.pair, current_index=1)
+        self.c.workspace.return_value = second
+        with self.assertRaisesRegex(BenchError, 'workspace one'):
+            desktop.workspace_actions(self.c, 'plasma', self.result)
+        self.c.workspace.assert_called_once_with()
+        self.c.start.assert_not_called()
+        self.c.workspace = Mock(side_effect=[self.pair, self.pair, second])
+        self.c.simple.side_effect = BenchError('switch failed')
+        with patch.object(desktop.time, 'monotonic', side_effect=[0, 3]), self.assertRaisesRegex(BenchError, 'switch failed'):
+            desktop.workspace_actions(self.c, 'plasma', self.result)
+        self.c.pulse.assert_called_once_with('workspace-first-plasma')
+        self.assertTrue(all(not call.args for call in self.c.workspace.call_args_list))
+        self.assertIn('Workspace cleanup', self.result['failures'][0])
+
+    def test_vela_requires_preconfigured_pair_and_only_reads_state(self):
+        for stable in (True, False):
+            with self.subTest(stable=stable):
+                ids = ['42','179'] if stable else ['0','1']
+                initial = dict(self.initial, target='vela', stable_ids=stable, ids=ids[:1])
+                self.c.workspace = Mock(return_value=initial)
+                self.c.start.reset_mock()
+                with self.assertRaisesRegex(BenchError, 'preconfigured'):
+                    desktop.workspace_actions(self.c, 'vela', self.result)
+                self.c.workspace.assert_called_once_with()
+                self.c.start.assert_not_called()
+                pair = dict(self.pair, target='vela', stable_ids=stable, ids=ids)
+                self.c.workspace = Mock(return_value=pair)
+                desktop.workspace_actions(self.c, 'vela', self.result)
+                self.assertTrue(all(not call.args for call in self.c.workspace.call_args_list))
+                self.assertEqual(self.result['workspace_restored'], pair)
+
+    def test_replay_distinguishes_historical_and_stable_id_evidence(self):
+        before, prepared = (dict(value) for value in (self.initial, self.pair))
+        for value in (before, prepared):
+            del value['stable_ids']
+            desktop.workspace_audit(value, 'plasma', UID)
+        desktop.check_fixture(before, prepared)
+        with self.assertRaisesRegex(BenchError, 'identity evidence'):
+            desktop.check_fixture(before, prepared, require_identity=True)
+        for value in (dict(self.pair, stable_ids=False), dict(self.pair, target='vela'),
+                      dict(self.pair, target='vela', stable_ids=False, ids=['0','3']),
+                      dict(self.pair, stable_ids=1), self.prepared):
+            with self.subTest(value=value), self.assertRaises(BenchError):
+                desktop.workspace_audit(value, value['target'], UID)
+        positional = dict(self.pair, target='vela', stable_ids=False, ids=['0','1'])
+        self.assertFalse(desktop.same_workspaces(positional, dict(positional, stable_ids=True)))
+
+    def test_controller_cannot_send_unowned_removals_or_mutate_vela(self):
+        c = desktop.Controller.__new__(desktop.Controller)
+        c.host, c.layout, c.record = Mock(), Layout(Path('/private')), {'uid':UID,'gid':UID}
+        c.host.run.return_value.stdout = '{}'
+        c.target = 'vela'
+        for args in (('create',), ('remove','2')):
+            with self.assertRaisesRegex(BenchError, 'read-only'):
+                c.workspace(*args)
+        c.target = 'plasma'
+        for args in (('remove',), ('remove',''), ('remove','bad id'), ('create','id')):
+            with self.assertRaises(BenchError):
+                c.workspace(*args)
+        c.host.run.assert_not_called()
+        c.workspace('remove', '{123-abc}')
+        self.assertEqual(c.host.run.call_args.args[0][-4:], ['--workspace','plasma','remove','{123-abc}'])
 
 
 class ObservedLoads(unittest.TestCase):
@@ -373,25 +458,32 @@ class PrivateEvidence(unittest.TestCase):
 
     def test_clean_kwin_exit_alone_cannot_pass_a_missing_child_result(self):
         process = Mock(pid=999999, wait=Mock(return_value=0))
-        with (patch.dict(os.environ, {'VELA_P3_EVIDENCE':''}),
+        with (patch.dict(os.environ, {'VELA_P3_EVIDENCE':'', 'VELA_P3_KWIN':'/custom/kwin',
+                                     'VELA_P3_DBUS_RUN':'/custom/dbus-run-session',
+                                     'VELA_KBUILDSYCOCA':'/custom/cache', 'VELA_PLASMASHELL':'/custom/shell'}),
               patch.object(private, 'prepare_tools'), patch.object(private.desktop, 'prepare_scene'),
               patch.object(private, 'activity_manager', return_value='/fixture/kactivitymanagerd'),
-              patch.object(private.subprocess, 'Popen', return_value=process), patch.object(private.os, 'killpg'),
+              patch.object(private.subprocess, 'Popen', return_value=process) as start, patch.object(private.os, 'killpg'),
               self.assertRaisesRegex(BenchError, 'controller-complete')):
             private.plasma('motion')
+        self.assertEqual(start.call_args.args[0][:3], ['/custom/dbus-run-session', '--', '/custom/kwin'])
+        self.assertEqual(start.call_args.kwargs['env']['VELA_PLASMASHELL'], '/custom/shell')
+        self.assertEqual(start.call_args.kwargs['env']['VELA_KBUILDSYCOCA'], '/custom/cache')
 
     def test_motion_controller_starts_plasma_shell_and_counts_the_base_drag(self):
         services = [Mock(), Mock(poll=Mock(return_value=None))]
         result = {'base':{'actions':[{}]}, 'actions':[{}]*9}
         with (tempfile.TemporaryDirectory() as temporary, patch.object(private, 'private_socket'),
-              patch.dict(os.environ, {'VELA_KACTIVITYMANAGERD':'/fixture/kactivitymanagerd'}),
+              patch.dict(os.environ, {'VELA_KACTIVITYMANAGERD':'/fixture/kactivitymanagerd',
+                                      'VELA_PLASMASHELL':'/custom/shell','VELA_KBUILDSYCOCA':'/custom/cache'}),
               patch.object(private.subprocess, 'Popen', side_effect=services) as spawn,
-              patch.object(private.subprocess, 'run'), patch.object(private.time, 'sleep'),
+              patch.object(private.subprocess, 'run') as cache, patch.object(private.time, 'sleep'),
               patch.object(private, 'tool'), patch.object(private, 'check', return_value=result),
               patch.object(private, 'stop_owned') as stop, patch('builtins.print')):
             private.plasma_child(temporary, 'motion')
             self.assertEqual([call.args[0] for call in spawn.call_args_list],
-                             [['/fixture/kactivitymanagerd'], ['plasmashell','--no-respawn']])
+                             [['/fixture/kactivitymanagerd'], ['/custom/shell','--no-respawn']])
+            self.assertEqual(cache.call_args.args[0], ['/custom/cache','--noincremental'])
             stop.assert_called_once_with(list(reversed(services)))
             self.assertEqual(read_json(Path(temporary)/'controller-complete.json')['actions'], 10)
 

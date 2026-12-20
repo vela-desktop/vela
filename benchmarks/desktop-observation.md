@@ -1,7 +1,7 @@
 # Reading the P3 desktop observations
 
 The desktop track of the [benchmark suite](README.md#p3-native-desktop-observation)
-uses `p3-desktop-observation-v4`. Its evidence describes visible changes on
+uses `p3-desktop-observation-v5`. Its evidence describes visible changes on
 the captured output. Keep these results separate from the neutral client's
 presentation feedback. Neither method measures optical input latency.
 
@@ -66,6 +66,37 @@ samples count as a repeat when at most eight endpoint grid points differ.
 Every pair in a longer repeated sequence must meet that same tolerance.
 The stable tail and the time before the initial response are excluded.
 
+## Verifying the scene and workspaces
+
+P3 v5 binds both the native detector and the offline reader to the same
+geometry rules. A frame header identifies the window. A 16 × 16 corner
+marker below and to the right of that header identifies its extent. The
+five corner samples permit a deviation of 20 levels per RGB channel.
+Another eligible corner makes the observation ambiguous. A square above
+or left of the header cannot define the opposite corner of that window.
+For narrow windows the reader also checks an 8-pixel bit stride if the
+17-pixel candidate has an invalid footer or bit sequence. Run
+`benchmark-desktop-analyze` with CTest to compare both implementations.
+
+The native Vela motion block writes two entries to `.config/vela/desktop.conf`
+before starting the disposable profile. The second is named
+`Vela benchmark fixture`. The adapter only queries the workspace list,
+including on older versions of Vela that expose positions instead of stable
+IDs. The field `stable_ids` distinguishes the two. The switch uses the
+normal keyboard shortcuts. The profile, including this pair, disappears
+with the block. The test never issues a workspace creation, rename or
+deletion command to Vela.
+
+When a private or disposable Plasma session has only one workspace,
+the adapter creates a second one and verifies its ID twice. A failed
+preparation tries to roll back the acknowledged addition by ID. The
+controller may remove only the ID in `created_id`, and only after returning
+to the original workspace and verifying the expected topology. Existing
+pairs remain in place. If the second workspace was replaced, its name and
+position alone cannot authorize removal. A cleanup error invalidates the
+observation even if all captures succeeded. CTest's
+`benchmark-desktop-workspace` covers both adapters on private test services.
+
 ## Interpreting intervals
 
 Suppose the input occurred in [110, 111] ms on the monotonic clock. The
@@ -108,9 +139,11 @@ establish a slowdown. If either measurement is unavailable, the difference
 is null. Compare independent blocks. The five launcher interactions in one
 session share that session and do not provide five independent repetitions.
 
-Historical v1–v3 archives retain their original timing and load calculations.
-Keep method versions separate. In particular, a v3 difference of upper
-bounds cannot substitute for a v4 interval difference.
+Historical v1–v4 archives retain their original timing, load calculations
+and pixel detectors. V4 introduced the interval differences also used in v5.
+Older v3 differences of upper bounds carry less information. An offline
+audit can reopen a complete v4 matrix. Resume and release comparisons
+require matching instruments and methods in every block.
 
 ## Reopening a private observation
 

@@ -154,9 +154,15 @@ if(TARGET KF6::Screen AND TARGET Qt6::Gui AND TARGET Qt6::DBus)
     add_executable(vela-bench-desktop vela-bench-desktop.cpp)
     target_link_libraries(vela-bench-desktop PRIVATE KF6::Screen Qt6::Gui Qt6::DBus)
     target_compile_options(vela-bench-desktop PRIVATE -Wall -Wextra)
+    add_test(NAME benchmark-desktop-analyze COMMAND ${Python3_EXECUTABLE}
+        ${PROJECT_SOURCE_DIR}/benchmarks/tests/desktop_analyze_parity.py $<TARGET_FILE:vela-bench-desktop>)
+    set_tests_properties(benchmark-desktop-analyze PROPERTIES TIMEOUT 60)
     add_test(NAME benchmark-idle-inhibit-cli COMMAND ${Python3_EXECUTABLE}
         ${PROJECT_SOURCE_DIR}/benchmarks/tests/idle_inhibit.py $<TARGET_FILE:vela-bench-desktop>)
     set_tests_properties(benchmark-idle-inhibit-cli PROPERTIES TIMEOUT 45 SKIP_RETURN_CODE 77)
+    add_test(NAME benchmark-desktop-workspace COMMAND ${Python3_EXECUTABLE}
+        ${PROJECT_SOURCE_DIR}/benchmarks/tests/workspace_integration.py $<TARGET_FILE:vela-bench-desktop>)
+    set_tests_properties(benchmark-desktop-workspace PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 77)
     find_program(BENCH_KWIN NAMES kwin_wayland)
     find_program(BENCH_DBUS_RUN NAMES dbus-run-session)
     if(BENCH_DBUS_RUN AND VELA_BUILD_COMPOSITOR AND VELA_BUILD_SHELL)
@@ -180,11 +186,22 @@ if(TARGET KF6::Screen AND TARGET Qt6::Gui AND TARGET Qt6::DBus)
         find_program(BENCH_ACTIVITY_MANAGER NAMES kactivitymanagerd
             PATHS /usr/lib /usr/libexec /usr/lib/${CMAKE_LIBRARY_ARCHITECTURE}/libexec NO_DEFAULT_PATH)
         if(BENCH_PLASMA_SHELL AND BENCH_KSYCOCA AND BENCH_ACTIVITY_MANAGER)
-            foreach(phase motion responsiveness)
+            set(plasma_p3_phases motion responsiveness)
+            if(VELA_BUILD_GPU_TEST_TOOLS)
+                list(APPEND plasma_p3_phases slow-apps)
+            endif()
+            set(plasma_p3_environment
+                "VELA_BUILD=${CMAKE_BINARY_DIR}"
+                "VELA_KACTIVITYMANAGERD=${BENCH_ACTIVITY_MANAGER}"
+                "VELA_PLASMASHELL=${BENCH_PLASMA_SHELL}"
+                "VELA_KBUILDSYCOCA=${BENCH_KSYCOCA}"
+                "VELA_P3_KWIN=${BENCH_KWIN}"
+                "VELA_P3_DBUS_RUN=${BENCH_DBUS_RUN}")
+            foreach(phase IN LISTS plasma_p3_phases)
                 add_test(NAME benchmark-plasma-p3-${phase}-integration COMMAND ${Python3_EXECUTABLE}
                     ${PROJECT_SOURCE_DIR}/benchmarks/tests/desktop_integration.py --plasma ${phase})
                 set_tests_properties(benchmark-plasma-p3-${phase}-integration PROPERTIES TIMEOUT 900 LABELS "gpu"
-                    RUN_SERIAL TRUE SKIP_RETURN_CODE 77 ENVIRONMENT "VELA_BUILD=${CMAKE_BINARY_DIR}")
+                    RUN_SERIAL TRUE SKIP_RETURN_CODE 77 ENVIRONMENT "${plasma_p3_environment}")
             endforeach()
         endif()
         add_test(NAME benchmark-plasma-integration COMMAND ${Python3_EXECUTABLE}

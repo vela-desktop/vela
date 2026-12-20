@@ -220,7 +220,7 @@ def main(phase):
         layout.home.mkdir(parents=True)
         layout.helper.parent.mkdir(parents=True,exist_ok=True)
         prepare_tools(layout,BUILD)
-        desktop.prepare_scene(layout,{'uid':os.getuid(),'gid':os.getgid()})
+        desktop.prepare_scene(layout,{'uid':os.getuid(),'gid':os.getgid()}, target='vela', phase=phase)
         env={'HOME':str(layout.home),'XDG_RUNTIME_DIR':str(runtime),'XDG_STATE_HOME':str(layout.home/'.local/state'),
             'XDG_CONFIG_HOME':str(layout.home/'.config'),'XDG_CACHE_HOME':str(layout.home/'.cache'),
             'XDG_DATA_HOME':str(layout.home/'.local/share'),'PIPEWIRE_REMOTE':str(root/'no-pipewire'),
@@ -286,7 +286,12 @@ def plasma(phase):
         if os.environ.get('VELA_P3_EVIDENCE'):
             env['VELA_RECORD_RENDERER'] = '1'
         env['VELA_KACTIVITYMANAGERD'] = os.environ.get('VELA_KACTIVITYMANAGERD') or activity_manager()
-        command=['dbus-run-session','--','kwin_wayland','--virtual','--width','1920','--height','1080',
+        # CTest can discover a Plasma installation outside /usr/bin.
+        # The lab and standalone selftest supply their own fixed PATH.
+        env['VELA_PLASMASHELL'] = os.environ.get('VELA_PLASMASHELL', 'plasmashell')
+        env['VELA_KBUILDSYCOCA'] = os.environ.get('VELA_KBUILDSYCOCA', 'kbuildsycoca6')
+        command=[os.environ.get('VELA_P3_DBUS_RUN','dbus-run-session'),'--',
+            os.environ.get('VELA_P3_KWIN','kwin_wayland'),'--virtual','--width','1920','--height','1080',
             '--socket','wayland-private-p3','--no-lockscreen','--no-kactivities','--exit-with-session',
             shlex.join([sys.executable,str(Path(__file__).resolve()),'--plasma-child',str(directory),phase])]
         with (base/'kwin.log').open('w') as log:
@@ -317,9 +322,9 @@ def plasma_child(directory,phase):
     try:
         activities=subprocess.Popen([env['VELA_KACTIVITYMANAGERD']],env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
         time.sleep(1)
-        subprocess.run(['kbuildsycoca6','--noincremental'],env=env,check=True,timeout=30)
+        subprocess.run([env.get('VELA_KBUILDSYCOCA','kbuildsycoca6'),'--noincremental'],env=env,check=True,timeout=30)
         with (Path(directory)/'plasmashell.log').open('wb') as errors:
-            shell=subprocess.Popen(['plasmashell','--no-respawn'],env=env,stdout=errors,stderr=errors)
+            shell=subprocess.Popen([env.get('VELA_PLASMASHELL','plasmashell'),'--no-respawn'],env=env,stdout=errors,stderr=errors)
         time.sleep(5)
         if shell.poll() is not None:
             raise RuntimeError('Private plasmashell exited: '+(Path(directory)/'plasmashell.log').read_text()[-3000:])

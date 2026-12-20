@@ -634,14 +634,18 @@ command with environment variables does not select this mode: the supervised
 launcher deliberately sanitizes its environment. `--vela-sync-test` is also
 available for `session-test`, `qualify`, `plan`, `run` and `observe`.
 
-P3 has its own fixed observation workload, [`p3-desktop-observation-v4`](desktop-observation.md), and
+P3 has its own fixed observation workload, [`p3-desktop-observation-v5`](desktop-observation.md), and
 keeps its results separate from P2 client timings. It reuses the same
 supervised campaign, account isolation, calibration, condition verification,
 checkpoint/resume, restoration and offline export. It does not change the
 desktops' effects, shortcuts or animation settings.
 
-V4 adds interval and action checks to the v3 capture policy. V3 records capture as enabled in observed CPU/GPU contention metrics; the v2
-reader retains its historical metadata. Original PNGs are decoded for legacy and
+V5 validates scene corners with a per-channel tolerance and restricts
+workspace cleanup to identified additions. Vela uses a pair in its disposable
+profile with read-only workspace discovery. Plasma reports a creation ID.
+V4 introduced interval and action checks. V3 enabled the capture flag in
+observed CPU/GPU contention metrics. The v2 reader retains its historical
+metadata. Original PNGs are decoded for legacy and
 current P3 audits. The identified scene marker also fits a 512-pixel snapped
 window on a 1024-pixel output, without dropping identity bits.
 
@@ -671,8 +675,9 @@ native launcher once for warm-up and five times for measured observations.
 Each action has two baseline captures followed by ten captures through the
 declared backend, with a nominal 100 ms sleep between capture operations.
 A changed and settled 32×18 pixel fingerprint establishes a coarse response;
-the report gives a conservative 0-to-first-observation interval including
-capture delay, without a p95/p99 or optical latency claim. Closing must return
+the report bounds the response using the last unchanged capture and the
+first visible change. The lower bound is zero if the very first sample
+already shows a response. Capture delay is included. Closing must return
 to the baseline and the known scene must remain visible. The script then
 searches the unique fixture name through the launcher, presses Enter and
 requires both a launch receipt and its distinct visible marker. It closes
@@ -684,7 +689,7 @@ backend is silently selected.
 The motion block uses a native Wayland 640×360 frameless scene with a fixed
 drag strip below its identity marker. A persistent kernel uinput keyboard/absolute pointer presses the
 strip, requests the standard system move, traverses a bounded path and
-releases. Captures must identify the same marker at at least three positions
+releases. Captures must identify the same marker at three or more positions
 and establish at least 80 physical pixels of final displacement. The report
 records positions and observed spacing, not missed refreshes, easing quality
 or frame-by-frame regularity. A missing/rejected move is a failed scenario.
@@ -732,8 +737,9 @@ setup is an explicit disposable fixture; default effects remain enabled.
 The separate `observe` command leaves full-suite and comparison flags false.
 Use `run` or `run-all` to include both methods in a single plan.
 All three production-controller phases pass on private Vela and virtual KWin.
-Physical v2 acceptance is outstanding; private-compositor development checks
-use fixture input and do not qualify kernel uinput or physical timing.
+Physical acceptance of the current method is outstanding. Private
+compositor checks use fixture input and cannot qualify kernel uinput or
+physical timing.
 
 Run the private production-controller regression (no root, physical VT or
 personal desktop changes):

@@ -111,6 +111,21 @@ def expand(plan):
     plan["estimate"]["maximum_seconds"] = 10 + sum(b["deadline_seconds"] for b in blocks)
 
 
+def archive_methods(expected, recorded):
+    """Permit the complete original P3 v4 matrix only when reopening evidence.
+
+    Never take a measurement specification or an action list from the
+    archive. One detector applies to every desktop block in the run.
+    """
+    from .desktop import SPEC_V4
+    if not isinstance(recorded, list) or not all(isinstance(b, dict) for b in recorded):
+        raise BenchError("Invalid archived measurement schedule")
+    if any(b.get("workload") == SPEC_V4["version"] for b in recorded):
+        return [dict(b, workload=SPEC_V4["version"], measurement_spec=SPEC_V4)
+                if b["track"] == "desktop" else b for b in expected]
+    return expected
+
+
 def verify_schedule(plan):
     """Rebuild the required target × repetition × workload product, even for rehashed exports."""
     from .model import load_campaign, make_plan
@@ -129,6 +144,9 @@ def verify_schedule(plan):
     config = dict(load_campaign(), seed=plan["seed"])
     expected = make_plan(config, inventory, targets=list(context["targets"]), phases=phases,
                          fast=plan["fast"], vela_sync_test=plan.get("vela_sync_test", False))
+    expected["blocks"] = archive_methods(expected["blocks"], plan["blocks"])
+    expected.pop("fingerprint")
+    expected["fingerprint"] = fingerprint(expected)
     if (fingerprint(schedule) != fingerprint(expected)
             or fingerprint(plan["blocks"]) != fingerprint([dict(b, fault=None) for b in expected["blocks"]])):
         raise BenchError("Campaign differs from the fixed desktop-suite matrix or runtime identity")

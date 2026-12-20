@@ -944,7 +944,7 @@ def worker(host, layout=Layout()):
                 from .desktop import EXTENDED_VERSIONS
                 if request and request["workload"] in EXTENDED_VERSIONS:
                     from .desktop import prepare_scene
-                    prepare_scene(layout, record)
+                    prepare_scene(layout, record, target=target, phase=request['block']['phase'])
                 marker = layout.home / ".pilot-profile"
                 marker.write_text(target + "\n")
                 os.chown(marker, record["uid"], record["gid"])
