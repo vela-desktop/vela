@@ -18,7 +18,7 @@ if len(sys.argv) > 1 and sys.argv[1] == "_session":
 directory = Path(os.path.abspath(__file__)).parent
 MODULES = ("__init__.py", "archive.py", "discovery.py", "host.py", "pilot.py", "model.py",
            "diagnostics.py", "conditions.py", "calibration.py", "qualification.py", "campaign.py",
-           "measurements.py", "desktop.py", "workloads.py", "platform_workloads.py", "pixels.py",
+           "measurements.py", "desktop.py", "workloads.py", "platform_workloads.py", "pixels.py", "energy.py",
            "resources.py", "interactions.py", "corpus.py", "contention.py", "desktop_legacy.py",
            "desktop_pixels.py", "input_isolation.py", "session_profile.py")
 # Check before importing privileged implementation code. A permissions change

@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Run autonomous benchmark regressions; never start the physical TTY runner."""
 import argparse
+from contextlib import nullcontext
 from datetime import datetime, UTC
 import hashlib
 import json
@@ -11,11 +12,12 @@ from pathlib import Path
 import signal
 import subprocess
 import sys
-import tempfile
 import time
 import uuid
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from private_runtime import CleanupError, private_directory
 from vela_bench.archive import atomic_json
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -45,8 +47,15 @@ def cases(suite, build):
         150, {'VELA_SELFTEST_EVIDENCE': 'evidence'}))
     selected += [('p3-motion-' + target,
         [python, str(TESTS / 'desktop_integration.py'), *(['--plasma'] if target == 'plasma' else []), 'motion'],
-        240, {'VELA_P3_EVIDENCE': 'evidence'}) for target in ('vela', 'plasma')]
+        900, {'VELA_P3_EVIDENCE': 'evidence'}) for target in ('vela', 'plasma')]
     if suite == 'full':
+        selected += [('p2-neutral-' + label,
+            [python, str(TESTS / 'session_integration.py'), label.split('-')[0], '--p2-neutral',
+             *(['--vela-sync-test'] if label == 'vela-sync-test' else [])], 300,
+            {'VELA_SELFTEST_EVIDENCE': 'evidence'}) for label in ('vela', 'plasma', 'vela-sync-test')]
+        selected += [('p2-slow-apps-' + target,
+            [python, str(TESTS / 'session_integration.py'), target, '--p2-slow-apps'], 1200,
+            {'VELA_SELFTEST_EVIDENCE': 'evidence'}) for target in ('vela', 'plasma')]
         selected += [('p2-slow-apps', [python, str(TESTS / 'contention_integration.py')], 700,
                       {'VELA_P2_EVIDENCE': 'evidence'}),
                      ('p2-slow-apps-vela-sync-test',
@@ -60,20 +69,39 @@ def cases(suite, build):
         selected += [
             ('p4-vela', [python, str(TESTS / 'p4_integration.py')], 600,
              {'VELA_TEST_CORPUS': 'full', 'VELA_P4_EVIDENCE': 'evidence'}),
-            ('p4-plasma', [python, str(TESTS / 'plasma_scaling_integration.py'), str(build / 'tools/vela-bench-desktop'), '--corpus'],
-             600, {}),
-            ('resources-vela', [python, str(TESTS / 'interaction_integration.py')], 120, {}),
-            ('resources-plasma', [python, str(TESTS / 'plasma_scaling_integration.py'), str(build / 'tools/vela-bench-desktop'), '--interactions'],
-             120, {}),
+            ('p4-plasma', [python, str(TESTS / 'plasma_scaling_integration.py'), str(build / 'tools/vela-bench-desktop'), '--full'],
+             600, {'VELA_P4_EVIDENCE': 'evidence'}),
+            ('interactions-vela', [python, str(TESTS / 'interaction_integration.py')], 120, {}),
+            ('interactions-plasma', [python, str(TESTS / 'plasma_scaling_integration.py'),
+             str(build / 'tools/vela-bench-desktop'), '--interactions'], 120, {}),
+            ('resources-vela', [python, str(TESTS / 'p4_integration.py'), '--resources'], 600,
+             {'VELA_P4_EVIDENCE': 'evidence'}),
+            ('resources-plasma', [python, str(TESTS / 'plasma_scaling_integration.py'),
+             str(build / 'tools/vela-bench-desktop'), '--resources'], 600, {'VELA_P4_EVIDENCE': 'evidence'}),
         ]
     return selected
 
 
 def source_fingerprint():
     digest = hashlib.sha256()
-    for path in sorted([*TESTS.glob('*.py'), *(ROOT / 'benchmarks/vela_bench').glob('*.py')]):
+    functional = ROOT / 'tests/functional'
+    for path in sorted([*TESTS.glob('*.py'), *(ROOT / 'benchmarks/vela_bench').glob('*.py'),
+                        functional / 'harness.py', functional / 'renderer_identity.py']):
         digest.update(str(path.relative_to(ROOT)).encode() + b'\0' + path.read_bytes())
     return digest.hexdigest()
+
+
+def stop_slice(owned_slice, control_env):
+    try:
+        subprocess.run(['systemctl', '--user', 'stop', owned_slice], env=control_env,
+                       capture_output=True, timeout=12, check=False)
+        state = subprocess.run(['systemctl', '--user', 'show', owned_slice,
+            '--property=ActiveState', '--value'], env=control_env, capture_output=True, text=True, timeout=5)
+        if not state.returncode and state.stdout.strip() in ('inactive', 'failed'):
+            return
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise CleanupError('Private slice cleanup failed for ' + owned_slice) from exc
+    raise CleanupError('Could not verify private test slice cleanup: ' + owned_slice)
 
 
 def execute(command, path, env, timeout):
@@ -82,6 +110,11 @@ def execute(command, path, env, timeout):
                    if command[0] == sys.executable else command)
         if env.get('VELA_SELFTEST_PRIVATE_BUS') == '1':
             wrapped = ['dbus-run-session', '--', *wrapped]
+            if '--resources' in command:
+                # The private desktop and shell run with the invoker's
+                # permissions. In particular a file capability on KWin must
+                # not elevate the guest compositor above its own collector.
+                wrapped = ['setpriv', '--no-new-privs', *wrapped]
         runtime = f'/run/user/{os.getuid()}'
         control_env = dict(env, XDG_RUNTIME_DIR=runtime,
                            DBUS_SESSION_BUS_ADDRESS='unix:path=' + runtime + '/bus')
@@ -98,7 +131,10 @@ def execute(command, path, env, timeout):
         process = subprocess.Popen(wrapped, cwd=ROOT, env=launch_env, stdin=subprocess.DEVNULL,
                                    stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
         try:
-            return process.wait(timeout=timeout), None
+            status = process.wait(timeout=timeout)
+            if status == os.EX_IOERR and env.get('VELA_SELFTEST_PRIVATE_BUS') == '1':
+                raise CleanupError(f'Private controller runtime cleanup failed. See {path}')
+            return status, None
         except subprocess.TimeoutExpired:
             return None, f'Case exceeded {timeout} seconds'
         finally:
@@ -116,12 +152,7 @@ def execute(command, path, env, timeout):
             # controller's process group. Stop only this case's private slice
             # as well, including if the Python process exceeded its deadline.
             if owned_slice := env.get('VELA_SELFTEST_SLICE'):
-                subprocess.run(['systemctl', '--user', 'stop', owned_slice], env=control_env,
-                               capture_output=True, timeout=12, check=False)
-                state = subprocess.run(['systemctl', '--user', 'show', owned_slice,
-                    '--property=ActiveState', '--value'], env=control_env, capture_output=True, text=True, timeout=5)
-                if state.returncode or state.stdout.strip() not in ('inactive', 'failed'):
-                    raise RuntimeError('Could not verify private test slice cleanup: ' + owned_slice)
+                stop_slice(owned_slice, control_env)
 
 
 def main(argv=None):
@@ -139,7 +170,7 @@ def main(argv=None):
         unknown = wanted - {name for name, _, _, _ in selected}
         if unknown:
             parser.error('Cases outside this suite: ' + ', '.join(sorted(unknown)))
-        if any(name.startswith(('controls-', 'p2-', 'p3-', 'p4-', 'resources-')) for name in wanted):
+        if any(name.startswith(('controls-', 'p2-', 'p3-', 'p4-', 'interactions-', 'resources-')) for name in wanted):
             wanted.add('native-build')
         selected = [case for case in selected if case[0] in wanted]
     if args.list:
@@ -171,20 +202,21 @@ def main(argv=None):
         case_env = dict(env, **{key: str(directory / value) if value == 'evidence' else value
                                for key, value in extra.items()})
         case_env['VELA_SELFTEST_SLICE'] = 'vela_selftest_' + uuid.uuid4().hex + '.slice'
-        private_runtime = None
-        if name.startswith(('controls-', 'p2-', 'p3-', 'p4-', 'resources-')):
+        private_runtime = nullcontext()
+        if name.startswith(('controls-', 'p2-', 'p3-', 'p4-', 'interactions-', 'resources-')):
             # Keep AF_UNIX paths below sun_path's limit even in deep checkouts.
-            private_runtime = tempfile.TemporaryDirectory(prefix='vela-selftest-xdg-')
-            case_env.update(XDG_RUNTIME_DIR=private_runtime.name, VELA_SELFTEST_PRIVATE_BUS='1')
+            private_runtime = private_directory(prefix='vela-selftest-xdg-')
         print('[selftest] ' + name, flush=True)
         start = time.monotonic()
+        cleanup_failed = False
         try:
-            status, error = execute(command, directory / 'test.log', case_env, timeout)
+            with private_runtime as runtime:
+                if runtime:
+                    case_env.update(XDG_RUNTIME_DIR=runtime, VELA_SELFTEST_PRIVATE_BUS='1')
+                status, error = execute(command, directory / 'test.log', case_env, timeout)
         except (OSError, RuntimeError, subprocess.TimeoutExpired) as exc:
             status, error = None, str(exc)
-        finally:
-            if private_runtime:
-                private_runtime.cleanup()
+            cleanup_failed = isinstance(exc, CleanupError)
         result = {'case': name, 'status': 'passed' if status == 0 else 'incomplete' if status == 77 else 'failed',
                   'returncode': status, 'seconds': round(time.monotonic() - start, 3),
                   'log': str((directory / 'test.log').relative_to(output))}
@@ -193,6 +225,8 @@ def main(argv=None):
         summary['cases'].append(result)
         atomic_json(output / 'summary.json', summary)
         print(f"[selftest] {name}: {result['status']} ({result['seconds']:.1f}s)", flush=True)
+        if cleanup_failed:
+            break
     summary.update(status='passed' if all(case['status'] == 'passed' for case in summary['cases']) else 'failed',
                    seconds=round(time.monotonic() - began, 3))
     summary['source_fingerprint_at_end'] = source_fingerprint()

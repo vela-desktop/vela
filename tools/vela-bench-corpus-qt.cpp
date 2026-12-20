@@ -18,6 +18,7 @@
 #include <QCryptographicHash>
 #include <QFile>
 #include <QTimer>
+#include <QWindow>
 #include <fontconfig/fontconfig.h>
 #include <xcb/xcb.h>
 #include <cstdio>
@@ -98,6 +99,7 @@ static QJsonObject describe()
     value["chromium_version"] = qWebEngineChromiumVersion();
 #else
     value["cases"] = QJsonArray { "qt-wayland", "qt-xwayland" };
+    value["local_workload"] = "qt-table-local-v1";
 #endif
     return value;
 }
@@ -145,6 +147,104 @@ static void publish(CorpusState &state, QJsonObject value)
     output(value);
 }
 #ifndef CORPUS_WEB
+// The resource condition measures real model/view work with no screen capture.
+// Each sort is checked against an independently generated result by the auditor.
+class LocalTable : public QTableWidget {
+public:
+    static constexpr int rows = 512;
+    static constexpr int steps = 48;
+    int paints = 0;
+
+    LocalTable()
+        : QTableWidget(rows, 3)
+    {
+        setWindowTitle("Local records");
+        resize(720, 420);
+        setSelectionBehavior(QAbstractItemView::SelectRows);
+        setEditTriggers(QAbstractItemView::NoEditTriggers);
+        setHorizontalHeaderLabels({ "Record", "Group", "Score" });
+        horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+        for (int row = 0; row < rows; ++row) {
+            const int id = (37 * row + 13) % rows;
+            auto *record = new QTableWidgetItem;
+            record->setData(Qt::DisplayRole, id);
+            setItem(row, 0, record);
+            setItem(row, 1, new QTableWidgetItem(QString("Group %1").arg(id % 8)));
+            auto *score = new QTableWidgetItem;
+            score->setData(Qt::DisplayRole, (73 * id + 19) % rows);
+            setItem(row, 2, score);
+        }
+    }
+
+    void paintEvent(QPaintEvent *event) override
+    {
+        QTableWidget::paintEvent(event);
+        ++paints;
+    }
+
+    QString contentsHash() const
+    {
+        QByteArray data;
+        for (int row = 0; row < rowCount(); ++row) {
+            data += item(row, 0)->text().toUtf8() + '\t' + item(row, 1)->text().toUtf8() + '\t'
+                + item(row, 2)->text().toUtf8() + '\n';
+        }
+        return digest(data);
+    }
+};
+
+static int localWorkload(QApplication &app, const QJsonObject &description)
+{
+    LocalTable table;
+    QTimer timer;
+    timer.setSingleShot(true);
+    timer.setTimerType(Qt::PreciseTimer);
+    int step = 0, previousPaints = 0;
+    qint64 began = 0;
+    bool complete = false;
+    QObject::connect(&timer, &QTimer::timeout, &table, [&] {
+        if (step) {
+            const auto *selected = table.currentItem();
+            if (!table.windowHandle()->isExposed() || !selected || !selected->isSelected()
+                || !table.viewport()->rect().contains(table.visualItemRect(selected).center())
+                || table.paints <= previousPaints) {
+                std::fputs("Local table did not paint the visible selection\n", stderr);
+                app.exit(1);
+                return;
+            }
+            const bool last = step == LocalTable::steps;
+            const QString hash = table.contentsHash();
+            output({ { "schema", 1 }, { "method", description.value("local_workload") },
+                { "event", last ? "local-application-complete" : "local-application-progress" }, { "sequence", step },
+                { "rows", table.rowCount() }, { "content_sha256", hash }, { "selected_row", selected->row() },
+                { "selected_id", selected->data(Qt::DisplayRole).toInt() }, { "viewport_paints", table.paints },
+                { "uid", qint64(getuid()) }, { "pid", qint64(getpid()) },
+                { "backend", QGuiApplication::platformName() }, { "reported_scale", table.devicePixelRatioF() },
+                { "toolkit_version", qVersion() }, { "font", QFontInfo(table.font()).family() },
+                { "font_size_px", table.font().pixelSize() }, { "font_sha256", description.value("font_sha256") },
+                { "begin_monotonic_ns", began }, { "end_monotonic_ns", qint64(now()) } });
+            if (last) {
+                complete = true;
+                app.quit();
+                return;
+            }
+        }
+        began = qint64(now());
+        previousPaints = table.paints;
+        table.sortItems(step % 4 < 2 ? 0 : 2, step % 2 ? Qt::DescendingOrder : Qt::AscendingOrder);
+        table.setCurrentCell((step * 37 + 7) % (LocalTable::rows - 40), 0);
+        table.scrollToItem(table.currentItem(), QAbstractItemView::PositionAtTop);
+        table.viewport()->update();
+        ++step;
+        timer.start(250);
+    });
+    table.show();
+    timer.start(250);
+    QTimer::singleShot(55000, &app, &QCoreApplication::quit);
+    const int status = app.exec();
+    return complete ? status : 1;
+}
+
 class Corpus : public QWidget {
 public:
     explicit Corpus(CorpusState &state)
@@ -253,8 +353,10 @@ int main(int argc, char **argv)
         output(description);
         return 0;
     }
-    if (getuid() == 0 || geteuid() == 0 || argc != 3 || QByteArray(argv[1]) != "--case") return 1;
-    const QString caseId = QString::fromUtf8(argv[2]);
+    if (getuid() == 0 || geteuid() == 0) return 1;
+    const bool local = argc == 2 && QByteArray(argv[1]) == "--local-workload" && description.contains("local_workload");
+    if (!local && (argc != 3 || QByteArray(argv[1]) != "--case")) return 1;
+    const QString caseId = local ? QStringLiteral("qt-wayland") : QString::fromUtf8(argv[2]);
     if (!description["cases"].toArray().contains(caseId)) return 1;
     const int family = caseId == "qt-wayland" ? 0 : caseId == "gtk-wayland" ? 1 : caseId == "browser-wayland" ? 2 : 3;
     CorpusState state { caseId, description, family };
@@ -312,6 +414,7 @@ int main(int argc, char **argv)
     timer.start(100);
     window.setHtml(html(state.family), QUrl("qrc:/vela-corpus/index.html"));
 #else
+    if (local) return localWorkload(app, description);
     Corpus window(state);
     QTimer timer;
     QObject::connect(&timer, &QTimer::timeout, &window,

@@ -1,0 +1,64 @@
+# Optional energy measurements in B5
+
+The v7 resource controller takes one read-only sysfs sample immediately after
+each process and cgroup snapshot, usually about once per second. It runs no
+power-management command and never changes permissions. Private compositor
+tests, including runs in a VM, skip these reads. Their counters cannot
+establish the energy used by the desktop under test.
+
+Each condition has two independent results in `resources.energy`. A missing
+or unreliable reading has status `unsupported` and a reason. Other resource
+metrics remain usable. Earlier v3–v6 archives keep their original coverage.
+
+## Reading the numbers
+
+* **Component energy** comes from each Linux powercap zone's `energy_uj`
+  counter. Divide the sum of forward steps by 1,000,000 to obtain joules.
+  Keep the zone ID and name together. A package and its subzones may cover
+  the same work, so the suite never adds zones or reports them as system power.
+* **System energy** requires one battery with `scope=System` continuously
+  discharging for at least 30 seconds. Peripherals are excluded. The other
+  supplies must remain offline, the backlight readings must remain stable,
+  and the reported charge percentage must never increase. The result records
+  the charge endpoints and backlight values. It cannot predict battery life.
+* With `energy_now` in µWh, the system result is the decrease multiplied by
+  0.0036 J/µWh. The counter must decrease at least twice and never increase.
+  Only when this counter is absent throughout can the controller use positive
+  `power_now` readings in µW. It integrates each pair's mean power over the
+  actual time between samples. Compare like methods only.
+* **Mean watts** equal joules divided by elapsed seconds. The window runs
+  between the first and last read midpoints on `CLOCK_MONOTONIC`. Gaps
+  over three seconds or reads longer than 500 ms make the window unsupported.
+  Each result includes the sample count, elapsed time, largest gap, total
+  read duration and collector thread CPU time. No overhead is subtracted.
+
+## Rollover and limitations
+
+For a range *R* in µJ, a backward step from *a* to *b* counts as one visible
+wrap only if *a* is in the top quarter and *b* in the bottom quarter.
+The step then contributes *R − a + b*. Larger steps than half the range,
+changing ranges, missing samples and stationary counters are unsupported.
+When `max_power_range_uw` is available, a step must also fit that bound,
+and the bound must exclude a full wrap between reads. Without this field
+the calculation assumes at most one rollover per interval. Counter resets
+near the boundary and hidden full wraps can be indistinguishable from normal
+progress. The raw series and observed wrap counts remain available for review.
+
+## Reopening one condition
+
+Each `<target>-resources-<condition>.json` file holds `samples` and
+`energy_samples`. From the repository root, the following command checks
+their timing and recomputes both results using the file alone.
+
+```sh
+PYTHONPATH=benchmarks python3 -c '
+import json, sys
+from vela_bench.archive import read_json
+from vela_bench.energy import metrics
+raw = read_json(sys.argv[1])
+print(json.dumps(metrics(raw["energy_samples"], raw["samples"]), indent=2))
+' /path/to/vela-resources-idle.json
+```
+
+Use the full campaign audit to verify the surrounding workload, file digests,
+accounting boundary and saved summary.

@@ -4,24 +4,22 @@
 
 """Production P4 scaling controller on a private headless Vela, fixture input only."""
 import json
-import hashlib
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 import tempfile
-import shutil
 import time
 import unittest
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests/functional"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from harness import Session,tool
 from vela_bench.conditions import normalized_outputs,desired_profile
-from vela_bench.host import Layout
-from vela_bench.platform_workloads import run_workload,audit_measurements
-
-ROOT = Path(__file__).resolve().parents[2]
+from p4_fixture import run_fixture
+import private_renderer
 
 KEYBOARD='''import json,subprocess,sys,time
 device=subprocess.Popen([sys.argv[1],'-'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)
@@ -39,18 +37,54 @@ finally:
 '''
 
 
+def client_environment(session):
+    env = dict(session.client_env)
+    # These clients are children of the test, so they miss the compositor's
+    # Venus-specific OpenGL driver selection.
+    if 'Venus: OpenGL clients use Zink' in session.log_text():
+        env.setdefault('MESA_LOADER_DRIVER_OVERRIDE', 'zink')
+    return env
+
+
+def corpus_environment(session):
+    env = client_environment(session)
+    env['DISPLAY'] = session.wait_for_log('Xwayland on DISPLAY=', lambda line: line.split('DISPLAY=')[1].split()[0])
+    return env
+
+
+def current_profile(env):
+    initial = normalized_outputs(subprocess.check_output(['wlr-randr', '--json'], env=env, text=True), 'vela')
+    current = next(m for m in initial[0]['modes'] if m['id'] == initial[0]['current_mode_id'])
+    return desired_profile(initial, initial[0]['name'], {k: current[k] for k in ('width', 'height', 'refresh_mhz')})
+
+
+def resource_check():
+    from harness import BUILD
+    from private_resources import run_resources
+    if not os.environ.get('VELA_SELFTEST_SLICE'):
+        raise RuntimeError('Run the resource fixture through the unprivileged selftest supervisor')
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        isolation = {'PIPEWIRE_REMOTE': str(root / 'no-pipewire'),
+                     'DBUS_SYSTEM_BUS_ADDRESS': 'unix:path=' + str(root / 'no-system-bus')}
+        shell = shlex.quote(str(Path(BUILD) / 'shell/vela-shell'))
+        with Session(size='1920x1080@60', env=isolation, startup=shell) as session:
+            env = client_environment(session)
+            renderer = private_renderer.vela(session) if os.environ.get('VELA_P4_EVIDENCE') else None
+            summary = run_resources('vela', current_profile(env), env, Path(tool('vela-pattern')).parent,
+                                    root, [sys.executable, '-c', KEYBOARD, tool('vela-input')], renderer=renderer)
+            print('VELA_RESOURCE_EVIDENCE ' + json.dumps(summary), flush=True)
+
+
 class ScalingController(unittest.TestCase):
     def test_scaling_matrix_real_fractional_buffers_and_offline_pixel_audit(self):
         from types import SimpleNamespace
         with Session(size='1920x1080@60') as session,tempfile.TemporaryDirectory() as temporary:
-            layout=Layout(Path(temporary))
             directory=Path(temporary)
-            env=dict(session.client_env)
-            if os.environ.get('VELA_TEST_CORPUS'):
-                env['DISPLAY']=session.wait_for_log('Xwayland on DISPLAY=',lambda line:line.split('DISPLAY=')[1].split()[0])
-            initial=normalized_outputs(subprocess.check_output(['wlr-randr','--json'],env=env,text=True),'vela')
-            mode=initial[0]['modes'][0]
-            profile=desired_profile(initial,initial[0]['name'],{k:mode[k] for k in ('width','height','refresh_mhz')})
+            requested = os.environ.get('VELA_TEST_CORPUS')
+            mode = 'corpus' if requested == '1' else 'full' if requested else 'pattern'
+            env = corpus_environment(session) if requested else dict(session.client_env)
+            profile = current_profile(env)
             class Host:
                 def spawn(self,command,errors):
                     if command[0].endswith('vela-bench-input'):
@@ -75,57 +109,14 @@ class ScalingController(unittest.TestCase):
                                        begin_monotonic_ns=str(began),end_monotonic_ns=str(end))
                         return SimpleNamespace(stdout=json.dumps(capture),returncode=0)
                     return SimpleNamespace(stdout='',returncode=0)
-            from vela_bench import corpus
-            inventory={case:{'tool':binary,'status':'unsupported','reason':'not-installed'} for case,binary in corpus.CASES.items()}
-            if os.environ.get('VELA_TEST_CORPUS'):
-                for case,binary in corpus.CASES.items():
-                    inventory[case]={'tool':binary,'status':'available','binary_sha256':hashlib.sha256(Path(tool(binary)).read_bytes()).hexdigest(),
-                        'description':json.loads(subprocess.check_output([tool(binary),'--describe'],env=env,text=True))}
-            record={'uid':os.getuid(),'gid':os.getgid(),'corpus_inventory':inventory}
-            if os.environ.get('VELA_TEST_CORPUS')=='1':
-                from vela_bench.calibration import Lines,stop_process
-                from vela_bench.platform_workloads import apply_outputs
-                from vela_bench.archive import atomic_json
-                outcome={'scenarios':{}}
-                with (directory/'corpus-errors').open('wb') as errors:
-                    keyboard=Host().spawn([str(layout.helper.parent/'vela-bench-input')],errors)
-                    try:
-                        keys=Lines(keyboard)
-                        keys.next(time.monotonic()+5)
-                        time.sleep(.5)
-                        corpus.run(Host(),record,directory,'vela',layout,profile,lambda:None,
-                            lambda label:print(label,flush=True),outcome,keyboard,keys,errors)
-                        self.assertEqual(len(corpus.audit(outcome,directory,profile,'vela')),sum(v.get('cases',0) for v in outcome['corpus_availability'].values()))
-                        self.assertTrue(all(outcome['corpus_availability'][case]['status']=='supported' for case in ('qt-wayland','gtk-wayland','qt-xwayland')))
-                    finally:
-                        stop_process(keyboard)
-                        apply_outputs(Host(),record,layout,'vela',profile['outputs'])
-                        atomic_json(directory/'corpus-result.json',outcome)
-                        if os.environ.get('VELA_P4_EVIDENCE'):
-                            shutil.copytree(directory,os.environ['VELA_P4_EVIDENCE'])
-                print('CORPUS PASSED '+json.dumps(outcome['corpus_availability']),flush=True)
-                return
-            outcome=run_workload(Host(),record,directory,'vela',layout,profile,'scaling',lambda:None)
-            self.assertEqual(outcome['status'],'passed',outcome['failures'])
-            self.assertEqual(len(outcome['scenarios']),25+sum(v.get('cases',0) for v in outcome['corpus_availability'].values()))
-            self.assertEqual(audit_measurements(directory,'vela',profile,'scaling'),outcome)
-            actual=normalized_outputs(subprocess.check_output(['wlr-randr','--json'],env=env,text=True),'vela')
-            self.assertEqual(next(o for o in actual if o['enabled'])['scale'],1.)
-            if os.environ.get('VELA_P4_EVIDENCE'):
-                output=Path(os.environ['VELA_P4_EVIDENCE'])
-                if not output.is_absolute():
-                    output=ROOT/output
-                if output.exists():
-                    raise RuntimeError('Development evidence destination already exists')
-                shutil.copytree(directory,output)
-                (output/'development-scope.json').write_text(json.dumps({'scope':'isolated-headless-production-P4-controller',
-                    'physical_acceptance':False,'kernel_uinput_qualified':False,'capture_and_pixel_audit':True,
-                    'profile':profile},indent=2)+'\n')
-                import html
-                text='<html><meta charset="utf-8"><title>P4 development evidence</title><h1>P4 isolated scaling evidence</h1><p>Headless Vela; fixture input. This is not physical TTY qualification.</p><table><tr><th>Case</th><th>Different pattern pixels / corpus span error (px)</th><th>Offscreen pixels</th><th>Original PNG</th></tr>'
-                for name,row in outcome['scenarios'].items():
-                    text+=f"<tr><td>{html.escape(name)}</td><td>{row['metrics'].get('different_pixels',row['metrics'].get('span_error_pixels'))}</td><td>{row['metrics']['offscreen_pixels']}</td><td><a href='{html.escape(row['image_file'])}'>capture</a></td></tr>"
-                (output/'report.html').write_text(text+'</table></html>')
+            renderer = private_renderer.vela(session) if os.environ.get('VELA_P4_EVIDENCE') else None
+            summary = run_fixture(Host(), 'vela', profile, mode, Path(tool('vela-pattern')).parent, env, directory,
+                                  renderer=renderer)
+            print('VELA_SCALING_EVIDENCE ' + json.dumps(summary), flush=True)
+
 
 if __name__=='__main__':
-    unittest.main()
+    if sys.argv[1:] == ['--resources']:
+        resource_check()
+    else:
+        unittest.main()

@@ -17,6 +17,7 @@ sys.path[:0]=[str(ROOT/'benchmarks'),str(ROOT/'tests/functional')]
 
 
 def run_condition(env,target,profile,directory,pattern,keyboard):
+    from vela_bench import energy
     from vela_bench.host import Layout
     from vela_bench.platform_workloads import resource_condition,resource_metrics
     from vela_bench.archive import read_json
@@ -43,12 +44,16 @@ def run_condition(env,target,profile,directory,pattern,keyboard):
         assert uid==1001
         counter+=1
         return sample(time.monotonic_ns(),100000+counter*1000)
-    with patch('vela_bench.resources.snapshot',side_effect=snapshot),patch('vela_bench.resources.transport_identity',return_value=None):
+    energy_sample = energy.sample
+    with patch('vela_bench.resources.snapshot',side_effect=snapshot), \
+            patch('vela_bench.resources.transport_identity',return_value=None), \
+            patch.object(energy, 'sample', side_effect=lambda **_: energy_sample(private=True)):
         result=resource_condition(Host(),{'uid':1001,'gid':1001},directory,target,Layout(directory),
                                   'window-interaction',lambda:None,None,profile)
     source=read_json(directory/f'{target}-resources-window-interaction.json')
     raw=(directory/f'{target}-resources-window-interaction.work.jsonl').read_text()
-    assert resource_metrics(source['samples'],1001,'window-interaction',raw,target=target,profile=profile)==result
+    assert resource_metrics(source['samples'],1001,'window-interaction',raw,target=target,profile=profile,
+                            energy_samples=source['energy_samples'])==result
     assert source['interaction_input_cleanup']=='passed'
     assert all(p.poll() is not None for p in processes)
     assert result['workload']['verified_actions']==24

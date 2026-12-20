@@ -84,14 +84,14 @@ def kwin(env, runtime):
     """Query the existing compositor on the explicitly isolated dbus-run-session bus."""
     runtime = Path(runtime)
     address = env.get('DBUS_SESSION_BUS_ADDRESS', '')
-    display = env.get('WAYLAND_DISPLAY')
+    socket = runtime / env.get('WAYLAND_DISPLAY', '')
     # dbus-run-session normally allocates a local /tmp/dbus-* endpoint.
     # Never fall back to the login bus, a list of addresses or autolaunch.
     endpoint = re.fullmatch(r'unix:(?:path|abstract)=([^,;]+)(?:,guid=[a-fA-F0-9]{32})?', address)
     if (runtime.name != 'runtime' or not runtime.is_absolute() or env.get('XDG_RUNTIME_DIR') != str(runtime)
-            or display not in KWIN_SOCKETS or 'WAYLAND_SOCKET' in env or not endpoint
+            or socket.parent != runtime or socket.name not in KWIN_SOCKETS or 'WAYLAND_SOCKET' in env or not endpoint
             or not (re.fullmatch(r'/(?:var/)?tmp/dbus-[A-Za-z0-9_-]+', endpoint[1])
-                    or endpoint[1] == str(runtime / 'bus')) or not (runtime / display).is_socket()):
+                    or endpoint[1] == str(runtime / 'bus')) or not socket.is_socket()):
         return _unsupported('plasma', 'private-session-unverified')
     command = ['/usr/bin/busctl', '--address=' + address, '--auto-start=no', '--json=short', '--timeout=3s',
                'call', 'org.kde.KWin', '/KWin', 'org.kde.KWin', 'supportInformation']

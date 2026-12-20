@@ -16,7 +16,7 @@ from vela_bench.campaign import execution_selection
 from vela_bench.pixels import png_rgb, pattern_metrics
 from vela_bench.platform_workloads import SPEC, VERSION, RESOURCE_CONDITIONS, scaling_metrics, audit_measurements
 from vela_bench.resources import metrics, snapshot, process_stat
-from vela_bench import resources
+from vela_bench import resources, energy
 
 
 def png(width,height,pixels,channels=3,filter_mode=0):
@@ -199,6 +199,7 @@ class ResourceCampaign(unittest.TestCase):
         import test_measurements
         test_measurements.MeasurementCampaign.setUp(self)
         self.input_check=patch('vela_bench.campaign.require_uinput').start()
+        self.qt_check=patch('vela_bench.platform_workloads.require_local_application').start()
         self.setup['files'][str(self.layout.probe)]='fixture-probe-hash'
         for name in ('vela-pattern','vela-bench-input'):
             self.setup['files'][str(self.layout.helper.parent/name)]='fixture-instrument-hash'
@@ -218,6 +219,9 @@ class ResourceCampaign(unittest.TestCase):
         state=read_json(source/'state.json')
         state['campaign_block']=request
         atomic_json(source/'state.json',state)
+        services={'scope':resources.SERVICE_SCOPE,'attributed':False,'units':{'dbus.service':1},
+                  'begin_monotonic_ns':0,'end_monotonic_ns':0}
+        atomic_json(source/f'{target}-resources-system.json',services)
         scenarios={}
         for index,label in enumerate(RESOURCE_CONDITIONS):
             offset=index*50_000_000_000
@@ -238,14 +242,25 @@ class ResourceCampaign(unittest.TestCase):
             if label=='window-interaction':
                 from test_interactions import transcript
                 raw=json.dumps(transcript(target,state['conditions_snapshot']['profile'],12_000_000_000+offset))
-            atomic_json(source/f'{target}-resources-{label}.json',{'uid':1001,'samples':rows,
+            if label=='local-application':
+                from test_p4_resources import application,workload_sample
+                raw=''.join(json.dumps(event)+'\n' for event in application(12_000_000_000+offset))
+                for row in rows[1:13]:
+                    workload_sample(row)
+            energy_samples = []
+            for row in rows:
+                with patch('time.monotonic_ns', return_value=row['end_monotonic_ns']):
+                    energy_samples.append(energy.sample(private=True))
+            atomic_json(source/f'{target}-resources-{label}.json',{'uid':1001,'samples':rows,'energy_samples':energy_samples,
                 **({'interaction_input_cleanup':'passed'} if label=='window-interaction' else {})})
             if raw:
                 (source/f'{target}-resources-{label}.work.jsonl').write_text(raw)
-            scenarios[label]={'resources':resource_metrics(rows,1001,label,raw,target=target,profile=state['conditions_snapshot']['profile'])}
+            scenarios[label]={'resources':resource_metrics(rows,1001,label,raw,target=target,
+                profile=state['conditions_snapshot']['profile'],energy_samples=energy_samples)}
         atomic_json(source/f'{target}-session.json',{'session':{'User':'1001'}})
         atomic_json(source/f'{target}-measurements.json',{'schema':1,'method':VERSION,'phase':'overhead','spec':SPEC,
             'settling_begin_monotonic_ns':0,'settling_end_monotonic_ns':10_000_000_000,
+            'shared_system_services':services,
             'status':'passed','scenarios':scenarios,'failures':[],'family_complete':False})
         atomic_json(source/'block-workload.json',dict(request,status='passed'))
         return 0
@@ -262,6 +277,8 @@ class ResourceCampaign(unittest.TestCase):
         self.assertEqual(read_export(output),data)
         self.assertFalse(data['full_suite_complete'])
         self.assertIn('window-interaction',data['blocks'][0]['audit']['measurements']['scenarios'])
+        self.assertIn('local-application',data['blocks'][0]['audit']['measurements']['scenarios'])
+        self.qt_check.assert_called_once()
         first=next(output.glob('overhead-*/vela-resources-idle.json'))
         first.write_text('{}')
         with self.assertRaises(BenchError):
@@ -278,7 +295,7 @@ class ResourceCampaign(unittest.TestCase):
         target=block['target']
         path=source/f'{target}-resources-active-animation.json'
         original=read_json(path)
-        for case in ('uid','overlap','reset','transport'):
+        for case in ('uid','overlap','reset','transport','energy-missing','energy-short','energy-outside'):
             broken=copy.deepcopy(original)
             if case=='uid':
                 broken['uid']=1002
@@ -289,10 +306,83 @@ class ResourceCampaign(unittest.TestCase):
             if case=='transport':
                 broken['controller_transport']={'pid':22,'start_ticks':42,'initial_cpu_ticks':0,
                 'parent_pid':99,'cgroup':'0::/system.slice/vela-benchmark-pilot.service','command':['/usr/bin/systemd-run']}
+            if case=='energy-missing':
+                del broken['energy_samples']
+            if case=='energy-short':
+                broken['energy_samples'].pop()
+            if case=='energy-outside':
+                broken['energy_samples'][0]['begin_monotonic_ns']=0
             atomic_json(path,broken)
             with self.subTest(case=case),self.assertRaises(BenchError):
                 audit_measurements(source,target,block['profile'],'overhead')
         atomic_json(path,original)
+
+    def test_private_slice_reopens_with_another_uid_and_cannot_pass_production_audit(self):
+        import test_measurements
+        import private_resources
+        from test_p4_resources import SLICE, UNIT
+        from vela_bench.archive import read_json
+        from vela_bench.campaign import latest
+        from vela_bench.platform_workloads import resource_metrics
+        self.assertEqual(test_measurements.MeasurementCampaign.run_campaign(self,phases=['overhead']),0)
+        block=latest(self.layout)['blocks'][0]
+        source=self.layout.base/'pilots'/block['pilot_run_id']
+        target=block['target']
+        path=source/f'{target}-measurements.json'
+        saved=read_json(path)
+        saved.update(private_slice=SLICE, physical_acceptance=False)
+        group=resources.accounting_cgroup(1001, SLICE)
+        controller={'controller_pid': 499, 'controller_no_new_privileges': True}
+        desktop={name: {'pid': i+500, 'start_ticks': 10+i, 'cgroup': group+'/controller.scope',
+                        'no_new_privileges': True}
+                 for i,name in enumerate(resources.PRIVATE_DESKTOP[target])}
+        for label in RESOURCE_CONDITIONS:
+            samples=source/f'{target}-resources-{label}.json'
+            evidence=read_json(samples)
+            for index,row in enumerate(evidence['samples']):
+                row['private_slice']=SLICE
+                workload=label!='idle' and 1<=index<13
+                row['processes'][0].update(cgroup=group+'/'+(UNIT if workload else 'controller.scope'),
+                    classification='benchmark-workload' if workload else 'session')
+                row['processes'].extend(dict(identity, name=name[:15], executable=name, pss_kib=100,
+                    cpu_ticks=100, classification='session') for name,identity in desktop.items())
+                row['processes'].append(dict(pid=499, start_ticks=9, cgroup=group+'/controller.scope',
+                    no_new_privileges=True, name='python3', executable='python3', pss_kib=100,
+                    cpu_ticks=100, classification='session'))
+            atomic_json(samples,evidence)
+            work='' if label=='idle' else (source/f'{target}-resources-{label}.work.jsonl').read_text()
+            saved['scenarios'][label]['resources']=resource_metrics(evidence['samples'],1001,label,work,
+                    target=target,profile=block['profile'],private_slice=SLICE,energy_samples=evidence['energy_samples'])
+        atomic_json(path,saved)
+        atomic_json(source/f'{target}-session.json',{'session':{'User':'1001'},**controller,
+                    'private_slice':SLICE,'desktop_processes':desktop,'physical_acceptance':False})
+        scope={'scope':'private-user-slice-including-controller','target':target,'uid':1001,**controller,
+               'phase':'overhead','profile':block['profile'],'private_slice':SLICE,'physical_acceptance':False,
+               'performance_comparison_available':False,'reserved_uid_isolation':False,'kernel_uinput_qualified':False,
+               'input':'fixture','capture_enabled':False,'real_user_manager':True,'status':'passed',
+               'conditions':list(RESOURCE_CONDITIONS),'desktop_processes':desktop,'offline_resource_audit':True}
+        atomic_json(source/'development-scope.json',scope)
+        with patch('os.getuid', return_value=2002):
+            self.assertEqual(private_resources.audit(source),saved)
+        with self.assertRaisesRegex(BenchError,'separate slice audit'):
+            audit_measurements(source,target,block['profile'],'overhead')
+        source_path = source/f'{target}-resources-idle.json'
+        evidence = read_json(source_path)
+        for index in (1, -1):
+            process = evidence['samples'][7]['processes'][index]
+            process['no_new_privileges'] = False
+            atomic_json(source_path,evidence)
+            with self.subTest(index=index), self.assertRaisesRegex(BenchError, 'NoNewPrivileges'):
+                private_resources.audit(source)
+            process['no_new_privileges'] = True
+        evidence['samples'][7]['processes'][1]['start_ticks'] += 1
+        atomic_json(source_path,evidence)
+        with self.assertRaisesRegex(BenchError,'Private desktop identity'):
+            private_resources.audit(source)
+        scope['physical_acceptance']=True
+        atomic_json(source/'development-scope.json',scope)
+        with self.assertRaisesRegex(BenchError,'Invalid private resource scope'):
+            private_resources.audit(source)
 
     def test_missing_native_instruments_fail_before_starting_any_worker(self):
         import test_measurements
@@ -317,6 +407,13 @@ class ResourceCampaign(unittest.TestCase):
         import test_measurements
         self.input_check.side_effect=BenchError('Missing kernel uinput device')
         with self.assertRaisesRegex(BenchError,'Missing kernel uinput'):
+            test_measurements.MeasurementCampaign.run_campaign(self,phases=['overhead'])
+        self.assertEqual(self.options,[])
+
+    def test_missing_local_app_is_refused_before_starting_resource_workers(self):
+        import test_measurements
+        self.qt_check.side_effect=BenchError('Missing fixed Qt workload')
+        with self.assertRaisesRegex(BenchError,'Missing fixed Qt'):
             test_measurements.MeasurementCampaign.run_campaign(self,phases=['overhead'])
         self.assertEqual(self.options,[])
 
@@ -348,7 +445,7 @@ class ResourceCampaign(unittest.TestCase):
         import test_measurements
         from vela_bench.campaign import latest,audit_block,export_campaign
         from vela_bench.archive import read_json
-        from vela_bench.platform_workloads import SPEC_V3
+        from vela_bench.platform_workloads import SPEC_V3,SPEC_V4,SPEC_V5,SPEC_V6
         test_measurements.MeasurementCampaign.run_campaign(self,phases=['overhead'])
         data=latest(self.layout)
         block=data['blocks'][0]
@@ -356,10 +453,19 @@ class ResourceCampaign(unittest.TestCase):
         source=self.layout.base/'pilots'/block['pilot_run_id']
         path=source/f'{target}-measurements.json'
         saved=read_json(path)
-        del saved['scenarios']['window-interaction']
+        del saved['scenarios']['local-application']
+        del saved['shared_system_services']
+        for scenario in saved['scenarios'].values():
+            scenario['resources']['energy']='unsupported'
         atomic_json(path,saved)
         with self.assertRaisesRegex(BenchError,'Incomplete resource matrix'):
             audit_measurements(source,target,block['profile'],'overhead')
+        for spec in (SPEC_V4,SPEC_V5,SPEC_V6):
+            saved.update(method=spec['version'],spec=spec)
+            atomic_json(path,saved)
+            with self.subTest(version=spec['version']):
+                self.assertEqual(audit_measurements(source,target,block['profile'],'overhead'),saved)
+        del saved['scenarios']['window-interaction']
         saved['method']=SPEC_V3['version']
         saved['spec']=SPEC_V3
         atomic_json(path,saved)

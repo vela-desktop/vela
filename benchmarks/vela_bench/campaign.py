@@ -520,11 +520,13 @@ def require_selection_instruments(host, layout, setup, current, selection):
         if str(layout.probe) not in setup['files']:
             raise BenchError('Resource animation requires installed vela-bench-probe before takeover')
         trusted(layout.probe)
-        for name in ('vela-pattern','vela-bench-input'):
+        for name in ('vela-pattern', 'vela-bench-input', 'vela-bench-desktop'):
             path=layout.helper.parent/name
             if str(path) not in setup['files']:
                 raise BenchError(f'Resource interactions require installed {name} before takeover; run setup --tools-dir BUILD/tools')
             trusted(path)
+        from .platform_workloads import require_local_application
+        require_local_application(host, layout, setup)
         require_uinput()
     if selection["case"] == "measure" and "slow-apps" in selection["execution"]["phases"]:
         producer = layout.helper.parent / "vela-slowgpu"
