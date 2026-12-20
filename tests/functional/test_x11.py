@@ -8,6 +8,7 @@ window is tools/vela-x11, which draws only on Expose; Xwayland starts with
 it, so its window is created while the X window manager is being set up."""
 
 import os
+import re
 import select
 import signal
 import subprocess
@@ -28,6 +29,8 @@ class X11(unittest.TestCase):
             # Half-second frames make the final animation step large rather
             # than a subpixel correction, as on an overloaded remote host.
             self.vela = Session(size="1920x1080@2", env={"VELA_DEBUG_ANIMATION": "1"})
+        elif self._testMethodName.endswith("_during_desktop_slide"):
+            self.vela = Session(env={"VELA_DEBUG_ANIMATION": "1"})
         else:
             self.vela = Session()
         self.vela.start()
@@ -599,6 +602,49 @@ class X11(unittest.TestCase):
 
                 self.vela.command(f"window {view_id} close")
                 self.vela.wait_for(lambda s: not s.has(view_id), what="closed")
+
+    def start_desktop_slide(self):
+        path = self.vela.config_path()
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w", encoding="utf-8") as config:
+            config.write("animation-duration=300\n")
+        self.vela.command("reload-config")
+        self.vela.command("workspace new switch")
+        self.vela.wait_for(lambda s: s["workspace"] == 1, what="the next desktop")
+
+    def finish_desktop_slide(self):
+        retired = re.compile(r"animation: desktop #\d+ retired")
+        self.assertNotRegex(self.vela.log_text(), retired)
+        self.vela.wait_for(lambda _: retired.search(self.vela.log_text()), read_state=False,
+                           what="the outgoing desktop retired")
+
+    def test_late_fullscreen_during_desktop_slide(self):
+        clicks = os.path.join(self.vela.directory, "outgoing-clicks")
+        window, xid = self.open_x11_xid("slide", "--clicks", clicks, 600, 400)
+        self.start_desktop_slide()
+        self.x11_control("--fullscreen", xid, "on")
+        self.vela.wait_for(lambda s: s.window(window)["fullscreen"], what="the late fullscreen request")
+        self.vela.input("move", 960, 540, "click")
+        self.finish_desktop_slide()
+        self.assertEqual(os.path.getsize(clicks), 0)
+        self.assertEqual(self.vela.state()["workspace"], 1)
+
+    def test_remap_during_desktop_slide(self):
+        window, xid = self.open_x11_xid("slide", 600, 400)
+        self.start_desktop_slide()
+        self.x11_control("--map", xid, "off")
+        self.vela.wait_for(lambda s: not s.has(window), what="withdrawn during the slide")
+        self.finish_desktop_slide()
+        self.x11_control("--map", xid, "on")
+        window = self.vela.wait_for(lambda s: s.windows, what="the remapped X11 window").windows[0]["id"]
+        x, y, _, _ = self.vela.wait_still(window)
+        other = self.vela.open_window(100, 100)
+        self.vela.wait_for(lambda s: s["focused"] == other, what="focus on the smaller window")
+        point = x + 90, y + 110
+        self.vela.wait_for(lambda _: self.vela.pixels().at(*point) == ORANGE, read_state=False,
+                           what="the remapped window visible outside the smaller one")
+        self.vela.input("move", *point, "click")
+        self.vela.wait_for(lambda s: s["focused"] == window, what="a click reaches the remapped window")
 
     def test_remapped_window_is_not_iconic(self):
         # wlroots keeps the minimized flag across an unmap: a window

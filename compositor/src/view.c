@@ -295,6 +295,12 @@ pid_t vela_view_pid(const struct vela_view *view)
 struct wlr_box vela_view_frame_box(struct vela_view *view)
 {
     struct wlr_box geometry = vela_view_geometry(view);
+    // The logical layout owns the fullscreen frame. The X11 surface
+    // itself can be a fraction of a unit wider or taller.
+    if (view->fullscreen && view->x11 && view->tree->output_box.width > 0) {
+        geometry.width = view->tree->output_box.width;
+        geometry.height = view->tree->output_box.height;
+    }
     return (struct wlr_box) {
         (int)lround(view->tree->node.x) + geometry.x,
         (int)lround(view->tree->node.y) + geometry.y,
@@ -458,6 +464,11 @@ struct wlr_box vela_view_restore_box(struct vela_view *view)
 
 static struct vela_placement fixed_placement(struct vela_view *view, struct vela_output *output)
 {
+    // The adjacent Wayland window could otherwise cover the last
+    // native column of a fractional-scale fullscreen game.
+    if (view->fullscreen && view->xdg) {
+        vela_tree_set_output_box(view->tree, vela_output_box(output));
+    }
     if (view->fullscreen && view->x11) {
         // X11 takes the output's exact pixel size (vela_view_sync_x11).
         // No need to spill past an open edge to fit an integer Wayland size.
@@ -1006,9 +1017,8 @@ static void apply_maximized(struct vela_view *view)
 }
 
 // Back to the free frame it had before being maximized or fullscreen.
-static void restore(struct vela_view *view)
+static void restore(struct vela_view *view, struct wlr_box back)
 {
-    struct wlr_box back = vela_view_restore_box(view);
     if (view->mapped && back.width > 0) {
         struct wlr_box geometry = vela_view_geometry(view);
         vela_node_set_position(&view->tree->node, back.x - geometry.x, back.y - geometry.y);
@@ -1060,15 +1070,18 @@ void vela_view_set_maximized(struct vela_view *view, bool on, bool animate)
         return;
     }
 
+    // Resolve the output while the requested fixed size still applies.
+    // An older buffer may span a neighboring output during rollback.
+    struct wlr_box back = vela_view_restore_box(view);
     if (animate) {
-        vela_view_morph(view, vela_view_restore_box(view), true);
+        vela_view_morph(view, back, true);
     }
     view->maximized = false;
     vela_view_send_maximized(view, false);
     if (view->handle) {
         wlr_foreign_toplevel_handle_v1_set_maximized(view->handle, false);
     }
-    restore(view);
+    restore(view, back);
     vela_view_refresh_decoration(view);
 }
 
@@ -1104,7 +1117,11 @@ void vela_view_set_fullscreen(struct vela_view *view, bool on)
         // Above taskbar and panels. Position the scene before configuring
         // the X11 window so it gets the final fullscreen origin (not the
         // old centered windowed origin) in the same ConfigureWindow request.
-        vela_node_reparent(&view->tree->node, view->server->layers.fullscreen);
+        // Keep an outgoing window in the input-transparent layer until
+        // the desktop switch has finished, even on a late client request.
+        if (view->tree->node.parent != view->server->layers.windows_out) {
+            vela_node_reparent(&view->tree->node, view->server->layers.fullscreen);
+        }
         vela_view_keep_below(view); // Wine's backdrop must not cover the game
         if (output) {
             struct vela_placement place = fixed_placement(view, output);
@@ -1121,19 +1138,23 @@ void vela_view_set_fullscreen(struct vela_view *view, bool on)
         return;
     }
 
+    struct wlr_box back = vela_view_restore_box(view);
     view->fullscreen = false;
+    vela_tree_set_output_box(view->tree, (struct wlr_box) { 0 });
     send_fullscreen(view, false);
     if (view->handle) {
         wlr_foreign_toplevel_handle_v1_set_fullscreen(view->handle, false);
     }
-    vela_node_reparent(&view->tree->node, view->server->layers.windows);
+    if (view->tree->node.parent != view->server->layers.windows_out) {
+        vela_node_reparent(&view->tree->node, view->server->layers.windows);
+    }
     vela_view_keep_below(view);
     if (view->maximized) {
         apply_maximized(view);
     } else if (!vela_snap_is_none(view->snap)) {
-        vela_view_apply_snap(view, vela_view_output(view));
+        vela_view_apply_snap(view, output);
     } else {
-        restore(view);
+        restore(view, back);
     }
     vela_view_refresh_decoration(view);
     if (view->mapped) {

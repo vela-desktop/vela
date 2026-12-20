@@ -140,9 +140,12 @@ static struct vela_snapshot *snapshot_create(struct vela_tree *parent, struct ve
         vela_node_coords(&source->parent->node, &lx, &ly);
     }
     collect(snapshot, source, lx, ly, false);
-    // The window's corners and shadow follow it in the animation.
+    // Keep the window's output restriction while its corners and shadow
+    // follow it in the animation.
     if (source->type == VELA_NODE_TREE) {
-        snapshot->shape = ((struct vela_tree *)source)->shape;
+        const struct vela_tree *tree = (const struct vela_tree *)source;
+        snapshot->shape = tree->shape;
+        snapshot->tree->output_box = tree->output_box;
     }
     if (source->parent == parent) {
         vela_node_place_above(&snapshot->tree->node, source);

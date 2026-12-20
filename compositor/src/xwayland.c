@@ -640,11 +640,16 @@ void vela_view_sync_x11(struct vela_view *view)
     to_root(o, view->tree->node.x, view->tree->node.y, &x, &y);
     struct wlr_box wanted = { .x = (int)lround(x), .y = (int)lround(y) };
     if (view->fullscreen && o) {
-        // Keep the native RandR size even when no integer logical size
-        // scales to it (e.g. 2560 pixels at 150%).
+        // At 150%, 2560 native pixels extend 2/3 of a logical unit past
+        // the layout edge at 1706. Keep the native RandR size but confine
+        // drawing and hits to the same output as the logical frame.
+        vela_tree_set_output_box(view->tree, (struct wlr_box) { o->x, o->y, o->width, o->height });
         wanted.width = o->pixel_width;
         wanted.height = o->pixel_height;
     } else {
+        if (view->tree->output_box.width > 0) {
+            vela_tree_set_output_box(view->tree, (struct wlr_box) { 0 });
+        }
         wanted.width = view->x11_width > 0.0 ? (int)lround(view->x11_width * d) : x11->width;
         wanted.height = view->x11_height > 0.0 ? (int)lround(view->x11_height * d) : x11->height;
     }

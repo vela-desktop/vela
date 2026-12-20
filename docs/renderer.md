@@ -285,9 +285,14 @@ scaling themselves".
   For fullscreen X11 windows, 0.3 uses the frame origin to select the output
   while the client is still resizing. It sends the exact RandR dimensions
   directly. Rounding through logical units could turn 2560 pixels at 150%
-  into 2561 and shift the game left by one pixel. The
-  [native X11 tests](../tests/functional/test_x11_native.py) check both
-  this case and a narrow display between two larger ones.
+  into 2561 and shift the game left by one pixel. The next monitor can
+  start at logical x = 1706. Vela selects the fullscreen output before
+  converting surfaces to pixels. This preserves the last native column
+  and prevents the adjacent game from drawing over it. Stacking and
+  pointer input follow the same output boundary. The
+  [native X11 tests](../tests/functional/test_x11_native.py) check RandR
+  geometry. The [fullscreen tests](../tests/functional/test_fullscreen_stack.py)
+  also check pixels and clicks on both axes.
 - **Xft.dpi** = 96 × the largest scale, appended on a line of its own to the
   root's resources (`RESOURCE_MANAGER`) when the window manager starts, before
   Xwayland accepts other clients, and when that scale changes. A client that
@@ -1447,8 +1452,13 @@ On 0.3 a window leaving the current desktop gives up its pointer constraint
 and any Move or Size operation. Switching desktops dismisses Alt+Tab and
 cancels snapshots of hidden windows so a restore animation cannot make a
 window reappear on the wrong desktop. Pinning a window during the slide
-moves it back to the interactive layer immediately. The
-[window tests](../tests/functional/test_windows.py) check both pixels and focus.
+moves it back to the interactive layer immediately. A window withdrawn
+during that slide can reuse its tree on a later map, so Vela detaches it
+from the outgoing layer when it leaves the animation. An implicit grab
+can still deliver a release to a hidden client. A delayed request from
+that client cannot move the hidden window or lock the pointer. The
+[window tests](../tests/functional/test_windows.py) and
+[X11 tests](../tests/functional/test_x11.py) check pixels and focus.
 
 Notifications (the "…" menu of the popup and of the notification center): "Turn
 off all notifications for <app>", "Go to notification settings".

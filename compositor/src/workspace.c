@@ -299,6 +299,14 @@ void vela_workspaces_forget(struct vela_server *server, struct vela_view *view)
         }
     }
     ws->outgoing_count = kept;
+    // An unmapped window can reuse its tree on a later map. Once it
+    // leaves outgoing, finish_switch() can no longer bring it back.
+    if (view->tree->node.parent == server->layers.windows_out) {
+        if (!view->mapped) {
+            vela_node_set_enabled(&view->tree->node, false);
+        }
+        vela_node_reparent(&view->tree->node, server->layers.windows);
+    }
 }
 
 static bool is_outgoing(const struct vela_workspaces *ws, const struct vela_view *view)
@@ -571,7 +579,6 @@ static void show_here(struct vela_view *view)
     struct vela_server *server = view->server;
     if (view->tree->node.parent == server->layers.windows_out) {
         vela_workspaces_forget(server, view);
-        vela_node_reparent(&view->tree->node, server->layers.windows);
     }
     if (view->mapped && !view->minimized) {
         vela_node_set_enabled(&view->tree->node, true);

@@ -140,7 +140,9 @@ static void copy_frame(struct wlr_ext_image_capture_source_v1 *source, struct wl
 // (for shared-memory captures).
 static bool update_constraints(struct vela_window_capture *capture)
 {
-    struct wlr_box box = vela_view_frame_box(capture->view);
+    // Window capture draws the whole surface at scale 1, including any
+    // fractional-scale X11 edge beyond the output's logical frame.
+    struct wlr_box box = vela_view_geometry(capture->view);
     if (box.width <= 0 || box.height <= 0) {
         return false;
     }
