@@ -92,6 +92,7 @@ struct vela_vulkan {
 
     PFN_vkGetMemoryFdPropertiesKHR get_memory_fd_properties;
     PFN_vkGetSemaphoreFdKHR get_semaphore_fd;
+    PFN_vkGetFenceFdKHR get_fence_fd; // optional on Venus, for release sync_files only
     PFN_vkImportSemaphoreFdKHR import_semaphore_fd;
 
     // GPU timestamps (§4.3: what a frame costs): ns per tick; 0 if the queue
@@ -319,12 +320,21 @@ struct retired_image {
     VkDeviceMemory memory;
 };
 
-// A semaphore used by a submission: free again when the timeline reaches
-// `point`. release: exportable as a sync_file (end of work).
+enum semaphore_retirement {
+    RECYCLE_WAIT,
+    RECYCLE_RELEASE,
+    DISCARD_RELEASE, // failed sync_file export, still signaled
+};
+
 struct used_semaphore {
     uint64_t point;
     VkSemaphore semaphore;
-    bool release;
+    enum semaphore_retirement action;
+};
+
+struct release_fence {
+    VkFence handle;
+    int pending_fd; // private duplicate of the last exported sync_file, or zero when idle
 };
 
 struct staging_chunk {
@@ -374,6 +384,10 @@ struct vela_renderer {
     uint64_t last_point;
     uint64_t completed;
     uint64_t readback_point; // later draws must follow submitted readback reads, even after cancellation
+
+    // Bound the number of descriptors held even if a queue stops making progress.
+    struct release_fence release_fences[8];
+    bool release_fences_disabled;
 
     VkSemaphore *free_waits;
     int free_wait_count, free_wait_capacity;

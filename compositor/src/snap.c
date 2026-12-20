@@ -7,6 +7,7 @@
 #include "buffer.h"
 #include "decoration.h"
 #include "focus.h"
+#include "geometry.h"
 #include "output.h"
 #include "scene/scene.h"
 #include "shell.h"
@@ -29,10 +30,11 @@
 struct vela_area vela_snap_area(const struct vela_output *output, struct vela_snap snap)
 {
     const struct wlr_box area = vela_output_physical_usable(output);
-    int x0 = area.x + (int)lround(area.width * snap.x0 / 12.0);
-    int y0 = area.y + (int)lround(area.height * snap.y0 / 12.0);
-    int x1 = area.x + (int)lround(area.width * snap.x1 / 12.0);
-    int y1 = area.y + (int)lround(area.height * snap.y1 / 12.0);
+    const double scale = output->wlr->scale;
+    int x0 = area.x + vela_snap_edge(area.width, snap.x0, scale);
+    int y0 = area.y + vela_snap_edge(area.height, snap.y0, scale);
+    int x1 = area.x + vela_snap_edge(area.width, snap.x1, scale);
+    int y1 = area.y + vela_snap_edge(area.height, snap.y1, scale);
     return vela_output_from_physical(output, (struct wlr_box) { x0, y0, x1 - x0, y1 - y0 });
 }
 
@@ -74,17 +76,13 @@ void vela_view_set_snap(struct vela_view *view, struct vela_snap side, struct ve
         if (vela_snap_is_none(view->snap)) {
             return;
         }
-        struct wlr_box back = vela_view_restore_box(view);
+        struct wlr_fbox back = vela_view_restore_box(view);
         if (animate && back.width > 0) {
-            vela_view_morph(view, back, true);
+            vela_view_morph(view, vela_round_frame(back), true);
         }
         view->snap = vela_snap_none;
         vela_view_send_tiled(view, WLR_EDGE_NONE);
-        vela_view_configure_size(view, back.width, back.height);
-        if (back.width > 0) {
-            struct wlr_box geometry = vela_view_geometry(view);
-            vela_node_set_position(&view->tree->node, back.x - geometry.x, back.y - geometry.y);
-        }
+        vela_view_restore_frame(view, back);
         return;
     }
     if (!vela_snap_valid(side)) {
@@ -96,11 +94,7 @@ void vela_view_set_snap(struct vela_view *view, struct vela_snap side, struct ve
         vela_view_morph(
             view, (struct wlr_box) { (int)lround(place.x), (int)lround(place.y), place.width, place.height }, false);
     }
-    // The size to restore is the "free" one, not that of another snap or of
-    // the maximized window.
-    if (vela_snap_is_none(view->snap) && !view->maximized) {
-        vela_view_save_restore(view);
-    }
+    vela_view_save_restore(view);
     if (view->maximized) {
         view->maximized = false;
         vela_view_send_maximized(view, false);

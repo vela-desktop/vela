@@ -137,6 +137,14 @@ exactly on the edges of the area: start from physical pixels and go back to
 logical, not the other way around. A half-screen snap on a 2560 px monitor at
 125% is 1280 physical pixels per side, not "1024 logical and then we'll see".
 
+Snapped halves and quarters share a single divider per axis of the usable
+area. If the rounded midpoint cannot fit both buffers exactly, Vela gives
+the first half one more pixel when that makes **both** sizes exact. At
+175% on a 1920 px output, 549 and 548 logical units produce 961 and 959
+pixels. This keeps both outer columns visible and the two windows adjacent.
+If neither split fits, the original midpoint and the edge policy above
+still apply.
+
 ### 3.6 Multiple outputs with different scales
 
 - Each output has its own scale; a window straddling two outputs gets as its
@@ -173,6 +181,23 @@ display keeps the drag attached to the same point. The hotplug tests in
 [`test_outputs.py`](../tests/functional/test_outputs.py) check actual frame
 coordinates because a window outside the layout can still report the
 output under the pointer.
+
+A restore or resize can change the scene before the Wayland client
+has drawn the requested size. Until the client commits that configure
+or a later one, Vela uses the requested size to choose the output, save
+the next restore frame and pick a resize corner. Reading the old tile's
+size could put the window center on a neighboring display. After the
+commit, the client's actual size takes precedence. If the client adds
+its shadow margins back, Vela moves the surface origin to keep the
+visible frame in place, including during a drag.
+
+The saved frame keeps fractional positions and native X11 dimensions.
+For example, at 125% both 402 and 403 physical pixels round to 322
+logical units. A restore or cancelled resize must keep the original
+pixel count. When the usable area shrinks, Vela fits the precise frame
+before rounding. The [window tests](../tests/functional/test_windows.py)
+pause a client between shortcuts and the
+[X11 tests](../tests/functional/test_x11_native.py) check native pixels.
 
 ### 3.7 The shell
 
@@ -704,6 +729,25 @@ output, implicit sync remains, and it is enough. `WLR_RENDER_NO_EXPLICIT_SYNC=1`
 turns the protocol off. Tested with vkcube and mpv (Vulkan, Mesa 26): the apps
 run without stalling, so the releases arrive.
 
+**Venus release fences.** On Mesa Venus, exporting a binary semaphore
+can stall the compositor thread under GPU contention
+([#412](https://github.com/vela-desktop/vela/issues/412)). With sync_files
+enabled and `VK_KHR_external_fence_fd` support for exporting `SYNC_FD`, the
+renderer exports the submission fence instead. The caller still receives
+a sync_file for the output and client releases. Input semaphores, the GPU
+timeline and the wait for buffers to become ready are unchanged.
+
+A successful [fence export](https://docs.vulkan.org/refpages/latest/refpages/source/vkGetFenceFdKHR.html)
+uses [copy transference](https://docs.vulkan.org/spec/latest/chapters/synchronization.html#synchronization-fences-importing)
+and resets the fence payload. The renderer retains a duplicate descriptor
+to check completion before reusing the handle. At most eight are retained.
+If all slots are pending, the submission uses a binary semaphore. If
+export fails after submission, the renderer waits on the original timeline
+point before releasing buffers. Other drivers keep their existing paths.
+If exporting a binary semaphore fails, its signal has not been consumed.
+The renderer discards that semaphore after a later submission completes
+or at shutdown. It never signals it a second time.
+
 **NVIDIA 580 compatibility.** The proprietary 580 branch defaults to CPU
 synchronization (`VELA_SYNC_FILE=0` behavior). This disables Vulkan sync_file
 semaphore imports/exports and the client explicit-sync protocol. Implicit
@@ -863,7 +907,12 @@ radius, shadow); the elements of its children inherit the clip (popups don't:
 (`vela_view_update_shape`): radius 8, none when maximized, fullscreen or snapped,
 nor for apps with their own shadow margins (GTK). Corners don't count as opaque;
 with corners there is no direct scanout. Animation snapshots carry the shape
-with them. The sharpness test stays bit for bit outside the corner squares.
+with them. At fractional scales, a floating window's clip, shadow and
+title bar follow the snapped extent of its main 1:1 image. This keeps
+the last row and column intact at every position while adjacent tiles
+still round their shared edge together. The sharpness test checks the
+client's full buffer outside the corner squares and checks the capture
+dimensions against the configured output, so a truncated screenshot fails.
 
 ### 8.2 Shadows
 

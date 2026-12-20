@@ -16,13 +16,15 @@
 // and close values are the worst case for any filter.
 //
 // Usage: vela-pattern [--scale1] [--app-id ID] [--title TITLE] [--decorated] [--glass] [--popup X,Y]
-//                     [--cursor surface|hidden]
+//                     [--cursor surface|hidden] [--shadow-margins]
 //                     [WIDTH HEIGHT]   (logical; default 401x301)
 //
 // --scale1: like an old app, always draws at scale 1 (the compositor must
 // magnify): one-pixel lines and a checkerboard, to judge the filter.
 // --decorated: asks for Vela's title bar (xdg-decoration), like Qt and KDE
 // apps.
+// --shadow-margins: like a client-side decoration, extend the surface by
+// 8 units around the window geometry only while floating.
 // --title TITLE: the window's title instead of "vela-pattern" (title text
 // whose ink leaves the line box, for the title bar's tests).
 // --glass: instead of the pattern, a 50% black fill (ARGB) with the blur
@@ -94,6 +96,9 @@ static int logicalWidth = 401;
 static int logicalHeight = 301;
 static int pendingWidth;
 static int pendingHeight;
+static int shadowMargins;
+static int pendingMargin;
+static int margin;
 static uint32_t scale120 = 120;
 static int configured;
 static int legacy;
@@ -313,7 +318,11 @@ static void onGlobal(void* data, struct wl_registry* registry, uint32_t name, co
     } else if (!strcmp(interface, wl_shm_interface.name)) {
         shm = wl_registry_bind(registry, name, &wl_shm_interface, 1);
     } else if (!strcmp(interface, xdg_wm_base_interface.name)) {
-        wmBase = wl_registry_bind(registry, name, &xdg_wm_base_interface, 1);
+        // The tiled states needed to hide client shadows arrived in version 2.
+        uint32_t required = shadowMargins ? 2 : 1;
+        if (version >= required) {
+            wmBase = wl_registry_bind(registry, name, &xdg_wm_base_interface, required);
+        }
     } else if (!strcmp(interface, wp_viewporter_interface.name)) {
         viewporter = wl_registry_bind(registry, name, &wp_viewporter_interface, 1);
     } else if (!strcmp(interface, wp_fractional_scale_manager_v1_interface.name)) {
@@ -341,8 +350,10 @@ static int physical(int logical)
 
 static void draw(void)
 {
-    const int width = physical(logicalWidth);
-    const int height = physical(logicalHeight);
+    const int surfaceWidth = logicalWidth + 2 * margin;
+    const int surfaceHeight = logicalHeight + 2 * margin;
+    const int width = physical(surfaceWidth);
+    const int height = physical(surfaceHeight);
     const int stride = width * 4;
     const size_t size = (size_t)stride * height;
 
@@ -389,12 +400,12 @@ static void draw(void)
         ext_background_effect_surface_v1_set_blur_region(effect, region);
         wl_region_destroy(region);
     }
-    wp_viewport_set_destination(viewport, logicalWidth, logicalHeight);
+    wp_viewport_set_destination(viewport, surfaceWidth, surfaceHeight);
     wl_surface_attach(surface, buffer, 0, 0);
     wl_surface_damage_buffer(surface, 0, 0, width, height);
     wl_surface_commit(surface);
-    fprintf(stderr, "vela-pattern: %dx%d logical, scale %u/120, buffer %dx%d\n", logicalWidth, logicalHeight,
-        scale120, width, height);
+    fprintf(stderr, "vela-pattern: %dx%d logical, scale %u/120, buffer %dx%d\n", surfaceWidth, surfaceHeight, scale120,
+        width, height);
 }
 
 // The menu: a magenta rectangle at scale 1.
@@ -556,6 +567,10 @@ static void onSurfaceConfigure(void* data, struct xdg_surface* xdg, uint32_t ser
         logicalWidth = pendingWidth;
         logicalHeight = pendingHeight;
     }
+    if (shadowMargins) {
+        margin = pendingMargin;
+        xdg_surface_set_window_geometry(xdg, margin, margin, logicalWidth, logicalHeight);
+    }
     configured = 1;
     draw();
     if (popupWanted && !popupSurface) {
@@ -580,6 +595,17 @@ static void onToplevelConfigure(void* data, struct xdg_toplevel* t, int32_t widt
 {
     pendingWidth = width;
     pendingHeight = height;
+    if (shadowMargins) {
+        pendingMargin = 8;
+        uint32_t *state;
+        wl_array_for_each(state, states)
+        {
+            if (*state == XDG_TOPLEVEL_STATE_MAXIMIZED || *state == XDG_TOPLEVEL_STATE_FULLSCREEN
+                || (*state >= XDG_TOPLEVEL_STATE_TILED_LEFT && *state <= XDG_TOPLEVEL_STATE_TILED_BOTTOM)) {
+                pendingMargin = 0;
+            }
+        }
+    }
 }
 
 static void onToplevelClose(void* data, struct xdg_toplevel* t)
@@ -606,6 +632,8 @@ int main(int argc, char** argv)
             legacy = 1;
         } else if (!strcmp(argv[arg], "--decorated")) {
             decorated = 1;
+        } else if (!strcmp(argv[arg], "--shadow-margins")) {
+            shadowMargins = 1;
         } else if (!strcmp(argv[arg], "--glass")) {
             glass = 1;
         } else if (!strcmp(argv[arg], "--popup") && arg + 1 < argc
