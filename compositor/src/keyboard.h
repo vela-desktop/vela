@@ -17,16 +17,19 @@
 #include <stdbool.h>
 #include <stdint.h>
 #include <wayland-server-core.h>
+#include <wlr/types/wlr_keyboard.h>
 
 struct vela_config;
 struct vela_input;
-struct wlr_keyboard;
 
 struct vela_keyboard {
     struct wl_list link; // vela_input.keyboards
     struct vela_input *input;
     struct wlr_keyboard *wlr;
-    uint16_t handled_numbers;
+    // Presses owned by the compositor until their corresponding releases.
+    uint32_t *handled;
+    size_t handled_count;
+    size_t handled_capacity;
     bool restoring; // sticky keys: the modifiers are being put back
     // Caps Lock and Num Lock are being set from the seat's (§8.1): the
     // change is not news to share again.

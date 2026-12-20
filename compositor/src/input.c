@@ -505,8 +505,12 @@ static void handle_new_constraint(struct wl_listener *listener, void *data)
     constraint->input = input;
     constraint->wlr = wlr;
     vela_listen(&wlr->events.destroy, &constraint->destroy, handle_constraint_destroy);
-    // The pointer is already on the surface: it applies at once.
-    if (input->server->seat->pointer_state.focused_surface == wlr->surface) {
+    // An implicit grab keeps focus for the release even after a desktop
+    // change. Only activate a new constraint on an actual pointer target.
+    // Otherwise the next normal enter can still activate it.
+    struct vela_server *server = input->server;
+    if (server->seat->pointer_state.focused_surface == wlr->surface
+        && vela_scene_at(server->scene, server->cursor->x, server->cursor->y).surface == wlr->surface) {
         vela_input_constrain(input, wlr->surface);
     }
 }
@@ -655,7 +659,24 @@ static void handle_motion_absolute(struct wl_listener *listener, void *data)
 static void handle_button(struct wl_listener *listener, void *data)
 {
     struct vela_input *input = wl_container_of(listener, input, button);
-    vela_interact_button(input->server, data);
+    struct wlr_pointer_button_event *event = data;
+    // Merge buttons before deciding who owns a press. While another
+    // device holds it, neither a press nor a release changes the seat's
+    // state. wlroots releases held buttons before removing each device.
+    const struct vela_pointer *other;
+    wl_list_for_each(other, &input->pointers, link)
+    {
+        if (other->device == &event->pointer->base) {
+            continue;
+        }
+        const struct wlr_pointer *pointer = wlr_pointer_from_input_device(other->device);
+        for (size_t i = 0; i < pointer->button_count; ++i) {
+            if (pointer->buttons[i] == event->button) {
+                return;
+            }
+        }
+    }
+    vela_interact_button(input->server, event);
 }
 
 static void handle_axis(struct wl_listener *listener, void *data)
@@ -855,18 +876,22 @@ void vela_input_keyboard_enter(struct vela_input *input, struct wlr_surface *sur
     struct wlr_seat *seat = input->server->seat;
     struct wlr_keyboard *keyboard = wlr_seat_get_keyboard(seat);
     if (keyboard) {
-        // The number keys Super took (keyboard.c) stay out: their release is
-        // the compositor's too, the app would keep them pressed.
-        uint16_t handled = 0;
+        // A shortcut's release stays with the compositor (keyboard.c).
+        // Don't tell a newly focused client that the key is held.
+        const uint32_t *handled = NULL;
+        size_t handled_count = 0;
         struct vela_keyboard *own;
         wl_list_for_each(own, &input->keyboards, link)
         {
             if (own->wlr == keyboard) {
-                handled = own->handled_numbers;
+                handled = own->handled;
+                handled_count = own->handled_count;
+                break;
             }
         }
         uint32_t keycodes[WLR_KEYBOARD_KEYS_CAP];
-        const size_t count = vela_super_numbers_filter(keyboard->keycodes, keyboard->num_keycodes, handled, keycodes);
+        const size_t count =
+            vela_filter_keys(keyboard->keycodes, keyboard->num_keycodes, handled, handled_count, keycodes);
         wlr_seat_keyboard_notify_enter(seat, surface, keycodes, count, &keyboard->modifiers);
     } else {
         wlr_seat_keyboard_notify_enter(seat, surface, NULL, 0, NULL);

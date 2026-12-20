@@ -89,6 +89,7 @@ struct vela_view {
     bool sticky;
     uint64_t map_serial; // opening order, for the taskbar
     struct wlr_box restore; // position and size before maximizing or snapping
+    int restore_area_width, restore_area_height; // usable size when the free frame was saved
     // The output it was moved away from because it was unplugged (empty: none)
     // and where it was there: when the output comes back, so does the window.
     char home_output[64];
@@ -211,7 +212,8 @@ void vela_view_update_taskbar_output(struct vela_view *view);
 void vela_view_set_attention(struct vela_view *view, bool on);
 // Where it "goes" when minimized: its taskbar button.
 struct wlr_box vela_view_minimize_target(struct vela_view *view);
-// Where it returns when leaving maximized or fullscreen.
+// The free frame to return to after maximizing, snapping or fullscreen.
+void vela_view_save_restore(struct vela_view *view);
 struct wlr_box vela_view_restore_box(struct vela_view *view);
 // Height of Vela's title bar (logical), 0 if the window has none or is
 // fullscreen.
@@ -294,6 +296,8 @@ bool vela_views_fullscreen_on(struct vela_server *server, struct vela_output *ou
 // on the next loop iteration.
 void vela_views_check_outputs_later(struct vela_server *server);
 void vela_views_check_outputs(struct vela_server *server);
+// The old output may have been replaced at the same layout coordinates.
+void vela_view_rescue(struct vela_view *view, const char *from, int old_x, int old_y);
 
 // --------------------------------------------- for view.c and xwayland.c --
 
