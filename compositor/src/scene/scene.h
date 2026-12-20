@@ -124,6 +124,8 @@ struct vela_buffer_node {
     struct wlr_fbox src;
     enum wl_output_transform transform;
     double width, height;
+    // Frozen root surface of a window, distinct from subsurfaces and decorations.
+    bool surface_root;
     // Only this part of it is drawn and takes clicks (vela_buffer_node_set_crop).
     bool cropped;
     struct wlr_fbox crop;

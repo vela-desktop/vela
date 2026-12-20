@@ -47,6 +47,7 @@ static void add_piece(struct vela_snapshot *snapshot, struct vela_node *node, do
 // The surfaces of a surface node, copied as frozen buffers.
 struct surface_copy {
     struct vela_snapshot *snapshot;
+    struct wlr_surface *root;
     double lx, ly; // where the node is, minus the frame's center
     double density; // surface coordinates per logical unit (scene/surface.h)
 };
@@ -66,6 +67,7 @@ static void add_surface_copy(struct wlr_surface *surface, int sx, int sy, void *
     double height = surface->current.height / context->density;
     struct vela_buffer_node *copy = vela_buffer_node_create(context->snapshot->tree, &buffer->base, buffer->texture,
         &src, wlr_output_transform_invert(surface->current.transform), width, height);
+    copy->surface_root = surface == context->root;
     add_piece(context->snapshot, &copy->node, context->lx + sx / context->density,
         context->ly + sy / context->density, width, height);
     ++context->snapshot->surfaces;
@@ -118,7 +120,9 @@ static void collect(struct vela_snapshot *snapshot, struct vela_node *node, doub
     }
     case VELA_NODE_SURFACE: {
         struct wlr_surface *root = ((struct vela_surface_node *)node)->surface;
-        struct surface_copy context = { snapshot, lx - cx, ly - cy, vela_surface_density(root) };
+        // A popup is flattened into this tree too, but never sizes the window.
+        struct wlr_surface *content = node->parent && !node->parent->node.unclipped ? root : NULL;
+        struct surface_copy context = { snapshot, content, lx - cx, ly - cy, vela_surface_density(root) };
         vela_for_each_surface(root, add_surface_copy, &context);
         return;
     }
