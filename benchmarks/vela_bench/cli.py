@@ -120,6 +120,20 @@ def parser():
     return root
 
 
+def print_comparison_gaps(label, rows):
+    """Group repeated cases by cause, retaining an example and the affected side."""
+    if not rows:
+        return
+    groups = {}
+    for row in rows:
+        reason = " · ".join(row[k] for k in ("scope", "status", "reason") if k in row)
+        example = "/".join(row[k] for k in ("target", "phase", "track", "case", "scenario", "metric") if k in row)
+        groups.setdefault(reason, []).append(example)
+    print(f"  {label} · {len(rows)}")
+    for reason, examples in groups.items():
+        print(f"    {len(examples)} × {reason} ({examples[0]})")
+
+
 def print_plan(plan):
     print(f"Mode: {plan['mode']}; repetitions: {plan['repetitions']}")
     if plan.get('vela_sync_test'):
@@ -680,10 +694,16 @@ def main(argv=None):
                 print(json.dumps(result, indent=2))
             else:
                 print(result["reason"])
+                for side, coverage in result.get("coverage", {}).items():
+                    print_comparison_gaps(f"{side} · other targets missing required cases", coverage["other_primary_gaps"])
                 for name, outcome in result.get("targets", {}).items():
                     print(f"{name} · {len(outcome['metrics'])} matched metrics")
                     for reason in outcome["reasons"]:
                         print(f"  {reason}")
+                    for side in ("left", "right"):
+                        print_comparison_gaps(f"{side} · case gaps", outcome["case_gaps"][side])
+                        print_comparison_gaps(f"{side} · unavailable statistics", outcome["metric_gaps"][side])
+                    print_comparison_gaps("Unmatched or incomplete metric series", outcome["omitted"])
                     for row in outcome["metrics"]:
                         print(f"  {row['phase']}/{row['track']}/{row['scenario']} {row['metric']} ({row['unit']}) "
                               f"{row['left']} → {row['right']} (Δ {row['right_minus_left']})")

@@ -75,6 +75,18 @@ class InstalledArtifacts(unittest.TestCase):
             self.assertEqual(errors, [])
             self.assertEqual(discovery.campaign_targets(verified, inventory), {"vela": target})
 
+    def test_target_package_alone_does_not_establish_a_runtime_inventory(self):
+        with patch.object(discovery, "query_database", return_value=["vela\t1.0-1\tx86_64\t0"]):
+            packages = discovery.package_inventory({"ID": "fedora"})
+        target = discovery.package_subset(packages, discovery.TARGET_PACKAGES["vela"])
+        runtime = discovery.package_subset(packages, discovery.RUNTIME_PACKAGES["rpm"])
+        self.assertEqual(target["status"], "observed")
+        self.assertEqual(runtime["versions"], {})
+        self.assertEqual(runtime["status"], "unavailable")
+        self.assertFalse(discovery.runtime_packages_observed({"packages": runtime}))
+        self.assertFalse(discovery.runtime_packages_observed({"packages": target}))
+        self.assertTrue(discovery.runtime_packages_observed(self.fedora()["environment"]))
+
     def test_overlaid_binary_and_stale_metadata_cannot_claim_package_revision(self):
         original = self.fedora()
         (self.root / "vela-shell").write_text("different local build")

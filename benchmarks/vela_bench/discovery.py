@@ -258,10 +258,21 @@ def package_inventory(release=None):
 def package_subset(inventory, selected):
     if inventory["status"] != "observed":
         return inventory
-    return {"manager": inventory["manager"], "status": "observed",
-            "versions": {n: v for n, v in inventory["versions"].items() if n in selected},
+    versions = {n: v for n, v in inventory["versions"].items() if n in selected}
+    return {"manager": inventory["manager"], "status": "observed" if versions else "unavailable",
+            "versions": versions,
             "variants": {n: v for n, v in inventory["variants"].items() if n in selected},
             "missing": [n for n in inventory["missing"] if n in selected]}
+
+
+def runtime_packages_observed(environment):
+    """A successful query can return only the desktop being compared."""
+    packages = environment.get("packages")
+    if not isinstance(packages, dict) or packages.get("status") != "observed":
+        return False
+    versions = packages.get("versions")
+    names = RUNTIME_PACKAGES.get(packages.get("manager"), ())
+    return isinstance(versions, dict) and any(versions.get(name) for name in names)
 
 
 def vela_metadata(descriptor):

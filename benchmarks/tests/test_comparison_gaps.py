@@ -3,11 +3,13 @@
 """Coverage and reporting over synthetic P5 blocks, without sessions or I/O."""
 
 import copy
+from contextlib import redirect_stdout
+from io import StringIO
 import unittest
 from unittest.mock import patch
 
 from test_suite import fixture
-from vela_bench import presentation, report, suite
+from vela_bench import cli, presentation, report, suite
 
 
 def archive(phase, *, change=None, **options):
@@ -31,6 +33,13 @@ def render(data):
     with patch.object(presentation, "atomic_text") as write:
         presentation.render_suite("unused", data)
     return write.call_args.args[1]
+
+
+def console(comparison):
+    with patch.object(cli, "compare_archives", return_value=comparison), redirect_stdout(StringIO()) as output:
+        if cli.main(["compare", "left", "right"]) != 0:
+            raise AssertionError("Unexpected comparison failure")
+    return output.getvalue()
 
 
 class ComparisonGaps(unittest.TestCase):
@@ -68,6 +77,11 @@ class ComparisonGaps(unittest.TestCase):
         self.assertIn("idle/system-energy", {r["case"] for r in outcome["case_gaps"]["left"]})
         self.assertNotIn("idle/system-energy", {r["case"] for r in outcome["case_gaps"]["right"]})
         self.assertEqual({row["unit"] for row in outcome["omitted"]}, {"J", "W"})
+        output = console(compare(left, right, target="vela"))
+        self.assertIn("left · case gaps · 20", output)
+        self.assertIn("right · case gaps · 19", output)
+        self.assertIn("Unmatched or incomplete metric series · 2", output)
+        self.assertIn("No qualified session GPU counter", output)
 
     def test_unavailable_energy_preserves_individual_domain_reasons(self):
         def denied(blocks):
@@ -94,6 +108,10 @@ class ComparisonGaps(unittest.TestCase):
         self.assertTrue(all(r["scope"] == "primary" and r["reason"] == "not-installed" for r in gaps["left"]))
         self.assertIn("corpus-qt-xwayland-125-restored", presentation.comparison_html(comparison))
         self.assertIn("not-installed", render(left))
+        output = console(comparison)
+        self.assertIn("left · case gaps · 25", output)
+        self.assertIn("25 × primary · unsupported · not-installed", output)
+        self.assertIn("corpus-qt-xwayland-", output)
 
     def test_failure_interruption_and_missing_work_are_distinct_and_escaped(self):
         def failed(blocks):
@@ -123,6 +141,8 @@ class ComparisonGaps(unittest.TestCase):
         self.assertFalse(comparison["targets"]["vela"]["case_gaps"]["left"])
         self.assertEqual(comparison["coverage"]["left"]["other_primary_gaps"][0]["target"], "plasma")
         self.assertIn("Plasma session failed", presentation.comparison_html(comparison))
+        self.assertIn("left · other targets missing required cases", console(comparison))
+        self.assertIn("Plasma session failed", console(comparison))
 
     def test_independent_qualification_stays_separate_from_per_block_acceptance(self):
         data = archive("motion")
@@ -134,13 +154,16 @@ class ComparisonGaps(unittest.TestCase):
         self.assertEqual(compare(data)["coverage"]["left"]["qualification"], "not-requested")
 
     def test_unknown_inventory_blocks_charts_and_deltas_without_losing_statistics(self):
-        for env in ({"kernel": "test"}, {"kernel": "test", "packages": {"status": "unavailable"}}):
+        for env in ({"kernel": "test"}, {"kernel": "test", "packages": {"status": "unavailable"}},
+                    {"kernel": "test", "packages": {"manager": "rpm", "status": "observed", "versions": {}}}):
             with self.subTest(env=env):
                 data = archive("motion", environment=env)
                 html = render(data)
                 self.assertIn("Runtime package inventory was unavailable", html)
                 self.assertNotIn('<section class="chart">', html)
                 self.assertIn("presentation_intervals_ms/p50", html)
+                self.assertFalse(data["performance_comparison_available"])
+                self.assertFalse(compare(dict(data, runtime_packages_observed=True))["performance_comparison_available"])
                 # Absence of the derived marker must never imply an observed package inventory.
                 data.pop("runtime_packages_observed")
                 result = compare(data)
@@ -156,6 +179,10 @@ class ComparisonGaps(unittest.TestCase):
         self.assertEqual(html.count("insufficient observations"), 2)
         self.assertIn("<td>102</td><td>97</td>", html)
         self.assertIn("<td>unsupported</td>", html)
+        output = console(compare(data, target="vela"))
+        self.assertIn("left · unavailable statistics · 1", output)
+        self.assertIn("right · unavailable statistics · 1", output)
+        self.assertEqual(output.count("insufficient observations"), 2)
 
     def test_only_complete_distributions_get_charts_and_bounds_keep_both_endpoints(self):
         def small_sample(blocks):

@@ -10,6 +10,7 @@ import re
 
 from . import BenchError
 from .archive import atomic_json, atomic_text, inspect_archive, read_json
+from .discovery import runtime_packages_observed
 
 
 def render_report(directory):
@@ -133,9 +134,7 @@ def case_gaps(data):
 
 def _packages_observed(data):
     environment = data["plan"]["context"].get("environment") or {}
-    packages = environment.get("packages")
-    return (data.get("runtime_packages_observed", True) is True
-            and isinstance(packages, dict) and packages.get("status") == "observed")
+    return data.get("runtime_packages_observed", True) is True and runtime_packages_observed(environment)
 
 
 def compare_results(left, right, *, target=None):

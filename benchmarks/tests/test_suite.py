@@ -72,7 +72,8 @@ def fake_result(phase, track, *, unsupported=None, value=10):
 
 def fixture(*, fast=True, phases=None, targets=("vela", "plasma"), unsupported=None, sync=False, environment=None):
     context = {"uid": 1001, "corpus_inventory": {},
-               "environment": {"kernel": "test", "packages": {"status": "observed"}},
+               "environment": {"kernel": "test", "packages": {"status": "observed", "manager": "rpm",
+                                                             "versions": {"glibc": "2.42-1"}}},
                "targets": {t: {"components": {"shell": {"sha256": "1" * 64}}} for t in targets},
                "launcher_files": {"tool": "a" * 64}}
     if environment is not None:

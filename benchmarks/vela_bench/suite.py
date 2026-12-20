@@ -6,6 +6,7 @@ from collections import Counter
 import statistics
 
 from . import BenchError
+from .discovery import runtime_packages_observed
 from .model import MEASUREMENTS, fingerprint
 
 VERSION = "desktop-suite-v1"
@@ -227,7 +228,7 @@ def summarize(plan, blocks, *, finalized=True):
     devices = {b["id"]: gpu_identity(b) for b in valid if b["phase"] == "slow-apps"}
     common_gpu = len({fingerprint(v) for v in devices.values()}) <= 1
     environment = plan["context"].get("environment", {})
-    packages_observed = environment.get("packages", {}).get("status") == "observed"
+    packages_observed = runtime_packages_observed(environment)
     gaps = []
     series = statistics_by_block(valid, gaps=gaps)
     paired = (finalized and common_gpu and packages_observed and complete and len(plan["execution"]["targets"]) == 2
