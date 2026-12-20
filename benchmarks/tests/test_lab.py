@@ -22,6 +22,46 @@ class PrivateIdentities(unittest.TestCase):
         self.binaries = {"tools/vela-bench-probe": "1" * 64}
         self.enterContext(patch("private_renderer.audit", return_value={"status": "observed"}))
 
+    def test_repeated_loads_require_the_same_vcpus_and_vulkan_queue_per_series(self):
+        from test_suite import fixture
+        _, blocks = fixture(phases=["slow-apps"])
+        client, desktop = blocks[:2]
+        identities = {}
+        lab.check_workloads(identities, client)
+        lab.check_workloads(identities, desktop)
+        data = client["audit"]["measurements"]["scenarios"]
+        workers = data["cpu"]["contention"]["source"]["workers"]
+        workers[0]["pid"] += 12
+        lab.check_workloads(identities, client)
+        for item, field in ((workers[0], "cpu"), (data["gpu"]["contention"]["source"], "queue_family"),
+                            (data["implicit"]["producer"]["device"], "queue_family")):
+            with self.subTest(field=field), patch.dict(item, {field: 6}):
+                with self.assertRaisesRegex(BenchError, "placement client"):
+                    lab.check_workloads(identities, client)
+                other = dict(client, target="plasma")
+                lab.check_workloads(identities.copy(), other)
+
+    def test_scaling_description_and_application_runtime_must_match(self):
+        from test_suite import fixture
+        _, blocks = fixture(phases=["scaling", "overhead"])
+        scaling = next(b for b in blocks if b["phase"] == "scaling")
+        idle = next(b for b in blocks if b["phase"] == "overhead" and b["target"] == scaling["target"])
+        tools = inventory()
+        scaling["audit"]["measurements"]["corpus_inventory"] = tools
+        qt = tools["qt-wayland"]["description"]
+        work = idle["audit"]["measurements"]["scenarios"]["local-application"]["resources"]["workload"]
+        qt.update(font_sha256=work["font_sha256"], toolkit_version=work["toolkit_version"],
+                  local_workload=work["method"])
+        identities = {}
+        lab.check_workloads(identities, scaling)
+        lab.check_workloads(identities, idle)
+        for key in ("method", "font_sha256", "toolkit_version"):
+            with self.subTest(key=key), patch.dict(work, {key:"changed"}), self.assertRaisesRegex(BenchError, "application"):
+                lab.check_workloads(identities, idle)
+        revised = dict(tools, **{"gtk-wayland": dict(tools["gtk-wayland"], binary_sha256="e"*64)})
+        with patch.dict(scaling["audit"]["measurements"], corpus_inventory=revised), self.assertRaisesRegex(BenchError, "corpus"):
+            lab.check_workloads(identities, scaling)
+
     def test_control_identity_and_exit_status_match_the_plan_and_raw_stream(self):
         block = lab.schedule(["vela"], ["motion"], True, 0)[0]
         atomic_json(self.root / "development-scope.json", {"physical_acceptance": False})
@@ -104,7 +144,7 @@ class PrivateLab(unittest.TestCase):
         (folder / "evidence").mkdir()
         atomic_json(folder / "evidence" / "raw.json", {"phase": block["phase"]})
 
-    def fake_audit(self, block, path, binaries):
+    def fake_audit(self, block, path, binaries, *, identities):
         self.assertEqual(binaries, self.binaries)
         self.assertEqual(read_json(path / "raw.json"), {"phase": block["phase"]})
         renderer = {"status": "observed", "renderer": "fixture"}
@@ -115,6 +155,36 @@ class PrivateLab(unittest.TestCase):
 
     def fresh(self):
         return lab.main(["--output", str(self.folder), "--fast", "--target", "vela", "--phase", "motion"])
+
+    def test_resume_and_audit_compare_repetitions_with_the_original_workload(self):
+        workload = "first"
+
+        def verify(block, path, binaries, *, identities):
+            if block["track"] == "client":
+                if identities.setdefault("workload", workload) != workload:
+                    raise BenchError("changed input")
+            return self.fake_audit(block, path, binaries, identities=identities)
+
+        self.check.side_effect = verify
+        self.failed_block = "motion-vela-r3"
+        self.assertEqual(lab.main(["--output", str(self.folder), "--target", "vela", "--client-only",
+                                   "--phase", "motion"]), 1)
+        self.failed_block = None
+
+        def different(block, path, binaries, *, identities):
+            nonlocal workload
+            workload = "other" if block["repetition"] == 3 else "first"
+            return verify(block, path, binaries, identities=identities)
+
+        self.check.side_effect = different
+        self.assertEqual(lab.main(["--resume", str(self.folder)]), 1)
+        self.assertIn("changed input", lab.verify(self.folder)["failed"]["motion-vela-r3"]["error"])
+        self.check.side_effect = verify
+        workload = "first"
+        self.assertEqual(lab.main(["--resume", str(self.folder)]), 0)
+        self.check.side_effect = different
+        with self.assertRaisesRegex(BenchError, "changed input"):
+            lab.verify(self.folder)
 
     def test_schedule_and_fixed_commands(self):
         self.assertEqual(lab.main(["--plan", "--fast"]), 0)

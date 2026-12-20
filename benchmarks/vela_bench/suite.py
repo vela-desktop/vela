@@ -204,6 +204,11 @@ def load_placement(block):
     return {"allowed_cpus": allowed, "worker_cpus": sorted(cpus), "queues": queues}
 
 
+def application_identity(source, *, description=False):
+    return {"method": source.get("local_workload" if description else "method"),
+            "toolkit_version": source.get("toolkit_version"), "font_sha256": source.get("font_sha256")}
+
+
 def application_identities(plan, blocks):
     """Use the verified B5 events, excluding per-run process and timing data."""
     if plan.get("case") != "suite":
@@ -214,15 +219,12 @@ def application_identities(plan, blocks):
             continue
         sample = block["audit"]["measurements"]["scenarios"]["local-application"]
         work = sample["resources"]["workload"]
-        identities[block["id"]] = {key: work.get(key) for key in ("method", "toolkit_version", "font_sha256")}
+        identities[block["id"]] = application_identity(work)
     # Scaling and local application use the same Qt tool. Standalone B5
     # selections have no B4 description and still need the runtime checks.
     toolkit = plan["context"].get("corpus_inventory", {}).get("qt-wayland")
     if identities and toolkit is not None:
-        description = toolkit.get("description", {})
-        identities["qt-wayland"] = {"method": description.get("local_workload"),
-                                     "toolkit_version": description.get("toolkit_version"),
-                                     "font_sha256": description.get("font_sha256")}
+        identities["qt-wayland"] = application_identity(toolkit.get("description", {}), description=True)
     return identities
 
 

@@ -172,7 +172,28 @@ def audit_controls(directory, target, binaries):
     return {name: v["metrics"]["injection_to_presentation_upper_ms"]["p50"] for name, v in results.items()}
 
 
-def audit_case(block, directory, binaries):
+def check_workloads(identities, block):
+    """Rebuild the series inputs from verified files, including on resume."""
+    target, phase = block["target"], block["phase"]
+    if phase == "slow-apps":
+        inputs = {("placement", block["track"]): suite.load_placement(block)}
+    elif phase == "scaling":
+        inventory = block["audit"]["measurements"]["corpus_inventory"]
+        qt = inventory["qt-wayland"]["description"]
+        inputs = {("corpus",): inventory, ("application",): suite.application_identity(qt, description=True)}
+    elif phase == "overhead":
+        sample = block["audit"]["measurements"]["scenarios"]["local-application"]
+        inputs = {("application",): suite.application_identity(sample["resources"]["workload"])}
+    else:
+        return
+    for kind, value in inputs.items():
+        key = (target, *kind)
+        if identities.get(key, value) != value:
+            raise BenchError(f"Private {' '.join(kind)} changed for {target} in {block['id']}")
+    identities.update({(target, *k): v for k, v in inputs.items()})
+
+
+def audit_case(block, directory, binaries, *, identities=None):
     """Independently reopen raw files. A clean process exit is insufficient."""
     import private_renderer
     target, phase, track = block["target"], block["phase"], block["track"]
@@ -226,6 +247,8 @@ def audit_case(block, directory, binaries):
         record["device"] = suite.gpu_identity(verified)
     if phase == "scaling":
         record["toolkits"] = result["corpus_availability"]
+    if identities is not None:
+        check_workloads(identities, verified)
     return record
 
 
@@ -257,8 +280,10 @@ def read_plan(output, *, historical=False):
     return plan
 
 
-def records(output, plan, *, reopen):
+def records(output, plan, *, reopen, identities=None):
     completed = []
+    if identities is None:
+        identities = {}
     for block in plan["blocks"]:
         path = output / block["id"]
         checkpoint = path / "complete.json"
@@ -276,7 +301,7 @@ def records(output, plan, *, reopen):
             if (not folder.is_dir() or folder.is_symlink() or not data["files"]
                     or (folder / "failed.json").exists() or data["files"] != digests(folder)):
                 raise BenchError("Changed evidence in " + block["id"])
-            actual = audit_case(block, folder / "evidence", plan["identity"]["binaries"])
+            actual = audit_case(block, folder / "evidence", plan["identity"]["binaries"], identities=identities)
             if fingerprint(actual) != fingerprint(data["result"]):
                 raise BenchError("Reopened private metrics disagree with " + block["id"])
         completed.append(data)
@@ -384,7 +409,8 @@ def verify(output):
 def run(output, plan, build):
     if environment(build, plan["selection"]["targets"]) != plan["identity"]:
         raise BenchError("Build, sources or environment changed. Start a new private campaign")
-    completed = records(output, plan, reopen=True)
+    identities = {}
+    completed = records(output, plan, reopen=True, identities=identities)
     finished = {r["id"] for r in completed}
     if len(finished) == len(plan["blocks"]) and any(
             not row["result"].get("primary_complete", True) for row in completed):
@@ -414,7 +440,9 @@ def run(output, plan, build):
         start = time.monotonic()
         try:
             private_run(block, directory, build)
-            result = audit_case(block, directory / "evidence", plan["identity"]["binaries"])
+            # A rejected attempt must not establish the reference for a retry.
+            candidate = identities.copy()
+            result = audit_case(block, directory / "evidence", plan["identity"]["binaries"], identities=candidate)
             if environment(build, plan["selection"]["targets"]) != plan["identity"]:
                 raise BenchError("Build or runtime identity changed during a block")
             seconds = round(time.monotonic() - start, 3)
@@ -443,6 +471,7 @@ def run(output, plan, build):
                 raise
         else:
             atomic_json(base / "complete.json", row)
+            identities = candidate
             completed = ordered
             finished.add(name)
             failures.pop(name, None)

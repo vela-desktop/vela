@@ -217,7 +217,10 @@ session precedes the first selected workload of each desktop and repetition.
 The full two-desktop lab has 54 sessions, or 18 with `--fast`. These counts
 include six or two independent control sessions. Only run one lab at a time
 in a guest. Reopening checks plan identity, per-attempt digests and raw
-evidence, then recomputes the statistics. Unsuccessful attempts retain their
+evidence, then recomputes the statistics. Within each desktop it also checks
+the B3 CPU and Vulkan queue selection per track, B4 toolkit inventory and
+the B5 local application method, Qt version and font identity across
+repetitions and resumed blocks. Unsuccessful attempts retain their
 logs. Resume uses the original identity and selection. There is no automatic
 retry of a passed workload. Press Ctrl+C during a workload to stop the
 private session. The lab records an `interrupted` event, writes the partial
