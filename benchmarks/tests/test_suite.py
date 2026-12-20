@@ -468,6 +468,53 @@ class SuiteCampaign(unittest.TestCase):
         self.assertEqual(current["blocks"][0], data["blocks"][0])
         self.assertFalse(current["full_suite_complete"])
 
+    def test_live_status_is_provisional_and_never_opens_active_evidence(self):
+        counts = []
+
+        def watch(host, targets, **options):
+            run = options["campaign_run_id"]
+            out = io.StringIO()
+            with (patch.object(cli, "require_root"), patch.object(cli, "require_current_launcher"),
+                  patch.object(cli, "trusted"), patch.object(cli, "Layout", return_value=self.layout),
+                  patch.object(campaign, "completion", side_effect=AssertionError("checkpoint read")),
+                  patch.object(campaign, "file_hash", side_effect=AssertionError("evidence read")),
+                  patch.object(campaign, "latest", side_effect=AssertionError("full audit")),
+                  contextlib.redirect_stdout(out)):
+                self.assertEqual(cli.live_checkpoint(SimpleNamespace(command="status", run_id=run, json=True)), 0)
+            data = json.loads(out.getvalue())
+            self.assertTrue(data["provisional"])
+            self.assertEqual(data["kind"], "campaign-progress")
+            self.assertEqual(data["scheduled_blocks"], 4)
+            self.assertEqual(data["progress"]["block"], options["campaign_block_id"])
+            self.assertNotIn("full_suite_complete", data)
+            counts.append(data["checkpoint_count"])
+            return self.fake_begin(host, targets, **options)
+
+        self.begin.side_effect = watch
+        self.fail_plasma = True
+        self.assertEqual(self.run_suite(phases=["motion"]), 1)
+        run = campaign.latest(self.layout)["run_id"]
+        self.assertIsNone(campaign.running_progress(self.layout, run))
+        self.fail_plasma = False
+        self.assertEqual(self.run_suite(phases=["motion"], resume=run), 0)
+        self.assertEqual(counts, [0, 1, 2, 2, 3])
+        self.assertIsNone(campaign.running_progress(self.layout, run))
+        self.assertTrue(campaign.read_export(self.export())["selection_complete"])
+
+    def test_progress_count_cannot_replace_the_final_block_audit(self):
+        self.assertEqual(self.run_suite(phases=["motion"]), 0)
+        run = campaign.latest(self.layout)["run_id"]
+        root = self.layout.base / "campaigns" / run
+        manifest = read_json(root / "manifest.json")
+        self.assertEqual(manifest["checkpoint_count"], 4)
+        atomic_json(root / "manifest.json", dict(manifest, stage="running", checkpoint_count=5))
+        with self.assertRaisesRegex(BenchError, "checkpoint count"):
+            campaign.running_progress(self.layout, run)
+        atomic_json(root / "manifest.json", manifest)
+        next((root / "blocks").glob("*/complete.json")).unlink()
+        with self.assertRaisesRegex(BenchError, "Missing completion"):
+            campaign.latest(self.layout, run_id=run)
+
     def test_incomplete_coverage_is_a_nonzero_exit_with_a_reopenable_report(self):
         self.unsupported = "qt-xwayland"
         self.assertEqual(self.run_suite(phases=["scaling"]), 1)

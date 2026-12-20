@@ -404,7 +404,7 @@ def completion(directory, block, *, required=False):
     return record
 
 
-def inspect_campaign(directory):
+def campaign_header(directory):
     directory = Path(directory)
     trusted(directory, directory=True)
     plan = read_json(directory / "plan.json")
@@ -412,6 +412,26 @@ def inspect_campaign(directory):
     if (manifest.get("schema") != 1 or manifest.get("plan_fingerprint") != fingerprint(plan)
             or plan.get("run_id") != directory.name or plan.get("kind") not in ("calibration-campaign", "execution-campaign")):
         raise BenchError("Campaign plan identity or fingerprint changed")
+    return plan, manifest
+
+
+def running_progress(layout, run_id):
+    """Return a provisional snapshot without reading evidence during a run."""
+    plan, manifest = campaign_header(layout.base / "campaigns" / identity(run_id))
+    if manifest["stage"] != "running":
+        return None
+    count = manifest.get("checkpoint_count")
+    total = len(plan["blocks"])
+    if count is not None and (type(count) is not int or not 0 <= count <= total):
+        raise BenchError("Invalid running campaign checkpoint count")
+    return {"schema": 1, "kind": "campaign-progress", "run_id": run_id, "stage": "running",
+            "provisional": True, "execution_id": manifest.get("execution_id"),
+            "checkpoint_count": count, "scheduled_blocks": total, "progress": manifest.get("progress")}
+
+
+def inspect_campaign(directory):
+    directory = Path(directory)
+    plan, manifest = campaign_header(directory)
     accepted = []
     for block in plan["blocks"]:
         record = completion(directory, block, required=manifest["stage"] == "done")
@@ -786,7 +806,8 @@ def execute(
                 attempt_path = directory / "blocks" / block_id / f"attempt-{record['attempt']:04d}.json"
                 if not attempt_path.exists() or read_json(attempt_path) != record:
                     atomic_json(attempt_path, record)
-        manifest.update(stage="running", revision=revision, execution_id=execution_id)
+        checkpoint_ids = set(completed)
+        manifest.update(stage="running", revision=revision, execution_id=execution_id, checkpoint_count=len(checkpoint_ids))
         manifest.pop("error", None)
         manifest.pop("progress", None)
         atomic_json(directory / "manifest.json", manifest)
@@ -901,6 +922,7 @@ def execute(
                     attempt["continuation"] = continuation
                 atomic_json(attempt_path, attempt)
                 manifest.update(stage="running" if continuation else "interrupted", error=attempt["error"])
+                manifest.pop("progress", None)
                 atomic_json(directory / "manifest.json", manifest)
                 append_event(
                     journal,
@@ -919,6 +941,12 @@ def execute(
             # fail independently, and export can recover the attempt from it.
             atomic_json(block_dir / "complete.json", attempt)
             try:
+                # The manifest is advisory. Resume, export and final acceptance
+                # still reopen every checkpoint and verify its original files.
+                checkpoint_ids.add(block["id"])
+                manifest["checkpoint_count"] = len(checkpoint_ids)
+                manifest.pop("progress", None)
+                atomic_json(directory / "manifest.json", manifest)
                 atomic_json(attempt_path, attempt)
                 duration = round(time.monotonic() - block_started, 3)
                 if case == "suite":
@@ -926,7 +954,7 @@ def execute(
                 append_event(journal, {"event": "block-complete", "block_id": block["id"],
                                        "attempt": attempts, "duration_seconds": duration}, campaign=True)
                 remaining_phase = [row for row in plan["blocks"] if row.get("phase", "qualify" if row["fault"] else "calibrate") == phase]
-                if all(completion(directory, row) is not None for row in remaining_phase):
+                if all(row["id"] in checkpoint_ids for row in remaining_phase):
                     append_event(journal, {"event": "phase-complete", "phase": phase}, campaign=True)
             except OSError as exc:
                 manifest.update(stage="interrupted", error=f"Block checkpoint committed; campaign bookkeeping failed: {exc}")

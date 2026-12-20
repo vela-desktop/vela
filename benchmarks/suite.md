@@ -108,6 +108,12 @@ restoration before resuming. The dedicated physical abort shortcut is
 Ctrl+Alt+Esc. Inspect cleanup errors and use the recovery procedure before
 returning the seat to service.
 
+While the coordinator is running, `status RUN_ID` reads only the plan and
+the latest manifest. Its provisional checkpoint count can lag a publication.
+The JSON response has kind `campaign-progress` and omits performance data.
+This keeps repeated status checks from rereading every capture during a
+measurement. Resume, final acceptance and export still verify the evidence.
+
 ```sh
 sudo scripts/vela-bench status RUN_ID
 sudo scripts/vela-bench cancel RUN_ID

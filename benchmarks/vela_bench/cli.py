@@ -476,7 +476,7 @@ def run_all(args):
 
 
 def live_checkpoint(args):
-    from .campaign import latest, request_cancel
+    from .campaign import latest, request_cancel, running_progress
     run_id = identity(args.run_id if hasattr(args, "run_id") else str(args.archive))
     require_root()
     layout = Layout()
@@ -489,16 +489,23 @@ def live_checkpoint(args):
     if args.command == "report":
         export_latest_campaign(layout.helper, args.output, run_id=run_id, as_json=args.json)
         return 0
-    data = latest(layout, run_id=run_id)
     if args.command == "status":
-        print(json.dumps(data, indent=2) if args.json else
-              f"{run_id} · {data['stage']} · {sum(b['status'] == 'complete' for b in data['blocks'])}/"
-              f"{len(data['blocks'])} blocks accepted · full suite {data['full_suite_complete']}")
+        data = running_progress(layout, run_id) or latest(layout, run_id=run_id)
+        if args.json:
+            print(json.dumps(data, indent=2))
+        elif data.get("provisional"):
+            count = data["checkpoint_count"]
+            print(f"{run_id} · running · {count if count is not None else '?'}/{data['scheduled_blocks']} "
+                  "checkpoints · provisional, pending final audit")
+        else:
+            print(f"{run_id} · {data['stage']} · {sum(b['status'] == 'complete' for b in data['blocks'])}/"
+                  f"{len(data['blocks'])} blocks accepted · full suite {data['full_suite_complete']}")
         if not args.json and (progress := data.get("progress")):
             print(f"{progress['block']} · version {progress['target_version']} · attempt {progress['attempt']} · "
                   f"{progress['elapsed_seconds'] / 60:.1f} min elapsed and about "
                   f"{progress['estimated_remaining_seconds'] / 60:.1f} min remaining at block start")
         return 0
+    data = latest(layout, run_id=run_id)
     plan = data["plan"]
     if data["stage"] == "done":
         raise BenchError("The campaign already completed. Use report to export the archived result")
