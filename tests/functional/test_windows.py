@@ -233,6 +233,99 @@ class Windows(unittest.TestCase):
                                read_state=False, what="the release of 2 in the window")
         self.assertIn("vela-pattern: key 3 1", self.client_log(log)[mark:])
 
+    def test_switch_desktop_during_alt_tab(self):
+        shell = self.vela.fake_shell()
+        first = self.vela.open_window()
+        self.vela.open_window()
+        with self.vela.input_session() as send:
+            send("keydown", "alt", "key", "tab")
+            shell.wait_for("switcher-show ", containing=first)
+            self.vela.command("workspace new switch")
+            self.vela.wait_for(lambda s: s["workspace"] == 1, what="the new desktop")
+            # The previews belong to the desktop we just left. Releasing
+            # Alt must not activate one of them and take us straight back.
+            shell.barrier()
+            self.assertIn("switcher-hide", shell.received())
+            send("keyup", "alt")
+            self.assertEqual(self.vela.state()["workspace"], 1)
+
+    def test_switch_desktop_during_keyboard_move(self):
+        window = self.vela.open_window()
+        self.vela.keyboard_interaction("move")
+        # A desktop change from outside the keyboard (e.g. a touchpad
+        # gesture) must not leave the hidden window consuming all keys.
+        self.vela.command("workspace new switch")
+        state = self.vela.wait_for(lambda s: s["workspace"] == 1, what="the new desktop")
+        self.assertIsNone(state["keyboardInteraction"])
+        self.vela.keys("super+ctrl+Left")
+        self.vela.wait_for(lambda s: s["workspace"] == 0 and s["focused"] == window,
+                           what="keyboard shortcuts working on the new desktop")
+
+    def test_pin_window_from_another_desktop(self):
+        # Task View can show a different desktop on hover. Pinning one of
+        # its windows must make it visible and clickable here immediately.
+        window = self.vela.open_window()
+        x, y, w, h = physical(self.vela.state().window(window), self.scale)
+        point = x + w // 3, y + h // 3
+        original = self.vela.pixels().at(*point)
+        self.vela.command(f"window {window} move-to-new")
+        self.vela.wait_for(lambda s: s.window(window)["workspace"] == 1, what="the window sent away")
+        self.vela.wait_for(lambda _: self.vela.pixels().at(*point) != original,
+                           read_state=False, what="the window hidden")
+        self.vela.command(f"window {window} sticky")
+        self.vela.wait_for(lambda s: s.window(window)["sticky"], what="the window on all desktops")
+        self.vela.wait_for(lambda _: self.vela.pixels().at(*point) == original,
+                           read_state=False, what="the pinned window visible here")
+        self.vela.input("move", round(point[0] / self.scale), round(point[1] / self.scale), "down", "up")
+        self.vela.wait_for(lambda s: s["workspace"] == 0 and s["focused"] == window,
+                           what="the pinned window focused here")
+
+    def test_pin_window_while_its_desktop_slides_out(self):
+        # A wide window covers the center throughout the slide. It should
+        # take clicks as soon as it is pinned, even before the slide ends.
+        window = self.vela.open_window(1200, 600)
+        path = self.vela.config_path()
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "w") as conf:
+            conf.write("animation-duration=300\n")
+        self.vela.command("reload-config")
+        self.vela.command("workspace new switch")
+        state = self.vela.wait_for(lambda s: s["workspace"] == 1, what="the new desktop")
+        self.vela.command(f"window {window} sticky")
+        self.vela.wait_for(lambda s: s.window(window)["sticky"], what="the window on all desktops")
+        self.vela.input("move", state.output["w"] // 2, state.output["h"] // 2, "down", "up")
+        self.vela.wait_for(lambda s: s["workspace"] == 1 and s["focused"] == window,
+                           what="the pinned window taking the click during the slide")
+
+    def leave_during_restore(self, fullscreen):
+        # A restore completes after the real window has moved away. Its
+        # surface must stay hidden on the desktop without the window.
+        out = self.vela.state().output
+        point = round(out["w"] * self.scale / 2), round(out["h"] * self.scale / 2)
+        background = self.vela.pixels().at(*point)
+        command = [tool("vela-pattern"), "--fullscreen-parent", "640", "480"] if fullscreen else None
+        window = self.vela.open_window(command=command)
+        self.assertEqual(self.vela.state().window(window)["fullscreen"], fullscreen)
+        self.assertNotEqual(self.vela.pixels().at(*point), background)
+        self.vela.command(f"window {window} minimize")
+        self.vela.wait_for(lambda s: s.window(window)["minimized"], what="the window minimized")
+        self.vela.command(f"window {window} restore")
+        self.vela.wait_for(lambda s: s["focused"] == window, what="restore started")
+        if fullscreen:
+            self.vela.command("workspace new switch")
+            self.vela.wait_for(lambda s: s["workspace"] == 1, what="the new desktop")
+        else:
+            self.vela.command(f"window {window} move-to-new")
+            self.vela.wait_for(lambda s: s.window(window)["workspace"] == 1, what="the window sent away")
+        self.vela.wait_still(window)
+        self.assertEqual(self.vela.pixels().at(*point), background)
+
+    def test_move_window_away_during_restore(self):
+        self.leave_during_restore(fullscreen=False)
+
+    def test_switch_desktop_during_fullscreen_restore(self):
+        self.leave_during_restore(fullscreen=True)
+
     def test_virtual_desktops(self):
         window = self.vela.open_window()
         self.vela.keys("super+ctrl+d") # a new desktop, and we go there
@@ -305,6 +398,49 @@ class WindowsAt125(Windows):
         state = self.vela.wait_for(lambda s: s.window(window)["snap"] == LEFT_HALF)
         x, _, w, _ = physical(state.window(window), self.scale)
         self.assertEqual((x, w), (0, width // 2))
+
+
+class DesktopSnapshots(unittest.TestCase):
+    def test_minimize_and_close_on_another_desktop(self):
+        # A game can minimize itself after focus has moved away. Task View
+        # can also close a window without visiting its desktop.
+        with Session(env={"VELA_DEBUG_ANIMATION": "1"}) as vela:
+            output = vela.state().output
+            point = output["w"] // 2, output["h"] // 2
+            background = vela.pixels().at(*point)
+            for action in ("minimize", "close"):
+                with self.subTest(action=action):
+                    window = vela.open_window()
+                    self.assertNotEqual(vela.pixels().at(*point), background)
+                    vela.command(f"window {window} move-to-new")
+                    vela.wait_for(lambda s: s.window(window)["workspace"] != s["workspace"], what="the window away")
+                    vela.wait_for(lambda _: vela.pixels().at(*point) == background,
+                                  read_state=False, what="the window hidden")
+                    mark = len(vela.log_text())
+                    if action == "close":
+                        vela.close_window(window)
+                    else:
+                        vela.command(f"window {window} minimize")
+                        vela.wait_for(lambda s: s.window(window)["minimized"], what="the hidden window minimized")
+                    # The capture waits for a frame. Even a snapshot that
+                    # flew past the sampled point would appear in the log.
+                    self.assertEqual(vela.pixels().at(*point), background)
+                    self.assertNotIn(f"animation: {action} #", vela.log_text()[mark:])
+
+    def test_switch_during_close(self):
+        with Session(env={"VELA_DEBUG_ANIMATION": "1"}) as vela:
+            window = vela.open_window()
+            os.makedirs(os.path.dirname(vela.config_path()), exist_ok=True)
+            with open(vela.config_path(), "w") as conf:
+                conf.write("animation-duration=300\n")
+            vela.command("reload-config")
+            vela.close_window(window)
+            vela.wait_for_log("animation: close #")
+            vela.command("workspace new switch")
+            vela.wait_for_log("animation: desktop #")
+            before, after = vela.log_text().split("Desktop 2 of 2", 1)
+            self.assertNotRegex(before, r"animation: close #\d+ retired")
+            self.assertNotIn("animation: close #", after)
 
 
 if __name__ == "__main__":

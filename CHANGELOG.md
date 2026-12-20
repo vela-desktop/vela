@@ -14,6 +14,38 @@ under "Unreleased" in the pull request that makes a user-visible change.
   Spanish (Spain) also picks up Weblate's European Spanish catalog.
   Apps without that translation fall back to English.
 
+- Start now finds Flatpak apps and their icons even if you install Flatpak
+  during the current session. You can search for and launch them immediately
+  without signing out (#408).
+
+- Switching desktops or minimizing a window releases its pointer lock and
+  ends any window move or resize. Hidden windows stay hidden during animations,
+  and a desktop shortcut no longer sends an arrow key to the newly focused app.
+  X11 windows reopened during a desktop switch accept clicks again.
+
+- Clicking another mouse button while moving or resizing a window no longer
+  interrupts the drag, including in Qt apps with their own title bars.
+  A drag continues while a second mouse holds the same button.
+
+- With Sticky Keys enabled, releasing Ctrl before an arrow key restores
+  the normal step when moving or resizing a window with the keyboard.
+
+- Fullscreen windows follow display scale changes, and X11 games use the
+  exact display resolution at fractional scales without covering the next
+  monitor. Reverting a display preview brings windows back to the original
+  monitor. Maximized windows remember their normal size when a larger
+  monitor disconnects and returns. Restoring a window after a scale change
+  keeps its title bar within reach.
+
+- When a move requires copying, Files leaves newly added files behind
+  if the copy did not include them. If copying or syncing an item fails,
+  Files keeps that item's source. Files checks that an item approved
+  for replacement still matches. For a previously free name, Files
+  refuses to overwrite an item another program creates. An approved
+  replacement can still race a change between the last check and the
+  rename. Files no longer offers to undo a merged move by moving the
+  entire destination folder.
+
 - Icons in the system tray and across Vela stay sharp at 100% and fractional
   scales. Open Wayland windows now redraw at the new scale when you change
   it, even if the windows stay in place. Thanks to @juan-giovanolli (#370).

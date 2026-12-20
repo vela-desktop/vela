@@ -153,6 +153,27 @@ Otherwise a stationary client can keep the previous buffer until the next
 mode change. The [live scale tests](testing.md#sharpness-testing) exercise
 both client notification and [icon placement](visual-coherence.md) inside Qt.
 
+On the 0.3 branch Vela resizes fullscreen Wayland windows after the
+entire display layout has settled. It compares the new dimensions with
+the last size requested from the client. This lets a preview rollback
+supersede a resize even while the old buffer is still visible.
+When an output disappears, Vela moves the normal
+frame along with a maximized, snapped or fullscreen window. It remembers
+the normal position relative to the original output so Restore works on
+the remaining display. It fits the saved size only on Restore, so a
+temporary move to a smaller output preserves the original dimensions.
+If the usable area shrinks, Restore fits the entire frame, including
+Vela's title bar. On an unchanged layout it preserves a window that
+straddles two monitors. A preview can give two different monitors the
+same coordinates in succession, so rollback tracks the original output
+by name. Keyboard Move and Size also remember where they started.
+Escape uses that output's current origin or fits the frame on a remaining
+output. Removing the display under a drag ends the drag. Moving the
+display keeps the drag attached to the same point. The hotplug tests in
+[`test_outputs.py`](../tests/functional/test_outputs.py) check actual frame
+coordinates because a window outside the layout can still report the
+output under the pointer.
+
 ### 3.7 The shell
 
 (S2: Qt 6 already uses `fractional-scale-v1` and the PassThrough rounding policy
@@ -261,14 +282,24 @@ scaling themselves".
   pixel density. Outputs never overlap; next to one with a smaller scale there
   can be a gap, which nothing can be put in. With 1080p at 100% above 1440p at
   125% the root is 2560×2790, with the 1440p at (0, 1350).
-- **Each X11 window is in pixels of its output** (the one holding the center of
-  its frame, or of its rectangle in the root for menus): one X11 pixel is
+- **Each X11 window is in pixels of its output** (normally the one holding the
+  center of its frame, or of its rectangle in the root for menus): one X11 pixel is
   1/scale logical units. The surface has that *density* (`scene/surface.h`),
   which the drawing (§3.3: a fullscreen game is a 1:1 copy, and goes to direct
   scanout), hit testing, the implicit grab, pointer constraints and relative
-  motion all apply. Sizes Vela chooses (maximized, snapped, fullscreen) are
-  logical and become pixels; a window moved onto an output with another scale
-  keeps its logical size and gets as many pixels as it takes there.
+  motion all apply. Maximized and snapped sizes are logical and become pixels.
+  A window moved onto an output with another scale keeps its logical size.
+  For fullscreen X11 windows, 0.3 uses the frame origin to select the output
+  while the client is still resizing. It sends the exact RandR dimensions
+  directly. Rounding through logical units could turn 2560 pixels at 150%
+  into 2561 and shift the game left by one pixel. The next monitor can
+  start at logical x = 1706. Vela selects the fullscreen output before
+  converting surfaces to pixels. This preserves the last native column
+  and prevents the adjacent game from drawing over it. Stacking and
+  pointer input follow the same output boundary. The
+  [native X11 tests](../tests/functional/test_x11_native.py) check RandR
+  geometry. The [fullscreen tests](../tests/functional/test_fullscreen_stack.py)
+  also check pixels and clicks on both axes.
 - **Xft.dpi** = 96 × the largest scale, appended on a line of its own to the
   root's resources (`RESOURCE_MANAGER`) when the window manager starts, before
   Xwayland accepts other clients, and when that scale changes. A client that
@@ -1362,6 +1393,20 @@ grab**: while a button is held, the pointer stays with the surface it was presse
 on, even on another output (without it, a selection rectangle leaving the output
 never received the release).
 
+Vela keeps both the press and the release of a title-bar click or a
+compositor drag. Forwarding just the press to the seat left its button
+count elevated and blocked the next border resize. Only the initiating
+button ends a move or resize. When a client starts the operation, as
+Qt does with `QWindow::startSystemMove()` or `startSystemResize()`, the
+seat already owns the press. Vela matches the XDG request serial to a
+held button and sends its release back to the client. XWayland supplies
+no such serial, so Vela uses the first press if still held or another
+held button if it has already been released. When two pointers hold
+the same button, only the last release ends the drag. Releasing a button
+held before keyboard Move or Size leaves the keyboard operation active. The
+[interaction tests](../tests/functional/test_interaction.py) check both
+release orders for extra buttons and the next click after a drag.
+
 - **Background**: "View" › ("Large icons", "Medium icons", "Small icons", "Auto
   arrange icons", "Align icons to grid", "Show desktop icons"); "Sort by" ›
   ("Name", "Size", "Item type", "Date modified"); "Refresh"; "Undo …" (the last
@@ -1409,6 +1454,18 @@ With virtual desktops (milestone 3, done: `shell/qml/TaskView.qml`,
   on all desktops", "Close".
 - **A desktop preview**: "Rename", "Choose background", "Move left", "Move
   right", "Close".
+
+On 0.3 a window leaving the current desktop gives up its pointer constraint
+and any Move or Size operation. Switching desktops dismisses Alt+Tab and
+cancels snapshots of hidden windows so a restore animation cannot make a
+window reappear on the wrong desktop. Pinning a window during the slide
+moves it back to the interactive layer immediately. A window withdrawn
+during that slide can reuse its tree on a later map, so Vela detaches it
+from the outgoing layer when it leaves the animation. An implicit grab
+can still deliver a release to a hidden client. A delayed request from
+that client cannot move the hidden window or lock the pointer. The
+[window tests](../tests/functional/test_windows.py) and
+[X11 tests](../tests/functional/test_x11.py) check pixels and focus.
 
 Notifications (the "…" menu of the popup and of the notification center): "Turn
 off all notifications for <app>", "Go to notification settings".

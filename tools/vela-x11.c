@@ -199,7 +199,9 @@ int main(int argc, char** argv)
                       && (!strcmp(argv[1], "--fullscreen") || !strcmp(argv[1], "--set-wine-style")
                           || !strcmp(argv[1], "--override-redirect") || !strcmp(argv[1], "--urgency")
                           || !strcmp(argv[1], "--map")))
-        || (argc == 5 && (!strcmp(argv[1], "--state") || !strcmp(argv[1], "--move")))
+        || (argc == 5
+            && (!strcmp(argv[1], "--state") || !strcmp(argv[1], "--move") || !strcmp(argv[1], "--drag-move")
+                || !strcmp(argv[1], "--drag-resize")))
         || (argc == 3
             && (!strcmp(argv[1], "--delete-wine-style") || !strcmp(argv[1], "--geometry")
                 || !strcmp(argv[1], "--activate") || !strcmp(argv[1], "--iconify") || !strcmp(argv[1], "--wm-state")
@@ -338,6 +340,19 @@ int main(int argc, char** argv)
             cookie = xcb_send_event_checked(connection, 0, screen->root,
                 XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT | XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY,
                 (const char*)&event);
+        } else if (!strcmp(argv[1], "--drag-move") || !strcmp(argv[1], "--drag-resize")) {
+            xcb_client_message_event_t event = { 0 };
+            event.response_type = XCB_CLIENT_MESSAGE;
+            event.window = target;
+            event.type = atom(connection, "_NET_WM_MOVERESIZE");
+            event.format = 32;
+            event.data.data32[0] = (uint32_t)atoi(argv[3]);
+            event.data.data32[1] = (uint32_t)atoi(argv[4]);
+            event.data.data32[2] = !strcmp(argv[1], "--drag-move") ? 8 : 3; // move or resize right
+            event.data.data32[3] = 1; // left button
+            event.data.data32[4] = 1; // application source
+            cookie = xcb_send_event_checked(connection, 0, screen->root,
+                XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT | XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY, (const char *)&event);
         } else if (!strcmp(argv[1], "--iconify")) {
             // What XIconifyWindow sends (ICCCM 4.1.4). Watching the
             // window's properties first, so the answer cannot be missed.

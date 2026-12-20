@@ -298,6 +298,10 @@
         <translation>%1 wurde ersetzt, aber das alte Element unter %2 konnte nicht entfernt werden</translation>
     </message>
     <message>
+        <source>Replaced %1, but couldn&apos;t locate the old item</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Couldn&apos;t remove the temporary item %1</source>
         <translation>Das temporäre Element %1 konnte nicht entfernt werden</translation>
     </message>

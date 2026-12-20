@@ -108,3 +108,5 @@ void SurfaceWatch::refresh()
         vela_surface_watch_v1_refresh(m_watch);
     }
 }
+
+#include "moc_surfacewatch.cpp"

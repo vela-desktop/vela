@@ -308,3 +308,5 @@ QString About::asText()
     }
     return text;
 }
+
+#include "moc_about.cpp"

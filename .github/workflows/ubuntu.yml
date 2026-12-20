@@ -68,9 +68,8 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ccache-ubuntu
-          key: ccache-ubuntu2610-relwithdebinfo-v1-${{ github.sha }}
-          restore-keys: |
-            ccache-ubuntu2610-relwithdebinfo-v1-
+          key: ccache-ubuntu2610-relwithdebinfo-ninja-v2-${{ github.event.pull_request.base.sha || github.sha }}
+          restore-keys: ccache-ubuntu2610-relwithdebinfo-ninja-v2-
       - name: Configure all desktop components
         run: |
           channel=experimental

@@ -6,6 +6,7 @@
 // manually calling reload() after its initial scan.
 
 #include "appmodel.h"
+#include "applicationpaths.h"
 #include "appusage.h"
 
 #include <QAbstractItemModelTester>
@@ -15,11 +16,13 @@
 #include <QFileInfo>
 #include <QProcess>
 #include <QProcessEnvironment>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
 
 #include <cstdio>
+#include <sys/stat.h>
 #include <unistd.h>
 
 namespace {
@@ -37,6 +40,21 @@ QString systemApplications()
 QString flatpakApplications()
 {
     return qEnvironmentVariable("VELA_TEST_FLATPAK_DATA") + QStringLiteral("/applications");
+}
+
+// Replace the directory after the early watch is attached but before
+// AppModel reconciles its watches. Keep both inodes alive.
+bool replaceOnOpen = false;
+
+void replaceExports()
+{
+    if (!replaceOnOpen) {
+        return;
+    }
+    replaceOnOpen = false;
+    const QString root = qEnvironmentVariable("VELA_TEST_FLATPAK_DATA");
+    QVERIFY(QDir().rename(root, root + QStringLiteral(".old")));
+    QVERIFY(QDir().rename(root + QStringLiteral(".next"), root));
 }
 
 bool writeDesktop(const QString& path, const QByteArray& text)
@@ -65,6 +83,23 @@ QStringList visibleIds(const AppModel& apps)
 
 } // namespace
 
+extern "C" int __real_fstat(int fd, struct stat* st);
+extern "C" int __wrap_fstat(int fd, struct stat* st)
+{
+    replaceExports();
+    return __real_fstat(fd, st);
+}
+
+#ifdef __GLIBC__
+// With _FILE_OFFSET_BITS=64 glibc redirects fstat to the large-file symbol.
+extern "C" int __real_fstat64(int fd, struct stat64* st);
+extern "C" int __wrap_fstat64(int fd, struct stat64* st)
+{
+    replaceExports();
+    return __real_fstat64(fd, st);
+}
+#endif
+
 class AppModelWatchTest : public QObject {
     Q_OBJECT
 
@@ -74,7 +109,7 @@ private slots:
         // Each model from the previous test has already been destroyed.
         QDir(userApplications()).removeRecursively();
         QDir(systemApplications()).removeRecursively();
-        QDir(flatpakApplications()).removeRecursively();
+        QDir(qEnvironmentVariable("FLATPAK_SYSTEM_DIR")).removeRecursively();
     }
 
     void installsAndUninstallsWithoutRestart()
@@ -220,8 +255,34 @@ private slots:
         QVERIFY2(child.exitStatus() == QProcess::NormalExit && child.exitCode() == 0, output.constData());
     }
 
+    void defaultAndIsolatedExportPaths()
+    {
+        const QByteArray system = qgetenv("FLATPAK_SYSTEM_DIR");
+        const QByteArray original = qgetenv("XDG_DATA_DIRS");
+        const auto restore = qScopeGuard([&] {
+            qputenv("FLATPAK_SYSTEM_DIR", system);
+            qputenv("XDG_DATA_DIRS", original);
+        });
+        // Check the production defaults without scanning the real catalogue.
+        const QString root = QStringLiteral("/var/lib/flatpak/exports/share");
+        QVERIFY(!vela::applicationDataLocations().contains(root));
+        qunsetenv("FLATPAK_SYSTEM_DIR");
+        // A custom XDG profile can omit /usr/share in an ordinary session.
+        QCOMPARE(vela::applicationDataLocations().count(root), 1);
+        qunsetenv("XDG_DATA_DIRS");
+        QCOMPARE(vela::applicationDataLocations().count(root), 1);
+        qputenv("XDG_DATA_DIRS", "/var/lib/flatpak/exports/share/:/usr/share:/var/lib/flatpak/exports/share");
+        const QStringList data = vela::applicationDataLocations();
+        QCOMPARE(data.count(root), 1);
+        QVERIFY(data.indexOf(root) < data.indexOf(QStringLiteral("/usr/share")));
+    }
+
     void systemAndFlatpakExportsUpdate()
     {
+        const QByteArray original = qgetenv("XDG_DATA_DIRS");
+        const auto restore = qScopeGuard([&] { qputenv("XDG_DATA_DIRS", original); });
+        const QByteArray exports = qgetenv("VELA_TEST_FLATPAK_DATA");
+        qputenv("XDG_DATA_DIRS", original + ':' + exports + "/:" + exports);
         const QString systemPath = systemApplications() + QStringLiteral("/override.desktop");
         QVERIFY(writeDesktop(systemPath, entry("System Version")));
 
@@ -244,6 +305,172 @@ private slots:
         QVERIFY(writeDesktop(flatpakPath, entry("Flatpak Example")));
         QTRY_COMPARE_WITH_TIMEOUT(apps.name(QStringLiteral("org.example.Flatpak.desktop")),
             QStringLiteral("Flatpak Example"), 5000);
+        QCOMPARE(apps.count(), 2);
+    }
+
+    void firstFlatpakInstall_data()
+    {
+        QTest::addColumn<QString>("installation");
+        QTest::newRow("system") << qEnvironmentVariable("FLATPAK_SYSTEM_DIR");
+        QTest::newRow("user") << qEnvironmentVariable("XDG_DATA_HOME") + QStringLiteral("/flatpak");
+    }
+
+    void firstFlatpakInstall()
+    {
+        QFETCH(QString, installation);
+        const QByteArray inherited = qgetenv("XDG_DATA_DIRS");
+        QCOMPARE(inherited, qgetenv("VELA_TEST_SYSTEM_DATA"));
+        QVERIFY(!QFileInfo::exists(installation));
+        QVERIFY(QDir().mkpath(QFileInfo(installation).absolutePath()));
+        QVERIFY(QDir().mkpath(userApplications()));
+        QVERIFY(QDir().mkpath(systemApplications()));
+        AppModel apps;
+        apps.reload();
+        apps.setQuery(QStringLiteral("Tidal"));
+        QCOMPARE(apps.count(), 0);
+
+        const QString id = QStringLiteral("org.example.Player.desktop");
+        const QString link = installation + QStringLiteral("/exports/share/applications/") + id;
+        const QString target = installation + QStringLiteral("/app/deployment/") + id;
+        const QString marker = installation + QStringLiteral("/started");
+        QVERIFY(writeDesktop(target,
+            "[Desktop Entry]\nType=Application\nName=Tidal Player\n"
+            "X-Flatpak=org.example.Player\nExec=/usr/bin/touch \""
+                + QFile::encodeName(marker) + "\"\n"));
+        QVERIFY(QDir().mkpath(QFileInfo(link).absolutePath()));
+        QVERIFY(QFile::link(target, link));
+        QTRY_COMPARE_WITH_TIMEOUT(visibleIds(apps), QStringList { id }, 5000);
+        QCOMPARE(apps.desktopFile(id), link);
+        QVERIFY(apps.launch(0));
+        QTRY_VERIFY_WITH_TIMEOUT(QFileInfo::exists(marker), 5000);
+
+        // Flatpak switches deployments while the old target can still exist.
+        const QString next = installation + QStringLiteral("/app/update/") + id;
+        QVERIFY(writeDesktop(next, entry("Updated Player")));
+        QVERIFY(QFile::link(next, link + QStringLiteral(".next")));
+        QCOMPARE(std::rename(QFile::encodeName(link + QStringLiteral(".next")), QFile::encodeName(link)), 0);
+        QTRY_COMPARE_WITH_TIMEOUT(apps.name(id), QStringLiteral("Updated Player"), 5000);
+        QCOMPARE(apps.count(), 0);
+        QVERIFY(writeDesktop(next, entry("Tidal Again")));
+        QTRY_COMPARE_WITH_TIMEOUT(apps.count(), 1, 5000);
+        QVERIFY(QFile::remove(link));
+        QTRY_VERIFY_WITH_TIMEOUT(!apps.find(id), 5000);
+        QCOMPARE(qgetenv("XDG_DATA_DIRS"), inherited);
+        QVERIFY(QDir(installation).removeRecursively());
+    }
+
+    void missingExportTracksAncestorReplacement()
+    {
+        const QString root = qEnvironmentVariable("FLATPAK_SYSTEM_DIR");
+        QVERIFY(QDir().mkpath(root));
+        AppModel apps;
+        apps.reload();
+        const int initial = apps.catalogRevision();
+        QVERIFY(writeDesktop(root + QStringLiteral("/unrelated"), "data"));
+        QTest::qWait(500);
+        QCOMPARE(apps.catalogRevision(), initial);
+
+        // Qt drops the old watch even if the same path exists again by
+        // the time directoryChanged is delivered.
+        QVERIFY(QDir(root).removeRecursively());
+        QVERIFY(QDir().mkpath(root));
+        QTRY_VERIFY(apps.catalogRevision() > initial);
+        QVERIFY(writeDesktop(flatpakApplications() + QStringLiteral("/example.desktop"), entry("Example")));
+        QTRY_COMPARE(apps.count(), 1);
+    }
+
+    void inaccessibleIconSizeDoesNotCauseReloadLoop()
+    {
+        const QString root = qEnvironmentVariable("VELA_TEST_FLATPAK_DATA");
+        const QString theme = root + QStringLiteral("/icons/hicolor");
+        const QString size = theme + QStringLiteral("/16x16");
+        QVERIFY(QDir().mkpath(size + QStringLiteral("/apps")));
+        const auto permissions = QFileInfo(theme).permissions();
+        const auto restore = qScopeGuard([&] { QFile::setPermissions(theme, permissions); });
+        QVERIFY(QFile::setPermissions(theme, QFileDevice::ReadOwner | QFileDevice::WriteOwner));
+        if (QFileInfo(size).isDir()) {
+            QSKIP("The current user can still traverse the directory");
+        }
+
+        AppModel apps;
+        apps.reload();
+        const int initial = apps.catalogRevision();
+        QTest::qWait(750);
+        QCOMPARE(apps.catalogRevision(), initial);
+        QVERIFY(QFile::setPermissions(theme, permissions));
+        QTRY_VERIFY(apps.catalogRevision() > initial);
+        const int recovered = apps.catalogRevision();
+        QVERIFY(writeDesktop(size + QStringLiteral("/apps/new.png"), "data"));
+        QTRY_VERIFY(apps.catalogRevision() > recovered);
+    }
+
+    void replacementDuringFirstScan()
+    {
+        const QString root = qEnvironmentVariable("VELA_TEST_FLATPAK_DATA");
+        const QString id = QStringLiteral("org.example.Player.desktop");
+        QVERIFY(writeDesktop(flatpakApplications() + u'/' + id, entry("Original")));
+        QVERIFY(writeDesktop(root + QStringLiteral(".next/applications/") + id, entry("Replacement")));
+        AppModel apps;
+        const auto reset = qScopeGuard([] { replaceOnOpen = false; });
+        replaceOnOpen = true;
+        apps.reload();
+        QVERIFY(!replaceOnOpen);
+        QCOMPARE(apps.name(id), QStringLiteral("Original"));
+        QTRY_COMPARE_WITH_TIMEOUT(apps.name(id), QStringLiteral("Replacement"), 3000);
+        // Let the retry for the replaced launcher finish so it cannot
+        // discover the next file in place of the directory watch.
+        QTest::qWait(500);
+        QVERIFY(writeDesktop(flatpakApplications() + QStringLiteral("/later.desktop"), entry("Later")));
+        QTRY_COMPARE(apps.count(), 2);
+    }
+
+    void replacedExportTreeKeepsWatches()
+    {
+        const QString root = qEnvironmentVariable("VELA_TEST_FLATPAK_DATA");
+        const QString id = QStringLiteral("org.example.Player.desktop");
+        const QString path = flatpakApplications() + u'/' + id;
+        QVERIFY(writeDesktop(path, entry("Original")));
+        QVERIFY(QDir().mkpath(root + QStringLiteral("/icons/hicolor/16x16/apps")));
+        AppModel apps;
+        apps.reload();
+        QCOMPARE(apps.name(id), QStringLiteral("Original"));
+        const int initial = apps.catalogRevision();
+
+        // Keep the old inodes alive. None of the watched children is deleted.
+        QVERIFY(QDir().rename(root, root + QStringLiteral(".old")));
+        QVERIFY(writeDesktop(path, entry("New tree")));
+        QVERIFY(QDir().mkpath(root + QStringLiteral("/icons/hicolor/16x16/apps")));
+        QTRY_COMPARE(apps.name(id), QStringLiteral("New tree"));
+        // Confirm the scan with watches on the new tree before making
+        // further edits. Otherwise a pending retry could mask a stale watch.
+        QTRY_VERIFY(apps.catalogRevision() >= initial + 2);
+        QVERIFY(writeDesktop(path, entry("Edited in place")));
+        QTRY_COMPARE(apps.name(id), QStringLiteral("Edited in place"));
+        QVERIFY(writeDesktop(flatpakApplications() + QStringLiteral("/other.desktop"), entry("Another")));
+        QTRY_COMPARE(apps.count(), 2);
+        const int before = apps.catalogRevision();
+        QVERIFY(writeDesktop(root + QStringLiteral(".old/applications/old.desktop"), entry("Unrelated")));
+        QTest::qWait(500);
+        QCOMPARE(apps.catalogRevision(), before);
+    }
+
+    void flatpakRespectsDesktopOverrides()
+    {
+        const QString id = QStringLiteral("org.example.Player.desktop");
+        const QString local = userApplications() + u'/' + id;
+        const QString system = systemApplications() + u'/' + id;
+        const QString exported = flatpakApplications() + u'/' + id;
+        QVERIFY(writeDesktop(local, entry("Hidden", "Hidden=true\n")));
+        QVERIFY(writeDesktop(system, entry("Package")));
+        QVERIFY(writeDesktop(exported, entry("Export")));
+        AppModel apps;
+        apps.reload();
+        QVERIFY(!apps.find(id));
+        QVERIFY(QFile::remove(local));
+        QTRY_COMPARE_WITH_TIMEOUT(apps.name(id), QStringLiteral("Package"), 5000);
+        QVERIFY(QFile::remove(system));
+        QTRY_COMPARE_WITH_TIMEOUT(apps.name(id), QStringLiteral("Export"), 5000);
+        QCOMPARE(visibleIds(apps), QStringList { id });
     }
 
     void droppedLaunchersKeepTheirIdentity()
@@ -494,10 +721,13 @@ int main(int argc, char* argv[])
 
     const QString userData = sandbox.filePath(QStringLiteral("user"));
     const QString systemData = sandbox.filePath(QStringLiteral("system"));
-    const QString flatpakData = sandbox.filePath(QStringLiteral("flatpak/exports/share"));
+    const QString installation = sandbox.filePath(QStringLiteral("var/lib/flatpak"));
+    const QString flatpakData = installation + QStringLiteral("/exports/share");
 
     qputenv("XDG_DATA_HOME", QFile::encodeName(userData));
-    qputenv("XDG_DATA_DIRS", QFile::encodeName(systemData) + ':' + QFile::encodeName(flatpakData));
+    qputenv("XDG_DATA_DIRS", QFile::encodeName(systemData));
+    qputenv("FLATPAK_SYSTEM_DIR", QFile::encodeName(installation));
+    qunsetenv("FLATPAK_USER_DIR");
     qputenv("VELA_TEST_SYSTEM_DATA", QFile::encodeName(systemData));
     qputenv("VELA_TEST_FLATPAK_DATA", QFile::encodeName(flatpakData));
 

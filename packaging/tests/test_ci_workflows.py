@@ -9,16 +9,71 @@ import os
 from pathlib import Path
 import re
 import shlex
+import shutil
 import subprocess
+import sys
 import tempfile
 import textwrap
 import unittest
+from unittest.mock import patch
 
 
 ROOT = Path(__file__).resolve().parents[2]
 
 
 class CIUpdaterTestOwnership(unittest.TestCase):
+    def test_build_dependencies_wait_for_the_source_filter(self):
+        workflows = ROOT / ".github/workflows"
+        for filename, jobs in {
+            "build.yml": ("build", "package", "fedora-package"),
+            "fedora.yml": ("fedora",),
+            "static-analysis.yml": ("native-part", "qt-part"),
+            "sanitizers.yml": ("asan-ubsan",),
+        }.items():
+            workflow = (workflows / filename).read_text()
+            for name in jobs:
+                with self.subTest(workflow=filename, job=name):
+                    job = workflow.split(f"\n  {name}:\n", 1)[1]
+                    job = re.split(r"\n  [\w-]+:\n", job, maxsplit=1)[0]
+                    steps = job.split("\n      - ")[1:]
+                    source = next(i for i, step in enumerate(steps)
+                                  if "id: sources" in step or step.startswith("*sources"))
+                    if name == "qt-part":
+                        self.assertGreater(steps.index("*dependencies"), source)
+                        continue
+                    dependencies = next(i for i, step in enumerate(steps)
+                                        if "$DEPENDENCIES" in step or "cmake ninja" in step)
+                    self.assertGreater(dependencies, source)
+                    self.assertIn("if: steps.sources.outputs.heavy == 'true'", steps[dependencies])
+
+    def test_parallel_runner_discovers_classes_once_and_reports_failure(self):
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            script = Path("scripts/ci/packaging-tests.py")
+            (root / script.parent).mkdir(parents=True)
+            shutil.copyfile(ROOT / script, root / script)
+            tests = root / "packaging/tests"
+            tests.mkdir(parents=True)
+            (tests / "test_new.py").write_text(textwrap.dedent("""\
+                import unittest
+
+                class First(unittest.TestCase):
+                    def test_one(self):
+                        self.fail("sample failure")
+                    def test_two(self):
+                        pass
+
+                class Second(unittest.TestCase):
+                    def test_three(self):
+                        pass
+            """))
+            result = subprocess.run([sys.executable, script], cwd=root, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 1, result.stderr)
+            self.assertIn("AssertionError: sample failure", result.stdout)
+            for name in ("test_one", "test_two", "test_three"):
+                lines = [line for line in result.stdout.splitlines() if line.startswith(f"{name} (test_new.")]
+                self.assertEqual(len(lines), 1, result.stdout)
+
     def test_build_job_names_are_unique(self):
         """Reject duplicated job keys instead of accepting a silently overwritten workflow."""
         jobs = (ROOT / ".github/workflows/build.yml").read_text().split("\njobs:\n", 1)[1]
@@ -45,13 +100,64 @@ class CIUpdaterTestOwnership(unittest.TestCase):
 
     def test_package_builds_start_early_but_beta_waits_for_contracts(self):
         build = (ROOT / ".github/workflows/build.yml").read_text()
-        for name in ("package", "fedora-package"):
+        for name in ("package", "fedora-package", "fedora-package-45"):
             with self.subTest(job=name):
                 self.assertRegex(build, rf"(?m)^  {name}:\n    needs: changes$")
         publish = build.split("\n  publish-beta:\n", 1)[1]
         dependencies = re.search(r"(?m)^    needs: \[([^\]]+)\]$", publish)
         self.assertIsNotNone(dependencies)
         self.assertIn("packaging-tests", dependencies[1].split(", "))
+
+    def test_each_smoke_waits_only_for_its_package_and_release_metadata(self):
+        build = (ROOT / ".github/workflows/build.yml").read_text()
+        publish = build.split("\n  publish-beta:\n", 1)[1]
+        needs = re.search(r"(?m)^    needs: \[([^\]]+)\]$", publish)[1].split(", ")
+        for package, smoke in (("package", "package-smoke"),
+                               ("fedora-package", "fedora-package-smoke"),
+                               ("fedora-package-45", "fedora-package-smoke-45")):
+            with self.subTest(job=smoke):
+                self.assertIn(f"\n  {smoke}:\n    needs: [changes, {package}]\n", build)
+                self.assertIn(package, needs)
+                self.assertIn(smoke, needs)
+
+    def test_source_filter_on_the_pr_merge_and_without_parents(self):
+        script = ROOT / "scripts/ci/source-changes.sh"
+        with tempfile.TemporaryDirectory() as work:
+            root = Path(work)
+            # A hook can point Git at the caller's index even after changing cwd.
+            index = root / "caller-index"
+            index.write_bytes(b"sentinel")
+            self.enterContext(patch.dict(os.environ, GIT_INDEX_FILE=str(index)))
+            git_env = {"PATH": os.environ["PATH"], "HOME": work,
+                       "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+
+            def git(*args):
+                return subprocess.check_output(
+                    ["git", "-c", "user.name=Test", "-c", "user.email=test@example.org",
+                     "-c", "commit.gpgsign=false", *args], cwd=root, env=git_env, text=True).strip()
+
+            def check(expected, event="pull_request"):
+                output = root / "output"
+                output.write_text("")
+                env = dict(git_env, GITHUB_EVENT_NAME=event, GITHUB_OUTPUT=str(output))
+                subprocess.run(["bash", script], cwd=root, env=env, check=True)
+                self.assertEqual(output.read_text().strip(), f"heavy={expected}")
+
+            git("init", "--quiet", "-b", "base")
+            (root / "file.c").write_text("code")
+            git("add", "file.c")
+            git("commit", "-qm", "base")
+            check("true")
+            for branch, path, expected in (("docs", "README.md", "false"), ("source", "new.c", "true")):
+                git("switch", "-qc", branch)
+                (root / path).write_text("change")
+                git("add", path)
+                git("commit", "-qm", branch)
+                git("switch", "-q", "base")
+                git("merge", "--no-ff", "-qm", "merge", branch)
+                check(expected)
+                check("true", "push")
+            self.assertEqual(index.read_bytes(), b"sentinel")
 
     def test_fedora_beta_tag_pipeline_is_version_independent(self):
         # 0.1.2 is built from release/0.1 and 0.2.0 from main. Neither
@@ -75,7 +181,9 @@ class CIUpdaterTestOwnership(unittest.TestCase):
         # The packaging job runs on PRs and main pushes, independently of CTest.
         self.assertIn("  pull_request:", build)
         self.assertIn("  push:", build)
-        self.assertIn("python3 -m unittest discover -s packaging/tests -v", build)
+        command = "python3 scripts/ci/packaging-tests.py"
+        self.assertEqual(build.count(command), 1)
+        self.assertIn(command, build.split("\n  packaging-tests:\n", 1)[1].split("\n  build:\n", 1)[0])
         # Check the CTest arguments, not their literal formatting/order:
         # CI may add parallelism or other flags without rerunning updater tests.
         ctest_runs = [
@@ -161,7 +269,7 @@ class BetaReleaseNotes(unittest.TestCase):
         changes = build.split("\n  changes:\n", 1)[1].split("\n\n  ", 1)[0]
         self.assertIn("if: steps.release.outputs.beta_version != ''", changes)
         notes_command = 'scripts/release-notes.py "$VERSION" --source-ref "$GITHUB_REF_NAME"'
-        self.assertIn(notes_command + '\n', changes)
+        self.assertIn("        run: python3 -I " + notes_command, changes.splitlines())
         publish = build.split("\n  publish-beta:\n", 1)[1].split("\n\n  ", 1)[0]
         self.assertIn(notes_command + ' > release-notes.txt', publish)
         self.assertLess(publish.index("release-notes.txt"), publish.index("- name: Publish signed Beta release"))

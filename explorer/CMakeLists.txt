@@ -33,22 +33,8 @@ add_library(vela-files-core OBJECT
     src/places.cpp
     src/places.h
     ${PROJECT_SOURCE_DIR}/common/filetransferrequest.h # its notification's title is translated here
-    ${SHELL_SRC}/appmodel.cpp
-    ${SHELL_SRC}/appmodel.h
-    ${SHELL_SRC}/appsearch.cpp
-    ${SHELL_SRC}/appsearch.h
-    ${SHELL_SRC}/appusage.cpp
-    ${SHELL_SRC}/appusage.h
-    ${SHELL_SRC}/knownapps.cpp
-    ${SHELL_SRC}/knownapps.h
-    ${SHELL_SRC}/filethumbnails.cpp
-    ${SHELL_SRC}/filethumbnails.h
     ${PROJECT_SOURCE_DIR}/common/src/iconprovider.h
-    ${SHELL_SRC}/links.h
-    ${SHELL_SRC}/servicemenus.cpp
-    ${SHELL_SRC}/servicemenus.h
-    ${SHELL_SRC}/systemactions.cpp
-    ${SHELL_SRC}/systemactions.h)
+    ${SHELL_SRC}/links.h)
 target_include_directories(vela-files-core PUBLIC src ${SHELL_SRC} ${PROJECT_SOURCE_DIR}/common/src)
 target_compile_options(vela-files-core PRIVATE -Wall -Wextra)
 if(FILES_HAVE_PDF)
@@ -58,6 +44,7 @@ if(FILES_HAVE_MEDIA)
     target_compile_definitions(vela-files-core PUBLIC VELA_FILES_MEDIA)
 endif()
 target_link_libraries(vela-files-core PUBLIC
+    vela-apps vela-system-actions vela-service-menus vela-thumbnails
     vela-process
     Qt6::DBus
     Qt6::Gui
@@ -127,9 +114,10 @@ if(VELA_BUILD_TOOLS)
     qt_add_executable(vela-files-test tests/transfers.cpp)
     target_compile_options(vela-files-test PRIVATE -Wall -Wextra)
     target_link_libraries(vela-files-test PRIVATE vela-files-core Qt6::Test)
-    # Fault injection and process interruption at the atomic replacement's
-    # syscall boundary, without adding test hooks to the application.
-    target_link_options(vela-files-test PRIVATE "LINKER:--wrap=renameat2")
+    # Inject competing writers and disk errors at the actual syscall boundaries.
+    target_link_options(vela-files-test PRIVATE "LINKER:--wrap=renameat2" "LINKER:--wrap=rename"
+        "LINKER:--wrap=syncfs" "LINKER:--wrap=unlinkat" "LINKER:--wrap=fdatasync"
+        "LINKER:--wrap=lstat" "LINKER:--wrap=lstat64" "LINKER:--wrap=statx")
     qt_add_executable(vela-files-peek-test tests/peek.cpp)
     target_link_libraries(vela-files-peek-test PRIVATE vela-files-core Qt6::Test)
     vela_add_qt_test(NAME files-peek COMMAND vela-files-peek-test ISOLATE_XDG)
@@ -170,4 +158,5 @@ install(FILES vela-files.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applicatio
 
 vela_add_translations(vela-files i18n
     SOURCE_TARGETS vela-files vela-files-core vela-controls
+    vela-apps vela-system-actions vela-service-menus vela-thumbnails
     PLURALS_TS_FILE i18n/vela-files_en.ts)

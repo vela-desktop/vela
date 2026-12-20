@@ -2833,3 +2833,5 @@ void Preferences::clearClipboard()
         socket.waitForBytesWritten(200);
     }
 }
+
+#include "moc_preferences.cpp"
