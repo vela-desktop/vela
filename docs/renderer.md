@@ -137,6 +137,14 @@ exactly on the edges of the area: start from physical pixels and go back to
 logical, not the other way around. A half-screen snap on a 2560 px monitor at
 125% is 1280 physical pixels per side, not "1024 logical and then we'll see".
 
+Snapped halves and quarters share a single divider per axis of the usable
+area. If the rounded midpoint cannot fit both buffers exactly, Vela gives
+the first half one more pixel when that makes **both** sizes exact. At
+175% on a 1920 px output, 549 and 548 logical units produce 961 and 959
+pixels. This keeps both outer columns visible and the two windows adjacent.
+If neither split fits, the original midpoint and the edge policy above
+still apply.
+
 ### 3.6 Multiple outputs with different scales
 
 - Each output has its own scale; a window straddling two outputs gets as its

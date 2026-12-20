@@ -7,6 +7,7 @@
 #include "buffer.h"
 #include "decoration.h"
 #include "focus.h"
+#include "geometry.h"
 #include "output.h"
 #include "scene/scene.h"
 #include "shell.h"
@@ -29,10 +30,11 @@
 struct vela_area vela_snap_area(const struct vela_output *output, struct vela_snap snap)
 {
     const struct wlr_box area = vela_output_physical_usable(output);
-    int x0 = area.x + (int)lround(area.width * snap.x0 / 12.0);
-    int y0 = area.y + (int)lround(area.height * snap.y0 / 12.0);
-    int x1 = area.x + (int)lround(area.width * snap.x1 / 12.0);
-    int y1 = area.y + (int)lround(area.height * snap.y1 / 12.0);
+    const double scale = output->wlr->scale;
+    int x0 = area.x + vela_snap_edge(area.width, snap.x0, scale);
+    int y0 = area.y + vela_snap_edge(area.height, snap.y0, scale);
+    int x1 = area.x + vela_snap_edge(area.width, snap.x1, scale);
+    int y1 = area.y + vela_snap_edge(area.height, snap.y1, scale);
     return vela_output_from_physical(output, (struct wlr_box) { x0, y0, x1 - x0, y1 - y0 });
 }
 

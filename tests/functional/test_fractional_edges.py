@@ -1,7 +1,7 @@
 # SPDX-FileCopyrightText: 2026 Brando Giuffrida
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""A floating window's clip must keep the entire 1:1 image (§3.4, §8.1)."""
+"""Floating and snapped windows must keep the entire 1:1 image (§3.4–3.5, §8.1)."""
 
 import math
 import unittest
@@ -12,6 +12,24 @@ from test_output_rotation import pattern_rows
 
 
 class FractionalEdges(unittest.TestCase):
+    def test_adjacent_halves_keep_both_outer_columns(self):
+        # At 175% a 960-pixel buffer is impossible. Fit both clients
+        # without clipping one column off each end or resampling the seam.
+        with Session(scale=1.75, size="1920x1080@60") as vela:
+            for side, width in (("Left", 961), ("Right", 959)):
+                log = vela.next_client_log()
+                window = vela.open_focused(401, 301)
+                vela.keys(f"super+{side}")
+                vela.wait_for_client_log(log, lambda s: f"buffer {width}x1080" in s, f"{side} buffer")
+                vela.wait_still(window)
+
+            image = vela.pixels()
+            self.assertEqual((image.width, image.height), (1920, 1080))
+            left = pattern_rows(961, 1080)
+            right = pattern_rows(959, 1080)
+            for y, row in enumerate(image.rows):
+                self.assertTrue(row == left[y] + right[y], f"snapped client pixels differ on row {y}")
+
     def test_floating_buffer_and_bar_share_the_right_edge(self):
         # A centered 401x301 at 150% starts at (439, 209). Its buffer is
         # 602x452, but rounding both ends gives a 601x451 clip (#413).
