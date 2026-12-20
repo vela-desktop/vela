@@ -1365,9 +1365,9 @@ static int collect_retired_buffers(void *data)
 void vela_renderer_retire_buffer(
     struct vela_renderer *r, VkImage image, VkImageView view, VkDeviceMemory memory, struct wlr_buffer *buffer)
 {
-    // Uploads recorded but not yet submitted count too: they will end up in
-    // the next submission.
-    uint64_t point = r->upload ? r->last_point + 1 : r->last_point;
+    // Recorded SHM uploads still need the next submission. They never touch
+    // an imported dmabuf, whose client may be waiting for release while idle.
+    uint64_t point = r->upload && !buffer ? r->last_point + 1 : r->last_point;
     bool can_destroy_now = false;
     if (!vela_vulkan_unusable(r->vk)) {
         can_destroy_now = point <= vela_renderer_completed(r);

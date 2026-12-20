@@ -825,6 +825,9 @@ soon as the texture is destroyed lets its producer attach a new write fence
 while that import is still resident, stalling unrelated submissions again.
 A retirement timer collects these imports even when the desktop stops drawing;
 the producer need not wait for another output frame to receive its release.
+Only shared-memory textures can be referenced by a pending upload. An
+imported DMA-BUF can therefore retire at the last submitted timeline point
+even when a separate upload has been recorded but has yet to be submitted.
 
 Measured (headless at 60 Hz, `tools/vela-slowgpu`: an app whose GPU work, on a
 compute queue so as not to compete for the graphics one, ends ~150 ms after the

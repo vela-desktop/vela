@@ -598,6 +598,7 @@ struct surface {
 
 struct fixture {
     struct vela_vulkan vk;
+    struct vela_dmabuf_extent limit;
     struct vela_renderer *renderer;
     struct wlr_buffer *output;
     struct surface surfaces[MAX_SURFACES];
@@ -826,20 +827,25 @@ static void extent_cap_dmabuf(void)
     fixture_finish(&f);
 }
 
+static void fixture_init_dmabuf(struct fixture *f)
+{
+    fixture_init(f);
+    f->vk.loss_display = wl_display_create();
+    assert(f->vk.loss_display);
+    wlr_drm_format_set_add(&f->vk.texture_formats, DRM_FORMAT_ARGB8888, DRM_FORMAT_MOD_LINEAR);
+    f->limit = (struct vela_dmabuf_extent) { DRM_FORMAT_ARGB8888, DRM_FORMAT_MOD_LINEAR, { 640, 480 } };
+    f->vk.texture_extents = &f->limit;
+    f->vk.texture_extent_count = 1;
+}
+
 // A released dmabuf can immediately receive another implicit write fence.
 // Its import must already be gone when the client gets that permission,
 // including when no subsequent output frame is scheduled.
 static void dmabuf_release_follows_import_retirement(bool shutdown, bool lost)
 {
     struct fixture f;
-    fixture_init(&f);
-    f.vk.loss_display = wl_display_create();
-    assert(f.vk.loss_display);
+    fixture_init_dmabuf(&f);
     struct wl_event_loop *loop = wl_display_get_event_loop(f.vk.loss_display);
-    wlr_drm_format_set_add(&f.vk.texture_formats, DRM_FORMAT_ARGB8888, DRM_FORMAT_MOD_LINEAR);
-    struct vela_dmabuf_extent limit = { DRM_FORMAT_ARGB8888, DRM_FORMAT_MOD_LINEAR, { 640, 480 } };
-    f.vk.texture_extents = &limit;
-    f.vk.texture_extent_count = 1;
     struct wlr_buffer *buffer = new_target(64, 64);
     struct wlr_texture *texture = texture_from_buffer(&f.renderer->base, buffer);
     assert(texture && buffer->n_locks == 2);
@@ -862,6 +868,44 @@ static void dmabuf_release_follows_import_retirement(bool shutdown, bool lost)
         assert(f.renderer->retired_count == 0);
     }
     assert(image->destroyed && buffer->n_locks == 1);
+    wlr_buffer_unlock(buffer);
+    wlr_buffer_drop(buffer);
+    wlr_drm_format_set_finish(&f.vk.texture_formats);
+    fixture_finish(&f);
+    wl_display_destroy(f.vk.loss_display);
+}
+
+// No new output frame may arrive to submit an unrelated SHM upload. Only
+// the SHM image needs that submission, even when both textures go away.
+static void dmabuf_release_with_pending_upload(bool in_flight)
+{
+    struct fixture f;
+    fixture_init_dmabuf(&f);
+    struct wlr_buffer *buffer = new_target(64, 64);
+    struct wlr_texture *texture = texture_from_buffer(&f.renderer->base, buffer);
+    assert(texture && buffer->n_locks == 2);
+    struct fake_image *imported = (struct fake_image *)vela_texture_from_wlr_texture(texture)->image;
+    if (in_flight) f.renderer->last_point = completed_point + 1;
+
+    struct shm_buffer *shm = new_shm(64, 64, 1);
+    struct surface *other = attach(&f, shm);
+    struct fake_image *upload = (struct fake_image *)own(other)->image;
+    assert(f.renderer->upload && released(shm));
+    wlr_texture_destroy(other->texture);
+    other->texture = NULL;
+    wlr_texture_destroy(texture);
+    if (in_flight) {
+        assert(!imported->destroyed && buffer->n_locks == 2);
+        complete_gpu(f.renderer->last_point);
+        wl_event_loop_dispatch(wl_display_get_event_loop(f.vk.loss_display), 5);
+    }
+    assert(imported->destroyed && buffer->n_locks == 1);
+    assert(f.renderer->upload && !upload->destroyed);
+    assert(vela_renderer_flush_uploads(f.renderer));
+    vela_renderer_collect(f.renderer);
+    assert(upload->destroyed && f.renderer->retired_count == 0);
+
+    drop_shm(shm);
     wlr_buffer_unlock(buffer);
     wlr_buffer_drop(buffer);
     wlr_drm_format_set_finish(&f.vk.texture_formats);
@@ -1295,6 +1339,8 @@ int main(void)
     dmabuf_release_follows_import_retirement(false, false);
     dmabuf_release_follows_import_retirement(true, false);
     dmabuf_release_follows_import_retirement(true, true);
+    dmabuf_release_with_pending_upload(true);
+    dmabuf_release_with_pending_upload(false);
     small_upload_is_in_place();
     oversized_buffer_stays_within_budget();
     several_surfaces_share_the_budget();
