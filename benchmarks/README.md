@@ -634,7 +634,7 @@ command with environment variables does not select this mode: the supervised
 launcher deliberately sanitizes its environment. `--vela-sync-test` is also
 available for `session-test`, `qualify`, `plan`, `run` and `observe`.
 
-P3 has its own fixed observation workload, [`p3-desktop-observation-v5`](desktop-observation.md), and
+P3 has its own fixed observation workload, [`p3-desktop-observation-v6`](desktop-observation.md), and
 keeps its results separate from P2 client timings. It reuses the same
 supervised campaign, account isolation, calibration, condition verification,
 checkpoint/resume, restoration and offline export. It does not change the

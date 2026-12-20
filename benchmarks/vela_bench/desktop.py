@@ -27,7 +27,7 @@ marker=legacy.marker
 validate_frames=legacy.validate_frames
 # Keep the original raw action functions available for historical callers.
 action_metrics=legacy.action_metrics
-VERSION='p3-desktop-observation-v5'
+VERSION='p3-desktop-observation-v6'
 PHASES=('responsiveness','motion','slow-apps')
 SPEC_V3=dict(legacy.SPEC,version='p3-desktop-observation-v3',phases=list(PHASES),pixel_audit=LEGACY_DETECTOR,
           menu_changed_tiles_minimum=4,producer_static_pixels=True,scene_method='native-desktop-scene-v2',alt_tab='held-native-switcher-and-identified-focus-return',
@@ -44,10 +44,13 @@ SPEC_V4=dict(SPEC_V3,version='p3-desktop-observation-v4',base=legacy.BASE_SPEC,t
           menu_response='open-and-close',paired_effects='loaded-minus-control-intervals',
           producer_acquire_evidence=PRODUCER_ACQUIRE_EVIDENCE,
           contention=dict(SPEC_V3['contention'],maximum_idle_ns=contention.MAX_IDLE_NS))
-SPEC = dict(SPEC_V4, version=VERSION, pixel_audit=DETECTOR,
-            workspaces='vela-disposable-pair-before-login-plasma-owned-id-v2')
-SPECS = {spec['version']: spec for spec in (legacy.SPEC, SPEC_V2, SPEC_V3, SPEC_V4, SPEC)}
-INTERVAL_VERSIONS = (SPEC_V4['version'], VERSION)
+SPEC_V5 = dict(SPEC_V4, version='p3-desktop-observation-v5', pixel_audit=DETECTOR,
+               workspaces='vela-disposable-pair-before-login-plasma-owned-id-v2')
+SPEC = dict(SPEC_V5, version=VERSION, load_scene='launcher-focus-and-drag-on-one-scene-v1',
+            panel_gaps='separate-pause-and-repeat-count')
+SPECS = {spec['version']: spec for spec in (legacy.SPEC, SPEC_V2, SPEC_V3, SPEC_V4, SPEC_V5, SPEC)}
+WORKSPACE_VERSIONS = (SPEC_V5['version'], VERSION)
+INTERVAL_VERSIONS = (SPEC_V4['version'], *WORKSPACE_VERSIONS)
 EXTENDED_VERSIONS = (SPEC_V2['version'], SPEC_V3['version'], *INTERVAL_VERSIONS)
 
 
@@ -231,6 +234,15 @@ def check_motion_panel(opened, closed):
         raise BenchError('Launcher panel did not restore the same identified scene')
 
 
+def check_load_scene(opened, closed, drag):
+    """The control or load owns one native scene across all three actions."""
+    check_motion_panel(opened, closed)
+    scene = closed['source_streams']['scene']
+    if (drag['source_streams']['scene'][:len(scene)] != scene
+            or marker(closed['captures'][-1], SCENE) != marker(drag['captures'][1], SCENE)):
+        raise BenchError('Launcher and drag do not share the same identified scene')
+
+
 def check_workspace_pair(out, back):
     # One native scene stays alive throughout both shortcuts.
     scene = out['source_streams']['scene']
@@ -372,7 +384,7 @@ def metrics(action,directory,target,profile,streams,uid,*,check_pixels=True,pixe
             raise BenchError('Workspace receipt outside action interval')
         if workspace.get('uid')!=uid or workspace.get('target')!=target or workspace.get('count',0)<2 or workspace.get('current_index')!=(1 if kind=='workspace-out' else 0):
             raise BenchError('Workspace state did not acknowledge native switching')
-        if method == VERSION:
+        if method in WORKSPACE_VERSIONS:
             state_at(state, rows[0]['begin_monotonic_ns'])
             visible, hidden = (rows[:2], rows[-2:]) if kind == 'workspace-out' else (rows[-2:], rows[:2])
             if marker(visible[0], SCENE) != marker(visible[1], SCENE):
@@ -387,14 +399,16 @@ def metrics(action,directory,target,profile,streams,uid,*,check_pixels=True,pixe
             marker(rows[-1],SCENE)
     else:
         raise BenchError('Unknown extended desktop action')
-    if current and action['id'] in ('panel-open','panel-close'):
-        opening = action['id']=='panel-open'
+    panel_motion = current and action['id'] in ('panel-open','panel-close')
+    if panel_motion or (method == VERSION and kind in ('launcher-open', 'launcher-close')):
+        opening = kind == 'launcher-open'
         baseline = rows[1]['end_monotonic_ns']
         if (state_at(state, baseline)['active'] != opening or final_state['active'] == opening
                 or any(s['active'] != opening for s in state
                        if baseline < s['monotonic_ns'] < receipts[0]['before_monotonic_ns'])):
             raise BenchError('Launcher panel did not exchange native focus after input')
-        result.update(panel_timing(rows, receipts[0]))
+        if panel_motion:
+            result.update(panel_timing(rows, receipts[0]))
     return result
 
 
@@ -569,8 +583,8 @@ class Controller:
 def ui_actions(c,prefix=''):
     opened=c.simple(prefix+'launcher','launcher-open',['launcher'])
     closed=c.simple(prefix+'launcher-close','launcher-close',['escape'])
-    legacy.check_panel_pair(opened['captures'],closed['captures'],SPEC['changed_tiles_minimum'])
-    c.pointer(prefix+'drag','drag')
+    drag=c.pointer(prefix+'drag','drag')
+    check_load_scene(opened,closed,drag)
 
 
 def same_workspaces(a, b):
@@ -846,7 +860,7 @@ def audit_observation(directory,target,profile,phase):
         before,prepared,after=(saved.get(k,{}) for k in ('workspace_initial','workspace_prepared','workspace_restored'))
         for value in (before,prepared,after):
             workspace_audit(value,target,uid,prepared=value is prepared)
-        check_fixture(before, prepared, require_identity=method == VERSION)
+        check_fixture(before, prepared, require_identity=method in WORKSPACE_VERSIONS)
         if not int(before['begin_monotonic_ns'])<=int(prepared['begin_monotonic_ns'])<=saved['actions'][-2]['captures'][0]['begin_monotonic_ns']<=int(after['begin_monotonic_ns']):
             raise BenchError('Workspace fixture clocks changed')
         if after['current_index']!=0 or not same_workspaces(before,after):
@@ -859,11 +873,18 @@ def audit_observation(directory,target,profile,phase):
                     or int(back['workspace_after']['begin_monotonic_ns'])>int(after['begin_monotonic_ns'])
                     or any(not same_workspaces(action['workspace_after'],prepared) for action in (out,back))):
                 raise BenchError('Workspace changes do not belong to the observed fixture')
-            if method == VERSION:
+            if method in WORKSPACE_VERSIONS:
                 check_workspace_pair(out, back)
-    pairs=[(saved['actions'][1],saved['actions'][2])] if phase=='responsiveness' else [(saved['actions'][i],saved['actions'][i+1]) for i in range(0,24,3)] if phase=='slow-apps' else []
-    for opened,closed in pairs:
-        if method in INTERVAL_VERSIONS:
+    groups = []
+    if phase == 'responsiveness':
+        groups = [saved['actions'][1:3]]
+    elif phase == 'slow-apps':
+        groups = [saved['actions'][i:i+3] for i in range(0, len(saved['actions']), 3)]
+    for group in groups:
+        opened, closed = group[:2]
+        if phase=='slow-apps' and method == VERSION:
+            check_load_scene(*group)
+        elif method in INTERVAL_VERSIONS:
             minimum=SPEC['menu_changed_tiles_minimum'] if opened['kind']=='menu-open' else SPEC['changed_tiles_minimum']
             legacy.check_panel_pair(opened['captures'],closed['captures'],minimum)
         elif changed(opened['captures'][1]['tiles'],closed['captures'][-1]['tiles'])>8:

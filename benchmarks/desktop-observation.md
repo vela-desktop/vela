@@ -1,7 +1,7 @@
 # Reading the P3 desktop observations
 
 The desktop track of the [benchmark suite](README.md#p3-native-desktop-observation)
-uses `p3-desktop-observation-v5`. Its evidence describes visible changes on
+uses `p3-desktop-observation-v6`. Its evidence describes visible changes on
 the captured output. Keep these results separate from the neutral client's
 presentation feedback. Neither method measures optical input latency.
 
@@ -68,7 +68,7 @@ The stable tail and the time before the initial response are excluded.
 
 ## Verifying the scene and workspaces
 
-P3 v5 binds both the native detector and the offline reader to the same
+Since P3 v5, both the native detector and the offline reader use the same
 geometry rules. A frame header identifies the window. A 16 × 16 corner
 marker below and to the right of that header identifies its extent. The
 five corner samples permit a deviation of 20 levels per RGB channel.
@@ -97,7 +97,7 @@ position alone cannot authorize removal. A cleanup error invalidates the
 observation even if all captures succeeded. CTest's
 `benchmark-desktop-workspace` covers both adapters on private test services.
 
-For each shortcut, v5 checks the first two captures before input and the
+For each shortcut, v5 and v6 check the first two captures before input and the
 last two after it. The scene marker must be present on workspace one and
 absent on workspace two. The native scene history must begin by the first
 capture and continue across both actions. The marker must return to its
@@ -128,8 +128,8 @@ consecutive samples showing identical window geometry or a repeated panel
 state under the tolerance above. A zero means there were no such adjacent
 samples. It cannot prove uninterrupted motion. Neither this field nor the
 capture gap counts missed refreshes. When panel sampling is insufficient,
-the archived `metric_gaps` entry for the pause also covers the missing
-repeat count. Reports and archive comparisons list both statistics.
+v6 records separate `metric_gaps` entries for the pause and the repeat count.
+Reports and comparisons expand the shared entry in older v4 and v5 archives.
 
 ## Reading the load pairs
 
@@ -141,10 +141,13 @@ continued progress across the observation window. The GPU case requires
 timestamp-based calibration. Device and account identities are checked
 across the load records. Contention does not establish global saturation.
 
-The B3 launcher checks the opening and return to baseline on the whole
-output grid and requires the scene to have focus after Escape. Only the
-dedicated B2 panel sequence also verifies the loss of focus on opening.
-A visually similar change elsewhere on the output can affect B3 timings.
+For each B3 control and load, v6 checks the visual change on opening and
+the return to baseline on closing. It requires the scene to lose native
+focus after the launcher shortcut and regain it after Escape. The same
+scene stream must continue into the drag with the same window marker at
+the start of the drag. These checks complement the sampled grid. Other
+visible changes can still affect the timing bounds. Only the B2 panel
+workload reports transient pause and repeat estimates.
 
 For each load and action, `paired_effects` stores the control and loaded
 response and stable-state intervals. For control [10, 130] ms and loaded
@@ -154,10 +157,10 @@ establish a slowdown. If either measurement is unavailable, the difference
 is null. Compare independent blocks. The five launcher interactions in one
 session share that session and do not provide five independent repetitions.
 
-Historical v1–v4 archives retain their original timing, load calculations
-and pixel detectors. V4 introduced the interval differences also used in v5.
+Historical v1–v5 archives retain their original timing, load calculations
+and pixel detectors. V4 introduced the interval differences also used in v5 and v6.
 Older v3 differences of upper bounds carry less information. An offline
-audit can reopen a complete v4 matrix. Resume and release comparisons
+audit can reopen a complete v4 or v5 matrix. Resume and release comparisons
 require matching instruments and methods in every block.
 
 ## Reopening a private observation

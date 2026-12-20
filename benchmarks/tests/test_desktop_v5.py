@@ -151,11 +151,13 @@ class WorkspaceTransitions(unittest.TestCase):
 
 class HistoricalDesktopMethods(unittest.TestCase):
     def test_detector_and_observation_intervals_are_independent(self):
-        for spec in (desktop.SPEC_V2, desktop.SPEC_V3, desktop.SPEC_V4, desktop.SPEC):
+        for spec in (desktop.SPEC_V2, desktop.SPEC_V3, desktop.SPEC_V4, desktop.SPEC_V5, desktop.SPEC):
             version = spec['version']
-            expected = desktop.DETECTOR if version == desktop.VERSION else desktop.LEGACY_DETECTOR
+            expected = desktop.DETECTOR if spec in (desktop.SPEC_V5, desktop.SPEC) else desktop.LEGACY_DETECTOR
             self.assertEqual(spec['pixel_audit'], expected)
-            self.assertEqual(version in desktop.INTERVAL_VERSIONS, spec in (desktop.SPEC_V4, desktop.SPEC))
+            self.assertEqual(version in desktop.INTERVAL_VERSIONS,
+                             spec in (desktop.SPEC_V4, desktop.SPEC_V5, desktop.SPEC))
+            self.assertEqual(version in desktop.WORKSPACE_VERSIONS, spec in (desktop.SPEC_V5, desktop.SPEC))
             with patch.object(desktop, 'evidence') as read:
                 reader = desktop.capture_reader(spec['pixel_audit'])
                 reader('image.png', b'image', 'same-digest')
@@ -165,22 +167,22 @@ class HistoricalDesktopMethods(unittest.TestCase):
         self.assertNotEqual(desktop.DETECTOR, desktop.LEGACY_DETECTOR)
 
     @staticmethod
-    def old(block):
-        block.update(workload=desktop.SPEC_V4['version'], measurement_spec=desktop.SPEC_V4)
+    def old(block, spec=desktop.SPEC_V4):
+        block.update(workload=spec['version'], measurement_spec=spec)
 
-    def test_exact_v4_suite_is_readable_mixed_methods_are_rejected(self):
-        for mixed in (False, True):
+    def test_old_suites_are_readable_but_mixed_methods_are_rejected(self):
+        for left, right in ((desktop.SPEC_V4, desktop.SPEC_V4), (desktop.SPEC_V5, desktop.SPEC_V5),
+                            (desktop.SPEC_V4, desktop.SPEC_V5), (desktop.SPEC_V5, desktop.SPEC)):
             plan, _ = fixture(phases=['motion'])
             schedule = plan['execution']
             for matrix in (schedule['blocks'], plan['blocks']):
                 observed = [b for b in matrix if b['track'] == 'desktop']
                 self.assertEqual(len(observed), 2)
-                self.old(observed[0])
-                if not mixed:
-                    self.old(observed[1])
+                self.old(observed[0], left)
+                self.old(observed[1], right)
             schedule.pop('fingerprint')
             schedule['fingerprint'] = fingerprint(schedule)
-            if mixed:
+            if left != right:
                 with self.assertRaises(BenchError):
                     suite.verify_schedule(plan)
             else:

@@ -16,7 +16,7 @@ from test_contention import load_rows
 from test_desktop import frames
 from test_desktop_v2 import PROFILE, UID, picture, source
 from test_measurements import gpu_rows
-from vela_bench import BenchError, desktop
+from vela_bench import BenchError, desktop, series
 from vela_bench.archive import atomic_json, read_json
 from vela_bench.host import Layout
 from vela_bench.pixels import png_bytes, png_rgb
@@ -135,10 +135,43 @@ class PanelMotion(unittest.TestCase):
                        'injections':[receipt('escape',2211,2)],
                        'source_streams':{'scene':[*scene, source(3,2_230_000_000)]}}
 
-    def metrics(self, action):
+    def metrics(self, action, method=desktop.VERSION):
         with patch.object(desktop, 'validate_frames', side_effect=lambda rows,*args:rows):
             return desktop.metrics(action, Path('/unused'), 'vela', PROFILE, action['source_streams'], UID,
-                                   check_pixels=False)
+                                   check_pixels=False, method=method)
+
+    def test_load_launcher_requires_focus_exchange_without_panel_statistics(self):
+        for action, suffix in ((self.opened, 'launcher'), (self.closed, 'launcher-close')):
+            action['id'] = 'gpu-loaded-' + suffix
+            self.assertNotIn('panel_transition', self.metrics(action))
+            action['source_streams']['scene'] = action['source_streams']['scene'][:2]
+            with self.assertRaisesRegex(BenchError, 'exchange native focus'):
+                self.metrics(action)
+            for spec in (desktop.SPEC_V4, desktop.SPEC_V5):
+                self.assertNotIn('panel_transition', self.metrics(action, spec['version']))
+
+    def test_load_drag_must_continue_the_restored_scene(self):
+        drag = {'captures':frames(), 'source_streams':{'scene':list(self.closed['source_streams']['scene'])}}
+        desktop.check_load_scene(self.opened, self.closed, drag)
+        drag['source_streams']['scene'] = self.opened['source_streams']['scene']
+        with self.assertRaisesRegex(BenchError, 'Launcher and drag'):
+            desktop.check_load_scene(self.opened, self.closed, drag)
+        drag['source_streams'] = self.closed['source_streams']
+        drag['captures'][1]['markers'][0]['x'] += 10
+        with self.assertRaisesRegex(BenchError, 'Launcher and drag'):
+            desktop.check_load_scene(self.opened, self.closed, drag)
+
+    def test_insufficient_panel_statistics_are_separate_in_new_summaries_only(self):
+        self.opened['metrics'] = self.metrics(self.opened)
+        for spec in (desktop.SPEC_V4, desktop.SPEC_V5, desktop.SPEC):
+            gaps = []
+            data = {'actions':[self.opened], 'spec':spec}
+            block = dict(status='complete', track='desktop', phase='motion', target='vela',
+                         repetition=1, audit={'desktop_observation':data})
+            series.statistics_by_block([block], gaps=gaps)
+            missing = [g['metric'] for g in gaps]
+            self.assertEqual(missing.count('longest_observed_unchanged_interval_upper_ms'), 1)
+            self.assertEqual(missing.count('unchanged_adjacent_observations'), int(spec == desktop.SPEC))
 
     def test_direct_or_single_sample_transitions_have_no_pause_estimate(self):
         desktop.check_motion_panel(self.opened, self.closed)

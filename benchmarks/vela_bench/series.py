@@ -208,7 +208,7 @@ def _scaling(data):
             yield _Metric("different_pixel_fraction", "fraction", different / visible, visible)
 
 
-def _desktop_actions(actions):
+def _desktop_actions(actions, *, separate_panel_gaps=False):
     # These three controls check functionality without a timed UI stimulus.
     controls = {"launched", "desktop-hide", "desktop-restore"}
     groups = {"launcher": [], "close": []}
@@ -235,7 +235,11 @@ def _desktop_actions(actions):
         if _PAUSE in metrics:
             upper = metrics[_PAUSE]
             if upper is None:
-                yield name, _Metric(_PAUSE, "ms", None, reason="insufficient observations during active motion")
+                reason = "insufficient observations during active motion"
+                yield name, _Metric(_PAUSE, "ms", None, reason=reason)
+                repeat = "unchanged_adjacent_observations"
+                if separate_panel_gaps and name in ("panel-open", "panel-close") and metrics.get(repeat) is None:
+                    yield name, _Metric(repeat, "count", None, reason=reason)
             else:
                 yield name, _Metric(_PAUSE, "ms", [0, upper])
 
@@ -257,7 +261,8 @@ def _desktop_actions(actions):
 
 def _desktop(result):
     from .suite import actions
-    yield from _desktop_actions(actions(result))
+    separate = result.get("spec", {}).get("panel_gaps") == "separate-pause-and-repeat-count"
+    yield from _desktop_actions(actions(result), separate_panel_gaps=separate)
     for mode, observation in result.get("loads", {}).items():
         name = "producer" if mode in ("explicit", "implicit") else "contention"
         for point in _client({name: observation["metrics"]}):
