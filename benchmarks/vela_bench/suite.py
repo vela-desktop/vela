@@ -1,0 +1,243 @@
+# SPDX-FileCopyrightText: 2026 Brando Giuffrida
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Versioned five-family matrix, shared by planning and offline validation."""
+
+from collections import Counter
+import statistics
+
+from . import BenchError
+from .model import MEASUREMENTS, fingerprint
+
+VERSION = "desktop-suite-v1"
+COUNTDOWN = 5
+DESKTOP_PHASES = ("responsiveness", "motion", "slow-apps")
+LOADS = ("explicit", "implicit", "cpu", "gpu")
+TOOLKITS = ("qt-wayland", "gtk-wayland", "browser-wayland", "qt-xwayland")
+# Unsupported optional sources are never interpreted as a zero measurement.
+RESOURCES = ("idle", "active-animation", "window-interaction", "local-hash", "local-application")
+OPTIONAL = tuple(f"{name}/{source}" for name in RESOURCES
+                 for source in ("gpu-utilization", "gpu-memory", "component-energy", "system-energy"))
+
+
+def scenarios(phase, track):
+    """The auditor also checks the raw evidence for every one of these IDs."""
+    if track == "desktop":
+        if phase == "responsiveness":
+            return ([f"{kind}-{i}" for i in range(6) for kind in ("launcher", "close")]
+                    + ["launched", "desktop-hide", "desktop-restore", "alt-tab", "window-menu", "window-menu-close"])
+        if phase == "motion":
+            return ["window-drag", "panel-open", "panel-close", "window-resize", "snap-left", "snap-right",
+                    "maximize", "restore", "workspace-out", "workspace-back"]
+        if phase == "slow-apps":
+            return [f"{mode}-{condition}-{name}" for mode in LOADS
+                    for condition in ("control", "loaded") for name in ("launcher", "launcher-close", "drag")]
+    if track == "client":
+        if phase in ("motion", "responsiveness"):
+            return ["neutral"]
+        if phase == "slow-apps":
+            return [name for mode in LOADS for name in (mode + "-control", mode)]
+    if track == "platform":
+        if phase == "scaling":
+            return [f"{prefix}{scale}-{state}" for prefix in ("", *(f"corpus-{tool}-" for tool in TOOLKITS))
+                    for scale in (100, 125, 150, 175, 200)
+                    for state in ("opened", "snap-left", "snap-right", "maximized", "restored")]
+        if phase == "overhead":
+            return list(RESOURCES)
+    raise BenchError("Unknown desktop-suite measurement selection")
+
+
+def tracks(phase):
+    return ("client", "desktop") if phase in DESKTOP_PHASES else ("platform",)
+
+
+def case_counts(blocks):
+    counts = {}
+    for block in blocks:
+        family = counts.setdefault(block["phase"], {"blocks": 0, "primary": 0, "optional": 0})
+        family["blocks"] += 1
+        family["primary"] += len(block["primary_cases"])
+        family["optional"] += len(block["optional_cases"])
+    return counts
+
+
+def remaining_seconds(blocks, timings):
+    """Use only previously accepted matching blocks within this execution."""
+    total = 0
+    for block in blocks:
+        history = timings.get((block["target"], block["phase"], block["track"]))
+        total += statistics.median(history) if history else (
+            block["preparation_budget_seconds"] + block["measurement_budget_seconds"])
+    return round(total, 3)
+
+
+def notice_lines(plan):
+    counts = plan["case_counts"]
+    cases = ", ".join(f"{phase} {family['primary']} + {family['optional']}" for phase, family in counts.items())
+    return (f"Cases across all sessions (required + optional): {cases}.",
+            f"Uncalibrated phase budgets. Hard deadline {plan['timeout_per_block_seconds']} seconds per block, "
+            "including recovery. No automatic retries.",
+            "Primary monitor at native fixed refresh, scale 1, full brightness and performance power. "
+            "Scaling temporarily changes the scale. Idle inhibition lasts only for the benchmark login.",
+            "Sign out of personal desktops first. Personal sessions will not be terminated. "
+            "The greeter may stop. The original TTY and hardware settings are restored after each block.",
+            f"Takeover follows a {plan['countdown_seconds']}-second countdown. Ctrl+Alt+Esc aborts live tests. "
+            "No reboot is planned.")
+
+
+def expand(plan):
+    """Give native actions a fresh desktop and calibration of their own."""
+    from . import desktop, idle
+    blocks = []
+    for original in plan["blocks"]:
+        phase = original["phase"]
+        for track in tracks(phase):
+            block = dict(original, track=track, primary_cases=scenarios(phase, track),
+                         optional_cases=list(OPTIONAL) if phase == "overhead" else [])
+            if track == "desktop":
+                block.update(id="desktop-" + block["id"], workload=desktop.VERSION,
+                             measurement_spec=desktop.SPEC, measurement_budget_seconds=240 if phase == "slow-apps" else 120,
+                             requirements=["input", "capture", "native-scene", "instrument-calibration"]
+                             + (["load"] if phase == "slow-apps" else []))
+            blocks.append(block)
+    plan.update(execution_mode="suite", scenario_revision=VERSION, blocks=blocks,
+                idle_control={"policy": idle.POLICY, "backends": {k: idle.BACKENDS[k] for k in plan["targets"]}},
+                measurement_scope="primary client, desktop observation, scaling and resource scenarios")
+    plan.update(case_counts=case_counts(blocks), countdown_seconds=COUNTDOWN,
+                timeout_per_block_seconds=max(b["deadline_seconds"] for b in blocks))
+    plan["operator_notice"] = list(notice_lines(plan))
+    plan["estimate"]["minimum_seconds"] = 10 + sum(
+        b["measurement_budget_seconds"] + b["preparation_budget_seconds"] for b in blocks)
+    plan["estimate"]["maximum_seconds"] = 10 + sum(b["deadline_seconds"] for b in blocks)
+
+
+def verify_schedule(plan):
+    """Rebuild the required target × repetition × workload product, even for rehashed exports."""
+    from .model import load_campaign, make_plan
+    schedule = plan["execution"]
+    context = plan["context"]
+    phases = schedule["phases"]
+    if (plan["case"] != "suite" or plan["scenario_revision"] != VERSION
+            or type(plan["fast"]) is not bool or type(plan["seed"]) is not int or not 0 <= plan["seed"] < 2**32
+            or not phases or phases != [name for name in MEASUREMENTS if name in phases]):
+        raise BenchError("Invalid five-family schedule identity or coverage")
+    # Regenerate from fixed definitions, independent of the archived block
+    # list. This binds methods/specs, profiles, versions and every case to the
+    # same policy on all targets and repetitions, including in offline reads.
+    inventory = {"targets": context["targets"], "environment": context["environment"],
+                 "suite": {"installed_files": context["launcher_files"]}}
+    config = dict(load_campaign(), seed=plan["seed"])
+    expected = make_plan(config, inventory, targets=list(context["targets"]), phases=phases,
+                         fast=plan["fast"], vela_sync_test=plan.get("vela_sync_test", False))
+    if (fingerprint(schedule) != fingerprint(expected)
+            or fingerprint(plan["blocks"]) != fingerprint([dict(b, fault=None) for b in expected["blocks"]])):
+        raise BenchError("Campaign differs from the fixed desktop-suite matrix or runtime identity")
+
+
+def actions(result):
+    return result.get("base", {}).get("actions", []) + result["actions"]
+
+
+def gpu_identity(block):
+    """Distinguish Vulkan drivers even with identical guest DRM modules."""
+    data = block["audit"]
+    if block["track"] == "desktop":
+        loads = data["desktop_observation"]["loads"]
+        producers = [loads[mode]["metrics"]["device"] for mode in ("explicit", "implicit")]
+        gpu = loads["gpu"]["metrics"]["source"]
+    else:
+        samples = data["measurements"]["scenarios"]
+        producers = [samples[mode]["producer"]["device"] for mode in ("explicit", "implicit")]
+        gpu = samples["gpu"]["contention"]["source"]
+    fields = ("vendor_id", "device_id", "drm_major", "drm_minor", "driver_id", "driver_version", "api_version")
+    device = {name: gpu.get(name) for name in fields}
+    if (any(type(value) is not int or value < 0 for value in device.values())
+            or not device["driver_id"] or not device["api_version"]
+            or any(any(item.get(key) != value for key, value in device.items()) for item in producers)
+            or producers[0].get("sync_fd_source") not in ("semaphore", "submission-fence")
+            or producers[0].get("sync_fd_source") != producers[1].get("sync_fd_source")):
+        raise BenchError("Incomplete or inconsistent Vulkan producer and load identity")
+    return dict(device, sync_fd_source=producers[0]["sync_fd_source"])
+
+
+def case_coverage(block):
+    """A completed block can still be missing a required toolkit."""
+    status = block["status"]
+    if status != "complete":
+        state = {"failed": "failed", "interrupted": "invalid"}.get(status, "not-run")
+        if status == "failed" and block.get("audit", {}).get("status") == "failed":
+            state = "invalid"
+        return dict.fromkeys(block["primary_cases"] + block["optional_cases"], state)
+    if block["audit"]["status"] != "passed":
+        raise BenchError("Completed block requires accepted evidence")
+    desktop = block["track"] == "desktop"
+    result = block["audit"]["desktop_observation" if desktop else "measurements"]
+    if (result["method"] != block["workload"] or result["spec"] != block["measurement_spec"]
+            or result["phase"] != block["phase"] or result["status"] != "passed"):
+        raise BenchError("Completed block does not match its planned workload")
+    observed = [a["id"] for a in actions(result)] if desktop else list(result["scenarios"])
+    available = result.get("corpus_availability", {})
+    missing = set()
+    if block["phase"] == "scaling":
+        if set(available) != set(TOOLKITS):
+            raise BenchError("Missing toolkit capability records")
+        for tool, item in available.items():
+            if item["status"] == "unsupported":
+                missing.update(name for name in block["primary_cases"] if name.startswith(f"corpus-{tool}-"))
+            elif item["status"] != "supported":
+                raise BenchError("Unknown toolkit capability")
+    if Counter(observed) != Counter(name for name in block["primary_cases"] if name not in missing):
+        raise BenchError("Accepted scenarios differ from the planned primary matrix")
+    optional = dict.fromkeys(block["optional_cases"], "unsupported")
+    for name in optional:
+        label, metric = name.split("/")
+        if metric in ("component-energy", "system-energy"):
+            source = result["scenarios"][label]["resources"]["energy"][metric]
+            if source["status"] not in ("valid", "unsupported"):
+                raise BenchError("Unknown optional energy source status")
+            optional[name] = source["status"]
+    return {**dict.fromkeys(observed, "valid"), **dict.fromkeys(sorted(missing), "unsupported"), **optional}
+
+
+def summarize(plan, blocks, *, finalized=True):
+    """Derive coverage independently of checkpoint success and repetition count."""
+    from .series import statistics_by_block, contrasts
+    verify_schedule(plan)
+    if len(blocks) != len(plan["blocks"]) or any(
+            any(row.get(k) != v for k, v in spec.items()) for row, spec in zip(blocks, plan["blocks"])):
+        raise BenchError("Coverage rows differ from the planned schedule")
+    coverage = {}
+    families = dict.fromkeys(MEASUREMENTS, "not-selected")
+    valid = []
+    counts = {}
+    for block in blocks:
+        phase, target = block["phase"], block["target"]
+        states = case_coverage(block)
+        coverage[block["id"]] = states
+        if block["status"] == "complete":
+            valid.append(block)
+        passed = all(states[name] == "valid" for name in block["primary_cases"])
+        if not passed or families[phase] == "not-selected":
+            families[phase] = "complete" if passed else "incomplete"
+        by_target = counts.setdefault(target, {}).setdefault(phase, {})
+        track = by_target.setdefault(block["track"], {})
+        for name, state in states.items():
+            track[name] = track.get(name, 0) + int(state == "valid")
+    complete = "incomplete" not in families.values()
+    full = finalized and complete and "not-selected" not in families.values()
+    devices = {b["id"]: gpu_identity(b) for b in valid if b["phase"] == "slow-apps"}
+    common_gpu = len({fingerprint(v) for v in devices.values()}) <= 1
+    environment = plan["context"].get("environment", {})
+    packages_observed = environment.get("packages", {}).get("status") == "observed"
+    gaps = []
+    series = statistics_by_block(valid, gaps=gaps)
+    paired = (finalized and common_gpu and packages_observed and complete and len(plan["execution"]["targets"]) == 2
+              and not plan.get("vela_sync_test", False))
+    comparisons, omitted = contrasts(series, series, "plasma", "vela", plan["execution"]["repetitions"]) if paired else ([], [])
+    return {"execution_mode": "suite", "measurement_scope": plan["execution"]["measurement_scope"],
+            "families": families, "case_status": coverage, "selection_complete": complete,
+            "planned_repetitions": plan["execution"]["repetitions"], "valid_repetitions": counts,
+            "full_suite_complete": full, "replicated_selection": finalized and complete and common_gpu and not plan["fast"],
+            "measurement_blocks_executed": len(valid), "series": series, "metric_gaps": gaps, "load_devices": devices,
+            "consistent_load_device": common_gpu, "runtime_packages_observed": packages_observed,
+            "desktop_comparison": {"left": "plasma", "right": "vela", "differences": comparisons, "omitted": omitted},
+            "performance_comparison_available": bool(comparisons)}

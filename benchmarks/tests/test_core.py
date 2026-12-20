@@ -32,10 +32,11 @@ class Planning(unittest.TestCase):
     def test_default_runs_all_families_three_times(self):
         plan = make_plan(self.campaign, self.host)
         self.assertEqual(plan["phases"], list(MEASUREMENTS))
-        self.assertEqual(len(plan["blocks"]), 30)
-        self.assertEqual(len({x["id"] for x in plan["blocks"]}), 30)
+        self.assertEqual(len(plan["blocks"]), 48)
+        self.assertEqual(len({x["id"] for x in plan["blocks"]}), 48)
         for phase in MEASUREMENTS:
-            self.assertEqual(sum(x["phase"] == phase for x in plan["blocks"]), 6)
+            self.assertEqual(sum(x["phase"] == phase for x in plan["blocks"]),
+                             6 if phase in ("scaling", "overhead") else 12)
 
     def test_fast_changes_repetition_count_only(self):
         normal = make_plan(self.campaign, self.host)
@@ -55,7 +56,9 @@ class Planning(unittest.TestCase):
     def test_seed_is_reproducible_and_rotates_targets(self):
         plan = make_plan(self.campaign, self.host, phases=["motion"])
         self.assertEqual(plan, make_plan(self.campaign, self.host, phases=["motion"]))
-        self.assertEqual([x["target"] for x in plan["blocks"]], ["vela", "plasma", "plasma", "vela", "vela", "plasma"])
+        for track in ("client", "desktop"):
+            self.assertEqual([x["target"] for x in plan["blocks"] if x["track"] == track],
+                             ["vela", "plasma", "plasma", "vela", "vela", "plasma"])
         self.campaign["seed"] = 1
         changed = make_plan(self.campaign, self.host, phases=["motion"])
         self.assertEqual(changed["blocks"][0]["target"], "plasma")

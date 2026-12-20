@@ -196,7 +196,7 @@ def inspect_archive(directory):
     plan = read_json(directory / "plan.json")
     if (not isinstance(manifest, dict) or type(manifest.get("schema")) is not int
             or manifest["schema"] != SCHEMA or manifest.get("kind") != "preflight"):
-        raise BenchError("Unsupported archive schema/kind; performance archives are not implemented yet")
+        raise BenchError("Expected a preflight archive with a supported schema")
     if (not isinstance(manifest.get("run_id"), str) or not manifest["run_id"]
             or not isinstance(manifest.get("environment"), dict) or not isinstance(manifest.get("suite"), dict)):
         raise BenchError("Invalid archived manifest")

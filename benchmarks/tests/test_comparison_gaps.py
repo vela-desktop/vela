@@ -1,0 +1,185 @@
+# SPDX-FileCopyrightText: 2026 Brando Giuffrida
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Coverage and reporting over synthetic P5 blocks, without sessions or I/O."""
+
+import copy
+import unittest
+from unittest.mock import patch
+
+from test_suite import fixture
+from vela_bench import presentation, report, suite
+
+
+def archive(phase, *, change=None, **options):
+    plan, blocks = fixture(phases=[phase], **options)
+    if change:
+        change(blocks)
+    completed = all(b["status"] in ("complete", "failed") for b in blocks)
+    data = suite.summarize(plan, blocks, finalized=completed)
+    stage = "done" if data["selection_complete"] else "completed-with-failures" if completed else "interrupted"
+    return dict(data, plan=plan, blocks=blocks, run_id="a"*32, stage=stage, execution_complete=completed,
+                resolved_conditions={"mode": "native"})
+
+
+def compare(left, right=None, **options):
+    if right is None:
+        right = copy.deepcopy(left)
+    return report.compare_results(left, dict(right, run_id="b"*32), **options)
+
+
+def render(data):
+    with patch.object(presentation, "atomic_text") as write:
+        presentation.render_suite("unused", data)
+    return write.call_args.args[1]
+
+
+class ComparisonGaps(unittest.TestCase):
+    def test_optional_sources_missing_on_both_sides_preserve_scoped_metrics(self):
+        left = archive("overhead")
+        comparison = compare(left, target="vela")
+        self.assertTrue(comparison["performance_comparison_available"])
+        outcome = comparison["targets"]["vela"]
+        self.assertTrue(any(row["metric"] == "cpu_seconds" for row in outcome["metrics"]))
+        self.assertFalse(any(row["unit"] in ("J", "W") for row in outcome["metrics"]))
+        for side in ("left", "right"):
+            cases = outcome["case_gaps"][side]
+            self.assertEqual(len(cases), 20)
+            self.assertTrue(all(c["status"] == "unsupported" and c["scope"] == "optional"
+                                and c["target"] == "vela" and c["repetition"] == 1 for c in cases))
+            self.assertEqual({c["reason"] for c in cases}, {"no meter", "No qualified session GPU counter"})
+            self.assertEqual(comparison["coverage"][side]["families"]["motion"], "not-selected")
+        html = presentation.comparison_html(comparison)
+        self.assertEqual(html.count("idle/system-energy"), 2)
+        self.assertEqual(html.count("local-hash/gpu-memory"), 2)
+        self.assertIn("Left archive", html)
+        self.assertIn("Right archive", html)
+        self.assertIn("No qualified session GPU counter", render(left))
+
+    def test_one_sided_energy_is_unmatched_with_an_explicit_source_reason(self):
+        def battery(blocks):
+            resources = blocks[0]["audit"]["measurements"]["scenarios"]["idle"]["resources"]
+            resources["energy"]["system-energy"] = {
+                "status": "valid", "source": "BAT0", "method": "energy_now-delta", "energy_j": 30, "mean_power_w": 1}
+
+        left = archive("overhead", targets=["vela"])
+        right = archive("overhead", targets=["vela"], change=battery)
+        outcome = compare(left, right)["targets"]["vela"]
+        self.assertTrue(outcome["compatible"])
+        self.assertIn("idle/system-energy", {r["case"] for r in outcome["case_gaps"]["left"]})
+        self.assertNotIn("idle/system-energy", {r["case"] for r in outcome["case_gaps"]["right"]})
+        self.assertEqual({row["unit"] for row in outcome["omitted"]}, {"J", "W"})
+
+    def test_unavailable_energy_preserves_individual_domain_reasons(self):
+        def denied(blocks):
+            resources = blocks[0]["audit"]["measurements"]["scenarios"]["idle"]["resources"]
+            resources["energy"]["component-energy"] = {
+                "status": "unsupported", "reason": "no usable powercap zones",
+                "domains": {"zone-1": {"status": "unsupported", "reason": "permission denied"}}}
+
+        data = archive("overhead", targets=["vela"], change=denied)
+        for html in (render(data), presentation.comparison_html(compare(data))):
+            self.assertIn("zone-1 (permission denied)", html)
+
+    def test_toolkit_capability_reasons_survive_incomplete_comparison(self):
+        def missing(blocks):
+            item = blocks[0]["audit"]["measurements"]["corpus_availability"]["qt-xwayland"]
+            item["reason"] = "not-installed"
+
+        left = archive("scaling", targets=["vela"], unsupported="qt-xwayland", change=missing)
+        comparison = compare(left, archive("scaling", targets=["vela"]))
+        self.assertFalse(comparison["performance_comparison_available"])
+        gaps = comparison["targets"]["vela"]["case_gaps"]
+        self.assertEqual(len(gaps["left"]), 25)
+        self.assertFalse(gaps["right"])
+        self.assertTrue(all(r["scope"] == "primary" and r["reason"] == "not-installed" for r in gaps["left"]))
+        self.assertIn("corpus-qt-xwayland-125-restored", presentation.comparison_html(comparison))
+        self.assertIn("not-installed", render(left))
+
+    def test_failure_interruption_and_missing_work_are_distinct_and_escaped(self):
+        def failed(blocks):
+            blocks[0].update(status="failed", audit={}, error="failed <probe>")
+            blocks[1].update(status="interrupted", audit={}, error="cancelled")
+            blocks[2].update(status="not-run", audit={})
+
+        data = archive("motion", change=failed)
+        comparison = compare(data)
+        self.assertFalse(comparison["performance_comparison_available"])
+        gaps = [r for t in comparison["targets"].values() for r in t["case_gaps"]["left"]]
+        self.assertEqual({r["status"] for r in gaps}, {"failed", "invalid", "not-run"})
+        self.assertEqual({r["reason"] for r in gaps}, {"failed <probe>", "cancelled", "Block did not run"})
+        for html in (render(data), presentation.comparison_html(comparison)):
+            self.assertNotIn("<probe>", html)
+            self.assertIn("failed &lt;probe&gt;", html)
+
+    def test_target_filter_still_explains_blocked_matrix_on_another_target(self):
+        def unsupported(blocks):
+            plasma = next(b for b in blocks if b["target"] == "plasma")
+            plasma.update(status="failed", audit={}, error="Plasma session failed")
+
+        left = archive("motion", change=unsupported)
+        comparison = compare(left, archive("motion"), target="vela")
+        self.assertFalse(comparison["performance_comparison_available"])
+        self.assertEqual(list(comparison["targets"]), ["vela"])
+        self.assertFalse(comparison["targets"]["vela"]["case_gaps"]["left"])
+        self.assertEqual(comparison["coverage"]["left"]["other_primary_gaps"][0]["target"], "plasma")
+        self.assertIn("Plasma session failed", presentation.comparison_html(comparison))
+
+    def test_independent_qualification_stays_separate_from_per_block_acceptance(self):
+        data = archive("motion")
+        data["qualification"] = {"status": "not-requested"}
+        data["blocks"][0]["audit"]["checks"] = {"measurement_raw_evidence": True}
+        html = render(data)
+        self.assertIn("A/A qualification was not requested", html)
+        self.assertIn("measurement_raw_evidence", html)
+        self.assertEqual(compare(data)["coverage"]["left"]["qualification"], "not-requested")
+
+    def test_unknown_inventory_blocks_charts_and_deltas_without_losing_statistics(self):
+        for env in ({"kernel": "test"}, {"kernel": "test", "packages": {"status": "unavailable"}}):
+            with self.subTest(env=env):
+                data = archive("motion", environment=env)
+                html = render(data)
+                self.assertIn("Runtime package inventory was unavailable", html)
+                self.assertNotIn('<section class="chart">', html)
+                self.assertIn("presentation_intervals_ms/p50", html)
+                # Absence of the derived marker must never imply an observed package inventory.
+                data.pop("runtime_packages_observed")
+                result = compare(data)
+                self.assertFalse(result["performance_comparison_available"])
+                self.assertIn("Runtime package inventory was unavailable", result["reason"])
+
+    def test_gaps_preserve_both_observation_counts_when_series_is_absent(self):
+        data = archive("motion")
+        data["metric_gaps"] = [{"target": "vela", "phase": "motion", "track": "client", "scenario": "neutral",
+                                "repetition": 1, "metric": "presentation_intervals_ms/p95", "status": "unsupported",
+                                "samples": 102, "control_samples": 97, "reason": "insufficient observations"}]
+        html = presentation.comparison_html(compare(data, target="vela"))
+        self.assertEqual(html.count("insufficient observations"), 2)
+        self.assertIn("<td>102</td><td>97</td>", html)
+        self.assertIn("<td>unsupported</td>", html)
+
+    def test_only_complete_distributions_get_charts_and_bounds_keep_both_endpoints(self):
+        def small_sample(blocks):
+            motion = blocks[0]["audit"]["measurements"]["scenarios"]["neutral"]["motion"]
+            motion["presentation_intervals_ms"] = dict(motion["presentation_intervals_ms"], samples=99)
+
+        data = archive("motion", fast=False, change=small_sample)
+        html = render(data)
+        self.assertNotIn("Animation interval · p95", html)
+        self.assertIn("p95 requires at least", html)
+        self.assertIn("presentation_intervals_ms/p95", html)
+        bounds = render(archive("responsiveness"))
+        self.assertIn("Input to presentation · p95 bounds", bounds)
+        self.assertNotIn("<meter ", bounds)
+
+    def test_malformed_identity_and_other_execution_modes_withhold_comparisons(self):
+        for change in ("digest", "mode", "inventory"):
+            left = archive("motion", targets=["vela"])
+            right = copy.deepcopy(left)
+            if change == "digest":
+                right["plan"]["context"]["targets"]["vela"]["components"]["shell"]["sha256"] = "unknown"
+            elif change == "mode":
+                right["plan"]["case"] = "measure"
+            else:
+                right["runtime_packages_observed"] = False
+            with self.subTest(change=change):
+                self.assertFalse(compare(left, right)["performance_comparison_available"])

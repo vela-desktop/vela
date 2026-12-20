@@ -6,8 +6,10 @@
 import html
 import json
 from pathlib import Path
+import re
 
-from .archive import atomic_json, atomic_text, inspect_archive
+from . import BenchError
+from .archive import atomic_json, atomic_text, inspect_archive, read_json
 
 
 def render_report(directory):
@@ -54,7 +56,7 @@ def differences(left, right, prefix=""):
     return [] if left == right else [{"field": prefix, "left": left, "right": right}]
 
 
-def compare_archives(left_dir, right_dir):
+def _compare_preflight(left_dir, right_dir):
     left, left_plan, left_summary = inspect_archive(left_dir)
     right, right_plan, right_summary = inspect_archive(right_dir)
     changes = []
@@ -67,3 +69,160 @@ def compare_archives(left_dir, right_dir):
     return {"left": left_summary["run_id"], "right": right_summary["run_id"], "differences": changes,
             "observed_metadata_match": not changes, "performance_comparison_available": False,
             "reason": "Preflight archives contain no performance measurements; matching inventory is not runtime qualification."}
+
+
+def _conditions(data):
+    plan = data["plan"]
+    context, schedule = plan["context"], plan.get("execution", {})
+    # The account ownership token is local administrative bookkeeping. The
+    # accounting boundary, installed tools, session policy and UID are material.
+    return {"environment": context.get("environment"), "resolved_conditions": data.get("resolved_conditions"),
+            "load_devices": data.get("load_devices", {}),
+            "display_policy": schedule.get("display_policy"), "scenario_revision": plan.get("scenario_revision"),
+            "profiles": {b["id"]: b.get("profile") for b in data["blocks"]},
+            "runtime": schedule.get("vela_runtime_environment", {}),
+            "mode": schedule.get("mode"), "seed": plan.get("seed"), "phases": schedule.get("phases"),
+            "workloads": {b["id"]: {k: b.get(k) for k in ("workload", "measurement_spec", "requirements")}
+                          for b in plan["blocks"]},
+            "installation": {k: v for k, v in context.items() if k not in ("targets", "account_tag", "environment")}}
+
+
+def _target_identity(descriptor):
+    files = descriptor.get("components", {})
+    return bool(files) and all(isinstance(file, dict) and isinstance(file.get("sha256"), str)
+                               and re.fullmatch(r"[a-f0-9]{64}", file["sha256"]) for file in files.values())
+
+
+def _case_reason(block, case, status):
+    """Keep the original capability or block failure visible on both sides."""
+    audit = block.get("audit", {})
+    if status != "unsupported":
+        default = {"failed": "Block failed", "invalid": "Block interrupted or evidence rejected",
+                   "not-run": "Block has not completed" if block["status"] == "running" else "Block did not run"}
+        return block.get("error") or audit.get("error") or default[status]
+    result = audit.get("measurements", {})
+    label, _, source = case.partition("/")
+    if source in ("gpu-utilization", "gpu-memory"):
+        return "No qualified session GPU counter"
+    if source in ("system-energy", "component-energy"):
+        resource = result.get("scenarios", {}).get(label, {}).get("resources", {})
+        energy = resource.get("energy", {}).get(source, {})
+        reason = energy.get("reason") or "No valid energy source"
+        details = [f"{zone} ({row['reason']})" for zone, row in sorted(energy.get("domains", {}).items())
+                   if row.get("status") == "unsupported" and row.get("reason")]
+        return " — ".join([reason, *details])
+    for tool, item in result.get("corpus_availability", {}).items():
+        if case.startswith(f"corpus-{tool}-"):
+            return item.get("reason") or "Toolkit unavailable"
+    return "Required capability unavailable"
+
+
+def case_gaps(data):
+    """Case coverage includes sources that produced no numeric series at all."""
+    gaps = []
+    for block in data["blocks"]:
+        states = data.get("case_status", {}).get(block["id"], {})
+        for case, status in sorted(states.items()):
+            if status != "valid":
+                gaps.append({"block": block["id"], "target": block["target"], "phase": block["phase"],
+                             "track": block["track"], "repetition": block["repetition"], "case": case,
+                             "scope": "optional" if case in block["optional_cases"] else "primary",
+                             "status": status, "reason": _case_reason(block, case, status)})
+    return gaps
+
+
+def _packages_observed(data):
+    environment = data["plan"]["context"].get("environment") or {}
+    packages = environment.get("packages")
+    return (data.get("runtime_packages_observed", True) is True
+            and isinstance(packages, dict) and packages.get("status") == "observed")
+
+
+def compare_results(left, right, *, target=None):
+    """Compare already reopened exports. Only the chosen artifact may vary."""
+    from .series import contrasts
+    identity = [d["plan"]["context"]["targets"] for d in (left, right)]
+    shared = set(identity[0]) & set(identity[1])
+    if target is not None and target not in shared:
+        raise BenchError("The requested target must occur in both archives")
+    changed = differences(_conditions(left), _conditions(right))
+    artifact_changes = differences(*identity, "targets")
+    diagnostics = []
+    if left["run_id"] == right["run_id"]:
+        diagnostics.append("The two exports belong to the same campaign")
+    if any(d.get("execution_mode") != "suite" or d["plan"].get("case") != "suite" for d in (left, right)):
+        diagnostics.append("Only versioned five-family campaigns support measurement comparisons")
+    if any(d["stage"] != "done" or not d.get("selection_complete") or not d.get("execution_complete")
+           for d in (left, right)):
+        diagnostics.append("Both selected matrices must be complete")
+    if any(not d.get("consistent_load_device", True) for d in (left, right)):
+        diagnostics.append("Load devices varied within one campaign")
+    if any(d["plan"].get("vela_sync_test") for d in (left, right)):
+        diagnostics.append("Diagnostic Vela profiles are excluded from normal-session comparisons")
+    if any(not d.get("resolved_conditions") or not d["plan"]["context"].get("environment")
+           or not d["plan"]["context"].get("launcher_files") for d in (left, right)):
+        diagnostics.append("Missing runtime, hardware or instrument identity")
+    if not all(_packages_observed(d) for d in (left, right)):
+        diagnostics.append("Runtime package inventory was unavailable")
+    if changed:
+        diagnostics.append("Environment, configuration, workload or instrument identity differs")
+    if not shared:
+        diagnostics.append("No common installed targets")
+    targets = {}
+    sides = {"left": left, "right": right}
+    missing = {side: case_gaps(data) for side, data in sides.items()}
+    for name in sorted([target] if target else shared):
+        blocked = list(diagnostics)
+        if any(not _target_identity(targets_[name]) for targets_ in identity):
+            blocked.append("Missing component identities")
+        if any(not row["field"].startswith(f"targets.{name}.") for row in artifact_changes):
+            blocked.append("Another installed desktop changed")
+        rows, omitted = [], []
+        if not blocked:
+            rows, omitted = contrasts(left["series"], right["series"], name, name, left["planned_repetitions"])
+            if not rows:
+                blocked.append("No matched metrics with all required repetitions")
+        gaps = {side: [r for r in data.get("metric_gaps", []) if r["target"] == name]
+                for side, data in sides.items()}
+        cases = {side: [r for r in values if r["target"] == name] for side, values in missing.items()}
+        targets[name] = {"compatible": not blocked, "reasons": blocked, "metric_gaps": gaps, "case_gaps": cases,
+                         "left": identity[0][name], "right": identity[1][name], "metrics": rows, "omitted": omitted}
+    comparable = any(item["compatible"] for item in targets.values())
+    replicated = comparable and all(d.get("replicated_selection") for d in (left, right))
+    coverage = {side: {"stage": data["stage"], "families": data.get("families", {}),
+                       "planned_repetitions": data.get("planned_repetitions"),
+                       "execution_complete": data.get("execution_complete"),
+                       "selection_complete": data.get("selection_complete"),
+                       "full_suite_complete": data.get("full_suite_complete"),
+                       "qualification": (data.get("qualification") or {}).get("status"),
+                       # Completeness is campaign-wide even with an explicit target filter.
+                       "other_primary_gaps": [r for r in missing[side] if r["scope"] == "primary"
+                                              and r["target"] not in targets],
+                       "runtime_packages_observed": _packages_observed(data)}
+                for side, data in sides.items()}
+    return {"left": left["run_id"], "right": right["run_id"], "targets": targets, "coverage": coverage,
+            "differences": changed + artifact_changes, "observed_metadata_match": not (changed or artifact_changes),
+            "performance_comparison_available": comparable, "replicated": replicated,
+            "reason": ("Descriptive differences of independent block medians, right minus left. "
+                       + ("Three repetitions per selection." if replicated else "Single repetition only.")
+                       + " No significance or causal attribution." if comparable else
+                       "Performance deltas withheld. " + (". ".join(diagnostics) if diagnostics else
+                                                           "See target-specific compatibility gaps."))}
+
+
+def compare_archives(left_dir, right_dir, *, target=None):
+    from .campaign import read_export
+    paths = (Path(left_dir), Path(right_dir))
+    kinds = []
+    for path in paths:
+        manifest = read_json(path / "manifest.json")
+        if not isinstance(manifest, dict):
+            raise BenchError("Archive manifest must be an object")
+        kinds.append(manifest.get("kind"))
+    if kinds == ["preflight", "preflight"]:
+        if target is not None:
+            raise BenchError("Preflight archives have no target measurements")
+        return _compare_preflight(*paths)
+    if "preflight" in kinds:
+        raise BenchError("Preflight and performance archives are different kinds of evidence")
+    return compare_results(*(read_export(path) for path in paths), target=target)

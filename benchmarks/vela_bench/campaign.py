@@ -6,6 +6,7 @@
 from contextlib import contextmanager
 import ctypes
 import errno
+import fcntl
 import hashlib
 import html
 import json
@@ -18,12 +19,12 @@ import tempfile
 import time
 import uuid
 
-from . import BenchError
+from . import BenchError, series, suite
 from .archive import (
     append_event, atomic_json, atomic_text, boot_id, durable_mkdir, read_events, read_json, resume_journal, sync_directory,
 )
 from .calibration import require_uinput
-from .discovery import discover, file_hash
+from .discovery import campaign_targets, discover, file_hash
 from .host import Layout, campaign_lock, load_setup, qualification_lock, require_workers_stopped, trusted
 from .model import MEASUREMENTS, fingerprint, load_campaign, make_plan, vela_environment
 from .qualification import P0_INSTRUMENTS, audit_pilot, evidence_name, qualification_summary
@@ -35,10 +36,19 @@ def identity(value):
     return value
 
 
+def tail_status(distribution):
+    """Apply the offline reporting sample floor to the live console too."""
+    count = distribution.get("samples")
+    if type(count) is not int or count < series.MIN_P95_SAMPLES:
+        return (f"p95 unavailable (n={count if type(count) is int else 'unknown'}, "
+                f"minimum {series.MIN_P95_SAMPLES})")
+    return f"p95 {distribution['p95']:.3f} ms (n={count})"
+
+
 def block_identity(value):
     phases = "|".join(("calibrate", *MEASUREMENTS))
     if not isinstance(value, str) or not re.fullmatch(
-        rf"(?:(?:{phases})-(?:vela|plasma)-r[1-3]|(?:crash|hang)-(?:vela|plasma))", value
+        rf"(?:(?:desktop-)?(?:{phases})-(?:vela|plasma)-r[1-3]|(?:crash|hang)-(?:vela|plasma))", value
     ):
         raise BenchError("Invalid fixed campaign block identity")
     return value
@@ -59,7 +69,11 @@ def execution_selection(current, targets, *, case, fast, seed, phases, exercise,
     if runtime and 'vela' not in targets:
         raise BenchError('--vela-sync-test requires the Vela target')
     profile = {'vela_sync_test': True} if runtime else {}
-    if case != "observe" and not exercise and not phases:
+    if case == "suite":
+        if exercise:
+            raise BenchError("The complete suite requires measurement blocks")
+        phases = list(MEASUREMENTS) if phases is None else phases
+    if case not in ("observe", "suite") and not exercise and not phases:
         return {"kind": "calibration-campaign", "case": case, "fast": fast, "seed": seed,
                 "blocks": blocks_for(targets, case, seed), "scenario_revision": "p0-instruments-v1", **profile}
     if case == "observe":
@@ -84,7 +98,7 @@ def execution_selection(current, targets, *, case, fast, seed, phases, exercise,
         return {"kind":"execution-campaign", "case":"observe", "fast":fast, "seed":seed,
                 "blocks":[dict(block, fault=None) for block in schedule["blocks"]],
                 "execution":schedule, "scenario_revision":VERSION, **profile}
-    if case != "calibrate":
+    if case not in ("calibrate", "suite"):
         raise BenchError("Phase execution cannot select fault qualification cases")
     if not exercise:
         from .workloads import PHASES as AVAILABLE
@@ -94,8 +108,9 @@ def execution_selection(current, targets, *, case, fast, seed, phases, exercise,
     config["seed"] = seed
     schedule = make_plan(config, {"targets": current["targets"], "environment": current.get("environment", {}),
         "suite": {"installed_files": current.get("launcher_files", {})}},
-        phases=phases, targets=targets, fast=fast, exercise=exercise, vela_sync_test=vela_sync_test)
-    return {"kind": "execution-campaign", "case": "exercise" if exercise else "measure", "fast": fast, "seed": seed,
+        phases=phases, targets=targets, fast=fast, exercise=exercise, vela_sync_test=vela_sync_test,
+        include_desktop=case == "suite")
+    return {"kind": "execution-campaign", "case": schedule["execution_mode"], "fast": fast, "seed": seed,
             "blocks": [dict(block, fault=None) for block in schedule["blocks"]], "execution": schedule,
             "scenario_revision": schedule["scenario_revision"], **profile}
 
@@ -107,26 +122,30 @@ def block_request(layout, run_id, block_id, target):
         trusted(directory / name)
     plan, manifest = read_json(directory / "plan.json"), read_json(directory / "manifest.json")
     if (plan.get("run_id") != run_id or plan.get("kind") != "execution-campaign"
-            or plan.get("case") not in ("exercise", "measure", "observe") or manifest.get("plan_fingerprint") != fingerprint(plan)):
+            or plan.get("case") not in ("exercise", "measure", "observe", "suite") or manifest.get("plan_fingerprint") != fingerprint(plan)):
         raise BenchError("Exercise request does not match its immutable campaign")
     return planned_block_request(plan, block_id, target, verify_current=True)
 
 
+def desktop_block(plan, block):
+    return plan["case"] == "observe" or (plan["case"] == "suite" and block["track"] == "desktop")
+
+
 def planned_block_request(plan, block_id, target, *, verify_current=False):
-    if plan.get("kind") != "execution-campaign" or plan.get("case") not in ("exercise", "measure", "observe"):
+    if plan.get("kind") != "execution-campaign" or plan.get("case") not in ("exercise", "measure", "observe", "suite"):
         raise BenchError("Block request does not match its immutable campaign")
     matches = [block for block in plan["blocks"] if block["id"] == block_identity(block_id)]
     if len(matches) != 1 or matches[0]["target"] != target or matches[0].get("fault"):
         raise BenchError("Request does not identify one fixed campaign block")
     block = matches[0]
-    measured = plan["case"] in ("measure", "observe")
+    measured = plan["case"] in ("measure", "observe", "suite")
     workload = block.get("workload")
     if block.get("measurement_executed") is not measured or not isinstance(workload, str):
         raise BenchError("Invalid campaign workload selection")
     if not measured and workload != "p1-instrument-controls-v1":
         raise BenchError("Invalid instrument-control workload selection")
     if measured and verify_current:
-        if plan["case"] == "observe":
+        if desktop_block(plan, block):
             from .desktop import PHASES as available, SPEC as spec, VERSION as version
             if block["phase"] not in available:
                 raise BenchError("Unknown desktop observation phase")
@@ -140,17 +159,27 @@ def planned_block_request(plan, block_id, target, *, verify_current=False):
             "block": block, "workload": workload, "measurement_executed": measured,
             **({'vela_runtime_environment': vela_environment(True)} if plan.get('vela_sync_test') is True and target == 'vela' else {}),
             **({"corpus_inventory": plan["context"]["corpus_inventory"]}
-               if measured and block.get("phase")=="scaling" and workload in ("p4-pattern-resources-v5", "p4-pattern-resources-v6") else {})}
+               if measured and block.get("phase")=="scaling" and workload in ("p4-pattern-resources-v5", "p4-pattern-resources-v6", "p4-pattern-resources-v7") else {})}
 
 
 def audit_block(source, block, plan, state, *, evidence_files=None):
-    instruments = not (plan.get("case") == "measure" and block.get("phase") == "overhead")
+    instruments = not (plan.get("case") in ("measure", "suite") and block.get("phase") == "overhead")
     audit = dict(audit_pilot(source, block["target"], block["fault"], instruments=instruments, evidence_files=evidence_files))
     if audit["status"] != "passed":
         audit["error"] = state.get("error") or audit.get("error") or "Pilot did not pass lifecycle/instrument acceptance"
         return audit
     checks = audit["checks"] = dict(audit.get("checks", {}))
     context = plan["context"]
+    if plan.get("case") == "suite":
+        # A package transaction after the coordinator's last inventory must
+        # not silently attribute a different executable to this campaign.
+        target = block["target"]
+        from .pilot import audit_suite_session
+        audit_suite_session(source, target, context, state, evidence_files)
+        launched = state.get("plan", {}).get("targets", {})
+        checks["launched_target_binding"] = (set(launched) == {target} and
+            campaign_targets(launched, context) == {target: context["targets"][target]})
+        checks["launcher_files_binding"] = (state.get("launcher_files") == context["launcher_files"])
     if "desktop_profile_policy" in context:
         pilot_plan = state.get("plan", {})
         checks["desktop_profile_binding"] = (
@@ -163,7 +192,7 @@ def audit_block(source, block, plan, state, *, evidence_files=None):
         checks["block_binding"] = state.get("campaign_block") == expected
         checks["fixed_workload_complete"] = receipt == dict(expected, status="passed")
         audit["method"] = expected["workload"]
-        if plan["case"] == "measure":
+        if plan["case"] in ("measure", "suite") and not desktop_block(plan, block):
             from .measurements import PAIRED_VERSIONS
             from .workloads import audit_measurements
             audit["measurements"] = audit_measurements(source, block["target"],
@@ -178,15 +207,18 @@ def audit_block(source, block, plan, state, *, evidence_files=None):
                     and audit['measurements'].get('corpus_uid')==plan['context']['uid'])
             checks['measurement_method_binding']=(audit['measurements'].get('method')==expected['workload']
                 and audit['measurements'].get('spec')==expected['block']['measurement_spec'])
-        if plan["case"] == "observe":
-            from .desktop import audit_observation
+        if desktop_block(plan, block):
+            from .desktop import EXTENDED_VERSIONS, audit_observation
             audit["desktop_observation"] = audit_observation(source, block["target"],
                 state["conditions_snapshot"]["profile"], block["phase"])
             checks["desktop_raw_evidence"] = True
-            if expected['workload'] in ('p3-desktop-observation-v2','p3-desktop-observation-v3'):
+            if expected['workload'] in EXTENDED_VERSIONS:
                 checks['desktop_uid_binding']=audit['desktop_observation'].get('uid')==plan['context']['uid']
             checks['desktop_method_binding']=(audit['desktop_observation'].get('method')==expected['workload']
                 and audit['desktop_observation'].get('spec')==expected['block']['measurement_spec'])
+    if plan.get("case") == "suite" and block["phase"] == "slow-apps":
+        suite.gpu_identity(dict(block, audit=audit))
+        checks["load_device_identity"] = True
     audit["status"] = "passed" if all(checks.values()) else "failed"
     return audit
 
@@ -232,7 +264,7 @@ def context(host, layout, targets):
     return {"account_tag": setup["account_tag"], "uid": setup["uid"], "launcher_files": setup["files"],
             "input_policy": POLICY,
             "desktop_profile_policy": PROFILE_POLICY, "autostart_inventory": autostart_inventory(layout),
-            "targets": resolve_targets(targets), "environment": inventory["environment"]}
+            "targets": campaign_targets(resolve_targets(targets), inventory), "environment": inventory["environment"]}
 
 
 def condition_identity(snapshot):
@@ -409,7 +441,12 @@ def inspect_campaign(directory):
             "failed_blocks": sum(row['status'] == 'failed' for row in accepted),
             "full_suite_complete": False, "performance_comparison_available": False}
     observed = scheduled and plan["case"] == "observe"
-    if scheduled and not measured and not observed:
+    if scheduled and plan["case"] == "suite":
+        qualification["scope"] = "primary desktop-suite measurements"
+        result.update(suite.summarize(plan, accepted, finalized=manifest["stage"] == "done"))
+        if manifest["stage"] == "running":
+            result["progress"] = manifest.get("progress")
+    elif scheduled and not measured and not observed:
         result.update(exercise_coverage(plan, accepted))
     if measured:
         from .measurements import aggregate
@@ -467,17 +504,26 @@ def exercise_coverage(plan, rows):
 def require_selection_instruments(host, layout, setup, current, selection):
     """Shared non-takeover instrument checks for single and combined campaigns."""
     from .measurements import PHASES as neutral_phases
-    neutral = selection["case"] == "measure" and any(
+    neutral = selection["case"] in ("measure", "suite") and any(
         phase in neutral_phases for phase in selection["execution"]["phases"]
     )
-    if selection["kind"] == "calibration-campaign" or selection["case"] == "exercise" or neutral:
+    needs_calibration = (selection["kind"] == "calibration-campaign" or selection["case"] == "exercise"
+                         or neutral or (selection["case"] == "suite" and "scaling" in selection["execution"]["phases"]))
+    if needs_calibration:
         for name in P0_INSTRUMENTS:
             path = layout.helper.parent / name
             if str(path) not in setup["files"]:
                 raise BenchError("Install all P0 instruments first: setup --tools-dir BUILD/tools")
             trusted(path)
         require_uinput()
-    if selection["case"] == "observe":
+    if selection["case"] == "suite":
+        adapter = layout.helper.parent / "vela-bench-desktop"
+        if str(adapter) not in setup["files"]:
+            raise BenchError("Missing desktop idle inhibitor. Refresh setup --tools-dir BUILD/tools")
+        trusted(adapter)
+        if "--idle-inhibit" not in host.run([str(adapter), "--help"], timeout=10).stdout:
+            raise BenchError("Installed adapter lacks temporary idle control. Rebuild and refresh setup before takeover")
+    if selection["case"] == "observe" or (selection["case"] == "suite" and neutral):
         scene = layout.helper.parent / "vela-bench-scene"
         if str(scene) not in setup["files"]:
             raise BenchError("Desktop observation requires the installed vela-bench-scene instrument before takeover")
@@ -509,14 +555,14 @@ def require_selection_instruments(host, layout, setup, current, selection):
                 raise BenchError('Installed GPU helper lacks P3 observed load support')
             if 'gpu-timestamp-calibration-v1' not in help:
                 raise BenchError('Installed GPU producer lacks GPU timestamp calibration; rebuild vela-slowgpu and refresh setup --tools-dir BUILD/tools before takeover')
-    if selection["case"] == "measure" and "scaling" in selection["execution"]["phases"]:
+    if selection["case"] in ("measure", "suite") and "scaling" in selection["execution"]["phases"]:
         pattern = layout.helper.parent / "vela-pattern"
         if str(pattern) not in setup["files"]:
             raise BenchError("Scaling requires installed vela-pattern; run setup --tools-dir BUILD/tools")
         trusted(pattern)
         from .corpus import describe_inventory
         current['corpus_inventory']=describe_inventory(host,layout,setup)
-    if selection['case']=='measure' and 'overhead' in selection['execution']['phases']:
+    if selection['case'] in ('measure', 'suite') and 'overhead' in selection['execution']['phases']:
         if str(layout.probe) not in setup['files']:
             raise BenchError('Resource animation requires installed vela-bench-probe before takeover')
         trusted(layout.probe)
@@ -528,7 +574,7 @@ def require_selection_instruments(host, layout, setup, current, selection):
         from .platform_workloads import require_local_application
         require_local_application(host, layout, setup)
         require_uinput()
-    if selection["case"] == "measure" and "slow-apps" in selection["execution"]["phases"]:
+    if selection["case"] in ("measure", "suite") and "slow-apps" in selection["execution"]["phases"]:
         producer = layout.helper.parent / "vela-slowgpu"
         if str(producer) not in setup["files"]:
             raise BenchError("Selected slow-apps phase requires the installed vela-slowgpu instrument before takeover")
@@ -545,10 +591,56 @@ def require_selection_instruments(host, layout, setup, current, selection):
         if 'gpu-timestamp-calibration-v1' not in help:
             raise BenchError('Installed GPU producer lacks GPU timestamp calibration; rebuild vela-slowgpu and refresh setup --tools-dir BUILD/tools before takeover')
         from .measurements import PRODUCER_ACQUIRE_EVIDENCE
+        if selection["case"] == "suite" and "vulkan-driver-identity-v1" not in help:
+            raise BenchError("Rebuild vela-slowgpu with Vulkan driver identity and refresh setup before measuring")
         if PRODUCER_ACQUIRE_EVIDENCE not in help:
             raise BenchError('Installed GPU producer lacks verified acquire evidence at client flush; rebuild and refresh setup')
         if '--timeout 1..240' not in host.run([str(cpu), '--help'], timeout=10).stdout:
             raise BenchError('Installed CPU helper lacks the bounded contention deadline; rebuild and refresh setup')
+
+
+@contextmanager
+def cancellation_gate(directory):
+    """Keep the last cancellation check and terminal publication indivisible."""
+    with (directory / "plan.json").open("rb") as stream:
+        fcntl.flock(stream.fileno(), fcntl.LOCK_EX)
+        yield
+
+
+def request_cancel(run_id, layout=Layout()):
+    """Request supervised cleanup for one specific invocation, without PID lookup."""
+    run_id = identity(run_id)
+    pointer = layout.base / "campaign-active.json"
+    trusted(pointer)
+    directory = layout.base / "campaigns" / run_id
+    trusted(directory, directory=True)
+    trusted(directory / "manifest.json")
+    with cancellation_gate(directory):
+        checkpoint = read_json(directory / "manifest.json")
+        if read_json(pointer).get("run_id") != run_id or checkpoint["stage"] != "running":
+            raise BenchError("Only the active running campaign can be cancelled")
+        execution = identity(checkpoint["execution_id"])
+        atomic_json(directory / f"cancel-{execution}.json", {"run_id": run_id, "execution_id": execution})
+
+
+def cancel_requested(directory, run_id, execution_id):
+    path = directory / f"cancel-{identity(execution_id)}.json"
+    if not path.exists():
+        return False
+    trusted(path)
+    if read_json(path) != {"run_id": run_id, "execution_id": execution_id}:
+        raise BenchError("Invalid campaign cancellation request")
+    return True
+
+
+def publish_cancellation(directory, manifest, run_id, *, interrupted=False):
+    execution_id = manifest["execution_id"]
+    if not interrupted and not cancel_requested(directory, run_id, execution_id):
+        return False
+    manifest.update(stage="interrupted", error="Operator cancelled the campaign")
+    atomic_json(directory / "manifest.json", manifest)
+    append_event(directory / "events.jsonl", {"event": "campaign-cancelled", "execution_id": execution_id}, campaign=True)
+    return True
 
 
 def execute(
@@ -601,6 +693,11 @@ def execute(
             plan = previous["plan"]
             if plan["context"] != current or any(plan.get(key) != value for key, value in selection.items()):
                 raise BenchError("Resume requires identical installed versions, host, account, selection and mode")
+            if previous["stage"] == "done":
+                raise BenchError("This campaign already completed. Use report to export the archived result")
+            if previous["stage"] in ("completed-with-failures", "qualification-failed") and all(
+                    b["status"] == "complete" for b in previous["blocks"]):
+                raise BenchError("No retryable blocks. Check unsupported capabilities and start a new campaign")
         else:
             durable_mkdir(directory)
             plan = {
@@ -623,11 +720,14 @@ def execute(
         print(f"Campaign {plan['run_id']}: {len(pending)} pending blocks; completed blocks are retained.", flush=True)
         nominal = sum(block.get("measurement_budget_seconds", 30) + block.get("preparation_budget_seconds", 60) for block in pending)
         print(
-            f"Provisional duration: about {max(1, round(nominal / 60))}–{max(1, round(nominal / 30))} minutes; "
+            f"Provisional duration: about {max(1, round(nominal / 60))}–{max(1, len(pending) * 15)} minutes; "
             "hard per-block budget 900 seconds.",
             flush=True,
         )
         print("This takes over the machine, changes/restores hardware conditions and launches fresh isolated desktops.", flush=True)
+        print("The display manager may stop. The original session, display, brightness and power conditions "
+              "will be restored. No target installation or reboot is planned.", flush=True)
+        print(f"Cancel from another console with sudo scripts/vela-bench cancel {run_id}", flush=True)
         print("After START, the supervised worker activates the greeter VT to resolve and freeze the hardware profile.", flush=True)
         print(
             "A failed block is retained and later blocks continue after verified restoration. "
@@ -641,11 +741,19 @@ def execute(
         )
         if any(block["fault"] for block in pending):
             print("Fault qualification kills its worker or freezes only benchmark-UID processes; PID 1 must restore the machine.", flush=True)
-        measured = plan.get("case") == "measure"
+        measured = plan.get("case") in ("measure", "suite")
         observed = plan.get("case") == "observe"
-        if observed:
+        if plan["case"] == "suite":
+            print(f"Suite {plan['execution']['mode']}: {', '.join(plan['execution']['phases'])}. "
+                  f"Targets: {', '.join(selected)}. {plan['execution']['repetitions']} repetition(s).", flush=True)
+            print("One fresh session per workload. Desktop capture bounds include observation delay. "
+                  "Automatic cleanup and offline export follow the measurements.", flush=True)
+            for line in plan["execution"]["operator_notice"]:
+                print(line, flush=True)
+            print(f"Durable campaign evidence: {directory}", flush=True)
+        elif observed:
             print("P3 native launcher/window/desktop actions; coarse captures only, no frame-level motion ranking.", flush=True)
-        if not observed:
+        else:
             print("Fixed native measurements; full application-corpus and family coverage remain incomplete." if measured else
                   "These are instrument/feasibility checks, not the five performance benchmarks.", flush=True)
         if exercise:
@@ -673,13 +781,31 @@ def execute(
                     atomic_json(attempt_path, record)
         manifest.update(stage="running", revision=revision, execution_id=execution_id)
         manifest.pop("error", None)
+        manifest.pop("progress", None)
         atomic_json(directory / "manifest.json", manifest)
         atomic_json(layout.base / "campaign-active.json", {"run_id": run_id})
         append_event(
             journal, {"event": "campaign-resume" if resume is not None else "campaign-start", "revision": revision}, campaign=True,
         )
         active_phase = None
-        for block in pending:
+        started = time.monotonic()
+        timings = {}
+        if case == "suite" and pending:
+            append_event(journal, {"event": "countdown", "seconds": suite.COUNTDOWN,
+                                   "notice": plan["execution"]["operator_notice"]}, campaign=True)
+            try:
+                for seconds in range(suite.COUNTDOWN, 0, -1):
+                    if publish_cancellation(directory, manifest, run_id):
+                        return 130
+                    print(f"Starting in {seconds} s. Press Ctrl+C to cancel.", flush=True)
+                    time.sleep(1)
+            except KeyboardInterrupt:
+                publish_cancellation(directory, manifest, run_id, interrupted=True)
+                return 130
+        remaining = nominal
+        for index, block in enumerate(pending):
+            if publish_cancellation(directory, manifest, run_id):
+                return 130
             block_dir = directory / "blocks" / block["id"]
             durable_mkdir(block_dir, parents=True, exist_ok=True)
             attempts = max((int(path.stem.split("-")[-1]) for path in block_dir.glob("attempt-*.json")), default=0) + 1
@@ -691,8 +817,20 @@ def execute(
                 active_phase = phase
                 append_event(journal, {"event": "phase-start", "phase": phase}, campaign=True)
                 print(f"[phase {phase}]", flush=True)
-            append_event(journal, {"event": "block-start", **attempt}, campaign=True)
-            print(f"[{block['id']}] fresh profile/session/calibration; attempt {attempts}", flush=True)
+            block_started = time.monotonic()
+            elapsed = round(block_started - started, 3)
+            artifact = plan["context"]["targets"][block["target"]].get("artifact", {})
+            version = artifact.get("version") or artifact.get("reported_version") or "unreported"
+            if case == "suite":
+                remaining = suite.remaining_seconds(pending[index:], timings)
+                manifest["progress"] = {"block": block["id"], "target_version": version, "attempt": attempts,
+                                        "elapsed_seconds": elapsed, "estimated_remaining_seconds": remaining}
+                atomic_json(directory / "manifest.json", manifest)
+            append_event(journal, {"event": "block-start", **attempt, "elapsed_seconds": elapsed,
+                                   "estimated_remaining_seconds": remaining, "target_version": version}, campaign=True)
+            print(f"[{block['id']}] version {version}, attempt {attempts}, elapsed {elapsed:.0f} s, "
+                  f"roughly {remaining / 60:.1f} min remaining. Preparing fresh session.", flush=True)
+            remaining -= block.get("measurement_budget_seconds", 30) + block.get("preparation_budget_seconds", 60)
             source = layout.base / "pilots" / attempt["pilot_run_id"]
             try:
                 refreshed=context(host, layout, selected)
@@ -702,6 +840,7 @@ def execute(
                 if refreshed != plan["context"]:
                     raise BenchError("Installed versions or environment changed during campaign")
                 options = {"campaign_block_id": block["id"]} if exercise or measured or observed else {}
+                options["cancel_requested"] = lambda: cancel_requested(directory, run_id, execution_id)
                 if vela_sync_test and block['target'] == 'vela':
                     options['vela_sync_test'] = True
                 outcome = begin(
@@ -774,7 +913,11 @@ def execute(
             atomic_json(block_dir / "complete.json", attempt)
             try:
                 atomic_json(attempt_path, attempt)
-                append_event(journal, {"event": "block-complete", "block_id": block["id"], "attempt": attempts}, campaign=True)
+                duration = round(time.monotonic() - block_started, 3)
+                if case == "suite":
+                    timings.setdefault((block["target"], block["phase"], block["track"]), []).append(duration)
+                append_event(journal, {"event": "block-complete", "block_id": block["id"],
+                                       "attempt": attempts, "duration_seconds": duration}, campaign=True)
                 remaining_phase = [row for row in plan["blocks"] if row.get("phase", "qualify" if row["fault"] else "calibrate") == phase]
                 if all(completion(directory, row) is not None for row in remaining_phase):
                     append_event(journal, {"event": "phase-complete", "phase": phase}, campaign=True)
@@ -802,10 +945,12 @@ def execute(
                         print(f"  P4 {scenario}: {metric['different_pixels']} different pixels, {metric['offscreen_pixels']} offscreen; original capture retained.",flush=True)
                 if "input" in sample:
                     metric = sample["input"]["injection_to_presentation_upper_ms"]
-                    print(f"  P2 {scenario}: 100 measured input actions; software presentation upper bound p50 {metric['p50']:.3f}, p95 {metric['p95']:.3f} ms.", flush=True)
+                    print(f"  P2 {scenario}: software presentation upper bound p50 {metric['p50']:.3f} ms, "
+                          f"{tail_status(metric)}.", flush=True)
                 if "motion" in sample:
                     metric = sample["motion"]
-                    print(f"  P2 {scenario}: {metric['presented']} presented, {metric['discarded']} discarded; animation interval p95 {metric['presentation_intervals_ms']['p95']:.3f} ms.", flush=True)
+                    print(f"  P2 {scenario}: {metric['presented']} presented, {metric['discarded']} discarded. "
+                          f"Animation interval {tail_status(metric['presentation_intervals_ms'])}.", flush=True)
                 if "producer" in sample:
                     metric = sample["producer"]
                     print(f"  P2 {scenario}: {metric['completed']} GPU jobs; measured GPU duration p50 {metric['gpu_duration_ms']['p50']:.3f} ms; visible production verified.", flush=True)
@@ -824,10 +969,14 @@ def execute(
             acceptable = acceptable and all(
                 value for name, value in checks.items() if case == "all" or name.endswith(("/independent-calibrations", "/A-A-repeatability"))
             )
-        manifest["stage"] = "done" if acceptable else "completed-with-failures" if result["failed_blocks"] else "qualification-failed"
-        if acceptable:
-            manifest.pop("error", None)
-        atomic_json(directory / "manifest.json", manifest)
+        with cancellation_gate(directory):
+            if publish_cancellation(directory, manifest, run_id):
+                return 130
+            manifest["stage"] = ("done" if acceptable else "completed-with-failures"
+                                 if result["failed_blocks"] or case == "suite" else "qualification-failed")
+            if acceptable:
+                manifest.pop("error", None)
+            atomic_json(directory / "manifest.json", manifest)
         print(
             f"Execution complete: {result['execution_complete']}; failed blocks: {result['failed_blocks']}; "
             f"selection passed: {result['selection_complete']}; P0 qualification: {result['qualification']['status']}",
@@ -848,6 +997,10 @@ def latest(layout=Layout(), *, run_id=None, execution_id=None):
 
 
 def render_export(directory, data):
+    if data.get("execution_mode") == "suite":
+        from .presentation import render_suite
+        return render_suite(directory, data)
+
     def escape(value):
         return html.escape(str(value), quote=True)
 
@@ -884,10 +1037,10 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere}img{max-width:100%}
         for block in data["observations"]:
             for action in block["result"].get("base",{}).get("actions",[])+block["result"]["actions"]:
                 metric = action["metrics"]
-                detail = (f"First observed response: 0–{metric['first_observed_response_upper_ms']:.1f} ms" if metric.get('first_observed_response_upper_ms') is not None else
+                detail = (f"First observed response: {metric.get('first_observed_response_lower_ms') or 0:.1f}–{metric['first_observed_response_upper_ms']:.1f} ms" if metric.get('first_observed_response_upper_ms') is not None else
                           f"Identified movement: {metric['distance_pixels']:.1f} physical pixels" if action["kind"]=="drag" else "Final state verified")
                 if metric.get('first_observed_stable_state_upper_ms') is not None:
-                    detail+=f"; sampled stable state ≤{metric['first_observed_stable_state_upper_ms']:.1f} ms"
+                    detail+=f"; sampled stable state {metric.get('first_observed_stable_state_lower_ms') or 0:.1f}–{metric['first_observed_stable_state_upper_ms']:.1f} ms"
                 if action['kind'] in ('drag','resize'):
                     detail+=f"; {metric['distance_pixels']:.1f} physical pixels"
                     if 'longest_observed_unchanged_interval_upper_ms' in metric:
@@ -1365,7 +1518,7 @@ def _read_export(directory):
         if file_hash(_archived_file(directory, name)) != expected:
             raise BenchError("Exported campaign evidence changed")
     data = _read_export_evidence(directory, files, "summary.json")
-    if identity(data["run_id"]) != manifest.get("run_id") or data.get("full_suite_complete") is not False:
+    if identity(data["run_id"]) != manifest.get("run_id"):
         raise BenchError("Exported campaign identity/coverage changed")
     if manifest["kind"] != data.get("kind", "") + "-export":
         raise BenchError("Exported campaign kind changed")
@@ -1381,7 +1534,12 @@ def _read_export(directory):
         read_events(_archived_file(directory, "campaign-events.jsonl"))
     elif checkpoint and any(row["status"] != "not-run" for row in data["blocks"]):
         raise BenchError("Exported campaign has no journal for its recorded blocks")
-    if data.get("selection_complete") is not all(row["status"] == "complete" for row in data["blocks"]):
+    unified = plan.get("case") == "suite"
+    if unified and (not checkpoint or data["kind"] != "execution-campaign"):
+        raise BenchError("A five-family export requires a complete campaign checkpoint")
+    if not unified and data.get("full_suite_complete") is not False:
+        raise BenchError("Exported campaign identity/coverage changed")
+    if not unified and data.get("selection_complete") is not all(row["status"] == "complete" for row in data["blocks"]):
         raise BenchError("Exported selection acceptance changed")
     if checkpoint:
         accepted = []
@@ -1403,7 +1561,17 @@ def _read_export(directory):
             data.get(key) != value for key, value in exercise_coverage(plan, data["blocks"]).items()
         ):
             raise BenchError("Exported exercise coverage changed")
-    if data.get("performance_comparison_available", None if checkpoint else False) is not False:
+    if unified:
+        expected = suite.summarize(plan, accepted, finalized=data["stage"] == "done")
+        expected["qualification"] = {"status": "not-requested", "checks": {},
+                                     "scope": "primary desktop-suite measurements"}
+        expected["execution_complete"] = all(row["status"] in ("complete", "failed") for row in accepted)
+        expected["failed_blocks"] = sum(row["status"] == "failed" for row in accepted)
+        if any(fingerprint(data.get(key)) != fingerprint(value) for key, value in expected.items()):
+            raise BenchError("Exported five-family results or coverage changed")
+        if data.get("stage") == "done" and not expected["selection_complete"]:
+            raise BenchError("Completed campaign omits mandatory results")
+    elif data.get("performance_comparison_available", None if checkpoint else False) is not False:
         raise BenchError("Exported campaign claims unavailable performance results")
     if "execution_complete" in data and data["execution_complete"] is not all(
         row["status"] in ("complete", "failed") for row in data["blocks"]
@@ -1431,7 +1599,7 @@ def _read_export(directory):
                 if any(sample.get('producer',{}).get('device',{}).get('uid')!=plan['context']['uid']
                        for sample in actual['scenarios'].values() if 'producer' in sample):
                     raise BenchError('Exported producer UID differs from the planned benchmark account')
-            if actual.get('method') in ('p4-pattern-resources-v5','p4-pattern-resources-v6') and block.get('phase')=='scaling':
+            if actual.get('method') in ('p4-pattern-resources-v5','p4-pattern-resources-v6','p4-pattern-resources-v7') and block.get('phase')=='scaling':
                 if 'campaign-plan.json' not in manifest['files']:
                     raise BenchError('Exported corpus has no hashed immutable plan')
                 plan=read_json(directory/'campaign-plan.json')
@@ -1445,7 +1613,7 @@ def _read_export(directory):
                 or data.get("performance_comparison_available") is not False):
             raise BenchError("Exported measurement aggregation or coverage changed")
     if data.get("execution_mode") == "observe":
-        from .desktop import audit_observation
+        from .desktop import EXTENDED_VERSIONS, audit_observation
         valid = [block for block in data["blocks"] if block.get("status") == "complete"]
         observations = []
         for block in valid:
@@ -1453,7 +1621,7 @@ def _read_export(directory):
                       audit_observation(directory / block_identity(block["id"]), block["target"], block["profile"], block["phase"]))
             if actual.get('method')!=block.get('workload') or actual.get('spec')!=block.get('measurement_spec'):
                 raise BenchError('Exported desktop method differs from planned block')
-            if actual.get('method') in ('p3-desktop-observation-v2','p3-desktop-observation-v3'):
+            if actual.get('method') in EXTENDED_VERSIONS:
                 if 'campaign-plan.json' not in manifest['files']:
                     raise BenchError('Exported desktop has no hashed immutable plan')
                 if actual.get('uid')!=read_json(directory/'campaign-plan.json')['context']['uid']:
