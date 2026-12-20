@@ -1169,6 +1169,43 @@ System specifications
     </message>
 </context>
 <context>
+    <name>CursorSizeField</name>
+    <message>
+        <source>Smaller cursor</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Cursor size in pixels</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Larger cursor</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Default</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Use the system&apos;s cursor size</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Why these sizes</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>This cursor theme&apos;s sizes can&apos;t be read, so any size from 8 to 256 is accepted. The pointer still shows the theme&apos;s drawing nearest to it.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>A cursor theme is drawn at a few sizes only, %1 px for this one. Other sizes would be the nearest drawing, unchanged, so the size always snaps to one of them: − and + go to the previous or next one, and a typed size goes to the nearest.
+
+The size is at 100% scale. On a display at another scale the theme is loaded at the size times the scale, and the drawing nearest to that is shown: at 125%, 24 asks for 30, and a theme without 30 shows its nearest, which can be smaller or larger than you expect.</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
     <name>CustomShortcuts</name>
     <message>
         <source>This key can&apos;t be used for a shortcut.</source>
@@ -1991,6 +2028,61 @@ System specifications
     </message>
 </context>
 <context>
+    <name>KeyboardPreview</name>
+    <message>
+        <source>Shift</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Ctrl</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Alt</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Win</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>AltGr</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Caps Lock</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Compose</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Esc</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Backspace</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Tab</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Enter</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Menu</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Num Lock</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
     <name>KeyboardShortcutsPage</name>
     <message>
         <source>Your shortcuts</source>
@@ -2126,61 +2218,6 @@ System specifications
     </message>
     <message>
         <source>Close</source>
-        <translation type="unfinished"></translation>
-    </message>
-</context>
-<context>
-    <name>KeyboardPreview</name>
-    <message>
-        <source>Shift</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Ctrl</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Alt</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Win</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>AltGr</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Caps Lock</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Compose</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Esc</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Backspace</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Tab</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Enter</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Menu</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Num Lock</source>
         <translation type="unfinished"></translation>
     </message>
 </context>
@@ -2381,19 +2418,23 @@ System specifications
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Vela needs to know which existing password store your apps should use. KWallet is only a temporary fallback until you choose. No passwords will be transferred. Your choice will take effect after signing out and back in.</source>
+        <source>Both KWallet and GNOME&apos;s password manager are installed, and Vela should use only one of them. Until you choose, this session uses %1 provisionally and leaves the other one running, so apps may save passwords in different places. Choose the one that holds your passwords. Vela remembers your choice for your next login. To use just this manager, sign out of all other graphical sessions. No passwords are transferred.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source> Unavailable providers are disabled; install the desired provider first.</source>
+        <source>GNOME Keyring or oo7</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>KWallet</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>GNOME (Keyring/oo7)</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <source>KWallet (KDE)</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>GNOME Keyring</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -2753,43 +2794,6 @@ System specifications
     </message>
     <message>
         <source>Next to the taskbar&apos;s clock. With Do not disturb on, its bell shows anyway</source>
-        <translation type="unfinished"></translation>
-    </message>
-</context>
-<context>
-    <name>CursorSizeField</name>
-    <message>
-        <source>Smaller cursor</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Cursor size in pixels</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Larger cursor</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Default</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Use the system&apos;s cursor size</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Why these sizes</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>This cursor theme&apos;s sizes can&apos;t be read, so any size from 8 to 256 is accepted. The pointer still shows the theme&apos;s drawing nearest to it.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>A cursor theme is drawn at a few sizes only, %1 px for this one. Other sizes would be the nearest drawing, unchanged, so the size always snaps to one of them: − and + go to the previous or next one, and a typed size goes to the nearest.
-
-The size is at 100% scale. On a display at another scale the theme is loaded at the size times the scale, and the drawing nearest to that is shown: at 125%, 24 asks for 30, and a theme without 30 shows its nearest, which can be smaller or larger than you expect.</source>
         <translation type="unfinished"></translation>
     </message>
 </context>
@@ -4415,11 +4419,15 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Choose your password manager. The temporary KWallet fallback is not installed on this computer. No passwords are transferred; sign out and back in after choosing.</source>
+        <source>No supported password manager is installed. Install KWallet, GNOME Keyring or oo7, then sign out and back in.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Choose your existing password manager. KWallet is used only as a fallback until you choose. No passwords are transferred; sign out and back in to apply.</source>
+        <source>Both KWallet and GNOME&apos;s password manager are installed. Until you choose, Vela uses one provisionally and leaves the other running, so apps may save passwords in different places. No passwords are transferred; the choice applies from the next login.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>GNOME (Keyring/oo7)</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -4443,15 +4451,15 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Vela uses the only password manager installed. No passwords are transferred.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Use this existing password store for apps. No passwords are transferred. Changes take effect after signing out and back in.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <source>KWallet (KDE)</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>GNOME Keyring</source>
         <translation type="unfinished"></translation>
     </message>
     <message>

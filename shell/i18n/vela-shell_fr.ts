@@ -289,6 +289,7 @@
     <name>Calculator</name>
     <message>
         <source>in|to</source>
+        <extracomment>The words that may join two units in Start&apos;s search (&quot;5 km in mi&quot;), separated by |. English&apos;s &quot;in&quot; and &quot;to&quot; always work too.</extracomment>
         <translation type="unfinished"></translation>
     </message>
 </context>
