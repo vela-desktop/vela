@@ -72,6 +72,14 @@ VKAPI_ATTR void VKAPI_CALL vkCmdDraw(
 }
 
 // Objects with nothing to free.
+VKAPI_ATTR VkResult VKAPI_CALL vkCreateFence(
+    VkDevice device, const VkFenceCreateInfo *info, const VkAllocationCallbacks *allocator, VkFence *fence)
+{
+    return VK_ERROR_FEATURE_NOT_PRESENT;
+}
+VKAPI_ATTR void VKAPI_CALL vkDestroyFence(VkDevice device, VkFence fence, const VkAllocationCallbacks *allocator)
+{
+}
 VKAPI_ATTR void VKAPI_CALL vkDestroyPipeline(
     VkDevice device, VkPipeline pipeline, const VkAllocationCallbacks *allocator)
 {
