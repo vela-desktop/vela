@@ -275,7 +275,7 @@ vela-update                 # update if something new is available
 vela-update --check         # only check, and list the changes
 vela-update --download      # download a verified CI package if available, or build
 vela-update --build         # always build locally
-vela-update --jobs 2        # fewer parallel compile jobs
+vela-update --jobs 2        # build locally with at most 2 parallel compile jobs
 vela-update --branch YOUR_TEST_BRANCH --download  # replace with an existing branch
 vela-update --commit abc1234 --download    # test an exact commit
 ```
