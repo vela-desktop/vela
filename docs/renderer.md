@@ -704,6 +704,22 @@ output, implicit sync remains, and it is enough. `WLR_RENDER_NO_EXPLICIT_SYNC=1`
 turns the protocol off. Tested with vkcube and mpv (Vulkan, Mesa 26): the apps
 run without stalling, so the releases arrive.
 
+**Venus release fences.** On Mesa Venus, exporting a binary semaphore
+can stall the compositor thread under GPU contention
+([#412](https://github.com/vela-desktop/vela/issues/412)). With sync_files
+enabled and `VK_KHR_external_fence_fd` support for exporting `SYNC_FD`, the
+renderer exports the submission fence instead. The caller still receives
+a sync_file for the output and client releases. Input semaphores, the GPU
+timeline and the wait for buffers to become ready are unchanged.
+
+A successful [fence export](https://docs.vulkan.org/refpages/latest/refpages/source/vkGetFenceFdKHR.html)
+uses [copy transference](https://docs.vulkan.org/spec/latest/chapters/synchronization.html#synchronization-fences-importing)
+and resets the fence payload. The renderer retains a duplicate descriptor
+to check completion before reusing the handle. At most eight are retained.
+If all slots are pending, the submission uses a binary semaphore. If
+export fails after submission, the renderer waits on the original timeline
+point before releasing buffers. Other drivers keep their existing paths.
+
 **NVIDIA 580 compatibility.** The proprietary 580 branch defaults to CPU
 synchronization (`VELA_SYNC_FILE=0` behavior). This disables Vulkan sync_file
 semaphore imports/exports and the client explicit-sync protocol. Implicit
