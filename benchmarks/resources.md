@@ -6,6 +6,13 @@ services, then allows ten seconds for startup to settle. Screen capture and
 presentation calibration stay off throughout this phase. The regular and
 `--fast` plans use the same workload in each block.
 
+After each of the first four conditions the controller closes any client,
+checks that the measurement service has stopped, then waits two seconds
+before starting the next condition. This pause gives the desktop time to
+finish window transitions. The audit checks all four pauses against the
+monotonic timestamps of the last energy reading, cleanup and the next
+controller and sample start. The pauses are outside the measurement windows.
+
 | Condition | Fixed work | Evidence required |
 | --- | --- | --- |
 | `idle` | At least 30 seconds | A continuous sample window with no client workload |

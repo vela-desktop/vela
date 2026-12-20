@@ -121,6 +121,65 @@ class ScalingState(unittest.TestCase):
 
 
 class ResourceAccounting(unittest.TestCase):
+    def test_cleanup_clock_follows_successful_service_stop(self):
+        from vela_bench import platform_workloads as workloads
+        from vela_bench.archive import read_json
+        with tempfile.TemporaryDirectory() as tmp, patch.object(workloads, 'time') as clock, \
+                patch.object(workloads, 'stop_instrument') as stop, patch.object(resources, 'snapshot'), \
+                patch.object(energy, 'sample', return_value={}), patch.object(workloads, 'resource_metrics'):
+            directory = Path(tmp)
+            for failed in (False, True):
+                clock.monotonic.side_effect = [0, 0, 31]
+                clock.monotonic_ns.return_value = 10
+                resources.snapshot.return_value = sample()
+
+                def stop_unit(*args):
+                    if failed:
+                        raise BenchError('stop failed')
+                    clock.monotonic_ns.return_value = 32_000_000_000
+
+                stop.side_effect = stop_unit
+                args = (None, {'uid': 1001}, directory, 'vela', None, 'idle', lambda: None, None)
+                if failed:
+                    with self.assertRaisesRegex(BenchError, 'stop failed'):
+                        workloads.resource_condition(*args)
+                else:
+                    workloads.resource_condition(*args)
+                source = read_json(directory / 'vela-resources-idle.json')
+                self.assertEqual(source['controller_begin_monotonic_ns'], 10)
+                self.assertEqual(source['controller_cleanup_end_monotonic_ns'], None if failed else 32_000_000_000)
+
+    def test_controller_pauses_between_completed_conditions_only(self):
+        from vela_bench import platform_workloads as workloads
+        services = {'scope': resources.SERVICE_SCOPE, 'attributed': False, 'units': {'dbus.service': 1},
+                    'begin_monotonic_ns': 0, 'end_monotonic_ns': 0}
+        now = 0
+        events = []
+
+        def wait(seconds):
+            nonlocal now
+            events.append(seconds)
+            now += seconds * 1_000_000_000
+
+        def condition(host, record, directory, target, layout, label, *args, **kwargs):
+            nonlocal now
+            events.append(label)
+            now += 1_000_000_000
+            return {}
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(resources, 'system_inventory', return_value=services), \
+                patch.object(workloads.time, 'monotonic_ns', side_effect=lambda: now), \
+                patch.object(workloads.time, 'sleep', side_effect=wait), \
+                patch.object(workloads, 'resource_condition', side_effect=condition):
+            result = workloads.run_workload(None, {}, Path(tmp), 'vela', None, {}, 'overhead', lambda: None)
+        self.assertEqual(result['status'], 'passed')
+        self.assertEqual(events, [10, 'idle', 2, 'active-animation', 2, 'window-interaction',
+                                  2, 'local-hash', 2, 'local-application'])
+        self.assertEqual(result['condition_settling'], {
+            label: {'begin_monotonic_ns': (11 + i * 3) * 1_000_000_000,
+                    'end_monotonic_ns': (13 + i * 3) * 1_000_000_000}
+            for i, label in enumerate(RESOURCE_CONDITIONS[1:])})
+
     def test_cpu_comes_from_whole_cgroup_even_when_pid_exits(self):
         rows=[sample(),sample(3_000_000_000,600_000,pid=33)]
         data=metrics(rows,1001)
@@ -223,8 +282,12 @@ class ResourceCampaign(unittest.TestCase):
                   'begin_monotonic_ns':0,'end_monotonic_ns':0}
         atomic_json(source/f'{target}-resources-system.json',services)
         scenarios={}
+        intervals={}
         for index,label in enumerate(RESOURCE_CONDITIONS):
             offset=index*50_000_000_000
+            if index:
+                intervals[label]={'begin_monotonic_ns':offset+8_000_000_000,
+                                  'end_monotonic_ns':offset+10_000_000_000}
             rows=[sample((i+11)*1_000_000_000+offset,100_000+i*10_000) for i in range(34)]
             raw=''
             if label=='active-animation':
@@ -252,6 +315,8 @@ class ResourceCampaign(unittest.TestCase):
                 with patch('time.monotonic_ns', return_value=row['end_monotonic_ns']):
                     energy_samples.append(energy.sample(private=True))
             atomic_json(source/f'{target}-resources-{label}.json',{'uid':1001,'samples':rows,'energy_samples':energy_samples,
+                'controller_begin_monotonic_ns':offset+10_000_000_000,
+                'controller_cleanup_end_monotonic_ns':offset+45_000_000_000,
                 **({'interaction_input_cleanup':'passed'} if label=='window-interaction' else {})})
             if raw:
                 (source/f'{target}-resources-{label}.work.jsonl').write_text(raw)
@@ -260,7 +325,7 @@ class ResourceCampaign(unittest.TestCase):
         atomic_json(source/f'{target}-session.json',{'session':{'User':'1001'}})
         atomic_json(source/f'{target}-measurements.json',{'schema':1,'method':VERSION,'phase':'overhead','spec':SPEC,
             'settling_begin_monotonic_ns':0,'settling_end_monotonic_ns':10_000_000_000,
-            'shared_system_services':services,
+            'shared_system_services':services,'condition_settling':intervals,
             'status':'passed','scenarios':scenarios,'failures':[],'family_complete':False})
         atomic_json(source/'block-workload.json',dict(request,status='passed'))
         return 0
@@ -295,7 +360,8 @@ class ResourceCampaign(unittest.TestCase):
         target=block['target']
         path=source/f'{target}-resources-active-animation.json'
         original=read_json(path)
-        for case in ('uid','overlap','reset','transport','energy-missing','energy-short','energy-outside'):
+        for case in ('uid','overlap','reset','transport','energy-missing','energy-short','energy-outside',
+                     'early-start','late-start','early-cleanup','late-cleanup','missing-cleanup'):
             broken=copy.deepcopy(original)
             if case=='uid':
                 broken['uid']=1002
@@ -312,10 +378,59 @@ class ResourceCampaign(unittest.TestCase):
                 broken['energy_samples'].pop()
             if case=='energy-outside':
                 broken['energy_samples'][0]['begin_monotonic_ns']=0
+            if case=='early-start':
+                broken['controller_begin_monotonic_ns']-=1
+            if case=='late-start':
+                broken['controller_begin_monotonic_ns']=broken['samples'][0]['begin_monotonic_ns']+1
+            if case=='early-cleanup':
+                broken['controller_cleanup_end_monotonic_ns']=broken['energy_samples'][-1]['end_monotonic_ns']-1
+            if case=='late-cleanup':
+                broken['controller_cleanup_end_monotonic_ns']=108_000_000_001
+            if case=='missing-cleanup':
+                del broken['controller_cleanup_end_monotonic_ns']
             atomic_json(path,broken)
             with self.subTest(case=case),self.assertRaises(BenchError):
                 audit_measurements(source,target,block['profile'],'overhead')
         atomic_json(path,original)
+
+    def test_every_pause_is_required_in_v7_only(self):
+        import test_measurements
+        from vela_bench.archive import read_json
+        from vela_bench.campaign import latest
+        from vela_bench.platform_workloads import SPEC_V3, SPEC_V4, SPEC_V5, SPEC_V6
+        self.assertEqual(test_measurements.MeasurementCampaign.run_campaign(self,phases=['overhead']),0)
+        block = latest(self.layout)['blocks'][0]
+        source = self.layout.base / 'pilots' / block['pilot_run_id']
+        target = block['target']
+        path = source / f'{target}-measurements.json'
+        original = read_json(path)
+        for label in RESOURCE_CONDITIONS[1:]:
+            for case in ('missing', 'short', 'invalid'):
+                broken = copy.deepcopy(original)
+                intervals = broken['condition_settling']
+                if case == 'missing':
+                    del intervals[label]
+                elif case == 'short':
+                    intervals[label]['end_monotonic_ns'] -= 1
+                else:
+                    intervals[label]['begin_monotonic_ns'] = False
+                atomic_json(path, broken)
+                with self.subTest(case=case, label=label), self.assertRaisesRegex(BenchError, 'settling'):
+                    audit_measurements(source, target, block['profile'], 'overhead')
+        del original['condition_settling'], original['scenarios']['local-application']
+        for label, scenario in original['scenarios'].items():
+            raw_path = source / f'{target}-resources-{label}.json'
+            raw = read_json(raw_path)
+            del raw['energy_samples'], raw['controller_cleanup_end_monotonic_ns']
+            atomic_json(raw_path, raw)
+            scenario['resources']['energy'] = 'unsupported'
+        for spec in (SPEC_V6, SPEC_V5, SPEC_V4, SPEC_V3):
+            if spec == SPEC_V3:
+                del original['scenarios']['window-interaction']
+            archived = dict(original, method=spec['version'], spec=spec)
+            atomic_json(path, archived)
+            with self.subTest(version=spec['version']):
+                self.assertEqual(audit_measurements(source, target, block['profile'], 'overhead'), archived)
 
     def test_private_slice_reopens_with_another_uid_and_cannot_pass_production_audit(self):
         import test_measurements

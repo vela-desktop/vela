@@ -45,6 +45,7 @@ SPEC_V6=dict(SPEC_V5,version='p4-pattern-resources-v6',pattern_pointer_parking='
 RESOURCE_CONDITIONS_V6=('idle','active-animation','window-interaction','local-hash')
 RESOURCE_CONDITIONS=(*RESOURCE_CONDITIONS_V6, 'local-application')
 SPEC=dict(SPEC_V6, version=VERSION, resource_conditions=list(RESOURCE_CONDITIONS), corpus_settle_ms=corpus.SETTLE_MS,
+          resource_between_conditions_seconds=2,
           local_application=resources.APPLICATION, shared_service_inventory=resources.SERVICE_SCOPE,
           energy=energy.SPEC,
           scope='native-pattern-controlled-toolkit-corpus-and-session-resources')
@@ -315,12 +316,15 @@ def resource_condition(host,record,directory,target,layout,label,health,progress
                 input_cleanup='passed' if not Path(sysfs).exists() else 'failed'
             elif keyboard is not None:
                 input_cleanup='unverified'
+            cleanup_end = None
             try:
                 stop_process(process)
                 stop_instrument(host,record,layout,'measurement')
+                cleanup_end = time.monotonic_ns()
             finally:
                 atomic_json(directory/f'{target}-resources-{label}.json',{'uid':record['uid'],'samples':rows,
                     'energy_samples':energy_samples,'controller_transport':transport,'controller_begin_monotonic_ns':cpu_before,
+                    'controller_cleanup_end_monotonic_ns':cleanup_end,
                     **({'interaction_input_cleanup':input_cleanup} if label=='window-interaction' else {})})
             if label=='window-interaction' and sysfs and input_cleanup!='passed':
                 raise BenchError('Window interaction input device was not removed')
@@ -390,7 +394,16 @@ def run_workload(host,record,directory,target,layout,profile,phase,health,progre
             time.sleep(SPEC['resource_settle_seconds'])
             health()
             result['settling_end_monotonic_ns']=time.monotonic_ns()
+            result['condition_settling'] = {}
             for label in RESOURCE_CONDITIONS:
+                if result['scenarios']:
+                    # The previous resource_condition has closed its client
+                    # and verified the measurement service is no longer active.
+                    begin = time.monotonic_ns()
+                    time.sleep(SPEC['resource_between_conditions_seconds'])
+                    result['condition_settling'][label] = {
+                        'begin_monotonic_ns': begin, 'end_monotonic_ns': time.monotonic_ns()}
+                    health()
                 result['scenarios'][label]={'resources':resource_condition(host,record,directory,target,layout,label,
                                                    health,progress,profile,private_slice=private_slice)}
         else:
@@ -401,6 +414,27 @@ def run_workload(host,record,directory,target,layout,profile,phase,health,progre
     finally:
         atomic_json(directory/f'{target}-measurements.json',result)
     return result
+
+
+def audit_condition_timing(source, label, previous_end, intervals):
+    """Bind the unmeasured pause to cleanup and the next controller start."""
+    if label != 'idle':
+        interval = intervals[label]
+        if not isinstance(interval, dict):
+            raise BenchError('Missing resource settling interval')
+        begin, end = interval.get('begin_monotonic_ns'), interval.get('end_monotonic_ns')
+        minimum = SPEC['resource_between_conditions_seconds'] * 1_000_000_000
+        if (type(begin) is not int or type(end) is not int
+                or not previous_end <= begin <= end - minimum):
+            raise BenchError(f'Invalid resource settling interval before {label}')
+        previous_end = end
+    start = source.get('controller_begin_monotonic_ns')
+    cleanup = source.get('controller_cleanup_end_monotonic_ns')
+    if (type(start) is not int or type(cleanup) is not int
+            or not previous_end <= start <= source['samples'][0]['begin_monotonic_ns']
+            or cleanup < source['energy_samples'][-1]['end_monotonic_ns']):
+        raise BenchError(f'Resource timing overlaps settling or cleanup for {label}')
+    return cleanup
 
 
 def audit_measurements(directory,target,profile,phase,*,private_slice=None):
@@ -454,6 +488,9 @@ def audit_measurements(directory,target,profile,phase,*,private_slice=None):
         if type(began) is not int or type(ended) is not int or not 0<=began<=ended-SPEC['resource_settle_seconds']*1_000_000_000:
             raise BenchError('Resource startup settling interval unavailable')
         if saved['method'] == VERSION:
+            intervals = saved.get('condition_settling')
+            if not isinstance(intervals, dict) or set(intervals) != set(labels[1:]):
+                raise BenchError('Incomplete resource settling intervals')
             services = read_json(directory / f'{target}-resources-system.json')
             if resources.audit_system_inventory(services, began) != saved.get('shared_system_services'):
                 raise BenchError('Shared system inventory differs from raw evidence')
@@ -470,7 +507,6 @@ def audit_measurements(directory,target,profile,phase,*,private_slice=None):
             if (source['uid']!=int(uid) or not source.get('samples')
                     or source['samples'][0]['begin_monotonic_ns']<previous_end):
                 raise BenchError('Resource inventory differs from the measured session or settling interval')
-            previous_end=source['samples'][-1]['end_monotonic_ns']
             raw='' if label=='idle' else (directory/f'{target}-resources-{label}.work.jsonl').read_text()
             if label=='window-interaction' and source.get('interaction_input_cleanup')!='passed':
                 raise BenchError('Window interaction input cleanup was not verified')
@@ -488,6 +524,8 @@ def audit_measurements(directory,target,profile,phase,*,private_slice=None):
                                                     source.get('controller_transport'),target=target,profile=profile,
                                                     private_slice=private_slice,energy_samples=energy_samples)}:
                 raise BenchError('Resource summary differs from raw process/cgroup evidence')
+            previous_end = (audit_condition_timing(source, label, previous_end, intervals)
+                            if saved['method'] == VERSION else source['samples'][-1]['end_monotonic_ns'])
     else:
         raise BenchError('Unknown P4 phase')
     return saved
