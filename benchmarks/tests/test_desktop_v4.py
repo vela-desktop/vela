@@ -388,6 +388,19 @@ class WorkspaceFixture(unittest.TestCase):
         positional = dict(self.pair, target='vela', stable_ids=False, ids=['0','1'])
         self.assertFalse(desktop.same_workspaces(positional, dict(positional, stable_ids=True)))
 
+    def test_positional_ids_match_every_workspace_up_to_the_adapter_limit(self):
+        ids = [str(index) for index in range(32)]
+        state = dict(self.initial, target='vela', stable_ids=False, count=32, current_index=31,
+                     ids=ids, names=['Desktop ' + item for item in ids])
+        desktop.workspace_audit(state, 'vela', UID)
+        for invalid in (ids[:-2] + ['31', '30'], ids[:-1] + ['031']):
+            with self.subTest(tail=invalid[-2:]), self.assertRaisesRegex(BenchError, 'ID provenance'):
+                desktop.workspace_audit(dict(state, ids=invalid), 'vela', UID)
+        for invalid in (dict(state, count=31, current_index=0, names=state['names'][:-1]),
+                        dict(state, count=33, ids=ids + ['32'], names=state['names'] + ['Extra'])):
+            with self.subTest(count=invalid['count']), self.assertRaisesRegex(BenchError, 'topology'):
+                desktop.workspace_audit(invalid, 'vela', UID)
+
     def test_controller_cannot_send_unowned_removals_or_mutate_vela(self):
         c = desktop.Controller.__new__(desktop.Controller)
         c.host, c.layout, c.record = Mock(), Layout(Path('/private')), {'uid':UID,'gid':UID}

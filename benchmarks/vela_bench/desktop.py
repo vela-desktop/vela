@@ -922,10 +922,13 @@ def workspace_audit(value,target,uid,*,prepared=False):
         raise BenchError('Invalid workspace source identity/topology')
     if 'stable_ids' in value:
         stable = value['stable_ids']
-        pattern = r'[1-9][0-9]*' if target == 'vela' else r'[0-9A-Za-z{}-]{1,64}'
-        if (type(stable) is not bool
-                or (stable and any(not re.fullmatch(pattern, item) for item in value['ids']))
-                or (not stable and (target != 'vela' or value['ids'] != [str(i) for i in range(value['count'])]))):
+        if stable is True:
+            pattern = r'[1-9][0-9]*' if target == 'vela' else r'[0-9A-Za-z{}-]{1,64}'
+            valid = all(re.fullmatch(pattern, item) for item in value['ids'])
+        else:
+            valid = (stable is False and target == 'vela'
+                     and all(item == str(index) for index, item in enumerate(value['ids'])))
+        if not valid:
             raise BenchError('Invalid workspace ID provenance')
     if 'created_id' in value and (not prepared or target != 'plasma' or value.get('stable_ids') is not True
             or value['count'] != 2 or value['created_id'] != value['ids'][1]):
