@@ -123,8 +123,7 @@ def environment(build, targets):
 def private_run(block, directory, build):
     command, timeout, variable = launch(block, build)
     with private_directory(prefix="vela-lab-") as runtime:
-        env = {"PATH": "/usr/bin:/bin", "HOME": os.environ["HOME"], "LANG": "C.UTF-8",
-               "PYTHONPATH": str(ROOT / "benchmarks"), "XDG_RUNTIME_DIR": runtime,
+        env = {"XDG_RUNTIME_DIR": runtime,
                "VELA_BUILD": str(build), "VELA_SELFTEST_PRIVATE_BUS": "1",
                "VELA_SELFTEST_SLICE": "vela_selftest_" + uuid.uuid4().hex + ".slice",
                variable: str(directory / "evidence")}

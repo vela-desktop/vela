@@ -254,6 +254,11 @@ scripts/vela-bench-lab --audit benchmark-results/virtual-01
 scripts/vela-bench-lab --build build --resume benchmark-results/virtual-01
 ```
 
+The lab and graphical self-tests start each controller's private session
+bus with a disposable home and XDG directories. The controller inherits
+neither the operator's display nor the user manager's bus address. Scope
+management and cleanup still use the real user manager in the guest.
+
 Use `--target vela --phase slow-apps` for a focused run. One separate control
 session precedes the first selected workload of each desktop and repetition.
 The full two-desktop lab has 54 sessions, or 18 with `--fast`. These counts

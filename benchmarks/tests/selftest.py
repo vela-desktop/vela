@@ -17,12 +17,20 @@ import uuid
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from private_manager import DRIVER_VARIABLES
 from private_runtime import CleanupError, private_directory
 from vela_bench.archive import atomic_json
 
 ROOT = Path(__file__).resolve().parents[2]
 TESTS = ROOT / 'benchmarks/tests'
 PRIVATE_CASES = ('controls-', 'idle-', 'p2-', 'p3-', 'p4-', 'interactions-', 'resources-')
+CONTROLLER_VARIABLES = (
+    'VELA_BUILD', 'VELA_SELFTEST_PRIVATE_BUS', 'VELA_SELFTEST_SLICE', 'VELA_TEST_CORPUS',
+    'VELA_SELFTEST_EVIDENCE', 'VELA_P2_EVIDENCE', 'VELA_P3_EVIDENCE', 'VELA_P4_EVIDENCE',
+    'VELA_KACTIVITYMANAGERD', 'VELA_PLASMASHELL', 'VELA_KBUILDSYCOCA', 'VELA_P3_DBUS_RUN', 'VELA_P3_KWIN',
+    'VELA_GPU_EXPECT_VENDOR', 'VELA_VULKAN_VALIDATION', 'VELA_TEST_TIME_SCALE', 'VELA_FUNCTIONAL_PROFILE',
+    'USER', 'LOGNAME', 'LD_LIBRARY_PATH', *DRIVER_VARIABLES,
+)
 
 
 def cases(suite, build):
@@ -128,29 +136,44 @@ def stop_controller(process, owned_slice, control_env):
             stop_slice(owned_slice, control_env)
 
 
+def controller_environment(env):
+    """Keep the bus daemon and any activated services inside the disposable session."""
+    runtime = Path(env['XDG_RUNTIME_DIR'])
+    private = {key: env[key] for key in CONTROLLER_VARIABLES if key in env}
+    private.update(PATH='/usr/bin:/bin', LANG='C.UTF-8', PYTHONPATH=str(ROOT / 'benchmarks'),
+                   XDG_RUNTIME_DIR=str(runtime), DBUS_SYSTEM_BUS_ADDRESS='unix:path=' + str(runtime / 'no-system-bus'))
+    for key, name in (('HOME', 'home'), ('XDG_CONFIG_HOME', 'config'), ('XDG_CACHE_HOME', 'cache'),
+                      ('XDG_DATA_HOME', 'data'), ('XDG_STATE_HOME', 'state')):
+        directory = runtime / name
+        directory.mkdir(mode=0o700)
+        private[key] = str(directory)
+    return private
+
+
 def execute(command, path, env, timeout):
     with path.open('wb') as log:
         wrapped = ([sys.executable, str(TESTS / 'selftest_entry.py'), *command[1:]]
                    if command[0] == sys.executable else command)
+        runtime = f'/run/user/{os.getuid()}'
+        control_env = {'PATH': '/usr/bin:/bin', 'LANG': 'C.UTF-8', 'XDG_RUNTIME_DIR': runtime,
+                       'DBUS_SESSION_BUS_ADDRESS': 'unix:path=' + runtime + '/bus'}
+        launch_env = env
         if env.get('VELA_SELFTEST_PRIVATE_BUS') == '1':
+            private = controller_environment(env)
             wrapped = ['dbus-run-session', '--', *wrapped]
             if '--resources' in command:
                 # The private desktop and shell run with the invoker's
                 # permissions. In particular a file capability on KWin must
                 # not elevate the guest compositor above its own collector.
                 wrapped = ['setpriv', '--no-new-privs', *wrapped]
-        runtime = f'/run/user/{os.getuid()}'
-        control_env = dict(env, XDG_RUNTIME_DIR=runtime,
-                           DBUS_SESSION_BUS_ADDRESS='unix:path=' + runtime + '/bus')
-        launch_env = env
-        if env.get('VELA_SELFTEST_PRIVATE_BUS') == '1':
             # A scope also owns descendants that start a new process group.
             # The shared private slice owns this scope and independent native
             # instruments, so a timeout can release both without PID guessing.
             wrapped = ['systemd-run', '--user', '--scope', '--quiet', '--collect',
+                       '--expand-environment=no',
                        '--unit=vela-selftest-controller-' + uuid.uuid4().hex + '.scope',
-                       '--property=TimeoutStopSec=3', '--slice=' + env['VELA_SELFTEST_SLICE'], '/usr/bin/env',
-                       'XDG_RUNTIME_DIR=' + env['XDG_RUNTIME_DIR'], *wrapped]
+                       '--property=TimeoutStopSec=3', '--slice=' + env['VELA_SELFTEST_SLICE'],
+                       '/usr/bin/env', '-i', *(key + '=' + value for key, value in private.items()), *wrapped]
             launch_env = control_env
         process = subprocess.Popen(wrapped, cwd=ROOT, env=launch_env, stdin=subprocess.DEVNULL,
                                    stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
@@ -194,10 +217,10 @@ def main(argv=None):
     env = dict(os.environ, PYTHONPATH=str(ROOT / 'benchmarks'), VELA_BUILD=str(build),
                XDG_RUNTIME_DIR=f'/run/user/{os.getuid()}',
                DBUS_SESSION_BUS_ADDRESS=f'unix:path=/run/user/{os.getuid()}/bus')
-    # Evidence destinations are owned by each case, never inherited from a
-    # previous manual invocation. Each compositor provisions its own HOME/bus.
+    # Only the selected cases may set evidence destinations or request a
+    # private bus. Build and CPU cases have no disposable runtime directory.
     for key in ('VELA_P3_DEFER_AUDIT', 'VELA_P3_EVIDENCE', 'VELA_P2_EVIDENCE', 'VELA_P4_EVIDENCE',
-                'VELA_TEST_CORPUS', 'VELA_SELFTEST_EVIDENCE'):
+                'VELA_TEST_CORPUS', 'VELA_SELFTEST_EVIDENCE', 'VELA_SELFTEST_PRIVATE_BUS'):
         env.pop(key, None)
     summary = {'schema': 1, 'suite': args.suite, 'source_fingerprint': source_fingerprint(),
                'build': str(build), 'physical_acceptance': False, 'performance_comparison_available': False,

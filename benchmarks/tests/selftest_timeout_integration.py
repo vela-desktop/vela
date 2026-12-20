@@ -20,6 +20,12 @@ from selftest import execute
 
 
 def child(directory):
+    runtime = directory / 'runtime'
+    assert Path(os.environ['XDG_RUNTIME_DIR']) == runtime
+    for key in ('HOME', 'XDG_CONFIG_HOME', 'XDG_CACHE_HOME', 'XDG_DATA_HOME', 'XDG_STATE_HOME'):
+        assert Path(os.environ[key]).is_relative_to(runtime), key
+    assert not {'WAYLAND_DISPLAY', 'WAYLAND_SOCKET', 'DISPLAY', 'XAUTHORITY'}.intersection(os.environ)
+    assert os.environ['DBUS_SESSION_BUS_ADDRESS'] != f'unix:path=/run/user/{os.getuid()}/bus'
     # Deliberately omit Python cleanup and ignore TERM. The outer private slice
     # must own both this process tree (including setsid) and the separate unit.
     manager = PrivateManager()
@@ -40,7 +46,8 @@ def main():
         runtime = directory / 'runtime'
         runtime.mkdir(mode=0o700)
         owned_slice = 'vela_selftest_' + uuid.uuid4().hex + '.slice'
-        env = dict(os.environ, XDG_RUNTIME_DIR=str(runtime),
+        env = dict(os.environ, XDG_RUNTIME_DIR=str(runtime), WAYLAND_DISPLAY='inherited-display',
+                   DISPLAY=':99', XDG_CONFIG_HOME=str(directory / 'inherited-config'),
                    VELA_SELFTEST_PRIVATE_BUS='1', VELA_SELFTEST_SLICE=owned_slice)
         control = dict(env, XDG_RUNTIME_DIR=f'/run/user/{os.getuid()}',
                        DBUS_SESSION_BUS_ADDRESS=f'unix:path=/run/user/{os.getuid()}/bus')

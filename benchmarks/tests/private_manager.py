@@ -18,6 +18,11 @@ from vela_bench.host import HostOperationError
 
 OPERATIONS = ('probe', 'display', 'capture', 'calibration', 'measurement', 'producer', 'scene', 'observation')
 
+DRIVER_VARIABLES = (
+    'MESA_LOADER_DRIVER_OVERRIDE', 'LIBGL_DRIVERS_PATH', 'VK_DRIVER_FILES', 'VK_ADD_DRIVER_FILES',
+    'VK_ICD_FILENAMES', 'VK_LAYER_PATH', 'VK_ADD_LAYER_PATH', 'VK_INSTANCE_LAYERS', 'DRI_PRIME',
+)
+
 # Only the explicitly supplied private session may configure a graphical
 # instrument. Keep its library and driver paths, including a Venus override.
 CLIENT_VARIABLES = (
@@ -27,8 +32,7 @@ CLIENT_VARIABLES = (
     'WAYLAND_DISPLAY', 'DISPLAY', 'XAUTHORITY', 'DBUS_SESSION_BUS_ADDRESS', 'DBUS_SYSTEM_BUS_ADDRESS',
     'PIPEWIRE_REMOTE', 'QT_QPA_PLATFORM', 'QT_QPA_PLATFORM_PLUGIN_PATH', 'QT_PLUGIN_PATH',
     'QML_IMPORT_PATH', 'QML2_IMPORT_PATH', 'QT_FORCE_STDERR_LOGGING', 'QT_LOGGING_TO_CONSOLE',
-    'MESA_LOADER_DRIVER_OVERRIDE', 'LIBGL_DRIVERS_PATH', 'VK_DRIVER_FILES', 'VK_ADD_DRIVER_FILES',
-    'VK_ICD_FILENAMES', 'VK_LAYER_PATH', 'VK_ADD_LAYER_PATH', 'VK_INSTANCE_LAYERS', 'DRI_PRIME',
+    *DRIVER_VARIABLES,
 )
 
 
