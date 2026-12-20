@@ -3,6 +3,7 @@
 
 #include "processlaunch.h"
 #include "appmodel.h"
+#include "applicationpaths.h"
 #include "appusage.h"
 #include "desktopexec.h"
 #include "knownapps.h"
@@ -36,6 +37,11 @@
 #include <utility>
 
 namespace {
+
+bool anyDirectoryExists(const QStringList& paths)
+{
+    return std::any_of(paths.cbegin(), paths.cend(), [](const QString& path) { return QFileInfo(path).isDir(); });
+}
 
 // The escapes the Desktop Entry spec provides for string values.
 QString unescape(const QString& value)
@@ -211,19 +217,33 @@ AppModel::AppModel(QObject* parent)
     m_watchRetryTimer.setSingleShot(true);
     m_watchRetryTimer.setInterval(10000);
     connect(&m_watchRetryTimer, &QTimer::timeout, this, &AppModel::reload);
-    // Watch the .desktop files themselves too: changing Name= or Hidden=
-    // in place need not generate a directoryChanged event on Linux.
-    const auto changed = [this] { m_reloadTimer.start(); };
-    connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, changed);
-    connect(&m_watcher, &QFileSystemWatcher::fileChanged, this, changed);
+    connect(&m_watcher, &QFileSystemWatcher::directoryChanged, this, [this](const QString& path) {
+        // /var/lib and XDG_DATA_HOME can be busy on machines without Flatpak.
+        // Ignore unrelated writes until the next directory appears or the
+        // watched ancestor itself goes away.
+        const auto children = m_missingChildren.constFind(path);
+        if (children != m_missingChildren.cend() && m_watcher.directories().contains(path)
+            && !anyDirectoryExists(*children)) {
+            return;
+        }
+        if (path.endsWith(QLatin1String("/exports/share/icons/hicolor"))) {
+            m_iconThemeChanged = true;
+        }
+        m_reloadTimer.start();
+    });
+    // Changing Name= or Hidden= in place need not generate directoryChanged.
+    connect(&m_watcher, &QFileSystemWatcher::fileChanged, this, [this] { m_reloadTimer.start(); });
 }
 
-void AppModel::updateWatchPaths(const QStringList& directories, const QSet<QString>& desktopFiles)
+void AppModel::updateWatchPaths(
+    const QStringList& directories, const QSet<QString>& desktopFiles, const QStringList& iconThemes)
 {
     QSet<QString> wanted;
+    m_missingChildren.clear();
     QHash<QString, QString> symlinkTargets;
     QSet<QString> reattachRoots;
-    for (const QString& directory : directories) {
+    const QStringList roots = directories + iconThemes;
+    for (const QString& directory : roots) {
         const QString root = QDir::cleanPath(directory);
         const QFileInfo rootInfo(root);
         if (rootInfo.isSymLink()) {
@@ -239,6 +259,7 @@ void AppModel::updateWatchPaths(const QStringList& directories, const QSet<QStri
             }
         }
         QString existing = root;
+        QString child;
         // Some XDG application directories don't exist until the first app
         // is installed (notably per-user apps and Flatpak exports). Watching
         // the closest existing ancestor detects their creation.
@@ -247,13 +268,19 @@ void AppModel::updateWatchPaths(const QStringList& directories, const QSet<QStri
             if (parent == existing) {
                 break;
             }
+            child = existing;
             existing = parent;
         }
         if (!QFileInfo(existing).isDir()) {
             continue;
         }
-        wanted.insert(existing);
         if (existing != root) {
+            m_missingChildren[existing].append(child);
+            continue;
+        }
+        wanted.insert(root);
+        if (iconThemes.contains(root)) {
+            // Watch the theme directory itself, never the entire icon tree.
             continue;
         }
         // QFileSystemWatcher isn't recursive. Watch every subdirectory so
@@ -265,6 +292,11 @@ void AppModel::updateWatchPaths(const QStringList& directories, const QSet<QStri
         }
     }
     m_symlinkTargets = std::move(symlinkTargets);
+    // A directory that also holds launchers or a symlink must always notify.
+    m_missingChildren.removeIf([&wanted](auto it) { return wanted.contains(it.key()); });
+    for (auto it = m_missingChildren.cbegin(); it != m_missingChildren.cend(); ++it) {
+        wanted.insert(it.key());
+    }
 
     // Directory watches cover creations, removals and atomic replacements;
     // per-file watches cover edits that don't change directory metadata.
@@ -304,6 +336,11 @@ void AppModel::updateWatchPaths(const QStringList& directories, const QSet<QStri
     // addPaths() reports rejected paths rather than throwing. A retry reload
     // also discovers installs that occurred while a required watch was absent.
     const QStringList failed = add.isEmpty() ? QStringList() : m_watcher.addPaths(add);
+    // An installer can advance one more step between the ancestor check
+    // and addPaths(). Follow it even if the watch missed the creation.
+    if (!add.isEmpty() && std::any_of(m_missingChildren.cbegin(), m_missingChildren.cend(), anyDirectoryExists)) {
+        m_reloadTimer.start();
+    }
     QSet<QString> failedPaths;
     for (const QString& path : failed) {
         failedPaths.insert(path);
@@ -345,12 +382,34 @@ void AppModel::reload()
     QList<Entry> entries;
     QSet<QString> seen;
     QSet<QString> desktopFiles;
-    const QStringList dirs = QStandardPaths::standardLocations(QStandardPaths::ApplicationsLocation);
-    for (const QString& dir : dirs) {
+    QStringList dirs;
+    QStringList iconThemes;
+    QStringList missingExports;
+    for (const QString& data : vela::applicationDataLocations()) {
+        const QString dir = QDir(data).filePath(QStringLiteral("applications"));
+        dirs.append(dir);
+        if (data.endsWith(QLatin1String("/exports/share"))) {
+            iconThemes.append(data + QStringLiteral("/icons/hicolor"));
+            if (!QFileInfo(dir).isDir()) {
+                missingExports.append(dir);
+                continue;
+            }
+            // An installer may still be filling this new directory. Attach
+            // before listing it. updateWatchPaths retries a failed watch.
+            if (!m_watcher.directories().contains(dir)) {
+                m_watcher.addPath(dir);
+            }
+        }
         QDirIterator it(dir, { QStringLiteral("*.desktop") }, QDir::Files, QDirIterator::Subdirectories);
         while (it.hasNext()) {
             const QString path = it.next();
-            desktopFiles.insert(path);
+            // The directory watch follows replacements of an exported link.
+            // Watch its actual deployment for edits, so a link swap changes
+            // the watched path even while the old deployment still exists.
+            const QString target = it.fileInfo().isSymLink() ? it.fileInfo().canonicalFilePath() : path;
+            if (!target.isEmpty()) {
+                desktopFiles.insert(target);
+            }
             // The id includes the subdirectories joined by '-' (Desktop Entry
             // spec).
             QString id = QDir(dir).relativeFilePath(path);
@@ -367,7 +426,22 @@ void AppModel::reload()
         }
     }
 
-    updateWatchPaths(dirs, desktopFiles);
+    updateWatchPaths(dirs, desktopFiles, iconThemes);
+    if (anyDirectoryExists(missingExports)) {
+        m_reloadTimer.start(); // Created during the scan, before the watch.
+    }
+    QStringList iconPaths;
+    for (const QString& theme : std::as_const(iconThemes)) {
+        const QFileInfo info(theme);
+        if (info.isDir()) {
+            iconPaths.append(info.absolutePath());
+        }
+    }
+    if (m_iconThemeChanged || iconPaths != m_applicationIconPaths) {
+        m_iconThemeChanged = false;
+        m_applicationIconPaths = std::move(iconPaths);
+        emit applicationIconPathsChanged(m_applicationIconPaths);
+    }
 
     QCollator collator;
     collator.setCaseSensitivity(Qt::CaseInsensitive);

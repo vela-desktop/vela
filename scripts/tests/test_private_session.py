@@ -21,7 +21,8 @@ COMPOSITOR = '''#!/usr/bin/env python3
 import json, os, pathlib, signal, subprocess, sys, time
 path = pathlib.Path(os.environ["VELA_TEST_OUTPUT"])
 keys = ("HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME",
-        "XDG_STATE_HOME", "XDG_RUNTIME_DIR", "DBUS_SESSION_BUS_ADDRESS",
+        "XDG_STATE_HOME", "XDG_RUNTIME_DIR", "XDG_DATA_DIRS", "DBUS_SESSION_BUS_ADDRESS",
+        "FLATPAK_USER_DIR", "FLATPAK_SYSTEM_DIR",
         "WAYLAND_DISPLAY", "DISPLAY", "QT_WAYLAND_RECONNECT",
         "WLR_BACKENDS", "WLR_LIBINPUT_NO_DEVICES", "VELA_DEBUG_INPUT")
 if os.environ.get("VELA_TEST_IGNORE_TERM") == "1":
@@ -82,6 +83,8 @@ class PrivateSessionTests(unittest.TestCase):
                         HOME=str(self.host), TMPDIR=str(self.tmp),
                         XDG_CONFIG_HOME=str(self.host / ".config"),
                         XDG_DATA_HOME=str(self.host / ".local" / "share"),
+                        XDG_DATA_DIRS="/host/flatpak/exports/share/:/usr/share:/extra/exports/share",
+                        FLATPAK_USER_DIR="/host/flatpak", FLATPAK_SYSTEM_DIR="/extra",
                         XDG_CACHE_HOME=str(self.host / ".cache"),
                         XDG_STATE_HOME=str(self.host / ".local" / "state"),
                         XDG_RUNTIME_DIR=str(self.host / "runtime"),
@@ -118,6 +121,9 @@ class PrivateSessionTests(unittest.TestCase):
         self.assertEqual(len(set(roots)), 5)
         self.assertEqual(len({p.parent for p in roots}), 1)
         self.assertNotEqual(roots[0], self.host)
+        self.assertEqual(values["XDG_DATA_DIRS"], "/usr/share")
+        self.assertIsNone(values["FLATPAK_USER_DIR"])
+        self.assertEqual(Path(values["FLATPAK_SYSTEM_DIR"]), roots[0].parent / "flatpak")
         self.assertEqual(values["XDG_RUNTIME_DIR"], str(self.host / "runtime"))
         self.assertEqual(values["DBUS_SESSION_BUS_ADDRESS"], "unix:path=/host/bus")
         self.assertEqual(result["imported"], {"vela": None, "Vela": None})

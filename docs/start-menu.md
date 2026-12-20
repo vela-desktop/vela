@@ -432,6 +432,28 @@ three times since. The known ids are kept in their own file,
 turning off usage doesn't reset them and the first start after an update
 doesn't mark every app as new.
 
+### 5.7 Flatpak exports
+
+On `main` (0.3.0), installing Flatpak during a session works even though
+the running shell keeps the `XDG_DATA_DIRS` it inherited at login. Start
+checks the XDG data directories first, in their original order. A hidden
+entry there still masks a lower-priority launcher with the same desktop id.
+It then adds any missing `exports/share` directories from the user and
+system installations, in that order. The defaults are
+`$XDG_DATA_HOME/flatpak` (normally `~/.local/share/flatpak`) and
+`/var/lib/flatpak`. The installation overrides are `FLATPAK_USER_DIR` and
+`FLATPAK_SYSTEM_DIR`. With a private data path that omits `/usr/share`,
+the system installation needs an explicit path. Other installations
+already in `XDG_DATA_DIRS` keep their place.
+
+The catalogue watches the nearest existing parent until the export appears,
+then follows launcher links and the exported `hicolor` theme. Qt retries
+icon lookups when the theme directory appears. This avoids polling, running
+`flatpak` during scans or changing the environment of launched apps.
+`shell-appmodel-watch` tests installation, search, launch, replacement and
+removal on a private filesystem. `shell-appearance-effects` checks the
+rendered icon when it arrives after the launcher.
+
 ## 6. Reordering pins
 
 A pinned tile dragged within the pinned grid moves there: the other tiles

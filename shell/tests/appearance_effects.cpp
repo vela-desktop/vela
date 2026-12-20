@@ -8,6 +8,8 @@
 // the wallpaper's or the chosen one, and the tonal palette that follows it.
 
 #include "appearance.h"
+#include "appmodel.h"
+#include "iconprovider.h"
 #include "mica.h"
 #include "scheme.h"
 #include "wallpapercolor.h"
@@ -83,6 +85,74 @@ private slots:
         QFile::remove(velaConf());
         QFile::remove(wallpaperColorCachePath());
         setShell(QString(), QString());
+    }
+
+    void lateFlatpakIcons_data()
+    {
+        QTest::addColumn<bool>("hasTheme");
+        QTest::newRow("missing theme") << false;
+        QTest::newRow("empty theme") << true;
+    }
+
+    void lateFlatpakIcons()
+    {
+        QFETCH(bool, hasTheme);
+        const QStringList previous = QIcon::themeSearchPaths();
+        const QString theme = QIcon::themeName();
+        const auto restore = qScopeGuard([&] {
+            QIcon::setThemeSearchPaths(previous);
+            QIcon::setThemeName(theme);
+        });
+        const QString base = qEnvironmentVariable("XDG_DATA_DIRS") + QStringLiteral("/icons");
+        QVERIFY(QDir().mkpath(base + QStringLiteral("/hicolor")));
+        QFile index(base + QStringLiteral("/hicolor/index.theme"));
+        QVERIFY(index.open(QIODevice::WriteOnly));
+        index.write("[Icon Theme]\nName=Hicolor\nDirectories=16x16/apps\n"
+                    "[16x16/apps]\nSize=16\nType=Fixed\nContext=Applications\n");
+        index.close();
+        QIcon::setThemeSearchPaths({ base });
+        Appearance style;
+        QIcon::setThemeName(QStringLiteral("hicolor"));
+        AppModel apps;
+        connect(&apps, &AppModel::applicationIconPathsChanged, &style, &Appearance::setApplicationIconPaths);
+        const QString name = QStringLiteral("org.example.Player");
+        const QString data = qEnvironmentVariable("XDG_DATA_HOME") + QStringLiteral("/flatpak/exports/share");
+        const QString icons = data + QStringLiteral("/icons");
+        if (hasTheme) {
+            QVERIFY(QDir().mkpath(icons + QStringLiteral("/hicolor")));
+        }
+        apps.reload();
+        QVERIFY(!QIcon::hasThemeIcon(name));
+        QVERIFY(QDir().mkpath(data + QStringLiteral("/applications")));
+        QFile launcher(data + QStringLiteral("/applications/org.example.Player.desktop"));
+        QVERIFY(launcher.open(QIODevice::WriteOnly));
+        launcher.write("[Desktop Entry]\nType=Application\nName=Player\nIcon=org.example.Player\nExec=true\n");
+        launcher.close();
+        QTRY_COMPARE(apps.count(), 1);
+        QCOMPARE(apps.index(0).data(AppModel::IconRole).toString(), name);
+        QVERIFY(!QIcon::hasThemeIcon(name));
+
+        // Even when the export arrives after the launcher, QML must retry
+        // its cached miss and find the PNG through the existing hicolor index.
+        const int revision = style.iconRevision();
+        const QString folder = icons + QStringLiteral("/hicolor/16x16/apps");
+        QVERIFY(QDir().mkpath(folder));
+        QImage image(16, 16, QImage::Format_ARGB32);
+        image.fill(Qt::green);
+        const QString file = data + QStringLiteral("/icon.png");
+        QVERIFY(image.save(file));
+        QVERIFY(QFile::link(file, folder + u'/' + name + QStringLiteral(".png")));
+        QTRY_VERIFY(style.iconRevision() > revision);
+        const QStringList paths = QIcon::themeSearchPaths();
+        QCOMPARE(paths.count(icons), 1);
+        QCOMPARE(paths.constFirst(), base);
+        IconProvider provider;
+        const QImage drawn = provider.requestPixmap(name, nullptr, QSize(16, 16)).toImage();
+        QVERIFY(!drawn.isNull());
+        QCOMPARE(drawn.pixelColor(8, 8), QColor(Qt::green));
+        QVERIFY(QDir(data).removeRecursively());
+        QTRY_VERIFY(!QIcon::themeSearchPaths().contains(icons));
+        QVERIFY(!QIcon::hasThemeIcon(name));
     }
 
     // 1. A theme's accent wins over everything: the wallpaper asked for by
@@ -624,6 +694,9 @@ private slots:
 int main(int argc, char** argv)
 {
     QTemporaryDir home;
+    if (!home.isValid()) {
+        return 1;
+    }
     qputenv("XDG_CONFIG_HOME", home.filePath(QStringLiteral("config")).toUtf8());
     qputenv("XDG_CACHE_HOME", home.filePath(QStringLiteral("cache")).toUtf8());
     // Themes are looked up in the system's directories too: none of the

@@ -93,6 +93,7 @@ public:
     // without a query.
     int tierAt(int row) const { return m_visibleTiers.value(row); }
     int catalogRevision() const { return m_catalogRevision; }
+    QStringList applicationIconPaths() const { return m_applicationIconPaths; }
 
     Q_INVOKABLE void reload();
     // Load the catalogue on first demand when a caller defers startup scanning.
@@ -162,6 +163,7 @@ signals:
     void queryChanged();
     void countChanged();
     void catalogRevisionChanged();
+    void applicationIconPathsChanged(const QStringList& paths);
     void lettersChanged();
     void letterChanged();
 
@@ -188,7 +190,8 @@ private:
     // Keep file and directory watches in sync after installs, removals and
     // atomic replacements. Missing XDG directories are watched via their
     // nearest existing parent until the directory is created.
-    void updateWatchPaths(const QStringList& directories, const QSet<QString>& desktopFiles);
+    void updateWatchPaths(
+        const QStringList& directories, const QSet<QString>& desktopFiles, const QStringList& iconThemes);
     // Starts the app with the given files (possibly none), as Exec says
     // (desktopexec.h): the program with its arguments, without going through
     // the shell.
@@ -211,6 +214,10 @@ private:
     // Retry failed watch registrations at most once per 10 seconds.
     QTimer m_watchRetryTimer;
     QSet<QString> m_failedWatchPaths;
+    // Ancestors watched only for the next component of a missing path.
+    QHash<QString, QStringList> m_missingChildren;
+    QStringList m_applicationIconPaths;
+    bool m_iconThemeChanged = false;
     // Canonical destinations of symlinked XDG roots; detect target swaps
     // even when their lexical paths stay the same.
     QHash<QString, QString> m_symlinkTargets;

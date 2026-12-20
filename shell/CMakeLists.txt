@@ -602,7 +602,7 @@ if(VELA_BUILD_TOOLS)
     qt_add_executable(vela-appearance-effects-test tests/appearance_effects.cpp)
     target_include_directories(vela-appearance-effects-test PRIVATE src)
     target_compile_options(vela-appearance-effects-test PRIVATE -Wall -Wextra)
-    target_link_libraries(vela-appearance-effects-test PRIVATE vela-controls Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Test)
+    target_link_libraries(vela-appearance-effects-test PRIVATE vela-controls vela-apps Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Test)
     vela_add_qt_test(NAME shell-appearance-effects COMMAND vela-appearance-effects-test)
 endif()
 

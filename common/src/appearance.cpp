@@ -89,6 +89,26 @@ Appearance::Appearance(QObject* parent, Mode mode)
     reload();
 }
 
+void Appearance::setApplicationIconPaths(const QStringList& paths)
+{
+    QStringList search = QIcon::themeSearchPaths();
+    for (const QString& path : std::as_const(m_addedIconPaths)) {
+        search.removeAll(path);
+    }
+    m_addedIconPaths.clear();
+    for (const QString& path : paths) {
+        if (!search.contains(path)) {
+            search.append(path);
+            m_addedIconPaths.append(path);
+        }
+    }
+    // Even a path inherited at login can have been missing when Qt first
+    // indexed hicolor. Rebuild that index and let QML retry cached misses.
+    QIcon::setThemeSearchPaths(search);
+    ++m_iconRevision;
+    emit iconRevisionChanged();
+}
+
 void Appearance::watch()
 {
     // Whoever writes the files replaces them: the directories are watched too.

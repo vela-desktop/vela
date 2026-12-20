@@ -10,6 +10,10 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- Start now finds Flatpak apps and their icons even if you install Flatpak
+  during the current session. You can search for and launch them immediately
+  without signing out (#408).
+
 - When a move requires copying, Files leaves newly added files behind
   if the copy did not include them. If copying or syncing an item fails,
   Files keeps that item's source. Files checks that an item approved

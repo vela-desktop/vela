@@ -229,6 +229,7 @@ int main(int argc, char* argv[])
     // Theme, Button, TextBox and Style (the apps' mode, accent, Mica, icons):
     // Vela.Controls.
     Appearance* style = vela::controls::install(engine, Appearance::Mode::Apps);
+    QObject::connect(&apps, &AppModel::applicationIconPathsChanged, style, &Appearance::setApplicationIconPaths);
     style->watch();
     // The distribution's logo may be in the icon theme only: look again now
     // that it is set, and when it changes with the mode.

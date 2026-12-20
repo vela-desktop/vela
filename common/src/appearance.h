@@ -79,6 +79,8 @@ public:
     bool animationEffects() const { return m_animationEffects; }
     qreal animationDuration() const { return m_animationDuration; }
     int iconRevision() const { return m_iconRevision; }
+    // Called when an application's exported icon theme appears or goes away.
+    void setApplicationIconPaths(const QStringList& paths);
     QString iconMode() const { return m_iconMode; }
     QStringList hiddenMenuEntries() const { return m_hiddenMenuEntries; }
     QVariantMap theme() const { return m_theme; }
@@ -131,6 +133,7 @@ private:
     qreal m_animationDuration = 1.0;
     QString m_iconMode = QStringLiteral("d/");
     QString m_iconTheme;
+    QStringList m_addedIconPaths;
     int m_iconRevision = 0;
     QString m_systemFont; // kdeglobals' [General] font, as last applied ("": none)
     QString m_textFamily; // the family the open windows' texts are in

@@ -238,6 +238,13 @@ def main(argv):
             path = root / leaf
             path.mkdir(mode=0o700)
             env[key] = str(path)
+        # Keep both the inherited and the fallback Flatpak catalogues private.
+        env.pop("FLATPAK_USER_DIR", None)
+        env["FLATPAK_SYSTEM_DIR"] = str(root / "flatpak")
+        if env.get("XDG_DATA_DIRS"):
+            data = [path for path in env["XDG_DATA_DIRS"].split(os.pathsep)
+                    if path and not os.path.normpath(path).endswith("/exports/share")]
+            env["XDG_DATA_DIRS"] = os.pathsep.join(data) or str(root / "system-data")
         if os.environ.get("VELA_TEST_COPY_CONFIG") == "1":
             _copy_config(Path(real_config), Path(env["XDG_CONFIG_HOME"]))
 
