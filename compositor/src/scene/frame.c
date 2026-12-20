@@ -170,6 +170,7 @@ static void surface_region_to_pixels(const struct vela_element *e, const pixman_
 struct clip {
     struct wlr_box rect;
     float radius;
+    int right; // right edge before snapping, shared with the title bar
 };
 
 static void apply_clip(struct vela_element *e, const struct clip *clip)
@@ -244,6 +245,56 @@ static void snap_to_buffer(struct wlr_box *box, const struct wlr_fbox *src, enum
         box->width = (int)buffer_width;
         box->height = (int)buffer_height;
     }
+}
+
+// A floating window is one shape, including its title bar. Rounding the two
+// edges independently can cut a row or column off a 1:1 image as it moves.
+// Snap the shared clip and shadow to the same image as the live window or
+// its snapshot. Only the main surface can determine the frame's extent.
+static struct clip window_clip(struct vela_tree *tree, double lx, double ly, const struct vela_build_params *p)
+{
+    const struct vela_shape *shape = &tree->shape;
+    struct wlr_box rect = to_pixels(lx + shape->x, ly + shape->y, shape->width, shape->height, p);
+    int right = rect.x + rect.width;
+    struct vela_node *child;
+    wl_list_for_each(child, &tree->children, link)
+    {
+        if (!child->enabled) {
+            continue;
+        }
+        double width, height;
+        struct wlr_fbox src;
+        enum wl_output_transform transform;
+        if (child->type == VELA_NODE_SURFACE) {
+            struct wlr_surface *root = ((struct vela_surface_node *)child)->surface;
+            if (!root->mapped) {
+                continue;
+            }
+            double density = vela_surface_density(root);
+            width = root->current.width / density;
+            height = root->current.height / density;
+            wlr_surface_get_buffer_source_box(root, &src);
+            transform = wlr_output_transform_invert(root->current.transform);
+        } else if (child->type == VELA_NODE_BUFFER && ((struct vela_buffer_node *)child)->surface_root) {
+            const struct vela_buffer_node *image = (struct vela_buffer_node *)child;
+            width = image->width;
+            height = image->height;
+            src = image->src;
+            transform = image->transform;
+        } else {
+            continue;
+        }
+        struct wlr_box box = to_pixels(lx + child->x, ly + child->y, width, height, p);
+        // Leave explicit margins alone. Only the top may differ (title bar).
+        if (box.x == rect.x && box.width == rect.width && box.y >= rect.y
+            && box.y + box.height == rect.y + rect.height) {
+            snap_to_buffer(&box, &src, transform, width, height, p->scale);
+            rect.width = box.width;
+            rect.height = box.y - rect.y + box.height;
+            break;
+        }
+    }
+    return (struct clip) { rect, (float)(shape->radius * p->scale), right };
 }
 
 static void add_surface(struct wlr_surface *surface, int sx, int sy, void *data)
@@ -340,13 +391,11 @@ static void visit(struct vela_scene *scene, struct vela_node *node, double lx, d
         }
         const struct vela_shape *shape = &tree->shape;
         if (shape->enabled && shape->width > 0.0 && shape->height > 0.0) {
-            struct wlr_box rect = to_pixels(lx + shape->x, ly + shape->y, shape->width, shape->height, p);
-            float radius = (float)(shape->radius * p->scale);
+            clip = window_clip(tree, lx, ly, p);
             // The shadow has no place in captures of a window.
             if (shape->shadow && !captured) {
-                add_shadows(tree, &rect, radius, opacity, shape->active, p, out);
+                add_shadows(tree, &clip.rect, clip.radius, opacity, shape->active, p, out);
             }
-            clip = (struct clip) { rect, radius };
         }
         struct vela_node *child;
         wl_list_for_each (child, &tree->children, link) {
@@ -366,6 +415,10 @@ static void visit(struct vela_scene *scene, struct vela_node *node, double lx, d
     case VELA_NODE_RECT: {
         struct vela_rect_node *rect = (struct vela_rect_node *)node;
         struct wlr_box box = to_pixels(lx, ly, rect->width, rect->height, p);
+        // The bar background and rightmost button end at the frame edge.
+        if (clip.radius > 0.0f && box.x + box.width == clip.right) {
+            box.width = clip.rect.x + clip.rect.width - box.x;
+        }
         if (!on_screen(&box, p) || rect->color.a <= 0.0f) {
             break;
         }

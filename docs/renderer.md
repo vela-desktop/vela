@@ -879,7 +879,11 @@ radius, shadow); the elements of its children inherit the clip (popups don't:
 (`vela_view_update_shape`): radius 8, none when maximized, fullscreen or snapped,
 nor for apps with their own shadow margins (GTK). Corners don't count as opaque;
 with corners there is no direct scanout. Animation snapshots carry the shape
-with them. The sharpness test stays bit for bit outside the corner squares.
+with them. At fractional scales, a floating window's clip, shadow and
+title bar follow the snapped extent of its main 1:1 image. This keeps
+the last row and column intact at every position while adjacent tiles
+still round their shared edge together. The sharpness test checks the
+client's full buffer outside the corner squares.
 
 ### 8.2 Shadows
 
