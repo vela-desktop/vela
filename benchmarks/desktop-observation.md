@@ -127,7 +127,9 @@ what happened between samples.
 consecutive samples showing identical window geometry or a repeated panel
 state under the tolerance above. A zero means there were no such adjacent
 samples. It cannot prove uninterrupted motion. Neither this field nor the
-capture gap counts missed refreshes.
+capture gap counts missed refreshes. When panel sampling is insufficient,
+the archived `metric_gaps` entry for the pause also covers the missing
+repeat count. Reports and archive comparisons list both statistics.
 
 ## Reading the load pairs
 
@@ -138,6 +140,11 @@ range is 75–225 ms. The separate CPU and GPU contention cases must show
 continued progress across the observation window. The GPU case requires
 timestamp-based calibration. Device and account identities are checked
 across the load records. Contention does not establish global saturation.
+
+The B3 launcher checks the opening and return to baseline on the whole
+output grid and requires the scene to have focus after Escape. Only the
+dedicated B2 panel sequence also verifies the loss of focus on opening.
+A visually similar change elsewhere on the output can affect B3 timings.
 
 For each load and action, `paired_effects` stores the control and loaded
 response and stable-state intervals. For control [10, 130] ms and loaded

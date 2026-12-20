@@ -159,6 +159,26 @@ def case_gaps(data):
     return gaps
 
 
+def reported_gaps(gaps):
+    """P3 v4/v5 record one shared gap for both panel motion statistics.
+
+    Show both affected metrics without changing archived summary hashes.
+    """
+    repeat = "unchanged_adjacent_observations"
+
+    def key(row):
+        return row["target"], row["scenario"], row["repetition"]
+
+    known = {key(r) for r in gaps if r["metric"] == repeat}
+    rows = []
+    for row in gaps:
+        rows.append(row)
+        if (row["metric"] == "longest_observed_unchanged_interval_upper_ms"
+                and row["scenario"] in ("panel-open", "panel-close") and key(row) not in known):
+            rows.append(dict(row, metric=repeat, unit="count"))
+    return rows
+
+
 def _packages_observed(data):
     environment = data["plan"]["context"].get("environment") or {}
     return data.get("runtime_packages_observed", True) is True and runtime_packages_observed(environment)
@@ -200,6 +220,7 @@ def compare_results(left, right, *, target=None):
     targets = {}
     sides = {"left": left, "right": right}
     missing = {side: case_gaps(data) for side, data in sides.items()}
+    unavailable = {side: reported_gaps(data.get("metric_gaps", [])) for side, data in sides.items()}
     for name in sorted([target] if target else shared):
         blocked = list(diagnostics)
         if any(not _target_identity(targets_[name]) for targets_ in identity):
@@ -211,8 +232,7 @@ def compare_results(left, right, *, target=None):
             rows, omitted = contrasts(left["series"], right["series"], name, name, left["planned_repetitions"])
             if not rows:
                 blocked.append("No matched metrics with all required repetitions")
-        gaps = {side: [r for r in data.get("metric_gaps", []) if r["target"] == name]
-                for side, data in sides.items()}
+        gaps = {side: [r for r in values if r["target"] == name] for side, values in unavailable.items()}
         cases = {side: [r for r in values if r["target"] == name] for side, values in missing.items()}
         targets[name] = {"compatible": not blocked, "reasons": blocked, "metric_gaps": gaps, "case_gaps": cases,
                          "left": identity[0][name], "right": identity[1][name], "metrics": rows, "omitted": omitted}
@@ -229,7 +249,7 @@ def compare_results(left, right, *, target=None):
                                               and r["target"] not in targets],
                        "other_optional_gaps": [r for r in missing[side] if r["scope"] == "optional"
                                                and r["target"] not in targets],
-                       "other_metric_gaps": [r for r in data.get("metric_gaps", []) if r["target"] not in targets],
+                       "other_metric_gaps": [r for r in unavailable[side] if r["target"] not in targets],
                        "runtime_packages_observed": _packages_observed(data)}
                 for side, data in sides.items()}
     return {"left": left["run_id"], "right": right["run_id"], "targets": targets, "coverage": coverage,

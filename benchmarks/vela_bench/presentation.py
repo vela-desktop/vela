@@ -11,7 +11,7 @@ from urllib.parse import quote
 from . import BenchError
 from .archive import atomic_text
 from .model import MEASUREMENTS
-from .report import case_gaps
+from .report import case_gaps, reported_gaps
 from .suite import APPLICATION_MISMATCH, actions, application_identities, consistent_application
 
 
@@ -138,6 +138,7 @@ def _statistics_table(rows):
 def _metric_gaps(gaps):
     if not gaps:
         return ""
+    gaps = reported_gaps(gaps)
     return _details(f"{len(gaps)} unavailable statistics",
                     _table(("Target", "Phase", "Track", "Scenario", "Repetition", "Metric", "Status",
                             "Samples", "Control n", "Reason"),

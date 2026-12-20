@@ -1110,16 +1110,24 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere}img{max-width:100%}
                           f"Identified movement: {metric['distance_pixels']:.1f} physical pixels" if action["kind"]=="drag" else "Final state verified")
                 if metric.get('first_observed_stable_state_upper_ms') is not None:
                     detail+=f"; sampled stable state {metric.get('first_observed_stable_state_lower_ms') or 0:.1f}–{metric['first_observed_stable_state_upper_ms']:.1f} ms"
-                if action['kind'] in ('drag','resize'):
-                    detail+=f"; {metric['distance_pixels']:.1f} physical pixels"
-                    if 'longest_observed_unchanged_interval_upper_ms' in metric:
-                        detail+=f"; longest sampled pause bound {metric['longest_observed_unchanged_interval_upper_ms']:.1f} ms"
+                if action["kind"] == "resize" or (action["kind"] == "drag" and metric.get("first_observed_response_upper_ms") is not None):
+                    detail += f" · {metric['distance_pixels']:.1f} physical pixels"
+                if "longest_observed_unchanged_interval_upper_ms" in metric:
+                    pause = metric["longest_observed_unchanged_interval_upper_ms"]
+                    if pause is None:
+                        detail += " · Too few intermediate samples to estimate repeats or pause bounds"
+                    else:
+                        detail += f" · Longest observed pause upper bound {pause:.1f} ms"
+                        if "unchanged_adjacent_observations" in metric:
+                            detail += f" · Unchanged adjacent observations {metric['unchanged_adjacent_observations']}"
+                if "maximum_capture_gap_ms" in metric:
+                    detail += f" · Maximum capture gap {metric['maximum_capture_gap_ms']:.1f} ms"
                 links = " · ".join("<a href='"+escape(block["id"]+'/'+image['image_file'])+"'>"+label+"</a>"
                                     for image,label in ((action['captures'][0],'before'),(action['captures'][-1],'after')))
                 document += "<tr>" + "".join("<td>"+escape(value)+"</td>" for value in (block["id"],action["id"],detail))+"<td>"+links+"</td></tr>"
         document += "</table><h2>Observed load effects</h2><pre>"+escape(json.dumps({b['id']:b['result'].get('paired_effects',{}) for b in data['observations'] if b['phase']=='slow-apps'},indent=2))+"</pre>"
         document += "<p>Stable-state bounds describe sampled fingerprints, not usability or animation completion. Loaded/control deltas include capture delay and are not frame-level degradation scores.</p>"
-        document += "<p>launcher-0 is warm-up. Captures are evidence of coarse state changes, not frame cadence.</p>"
+        document += "<p>The launcher-0 and close-0 pair is warm-up. Captures are evidence of coarse state changes, not frame cadence.</p>"
     if measured:
         document += "<h2>Independent block statistics</h2><p>Each row is a scenario/target. Values are the median and range of independent block statistics, in the displayed units; actions/frames are not pooled as repetitions. No p99 or significance claim.</p>"
         document += "<table><tr><th>Phase</th><th>Target</th><th>Scenario</th><th>Blocks</th><th>Statistic</th><th>Median</th><th>Range</th></tr>"
@@ -1153,7 +1161,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere}img{max-width:100%}
         calibration = block.get("audit", {}).get("calibration", {})
         if calibration:
             document += f"<h2>{escape(block['id'])}: instrument controls</h2>"
-            document += "<table><tr><th>Condition</th><th>Actions</th><th>Input → reported presentation p50 (ms)</th><th>Reserved UID CPU (ms)</th></tr>"
+            document += "<table><tr><th>Condition</th><th>Actions</th><th>Input → reported presentation p50 upper bound (ms)</th><th>Reserved UID CPU (ms)</th></tr>"
             for name, sample in calibration.items():
                 accounting, metrics = sample["session_accounting"], sample["metrics"]
                 cpu = (accounting["cpu_usage_end_usec"] - accounting["cpu_usage_begin_usec"]) / 1000

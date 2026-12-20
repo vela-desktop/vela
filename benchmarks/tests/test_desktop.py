@@ -48,6 +48,26 @@ def actions(kind='launcher-open', *, width=1280, height=720):
 
 
 class DesktopObservation(unittest.TestCase):
+    def test_observe_report_distinguishes_unavailable_panel_motion_from_zero(self):
+        from vela_bench.campaign import render_export
+        actions = []
+        for name, count in (("panel-open", None), ("panel-close", 0)):
+            metrics = {"maximum_capture_gap_ms": 133, "unchanged_adjacent_observations": count,
+                       "longest_observed_unchanged_interval_upper_ms": count,
+                       "first_observed_response_lower_ms": 1, "first_observed_response_upper_ms": 81}
+            actions.append(dict(id=name, kind="launcher-open" if count is None else "launcher-close",
+                                metrics=metrics, captures=[{"image_file": "sample.png"}]))
+        data = dict(execution_mode="observe", run_id="a"*32, stage="done", selection_complete=True,
+                    qualification={"status": "not-requested"}, plan={}, blocks=[], families={},
+                    observations=[dict(id="motion-vela-r1", phase="motion", result={"actions": actions})])
+        with patch("vela_bench.campaign.atomic_text") as write:
+            render_export(Path("/unused"), data)
+        html = write.call_args.args[1]
+        self.assertIn("Too few intermediate samples", html)
+        self.assertEqual(html.count("Unchanged adjacent observations 0"), 1)
+        self.assertEqual(html.count("Longest observed pause upper bound 0.0 ms"), 1)
+        self.assertEqual(html.count("Maximum capture gap 133.0 ms"), 2)
+
     def test_response_is_only_a_capture_upper_bound_and_static_or_unsettled_ui_is_refused(self):
         rows=frames()
         events=actions()

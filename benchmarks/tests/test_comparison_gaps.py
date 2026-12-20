@@ -255,6 +255,28 @@ class ComparisonGaps(unittest.TestCase):
         self.assertIn("right · unavailable statistics · 1", output)
         self.assertEqual(output.count("insufficient observations"), 2)
 
+    def test_panel_temporal_gap_covers_pause_and_repeat_count_once_per_side(self):
+        pause = "longest_observed_unchanged_interval_upper_ms"
+        repeat = "unchanged_adjacent_observations"
+
+        def insufficient(blocks):
+            for block in blocks:
+                if block["track"] == "desktop":
+                    actions = block["audit"]["desktop_observation"]["actions"]
+                    panel = next(a for a in actions if a["id"] == "panel-open")
+                    panel["metrics"].update({pause: None, repeat: None})
+
+        data = archive("motion", change=insufficient)
+        original = copy.deepcopy(data["metric_gaps"])
+        self.assertEqual(render(data).count(repeat), 2)
+        result = compare(data, target="vela")
+        for side in ("left", "right"):
+            for gaps in (result["targets"]["vela"]["metric_gaps"][side], result["coverage"][side]["other_metric_gaps"]):
+                panel = [(r["metric"], r["unit"]) for r in gaps if r["metric"] in (pause, repeat)]
+                self.assertCountEqual(panel, [(repeat, "count"), (pause, "ms")])
+        self.assertEqual(presentation.comparison_html(result).count(repeat), 4)
+        self.assertEqual(data["metric_gaps"], original)
+
     def test_only_complete_distributions_get_charts_and_bounds_keep_both_endpoints(self):
         def small_sample(blocks):
             motion = blocks[0]["audit"]["measurements"]["scenarios"]["neutral"]["motion"]
