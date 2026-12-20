@@ -343,52 +343,60 @@ def begin(host, targets=None, seconds=30, assume_yes=False, layout=Layout(), pre
         time.sleep(1)
     if cancel_requested and cancel_requested():
         return 130
-    with control_lock(layout, wait=campaign_run_id is not None):
-        active = layout.base / "active.json"
-        if active.exists():
-            previous = read_json(state_directory(layout) / "state.json")
-            if previous.get("stage") not in TERMINAL:
-                raise BenchError("An active/incompletely restored pilot exists; run recover before starting another")
-        # Recheck after the notice; another login must not slip into takeover.
-        if tty_preconditions(host) != tty:
-            raise BenchError("TTY/logind conditions changed during authorization")
-        result = host.run(["systemctl", "show", "display-manager.service", "--property=ActiveState", "--value"], check=False)
-        manager_state = result.stdout.strip()
-        if manager_state not in ("active", "inactive", "failed"):
-            raise BenchError("Display manager is transitioning; try again after it settles")
-        run_id = run_id or uuid.uuid4().hex
-        if not re.fullmatch(r"[0-9a-f]{32}", run_id):
-            raise BenchError("Invalid fixed pilot run identity")
-        directory = layout.base / "pilots" / run_id
-        durable_mkdir(directory)
-        state = {"schema": 1, "run_id": run_id, "plan": plan, **tty,
-                 "launcher_files": dict(record["files"]),
-                 "conditions_snapshot": conditions,
-                 "conditions_restore_required": False,
-                 "campaign_run_id": campaign_run_id,
-                 "campaign_block": request,
-                 "expected_conditions": expected_conditions,
-                 "input_isolation_acquisition": "not-started",
-                 "fault": fault, "unit": unit,
-                 "display_manager_was_active": manager_state == "active", "restore_required": False,
-                 "cleanup_errors": [], "result": "pending", "fixture": f"/home/.vela-benchmark-{run_id}",
-                 "boot_id": Path("/proc/sys/kernel/random/boot_id").read_text().strip(), "masked_units": []}
-        update(directory, state, "queued")
-        atomic_json(active, {"run_id": run_id})
-        # --no-block lets the worker obtain the same control lock after this
-        # operation returns. PID 1 owns both runtime and recovery deadlines.
-        try:
-            require_no_graphical_sessions(logind_sessions(host), after_authorization=True)
-            host.run(["systemctl", "reset-failed", unit], check=False)
-            host.run(["systemctl", "start", "--no-block", unit])
-        except BenchError as exc:
-            update(directory, state, "failed", result="failed", error=str(exc))
-            raise
-    print(f"Pilot evidence: {directory}. Cancel: sudo systemctl stop {unit}", flush=True)
-    last = None
-    deadline = time.monotonic() + PILOT_SECONDS + RECOVERY_SECONDS + 30
-    started_waiting = time.monotonic()
+    start_requested = False
     try:
+        with control_lock(layout, wait=campaign_run_id is not None):
+            active = layout.base / "active.json"
+            if active.exists():
+                previous = read_json(state_directory(layout) / "state.json")
+                if previous.get("stage") not in TERMINAL:
+                    raise BenchError("An active/incompletely restored pilot exists; run recover before starting another")
+            # Recheck after the notice; another login must not slip into takeover.
+            if tty_preconditions(host) != tty:
+                raise BenchError("TTY/logind conditions changed during authorization")
+            result = host.run(["systemctl", "show", "display-manager.service", "--property=ActiveState", "--value"], check=False)
+            manager_state = result.stdout.strip()
+            if manager_state not in ("active", "inactive", "failed"):
+                raise BenchError("Display manager is transitioning; try again after it settles")
+            run_id = run_id or uuid.uuid4().hex
+            if not re.fullmatch(r"[0-9a-f]{32}", run_id):
+                raise BenchError("Invalid fixed pilot run identity")
+            directory = layout.base / "pilots" / run_id
+            durable_mkdir(directory)
+            state = {"schema": 1, "run_id": run_id, "plan": plan, **tty,
+                     "launcher_files": dict(record["files"]),
+                     "conditions_snapshot": conditions,
+                     "conditions_restore_required": False,
+                     "campaign_run_id": campaign_run_id,
+                     "campaign_block": request,
+                     "expected_conditions": expected_conditions,
+                     "input_isolation_acquisition": "not-started",
+                     "fault": fault, "unit": unit,
+                     "display_manager_was_active": manager_state == "active", "restore_required": False,
+                     "cleanup_errors": [], "result": "pending", "fixture": f"/home/.vela-benchmark-{run_id}",
+                     "boot_id": Path("/proc/sys/kernel/random/boot_id").read_text().strip(), "masked_units": []}
+            try:
+                update(directory, state, "queued")
+                atomic_json(active, {"run_id": run_id})
+                require_no_graphical_sessions(logind_sessions(host), after_authorization=True)
+                host.run(["systemctl", "reset-failed", unit], check=False)
+                # --no-block lets the worker take this same lock after handoff.
+                start_requested = True
+                host.run(["systemctl", "start", "--no-block", unit])
+            except KeyboardInterrupt:
+                # The worker cannot yet have acquired this lock. Revoke the
+                # queued request before releasing it. Once start was attempted,
+                # keep the run nonterminal until PID 1 has stopped the unit.
+                update(directory, state, "restoring" if start_requested else "cancelled",
+                       result="failed", operator_cancelled=True, error="Pilot interrupted during launch")
+                raise
+            except BenchError as exc:
+                update(directory, state, "failed", result="failed", error=str(exc))
+                raise
+        print(f"Pilot evidence: {directory}. Cancel: sudo systemctl stop {unit}", flush=True)
+        last = None
+        deadline = time.monotonic() + PILOT_SECONDS + RECOVERY_SECONDS + 30
+        started_waiting = time.monotonic()
         while True:
             current = read_json(directory / "state.json")
             stage = current.get("stage")
@@ -420,14 +428,20 @@ def begin(host, targets=None, seconds=30, assume_yes=False, layout=Layout(), pre
                     raise BenchError("Pilot unit ended before publishing completion; restoration was retried")
             time.sleep(.5)
     except KeyboardInterrupt:
-        if _stop_owned_unit(host, layout, unit, run_id):
+        # Never wait for PID 1 while holding the control lock needed by
+        # ExecStopPost. A cancelled start job may never run ExecStopPost.
+        if start_requested and _stop_owned_unit(host, layout, unit, run_id):
             try:
                 current = read_json(directory / "state.json")
-                if current.get("stage") == "cleanup-failed" or current.get("cleanup_errors"):
-                    for error in current.get("cleanup_errors", []):
-                        print(error, file=sys.stderr)
             except (BenchError, OSError):
-                pass
+                return 130
+            if (current.get("stage") in ("queued", "restoring")
+                    and current.get("restore_required") is False):
+                require_workers_stopped(host)
+                recover(host, layout, expected_run_id=run_id)
+                current = read_json(directory / "state.json")
+            for error in current.get("cleanup_errors", []):
+                print(error, file=sys.stderr)
         return 130
 
 
