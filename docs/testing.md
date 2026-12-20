@@ -680,6 +680,7 @@ else is replaced or left out:
 | Home, `XDG_*_HOME` | Private (each `Session` then gets its own) |
 | `XDG_CONFIG_DIRS` (`/etc/xdg`, Plasma's `kdedefaults`) | An empty directory |
 | `XDG_DATA_DIRS` | `/usr/local/share` and `/usr/share` without `applications`, `desktop-directories`, `vela` (an installed Vela's themes and pictures), `xdg-desktop-portal` and `dbus-1`; tests write their `.desktop` files in `XDG_DATA_HOME` |
+| Flatpak installations | `FLATPAK_SYSTEM_DIR` points inside the fixture. The per-user installation follows the private `XDG_DATA_HOME`. |
 | Keyboard layout (`/etc/X11/xorg.conf.d/00-keyboard.conf`) | `VELA_LOCALED_KEYBOARD` names a missing file: `us`, unless a test chooses one in `vela.conf` |
 | Distribution (`os-release`) | `VELA_OS_RELEASE` names a missing file; a test may pass its own |
 | Batteries (`/sys/class/power_supply`, the Win+X menu) | `VELA_POWER_SUPPLY` names an empty directory: a desktop |
@@ -1091,6 +1092,12 @@ a private session bus and sets `VELA_TEST_PRIVATE_BUS=1` when
 and CTest clears the marker, even if the parent exported it.
 `REQUIRE_PRIVATE_DBUS` omits the test when the launcher is unavailable.
 The system bus stays disabled in either case.
+
+CTest clears inherited `FLATPAK_USER_DIR` and `FLATPAK_SYSTEM_DIR` unless
+the test explicitly overrides them. Tests that load the application
+catalogue must also isolate the system installation in their own setup
+so direct runs work too. Use a private `FLATPAK_SYSTEM_DIR`, clear
+`FLATPAK_USER_DIR` and set private XDG data paths before loading the model.
 
 Use `ISOLATE_XDG` for a test that writes settings or opens local sockets.
 [`qt-test-xdg.sh`](../scripts/qt-test-xdg.sh) checks the executable and every

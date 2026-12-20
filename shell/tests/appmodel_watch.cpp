@@ -231,9 +231,11 @@ private slots:
             qputenv("XDG_DATA_DIRS", original);
         });
         // Check the production defaults without scanning the real catalogue.
-        qunsetenv("FLATPAK_SYSTEM_DIR");
         const QString root = QStringLiteral("/var/lib/flatpak/exports/share");
         QVERIFY(!vela::applicationDataLocations().contains(root));
+        qunsetenv("FLATPAK_SYSTEM_DIR");
+        // A custom XDG profile can omit /usr/share in an ordinary session.
+        QCOMPARE(vela::applicationDataLocations().count(root), 1);
         qunsetenv("XDG_DATA_DIRS");
         QCOMPARE(vela::applicationDataLocations().count(root), 1);
         qputenv("XDG_DATA_DIRS", "/var/lib/flatpak/exports/share/:/usr/share:/var/lib/flatpak/exports/share");
@@ -342,6 +344,61 @@ private slots:
         QTRY_VERIFY(apps.catalogRevision() > initial);
         QVERIFY(writeDesktop(flatpakApplications() + QStringLiteral("/example.desktop"), entry("Example")));
         QTRY_COMPARE(apps.count(), 1);
+    }
+
+    void inaccessibleIconSizeDoesNotCauseReloadLoop()
+    {
+        const QString root = qEnvironmentVariable("VELA_TEST_FLATPAK_DATA");
+        const QString theme = root + QStringLiteral("/icons/hicolor");
+        const QString size = theme + QStringLiteral("/16x16");
+        QVERIFY(QDir().mkpath(size + QStringLiteral("/apps")));
+        const auto permissions = QFileInfo(theme).permissions();
+        const auto restore = qScopeGuard([&] { QFile::setPermissions(theme, permissions); });
+        QVERIFY(QFile::setPermissions(theme, QFileDevice::ReadOwner | QFileDevice::WriteOwner));
+        if (QFileInfo(size).isDir()) {
+            QSKIP("The current user can still traverse the directory");
+        }
+
+        AppModel apps;
+        apps.reload();
+        const int initial = apps.catalogRevision();
+        QTest::qWait(750);
+        QCOMPARE(apps.catalogRevision(), initial);
+        QVERIFY(QFile::setPermissions(theme, permissions));
+        QTRY_VERIFY(apps.catalogRevision() > initial);
+        const int recovered = apps.catalogRevision();
+        QVERIFY(writeDesktop(size + QStringLiteral("/apps/new.png"), "data"));
+        QTRY_VERIFY(apps.catalogRevision() > recovered);
+    }
+
+    void replacedExportTreeKeepsWatches()
+    {
+        const QString root = qEnvironmentVariable("VELA_TEST_FLATPAK_DATA");
+        const QString id = QStringLiteral("org.example.Player.desktop");
+        const QString path = flatpakApplications() + u'/' + id;
+        QVERIFY(writeDesktop(path, entry("Original")));
+        QVERIFY(QDir().mkpath(root + QStringLiteral("/icons/hicolor/16x16/apps")));
+        AppModel apps;
+        apps.reload();
+        QCOMPARE(apps.name(id), QStringLiteral("Original"));
+        const int initial = apps.catalogRevision();
+
+        // Keep the old inodes alive. None of the watched children is deleted.
+        QVERIFY(QDir().rename(root, root + QStringLiteral(".old")));
+        QVERIFY(writeDesktop(path, entry("New tree")));
+        QVERIFY(QDir().mkpath(root + QStringLiteral("/icons/hicolor/16x16/apps")));
+        QTRY_COMPARE(apps.name(id), QStringLiteral("New tree"));
+        // Confirm the scan with watches on the new tree before making
+        // further edits. Otherwise a pending retry could mask a stale watch.
+        QTRY_VERIFY(apps.catalogRevision() >= initial + 2);
+        QVERIFY(writeDesktop(path, entry("Edited in place")));
+        QTRY_COMPARE(apps.name(id), QStringLiteral("Edited in place"));
+        QVERIFY(writeDesktop(flatpakApplications() + QStringLiteral("/other.desktop"), entry("Another")));
+        QTRY_COMPARE(apps.count(), 2);
+        const int before = apps.catalogRevision();
+        QVERIFY(writeDesktop(root + QStringLiteral(".old/applications/old.desktop"), entry("Unrelated")));
+        QTest::qWait(500);
+        QCOMPARE(apps.catalogRevision(), before);
     }
 
     void flatpakRespectsDesktopOverrides()

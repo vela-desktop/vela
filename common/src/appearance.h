@@ -79,7 +79,7 @@ public:
     bool animationEffects() const { return m_animationEffects; }
     qreal animationDuration() const { return m_animationDuration; }
     int iconRevision() const { return m_iconRevision; }
-    // Called when an application's exported icon theme appears or goes away.
+    // Called when the exported icon directories or their contents change.
     void setApplicationIconPaths(const QStringList& paths);
     QString iconMode() const { return m_iconMode; }
     QStringList hiddenMenuEntries() const { return m_hiddenMenuEntries; }

@@ -190,8 +190,8 @@ private:
     // Keep file and directory watches in sync after installs, removals and
     // atomic replacements. Missing XDG directories are watched via their
     // nearest existing parent until the directory is created.
-    void updateWatchPaths(
-        const QStringList& directories, const QSet<QString>& desktopFiles, const QStringList& iconThemes);
+    using WatchPaths = QHash<QString, QPair<quint64, quint64>>; // path -> device, inode
+    void updateWatchPaths(const QStringList& directories, WatchPaths wanted, const QStringList& iconThemes);
     // Starts the app with the given files (possibly none), as Exec says
     // (desktopexec.h): the program with its arguments, without going through
     // the shell.
@@ -218,9 +218,9 @@ private:
     QHash<QString, QStringList> m_missingChildren;
     QStringList m_applicationIconPaths;
     bool m_iconThemeChanged = false;
-    // Canonical destinations of symlinked XDG roots; detect target swaps
-    // even when their lexical paths stay the same.
-    QHash<QString, QString> m_symlinkTargets;
+    // inotify follows a link to its inode. Reattach after a deployment or
+    // directory swap even when the path is unchanged and the old tree lives on.
+    WatchPaths m_watchIds;
     int m_catalogRevision = 0;
     bool m_loaded = false;
 };

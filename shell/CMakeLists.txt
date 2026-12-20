@@ -373,6 +373,12 @@ if(VELA_BUILD_TOOLS)
     target_link_libraries(vela-mimeapps-test PRIVATE Qt6::Core Qt6::Test)
     vela_add_qt_test(NAME shell-mimeapps COMMAND vela-mimeapps-test)
 
+    qt_add_executable(vela-uninstall-test tests/uninstall.cpp)
+    target_include_directories(vela-uninstall-test PRIVATE src)
+    target_compile_options(vela-uninstall-test PRIVATE -Wall -Wextra)
+    target_link_libraries(vela-uninstall-test PRIVATE vela-system-actions Qt6::Test)
+    vela_add_qt_test(NAME shell-uninstall COMMAND vela-uninstall-test ISOLATE_XDG)
+
     qt_add_executable(vela-themefile-test tests/themefile.cpp ${PROJECT_SOURCE_DIR}/common/src/themefile.h)
     target_include_directories(vela-themefile-test PRIVATE src ${PROJECT_SOURCE_DIR}/common/src)
     target_compile_definitions(vela-themefile-test PRIVATE

@@ -17,6 +17,7 @@
 #include <QFileInfo>
 #include <QFont>
 #include <QGuiApplication>
+#include <QPixmapCache>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QSet>
@@ -102,8 +103,10 @@ void Appearance::setApplicationIconPaths(const QStringList& paths)
             m_addedIconPaths.append(path);
         }
     }
-    // Even a path inherited at login can have been missing when Qt first
-    // indexed hicolor. Rebuild that index and let QML retry cached misses.
+    // A replacement icon can have the same path, size and timestamp (Flatpak
+    // normalizes mtimes). Qt can reuse its pixmap even after reindexing the
+    // theme. Drop it before Qt and QML retry their lookups.
+    QPixmapCache::clear();
     QIcon::setThemeSearchPaths(search);
     ++m_iconRevision;
     emit iconRevisionChanged();

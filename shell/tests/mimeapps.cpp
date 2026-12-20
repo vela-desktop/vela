@@ -123,6 +123,9 @@ private slots:
 int main(int argc, char* argv[])
 {
     QTemporaryDir dir;
+    if (!dir.isValid()) {
+        return 1;
+    }
     qputenv("XDG_CONFIG_HOME", QFile::encodeName(dir.filePath(QStringLiteral("config"))));
     qputenv("XDG_CONFIG_DIRS", QFile::encodeName(dir.filePath(QStringLiteral("sys-config"))));
     qputenv("XDG_DATA_HOME", QFile::encodeName(dir.filePath(QStringLiteral("data"))));
