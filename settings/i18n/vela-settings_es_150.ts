@@ -830,7 +830,7 @@ Especificaciones del sistema
     </message>
     <message>
         <source>Win+Shift+S or Print Screen: a rectangle, a window or the full screen, copied to the clipboard and saved in Pictures &gt; Screenshot</source>
-        <translation>Win+Mayús+S o Impr Pant: captura un rectángulo, una ventana o la pantalla completa. La captura se copia al portapapeles y se guarda en Imágenes &gt; Screenshot</translation>
+        <translation>Win+Mayús+S o Impr Pant: un rectángulo, una ventana o la pantalla completa, copiado al portapapeles y guardado en Imágenes &gt; Capturas de pantalla</translation>
     </message>
 </context>
 <context>
@@ -896,7 +896,7 @@ Especificaciones del sistema
     </message>
     <message>
         <source>Undo</source>
-        <translation>Deshacer</translation>
+        <translation>Deshazer</translation>
     </message>
     <message>
         <source>Paste</source>
@@ -1246,7 +1246,7 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
     </message>
     <message>
         <source>Write a link such as https://example.org, or a file&apos;s full path.</source>
-        <translation>Escribe un enlace, como https://example.org, o la ruta completa de un archivo.</translation>
+        <translation>Escribe un enlace, como https://ejemplo.org, o la ruta completa de un archivo.</translation>
     </message>
     <message>
         <source>It can&apos;t hold line breaks or tabs, nor start or end with a space.</source>
@@ -1399,7 +1399,7 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
     </message>
     <message>
         <source>%1 links:</source>
-        <translation>Enlaces %1:</translation>
+        <translation>%1 enlaces:</translation>
     </message>
     <message>
         <source>System default</source>
@@ -1560,7 +1560,7 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
     </message>
     <message>
         <source>Show notifications and the main taskbar on this display</source>
-        <translation>Mostrar las notificaciones y la barra de tareas principal en esta pantalla</translation>
+        <translation>Mostrar notificaciones y en la barra de tareas de esta pantalla</translation>
     </message>
     <message>
         <source>Main display</source>
@@ -1678,7 +1678,7 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
     </message>
     <message>
         <source>Disconnect</source>
-        <translation>Desconectar</translation>
+        <translation>descpmectar</translation>
     </message>
     <message>
         <source>Turn on</source>
@@ -2017,7 +2017,7 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
     </message>
     <message>
         <source>Typing</source>
-        <translation>Escritura</translation>
+        <translation>Escribiendo</translation>
     </message>
     <message>
         <source>Key repeat, Caps Lock, Compose and the keypad</source>
@@ -2163,7 +2163,7 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
     </message>
     <message>
         <source>Such as https://example.org or a file</source>
-        <translation>Como https://example.org o un archivo</translation>
+        <translation>Como https://ejemplo.org o un archivo</translation>
     </message>
     <message>
         <source>Browse</source>
@@ -2191,7 +2191,7 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
     </message>
     <message>
         <source>Another of your shortcuts has this combination: saving replaces it.</source>
-        <translation>Otro de tus atajos usa esta combinación. Al guardar, sustituirás ese atajo.</translation>
+        <translation>Otro de tus atajos tiene esta combinación: al guardar, la reemplazarás.</translation>
     </message>
     <message>
         <source>Apps use combinations without Win, such as Ctrl+Alt+T or Ctrl+Shift+Esc. This one will reach no app any more, in any window.</source>
@@ -2362,7 +2362,7 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
     </message>
     <message>
         <source>Whatever Num Lock says, like on a Mac</source>
-        <translation>Independientemente del estado de Bloq Num, como en un Mac</translation>
+        <translation>Lo que diga Bloq Num, como en un Mac</translation>
     </message>
     <message>
         <source>Num Lock when Vela starts</source>
@@ -2940,7 +2940,7 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
     </message>
     <message>
         <source>Power</source>
-        <translation>Energía</translation>
+        <translation>Con carga</translation>
     </message>
     <message>
         <source>Screen and sleep</source>
@@ -2960,7 +2960,7 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
     </message>
     <message>
         <source>Power mode</source>
-        <translation>Modo de energía</translation>
+        <translation>Modo de ahorro</translation>
     </message>
     <message>
         <source>Optimize your device based on power use and performance</source>
@@ -3108,7 +3108,7 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
     </message>
     <message>
         <source>Typing</source>
-        <translation>Escritura</translation>
+        <translation>Escribiendo</translation>
     </message>
     <message>
         <source>Custom shortcuts</source>
@@ -3156,7 +3156,7 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
     </message>
     <message>
         <source>scale size text dpi zoom</source>
-        <translation>escala tamaño texto dpi zoom</translation>
+        <translation>escala tamaño texto dpi zúm</translation>
     </message>
     <message>
         <source>Refresh rate</source>
@@ -3256,7 +3256,7 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
     </message>
     <message>
         <source>Power mode</source>
-        <translation>Modo de energía</translation>
+        <translation>Modo ahorro de energía</translation>
     </message>
     <message>
         <source>profile performance balanced</source>
@@ -3480,7 +3480,7 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
     </message>
     <message>
         <source>language english italian italiano inglese translation</source>
-        <translation>idioma inglés italiano español castellano traducción</translation>
+        <translation>idioma inglés esañol española inglesa traducción</translation>
     </message>
     <message>
         <source>keyboard keys typing</source>
@@ -3612,7 +3612,7 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
     </message>
     <message>
         <source>zoom magnify magnifier</source>
-        <translation>zoom ampliar lupa</translation>
+        <translation>zúm aumpliar lupa</translation>
     </message>
     <message>
         <source>Color filters</source>
@@ -3648,7 +3648,7 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
     </message>
     <message>
         <source>Shortcuts beside Power</source>
-        <translation>Accesos directos junto a «Opciones de energía»</translation>
+        <translation>Accesos directos junto a Encendido</translation>
     </message>
     <message>
         <source>start menu shortcuts folders documents downloads files settings power</source>
@@ -4049,7 +4049,7 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
     </message>
     <message>
         <source>Vela&apos;s sail, in the accent color</source>
-        <translation>La vela del logotipo de Vela en el color de énfasis</translation>
+        <translation>El velero de Vela, en el color de énfasis</translation>
     </message>
     <message>
         <source>Browse</source>
@@ -4128,7 +4128,7 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
     </message>
     <message>
         <source>Shortcuts beside Power</source>
-        <translation>Accesos directos junto a «Opciones de energía»</translation>
+        <translation>Accesos directos junto a Encendido</translation>
     </message>
     <message>
         <source>Hidden apps</source>
@@ -4785,23 +4785,23 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
     </message>
     <message>
         <source>The theme&apos;s</source>
-        <translation>Del tema</translation>
+        <translation>El tema está</translation>
     </message>
     <message>
         <source>The theme&apos;s in dark mode, the wallpaper&apos;s in light mode</source>
-        <translation>Del tema en modo oscuro, del fondo de pantalla en modo claro</translation>
+        <translation>El tema está en modo oscuro, el fondo de pantalla está en modo claro</translation>
     </message>
     <message>
         <source>The theme&apos;s in dark mode, yours in light mode</source>
-        <translation>Del tema en modo oscuro, el tuyo en modo claro</translation>
+        <translation>El tema está en modo oscuro, el tuyo en modo claro</translation>
     </message>
     <message>
         <source>The theme&apos;s in light mode, the wallpaper&apos;s in dark mode</source>
-        <translation>Del tema en modo claro, del fondo de pantalla en modo oscuro</translation>
+        <translation>El tema está en modo claro, el fondo de pantalla está en modo oscuro</translation>
     </message>
     <message>
         <source>The theme&apos;s in light mode, yours in dark mode</source>
-        <translation>Del tema en modo claro, el tuyo en modo oscuro</translation>
+        <translation>El tema está en modo claro, el tuyo en modo oscuro</translation>
     </message>
     <message>
         <source>From the wallpaper</source>
@@ -4943,7 +4943,7 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
     </message>
     <message>
         <source>Vela language</source>
-        <translation>Idioma de Vela</translation>
+        <translation>Idioma de vela</translation>
     </message>
     <message>
         <source>The language of Vela&apos;s menus, windows and settings</source>

@@ -227,11 +227,11 @@
     </message>
     <message>
         <source> - Copy.</source>
-        <translation> - Copia.</translation>
+        <translation> - Copiar.</translation>
     </message>
     <message>
         <source> - Copy</source>
-        <translation> - Copia</translation>
+        <translation> - Copiar</translation>
     </message>
     <message>
         <source>1 item</source>
@@ -251,7 +251,7 @@
     </message>
     <message>
         <source>Done: %1 to %2</source>
-        <translation>Completado: %1 a %2</translation>
+        <translation>Hecho %1 a %2</translation>
     </message>
     <message>
         <source>Move</source>
@@ -1020,7 +1020,7 @@
     </message>
     <message>
         <source>&amp;Large icons</source>
-        <translation>Iconos &amp;grandes</translation>
+        <translation>&amp;Iconos grandes</translation>
     </message>
     <message>
         <source>Ctrl+Shift+2</source>
@@ -1028,7 +1028,7 @@
     </message>
     <message>
         <source>&amp;Medium icons</source>
-        <translation>Iconos &amp;medianos</translation>
+        <translation>&amp;Iconos medianos</translation>
     </message>
     <message>
         <source>Ctrl+Shift+3</source>
@@ -1036,7 +1036,7 @@
     </message>
     <message>
         <source>&amp;Small icons</source>
-        <translation>Iconos &amp;pequeños</translation>
+        <translation>&amp;Iconos pequeños</translation>
     </message>
     <message>
         <source>Ctrl+Shift+4</source>
@@ -1060,7 +1060,7 @@
     </message>
     <message>
         <source>&amp;Details pane</source>
-        <translation>Panel de &amp;detalles</translation>
+        <translation>&amp;Panel de detalles</translation>
     </message>
     <message>
         <source>Alt+Shift+P</source>
