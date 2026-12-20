@@ -458,7 +458,7 @@ static QByteArray velaCommand(const QByteArray &command, bool answer, pid_t *own
                 close(fd);
                 // A missing caffeine-set reply can follow an applied command.
                 // Let the caller recheck the same owner before unwinding.
-                if (owner) return { };
+                if (owner) return {};
                 fail("workspace state unavailable");
             }
             reply.append(buffer, n);
@@ -534,10 +534,10 @@ static bool inhibitPlasma(const QJsonObject &receipt)
         || arguments.size() != 1 || arguments.first().metaType().id() != QMetaType::UInt || !arguments.first().toUInt())
         fail(QStringLiteral("invalid Plasma screen saver inhibition cookie (owner=%1 sender=%2 signature=%3 "
                             "arguments=%4 type=%5 error=%6)")
-                .arg(owner, held.service(), held.signature())
-                .arg(arguments.size())
-                .arg(arguments.isEmpty() ? 0 : arguments.first().metaType().id())
-                .arg(held.errorName()));
+                 .arg(owner, held.service(), held.signature())
+                 .arg(arguments.size())
+                 .arg(arguments.isEmpty() ? 0 : arguments.first().metaType().id())
+                 .arg(held.errorName()));
     const quint32 cookie = arguments.first().toUInt();
     const bool acquired = interface->serviceOwner(service).value() == owner;
     const bool requested = acquired && awaitRelease(receipt);
