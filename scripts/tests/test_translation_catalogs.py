@@ -40,7 +40,13 @@ class TranslationCatalogs(unittest.TestCase):
 cmake_minimum_required(VERSION 3.22)
 project(catalogs NONE)
 include("{MODULE.as_posix()}")
-find_package(Qt6LinguistTools QUIET)
+# Qt 6.7 and 6.8 need the Qt6 package to initialize LinguistTools.
+include(CheckLanguage)
+check_language(CXX)
+if(CMAKE_CXX_COMPILER)
+    enable_language(CXX)
+    find_package(Qt6 6.7 QUIET COMPONENTS LinguistTools)
+endif()
 if(NOT TARGET Qt6::lconvert)
     # The Python-only CI runner can still test discovery on normalized fixtures.
     function(vela_read_translations path result)
