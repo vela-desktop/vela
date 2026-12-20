@@ -4,8 +4,9 @@
 
 """Check vela-pattern pixels against the buffer reported by the client.
 
-Each pixel encodes its coordinates in the buffer. Voting locates the origin
-only. A missing row or column must never shrink the rectangle under test.
+Read the client's log for this frame from standard input. Each pixel encodes
+its coordinates in the buffer. Voting locates the origin only. A missing row
+or column must never shrink the rectangle under test.
 """
 
 import argparse
@@ -115,10 +116,9 @@ def main():
     parser.add_argument("screenshot", type=Path)
     parser.add_argument("state", choices=STATES)
     parser.add_argument("--scale", type=float, required=True)
-    parser.add_argument("--pattern-log", type=Path, required=True)
     args = parser.parse_args()
     try:
-        buffer = client_buffer(args.pattern_log.read_text(encoding="utf-8"), args.scale)
+        buffer = client_buffer(sys.stdin.read(), args.scale)
         with Image.open(args.screenshot) as shot:
             return int(compare(np.asarray(shot.convert("RGB")), args.state, buffer) != 0)
     except (OSError, ValueError) as error:

@@ -73,7 +73,7 @@ for scale in $SCALES; do
             return
         fi
         "$PYTHON" scripts/sharpness-check.py "$TMP/shot.png" "$1" \
-            --scale "$scale" --pattern-log "$TMP/frame.log" || FAILED=1
+            --scale "$scale" < "$TMP/frame.log" || FAILED=1
     }
     check opened
     # Maximize the original floating window. Super+Up from a half would
