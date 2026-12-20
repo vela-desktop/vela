@@ -458,8 +458,19 @@ QString uninstallCommand(const QString& desktopFile)
     const QString suffix = QStringLiteral("/exports/share/applications");
     if (directory.endsWith(suffix)) {
         const QString data = directory.chopped(QLatin1String("/applications").size());
-        const bool user = data == vela::flatpakUserDataLocation();
-        const bool system = data == vela::flatpakSystemDataLocation();
+        const QString userData = vela::flatpakUserDataLocation();
+        const QString systemData = vela::flatpakSystemDataLocation();
+        bool user = data == userData;
+        bool system = data == systemData;
+        // XDG_DATA_DIRS can name the same installation through a symlink.
+        // Prefer an exact match, even if the export has just disappeared.
+        if (!user && !system) {
+            const QString canonical = QFileInfo(data).canonicalFilePath();
+            if (!canonical.isEmpty()) {
+                user = !userData.isEmpty() && canonical == QFileInfo(userData).canonicalFilePath();
+                system = !systemData.isEmpty() && canonical == QFileInfo(systemData).canonicalFilePath();
+            }
+        }
         // Other installations listed in XDG_DATA_DIRS have the same export
         // links. The app ID can differ from a secondary launcher's name.
         const QString prefix = directory.chopped(suffix.size()) + QStringLiteral("/app/");

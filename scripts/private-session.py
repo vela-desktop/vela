@@ -208,6 +208,35 @@ def _stop_all(process):
             time.sleep(0.05)
     return not _reap(process) and not _descendants()
 
+
+def _isolate_flatpak(env, root):
+    """Identify host exports before replacing HOME and the XDG data home."""
+    if env.get("XDG_DATA_DIRS"):
+        data_home = env.get("XDG_DATA_HOME") or os.path.join(env.get("HOME", ""), ".local/share")
+        installations = ("/var/lib/flatpak", os.path.join(data_home, "flatpak"),
+                         env.get("FLATPAK_USER_DIR", ""), env.get("FLATPAK_SYSTEM_DIR", ""))
+        exports = {(Path(path) / "exports/share").resolve()
+                   for path in installations if os.path.isabs(path)}
+        data = []
+        for path in env["XDG_DATA_DIRS"].split(os.pathsep):
+            if not path:
+                continue
+            resolved = Path(path).resolve()
+            if resolved in exports:
+                continue
+            # Additional installations can be inherited through XDG_DATA_DIRS
+            # alone. Native directories may also end in exports/share.
+            installation = resolved.parent.parent
+            if (resolved.parts[-2:] == ("exports", "share")
+                    and os.path.isfile(installation / ".changed")
+                    and os.path.isfile(installation / "repo/config")):
+                continue
+            data.append(path)
+        env["XDG_DATA_DIRS"] = os.pathsep.join(data) or str(root / "system-data")
+    env.pop("FLATPAK_USER_DIR", None)
+    env["FLATPAK_SYSTEM_DIR"] = str(root / "flatpak")
+
+
 def main(argv):
     """Validate, launch, supervise and clean up one disposable Vela session."""
     compositor, shell = _validated_command(argv)
@@ -232,19 +261,13 @@ def main(argv):
     stopped = False
     try:
         env = os.environ.copy()
+        _isolate_flatpak(env, root)
         for key, leaf in (("HOME", "home"), ("XDG_CONFIG_HOME", "config"),
                           ("XDG_DATA_HOME", "data"), ("XDG_CACHE_HOME", "cache"),
                           ("XDG_STATE_HOME", "state")):
             path = root / leaf
             path.mkdir(mode=0o700)
             env[key] = str(path)
-        # Keep both the inherited and the fallback Flatpak catalogues private.
-        env.pop("FLATPAK_USER_DIR", None)
-        env["FLATPAK_SYSTEM_DIR"] = str(root / "flatpak")
-        if env.get("XDG_DATA_DIRS"):
-            data = [path for path in env["XDG_DATA_DIRS"].split(os.pathsep)
-                    if path and not os.path.normpath(path).endswith("/exports/share")]
-            env["XDG_DATA_DIRS"] = os.pathsep.join(data) or str(root / "system-data")
         if os.environ.get("VELA_TEST_COPY_CONFIG") == "1":
             _copy_config(Path(real_config), Path(env["XDG_CONFIG_HOME"]))
 

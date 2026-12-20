@@ -26,12 +26,13 @@ private slots:
         QTest::addColumn<QString>("root");
         QTest::addColumn<bool>("linked");
         QTest::addColumn<QByteArray>("command");
-        QTest::newRow("user") << QStringLiteral("data/applications-fp") << false
-                              << QByteArray("flatpak uninstall --app --user 'org.example.Music';");
-        QTest::newRow("system") << QStringLiteral("system apps") << false
-                                << QByteArray("flatpak uninstall --app --system 'org.example.Music';");
-        QTest::newRow("system, secondary launcher") << QStringLiteral(
-            "system apps") << true << QByteArray("flatpak uninstall --app --system 'org.example.Music';");
+        const QByteArray user("flatpak uninstall --app --user 'org.example.Music';");
+        const QByteArray system("flatpak uninstall --app --system 'org.example.Music';");
+        QTest::newRow("user") << QStringLiteral("data/applications-fp") << false << user;
+        QTest::newRow("system") << QStringLiteral("system apps") << false << system;
+        QTest::newRow("system, secondary launcher") << QStringLiteral("system apps") << true << system;
+        QTest::newRow("user, alias in XDG_DATA_DIRS") << QStringLiteral("user-alias") << true << user;
+        QTest::newRow("system, alias in FLATPAK_SYSTEM_DIR") << QStringLiteral("real-system") << true << system;
         QTest::newRow("extra installation, secondary launcher")
             << QStringLiteral("extra") << true << QByteArray("flatpak uninstall --app 'org.example.Music';");
         QTest::newRow("unrelated exports")
@@ -53,11 +54,20 @@ private slots:
         qputenv("XDG_CONFIG_HOME", QFile::encodeName(home.filePath("config")));
         qputenv("XDG_CONFIG_DIRS", QFile::encodeName(home.filePath("system-config")));
         qputenv("XDG_DATA_HOME", QFile::encodeName(home.filePath("data")));
-        qputenv("XDG_DATA_DIRS", QFile::encodeName(home.filePath("extra/exports/share")));
+        qputenv("XDG_DATA_DIRS", QFile::encodeName(home.filePath(root + QStringLiteral("/exports/share"))));
         qputenv("FLATPAK_USER_DIR", QFile::encodeName(home.filePath("data/applications-fp")));
         qputenv("FLATPAK_SYSTEM_DIR", QFile::encodeName(home.filePath("system apps/")));
         executable(home.filePath("terminal"), "#!/bin/sh\nprintf '%s' \"$4\" > \"$HOME/recorded\"\n");
         executable(home.filePath("pacman"), "#!/bin/sh\nexit 1\n");
+        SystemActions actions;
+        // Missing directories have no canonical path. Only an exact match
+        // should be classified as Flatpak when the exports do not exist.
+        QVERIFY(!actions.canUninstall(home.filePath("system apps/exports/share/applications/app.desktop")));
+        QVERIFY(actions.canUninstall(home.filePath("missing/exports/share/applications/app.desktop")));
+        QVERIFY(QDir().mkpath(home.filePath("data/applications-fp")));
+        QVERIFY(QDir().mkpath(home.filePath("real-system")));
+        QVERIFY(QFile::link(home.filePath("data/applications-fp"), home.filePath("user-alias")));
+        QVERIFY(QFile::link(home.filePath("real-system"), home.filePath("system apps")));
         const QString apps = home.filePath(root + QStringLiteral("/exports/share/applications"));
         QVERIFY(QDir().mkpath(apps));
         const QString name =
@@ -75,7 +85,6 @@ private slots:
         } else {
             QVERIFY(QFile(launcher).open(QIODevice::WriteOnly));
         }
-        SystemActions actions;
         QCOMPARE(actions.canUninstall(launcher), command.startsWith("sudo "));
         executable(home.filePath("flatpak"), "#!/bin/sh\nexit 1\n");
         QVERIFY(actions.canUninstall(launcher));

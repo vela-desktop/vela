@@ -648,7 +648,15 @@ temporary home, configuration, data, cache, and state directory. A Linux subreap
 terminates/reaps detached descendants before removal; unresponsive processes
 receive SIGKILL after a bounded grace period. External/cyclic configuration
 symlinks are skipped during opt-in import.
-They retain the host runtime directory (for Wayland sockets) and session D-Bus,
+
+The launchers remove inherited Flatpak exports from `XDG_DATA_DIRS`
+before switching to private installations. They check the default and
+configured paths, including symlink aliases. For extra installations
+they look for both `.changed` and `repo/config` in the installation root.
+Other entries keep their order, including native directories named
+`exports/share`.
+
+The launchers retain the host runtime directory (for Wayland sockets) and session D-Bus,
 so they are **not** a security boundary. By default they use fresh Vela settings;
 set `VELA_TEST_COPY_CONFIG=1` to import a private copy of Vela's existing settings.
 The automated functional harness goes further: it takes nothing of the host

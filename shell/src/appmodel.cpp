@@ -244,31 +244,45 @@ AppModel::AppModel(QObject* parent)
     connect(&m_watcher, &QFileSystemWatcher::fileChanged, this, [this] { m_reloadTimer.start(); });
 }
 
+void AppModel::addDirectoryWatch(const QString& path)
+{
+    // Sample before attaching. If the directory is swapped during the
+    // first scan, updateWatchPaths must compare against the original inode.
+    struct stat st { };
+    if (::stat(QFile::encodeName(path).constData(), &st) == 0 && S_ISDIR(st.st_mode) && m_watcher.addPath(path)) {
+        m_watchIds.insert(path, { st.st_dev, st.st_ino });
+    } else {
+        // Even if addPaths succeeds later, the scan could have missed a
+        // change in the meantime. Use the slow retry for persistent errors.
+        m_watchRetryTimer.start();
+    }
+}
+
 void AppModel::updateWatchPaths(const QStringList& directories, WatchPaths wanted, const QStringList& iconThemes)
 {
     QSet<QString> watchDirs;
     m_missingChildren.clear();
+    const QStringList active = m_watcher.directories();
+    const QSet<QString> activeDirs(active.cbegin(), active.cend());
+    const auto watchBeforeListing = [&](const QString& path) {
+        if (!activeDirs.contains(path)) {
+            addDirectoryWatch(path);
+        }
+    };
     // Keep observing the parent of each exported subtree. A rename of
     // exports/share need not touch the old applications or hicolor inodes.
+    // Attach before checking those inodes so a later swap cannot go unseen.
     for (const QString& theme : iconThemes) {
         QString parent = theme;
         for (int i = 0; i < 3; ++i) { // icons, share, exports
             parent = QFileInfo(parent).absolutePath();
             if (QFileInfo(parent).isDir()) {
                 watchDirs.insert(parent);
+                watchBeforeListing(parent);
             }
         }
     }
     const QStringList roots = directories + iconThemes;
-    const QStringList active = m_watcher.directories();
-    const QSet<QString> activeDirs(active.cbegin(), active.cend());
-    // Register before looking for children. An install can populate a new
-    // theme between enumeration and the batched addPaths() below.
-    const auto watchBeforeListing = [&](const QString& path) {
-        if (!activeDirs.contains(path)) {
-            m_watcher.addPath(path);
-        }
-    };
     for (const QString& directory : roots) {
         const QString root = QDir::cleanPath(directory);
         const QFileInfo rootInfo(root);
@@ -352,7 +366,7 @@ void AppModel::updateWatchPaths(const QStringList& directories, WatchPaths wante
     for (const QString& path : watchedPaths) {
         const auto next = wanted.constFind(path);
         const auto previous = m_watchIds.constFind(path);
-        const bool replaced = next != wanted.cend() && previous != m_watchIds.cend() && *previous != *next;
+        const bool replaced = next != wanted.cend() && (previous == m_watchIds.cend() || *previous != *next);
         if (next == wanted.cend() || replaced) {
             remove.append(path);
             if (replaced) {
@@ -396,9 +410,7 @@ void AppModel::updateWatchPaths(const QStringList& directories, WatchPaths wante
         }
         m_failedWatchPaths = std::move(failedPaths);
     }
-    if (m_failedWatchPaths.isEmpty()) {
-        m_watchRetryTimer.stop();
-    } else {
+    if (!m_failedWatchPaths.isEmpty()) {
         m_watchRetryTimer.start();
     }
 }
@@ -412,6 +424,7 @@ void AppModel::ensureLoaded()
 
 void AppModel::reload()
 {
+    m_watchRetryTimer.stop();
     m_loaded = true;
     QElapsedTimer timer;
     timer.start();
@@ -443,7 +456,7 @@ void AppModel::reload()
             // An installer may still be filling this new directory. Attach
             // before listing it. updateWatchPaths retries a failed watch.
             if (!m_watcher.directories().contains(dir)) {
-                m_watcher.addPath(dir);
+                addDirectoryWatch(dir);
             }
         }
         QDirIterator it(dir, { QStringLiteral("*.desktop") }, QDir::Files, QDirIterator::Subdirectories);

@@ -79,11 +79,16 @@ class PrivateSessionTests(unittest.TestCase):
         self.sentinel = self.host / ".cache" / "vela" / "wallpaper-tint"
         self.sentinel.parent.mkdir()
         self.sentinel.write_text("real session must not change")
+        self.native = self.root / "srv/exports/share"
+        (self.native / "applications").mkdir(parents=True)
+        (self.native / "applications/editor.desktop").write_text(
+            "[Desktop Entry]\nType=Application\nName=Editor\nExec=true\n")
         self.env = dict(os.environ,
                         HOME=str(self.host), TMPDIR=str(self.tmp),
                         XDG_CONFIG_HOME=str(self.host / ".config"),
                         XDG_DATA_HOME=str(self.host / ".local" / "share"),
-                        XDG_DATA_DIRS="/host/flatpak/exports/share/:/usr/share:/extra/exports/share",
+                        XDG_DATA_DIRS=(f"/host/flatpak/exports/share/:{self.native}:"
+                                       "/usr/share:/extra/exports/share"),
                         FLATPAK_USER_DIR="/host/flatpak", FLATPAK_SYSTEM_DIR="/extra",
                         XDG_CACHE_HOME=str(self.host / ".cache"),
                         XDG_STATE_HOME=str(self.host / ".local" / "state"),
@@ -121,7 +126,7 @@ class PrivateSessionTests(unittest.TestCase):
         self.assertEqual(len(set(roots)), 5)
         self.assertEqual(len({p.parent for p in roots}), 1)
         self.assertNotEqual(roots[0], self.host)
-        self.assertEqual(values["XDG_DATA_DIRS"], "/usr/share")
+        self.assertEqual(values["XDG_DATA_DIRS"], f"{self.native}:/usr/share")
         self.assertIsNone(values["FLATPAK_USER_DIR"])
         self.assertEqual(Path(values["FLATPAK_SYSTEM_DIR"]), roots[0].parent / "flatpak")
         self.assertEqual(values["XDG_RUNTIME_DIR"], str(self.host / "runtime"))
@@ -149,6 +154,25 @@ class PrivateSessionTests(unittest.TestCase):
         self.assertEqual(result["env"]["WLR_BACKENDS"], "headless")
         self.assertEqual(result["env"]["WLR_LIBINPUT_NO_DEVICES"], "1")
         self.assertEqual(result["env"]["VELA_DEBUG_INPUT"], "1")
+        self.assert_clean()
+
+    def test_private_data_dirs_exclude_flatpak_aliases_and_extra_installations(self):
+        """Only native data directories survive, with their original spelling and order."""
+        user = self.host / "custom"
+        exports = user / "exports/share"
+        exports.mkdir(parents=True)
+        alias = self.host / "alias"
+        alias.symlink_to(exports)
+        extra = self.host / "extra"
+        (extra / "repo").mkdir(parents=True)
+        (extra / "repo/config").touch()
+        (extra / ".changed").touch()
+        (extra / "exports/share").mkdir(parents=True)
+        default = self.host / ".local/share/flatpak/exports/share"
+        paths = f"/first/:{alias}:{default}:/var/lib/flatpak/exports/share:{extra}/exports/share:/last"
+        run = self.run_script("run-headless.sh", FLATPAK_USER_DIR=str(user), XDG_DATA_DIRS=paths)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(json.loads(self.output.read_text())["env"]["XDG_DATA_DIRS"], "/first/:/last")
         self.assert_clean()
 
     def test_nonzero_compositor_status_survives_cleanup(self):

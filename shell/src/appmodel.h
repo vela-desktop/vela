@@ -191,6 +191,7 @@ private:
     // atomic replacements. Missing XDG directories are watched via their
     // nearest existing parent until the directory is created.
     using WatchPaths = QHash<QString, QPair<quint64, quint64>>; // path -> device, inode
+    void addDirectoryWatch(const QString& path);
     void updateWatchPaths(const QStringList& directories, WatchPaths wanted, const QStringList& iconThemes);
     // Starts the app with the given files (possibly none), as Exec says
     // (desktopexec.h): the program with its arguments, without going through

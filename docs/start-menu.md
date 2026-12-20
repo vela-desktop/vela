@@ -446,14 +446,17 @@ system installations, in that order. The defaults are
 still leaves both installations available. Tests use private installation
 paths explicitly. Other installations already in `XDG_DATA_DIRS` keep their
 place. Uninstall uses the selected user or system scope, including for
-custom paths. For an additional installation it passes the exported app
-id to Flatpak and leaves installation selection to its interactive command.
+custom paths and symlink aliases of those installations. For an additional
+installation it passes the exported app id to Flatpak and leaves
+installation selection to its interactive command.
 
 The catalogue watches the nearest existing parent until the export appears,
 then follows the export directories and launcher links. It compares device
 and inode numbers to reattach watches after a deployment or directory
-replacement. Reading that identity from the open launcher avoids resolving
-the whole link chain again on each scan. This matters for the catalogue
+replacement. It records each directory's identity before attaching an
+early watch so that a swap during the first scan also triggers a rescan.
+Reading each launcher's identity from its open file avoids resolving the
+whole link chain again on each scan. This matters for the catalogue
 load budget in §9.1. Scans never run `flatpak` or change the environment
 of launched apps.
 

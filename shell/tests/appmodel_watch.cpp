@@ -22,6 +22,7 @@
 #include <QTest>
 
 #include <cstdio>
+#include <sys/stat.h>
 #include <unistd.h>
 
 namespace {
@@ -39,6 +40,21 @@ QString systemApplications()
 QString flatpakApplications()
 {
     return qEnvironmentVariable("VELA_TEST_FLATPAK_DATA") + QStringLiteral("/applications");
+}
+
+// Replace the directory after the early watch is attached but before
+// AppModel reconciles its watches. Keep both inodes alive.
+bool replaceOnOpen = false;
+
+void replaceExports()
+{
+    if (!replaceOnOpen) {
+        return;
+    }
+    replaceOnOpen = false;
+    const QString root = qEnvironmentVariable("VELA_TEST_FLATPAK_DATA");
+    QVERIFY(QDir().rename(root, root + QStringLiteral(".old")));
+    QVERIFY(QDir().rename(root + QStringLiteral(".next"), root));
 }
 
 bool writeDesktop(const QString& path, const QByteArray& text)
@@ -66,6 +82,23 @@ QStringList visibleIds(const AppModel& apps)
 }
 
 } // namespace
+
+extern "C" int __real_fstat(int fd, struct stat* st);
+extern "C" int __wrap_fstat(int fd, struct stat* st)
+{
+    replaceExports();
+    return __real_fstat(fd, st);
+}
+
+#ifdef __GLIBC__
+// With _FILE_OFFSET_BITS=64 glibc redirects fstat to the large-file symbol.
+extern "C" int __real_fstat64(int fd, struct stat64* st);
+extern "C" int __wrap_fstat64(int fd, struct stat64* st)
+{
+    replaceExports();
+    return __real_fstat64(fd, st);
+}
+#endif
 
 class AppModelWatchTest : public QObject {
     Q_OBJECT
@@ -369,6 +402,26 @@ private slots:
         const int recovered = apps.catalogRevision();
         QVERIFY(writeDesktop(size + QStringLiteral("/apps/new.png"), "data"));
         QTRY_VERIFY(apps.catalogRevision() > recovered);
+    }
+
+    void replacementDuringFirstScan()
+    {
+        const QString root = qEnvironmentVariable("VELA_TEST_FLATPAK_DATA");
+        const QString id = QStringLiteral("org.example.Player.desktop");
+        QVERIFY(writeDesktop(flatpakApplications() + u'/' + id, entry("Original")));
+        QVERIFY(writeDesktop(root + QStringLiteral(".next/applications/") + id, entry("Replacement")));
+        AppModel apps;
+        const auto reset = qScopeGuard([] { replaceOnOpen = false; });
+        replaceOnOpen = true;
+        apps.reload();
+        QVERIFY(!replaceOnOpen);
+        QCOMPARE(apps.name(id), QStringLiteral("Original"));
+        QTRY_COMPARE_WITH_TIMEOUT(apps.name(id), QStringLiteral("Replacement"), 3000);
+        // Let the retry for the replaced launcher finish so it cannot
+        // discover the next file in place of the directory watch.
+        QTest::qWait(500);
+        QVERIFY(writeDesktop(flatpakApplications() + QStringLiteral("/later.desktop"), entry("Later")));
+        QTRY_COMPARE(apps.count(), 2);
     }
 
     void replacedExportTreeKeepsWatches()

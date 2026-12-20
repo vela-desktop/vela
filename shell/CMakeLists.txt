@@ -503,6 +503,8 @@ if(VELA_BUILD_TOOLS)
     target_include_directories(vela-appmodel-watch-test PRIVATE src)
     target_compile_options(vela-appmodel-watch-test PRIVATE -Wall -Wextra)
     target_link_libraries(vela-appmodel-watch-test PRIVATE vela-apps Qt6::Test)
+    # Swap the export directory while its first launcher is open.
+    target_link_options(vela-appmodel-watch-test PRIVATE "LINKER:--wrap=fstat" "LINKER:--wrap=fstat64")
     vela_add_qt_test(NAME shell-appmodel-watch COMMAND vela-appmodel-watch-test)
 
     qt_add_executable(vela-private-files-test tests/privatefiles.cpp)
