@@ -56,9 +56,9 @@ void vela_view_apply_snap(struct vela_view *view, struct vela_output *output)
     struct vela_area area = vela_snap_area(output, view->snap);
     vela_view_send_tiled(view, tiled_edges(view->snap));
     struct vela_placement place = vela_output_place(output, area);
-    vela_view_configure_size(view, place.width, place.height);
     struct wlr_box geometry = vela_view_geometry(view);
     vela_node_set_position(&view->tree->node, place.x - geometry.x, place.y - geometry.y);
+    vela_view_configure_size(view, place.width, place.height);
 }
 
 void vela_view_set_snap(struct vela_view *view, struct vela_snap side, struct vela_output *output, bool animate)
@@ -99,7 +99,7 @@ void vela_view_set_snap(struct vela_view *view, struct vela_snap side, struct ve
     // The size to restore is the "free" one, not that of another snap or of
     // the maximized window.
     if (vela_snap_is_none(view->snap) && !view->maximized) {
-        view->restore = vela_view_frame_box(view);
+        vela_view_save_restore(view);
     }
     if (view->maximized) {
         view->maximized = false;

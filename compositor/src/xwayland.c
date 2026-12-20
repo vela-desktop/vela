@@ -408,11 +408,11 @@ static void set_view_density(struct vela_view *view, double density)
     }
 }
 
-// Fullscreen follows the output it was placed on. Until Xwayland
+// Fixed windows follow the output they were placed on. Until Xwayland
 // acknowledges the resize, its old frame can span the next output.
 static const struct vela_x11_output *view_root_output(struct vela_view *view)
 {
-    if (view->fullscreen) {
+    if (view->fullscreen || view->maximized || !vela_snap_is_none(view->snap)) {
         struct vela_output *output = vela_view_output(view);
         return output ? vela_x11_root_output(view->server->x11_root, output->wlr) : NULL;
     }

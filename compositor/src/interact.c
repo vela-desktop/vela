@@ -715,6 +715,11 @@ void vela_interact_begin_keyboard(struct vela_server *server, struct vela_view *
     interaction->keyboard.tree_x = view->tree->node.x;
     interaction->keyboard.tree_y = view->tree->node.y;
     interaction->keyboard.geometry = vela_view_geometry(view);
+    struct vela_output *output = vela_view_output(view);
+    if (output) {
+        snprintf(interaction->keyboard.output, sizeof(interaction->keyboard.output), "%s", output->wlr->name);
+        interaction->keyboard.output_box = vela_output_box(output);
+    }
     // Like Windows: the pointer goes to the title bar (move) or the center of
     // the window (size), and follows it from there.
     if (mode == VELA_CURSOR_MOVE) {
@@ -796,6 +801,44 @@ bool vela_interact_keyboard(struct vela_server *server, const uint32_t *syms, in
     return true;
 }
 
+static void restore_keyboard_frame(struct vela_view *view)
+{
+    struct vela_server *server = view->server;
+    struct vela_interaction *interaction = server->interaction;
+    double x = interaction->keyboard.tree_x;
+    double y = interaction->keyboard.tree_y;
+    struct wlr_box geometry = interaction->keyboard.geometry;
+    bool resize = interaction->keyboard.mode == VELA_CURSOR_RESIZE && interaction->keyboard.edge_chosen;
+    // The operation may have crossed outputs. Resolve its starting point
+    // only on cancellation so a temporary display preview can roll back.
+    struct wlr_box old = interaction->keyboard.output_box;
+    struct vela_output *output = vela_output_named(server, interaction->keyboard.output);
+    struct wlr_box box = output ? vela_output_box(output) : (struct wlr_box) { 0 };
+    bool removed = wlr_box_empty(&box);
+    if (removed) {
+        output = vela_view_output(view);
+        box = output ? vela_output_box(output) : (struct wlr_box) { 0 };
+    }
+    if (output && !wlr_box_empty(&box) && !wlr_box_empty(&old)) {
+        x += box.x - old.x;
+        y += box.y - old.y;
+        if (removed || box.width != old.width || box.height != old.height) {
+            struct wlr_box frame = geometry;
+            frame.x += (int)lround(x);
+            frame.y += (int)lround(y);
+            struct wlr_box fitted = vela_output_fit(output, frame);
+            x += fitted.x - frame.x;
+            y += fitted.y - frame.y;
+            resize |= fitted.width != frame.width || fitted.height != frame.height;
+            geometry = fitted;
+        }
+    }
+    vela_node_set_position(&view->tree->node, x, y);
+    if (resize) {
+        vela_view_configure_size(view, geometry.width, geometry.height);
+    }
+}
+
 static void finish_keyboard(struct vela_server *server, bool confirm)
 {
     struct vela_interaction *interaction = server->interaction;
@@ -804,12 +847,7 @@ static void finish_keyboard(struct vela_server *server, bool confirm)
         return;
     }
     if (!confirm) {
-        // Esc: back to how it was.
-        vela_node_set_position(&view->tree->node, interaction->keyboard.tree_x, interaction->keyboard.tree_y);
-        if (interaction->keyboard.mode == VELA_CURSOR_RESIZE && interaction->keyboard.edge_chosen) {
-            vela_view_configure_size(view, interaction->keyboard.geometry.width,
-                interaction->keyboard.geometry.height);
-        }
+        restore_keyboard_frame(view);
     }
     vela_snap_end_zone(server, false);
     vela_view_update_taskbar_output(view);
@@ -845,12 +883,9 @@ void vela_interact_cancel_for_lock(struct vela_server *server)
     memset(&server->input->implicit_grab, 0, sizeof(server->input->implicit_grab));
 }
 
-void vela_interact_hide_view(struct vela_view *view)
+void vela_interact_cancel_drag(struct vela_view *view)
 {
     struct vela_server *server = view->server;
-    if (server->interaction->keyboard.view == view) {
-        vela_interact_cancel_keyboard(server);
-    }
     if (server->interaction->pending_title_drag.view == view) {
         server->interaction->pending_title_drag.view = NULL;
     }
@@ -859,6 +894,15 @@ void vela_interact_hide_view(struct vela_view *view)
         server->grabbed = NULL;
         server->cursor_mode = VELA_CURSOR_PASSTHROUGH;
     }
+}
+
+void vela_interact_hide_view(struct vela_view *view)
+{
+    struct vela_server *server = view->server;
+    if (server->interaction->keyboard.view == view) {
+        vela_interact_cancel_keyboard(server);
+    }
+    vela_interact_cancel_drag(view);
     // A locked pointer skips the usual hit test, even when its window is
     // sliding out in the input-transparent layer. Release only this window's
     // constraint, leaving games pinned to all desktops alone.

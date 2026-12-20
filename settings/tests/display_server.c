@@ -47,6 +47,9 @@ bool vela_output_commit_mode(struct vela_output *output, struct wlr_output_state
 }
 void vela_output_arrange_layers(struct vela_output *output) {}
 void vela_views_check_outputs(struct vela_server *server) {}
+void vela_view_rescue(struct vela_view* view, const char* from, int old_x, int old_y)
+{
+}
 void vela_view_keep_in_place(struct vela_view *view) {}
 // No mapped windows exist in this CPU-only display preview fixture.
 // Provide the view/scene entry points used by the actual output manager's

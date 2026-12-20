@@ -162,7 +162,14 @@ frame along with a maximized, snapped or fullscreen window. It remembers
 the normal position relative to the original output so Restore works on
 the remaining display. It fits the saved size only on Restore, so a
 temporary move to a smaller output preserves the original dimensions.
-The frame already includes Vela's title bar. The hotplug tests in
+If the usable area shrinks, Restore fits the entire frame, including
+Vela's title bar. On an unchanged layout it preserves a window that
+straddles two monitors. A preview can give two different monitors the
+same coordinates in succession, so rollback tracks the original output
+by name. Keyboard Move and Size also remember where they started.
+Escape uses that output's current origin or fits the frame on a remaining
+output. Removing the display under a drag ends the drag. Moving the
+display keeps the drag attached to the same point. The hotplug tests in
 [`test_outputs.py`](../tests/functional/test_outputs.py) check actual frame
 coordinates because a window outside the layout can still report the
 output under the pointer.

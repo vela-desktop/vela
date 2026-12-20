@@ -65,6 +65,8 @@ struct vela_interaction {
         double tree_x; // as it was, for Esc
         double tree_y;
         struct wlr_box geometry;
+        char output[64]; // the starting output, even after crossing to another
+        struct wlr_box output_box;
     } keyboard;
 };
 
@@ -97,6 +99,8 @@ void vela_interact_cancel_for_lock(struct vela_server *server);
 // Refresh the lock-surface pointer focus without synthesizing mouse movement.
 void vela_interact_retarget_lock_pointer(struct vela_server *server);
 
+// Drop a pending or active pointer drag without losing its button release.
+void vela_interact_cancel_drag(struct vela_view *view);
 // A minimized window or one leaving the current desktop gives up its
 // keyboard operation, pointer constraint and pending or active drag.
 void vela_interact_hide_view(struct vela_view *view);

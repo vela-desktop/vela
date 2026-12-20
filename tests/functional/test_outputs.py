@@ -180,6 +180,30 @@ class Outputs(unittest.TestCase):
         self.assertLessEqual(restored["x"] + restored["w"], state.output["w"])
         self.assertLessEqual(restored["y"] + restored["h"], state.output["h"])
 
+    def test_restore_fits_after_scaling_even_when_center_remains_visible(self):
+        window = self.vela.open_window(1600, 900, decorated=True)
+        self.vela.keys("super+up")
+        self.vela.wait_for(lambda s: s.window(window)["w"] == 1920, what="maximized")
+        self.vela.randr("--output", "HEADLESS-1", "--scale", 1.5)
+        self.vela.wait_for(lambda s: s.window(window)["w"] == 1280, what="maximized at 150%")
+        self.vela.keys("super+down")
+        self.vela.wait_for(lambda s: not s.window(window)["maximized"], what="restored")
+        self.assertEqual(self.vela.wait_still(window), (0, 0, 1280, 720))
+
+    def test_restore_preserves_a_frame_spanning_two_outputs(self):
+        self.add_second()
+        window = self.vela.open_window(400, 300)
+        x, y, w, h = self.vela.wait_still(window)
+        self.vela.input("move", x + w // 2, y + h // 2, "keydown", "super", "down",
+                        "move", 1800, 400, "sleep", 100, "up", "keyup", "super")
+        normal = self.vela.wait_still(window)
+        self.assertTrue(normal[0] < 1920 < normal[0] + normal[2])
+        self.vela.keys("super+up")
+        self.vela.wait_for(lambda s: s.window(window)["maximized"], what="maximized")
+        self.vela.keys("super+down")
+        self.vela.wait_for(lambda s: not s.window(window)["maximized"], what="restored")
+        self.assertEqual(self.vela.wait_still(window), normal)
+
     def test_hotplug_with_its_own_scale(self):
         state = self.add_second()
         scales = {output["name"]: output["scale"] for output in state["outputs"]}
@@ -203,6 +227,22 @@ class Outputs(unittest.TestCase):
             what="third output fills the gap left by the middle one")
         third = next(o for o in state["outputs"] if o["name"] == "HEADLESS-3")
         self.assertEqual(third["y"], 0)
+
+    def test_resize_stops_when_its_own_output_is_unplugged(self):
+        self.add_second()
+        self.vela.input("move", 2600, 400)
+        window = self.vela.open_window(300, 200)
+        x, y, w, h = self.vela.wait_still(window)
+        self.assertGreaterEqual(x, 1920)
+        with self.vela.input_session() as send:
+            send("move", x + w - 20, y + h - 20, "keydown", "super", "down", "right", "rel", 30, 20)
+            self.vela.wait_for(lambda s: s.window(window)["w"] == w + 30, what="resizing on the second output")
+            self.vela.command("test-output remove HEADLESS-2")
+            self.vela.wait_for(lambda s: len(s["outputs"]) == 1 and s.window(window)["x"] < 1920,
+                               what="the resizing window rescued")
+            rescued = self.vela.wait_still(window)
+            send("move", 1200, 600, "up", "right", "keyup", "super")
+        self.assertEqual(self.vela.wait_still(window), rescued)
 
     def test_resize_follows_the_output_when_the_middle_monitor_is_unplugged(self):
         self.add_second()
@@ -262,6 +302,91 @@ class Outputs(unittest.TestCase):
                                    what="the resize continues after only the pointer moves")
             finally:
                 send("up", "right", "keyup", "super")
+
+    def check_keyboard_cancel_after_unplug(self, mode):
+        self.add_second()
+        self.vela.input("move", 2600, 400)
+        window = self.vela.open_window(300, 200)
+        self.assertGreaterEqual(self.vela.state().window(window)["x"], 1920)
+        self.vela.keyboard_interaction(mode)
+        self.vela.command("test-output remove HEADLESS-2")
+        self.vela.wait_for(lambda s: len(s["outputs"]) == 1 and s.window(window)["x"] < 1920,
+                           what="rescued to the first output")
+        rescued = self.vela.wait_still(window)
+        self.assertTrue(0 <= rescued[0] <= 1920 - rescued[2])
+        self.vela.command("workspace new switch")
+        self.vela.wait_for(lambda s: s["workspace"] == 1, what="second desktop")
+        self.assertIsNone(self.vela.state()["keyboardInteraction"])
+        self.vela.command("workspace switch 0")
+        self.vela.wait_for(lambda s: s["workspace"] == 0, what="first desktop")
+        self.assertEqual(self.vela.wait_still(window), rescued)
+
+    def test_cancel_move_after_unplug(self):
+        self.check_keyboard_cancel_after_unplug("move")
+
+    def test_cancel_resize_after_unplug(self):
+        self.check_keyboard_cancel_after_unplug("resize")
+
+    def test_cancel_move_after_leaving_the_unplugged_output(self):
+        self.add_second()
+        self.vela.input("move", 2600, 400)
+        window = self.vela.open_window(300, 200)
+        x, y, w, h = self.vela.wait_still(window)
+        self.assertGreaterEqual(x, 1920)
+        self.vela.keyboard_interaction("move")
+        # Only the position saved for Escape is still on the second output.
+        self.vela.input("move", 800, 400)
+        self.vela.wait_for(lambda s: s.window(window)["x"] < 1920 - w, what="moved to the first output")
+        self.vela.command("test-output remove HEADLESS-2")
+        self.vela.wait_for(lambda s: len(s["outputs"]) == 1, what="one output left")
+        self.vela.keys("Escape")
+        self.vela.wait_for(lambda s: s["keyboardInteraction"] is None, what="move cancelled")
+        self.assertEqual(self.vela.wait_still(window), (x - 1920, y, w, h))
+
+    def test_cancel_move_when_only_the_destination_disappears(self):
+        self.add_second()
+        window = self.vela.open_window(300, 200)
+        before = self.vela.wait_still(window)
+        self.vela.keyboard_interaction("move")
+        self.vela.input("move", 2600, 400)
+        self.vela.wait_for(lambda s: s.window(window)["x"] >= 1920, what="moved to the second output")
+        self.vela.randr("--output", "HEADLESS-2", "--off")
+        self.assertEqual(self.vela.wait_still(window), before)
+        self.assertIsNone(self.vela.state()["keyboardInteraction"])
+        self.vela.randr("--output", "HEADLESS-2", "--on")
+        self.assertEqual(self.vela.wait_still(window), before)
+
+    def test_minimize_after_unplug_during_active_keyboard_resize(self):
+        self.add_second()
+        self.vela.input("move", 2600, 400)
+        window = self.vela.open_window(300, 200)
+        x, y, w, h = self.vela.wait_still(window)
+        self.vela.keyboard_interaction("resize")
+        self.vela.keys("Left", "Left")
+        self.vela.wait_for(lambda s: s.window(window)["w"] == w + 10, what="left edge moved")
+        self.vela.command("test-output remove HEADLESS-2")
+        self.vela.wait_for(lambda s: len(s["outputs"]) == 1 and s.window(window)["x"] < 1920,
+                           what="rescued after resize")
+        self.vela.command(f"window {window} minimize")
+        self.vela.wait_for(lambda s: s.window(window)["minimized"], what="minimized")
+        self.assertIsNone(self.vela.state()["keyboardInteraction"])
+        self.vela.command(f"window {window} restore")
+        self.vela.wait_for(lambda s: s["focused"] == window, what="restored")
+        self.assertEqual(self.vela.wait_still(window), (x - 1920, y, w, h))
+
+    def test_cancel_move_after_layout_shift(self):
+        self.add_second()
+        window = self.vela.open_window(300, 200)
+        x, y, w, h = self.vela.wait_still(window)
+        self.vela.keyboard_interaction("move")
+        self.vela.keys("Right")
+        self.vela.wait_for(lambda s: s.window(window)["x"] == x + 10, what="first step")
+        self.vela.randr("--output", "HEADLESS-2", "--pos", "-1280,0")
+        self.vela.keys("Right")
+        self.vela.wait_for(lambda s: s.window(window)["x"] == x + 1280 + 20, what="second step after translation")
+        self.vela.keys("Escape")
+        self.vela.wait_for(lambda s: s["keyboardInteraction"] is None, what="move cancelled")
+        self.assertEqual(self.vela.wait_still(window), (x + 1280, y, w, h))
 
     def test_windows_are_rescued_and_come_back(self):
         state = self.add_second()
@@ -464,6 +589,39 @@ class Outputs(unittest.TestCase):
         self.vela.command("test-output remove HEADLESS-2")
         self.assertEqual(settings.wait(timeout=5), 0)
         self.assertEqual([o["name"] for o in self.vela.state()["outputs"]], ["HEADLESS-1"])
+
+    def test_settings_rollback_restores_disabled_left_output_windows(self):
+        self.add_second()
+        self.vela.input("move", 2600, 400)
+        right = self.vela.open_window(300, 200)
+        before = self.vela.wait_still(right)
+        self.assertGreaterEqual(before[0], 1920)
+        self.vela.input("move", 500, 300)
+        left = self.vela.open_window(command=[tool("vela-pattern"), "--fullscreen-parent", "640", "480"])
+        self.assertEqual(self.vela.wait_still(left), (0, 0, 1920, 1080))
+        settings = self.settings_preview(disable="HEADLESS-1")
+        self.assertEqual(self.vela.wait_still(left), (0, 0, 1280, 720))
+        settings.kill()
+        settings.wait(2)
+        self.vela.wait_for(lambda s: all(o["enabled"] for o in s["outputs"]), what="both outputs enabled")
+        self.assertEqual(self.vela.wait_still(left), (0, 0, 1920, 1080))
+        self.assertEqual(self.vela.wait_still(right), before)
+
+    def test_settings_rollback_returns_maximized_window_to_smaller_output(self):
+        self.vela.randr("--output", "HEADLESS-1", "--scale", 2.5)
+        self.add_second()
+        self.vela.randr("--output", "HEADLESS-2", "--scale", 1)
+        self.vela.input("move", 300, 200)
+        window = self.vela.open_window(300, 200, decorated=True)
+        self.vela.keys("super+up")
+        self.assertEqual(self.vela.wait_still(window), (0, 0, 768, 432))
+        settings = self.settings_preview(disable="HEADLESS-1")
+        self.assertEqual(self.vela.wait_still(window), (0, 0, 1920, 1080))
+        # Until the resize is acknowledged, the old center lies on the right.
+        settings.kill()
+        settings.wait(2)
+        self.vela.wait_for(lambda s: all(o["enabled"] for o in s["outputs"]), what="both outputs enabled")
+        self.assertEqual(self.vela.wait_still(window), (0, 0, 768, 432))
 
     def test_settings_crash_reverts_native_preview(self):
         before = self.vela.state().output

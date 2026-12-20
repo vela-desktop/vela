@@ -13,13 +13,18 @@ under "Unreleased" in the pull request that makes a user-visible change.
 - Switching desktops or minimizing a window releases its pointer lock and
   ends any window move or resize. Hidden windows stay hidden during animations,
   and a desktop shortcut no longer sends an arrow key to the newly focused app.
+  X11 windows reopened during a desktop switch accept clicks again.
 
 - Clicking another mouse button while moving or resizing a window no longer
   interrupts the drag, including in Qt apps with their own title bars.
+  A drag continues while a second mouse holds the same button.
 
 - Fullscreen windows follow display scale changes, and X11 games use the
-  exact display resolution at fractional scales. Maximized windows remember
-  their normal size when a larger monitor disconnects and returns.
+  exact display resolution at fractional scales without covering the next
+  monitor. Reverting a display preview brings windows back to the original
+  monitor. Maximized windows remember their normal size when a larger
+  monitor disconnects and returns. Restoring a window after a scale change
+  keeps its title bar within reach.
 
 - When a move requires copying, Files leaves newly added files behind
   if the copy did not include them. If copying or syncing an item fails,

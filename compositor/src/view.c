@@ -342,20 +342,30 @@ static struct vela_output *initial_output(struct vela_view *view)
     return vela_view_output(parent);
 }
 
-struct vela_output *vela_view_output(struct vela_view *view)
+// A fixed frame already occupies the requested output while the client
+// redraws. Its old size could put the center on a neighboring output.
+static struct wlr_box output_frame(struct vela_view *view)
 {
     struct wlr_box frame = vela_view_frame_box(view);
-    // Before the client redraws, the center of the old frame can fall
-    // on a neighbor. Use the requested fullscreen size for Wayland and
-    // the exact frame origin for X11 (no shadow margins).
-    if (view->fullscreen) {
-        if (view->x11) {
-            frame.width = frame.height = 0;
-        } else if (view->xdg->scheduled.width > 0 && view->xdg->scheduled.height > 0) {
-            frame.width = view->xdg->scheduled.width;
-            frame.height = view->xdg->scheduled.height;
-        }
+    if (!view->fullscreen && !view->maximized && vela_snap_is_none(view->snap)) {
+        return frame;
     }
+    int bar = vela_view_title_bar_height(view);
+    if (view->fullscreen && view->x11) {
+        frame.width = frame.height = 0; // exact origin, no shadow margins
+    } else if (view->xdg && view->xdg->scheduled.width > 0 && view->xdg->scheduled.height > 0) {
+        frame.width = view->xdg->scheduled.width;
+        frame.height = view->xdg->scheduled.height + bar;
+    } else if (view->x11 && view->x11_width > 0 && view->x11_height > 0) {
+        frame.width = (int)lround(view->x11_width);
+        frame.height = (int)lround(view->x11_height) + bar;
+    }
+    return frame;
+}
+
+struct vela_output *vela_view_output(struct vela_view *view)
+{
+    struct wlr_box frame = output_frame(view);
     struct vela_output *output = vela_output_at(view->server, frame.x + frame.width / 2.0, frame.y + frame.height / 2.0);
     return output ? output : vela_output_under_cursor(view->server);
 }
@@ -417,6 +427,14 @@ struct wlr_box vela_view_minimize_target(struct vela_view *view)
     return (struct wlr_box) { area.x + area.width / 2 - 24, area.y + area.height - 48, 48, 48 };
 }
 
+void vela_view_save_restore(struct vela_view *view)
+{
+    struct vela_output *output = vela_view_output(view);
+    view->restore = vela_view_frame_box(view);
+    view->restore_area_width = output ? output->usable.width : 0;
+    view->restore_area_height = output ? output->usable.height : 0;
+}
+
 // Where the window returns when it stops being maximized or fullscreen. If it
 // appeared that way (many apps remember their state), there is no saved
 // position: the size the X11 app asked for is used, otherwise two thirds of
@@ -425,15 +443,15 @@ struct wlr_box vela_view_restore_box(struct vela_view *view)
 {
     struct wlr_box saved = view->restore;
     if (!wlr_box_empty(&saved)) {
-        // A scale or mode change can leave the maximized frame visible
-        // but put the saved one outside the layout. Fit it only on restore
-        // so reverting a display preview preserves the original position.
-        if (view->home_output[0]
-            || !vela_output_at(view->server, saved.x + saved.width / 2.0, saved.y + saved.height / 2.0)) {
-            struct vela_output *output = vela_view_output(view);
-            if (output) {
-                return vela_output_fit(output, saved);
-            }
+        // A smaller area can strand just the title bar buttons. Fit only
+        // on restore so an unchanged or reverted layout preserves even a
+        // window deliberately straddling two outputs.
+        struct vela_output *output = vela_view_output(view);
+        if (output
+            && (view->home_output[0] || output->usable.width < view->restore_area_width
+                || output->usable.height < view->restore_area_height
+                || !vela_output_at(view->server, saved.x + saved.width / 2.0, saved.y + saved.height / 2.0))) {
+            return vela_output_fit(output, saved);
         }
         return saved;
     }
@@ -1058,7 +1076,7 @@ void vela_view_set_maximized(struct vela_view *view, bool on, bool animate)
         }
         vela_view_leave_snap_group(view);
         if (view->mapped && vela_snap_is_none(view->snap)) {
-            view->restore = vela_view_frame_box(view); // from snapped it goes back to the free size
+            vela_view_save_restore(view); // from snapped it goes back to the free size
         }
         if (!vela_snap_is_none(view->snap)) {
             view->snap = vela_snap_none;
@@ -1107,7 +1125,7 @@ void vela_view_set_fullscreen(struct vela_view *view, bool on)
 
     if (on) {
         if (view->mapped && !view->maximized && vela_snap_is_none(view->snap)) {
-            view->restore = vela_view_frame_box(view);
+            vela_view_save_restore(view);
         }
         view->fullscreen = true;
         send_fullscreen(view, true);
@@ -1215,16 +1233,34 @@ void vela_view_set_minimized(struct vela_view *view, bool on)
     vela_fullscreen_restack(server);
 }
 
-// (x, y) locates the normal frame, including Vela's title bar. Keep its
-// position even while another geometry is in use, so Restore stays reachable.
-static void move_to_output(struct vela_view *view, struct vela_output *output, int x, int y)
+static struct wlr_box prepare_output_move(struct vela_view *view)
 {
     vela_view_finish_open_animation(view);
+    // Cancel Move/Size before rescue or return home. Otherwise a later
+    // Escape or desktop switch could restore the old layout coordinates.
+    // A resize configure may still be awaiting the client's response.
+    struct vela_interaction *interaction = view->server->interaction;
+    if (interaction->keyboard.view == view) {
+        struct wlr_box frame = interaction->keyboard.geometry;
+        frame.x += (int)lround(interaction->keyboard.tree_x);
+        frame.y += (int)lround(interaction->keyboard.tree_y);
+        vela_interact_cancel_keyboard(view->server);
+        return frame;
+    }
+    vela_interact_cancel_drag(view);
+    bool fixed = view->fullscreen || view->maximized || !vela_snap_is_none(view->snap);
+    return fixed && !wlr_box_empty(&view->restore) ? view->restore : vela_view_frame_box(view);
+}
+
+// Keep the normal frame's position even while another geometry is in use,
+// so Restore stays reachable.
+static void move_to_output(struct vela_view *view, struct vela_output *output, struct wlr_box normal)
+{
     struct wlr_box geometry = vela_view_geometry(view);
     if (view->fullscreen || view->maximized || !vela_snap_is_none(view->snap)) {
         if (!wlr_box_empty(&view->restore)) {
-            view->restore.x = x;
-            view->restore.y = y;
+            view->restore.x = normal.x;
+            view->restore.y = normal.y;
         }
         // The old frame can be larger than the destination. Its center
         // cannot identify the output until the client has resized.
@@ -1233,9 +1269,9 @@ static void move_to_output(struct vela_view *view, struct vela_output *output, i
         vela_view_configure_size(view, place.width, place.height);
         return;
     }
-    struct wlr_box frame = vela_output_fit(output, (struct wlr_box) { x, y, geometry.width, geometry.height });
+    struct wlr_box frame = vela_output_fit(output, normal);
     vela_node_set_position(&view->tree->node, frame.x - geometry.x, frame.y - geometry.y);
-    if (frame.width != geometry.width || frame.height != geometry.height) {
+    if (frame.width != normal.width || frame.height != normal.height) {
         vela_view_configure_size(view, frame.width, frame.height);
     } else {
         vela_view_sync_x11(view);
@@ -1814,6 +1850,65 @@ static int compare_seen(const void *a, const void *b)
     return strcmp(((const struct vela_seen_output *)a)->name, ((const struct vela_seen_output *)b)->name);
 }
 
+static void view_output_point(struct vela_view *view, double *cx, double *cy)
+{
+    struct wlr_box frame = output_frame(view);
+    // The old fullscreen size can reach into a different output after
+    // a mode change. Sample just inside the origin to allow for rounding
+    // at an open edge (vela_place_axis), but never past the center
+    // of a frame only one logical unit wide or high.
+    double dx = frame.width / 2.0;
+    double dy = frame.height / 2.0;
+    *cx = frame.x + (view->fullscreen ? fmin(1.0, dx) : dx);
+    *cy = frame.y + (view->fullscreen ? fmin(1.0, dy) : dy);
+}
+
+void vela_view_rescue(struct vela_view *view, const char *from, int old_x, int old_y)
+{
+    struct vela_server *server = view->server;
+    struct vela_interaction *interaction = server->interaction;
+    char start_name[sizeof(interaction->keyboard.output)];
+    if (interaction->keyboard.view == view) {
+        struct vela_output *start = vela_output_named(server, interaction->keyboard.output);
+        if (start && start->wlr->enabled && wlr_output_layout_get(server->output_layout, start->wlr)) {
+            // Only the in-progress position left the layout. Cancel to
+            // the starting output, without assigning a temporary home.
+            vela_interact_cancel_keyboard(server);
+            return;
+        }
+        memcpy(start_name, interaction->keyboard.output, sizeof(start_name));
+        from = start_name[0] ? start_name : NULL;
+        old_x = interaction->keyboard.output_box.x;
+        old_y = interaction->keyboard.output_box.y;
+    }
+    struct wlr_box normal = prepare_output_move(view);
+    normal.x = from ? normal.x - old_x : 0;
+    normal.y = from ? normal.y - old_y : 0;
+    // Remember the first output even if the temporary one also goes away.
+    if (from && !view->home_output[0]) {
+        snprintf(view->home_output, sizeof(view->home_output), "%s", from);
+        view->home_x = normal.x;
+        view->home_y = normal.y;
+    }
+
+    double cx, cy, nx = 0.0, ny = 0.0;
+    view_output_point(view, &cx, &cy);
+    wlr_output_layout_closest_point(server->output_layout, NULL, cx, cy, &nx, &ny);
+    struct vela_output *target = vela_output_at(server, nx, ny);
+    if (!target && !wl_list_empty(&server->outputs)) {
+        target = wl_container_of(server->outputs.next, target, link);
+    }
+    if (!target || !wlr_output_layout_get(server->output_layout, target->wlr)) {
+        return; // no output: wait for one to come back
+    }
+    wlr_log(WLR_INFO, "%s disconnected: \"%s\" moves to %s", from ? from : "An output", vela_view_title(view),
+        target->wlr->name);
+    struct wlr_box to = vela_output_box(target);
+    normal.x += to.x;
+    normal.y += to.y;
+    move_to_output(view, target, normal);
+}
+
 void vela_views_check_outputs(struct vela_server *server)
 {
     // The current outputs, by name (as they will be remembered next time).
@@ -1835,15 +1930,6 @@ void vela_views_check_outputs(struct vela_server *server)
         if (!view->mapped) {
             continue;
         }
-        struct wlr_box frame = vela_view_frame_box(view);
-        // The old fullscreen size can reach into a different output after
-        // a mode change. Sample just inside the origin to allow for rounding
-        // at an open edge (vela_place_axis), but never past the center
-        // of a frame only one logical unit wide or high.
-        double dx = frame.width / 2.0;
-        double dy = frame.height / 2.0;
-        double cx = frame.x + (view->fullscreen ? fmin(1.0, dx) : dx);
-        double cy = frame.y + (view->fullscreen ? fmin(1.0, dy) : dy);
         // The output it was moved away from is back: it returns there.
         const struct vela_seen_output *home = view->home_output[0] ? seen_output(now, n, view->home_output) : NULL;
         if (home) {
@@ -1852,10 +1938,15 @@ void vela_views_check_outputs(struct vela_server *server)
                 wlr_log(WLR_INFO, "%s connected again: \"%s\" goes back there", view->home_output,
                     vela_view_title(view));
                 view->home_output[0] = '\0';
-                move_to_output(view, back, home->box.x + view->home_x, home->box.y + view->home_y);
+                struct wlr_box normal = prepare_output_move(view);
+                normal.x = home->box.x + view->home_x;
+                normal.y = home->box.y + view->home_y;
+                move_to_output(view, back, normal);
             }
             continue;
         }
+        double cx, cy;
+        view_output_point(view, &cx, &cy);
         struct vela_output *current = vela_output_at(server, cx, cy);
         if (current) {
             // Wait for the complete layout. Per-head commits can overlap
@@ -1872,39 +1963,14 @@ void vela_views_check_outputs(struct vela_server *server)
         }
         // Its output is gone: remember which it was (from last time's
         // positions) and move to the nearest output.
-        const char *from = NULL;
-        int x = 0, y = 0;
+        const struct vela_seen_output *from = NULL;
         for (int i = 0; i < server->seen_output_count; ++i) {
-            const struct wlr_box *box = &server->seen_outputs[i].box;
-            if (cx >= box->x && cx < box->x + box->width && cy >= box->y && cy < box->y + box->height) {
-                from = server->seen_outputs[i].name;
-                bool fixed = view->fullscreen || view->maximized || !vela_snap_is_none(view->snap);
-                struct wlr_box normal = fixed && !wlr_box_empty(&view->restore) ? view->restore : frame;
-                x = normal.x - box->x;
-                y = normal.y - box->y;
+            if (wlr_box_contains_point(&server->seen_outputs[i].box, cx, cy)) {
+                from = &server->seen_outputs[i];
                 break;
             }
         }
-        double nx = 0.0;
-        double ny = 0.0;
-        wlr_output_layout_closest_point(server->output_layout, NULL, cx, cy, &nx, &ny);
-        struct vela_output *target = vela_output_at(server, nx, ny);
-        if (!target && !wl_list_empty(&server->outputs)) {
-            target = wl_container_of(server->outputs.next, target, link);
-        }
-        if (!target || !wlr_output_layout_get(server->output_layout, target->wlr)) {
-            continue; // no output: wait for one to come back
-        }
-        if (from && !view->home_output[0]) {
-            snprintf(view->home_output, sizeof(view->home_output), "%s", from);
-            view->home_x = x;
-            view->home_y = y;
-        }
-        struct wlr_box to = vela_output_box(target);
-        wlr_log(WLR_INFO, "%s disconnected: \"%s\" moves to %s", from ? from : "An output", vela_view_title(view),
-            target->wlr->name);
-        // At the same relative point, if it fits.
-        move_to_output(view, target, to.x + x, to.y + y);
+        vela_view_rescue(view, from ? from->name : NULL, from ? from->box.x : 0, from ? from->box.y : 0);
     }
     free(server->seen_outputs);
     server->seen_outputs = now;
