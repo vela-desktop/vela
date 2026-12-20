@@ -26,6 +26,21 @@ install(TARGETS vela-polkit-agent RUNTIME DESTINATION ${CMAKE_INSTALL_LIBEXECDIR
 
 if(VELA_BUILD_SHELL)
     add_subdirectory(prompt)
+
+    # Resolve catalog codes with the same Qt locale data as the prompt.
+    # Only the build tool links Qt. The resident agent uses a constant table.
+    find_package(Qt6 6.7 REQUIRED COMPONENTS Core)
+    add_executable(vela-polkit-locale-generator agent/generate_locales.cpp)
+    target_link_libraries(vela-polkit-locale-generator PRIVATE Qt6::Core)
+    function(vela_polkit_locales target)
+        set(table "${CMAKE_CURRENT_BINARY_DIR}/${target}-locales.inc")
+        add_custom_command(OUTPUT "${table}"
+            COMMAND vela-polkit-locale-generator "${table}" ${ARGN}
+            DEPENDS vela-polkit-locale-generator VERBATIM)
+        target_sources(${target} PRIVATE "${table}")
+        target_compile_definitions(${target} PRIVATE VELA_POLKIT_LOCALES="${table}")
+    endfunction()
+    vela_polkit_locales(vela-polkit-agent)
 endif()
 
 # The core's tests (GoogleTest, like the compositor's): queue, cancellations,
@@ -35,6 +50,10 @@ if(VELA_BUILD_TOOLS)
     if(GTest_FOUND)
         include(GoogleTest)
         add_executable(vela-polkit-tests tests/agent_test.cpp)
+        if(VELA_BUILD_SHELL)
+            # Keep the new-language cases independent of Weblate's current progress.
+            vela_polkit_locales(vela-polkit-tests en,it,de,pt,fr,fr_CA,es_150,es-150,es-MX,zh_Hant,sr_Latn,qaa)
+        endif()
         target_compile_options(vela-polkit-tests PRIVATE -Wall -Wextra)
         target_link_libraries(vela-polkit-tests PRIVATE vela-polkit-core GTest::gtest_main)
         gtest_discover_tests(vela-polkit-tests TEST_PREFIX "polkit.")
