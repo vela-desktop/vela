@@ -204,6 +204,30 @@ class Outputs(unittest.TestCase):
         self.vela.wait_for(lambda s: not s.window(window)["maximized"], what="restored")
         self.assertEqual(self.vela.wait_still(window), normal)
 
+    def test_resnap_uses_the_restored_center_before_the_client_redraws(self):
+        self.add_second()
+        window = self.vela.open_focused(400, 300)
+        x, y, w, h = self.vela.wait_still(window)
+        self.vela.input("move", x + w // 2, y + h // 2, "keydown", "super", "down",
+                        "move", 1800, 400, "sleep", 100, "up", "keyup", "super")
+        normal = self.vela.wait_still(window)
+        # A stale 960-wide tile at the restored position would have its
+        # center on the second output instead of the first.
+        self.assertLess(normal[0] + w // 2, 1920)
+        self.assertGreater(normal[0] + 480, 1920)
+        self.vela.keys("super+Left")
+        self.assertEqual(self.vela.wait_still(window), (0, 0, 960, 1080))
+        client = self.vela.clients[-1]
+        client.send_signal(signal.SIGSTOP)
+        try:
+            self.vela.input("key", "super+Right", "key", "super+Right")
+            self.vela.wait_for(lambda s: s.window(window)["snap"] == [6, 0, 12, 12], what="resnapped")
+        finally:
+            client.send_signal(signal.SIGCONT)
+        self.assertEqual(self.vela.wait_still(window), (960, 0, 960, 1080))
+        self.vela.keys("super+Left")
+        self.assertEqual(self.vela.wait_still(window), normal)
+
     def test_hotplug_with_its_own_scale(self):
         state = self.add_second()
         scales = {output["name"]: output["scale"] for output in state["outputs"]}

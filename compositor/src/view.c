@@ -170,12 +170,17 @@ static struct vela_view *view_parent(const struct vela_view *view)
 #endif
 }
 
-void vela_view_configure_size(struct vela_view *view, int width, int height)
+void vela_view_configure_size(struct vela_view *view, double width, double height)
 {
     // Sizes are of the whole frame: the app gets the part below Vela's bar.
-    int app_height = height > 0 ? vela_max(1, height - vela_view_title_bar_height(view)) : 0;
+    double app_height = height > 0 ? fmax(1.0, height - vela_view_title_bar_height(view)) : 0;
     if (view->xdg) {
-        wlr_xdg_toplevel_set_size(view->xdg, width, app_height);
+        // A resize, its cancellation and a restore can all be followed by
+        // another shortcut before the client commits the requested size.
+        view->size_serial = wlr_xdg_toplevel_set_size(view->xdg, (int)lround(width), (int)lround(app_height));
+        view->size_pending = view->mapped && width > 0 && app_height > 0;
+        view->margin_x = view->xdg->base->geometry.x;
+        view->margin_y = view->xdg->base->geometry.y;
         return;
     }
     view->x11_width = width;
@@ -342,12 +347,13 @@ static struct vela_output *initial_output(struct vela_view *view)
     return vela_view_output(parent);
 }
 
-// A fixed frame already occupies the requested output while the client
-// redraws. Its old size could put the center on a neighboring output.
+// A fixed frame or a pending resize already occupies the requested
+// position. An old buffer could put its center on a neighboring output
+// or make the next shortcut save a tile as the floating size.
 static struct wlr_box output_frame(struct vela_view *view)
 {
     struct wlr_box frame = vela_view_frame_box(view);
-    if (!view->fullscreen && !view->maximized && vela_snap_is_none(view->snap)) {
+    if (!view->size_pending && !view->fullscreen && !view->maximized && vela_snap_is_none(view->snap)) {
         return frame;
     }
     int bar = vela_view_title_bar_height(view);
@@ -427,10 +433,63 @@ struct wlr_box vela_view_minimize_target(struct vela_view *view)
     return (struct wlr_box) { area.x + area.width / 2 - 24, area.y + area.height - 48, 48, 48 };
 }
 
+struct wlr_fbox vela_view_exact_frame(struct vela_view *view)
+{
+    struct wlr_box frame = output_frame(view);
+    struct wlr_box g = vela_view_geometry(view);
+    struct wlr_fbox exact = { view->tree->node.x + g.x, view->tree->node.y + g.y, frame.width, frame.height };
+#if WLR_HAS_XWAYLAND
+    if (view->x11 && !view->fullscreen) {
+        // 402 and 403 native pixels both round to 322 logical units at 125%.
+        double d = view->x11_density > 0.0 ? view->x11_density : 1.0;
+        exact.width = view->x11_width > 0.0 ? view->x11_width : view->x11->width / d;
+        exact.height = view->x11_height > 0.0 ? view->x11_height : view->x11->height / d;
+        exact.height += vela_view_title_bar_height(view);
+    }
+#endif
+    return exact;
+}
+
+struct wlr_box vela_round_frame(struct wlr_fbox frame)
+{
+    return (struct wlr_box) { (int)lround(frame.x), (int)lround(frame.y), (int)lround(frame.width),
+        (int)lround(frame.height) };
+}
+
+struct wlr_fbox vela_view_fit_frame(
+    const struct vela_view *view, const struct vela_output *output, struct wlr_fbox frame)
+{
+    const struct wlr_box *area = &output->usable;
+    struct vela_area bounds = view->x11 ? vela_output_usable_area(output)
+                                        : (struct vela_area) { area->x, area->y, area->width, area->height };
+    frame.width = fmin(frame.width, bounds.width);
+    frame.height = fmin(frame.height, bounds.height);
+    double width = frame.width;
+    double height = frame.height;
+    if (view->x11) {
+        // X11 rounds the client's origin and size independently. Bound the
+        // origin using the rounded buffer below the bar, even when leaving
+        // fullscreen. Keep the requested size for moves to another scale.
+        double scale = output->wlr->scale;
+        double bar = view->decoration ? VELA_DECORATION_HEIGHT : 0;
+        // A full-height window has only the pixels below the rounded bar.
+        double available = round(bounds.height * scale) - round(bar * scale);
+        frame.height = fmin(frame.height, bar + available / scale);
+        width = round(width * scale) / scale;
+        height = bar + round((frame.height - bar) * scale) / scale;
+    }
+    frame.x = vela_clampd(frame.x, bounds.x, bounds.x + fmax(0, bounds.width - width));
+    frame.y = vela_clampd(frame.y, bounds.y, bounds.y + fmax(0, bounds.height - height));
+    return frame;
+}
+
 void vela_view_save_restore(struct vela_view *view)
 {
+    if (!view->mapped || view->maximized || view->fullscreen || !vela_snap_is_none(view->snap)) {
+        return;
+    }
     struct vela_output *output = vela_view_output(view);
-    view->restore = vela_view_frame_box(view);
+    view->restore = vela_view_exact_frame(view);
     view->restore_area_width = output ? output->usable.width : 0;
     view->restore_area_height = output ? output->usable.height : 0;
 }
@@ -439,10 +498,10 @@ void vela_view_save_restore(struct vela_view *view)
 // appeared that way (many apps remember their state), there is no saved
 // position: the size the X11 app asked for is used, otherwise two thirds of
 // the output, centered.
-struct wlr_box vela_view_restore_box(struct vela_view *view)
+struct wlr_fbox vela_view_restore_box(struct vela_view *view)
 {
-    struct wlr_box saved = view->restore;
-    if (!wlr_box_empty(&saved)) {
+    struct wlr_fbox saved = view->restore;
+    if (!wlr_fbox_empty(&saved)) {
         // A smaller area can strand just the title bar buttons. Fit only
         // on restore so an unchanged or reverted layout preserves even a
         // window deliberately straddling two outputs.
@@ -451,13 +510,13 @@ struct wlr_box vela_view_restore_box(struct vela_view *view)
             && (view->home_output[0] || output->usable.width < view->restore_area_width
                 || output->usable.height < view->restore_area_height
                 || !vela_output_at(view->server, saved.x + saved.width / 2.0, saved.y + saved.height / 2.0))) {
-            return vela_output_fit(output, saved);
+            return vela_view_fit_frame(view, output, saved);
         }
         return saved;
     }
     struct vela_output *output = vela_view_output(view);
     if (!output) {
-        return view->restore;
+        return saved;
     }
     const struct wlr_box area = output->usable;
     struct wlr_box frame = { 0, 0, area.width * 2 / 3, area.height * 2 / 3 };
@@ -477,7 +536,7 @@ struct wlr_box vela_view_restore_box(struct vela_view *view)
     frame = vela_output_fit(output, frame);
     frame.x = area.x + (area.width - frame.width) / 2;
     frame.y = area.y + (area.height - frame.height) / 2;
-    return frame;
+    return (struct wlr_fbox) { frame.x, frame.y, frame.width, frame.height };
 }
 
 static struct vela_placement fixed_placement(struct vela_view *view, struct vela_output *output)
@@ -1034,16 +1093,15 @@ static void apply_maximized(struct vela_view *view)
     }
 }
 
-// Back to the free frame it had before being maximized or fullscreen.
-static void restore(struct vela_view *view, struct wlr_box back)
+void vela_view_restore_frame(struct vela_view *view, struct wlr_fbox frame)
 {
-    if (view->mapped && back.width > 0) {
+    if (view->mapped && frame.width > 0) {
         struct wlr_box geometry = vela_view_geometry(view);
-        vela_node_set_position(&view->tree->node, back.x - geometry.x, back.y - geometry.y);
+        vela_node_set_position(&view->tree->node, frame.x - geometry.x, frame.y - geometry.y);
     }
     // For X11, configure after positioning: size-only then move-only
     // configurations can leave the X11 window offset from Vela's scene.
-    vela_view_configure_size(view, back.width, back.height);
+    vela_view_configure_size(view, frame.width, frame.height);
 }
 
 void vela_view_morph(struct vela_view *view, struct wlr_box to, bool corners)
@@ -1075,9 +1133,7 @@ void vela_view_set_maximized(struct vela_view *view, bool on, bool animate)
                 view, (struct wlr_box) { (int)lround(place.x), (int)lround(place.y), place.width, place.height }, false);
         }
         vela_view_leave_snap_group(view);
-        if (view->mapped && vela_snap_is_none(view->snap)) {
-            vela_view_save_restore(view); // from snapped it goes back to the free size
-        }
+        vela_view_save_restore(view);
         if (!vela_snap_is_none(view->snap)) {
             view->snap = vela_snap_none;
             vela_view_send_tiled(view, WLR_EDGE_NONE);
@@ -1090,16 +1146,16 @@ void vela_view_set_maximized(struct vela_view *view, bool on, bool animate)
 
     // Resolve the output while the requested fixed size still applies.
     // An older buffer may span a neighboring output during rollback.
-    struct wlr_box back = vela_view_restore_box(view);
+    struct wlr_fbox back = vela_view_restore_box(view);
     if (animate) {
-        vela_view_morph(view, back, true);
+        vela_view_morph(view, vela_round_frame(back), true);
     }
     view->maximized = false;
     vela_view_send_maximized(view, false);
     if (view->handle) {
         wlr_foreign_toplevel_handle_v1_set_maximized(view->handle, false);
     }
-    restore(view, back);
+    vela_view_restore_frame(view, back);
     vela_view_refresh_decoration(view);
 }
 
@@ -1124,9 +1180,7 @@ void vela_view_set_fullscreen(struct vela_view *view, bool on)
     struct vela_output *output = view->mapped ? vela_view_output(view) : initial_output(view);
 
     if (on) {
-        if (view->mapped && !view->maximized && vela_snap_is_none(view->snap)) {
-            vela_view_save_restore(view);
-        }
+        vela_view_save_restore(view);
         view->fullscreen = true;
         send_fullscreen(view, true);
         if (view->handle) {
@@ -1156,7 +1210,7 @@ void vela_view_set_fullscreen(struct vela_view *view, bool on)
         return;
     }
 
-    struct wlr_box back = vela_view_restore_box(view);
+    struct wlr_fbox back = vela_view_restore_box(view);
     view->fullscreen = false;
     vela_tree_set_output_box(view->tree, (struct wlr_box) { 0 });
     send_fullscreen(view, false);
@@ -1172,7 +1226,7 @@ void vela_view_set_fullscreen(struct vela_view *view, bool on)
     } else if (!vela_snap_is_none(view->snap)) {
         vela_view_apply_snap(view, output);
     } else {
-        restore(view, back);
+        vela_view_restore_frame(view, back);
     }
     vela_view_refresh_decoration(view);
     if (view->mapped) {
@@ -1241,15 +1295,16 @@ static struct wlr_box prepare_output_move(struct vela_view *view)
     // A resize configure may still be awaiting the client's response.
     struct vela_interaction *interaction = view->server->interaction;
     if (interaction->keyboard.view == view) {
-        struct wlr_box frame = interaction->keyboard.geometry;
-        frame.x += (int)lround(interaction->keyboard.tree_x);
-        frame.y += (int)lround(interaction->keyboard.tree_y);
+        struct wlr_box frame = vela_round_frame(interaction->keyboard.frame);
         vela_interact_cancel_keyboard(view->server);
         return frame;
     }
     vela_interact_cancel_drag(view);
     bool fixed = view->fullscreen || view->maximized || !vela_snap_is_none(view->snap);
-    return fixed && !wlr_box_empty(&view->restore) ? view->restore : vela_view_frame_box(view);
+    if (fixed) {
+        return !wlr_fbox_empty(&view->restore) ? vela_round_frame(view->restore) : vela_view_frame_box(view);
+    }
+    return output_frame(view);
 }
 
 // Keep the normal frame's position even while another geometry is in use,
@@ -1258,7 +1313,7 @@ static void move_to_output(struct vela_view *view, struct vela_output *output, s
 {
     struct wlr_box geometry = vela_view_geometry(view);
     if (view->fullscreen || view->maximized || !vela_snap_is_none(view->snap)) {
-        if (!wlr_box_empty(&view->restore)) {
+        if (!wlr_fbox_empty(&view->restore)) {
             view->restore.x = normal.x;
             view->restore.y = normal.y;
         }
@@ -1452,6 +1507,7 @@ void vela_view_unmapped(struct vela_view *view)
     view->attention = false;
     view->x11_urgent = false;
     view->mapped = false;
+    view->size_pending = false;
     view->animating = false;
     if (view->minimized) {
         view->minimized = false;
@@ -1517,10 +1573,39 @@ static void handle_unmap(struct wl_listener *listener, void *data)
     vela_view_unmapped(view);
 }
 
+// A client can add its shadows back when it leaves a tile. Keep the
+// window geometry anchored even if a drag started during the redraw.
+static void update_size_request(struct vela_view *view)
+{
+    struct wlr_xdg_surface *base = view->xdg->base;
+    double dx = (double)view->margin_x - base->geometry.x;
+    double dy = (double)view->margin_y - base->geometry.y;
+    view->margin_x = base->geometry.x;
+    view->margin_y = base->geometry.y;
+    if ((dx || dy) && !view->maximized && !view->fullscreen && vela_snap_is_none(view->snap)) {
+        struct vela_node *node = &view->tree->node;
+        vela_node_set_position(node, node->x + dx, node->y + dy);
+        struct vela_server *server = view->server;
+        struct vela_interaction *interaction = server->interaction;
+        if (server->grabbed == view && server->cursor_mode == VELA_CURSOR_MOVE) {
+            interaction->grab_x -= dx;
+            interaction->grab_y -= dy;
+        }
+    }
+    // The client can skip configures and commit a later one, even across
+    // serial wrap. From then on its actual size takes precedence.
+    if ((int32_t)(base->current.configure_serial - view->size_serial) >= 0) {
+        view->size_pending = false;
+    }
+}
+
 static void handle_commit(struct wl_listener *listener, void *data)
 {
     struct vela_view *view = wl_container_of(listener, view, commit);
     struct wlr_xdg_toplevel *xdg = view->xdg;
+    if (view->size_pending) {
+        update_size_request(view);
+    }
     if (xdg->base->initial_commit) {
         // First commit: tell the client what we can do and let it choose its
         // size (0x0), unless it has already asked to start maximized or

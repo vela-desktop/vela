@@ -28,7 +28,7 @@ struct vela_interaction {
     // edge (resize).
     double grab_x;
     double grab_y;
-    struct wlr_box grab_box; // the frame when resizing started
+    struct wlr_fbox grab_box; // the frame when resizing started
     uint32_t resize_edges;
     uint32_t grab_button; // Vela took this press and will take its release
     // An XDG move or resize names a press by serial, even if another
@@ -62,9 +62,7 @@ struct vela_interaction {
         struct vela_view *view;
         int mode; // enum vela_cursor_mode
         bool edge_chosen; // resizing: the first arrow key chooses the edge
-        double tree_x; // as it was, for Esc
-        double tree_y;
-        struct wlr_box geometry;
+        struct wlr_fbox frame; // visible frame before the operation, for Esc
         char output[64]; // the starting output, even after crossing to another
         struct wlr_box output_box;
     } keyboard;
