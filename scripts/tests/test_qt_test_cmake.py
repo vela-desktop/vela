@@ -24,6 +24,8 @@ keys = [
     "QT_QPA_PLATFORMTHEME",
     "QT_WAYLAND_RECONNECT",
     "PIPEWIRE_REMOTE",
+    "FLATPAK_USER_DIR",
+    "FLATPAK_SYSTEM_DIR",
     "DBUS_SESSION_BUS_ADDRESS",
     "DBUS_SYSTEM_BUS_ADDRESS",
     "VELA_TEST_PRIVATE_BUS",
@@ -107,6 +109,8 @@ class VelaQtTestCMakeTests(unittest.TestCase):
             "QT_QPA_PLATFORMTHEME": "kde",
             "QT_WAYLAND_RECONNECT": "1",
             "PIPEWIRE_REMOTE": "pipewire-0",
+            "FLATPAK_USER_DIR": "/host/user/flatpak",
+            "FLATPAK_SYSTEM_DIR": "/host/system/flatpak",
             "DBUS_SESSION_BUS_ADDRESS": "unix:path=/run/user/1000/bus",
             "DBUS_SYSTEM_BUS_ADDRESS": "unix:path=/run/dbus/system_bus_socket",
             "XDG_CONFIG_HOME": "/host/config",
@@ -139,6 +143,8 @@ class VelaQtTestCMakeTests(unittest.TestCase):
         self.assertEqual(observed["QT_QPA_PLATFORMTHEME"], "generic")
         self.assertIsNone(observed["QT_WAYLAND_RECONNECT"])
         self.assertEqual(observed["PIPEWIRE_REMOTE"], "vela-nonexistent")
+        self.assertIsNone(observed["FLATPAK_USER_DIR"])
+        self.assertIsNone(observed["FLATPAK_SYSTEM_DIR"])
         self.assertEqual(observed["DBUS_SESSION_BUS_ADDRESS"], "unix:path=/nonexistent")
         self.assertEqual(observed["DBUS_SYSTEM_BUS_ADDRESS"], "unix:path=/nonexistent")
         self.assertIsNone(observed["VELA_TEST_PRIVATE_BUS"])

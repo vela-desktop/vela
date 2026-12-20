@@ -3,6 +3,7 @@
 
 #include "processlaunch.h"
 #include "systemactions.h"
+#include "applicationpaths.h"
 #include "velatool.h"
 
 #include <QCoreApplication>
@@ -450,10 +451,41 @@ QString uninstallCommand(const QString& desktopFile)
     if (desktopFile.isEmpty()) {
         return {};
     }
-    // Flatpak apps: .../flatpak/exports/share/applications/<id>.desktop
-    if (desktopFile.contains(QLatin1String("/flatpak/exports/")) && has(QStringLiteral("flatpak"))) {
-        const QString id = QFileInfo(desktopFile).completeBaseName();
-        return QStringLiteral("flatpak uninstall ") + quote(id);
+    // Installation directories can have any name. Keep the scope of the
+    // selected launcher when both installations contain the same app.
+    const QFileInfo entry(desktopFile);
+    const QString directory = entry.path();
+    const QString suffix = QStringLiteral("/exports/share/applications");
+    if (directory.endsWith(suffix)) {
+        const QString data = directory.chopped(QLatin1String("/applications").size());
+        const QString userData = vela::flatpakUserDataLocation();
+        const QString systemData = vela::flatpakSystemDataLocation();
+        bool user = data == userData;
+        bool system = data == systemData;
+        // XDG_DATA_DIRS can name the same installation through a symlink.
+        // Prefer an exact match, even if the export has just disappeared.
+        if (!user && !system) {
+            const QString canonical = QFileInfo(data).canonicalFilePath();
+            if (!canonical.isEmpty()) {
+                user = !userData.isEmpty() && canonical == QFileInfo(userData).canonicalFilePath();
+                system = !systemData.isEmpty() && canonical == QFileInfo(systemData).canonicalFilePath();
+            }
+        }
+        // Other installations listed in XDG_DATA_DIRS have the same export
+        // links. The app ID can differ from a secondary launcher's name.
+        const QString prefix = directory.chopped(suffix.size()) + QStringLiteral("/app/");
+        const QString target = entry.symLinkTarget();
+        const QString linkedId = target.mid(prefix.size()).section(u'/', 0, 0);
+        const QString exported = QStringLiteral("/current/active/export/share/applications/") + entry.fileName();
+        const bool linked = target == prefix + linkedId + exported;
+        if (user || system || linked) {
+            const QString id = linked ? linkedId : entry.completeBaseName();
+            if (id.isEmpty() || id.startsWith(u'-') || !has(QStringLiteral("flatpak"))) {
+                return {};
+            }
+            const QString scope = user ? QStringLiteral("--user ") : system ? QStringLiteral("--system ") : QString();
+            return QStringLiteral("flatpak uninstall --app ") + scope + quote(id);
+        }
     }
     if (has(QStringLiteral("plasma-discover"))) {
         return {}; // Discover is used, see uninstall()
@@ -480,7 +512,7 @@ QString uninstallCommand(const QString& desktopFile)
 bool SystemActions::canUninstall(const QString& desktopFile) const
 {
     // The user's apps (~/.local/share/applications) aren't packages.
-    if (desktopFile.startsWith(QStandardPaths::writableLocation(QStandardPaths::ApplicationsLocation))) {
+    if (desktopFile.startsWith(QStandardPaths::writableLocation(QStandardPaths::ApplicationsLocation) + u'/')) {
         return false;
     }
     return has(QStringLiteral("plasma-discover")) || !uninstallCommand(desktopFile).isEmpty();

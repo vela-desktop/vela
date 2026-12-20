@@ -800,6 +800,11 @@ int main(int argc, char* argv[])
     QColor tint = shell.wallpaperTint(config.wallpaper());
     shell.wallpaperColor(config.wallpaper());
     Appearance* style = vela::controls::install(engine, Appearance::Mode::Shell);
+    // The initial catalogue scan precedes the QML engine.
+    if (!apps.applicationIconPaths().isEmpty()) {
+        style->setApplicationIconPaths(apps.applicationIconPaths());
+    }
+    QObject::connect(&apps, &AppModel::applicationIconPathsChanged, style, &Appearance::setApplicationIconPaths);
     style->watch();
     // The distribution's logo may be in the icon theme only: look again now
     // that it is set, and when it changes with the mode.

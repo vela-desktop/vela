@@ -100,18 +100,37 @@ private slots:
 
     void skipsMissingApps()
     {
+        QVERIFY(!MimeApps::installed(QString()));
+        QVERIFY(!MimeApps::installed(QStringLiteral("./kate.desktop")));
         write(config() + QStringLiteral("/mimeapps.list"),
             "[Default Applications]\ntext/plain=nonesiste.desktop;kate.desktop;\n");
         QCOMPARE(MimeApps::defaultFor(QStringLiteral("text/plain")), QStringLiteral("kate.desktop"));
+    }
+
+    void newlyExportedDefault()
+    {
+        const QString id = QStringLiteral("org.example.Player.desktop");
+        const QString mime = QStringLiteral("application/x-vela-canonical");
+        const QString path = data() + QStringLiteral("/flatpak/exports/share/applications/") + id;
+        write(path, "[Desktop Entry]\n");
+        QVERIFY(MimeApps::setDefault({ mime }, id));
+        QCOMPARE(MimeApps::defaultFor(mime), id);
+        QVERIFY(QFile::remove(path));
+        QVERIFY(MimeApps::defaultFor(mime).isEmpty());
     }
 };
 
 int main(int argc, char* argv[])
 {
     QTemporaryDir dir;
+    if (!dir.isValid()) {
+        return 1;
+    }
     qputenv("XDG_CONFIG_HOME", QFile::encodeName(dir.filePath(QStringLiteral("config"))));
     qputenv("XDG_CONFIG_DIRS", QFile::encodeName(dir.filePath(QStringLiteral("sys-config"))));
     qputenv("XDG_DATA_HOME", QFile::encodeName(dir.filePath(QStringLiteral("data"))));
+    qputenv("FLATPAK_SYSTEM_DIR", QFile::encodeName(dir.filePath(QStringLiteral("flatpak"))));
+    qunsetenv("FLATPAK_USER_DIR");
     // After the fake one, the system directories: the type database needs them
     // (/usr/share/mime, for aliases).
     qputenv("XDG_DATA_DIRS", QFile::encodeName(dir.filePath(QStringLiteral("sys-data"))) + ":/usr/local/share:/usr/share");

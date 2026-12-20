@@ -130,6 +130,13 @@ function(vela_add_qt_test)
         list(APPEND _env "PIPEWIRE_REMOTE=vela-nonexistent")
     endif()
 
+    # AppModel also finds Flatpak installations outside the XDG data tree.
+    foreach(_key IN ITEMS FLATPAK_USER_DIR FLATPAK_SYSTEM_DIR)
+        if(NOT _key IN_LIST _caller_env_keys AND NOT _key IN_LIST _caller_envmod_keys)
+            list(APPEND _envmod "${_key}=unset:")
+        endif()
+    endforeach()
+
     if(NOT "DBUS_SYSTEM_BUS_ADDRESS" IN_LIST _caller_env_keys)
         list(APPEND _env "DBUS_SYSTEM_BUS_ADDRESS=unix:path=/nonexistent")
     endif()

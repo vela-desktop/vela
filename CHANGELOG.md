@@ -10,6 +10,10 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- Start now finds Flatpak apps and their icons even if you install Flatpak
+  during the current session. You can search for and launch them immediately
+  without signing out (#408).
+
 - Switching desktops or minimizing a window releases its pointer lock and
   ends any window move or resize. Hidden windows stay hidden during animations,
   and a desktop shortcut no longer sends an arrow key to the newly focused app.
