@@ -176,18 +176,16 @@ QStringList catalogLocales(QString code)
     }
     code.replace(u'-', u'_');
     QStringList locales { code };
-    if (code.contains(u'_')) {
-        const QLocale locale(code);
-        const QString regional = locale.name();
-        const QString language = code.section(u'_', 0, 0);
-        // Gettext often uses a territory (zh_TW for zh_Hant) or just the
-        // language (es for es_150). Neither fallback should change script.
-        if (regional != code && locale.language() != QLocale::C && QLocale(regional).script() == locale.script()) {
-            locales << regional;
-        }
-        if (regional != QLatin1String("pt_BR") && QLocale(language).script() == locale.script()) {
-            locales << language;
-        }
+    // Gettext may use a territory (zh_CN for zh, zh_TW for zh_Hant) or just
+    // the language (es for es_150). Neither fallback should change script.
+    const QLocale locale(code);
+    const QString regional = locale.name();
+    if (regional != code && locale.language() != QLocale::C && QLocale(regional).script() == locale.script()) {
+        locales << regional;
+    }
+    const QString language = code.section(u'_', 0, 0);
+    if (language != code && regional != QLatin1String("pt_BR") && QLocale(language).script() == locale.script()) {
+        locales << language;
     }
     return locales;
 }

@@ -172,21 +172,28 @@ private slots:
             const QByteArray data = catalog({ { "German", code.toUtf8() } });
             QCOMPARE(file.write(data), data.size());
         };
+        addCatalog(QStringLiteral("en_US"));
         addCatalog(QStringLiteral("es"));
         addCatalog(QStringLiteral("es_MX"));
         addCatalog(QStringLiteral("pt"));
+        addCatalog(QStringLiteral("zh_CN"));
         addCatalog(QStringLiteral("zh_TW"));
         addCatalog(QStringLiteral("sr"));
+        addCatalog(QStringLiteral("sr_RS"));
 
         KeyboardLayouts layouts({ fixtures }, locale.path());
         const auto translated = [&](const QString& code) {
             layouts.setLanguage(code);
             return layouts.name(QStringLiteral("de"), QString());
         };
+        QCOMPARE(translated(QStringLiteral("en")), QStringLiteral("German"));
         QCOMPARE(translated(QStringLiteral("es_150")), QStringLiteral("es"));
         QCOMPARE(translated(QStringLiteral("es_ES")), QStringLiteral("es"));
         QCOMPARE(translated(QStringLiteral("es-MX")), QStringLiteral("es_MX"));
+        QCOMPARE(translated(QStringLiteral("zh")), QStringLiteral("zh_CN"));
+        addCatalog(QStringLiteral("zh"));
         QCOMPARE(translated(QStringLiteral("zh_Hant")), QStringLiteral("zh_TW"));
+        QCOMPARE(translated(QStringLiteral("zh")), QStringLiteral("zh"));
         // Generic Serbian is Cyrillic. Generic Portuguese in gettext is European.
         QCOMPARE(translated(QStringLiteral("sr_Latn")), QStringLiteral("German"));
         QCOMPARE(translated(QStringLiteral("pt_PT")), QStringLiteral("pt"));
