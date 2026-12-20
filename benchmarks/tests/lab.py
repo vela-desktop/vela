@@ -425,14 +425,21 @@ def run(output, plan, build):
             by_id = {entry["id"]: entry for entry in [*completed, row]}
             ordered = [by_id[b["id"]] for b in plan["blocks"] if b["id"] in by_id]
             summary(plan, ordered, {})
-        except (BenchError, OSError, RuntimeError, ValueError, KeyError, TypeError, subprocess.TimeoutExpired) as exc:
-            failures[name] = {"attempt": number, "error": str(exc)}
+        except (BenchError, OSError, RuntimeError, ValueError, KeyError, TypeError,
+                subprocess.TimeoutExpired, KeyboardInterrupt) as exc:
+            interrupted = isinstance(exc, KeyboardInterrupt)
+            event = "interrupted" if interrupted else "failed"
+            failures[name] = {"attempt": number, "error": "Interrupted by operator" if interrupted else str(exc)}
             atomic_json(directory / "failed.json", {"id": name, "plan_fingerprint": plan["fingerprint"],
                                                     **failures[name]})
-            append_event(journal, {"event": "failed", "block": name, **failures[name]})
-            print(f"[lab] {name} failed · {exc}", flush=True)
-            if isinstance(exc, selftest.CleanupError):
-                atomic_json(output / "summary.json", summary(plan, completed, failures))
+            append_event(journal, {"event": event, "block": name, **failures[name]})
+            print(f"[lab] {name} {event} · {failures[name]['error']}", flush=True)
+            if interrupted or isinstance(exc, selftest.CleanupError):
+                # private_run has already unwound the owned scope. Do not
+                # start a new session after cancellation or uncertain cleanup.
+                data = summary(plan, completed, failures)
+                atomic_json(output / "summary.json", data)
+                render(output, data)
                 raise
         else:
             atomic_json(base / "complete.json", row)

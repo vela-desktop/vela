@@ -199,6 +199,32 @@ class PrivateLab(unittest.TestCase):
         self.assertEqual(verified["accepted"]["motion-vela-r1"]["attempt"], 2)
         self.assertTrue((self.folder / "motion-vela-r1/attempt-1/failed.json").is_file())
 
+    def test_interrupt_records_auditable_partial_work_and_retries_only_the_unfinished_block(self):
+        def stop(block, directory, build):
+            self.fake_launch(block, directory, build)
+            if block["track"] == "client":
+                raise KeyboardInterrupt
+
+        self.launch.side_effect = stop
+        self.assertEqual(self.fresh(), 130)
+        self.assertEqual(self.launch.call_count, 2)
+        partial = lab.verify(self.folder)
+        self.assertFalse(partial["virtual_matrix_complete"])
+        self.assertEqual(list(partial["accepted"]), ["controls-vela-r1"])
+        self.assertEqual(partial["failed"], {"motion-vela-r1": {"attempt": 1, "error": "Interrupted by operator"}})
+        self.assertIn("Interrupted by operator", (self.folder/"report.html").read_text())
+        events = [json.loads(row) for row in (self.folder/"events.jsonl").read_text().splitlines()]
+        self.assertEqual(events[-1]["event"], "interrupted")
+        self.launch.side_effect = self.fake_launch
+        self.assertEqual(lab.main(["--resume", str(self.folder)]), 0)
+        self.assertEqual(self.launch.call_count, 4)
+        data = lab.verify(self.folder)
+        self.assertTrue(data["virtual_matrix_complete"])
+        self.assertEqual(data["accepted"]["controls-vela-r1"], partial["accepted"]["controls-vela-r1"])
+        self.assertEqual(data["accepted"]["motion-vela-r1"]["attempt"], 2)
+        self.assertEqual(data["accepted"]["desktop-motion-vela-r1"]["attempt"], 1)
+        self.assertTrue((self.folder/"motion-vela-r1/attempt-1/failed.json").is_file())
+
     def test_cleanup_error_aborts_following_launches(self):
         self.fatal = True
         self.assertEqual(self.fresh(), 2)

@@ -210,7 +210,10 @@ include six or two independent control sessions. Only run one lab at a time
 in a guest. Reopening checks plan identity, per-attempt digests and raw
 evidence, then recomputes the statistics. Unsuccessful attempts retain their
 logs. Resume uses the original identity and selection. There is no automatic
-retry of a passed workload.
+retry of a passed workload. Press Ctrl+C during a workload to stop the
+private session. The lab records an `interrupted` event, writes the partial
+report and exits with status 130. Use `--resume` to retry the interrupted
+block and any remaining work while preserving verified checkpoints.
 
 Inspect `report.html`, `summary.json`, `plan.json` and
 `BLOCK/attempt-N/evidence/`. In each evidence directory, `renderer.json`
