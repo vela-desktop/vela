@@ -97,6 +97,14 @@ position alone cannot authorize removal. A cleanup error invalidates the
 observation even if all captures succeeded. CTest's
 `benchmark-desktop-workspace` covers both adapters on private test services.
 
+For each shortcut, v5 checks the first two captures before input and the
+last two after it. The scene marker must be present on workspace one and
+absent on workspace two. The native scene history must begin by the first
+capture and continue across both actions. The marker must return to its
+original position. A successful round trip can still have null timing
+bounds if the coarse grid misses the change. Earlier methods keep their
+original replay rules.
+
 ## Interpreting intervals
 
 Suppose the input occurred in [110, 111] ms on the monotonic clock. The

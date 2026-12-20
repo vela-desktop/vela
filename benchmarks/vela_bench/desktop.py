@@ -231,6 +231,14 @@ def check_motion_panel(opened, closed):
         raise BenchError('Launcher panel did not restore the same identified scene')
 
 
+def check_workspace_pair(out, back):
+    # One native scene stays alive throughout both shortcuts.
+    scene = out['source_streams']['scene']
+    if (back['source_streams']['scene'][:len(scene)] != scene
+            or marker(out['captures'][1], SCENE) != marker(back['captures'][-1], SCENE)):
+        raise BenchError('Workspace round trip did not restore the same identified scene')
+
+
 def metrics(action,directory,target,profile,streams,uid,*,check_pixels=True,pixel_reader=None,method=VERSION):
     if check_pixels and pixel_reader is None:
         pixel_reader = capture_reader(SPECS[method]['pixel_audit'])
@@ -364,7 +372,14 @@ def metrics(action,directory,target,profile,streams,uid,*,check_pixels=True,pixe
             raise BenchError('Workspace receipt outside action interval')
         if workspace.get('uid')!=uid or workspace.get('target')!=target or workspace.get('count',0)<2 or workspace.get('current_index')!=(1 if kind=='workspace-out' else 0):
             raise BenchError('Workspace state did not acknowledge native switching')
-        if kind=='workspace-out':
+        if method == VERSION:
+            state_at(state, rows[0]['begin_monotonic_ns'])
+            visible, hidden = (rows[:2], rows[-2:]) if kind == 'workspace-out' else (rows[-2:], rows[:2])
+            if marker(visible[0], SCENE) != marker(visible[1], SCENE):
+                raise BenchError('Workspace scene marker moved at the visible endpoint')
+            if any(m['frame'] == SCENE for row in hidden for m in row['markers']):
+                raise BenchError('Workspace scene visible on the second desktop')
+        elif kind=='workspace-out':
             marker(rows[1],SCENE)
             if any(m['frame']==SCENE for m in rows[-1]['markers']):
                 raise BenchError('Workspace switch did not hide scene')
@@ -759,6 +774,7 @@ def run_observation(host,record,directory,target,layout,profile,phase,health,pro
                 else:
                     c.simple(kind,kind,commands)
             workspace_actions(c,target,result)
+            check_workspace_pair(*result['actions'][-2:])
         else:
             for mode in SPEC['loads']:
                 c.start()
@@ -843,6 +859,8 @@ def audit_observation(directory,target,profile,phase):
                     or int(back['workspace_after']['begin_monotonic_ns'])>int(after['begin_monotonic_ns'])
                     or any(not same_workspaces(action['workspace_after'],prepared) for action in (out,back))):
                 raise BenchError('Workspace changes do not belong to the observed fixture')
+            if method == VERSION:
+                check_workspace_pair(out, back)
     pairs=[(saved['actions'][1],saved['actions'][2])] if phase=='responsiveness' else [(saved['actions'][i],saved['actions'][i+1]) for i in range(0,24,3)] if phase=='slow-apps' else []
     for opened,closed in pairs:
         if method in INTERVAL_VERSIONS:
