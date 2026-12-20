@@ -14,6 +14,7 @@ a test session instead of PAM (VELA_POLKIT_TEST_PASSWORD).
 """
 
 import os
+import re
 import select
 import shutil
 import signal
@@ -323,7 +324,9 @@ class PromptKeyboardReplugged(unittest.TestCase):
 
 class PromptOnTwoOutputs(unittest.TestCase):
     def test_dialog_under_the_pointer_and_veils_elsewhere(self):
-        with Session(scale="HEADLESS-1=1,HEADLESS-2=1") as vela:
+        with PrivateBus() as bus, Session(scale="HEADLESS-1=1,HEADLESS-2=1",
+                                         env={"DBUS_SESSION_BUS_ADDRESS": bus.address}) as vela:
+            vela.client_env["WAYLAND_DEBUG"] = "client"
             vela.command("test-output add 1920x1080")
             state = vela.wait_for(lambda s: len(s["outputs"]) == 2, what="two outputs")
             second = next(o for o in state["outputs"] if o["name"] == "HEADLESS-2")
@@ -337,6 +340,19 @@ class PromptOnTwoOutputs(unittest.TestCase):
                 return sorted(item["output"] for item in s["layers"]
                               if item["namespace"] == "vela-polkit-veil" and item["mapped"])
             vela.wait_for(lambda s: veils(s) == ["HEADLESS-1"], what="a veil only on the other output")
+            for scope, output in (("vela-polkit", ""), ("vela-polkit-veil", "HEADLESS-1")):
+                trace = vela.log_text()
+                self.assertRegex(trace, rf'watch_layer\(new id vela_surface_watch_v1[@#]\d+, "{scope}", "{output}"\)')
+                role = re.search(r'get_layer_surface\(new id zwlr_layer_surface_v1[@#]\d+, '
+                                 rf'wl_surface([@#]\d+).*?"{scope}"', trace)
+                self.assertIsNotNone(role)
+                surface = re.escape(role[1])
+                self.assertRegex(trace, rf'vela_surface_watch_v1[@#]\d+\.surface\(wl_surface{surface}\)')
+                effect = re.search(r'get_background_effect\(new id ext_background_effect_surface_v1'
+                                   rf'([@#]\d+), wl_surface{surface}\)', trace)
+                self.assertIsNotNone(effect)
+                self.assertRegex(trace, rf'ext_background_effect_surface_v1{re.escape(effect[1])}'
+                                        r'\.set_blur_region\(wl_region')
             prompt.send("done")
             prompt.wait_exit()
             vela.wait_for(no_prompt, what="dialog and veils gone")
@@ -352,13 +368,7 @@ class AgentTests(unittest.TestCase):
         self.address = self.bus.start()
         # Cleanups, unlike tearDown, run all, also when one of them fails.
         self.addCleanup(self.bus.stop)
-        self.fake = subprocess.Popen([sys.executable, os.path.join(HERE, "fake_polkitd.py"), self.address]
-                                     + (["--reject"] if reject else [])
-                                     + (["--backend", backend] if backend else []), stdout=subprocess.PIPE,
-                                     start_new_session=True)
-        self.addCleanup(self.fake.stdout.close)
-        self.addCleanup(stop_process_group, self.fake)
-        self.assertEqual(self.fake.stdout.readline().strip(), b"ready")
+        self.start_polkitd(reject, backend)
         self.config = tempfile.mkdtemp(prefix="vela-polkit-test-")
         self.addCleanup(shutil.rmtree, self.config, ignore_errors=True)
         if language:
@@ -374,6 +384,19 @@ class AgentTests(unittest.TestCase):
         })
         self.vela.start()
         self.addCleanup(self.vela.stop)
+        self.connect_control()
+
+    def start_polkitd(self, reject=False, backend=None):
+        self.fake = subprocess.Popen([sys.executable, os.path.join(HERE, "fake_polkitd.py"), self.address]
+                                     + (["--reject"] if reject else [])
+                                     + (["--backend", backend] if backend else []), stdout=subprocess.PIPE,
+                                     start_new_session=True)
+        self.addCleanup(self.fake.stdout.close)
+        self.addCleanup(stop_process_group, self.fake)
+        self.assertEqual(self.fake.stdout.readline().strip(), b"ready")
+
+    def connect_control(self):
+        # A proxy follows the owner it found: a new fake polkitd needs a new one.
         connection = dbus.bus.BusConnection(self.address)
         self.control = dbus.Interface(connection.get_object("org.vela.Test", "/org/vela/Test"), "org.vela.Test")
 
@@ -509,6 +532,30 @@ class AgentTests(unittest.TestCase):
         os.kill(pid, signal.SIGSEGV)
         self.registrations(count=2)
         self.assertIn("restarting it", self.vela.log_text())
+
+    def test_registers_again_when_polkitd_restarts(self):
+        # libpolkit-agent-1 registers again when polkitd's name comes back
+        # (§4.1): the same process, not one restarted by the compositor.
+        self.start(language="it")
+        self.registrations()
+        agent = self.agent_pid()
+        self.assertIsNotNone(agent)
+        stop_process_group(self.fake)
+        self.start_polkitd()
+        self.connect_control()
+        registrations = self.registrations()
+        self.assertEqual(len(registrations), 1, registrations)
+        kind, _, locale, path = registrations[0]
+        self.assertEqual((kind, locale, path), ("unix-session", "it_IT.UTF-8", "/org/vela/PolkitAgent"))
+        self.assertEqual(self.agent_pid(), agent)
+        # And the new polkitd's requests get answered.
+        self.begin("c1")
+        self.vela.wait_for(dialog_shown, timeout=8, what="the dialog")
+        type_and_enter(self.vela, PASSWORD)
+        self.assertEqual(self.result("c1"), "ok")
+        # A second registration may come late: still only the one.
+        registrations = self.control.Registrations()
+        self.assertEqual(len(registrations), 1, registrations)
 
     def test_not_restarted_when_another_agent_is_registered(self):
         self.start(reject=True)

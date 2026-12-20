@@ -34,7 +34,15 @@ Window {
         viewport.returnToBounds()
     }
     readonly property bool latched: Menus.preview !== null && !!Menus.preview.latched
-    onActiveChanged: if (!active && latched) Menus.preview = null
+    // On a rapid Super+N reopen, Qt can deliver the previous opening's
+    // focus loss after the new layer surface is already visible.
+    property bool receivedFocus: false
+    property bool appYieldedFocus: false
+    onVisibleChanged: if (!visible) receivedFocus = false
+    onActiveChanged: {
+        if (active) receivedFocus = visible
+        else if (receivedFocus && latched) Menus.preview = null
+    }
     property var windows: [] // [{id, title, icon}]
     property var groups: [] // [{windows: [{id, title, icon, tile}]}]
     // The thumbnail version of each window (identifier -> n), once ready: it
@@ -86,6 +94,14 @@ Window {
 
     Connections {
         target: Menus.preview ? Menus.preview.button : null
+        // Qt can combine an immediate keyboard enter and leave without
+        // changing Window.active. The app still loses and regains focus.
+        function onWindowActiveChanged() {
+            if (!root.latched) return
+            const button = Menus.preview.button
+            if (!button.windowActive) root.appYieldedFocus = !button.pendingCycleWindow
+            else if (root.appYieldedFocus) Menus.preview = null
+        }
         function onWindowIdsChanged() {
             if (Menus.preview) root.collect(Menus.preview)
         }
@@ -150,6 +166,7 @@ Window {
 
     function show(info) {
         hideTimer.stop()
+        appYieldedFocus = false
         selected = 0
         viewport.contentX = 0
         collect(info, true)
@@ -358,7 +375,9 @@ Window {
                             title: modelData.title
                             icon: modelData.icon
                             onActivated: {
-                                Shell.windowAction(modelData.id, "activate")
+                                const sent = Shell.windowAction(modelData.id, "activate")
+                                if (Menus.preview && Menus.preview.cycling)
+                                    Menus.preview.button.recordCycleChoice(modelData.id, sent)
                                 Menus.preview = null
                             }
                             onCloseRequested: Shell.windowAction(modelData.id, "close")

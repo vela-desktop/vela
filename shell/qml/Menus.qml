@@ -32,6 +32,8 @@ QtObject {
     // The panels on the right of the taskbar: one opens at a time.
     property bool quickSettingsOpen: false
     property bool notificationCenterOpen: false
+    // The output showing Start, including when its exit reverses.
+    property string startOutput: ""
     // Task View is open.
     property bool taskViewOpen: false
     // The snap layout just chosen ({window, zones: [[x0,y0,x1,y1]...]}): Snap

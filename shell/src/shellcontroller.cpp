@@ -578,9 +578,9 @@ void ShellController::moveStartPin(const QString& id, const QString& beforeId)
     }
 }
 
-void ShellController::windowAction(const QString& window, const QString& action)
+bool ShellController::windowAction(const QString& window, const QString& action)
 {
-    sendToCompositor("window " + window.toLatin1() + ' ' + action.toLatin1());
+    return sendToCompositor("window " + window.toLatin1() + ' ' + action.toLatin1());
 }
 
 QDateTime ShellController::now() const
@@ -594,3 +594,5 @@ bool ShellController::shiftHeld() const
     constexpr int shift = 1; // WLR_MODIFIER_SHIFT
     return compositor::ask("modifiers", 100).toInt() & shift;
 }
+
+#include "moc_shellcontroller.cpp"

@@ -28,6 +28,7 @@
 #include "incident.h"
 #include "lock_state.h"
 #include "path_security.h"
+#include "process.h"
 #include "supervisor_child.h"
 #include "supervisor_children.h"
 #include "supervisor_monitor.h"
@@ -290,20 +291,7 @@ static void close_children(const sigset_t *chld_mask)
 
 bool vela_session_hook_path(char *out, size_t size)
 {
-    char self[PATH_MAX] = { 0 };
-    ssize_t n = readlink("/proc/self/exe", self, sizeof(self) - 1);
-    if (n > 0) {
-        char *slash = strrchr(self, '/');
-        if (slash) {
-            *slash = '\0';
-            int written = snprintf(out, size, "%s/vela-session-env", self);
-            if (written > 0 && (size_t)written < size && access(out, X_OK) == 0) {
-                return true;
-            }
-        }
-    }
-    int written = snprintf(out, size, "%s/vela-session-env", VELA_LIBEXECDIR);
-    return written > 0 && (size_t)written < size && access(out, X_OK) == 0;
+    return vela_find_executable("vela-session-env", NULL, out, size);
 }
 
 // Starts `program` and waits for it to end (without leaving a zombie).

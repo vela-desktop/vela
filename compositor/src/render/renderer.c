@@ -983,7 +983,7 @@ static struct release_fence *take_release_fence(struct vela_renderer *r)
                 .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO,
                 .pNext = &external,
             };
-            VkFence fence;
+            VkFence fence = VK_NULL_HANDLE;
             if (!vela_vulkan_result(r->vk, vkCreateFence(r->vk->device, &info, NULL, &fence), "vkCreateFence")) {
                 r->release_fences_disabled = true;
                 return NULL;
@@ -1057,11 +1057,12 @@ static void give_back_semaphore(struct vela_renderer *r, VkSemaphore semaphore, 
     }
 }
 
-static void semaphore_used_until(struct vela_renderer *r, VkSemaphore semaphore, bool release, uint64_t point)
+static void semaphore_used_until(
+    struct vela_renderer *r, VkSemaphore semaphore, enum semaphore_retirement action, uint64_t point)
 {
     r->used_semaphores = vela_grow(r->used_semaphores, &r->used_semaphore_capacity, r->used_semaphore_count + 1,
         sizeof(*r->used_semaphores));
-    r->used_semaphores[r->used_semaphore_count++] = (struct used_semaphore) { point, semaphore, release };
+    r->used_semaphores[r->used_semaphore_count++] = (struct used_semaphore) { point, semaphore, action };
 }
 
 // A command that never reached the queue must not hold a slot or staging
@@ -1251,7 +1252,7 @@ static uint64_t submit(struct vela_renderer *r, VkCommandBuffer cmd, const int *
         }
     }
     for (uint32_t i = 0; i < waits; ++i) {
-        semaphore_used_until(r, r->wait_semaphores[i], false, point);
+        semaphore_used_until(r, r->wait_semaphores[i], RECYCLE_WAIT, point);
     }
     if (fence) {
         *release_fd = export_release_fence(r, fence);
@@ -1264,8 +1265,13 @@ static uint64_t submit(struct vela_renderer *r, VkCommandBuffer cmd, const int *
         if (!vela_vulkan_result(vk, vk->get_semaphore_fd(vk->device, &get_info, release_fd),
                 "vkGetSemaphoreFdKHR")) {
             *release_fd = -1;
+            // Only a successful SYNC_FD export consumes the binary signal.
+            // Signals in one batch are unordered. A later timeline point
+            // (or idle shutdown) guarantees that both signals have run.
+            semaphore_used_until(r, release, DISCARD_RELEASE, point + 1);
+        } else {
+            semaphore_used_until(r, release, RECYCLE_RELEASE, point);
         }
-        semaphore_used_until(r, release, true, point);
     }
     // Diagnostics: VELA_DEBUG_SYNC=1 makes the CPU wait for the GPU at every
     // submission, so whoever reads our buffers surely finds them finished.
@@ -1411,10 +1417,12 @@ void vela_renderer_collect(struct vela_renderer *r)
     int kept = 0;
     for (int i = 0; i < r->used_semaphore_count; ++i) {
         struct used_semaphore used = r->used_semaphores[i];
-        if (used.point <= done) {
-            give_back_semaphore(r, used.semaphore, used.release);
-        } else {
+        if (used.point > done) {
             r->used_semaphores[kept++] = used;
+        } else if (used.action == DISCARD_RELEASE) {
+            vkDestroySemaphore(device, used.semaphore, NULL);
+        } else {
+            give_back_semaphore(r, used.semaphore, used.action == RECYCLE_RELEASE);
         }
     }
     r->used_semaphore_count = kept;

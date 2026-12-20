@@ -440,8 +440,13 @@ state stop.
 The morph's radius goes from the source's to the destination's, like position
 and size: one more pair of values in `snapshot.c`'s `struct animation`.
 
-**Verified** with the animation log: the source's radius on the first frame,
-the destination's on the last.
+[`MorphCorners`](../tests/functional/test_animation.py) checks the source
+radius on the first frame and interpolates the expected radius at each
+logged progress value. A late frame can arrive after the wall clock has
+retired the snapshot, so the last sample can fall short of the end. The
+test checks the destination radius on the live window when it takes over.
+At 60 Hz a missed frame during restore left the last sample at 7.981
+while the restored window had the correct radius of 8.
 
 Snapping (Win+arrows, dragging to an edge, a layout's zone) and unsnapping
 morph the same way, as on Windows 11; leaving a snap or maximized by dragging
@@ -760,6 +765,28 @@ programs' own) can reach it:
 
 The shell, Settings, Files and the polkit prompt take them with the rest of
 their private controls (PR 10–11).
+
+**Icons on the pixel grid (0.3.0, #370).** An icon can have the
+right texture size and still be filtered a second time inside a Qt window.
+The clock's text can push the status row by a fraction of a pixel even at
+100%. Rounding the clock alone leaves adjacent icons 32.5 pixels apart at
+125%. Nearest sampling at a half-pixel boundary can distort thin strokes.
+
+Use [`Icon`](../common/controls/Icon.qml) from `Vela.Controls` for every
+theme, file, tray or notification icon. Pass `name` for a theme icon and
+`source` for an explicit URL, including versioned providers. The provider
+receives the logical size. Qt applies the window's device pixel ratio.
+
+[`PixelAlignedItem`](../common/src/pixelaligneditem.cpp) keeps the logical
+slot and pointer target intact. At rest it rounds the drawing's origin in
+window coordinates and its size independently. Mapping back uses the
+whole-pixel buffer dimensions on each axis. A press scale or a panel
+transition still transforms the entire control. While a Flickable moves,
+keep the offset fixed and align again when it stops.
+
+Text, photographs and live previews retain their own rendering policies.
+The compositor cannot recover detail lost within a Qt surface. Check
+[final pixels](testing.md#sharpness-testing) as well as layout geometry.
 
 The API callers use (`text`, `accent`, `subtle`, `usable`, `clicked`) stays,
 so call sites change only where a private control is replaced. Three names are

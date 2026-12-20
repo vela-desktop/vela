@@ -163,6 +163,7 @@ static void handle_new_popup(struct wl_listener *listener, void *data)
 static void handle_destroy(struct wl_listener *listener, void *data)
 {
     struct vela_layer_surface *layer = wl_container_of(listener, layer, destroy);
+    vela_discovery_remove(&layer->server->discovery, &layer->discovery);
     wl_list_remove(&layer->link);
     vela_focus_forget_layer(layer->server, layer);
     struct vela_output *output = vela_layer_surface_output(layer);
@@ -183,6 +184,7 @@ static void handle_new_surface(struct wl_listener *listener, void *data)
 {
     struct vela_server *server = wl_container_of(listener, server, new_layer_surface);
     struct wlr_layer_surface_v1 *wlr = data;
+    const char *requested = wlr->output ? wlr->output->name : "";
     // If the client didn't choose an output, the one under the cursor.
     if (!wlr->output) {
         struct vela_output *output = vela_output_under_cursor(server);
@@ -196,6 +198,7 @@ static void handle_new_surface(struct wl_listener *listener, void *data)
     layer->owner.kind = VELA_OWNER_LAYER;
     layer->server = server;
     layer->wlr = wlr;
+    vela_discovery_add(&server->discovery, &layer->discovery, wlr->surface->resource, wlr->namespace, requested);
     layer->layer = wlr->pending.layer;
     struct vela_tree *parent = layer_tree(server, wlr->pending.layer,
         wlr->pending.keyboard_interactive != ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE);

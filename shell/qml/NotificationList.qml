@@ -91,11 +91,9 @@ ListView {
             y: 10
             width: parent.width - 24
             spacing: 12
-            Image {
-                width: 28
-                height: 28
+            Icon {
+                size: 28
                 source: Theme.versionedIcon(item.icon)
-                sourceSize: Qt.size(width, height)
                 fillMode: Image.PreserveAspectFit
             }
             Column {

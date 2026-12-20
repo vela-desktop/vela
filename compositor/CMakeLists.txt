@@ -67,6 +67,7 @@ endfunction()
 
 vela_own_protocol(${WAYLAND_PROTOCOLS_DIR}/staging/ext-background-effect/ext-background-effect-v1.xml
     ext-background-effect-v1)
+vela_own_protocol(${PROJECT_SOURCE_DIR}/protocols/vela-surface-discovery-v1.xml vela-surface-discovery-v1)
 vela_own_protocol(${PROJECT_SOURCE_DIR}/protocols/vela-output-preview-v1.xml vela-output-preview-v1)
 vela_own_protocol(${PROJECT_SOURCE_DIR}/protocols/vela-toplevel-identifier-v1.xml vela-toplevel-identifier-v1)
 vela_own_protocol(${WAYLAND_PROTOCOLS_DIR}/staging/ext-image-capture-source/ext-image-capture-source-v1.xml
@@ -76,6 +77,12 @@ vela_own_protocol(${WAYLAND_PROTOCOLS_DIR}/staging/ext-foreign-toplevel-list/ext
 # Xwayland's own xdg-output: the outputs in pixels (x11_root.c).
 vela_own_protocol(${WAYLAND_PROTOCOLS_DIR}/unstable/xdg-output/xdg-output-unstable-v1.xml
     xdg-output-unstable-v1)
+
+# The generated interfaces and headers have a single producer, even when
+# several protocol fixtures and the compositor build in parallel.
+add_library(vela-server-protocols STATIC ${VELA_OWN_PROTOCOL_SOURCES})
+target_link_libraries(vela-server-protocols PRIVATE PkgConfig::WAYLAND_SERVER)
+set_target_properties(vela-server-protocols PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 
 # Client side, to talk to the host compositor when Vela runs in a window
 # (nested.c).
@@ -154,7 +161,7 @@ target_include_directories(vela-pure PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_compile_definitions(vela-pure PUBLIC _GNU_SOURCE)
 target_compile_options(vela-pure PRIVATE -Wall -Wextra -Wno-unused-parameter)
 set_target_properties(vela-pure PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
-target_link_libraries(vela-pure PUBLIC vela-alloc vela-shortcuts PkgConfig::XKBCOMMON)
+target_link_libraries(vela-pure PUBLIC vela-alloc vela-sandbox vela-shortcuts PkgConfig::XKBCOMMON)
 find_library(MATH_LIBRARY m)
 if(MATH_LIBRARY)
     target_link_libraries(vela-pure PUBLIC ${MATH_LIBRARY})
@@ -178,6 +185,7 @@ add_library(vela-compositor-objects OBJECT
     src/input.c
     src/interact.c
     src/keyboard.c
+    src/discovery.c
     src/layer.c
     src/lock.c
     src/main.c
@@ -221,8 +229,7 @@ add_library(vela-compositor-objects OBJECT
     src/scene/surface.c
     ${VELA_SHADERS}
     ${VELA_PROTOCOL_HEADERS}
-    ${VELA_CLIENT_PROTOCOL_SOURCES}
-    ${VELA_OWN_PROTOCOL_SOURCES})
+    ${VELA_CLIENT_PROTOCOL_SOURCES})
 
 target_include_directories(vela-compositor-objects PRIVATE
     ${VELA_GENERATED_DIR} ${VELA_SHADER_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/src)
@@ -244,6 +251,7 @@ if(VELA_COMPOSITOR_SYSTEMD_FOUND)
 endif()
 
 target_link_libraries(vela-compositor-objects PUBLIC
+    vela-server-protocols
     vela-pure
     PkgConfig::WLROOTS
     PkgConfig::WAYLAND_SERVER
@@ -460,13 +468,13 @@ if(VELA_BUILD_TOOLS)
     # Exercise the actual display protocol and watchdog without Vulkan/DRM.
     add_executable(vela-display-test-server
         ${PROJECT_SOURCE_DIR}/settings/tests/display_server.c
-        src/output_manager.c src/output_preview.c ${VELA_OWN_PROTOCOL_SOURCES})
+        src/output_manager.c src/output_preview.c)
     target_include_directories(vela-display-test-server PRIVATE src ${VELA_GENERATED_DIR})
     target_compile_definitions(vela-display-test-server PRIVATE WLR_USE_UNSTABLE
         VELA_OUTPUT_PREVIEW_TIMEOUT_MS=1200)
     target_compile_options(vela-display-test-server PRIVATE -Wall -Wextra -Wno-unused-parameter)
     target_link_options(vela-display-test-server PRIVATE -Wl,--wrap=wlr_output_test_state)
-    target_link_libraries(vela-display-test-server PRIVATE vela-pure PkgConfig::WLROOTS
+    target_link_libraries(vela-display-test-server PRIVATE vela-server-protocols vela-pure PkgConfig::WLROOTS
         PkgConfig::WAYLAND_SERVER)
 
     # CPU scene comparison, using the actual private frame function. Discard
@@ -598,13 +606,13 @@ if(VELA_BUILD_TOOLS)
 
     # Real output-source damage/idle policy with GPU work replaced by terminal
     # frame notifications; no private wlroots session state is accessed.
-    add_executable(vela-capture-damage-test tests/capture_damage_test.c ${VELA_OWN_PROTOCOL_SOURCES})
+    add_executable(vela-capture-damage-test tests/capture_damage_test.c)
     target_include_directories(vela-capture-damage-test PRIVATE src ${VELA_GENERATED_DIR})
     target_compile_definitions(vela-capture-damage-test PRIVATE WLR_USE_UNSTABLE _POSIX_C_SOURCE=200809L)
     target_compile_options(vela-capture-damage-test PRIVATE -ffunction-sections -fdata-sections
         -Wall -Wextra -Wno-unused-parameter)
     target_link_options(vela-capture-damage-test PRIVATE -Wl,--gc-sections)
-    target_link_libraries(vela-capture-damage-test PRIVATE vela-alloc PkgConfig::WLROOTS
+    target_link_libraries(vela-capture-damage-test PRIVATE vela-server-protocols vela-alloc PkgConfig::WLROOTS
         PkgConfig::WAYLAND_SERVER PkgConfig::LIBDRM PkgConfig::PIXMAN PkgConfig::VULKAN m)
     set_target_properties(vela-capture-damage-test PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
     add_test(NAME compositor.capture-damage COMMAND vela-capture-damage-test)
@@ -627,16 +635,32 @@ if(VELA_BUILD_TOOLS)
             ${WAYLAND_PROTOCOLS_DIR}/unstable/xdg-output/xdg-output-unstable-v1.xml ${xdg_output_client}
         DEPENDS ${WAYLAND_PROTOCOLS_DIR}/unstable/xdg-output/xdg-output-unstable-v1.xml
         COMMENT "Generating xdg-output-unstable-v1-client-protocol.h")
-    add_executable(vela-x11-root-test tests/x11_root_test.c src/x11_root.c ${VELA_OWN_PROTOCOL_SOURCES}
+    add_executable(vela-x11-root-test tests/x11_root_test.c src/x11_root.c
         ${VELA_PROTOCOL_HEADERS} ${xdg_output_client})
     target_include_directories(vela-x11-root-test PRIVATE src ${VELA_GENERATED_DIR})
     target_compile_definitions(vela-x11-root-test PRIVATE WLR_USE_UNSTABLE _POSIX_C_SOURCE=200809L)
     target_compile_options(vela-x11-root-test PRIVATE -Wall -Wextra -Wno-unused-parameter
         -Wno-missing-field-initializers)
-    target_link_libraries(vela-x11-root-test PRIVATE vela-pure PkgConfig::WLROOTS PkgConfig::WAYLAND_SERVER
+    target_link_libraries(vela-x11-root-test PRIVATE vela-server-protocols vela-pure PkgConfig::WLROOTS PkgConfig::WAYLAND_SERVER
         PkgConfig::WAYLAND_CLIENT PkgConfig::PIXMAN)
     set_target_properties(vela-x11-root-test PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
     add_test(NAME compositor.x11-root COMMAND vela-x11-root-test)
+
+    # Same-client surface discovery over private sockets, without a GPU.
+    set(discovery_xml ${PROJECT_SOURCE_DIR}/protocols/vela-surface-discovery-v1.xml)
+    set(discovery_client ${VELA_GENERATED_DIR}/vela-surface-discovery-v1-client-protocol.h)
+    add_custom_command(OUTPUT ${discovery_client}
+        COMMAND ${WAYLAND_SCANNER} client-header ${discovery_xml} ${discovery_client}
+        DEPENDS ${discovery_xml})
+    add_executable(vela-discovery-test tests/discovery_test.c src/discovery.c ${discovery_client})
+    target_include_directories(vela-discovery-test PRIVATE src ${VELA_GENERATED_DIR})
+    target_compile_definitions(vela-discovery-test PRIVATE WLR_USE_UNSTABLE _GNU_SOURCE)
+    target_compile_options(vela-discovery-test PRIVATE -Wall -Wextra -Wno-unused-parameter)
+    target_link_libraries(vela-discovery-test PRIVATE vela-server-protocols vela-alloc PkgConfig::WLROOTS
+        PkgConfig::WAYLAND_SERVER PkgConfig::WAYLAND_CLIENT)
+    set_target_properties(vela-discovery-test PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+    add_test(NAME compositor.discovery COMMAND vela-discovery-test)
+    set_tests_properties(compositor.discovery PROPERTIES TIMEOUT 10)
 
     # App activation over real Wayland sockets with wlroots' token/serial
     # validation; focus effects are observed without rendering or a GPU.
@@ -693,12 +717,12 @@ if(VELA_BUILD_TOOLS)
         DEPENDS ${PROJECT_SOURCE_DIR}/protocols/wlr-screencopy-unstable-v1.xml
         COMMENT "Generating wlr-screencopy-unstable-v1-client-protocol.h")
     add_executable(vela-capture-watch-test tests/capture_watch_test.c src/capture_watch.c src/buffer.c
-        ${VELA_OWN_PROTOCOL_SOURCES} ${VELA_PROTOCOL_HEADERS} ${capture_watch_clients} ${screencopy_client})
+        ${VELA_PROTOCOL_HEADERS} ${capture_watch_clients} ${screencopy_client})
     target_include_directories(vela-capture-watch-test PRIVATE src ${VELA_GENERATED_DIR})
     target_compile_definitions(vela-capture-watch-test PRIVATE WLR_USE_UNSTABLE _GNU_SOURCE)
     target_compile_options(vela-capture-watch-test PRIVATE -Wall -Wextra -Wno-unused-parameter
         -Wno-missing-field-initializers)
-    target_link_libraries(vela-capture-watch-test PRIVATE vela-alloc PkgConfig::WLROOTS PkgConfig::WAYLAND_SERVER
+    target_link_libraries(vela-capture-watch-test PRIVATE vela-server-protocols vela-alloc PkgConfig::WLROOTS PkgConfig::WAYLAND_SERVER
         PkgConfig::WAYLAND_CLIENT PkgConfig::PIXMAN)
     set_target_properties(vela-capture-watch-test PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON)
     add_test(NAME compositor.capture-watch COMMAND vela-capture-watch-test)

@@ -8,12 +8,15 @@
 #include "buffer.h"
 #include "config.h"
 #include "desktop_conf.h"
+#include "interact.h"
 #include "motion.h"
 #include "output.h"
 #include "scene/scene.h"
 #include "server.h"
 #include "shell.h"
 #include "snap.h"
+#include "snapshot.h"
+#include "switcher.h"
 #include "util.h"
 #include "view.h"
 
@@ -296,6 +299,14 @@ void vela_workspaces_forget(struct vela_server *server, struct vela_view *view)
         }
     }
     ws->outgoing_count = kept;
+    // An unmapped window can reuse its tree on a later map. Once it
+    // leaves outgoing, finish_switch() can no longer bring it back.
+    if (view->tree->node.parent == server->layers.windows_out) {
+        if (!view->mapped) {
+            vela_node_set_enabled(&view->tree->node, false);
+        }
+        vela_node_reparent(&view->tree->node, server->layers.windows);
+    }
 }
 
 static bool is_outgoing(const struct vela_workspaces *ws, const struct vela_view *view)
@@ -320,6 +331,12 @@ void vela_workspaces_switch(struct vela_server *server, int index, bool refocus_
     int previous = ws->current;
     ws->current = index;
     ws->direction = index > previous ? 1 : -1;
+    // The previews belong to the previous desktop. Releasing Alt after
+    // switching must not select a window there and switch right back.
+    vela_switcher_finish(server, false);
+    // Snapshots are siblings of the window. Reparenting the window alone
+    // would leave its snapshot here and a restore would turn the window on.
+    vela_snapshots_cancel_hidden(server);
 
     // The outgoing ones, bottom to top: into layers.windows_out, in the same
     // order.
@@ -341,15 +358,12 @@ void vela_workspaces_switch(struct vela_server *server, int index, bool refocus_
     // are in another layer and change without sliding.
     struct vela_view *view;
     wl_list_for_each (view, &server->views, link) {
+        if (view->mapped && !view->sticky && view->workspace == previous) {
+            vela_interact_hide_view(view);
+        }
         if (view->mapped && !view->minimized && !is_outgoing(ws, view)) {
             vela_node_set_enabled(&view->tree->node, vela_view_on_current_workspace(view));
         }
-    }
-    if (server->cursor_mode != VELA_CURSOR_PASSTHROUGH && server->grabbed
-        && !vela_view_on_current_workspace(server->grabbed)) {
-        vela_snap_end_zone(server, false);
-        server->grabbed = NULL;
-        server->cursor_mode = VELA_CURSOR_PASSTHROUGH;
     }
 
     vela_tween_start(&ws->tween, "desktop", vela_motion_ms(VELA_WORKSPACE_SWITCH_MS), NULL);
@@ -558,18 +572,38 @@ void vela_workspaces_move(struct vela_server *server, int from, int to)
     vela_workspaces_announce(server);
 }
 
+// Task View can bring back a window while its desktop is still sliding
+// away. Make it part of the interactive layer before it can take focus.
+static void show_here(struct vela_view *view)
+{
+    struct vela_server *server = view->server;
+    if (view->tree->node.parent == server->layers.windows_out) {
+        vela_workspaces_forget(server, view);
+    }
+    if (view->mapped && !view->minimized) {
+        vela_node_set_enabled(&view->tree->node, true);
+    }
+}
+
 void vela_workspaces_move_view(struct vela_server *server, struct vela_view *view, int index)
 {
     struct vela_workspaces *ws = server->workspaces;
     if (!view || index < 0 || index >= ws->count) {
         return;
     }
+    if (view->mapped && vela_view_on_current_workspace(view) && index != ws->current) {
+        vela_interact_hide_view(view);
+        vela_switcher_forget(server, view);
+        vela_snapshot_cancel(server, view);
+    }
     view->sticky = false;
     view->workspace = index;
     vela_view_leave_snap_group(view); // the group stays on the other desktop
     bool was_focused = vela_views_focused(server) == view;
-    if (view->mapped && !view->minimized) {
-        vela_node_set_enabled(&view->tree->node, vela_view_on_current_workspace(view));
+    if (vela_view_on_current_workspace(view)) {
+        show_here(view);
+    } else if (view->mapped && !view->minimized) {
+        vela_node_set_enabled(&view->tree->node, false);
     }
     if (was_focused && !vela_view_on_current_workspace(view)) {
         vela_view_set_activated(view, false);
@@ -586,9 +620,13 @@ void vela_workspaces_set_sticky(struct vela_server *server, struct vela_view *vi
     if (!view || view->sticky == on) {
         return;
     }
+    bool was_here = vela_view_on_current_workspace(view);
     view->sticky = on;
     // Taken off "all desktops", it stays on the current one.
     view->workspace = server->workspaces->current;
+    if (!was_here) {
+        show_here(view);
+    }
     vela_fullscreen_restack(server);
     vela_workspaces_announce(server);
 }
@@ -616,11 +654,10 @@ void vela_workspaces_set_app_sticky(struct vela_server *server, const char *app_
         if (strcmp(vela_view_app_id(view), app_id) == 0) {
             view->sticky = on;
             view->workspace = ws->current;
-            if (view->mapped && !view->minimized) {
-                vela_node_set_enabled(&view->tree->node, true);
-            }
+            show_here(view);
         }
     }
+    vela_fullscreen_restack(server);
     save(ws);
     vela_workspaces_announce(server);
 }

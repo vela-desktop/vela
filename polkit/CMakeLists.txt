@@ -26,6 +26,25 @@ install(TARGETS vela-polkit-agent RUNTIME DESTINATION ${CMAKE_INSTALL_LIBEXECDIR
 
 if(VELA_BUILD_SHELL)
     add_subdirectory(prompt)
+
+    # Resolve catalog codes with the same Qt locale data as the prompt.
+    # Only the build tool links Qt. The resident agent uses a constant table.
+    find_package(Qt6 6.7 REQUIRED COMPONENTS Core)
+    add_executable(vela-polkit-locale-generator agent/generate_locales.cpp)
+    target_link_libraries(vela-polkit-locale-generator PRIVATE Qt6::Core)
+    function(vela_polkit_locales target)
+        # The agent and tests include the same name but use different catalogs.
+        set(table_dir "${CMAKE_CURRENT_BINARY_DIR}/${target}-locales")
+        set(table "${table_dir}/vela_polkit_locales.inc")
+        add_custom_command(OUTPUT "${table}"
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "${table_dir}"
+            COMMAND vela-polkit-locale-generator "${table}" ${ARGN}
+            DEPENDS vela-polkit-locale-generator VERBATIM)
+        target_sources(${target} PRIVATE "${table}")
+        target_include_directories(${target} PRIVATE "${table_dir}")
+        target_compile_definitions(${target} PRIVATE VELA_POLKIT_LOCALES)
+    endfunction()
+    vela_polkit_locales(vela-polkit-agent)
 endif()
 
 # The core's tests (GoogleTest, like the compositor's): queue, cancellations,
@@ -35,9 +54,19 @@ if(VELA_BUILD_TOOLS)
     if(GTest_FOUND)
         include(GoogleTest)
         add_executable(vela-polkit-tests tests/agent_test.cpp)
+        if(VELA_BUILD_SHELL)
+            # Keep the new-language cases independent of Weblate's current progress.
+            vela_polkit_locales(vela-polkit-tests en,it,de,pt,fr,fr_CA,es_150,es-150,es-MX,zh_Hant,sr_Latn,qaa)
+        endif()
         target_compile_options(vela-polkit-tests PRIVATE -Wall -Wextra)
         target_link_libraries(vela-polkit-tests PRIVATE vela-polkit-core GTest::gtest_main)
         gtest_discover_tests(vela-polkit-tests TEST_PREFIX "polkit.")
+        # Replaces operator new and delete to search freed blocks for the
+        # password: its own executable.
+        add_executable(vela-polkit-secret-tests tests/secret_test.cpp)
+        target_compile_options(vela-polkit-secret-tests PRIVATE -Wall -Wextra)
+        target_link_libraries(vela-polkit-secret-tests PRIVATE vela-polkit-core GTest::gtest_main)
+        gtest_discover_tests(vela-polkit-secret-tests TEST_PREFIX "polkit.")
     else()
         message(STATUS "GoogleTest not found: no polkit agent tests (package gtest)")
     endif()

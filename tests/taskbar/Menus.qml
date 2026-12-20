@@ -13,6 +13,7 @@ QtObject {
     property bool previewButtonHovered: false
     property var tooltip: null
     property string panelScreen: ""
+    property string startOutput: ""
     property bool notificationCenterOpen: false
     property bool quickSettingsOpen: false
     property bool isOpen: false

@@ -25,6 +25,8 @@ on:
       - 'brightness/src/*.h'
       - 'common/alloc/alloc.c'
       - 'common/alloc/*.h'
+      - 'common/caller/sandbox.c'
+      - 'common/caller/sandbox.h'
       - 'common/controls/Theme.qml'
       - 'common/controls/surface-tokens.txt'
       - 'common/src/themefile.h'

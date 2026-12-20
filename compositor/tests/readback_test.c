@@ -20,7 +20,7 @@ static uint64_t completed_point;
 static int counter_polls, end_calls, submit_calls, wait_calls, semaphore_creates, pipeline_creates;
 static int imported_fds, exported_fds, semaphore_destroys, last_exported_fd = -1;
 static VkResult submit_result, wait_result, end_result, semaphore_result, counter_result, pipeline_result;
-static VkResult fence_create_result, fence_export_result;
+static VkResult fence_create_result, fence_export_result, semaphore_export_result;
 static VkFence submitted_fence;
 static int fence_creates, fence_destroys, fence_exports;
 static bool already_signaled;
@@ -128,7 +128,7 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateSemaphore(VkDevice device, const VkSemaph
     const VkAllocationCallbacks *allocator, VkSemaphore *semaphore)
 {
     ++semaphore_creates;
-    *semaphore = semaphore_result == VK_SUCCESS ? (VkSemaphore)(uintptr_t)42 : VK_NULL_HANDLE;
+    *semaphore = semaphore_result == VK_SUCCESS ? (VkSemaphore)(uintptr_t)(42 + semaphore_creates) : VK_NULL_HANDLE;
     return semaphore_result;
 }
 
@@ -196,7 +196,7 @@ static VkResult VKAPI_PTR fault_export_fd(VkDevice device, const VkSemaphoreGetF
 {
     ++exported_fds;
     *fd = -1;
-    return VK_ERROR_DEVICE_LOST;
+    return semaphore_export_result;
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL vkQueueSubmit2(VkQueue queue, uint32_t count,
@@ -310,6 +310,7 @@ static void free_submit_arrays(struct vela_renderer *renderer)
     free(renderer->wait_infos);
     free(renderer->wait_semaphores);
     free(renderer->used_semaphores);
+    free(renderer->free_releases);
 }
 
 static void submission_loss_stops_new_gpu_work(void)
@@ -365,11 +366,45 @@ static void semaphore_fd_export_loss(void)
     struct vela_renderer renderer = { .vk = &vk, .timeline = (VkSemaphore)(uintptr_t)1 };
     exported_fds = submit_calls = end_calls = 0;
     semaphore_result = submit_result = end_result = VK_SUCCESS;
+    semaphore_export_result = VK_ERROR_DEVICE_LOST;
     int fd = -1;
     assert(!vela_renderer_submit(&renderer, (VkCommandBuffer)(uintptr_t)1, NULL, 0, &fd));
     assert(vk.loss.lost && fd == -1 && exported_fds == 1 && submit_calls == 1);
     assert(strcmp(vk.loss.first_operation, "vkGetSemaphoreFdKHR") == 0);
     free_submit_arrays(&renderer);
+}
+
+static void failed_export_never_recycles_signaled_semaphore(void)
+{
+    struct vela_vulkan vk = {
+        .venus = true, .sync_file = true, .get_fence_fd = export_fence_fd, .get_semaphore_fd = fault_export_fd
+    };
+    struct vela_renderer renderer = { .vk = &vk, .timeline = (VkSemaphore)(uintptr_t)1 };
+    const VkCommandBuffer cmd = (VkCommandBuffer)(uintptr_t)1;
+    semaphore_creates = semaphore_destroys = wait_calls = 0;
+    fence_create_result = VK_ERROR_OUT_OF_HOST_MEMORY;
+    semaphore_export_result = VK_ERROR_TOO_MANY_OBJECTS;
+    completed_point = 1;
+    int fd;
+    assert(vela_renderer_submit(&renderer, cmd, NULL, 0, &fd) == 1);
+    assert(renderer.release_fences_disabled && fd == -1 && wait_calls == 1);
+
+    // The timeline wait covers the draw, but the sibling binary signal
+    // may still be pending. Neither destruction nor reuse is safe here.
+    vela_renderer_collect(&renderer);
+    assert(!semaphore_destroys && !renderer.free_release_count && renderer.used_semaphore_count == 1);
+    VkSemaphore failed = renderer.used_semaphores[0].semaphore;
+    vk.get_semaphore_fd = valid_export_fd;
+    assert(vela_renderer_submit(&renderer, cmd, NULL, 0, &fd) == 2 && fd >= 0);
+    close(fd);
+    assert(semaphore_creates == 2 && wait_calls == 1);
+    completed_point = 2;
+    vela_renderer_collect(&renderer);
+    assert(semaphore_destroys == 1 && !renderer.used_semaphore_count);
+    assert(renderer.free_release_count == 1 && renderer.free_releases[0] != failed);
+    free_submit_arrays(&renderer);
+    fence_create_result = VK_SUCCESS;
+    completed_point = 0;
 }
 
 static void release_fence_lifetime(void)
@@ -791,6 +826,7 @@ int main(void)
     failed_end_releases_command_reservations();
     pipeline_loss_blocks_new_pipeline_work();
     semaphore_fd_export_loss();
+    failed_export_never_recycles_signaled_semaphore();
     release_fence_lifetime();
     release_fence_fallbacks();
     debug_sync_failed_wait_closes_exported_fd(false);

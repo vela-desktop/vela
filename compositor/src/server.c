@@ -300,11 +300,13 @@ static bool init(struct vela_server *server)
     server->capture_watch = vela_capture_watch_create(server, server->copy_capture, screencopy);
     // The blur behind panels and apps that ask for it (§8.3).
     vela_background_effects_init(display, server->scene);
+    vela_discovery_init(&server->discovery, display);
     vela_layers_init(server); // the shell pieces (layer.c)
     // Seat, cursor, mice, keyboards, gestures (input.c).
     server->input = vela_input_create(server);
 
-    if (!wl_event_loop_add_signal(server->loop, SIGUSR1, handle_redraw_all, server)) {
+    server->redraw_signal = wl_event_loop_add_signal(server->loop, SIGUSR1, handle_redraw_all, server);
+    if (!server->redraw_signal) {
         wlr_log_errno(WLR_ERROR, "Cannot register SIGUSR1 handler");
         return false;
     }
@@ -320,11 +322,13 @@ static bool init(struct vela_server *server)
         vela_motion_logger = log_animation;
     }
 
-    if (!wl_event_loop_add_signal(server->loop, SIGINT, handle_terminate, display)) {
+    server->interrupt_signal = wl_event_loop_add_signal(server->loop, SIGINT, handle_terminate, display);
+    if (!server->interrupt_signal) {
         wlr_log_errno(WLR_ERROR, "Cannot register SIGINT handler");
         return false;
     }
-    if (!wl_event_loop_add_signal(server->loop, SIGTERM, handle_terminate, display)) {
+    server->terminate_signal = wl_event_loop_add_signal(server->loop, SIGTERM, handle_terminate, display);
+    if (!server->terminate_signal) {
         wlr_log_errno(WLR_ERROR, "Cannot register SIGTERM handler");
         return false;
     }
@@ -425,6 +429,7 @@ bool vela_server_start(struct vela_server *server, const char *startup_command)
         wlr_log(WLR_ERROR, "Can't start the backend");
         return false;
     }
+    vela_input_set_cursor_name(server, "default");
 
     setenv("WAYLAND_DISPLAY", socket, 1);
     // For Settings, which mustn't offer the nested Alt rows (Alt+E...) as
@@ -604,6 +609,10 @@ void vela_server_destroy(struct vela_server *server)
     } else {
         wlr_log(WLR_INFO, "WARNING: Shutdown: skipping Vulkan resource cleanup (diagnostic override or unknown GPU completion)");
     }
+    // The event loop leaves signal sources and their signalfds to the caller.
+    wl_event_source_remove(server->redraw_signal);
+    wl_event_source_remove(server->interrupt_signal);
+    wl_event_source_remove(server->terminate_signal);
     wl_display_destroy(server->display);
     if (server->runtime_dir_fd >= 0) {
         close(server->runtime_dir_fd);

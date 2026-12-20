@@ -149,6 +149,7 @@ DefaultApps::DefaultApps(AppModel* apps, QObject* parent)
 
 QVariantMap DefaultApps::appInfo(const QString& appId) const
 {
+    m_apps->ensureLoaded();
     const AppModel::Entry* entry = m_apps->find(appId);
     if (!entry) {
         return {};
@@ -161,6 +162,7 @@ QVariantMap DefaultApps::appInfo(const QString& appId) const
 // hand; the current one first, the others by name.
 QVariantList DefaultApps::candidatesFor(const QStringList& mimes, const QString& current) const
 {
+    m_apps->ensureLoaded();
     QSet<QString> accepted;
     for (const QString& mime : mimes) {
         for (const QString& m : withAncestors(mime)) {
@@ -264,6 +266,7 @@ void DefaultApps::setDefaultForType(const QString& mime, const QString& appId)
 
 QVariantList DefaultApps::apps(const QString& filter) const
 {
+    m_apps->ensureLoaded();
     QVariantList out;
     QSet<QString> names;
     for (const AppModel::Entry& e : m_apps->all()) {
@@ -281,6 +284,7 @@ QVariantList DefaultApps::apps(const QString& filter) const
 
 QVariantList DefaultApps::typesOf(const QString& appId) const
 {
+    m_apps->ensureLoaded();
     const AppModel::Entry* entry = m_apps->find(appId);
     if (!entry) {
         return {};
@@ -304,6 +308,7 @@ QVariantList DefaultApps::typesOf(const QString& appId) const
 
 void DefaultApps::setDefaultForAll(const QString& appId)
 {
+    m_apps->ensureLoaded();
     if (const AppModel::Entry* entry = m_apps->find(appId)) {
         MimeApps::setDefault(entry->mimeTypes, appId);
         emit changed();
@@ -320,12 +325,20 @@ void DefaultApps::setSelectedApp(const QString& appId)
 
 QString DefaultApps::selectedName() const
 {
+    if (m_selected.isEmpty()) {
+        return {};
+    }
+    m_apps->ensureLoaded();
     const AppModel::Entry* entry = m_apps->find(m_selected);
     return entry ? entry->name : QString();
 }
 
 QString DefaultApps::selectedIcon() const
 {
+    if (m_selected.isEmpty()) {
+        return {};
+    }
+    m_apps->ensureLoaded();
     const AppModel::Entry* entry = m_apps->find(m_selected);
     return entry ? entry->icon : QString();
 }
@@ -388,6 +401,7 @@ QVariantMap DefaultApps::terminal()
     if (m_terminalKnown) {
         return m_terminal;
     }
+    m_apps->ensureLoaded();
     QVariantList candidates;
     for (const auto& entry : m_apps->all()) {
         if (entry.terminalEmulator) {

@@ -153,6 +153,52 @@ still apply.
 - The cursor has the right size on every output (cursor theme loaded for every
   scale in use).
 
+When committing a new scale (0.3.0, #370), the first frame uses the pending
+scale while wlroots still reports the old one. The [surface report](../compositor/src/scene/surface.c)
+therefore caches the committed scale alongside coverage. On the next frame,
+unchanged overlap and visibility alone cannot suppress a scale update.
+Otherwise a stationary client can keep the previous buffer until the next
+mode change. The [live scale tests](testing.md#sharpness-testing) exercise
+both client notification and [icon placement](visual-coherence.md) inside Qt.
+
+On the 0.3 branch Vela resizes fullscreen Wayland windows after the
+entire display layout has settled. It compares the new dimensions with
+the last size requested from the client. This lets a preview rollback
+supersede a resize even while the old buffer is still visible.
+When an output disappears, Vela moves the normal
+frame along with a maximized, snapped or fullscreen window. It remembers
+the normal position relative to the original output so Restore works on
+the remaining display. It fits the saved size only on Restore, so a
+temporary move to a smaller output preserves the original dimensions.
+If the usable area shrinks, Restore fits the entire frame, including
+Vela's title bar. On an unchanged layout it preserves a window that
+straddles two monitors. A preview can give two different monitors the
+same coordinates in succession, so rollback tracks the original output
+by name. Keyboard Move and Size also remember where they started.
+Escape uses that output's current origin or fits the frame on a remaining
+output. Removing the display under a drag ends the drag. Moving the
+display keeps the drag attached to the same point. The hotplug tests in
+[`test_outputs.py`](../tests/functional/test_outputs.py) check actual frame
+coordinates because a window outside the layout can still report the
+output under the pointer.
+
+A restore or resize can change the scene before the Wayland client
+has drawn the requested size. Until the client commits that configure
+or a later one, Vela uses the requested size to choose the output, save
+the next restore frame and pick a resize corner. Reading the old tile's
+size could put the window center on a neighboring display. After the
+commit, the client's actual size takes precedence. If the client adds
+its shadow margins back, Vela moves the surface origin to keep the
+visible frame in place, including during a drag.
+
+The saved frame keeps fractional positions and native X11 dimensions.
+For example, at 125% both 402 and 403 physical pixels round to 322
+logical units. A restore or cancelled resize must keep the original
+pixel count. When the usable area shrinks, Vela fits the precise frame
+before rounding. The [window tests](../tests/functional/test_windows.py)
+pause a client between shortcuts and the
+[X11 tests](../tests/functional/test_x11_native.py) check native pixels.
+
 ### 3.7 The shell
 
 (S2: Qt 6 already uses `fractional-scale-v1` and the PassThrough rounding policy
@@ -261,14 +307,24 @@ scaling themselves".
   pixel density. Outputs never overlap; next to one with a smaller scale there
   can be a gap, which nothing can be put in. With 1080p at 100% above 1440p at
   125% the root is 2560×2790, with the 1440p at (0, 1350).
-- **Each X11 window is in pixels of its output** (the one holding the center of
-  its frame, or of its rectangle in the root for menus): one X11 pixel is
+- **Each X11 window is in pixels of its output** (normally the one holding the
+  center of its frame, or of its rectangle in the root for menus): one X11 pixel is
   1/scale logical units. The surface has that *density* (`scene/surface.h`),
   which the drawing (§3.3: a fullscreen game is a 1:1 copy, and goes to direct
   scanout), hit testing, the implicit grab, pointer constraints and relative
-  motion all apply. Sizes Vela chooses (maximized, snapped, fullscreen) are
-  logical and become pixels; a window moved onto an output with another scale
-  keeps its logical size and gets as many pixels as it takes there.
+  motion all apply. Maximized and snapped sizes are logical and become pixels.
+  A window moved onto an output with another scale keeps its logical size.
+  For fullscreen X11 windows, 0.3 uses the frame origin to select the output
+  while the client is still resizing. It sends the exact RandR dimensions
+  directly. Rounding through logical units could turn 2560 pixels at 150%
+  into 2561 and shift the game left by one pixel. The next monitor can
+  start at logical x = 1706. Vela selects the fullscreen output before
+  converting surfaces to pixels. This preserves the last native column
+  and prevents the adjacent game from drawing over it. Stacking and
+  pointer input follow the same output boundary. The
+  [native X11 tests](../tests/functional/test_x11_native.py) check RandR
+  geometry. The [fullscreen tests](../tests/functional/test_fullscreen_stack.py)
+  also check pixels and clicks on both axes.
 - **Xft.dpi** = 96 × the largest scale, appended on a line of its own to the
   root's resources (`RESOURCE_MANAGER`) when the window manager starts, before
   Xwayland accepts other clients, and when that scale changes. A client that
@@ -445,6 +501,27 @@ game's buffer) as soon as the game commits. It is turned off in Settings
 - `wp_presentation` receives the real presentation times.
 - Hidden surfaces (covered, minimized, on another workspace) don't receive
   callbacks: apps stop drawing and consuming.
+- Except X11 windows that no output paces: minimized, fully covered, on
+  another workspace or flying back from the taskbar. Xwayland doesn't stop an
+  X11 app when callbacks stop: it waits up to a second for each frame. A game
+  that keeps running while hidden (a splash video, for example) stalled a
+  second at a time, its music repeating. Such a window gets a callback 33 ms
+  after each commit that asks for one (`xwayland.c`, through the scene's
+  `unpaced` hook), so about 30 Hz while it draws and nothing while it doesn't.
+  Partly covered windows keep following their output.
+- Measured headless on an AMD RX 9070 XT (RADV, Mesa 26.3.2), Xwayland
+  24.1.15 and wlroots 0.20.2, with `vela-x11-present` flipping (December
+  2026). The wait per frame went from 1000 ms to 33 ms for a minimized window,
+  a window fully covered by a fullscreen one, and a window on another
+  workspace. Right after a restore it is 33 ms. A visible window stays at
+  16 ms on a 60 Hz output.
+- Cost. A hidden X11 window that draws nothing costs nothing: 0 voluntary
+  context switches a second in the compositor. A fixed 30 Hz timer, tried
+  first in PR #387, measured 30.2 a second for as long as any X11 window was
+  minimized. A hidden app that keeps drawing now does so at up to 30 frames a
+  second instead of 1, and the compositor wakes once per frame. This replaces
+  the earlier note that covered windows were already paced by Xwayland at
+  17 ms: measured, they waited 1000 ms like minimized ones.
 
 ## 5. The scene
 
@@ -667,6 +744,9 @@ to check completion before reusing the handle. At most eight are retained.
 If all slots are pending, the submission uses a binary semaphore. If
 export fails after submission, the renderer waits on the original timeline
 point before releasing buffers. Other drivers keep their existing paths.
+If exporting a binary semaphore fails, its signal has not been consumed.
+The renderer discards that semaphore after a later submission completes
+or at shutdown. It never signals it a second time.
 
 **NVIDIA 580 compatibility.** The proprietary 580 branch defaults to CPU
 synchronization (`VELA_SYNC_FILE=0` behavior). This disables Vulkan sync_file
@@ -838,7 +918,8 @@ with them. At fractional scales, a floating window's clip, shadow and
 title bar follow the snapped extent of its main 1:1 image. This keeps
 the last row and column intact at every position while adjacent tiles
 still round their shared edge together. The sharpness test checks the
-client's full buffer outside the corner squares.
+client's full buffer outside the corner squares and checks the capture
+dimensions against the configured output, so a truncated screenshot fails.
 
 ### 8.2 Shadows
 
@@ -1368,6 +1449,20 @@ grab**: while a button is held, the pointer stays with the surface it was presse
 on, even on another output (without it, a selection rectangle leaving the output
 never received the release).
 
+Vela keeps both the press and the release of a title-bar click or a
+compositor drag. Forwarding just the press to the seat left its button
+count elevated and blocked the next border resize. Only the initiating
+button ends a move or resize. When a client starts the operation, as
+Qt does with `QWindow::startSystemMove()` or `startSystemResize()`, the
+seat already owns the press. Vela matches the XDG request serial to a
+held button and sends its release back to the client. XWayland supplies
+no such serial, so Vela uses the first press if still held or another
+held button if it has already been released. When two pointers hold
+the same button, only the last release ends the drag. Releasing a button
+held before keyboard Move or Size leaves the keyboard operation active. The
+[interaction tests](../tests/functional/test_interaction.py) check both
+release orders for extra buttons and the next click after a drag.
+
 - **Background**: "View" › ("Large icons", "Medium icons", "Small icons", "Auto
   arrange icons", "Align icons to grid", "Show desktop icons"); "Sort by" ›
   ("Name", "Size", "Item type", "Date modified"); "Refresh"; "Undo …" (the last
@@ -1392,6 +1487,19 @@ new window", "Open file location" (shortcuts), "Pin to Quick access" and
 Refresh, Undo, Paste, Paste shortcut, New, Open in Terminal, the entries apps
 add, and Properties.
 
+In Vela 0.3.0, **Copy as path** (Ctrl+Shift+C) in Files and on the desktop
+formats the selection for pasting after a command in a POSIX shell. The old
+format used double quotes, which still allow variable and command expansion,
+and newlines between paths, which can start separate commands. The
+[shared helper](../common/shellquote.h) now single-quotes each path, escapes
+embedded apostrophes and separates arguments with spaces. The desktop skips
+the virtual Trash icon.
+
+The `files-copies` test passed the clipboard text through `/bin/sh` and
+recovered each original path as one argument, including a path with a newline.
+The `shell-desktop-clipboard` test confirmed that filtering out Trash preserves
+selection order and duplicate paths.
+
 ### 14.10 Task View and notifications
 
 With virtual desktops (milestone 3, done: `shell/qml/TaskView.qml`,
@@ -1402,6 +1510,18 @@ With virtual desktops (milestone 3, done: `shell/qml/TaskView.qml`,
   on all desktops", "Close".
 - **A desktop preview**: "Rename", "Choose background", "Move left", "Move
   right", "Close".
+
+On 0.3 a window leaving the current desktop gives up its pointer constraint
+and any Move or Size operation. Switching desktops dismisses Alt+Tab and
+cancels snapshots of hidden windows so a restore animation cannot make a
+window reappear on the wrong desktop. Pinning a window during the slide
+moves it back to the interactive layer immediately. A window withdrawn
+during that slide can reuse its tree on a later map, so Vela detaches it
+from the outgoing layer when it leaves the animation. An implicit grab
+can still deliver a release to a hidden client. A delayed request from
+that client cannot move the hidden window or lock the pointer. The
+[window tests](../tests/functional/test_windows.py) and
+[X11 tests](../tests/functional/test_x11.py) check pixels and focus.
 
 Notifications (the "…" menu of the popup and of the notification center): "Turn
 off all notifications for <app>", "Go to notification settings".

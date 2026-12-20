@@ -75,13 +75,10 @@ Rectangle {
         // App: icon and name, small, as a header.
         Row {
             spacing: 8
-            Image {
-                width: 16
-                height: 16
+            Icon {
+                size: 16
                 anchors.verticalCenter: parent.verticalCenter
                 source: Theme.versionedIcon(toast.icon)
-                sourceSize: Qt.size(width, height)
-                smooth: true
             }
             Text {
                 anchors.verticalCenter: parent.verticalCenter

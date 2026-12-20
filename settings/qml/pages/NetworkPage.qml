@@ -8,11 +8,9 @@ import Vela.Controls
 // the properties of each connection (addresses, DNS), like Windows 11.
 Page {
     id: page
-    Component.onCompleted: {
-        Network.refresh()
-        if (Status.wifiAvailable && Status.wifiEnabled) {
-            Network.scan()
-        }
+    NetworkStartup {
+        network: Network
+        status: Status
     }
     readonly property var wifiDevice: Network.devices.find(d => d.type === "wifi")
     readonly property var ethernetDevices: Network.devices.filter(d => d.type === "ethernet")

@@ -65,7 +65,7 @@ These are **coverage descriptions**, not a ranking of hardware or a statement th
 
 ## Integration services
 
-On Arch, the Beta ([`vela`](../packaging/arch/PKGBUILD.beta)) and Experimental ([`vela-git`](../packaging/arch/PKGBUILD)) packages install Vela Core and the standard Vela Desktop integration together. The [Fedora package](../packaging/fedora/vela.spec) and the Ubuntu DEB built from current `main` (Experimental) require the wlr portal backend and recommend the GTK one, which DNF and APT install by default. The Fedora Beta `v0.1.2` recommends both, so DNF installs them too; on Ubuntu Beta `v0.1.2`, install them as described in the [installation guide](installation.md#ubuntu-2610). Additional hardware and services remain optional.
+On Arch, the Beta ([`vela`](../packaging/arch/PKGBUILD.beta)) and Experimental ([`vela-git`](../packaging/arch/PKGBUILD)) packages install Vela Core and the standard Vela Desktop integration together. Both the [Fedora package](../packaging/fedora/vela.spec) and the Ubuntu DEB (Beta `v0.2.0` and Experimental) require the wlr portal backend and recommend the GTK one, which DNF and APT install by default. Additional hardware and services remain optional.
 
 | Feature | Typically needed |
 |---|---|
@@ -83,7 +83,7 @@ The Vela compositor and Vulkan renderer are Vela's own; reusing standard Linux s
 
 ## Suggested manual smoke tests
 
-On the affected physical GPU, test login/logout, multiple displays and scaling (arranging them in Settings, unplugging one and plugging it back in), Alt+Tab and snapping, locking/unlocking, audio mute and network scanning, screenshots and screen sharing, device hotplug, suspend/resume (on a laptop, closing the lid with and without an external display), the taskbar on every display and recovery from a compositor/shell crash where safe. Record observed pass/fail/untested status per test; do not infer it from a generic CI green check. Specifically verify the file chooser through a sandboxed application, GTK as the selected generic portal, actual screencast and screenshot portal calls through wlr, and an interactive screen-share chooser. When testing the optional KDE fallback, remove GTK only in a disposable test environment and confirm the file chooser still works with KDE installed. After a `qt6-base` upgrade check whether `vela-shell` can launch and rebuild the current revision with `vela-update --force --build` if its Qt private ABI is incompatible.
+On the affected physical GPU, test login/logout, multiple displays and scaling (arranging them in Settings, unplugging one and plugging it back in), Alt+Tab and snapping, locking/unlocking, audio mute and network scanning, screenshots and screen sharing, device hotplug, suspend/resume (on a laptop, closing the lid with and without an external display), the taskbar on every display and recovery from a compositor/shell crash where safe. Record observed pass/fail/untested status per test; do not infer it from a generic CI green check. Specifically verify the file chooser through a sandboxed application, GTK as the selected generic portal, actual screencast and screenshot portal calls through wlr, and an interactive screen-share chooser. When testing the optional KDE fallback, remove GTK only in a disposable test environment and confirm the file chooser still works with KDE installed. After a coordinated Qt and LayerShellQt upgrade, launch the unchanged packages and record any failure before attempting a rebuild. Follow the [Qt upgrade checks](qt-private-api.md).
 
 ### Sound
 

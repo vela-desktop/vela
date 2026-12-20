@@ -25,7 +25,10 @@ if [[ -n $exclusions ]]; then
 fi
 
 formatter=(git clang-format)
-if command -v git-clang-format-18 >/dev/null && command -v clang-format-18 >/dev/null; then
+# uv supplies unversioned commands even when the host also has LLVM 18.
+if [[ ${VELA_FORMAT_FROM_PATH:-} == 1 ]]; then
+    formatter=(git-clang-format --binary clang-format)
+elif command -v git-clang-format-18 >/dev/null && command -v clang-format-18 >/dev/null; then
     formatter=(git clang-format-18 --binary clang-format-18)
 fi
 

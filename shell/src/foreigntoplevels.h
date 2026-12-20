@@ -71,7 +71,11 @@ private:
         bool fullscreen = false;
         ForeignToplevel* parentWindow = nullptr;
     } m_pending;
-    QHash<QWindow*, QRect> m_buttonRects;
+    struct Button {
+        QRect rect;
+        bool dirty = true;
+    };
+    QHash<QWindow*, Button> m_buttonRects;
 };
 
 class ToplevelIdentifier : public QWaylandClientExtensionTemplate<ToplevelIdentifier>,

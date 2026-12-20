@@ -36,7 +36,7 @@ $cc $cflags -Ifuzz -Icommon -Icompositor/src fuzz/fuzz_ini.c fuzz/fuzz_files.c $
 # shellcheck disable=SC2086
 $cc $cflags -Ifuzz -Icommon -Ibrightness/src fuzz/fuzz_ddc.c brightness/src/ddc.c -o "$out/vela-fuzz-ddc"
 # shellcheck disable=SC2086
-$cc $cflags -Ifuzz -Icommon -Icompositor/src fuzz/fuzz_command.c compositor/src/command_parse.c compositor/src/security_policy.c -lm -o "$out/vela-fuzz-command"
+$cc $cflags -Ifuzz -Icommon -Icompositor/src fuzz/fuzz_command.c compositor/src/command_parse.c compositor/src/security_policy.c common/caller/sandbox.c -lm -o "$out/vela-fuzz-command"
 # shellcheck disable=SC2086
 $cc $cflags -Ifuzz -Icommon -Icompositor/src fuzz/fuzz_icons.c fuzz/fuzz_files.c compositor/src/icon_theme.c $pure -o "$out/vela-fuzz-icons"
 built="$out/vela-fuzz-config $out/vela-fuzz-ini $out/vela-fuzz-ddc $out/vela-fuzz-command $out/vela-fuzz-icons"

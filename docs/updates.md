@@ -68,8 +68,9 @@ In 0.1:
 - the `vela-update` changes of §5.
 
 Not in 0.1: installing without a terminal, automatic installation, pausing
-updates, update history and rollback from the page (the cache keeps the
-last packages for rollback by hand), a "Terminal" entry in Default apps.
+updates, update history and rollback from the page (see the
+[rollback instructions](installation.md#integrity-of-downloaded-packages)),
+a "Terminal" entry in Default apps.
 
 ## 4. Decisions taken
 
@@ -116,7 +117,8 @@ outside this repository yet, so it is replaced, not kept beside 2.
 - `installed_package`: `vela`, `vela-git` or empty, whatever the channel
   checked: a channel transition shows what will be replaced.
 - `version`: Beta, the release; Experimental, the project version at that
-  commit (`CMakeLists.txt`). `tag` is empty for Experimental.
+  commit (`VELA_VERSION` in `packaging/versions.conf`; `project(VERSION)`
+  in `CMakeLists.txt` for revisions from before that file). `tag` is empty for Experimental.
 - `changes`: Experimental only, `[{commit, summary}]`, newest first, at
   most 100; `changes_total` counts them all. Empty when the installed
   commit is not an ancestor of the new one (another branch).
@@ -350,11 +352,14 @@ Errors are `org.vela.Updates.Error.*`: `NotAllowed`, `Busy`, `InvalidArgs`,
 `NoTerminal`, `Failed`.
 
 **Who may call:** reading needs the same user. Methods also need a caller
-that is not sandboxed (Flatpak, Snap): a sandboxed app must not be able to
-open a terminal that asks for the user's password. Any unsandboxed process
-of the user can already run `vela-update` itself, so no more is checked.
-The caller check is the one of `vela-bluetooth` (docs/bluetooth.md §7.3),
-moved to a small shared library.
+that is not sandboxed (a Flatpak, or a strict or devmode Snap): a sandboxed
+app must not be able to open a terminal that asks for the user's password.
+Classic snaps aren't sandboxed, so they and the programs they start, such
+as a shell in the terminal of a classic-snap editor, may call. Any
+unsandboxed process of the user can already run `vela-update` itself, so no
+more is checked. The caller check is the one of `vela-bluetooth`
+(docs/bluetooth.md §7.3), moved to a small shared library; the sandbox
+detection is the compositor's (docs/security-model.md).
 
 ## 8. `common/updates`
 

@@ -182,7 +182,7 @@ TEST(Geometry, SnapDividerFitsBothBuffersOrKeepsTheMidpoint)
     // placement. Include odd widths and usable areas shortened by a panel.
     constexpr int limit = 4096;
     for (double scale : { 1.0, 1.25, 1.5, 1.75, 2.0, 2.25, 2.5, 2.75, 3.0 }) {
-        std::array<bool, limit + 1> drawable { };
+        std::array<bool, limit + 1> drawable {};
         for (int logical = 1; std::lround(logical * scale) <= limit; ++logical) {
             drawable[std::lround(logical * scale)] = true;
         }

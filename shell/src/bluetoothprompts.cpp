@@ -231,3 +231,5 @@ void BluetoothPrompts::decline()
 {
     m_bluetooth->answer(m_id, declineResponse(m_kind));
 }
+
+#include "moc_bluetoothprompts.cpp"

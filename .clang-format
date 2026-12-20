@@ -3,7 +3,7 @@
 #
 # The C++ and Qt code style (shell, settings, explorer, lock, polkit, report).
 # The C directories override PointerAlignment in their own .clang-format.
-# CI checks only the lines a pull request changes (static-analysis.yml):
+# CI checks only the lines a pull request changes (static-checks.yml):
 # existing code is reformatted when it is touched, never in bulk.
 BasedOnStyle: WebKit
 ColumnLimit: 120

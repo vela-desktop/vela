@@ -3,18 +3,15 @@
 
 #pragma once
 
-// Vela's interface language: Italian or English.
-//
-// It's chosen in Settings > Time & language > Language, key language= of
-// ~/.config/vela/vela.conf: "it", "en" or nothing (like the system: Italian if
-// the system is in Italian, English otherwise). Strings in the code are in
-// English; Italian is a Qt translation (i18n/*_it.ts, compiled into the
-// executable). The default locale changes with the language: dates, months and
-// days follow the choice.
+// Settings > Time & language stores a catalog suffix in vela.conf.
+// All apps share the list of built languages. A component that has not
+// been translated yet keeps its English UI.
 //
 // Every app watches vela.conf: when the language changes, the translation is
 // reloaded and `changed` retranslates the interface (QQmlEngine::retranslate),
 // without restarting anything.
+
+#include "vela_languages.h"
 
 #include <QCoreApplication>
 #include <QDir>
@@ -24,9 +21,11 @@
 #include <QLocale>
 #include <QStandardPaths>
 #include <QString>
+#include <QStringList>
 #include <QTranslator>
 
 #include <functional>
+#include <utility>
 
 namespace vela::language {
 
@@ -35,7 +34,14 @@ inline QString configPath()
     return QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation) + QStringLiteral("/vela/vela.conf");
 }
 
-// The choice in vela.conf: "it", "en", or empty (like the system).
+inline const QStringList& available()
+{
+    static const QStringList codes = QStringLiteral(VELA_LANGUAGE_CODES).split(u',');
+    return codes;
+}
+
+// The empty choice follows the system. Never use an arbitrary configuration
+// value as a resource path or a gettext directory.
 inline QString configured()
 {
     QFile file(configPath());
@@ -52,70 +58,117 @@ inline QString configured()
             value = line.mid(7).trimmed();
         }
     }
-    return value == QLatin1String("it") || value == QLatin1String("en") || value == QLatin1String("pt") ? value
-                                                                                                        : QString();
+    return available().contains(value) ? value : QString();
 }
 
-// The language to use: "it", "pt" or "en".
-inline QString effective()
+// Qt 6.7 and 6.8 list equivalent tags but can omit their less specific
+// fallbacks. Try every explicit preference before shortening any tag.
+inline QStringList withLanguageFallbacks(const QStringList& tags)
 {
-    const QString chosen = configured();
-    if (!chosen.isEmpty()) {
-        return chosen;
+    QStringList result = tags;
+    for (const QString& tag : tags) {
+        QString fallback = tag;
+        while (fallback.contains(u'-')) {
+            fallback.truncate(fallback.lastIndexOf(u'-'));
+            if (!result.contains(fallback, Qt::CaseInsensitive)) {
+                result.append(fallback);
+            }
+        }
     }
-    const QLocale sys = QLocale::system();
-    if (sys.language() == QLocale::Italian) {
-        return QStringLiteral("it");
-    }
-    if (sys.language() == QLocale::Portuguese && sys.territory() == QLocale::Brazil) {
-        return QStringLiteral("pt");
+    return result;
+}
+
+inline QString languageForTags(const QStringList& tags, const QStringList& codes)
+{
+    for (const QString& tag : tags) {
+        for (const QString& code : codes) {
+            // Vela's historical pt catalog is Brazilian Portuguese only.
+            const QString candidate =
+                code == QLatin1String("pt") ? QStringLiteral("pt-BR") : QString(code).replace(u'_', u'-');
+            if (tag.compare(candidate, Qt::CaseInsensitive) == 0) {
+                return code;
+            }
+        }
+        // Weblate uses UN M49 region 150 for European Spanish. Prefer a
+        // Spain-specific catalog and never apply this alias to Latin America.
+        if (tag.compare(QLatin1String("es-ES"), Qt::CaseInsensitive) == 0) {
+            for (const QString& code : codes) {
+                if (code == QLatin1String("es_150") || code == QLatin1String("es-150")) {
+                    return code;
+                }
+            }
+        }
     }
     return QStringLiteral("en");
 }
 
-// Loads translation `name` (the :/i18n/<name>_it.qm resource) and keeps it in
-// line with vela.conf. Call once, after creating the app.
+inline QString systemLanguage(const QLocale& locale, const QStringList& codes)
+{
+#if QT_VERSION < QT_VERSION_CHECK(6, 9, 0)
+    return languageForTags(withLanguageFallbacks(locale.uiLanguages()), codes);
+#else
+    return languageForTags(locale.uiLanguages(), codes);
+#endif
+}
+
+inline QString effective()
+{
+    const QString chosen = configured();
+    return chosen.isEmpty() ? systemLanguage(QLocale::system(), available()) : chosen;
+}
+
+inline QLocale localeFor(const QString& code)
+{
+    if (code == QLatin1String("pt")) {
+        return QLocale(QLocale::Portuguese, QLocale::Brazil);
+    }
+    const QLocale locale(code);
+    if (code.contains(u'_') || code.contains(u'-')) {
+        return locale;
+    }
+    return QLocale(locale.language(), QLocale::system().territory());
+}
+
+// Loads translation `name` (the :/i18n/<name>_<lang>.qm resource) and keeps
+// it in line with vela.conf. Call once, after creating the app.
 inline void install(const QString& name, std::function<void()> changed = {})
 {
-    struct State {
-        QString name;
-        std::function<void()> changed;
-        QTranslator* translator = nullptr;
+    struct Watcher : QFileSystemWatcher {
+        using QFileSystemWatcher::QFileSystemWatcher;
+        QTranslator english;
+        QTranslator selected;
         QString current;
     };
-    auto* state = new State { name, std::move(changed), nullptr, {} };
-    auto apply = [state] {
+    auto* watcher = new Watcher(QCoreApplication::instance());
+    const QString prefix = QStringLiteral(":/i18n/%1_").arg(name);
+    // Qt searches in reverse installation order. Keep Files' English
+    // plurals underneath every partial translation, even on live switches.
+    const QString english = prefix + QStringLiteral("en.qm");
+    if (QFile::exists(english) && watcher->english.load(english)) {
+        QCoreApplication::installTranslator(&watcher->english);
+    }
+    auto apply = [watcher, prefix, changed = std::move(changed)] {
         const QString lang = effective();
-        if (lang == state->current) {
+        if (lang == watcher->current) {
             return;
         }
-        const bool first = state->current.isEmpty();
-        state->current = lang;
-        if (state->translator) {
-            QCoreApplication::removeTranslator(state->translator);
-            delete state->translator;
-            state->translator = nullptr;
+        const bool first = watcher->current.isEmpty();
+        watcher->current = lang;
+        QCoreApplication::removeTranslator(&watcher->selected);
+        QLocale::setDefault(localeFor(lang));
+        const QString path = prefix + lang + QStringLiteral(".qm");
+        if (lang != QLatin1String("en") && QFile::exists(path) && watcher->selected.load(path)
+            && !watcher->selected.isEmpty()) {
+            QCoreApplication::installTranslator(&watcher->selected);
         }
-        const QLocale::Territory territory = QLocale::system().territory();
-        const QLocale defaultLocale = lang == QLatin1String("en") ? QLocale(QLocale::English, territory)
-            : lang == QLatin1String("pt")                         ? QLocale(QLocale::Portuguese, QLocale::Brazil)
-                                                                  : QLocale(QLocale::Italian, territory);
-        QLocale::setDefault(defaultLocale);
-        if (lang != QLatin1String("en")) {
-            state->translator = new QTranslator(QCoreApplication::instance());
-            if (state->translator->load(QStringLiteral(":/i18n/%1_%2.qm").arg(state->name, lang))) {
-                QCoreApplication::installTranslator(state->translator);
-            }
-        }
-        if (!first && state->changed) {
-            state->changed();
+        if (!first && changed) {
+            changed();
         }
     };
     apply();
 
     // vela.conf is replaced with a rename: the directory is watched too, and
     // the file is added again every time it reappears.
-    auto* watcher = new QFileSystemWatcher(QCoreApplication::instance());
     const QString path = configPath();
     const QString directory = QFileInfo(path).absolutePath();
     QDir().mkpath(directory);

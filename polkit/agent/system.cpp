@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "system.hpp"
+#include "locale.hpp"
 
 #include <gio/gdesktopappinfo.h>
 #include <gio/gio.h>
@@ -166,7 +167,7 @@ AppInfo describeCaller(const Details& details)
     return { arguments.empty() ? basename(exe) : basename(arguments[0]), {} };
 }
 
-std::string configuredLanguage()
+std::string configuredLocale()
 {
     const char* config = std::getenv("XDG_CONFIG_HOME");
     const char* home = std::getenv("HOME");
@@ -174,19 +175,7 @@ std::string configuredLanguage()
         : home                                ? std::string(home) + "/.config/vela/vela.conf"
                                               : std::string();
     std::ifstream file(path);
-    std::string line;
-    std::string value;
-    while (std::getline(file, line)) {
-        // "lingua=" is the old name (common/src/language.h).
-        for (const std::string key : { "language=", "lingua=" }) {
-            if (line.rfind(key, 0) == 0) {
-                value = line.substr(key.size());
-                value.erase(0, value.find_first_not_of(" \t"));
-                value.erase(value.find_last_not_of(" \t\r") + 1);
-            }
-        }
-    }
-    return value == "it" || value == "en" || value == "pt" ? value : std::string();
+    return readLocale(file);
 }
 
 } // namespace vela::polkit

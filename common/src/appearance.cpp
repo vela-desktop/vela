@@ -17,6 +17,7 @@
 #include <QFileInfo>
 #include <QFont>
 #include <QGuiApplication>
+#include <QPixmapCache>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QSet>
@@ -87,6 +88,28 @@ Appearance::Appearance(QObject* parent, Mode mode)
         reload();
     });
     reload();
+}
+
+void Appearance::setApplicationIconPaths(const QStringList& paths)
+{
+    QStringList search = QIcon::themeSearchPaths();
+    for (const QString& path : std::as_const(m_addedIconPaths)) {
+        search.removeAll(path);
+    }
+    m_addedIconPaths.clear();
+    for (const QString& path : paths) {
+        if (!search.contains(path)) {
+            search.append(path);
+            m_addedIconPaths.append(path);
+        }
+    }
+    // A replacement icon can have the same path, size and timestamp (Flatpak
+    // normalizes mtimes). Qt can reuse its pixmap even after reindexing the
+    // theme. Drop it before Qt and QML retry their lookups.
+    QPixmapCache::clear();
+    QIcon::setThemeSearchPaths(search);
+    ++m_iconRevision;
+    emit iconRevisionChanged();
 }
 
 void Appearance::watch()

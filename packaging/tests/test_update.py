@@ -17,6 +17,8 @@ import termios
 import time
 import unittest
 
+from updater_fixture import install_test_verifier
+
 
 ROOT = Path(__file__).resolve().parents[2]
 UPDATER = ROOT / "packaging/vela-update"
@@ -180,11 +182,6 @@ while True:
     sha = subprocess.check_output(["git", "-C", "checkout", "rev-parse", "HEAD"], text=True).strip()
     record(sha=sha, url=url, pkgbuild=pathlib.Path("PKGBUILD").read_text(),
            makeflags=os.environ.get("MAKEFLAGS"), argv=args)
-    if os.environ.get("TEST_FAIL_BUILD_INSTALL"):
-        dest = pathlib.Path(os.environ["PKGDEST"])
-        dest.mkdir(parents=True, exist_ok=True)
-        (dest / ("vela-git-0.1.0.r1.g" + sha[:7] + "-1-x86_64.pkg.tar.zst")).write_bytes(BUILT)
-        sys.exit(1)
     if "--install" not in args:
         # Channel transitions build without installing, then let the updater
         # use a single pacman conflict-replacement transaction.
@@ -339,6 +336,17 @@ elif name == "curl":
     else:
         sys.exit(22)
 elif name == "sudo":
+    if "--install" in args:
+        import hashlib
+        assert args[:4] == ["/usr/bin/python3", "-I", "-S", "-c"]
+        cache = pathlib.Path(args[args.index("--install") - 1])
+        assert cache.parts == (cache.name,) and pathlib.Path.cwd().name == "packages"
+        cache = cache.absolute()
+        data = cache.read_bytes()
+        assert int(args[args.index("--size") + 1]) == len(data)
+        assert args[args.index("--sha256") + 1] == hashlib.sha256(data).hexdigest()
+        assert args[args.index("--kind") + 1] == ("release" if os.environ.get("TEST_RELEASE_SHA") else "workflow")
+        args = args[args.index("--install") + 1:] + [str(cache)]
     # Whether a package install is of a package makepkg built here, not one
     # downloaded: only a verified download may ever be installed.
     package = pathlib.Path(args[-1]) if args[:1] == ["pacman"] and "-U" in args else None
@@ -381,7 +389,7 @@ class UpdateFixture(unittest.TestCase):
         self.assertEqual(script.count("/etc/os-release"), 2)
         self.update_script.write_text(
             script.replace("/etc/os-release", str(self.os_release)))
-        shutil.copyfile(ROOT / "packaging/verify-attestation.py", bin_dir / "verify-attestation.py")
+        install_test_verifier(self.update_script, bin_dir)
         shutil.copyfile(ROOT / "packaging/vela-update-state", bin_dir / "vela-update-state")
         self.state = self.directory / "home/.local/state/vela-update"
         self.calls_file = self.directory / "calls.jsonl"
@@ -389,6 +397,8 @@ class UpdateFixture(unittest.TestCase):
         # controls. Git is restricted to file transport even if a stub errs.
         self.env = {key: value for key, value in os.environ.items()
                     if not key.startswith(("GIT_", "TEST_", "VELA_", "SSH_", "GH_"))}
+        # Keep updater state under this test's HOME even in parallel runs.
+        self.env.pop("XDG_STATE_HOME", None)
         self.env.update(PATH=f"{bin_dir}:{os.environ['PATH']}",
                         HOME=str(self.directory / "home"),
                         XDG_CONFIG_HOME=str(self.directory / "config"),
@@ -412,7 +422,7 @@ class UpdateFixture(unittest.TestCase):
         self.pkgbuild = packaging / "PKGBUILD"
         self.pkgbuild.write_text((ROOT / "packaging/arch/PKGBUILD").read_text())
         shutil.copyfile(self.update_script, self.source / "packaging/vela-update")
-        shutil.copyfile(ROOT / "packaging/verify-attestation.py", self.source / "packaging/verify-attestation.py")
+        shutil.copyfile(bin_dir / "verify-attestation.py", self.source / "packaging/verify-attestation.py")
         shutil.copyfile(ROOT / "packaging/vela-update-state", self.source / "packaging/vela-update-state")
         self.base = self.commit("base")
         self.pkgbuild.write_text(self.pkgbuild.read_text() + "\n# main package\n")
@@ -681,6 +691,16 @@ class UpdateRevision(UpdateFixture):
         self.assertEqual(self.calls("makepkg"), [])
         self.run_update("--commit", self.nvidia, "--force", "--build")
         self.assertEqual(self.calls("makepkg")[0]["sha"], self.nvidia)
+
+    def test_fork_skips_all_binary_lookups_and_builds_locally(self):
+        self.git("remote", "set-url", "origin", "https://github.com/example/vela.git")
+        self.env.update(TEST_CI_RUN="123", TEST_DOWNLOAD_SHA=self.main[:7])
+        checked = self.run_update("--check", "--download")
+        self.assertNotIn("already has the package", checked.stdout)
+        self.assertEqual(self.calls("curl") + self.calls("gh"), [])
+        self.run_update("--download")
+        self.assertEqual(self.calls("curl") + self.calls("gh") + self.calls("cosign"), [])
+        self.assertEqual(self.calls("makepkg")[0]["sha"], self.main)
 
     def test_download_uses_selected_commit(self):
         self.env.update(TEST_CI_RUN="123", TEST_DOWNLOAD_SHA=self.nvidia[:7])
@@ -1343,10 +1363,25 @@ class UpdateFailures(UpdateFixture):
         self.assertEqual(self.calls("sudo"), [])
 
     def test_built_package_with_failed_install_is_kept_for_retry(self):
-        self.env["TEST_FAIL_BUILD_INSTALL"] = "1"
+        self.env["TEST_FAIL_INSTALL"] = "1"
         result = self.run_update("--build", status=1)
         self.assertIn("the package is ready but wasn't installed", result.stderr)
+        self.assertIn("vela-update --channel experimental --commit " + self.main, result.stderr)
+        self.assertNotIn("sudo pacman", result.stderr)
         self.assertEqual(len(list((self.mirror.parent / "packages").glob("*.pkg.tar.zst"))), 1)
+
+    def test_build_failure_never_offers_a_previous_download_for_manual_install(self):
+        self.env.update(TEST_CI_RUN="123", TEST_DOWNLOAD_SHA=self.main[:7], TEST_FAIL_INSTALL="1")
+        self.run_update("--download", status=1)
+        cached, = self.cached_downloads()
+        installs = self.calls("sudo")
+        self.env.update(TEST_FAIL_INSTALL="0", TEST_FAIL_BUILD="1")
+        result = self.run_update("--build", "--force", status=1)
+        self.assertNotIn(str(cached), result.stderr)
+        self.assertNotIn("sudo pacman", result.stderr)
+        self.assertEqual(self.calls("sudo"), installs)
+        state = json.loads((self.state / "install.json").read_text())
+        self.assertEqual(state["error"]["code"], "build-failed")
 
     def test_failed_download_install_is_reported_and_package_kept(self):
         self.env.update(TEST_CI_RUN="123", TEST_DOWNLOAD_SHA=self.main[:7], TEST_FAIL_INSTALL="1")
@@ -1489,6 +1524,18 @@ class UpdateReport(UpdateFixture):
         self.assertEqual(payload["installed_package"], "vela")
         self.assertEqual(payload["installed_version"], "0.1.0-1")
 
+    def test_version_comes_from_versions_conf(self):
+        # packaging/versions.conf wins over project(VERSION) at the selected
+        # commit; revisions from before it fall back to CMakeLists.txt.
+        self.git("checkout", "--quiet", "main")
+        (self.source / "CMakeLists.txt").write_text("project(vela\n    VERSION 0.1.0\n)\n")
+        self.commit("legacy version")
+        self.assertEqual(self.check_json()["version"], "0.1.0")
+        (self.source / "packaging/versions.conf").write_text(
+            "# comment\nVELA_VERSION=0.4.0\n")
+        self.commit("versions.conf")
+        self.assertEqual(self.check_json()["version"], "0.4.0")
+
     def test_json_needs_check(self):
         self.run_update("--json", status=2)
 
@@ -1543,7 +1590,7 @@ class UpdateReport(UpdateFixture):
 
     def test_failed_installs_record_why(self):
         for variable, code in (("TEST_FAIL_BUILD", "build-failed"),
-                               ("TEST_FAIL_BUILD_INSTALL", "install-failed")):
+                               ("TEST_FAIL_INSTALL", "install-failed")):
             with self.subTest(code=code):
                 self.env[variable] = "1"
                 self.run_update("--build", status=1)

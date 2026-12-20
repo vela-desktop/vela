@@ -40,14 +40,5 @@ target_link_libraries(vela-polkit-prompt PRIVATE vela-alloc
 
 install(TARGETS vela-polkit-prompt RUNTIME DESTINATION ${CMAKE_INSTALL_LIBEXECDIR})
 
-# Italian translation: strings in the code are in English, Italian lives in
-# i18n/vela-polkit-prompt_it.ts and ends up in the executable (see
-# common/src/language.h). After changing texts:
-#   cmake --build build --target update_translations
-find_package(Qt6 6.7 REQUIRED COMPONENTS LinguistTools)
-qt_add_translations(TARGETS vela-polkit-prompt SOURCE_TARGETS vela-polkit-prompt
-    TS_FILES ../i18n/vela-polkit-prompt_it.ts ../i18n/vela-polkit-prompt_pt.ts
-    RESOURCE_PREFIX /i18n
-    LUPDATE_TARGET vela-polkit-prompt_lupdate
-    LRELEASE_TARGET vela-polkit-prompt_lrelease
-    LUPDATE_OPTIONS -source-language en -target-language it -no-obsolete -locations none)
+vela_add_translations(vela-polkit-prompt ../i18n
+    SOURCE_TARGETS vela-polkit-prompt)

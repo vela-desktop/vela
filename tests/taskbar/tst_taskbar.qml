@@ -27,6 +27,7 @@ Item {
             Tray.clear()
             Tray.activatedRow = -1
             Shell.startMenuOpen = false
+            Menus.startOutput = ""
             Config.taskView = true
             Config.taskbarAlignment = "center"
             Config.clockDate = false
@@ -335,6 +336,21 @@ Item {
             verify(Shell.startMenuOpen)
         }
 
+        function test_start_is_active_only_on_the_display_showing_it() {
+            const b = bar(1280)
+            const start = child(b, "startButton")
+            Menus.startOutput = b.screenName
+            verify(!start.active)
+            Shell.startMenuOpen = true
+            verify(start.active)
+            Menus.startOutput = b.screenName + "-other"
+            verify(!start.active)
+            Menus.startOutput = b.screenName
+            verify(start.active)
+            Shell.startMenuOpen = false
+            verify(!start.active)
+        }
+
         function test_multiwindow_click_and_shortcuts() {
             addApps(16)
             Tasks.setProperty(0, "windowCount", 2)
@@ -402,6 +418,37 @@ Item {
             Shell.taskbarAppRequested(1, "activate", b.screenName)
             compare(Tasks.activatedRows, [0])
             verify(Menus.preview && Menus.preview.cycling)
+        }
+
+        function test_failed_cycle_send_discards_the_previous_choice() {
+            addApps(1)
+            Tasks.setProperty(0, "windowCount", 2)
+            const b = bar(900)
+            Shell.primaryScreen = b.screenName
+            const task = child(b, "taskButton-0")
+            task.recordCycleChoice("first", true)
+            compare(task.pendingCycleWindow, "first")
+            task.recordCycleChoice("second", false)
+            Shell.taskbarAppRequested(0, "activate", b.screenName)
+            compare(Tasks.activatedRows, [0])
+            compare(Menus.preview, null)
+        }
+
+        function test_unconfirmed_cycle_choice_only_affects_immediate_reopens() {
+            addApps(1)
+            Tasks.setProperty(0, "windowCount", 2)
+            const b = bar(900)
+            Shell.primaryScreen = b.screenName
+            const task = child(b, "taskButton-0")
+            task.recordCycleChoice("second", true)
+            Shell.taskbarAppRequested(0, "activate", b.screenName)
+            compare(Menus.preview.startingWindow, "second")
+            Menus.preview = null
+            // The compositor got the command but never granted focus.
+            tryCompare(task, "pendingCycleWindow", "", 1500)
+            Shell.taskbarAppRequested(0, "activate", b.screenName)
+            compare(Tasks.activatedRows, [0])
+            compare(Menus.preview, null)
         }
 
         function test_attention_and_badge_roles() {
