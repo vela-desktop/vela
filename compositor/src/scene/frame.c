@@ -285,14 +285,20 @@ static struct clip window_clip(struct vela_tree *tree, double lx, double ly, con
             continue;
         }
         struct wlr_box box = to_pixels(lx + child->x, ly + child->y, width, height, p);
-        // Leave explicit margins alone. Only the top may differ (title bar).
-        if (box.x == rect.x && box.width == rect.width && box.y >= rect.y
-            && box.y + box.height == rect.y + rect.height) {
-            snap_to_buffer(&box, &src, transform, width, height, p->scale);
-            rect.width = box.width;
-            rect.height = box.y - rect.y + box.height;
-            break;
+        // The frame uses whole logical units. An X11 image can differ by
+        // up to half a unit on either axis. Keep explicit client margins,
+        // and leave resampled images alone.
+        if (box.x != rect.x || box.y < rect.y || fabs(shape->width - width) > 0.5
+            || fabs(shape->y + shape->height - child->y - height) > 0.5) {
+            continue;
         }
+        snap_to_buffer(&box, &src, transform, width, height, p->scale);
+        if (!is_one_to_one(&src, &box, transform)) {
+            continue;
+        }
+        rect.width = box.width;
+        rect.height = box.y - rect.y + box.height;
+        break;
     }
     return (struct clip) { rect, (float)(shape->radius * p->scale), right };
 }

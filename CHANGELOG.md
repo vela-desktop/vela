@@ -10,8 +10,9 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
-- Windows keep their normal size when you switch snapped sides quickly or
-  cancel a keyboard resize after snapping. At fractional scales, floating
+- Windows keep their normal size and position when you switch snapped sides
+  quickly or cancel a keyboard resize, including X11 windows and apps
+  that draw their own shadows. At fractional scales, floating
   windows keep their last row and column, and side-by-side windows at 175%
   can fit both outer edges on screen (#413, #416).
 

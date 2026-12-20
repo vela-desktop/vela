@@ -240,21 +240,27 @@ void vela_interact_motion(struct vela_server *server, uint32_t time_msec)
     if (server->cursor_mode == VELA_CURSOR_RESIZE && grabbed) {
         double border_x = cursor->x - interaction->grab_x;
         double border_y = cursor->y - interaction->grab_y;
-        const struct wlr_box *box = &interaction->grab_box;
-        int left = box->x;
-        int right = box->x + box->width;
-        int top = box->y;
-        int bottom = box->y + box->height;
+        const struct wlr_fbox *box = &interaction->grab_box;
+        double left = box->x;
+        double right = box->x + box->width;
+        double top = box->y;
+        double bottom = box->y + box->height;
+        if (grabbed->xdg) {
+            // XDG sizes are whole logical units, even if the frame starts
+            // between units. Round the change, not the global coordinates.
+            border_x = left + round(border_x - left);
+            border_y = top + round(border_y - top);
+        }
         uint32_t edges = interaction->resize_edges;
         if (edges & WLR_EDGE_TOP) {
-            top = vela_min((int)border_y, bottom - 1);
+            top = fmin(border_y, bottom - 1);
         } else if (edges & WLR_EDGE_BOTTOM) {
-            bottom = vela_max((int)border_y, top + 1);
+            bottom = fmax(border_y, top + 1);
         }
         if (edges & WLR_EDGE_LEFT) {
-            left = vela_min((int)border_x, right - 1);
+            left = fmin(border_x, right - 1);
         } else if (edges & WLR_EDGE_RIGHT) {
-            right = vela_max((int)border_x, left + 1);
+            right = fmax(border_x, left + 1);
         }
         struct wlr_box geometry = vela_view_geometry(grabbed);
         vela_node_set_position(&grabbed->tree->node, left - geometry.x, top - geometry.y);
@@ -523,7 +529,7 @@ void vela_interact_button(struct vela_server *server, struct wlr_pointer_button_
         vela_focus_view(server, view);
         uint32_t edges = 0;
         if (event->button == BTN_RIGHT) {
-            struct wlr_box frame = vela_view_frame_box(view);
+            struct wlr_fbox frame = vela_view_exact_frame(view);
             edges |= cursor->x < frame.x + frame.width / 2.0 ? WLR_EDGE_LEFT : WLR_EDGE_RIGHT;
             edges |= cursor->y < frame.y + frame.height / 2.0 ? WLR_EDGE_TOP : WLR_EDGE_BOTTOM;
         }
@@ -651,13 +657,14 @@ void vela_interact_begin(struct vela_server *server, struct vela_view *view, int
     }
     vela_view_finish_open_animation(view);
 
+    // Keep the requested frame even if we drop the tile before a redraw.
+    struct wlr_fbox frame = vela_view_exact_frame(view);
     // Dragging a maximized or snapped window restores it under the cursor,
     // keeping the grabbed point at the same proportion and the title bar under
     // the cursor (like Windows).
     if ((view->maximized || !vela_snap_is_none(view->snap)) && mode == VELA_CURSOR_MOVE) {
-        struct wlr_box frame = vela_view_frame_box(view);
         double fraction = frame.width > 0 ? (cursor->x - frame.x) / frame.width : 0.5;
-        int restored_width = vela_view_restore_box(view).width;
+        double restored_width = vela_view_restore_box(view).width;
         if (view->maximized) {
             vela_view_set_maximized(view, false, false);
         } else {
@@ -680,7 +687,6 @@ void vela_interact_begin(struct vela_server *server, struct vela_view *view, int
         interaction->grab_y = cursor->y - view->tree->node.y;
         return;
     }
-    struct wlr_box frame = vela_view_placement_frame(view);
     double border_x = frame.x + ((edges & WLR_EDGE_RIGHT) ? frame.width : 0);
     double border_y = frame.y + ((edges & WLR_EDGE_BOTTOM) ? frame.height : 0);
     interaction->grab_x = cursor->x - border_x;
@@ -708,15 +714,11 @@ void vela_interact_begin_keyboard(struct vela_server *server, struct vela_view *
     }
     vela_focus_view(server, view);
     vela_view_finish_open_animation(view);
-    struct wlr_box frame = vela_view_placement_frame(view);
+    struct wlr_fbox frame = vela_view_exact_frame(view);
     interaction->keyboard.view = view;
     interaction->keyboard.mode = mode;
     interaction->keyboard.edge_chosen = false;
-    interaction->keyboard.tree_x = view->tree->node.x;
-    interaction->keyboard.tree_y = view->tree->node.y;
-    interaction->keyboard.geometry = vela_view_geometry(view);
-    interaction->keyboard.geometry.width = frame.width;
-    interaction->keyboard.geometry.height = frame.height;
+    interaction->keyboard.frame = frame;
     struct vela_output *output = vela_view_output(view);
     if (output) {
         snprintf(interaction->keyboard.output, sizeof(interaction->keyboard.output), "%s", output->wlr->name);
@@ -725,7 +727,7 @@ void vela_interact_begin_keyboard(struct vela_server *server, struct vela_view *
     // Like Windows: the pointer goes to the title bar (move) or the center of
     // the window (size), and follows it from there.
     if (mode == VELA_CURSOR_MOVE) {
-        wlr_cursor_warp(cursor, NULL, frame.x + frame.width / 2.0, frame.y + vela_min(16, frame.height / 2));
+        wlr_cursor_warp(cursor, NULL, frame.x + frame.width / 2.0, frame.y + fmin(16, frame.height / 2));
         vela_interact_begin(server, view, VELA_CURSOR_MOVE, 0, true);
     } else {
         wlr_cursor_warp(cursor, NULL, frame.x + frame.width / 2.0, frame.y + frame.height / 2.0);
@@ -775,7 +777,7 @@ static void keyboard_key(struct vela_server *server, xkb_keysym_t sym, uint32_t 
     }
     if (interaction->keyboard.mode == VELA_CURSOR_RESIZE && !interaction->keyboard.edge_chosen) {
         // The first arrow key chooses the edge to move.
-        struct wlr_box frame = vela_view_placement_frame(view);
+        struct wlr_fbox frame = vela_view_exact_frame(view);
         double x = edge == WLR_EDGE_LEFT ? frame.x
             : edge == WLR_EDGE_RIGHT     ? frame.x + frame.width
                                          : frame.x + frame.width / 2.0;
@@ -807,9 +809,7 @@ static void restore_keyboard_frame(struct vela_view *view)
 {
     struct vela_server *server = view->server;
     struct vela_interaction *interaction = server->interaction;
-    double x = interaction->keyboard.tree_x;
-    double y = interaction->keyboard.tree_y;
-    struct wlr_box geometry = interaction->keyboard.geometry;
+    struct wlr_fbox frame = interaction->keyboard.frame;
     bool resize = interaction->keyboard.mode == VELA_CURSOR_RESIZE && interaction->keyboard.edge_chosen;
     // The operation may have crossed outputs. Resolve its starting point
     // only on cancellation so a temporary display preview can roll back.
@@ -822,22 +822,18 @@ static void restore_keyboard_frame(struct vela_view *view)
         box = output ? vela_output_box(output) : (struct wlr_box) { 0 };
     }
     if (output && !wlr_box_empty(&box) && !wlr_box_empty(&old)) {
-        x += box.x - old.x;
-        y += box.y - old.y;
+        frame.x += box.x - old.x;
+        frame.y += box.y - old.y;
         if (removed || box.width != old.width || box.height != old.height) {
-            struct wlr_box frame = geometry;
-            frame.x += (int)lround(x);
-            frame.y += (int)lround(y);
-            struct wlr_box fitted = vela_output_fit(output, frame);
-            x += fitted.x - frame.x;
-            y += fitted.y - frame.y;
+            struct wlr_fbox fitted = vela_view_fit_frame(view, output, frame);
             resize |= fitted.width != frame.width || fitted.height != frame.height;
-            geometry = fitted;
+            frame = fitted;
         }
     }
-    vela_node_set_position(&view->tree->node, x, y);
+    struct wlr_box geometry = vela_view_geometry(view);
+    vela_node_set_position(&view->tree->node, frame.x - geometry.x, frame.y - geometry.y);
     if (resize) {
-        vela_view_configure_size(view, geometry.width, geometry.height);
+        vela_view_configure_size(view, frame.width, frame.height);
     }
 }
 

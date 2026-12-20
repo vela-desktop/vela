@@ -182,14 +182,22 @@ display keeps the drag attached to the same point. The hotplug tests in
 coordinates because a window outside the layout can still report the
 output under the pointer.
 
-On 0.3, a restore changes the scene position before the Wayland client
-has necessarily drawn the floating size. Until the client commits the
-requested configure or a later one, Vela uses the requested size to
-choose the output, save the next restore frame and start a keyboard
-resize. Reading the old tile's size can move the window center onto a
-neighboring display. After the commit, the client's actual size takes
-precedence again. The [window tests](../tests/functional/test_windows.py)
-hold the client between two shortcuts and check a subsequent resize.
+A restore or resize can change the scene before the Wayland client
+has drawn the requested size. Until the client commits that configure
+or a later one, Vela uses the requested size to choose the output, save
+the next restore frame and pick a resize corner. Reading the old tile's
+size could put the window center on a neighboring display. After the
+commit, the client's actual size takes precedence. If the client adds
+its shadow margins back, Vela moves the surface origin to keep the
+visible frame in place, including during a drag.
+
+The saved frame keeps fractional positions and native X11 dimensions.
+For example, at 125% both 402 and 403 physical pixels round to 322
+logical units. A restore or cancelled resize must keep the original
+pixel count. When the usable area shrinks, Vela fits the precise frame
+before rounding. The [window tests](../tests/functional/test_windows.py)
+pause a client between shortcuts and the
+[X11 tests](../tests/functional/test_x11_native.py) check native pixels.
 
 ### 3.7 The shell
 
@@ -736,6 +744,9 @@ to check completion before reusing the handle. At most eight are retained.
 If all slots are pending, the submission uses a binary semaphore. If
 export fails after submission, the renderer waits on the original timeline
 point before releasing buffers. Other drivers keep their existing paths.
+If exporting a binary semaphore fails, its signal has not been consumed.
+The renderer discards that semaphore after a later submission completes
+or at shutdown. It never signals it a second time.
 
 **NVIDIA 580 compatibility.** The proprietary 580 branch defaults to CPU
 synchronization (`VELA_SYNC_FILE=0` behavior). This disables Vulkan sync_file
@@ -900,7 +911,8 @@ with them. At fractional scales, a floating window's clip, shadow and
 title bar follow the snapped extent of its main 1:1 image. This keeps
 the last row and column intact at every position while adjacent tiles
 still round their shared edge together. The sharpness test checks the
-client's full buffer outside the corner squares.
+client's full buffer outside the corner squares and checks the capture
+dimensions against the configured output, so a truncated screenshot fails.
 
 ### 8.2 Shadows
 

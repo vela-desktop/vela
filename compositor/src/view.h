@@ -88,10 +88,11 @@ struct vela_view {
     int workspace;
     bool sticky;
     uint64_t map_serial; // opening order, for the taskbar
-    struct wlr_box restore; // position and size before maximizing or snapping
+    struct wlr_fbox restore; // position and size before maximizing or snapping
     int restore_area_width, restore_area_height; // usable size when the free frame was saved
-    uint32_t restore_serial; // XDG configure requesting the floating size
-    bool restore_pending;
+    uint32_t size_serial; // most recent XDG size request
+    bool size_pending;
+    int margin_x, margin_y; // client geometry origin at the last request or commit
     // The output it was moved away from because it was unplugged (empty: none)
     // and where it was there: when the output comes back, so does the window.
     char home_output[64];
@@ -208,9 +209,11 @@ struct wlr_box vela_view_geometry(const struct vela_view *view);
 // The window's visible frame (Vela's bar included), in global logical
 // coordinates.
 struct wlr_box vela_view_frame_box(struct vela_view *view);
-// For output selection and interaction, use the requested size during
-// a fixed layout or pending restore. Fullscreen X11 uses its origin only.
-struct wlr_box vela_view_placement_frame(struct vela_view *view);
+// Keep subpixel positions and native X11 sizes through resize and restore.
+struct wlr_fbox vela_view_exact_frame(struct vela_view *view);
+struct wlr_box vela_round_frame(struct wlr_fbox frame);
+struct wlr_fbox vela_view_fit_frame(
+    const struct vela_view *view, const struct vela_output *output, struct wlr_fbox frame);
 // The output under the window's center, or the cursor's.
 struct vela_output *vela_view_output(struct vela_view *view);
 void vela_view_update_taskbar_output(struct vela_view *view);
@@ -219,8 +222,8 @@ void vela_view_set_attention(struct vela_view *view, bool on);
 struct wlr_box vela_view_minimize_target(struct vela_view *view);
 // Save the floating frame before a snap, maximize or fullscreen transition.
 void vela_view_save_restore(struct vela_view *view);
-struct wlr_box vela_view_restore_box(struct vela_view *view);
-void vela_view_restore_frame(struct vela_view *view, struct wlr_box back);
+struct wlr_fbox vela_view_restore_box(struct vela_view *view);
+void vela_view_restore_frame(struct vela_view *view, struct wlr_fbox frame);
 // Height of Vela's title bar (logical), 0 if the window has none or is
 // fullscreen.
 int vela_view_title_bar_height(const struct vela_view *view);
@@ -281,7 +284,7 @@ void vela_views_sync_transient_layers(struct vela_server *server);
 bool vela_view_resizable(const struct vela_view *view); // not if min = max
 pid_t vela_view_pid(const struct vela_view *view); // the process (for "End task")
 // Size of the whole frame (bar included); 0x0: the app chooses.
-void vela_view_configure_size(struct vela_view *view, int width, int height);
+void vela_view_configure_size(struct vela_view *view, double width, double height);
 void vela_view_send_maximized(struct vela_view *view, bool on);
 void vela_view_send_tiled(struct vela_view *view, uint32_t edges);
 void vela_view_close(struct vela_view *view);

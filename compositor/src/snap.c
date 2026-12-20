@@ -76,9 +76,9 @@ void vela_view_set_snap(struct vela_view *view, struct vela_snap side, struct ve
         if (vela_snap_is_none(view->snap)) {
             return;
         }
-        struct wlr_box back = vela_view_restore_box(view);
+        struct wlr_fbox back = vela_view_restore_box(view);
         if (animate && back.width > 0) {
-            vela_view_morph(view, back, true);
+            vela_view_morph(view, vela_round_frame(back), true);
         }
         view->snap = vela_snap_none;
         vela_view_send_tiled(view, WLR_EDGE_NONE);
