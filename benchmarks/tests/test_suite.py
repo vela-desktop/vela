@@ -536,19 +536,24 @@ class SuiteCampaign(unittest.TestCase):
         def watch(host, targets, **options):
             run = options["campaign_run_id"]
             out = io.StringIO()
+            view = io.StringIO()
             with (patch.object(cli, "require_root"), patch.object(cli, "require_current_launcher"),
                   patch.object(cli, "trusted"), patch.object(cli, "Layout", return_value=self.layout),
                   patch.object(campaign, "completion", side_effect=AssertionError("checkpoint read")),
                   patch.object(campaign, "file_hash", side_effect=AssertionError("evidence read")),
-                  patch.object(campaign, "latest", side_effect=AssertionError("full audit")),
-                  contextlib.redirect_stdout(out)):
-                self.assertEqual(cli.live_checkpoint(SimpleNamespace(command="status", run_id=run, json=True)), 0)
+                  patch.object(campaign, "latest", side_effect=AssertionError("full audit"))):
+                for as_json, stream in ((True, out), (False, view)):
+                    with contextlib.redirect_stdout(stream):
+                        args = SimpleNamespace(command="status", run_id=run, json=as_json)
+                        self.assertEqual(cli.live_checkpoint(args), 0)
             data = json.loads(out.getvalue())
             self.assertTrue(data["provisional"])
             self.assertEqual(data["kind"], "campaign-progress")
             self.assertEqual(data["scheduled_blocks"], 4)
             self.assertEqual(data["progress"]["block"], options["campaign_block_id"])
             self.assertNotIn("full_suite_complete", data)
+            self.assertIn(options["campaign_block_id"], view.getvalue())
+            self.assertIn("min remaining", view.getvalue())
             counts.append(data["checkpoint_count"])
             return self.fake_begin(host, targets, **options)
 
@@ -767,6 +772,23 @@ class LiveCLI(unittest.TestCase):
                           patch("vela_bench.cli.run_calibration_campaign", return_value=0) as run):
                         self.assertEqual(cli.main(["resume", self.run_id, "--yes"]), 0)
                         self.assertEqual(run.call_args.args[1:4], (targets, case, seed))
+
+    def test_running_status_displays_mode_and_planned_repetitions(self):
+        for fast, mode, repetitions in ((True, "fast", 1), (False, "normal", 3)):
+            plan = fixture(fast=fast, phases=["overhead"])[0]
+            manifest = {"stage": "running", "checkpoint_count": 0}
+            with (self.subTest(mode=mode), patch.object(campaign, "campaign_header", return_value=(plan, manifest)),
+                  patch.object(campaign, "latest", side_effect=AssertionError("full audit"))):
+                output = io.StringIO()
+                with contextlib.redirect_stdout(output):
+                    self.assertEqual(cli.main(["status", self.run_id, "--json"]), 0)
+                data = json.loads(output.getvalue())
+                self.assertEqual(data["mode"], mode)
+                self.assertEqual(data["planned_repetitions"], repetitions)
+                output = io.StringIO()
+                with contextlib.redirect_stdout(output):
+                    self.assertEqual(cli.main(["status", self.run_id]), 0)
+                self.assertIn(f"{mode} · {repetitions} repetition", output.getvalue())
 
     def test_status_report_cancel_and_resume_suite_by_id(self):
         plan = fixture(phases=["motion"], sync=True, targets=["vela"])[0]

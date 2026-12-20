@@ -116,6 +116,8 @@ returning the seat to service.
 While the coordinator is running, `status RUN_ID` reads only the plan and
 the latest manifest. Its provisional checkpoint count can lag a publication.
 The JSON response has kind `campaign-progress` and omits performance data.
+Both views show mode and repetition count. The current block, version,
+attempt and time estimate refer to the start of that block.
 This keeps repeated status checks from rereading every capture during a
 measurement. Resume, final acceptance and export still verify the evidence.
 

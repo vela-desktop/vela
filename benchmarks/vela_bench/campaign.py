@@ -424,9 +424,12 @@ def running_progress(layout, run_id):
     total = len(plan["blocks"])
     if count is not None and (type(count) is not int or not 0 <= count <= total):
         raise BenchError("Invalid running campaign checkpoint count")
-    return {"schema": 1, "kind": "campaign-progress", "run_id": run_id, "stage": "running",
-            "provisional": True, "execution_id": manifest.get("execution_id"),
-            "checkpoint_count": count, "scheduled_blocks": total, "progress": manifest.get("progress")}
+    status = {"schema": 1, "kind": "campaign-progress", "run_id": run_id, "stage": "running",
+              "provisional": True, "execution_id": manifest.get("execution_id"),
+              "checkpoint_count": count, "scheduled_blocks": total, "progress": manifest.get("progress")}
+    if plan.get("case") == "suite":
+        status.update(mode=plan["execution"]["mode"], planned_repetitions=plan["execution"]["repetitions"])
+    return status
 
 
 def inspect_campaign(directory):

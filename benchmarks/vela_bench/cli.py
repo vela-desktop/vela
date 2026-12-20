@@ -495,8 +495,17 @@ def live_checkpoint(args):
             print(json.dumps(data, indent=2))
         elif data.get("provisional"):
             count = data["checkpoint_count"]
-            print(f"{run_id} · running · {count if count is not None else '?'}/{data['scheduled_blocks']} "
+            schedule = ""
+            if "mode" in data:
+                count_label = "repetition" if data["planned_repetitions"] == 1 else "repetitions"
+                schedule = f"{data['mode']} · {data['planned_repetitions']} {count_label} · "
+            print(f"{run_id} · running · {schedule}{count if count is not None else '?'}/{data['scheduled_blocks']} "
                   "checkpoints · provisional, pending final audit")
+            step = data.get("progress")
+            if step:
+                print(f"{step['block']} · version {step['target_version']} · attempt {step['attempt']} · "
+                      f"at block start {step['elapsed_seconds'] / 60:.1f} min elapsed, "
+                      f"roughly {step['estimated_remaining_seconds'] / 60:.1f} min remaining")
         else:
             print(f"{run_id} · {data['stage']} · {sum(b['status'] == 'complete' for b in data['blocks'])}/"
                   f"{len(data['blocks'])} blocks accepted · full suite {data['full_suite_complete']}")
