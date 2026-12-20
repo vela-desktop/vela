@@ -705,6 +705,8 @@ def main(argv=None):
                 print(result["reason"])
                 for side, coverage in result.get("coverage", {}).items():
                     print_comparison_gaps(f"{side} · other targets missing required cases", coverage["other_primary_gaps"])
+                    print_comparison_gaps(f"{side} · other targets missing optional cases", coverage["other_optional_gaps"])
+                    print_comparison_gaps(f"{side} · other targets missing statistics", coverage["other_metric_gaps"])
                 for name, outcome in result.get("targets", {}).items():
                     print(f"{name} · {len(outcome['metrics'])} matched metrics")
                     for reason in outcome["reasons"]:

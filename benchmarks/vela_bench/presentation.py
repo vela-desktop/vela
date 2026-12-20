@@ -12,7 +12,7 @@ from . import BenchError
 from .archive import atomic_text
 from .model import MEASUREMENTS
 from .report import case_gaps
-from .suite import actions
+from .suite import APPLICATION_MISMATCH, actions, application_identities, consistent_application
 
 
 def _e(value):
@@ -129,6 +129,10 @@ def _comparison_coverage(coverage):
         if data["other_primary_gaps"]:
             gaps.append(f"<h3>{_e(side.capitalize())} archive · missing required cases on other targets</h3>")
             gaps.append(_case_gaps(data["other_primary_gaps"]))
+        optional, missing = data.get("other_optional_gaps", []), data.get("other_metric_gaps", [])
+        if optional or missing:
+            gaps.append(f"<h3>{_e(side.capitalize())} archive · optional cases and statistics missing on other targets</h3>")
+            gaps.extend((_case_gaps(optional), _metric_gaps(missing)))
     table = _table(("Archive", "Stage", "Planned repetitions", "Execution complete", "Selection complete",
                     "Full suite complete", "Packages observed", "Qualification", "Family coverage"), rows)
     return _details("Coverage and execution by archive", table) + "".join(gaps)
@@ -233,6 +237,9 @@ def render_suite(directory, data):
     if not data["consistent_load_device"]:
         chunks.append('<p class="warn">Vulkan device, driver, queue or CPU placement changed. '
                       'Desktop comparisons are withheld.</p>')
+    common_app = consistent_application(application_identities(plan, data["blocks"]))
+    if not common_app:
+        chunks.append(f'<p class="warn">{_e(APPLICATION_MISMATCH)}. Desktop comparisons are withheld.</p>')
     inventory = data.get("runtime_packages_observed", True)
     if not inventory:
         chunks.append('<p class="warn">Runtime package inventory was unavailable. '
@@ -242,7 +249,7 @@ def render_suite(directory, data):
                       "Frames and actions within a block do not count as repetitions.</p>")
     else:
         chunks.append('<p class="warn">Single-pass evidence. Repeatability cannot be inferred from this run.</p>')
-    if (complete and inventory and data["stage"] == "done" and not plan.get("vela_sync_test")
+    if (complete and inventory and common_app and data["stage"] == "done" and not plan.get("vela_sync_test")
             and data["consistent_load_device"]):
         chunks.append(_charts(data["series"], repetitions=data["planned_repetitions"]))
     chunks += ['<h2 id="coverage">Family coverage</h2>',

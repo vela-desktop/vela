@@ -90,11 +90,50 @@ class ComparisonGaps(unittest.TestCase):
             self.assertEqual({c["reason"] for c in cases}, {"no meter", "No qualified session GPU counter"})
             self.assertEqual(comparison["coverage"][side]["families"]["motion"], "not-selected")
         html = presentation.comparison_html(comparison)
-        self.assertEqual(html.count("idle/system-energy"), 2)
-        self.assertEqual(html.count("local-hash/gpu-memory"), 2)
+        # Both selected and filtered-out desktops remain visible for each archive.
+        self.assertEqual(html.count("idle/system-energy"), 4)
+        self.assertEqual(html.count("local-hash/gpu-memory"), 4)
         self.assertIn("Left archive", html)
         self.assertIn("Right archive", html)
         self.assertIn("No qualified session GPU counter", render(left))
+
+    def test_filtered_or_unshared_desktops_preserve_optional_and_statistical_gaps(self):
+        def missing(blocks):
+            block = next(b for b in blocks if b["target"] == "plasma")
+            sample = block["audit"]["measurements"]["scenarios"]["local-application"]["resources"]
+            sample["energy"]["system-energy"]["reason"] = "BAT0 sampling failed"
+            sample.update(collector_transport_in_uid_cpu_totals=True, collector_transport_samples=0)
+
+        left = archive("overhead", change=missing)
+        for right, target in ((archive("overhead"), "vela"), (archive("overhead", targets=["vela"]), None)):
+            with self.subTest(target=target):
+                result = compare(left, right, target=target)
+                self.assertEqual(list(result["targets"]), ["vela"])
+                self.assertEqual(result["performance_comparison_available"], target == "vela")
+                coverage = result["coverage"]["left"]
+                self.assertEqual(len(coverage["other_optional_gaps"]), 20)
+                self.assertEqual(len(coverage["other_metric_gaps"]), 2)
+                for key in ("other_optional_gaps", "other_metric_gaps"):
+                    self.assertEqual({row["target"] for row in coverage[key]}, {"plasma"})
+                for text in (console(result), presentation.comparison_html(result)):
+                    self.assertEqual(text.count("BAT0 sampling failed"), 1)
+                    self.assertIn("registered collector transport was never observed alive", text)
+        unfiltered = compare(left)
+        self.assertFalse(unfiltered["coverage"]["left"]["other_metric_gaps"])
+        self.assertFalse(unfiltered["coverage"]["left"]["other_optional_gaps"])
+
+    def test_b5_application_mismatch_blocks_comparative_charts_and_explains_why(self):
+        def changed(blocks):
+            sample = blocks[0]["audit"]["measurements"]["scenarios"]["local-application"]
+            sample["resources"]["workload"]["font_sha256"] = "a"*64
+
+        self.assertIn("<meter ", render(archive("overhead")))
+        data = archive("overhead", change=changed)
+        self.assertFalse(data["performance_comparison_available"])
+        html = render(data)
+        self.assertNotIn('<section class="chart">', html)
+        self.assertIn(suite.APPLICATION_MISMATCH, html.split('<h2 id="coverage">')[0])
+        self.assertIn("cpu_percent_one_logical_cpu", html)
 
     def test_one_sided_energy_is_unmatched_with_an_explicit_source_reason(self):
         def battery(blocks):

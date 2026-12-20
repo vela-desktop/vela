@@ -227,6 +227,9 @@ def compare_results(left, right, *, target=None):
                        # Completeness is campaign-wide even with an explicit target filter.
                        "other_primary_gaps": [r for r in missing[side] if r["scope"] == "primary"
                                               and r["target"] not in targets],
+                       "other_optional_gaps": [r for r in missing[side] if r["scope"] == "optional"
+                                               and r["target"] not in targets],
+                       "other_metric_gaps": [r for r in data.get("metric_gaps", []) if r["target"] not in targets],
                        "runtime_packages_observed": _packages_observed(data)}
                 for side, data in sides.items()}
     return {"left": left["run_id"], "right": right["run_id"], "targets": targets, "coverage": coverage,
