@@ -86,10 +86,20 @@ class PixelTests(unittest.TestCase):
         y, x = np.indices((height, width))
         return np.stack((x % 256, y % 256, 16 * (x // 256) + y // 256), axis=-1).astype(np.uint8)
 
-    def check(self, image, state, log, expected, scale=1.5):
+    def check(self, image, state, log, expected, output, scale=1.5):
         with contextlib.redirect_stdout(io.StringIO()):
-            actual = sharpness.compare(image, state, sharpness.client_buffer(log, scale))
+            actual = sharpness.compare(image, state, sharpness.client_buffer(log, scale), output)
         self.assertEqual(actual, expected)
+
+    def test_truncated_capture_is_not_an_allowed_spill(self):
+        # At 200%, 188x94 is also the smallest buffer covering 187x93.
+        # Use the requested output size even when an entire edge is missing.
+        image = self.pattern(188, 94)
+        log = "vela-pattern: 94x47 logical, scale 240/120, buffer 188x94"
+        self.check(image, "maximized", log, 0, (188, 94), scale=2)
+        for cropped in (image[:-1], image[:, :-1], image[:-1, :-1]):
+            with self.subTest(shape=cropped.shape), self.assertRaisesRegex(ValueError, "188x94 capture"):
+                self.check(cropped, "maximized", log, 0, (188, 94), scale=2)
 
     def test_clipped_full_rows_and_columns_do_not_shrink_the_box(self):
         import numpy as np
@@ -98,14 +108,14 @@ class PixelTests(unittest.TestCase):
         client = image[10:462, 15:617]
         client[:] = self.pattern(602, 452)
         client[:13, :13] = 0  # rounded corner
-        self.check(image, "opened", OPENED, 0)
+        self.check(image, "opened", OPENED, 0, (640, 480))
         client[:, -1] = 0
-        self.check(image, "opened", OPENED, 426)
+        self.check(image, "opened", OPENED, 426, (640, 480))
         client[-1] = 0
-        self.check(image, "restored", OPENED, 1002)
+        self.check(image, "restored", OPENED, 1002, (640, 480))
         client[0] = 0
         client[:, 0] = 0
-        self.check(image, "opened", OPENED, 2004)
+        self.check(image, "opened", OPENED, 2004, (640, 480))
 
     def test_adjusted_tiles_check_both_corners_and_the_shared_edge(self):
         import numpy as np
@@ -115,22 +125,22 @@ class PixelTests(unittest.TestCase):
             with self.subTest(state=state):
                 image = np.zeros((95, 188, 3), dtype=np.uint8)
                 image[:, x0:x1] = self.pattern(x1 - x0, 95)
-                self.check(image, state, log, 0)
+                self.check(image, state, log, 0, (188, 95))
                 image[0, x0] = image[-1, x1 - 1] = 255
-                self.check(image, state, log, 2)
+                self.check(image, state, log, 2, (188, 95))
                 image[:, seam] = 255
-                self.check(image, state, log, 96)
+                self.check(image, state, log, 96, (188, 95))
 
     def test_tiled_checks_every_visible_pixel_including_corners(self):
         import numpy as np
 
         image = np.zeros((94, 188, 3), dtype=np.uint8)
         image[:, :94] = self.pattern(95, 95)[:-1, 1:]
-        self.check(image, "snapped left", SPILL, 0, 2.25)
+        self.check(image, "snapped left", SPILL, 0, (188, 94), 2.25)
         image[0, 0] = 0
-        self.check(image, "snapped left", SPILL, 1, 2.25)
+        self.check(image, "snapped left", SPILL, 1, (188, 94), 2.25)
         image[:, 93] = 0
-        self.check(image, "snapped left", SPILL, 95, 2.25)
+        self.check(image, "snapped left", SPILL, 95, (188, 94), 2.25)
 
 
 if __name__ == "__main__":

@@ -75,10 +75,14 @@ def visible_box(state, buffer, output, origin):
     return left, 0, right, h, 0
 
 
-def compare(img, state, buffer):
+def compare(img, state, buffer, output):
     import numpy as np
 
     h, w, _ = img.shape
+    # A truncated capture must not turn a missing edge into an allowed
+    # off-screen spill on a smaller output.
+    if (w, h) != output:
+        raise ValueError(f"expected a {output[0]}x{output[1]} capture, got {w}x{h}")
     r, g, b = img.astype(np.int32).transpose(2, 0, 1)
     px = r + 256 * (b >> 4)
     py = g + 256 * (b & 15)
@@ -89,7 +93,7 @@ def compare(img, state, buffer):
     values, counts = np.unique(key, return_counts=True)
     y, shifted_x = divmod(int(values[np.argmax(counts)]), stride)
     origin = (shifted_x - 4096, y)
-    x0, y0, x1, y1, corner = visible_box(state, buffer, (w, h), origin)
+    x0, y0, x1, y1, corner = visible_box(state, buffer, output, origin)
     region = key[y0:y1, x0:x1] == values[np.argmax(counts)]
     if corner:
         # Only floating windows have rounded corners.
@@ -116,11 +120,12 @@ def main():
     parser.add_argument("screenshot", type=Path)
     parser.add_argument("state", choices=STATES)
     parser.add_argument("--scale", type=float, required=True)
+    parser.add_argument("--output-size", nargs=2, type=int, metavar=("WIDTH", "HEIGHT"), required=True)
     args = parser.parse_args()
     try:
         buffer = client_buffer(sys.stdin.read(), args.scale)
         with Image.open(args.screenshot) as shot:
-            return int(compare(np.asarray(shot.convert("RGB")), args.state, buffer) != 0)
+            return int(compare(np.asarray(shot.convert("RGB")), args.state, buffer, tuple(args.output_size)) != 0)
     except (OSError, ValueError) as error:
         print(f"{args.state}: {error}", file=sys.stderr)
         return 1

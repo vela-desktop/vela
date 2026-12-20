@@ -22,6 +22,8 @@ for binary in "$BUILD/compositor/vela-compositor" "$BUILD/tools/vela-pattern" \
     fi
 done
 SCALES="${*:-1 1.25 1.5 1.75 2}"
+OUTPUT_WIDTH=2560
+OUTPUT_HEIGHT=1440
 TMP=$(mktemp -d)
 FAILED=0
 # Empty configuration: the night light or a color filter of whoever runs the
@@ -31,7 +33,7 @@ export XDG_CONFIG_HOME="$TMP/config" XDG_DATA_HOME="$TMP/data" XDG_CACHE_HOME="$
 for scale in $SCALES; do
     echo "== scale $scale"
     WLR_BACKENDS=headless WLR_LIBINPUT_NO_DEVICES=1 VELA_DEBUG_INPUT=1 VELA_SCALE=$scale \
-        VELA_OUTPUT_SIZE=2560x1440@60 "$BUILD/compositor/vela-compositor" > "$TMP/log" 2>&1 &
+        VELA_OUTPUT_SIZE="${OUTPUT_WIDTH}x${OUTPUT_HEIGHT}@60" "$BUILD/compositor/vela-compositor" > "$TMP/log" 2>&1 &
     PID=$!
     for _ in 1 2 3 4 5 6 7 8 9 10; do
         sleep 0.2
@@ -73,7 +75,7 @@ for scale in $SCALES; do
             return
         fi
         "$PYTHON" scripts/sharpness-check.py "$TMP/shot.png" "$1" \
-            --scale "$scale" < "$TMP/frame.log" || FAILED=1
+            --scale "$scale" --output-size "$OUTPUT_WIDTH" "$OUTPUT_HEIGHT" < "$TMP/frame.log" || FAILED=1
     }
     check opened
     # Maximize the original floating window. Super+Up from a half would
