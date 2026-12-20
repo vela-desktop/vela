@@ -30,6 +30,7 @@
 #include <QStandardPaths>
 #include <QTextStream>
 #include <QUrl>
+#include <QtAlgorithms>
 #include <QtDebug>
 
 #include <algorithm>
@@ -390,7 +391,8 @@ void AppModel::updateWatchPaths(const QStringList& directories, WatchPaths wante
     }
     if (failedPaths != m_failedWatchPaths) {
         if (!failedPaths.isEmpty()) {
-            qWarning().noquote() << "vela-shell: cannot watch application paths:" << failedPaths.values().join(", ");
+            const QString paths = qJoin(failedPaths.cbegin(), failedPaths.cend(), QString(), QStringLiteral(", "));
+            qWarning().noquote() << "vela-shell: cannot watch application paths:" << paths;
         }
         m_failedWatchPaths = std::move(failedPaths);
     }
