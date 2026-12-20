@@ -52,6 +52,19 @@ def image(case='qt-wayland',scale=1.,duplicate=False):
 
 
 class Corpus(unittest.TestCase):
+    def test_settling_precedes_each_action_and_final_capture(self):
+        row = {"source_events": [{"monotonic_ns": 10_000_000}, {"monotonic_ns": 830_000_000}],
+               "injections": [{"before_monotonic_ns": 810_000_000, "after_monotonic_ns": 811_000_000}],
+               "capture": {"begin_monotonic_ns": 1_711_000_000}}
+        corpus.audit_settling(row)
+        with self.assertRaisesRegex(BenchError, "overlap"):
+            corpus.audit_settling(dict(row, injections=[dict(row["injections"][0], before_monotonic_ns=260_000_000)]))
+        with self.assertRaisesRegex(BenchError, "overlap"):
+            corpus.audit_settling(dict(row, capture={"begin_monotonic_ns": 1_710_999_999}))
+        row["source_events"].append({"monotonic_ns": 1_550_000_000})
+        with self.assertRaisesRegex(BenchError, "quiet"):
+            corpus.audit_settling(row)
+
     def test_original_and_crop_roundtrip_without_resampling(self):
         with tempfile.TemporaryDirectory() as tmp:
             path=Path(tmp)/'capture.png'

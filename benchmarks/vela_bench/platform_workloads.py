@@ -44,7 +44,7 @@ SPEC_V5=dict(SPEC_V4,version='p4-pattern-resources-v5',corpus=corpus.SPEC,
 SPEC_V6=dict(SPEC_V5,version='p4-pattern-resources-v6',pattern_pointer_parking='left-output-edge-midpoint',input_policy=INPUT_POLICY)
 RESOURCE_CONDITIONS_V6=('idle','active-animation','window-interaction','local-hash')
 RESOURCE_CONDITIONS=(*RESOURCE_CONDITIONS_V6, 'local-application')
-SPEC=dict(SPEC_V6, version=VERSION, resource_conditions=list(RESOURCE_CONDITIONS),
+SPEC=dict(SPEC_V6, version=VERSION, resource_conditions=list(RESOURCE_CONDITIONS), corpus_settle_ms=corpus.SETTLE_MS,
           local_application=resources.APPLICATION, shared_service_inventory=resources.SERVICE_SCOPE,
           energy=energy.SPEC,
           scope='native-pattern-controlled-toolkit-corpus-and-session-resources')
@@ -418,7 +418,8 @@ def audit_measurements(directory,target,profile,phase,*,private_slice=None):
     if phase=='scaling':
         expected=[f'{round(scale*100)}-{state}' for scale in SCALES for state in STATES]
         parking=PARK_COMMAND if saved['method'] in (VERSION,SPEC_V6['version']) else 'point 65535 65535'
-        corpus_cases=corpus.audit(saved,directory,profile,target,parking=parking) if saved['method'] in (VERSION,SPEC_V6['version'],SPEC_V5['version']) else []
+        corpus_cases=corpus.audit(saved,directory,profile,target,parking=parking,
+                                  settling=saved['method']==VERSION) if saved['method'] in (VERSION,SPEC_V6['version'],SPEC_V5['version']) else []
         if sorted(saved['scenarios'])!=sorted(expected+corpus_cases) or saved.get('scale1_restored') is not True:
             raise BenchError('Incomplete scaling matrix or scale restoration')
         previous_end=-1

@@ -82,7 +82,7 @@ def reopen(directory, target, profile, mode):
     if mode != 'corpus':
         return audit_measurements(directory, target, profile, 'scaling')
     saved = read_json(directory / 'corpus-result.json')
-    if sorted(corpus.audit(saved, directory, profile, target)) != sorted(saved['scenarios']):
+    if sorted(corpus.audit(saved, directory, profile, target, settling=True)) != sorted(saved['scenarios']):
         raise BenchError('Corpus evidence differs from the measured cases')
     return saved
 

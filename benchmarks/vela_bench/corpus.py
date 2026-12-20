@@ -20,6 +20,7 @@ CONTENT='Vela toolkit corpus v1|DejaVu Sans|16px|480x320|Alpha,100%,Ready|Beta,1
 CONTENT_HASH=hashlib.sha256(CONTENT.encode()).hexdigest()
 CASES={'qt-wayland':'vela-bench-corpus-qt','gtk-wayland':'vela-bench-corpus-gtk',
        'browser-wayland':'vela-bench-corpus-web','qt-xwayland':'vela-bench-corpus-qt'}
+SETTLE_MS = {"opened": 600, "action": 700, "quiet": 200}
 REASONS=('fixed-font-unavailable','x11-display-unavailable','x11-display-unreachable',
          'browser-rendering-overrides','browser-sandbox-user-namespace-unavailable')
 SPEC={'method':METHOD,'cases':list(CASES),'content_sha256':CONTENT_HASH,'font':'DejaVu Sans',
@@ -250,6 +251,33 @@ def row_metrics(row,directory,profile,target,item,uid,*,parking=PARK_COMMAND):
     return metrics
 
 
+def settle(process, source, step):
+    """Keep opening and window-management effects apart on both compositors."""
+    time.sleep(SETTLE_MS[step] / 1000)
+    deadline = time.monotonic() + 3
+    while source.pending or select.select([process.stdout], [], [], SETTLE_MS["quiet"] / 1000)[0]:
+        if time.monotonic() > deadline or len(source.records) >= 128:
+            raise BenchError("Corpus configure stream did not settle")
+        source.next(deadline)
+
+
+def audit_settling(row):
+    """A configure response can precede the end of the opening transition."""
+    events = row["source_events"]
+    previous = events[0]["monotonic_ns"]
+    phase = "opened"
+    for next_step in [*row["injections"], None]:
+        when = (row["capture"]["begin_monotonic_ns"] if next_step is None
+                else next_step["before_monotonic_ns"])
+        if when - previous < (SETTLE_MS[phase] + SETTLE_MS["quiet"]) * 1_000_000:
+            raise BenchError("Corpus window transitions overlap the fixed settling interval")
+        if any(0 <= when - event["monotonic_ns"] < SETTLE_MS["quiet"] * 1_000_000 for event in events):
+            raise BenchError("Corpus configure stream changed within the quiet interval")
+        if next_step is not None:
+            previous = next_step["after_monotonic_ns"]
+            phase = "action"
+
+
 def run(host,record,directory,target,layout,profile,health,progress,result,keyboard,keys,errors):
     from .platform_workloads import SCALES,STATES,apply_outputs,scaling_actions
     inventory=validate_inventory(record['corpus_inventory'])
@@ -294,19 +322,15 @@ def run(host,record,directory,target,layout,profile,health,progress,result,keybo
                         break
                     initial=[meta.get('canvas_width'),meta.get('canvas_height')]
                     injections=[]
-                    time.sleep(.25)
+                    settle(process, source, "opened")
                     for action in scaling_actions(target,state):
                         keyboard.stdin.write((action+'\n').encode())
                         keyboard.stdin.flush()
                         receipt=keys.next(time.monotonic()+5)
                         receipt['command']=action
                         injections.append(receipt)
-                        time.sleep(.35)
-                    deadline=time.monotonic()+3
-                    while source.pending or select.select([process.stdout],[],[],.2)[0]:
-                        if time.monotonic()>deadline or len(source.records)>=128:
-                            raise BenchError('Corpus configure stream did not settle')
-                        meta=source.next(time.monotonic()+3)
+                        settle(process, source, "action")
+                    meta = source.records[-1]
                     for event in source.records:
                         event['monotonic_ns']=int(event['monotonic_ns'])
                     source_audit(source.records,case,item,record['uid'])
@@ -325,6 +349,7 @@ def run(host,record,directory,target,layout,profile,health,progress,result,keybo
                          'source':meta,'source_events':source.records,'injections':injections,'pointer_parking':parked,'capture':cap,
                          'image_file':image,'image_sha256':hashlib.sha256(png).hexdigest(),'crop_file':cropname}
                     result['scenarios'][label]=row
+                    audit_settling(row)
                     metrics,crop=image_metrics(directory/image,meta,case,profile['mode'],scale)
                     encoded=png_bytes(*crop)
                     (directory/cropname).write_bytes(encoded)
@@ -343,7 +368,7 @@ def run(host,record,directory,target,layout,profile,health,progress,result,keybo
             availability[case]={'status':'supported','cases':len(SCALES)*len(STATES)}
 
 
-def audit(saved,directory,profile,target,*,parking=PARK_COMMAND):
+def audit(saved,directory,profile,target,*,parking=PARK_COMMAND,settling=False):
     from .platform_workloads import SCALES,STATES
     inventory=validate_inventory(saved.get('corpus_inventory'))
     availability=saved.get('corpus_availability',{})
@@ -371,6 +396,8 @@ def audit(saved,directory,profile,target,*,parking=PARK_COMMAND):
                 name=f'corpus-{case}-{round(scale*100)}-{state}'
                 expected.append(name)
                 row=saved['scenarios'][name]
+                if settling:
+                    audit_settling(row)
                 if [row.get('case'),row.get('scale'),row.get('state')]!=[case,scale,state] or row.get('metrics')!=row_metrics(row,directory,profile,target,item,uid,parking=parking):
                     raise BenchError('Corpus metrics differ from original evidence')
                 if row['source_events'][0]['monotonic_ns']<previous:

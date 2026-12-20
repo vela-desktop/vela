@@ -160,7 +160,7 @@ class Fixture(unittest.TestCase):
         atomic_json(path, result)
         with patch.object(corpus, 'audit', return_value=list(result['scenarios'])) as raw:
             saved = p4_fixture.reopen(self.base, 'plasma', self.profile, 'corpus')
-            raw.assert_called_once_with(result, self.base, self.profile, 'plasma')
+            raw.assert_called_once_with(result, self.base, self.profile, 'plasma', settling=True)
             self.assertEqual(p4_fixture.counts(saved, 'corpus')['cases'], 75)
             result['scenarios']['unknown'] = {}
             atomic_json(path, result)
