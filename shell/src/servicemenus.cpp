@@ -271,3 +271,5 @@ void ServiceMenus::run(int id, const QStringList& paths) const
     qInfo("vela-shell: service menu (shell): %s", qPrintable(command));
     vela::process::startDetached(QStringLiteral("/bin/sh"), { QStringLiteral("-c"), command }, directory);
 }
+
+#include "moc_servicemenus.cpp"

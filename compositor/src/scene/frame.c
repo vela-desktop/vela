@@ -329,6 +329,12 @@ static void visit(struct vela_scene *scene, struct vela_node *node, double lx, d
     switch (node->type) {
     case VELA_NODE_TREE: {
         struct vela_tree *tree = (struct vela_tree *)node;
+        // Select the output before converting to pixels. Clipping to its
+        // integer logical size could drop the last native row or column.
+        if (tree->output_box.width > 0 && !p->capture_root
+            && !wlr_box_contains_point(&tree->output_box, p->origin_x, p->origin_y)) {
+            return;
+        }
         if (node->unclipped) {
             clip = (struct clip) { 0 };
         }

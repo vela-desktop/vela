@@ -83,6 +83,9 @@ struct vela_tree {
     struct vela_node node;
     struct wl_list children; // vela_node.link, bottom to top
     struct vela_shape shape;
+    // When nonempty, only this output draws the tree and accepts input
+    // for it. In layout coordinates, independent of the native buffer size.
+    struct wlr_box output_box;
 };
 
 // How an acrylic blur looks (docs/configuration.md, "Theme files"): a theme
@@ -243,6 +246,7 @@ void vela_node_reparent(struct vela_node *node, struct vela_tree *parent);
 int vela_node_order(const struct vela_node *node, const struct vela_node *other);
 
 void vela_tree_set_shape(struct vela_tree *tree, const struct vela_shape *shape);
+void vela_tree_set_output_box(struct vela_tree *tree, struct wlr_box box);
 void vela_rect_node_set_size(struct vela_rect_node *rect, double width, double height);
 void vela_rect_node_set_color(struct vela_rect_node *rect, const struct wlr_render_color *color);
 void vela_buffer_node_set_size(struct vela_buffer_node *buffer, double width, double height);

@@ -158,6 +158,7 @@ int main(int argc, char* argv[])
     // Theme and Style (the apps' mode, the accent and Mica from the shell;
     // icons from the matching theme, breeze or breeze-dark): Vela.Controls.
     Appearance* style = vela::controls::install(engine, Appearance::Mode::Apps);
+    QObject::connect(&apps, &AppModel::applicationIconPathsChanged, style, &Appearance::setApplicationIconPaths);
     engine.addImageProvider(QStringLiteral("fileicon"), new IconProvider(32));
     engine.addImageProvider(QStringLiteral("filethumb"), new FileThumbnailProvider);
     QQmlContext* context = engine.rootContext();

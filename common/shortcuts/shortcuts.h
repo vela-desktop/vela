@@ -54,6 +54,11 @@ struct vela_combo {
     uint32_t key;
 };
 
+// For keyboard enter: copy all held key codes except the compositor's
+// presses to `out` (room for `count`). Return how many were copied.
+size_t vela_filter_keys(
+    const uint32_t *keys, size_t count, const uint32_t *handled, size_t handled_count, uint32_t *out);
+
 // The key `xkb_keycode` pressed with `state` as it is before the key.
 void vela_press_from_state(struct xkb_state *state, uint32_t xkb_keycode, struct vela_press *out);
 

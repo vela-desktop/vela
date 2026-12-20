@@ -42,6 +42,8 @@ bool vela_snapshot_animate(struct vela_server *server, struct vela_view *view, e
 // window's to `to_radius`, the ones it will have there.
 bool vela_snapshot_morph(struct vela_server *server, struct vela_view *view, struct wlr_box to, double to_radius);
 void vela_snapshot_cancel(struct vela_server *server, struct vela_view *view);
+// On a desktop switch, retire snapshots of outgoing windows in one pass.
+void vela_snapshots_cancel_hidden(struct vela_server *server);
 // The animations at `now_ms` (the frame's time), destroyed at `wall_ms`; true
 // while some remain.
 bool vela_snapshots_tick(struct vela_server *server, double now_ms, double wall_ms);

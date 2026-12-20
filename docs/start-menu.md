@@ -432,6 +432,43 @@ three times since. The known ids are kept in their own file,
 turning off usage doesn't reset them and the first start after an update
 doesn't mark every app as new.
 
+### 5.7 Flatpak exports
+
+On `main` (0.3.0), installing Flatpak during a session works even though
+the running shell keeps the `XDG_DATA_DIRS` it inherited at login. Start
+checks the XDG data directories first, in their original order. A hidden
+entry there still masks a lower-priority launcher with the same desktop id.
+It then adds any missing `exports/share` directories from the user and
+system installations, in that order. The defaults are
+`$XDG_DATA_HOME/flatpak` (normally `~/.local/share/flatpak`) and
+`/var/lib/flatpak`. The installation overrides are `FLATPAK_USER_DIR` and
+`FLATPAK_SYSTEM_DIR`. Omitting `/usr/share` from a custom XDG profile
+still leaves both installations available. Tests use private installation
+paths explicitly. Other installations already in `XDG_DATA_DIRS` keep their
+place. Uninstall uses the selected user or system scope, including for
+custom paths and symlink aliases of those installations. For an additional
+installation it passes the exported app id to Flatpak and leaves
+installation selection to its interactive command.
+
+The catalogue watches the nearest existing parent until the export appears,
+then follows the export directories and launcher links. It compares device
+and inode numbers to reattach watches after a deployment or directory
+replacement. It records each directory's identity before attaching an
+early watch so that a swap during the first scan also triggers a rescan.
+Reading each launcher's identity from its open file avoids resolving the
+whole link chain again on each scan. This matters for the catalogue
+load budget in §9.1. Scans never run `flatpak` or change the environment
+of launched apps.
+
+An icon can arrive after its launcher in an existing `hicolor/<size>/apps`
+directory. Start watches those directories and their parents. Changes
+invalidate the Qt pixmap cache and update QML icon URLs because Flatpak
+can replace a PNG while preserving its name, size and timestamp.
+`shell-appearance-effects` checks the rendered pixels in both cases.
+`shell-appmodel-watch` covers installation, search, launch, whole-tree
+replacement and removal. `shell-uninstall` checks commands using a
+recording terminal in a private directory.
+
 ## 6. Reordering pins
 
 A pinned tile dragged within the pinned grid moves there: the other tiles

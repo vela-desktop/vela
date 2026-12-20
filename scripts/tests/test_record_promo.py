@@ -269,6 +269,8 @@ class PromoTests(unittest.TestCase):
 
     def test_isolated_environment_overrides_host_paths_and_identifiers(self):
         scene = types.SimpleNamespace(env={"HOME": "/home/real-user",
+                                           "FLATPAK_USER_DIR": "/host/user/flatpak",
+                                           "FLATPAK_SYSTEM_DIR": "/host/system/flatpak",
                                            "XDG_RUNTIME_DIR": "/run/user/1000",
                                            "DBUS_SYSTEM_BUS_ADDRESS": "unix:path=/host-bus"})
         private = Path("/tmp/vela-test-isolated")
@@ -277,6 +279,8 @@ class PromoTests(unittest.TestCase):
         self.assertEqual(env["HOME"], str(private / "home"))
         self.assertEqual(env["XDG_RUNTIME_DIR"], str(private / "runtime"))
         self.assertEqual(env["XDG_STATE_HOME"], str(private / "home" / ".local" / "state"))
+        self.assertEqual(env["FLATPAK_USER_DIR"], str(private / "home" / ".local" / "share" / "flatpak"))
+        self.assertEqual(env["FLATPAK_SYSTEM_DIR"], str(private / "home" / "flatpak"))
         self.assertEqual(env["USER"], "alex")
         self.assertEqual(env["LOGNAME"], "alex")
         self.assertEqual(env["DBUS_SYSTEM_BUS_ADDRESS"], "unix:path=/private-bus")

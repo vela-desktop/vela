@@ -158,12 +158,15 @@ jobs:
 
       - name: Build exact checked-out revision
         shell: bash
+        env:
+          # Keep unexecuted sources in the coverage report via their .gcno files.
+          BUILD_TARGET: ${{ inputs.collect_coverage && 'all' || 'vela-gpu-tests' }}
         run: |
           set -euo pipefail
           jobs="$(nproc)"
           if (( jobs > 8 )); then jobs=8; fi
           ccache --zero-stats
-          cmake --build "$RUNNER_TEMP/vela-gpu-build" --parallel "$jobs"
+          cmake --build "$RUNNER_TEMP/vela-gpu-build" --target "$BUILD_TARGET" --parallel "$jobs"
           ccache --show-stats
 
       # Even a partial suite selecting only sharpness/CPU-fence tests may

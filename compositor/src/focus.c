@@ -70,6 +70,11 @@ void vela_fullscreen_preview_start(struct vela_server *server)
 // unexpectedly expose the taskbar over a game on monitor A.
 static bool view_overlaps_output(struct vela_view *view, struct vela_output *output)
 {
+    // A client may still be drawing at its previous size. Match the
+    // output used to promote this fullscreen window below.
+    if (view->fullscreen) {
+        return vela_view_output(view) == output;
+    }
     struct wlr_box area = vela_output_box(output);
     struct wlr_box frame = vela_view_frame_box(view);
     struct wlr_box overlap;

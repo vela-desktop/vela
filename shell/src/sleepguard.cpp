@@ -240,3 +240,5 @@ void SleepGuard::setUnlocked(bool unlocked)
         Q_EMIT unlockedChanged();
     }
 }
+
+#include "moc_sleepguard.cpp"

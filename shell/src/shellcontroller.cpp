@@ -594,3 +594,5 @@ bool ShellController::shiftHeld() const
     constexpr int shift = 1; // WLR_MODIFIER_SHIFT
     return compositor::ask("modifiers", 100).toInt() & shift;
 }
+
+#include "moc_shellcontroller.cpp"

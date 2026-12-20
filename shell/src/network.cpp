@@ -332,3 +332,5 @@ void Network::refreshAfterAction()
         refreshWifi();
     }
 }
+
+#include "moc_network.cpp"
