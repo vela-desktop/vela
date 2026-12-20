@@ -830,7 +830,7 @@ Especificaciones del sistema
     </message>
     <message>
         <source>Win+Shift+S or Print Screen: a rectangle, a window or the full screen, copied to the clipboard and saved in Pictures &gt; Screenshot</source>
-        <translation>Win+Mayús+S o Impr Pant: un rectángulo, una ventana o la pantalla completa, copiado al portapapeles y guardado en Imágenes &gt; Capturas de pantalla</translation>
+        <translation>Win+Mayús+S o Impr Pant: captura un rectángulo, una ventana o la pantalla completa. La captura se copia al portapapeles y se guarda en Imágenes &gt; Screenshot</translation>
     </message>
 </context>
 <context>
@@ -896,7 +896,7 @@ Especificaciones del sistema
     </message>
     <message>
         <source>Undo</source>
-        <translation>Deshazer</translation>
+        <translation>Deshacer</translation>
     </message>
     <message>
         <source>Paste</source>
@@ -1172,6 +1172,45 @@ Especificaciones del sistema
     </message>
 </context>
 <context>
+    <name>CursorSizeField</name>
+    <message>
+        <source>Smaller cursor</source>
+        <translation>Cursor más pequeño</translation>
+    </message>
+    <message>
+        <source>Cursor size in pixels</source>
+        <translation>Tamaño del cursor en píxeles</translation>
+    </message>
+    <message>
+        <source>Larger cursor</source>
+        <translation>Cursor más grande</translation>
+    </message>
+    <message>
+        <source>Default</source>
+        <translation>Predeterminado</translation>
+    </message>
+    <message>
+        <source>Use the system&apos;s cursor size</source>
+        <translation>Usar el tamaño del cursor del sistema</translation>
+    </message>
+    <message>
+        <source>Why these sizes</source>
+        <translation>Por qué estos tamaños</translation>
+    </message>
+    <message>
+        <source>This cursor theme&apos;s sizes can&apos;t be read, so any size from 8 to 256 is accepted. The pointer still shows the theme&apos;s drawing nearest to it.</source>
+        <translation>No se pueden leer los tamaños de este tema de cursores, por lo que se acepta cualquier tamaño de 8 a 256. El puntero sigue mostrando el dibujo del tema más cercano a ese tamaño.</translation>
+    </message>
+    <message>
+        <source>A cursor theme is drawn at a few sizes only, %1 px for this one. Other sizes would be the nearest drawing, unchanged, so the size always snaps to one of them: − and + go to the previous or next one, and a typed size goes to the nearest.
+
+The size is at 100% scale. On a display at another scale the theme is loaded at the size times the scale, and the drawing nearest to that is shown: at 125%, 24 asks for 30, and a theme without 30 shows its nearest, which can be smaller or larger than you expect.</source>
+        <translation>Un tema de cursor se dibuja solo en unos pocos tamaños, %1 px en el caso de este. Los demás tamaños serían el dibujo más cercano, sin modificar, por lo que el tamaño siempre se ajusta a uno de ellos: − y + pasan al anterior o al siguiente, y un tamaño escrito pasa al más cercano.
+
+El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, el tema se carga con el tamaño multiplicado por la escala, y se muestra el dibujo más cercano a ese valor: al 125 %, 24 solicita 30, y un tema que no tenga 30 muestra el más cercano, que puede ser menor o mayor de lo que esperas.</translation>
+    </message>
+</context>
+<context>
     <name>CustomShortcuts</name>
     <message>
         <source>This key can&apos;t be used for a shortcut.</source>
@@ -1207,7 +1246,7 @@ Especificaciones del sistema
     </message>
     <message>
         <source>Write a link such as https://example.org, or a file&apos;s full path.</source>
-        <translation>Escribe un enlace, como https://ejemplo.org, o la ruta completa de un archivo.</translation>
+        <translation>Escribe un enlace, como https://example.org, o la ruta completa de un archivo.</translation>
     </message>
     <message>
         <source>It can&apos;t hold line breaks or tabs, nor start or end with a space.</source>
@@ -1360,7 +1399,7 @@ Especificaciones del sistema
     </message>
     <message>
         <source>%1 links:</source>
-        <translation>%1 enlaces:</translation>
+        <translation>Enlaces %1:</translation>
     </message>
     <message>
         <source>System default</source>
@@ -1521,7 +1560,7 @@ Especificaciones del sistema
     </message>
     <message>
         <source>Show notifications and the main taskbar on this display</source>
-        <translation>Mostrar notificaciones y en la barra de tareas de esta pantalla</translation>
+        <translation>Mostrar las notificaciones y la barra de tareas principal en esta pantalla</translation>
     </message>
     <message>
         <source>Main display</source>
@@ -1639,7 +1678,7 @@ Especificaciones del sistema
     </message>
     <message>
         <source>Disconnect</source>
-        <translation>descpmectar</translation>
+        <translation>Desconectar</translation>
     </message>
     <message>
         <source>Turn on</source>
@@ -1978,7 +2017,7 @@ Especificaciones del sistema
     </message>
     <message>
         <source>Typing</source>
-        <translation>Escribiendo</translation>
+        <translation>Escritura</translation>
     </message>
     <message>
         <source>Key repeat, Caps Lock, Compose and the keypad</source>
@@ -1991,6 +2030,61 @@ Especificaciones del sistema
     <message>
         <source>Your own key combinations to open apps, commands, links and files</source>
         <translation>Tus propias combinaciones de teclas para abrir aplicaciones, comandos, enlaces y archivos</translation>
+    </message>
+</context>
+<context>
+    <name>KeyboardPreview</name>
+    <message>
+        <source>Shift</source>
+        <translation>Shift</translation>
+    </message>
+    <message>
+        <source>Ctrl</source>
+        <translation>Ctrl</translation>
+    </message>
+    <message>
+        <source>Alt</source>
+        <translation>Alt</translation>
+    </message>
+    <message>
+        <source>Win</source>
+        <translation>Win</translation>
+    </message>
+    <message>
+        <source>AltGr</source>
+        <translation>AltGr</translation>
+    </message>
+    <message>
+        <source>Caps Lock</source>
+        <translation>Bloq Mayús</translation>
+    </message>
+    <message>
+        <source>Compose</source>
+        <translation>Compose</translation>
+    </message>
+    <message>
+        <source>Esc</source>
+        <translation>Esc</translation>
+    </message>
+    <message>
+        <source>Backspace</source>
+        <translation>Retroceso</translation>
+    </message>
+    <message>
+        <source>Tab</source>
+        <translation>Tab</translation>
+    </message>
+    <message>
+        <source>Enter</source>
+        <translation>Intro</translation>
+    </message>
+    <message>
+        <source>Menu</source>
+        <translation>Menú</translation>
+    </message>
+    <message>
+        <source>Num Lock</source>
+        <translation>Bloq Num</translation>
     </message>
 </context>
 <context>
@@ -2069,7 +2163,7 @@ Especificaciones del sistema
     </message>
     <message>
         <source>Such as https://example.org or a file</source>
-        <translation>Como https://ejemplo.org o un archivo</translation>
+        <translation>Como https://example.org o un archivo</translation>
     </message>
     <message>
         <source>Browse</source>
@@ -2097,7 +2191,7 @@ Especificaciones del sistema
     </message>
     <message>
         <source>Another of your shortcuts has this combination: saving replaces it.</source>
-        <translation>Otro de tus atajos tiene esta combinación: al guardar, la reemplazarás.</translation>
+        <translation>Otro de tus atajos usa esta combinación. Al guardar, sustituirás ese atajo.</translation>
     </message>
     <message>
         <source>Apps use combinations without Win, such as Ctrl+Alt+T or Ctrl+Shift+Esc. This one will reach no app any more, in any window.</source>
@@ -2130,61 +2224,6 @@ Especificaciones del sistema
     <message>
         <source>Close</source>
         <translation>Cerrar</translation>
-    </message>
-</context>
-<context>
-    <name>KeyboardPreview</name>
-    <message>
-        <source>Shift</source>
-        <translation>Shift</translation>
-    </message>
-    <message>
-        <source>Ctrl</source>
-        <translation>Ctrl</translation>
-    </message>
-    <message>
-        <source>Alt</source>
-        <translation>Alt</translation>
-    </message>
-    <message>
-        <source>Win</source>
-        <translation>Win</translation>
-    </message>
-    <message>
-        <source>AltGr</source>
-        <translation>AltGr</translation>
-    </message>
-    <message>
-        <source>Caps Lock</source>
-        <translation>Bloq Mayús</translation>
-    </message>
-    <message>
-        <source>Compose</source>
-        <translation>Compose</translation>
-    </message>
-    <message>
-        <source>Esc</source>
-        <translation>Esc</translation>
-    </message>
-    <message>
-        <source>Backspace</source>
-        <translation>Retroceso</translation>
-    </message>
-    <message>
-        <source>Tab</source>
-        <translation>Tab</translation>
-    </message>
-    <message>
-        <source>Enter</source>
-        <translation>Intro</translation>
-    </message>
-    <message>
-        <source>Menu</source>
-        <translation>Menú</translation>
-    </message>
-    <message>
-        <source>Num Lock</source>
-        <translation>Bloq Num</translation>
     </message>
 </context>
 <context>
@@ -2323,7 +2362,7 @@ Especificaciones del sistema
     </message>
     <message>
         <source>Whatever Num Lock says, like on a Mac</source>
-        <translation>Lo que diga Bloq Num, como en un Mac</translation>
+        <translation>Independientemente del estado de Bloq Num, como en un Mac</translation>
     </message>
     <message>
         <source>Num Lock when Vela starts</source>
@@ -2384,20 +2423,24 @@ Especificaciones del sistema
         <translation>Elige tu gestor de contraseñas</translation>
     </message>
     <message>
-        <source>Vela needs to know which existing password store your apps should use. KWallet is only a temporary fallback until you choose. No passwords will be transferred. Your choice will take effect after signing out and back in.</source>
-        <translation>Vela necesita saber qué almacén de contraseñas existente deben usar tus aplicaciones. KWallet es solo una alternativa temporal hasta que elijas. No se transferirá ninguna contraseña. Tu elección surtirá efecto después de cerrar sesión y volver a iniciarla.</translation>
+        <source>Both KWallet and GNOME&apos;s password manager are installed, and Vela should use only one of them. Until you choose, this session uses %1 provisionally and leaves the other one running, so apps may save passwords in different places. Choose the one that holds your passwords. Vela remembers your choice for your next login. To use just this manager, sign out of all other graphical sessions. No passwords are transferred.</source>
+        <translation>Tienes instalados KWallet y el gestor de contraseñas de GNOME. Vela solo debe usar uno de los dos. Hasta que elijas, esta sesión usará %1 de forma provisional y mantendrá el otro en ejecución, por lo que las aplicaciones podrían guardar las contraseñas en lugares distintos. Elige el que contiene tus contraseñas. Vela recordará tu elección la próxima vez que inicies sesión. Para usar solo ese gestor, cierra las demás sesiones gráficas. No se transferirá ninguna contraseña.</translation>
     </message>
     <message>
-        <source> Unavailable providers are disabled; install the desired provider first.</source>
-        <translation> Los proveedores no disponibles están deshabilitados; instala primero el proveedor deseado.</translation>
+        <source>GNOME Keyring or oo7</source>
+        <translation>GNOME Keyring u oo7</translation>
+    </message>
+    <message>
+        <source>KWallet</source>
+        <translation>KWallet</translation>
+    </message>
+    <message>
+        <source>GNOME (Keyring/oo7)</source>
+        <translation>GNOME (Keyring/oo7)</translation>
     </message>
     <message>
         <source>KWallet (KDE)</source>
         <translation>KWallet (KDE)</translation>
-    </message>
-    <message>
-        <source>GNOME Keyring</source>
-        <translation>GNOME Keyring</translation>
     </message>
     <message>
         <source>Decide later</source>
@@ -2760,45 +2803,6 @@ Especificaciones del sistema
     </message>
 </context>
 <context>
-    <name>CursorSizeField</name>
-    <message>
-        <source>Smaller cursor</source>
-        <translation>Cursor más pequeño</translation>
-    </message>
-    <message>
-        <source>Cursor size in pixels</source>
-        <translation>Tamaño del cursor en píxeles</translation>
-    </message>
-    <message>
-        <source>Larger cursor</source>
-        <translation>Cursor más grande</translation>
-    </message>
-    <message>
-        <source>Default</source>
-        <translation>Predeterminado</translation>
-    </message>
-    <message>
-        <source>Use the system&apos;s cursor size</source>
-        <translation>Usar el tamaño del cursor del sistema</translation>
-    </message>
-    <message>
-        <source>Why these sizes</source>
-        <translation>Por qué estos tamaños</translation>
-    </message>
-    <message>
-        <source>This cursor theme&apos;s sizes can&apos;t be read, so any size from 8 to 256 is accepted. The pointer still shows the theme&apos;s drawing nearest to it.</source>
-        <translation>No se pueden leer los tamaños de este tema de cursores, por lo que se acepta cualquier tamaño de 8 a 256. El puntero sigue mostrando el dibujo del tema más cercano a ese tamaño.</translation>
-    </message>
-    <message>
-        <source>A cursor theme is drawn at a few sizes only, %1 px for this one. Other sizes would be the nearest drawing, unchanged, so the size always snaps to one of them: − and + go to the previous or next one, and a typed size goes to the nearest.
-
-The size is at 100% scale. On a display at another scale the theme is loaded at the size times the scale, and the drawing nearest to that is shown: at 125%, 24 asks for 30, and a theme without 30 shows its nearest, which can be smaller or larger than you expect.</source>
-        <translation>Un tema de cursor se dibuja solo en unos pocos tamaños, %1 px en el caso de este. Los demás tamaños serían el dibujo más cercano, sin modificar, por lo que el tamaño siempre se ajusta a uno de ellos: − y + pasan al anterior o al siguiente, y un tamaño escrito pasa al más cercano.
-
-El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, el tema se carga con el tamaño multiplicado por la escala, y se muestra el dibujo más cercano a ese valor: al 125 %, 24 solicita 30, y un tema que no tenga 30 muestra el más cercano, que puede ser menor o mayor de lo que esperas.</translation>
-    </message>
-</context>
-<context>
     <name>OwnThemesCard</name>
     <message>
         <source>Your own themes</source>
@@ -2936,7 +2940,7 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
     </message>
     <message>
         <source>Power</source>
-        <translation>Con carga</translation>
+        <translation>Energía</translation>
     </message>
     <message>
         <source>Screen and sleep</source>
@@ -2956,7 +2960,7 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
     </message>
     <message>
         <source>Power mode</source>
-        <translation>Modo de ahorro</translation>
+        <translation>Modo de energía</translation>
     </message>
     <message>
         <source>Optimize your device based on power use and performance</source>
@@ -3104,7 +3108,7 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
     </message>
     <message>
         <source>Typing</source>
-        <translation>Escribiendo</translation>
+        <translation>Escritura</translation>
     </message>
     <message>
         <source>Custom shortcuts</source>
@@ -3152,7 +3156,7 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
     </message>
     <message>
         <source>scale size text dpi zoom</source>
-        <translation>escala tamaño texto dpi zúm</translation>
+        <translation>escala tamaño texto dpi zoom</translation>
     </message>
     <message>
         <source>Refresh rate</source>
@@ -3252,7 +3256,7 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
     </message>
     <message>
         <source>Power mode</source>
-        <translation>Modo ahorro de energía</translation>
+        <translation>Modo de energía</translation>
     </message>
     <message>
         <source>profile performance balanced</source>
@@ -3476,7 +3480,7 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
     </message>
     <message>
         <source>language english italian italiano inglese translation</source>
-        <translation>idioma inglés esañol española inglesa traducción</translation>
+        <translation>idioma inglés italiano español castellano traducción</translation>
     </message>
     <message>
         <source>keyboard keys typing</source>
@@ -3608,7 +3612,7 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
     </message>
     <message>
         <source>zoom magnify magnifier</source>
-        <translation>zúm aumpliar lupa</translation>
+        <translation>zoom ampliar lupa</translation>
     </message>
     <message>
         <source>Color filters</source>
@@ -3644,7 +3648,7 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
     </message>
     <message>
         <source>Shortcuts beside Power</source>
-        <translation>Accesos directos junto a Encendido</translation>
+        <translation>Accesos directos junto a «Opciones de energía»</translation>
     </message>
     <message>
         <source>start menu shortcuts folders documents downloads files settings power</source>
@@ -4045,7 +4049,7 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
     </message>
     <message>
         <source>Vela&apos;s sail, in the accent color</source>
-        <translation>El velero de Vela, en el color de énfasis</translation>
+        <translation>La vela del logotipo de Vela en el color de énfasis</translation>
     </message>
     <message>
         <source>Browse</source>
@@ -4124,7 +4128,7 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
     </message>
     <message>
         <source>Shortcuts beside Power</source>
-        <translation>Accesos directos junto a Encendido</translation>
+        <translation>Accesos directos junto a «Opciones de energía»</translation>
     </message>
     <message>
         <source>Hidden apps</source>
@@ -4420,12 +4424,16 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
         <translation>Gestor de contraseñas (temporal)</translation>
     </message>
     <message>
-        <source>Choose your password manager. The temporary KWallet fallback is not installed on this computer. No passwords are transferred; sign out and back in after choosing.</source>
-        <translation>Elige tu gestor de contraseñas. La alternativa temporal de KWallet no está instalada en este equipo. No se transfiere ninguna contraseña; cierra la sesión y vuelve a iniciarla después de elegir.</translation>
+        <source>No supported password manager is installed. Install KWallet, GNOME Keyring or oo7, then sign out and back in.</source>
+        <translation>No hay ningún gestor de contraseñas compatible instalado. Instala KWallet, GNOME Keyring u oo7 y, después, cierra sesión y vuelve a iniciarla.</translation>
     </message>
     <message>
-        <source>Choose your existing password manager. KWallet is used only as a fallback until you choose. No passwords are transferred; sign out and back in to apply.</source>
-        <translation>Elige tu gestor de contraseñas existente. KWallet se utiliza solo como alternativa hasta que elijas uno. No se transfiere ninguna contraseña; cierra sesión y vuelve a iniciarla para aplicar los cambios.</translation>
+        <source>Both KWallet and GNOME&apos;s password manager are installed. Until you choose, Vela uses one provisionally and leaves the other running, so apps may save passwords in different places. No passwords are transferred; the choice applies from the next login.</source>
+        <translation>Tienes instalados KWallet y el gestor de contraseñas de GNOME. Hasta que elijas, Vela usará uno de forma provisional y mantendrá el otro en ejecución, por lo que las aplicaciones podrían guardar las contraseñas en lugares distintos. No se transferirá ninguna contraseña. Tu elección se aplicará la próxima vez que inicies sesión.</translation>
+    </message>
+    <message>
+        <source>GNOME (Keyring/oo7)</source>
+        <translation>GNOME (Keyring/oo7)</translation>
     </message>
     <message>
         <source>The selected password manager is not installed. Install it or choose the other provider, then sign out and back in.</source>
@@ -4448,16 +4456,16 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
         <translation>No se pudo verificar ni iniciar el gestor de contraseñas seleccionado. Consulte el registro de la sesión. Para cambiar la selección es necesario iniciar sesión de nuevo.</translation>
     </message>
     <message>
+        <source>Vela uses the only password manager installed. No passwords are transferred.</source>
+        <translation>Vela usa el único gestor de contraseñas instalado. No se transfiere ninguna contraseña.</translation>
+    </message>
+    <message>
         <source>Use this existing password store for apps. No passwords are transferred. Changes take effect after signing out and back in.</source>
         <translation>Usa este almacén de contraseñas existente para las aplicaciones. No se transfiere ninguna contraseña. Los cambios surten efecto después de cerrar sesión y volver a iniciarla.</translation>
     </message>
     <message>
         <source>KWallet (KDE)</source>
         <translation>KWallet (KDE)</translation>
-    </message>
-    <message>
-        <source>GNOME Keyring</source>
-        <translation>GNOME Keyring</translation>
     </message>
     <message>
         <source>Select password manager</source>
@@ -4777,23 +4785,23 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
     </message>
     <message>
         <source>The theme&apos;s</source>
-        <translation>El tema está</translation>
+        <translation>Del tema</translation>
     </message>
     <message>
         <source>The theme&apos;s in dark mode, the wallpaper&apos;s in light mode</source>
-        <translation>El tema está en modo oscuro, el fondo de pantalla está en modo claro</translation>
+        <translation>Del tema en modo oscuro, del fondo de pantalla en modo claro</translation>
     </message>
     <message>
         <source>The theme&apos;s in dark mode, yours in light mode</source>
-        <translation>El tema está en modo oscuro, el tuyo en modo claro</translation>
+        <translation>Del tema en modo oscuro, el tuyo en modo claro</translation>
     </message>
     <message>
         <source>The theme&apos;s in light mode, the wallpaper&apos;s in dark mode</source>
-        <translation>El tema está en modo claro, el fondo de pantalla está en modo oscuro</translation>
+        <translation>Del tema en modo claro, del fondo de pantalla en modo oscuro</translation>
     </message>
     <message>
         <source>The theme&apos;s in light mode, yours in dark mode</source>
-        <translation>El tema está en modo claro, el tuyo en modo oscuro</translation>
+        <translation>Del tema en modo claro, el tuyo en modo oscuro</translation>
     </message>
     <message>
         <source>From the wallpaper</source>
@@ -4935,7 +4943,7 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
     </message>
     <message>
         <source>Vela language</source>
-        <translation>Idioma de vela</translation>
+        <translation>Idioma de Vela</translation>
     </message>
     <message>
         <source>The language of Vela&apos;s menus, windows and settings</source>

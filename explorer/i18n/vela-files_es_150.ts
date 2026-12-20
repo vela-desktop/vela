@@ -40,16 +40,12 @@
         <translation>Sin carpetas</translation>
     </message>
     <message>
-        <source>Can&apos;t find &quot;</source>
-        <translation>No se encuentra &quot;</translation>
+        <source>Can&apos;t find &quot;%1&quot;. Check the spelling and try again.</source>
+        <translation>No se encuentra &quot;%1&quot;. Comprueba que esté bien escrito e inténtalo de nuevo.</translation>
     </message>
     <message>
-        <source>&quot;. Check the spelling and try again.</source>
-        <translation>&quot;. Revisa la ortografía e inténtalo de nuevo.</translation>
-    </message>
-    <message>
-        <source>Search </source>
-        <translation>Buscar en </translation>
+        <source>Search %1</source>
+        <translation>Buscar en %1</translation>
     </message>
 </context>
 <context>
@@ -210,6 +206,14 @@
         <translation>Se está expulsando esta unidad. Espere a que termine la expulsión antes de transferir archivos.</translation>
     </message>
     <message>
+        <source>Volume of %1</source>
+        <translation>Volumen de %1</translation>
+    </message>
+    <message>
+        <source>Couldn&apos;t open the drive: %1</source>
+        <translation>No se pudo abrir la unidad: %1</translation>
+    </message>
+    <message>
         <source>Drive ejection is already in progress.</source>
         <translation>La expulsión de la unidad ya está en curso.</translation>
     </message>
@@ -223,11 +227,11 @@
     </message>
     <message>
         <source> - Copy.</source>
-        <translation> - Copiar.</translation>
+        <translation> - Copia.</translation>
     </message>
     <message>
         <source> - Copy</source>
-        <translation> - Copiar</translation>
+        <translation> - Copia</translation>
     </message>
     <message>
         <source>1 item</source>
@@ -247,7 +251,7 @@
     </message>
     <message>
         <source>Done: %1 to %2</source>
-        <translation>Hecho %1 a %2</translation>
+        <translation>Completado: %1 a %2</translation>
     </message>
     <message>
         <source>Move</source>
@@ -302,8 +306,20 @@
         <translation>La carpeta de destino está dentro de la carpeta de origen.</translation>
     </message>
     <message>
+        <source>Couldn&apos;t copy special file %1</source>
+        <translation>No se pudo copiar el archivo especial %1</translation>
+    </message>
+    <message>
         <source>Canceled</source>
         <translation>Cancelado</translation>
+    </message>
+    <message>
+        <source>Replaced %1, but couldn&apos;t locate the old item</source>
+        <translation>Se ha reemplazado %1, pero no se ha podido localizar el elemento anterior</translation>
+    </message>
+    <message>
+        <source>Restored %1, but couldn&apos;t remove its Recycle Bin record.</source>
+        <translation>Se ha restaurado %1, pero no se ha podido eliminar su registro de la Papelera de reciclaje.</translation>
     </message>
     <message>
         <source>“%1” is a program, but it can&apos;t be run. In Properties, turn on “Allow executing as a program”.</source>
@@ -350,6 +366,14 @@
         <translation>Cambiar nombre</translation>
     </message>
     <message>
+        <source>Moving %1 to Recycle Bin</source>
+        <translation>Moviendo %1 a la Papelera de reciclaje</translation>
+    </message>
+    <message>
+        <source>Moved %1 to Recycle Bin</source>
+        <translation>Vela ha movido %1 a la Papelera de reciclaje</translation>
+    </message>
+    <message>
         <source>Delete</source>
         <translation>Eliminar</translation>
     </message>
@@ -358,20 +382,80 @@
         <translation>No se pudo mover &quot;%1&quot; a la Papelera de reciclaje.</translation>
     </message>
     <message>
+        <source>Couldn&apos;t move %1 items to the Recycle Bin.</source>
+        <translation>No se pudieron mover %1 elementos a la Papelera de reciclaje.</translation>
+    </message>
+    <message>
+        <source>Deleting %1</source>
+        <translation>Eliminando %1</translation>
+    </message>
+    <message>
+        <source>Deleted %1</source>
+        <translation>Vela ha eliminado %1</translation>
+    </message>
+    <message>
         <source>Couldn&apos;t delete &quot;%1&quot;.</source>
         <translation>No se pudo eliminar &quot;%1&quot;.</translation>
+    </message>
+    <message>
+        <source>Couldn&apos;t delete %1 items.</source>
+        <translation>No se pudieron eliminar %1 elementos.</translation>
     </message>
     <message>
         <source>Couldn&apos;t empty the Recycle Bin (%1 items could not be deleted).</source>
         <translation>No se pudo vaciar la Papelera de reciclaje (no se pudieron eliminar %1 elementos).</translation>
     </message>
     <message>
+        <source>Couldn&apos;t restore &quot;%1&quot;.</source>
+        <translation>No se pudo restaurar &quot;%1&quot;.</translation>
+    </message>
+    <message>
+        <source>Couldn&apos;t restore %1 items.</source>
+        <translation>No se pudieron restaurar %1 elementos.</translation>
+    </message>
+    <message>
+        <source>Couldn&apos;t create archive &quot;%1&quot;.</source>
+        <translation>No se pudo crear el archivo comprimido &quot;%1&quot;.</translation>
+    </message>
+    <message>
+        <source>Compressing to %1</source>
+        <translation>Comprimiendo en %1</translation>
+    </message>
+    <message>
+        <source>Compressed to %1</source>
+        <translation>Se ha comprimido en %1</translation>
+    </message>
+    <message>
         <source>Compress</source>
         <translation>Comprimir</translation>
     </message>
     <message>
+        <source>Extracting %1</source>
+        <translation>Extrayendo %1</translation>
+    </message>
+    <message>
+        <source>Extracted %1</source>
+        <translation>Se ha extraído %1</translation>
+    </message>
+    <message>
         <source>Extract</source>
         <translation>Extraer</translation>
+    </message>
+    <message>
+        <source>Couldn&apos;t extract &quot;%1&quot;.</source>
+        <translation>No se pudo extraer &quot;%1&quot;.</translation>
+    </message>
+    <message>
+        <source>Couldn&apos;t start archive tool (bsdtar).</source>
+        <translation>No se pudo iniciar la herramienta de compresión (bsdtar).</translation>
+    </message>
+    <message>
+        <source>Couldn&apos;t undo all changes.</source>
+        <translation>No se pudieron deshacer todos los cambios.</translation>
+    </message>
+    <message>
+        <source>Couldn&apos;t reach the Vela desktop shell.</source>
+        <translation>No se pudo establecer conexión con la interfaz de escritorio de Vela.</translation>
     </message>
     <message>
         <source>Couldn&apos;t create a shortcut to &quot;%1&quot;.</source>
@@ -398,24 +482,16 @@
         <translation>Papelera de reciclaje</translation>
     </message>
     <message>
-        <source>Volume of </source>
-        <translation>Volumen de </translation>
-    </message>
-    <message>
-        <source>Couldn&apos;t open the drive: </source>
-        <translation>No se pudo abrir la unidad: </translation>
-    </message>
-    <message>
         <source>Couldn&apos;t find the drive.</source>
         <translation>No se pudo encontrar la unidad.</translation>
     </message>
     <message>
-        <source>The drive is in use: close any open files and try again.</source>
-        <translation>La unidad está en uso: cierre los archivos abiertos e inténtelo de nuevo.</translation>
+        <source>Couldn&apos;t eject the drive: %1</source>
+        <translation>No se pudo expulsar la unidad: %1</translation>
     </message>
     <message>
-        <source>Couldn&apos;t eject the drive: </source>
-        <translation>No se pudo expulsar la unidad: </translation>
+        <source>The drive is in use: close any open files and try again.</source>
+        <translation>La unidad está en uso: cierre los archivos abiertos e inténtelo de nuevo.</translation>
     </message>
     <message>
         <source>File transfer did not start</source>
@@ -539,6 +615,14 @@
         <translation>Cerrar &amp;otras pestañas</translation>
     </message>
     <message>
+        <source>Close tab (Ctrl+W)</source>
+        <translation>Cerrar pestaña (Ctrl+W)</translation>
+    </message>
+    <message>
+        <source>New tab (Ctrl+T)</source>
+        <translation>Nueva pestaña (Ctrl+T)</translation>
+    </message>
+    <message>
         <source>Cancel</source>
         <translation>Cancelar</translation>
     </message>
@@ -547,20 +631,12 @@
         <translation>Reemplazar u omitir archivos</translation>
     </message>
     <message>
-        <source>The destination already has a file named &quot;</source>
-        <translation>El destino ya tiene un archivo llamado &quot;</translation>
+        <source>The destination already has a file named &quot;%1&quot;.</source>
+        <translation>Ya hay un archivo llamado &quot;%1&quot; en el destino.</translation>
     </message>
     <message>
-        <source>The destination already has </source>
-        <translation>El destino ya tiene </translation>
-    </message>
-    <message>
-        <source> files with the same name (&quot;</source>
-        <translation> archivos con el mismo nombre (&quot;</translation>
-    </message>
-    <message>
-        <source>&quot; and others).</source>
-        <translation>&quot; y otros).</translation>
+        <source>The destination already has %1 files with the same name (&quot;%2&quot; and others).</source>
+        <translation>En el destino ya hay %1 archivos con el mismo nombre (&quot;%2&quot; y otros).</translation>
     </message>
     <message>
         <source>Replace</source>
@@ -660,20 +736,12 @@
 <context>
     <name>PreviewPane</name>
     <message>
-        <source> items selected</source>
-        <translation> elementos seleccionados</translation>
-    </message>
-    <message>
         <source>Select a file to preview.</source>
         <translation>Selecciona un archivo para obtener una vista previa.</translation>
     </message>
     <message>
         <source>No preview available.</source>
         <translation>Vista previa no disponible.</translation>
-    </message>
-    <message>
-        <source>Total size: </source>
-        <translation>Tamaño total: </translation>
     </message>
     <message>
         <source>Properties</source>
@@ -687,9 +755,20 @@
         <source>Dimensions</source>
         <translation>Dimensiones</translation>
     </message>
+    <message numerus="yes">
+        <source>%n item(s) selected</source>
+        <translation>
+            <numerusform>%n elemento seleccionado</numerusform>
+            <numerusform>%n elementos seleccionados</numerusform>
+        </translation>
+    </message>
     <message>
-        <source> x </source>
-        <translation> x </translation>
+        <source>Total size: %1</source>
+        <translation>Tamaño total: %1</translation>
+    </message>
+    <message>
+        <source>%1 × %2</source>
+        <translation>%1 × %2</translation>
     </message>
     <message>
         <source>Items</source>
@@ -735,15 +814,25 @@
         <translation>Preparando transferencia…</translation>
     </message>
     <message>
-        <source>% complete</source>
-        <translation>% completado</translation>
+        <source>%1% complete</source>
+        <translation>%1 % completado</translation>
     </message>
 </context>
 <context>
     <name>QuickPeek</name>
-    <message>
-        <source> items, </source>
-        <translation> elementos, </translation>
+    <message numerus="yes">
+        <source>%n item(s), %1</source>
+        <translation>
+            <numerusform>%n elemento, %1</numerusform>
+            <numerusform>%n elementos, %1</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n item(s)</source>
+        <translation>
+            <numerusform>%n elemento</numerusform>
+            <numerusform>%n elementos</numerusform>
+        </translation>
     </message>
     <message>
         <source>Previous page (Page Up)</source>
@@ -754,8 +843,8 @@
         <translation>Página siguiente (Av Pág)</translation>
     </message>
     <message>
-        <source> x </source>
-        <translation> x </translation>
+        <source>%1 × %2</source>
+        <translation>%1 × %2</translation>
     </message>
     <message>
         <source>first 64 KB</source>
@@ -803,25 +892,31 @@
 </context>
 <context>
     <name>StatusBar</name>
-    <message>
-        <source>item</source>
-        <translation>elemento</translation>
+    <message numerus="yes">
+        <source>%n item(s)</source>
+        <translation>
+            <numerusform>%n elemento</numerusform>
+            <numerusform>%n elementos</numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n item(s) selected</source>
+        <translation>
+            <numerusform>%n elemento seleccionado</numerusform>
+            <numerusform>%n elementos seleccionados</numerusform>
+        </translation>
     </message>
     <message>
-        <source>items</source>
-        <translation>elementos</translation>
+        <source>Loading...</source>
+        <translation>Cargando...</translation>
     </message>
     <message>
-        <source>item selected</source>
-        <translation>elemento seleccionado</translation>
+        <source>Details</source>
+        <translation>Detalles</translation>
     </message>
     <message>
-        <source>items selected</source>
-        <translation>elementos seleccionados</translation>
-    </message>
-    <message>
-        <source>      Loading...</source>
-        <translation>      Cargando...</translation>
+        <source>Large icons</source>
+        <translation>Iconos grandes</translation>
     </message>
 </context>
 <context>
@@ -853,16 +948,15 @@
         <translation>Este ordenador</translation>
     </message>
     <message>
-        <source>these </source>
-        <translation>estos </translation>
+        <source>Permanently delete &quot;%1&quot;?</source>
+        <translation>¿Eliminar &quot;%1&quot; permanentemente?</translation>
     </message>
-    <message>
-        <source> items</source>
-        <translation> elementos</translation>
-    </message>
-    <message>
-        <source>Permanently delete </source>
-        <translation>Eliminar permanentemente </translation>
+    <message numerus="yes">
+        <source>Permanently delete these %n item(s)?</source>
+        <translation>
+            <numerusform>¿Eliminar permanentemente %n elemento?</numerusform>
+            <numerusform>¿Eliminar permanentemente estos %n elementos?</numerusform>
+        </translation>
     </message>
     <message>
         <source>This can&apos;t be undone.</source>
@@ -926,7 +1020,7 @@
     </message>
     <message>
         <source>&amp;Large icons</source>
-        <translation>&amp;Iconos grandes</translation>
+        <translation>Iconos &amp;grandes</translation>
     </message>
     <message>
         <source>Ctrl+Shift+2</source>
@@ -934,7 +1028,7 @@
     </message>
     <message>
         <source>&amp;Medium icons</source>
-        <translation>&amp;Iconos medianos</translation>
+        <translation>Iconos &amp;medianos</translation>
     </message>
     <message>
         <source>Ctrl+Shift+3</source>
@@ -942,7 +1036,7 @@
     </message>
     <message>
         <source>&amp;Small icons</source>
-        <translation>&amp;Iconos pequeños</translation>
+        <translation>Iconos &amp;pequeños</translation>
     </message>
     <message>
         <source>Ctrl+Shift+4</source>
@@ -966,7 +1060,7 @@
     </message>
     <message>
         <source>&amp;Details pane</source>
-        <translation>&amp;Panel de detalles</translation>
+        <translation>Panel de &amp;detalles</translation>
     </message>
     <message>
         <source>Alt+Shift+P</source>
@@ -1136,13 +1230,16 @@
         <source>&amp;New</source>
         <translation>&amp;Nuevo</translation>
     </message>
+    <message numerus="yes">
+        <source>%n drive(s)</source>
+        <translation>
+            <numerusform>%n unidad</numerusform>
+            <numerusform>%n unidades</numerusform>
+        </translation>
+    </message>
     <message>
         <source>Paste &amp;shortcut</source>
         <translation>Pegar &amp;acceso directo</translation>
-    </message>
-    <message>
-        <source> drives</source>
-        <translation> unidades</translation>
     </message>
 </context>
 <context>
@@ -1160,12 +1257,12 @@
         <translation>Abriendo...</translation>
     </message>
     <message>
-        <source>, not opened yet</source>
-        <translation>, aún sin abrir</translation>
+        <source>%1, not opened yet</source>
+        <translation>%1, aún sin abrir</translation>
     </message>
     <message>
-        <source> free of </source>
-        <translation> libre de </translation>
+        <source>%1 free of %2</source>
+        <translation>%1 libres de %2</translation>
     </message>
     <message>
         <source>&amp;Open</source>

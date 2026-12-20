@@ -110,11 +110,11 @@
     </message>
     <message>
         <source>%1 battery is critical</source>
-        <translation>La batería está al %1, nivel crítico</translation>
+        <translation>Nivel de batería crítico en %1</translation>
     </message>
     <message>
         <source>%1 battery is low</source>
-        <translation>La batería está al %1, nivel bajo</translation>
+        <translation>Batería baja en %1</translation>
     </message>
     <message>
         <source>%1% remaining. Recharge the device now.</source>
@@ -289,6 +289,7 @@
     <name>Calculator</name>
     <message>
         <source>in|to</source>
+        <extracomment>The words that may join two units in Start&apos;s search (&quot;5 km in mi&quot;), separated by |. English&apos;s &quot;in&quot; and &quot;to&quot; always work too.</extracomment>
         <translation>en|a</translation>
     </message>
 </context>
@@ -619,7 +620,7 @@
     </message>
     <message>
         <source>Cu&amp;t</source>
-        <translation>Recor&amp;tar</translation>
+        <translation>Cor&amp;tar</translation>
     </message>
     <message>
         <source>&amp;Copy</source>
@@ -1011,11 +1012,11 @@
     </message>
     <message>
         <source>Connected, secured</source>
-        <translation>Conectado, protegida</translation>
+        <translation>Conectada, protegida</translation>
     </message>
     <message>
         <source>Connected</source>
-        <translation>Conectado</translation>
+        <translation>Conectada</translation>
     </message>
     <message>
         <source>Secured</source>
@@ -1255,7 +1256,7 @@
     </message>
     <message>
         <source>Typing</source>
-        <translation>Escribiendo</translation>
+        <translation>Escritura</translation>
     </message>
     <message>
         <source>Custom shortcuts</source>
@@ -1303,7 +1304,7 @@
     </message>
     <message>
         <source>scale size text dpi zoom</source>
-        <translation>escala tamaño texto dpi zúm</translation>
+        <translation>escala tamaño texto dpi zoom</translation>
     </message>
     <message>
         <source>Refresh rate</source>
@@ -1403,7 +1404,7 @@
     </message>
     <message>
         <source>Power mode</source>
-        <translation>Modo ahorro de energía</translation>
+        <translation>Modo de energía</translation>
     </message>
     <message>
         <source>profile performance balanced</source>
@@ -1627,7 +1628,7 @@
     </message>
     <message>
         <source>language english italian italiano inglese translation</source>
-        <translation>idioma inglés esañol española inglesa traducción</translation>
+        <translation>idioma inglés italiano español castellano traducción</translation>
     </message>
     <message>
         <source>keyboard keys typing</source>
@@ -1759,7 +1760,7 @@
     </message>
     <message>
         <source>zoom magnify magnifier</source>
-        <translation>zúm aumpliar lupa</translation>
+        <translation>zoom ampliar lupa</translation>
     </message>
     <message>
         <source>Color filters</source>
@@ -1795,7 +1796,7 @@
     </message>
     <message>
         <source>Shortcuts beside Power</source>
-        <translation>Accesos directos junto a Encendido</translation>
+        <translation>Accesos directos junto a «Opciones de energía»</translation>
     </message>
     <message>
         <source>start menu shortcuts folders documents downloads files settings power</source>
@@ -1861,11 +1862,11 @@
     </message>
     <message>
         <source>Saved to Pictures &gt; Screenshot. Click to open it.</source>
-        <translation>Guardado en Imágenes &gt; Capturas de pantalla. Haz clic para abrirlo.</translation>
+        <translation>Se ha guardado en Imágenes &gt; Screenshot. Haz clic para abrir la captura.</translation>
     </message>
     <message>
         <source>Couldn&apos;t save it to Pictures &gt; Screenshot.</source>
-        <translation>No se pudo guardar en Imágenes &gt; Capturas de pantalla.</translation>
+        <translation>No se pudo guardar en Imágenes &gt; Screenshot.</translation>
     </message>
     <message>
         <source>Open</source>
@@ -2002,7 +2003,7 @@
     </message>
     <message>
         <source>Power</source>
-        <translation>Encender</translation>
+        <translation>Opciones de energía</translation>
     </message>
     <message>
         <source>Sleep</source>
@@ -2326,7 +2327,7 @@
     </message>
     <message>
         <source>Mobility &amp;Center</source>
-        <translation>&amp;Centro de Mobilidad</translation>
+        <translation>&amp;Centro de movilidad</translation>
     </message>
     <message>
         <source>P&amp;ower options</source>
@@ -2414,7 +2415,7 @@
     </message>
     <message>
         <source>File transfers</source>
-        <translation>Tranferencia de archivos</translation>
+        <translation>Transferencias de archivos</translation>
     </message>
     <message>
         <source>Transfer removed</source>
@@ -2682,7 +2683,7 @@
     </message>
     <message>
         <source>Add to &amp;Favorites</source>
-        <translation>Añadire a &amp;Favoritos</translation>
+        <translation>Añadir a &amp;Favoritos</translation>
     </message>
     <message>
         <source>Enter</source>
