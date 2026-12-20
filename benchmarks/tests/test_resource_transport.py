@@ -71,6 +71,29 @@ class ResourceTransport(unittest.TestCase):
         with self.assertRaisesRegex(BenchError,'registered identity'):
             resources.metrics([row,later],1001)
 
+    def test_idle_control_is_included_in_uid_totals_and_separate_from_session(self):
+        prefix = '0::/user.slice/user-1001.slice/user@1001.service/app.slice/'
+        for pid, unit in ((44, 'vela-benchmark-idle.scope'), (45, 'vela-benchmark-idle.service')):
+            self.process(pid, prefix + unit)
+        identity = self.identity()
+        row = self.snapshot(identity)
+        later = copy.deepcopy(row)
+        for key in ('begin_monotonic_ns', 'end_monotonic_ns', 'cpu_begin_monotonic_ns', 'cpu_end_monotonic_ns'):
+            later[key] += 2_000_000_000
+        later['cpu_usage_usec'] += 500000
+        for process in later['processes']:
+            if process['classification'] == 'benchmark-guard':
+                process['cpu_ticks'] += 1
+        data = resources.metrics([row, later], 1001, identity)
+        self.assertEqual(data['pss_mib_median'], 3)
+        self.assertEqual(data['session_pss_mib_median'], 1)
+        self.assertEqual(data['idle_control_pss_mib_median'], 2)
+        self.assertAlmostEqual(data['idle_control_cpu_seconds'], 2 / os.sysconf('SC_CLK_TCK'))
+        self.assertEqual(data['cpu_seconds'], .5)
+        later['processes'][-1]['start_ticks'] += 1
+        with self.assertRaisesRegex(BenchError, 'Idle control process'):
+            resources.metrics([row, later], 1001, identity)
+
     def test_another_systemd_run_in_the_controller_cgroup_is_still_refused(self):
         identity=self.identity()
         self.process(44,self.controller)

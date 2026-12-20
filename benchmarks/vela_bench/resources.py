@@ -133,6 +133,8 @@ def classification(membership, private_slice):
     if private_slice is not None:
         workload = re.search(r'/vela-selftest-[0-9a-f]{32}-measurement\.service(?:/|$)', membership)
     else:
+        if membership.endswith(('/vela-benchmark-idle.scope', '/vela-benchmark-idle.service')):
+            return 'benchmark-guard'
         workload = any(unit in membership for unit in ('vela-benchmark-measurement.service', 'vela-benchmark-scene.service'))
     return 'benchmark-workload' if workload else 'session'
 
@@ -342,7 +344,7 @@ def metrics(rows, uid, transport=None, *, private_slice=None):
                     or not process['pid'] or not isinstance(process.get('cgroup'),str)
                     or not process['cgroup'].startswith(group + '/')
                     or (private_slice is None and '/vela_selftest_' in process['cgroup'])
-                    or process.get('classification') not in ('session','benchmark-workload')):
+                    or process.get('classification') not in ('session','benchmark-workload','benchmark-guard')):
                 raise BenchError('Invalid process resource identity')
             expected = classification(process['cgroup'], private_slice)
             if process['classification'] != expected:
@@ -390,6 +392,18 @@ def metrics(rows, uid, transport=None, *, private_slice=None):
             'maximum_inventory_span_ms':max(row['end_monotonic_ns']-row['begin_monotonic_ns'] for row in rows)/1e6,
             'shared_system_services':'not-attributed','gpu':'unsupported','energy':'unsupported',
             'capture_enabled':False,'estimated_collector_cost_subtracted':False}
+    guards = [[p for p in row['processes'] if p['classification'] == 'benchmark-guard'] for row in rows]
+    if any(guards):
+        identities = [{(p['pid'], p['start_ticks'], p['cgroup']) for p in group} for group in guards]
+        if (private_slice is not None or len(identities[0]) != 2 or any(ids != identities[0] for ids in identities)
+                or {path.rsplit('/', 1)[-1] for _, _, path in identities[0]}
+                != {'vela-benchmark-idle.scope', 'vela-benchmark-idle.service'}):
+            raise BenchError('Idle control process lifetime changed during resource sampling')
+        ticks = [sum(p['cpu_ticks'] for p in group) for group in guards]
+        result.update(idle_control_pss_mib_median=statistics.median(
+            sum(p['pss_kib'] for p in group) / 1024 for group in guards),
+            idle_control_cpu_seconds=(ticks[-1] - ticks[0]) / rows[0]['clock_ticks_per_second'],
+            pss_scope='reserved UID including idle control and workload, registered workload transport separate')
     if private_slice is not None:
         result.update(scope='private-user-slice-including-controller', private_slice=private_slice,
                       collector_cpu_scope='controller process included in private slice CPU',

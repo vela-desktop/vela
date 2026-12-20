@@ -61,6 +61,13 @@ by PID, start time, parent, command and cgroup. It reports controller cost
 and observed transport CPU ticks separately. Exit CPU may be missing from
 the tick observations. The suite subtracts no estimated collector cost.
 
+The installed five-family plan also keeps the temporary desktop idle
+inhibitor and its transport in the reserved UID. Their two process lifetimes
+must appear in every sample under the `benchmark-guard` classification.
+The report includes them in UID totals and reports their combined CPU time
+and median PSS separately. They do not enter the session-only PSS. Private
+lab sessions have no such inhibitor.
+
 Before settling, the controller records populated service units under
 `system.slice`, including nested slices. Instance identifiers are collapsed
 to template names with counts. This point-in-time inventory provides context
