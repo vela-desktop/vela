@@ -234,6 +234,49 @@ private slots:
         QCOMPARE(listed.count(QStringLiteral("en")), 1);
     }
 
+    void legacyLanguageFallbacks()
+    {
+        // Qt 6.7 and 6.8 return these lists without generic truncations.
+        const auto choose = [](const QStringList& tags, const QStringList& codes) {
+            return vela::language::languageForTags(vela::language::withLanguageFallbacks(tags), codes);
+        };
+        const QStringList codes { "de", "fr", "it", "es", "pt", "zh", "zh_Hant" };
+        QCOMPARE(choose({ "de-Latn-AT", "de-AT" }, codes), "de");
+        QCOMPARE(choose({ "fr-Latn-CA", "fr-CA" }, codes), "fr");
+        QCOMPARE(choose({ "es-Latn-MX", "es-MX" }, codes), "es");
+        QCOMPARE(choose({ "zh-Hant-HK", "zh-HK" }, codes), "zh_Hant");
+        QCOMPARE(choose({ "de-AT", "it-IT", "it" }, codes), "it");
+        QCOMPARE(choose({ "pt-Latn-PT", "pt-PT" }, codes), "en");
+        QCOMPARE(choose({ "pt-Latn-BR", "pt-BR" }, codes), "pt");
+    }
+
+    void languageChoice()
+    {
+        Preferences prefs;
+        QQmlEngine engine;
+        vela::controls::install(engine, Appearance::Mode::Apps);
+        engine.rootContext()->setContextProperty(QStringLiteral("Prefs"), &prefs);
+        // The Settings module flattens pages/ next to Choice.qml.
+        QFile page(QStringLiteral(SETTINGS_QML_DIR "/pages/TimeLanguagePage.qml"));
+        QVERIFY(page.open(QIODevice::ReadOnly));
+        QQmlComponent component(&engine);
+        component.setData(
+            page.readAll(), QUrl::fromLocalFile(QStringLiteral(SETTINGS_QML_DIR "/TimeLanguagePage.qml")));
+        QScopedPointer<QObject> object(component.create());
+        QVERIFY2(object, qPrintable(component.errorString()));
+        auto* choice = object->findChild<QQuickItem*>(QStringLiteral("languageChoice"));
+        QVERIFY(choice);
+        const QStringList& codes = vela::language::available();
+        QCOMPARE(choice->property("count").toInt(), codes.size() + 1);
+        for (int i = int(codes.size()); i >= 0; --i) {
+            QVERIFY(QMetaObject::invokeMethod(choice, "chosen", Q_ARG(int, i)));
+            engine.retranslate();
+            QCOMPARE(choice->property("currentIndex").toInt(), i);
+            QVERIFY(!choice->property("displayText").toString().isEmpty());
+            QCOMPARE(vela::language::configured(), codes.value(i - 1));
+        }
+    }
+
     void taskbarSettings()
     {
         write("[appearance]\nappTheme=dark\n"

@@ -33,17 +33,25 @@ function(vela_add_translations target directory)
         get_property(enabled GLOBAL PROPERTY VELA_TRANSLATION_CODES)
         if(NOT code IN_LIST enabled)
             vela_read_translations("${path}" filtered)
-            if(filtered MATCHES "<translation>[ \t\r\n]*([^ \t\r\n<]|<[a-z])")
+            # Empty plural or length-variant tags alone aren't translated text.
+            string(REGEX REPLACE "</?(lengthvariant|numerusform)( variants=\"yes\")?>" "" filtered "${filtered}")
+            if(filtered MATCHES "<translation( variants=\"yes\")?>[ \t\r\n]*([^ \t\r\n<]|<[a-z])")
                 set_property(GLOBAL APPEND PROPERTY VELA_TRANSLATION_CODES "${code}")
             endif()
         endif()
     endforeach()
 
+    # Without any inputs Qt synthesizes a project-wide source-language TS
+    # in the source directory. Files still needs its explicit plurals file.
+    if(NOT translations AND NOT "PLURALS_TS_FILE" IN_LIST ARGN)
+        return()
+    endif()
     qt_add_translations(TARGETS ${target} ${ARGN}
         TS_FILES ${translations}
         RESOURCE_PREFIX /i18n
         LUPDATE_TARGET ${target}_lupdate
         LRELEASE_TARGET ${target}_lrelease
+        LRELEASE_OPTIONS -nounfinished
         LUPDATE_OPTIONS -source-language en -no-obsolete -locations none)
 endfunction()
 

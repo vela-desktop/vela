@@ -161,7 +161,7 @@ cmake --build build
 On main (0.3.0), link the shell model libraries from applications and their
 tests. Listing the same source and QObject header in each executable repeats
 both compilation and moc work. Include the library in each relevant
-`qt_add_translations(SOURCE_TARGETS ...)` list too. Keep separate builds for
+`vela_add_translations(... SOURCE_TARGETS ...)` list too. Keep separate builds for
 different instrumentation, such as the libFuzzer targets.
 
 For a model with a single QObject header, use `vela_add_model` and include
@@ -702,12 +702,18 @@ CMake discovers each app's files at configure time and checks for additions
 and removals on incremental builds. All catalogs receive source updates,
 including empty ones. Settings offers a language once at least one enabled
 app has a finished, nonempty translation. Editing the first or last such
-entry updates the list on the next build. Apps without a usable catalog
-fall back to English, including the English plural forms in Files.
+entry updates the list on the next build. The build excludes unfinished
+drafts from the embedded translations. Missing messages fall back to
+English. Files keeps its English plural forms available underneath the
+selected catalog, including when only part of that catalog is translated.
 
 The system option follows Qt's preferred UI languages. For Spanish in
 Spain, Vela tries `es_ES`, then Weblate's European Spanish (`es_150`),
 then generic `es`. Other Spanish regions do not use this European fallback.
+On Qt 6.7 and 6.8, Vela adds missing script and language fallbacks after
+the explicit preferences. Qt 6.9 and newer supply them directly.
+Keyboard layout names also try regional and generic gettext catalogs
+when the script matches. Brazilian Portuguese uses `pt_BR` only.
 
 After changing strings, update the catalogs and review the new entries:
 
@@ -718,7 +724,7 @@ linguist settings/i18n/vela-settings_it.ts
 
 [Refresh Qt translation catalogs](../.github/workflows/update-translations.yml)
 also runs on relevant pushes to `main` and on manual dispatch from `main`.
-It opens or updates a PR from `automation/qt-catalogs` when the catalog
+It opens a draft PR or updates the existing PR from `automation/qt-catalogs` when the catalog
 files change. Reserve that branch for generated changes. The workflow
 uses `GITHUB_TOKEN` and needs **Allow GitHub Actions to create and approve
 pull requests** in the repository's Actions settings. Review removals

@@ -25,6 +25,7 @@
 #include <QTranslator>
 
 #include <functional>
+#include <utility>
 
 namespace vela::language {
 
@@ -60,10 +61,25 @@ inline QString configured()
     return available().contains(value) ? value : QString();
 }
 
-inline QString systemLanguage(const QLocale& locale, const QStringList& codes)
+// Qt 6.7 and 6.8 list equivalent tags but can omit their less specific
+// fallbacks. Try every explicit preference before shortening any tag.
+inline QStringList withLanguageFallbacks(const QStringList& tags)
 {
-    // Qt supplies script and territory fallbacks in preference order.
-    const QStringList tags = locale.uiLanguages();
+    QStringList result = tags;
+    for (const QString& tag : tags) {
+        QString fallback = tag;
+        while (fallback.contains(u'-')) {
+            fallback.truncate(fallback.lastIndexOf(u'-'));
+            if (!result.contains(fallback, Qt::CaseInsensitive)) {
+                result.append(fallback);
+            }
+        }
+    }
+    return result;
+}
+
+inline QString languageForTags(const QStringList& tags, const QStringList& codes)
+{
     for (const QString& tag : tags) {
         for (const QString& code : codes) {
             // Vela's historical pt catalog is Brazilian Portuguese only.
@@ -84,6 +100,15 @@ inline QString systemLanguage(const QLocale& locale, const QStringList& codes)
         }
     }
     return QStringLiteral("en");
+}
+
+inline QString systemLanguage(const QLocale& locale, const QStringList& codes)
+{
+#if QT_VERSION < QT_VERSION_CHECK(6, 9, 0)
+    return languageForTags(withLanguageFallbacks(locale.uiLanguages()), codes);
+#else
+    return languageForTags(locale.uiLanguages(), codes);
+#endif
 }
 
 inline QString effective()
@@ -108,44 +133,42 @@ inline QLocale localeFor(const QString& code)
 // it in line with vela.conf. Call once, after creating the app.
 inline void install(const QString& name, std::function<void()> changed = {})
 {
-    struct State {
-        QString name;
-        std::function<void()> changed;
-        QTranslator* translator = nullptr;
+    struct Watcher : QFileSystemWatcher {
+        using QFileSystemWatcher::QFileSystemWatcher;
+        QTranslator english;
+        QTranslator selected;
         QString current;
     };
-    auto* state = new State { name, std::move(changed), nullptr, {} };
-    auto apply = [state] {
+    auto* watcher = new Watcher(QCoreApplication::instance());
+    const QString prefix = QStringLiteral(":/i18n/%1_").arg(name);
+    // Qt searches in reverse installation order. Keep Files' English
+    // plurals underneath every partial translation, even on live switches.
+    const QString english = prefix + QStringLiteral("en.qm");
+    if (QFile::exists(english) && watcher->english.load(english)) {
+        QCoreApplication::installTranslator(&watcher->english);
+    }
+    auto apply = [watcher, prefix, changed = std::move(changed)] {
         const QString lang = effective();
-        if (lang == state->current) {
+        if (lang == watcher->current) {
             return;
         }
-        const bool first = state->current.isEmpty();
-        state->current = lang;
-        if (state->translator) {
-            QCoreApplication::removeTranslator(state->translator);
-            delete state->translator;
-            state->translator = nullptr;
-        }
+        const bool first = watcher->current.isEmpty();
+        watcher->current = lang;
+        QCoreApplication::removeTranslator(&watcher->selected);
         QLocale::setDefault(localeFor(lang));
-        // Files also ships English plural forms. Use those when this app
-        // does not yet have the selected catalog.
-        const QString prefix = QStringLiteral(":/i18n/%1_").arg(state->name);
         const QString path = prefix + lang + QStringLiteral(".qm");
-        state->translator = new QTranslator(QCoreApplication::instance());
-        const bool translated = QFile::exists(path) && state->translator->load(path) && !state->translator->isEmpty();
-        if (translated || (lang != QLatin1String("en") && state->translator->load(prefix + QStringLiteral("en.qm")))) {
-            QCoreApplication::installTranslator(state->translator);
+        if (lang != QLatin1String("en") && QFile::exists(path) && watcher->selected.load(path)
+            && !watcher->selected.isEmpty()) {
+            QCoreApplication::installTranslator(&watcher->selected);
         }
-        if (!first && state->changed) {
-            state->changed();
+        if (!first && changed) {
+            changed();
         }
     };
     apply();
 
     // vela.conf is replaced with a rename: the directory is watched too, and
     // the file is added again every time it reappears.
-    auto* watcher = new QFileSystemWatcher(QCoreApplication::instance());
     const QString path = configPath();
     const QString directory = QFileInfo(path).absolutePath();
     QDir().mkpath(directory);

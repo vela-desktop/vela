@@ -159,6 +159,43 @@ private slots:
         QCOMPARE(layouts.name(QStringLiteral("de"), QString()), QStringLiteral("German"));
     }
 
+    void regionalLayoutCatalogs()
+    {
+        QTemporaryDir locale;
+        QVERIFY(locale.isValid());
+        // Each translation identifies the directory that supplied it.
+        const auto addCatalog = [&](const QString& code) {
+            const QString dir = locale.path() + u'/' + code + QStringLiteral("/LC_MESSAGES");
+            QVERIFY(QDir().mkpath(dir));
+            QFile file(dir + QStringLiteral("/xkeyboard-config-2.mo"));
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            const QByteArray data = catalog({ { "German", code.toUtf8() } });
+            QCOMPARE(file.write(data), data.size());
+        };
+        addCatalog(QStringLiteral("es"));
+        addCatalog(QStringLiteral("es_MX"));
+        addCatalog(QStringLiteral("pt"));
+        addCatalog(QStringLiteral("zh_TW"));
+        addCatalog(QStringLiteral("sr"));
+
+        KeyboardLayouts layouts({ fixtures }, locale.path());
+        const auto translated = [&](const QString& code) {
+            layouts.setLanguage(code);
+            return layouts.name(QStringLiteral("de"), QString());
+        };
+        QCOMPARE(translated(QStringLiteral("es_150")), QStringLiteral("es"));
+        QCOMPARE(translated(QStringLiteral("es_ES")), QStringLiteral("es"));
+        QCOMPARE(translated(QStringLiteral("es-MX")), QStringLiteral("es_MX"));
+        QCOMPARE(translated(QStringLiteral("zh_Hant")), QStringLiteral("zh_TW"));
+        // Generic Serbian is Cyrillic. Generic Portuguese in gettext is European.
+        QCOMPARE(translated(QStringLiteral("sr_Latn")), QStringLiteral("German"));
+        QCOMPARE(translated(QStringLiteral("pt_PT")), QStringLiteral("pt"));
+        QCOMPARE(translated(QStringLiteral("pt")), QStringLiteral("German"));
+        QCOMPARE(translated(QStringLiteral("pt_BR")), QStringLiteral("German"));
+        addCatalog(QStringLiteral("pt_BR"));
+        QCOMPARE(translated(QStringLiteral("pt")), QStringLiteral("pt_BR"));
+    }
+
     void searchFindsNamesCodesLanguagesAndCountries()
     {
         QTemporaryDir locale;

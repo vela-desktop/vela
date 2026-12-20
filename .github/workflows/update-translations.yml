@@ -67,6 +67,7 @@ jobs:
         with:
           base: main
           branch: automation/qt-catalogs
+          draft: true
           signoff: true
           title: 'i18n: Refresh Qt source strings'
           commit-message: 'i18n: Refresh Qt source strings'
