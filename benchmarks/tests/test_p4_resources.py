@@ -137,24 +137,39 @@ class ResourceScopes(unittest.TestCase):
                 with self.assertRaises(BenchError):
                     resources.audit_system_inventory(dict(value, **change), end)
 
-    def test_private_slice_filters_memory_and_cpu_before_sampling_and_requires_explicit_audit(self):
+
+class PrivateInventory(unittest.TestCase):
+    def setUp(self):
         from test_resource_transport import ResourceTransport
-        fixture = ResourceTransport()
+        fixture = self.fixture = ResourceTransport()
         fixture.setUp()
         self.addCleanup(fixture.doCleanups)
-        group = resources.accounting_cgroup(1001, SLICE)
+        group = self.group = resources.accounting_cgroup(1001, SLICE)
         (fixture.proc / 'self').mkdir()
         (fixture.proc / 'self/cgroup').write_text(group + '/controller.scope')
-        fixture.process(44, group + '/controller.scope')
-        fixture.process(55, group + '/' + UNIT)
-        with (fixture.proc / '44/status').open('a') as status:
-            status.write('NoNewPrivs:\t1\n')
-        (fixture.proc / '44/exe').symlink_to('/usr/bin/controller')
-        (fixture.proc / '55/exe').symlink_to('/usr/bin/vela-pattern')
-        cpu = fixture.cg / group.removeprefix('0::/')
+        cpu = self.root = fixture.cg / group.removeprefix('0::/')
         cpu.mkdir(parents=True)
         (cpu / 'cpu.stat').write_text('usage_usec 700000\n')
-        row = resources.snapshot(1001, proc=fixture.proc, cgroup=fixture.cg, private_slice=SLICE)
+        (cpu / 'cgroup.procs').write_text('')
+        self.add_process('controller.scope', 44, 'controller', 1)
+        self.add_process(UNIT, 55, 'vela-pattern', 0)
+
+    def add_process(self, unit, pid, executable, nnp):
+        directory = self.root / unit
+        directory.mkdir(parents=True)
+        (directory / 'cgroup.procs').write_text(f'{pid}\n')
+        self.fixture.process(pid, self.group + '/' + unit)
+        path = self.fixture.proc / str(pid)
+        (path / 'exe').symlink_to('/usr/bin/' + executable)
+        with (path / 'status').open('a') as status:
+            status.write(f'Pid:\t{pid}\nTgid:\t{pid}\nNoNewPrivs:\t{nnp}\n')
+
+    def snapshot(self):
+        with patch.object(resources.os, 'getpid', return_value=44):
+            return resources.snapshot(1001, proc=self.fixture.proc, cgroup=self.fixture.cg, private_slice=SLICE)
+
+    def test_private_slice_filters_memory_and_cpu_before_sampling_and_requires_explicit_audit(self):
+        row = self.snapshot()
         self.assertEqual(row['cpu_usage_usec'], 700000)
         self.assertIs(row['processes'][0]['no_new_privileges'], True)
         self.assertEqual([(p['pid'], p['classification']) for p in row['processes']],
@@ -170,6 +185,133 @@ class ResourceScopes(unittest.TestCase):
         for wrong in (None, '', '../escaped', SLICE.replace('1', '3')):
             with self.subTest(wrong=wrong), self.assertRaises(BenchError):
                 resources.metrics([row, later], 1001, private_slice=wrong)
-        (fixture.proc / 'self/cgroup').write_text('0::/user.slice/user-1001.slice/unrelated.scope')
+        (self.fixture.proc / 'self/cgroup').write_text('0::/user.slice/user-1001.slice/unrelated.scope')
         with self.assertRaisesRegex(BenchError, 'outside'):
-            resources.snapshot(1001, proc=fixture.proc, cgroup=fixture.cg, private_slice=SLICE)
+            self.snapshot()
+
+    def test_walks_each_level_once_without_scanning_proc_or_charging_repeated_pids_twice(self):
+        self.add_process(UNIT + '/helpers', 6, 'helper', 0)
+        (self.root / UNIT / 'cgroup.procs').write_text('55\n55\n')
+        original = Path.read_text
+
+        def guarded(file, *args, **kwargs):
+            if file.parent in (self.fixture.proc / '22', self.fixture.proc / '33'):
+                self.fail('Opened an unrelated process')
+            return original(file, *args, **kwargs)
+
+        with patch.object(Path, 'iterdir', side_effect=AssertionError('Scanned proc')), patch.object(Path, 'read_text', guarded):
+            row = self.snapshot()
+        self.assertEqual([(p['pid'], p['classification']) for p in row['processes']],
+                         [(44, 'session'), (55, 'benchmark-workload'), (6, 'benchmark-workload')])
+        self.assertEqual(row['controller_transports'], [])
+        self.assertEqual(row['vanished_during_inventory'], [])
+
+    def test_incomplete_or_ambiguous_hierarchy_is_not_a_valid_inventory(self):
+        file = self.root / UNIT / 'cgroup.procs'
+        for value in ('0\n', '-5\n', '55 66\n', '55\n\n', '44\n55\n'):
+            file.write_text(value)
+            with self.subTest(value=value), self.assertRaises(BenchError):
+                self.snapshot()
+        file.write_text('55\n')
+        (self.root / 'controller.scope/cgroup.procs').write_text('')
+        with self.assertRaisesRegex(BenchError, 'omitted the controller'):
+            self.snapshot()
+        (self.root / 'controller.scope/cgroup.procs').write_text('44\n')
+        (self.root / 'cgroup.procs').write_text('77\n')
+        with self.assertRaisesRegex(BenchError, 'Invalid process'):
+            self.snapshot()
+        (self.root / 'cgroup.procs').write_text('')
+        (self.root / 'unknown').mkdir()
+        with self.assertRaisesRegex(BenchError, 'Cannot enumerate .*unknown'):
+            self.snapshot()
+
+    def test_transient_group_disappears_or_is_unreadable(self):
+        transient = self.root / 'transient'
+        transient.mkdir()
+        original = Path.read_text
+
+        def racing(file, *args, **kwargs):
+            if file == transient / 'cgroup.procs':
+                transient.rename(self.fixture.root / 'gone')
+            return original(file, *args, **kwargs)
+
+        with patch.object(Path, 'read_text', racing):
+            self.assertEqual(len(self.snapshot()['processes']), 2)
+
+        def denied(file, *args, **kwargs):
+            if file == self.root / UNIT / 'cgroup.procs':
+                raise PermissionError(13, 'Denied', str(file))
+            return original(file, *args, **kwargs)
+
+        with patch.object(Path, 'read_text', denied), self.assertRaisesRegex(BenchError, 'Cannot enumerate .*Denied'):
+            self.snapshot()
+
+    def test_exits_are_recorded_but_unavailable_live_pss_fails(self):
+        path = self.fixture.proc / '55'
+        procs = self.root / UNIT / 'cgroup.procs'
+        procs.write_text('55\n66\n')
+        with self.assertRaisesRegex(BenchError, 'live or reused private PID 66'):
+            self.snapshot()
+        original = Path.read_text
+
+        def exiting(file, *args, **kwargs):
+            if file == self.fixture.proc / '66/stat':
+                procs.write_text('55\n')
+            return original(file, *args, **kwargs)
+
+        with patch.object(Path, 'read_text', exiting):
+            self.assertEqual(self.snapshot()['vanished_during_inventory'], [66])
+        (path / 'smaps_rollup').rename(path / 'removed')
+        with self.assertRaisesRegex(BenchError, 'live or reused private PID 55'):
+            self.snapshot()
+        stat = path / 'stat'
+        stat.write_text(stat.read_text().replace(') S ', ') Z '))
+        self.assertEqual(self.snapshot()['vanished_during_inventory'], [55])
+
+    def test_denied_procfs_member_is_not_dropped_before_reading_credentials(self):
+        original = Path.read_text
+
+        def denied(file, *args, **kwargs):
+            if file == self.fixture.proc / '55/status':
+                raise PermissionError(13, 'Denied', str(file))
+            return original(file, *args, **kwargs)
+
+        with patch.object(Path, 'read_text', denied), self.assertRaisesRegex(BenchError, 'permission denied .*55/status'):
+            self.snapshot()
+
+    def test_executable_change_while_reading_pss_fails(self):
+        original = Path.read_text
+
+        def executing(file, *args, **kwargs):
+            if file == self.fixture.proc / '55/smaps_rollup':
+                exe = file.parent / 'exe'
+                exe.rename(file.parent / 'before')
+                exe.symlink_to('/usr/bin/other')
+            return original(file, *args, **kwargs)
+
+        with patch.object(Path, 'read_text', executing), self.assertRaisesRegex(BenchError, 'identity changed for PID 55'):
+            self.snapshot()
+
+    def test_uid_group_and_identity_are_checked_across_pss_read(self):
+        path = self.fixture.proc / '55'
+        original = Path.read_text
+        for name, old, new, occurrence in (
+                ('status', '1001', '1002', 1), ('status', '1001', '1002', 2),
+                ('status', 'NoNewPrivs:\t0', 'NoNewPrivs:\t1', 2), ('status', 'Tgid:\t55', 'Tgid:\t56', 1),
+                ('cgroup', UNIT, 'controller.scope', 1), ('cgroup', UNIT, 'other.scope', 2),
+                ('stat', ' 55', ' 99', 2), ('stat', ' 10 ', ' 9 ', 2),
+                ('smaps_rollup', 'Pss:', 'Rss:', 1)):
+            count = 0
+
+            def changed(file, *args, **kwargs):
+                nonlocal count
+                raw = original(file, *args, **kwargs)
+                if file == path / name:
+                    count += 1
+                    if count == occurrence:
+                        self.assertIn(old, raw)
+                        return raw.replace(old, new)
+                return raw
+
+            with self.subTest(field=name, change=new), patch.object(Path, 'read_text', changed), self.assertRaises(BenchError):
+                self.snapshot()

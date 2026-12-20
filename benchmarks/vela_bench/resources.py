@@ -1,7 +1,8 @@
 # SPDX-FileCopyrightText: 2026 Brando Giuffrida
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""UID-wide Linux process inventory, cgroup CPU counters and fixed local work."""
+"""Linux process inventory, cgroup CPU counters and fixed local work."""
+import errno
 import hashlib
 import math
 import os
@@ -214,30 +215,97 @@ def transport_identity(process, command, *, proc=Path('/proc')):
         raise BenchError('Resource transport identity disappeared before registration')
 
 
+def _private_members(cgroup, group):
+    """Map TGIDs to exact v2 groups. cgroup.procs lists only local members."""
+    root = cgroup / group.removeprefix('0::/')
+    for attempt in range(3):
+        pending = [(root, group)]
+        members = {}
+        try:
+            while pending:
+                directory, membership = pending.pop()
+                with os.scandir(directory) as entries:
+                    for entry in entries:
+                        if entry.is_symlink():
+                            raise BenchError(f'Unexpected symlink in private cgroup: {entry.path}')
+                        if entry.is_dir(follow_symlinks=False):
+                            pending.append((directory / entry.name, membership + '/' + entry.name))
+                for pid in (directory / 'cgroup.procs').read_text().splitlines():
+                    if not re.fullmatch('[1-9][0-9]*', pid) or directory == root:
+                        raise BenchError(f'Invalid process in private cgroup: {membership}')
+                    # The kernel may repeat a PID. Never double count PSS or
+                    # choose between two placements during a migration.
+                    if members.setdefault(pid, membership) != membership:
+                        raise BenchError(f'PID {pid} listed in multiple private cgroups')
+        except OSError as exc:
+            # A transient service may finish while walking its subtree.
+            # Restart discovery instead of accepting a partial traversal.
+            if attempt < 2 and directory != root and exc.errno in (errno.ENOENT, errno.ENODEV):
+                continue
+            raise BenchError(f'Cannot enumerate private cgroup {membership}: {exc}') from exc
+        if str(os.getpid()) not in members:
+            raise BenchError('Private cgroup inventory omitted the controller')
+        return members
+
+
+def _private_exited(path, start, cgroup, group):
+    """A missing exe or smaps_rollup alone does not establish an exit."""
+    try:
+        raw = (path / 'stat').read_text()
+    except (FileNotFoundError, ProcessLookupError):
+        try:
+            path.stat()
+        except (FileNotFoundError, ProcessLookupError):
+            # Missing procfs visibility is not an exit if the slice still
+            # reports this PID. Repeat discovery only on this exceptional path.
+            return path.name not in _private_members(cgroup, group)
+        return False
+    _, current = process_stat(raw)
+    return current == start and raw[raw.rfind(')') + 2:].split()[0] in ('Z', 'X', 'x')
+
+
+def _process_status(path):
+    status = path.joinpath('status').read_text()
+    return {line.split(':',1)[0]:line.split(':',1)[1].strip() for line in status.splitlines() if ':' in line}
+
+
 def snapshot(uid, *, proc=Path('/proc'), cgroup=Path('/sys/fs/cgroup'), transport=None, private_slice=None):
     group = accounting_cgroup(uid, private_slice)
     if private_slice is not None and (transport is not None or not (proc / 'self/cgroup').read_text().strip().startswith(group + '/')):
         raise BenchError('Controller is outside the private resource slice')
     begin = time.monotonic_ns()
     rows, vanished, transports = [], [], []
-    for path in sorted(proc.iterdir(), key=lambda p:p.name):
+    # Only the disposable lab has a cgroup-defined boundary. The installed
+    # runner must still discover *all* UID processes, including escaped ones.
+    private = private_slice is not None
+    members = _private_members(cgroup, group) if private else None
+    paths = (proc / pid for pid in members) if private else proc.iterdir()
+    for path in sorted(paths, key=lambda p:p.name):
         if not path.name.isdigit():
             continue
         values, credentials, membership = {}, [], None
-        selected = False
+        selected = private
+        start = None
         try:
-            status = path.joinpath('status').read_text()
-            values = {line.split(':',1)[0]:line.split(':',1)[1].strip() for line in status.splitlines() if ':' in line}
+            if private:
+                ticks,start = process_stat((path / 'stat').read_text())
+            values = _process_status(path)
             credentials = [int(v) for v in values.get('Uid','').split()]
-            if uid not in credentials:
+            if not private and uid not in credentials:
                 continue
             membership = path.joinpath('cgroup').read_text().strip()
-            if private_slice is not None and not membership.startswith(group + '/'):
-                continue
+            if private and membership != members[path.name]:
+                raise BenchError(f'PID {path.name} changed private cgroup during discovery')
             selected = True
             if credentials != [uid]*4:
                 raise BenchError('Reserved UID process changed credentials')
-            ticks,start = process_stat(path.joinpath('stat').read_text())
+            if private:
+                if (values.get('Pid') != path.name or values.get('Tgid') != path.name
+                        or values.get('NoNewPrivs') not in ('0', '1')):
+                    raise BenchError(f'Invalid private PID or NoNewPrivs for PID {path.name}')
+                executable = os.readlink(path / 'exe')
+            else:
+                ticks,start = process_stat(path.joinpath('stat').read_text())
             rollup = path.joinpath('smaps_rollup').read_text()
             pss = [line.split() for line in rollup.splitlines() if line.startswith('Pss:')]
             if len(pss) != 1 or pss[0][2:] != ['kB'] or not pss[0][1].isdigit():
@@ -252,29 +320,36 @@ def snapshot(uid, *, proc=Path('/proc'), cgroup=Path('/sys/fs/cgroup'), transpor
             elif len(membership) > 4096 or not membership.startswith(group + '/'):
                 raise BenchError(f'Reserved UID process escaped its session accounting boundary: '
                                  f'PID {path.name} ({values.get("Name","")}), start {start}, cgroup {membership}')
+            if private:
+                again = _process_status(path)
+                if (any(again.get(key) != values[key] for key in ('Pid', 'Tgid', 'Uid', 'NoNewPrivs'))
+                        or os.readlink(path / 'exe') != executable):
+                    raise BenchError(f'Private process identity changed for PID {path.name}')
             again_ticks,again_start = process_stat(path.joinpath('stat').read_text())
             if again_start != start or again_ticks < ticks or path.joinpath('cgroup').read_text().strip() != membership:
                 raise BenchError('PID identity changed while sampling')
             row={'pid':int(path.name),'start_ticks':start,'cpu_ticks':again_ticks,
                          'pss_kib':int(pss[0][1]),'name':values.get('Name','')[:80],
                          'cgroup':membership,'classification':classification(membership, private_slice)}
-            if private_slice is not None:
-                row['executable'] = Path(os.readlink(path / 'exe')).name
+            if private:
+                row['executable'] = Path(executable).name
                 row['no_new_privileges'] = values.get('NoNewPrivs') == '1'
             if is_transport:
                 row.update(classification='collector-transport',parent_pid=parent,command=command)
                 transports.append(row)
             else:
                 rows.append(row)
-        except (FileNotFoundError, ProcessLookupError):
+        except (FileNotFoundError, ProcessLookupError) as exc:
             # Exits are visible gaps in the point-in-time PSS inventory; cgroup
             # CPU still includes their work, unlike summing surviving PIDs.
+            if private and not _private_exited(path, start, cgroup, group):
+                raise BenchError(f'Incomplete accounting for live or reused private PID {path.name}: {exc}') from exc
             if selected:
                 vanished.append(int(path.name))
         except PermissionError as exc:
             # A non-dumpable task may have root-owned procfs entries even
             # though its four UIDs identify it as part of this inventory.
-            if not credentials:
+            if not credentials and not private:
                 try:
                     if path.stat().st_uid != uid:
                         continue

@@ -141,6 +141,17 @@ runs KWin, plasmashell and kactivitymanagerd. Each required process must
 remain in the slice with the original PID, start time and executable across
 every sample.
 
+On cgroup v2 the private collector reads `cgroup.procs` recursively under
+the assigned slice instead of opening the status file of every process
+in the VM. It checks each member's credentials, executable, start time and
+group across the PSS read. It retries discovery if a transient subgroup
+disappears. A missing controller, a live member that cannot be read, or
+an inconsistent identity fails the measurement. The process list is not
+atomic. Already exited processes, including zombies omitted by cgroup v2,
+have no live PSS. Exits detected during inventory remain in the evidence.
+The installed runner continues to scan the entire UID, including processes
+that may have left its accounting group.
+
 The supervisor starts both private resource controllers with
 `setpriv --no-new-privs`. Their compositor and shell descendants inherit the
 restriction. The collector verifies `NoNewPrivs: 1` in the controller and
