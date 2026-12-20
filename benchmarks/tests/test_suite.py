@@ -369,6 +369,19 @@ class LocalApplicationComparison(unittest.TestCase):
         return dict(suite.summarize(plan, blocks), plan=plan, blocks=blocks, run_id=run_id*32,
                     stage="done", execution_complete=True, resolved_conditions={"mode": "native"})
 
+    def test_polling_and_completion_driven_resource_windows_cannot_be_compared(self):
+        left, right = self.archive("a", False), self.archive("b", False)
+        right["plan"]["context"]["targets"]["vela"]["components"]["shell"]["sha256"] = "9"*64
+        self.assertTrue(compare_results(left, right, target="vela")["performance_comparison_available"])
+        old = platform_workloads.SPEC_V7
+        for blocks in (left["plan"]["blocks"], left["plan"]["execution"]["blocks"], left["blocks"]):
+            for block in blocks:
+                block.update(workload=old["version"], measurement_spec=old)
+        result = compare_results(left, right, target="vela")
+        self.assertFalse(result["performance_comparison_available"])
+        self.assertFalse(result["targets"]["vela"]["metrics"])
+        self.assertTrue(any("workloads" in row["field"] for row in result["differences"]))
+
     def test_external_update_requires_same_actual_application_but_allows_new_processes(self):
         for fast in (True, False):
             left = self.archive("a", fast)

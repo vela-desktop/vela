@@ -774,7 +774,7 @@ for reuse decisions, timing limitations and the P4 implementation order.
 
 ## P4 scaling pattern and session resources
 
-The fixed `p4-pattern-resources-v7` workloads now run through `run` with
+The fixed `p4-pattern-resources-v8` workloads now run through `run` with
 independent `scaling` and `overhead` selections. They use the same isolated
 sessions, immutable block receipts, three repetitions/default or one/`--fast`,
 checkpoint/resume, hardware restoration and raw-data re-audit. Initial fast
@@ -784,8 +784,9 @@ window interactions, checked on private Vela/KWin sessions; physical acceptance
 of this extension remains open. Version 5 adds the controlled toolkit scaling
 corpus described below. Version 6 fixes pointer parking. Version 7 adds
 [a native application and accounting checks](resources.md) and
-[optional energy evidence](energy.md). Integrated physical qualification
-is pending.
+[optional energy evidence](energy.md). Version 8 closes active CPU windows
+at worker completion and records the delay to the final sample.
+Integrated physical qualification is pending.
 
 Build and refresh the installed instruments from the same checkout:
 

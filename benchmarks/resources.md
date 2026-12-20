@@ -1,6 +1,6 @@
 # P4 resource measurement
 
-The `overhead` phase of `p4-pattern-resources-v7` records five separate conditions.
+The `overhead` phase of `p4-pattern-resources-v8` records five separate conditions.
 Every repetition starts a fresh session. The controller inventories shared
 services, then allows ten seconds for startup to settle. Screen capture and
 presentation calibration stay off throughout this phase. The regular and
@@ -54,6 +54,45 @@ or unexplained UID process placement. CPU seconds include exited processes.
 CPU percentage is normalized to one logical CPU and can exceed 100%.
 PSS is in MiB and represents a non-atomic inventory of live processes. Every
 sample records the collection interval and processes lost during enumeration.
+
+### Window boundaries
+
+The idle workload retains its initial sample, one-second waits over at least
+30 seconds and a final reading. For each active workload the initial CPU,
+memory and energy readings finish before client startup. The controller waits
+for either a one-second sampling deadline or worker completion. Deadlines are
+relative to the start of sampling after launch. Inventories do not shift the
+next deadline and the controller skips missed ticks. It never waits out a
+partial second after the worker finishes.
+
+The worker timestamps the return of client communication or the last
+interaction. If that happens during an inventory, one further inventory
+starts after completion. If completion occurred before the inventory started,
+that inventory is already the final reading. Client logs are written outside
+the measurement. The raw audit checks the native work interval, the worker
+timestamp and the last two inventories in order. The report exposes three
+diagnostics for active conditions.
+
+| Metric | Meaning |
+| --- | --- |
+| `work_end_to_cpu_sample_ms` | Time from the end of work, or the final feedback receipt for animation, to the end of the last CPU counter read |
+| `worker_end_to_inventory_ms` | Time between the worker returning and the start of the final process inventory |
+| `workload_samples_during_run` | Interior snapshots with a live workload process, excluding the initial and final samples |
+
+CPU percentages still use the full interval between CPU counter readings.
+It includes client launch, input setup where applicable and the cost of
+observing the end. PSS is the unweighted median of snapshot totals. The
+interaction scene remains alive at the final reading. Other measured clients
+can have exited by then. Already exited clients contribute CPU through the
+cgroup counter. A short power measurement can remain unsupported.
+
+Version 7 polled once a second after each inventory. A fast inventory could
+finish just before the workload and add another second of idle time to the
+denominator. Version 8 changes the active sampling method and preserves
+version 7's scaling procedure. The offline reader checks older records against
+their original specifications. Start fresh campaigns for comparisons.
+
+### Process attribution
 
 Separate process classifications identify workloads and desktop services.
 The installed controller also verifies its waiting `systemd-run` transport
@@ -123,7 +162,7 @@ session and measurement records, the separate system-service inventory and
 per-condition raw samples, energy records, client output and stderr. The
 offline commands use the archived UID and explicitly select the private
 slice validator. The production auditor refuses these records. Versions 3
-through 6 retain their original condition sets and energy semantics.
+through 7 retain their original condition sets, timing and energy semantics.
 
 The separate `p4-vela` and `p4-plasma` scaling cases run the same 25 native
 patterns and 25 captures per supported toolkit in isolated compositors.

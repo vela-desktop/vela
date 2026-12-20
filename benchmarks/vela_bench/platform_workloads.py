@@ -3,7 +3,7 @@
 
 """P4 native and toolkit scaling, resource accounting and offline validation."""
 import base64
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, wait
 import copy
 import hashlib
 import math
@@ -22,7 +22,7 @@ from .pixels import pattern_metrics, image_hash
 from . import resources, interactions, corpus, energy
 from .input_isolation import PARK_COMMAND, POLICY as INPUT_POLICY
 
-VERSION = 'p4-pattern-resources-v7'
+VERSION = 'p4-pattern-resources-v8'
 PHASES = ('scaling','overhead')
 SCALES = (1.0,1.25,1.5,1.75,2.0)
 STATES = ('opened','snap-left','snap-right','maximized','restored')
@@ -44,11 +44,13 @@ SPEC_V5=dict(SPEC_V4,version='p4-pattern-resources-v5',corpus=corpus.SPEC,
 SPEC_V6=dict(SPEC_V5,version='p4-pattern-resources-v6',pattern_pointer_parking='left-output-edge-midpoint',input_policy=INPUT_POLICY)
 RESOURCE_CONDITIONS_V6=('idle','active-animation','window-interaction','local-hash')
 RESOURCE_CONDITIONS=(*RESOURCE_CONDITIONS_V6, 'local-application')
-SPEC=dict(SPEC_V6, version=VERSION, resource_conditions=list(RESOURCE_CONDITIONS), corpus_settle_ms=corpus.SETTLE_MS,
+SPEC_V7=dict(SPEC_V6, version='p4-pattern-resources-v7', resource_conditions=list(RESOURCE_CONDITIONS), corpus_settle_ms=corpus.SETTLE_MS,
           resource_between_conditions_seconds=2,
           local_application=resources.APPLICATION, shared_service_inventory=resources.SERVICE_SCOPE,
           energy=energy.SPEC,
           scope='native-pattern-controlled-toolkit-corpus-and-session-resources')
+SPEC=dict(SPEC_V7, version=VERSION, active_resource_sampling='fixed-period-until-completion-then-final-sample')
+CORPUS_VERSIONS = tuple(spec['version'] for spec in (SPEC_V5, SPEC_V6, SPEC_V7, SPEC))
 
 
 def require_local_application(host, layout, setup):
@@ -240,6 +242,43 @@ def resource_animation_timeout(profile):
     return seconds
 
 
+def timed_work(operation, *args):
+    """Timestamp return in the worker, even during a controller inventory."""
+    output = operation(*args)
+    return output, time.monotonic_ns()
+
+
+def sample_active_work(future, health, sample):
+    """Wake on completion instead of charging up to one idle second to fixed work."""
+    interval = SPEC['resource_sample_interval_seconds']
+    start = time.monotonic()
+    deadline = start + 125
+    tick = start + interval
+    last_begin = None
+    while not future.done():
+        now = time.monotonic()
+        if now >= deadline:
+            raise BenchError('Resource workload deadline')
+        # A long inventory must not create extra back-to-back samples.
+        if tick <= now:
+            tick += (1 + math.floor((now - tick) / interval)) * interval
+        if wait((future,), timeout=min(tick, deadline) - now).done:
+            break
+        if time.monotonic() >= deadline:
+            raise BenchError('Resource workload deadline')
+        health()
+        if not future.done():
+            last_begin = sample()
+        tick += interval
+    result, completion = future.result()
+    # A worker may have finished during the health check or inventory.
+    # A snapshot already started after completion is itself the final one.
+    if last_begin is None or last_begin < completion:
+        sample()
+    health()
+    return result, completion
+
+
 def resource_condition(host,record,directory,target,layout,label,health,progress,profile=None,*,private_slice=None):
     if label not in RESOURCE_CONDITIONS:
         raise BenchError('Unknown fixed resource condition')
@@ -253,17 +292,30 @@ def resource_condition(host,record,directory,target,layout,label,health,progress
     transport=None
     sysfs=None
     input_cleanup='not-started'
+    completion = None
+
+    def inventory():
+        rows.append(resources.snapshot(record['uid'], transport=transport, private_slice=private_slice))
+        energy_samples.append(energy.sample(private=private_slice is not None))
+        return rows[-1]['begin_monotonic_ns']
 
     def sample():
         health()
-        rows.append(resources.snapshot(record['uid'], transport=transport, private_slice=private_slice))
-        energy_samples.append(energy.sample(private=private_slice is not None))
+        inventory()
 
     with (directory/f'{target}-resources-{label}.stderr').open('wb') as errors, ThreadPoolExecutor(max_workers=1) as pool:
         try:
             sample()
             if label=='idle':
-                future=None
+                end=time.monotonic()+SPEC['resource_idle_seconds']
+                deadline=time.monotonic()+125
+                while time.monotonic()<end:
+                    if time.monotonic()>deadline:
+                        raise BenchError('Resource workload deadline')
+                    time.sleep(SPEC['resource_sample_interval_seconds'])
+                    sample()
+                sample()
+                raw=''
             else:
                 command=([str(layout.probe),'--frames',str(SPEC['active_animation_frames']),'--timeout',str(animation_timeout)] if label=='active-animation'
                          else [str(layout.helper.parent/'vela-pattern'),'--benchmark','401','301'] if label=='window-interaction'
@@ -286,27 +338,17 @@ def resource_condition(host,record,directory,target,layout,label,health,progress
                 # same test slice. Only the reserved-UID path has an exception.
                 if private_slice is None:
                     transport=resources.transport_identity(process,request)
-                future=(pool.submit(interactions.run,process,keyboard,target,profile,ready,key_lines,
+                future=(pool.submit(timed_work,interactions.run,process,keyboard,target,profile,ready,key_lines,
                                     directory/f'{target}-window-interaction-failure.json')
-                        if label=='window-interaction' else pool.submit(process.communicate))
-            end=time.monotonic()+SPEC['resource_idle_seconds']
-            deadline=time.monotonic()+125
-            while (time.monotonic()<end if future is None else not future.done()):
-                if time.monotonic()>deadline:
-                    raise BenchError('Resource workload deadline')
-                time.sleep(1)
-                sample()
-            if future is not None:
-                output,_=future.result(timeout=2)
+                        if label=='window-interaction' else pool.submit(timed_work,process.communicate))
+                # Close CPU and energy accounting before serializing client output.
+                (output, _), completion = sample_active_work(future, health, inventory)
                 if len(output) <= 8*1024*1024:
                     (directory/f'{target}-resources-{label}.work.jsonl').write_bytes(output)
                 if (process.returncode or len(output)>8*1024*1024
                         or (label=='window-interaction' and process.poll() is not None)):
                     raise BenchError('Resource workload failed or output limit exceeded')
                 raw=output.decode()
-            else:
-                raw=''
-            sample()
         finally:
             stop_process(keyboard)
             if sysfs:
@@ -325,14 +367,16 @@ def resource_condition(host,record,directory,target,layout,label,health,progress
                 atomic_json(directory/f'{target}-resources-{label}.json',{'uid':record['uid'],'samples':rows,
                     'energy_samples':energy_samples,'controller_transport':transport,'controller_begin_monotonic_ns':cpu_before,
                     'controller_cleanup_end_monotonic_ns':cleanup_end,
+                    **({'worker_completion_monotonic_ns':completion} if label!='idle' else {}),
                     **({'interaction_input_cleanup':input_cleanup} if label=='window-interaction' else {})})
             if label=='window-interaction' and sysfs and input_cleanup!='passed':
                 raise BenchError('Window interaction input device was not removed')
     return resource_metrics(rows,record['uid'],label,raw,transport,target=target,profile=profile,
-                            private_slice=private_slice,energy_samples=energy_samples)
+                            private_slice=private_slice,energy_samples=energy_samples,completion=completion)
 
 
-def resource_metrics(rows,uid,label,raw,transport=None,*,target=None,profile=None,private_slice=None,energy_samples=None):
+def resource_metrics(rows,uid,label,raw,transport=None,*,target=None,profile=None,private_slice=None,energy_samples=None,
+                     completion=None):
     metrics=resources.metrics(rows,uid,transport,private_slice=private_slice)
     if energy_samples is not None:
         metrics['energy'] = energy.metrics(energy_samples, rows)
@@ -374,6 +418,17 @@ def resource_metrics(rows,uid,label,raw,transport=None,*,target=None,profile=Non
             end=times.get('end_monotonic_ns')
         if (type(begin) is not int or type(end) is not int or not rows[0]['cpu_end_monotonic_ns']<=begin<=end<=rows[-1]['cpu_begin_monotonic_ns']):
             raise BenchError('Resource samples do not cover the completed workload')
+        if completion is not None:
+            if (type(completion) is not int or energy_samples is None or
+                    not energy_samples[0]['end_monotonic_ns'] <= begin <= end <= completion or
+                    not rows[-2]['begin_monotonic_ns'] < completion <= rows[-1]['begin_monotonic_ns']):
+                raise BenchError('Resource completion must follow work and precede the final inventory')
+            metrics.update(
+                work_end_to_cpu_sample_ms=(rows[-1]['cpu_end_monotonic_ns'] - end) / 1e6,
+                worker_end_to_inventory_ms=(rows[-1]['begin_monotonic_ns'] - completion) / 1e6,
+                workload_samples_during_run=sum(
+                    any(p['classification'] == 'benchmark-workload' for p in row['processes'])
+                    for row in rows[1:-1]))
     return metrics
 
 
@@ -441,9 +496,10 @@ def audit_measurements(directory,target,profile,phase,*,private_slice=None):
     directory=Path(directory)
     saved=read_json(directory/f'{target}-measurements.json')
     legacy=saved.get('method')==SPEC_V3['version']
-    specs={spec['version']:spec for spec in (SPEC_V3,SPEC_V4,SPEC_V5,SPEC_V6,SPEC)}
+    specs={spec['version']:spec for spec in (SPEC_V3,SPEC_V4,SPEC_V5,SPEC_V6,SPEC_V7,SPEC)}
+    full_resources = saved.get('method') in (SPEC_V7['version'], VERSION)
     if (saved.get('private_slice') != private_slice or private_slice is not None and
-            (phase != 'overhead' or saved.get('method') != VERSION or saved.get('physical_acceptance') is not False)):
+            (phase != 'overhead' or not full_resources or saved.get('physical_acceptance') is not False)):
         raise BenchError('Private resource evidence requires a separate slice audit')
     if (saved.get('schema')!=1 or saved.get('method') not in specs
             or saved.get('spec')!=specs.get(saved.get('method')) or saved.get('phase')!=phase
@@ -451,9 +507,9 @@ def audit_measurements(directory,target,profile,phase,*,private_slice=None):
         raise BenchError('P4 workload failed or specification changed')
     if phase=='scaling':
         expected=[f'{round(scale*100)}-{state}' for scale in SCALES for state in STATES]
-        parking=PARK_COMMAND if saved['method'] in (VERSION,SPEC_V6['version']) else 'point 65535 65535'
+        parking=PARK_COMMAND if full_resources or saved['method']==SPEC_V6['version'] else 'point 65535 65535'
         corpus_cases=corpus.audit(saved,directory,profile,target,parking=parking,
-                                  settling=saved['method']==VERSION) if saved['method'] in (VERSION,SPEC_V6['version'],SPEC_V5['version']) else []
+                                  settling=full_resources) if saved['method'] in CORPUS_VERSIONS else []
         if sorted(saved['scenarios'])!=sorted(expected+corpus_cases) or saved.get('scale1_restored') is not True:
             raise BenchError('Incomplete scaling matrix or scale restoration')
         previous_end=-1
@@ -481,13 +537,13 @@ def audit_measurements(directory,target,profile,phase,*,private_slice=None):
             raise BenchError('Corpus evidence precedes native pattern completion')
     elif phase=='overhead':
         labels=(('idle','active-animation','local-hash') if legacy else
-                RESOURCE_CONDITIONS if saved['method'] == VERSION else RESOURCE_CONDITIONS_V6)
+                RESOURCE_CONDITIONS if full_resources else RESOURCE_CONDITIONS_V6)
         if set(saved['scenarios'])!=set(labels):
             raise BenchError('Incomplete resource matrix')
         began,ended=saved.get('settling_begin_monotonic_ns'),saved.get('settling_end_monotonic_ns')
         if type(began) is not int or type(ended) is not int or not 0<=began<=ended-SPEC['resource_settle_seconds']*1_000_000_000:
             raise BenchError('Resource startup settling interval unavailable')
-        if saved['method'] == VERSION:
+        if full_resources:
             intervals = saved.get('condition_settling')
             if not isinstance(intervals, dict) or set(intervals) != set(labels[1:]):
                 raise BenchError('Incomplete resource settling intervals')
@@ -516,16 +572,23 @@ def audit_measurements(directory,target,profile,phase,*,private_slice=None):
                         for row in source['samples']):
                     raise BenchError('Private desktop identity changed during resource measurement')
             energy_samples = None
-            if saved['method'] == VERSION:
+            if full_resources:
                 energy_samples = source.get('energy_samples')
                 if not isinstance(energy_samples, list):
-                    raise BenchError('Missing energy samples for the v7 resource condition')
+                    raise BenchError('Missing energy samples for the resource condition')
+            completion = source.get('worker_completion_monotonic_ns')
+            if saved['method'] == VERSION and label != 'idle':
+                if type(completion) is not int:
+                    raise BenchError('Missing resource completion observation')
+            elif 'worker_completion_monotonic_ns' in source:
+                raise BenchError('Unexpected resource completion observation')
             if sample!={'resources':resource_metrics(source['samples'],source['uid'],label,raw,
                                                     source.get('controller_transport'),target=target,profile=profile,
-                                                    private_slice=private_slice,energy_samples=energy_samples)}:
+                                                    private_slice=private_slice,energy_samples=energy_samples,
+                                                    completion=completion)}:
                 raise BenchError('Resource summary differs from raw process/cgroup evidence')
             previous_end = (audit_condition_timing(source, label, previous_end, intervals)
-                            if saved['method'] == VERSION else source['samples'][-1]['end_monotonic_ns'])
+                            if full_resources else source['samples'][-1]['end_monotonic_ns'])
     else:
         raise BenchError('Unknown P4 phase')
     return saved

@@ -1133,7 +1133,7 @@ relative changes; relative changes from near-zero baselines need care.
 
 The [operator guide](../benchmarks/suite.md) is normative for current
 commands. The immutable plan expands each repetition into eight independent
-sessions per desktop using P2 v4, P3 v6 and P4 v7. Normal mode and fast
+sessions per desktop using P2 v4, P3 v6 and P4 v8. Normal mode and fast
 mode exercise the same cases. A single acknowledgement covers the entire
 selected schedule, restoration and offline export. The report distinguishes
 execution, primary coverage, replication, comparison eligibility and missing
@@ -1145,7 +1145,11 @@ Since v5, P3 records the source of workspace IDs, prepares the Vela pair before
 login and binds reanalysis to the [versioned scene detector](../benchmarks/desktop-observation.md).
 P3 v6 also verifies native focus exchange and scene continuity across the
 launcher and drag in every B3 control and load. The reader accepts complete
-P3 v4 and v5 matrices with their original methods.
+P3 v4 and v5 matrices with their original methods. P4 v8 replaces polling
+at the end of fixed work with a completion signal and a final CPU and memory
+inventory. The [resource method](../benchmarks/resources.md#window-boundaries)
+records the remaining delay. The reader can reopen complete P4 v7 matrices.
+New comparisons require matching methods on both sides.
 
 The [private lab](../benchmarks/suite.md#private-wayland-lab) runs the same
 case matrix with an explicit virtual scope. Separate controls, fixture input,

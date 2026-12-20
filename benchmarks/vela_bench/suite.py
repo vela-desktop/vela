@@ -113,18 +113,21 @@ def expand(plan):
 
 
 def archive_methods(expected, recorded):
-    """Permit complete P3 v4 and v5 matrices only when reopening evidence.
+    """Permit complete older P3 and P4 matrices only when reopening evidence.
 
     Never take a measurement specification or an action list from the
-    archive. One detector applies to every desktop block in the run.
+    archive. Each track must use one method across all targets and blocks.
     """
     from .desktop import SPEC_V4, SPEC_V5
+    from .platform_workloads import SPEC_V7
     if not isinstance(recorded, list) or not all(isinstance(b, dict) for b in recorded):
         raise BenchError("Invalid archived measurement schedule")
-    for spec in (SPEC_V4, SPEC_V5):
-        if any(b.get("workload") == spec["version"] for b in recorded):
-            return [dict(b, workload=spec["version"], measurement_spec=spec)
-                    if b["track"] == "desktop" else b for b in expected]
+    for track, methods in (("desktop", (SPEC_V4, SPEC_V5)), ("platform", (SPEC_V7,))):
+        for spec in methods:
+            if any(b.get("workload") == spec["version"] for b in recorded):
+                expected = [dict(b, workload=spec["version"], measurement_spec=spec)
+                            if b["track"] == track else b for b in expected]
+                break
     return expected
 
 

@@ -253,6 +253,19 @@ class P4Planning(unittest.TestCase):
         self.assertEqual([b['workload'] for b in plan['blocks']],['p2-neutral-client-v4',VERSION])
 
 
+def remove_worker_timing(source, target, saved):
+    """Recreate the active window records before P4 v8."""
+    from vela_bench.archive import read_json
+    for label in RESOURCE_CONDITIONS[1:]:
+        path = source / f'{target}-resources-{label}.json'
+        data = read_json(path)
+        del data['worker_completion_monotonic_ns']
+        atomic_json(path, data)
+        metrics = saved['scenarios'][label]['resources']
+        for key in ('work_end_to_cpu_sample_ms', 'worker_end_to_inventory_ms', 'workload_samples_during_run'):
+            del metrics[key]
+
+
 class ResourceCampaign(unittest.TestCase):
     def setUp(self):
         import test_measurements
@@ -311,17 +324,19 @@ class ResourceCampaign(unittest.TestCase):
                 for row in rows[1:13]:
                     workload_sample(row)
             energy_samples = []
+            completion = offset + 43_500_000_000 if raw else None
             for row in rows:
                 with patch('time.monotonic_ns', return_value=row['end_monotonic_ns']):
                     energy_samples.append(energy.sample(private=True))
             atomic_json(source/f'{target}-resources-{label}.json',{'uid':1001,'samples':rows,'energy_samples':energy_samples,
                 'controller_begin_monotonic_ns':offset+10_000_000_000,
                 'controller_cleanup_end_monotonic_ns':offset+45_000_000_000,
+                **({'worker_completion_monotonic_ns':completion} if raw else {}),
                 **({'interaction_input_cleanup':'passed'} if label=='window-interaction' else {})})
             if raw:
                 (source/f'{target}-resources-{label}.work.jsonl').write_text(raw)
             scenarios[label]={'resources':resource_metrics(rows,1001,label,raw,target=target,
-                profile=state['conditions_snapshot']['profile'],energy_samples=energy_samples)}
+                profile=state['conditions_snapshot']['profile'],energy_samples=energy_samples,completion=completion)}
         atomic_json(source/f'{target}-session.json',{'session':{'User':'1001'}})
         atomic_json(source/f'{target}-measurements.json',{'schema':1,'method':VERSION,'phase':'overhead','spec':SPEC,
             'settling_begin_monotonic_ns':0,'settling_end_monotonic_ns':10_000_000_000,
@@ -361,7 +376,8 @@ class ResourceCampaign(unittest.TestCase):
         path=source/f'{target}-resources-active-animation.json'
         original=read_json(path)
         for case in ('uid','overlap','reset','transport','energy-missing','energy-short','energy-outside',
-                     'early-start','late-start','early-cleanup','late-cleanup','missing-cleanup'):
+                     'early-start','late-start','early-cleanup','late-cleanup','missing-cleanup',
+                     'early-completion','late-completion','missing-completion','invalid-completion'):
             broken=copy.deepcopy(original)
             if case=='uid':
                 broken['uid']=1002
@@ -388,16 +404,24 @@ class ResourceCampaign(unittest.TestCase):
                 broken['controller_cleanup_end_monotonic_ns']=108_000_000_001
             if case=='missing-cleanup':
                 del broken['controller_cleanup_end_monotonic_ns']
+            if case=='early-completion':
+                broken['worker_completion_monotonic_ns']=broken['samples'][-2]['begin_monotonic_ns']
+            if case=='late-completion':
+                broken['worker_completion_monotonic_ns']=broken['samples'][-1]['begin_monotonic_ns']+1
+            if case=='missing-completion':
+                del broken['worker_completion_monotonic_ns']
+            if case=='invalid-completion':
+                broken['worker_completion_monotonic_ns']=True
             atomic_json(path,broken)
             with self.subTest(case=case),self.assertRaises(BenchError):
                 audit_measurements(source,target,block['profile'],'overhead')
         atomic_json(path,original)
 
-    def test_every_pause_is_required_in_v7_only(self):
+    def test_every_pause_is_required_since_v7(self):
         import test_measurements
         from vela_bench.archive import read_json
         from vela_bench.campaign import latest
-        from vela_bench.platform_workloads import SPEC_V3, SPEC_V4, SPEC_V5, SPEC_V6
+        from vela_bench.platform_workloads import SPEC_V3, SPEC_V4, SPEC_V5, SPEC_V6, SPEC_V7
         self.assertEqual(test_measurements.MeasurementCampaign.run_campaign(self,phases=['overhead']),0)
         block = latest(self.layout)['blocks'][0]
         source = self.layout.base / 'pilots' / block['pilot_run_id']
@@ -417,6 +441,10 @@ class ResourceCampaign(unittest.TestCase):
                 atomic_json(path, broken)
                 with self.subTest(case=case, label=label), self.assertRaisesRegex(BenchError, 'settling'):
                     audit_measurements(source, target, block['profile'], 'overhead')
+        remove_worker_timing(source, target, original)
+        archived = dict(original, method=SPEC_V7['version'], spec=SPEC_V7)
+        atomic_json(path, archived)
+        self.assertEqual(audit_measurements(source, target, block['profile'], 'overhead'), archived)
         del original['condition_settling'], original['scenarios']['local-application']
         for label, scenario in original['scenarios'].items():
             raw_path = source / f'{target}-resources-{label}.json'
@@ -467,7 +495,8 @@ class ResourceCampaign(unittest.TestCase):
             atomic_json(samples,evidence)
             work='' if label=='idle' else (source/f'{target}-resources-{label}.work.jsonl').read_text()
             saved['scenarios'][label]['resources']=resource_metrics(evidence['samples'],1001,label,work,
-                    target=target,profile=block['profile'],private_slice=SLICE,energy_samples=evidence['energy_samples'])
+                    target=target,profile=block['profile'],private_slice=SLICE,energy_samples=evidence['energy_samples'],
+                    completion=evidence.get('worker_completion_monotonic_ns'))
         atomic_json(path,saved)
         atomic_json(source/f'{target}-session.json',{'session':{'User':'1001'},**controller,
                     'private_slice':SLICE,'desktop_processes':desktop,'physical_acceptance':False})
@@ -568,6 +597,7 @@ class ResourceCampaign(unittest.TestCase):
         source=self.layout.base/'pilots'/block['pilot_run_id']
         path=source/f'{target}-measurements.json'
         saved=read_json(path)
+        remove_worker_timing(source, target, saved)
         del saved['scenarios']['local-application']
         del saved['shared_system_services']
         for scenario in saved['scenarios'].values():

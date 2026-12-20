@@ -53,7 +53,7 @@ def run_condition(env,target,profile,directory,pattern,keyboard):
     source=read_json(directory/f'{target}-resources-window-interaction.json')
     raw=(directory/f'{target}-resources-window-interaction.work.jsonl').read_text()
     assert resource_metrics(source['samples'],1001,'window-interaction',raw,target=target,profile=profile,
-                            energy_samples=source['energy_samples'])==result
+                            energy_samples=source['energy_samples'],completion=source['worker_completion_monotonic_ns'])==result
     assert source['interaction_input_cleanup']=='passed'
     assert all(p.poll() is not None for p in processes)
     assert result['workload']['verified_actions']==24

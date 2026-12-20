@@ -137,6 +137,8 @@ def _resources(data):
         ("cpu_seconds", "s"), ("cpu_percent_one_logical_cpu", "% of one CPU"),
         ("pss_mib_median", "MiB"), ("session_pss_mib_median", "MiB"), ("pss_mib_max", "MiB"),
         ("samples", "count"), ("elapsed_seconds", "s"), ("inventory_process_identities", "count"),
+        ("work_end_to_cpu_sample_ms", "ms"), ("worker_end_to_inventory_ms", "ms"),
+        ("workload_samples_during_run", "count"),
         ("vanished_during_inventory", "count"), ("maximum_inventory_span_ms", "ms"),
         ("collector_cpu_seconds", "s"), ("collector_transport_samples", "count"),
         ("idle_control_cpu_seconds", "s"), ("idle_control_pss_mib_median", "MiB"),

@@ -27,6 +27,7 @@ from .calibration import require_uinput
 from .discovery import campaign_targets, discover, file_hash
 from .host import Layout, campaign_lock, load_setup, qualification_lock, require_workers_stopped, trusted
 from .model import MEASUREMENTS, fingerprint, load_campaign, make_plan, vela_environment
+from .platform_workloads import CORPUS_VERSIONS
 from .qualification import P0_INSTRUMENTS, audit_pilot, evidence_name, qualification_summary
 
 
@@ -159,7 +160,7 @@ def planned_block_request(plan, block_id, target, *, verify_current=False):
             "block": block, "workload": workload, "measurement_executed": measured,
             **({'vela_runtime_environment': vela_environment(True)} if plan.get('vela_sync_test') is True and target == 'vela' else {}),
             **({"corpus_inventory": plan["context"]["corpus_inventory"]}
-               if measured and block.get("phase")=="scaling" and workload in ("p4-pattern-resources-v5", "p4-pattern-resources-v6", "p4-pattern-resources-v7") else {})}
+               if measured and block.get("phase")=="scaling" and workload in CORPUS_VERSIONS else {})}
 
 
 def audit_block(source, block, plan, state, *, evidence_files=None):
@@ -1679,7 +1680,7 @@ def _read_export(directory):
                 if any(sample.get('producer',{}).get('device',{}).get('uid')!=plan['context']['uid']
                        for sample in actual['scenarios'].values() if 'producer' in sample):
                     raise BenchError('Exported producer UID differs from the planned benchmark account')
-            if actual.get('method') in ('p4-pattern-resources-v5','p4-pattern-resources-v6','p4-pattern-resources-v7') and block.get('phase')=='scaling':
+            if block.get('phase') == 'scaling' and actual.get('method') in CORPUS_VERSIONS:
                 if 'campaign-plan.json' not in manifest['files']:
                     raise BenchError('Exported corpus has no hashed immutable plan')
                 plan=read_json(directory/'campaign-plan.json')
