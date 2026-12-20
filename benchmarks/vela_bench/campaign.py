@@ -218,6 +218,7 @@ def audit_block(source, block, plan, state, *, evidence_files=None):
                 and audit['desktop_observation'].get('spec')==expected['block']['measurement_spec'])
     if plan.get("case") == "suite" and block["phase"] == "slow-apps":
         suite.gpu_identity(dict(block, audit=audit))
+        suite.load_placement(dict(block, audit=audit))
         checks["load_device_identity"] = True
     audit["status"] = "passed" if all(checks.values()) else "failed"
     return audit

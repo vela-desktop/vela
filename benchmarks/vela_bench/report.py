@@ -155,7 +155,7 @@ def compare_results(left, right, *, target=None):
            for d in (left, right)):
         diagnostics.append("Both selected matrices must be complete")
     if any(not d.get("consistent_load_device", True) for d in (left, right)):
-        diagnostics.append("Load devices varied within one campaign")
+        diagnostics.append("Vulkan device, driver, queue or CPU placement varied within one campaign")
     if any(d["plan"].get("vela_sync_test") for d in (left, right)):
         diagnostics.append("Diagnostic Vela profiles are excluded from normal-session comparisons")
     if any(not d.get("resolved_conditions") or not d["plan"]["context"].get("environment")

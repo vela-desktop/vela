@@ -80,6 +80,12 @@ repetitions withhold the corresponding comparison.
   cannot establish missed hardware refreshes.
 * **B3 slow applications.** `loaded_minus_control/*` pairs each stimulus
   with its own unloaded observation before summarizing independent blocks.
+  The installed suite compares the allowed CPU count and the CPUs selected
+  for pinned workers (up to 32). It also checks the Vulkan queue family,
+  capabilities and timestamp properties separately for each producer and
+  the GPU contention workload. Placement must match within each track
+  across targets, repetitions and compared releases. The producers may
+  use a compute-only queue while the GPU load uses graphics-capable compute.
   Compare absolute values, changes, achieved load, and the number of
   presented and discarded updates together. The maximum capture gap
   describes the sampling path. Its change alone cannot establish a change

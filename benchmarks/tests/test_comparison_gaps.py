@@ -43,6 +43,38 @@ def console(comparison):
 
 
 class ComparisonGaps(unittest.TestCase):
+    def test_external_update_requires_unchanged_b3_placement_even_when_counts_match(self):
+        from test_contention import load_rows
+        from vela_bench import contention
+
+        def loaded(cpus, family):
+            def change(blocks):
+                for block in blocks:
+                    rows = load_rows()
+                    for worker in rows[0]["workers"]:
+                        worker["cpu"] = cpus[worker["worker"]]
+                    for sample in rows[1:-1]:
+                        sample["cpu"] = cpus[sample["worker"]]
+                    desktop = block["track"] == "desktop"
+                    metrics = contention.metrics(rows, "cpu", [1_100_000_000, 12_200_000_000], 1001, capture=desktop)
+                    if desktop:
+                        loads = block["audit"]["desktop_observation"]["loads"]
+                        loads["cpu"]["metrics"] = metrics
+                        loads["implicit"]["metrics"]["device"]["queue_family"] = family
+                    else:
+                        block["audit"]["measurements"]["scenarios"]["cpu"]["contention"] = metrics
+            return archive("slow-apps", targets=["vela"], change=change)
+
+        baseline = loaded([0, 1], 1)
+        for cpus, family, changed in (([2, 3], 1, "worker_cpus"), ([0, 1], 2, "queue_family")):
+            with self.subTest(changed=changed):
+                other = loaded(cpus, family)
+                self.assertTrue(other["consistent_load_device"])
+                result = compare(baseline, other)
+                self.assertFalse(result["performance_comparison_available"])
+                self.assertFalse(result["targets"]["vela"]["metrics"])
+                self.assertTrue(any(row["field"].endswith(changed) for row in result["differences"]))
+
     def test_optional_sources_missing_on_both_sides_preserve_scoped_metrics(self):
         left = archive("overhead")
         comparison = compare(left, target="vela")

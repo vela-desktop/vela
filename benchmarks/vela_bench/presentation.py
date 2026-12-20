@@ -231,7 +231,8 @@ def render_suite(directory, data):
         chunks.append('<p class="warn">Diagnostic Vela session with scanout and readiness waiting disabled. '
                       'Normal desktop comparisons are disabled.</p>')
     if not data["consistent_load_device"]:
-        chunks.append('<p class="warn">Vulkan device or driver changed. Desktop comparisons are withheld.</p>')
+        chunks.append('<p class="warn">Vulkan device, driver, queue or CPU placement changed. '
+                      'Desktop comparisons are withheld.</p>')
     inventory = data.get("runtime_packages_observed", True)
     if not inventory:
         chunks.append('<p class="warn">Runtime package inventory was unavailable. '
@@ -285,7 +286,7 @@ def render_suite(directory, data):
         chunks.append(_details("Block acceptance checks", _table(("Block", "Passed checks"), checks)))
     chunks += [_details("Installed targets and runtime environment", _json(plan["context"])),
                _details("Display and power conditions", _json(data["resolved_conditions"])),
-               _details("Vulkan devices and synchronization path", _json(data["load_devices"])),
+               _details("Vulkan devices, queues, synchronization and CPU placement", _json(data["load_devices"])),
                _details("Valid repetitions by case", _json(data["valid_repetitions"])),
                '<p><a href="./campaign-plan.json">Frozen measurement plan</a> · '
                '<a href="./campaign-events.jsonl">Event journal</a> · <a href="./manifest.json">Evidence digests</a></p>']

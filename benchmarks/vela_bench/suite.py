@@ -138,17 +138,20 @@ def actions(result):
     return result.get("base", {}).get("actions", []) + result["actions"]
 
 
+def _load_source(block, mode):
+    data = block["audit"]
+    producer = mode in ("explicit", "implicit")
+    if block["track"] == "desktop":
+        metrics = data["desktop_observation"]["loads"][mode]["metrics"]
+        return metrics["device" if producer else "source"]
+    sample = data["measurements"]["scenarios"][mode]
+    return sample["producer"]["device"] if producer else sample["contention"]["source"]
+
+
 def gpu_identity(block):
     """Distinguish Vulkan drivers even with identical guest DRM modules."""
-    data = block["audit"]
-    if block["track"] == "desktop":
-        loads = data["desktop_observation"]["loads"]
-        producers = [loads[mode]["metrics"]["device"] for mode in ("explicit", "implicit")]
-        gpu = loads["gpu"]["metrics"]["source"]
-    else:
-        samples = data["measurements"]["scenarios"]
-        producers = [samples[mode]["producer"]["device"] for mode in ("explicit", "implicit")]
-        gpu = samples["gpu"]["contention"]["source"]
+    producers = [_load_source(block, mode) for mode in ("explicit", "implicit")]
+    gpu = _load_source(block, "gpu")
     fields = ("vendor_id", "device_id", "drm_major", "drm_minor", "driver_id", "driver_version", "api_version")
     device = {name: gpu.get(name) for name in fields}
     if (any(type(value) is not int or value < 0 for value in device.values())
@@ -158,6 +161,28 @@ def gpu_identity(block):
             or producers[0].get("sync_fd_source") != producers[1].get("sync_fd_source")):
         raise BenchError("Incomplete or inconsistent Vulkan producer and load identity")
     return dict(device, sync_fd_source=producers[0]["sync_fd_source"])
+
+
+def load_placement(block):
+    """Compare the CPUs selected by the helper, never worker PIDs or timings."""
+    source = _load_source(block, "cpu")
+    allowed = source["allowed_cpus"]
+    cpus = [worker["cpu"] for worker in source["workers"]]
+    if (type(allowed) is not int or not 1 <= allowed <= 65536
+            or any(type(cpu) is not int or not 0 <= cpu < 65536 for cpu in cpus)
+            or len(cpus) != min(allowed, 32) or len(set(cpus)) != len(cpus)):
+        raise BenchError("Incomplete CPU contention placement")
+    # Producers prefer a compute-only queue. The GPU competitor must use
+    # graphics-capable compute. Keep a separate identity for each mode.
+    queues = {}
+    for mode in ("explicit", "implicit", "gpu"):
+        device = _load_source(block, mode)
+        capability = "graphics_queue" if mode == "gpu" else "compute_only_queue"
+        if type(device.get(capability)) is not bool:
+            raise BenchError("Missing Vulkan queue capability")
+        queues[mode] = {key: device[key] for key in
+                        ("queue_family", capability, "timestamp_valid_bits", "timestamp_period_ns")}
+    return {"allowed_cpus": allowed, "worker_cpus": sorted(cpus), "queues": queues}
 
 
 def case_coverage(block):
@@ -225,20 +250,27 @@ def summarize(plan, blocks, *, finalized=True):
             track[name] = track.get(name, 0) + int(state == "valid")
     complete = "incomplete" not in families.values()
     full = finalized and complete and "not-selected" not in families.values()
-    devices = {b["id"]: gpu_identity(b) for b in valid if b["phase"] == "slow-apps"}
-    common_gpu = len({fingerprint(v) for v in devices.values()}) <= 1
+    loads = [b for b in valid if b["phase"] == "slow-apps"]
+    devices = {b["id"]: gpu_identity(b) for b in loads}
+    common_load = len({fingerprint(v) for v in devices.values()}) <= 1
+    placements = {}
+    for block in loads:
+        placement = load_placement(block)
+        devices[block["id"]]["placement"] = placement
+        if placements.setdefault(block["track"], placement) != placement:
+            common_load = False
     environment = plan["context"].get("environment", {})
     packages_observed = runtime_packages_observed(environment)
     gaps = []
     series = statistics_by_block(valid, gaps=gaps)
-    paired = (finalized and common_gpu and packages_observed and complete and len(plan["execution"]["targets"]) == 2
+    paired = (finalized and common_load and packages_observed and complete and len(plan["execution"]["targets"]) == 2
               and not plan.get("vela_sync_test", False))
     comparisons, omitted = contrasts(series, series, "plasma", "vela", plan["execution"]["repetitions"]) if paired else ([], [])
     return {"execution_mode": "suite", "measurement_scope": plan["execution"]["measurement_scope"],
             "families": families, "case_status": coverage, "selection_complete": complete,
             "planned_repetitions": plan["execution"]["repetitions"], "valid_repetitions": counts,
-            "full_suite_complete": full, "replicated_selection": finalized and complete and common_gpu and not plan["fast"],
+            "full_suite_complete": full, "replicated_selection": finalized and complete and common_load and not plan["fast"],
             "measurement_blocks_executed": len(valid), "series": series, "metric_gaps": gaps, "load_devices": devices,
-            "consistent_load_device": common_gpu, "runtime_packages_observed": packages_observed,
+            "consistent_load_device": common_load, "runtime_packages_observed": packages_observed,
             "desktop_comparison": {"left": "plasma", "right": "vela", "differences": comparisons, "omitted": omitted},
             "performance_comparison_available": bool(comparisons)}

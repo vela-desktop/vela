@@ -25,13 +25,18 @@ def fake_result(phase, track, *, unsupported=None, value=10):
     data = {"status": "passed", "method": module.VERSION, "spec": module.SPEC, "phase": phase,
             "uid": 1001, "failures": [], "family_complete": False}
     device = {"vendor_id": 1, "device_id": 2, "drm_major": 226, "drm_minor": 128, "driver_id": 1,
-              "driver_version": 2, "api_version": 3, "sync_fd_source": "semaphore", "uid": 1001}
-    producer = {"device": device, "submitted": 10, "completed": 10, "presented": 9, "discarded": 0,
+              "driver_version": 2, "api_version": 3, "timestamp_period_ns": 1, "timestamp_valid_bits": 64, "uid": 1001}
+    producer = {"device": dict(device, sync_fd_source="semaphore", queue_family=1, compute_only_queue=True),
+                "submitted": 10, "completed": 10, "presented": 9, "discarded": 0,
                 "gpu_duration_ms": {"p50": 150, "p95": 154, "max": 156}}
+    gpu = {"source": dict(device, queue_family=0, graphics_queue=True),
+           "kind": "gpu", "jobs": 100, "timestamp_span_fraction": 0.9}
+    cpu = {"source": {"allowed_cpus": 2, "workers": [{"cpu": 0, "pid": 41}, {"cpu": 1, "pid": 42}]},
+           "kind": "cpu", "worker_count": 2, "mean_worker_cpu_fraction": .9}
     if track == "desktop":
         if phase == "slow-apps":
-            data["loads"] = {"explicit": {"metrics": producer}, "implicit": {"metrics": producer},
-                             "gpu": {"metrics": {"source": device}}}
+            data["loads"] = {"explicit": {"metrics": producer}, "implicit": {"metrics": copy.deepcopy(producer)},
+                             "gpu": {"metrics": gpu}, "cpu": {"metrics": cpu}}
         data["actions"] = [{"id": name, "metrics": {"first_observed_response_lower_ms": 3,
                             "first_observed_response_upper_ms": 22, "maximum_capture_gap_ms": 140},
                             "captures": [{"image_file": "sample.png"}]} for name in names]
@@ -54,9 +59,9 @@ def fake_result(phase, track, *, unsupported=None, value=10):
             sample["motion"] = {"presentation_intervals_ms": distribution, "submission_to_presentation_ms": distribution,
                                 "presented": 600, "discarded": 0, "gaps_over_1_5_refresh_periods": 2}
         if phase == "slow-apps" and name in ("explicit", "implicit"):
-            sample["producer"] = producer
-        if phase == "slow-apps" and name == "gpu":
-            sample["contention"] = {"source": device, "kind": "gpu", "jobs": 100, "timestamp_span_fraction": 0.9}
+            sample["producer"] = copy.deepcopy(producer)
+        if phase == "slow-apps" and name in ("cpu", "gpu"):
+            sample["contention"] = cpu if name == "cpu" else gpu
         if phase == "scaling":
             if name.startswith(f"corpus-{unsupported}-"):
                 continue
@@ -135,7 +140,10 @@ class Coverage(unittest.TestCase):
         plan, blocks = fixture(phases=["slow-apps"])
         data = suite.summarize(plan, blocks)
         self.assertTrue(data["consistent_load_device"])
-        load = blocks[1]["audit"]["desktop_observation"]["loads"]["gpu"]["metrics"]
+        loads = blocks[1]["audit"]["desktop_observation"]["loads"]
+        load = loads["gpu"]["metrics"]
+        for mode in ("explicit", "implicit"):
+            loads[mode]["metrics"]["device"]["driver_version"] = 99
         load["source"]["driver_version"] = 99
         data = suite.summarize(plan, blocks)
         self.assertFalse(data["consistent_load_device"])
@@ -143,6 +151,42 @@ class Coverage(unittest.TestCase):
         load["source"] = dict(load["source"], api_version=1)
         with self.assertRaisesRegex(BenchError, "Vulkan"):
             suite.summarize(plan, blocks)
+
+    def test_b3_placement_is_stable_per_track_and_distinct_from_the_lab_gpu_identity(self):
+        plan, blocks = fixture(phases=["slow-apps"], fast=False)
+        for i, block in enumerate(blocks):
+            if block["track"] == "desktop":
+                source = block["audit"]["desktop_observation"]["loads"]["cpu"]["metrics"]["source"]
+                for worker in source["workers"]:
+                    worker["cpu"] += 2
+                    worker["pid"] += 10 * i
+        data = suite.summarize(plan, blocks)
+        self.assertTrue(data["performance_comparison_available"])
+        self.assertTrue(data["replicated_selection"])
+        client = blocks[0]
+        device = data["load_devices"][client["id"]]
+        self.assertEqual(device["placement"]["worker_cpus"], [0, 1])
+        self.assertEqual(device["placement"]["queues"]["explicit"]["queue_family"], 1)
+        self.assertEqual(device["placement"]["queues"]["gpu"]["queue_family"], 0)
+        self.assertNotIn("placement", suite.gpu_identity(client))
+        loads = blocks[-1]["audit"]["desktop_observation"]["loads"]
+        loads["cpu"]["metrics"]["source"]["workers"][0]["cpu"] = 5
+        data = suite.summarize(plan, blocks)
+        self.assertFalse(data["consistent_load_device"])
+        self.assertFalse(data["replicated_selection"])
+        self.assertFalse(data["performance_comparison_available"])
+        self.assertTrue(data["series"])
+
+    def test_b3_queue_changes_are_detected_for_each_mode(self):
+        for mode in ("explicit", "implicit", "gpu"):
+            plan, blocks = fixture(phases=["slow-apps"])
+            sample = blocks[0]["audit"]["measurements"]["scenarios"][mode]
+            queue = sample["contention"]["source"] if mode == "gpu" else sample["producer"]["device"]
+            queue["queue_family"] = 7
+            with self.subTest(mode=mode):
+                data = suite.summarize(plan, blocks)
+                self.assertFalse(data["consistent_load_device"])
+                self.assertFalse(data["performance_comparison_available"])
 
     def test_subset_and_diagnostic_flags_are_independent(self):
         plan, blocks = fixture(phases=["responsiveness"], sync=True)
