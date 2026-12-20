@@ -320,12 +320,16 @@ struct retired_image {
     VkDeviceMemory memory;
 };
 
-// A semaphore used by a submission: free again when the timeline reaches
-// `point`. release: exportable as a sync_file (end of work).
+enum semaphore_retirement {
+    RECYCLE_WAIT,
+    RECYCLE_RELEASE,
+    DISCARD_RELEASE, // failed sync_file export, still signaled
+};
+
 struct used_semaphore {
     uint64_t point;
     VkSemaphore semaphore;
-    bool release;
+    enum semaphore_retirement action;
 };
 
 struct release_fence {
