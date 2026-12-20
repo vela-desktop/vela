@@ -7,6 +7,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <poll.h>
+#include <sys/eventfd.h>
 #include "../src/render/renderer.c"
 #include "../src/render/texture.c"
 
@@ -19,6 +20,10 @@ static uint64_t completed_point;
 static int counter_polls, end_calls, submit_calls, wait_calls, semaphore_creates, pipeline_creates;
 static int imported_fds, exported_fds, semaphore_destroys, last_exported_fd = -1;
 static VkResult submit_result, wait_result, end_result, semaphore_result, counter_result, pipeline_result;
+static VkResult fence_create_result, fence_export_result;
+static VkFence submitted_fence;
+static int fence_creates, fence_destroys, fence_exports;
+static bool already_signaled;
 
 void _wlr_log(enum wlr_log_importance importance, const char *format, ...) {}
 
@@ -133,6 +138,33 @@ VKAPI_ATTR void VKAPI_CALL vkDestroySemaphore(VkDevice device, VkSemaphore semap
     ++semaphore_destroys;
 }
 
+VKAPI_ATTR VkResult VKAPI_CALL vkCreateFence(
+    VkDevice device, const VkFenceCreateInfo *info, const VkAllocationCallbacks *allocator, VkFence *fence)
+{
+    const VkExportFenceCreateInfo *external = info->pNext;
+    assert(!info->flags && external && external->sType == VK_STRUCTURE_TYPE_EXPORT_FENCE_CREATE_INFO);
+    assert(external->handleTypes == VK_EXTERNAL_FENCE_HANDLE_TYPE_SYNC_FD_BIT);
+    if (fence_create_result == VK_SUCCESS) *fence = (VkFence)(uintptr_t)++fence_creates;
+    return fence_create_result;
+}
+
+VKAPI_ATTR void VKAPI_CALL vkDestroyFence(VkDevice device, VkFence fence, const VkAllocationCallbacks *allocator)
+{
+    if (fence) ++fence_destroys;
+}
+
+static VkResult VKAPI_PTR export_fence_fd(VkDevice device, const VkFenceGetFdInfoKHR *info, int *fd)
+{
+    assert(info->fence && info->fence == submitted_fence);
+    assert(info->handleType == VK_EXTERNAL_FENCE_HANDLE_TYPE_SYNC_FD_BIT);
+    ++fence_exports;
+    if (fence_export_result != VK_SUCCESS) return fence_export_result;
+    *fd = already_signaled ? -1 : eventfd(0, EFD_CLOEXEC);
+    assert(already_signaled || *fd >= 0);
+    last_exported_fd = *fd;
+    return VK_SUCCESS;
+}
+
 VKAPI_ATTR VkResult VKAPI_CALL vkCreateGraphicsPipelines(VkDevice device, VkPipelineCache cache,
     uint32_t count, const VkGraphicsPipelineCreateInfo *infos, const VkAllocationCallbacks *allocator,
     VkPipeline *pipelines)
@@ -170,6 +202,11 @@ static VkResult VKAPI_PTR fault_export_fd(VkDevice device, const VkSemaphoreGetF
 VKAPI_ATTR VkResult VKAPI_CALL vkQueueSubmit2(VkQueue queue, uint32_t count,
     const VkSubmitInfo2 *submissions, VkFence fence)
 {
+    submitted_fence = fence;
+    if (fence) {
+        assert(count == 1 && submissions->signalSemaphoreInfoCount == 1);
+        assert(submissions->pSignalSemaphoreInfos[0].value > 0); // Keep the timeline signal.
+    }
     ++submit_calls;
     return submit_result;
 }
@@ -266,9 +303,10 @@ static void semaphore_creation_loss(void)
     semaphore_result = VK_SUCCESS;
 }
 
-// The arrays a submit grows; a real renderer frees them in its teardown.
+// The resources a submit retains; a real renderer frees them in its teardown.
 static void free_submit_arrays(struct vela_renderer *renderer)
 {
+    destroy_release_fences(renderer);
     free(renderer->wait_infos);
     free(renderer->wait_semaphores);
     free(renderer->used_semaphores);
@@ -334,12 +372,104 @@ static void semaphore_fd_export_loss(void)
     free_submit_arrays(&renderer);
 }
 
-static void debug_sync_failed_wait_closes_exported_fd(void)
+static void release_fence_lifetime(void)
 {
-    struct vela_vulkan vk = { .sync_file = true, .get_semaphore_fd = valid_export_fd };
+    struct vela_vulkan vk = {
+        .venus = true, .sync_file = true, .get_fence_fd = export_fence_fd, .get_semaphore_fd = valid_export_fd
+    };
+    struct vela_renderer renderer = { .vk = &vk, .timeline = (VkSemaphore)(uintptr_t)1 };
+    const VkCommandBuffer cmd = (VkCommandBuffer)(uintptr_t)1;
+    enum { SLOTS = sizeof(renderer.release_fences) / sizeof(renderer.release_fences[0]) };
+    int pending[SLOTS], first_fd = -1, fd;
+    fence_creates = fence_exports = fence_destroys = wait_calls = exported_fds = 0;
+    assert(vela_renderer_submit_readback(&renderer, cmd) == 1 && !submitted_fence && !fence_creates);
+
+    // Completing a timeline point alone must not recycle a pending submission fence.
+    for (int i = 0; i < SLOTS; ++i) {
+        assert(vela_renderer_submit(&renderer, cmd, NULL, 0, &fd) == (uint64_t)i + 2);
+        assert(fence_creates == i + 1 && submitted_fence == renderer.release_fences[i].handle);
+        pending[i] = renderer.release_fences[i].pending_fd;
+        assert(pending[i] >= 3 && pending[i] != fd && fcntl(pending[i], F_GETFD) == FD_CLOEXEC);
+        if (i == 0)
+            first_fd = fd;
+        else
+            close(fd);
+        completed_point = renderer.last_point;
+        vela_renderer_collect(&renderer);
+    }
+    // Saturation falls back to the binary semaphore without a CPU wait.
+    assert(vela_renderer_submit(&renderer, cmd, NULL, 0, &fd) && fd >= 0);
+    assert(!submitted_fence && exported_fds == 1 && fence_exports == SLOTS && !wait_calls);
+    close(fd);
+
+    VkFence first = renderer.release_fences[0].handle;
+    assert(eventfd_write(first_fd, 1) == 0);
+    close(first_fd);
+    assert(vela_renderer_submit(&renderer, cmd, NULL, 0, &fd) && fd >= 0);
+    assert(submitted_fence == first && fence_creates == SLOTS && fence_exports == SLOTS + 1 && !wait_calls);
+    pending[0] = renderer.release_fences[0].pending_fd;
+    close(fd);
+    free_submit_arrays(&renderer);
+    assert(fence_destroys == SLOTS);
+    for (int i = 0; i < SLOTS; ++i) assert(fcntl(pending[i], F_GETFD) == -1 && errno == EBADF);
+    completed_point = 0;
+}
+
+static void release_fence_fallbacks(void)
+{
+    const VkCommandBuffer cmd = (VkCommandBuffer)(uintptr_t)1;
+    enum { DISABLED, CREATE_ERROR, EXPORT_ERROR, SIGNALED, CREATE_LOSS, EXPORT_LOSS };
+    for (int mode = DISABLED; mode <= EXPORT_LOSS; ++mode) {
+        struct vela_vulkan vk = { .venus = true,
+            .sync_file = mode != DISABLED,
+            .get_fence_fd = export_fence_fd,
+            .get_semaphore_fd = valid_export_fd };
+        struct vela_renderer renderer = { .vk = &vk, .timeline = (VkSemaphore)(uintptr_t)1 };
+        fence_creates = fence_exports = fence_destroys = wait_calls = submit_calls = exported_fds = 0;
+        fence_create_result = mode == CREATE_LOSS ? VK_ERROR_DEVICE_LOST
+            : mode == CREATE_ERROR                ? VK_ERROR_OUT_OF_HOST_MEMORY
+                                                  : VK_SUCCESS;
+        fence_export_result = mode == EXPORT_LOSS ? VK_ERROR_DEVICE_LOST
+            : mode == EXPORT_ERROR                ? VK_ERROR_TOO_MANY_OBJECTS
+                                                  : VK_SUCCESS;
+        already_signaled = mode == SIGNALED;
+        completed_point = 1;
+        int fd = -1;
+        uint64_t point = vela_renderer_submit(&renderer, cmd, NULL, 0, &fd);
+        assert(submit_calls == (mode != CREATE_LOSS));
+        if (mode == CREATE_LOSS || mode == EXPORT_LOSS) {
+            assert(!point && vk.loss.lost && !wait_calls && fd == -1 && !exported_fds);
+            assert(fence_exports == (mode == EXPORT_LOSS));
+        } else if (mode == CREATE_ERROR) {
+            assert(point == 1 && !submitted_fence && exported_fds == 1 && !wait_calls && fd >= 0);
+            close(fd);
+        } else {
+            assert(point == 1 && fd == -1 && wait_calls == 1 && !exported_fds);
+            assert(fence_exports == (mode != DISABLED));
+            if (mode == EXPORT_ERROR) {
+                assert(renderer.release_fences_disabled);
+                assert(vela_renderer_submit(&renderer, cmd, NULL, 0, &fd) == 2 && fd >= 0);
+                assert(!submitted_fence && exported_fds == 1 && fence_exports == 1);
+                close(fd);
+            }
+        }
+        free_submit_arrays(&renderer);
+        assert(fence_creates == fence_destroys);
+    }
+    fence_create_result = fence_export_result = VK_SUCCESS;
+    already_signaled = false;
+    completed_point = 0;
+}
+
+static void debug_sync_failed_wait_closes_exported_fd(bool fence)
+{
+    struct vela_vulkan vk = { .sync_file = true,
+        .get_semaphore_fd = valid_export_fd,
+        .venus = fence,
+        .get_fence_fd = fence ? export_fence_fd : NULL };
     struct vela_renderer renderer = { .vk = &vk, .timeline = (VkSemaphore)(uintptr_t)1 };
     assert(setenv("VELA_DEBUG_SYNC", "1", 1) == 0);
-    exported_fds = submit_calls = wait_calls = 0;
+    fence_exports = exported_fds = submit_calls = wait_calls = 0;
     last_exported_fd = -1;
     completed_point = 0;
     counter_result = semaphore_result = submit_result = end_result = VK_SUCCESS;
@@ -348,7 +478,7 @@ static void debug_sync_failed_wait_closes_exported_fd(void)
     int release_fd = -1;
     assert(!vela_renderer_submit(&renderer, (VkCommandBuffer)(uintptr_t)1, NULL, 0, &release_fd));
     assert(!vk.loss.lost && vk.terminal_error);
-    assert(exported_fds == 1 && submit_calls == 1 && wait_calls == 1);
+    assert(fence_exports == fence && exported_fds == !fence && submit_calls == 1 && wait_calls == 1);
     assert(last_exported_fd >= 0 && release_fd == -1);
     errno = 0;
     assert(fcntl(last_exported_fd, F_GETFD) == -1 && errno == EBADF);
@@ -653,6 +783,7 @@ static void rearmed_timer_keeps_queued_readbacks(void)
 
 int main(void)
 {
+    assert(unsetenv("VELA_DEBUG_SYNC") == 0);
     staging_failures();
     device_loss_stops_reuse();
     map_loss_stops_new_allocations();
@@ -660,7 +791,10 @@ int main(void)
     failed_end_releases_command_reservations();
     pipeline_loss_blocks_new_pipeline_work();
     semaphore_fd_export_loss();
-    debug_sync_failed_wait_closes_exported_fd();
+    release_fence_lifetime();
+    release_fence_fallbacks();
+    debug_sync_failed_wait_closes_exported_fd(false);
+    debug_sync_failed_wait_closes_exported_fd(true);
     semaphore_fd_import_loss();
     counter_query_loss_stops_polling();
     timeline_wait_nonterminal_error_is_fatal();

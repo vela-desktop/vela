@@ -13,7 +13,9 @@
 #include "util.h"
 
 #include <drm_fourcc.h>
+#include <fcntl.h>
 #include <inttypes.h>
+#include <poll.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -247,6 +249,15 @@ static void destroy_blur_image(VkDevice device, struct vela_blur_image *image)
 
 static void destroy_target(struct vela_target *target);
 
+static void destroy_release_fences(struct vela_renderer *r)
+{
+    for (size_t i = 0; i < sizeof(r->release_fences) / sizeof(r->release_fences[0]); ++i) {
+        struct release_fence *slot = &r->release_fences[i];
+        if (slot->pending_fd) close(slot->pending_fd);
+        if (slot->handle) vkDestroyFence(r->vk->device, slot->handle, NULL);
+    }
+}
+
 static void destroy(struct vela_renderer *r)
 {
     r->destroying = true;
@@ -314,6 +325,7 @@ static void destroy(struct vela_renderer *r)
         vkDestroySemaphore(device, r->used_semaphores[i].semaphore, NULL);
     }
     r->used_semaphore_count = 0;
+    destroy_release_fences(r);
 
     for (int i = 0; i < r->staging_count; ++i) {
         vkDestroyBuffer(device, r->staging[i].buffer, NULL);
@@ -947,6 +959,69 @@ bool vela_renderer_take_extent_rejection(struct wlr_renderer *wlr, const struct 
 
 // ---------------------------------------------------------- submission --
 
+// On Venus, exporting a semaphore can block the compositor until the GPU
+// finishes. A submission fence can export a still-pending sync_file instead.
+static struct release_fence *take_release_fence(struct vela_renderer *r)
+{
+    if (!r->vk->get_fence_fd || r->release_fences_disabled) return NULL;
+    for (size_t i = 0; i < sizeof(r->release_fences) / sizeof(r->release_fences[0]); ++i) {
+        struct release_fence *slot = &r->release_fences[i];
+        if (slot->pending_fd) {
+            // SYNC_FD export resets the payload. Check the original submission
+            // before reusing the handle: the timeline can signal before its fence.
+            struct pollfd fd = { .fd = slot->pending_fd, .events = POLLIN };
+            if (poll(&fd, 1, 0) != 1 || fd.revents != POLLIN) continue;
+            close(slot->pending_fd);
+            slot->pending_fd = 0;
+        }
+        if (!slot->handle) {
+            const VkExportFenceCreateInfo external = {
+                .sType = VK_STRUCTURE_TYPE_EXPORT_FENCE_CREATE_INFO,
+                .handleTypes = VK_EXTERNAL_FENCE_HANDLE_TYPE_SYNC_FD_BIT,
+            };
+            const VkFenceCreateInfo info = {
+                .sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO,
+                .pNext = &external,
+            };
+            VkFence fence;
+            if (!vela_vulkan_result(r->vk, vkCreateFence(r->vk->device, &info, NULL, &fence), "vkCreateFence")) {
+                r->release_fences_disabled = true;
+                return NULL;
+            }
+            slot->handle = fence;
+        }
+        return slot;
+    }
+    return NULL; // all pending, use the normal semaphore path for this submission
+}
+
+static int export_release_fence(struct vela_renderer *r, struct release_fence *slot)
+{
+    const VkFenceGetFdInfoKHR info = {
+        .sType = VK_STRUCTURE_TYPE_FENCE_GET_FD_INFO_KHR,
+        .fence = slot->handle,
+        .handleType = VK_EXTERNAL_FENCE_HANDLE_TYPE_SYNC_FD_BIT,
+    };
+    int fd;
+    if (!vela_vulkan_result(r->vk, r->vk->get_fence_fd(r->vk->device, &info, &fd), "vkGetFenceFdKHR")) {
+        // Already submitted. Keep the fence until shutdown and wait for the
+        // timeline below, just as when semaphore export is unavailable.
+        r->release_fences_disabled = true;
+        return -1;
+    }
+    if (fd >= 0) {
+        int copy = fcntl(fd, F_DUPFD_CLOEXEC, 3);
+        if (copy < 0) {
+            // The caller still owns a valid sync_file. Never reuse an untracked fence.
+            wlr_log_errno(WLR_ERROR, "Venus: cannot retain release sync_file, reverting to semaphores");
+            r->release_fences_disabled = true;
+        } else {
+            slot->pending_fd = copy;
+        }
+    }
+    return fd; // Vulkan may return -1 for an already signaled fence
+}
+
 static VkSemaphore take_semaphore(struct vela_renderer *r, bool release)
 {
     if (vela_vulkan_unusable(r->vk)) return VK_NULL_HANDLE;
@@ -1112,7 +1187,9 @@ static uint64_t submit(struct vela_renderer *r, VkCommandBuffer cmd, const int *
     };
     uint32_t signal_count = 1;
     VkSemaphore release = VK_NULL_HANDLE;
-    if (release_fd && vk->sync_file) {
+    bool export_sync = release_fd && vk->sync_file && inputs_ready && !vela_vulkan_unusable(vk);
+    struct release_fence *fence = export_sync ? take_release_fence(r) : NULL;
+    if (export_sync && !fence) {
         release = take_semaphore(r, true);
         if (release) {
             signals[signal_count++] = (VkSemaphoreSubmitInfo) {
@@ -1133,7 +1210,8 @@ static uint64_t submit(struct vela_renderer *r, VkCommandBuffer cmd, const int *
         .pSignalSemaphoreInfos = signals,
     };
     VkResult submitted = inputs_ready && !vela_vulkan_unusable(vk)
-        ? vkQueueSubmit2(vk->queue, 1, &submit_info, VK_NULL_HANDLE) : VK_ERROR_INITIALIZATION_FAILED;
+        ? vkQueueSubmit2(vk->queue, 1, &submit_info, fence ? fence->handle : VK_NULL_HANDLE)
+        : VK_ERROR_INITIALIZATION_FAILED;
     bool ok = inputs_ready && vela_vulkan_result(vk, submitted, "vkQueueSubmit2");
 
     // Command buffers become available again once the GPU has executed them.
@@ -1175,7 +1253,9 @@ static uint64_t submit(struct vela_renderer *r, VkCommandBuffer cmd, const int *
     for (uint32_t i = 0; i < waits; ++i) {
         semaphore_used_until(r, r->wait_semaphores[i], false, point);
     }
-    if (release) {
+    if (fence) {
+        *release_fd = export_release_fence(r, fence);
+    } else if (release) {
         const VkSemaphoreGetFdInfoKHR get_info = {
             .sType = VK_STRUCTURE_TYPE_SEMAPHORE_GET_FD_INFO_KHR,
             .semaphore = release,
