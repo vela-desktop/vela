@@ -635,6 +635,75 @@ class SuiteCampaign(unittest.TestCase):
         with self.assertRaisesRegex(BenchError, "already completed"):
             self.run_suite(phases=["motion"], resume=data["run_id"])
 
+    def launch_overhead(self):
+        from vela_bench import pilot
+        execute = campaign.execute
+
+        def local(*args, **options):
+            return execute(*args, layout=self.layout, **options)
+
+        with (patch.object(pilot, "Host", return_value=SimpleNamespace()), patch.object(pilot, "require_root"),
+              patch.object(campaign, "execute", side_effect=local), contextlib.redirect_stdout(io.StringIO())):
+            return pilot.launcher_main(["campaign", "--case", "suite", "--phase", "overhead", "--fast", "--yes"])
+
+    def test_ctrl_c_during_final_rehash_stops_live_progress_without_repeating_work(self):
+        with patch.object(campaign, "inspect_campaign", side_effect=KeyboardInterrupt):
+            self.assertEqual(self.launch_overhead(), 130)
+        data = campaign.latest(self.layout)
+        run_id = data["run_id"]
+        self.assertEqual(data["stage"], "interrupted")
+        self.assertIsNone(campaign.running_progress(self.layout, run_id))
+        with self.assertRaisesRegex(BenchError, "active running"):
+            campaign.request_cancel(run_id, self.layout)
+        self.assertTrue(campaign.read_export(self.export())["execution_complete"])
+        self.assertEqual(self.run_suite(phases=["overhead"], resume=run_id), 0)
+        self.assertEqual(self.calls, ["vela", "plasma"])
+
+    def test_ctrl_c_at_checkpoint_retains_only_atomically_committed_blocks(self):
+        for committed in (False, True):
+            def interrupt(path, data, *, save=committed):
+                if path.name != "complete.json" or save:
+                    atomic_json(path, data)
+                if path.name == "complete.json":
+                    raise KeyboardInterrupt
+
+            self.calls.clear()
+            with self.subTest(committed=committed):
+                with patch.object(campaign, "atomic_json", side_effect=interrupt):
+                    self.assertEqual(self.launch_overhead(), 130)
+                data = campaign.read_export(self.export())
+                self.assertEqual(data["stage"], "interrupted")
+                self.assertEqual(data["blocks"][0]["status"], "complete" if committed else "interrupted")
+                self.assertEqual(data["blocks"][1]["status"], "not-run")
+                self.assertEqual(self.run_suite(phases=["overhead"], resume=data["run_id"]), 0)
+                self.assertEqual(self.calls, ["vela", "plasma"] if committed else ["vela", "vela", "plasma"])
+
+    def test_final_integrity_failure_cannot_leave_live_progress(self):
+        inspect = campaign.inspect_campaign
+
+        def changed(directory):
+            next((self.layout.base / "pilots").glob("*/sample.jsonl")).write_text("different")
+            return inspect(directory)
+
+        with patch.object(campaign, "inspect_campaign", side_effect=changed), contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(self.launch_overhead(), 2)
+        run_id = read_json(self.layout.base / "campaign-active.json")["run_id"]
+        self.assertIsNone(campaign.running_progress(self.layout, run_id))
+        with self.assertRaisesRegex(BenchError, "evidence changed"):
+            campaign.latest(self.layout)
+        with self.assertRaisesRegex(BenchError, "active running"):
+            campaign.request_cancel(run_id, self.layout)
+
+    def test_ctrl_c_after_done_does_not_reopen_the_campaign(self):
+        def interrupt(path, data):
+            atomic_json(path, data)
+            if path.name == "manifest.json" and data.get("stage") == "done":
+                raise KeyboardInterrupt
+
+        with patch.object(campaign, "atomic_json", side_effect=interrupt):
+            self.assertEqual(self.launch_overhead(), 130)
+        self.assertEqual(campaign.read_export(self.export())["stage"], "done")
+
     def test_countdown_interrupt_is_durable_and_precedes_first_launch(self):
         self.sleep.side_effect = KeyboardInterrupt
         self.assertEqual(self.run_suite(phases=["overhead"]), 130)

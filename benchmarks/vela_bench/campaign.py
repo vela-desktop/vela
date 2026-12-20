@@ -3,7 +3,7 @@
 
 """Common durable block executor for qualification, calibration and P1 exercises."""
 
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import ctypes
 import errno
 import fcntl
@@ -443,6 +443,9 @@ def inspect_campaign(directory):
                 continue
             last = max(attempts, key=lambda path: int(path.stem.split("-")[-1]))
             attempt = read_json(last)
+            if manifest["stage"] == "interrupted" and attempt["status"] == "running":
+                # Keep the partial attempt verbatim, but it no longer has a live worker.
+                attempt.update(status="interrupted", error=manifest.get("error"))
             if attempt["status"] != "complete":
                 accepted.append({**block, "status": attempt["status"], "error": attempt.get("error"),
                                  "pilot_run_id": attempt.get("pilot_run_id"), "audit": attempt.get("audit", {})})
@@ -670,6 +673,30 @@ def publish_cancellation(directory, manifest, run_id, *, interrupted=False):
     return True
 
 
+@contextmanager
+def _checkpoint_abort(directory, run_id, execution_id):
+    """Stop provisional status on Ctrl+C or errors outside the worker loop."""
+    try:
+        yield
+    except (KeyboardInterrupt, BenchError, OSError) as exc:
+        with cancellation_gate(directory):
+            # The last atomic rename may have completed before Ctrl+C.
+            # Never demote a terminal checkpoint or a previous execution.
+            path = directory / "manifest.json"
+            manifest = read_json(path)
+            if manifest["stage"] == "running" and manifest.get("execution_id") == execution_id:
+                manifest.pop("progress", None)
+                if isinstance(exc, KeyboardInterrupt):
+                    resume_journal(directory / "events.jsonl")
+                    publish_cancellation(directory, manifest, run_id, interrupted=True)
+                else:
+                    manifest.update(stage="interrupted", error=str(exc))
+                    atomic_json(path, manifest)
+                    append_event(directory / "events.jsonl", {"event": "campaign-failed", "error": str(exc)},
+                                 campaign=True)
+        raise
+
+
 def execute(
     host,
     targets=None,
@@ -697,7 +724,7 @@ def execute(
     tty_preconditions(host)
     require_workers_stopped(host)
     setup = load_setup(host, layout)
-    with campaign_lock(layout), qualification_lock(layout):
+    with campaign_lock(layout), qualification_lock(layout), ExitStack() as lifecycle:
         root = layout.base / "campaigns"
         durable_mkdir(root, exist_ok=True)
         trusted(root, directory=True)
@@ -806,6 +833,7 @@ def execute(
                 attempt_path = directory / "blocks" / block_id / f"attempt-{record['attempt']:04d}.json"
                 if not attempt_path.exists() or read_json(attempt_path) != record:
                     atomic_json(attempt_path, record)
+        lifecycle.enter_context(_checkpoint_abort(directory, run_id, execution_id))
         checkpoint_ids = set(completed)
         manifest.update(stage="running", revision=revision, execution_id=execution_id, checkpoint_count=len(checkpoint_ids))
         manifest.pop("error", None)
