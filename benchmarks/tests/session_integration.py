@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 Brando Giuffrida
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""P0 controls with native private compositors and actual systemd instruments.
+"""P0 controls or P2 measurements with private compositors and user units.
 
 Only the input device and privileged UID/VT boundaries are fixtures. The
 production controllers, presentation, captures, services and cleanup are real.
@@ -16,14 +16,14 @@ import shutil
 import signal
 import subprocess
 import sys
-import tempfile
 import time
 from types import SimpleNamespace
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests/functional"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from harness import BUILD, Session, tool
-from vela_bench.archive import atomic_json, read_json
+from vela_bench.archive import atomic_json, decode_json, read_json
 from vela_bench.calibration import parse_input, run_input
 from vela_bench.conditions import normalized_outputs
 from vela_bench.diagnostics import SCENARIOS, run_probe
@@ -31,7 +31,10 @@ from vela_bench.host import ACCOUNT, Layout
 from vela_bench.model import vela_environment
 from vela_bench.pilot import desktop_environment
 from private_manager import PrivateManager, prepare_tools
+from private_runtime import private_directory
 from contention_integration import KEYBOARD
+import private_p2
+import private_renderer
 
 KWIN_INPUT = '''import json,subprocess,sys
 p=subprocess.Popen([sys.argv[1]],stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)
@@ -45,14 +48,34 @@ finally:p.stdin.close();p.wait(timeout=3)
 '''
 
 
-def check(target, directory, env):
-    layout = Layout(directory)
-    prepare_tools(layout, BUILD)
+def private_socket(target, directory, env):
+    runtime = directory.parent / 'runtime'
+    socket = runtime / env.get('WAYLAND_DISPLAY', '')
+    if (env.get('XDG_RUNTIME_DIR') != str(runtime) or socket.parent != runtime or 'WAYLAND_SOCKET' in env
+            or (target == 'plasma' and socket.name != 'wayland-session-selftest')
+            or (target == 'vela' and env.get('WLR_BACKENDS') != 'headless')):
+        raise RuntimeError('Expected the private test compositor')
+    return socket
+
+
+def check(target, directory, env, *, p2=None, session=None):
+    socket = private_socket(target, directory, env)
+
+    def health():
+        if not socket.is_socket() or (session and session.process.poll() is not None):
+            raise RuntimeError('Private compositor stopped during measurement')
+
+    health()
+    if target == 'vela' and os.environ.get('VELA_SELFTEST_EVIDENCE'):
+        private_renderer.save(directory, target, private_renderer.vela(session))
+    if target == 'plasma' and env.get('VELA_RECORD_RENDERER') == '1':
+        private_renderer.save(directory, target, private_renderer.kwin(env, directory.parent / 'runtime'))
+    layout = Layout(directory.parent / 'fixture')
     profile = {'primary': 'HEADLESS-1', 'mode': {'width': 1920, 'height': 1080}}
     if target == 'plasma':
-        outputs = normalized_outputs(subprocess.check_output([tool('vela-bench-desktop'), '--outputs'],
-                                                             env=env, text=True), target)
-        profile['primary'] = next(row['name'] for row in outputs if row['enabled'])
+        raw = subprocess.check_output([tool('vela-bench-desktop'), '--outputs'], env=env, text=True, timeout=30)
+        if not p2:
+            profile['primary'] = next(row['name'] for row in normalized_outputs(raw, target) if row['enabled'])
     record = {'uid': os.getuid(), 'gid': os.getgid(),
               'files': {str(layout.probe): hashlib.sha256(layout.probe.read_bytes()).hexdigest()}}
 
@@ -64,6 +87,10 @@ def check(target, directory, env):
                 return subprocess.Popen(args, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                         stderr=errors, bufsize=0)
             return super().spawn(command, errors)
+
+    if p2:
+        outputs = session.state()['outputs'] if target == 'vela' else decode_json(raw)
+        return private_p2.collect(InputHost(env, layout), record, directory, target, layout, outputs, health, p2)
 
     results = []
     try:
@@ -92,14 +119,15 @@ def check(target, directory, env):
                     'real_user_manager': True, 'native_capture': True, 'profile': profile})
 
 
-def main(target, vela_sync_test=False):
+def main(target, vela_sync_test=False, *, p2=None):
     if vela_sync_test and target != 'vela':
         raise ValueError('Sync-test controls require Vela')
-    with tempfile.TemporaryDirectory(prefix='vela-session-selftest-') as temporary:
+    with private_directory(prefix='vela-session-selftest-', controller=True) as temporary:
         base = Path(temporary)
         directory = base / 'evidence'
         directory.mkdir()
-        layout = Layout(directory)
+        # Keep the instrument symlinks, private HOME and caches out of saved evidence.
+        layout = Layout(base / 'fixture')
         prepare_tools(layout, BUILD)
         runtime = base / 'runtime'
         runtime.mkdir(mode=0o700)
@@ -140,17 +168,22 @@ def main(target, vela_sync_test=False):
                         session.wait_for_log("VELA_READY_WAIT=0: frames wait for the apps' GPU")
                         atomic_json(directory / 'runtime-profile.json', {'environment': vela_environment(True),
                             'scanout_policy': policy, 'gpu_wait_log_verified': True, 'physical_acceptance': False})
-                    check(target, directory, session.client_env)
+                    check(target, directory, session.client_env, p2=p2, session=session)
             else:
+                if os.environ.get('VELA_SELFTEST_EVIDENCE'):
+                    env['VELA_RECORD_RENDERER'] = '1'
+                child = [sys.executable, str(Path(__file__).resolve()), 'plasma', '--plasma-child', str(directory)]
+                if p2:
+                    child.append('--p2-' + p2)
                 command = ['dbus-run-session', '--', 'kwin_wayland', '--virtual', '--width', '1920', '--height', '1080',
                     '--socket', 'wayland-session-selftest', '--no-lockscreen', '--no-kactivities', '--exit-with-session',
-                    shlex.join([sys.executable, str(Path(__file__).resolve()), '--plasma-child', str(directory)])]
+                    shlex.join(child)]
                 with (directory / 'kwin.log').open('w') as log:
                     process = subprocess.Popen(command, env=env, stdout=log, stderr=subprocess.STDOUT, start_new_session=True)
                     try:
-                        status = process.wait(timeout=100)
+                        status = process.wait(timeout={None: 100, 'neutral': 240, 'slow-apps': 1140}.get(p2, 180))
                         if status:
-                            raise RuntimeError('Private KWin controls failed: ' + (directory / 'kwin.log').read_text()[-5000:])
+                            raise RuntimeError('Private KWin test failed: ' + (directory / 'kwin.log').read_text()[-5000:])
                     finally:
                         try:
                             os.killpg(process.pid, signal.SIGTERM)
@@ -178,11 +211,27 @@ def main(target, vela_sync_test=False):
 
 
 if __name__ == '__main__':
-    if len(sys.argv) > 1 and sys.argv[1] == '--plasma-child':
-        check('plasma', Path(sys.argv[2]), dict(os.environ))
+    args = argparse.ArgumentParser(description=__doc__)
+    args.add_argument('target', choices=('vela', 'plasma'))
+    args.add_argument('--vela-sync-test', action='store_true')
+    workloads = args.add_mutually_exclusive_group()
+    workloads.add_argument('--p2-neutral', action='store_const', dest='p2', const='neutral',
+                           help='Run neutral responsiveness and motion')
+    workloads.add_argument('--p2-responsiveness', action='store_const', dest='p2', const='responsiveness',
+                           help='Run only the neutral input phase')
+    workloads.add_argument('--p2-motion', action='store_const', dest='p2', const='motion',
+                           help='Run only the neutral animation phase')
+    workloads.add_argument('--p2-slow-apps', action='store_const', dest='p2', const='slow-apps',
+                           help='Run paired GPU producer, CPU and GPU contention measurements')
+    args.epilog = ('Save raw files with VELA_SELFTEST_EVIDENCE. '
+                   'Reopen P2 results with benchmarks/tests/private_p2.py.')
+    args.add_argument('--plasma-child', type=Path, help=argparse.SUPPRESS)
+    options = args.parse_args()
+    if os.geteuid() == 0:
+        args.error('Private sessions must run unprivileged')
+    if options.plasma_child:
+        if options.target != 'plasma' or options.vela_sync_test:
+            args.error('Expected a private KWin child')
+        check('plasma', options.plasma_child, dict(os.environ), p2=options.p2)
     else:
-        args = argparse.ArgumentParser(description=__doc__)
-        args.add_argument('target', choices=('vela', 'plasma'))
-        args.add_argument('--vela-sync-test', action='store_true')
-        options = args.parse_args()
-        main(options.target, options.vela_sync_test)
+        main(options.target, options.vela_sync_test, p2=options.p2)
