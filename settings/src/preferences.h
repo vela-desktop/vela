@@ -142,8 +142,8 @@ class Preferences : public QObject {
     // --- Power ---
     Q_PROPERTY(int screenOffMinutes READ screenOffMinutes WRITE setScreenOffMinutes NOTIFY idleChanged)
     Q_PROPERTY(bool lockOnIdle READ lockOnIdle WRITE setLockOnIdle NOTIFY idleChanged)
-    // Vela's language (language= in vela.conf): "", "it" or "en". Empty: like
-    // the system. The apps apply it themselves (common/src/language.h).
+    // A built catalog suffix, or empty to follow the system.
+    Q_PROPERTY(QVariantList languages READ languages CONSTANT)
     Q_PROPERTY(QString language READ language WRITE setLanguage NOTIFY languageChanged)
     // TEMPORARY until Vela Secrets: selected at the next graphical login.
     Q_PROPERTY(QString secretBackend READ secretBackend WRITE setSecretBackend NOTIFY secretBackendChanged)
@@ -374,6 +374,7 @@ public:
     void setScreenOffMinutes(int minutes);
     bool lockOnIdle() const { return m_lockOnIdle; }
     void setLockOnIdle(bool on);
+    QVariantList languages() const;
     QString language() const { return m_language; }
     void setLanguage(const QString& language);
     QString secretBackend() const { return m_secretBackend; }

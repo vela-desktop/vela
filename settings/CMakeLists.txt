@@ -201,21 +201,11 @@ target_link_libraries(vela-settings PRIVATE
 install(TARGETS vela-settings RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 install(FILES vela-settings.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applications)
 
-# Translations: strings in the code are in English. Each language has its
-# i18n/vela-settings_<lang>.ts (it: Italian, pt: Brazilian Portuguese, de: German),
-# compiled into the executable as :/i18n/vela-settings_<lang>.qm and loaded by
-# common/src/language.h. After changing texts:
-#   cmake --build build --target update_translations
-find_package(Qt6 6.7 REQUIRED COMPONENTS LinguistTools)
-qt_add_translations(TARGETS vela-settings SOURCE_TARGETS vela-settings-catalog vela-settings vela-displays vela-controls vela-bluetooth-client vela-bluetooth-ui vela-updates-client
+vela_add_translations(vela-settings i18n
+    SOURCE_TARGETS vela-settings-catalog vela-settings vela-displays vela-controls vela-bluetooth-client vela-bluetooth-ui vela-updates-client
     vela-apps vela-system-actions vela-service-menus vela-network
     vela-system-status vela-brightness-model vela-keyboard-options vela-tray-icons
-    ${vela_settings_models}
-    TS_FILES i18n/vela-settings_it.ts i18n/vela-settings_pt.ts i18n/vela-settings_de.ts
-    RESOURCE_PREFIX /i18n
-    LUPDATE_TARGET vela-settings_lupdate
-    LRELEASE_TARGET vela-settings_lrelease
-    LUPDATE_OPTIONS -source-language en -no-obsolete -locations none)
+    ${vela_settings_models})
 
 # Settings' own pieces (tests/tst_*.qml) under Qt Quick Test, with fake
 # Vela.Bluetooth and Vela.Updates, with animation effects on and off.

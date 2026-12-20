@@ -10,6 +10,10 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- Settings offers a language once any Vela app has a finished translation.
+  Spanish (Spain) also picks up Weblate's European Spanish catalog.
+  Apps without that translation fall back to English.
+
 - Start now finds Flatpak apps and their icons even if you install Flatpak
   during the current session. You can search for and launch them immediately
   without signing out (#408).

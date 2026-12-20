@@ -126,6 +126,10 @@ if(VELA_BUILD_SHELL)
                 -P "${PROJECT_BINARY_DIR}/CheckQtImports.cmake" -- "$<TARGET_FILE:${target}>")
         endfunction()
     endif()
+    find_package(Qt6 6.7 REQUIRED COMPONENTS LinguistTools)
+    include(cmake/VelaTranslations.cmake)
+    include_directories("${PROJECT_BINARY_DIR}/i18n")
+
     # A model and its meta-object have the same dependencies in the app
     # and in its tests. Keep test-only definitions on the executables.
     function(vela_add_model target source)
@@ -152,6 +156,7 @@ if(VELA_BUILD_POLKIT)
     add_subdirectory(polkit)
 endif()
 if(VELA_BUILD_SHELL)
+    vela_write_languages()
     # Keep embedded sources and bytecode, but avoid qmlcachegen's native
     # bindings to private Qt Declarative helpers (docs/qt-private-api.md).
     set(vela_qml_apps vela-shell vela-settings vela-files)

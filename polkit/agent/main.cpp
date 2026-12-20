@@ -263,17 +263,8 @@ int main(int argc, char* argv[])
     std::signal(SIGPIPE, SIG_IGN);
     // polkitd's messages (and app names) in Vela's language:
     // libpolkit-agent-1 sends polkitd the value of LANG.
-    const std::string language = configuredLanguage();
-    if (language == "it") {
-        setenv("LANG", "it_IT.UTF-8", true);
-    } else if (language == "en") {
-        setenv("LANG", "en_US.UTF-8", true);
-    } else if (language == "pt") {
-        setenv("LANG", "pt_BR.UTF-8", true);
-    } else if (language == "de") {
-        setenv("LANG", "de_DE.UTF-8", true);
-    }
-    if (!language.empty()) {
+    if (const std::string locale = configuredLocale(); !locale.empty()) {
+        setenv("LANG", locale.c_str(), true);
         unsetenv("LANGUAGE");
         unsetenv("LC_ALL");
         unsetenv("LC_MESSAGES");
