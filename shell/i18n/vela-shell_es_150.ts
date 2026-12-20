@@ -110,11 +110,11 @@
     </message>
     <message>
         <source>%1 battery is critical</source>
-        <translation>Nivel de batería crítico en %1</translation>
+        <translation>La batería está al %1, nivel crítico</translation>
     </message>
     <message>
         <source>%1 battery is low</source>
-        <translation>Batería baja en %1</translation>
+        <translation>La batería está al %1, nivel bajo</translation>
     </message>
     <message>
         <source>%1% remaining. Recharge the device now.</source>
@@ -620,7 +620,7 @@
     </message>
     <message>
         <source>Cu&amp;t</source>
-        <translation>Cor&amp;tar</translation>
+        <translation>Recor&amp;tar</translation>
     </message>
     <message>
         <source>&amp;Copy</source>
@@ -1012,11 +1012,11 @@
     </message>
     <message>
         <source>Connected, secured</source>
-        <translation>Conectada, protegida</translation>
+        <translation>Conectado, protegida</translation>
     </message>
     <message>
         <source>Connected</source>
-        <translation>Conectada</translation>
+        <translation>Conectado</translation>
     </message>
     <message>
         <source>Secured</source>
@@ -1256,7 +1256,7 @@
     </message>
     <message>
         <source>Typing</source>
-        <translation>Escritura</translation>
+        <translation>Escribiendo</translation>
     </message>
     <message>
         <source>Custom shortcuts</source>
@@ -1304,7 +1304,7 @@
     </message>
     <message>
         <source>scale size text dpi zoom</source>
-        <translation>escala tamaño texto dpi zoom</translation>
+        <translation>escala tamaño texto dpi zúm</translation>
     </message>
     <message>
         <source>Refresh rate</source>
@@ -1404,7 +1404,7 @@
     </message>
     <message>
         <source>Power mode</source>
-        <translation>Modo de energía</translation>
+        <translation>Modo ahorro de energía</translation>
     </message>
     <message>
         <source>profile performance balanced</source>
@@ -1628,7 +1628,7 @@
     </message>
     <message>
         <source>language english italian italiano inglese translation</source>
-        <translation>idioma inglés italiano español castellano traducción</translation>
+        <translation>idioma inglés esañol española inglesa traducción</translation>
     </message>
     <message>
         <source>keyboard keys typing</source>
@@ -1760,7 +1760,7 @@
     </message>
     <message>
         <source>zoom magnify magnifier</source>
-        <translation>zoom ampliar lupa</translation>
+        <translation>zúm aumpliar lupa</translation>
     </message>
     <message>
         <source>Color filters</source>
@@ -1796,7 +1796,7 @@
     </message>
     <message>
         <source>Shortcuts beside Power</source>
-        <translation>Accesos directos junto a «Opciones de energía»</translation>
+        <translation>Accesos directos junto a Encendido</translation>
     </message>
     <message>
         <source>start menu shortcuts folders documents downloads files settings power</source>
@@ -1862,11 +1862,11 @@
     </message>
     <message>
         <source>Saved to Pictures &gt; Screenshot. Click to open it.</source>
-        <translation>Se ha guardado en Imágenes &gt; Screenshot. Haz clic para abrir la captura.</translation>
+        <translation>Guardado en Imágenes &gt; Capturas de pantalla. Haz clic para abrirlo.</translation>
     </message>
     <message>
         <source>Couldn&apos;t save it to Pictures &gt; Screenshot.</source>
-        <translation>No se pudo guardar en Imágenes &gt; Screenshot.</translation>
+        <translation>No se pudo guardar en Imágenes &gt; Capturas de pantalla.</translation>
     </message>
     <message>
         <source>Open</source>
@@ -2003,7 +2003,7 @@
     </message>
     <message>
         <source>Power</source>
-        <translation>Opciones de energía</translation>
+        <translation>Encender</translation>
     </message>
     <message>
         <source>Sleep</source>
@@ -2327,7 +2327,7 @@
     </message>
     <message>
         <source>Mobility &amp;Center</source>
-        <translation>&amp;Centro de movilidad</translation>
+        <translation>&amp;Centro de Mobilidad</translation>
     </message>
     <message>
         <source>P&amp;ower options</source>
@@ -2415,7 +2415,7 @@
     </message>
     <message>
         <source>File transfers</source>
-        <translation>Transferencias de archivos</translation>
+        <translation>Tranferencia de archivos</translation>
     </message>
     <message>
         <source>Transfer removed</source>
@@ -2683,7 +2683,7 @@
     </message>
     <message>
         <source>Add to &amp;Favorites</source>
-        <translation>Añadir a &amp;Favoritos</translation>
+        <translation>Añadire a &amp;Favoritos</translation>
     </message>
     <message>
         <source>Enter</source>
