@@ -57,7 +57,7 @@ class RunAll(unittest.TestCase):
         patched('vela_bench.campaign.context', return_value=host())
         self.preflight = patched('vela_bench.campaign.require_selection_instruments')
         patched('vela_bench.cli.subprocess.call', side_effect=self.call)
-        patched('vela_bench.cli.subprocess.run', side_effect=self.result)
+        self.reader = patched('vela_bench.cli.subprocess.run', side_effect=self.result)
         self.export = patched('vela_bench.cli.export_campaign', return_value=Path(self.folder.name))
         self.stack.enter_context(patch.dict('os.environ', {'SUDO_UID':'', 'SUDO_GID':''}))
 
@@ -123,6 +123,25 @@ class RunAll(unittest.TestCase):
         self.assertEqual(len(plan['blocks']), 48)
         self.assertEqual(sum(b['track'] == 'desktop' for b in plan['blocks']), 18)
         self.assertEqual(self.export.call_count, 1)
+
+    def test_full_archive_audit_and_report_retry_have_no_short_pilot_timeout(self):
+        self.assertEqual(self.invoke('--yes'), 0)
+        data = self.export.call_args.args[1]
+        self.reader.side_effect = None
+        self.reader.return_value = SimpleNamespace(returncode=0, stdout=json.dumps(data))
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(cli.main(['report', data['run_id']]), 0)
+        self.assertEqual(self.export.call_count, 2)
+        self.assertEqual(self.reader.call_count, 2)
+        for call in self.reader.call_args_list:
+            command = call.args[0]
+            self.assertEqual(command[3], 'campaign-results')
+            self.assertEqual(command[command.index('--run-id') + 1], data['run_id'])
+            self.assertIsNone(call.kwargs.get('timeout'))
+        self.reader.return_value = SimpleNamespace(returncode=1, stderr='pilot unavailable')
+        with self.assertRaisesRegex(BenchError, 'pilot unavailable'):
+            cli.export_latest_pilot(self.layout.helper, self.layout.path('exports'))
+        self.assertEqual(self.reader.call_args.kwargs['timeout'], 20)
 
     def test_interrupted_pilot_requires_authorization_then_recovery_before_update(self):
         self.stage('restoring')

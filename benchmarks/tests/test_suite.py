@@ -380,6 +380,45 @@ class SuiteCampaign(unittest.TestCase):
             with self.subTest(field=field), self.assertRaisesRegex(BenchError, "five-family"):
                 campaign.read_export(first)
 
+    def test_completed_attempt_cannot_replace_missing_suite_checkpoint(self):
+        self.assertEqual(self.run_suite(), 0)
+        data = campaign.latest(self.layout)
+        root = self.layout.base / "campaigns" / data["run_id"]
+        directory = root / "blocks" / data["blocks"][0]["id"]
+        self.assertEqual(read_json(directory / "attempt-0001.json")["status"], "complete")
+        (directory / "complete.json").unlink()
+        with self.assertRaisesRegex(BenchError, "Missing completion checkpoint"):
+            campaign.latest(self.layout)
+        # Recheck at collection even when a summary predates the loss.
+        with self.assertRaisesRegex(BenchError, "Missing completion checkpoint"):
+            campaign.export_campaign(self.layout.path("exports"), data, self.layout)
+        manifest = root / "manifest.json"
+        atomic_json(manifest, dict(read_json(manifest), stage="interrupted"))
+        with self.assertRaisesRegex(BenchError, "Missing completion checkpoint"):
+            self.run_suite(resume=data["run_id"])
+        self.assertEqual(len(self.calls), 16)
+
+    def test_status_verifies_checkpoint_published_while_reading_attempt(self):
+        self.assertEqual(self.run_suite(phases=["overhead"]), 0)
+        data = campaign.latest(self.layout)
+        root = self.layout.base / "campaigns" / data["run_id"]
+        manifest = root / "manifest.json"
+        atomic_json(manifest, dict(read_json(manifest), stage="running"))
+        directory = root / "blocks" / data["blocks"][0]["id"]
+        checkpoint = directory / "complete.json"
+        record = read_json(checkpoint)
+        checkpoint.unlink()
+
+        def during_publish(path):
+            if path == directory / "attempt-0001.json":
+                atomic_json(checkpoint, record)
+            return read_json(path)
+
+        with patch.object(campaign, "read_json", side_effect=during_publish):
+            current = campaign.latest(self.layout)
+        self.assertEqual(current["blocks"][0], data["blocks"][0])
+        self.assertFalse(current["full_suite_complete"])
+
     def test_incomplete_coverage_is_a_nonzero_exit_with_a_reopenable_report(self):
         self.unsupported = "qt-xwayland"
         self.assertEqual(self.run_suite(phases=["scaling"]), 1)

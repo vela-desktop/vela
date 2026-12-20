@@ -241,7 +241,9 @@ def export_latest_campaign(helper, output, *, as_json=False, run_id=None, execut
         command += ["--execution-id", identity(execution_id)]
     # Keep a resume from changing the checkpoint between inspection and export.
     with campaign_lock(Layout()):
-        result = subprocess.run(command, env=SAFE_ENV, text=True, capture_output=True, timeout=60)
+        # campaign-results rehashes the full local archive. Thousands of
+        # captures can take longer than a fixed control-command timeout.
+        result = subprocess.run(command, env=SAFE_ENV, text=True, capture_output=True)
         if result.returncode:
             raise BenchError(result.stderr.strip() or "Cannot inspect calibration campaign")
         try:

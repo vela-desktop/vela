@@ -382,9 +382,11 @@ def freeze_conditions(layout, run_id, snapshot):
     return value
 
 
-def completion(directory, block):
+def completion(directory, block, *, required=False):
     path = directory / "blocks" / block_identity(block["id"]) / "complete.json"
     if not path.exists():
+        if required:
+            raise BenchError("Missing completion checkpoint for " + block["id"])
         return None
     trusted(path)
     record = read_json(path)
@@ -412,20 +414,24 @@ def inspect_campaign(directory):
         raise BenchError("Campaign plan identity or fingerprint changed")
     accepted = []
     for block in plan["blocks"]:
-        record = completion(directory, block)
-        if record:
-            accepted.append({**block, "audit": record["audit"], "profile": record["profile"],
-                             "pilot_run_id": record["pilot_run_id"], "status": "complete"})
-        else:
+        record = completion(directory, block, required=manifest["stage"] == "done")
+        if record is None:
             block_dir = directory / "blocks" / block["id"]
             attempts = list(block_dir.glob("attempt-*.json"))
-            if attempts:
-                last = max(attempts, key=lambda path: int(path.stem.split("-")[-1]))
-                attempt = read_json(last)
+            if not attempts:
+                accepted.append({**block, "status": "not-run"})
+                continue
+            last = max(attempts, key=lambda path: int(path.stem.split("-")[-1]))
+            attempt = read_json(last)
+            if attempt["status"] != "complete":
                 accepted.append({**block, "status": attempt["status"], "error": attempt.get("error"),
                                  "pilot_run_id": attempt.get("pilot_run_id"), "audit": attempt.get("audit", {})})
-            else:
-                accepted.append({**block, "status": "not-run"})
+                continue
+            # A live status read can straddle checkpoint publication. Only the
+            # checkpoint binds an accepted block to its verified evidence.
+            record = completion(directory, block, required=True)
+        accepted.append({**block, "audit": record["audit"], "profile": record["profile"],
+                         "pilot_run_id": record["pilot_run_id"], "status": "complete"})
     scheduled = plan["kind"] == "execution-campaign"
     measured = scheduled and plan["case"] == "measure"
     qualification = ({"status": "not-requested", "checks": {}, "scope": "coarse-desktop-observation" if plan["case"]=="observe" else "neutral-client-measurements" if measured else "campaign-core-exercise"} if scheduled else
@@ -1133,10 +1139,10 @@ def _collect_evidence_entries(data, layout):
     for row in data["blocks"]:
         block_id = block_identity(row["id"])
         block_dir = campaign / "blocks" / block_id
-        if not block_dir.exists():
+        if not block_dir.exists() and row["status"] != "complete":
             continue
         trusted(block_dir, directory=True)
-        accepted = completion(campaign, row_from_plan(data["plan"], block_id))
+        accepted = completion(campaign, row_from_plan(data["plan"], block_id), required=row["status"] == "complete")
         if accepted and accepted["pilot_run_id"] != row.get("pilot_run_id"):
             raise BenchError("Campaign checkpoint changed while collecting evidence")
         for path in sorted(block_dir.iterdir()):
