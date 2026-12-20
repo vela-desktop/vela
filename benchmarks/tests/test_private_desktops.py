@@ -9,11 +9,35 @@ import unittest
 from unittest.mock import Mock, patch
 
 import desktop_integration
+import idle_integration
 import p4_integration
 import selftest
 
 
 class PrivateDesktops(unittest.TestCase):
+    def test_idle_tests_put_both_units_in_the_owned_slice_and_clear_manager_variables(self):
+        manager = idle_integration.GuardManager.__new__(idle_integration.GuardManager)
+        manager.slice = 'vela_selftest_' + 'e' * 32 + '.slice'
+        manager.units = set()
+        manager.environment = {'WAYLAND_DISPLAY': 'wayland-private', 'EXTRA': 'unwanted'}
+        cases = {name: argv for name, argv, *_ in selftest.cases('full', Path('build'))}
+        idle = idle_integration.idle
+        layout = Mock(helper=Path('/build/tools/helper'))
+        for target in idle.BACKENDS:
+            manager.target = target
+            self.assertEqual(cases['idle-' + target][-1], target)
+            self.assertTrue(('idle-' + target).startswith(selftest.PRIVATE_CASES))
+            with patch.object(idle, 'user_prefix', return_value=[]):
+                original = idle.command({'uid': 1000}, layout, target)
+            mapped = manager.mapped(original)
+            self.assertEqual(mapped.count('--slice=' + manager.slice), 2)
+            self.assertEqual(mapped[-7:], ['--expand-environment=no', '/usr/bin/env', '-i',
+                                            'WAYLAND_DISPLAY=wayland-private', *original[-3:]])
+            self.assertEqual(manager.units, set(idle.UNITS.values()))
+        manager.slice = None
+        with self.assertRaisesRegex(RuntimeError, "supervisor"):
+            manager.mapped(original)
+
     def test_activity_manager_searches_system_libexec_directories(self):
         which = shutil.which
         with tempfile.TemporaryDirectory() as root:

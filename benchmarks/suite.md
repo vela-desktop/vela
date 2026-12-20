@@ -100,7 +100,12 @@ worker acquires a temporary idle inhibitor in the reserved user's session.
 Vela confirms its runtime caffeine state and Plasma uses the session
 ScreenSaver API. The helper records acquisition and release, and a missing
 or changed owner invalidates the block. The operator's lock settings stay
-unchanged. Private lab sessions omit this physical-session control.
+unchanged. Private lab measurements omit this physical-session control.
+The full selftest separately checks both real inhibitor protocols on private
+outputs, including service identity and release. Run those checks alone
+with `scripts/vela-bench-selftest --suite full --build build --case idle-vela --case idle-plasma`.
+The tests use disposable user services and substitute the account envelope.
+They do not qualify physical idle behavior.
 
 Keep the run ID printed at startup. From another authorized console use
 `status` for progress or `cancel` to request supervised cleanup. Wait for

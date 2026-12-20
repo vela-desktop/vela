@@ -22,6 +22,7 @@ from vela_bench.archive import atomic_json
 
 ROOT = Path(__file__).resolve().parents[2]
 TESTS = ROOT / 'benchmarks/tests'
+PRIVATE_CASES = ('controls-', 'idle-', 'p2-', 'p3-', 'p4-', 'interactions-', 'resources-')
 
 
 def cases(suite, build):
@@ -49,6 +50,8 @@ def cases(suite, build):
         [python, str(TESTS / 'desktop_integration.py'), *(['--plasma'] if target == 'plasma' else []), 'motion'],
         900, {'VELA_P3_EVIDENCE': 'evidence'}) for target in ('vela', 'plasma')]
     if suite == 'full':
+        selected += [('idle-' + target, [python, str(TESTS / 'idle_integration.py'), target], 90, {})
+                     for target in ('vela', 'plasma')]
         selected += [('p2-neutral-' + label,
             [python, str(TESTS / 'session_integration.py'), label.split('-')[0], '--p2-neutral',
              *(['--vela-sync-test'] if label == 'vela-sync-test' else [])], 300,
@@ -177,7 +180,7 @@ def main(argv=None):
         unknown = wanted - {name for name, _, _, _ in selected}
         if unknown:
             parser.error('Cases outside this suite: ' + ', '.join(sorted(unknown)))
-        if any(name.startswith(('controls-', 'p2-', 'p3-', 'p4-', 'interactions-', 'resources-')) for name in wanted):
+        if any(name.startswith(PRIVATE_CASES) for name in wanted):
             wanted.add('native-build')
         selected = [case for case in selected if case[0] in wanted]
     if args.list:
@@ -210,7 +213,7 @@ def main(argv=None):
                                for key, value in extra.items()})
         case_env['VELA_SELFTEST_SLICE'] = 'vela_selftest_' + uuid.uuid4().hex + '.slice'
         private_runtime = nullcontext()
-        if name.startswith(('controls-', 'p2-', 'p3-', 'p4-', 'interactions-', 'resources-')):
+        if name.startswith(PRIVATE_CASES):
             # Keep AF_UNIX paths below sun_path's limit even in deep checkouts.
             private_runtime = private_directory(prefix='vela-selftest-xdg-')
         print('[selftest] ' + name, flush=True)
