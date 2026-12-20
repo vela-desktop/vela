@@ -106,11 +106,9 @@ def review(directory, target, workload):
                 metrics = result['scenarios']
                 for mode in ('explicit', 'implicit'):
                     _, rows = measurements.records(path / f'{target}-producer-{mode}.jsonl')
-                    row = next(row for row in rows if row['event'] == 'calibrated')
-                    if (row.get('clock') != 'gpu-timestamps' or not 135 <= row.get('gpu_duration_ms', 0) <= 165
-                            or not 3 <= row.get('samples', 0) <= 64):
-                        raise BenchError(f'Invalid {mode} GPU calibration')
-                    calibration[mode] = row
+                    # audit_measurements rechecks the full native calibration
+                    # contract before the private receipt can include it.
+                    calibration[mode] = next(row for row in rows if row['event'] == 'calibrated')
             else:
                 metrics.update(result['scenarios']['neutral'])
             evidence.extend(sorted(path.glob('*.json*')))

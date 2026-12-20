@@ -531,7 +531,9 @@ The versioned `p2-neutral-client-v4` workload fixes these samples for both modes
   it warms the GPU and requires three consecutive jobs within 10% of the
   requested duration, with a bounded 64-sample/iteration search. The selected
   iteration count is then fixed throughout measurement. Calibration records
-  retain GPU and wall durations, sample count and the clock domain; failed
+  retain GPU and wall durations, sample count and the clock domain. The v4
+  client and desktop auditors require a 135–165 ms timestamp calibration
+  before the first commit and 50 cooperative dispatches per job. Failed
   convergence stops the producer. The 150 ms stimulus, 75–225 ms audit tolerance,
   measured samples and historical archive formulas are unchanged. Rebuild
   `vela-slowgpu` and refresh the installed tools before a new campaign; changed
