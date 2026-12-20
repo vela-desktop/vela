@@ -15,7 +15,7 @@ inline std::string readLocale(std::istream& file)
 {
     static constexpr std::pair<std::string_view, std::string_view> locales[] {
 #ifdef VELA_POLKIT_LOCALES
-#include VELA_POLKIT_LOCALES
+#include "vela_polkit_locales.inc"
 #else
         // A standalone agent has no Qt catalogs. Keep its historical choices.
         { "en", "en_US.UTF-8" },

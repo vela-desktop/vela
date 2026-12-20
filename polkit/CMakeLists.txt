@@ -33,12 +33,16 @@ if(VELA_BUILD_SHELL)
     add_executable(vela-polkit-locale-generator agent/generate_locales.cpp)
     target_link_libraries(vela-polkit-locale-generator PRIVATE Qt6::Core)
     function(vela_polkit_locales target)
-        set(table "${CMAKE_CURRENT_BINARY_DIR}/${target}-locales.inc")
+        # The agent and tests include the same name but use different catalogs.
+        set(table_dir "${CMAKE_CURRENT_BINARY_DIR}/${target}-locales")
+        set(table "${table_dir}/vela_polkit_locales.inc")
         add_custom_command(OUTPUT "${table}"
+            COMMAND "${CMAKE_COMMAND}" -E make_directory "${table_dir}"
             COMMAND vela-polkit-locale-generator "${table}" ${ARGN}
             DEPENDS vela-polkit-locale-generator VERBATIM)
         target_sources(${target} PRIVATE "${table}")
-        target_compile_definitions(${target} PRIVATE VELA_POLKIT_LOCALES="${table}")
+        target_include_directories(${target} PRIVATE "${table_dir}")
+        target_compile_definitions(${target} PRIVATE VELA_POLKIT_LOCALES)
     endfunction()
     vela_polkit_locales(vela-polkit-agent)
 endif()
