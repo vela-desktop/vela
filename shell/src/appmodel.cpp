@@ -385,7 +385,8 @@ void AppModel::reload()
     QStringList dirs;
     QStringList iconThemes;
     QStringList missingExports;
-    for (const QString& data : vela::applicationDataLocations()) {
+    const QStringList locations = vela::applicationDataLocations();
+    for (const QString& data : locations) {
         const QString dir = QDir(data).filePath(QStringLiteral("applications"));
         dirs.append(dir);
         if (data.endsWith(QLatin1String("/exports/share"))) {

@@ -108,7 +108,8 @@ inline bool installed(const QString& desktopId)
     if (desktopId.isEmpty() || desktopId.contains(u'/')) {
         return false;
     }
-    for (const QString& data : vela::applicationDataLocations()) {
+    const QStringList locations = vela::applicationDataLocations();
+    for (const QString& data : locations) {
         if (QFileInfo(data + QStringLiteral("/applications/") + desktopId).isFile()) {
             return true;
         }

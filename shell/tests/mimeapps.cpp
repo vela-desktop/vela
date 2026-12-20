@@ -100,6 +100,8 @@ private slots:
 
     void skipsMissingApps()
     {
+        QVERIFY(!MimeApps::installed(QString()));
+        QVERIFY(!MimeApps::installed(QStringLiteral("./kate.desktop")));
         write(config() + QStringLiteral("/mimeapps.list"),
             "[Default Applications]\ntext/plain=nonesiste.desktop;kate.desktop;\n");
         QCOMPARE(MimeApps::defaultFor(QStringLiteral("text/plain")), QStringLiteral("kate.desktop"));
