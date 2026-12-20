@@ -373,6 +373,12 @@ if(VELA_BUILD_TOOLS)
     target_link_libraries(vela-mimeapps-test PRIVATE Qt6::Core Qt6::Test)
     vela_add_qt_test(NAME shell-mimeapps COMMAND vela-mimeapps-test)
 
+    qt_add_executable(vela-uninstall-test tests/uninstall.cpp)
+    target_include_directories(vela-uninstall-test PRIVATE src)
+    target_compile_options(vela-uninstall-test PRIVATE -Wall -Wextra)
+    target_link_libraries(vela-uninstall-test PRIVATE vela-system-actions Qt6::Test)
+    vela_add_qt_test(NAME shell-uninstall COMMAND vela-uninstall-test ISOLATE_XDG)
+
     qt_add_executable(vela-themefile-test tests/themefile.cpp ${PROJECT_SOURCE_DIR}/common/src/themefile.h)
     target_include_directories(vela-themefile-test PRIVATE src ${PROJECT_SOURCE_DIR}/common/src)
     target_compile_definitions(vela-themefile-test PRIVATE
@@ -497,6 +503,8 @@ if(VELA_BUILD_TOOLS)
     target_include_directories(vela-appmodel-watch-test PRIVATE src)
     target_compile_options(vela-appmodel-watch-test PRIVATE -Wall -Wextra)
     target_link_libraries(vela-appmodel-watch-test PRIVATE vela-apps Qt6::Test)
+    # Swap the export directory while its first launcher is open.
+    target_link_options(vela-appmodel-watch-test PRIVATE "LINKER:--wrap=fstat" "LINKER:--wrap=fstat64")
     vela_add_qt_test(NAME shell-appmodel-watch COMMAND vela-appmodel-watch-test)
 
     qt_add_executable(vela-private-files-test tests/privatefiles.cpp)
@@ -602,7 +610,7 @@ if(VELA_BUILD_TOOLS)
     qt_add_executable(vela-appearance-effects-test tests/appearance_effects.cpp)
     target_include_directories(vela-appearance-effects-test PRIVATE src)
     target_compile_options(vela-appearance-effects-test PRIVATE -Wall -Wextra)
-    target_link_libraries(vela-appearance-effects-test PRIVATE vela-controls Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Test)
+    target_link_libraries(vela-appearance-effects-test PRIVATE vela-controls vela-apps Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Test)
     vela_add_qt_test(NAME shell-appearance-effects COMMAND vela-appearance-effects-test)
 endif()
 

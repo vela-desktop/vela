@@ -20,6 +20,7 @@
 #include <QJSValue>
 #include <QQmlComponent>
 #include <QQmlEngine>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -406,10 +407,23 @@ private slots:
         desktop.write("[Desktop Entry]\nType=Application\nName=Demo App\nExec=/bin/true\n");
         desktop.close();
 
-        const QByteArray oldDataHome = qgetenv("XDG_DATA_HOME");
-        const QByteArray oldDataDirs = qgetenv("XDG_DATA_DIRS");
+        const auto save = [](const char* key) {
+            return qScopeGuard([key, value = qgetenv(key)] {
+                if (value.isNull()) {
+                    qunsetenv(key);
+                } else {
+                    qputenv(key, value);
+                }
+            });
+        };
+        const auto oldDataHome = save("XDG_DATA_HOME");
+        const auto oldDataDirs = save("XDG_DATA_DIRS");
+        const auto oldSystem = save("FLATPAK_SYSTEM_DIR");
+        const auto oldUser = save("FLATPAK_USER_DIR");
         qputenv("XDG_DATA_HOME", xdg.filePath(QStringLiteral("data")).toUtf8());
         qputenv("XDG_DATA_DIRS", xdg.filePath(QStringLiteral("data")).toUtf8());
+        qputenv("FLATPAK_SYSTEM_DIR", xdg.filePath(QStringLiteral("flatpak")).toUtf8());
+        qunsetenv("FLATPAK_USER_DIR");
 
         AppModel apps;
         QVERIFY(!apps.loaded());
@@ -422,17 +436,6 @@ private slots:
 
         apps.ensureLoaded();
         QCOMPARE(apps.catalogRevision(), rev);
-
-        if (oldDataHome.isEmpty()) {
-            qunsetenv("XDG_DATA_HOME");
-        } else {
-            qputenv("XDG_DATA_HOME", oldDataHome);
-        }
-        if (oldDataDirs.isEmpty()) {
-            qunsetenv("XDG_DATA_DIRS");
-        } else {
-            qputenv("XDG_DATA_DIRS", oldDataDirs);
-        }
     }
 };
 
