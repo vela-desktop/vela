@@ -11,6 +11,7 @@ from .model import MEASUREMENTS, fingerprint
 
 VERSION = "desktop-suite-v1"
 COUNTDOWN = 5
+APPLICATION_MISMATCH = "Local application method, Qt version or font is missing or inconsistent within the campaign"
 DESKTOP_PHASES = ("responsiveness", "motion", "slow-apps")
 LOADS = ("explicit", "implicit", "cpu", "gpu")
 TOOLKITS = ("qt-wayland", "gtk-wayland", "browser-wayland", "qt-xwayland")
@@ -203,6 +204,33 @@ def load_placement(block):
     return {"allowed_cpus": allowed, "worker_cpus": sorted(cpus), "queues": queues}
 
 
+def application_identities(plan, blocks):
+    """Use the verified B5 events, excluding per-run process and timing data."""
+    if plan.get("case") != "suite":
+        return {}
+    identities = {}
+    for block in blocks:
+        if block["phase"] != "overhead" or block["status"] != "complete":
+            continue
+        sample = block["audit"]["measurements"]["scenarios"]["local-application"]
+        work = sample["resources"]["workload"]
+        identities[block["id"]] = {key: work.get(key) for key in ("method", "toolkit_version", "font_sha256")}
+    # Scaling and local application use the same Qt tool. Standalone B5
+    # selections have no B4 description and still need the runtime checks.
+    toolkit = plan["context"].get("corpus_inventory", {}).get("qt-wayland")
+    if identities and toolkit is not None:
+        description = toolkit.get("description", {})
+        identities["qt-wayland"] = {"method": description.get("local_workload"),
+                                     "toolkit_version": description.get("toolkit_version"),
+                                     "font_sha256": description.get("font_sha256")}
+    return identities
+
+
+def consistent_application(identities):
+    first = next(iter(identities.values()), None)
+    return all(all(row.values()) and row == first for row in identities.values())
+
+
 def case_coverage(block):
     """A completed block can still be missing a required toolkit."""
     status = block["status"]
@@ -277,17 +305,22 @@ def summarize(plan, blocks, *, finalized=True):
         devices[block["id"]]["placement"] = placement
         if placements.setdefault(block["track"], placement) != placement:
             common_load = False
+    common_app = consistent_application(application_identities(plan, valid))
     environment = plan["context"].get("environment", {})
     packages_observed = runtime_packages_observed(environment)
     gaps = []
     series = statistics_by_block(valid, gaps=gaps)
-    paired = (finalized and common_load and packages_observed and complete and len(plan["execution"]["targets"]) == 2
-              and not plan.get("vela_sync_test", False))
+    paired = (finalized and common_load and common_app and packages_observed and complete
+              and len(plan["execution"]["targets"]) == 2 and not plan.get("vela_sync_test", False))
     comparisons, omitted = contrasts(series, series, "plasma", "vela", plan["execution"]["repetitions"]) if paired else ([], [])
+    if not common_app:
+        omitted.append({"phase": "overhead", "track": "platform", "scenario": "local-application",
+                        "reason": APPLICATION_MISMATCH})
     return {"execution_mode": "suite", "measurement_scope": plan["execution"]["measurement_scope"],
             "families": families, "case_status": coverage, "selection_complete": complete,
             "planned_repetitions": plan["execution"]["repetitions"], "valid_repetitions": counts,
-            "full_suite_complete": full, "replicated_selection": finalized and complete and common_load and not plan["fast"],
+            "full_suite_complete": full,
+            "replicated_selection": finalized and complete and common_load and common_app and not plan["fast"],
             "measurement_blocks_executed": len(valid), "series": series, "metric_gaps": gaps, "load_devices": devices,
             "consistent_load_device": common_load, "runtime_packages_observed": packages_observed,
             "desktop_comparison": {"left": "plasma", "right": "vela", "differences": comparisons, "omitted": omitted},

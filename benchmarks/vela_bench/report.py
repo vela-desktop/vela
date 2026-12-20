@@ -12,6 +12,7 @@ from . import BenchError
 from .archive import atomic_json, atomic_text, inspect_archive, read_json
 from .discovery import runtime_packages_observed
 from .model import canonical
+from .suite import APPLICATION_MISMATCH, application_identities, consistent_application
 
 
 def render_report(directory):
@@ -104,6 +105,7 @@ def _conditions(data):
     # accounting boundary, installed tools, session policy and UID are material.
     return {"environment": context.get("environment"), "resolved_conditions": data.get("resolved_conditions"),
             "load_devices": data.get("load_devices", {}),
+            "local_application": application_identities(plan, data["blocks"]),
             "display_policy": schedule.get("display_policy"), "scenario_revision": plan.get("scenario_revision"),
             "profiles": {b["id"]: _comparison_profile(b.get("profile")) for b in data["blocks"]},
             "runtime": schedule.get("vela_runtime_environment", {}),
@@ -169,7 +171,8 @@ def compare_results(left, right, *, target=None):
     shared = set(identity[0]) & set(identity[1])
     if target is not None and target not in shared:
         raise BenchError("The requested target must occur in both archives")
-    changed = differences(_conditions(left), _conditions(right))
+    conditions = [_conditions(side) for side in (left, right)]
+    changed = differences(*conditions)
     artifact_changes = differences(*identity, "targets")
     diagnostics = []
     if left["run_id"] == right["run_id"]:
@@ -181,6 +184,8 @@ def compare_results(left, right, *, target=None):
         diagnostics.append("Both selected matrices must be complete")
     if any(not d.get("consistent_load_device", True) for d in (left, right)):
         diagnostics.append("Vulkan device, driver, queue or CPU placement varied within one campaign")
+    if not all(consistent_application(side["local_application"]) for side in conditions):
+        diagnostics.append(APPLICATION_MISMATCH)
     if any(d["plan"].get("vela_sync_test") for d in (left, right)):
         diagnostics.append("Diagnostic Vela profiles are excluded from normal-session comparisons")
     if any(not d.get("resolved_conditions") or not d["plan"]["context"].get("environment")

@@ -159,6 +159,9 @@ coverage, a diagnostic profile or a different method prevents an unqualified
 comparison. A package query must identify runtime packages beyond the
 desktop being measured. For B3, keep the same pinned CPU set and Vulkan
 queue families per method. Producer and contention queues may differ.
+For B5, the observed local workload method, Qt version and font digest
+must agree across repetitions and desktops, with the B4 application
+inventory when present, and across the archives being compared.
 KScreen can renumber modes between queries. The comparison uses the active
 resolution and refresh, the physical mode inventory and output settings.
 Raw IDs remain available in the evidence. A missing or ambiguous active mode

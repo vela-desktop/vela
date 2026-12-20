@@ -71,6 +71,9 @@ def fake_result(phase, track, *, unsupported=None, value=10):
             sample["resources"] = {"cpu_seconds": 2.5, "cpu_percent_one_logical_cpu": 3.2,
                                    "session_pss_mib_median": 42, "pss_mib_median": 44, "samples": 30,
                                    "energy": energy, "workload": {"verified_actions": 24}}
+            if name == "local-application":
+                sample["resources"]["workload"] = {"method": "qt-table-local-v1", "verified_steps": 48,
+                                                   "font_sha256": "f"*64, "toolkit_version": "6.9.2"}
         data["scenarios"][name] = sample
     return data
 
@@ -349,6 +352,65 @@ class ArchiveComparison(unittest.TestCase):
                 result = compare_results(self.left, other)
                 self.assertFalse(result["performance_comparison_available"])
                 self.assertTrue(all(not t["metrics"] for t in result["targets"].values()))
+
+
+class LocalApplicationComparison(unittest.TestCase):
+    @staticmethod
+    def archive(run_id, fast, *, change=None, targets=("vela", "plasma")):
+        plan, blocks = fixture(phases=["overhead"], fast=fast, targets=targets)
+        # Standalone B5 has no B4 corpus inventory.
+        plan["context"].pop("corpus_inventory")
+        for index, block in enumerate(blocks):
+            scenario = block["audit"]["measurements"]["scenarios"]["local-application"]
+            work = scenario["resources"]["workload"]
+            work.update(pid=100 + index + ord(run_id), start_ticks=200 + index, viewport_paints=50 + index)
+            if change:
+                change(index, work)
+        return dict(suite.summarize(plan, blocks), plan=plan, blocks=blocks, run_id=run_id*32,
+                    stage="done", execution_complete=True, resolved_conditions={"mode": "native"})
+
+    def test_external_update_requires_same_actual_application_but_allows_new_processes(self):
+        for fast in (True, False):
+            left = self.archive("a", fast)
+            other = self.archive("b", fast)
+            other["plan"]["context"]["targets"]["vela"]["components"]["shell"]["sha256"] = "9"*64
+            self.assertTrue(compare_results(left, other, target="vela")["performance_comparison_available"])
+            for field, value in (("font_sha256", "d"*64), ("toolkit_version", "6.10"), ("method", "changed")):
+                with self.subTest(fast=fast, field=field):
+                    right = self.archive("b", fast, change=lambda i, work: work.update({field: value}))
+                    result = compare_results(left, right, target="vela")
+                    self.assertFalse(result["performance_comparison_available"])
+                    self.assertTrue(any(row["field"].endswith("." + field) for row in result["differences"]))
+
+    def test_within_campaign_drift_blocks_even_identically_mixed_archives(self):
+        def change(index, work):
+            if index == 1:
+                work["font_sha256"] = "d"*64
+
+        for fast, targets in ((True, ("vela", "plasma")), (False, ("vela",))):
+            with self.subTest(fast=fast):
+                left = self.archive("a", fast, change=change, targets=targets)
+                right = self.archive("b", fast, change=change, targets=targets)
+                self.assertTrue(left["selection_complete"])
+                self.assertFalse(left["replicated_selection"])
+                self.assertFalse(left["performance_comparison_available"])
+                self.assertIn("font", left["desktop_comparison"]["omitted"][0]["reason"])
+                result = compare_results(left, right, target="vela")
+                self.assertFalse(result["performance_comparison_available"])
+                self.assertIn("font", result["reason"])
+
+    def test_missing_identity_withholds_deltas_even_when_the_omission_matches(self):
+        missing = self.archive("a", True, change=lambda i, work: work.pop("font_sha256"))
+        self.assertFalse(missing["performance_comparison_available"])
+        self.assertFalse(compare_results(missing, dict(missing, run_id="b"*32))["performance_comparison_available"])
+
+    def test_local_application_must_match_the_frozen_qt_tool_when_present(self):
+        plan, blocks = fixture(phases=["scaling", "overhead"])
+        description = {"local_workload": "qt-table-local-v1", "font_sha256": "f"*64, "toolkit_version": "6.9.2"}
+        plan["context"]["corpus_inventory"]["qt-wayland"] = {"description": description}
+        self.assertTrue(suite.summarize(plan, blocks)["performance_comparison_available"])
+        description["toolkit_version"] = "6.9.3"
+        self.assertFalse(suite.summarize(plan, blocks)["performance_comparison_available"])
 
 
 class SuiteCampaign(unittest.TestCase):
@@ -640,6 +702,7 @@ class LiveCLI(unittest.TestCase):
     def test_status_report_cancel_and_resume_suite_by_id(self):
         plan = fixture(phases=["motion"], sync=True, targets=["vela"])[0]
         with (patch("vela_bench.campaign.latest", return_value={"plan": plan, "stage": "interrupted"}) as latest,
+              patch("vela_bench.campaign.running_progress", return_value=None),
               patch("vela_bench.cli.run_calibration_campaign", return_value=0) as run):
             self.assertEqual(cli.main(["status", self.run_id, "--json"]), 0)
             self.assertEqual(json.loads(self.out.getvalue()), latest.return_value)
