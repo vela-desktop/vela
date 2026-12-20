@@ -774,7 +774,7 @@ for reuse decisions, timing limitations and the P4 implementation order.
 
 ## P4 scaling pattern and session resources
 
-The fixed `p4-pattern-resources-v8` workloads now run through `run` with
+The fixed `p4-pattern-resources-v9` workloads now run through `run` with
 independent `scaling` and `overhead` selections. They use the same isolated
 sessions, immutable block receipts, three repetitions/default or one/`--fast`,
 checkpoint/resume, hardware restoration and raw-data re-audit. Initial fast
@@ -786,6 +786,8 @@ corpus described below. Version 6 fixes pointer parking. Version 7 adds
 [a native application and accounting checks](resources.md) and
 [optional energy evidence](energy.md). Version 8 closes active CPU windows
 at worker completion and records the delay to the final sample.
+Version 9 ends idle sampling on the first regular inventory that starts
+after the full 30-second window, avoiding a second reading at the boundary.
 Integrated physical qualification is pending.
 
 Build and refresh the installed instruments from the same checkout:

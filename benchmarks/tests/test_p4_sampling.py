@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 Brando Giuffrida
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Deterministic tests for active B5 sampling and archived P4 schedules."""
+"""Deterministic tests for B5 sampling and archived P4 schedules."""
 
 from concurrent.futures import Future
 from pathlib import Path
@@ -14,6 +14,74 @@ from test_suite import fixture
 from vela_bench import BenchError, activity, desktop, platform_workloads as work, suite
 from vela_bench.archive import atomic_json
 from vela_bench.model import fingerprint
+
+
+class IdleTests(unittest.TestCase):
+    def idle(self, cost=0, delay=1):
+        from test_platform_workloads import sample
+
+        now = 0
+        snapshots, readings = [], []
+
+        def wait(seconds):
+            nonlocal now
+            self.assertEqual(seconds, 1)
+            now += delay * 1_000_000_000
+
+        def inventory(*args, **kwargs):
+            nonlocal now
+            snapshots.append(now)
+            row = sample(now)
+            now += cost
+            return row
+
+        def energy(*args, **kwargs):
+            readings.append(now)
+            return {}
+
+        with tempfile.TemporaryDirectory() as tmp, patch.object(work, 'time') as clock, \
+                patch.object(work, 'stop_instrument'), patch.object(work, 'resource_metrics'), \
+                patch.object(work.resources, 'snapshot', side_effect=inventory), \
+                patch.object(work.energy, 'sample', side_effect=energy):
+            clock.monotonic_ns.side_effect = lambda: now
+            clock.sleep.side_effect = wait
+            work.resource_condition(None, {'uid': 1001}, Path(tmp), 'vela', None, 'idle', lambda: None, None)
+        self.assertEqual(readings, [t + cost for t in snapshots])
+        return snapshots
+
+    def test_idle_uses_exactly_one_terminal_inventory(self):
+        self.assertEqual(self.idle(), [i * 1_000_000_000 for i in range(31)])
+
+    def test_inventory_straddling_deadline_keeps_regular_cadence(self):
+        # 29 seconds of sleeping plus 28 inventories takes 29.98 s.
+        # The next snapshot ends after 30 s, but began before the boundary.
+        cost = 35_000_000
+        self.assertEqual(self.idle(cost), [i * (1_000_000_000 + cost) for i in range(31)])
+
+    def test_delayed_wakeup_respects_deadline(self):
+        with self.assertRaisesRegex(BenchError, 'deadline'):
+            self.idle(delay=126)
+
+    def test_idle_audit_rejects_short_or_duplicate_final_sample_and_keeps_archives(self):
+        from test_platform_workloads import sample
+
+        def replay(stamps, spec=work.SPEC):
+            rows = [sample(t) for t in stamps]
+            readings = []
+            for row in rows:
+                with patch.object(work.energy.time, 'monotonic_ns', return_value=row['end_monotonic_ns']):
+                    readings.append(work.energy.sample(private=True))
+            return work.resource_metrics(rows, 1001, 'idle', '', energy_samples=readings, method=spec['version'])
+
+        regular = [i * 1_000_000_100 for i in range(31)]
+        self.assertEqual(replay(regular)['samples'], 31)
+        with self.assertRaisesRegex(BenchError, 'idle window incomplete'):
+            replay(regular[:-1])
+        duplicate = [*regular, regular[-1] + 2_000_000]
+        with self.assertRaisesRegex(BenchError, 'sampling interval'):
+            replay(duplicate)
+        for spec in (work.SPEC_V7, work.SPEC_V8):
+            self.assertEqual(replay(duplicate, spec)['samples'], 32)
 
 
 class CompletionTests(unittest.TestCase):
@@ -95,20 +163,21 @@ class CompletionTests(unittest.TestCase):
 
 class ResourceArchives(unittest.TestCase):
     @staticmethod
-    def historical(blocks):
+    def historical(blocks, platform=work.SPEC_V7):
         for block in blocks:
-            spec = {'desktop': desktop.SPEC_V4, 'platform': work.SPEC_V7}.get(block['track'])
+            spec = {'desktop': desktop.SPEC_V4, 'platform': platform}.get(block['track'])
             if spec:
                 block.update(workload=spec['version'], measurement_spec=spec)
 
     def test_complete_prior_methods_reopen_with_their_own_specifications(self):
-        plan, _ = fixture(phases=['motion', 'scaling', 'overhead'])
-        schedule = plan['execution']
-        for blocks in (schedule['blocks'], plan['blocks']):
-            self.historical(blocks)
-        schedule.pop('fingerprint')
-        schedule['fingerprint'] = fingerprint(schedule)
-        suite.verify_schedule(plan)
+        for platform in (work.SPEC_V7, work.SPEC_V8):
+            plan, _ = fixture(phases=['motion', 'scaling', 'overhead'])
+            schedule = plan['execution']
+            for blocks in (schedule['blocks'], plan['blocks']):
+                self.historical(blocks, platform)
+            schedule.pop('fingerprint')
+            schedule['fingerprint'] = fingerprint(schedule)
+            suite.verify_schedule(plan)
 
     def test_private_reader_rejects_mixed_methods_and_current_runner_refuses_history(self):
         directory = Path(self.enterContext(tempfile.TemporaryDirectory()))

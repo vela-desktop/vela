@@ -119,10 +119,10 @@ def archive_methods(expected, recorded):
     archive. Each track must use one method across all targets and blocks.
     """
     from .desktop import SPEC_V4, SPEC_V5
-    from .platform_workloads import SPEC_V7
+    from .platform_workloads import SPEC_V7, SPEC_V8
     if not isinstance(recorded, list) or not all(isinstance(b, dict) for b in recorded):
         raise BenchError("Invalid archived measurement schedule")
-    for track, methods in (("desktop", (SPEC_V4, SPEC_V5)), ("platform", (SPEC_V7,))):
+    for track, methods in (("desktop", (SPEC_V4, SPEC_V5)), ("platform", (SPEC_V7, SPEC_V8))):
         for spec in methods:
             if any(b.get("workload") == spec["version"] for b in recorded):
                 expected = [dict(b, workload=spec["version"], measurement_spec=spec)

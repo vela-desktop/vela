@@ -1,6 +1,6 @@
 # P4 resource measurement
 
-The `overhead` phase of `p4-pattern-resources-v8` records five separate conditions.
+The `overhead` phase of `p4-pattern-resources-v9` records five separate conditions.
 Every repetition starts a fresh session. The controller inventories shared
 services, then allows ten seconds for startup to settle. Screen capture and
 presentation calibration stay off throughout this phase. The regular and
@@ -57,8 +57,15 @@ sample records the collection interval and processes lost during enumeration.
 
 ### Window boundaries
 
-The idle workload retains its initial sample, one-second waits over at least
-30 seconds and a final reading. For each active workload the initial CPU,
+The idle window starts after the initial CPU, memory and energy readings.
+The controller waits one second after each energy reading before taking
+another inventory. The first inventory that starts at least 30 seconds into
+the window is the final one. If an inventory straddles the boundary, the
+controller waits for the next regular sample. An ideal clock with zero-cost
+inventories produces 31 paired resource and energy samples, including both
+endpoints. The audit checks the spacing and the full window duration.
+
+For each active workload the initial CPU,
 memory and energy readings finish before client startup. The controller waits
 for either a one-second sampling deadline or worker completion. Deadlines are
 relative to the start of sampling after launch. Inventories do not shift the
@@ -89,8 +96,11 @@ cgroup counter. A short power measurement can remain unsupported.
 Version 7 polled once a second after each inventory. A fast inventory could
 finish just before the workload and add another second of idle time to the
 denominator. Version 8 changes the active sampling method and preserves
-version 7's scaling procedure. The offline reader checks older records against
-their original specifications. Start fresh campaigns for comparisons.
+version 7's scaling procedure. Version 9 removes the extra idle inventory
+that used to follow the last periodic reading immediately. Active workloads
+and scaling retain their version 8 procedures. The offline reader checks
+older records against their original specifications. Start fresh campaigns
+for comparisons.
 
 ### Process attribution
 
@@ -173,7 +183,7 @@ session and measurement records, the separate system-service inventory and
 per-condition raw samples, energy records, client output and stderr. The
 offline commands use the archived UID and explicitly select the private
 slice validator. The production auditor refuses these records. Versions 3
-through 7 retain their original condition sets, timing and energy semantics.
+through 8 retain their original condition sets, timing and energy semantics.
 
 The separate `p4-vela` and `p4-plasma` scaling cases run the same 25 native
 patterns and 25 captures per supported toolkit in isolated compositors.

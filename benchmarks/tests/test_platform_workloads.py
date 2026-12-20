@@ -129,9 +129,8 @@ class ResourceAccounting(unittest.TestCase):
                 patch.object(energy, 'sample', return_value={}), patch.object(workloads, 'resource_metrics'):
             directory = Path(tmp)
             for failed in (False, True):
-                clock.monotonic.side_effect = [0, 0, 31]
                 clock.monotonic_ns.return_value = 10
-                resources.snapshot.return_value = sample()
+                resources.snapshot.side_effect = [sample(), sample(31_000_000_000)]
 
                 def stop_unit(*args):
                     if failed:
@@ -301,7 +300,11 @@ class ResourceCampaign(unittest.TestCase):
             if index:
                 intervals[label]={'begin_monotonic_ns':offset+8_000_000_000,
                                   'end_monotonic_ns':offset+10_000_000_000}
-            rows=[sample((i+11)*1_000_000_000+offset,100_000+i*10_000) for i in range(34)]
+            if label == 'idle':
+                # One second between each previous energy read and the next snapshot.
+                rows = [sample(11_000_000_000+i*1_000_000_100,100_000+i*10_000) for i in range(31)]
+            else:
+                rows=[sample((i+11)*1_000_000_000+offset,100_000+i*10_000) for i in range(34)]
             raw=''
             if label=='active-animation':
                 work=stream(frames=1800)
@@ -421,7 +424,7 @@ class ResourceCampaign(unittest.TestCase):
         import test_measurements
         from vela_bench.archive import read_json
         from vela_bench.campaign import latest
-        from vela_bench.platform_workloads import SPEC_V3, SPEC_V4, SPEC_V5, SPEC_V6, SPEC_V7
+        from vela_bench.platform_workloads import SPEC_V3, SPEC_V4, SPEC_V5, SPEC_V6, SPEC_V7, SPEC_V8
         self.assertEqual(test_measurements.MeasurementCampaign.run_campaign(self,phases=['overhead']),0)
         block = latest(self.layout)['blocks'][0]
         source = self.layout.base / 'pilots' / block['pilot_run_id']
@@ -441,6 +444,9 @@ class ResourceCampaign(unittest.TestCase):
                 atomic_json(path, broken)
                 with self.subTest(case=case, label=label), self.assertRaisesRegex(BenchError, 'settling'):
                     audit_measurements(source, target, block['profile'], 'overhead')
+        archived = dict(original, method=SPEC_V8['version'], spec=SPEC_V8)
+        atomic_json(path, archived)
+        self.assertEqual(audit_measurements(source, target, block['profile'], 'overhead'), archived)
         remove_worker_timing(source, target, original)
         archived = dict(original, method=SPEC_V7['version'], spec=SPEC_V7)
         atomic_json(path, archived)

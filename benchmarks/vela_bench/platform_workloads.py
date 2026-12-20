@@ -22,7 +22,7 @@ from .pixels import pattern_metrics, image_hash
 from . import resources, interactions, corpus, energy
 from .input_isolation import PARK_COMMAND, POLICY as INPUT_POLICY
 
-VERSION = 'p4-pattern-resources-v8'
+VERSION = 'p4-pattern-resources-v9'
 PHASES = ('scaling','overhead')
 SCALES = (1.0,1.25,1.5,1.75,2.0)
 STATES = ('opened','snap-left','snap-right','maximized','restored')
@@ -49,8 +49,9 @@ SPEC_V7=dict(SPEC_V6, version='p4-pattern-resources-v7', resource_conditions=lis
           local_application=resources.APPLICATION, shared_service_inventory=resources.SERVICE_SCOPE,
           energy=energy.SPEC,
           scope='native-pattern-controlled-toolkit-corpus-and-session-resources')
-SPEC=dict(SPEC_V7, version=VERSION, active_resource_sampling='fixed-period-until-completion-then-final-sample')
-CORPUS_VERSIONS = tuple(spec['version'] for spec in (SPEC_V5, SPEC_V6, SPEC_V7, SPEC))
+SPEC_V8=dict(SPEC_V7, version='p4-pattern-resources-v8', active_resource_sampling='fixed-period-until-completion-then-final-sample')
+SPEC=dict(SPEC_V8, version=VERSION, idle_resource_sampling='first-periodic-inventory-after-full-window')
+CORPUS_VERSIONS = tuple(spec['version'] for spec in (SPEC_V5, SPEC_V6, SPEC_V7, SPEC_V8, SPEC))
 
 
 def require_local_application(host, layout, setup):
@@ -307,14 +308,15 @@ def resource_condition(host,record,directory,target,layout,label,health,progress
         try:
             sample()
             if label=='idle':
-                end=time.monotonic()+SPEC['resource_idle_seconds']
-                deadline=time.monotonic()+125
-                while time.monotonic()<end:
-                    if time.monotonic()>deadline:
-                        raise BenchError('Resource workload deadline')
+                # Count from after the initial energy reading. If an inventory
+                # straddles the boundary, wait for the next regular sample.
+                start = time.monotonic_ns()
+                end = start + SPEC['resource_idle_seconds'] * 1_000_000_000
+                while rows[-1]['begin_monotonic_ns'] < end:
                     time.sleep(SPEC['resource_sample_interval_seconds'])
+                    if time.monotonic_ns() >= start + 125_000_000_000:
+                        raise BenchError('Resource workload deadline')
                     sample()
-                sample()
                 raw=''
             else:
                 command=([str(layout.probe),'--frames',str(SPEC['active_animation_frames']),'--timeout',str(animation_timeout)] if label=='active-animation'
@@ -376,7 +378,7 @@ def resource_condition(host,record,directory,target,layout,label,health,progress
 
 
 def resource_metrics(rows,uid,label,raw,transport=None,*,target=None,profile=None,private_slice=None,energy_samples=None,
-                     completion=None):
+                     completion=None,method=VERSION):
     metrics=resources.metrics(rows,uid,transport,private_slice=private_slice)
     if energy_samples is not None:
         metrics['energy'] = energy.metrics(energy_samples, rows)
@@ -386,6 +388,14 @@ def resource_metrics(rows,uid,label,raw,transport=None,*,target=None,profile=Non
     if label=='idle':
         if raw or metrics['elapsed_seconds']<SPEC['resource_idle_seconds']:
             raise BenchError('Resource idle window incomplete')
+        if method == VERSION and energy_samples is not None:
+            interval = SPEC['resource_sample_interval_seconds'] * 1_000_000_000
+            if any(row['begin_monotonic_ns'] < previous['end_monotonic_ns'] + interval
+                   for row, previous in zip(rows[1:], energy_samples)):
+                raise BenchError('Idle inventory taken before the sampling interval elapsed')
+            window = SPEC['resource_idle_seconds'] * 1_000_000_000
+            if rows[-1]['begin_monotonic_ns'] < energy_samples[0]['end_monotonic_ns'] + window:
+                raise BenchError('Final idle inventory started before the end of the window')
     elif label=='active-animation':
         work=parse_probe(raw,frames=SPEC['active_animation_frames'],delay=0)
         metrics['workload']={'method':'native-client-fixed-animation','submitted':work['frames'],'presented':work['presented'],
@@ -496,8 +506,8 @@ def audit_measurements(directory,target,profile,phase,*,private_slice=None):
     directory=Path(directory)
     saved=read_json(directory/f'{target}-measurements.json')
     legacy=saved.get('method')==SPEC_V3['version']
-    specs={spec['version']:spec for spec in (SPEC_V3,SPEC_V4,SPEC_V5,SPEC_V6,SPEC_V7,SPEC)}
-    full_resources = saved.get('method') in (SPEC_V7['version'], VERSION)
+    specs={spec['version']:spec for spec in (SPEC_V3,SPEC_V4,SPEC_V5,SPEC_V6,SPEC_V7,SPEC_V8,SPEC)}
+    full_resources = saved.get('method') in (SPEC_V7['version'], SPEC_V8['version'], VERSION)
     if (saved.get('private_slice') != private_slice or private_slice is not None and
             (phase != 'overhead' or not full_resources or saved.get('physical_acceptance') is not False)):
         raise BenchError('Private resource evidence requires a separate slice audit')
@@ -577,7 +587,7 @@ def audit_measurements(directory,target,profile,phase,*,private_slice=None):
                 if not isinstance(energy_samples, list):
                     raise BenchError('Missing energy samples for the resource condition')
             completion = source.get('worker_completion_monotonic_ns')
-            if saved['method'] == VERSION and label != 'idle':
+            if saved['method'] in (SPEC_V8['version'], VERSION) and label != 'idle':
                 if type(completion) is not int:
                     raise BenchError('Missing resource completion observation')
             elif 'worker_completion_monotonic_ns' in source:
@@ -585,7 +595,7 @@ def audit_measurements(directory,target,profile,phase,*,private_slice=None):
             if sample!={'resources':resource_metrics(source['samples'],source['uid'],label,raw,
                                                     source.get('controller_transport'),target=target,profile=profile,
                                                     private_slice=private_slice,energy_samples=energy_samples,
-                                                    completion=completion)}:
+                                                    completion=completion,method=saved['method'])}:
                 raise BenchError('Resource summary differs from raw process/cgroup evidence')
             previous_end = (audit_condition_timing(source, label, previous_end, intervals)
                             if full_resources else source['samples'][-1]['end_monotonic_ns'])
