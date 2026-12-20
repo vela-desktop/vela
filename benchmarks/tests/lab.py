@@ -21,7 +21,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import selftest
 from private_runtime import private_directory
-from vela_bench import BenchError, corpus, series, suite
+from vela_bench import BenchError, activity, corpus, series, suite
 from vela_bench.archive import append_event, atomic_json, atomic_text, read_json
 from vela_bench.diagnostics import FRAMES, parse_probe, read_bounded_text, SCENARIOS
 from vela_bench.discovery import discover, file_hash
@@ -272,6 +272,8 @@ def read_plan(output, *, historical=False):
             or plan.get("limitations") != LIMITS or not isinstance(plan.get("blocks"), list)
             or plan.get("fingerprint") != fingerprint({k: v for k, v in plan.items() if k != "fingerprint"})):
         raise BenchError("Private campaign selection or scope changed")
+    if plan.get("activity_method") != activity.METHOD and (not historical or "activity_method" in plan):
+        raise BenchError("Unexpected private system activity method")
     expected = schedule(**plan["selection"])
     if historical:
         expected = suite.archive_methods(expected, plan["blocks"])
@@ -302,6 +304,8 @@ def records(output, plan, *, reopen, identities=None):
                     or (folder / "failed.json").exists() or data["files"] != digests(folder)):
                 raise BenchError("Changed evidence in " + block["id"])
             actual = audit_case(block, folder / "evidence", plan["identity"]["binaries"], identities=identities)
+            if "activity_method" in plan:
+                actual["system_activity"] = activity.audit(read_json(folder / "activity.json"), activity.SESSION)
             if fingerprint(actual) != fingerprint(data["result"]):
                 raise BenchError("Reopened private metrics disagree with " + block["id"])
         completed.append(data)
@@ -342,6 +346,8 @@ def summary(plan, completed, failures):
             raise BenchError("Renderer identity changed within a series")
         accepted[row["id"]] = {"attempt": row["attempt"], "seconds": row["seconds"],
                                "checkpoint": fingerprint(row), "primary_complete": result.get("primary_complete", True)}
+        if "system_activity" in result:
+            accepted[row["id"]]["system_activity"] = result["system_activity"]
         if "control_p50_ms" in result:
             accepted[row["id"]]["control_p50_ms"] = result["control_p50_ms"]
             continue
@@ -365,7 +371,7 @@ def summary(plan, completed, failures):
 
 
 def render(output, data):
-    from vela_bench.presentation import _charts, _details, _e, _json, _metric_gaps, _start, _statistics_table
+    from vela_bench.presentation import _activity, _charts, _details, _e, _json, _metric_gaps, _start, _statistics_table
     chunks = [_start("Private Wayland lab"), f'<p class="run">{_e(data["run_id"])}</p></header>',
               '<p class="warn">Virtual outputs and fixture input. Physical acceptance and performance ranking are '
               'outside the scope of this archive.</p>', "<h2>Scope</h2><ul>",
@@ -378,6 +384,7 @@ def render(output, data):
               _details("Compositor renderers", _json(data["renderers"])),
               _details("Vulkan load devices", _json(data["load_devices"])),
               _details("Accepted blocks and coverage", _json(data["accepted"]))]
+    chunks.append(_activity(data["accepted"].items(), private=True))
     if data["selection"]["vela_sync_test"]:
         chunks.append('<p class="warn">Diagnostic Vela session. Both scanout and readiness waiting are disabled. '
                       'These samples must stay separate from the default profile.</p>')
@@ -442,10 +449,16 @@ def run(output, plan, build):
         append_event(journal, {"event": "start", "block": name, "attempt": number})
         start = time.monotonic()
         try:
+            # Context belongs to the guest, outside the private desktop and
+            # its B5 slice. No polling inside a measurement window.
+            samples = {"before-session": activity.snapshot()}
             private_run(block, directory, build)
+            samples["after-session"] = activity.snapshot()
+            atomic_json(directory / "activity.json", samples)
             # A rejected attempt must not establish the reference for a retry.
             candidate = identities.copy()
             result = audit_case(block, directory / "evidence", plan["identity"]["binaries"], identities=candidate)
+            result["system_activity"] = activity.audit(samples, activity.SESSION)
             if environment(build, plan["selection"]["targets"]) != plan["identity"]:
                 raise BenchError("Build or runtime identity changed during a block")
             seconds = round(time.monotonic() - start, 3)
@@ -529,7 +542,7 @@ def main(argv=None):
             identity = environment(build, selection["targets"])
             plan = {"kind": KIND, "run_id": uuid.uuid4().hex, "started": datetime.now(UTC).isoformat(),
                     "selection": selection, "blocks": slots, "physical_acceptance": False, "limitations": LIMITS,
-                    "identity": identity}
+                    "identity": identity, "activity_method": activity.METHOD}
             plan["fingerprint"] = fingerprint(plan)
             output.mkdir(mode=0o700, parents=True, exist_ok=False)
             atomic_json(output / "plan.json", plan)

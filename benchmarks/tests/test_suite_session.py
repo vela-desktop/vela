@@ -250,7 +250,14 @@ class PhysicalSession(unittest.TestCase):
                     "verify_session": self.files["vela-session-end.json"], "apply_conditions": self.files["vela-conditions.json"],
                     "run_probe": {"status": "complete"}}.items():
                 replace(name, return_value=result)
-            replace("time").monotonic_ns.side_effect = [6, 7]
+            for suffix in ("", "-before", "-after"):
+                sample = self.files[f"vela-conditions{suffix}.json"]
+                for clock in ("begin_monotonic_ns", "end_monotonic_ns"):
+                    sample[clock] *= 10
+            self.files["vela-idle-inhibitor.json"].update(release_requested_ns=100, released_ns=110)
+            replace("time").monotonic_ns.side_effect = [60, 70]
+            stack.enter_context(patch("vela_bench.activity.time")).monotonic_ns.side_effect = [
+                10, 11, 31, 32, 51, 52, 71, 72]
             replace("run_input", side_effect=[{"status": "passed", "session_accounting": {"status": "passed"},
                           "metrics": {"injection_to_presentation_upper_ms": {"p50": t}}} for t in (5, 7, 45)])
             replace("verify_conditions", side_effect=[self.files[f"vela-conditions{suffix}.json"]
@@ -270,4 +277,11 @@ class PhysicalSession(unittest.TestCase):
             inhibitor.release.assert_called_once()
         recorded = read_json(directory / "state.json")
         self.assertEqual(recorded["result"], "passed")
+        self.context["launcher_files"] = {"/tools/vela_bench/activity.py": "a" * 64}
         pilot.audit_suite_session(directory, "vela", self.context, recorded)
+        recorded["system_activity"]["after-workload"]["begin_ns"] = 69
+        with self.assertRaisesRegex(BenchError, "activity"):
+            pilot.audit_suite_session(directory, "vela", self.context, recorded)
+        del recorded["system_activity"]
+        with self.assertRaises(BenchError):
+            pilot.audit_suite_session(directory, "vela", self.context, recorded)

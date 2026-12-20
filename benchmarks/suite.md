@@ -177,6 +177,41 @@ The terminal groups missing cases and statistics by reason with an
 example. Use `--json` or `--output` to see individual gaps and inspect
 the other target’s coverage. Preflight archives support inventory differences only.
 
+### System activity
+
+The audit trail records block order and system conditions. The TTY worker
+samples before launching the desktop, before the observation period, just
+before the workload and immediately after it. This separates startup and
+calibration from measurement. In the private lab, two samples bracket each
+entire session including startup and teardown. No extra sampling loop runs
+inside a timed workload. A guest reports its own counters only.
+
+The `linux-block-activity-v1` record contains the following context.
+
+- The one-minute load average and the ten-second CPU
+  [pressure average](https://docs.kernel.org/accounting/psi.html) can
+  include preceding work. The latter is the percentage of time at least
+  one task was waiting for CPU time.
+- Differences of the first eight aggregate CPU counters in
+  [proc/stat](https://docs.kernel.org/filesystems/proc.html) give fractions
+  across all logical CPUs. Execution includes user, nice, system and interrupt
+  time. Stolen time is separate. If any counter decreases or the denominator
+  vanishes, both derived values are unavailable. These system-wide values
+  include the workload and background tasks. They cannot isolate the cost of
+  a desktop or replace B5's per-account and per-slice accounting.
+- Up to 16 [kernel thermal zones](https://github.com/torvalds/linux/blob/master/Documentation/ABI/testing/sysfs-class-thermal)
+  are read in name order. Each zone retains its kernel label and reading in
+  millidegrees Celsius. The report shows degrees Celsius and the number of
+  omitted zones. Missing sensors stay unavailable. A zone is not necessarily
+  a CPU sensor. The readings alone cannot establish throttling.
+
+The record includes the monotonic boundaries of each read. A busy machine
+remains visible in the report. The runner does not stop background services,
+wait for a preferred reading or discard a block because of these observations.
+Older exports without this method have no system activity table.
+
+### Coverage and statistics
+
 Read execution and scientific coverage independently.
 
 - `execution_complete` tracks whether every block reached a terminal

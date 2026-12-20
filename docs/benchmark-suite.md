@@ -372,6 +372,12 @@ actual block order and thermal/background conditions; fresh user state alone
 does not make two runs identical. The full scheduler balances target order
 within these blocks instead of relying on a manually prescribed sequence.
 
+The [system activity record](../benchmarks/suite.md#system-activity) samples
+aggregate CPU counters, scheduler pressure, load and available thermal zones
+at block boundaries. The physical worker also separates session startup from
+calibration and the timed workload. The virtual lab brackets the entire
+private session. These diagnostic observations have no acceptance threshold.
+
 Each invocation resolves an immutable selection before measurement. A subset
 creates its own run/child-run identity and scope; it does not overwrite an
 earlier archive or silently fill gaps with samples from another environment.

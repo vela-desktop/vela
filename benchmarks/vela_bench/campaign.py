@@ -176,6 +176,9 @@ def audit_block(source, block, plan, state, *, evidence_files=None):
         target = block["target"]
         from .pilot import audit_suite_session
         audit_suite_session(source, target, context, state, evidence_files)
+        if "system_activity" in state:
+            from . import activity
+            audit["system_activity"] = {"method": activity.METHOD, "samples": state["system_activity"]}
         launched = state.get("plan", {}).get("targets", {})
         checks["launched_target_binding"] = (set(launched) == {target} and
             campaign_targets(launched, context) == {target: context["targets"][target]})

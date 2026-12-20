@@ -73,6 +73,42 @@ def _details(summary, body):
     return "<details><summary>" + _e(summary) + "</summary>" + body + "</details>"
 
 
+def _activity(blocks, *, private=False):
+    from . import activity
+    rows = []
+    for name, result in blocks:
+        if "system_activity" not in result:
+            continue
+        samples = result["system_activity"]["samples"]
+        previous = None
+        for stage in activity.SESSION if private else activity.PHYSICAL:
+            sample = samples[stage]
+            use, steal = activity.usage(previous, sample) if previous is not None else (None, None)
+            zones = []
+            for zone in sample["thermal_zones"]:
+                temp = zone["millidegrees_c"]
+                label = zone["type"] or "unknown"
+                value = _number(temp / 1000) if temp is not None else "unavailable"
+                zones.append(f"{zone['zone']} ({label}) {value}")
+            if sample["omitted_zones"]:
+                zones.append(f"{sample['omitted_zones']} more zones omitted")
+            rows.append((name, stage, _number((sample["end_ns"] - sample["begin_ns"]) / 1e6),
+                         _number(sample["load_1m"]), _number(sample["cpu_some_avg10_pct"]),
+                         _number(use), _number(steal), ", ".join(zones) or "No thermal zones available"))
+            previous = sample
+    if not rows:
+        return ""
+    scope = ("Samples bracket each full private session, including startup and teardown. "
+             if private else "Samples separate startup, observation and calibration from the workload. ")
+    note = ("<p>" + scope + "CPU execution and stolen time use differences from the previous row of the same block "
+            "across all logical CPUs. These include other work on the same system. Load and CPU pressure average "
+            "recent history and may include the preceding block. Sensor labels identify kernel thermal zones. "
+            "A dash indicates missing or inapplicable data. These readings are context only.</p>")
+    return _details("System activity and thermal conditions by block", note + _table(
+        ("Block", "Stage", "Read time (ms)", "Load (1 min)", "CPU pressure (10 s, %)",
+         "System CPU (%)", "Stolen (%)", "Thermal zones (°C)"), rows))
+
+
 def _delta_table(rows):
     return _table(("Family", "Track", "Scenario", "Metric", "Unit", "Left", "Right", "Right − left", "Change (%)",
                    "Left range", "Right range", "Difference range", "Blocks each"),
@@ -285,6 +321,7 @@ def render_suite(directory, data):
     if comparison["omitted"]:
         chunks.append(_details("Omitted comparisons", _json(comparison["omitted"])))
     chunks.append('<h2 id="audit">Audit trail</h2>')
+    chunks.append(_activity((b["id"], b["audit"]) for b in data["blocks"] if b["status"] == "complete"))
     if data.get("qualification", {}).get("status") == "not-requested":
         chunks.append("<p>Independent A/A qualification was not requested for this campaign. "
                       "The table below lists the checks recorded for each accepted block.</p>")

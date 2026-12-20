@@ -128,6 +128,8 @@ class PrivateLab(unittest.TestCase):
         self.binaries = {"tools/vela-bench-probe": "1" * 64}
         self.identity = stack.enter_context(patch("lab.environment", return_value={
             "source_fingerprint": "abcd", "binaries": self.binaries}))
+        snapshot = lab.activity.snapshot
+        stack.enter_context(patch("lab.activity.snapshot", side_effect=lambda: snapshot(self.root)))
         self.privileges = stack.enter_context(patch("lab.os.geteuid", return_value=1000))
         self.launch = stack.enter_context(patch("lab.private_run", side_effect=self.fake_launch))
         self.check = stack.enter_context(patch("lab.audit_case", side_effect=self.fake_audit))
@@ -155,6 +157,23 @@ class PrivateLab(unittest.TestCase):
 
     def fresh(self):
         return lab.main(["--output", str(self.folder), "--fast", "--target", "vela", "--phase", "motion"])
+
+    def test_activity_is_outside_the_private_session_and_reopened(self):
+        self.assertEqual(self.fresh(), 0)
+        plan = read_json(self.folder / "plan.json")
+        self.assertEqual(plan["activity_method"], lab.activity.METHOD)
+        self.assertIn("No thermal zones available", (self.folder / "report.html").read_text())
+        first = self.folder / plan["blocks"][0]["id"]
+        sample = first / "attempt-1" / "activity.json"
+        data = read_json(sample)
+        self.assertEqual(set(data), set(lab.activity.SESSION))
+        data["after-session"]["begin_ns"] = data["before-session"]["end_ns"]
+        atomic_json(sample, data)
+        record = read_json(first / "complete.json")
+        record["files"] = lab.digests(sample.parent)
+        atomic_json(first / "complete.json", record)
+        with self.assertRaisesRegex(BenchError, "activity"):
+            lab.verify(self.folder)
 
     def test_resume_and_audit_compare_repetitions_with_the_original_workload(self):
         workload = "first"

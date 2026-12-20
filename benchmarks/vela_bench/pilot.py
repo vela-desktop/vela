@@ -719,6 +719,12 @@ def audit_suite_session(directory, target, context, state, evidence_files=None):
         if (any(type(t) is not int or t <= 0 for t in timeline)
                 or any(a >= b for a, b in zip(timeline, timeline[1:]))):
             raise BenchError("Physical read-backs must bracket the measurement in monotonic time")
+        # Older archives predate the optional kernel readings. New launchers
+        # must preserve the samples even when no thermal sensor is exposed.
+        if "system_activity" in state or any(name.endswith("/vela_bench/activity.py")
+                                             for name in context.get("launcher_files", {})):
+            from . import activity
+            activity.audit(state["system_activity"], activity.PHYSICAL, bounds=timeline)
         from .idle import audit as audit_idle
         inhibitors = audit_idle(evidence(f"{target}-idle-inhibitor.json"), target, uid, timeline[0], timeline[-1])
         if state["campaign_block"]["block"]["phase"] == "overhead":
@@ -969,6 +975,9 @@ def worker(host, layout=Layout()):
                     raise BenchError(f"Target VT tty{target_vt} became occupied before launch")
                 host.run(["chvt", str(target_vt)])
                 options = {'vela_sync_test': True} if runtime_environment(state['plan'], target) else {}
+                if suite_block:
+                    from . import activity
+                    state["system_activity"] = {"before-session": activity.snapshot(layout.root)}
                 launch_session(host, target, target_vt, record, layout, directory, approved=identity, **options)
                 evidence = wait_session(host, record, state, directory, layout)
                 if suite_block:
@@ -996,6 +1005,8 @@ def worker(host, layout=Layout()):
                     while True:
                         signal.pause()  # PID 1's fixed 90-second worker deadline must recover it.
                 update(directory, state, "observe", target=target)
+                if suite_block:
+                    state["system_activity"]["before-observation"] = activity.snapshot(layout.root)
                 observe_session(host, record, state, layout, check=input_guard.check)
                 if state["plan"].get("presentation_probe"):
                     for scenario in SCENARIOS:
@@ -1052,6 +1063,7 @@ def worker(host, layout=Layout()):
                         workload_record = (dict(record, corpus_inventory=request['corpus_inventory'])
                                            if 'corpus_inventory' in request else record)
                         if suite_block:
+                            state["system_activity"]["before-workload"] = activity.snapshot(layout.root)
                             state["suite_workload_start_ns"] = time.monotonic_ns()
                         measured = run_workload(host, workload_record, directory, target, layout,
                             state["conditions_snapshot"]["profile"], phase, health,
@@ -1059,6 +1071,7 @@ def worker(host, layout=Layout()):
                             **workload_options)
                         if suite_block:
                             state["suite_workload_end_ns"] = time.monotonic_ns()
+                            state["system_activity"]["after-workload"] = activity.snapshot(layout.root)
                         if measured["status"] != "passed":
                             diagnostic_failures.append(f"{target}/{phase}: " + "; ".join(measured["failures"]))
                         after = verify_conditions(host, record, layout, target, state["conditions_snapshot"])
