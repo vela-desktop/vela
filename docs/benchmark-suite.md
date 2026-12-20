@@ -1142,6 +1142,26 @@ virtual presentation and slice accounting cannot validate physical defaults
 or authorize a desktop ranking. The installed TTY path remains subject to
 the exclusive-seat, lifecycle, hardware and restoration checks above.
 
+### P5 virtual checks on 2026-12-20
+
+Two normal campaigns on Fedora 45 under KVM used a 1920 × 1080 virtual
+output at 60 Hz. Vela used Vulkan on Venus and KWin used OpenGL ES on
+VirGL. Both Vulkan contention fixtures used Venus. Seeds 0 and 1 reversed
+the initial target. Each run completed 48 workload blocks and six separate
+controls on the first attempt, with three independent repetitions per
+selection. An offline audit reopened both archives. Each contained 1,152
+valid primary case executions and 120 unsupported optional observations
+of GPU counters and energy. Missing statistics, including unobservable
+panel pauses, remained gaps.
+
+These runs used P2 v4, P3 v4 and P4 v7. Two separate three-repetition
+Vela B3 client runs verified sensitivity to the combined scanout and
+readiness diagnostic. Over 98% of intervals exceeded 1.5 periods with
+either delayed producer under the diagnostic settings, versus none
+in the corresponding standard-profile producer runs. The diagnostic
+changes two settings together and cannot isolate either effect. All
+four runs retain virtual scope and exclude physical acceptance.
+
 ### P0 and P1 historical acceptance
 
 P0 passed on 2026-10-22 in campaign

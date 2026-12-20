@@ -124,6 +124,10 @@ also requires a new campaign after resolving the missing capability.
 An interrupted run returns 130, incomplete acceptance returns nonzero and
 configuration or audit errors are reported separately. Use the privileged
 `report RUN_ID` path to retry export after a storage or transfer error.
+The coordinator verifies each completed block against its checkpoint.
+An attempt log alone cannot certify completion. Rechecking all original
+captures may take several minutes on slower storage. This check runs after
+seat recovery, outside the per-block time budget.
 
 ## Read and compare archives
 
@@ -146,7 +150,16 @@ hardware, profile, instruments and remaining targets. Preserve the earlier
 export. `compare` reopens both archives and prints identity differences.
 An unverified or changed environment, an unrelated target update, missing
 coverage, a diagnostic profile or a different method prevents an unqualified
-comparison. Preflight archives support inventory differences only.
+comparison. A package query must identify runtime packages beyond the
+desktop being measured. For B3, keep the same pinned CPU set and Vulkan
+queue families per method. Producer and contention queues may differ.
+KScreen can renumber modes between queries. The comparison uses the active
+resolution and refresh, the physical mode inventory and output settings.
+Raw IDs remain available in the evidence. A missing or ambiguous active mode
+prevents comparison.
+The terminal groups missing cases and statistics by reason with an
+example. Use `--json` or `--output` to see individual gaps and inspect
+the other target’s coverage. Preflight archives support inventory differences only.
 
 Read execution and scientific coverage independently.
 

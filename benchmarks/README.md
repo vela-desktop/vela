@@ -442,11 +442,13 @@ P1 also executes the standalone calibration phase once per target:
 sudo scripts/vela-bench run --phase calibrate --target vela --target plasma --fast
 ```
 
-`--fast` is recorded but does not shorten calibration or duplicate its work;
-three-versus-one repetitions apply to the future measurement families. Resume
-this selection with the same `run` arguments plus `--resume CAMPAIGN_ID`.
-Ordinary responsiveness/motion/slow-apps requests now execute the P2 client
-workloads below. Scaling/overhead execute the partial P4 workloads described below.
+`--fast` is recorded for standalone calibration. Each target still receives
+one full calibration. Resume this selection with the same `run` arguments
+plus `--resume CAMPAIGN_ID`. Measurement phases have three repetitions by
+default and one with `--fast`. Responsiveness, motion and slow applications
+each schedule a P2 client block followed by a P3 desktop block. Scaling and
+overhead each schedule a P4 block. The [operator guide](suite.md) describes
+their combined execution and coverage rules.
 
 ## P2 neutral-client measurements
 
@@ -462,7 +464,7 @@ existing build must enable `VELA_BUILD_TOOLS` and
 
 ```sh
 cmake -S . -B build-native-displays
-cmake --build build-native-displays --target vela-bench-probe vela-bench-input vela-bench-desktop vela-screen-dump vela-slowgpu vela-bench-cpuload
+cmake --build build-native-displays --target vela-bench-probe vela-bench-input vela-bench-desktop vela-screen-dump vela-slowgpu vela-bench-cpuload vela-bench-scene
 sudo scripts/vela-bench setup --tools-dir build-native-displays/tools
 scripts/vela-bench plan --phase responsiveness --phase motion --phase slow-apps --target vela --target plasma --fast
 ```
@@ -727,7 +729,8 @@ or optical latency. The P3-only producer flag `--desktop-load` keeps exposed
 pixels fixed while still submitting/presenting buffers and running GPU jobs,
 so changing load pixels cannot satisfy the native UI detector. Two-workspace
 setup is an explicit disposable fixture; default effects remain enabled.
-Full-suite and automated complete-family comparison flags remain false.
+The separate `observe` command leaves full-suite and comparison flags false.
+Use `run` or `run-all` to include both methods in a single plan.
 All three production-controller phases pass on private Vela and virtual KWin.
 Physical v2 acceptance is outstanding; private-compositor development checks
 use fixture input and do not qualify kernel uinput or physical timing.
@@ -1117,8 +1120,9 @@ changes; they are not signatures or authenticity guarantees.
 escaped observed text and no scripts, network assets or server. Preflight
 success is separate from full-suite completion: every preflight report states
 that it contains no performance measurements. Calibration and exercise campaigns use their separate checkpoint/export
-schemas. P2 uses the execution-campaign schema for client scenarios and independent
-block statistics; complete-family comparisons remain pending.
+schemas. Historical P2 client-only exports preserve their original independent
+block statistics. [Comparisons across releases](suite.md#read-and-compare-archives)
+require compatible P5 execution campaigns and rechecked evidence.
 
 ## Presentation diagnostic
 
