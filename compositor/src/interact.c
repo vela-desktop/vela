@@ -680,7 +680,7 @@ void vela_interact_begin(struct vela_server *server, struct vela_view *view, int
         interaction->grab_y = cursor->y - view->tree->node.y;
         return;
     }
-    struct wlr_box frame = vela_view_frame_box(view);
+    struct wlr_box frame = vela_view_placement_frame(view);
     double border_x = frame.x + ((edges & WLR_EDGE_RIGHT) ? frame.width : 0);
     double border_y = frame.y + ((edges & WLR_EDGE_BOTTOM) ? frame.height : 0);
     interaction->grab_x = cursor->x - border_x;
@@ -708,13 +708,15 @@ void vela_interact_begin_keyboard(struct vela_server *server, struct vela_view *
     }
     vela_focus_view(server, view);
     vela_view_finish_open_animation(view);
-    struct wlr_box frame = vela_view_frame_box(view);
+    struct wlr_box frame = vela_view_placement_frame(view);
     interaction->keyboard.view = view;
     interaction->keyboard.mode = mode;
     interaction->keyboard.edge_chosen = false;
     interaction->keyboard.tree_x = view->tree->node.x;
     interaction->keyboard.tree_y = view->tree->node.y;
     interaction->keyboard.geometry = vela_view_geometry(view);
+    interaction->keyboard.geometry.width = frame.width;
+    interaction->keyboard.geometry.height = frame.height;
     struct vela_output *output = vela_view_output(view);
     if (output) {
         snprintf(interaction->keyboard.output, sizeof(interaction->keyboard.output), "%s", output->wlr->name);
@@ -773,7 +775,7 @@ static void keyboard_key(struct vela_server *server, xkb_keysym_t sym, uint32_t 
     }
     if (interaction->keyboard.mode == VELA_CURSOR_RESIZE && !interaction->keyboard.edge_chosen) {
         // The first arrow key chooses the edge to move.
-        struct wlr_box frame = vela_view_frame_box(view);
+        struct wlr_box frame = vela_view_placement_frame(view);
         double x = edge == WLR_EDGE_LEFT ? frame.x
             : edge == WLR_EDGE_RIGHT     ? frame.x + frame.width
                                          : frame.x + frame.width / 2.0;

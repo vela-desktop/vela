@@ -90,6 +90,8 @@ struct vela_view {
     uint64_t map_serial; // opening order, for the taskbar
     struct wlr_box restore; // position and size before maximizing or snapping
     int restore_area_width, restore_area_height; // usable size when the free frame was saved
+    uint32_t restore_serial; // XDG configure requesting the floating size
+    bool restore_pending;
     // The output it was moved away from because it was unplugged (empty: none)
     // and where it was there: when the output comes back, so does the window.
     char home_output[64];
@@ -206,15 +208,19 @@ struct wlr_box vela_view_geometry(const struct vela_view *view);
 // The window's visible frame (Vela's bar included), in global logical
 // coordinates.
 struct wlr_box vela_view_frame_box(struct vela_view *view);
+// For output selection and interaction, use the requested size during
+// a fixed layout or pending restore. Fullscreen X11 uses its origin only.
+struct wlr_box vela_view_placement_frame(struct vela_view *view);
 // The output under the window's center, or the cursor's.
 struct vela_output *vela_view_output(struct vela_view *view);
 void vela_view_update_taskbar_output(struct vela_view *view);
 void vela_view_set_attention(struct vela_view *view, bool on);
 // Where it "goes" when minimized: its taskbar button.
 struct wlr_box vela_view_minimize_target(struct vela_view *view);
-// The free frame to return to after maximizing, snapping or fullscreen.
+// Save the floating frame before a snap, maximize or fullscreen transition.
 void vela_view_save_restore(struct vela_view *view);
 struct wlr_box vela_view_restore_box(struct vela_view *view);
+void vela_view_restore_frame(struct vela_view *view, struct wlr_box back);
 // Height of Vela's title bar (logical), 0 if the window has none or is
 // fullscreen.
 int vela_view_title_bar_height(const struct vela_view *view);

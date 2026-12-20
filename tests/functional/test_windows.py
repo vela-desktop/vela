@@ -7,6 +7,7 @@ read from the compositor ("state" request)."""
 
 import os
 import re
+import signal
 import subprocess
 import time
 import unittest
@@ -21,6 +22,69 @@ TOP_LEFT = [0, 0, 6, 6]
 def physical(window, scale):
     """The window's geometry in output pixels."""
     return tuple(round(window[key] * scale) for key in ("x", "y", "w", "h"))
+
+
+class SnapRestore(unittest.TestCase):
+    def test_rapid_side_switch_keeps_floating_geometry(self):
+        with Session(scale=1.5, size="1920x1080@60") as vela:
+            window = vela.open_focused(401, 301)
+            before = vela.wait_still(window)
+            vela.keys("super+Left")
+            vela.wait_for(lambda s: s.window(window)["snap"] == LEFT_HALF, what="snapped left")
+            self.assertEqual(vela.wait_still(window), (0, 0, 640, 720))
+
+            # The first Right unsnaps. Keep the left buffer committed until
+            # the second Right snaps again, even on a very fast client.
+            client = vela.clients[-1]
+            client.send_signal(signal.SIGSTOP)
+            try:
+                vela.input("key", "super+Right", "key", "super+Right")
+                vela.wait_for(lambda s: s.window(window)["snap"] == RIGHT_HALF, what="snapped right")
+            finally:
+                client.send_signal(signal.SIGCONT)
+            self.assertEqual(vela.wait_still(window), (640, 0, 640, 720))
+
+            vela.keys("super+Up")
+            vela.wait_for(lambda s: s.window(window)["snap"] == [6, 0, 12, 6], what="top-right quarter")
+            vela.keys("super+Up")
+            vela.wait_for(lambda s: s.window(window)["maximized"], what="maximized")
+            vela.keys("super+Down")
+            state = vela.wait_for(lambda s: not s.window(window)["maximized"], what="restored")
+            self.assertIsNone(state.window(window)["snap"])
+            self.assertEqual(vela.wait_still(window), before)
+
+    def test_cancel_keyboard_resize_from_a_tile_restores_the_free_size(self):
+        with Session() as vela:
+            window = vela.open_focused(401, 301, decorated=True)
+            before = vela.wait_still(window)
+            vela.keys("super+Left")
+            self.assertEqual(vela.wait_still(window)[2], 960)
+            vela.keyboard_interaction("resize")
+            self.assertEqual(vela.wait_still(window), before)
+            vela.keys("Right", "Right")
+            self.assertEqual(vela.wait_still(window)[2], before[2] + 10)
+            vela.keys("Escape")
+            self.assertEqual(vela.wait_still(window), before)
+
+    def test_committed_resize_replaces_the_old_restore_size(self):
+        with Session() as vela:
+            window = vela.open_focused(401, 301, decorated=True)
+            before = vela.wait_still(window)
+            vela.keys("super+Left")
+            vela.wait_for(lambda s: s.window(window)["snap"] == LEFT_HALF, what="snapped left")
+            vela.keys("super+Right")
+            self.assertEqual(vela.wait_still(window), before)
+
+            # Once the floating configure has landed, a real resize must
+            # become the size restored on the next transition.
+            vela.keyboard_interaction("resize")
+            vela.keys("Right", "Right", "Return")
+            resized = vela.wait_still(window)
+            self.assertEqual(resized[2], before[2] + 10)
+            vela.keys("super+Up")
+            vela.wait_for(lambda s: s.window(window)["maximized"], what="maximized")
+            vela.keys("super+Down")
+            self.assertEqual(vela.wait_still(window), resized)
 
 
 class Windows(unittest.TestCase):
