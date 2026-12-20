@@ -32,6 +32,23 @@ def client_buffer(log, scale):
     return lw, lh, units, bw, bh
 
 
+def tile_divider(width, units):
+    """Derive the shared edge from output geometry, independently of the capture."""
+    def exact(pixels):
+        # Invert round(logical * units / 120). The first logical size
+        # reaching the lower bound must also fall below the upper bound.
+        logical = (120 * pixels - 60 + units - 1) // units
+        return logical > 0 and logical * units < 120 * pixels + 60
+
+    middle = (width + 1) // 2
+    # Keep a nonempty interval to the next grid line at 7/12.
+    if middle + 1 >= (7 * width + 6) // 12 or (exact(middle) and exact(width - middle)):
+        return middle
+    if exact(middle + 1) and exact(width - middle - 1):
+        return middle + 1
+    return middle
+
+
 def visible_box(state, buffer, output, origin):
     """Validate the state and return the visible rectangle and corner exclusion."""
     lw, lh, units, bw, bh = buffer
@@ -45,7 +62,7 @@ def visible_box(state, buffer, output, origin):
     # This headless output has no panels or neighbours. A tile must fill its
     # area exactly. Only the smallest unavoidable excess can spill past the
     # outside edge, never into the other tile (docs/renderer.md §3.5).
-    middle = (w + 1) // 2
+    middle = tile_divider(w, units)
     left = middle if state == "snapped right" else 0
     right = middle if state == "snapped left" else w
     expected_x = right - bw if state == "snapped left" else left
