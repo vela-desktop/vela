@@ -207,13 +207,18 @@ class ReviewEvidence(unittest.TestCase):
 
     def test_p3_observed_producer_still_accepts_evidence_from_before_p2_v4(self):
         from test_measurements import gpu_rows
-        from vela_bench.desktop import observed_load_metrics
+        from vela_bench.desktop import SPEC_V2, SPEC_V3, observed_load_metrics
         rows = gpu_rows()
         rows[0].pop('acquire_evidence')
         rows[0]['desktop_static'] = True
         window = [400_000_000, 1_400_000_000]
-        metrics = observed_load_metrics(rows, 'explicit', window, 1001, capture=True)
-        self.assertTrue(metrics['measurement_window_covered'])
+        for spec in (SPEC_V2, SPEC_V3):
+            with self.subTest(method=spec['version']):
+                metrics = observed_load_metrics(rows, 'explicit', window, 1001, capture=spec==SPEC_V3,
+                                                method=spec['version'])
+                self.assertTrue(metrics['measurement_window_covered'])
+        with self.assertRaisesRegex(BenchError, 'verified acquire evidence'):
+            observed_load_metrics(rows, 'explicit', window, 1001, capture=True)
 
     def test_paired_metrics_reject_each_reversed_or_overlapping_window(self):
         from test_measurements import input_rows,motion_rows

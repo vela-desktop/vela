@@ -6,7 +6,7 @@ import hashlib
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from vela_bench import BenchError,desktop
 from vela_bench.desktop_pixels import evidence
@@ -48,7 +48,7 @@ def resize(directory):
     commands=[path[0],'down',*path[1:],'up']
     injections=[]
     for i,c in enumerate(commands):
-        stamp=211_000_000+i*70_000_000
+        stamp=211_000_000+i*70_000_000 if i<2 else 111_000_000+i*100_000_000
         injections.append({'event':'injected','action_id':i+1,'command':c,'before_monotonic_ns':stamp,'after_monotonic_ns':stamp+1_000_000})
     stream.append({'event':'resize-request','accepted':True,'id':desktop.SCENE,'monotonic_ns':282_000_000})
     for i in range(12):
@@ -140,7 +140,7 @@ class DesktopV2(unittest.TestCase):
 
     def test_held_alt_tab_requires_two_identified_native_focus_sources(self):
         rows=[{'tiles':[0]*576,'begin_monotonic_ns':i*100_000_000,'end_monotonic_ns':i*100_000_000+1,
-               'markers':[{'frame':desktop.SCENE}], 'rectangles':{}} for i in range(12)]
+               'markers':[{'frame':desktop.PEER if i<6 else desktop.SCENE}], 'rectangles':{}} for i in range(12)]
         for row in rows[3:6]:
             row['tiles'][:20]=[0xffffff]*20
         receipts=[{'event':'injected','action_id':i+1,'command':c,'before_monotonic_ns':stamp,'after_monotonic_ns':stamp+1} for i,(c,stamp) in enumerate([('alt-tab-begin',110_000_000),('alt-tab-end',510_000_000)])]
@@ -149,7 +149,16 @@ class DesktopV2(unittest.TestCase):
         streams={'scene':[ready,source(1,1,active=False),source(2,520_000_000)],
                  'peer':[ready,source(1,1,identity=desktop.PEER),source(2,520_000_000,active=False,identity=desktop.PEER)]}
         with patch.object(desktop,'validate_frames',side_effect=lambda rows,*a:rows):
+            with self.assertRaisesRegex(BenchError,'independent scene'):
+                desktop.metrics(a,Path('/unused'),'vela',PROFILE,streams,UID,check_pixels=False)
+            for event in streams['peer'][1:]:
+                event['pid']=43
             desktop.metrics(a,Path('/unused'),'vela',PROFILE,streams,UID,check_pixels=False)
+            only_after=copy.deepcopy(a)
+            for row in only_after['captures'][2:]:
+                row['tiles']=[0]*576 if row['begin_monotonic_ns']<510_000_000 else [0xffffff]*576
+            with self.assertRaisesRegex(BenchError,'while Alt was held'):
+                desktop.metrics(only_after,Path('/unused'),'vela',PROFILE,streams,UID,check_pixels=False)
             streams['peer'][-1]['active']=True
             with self.assertRaisesRegex(BenchError,'focus'):
                 desktop.metrics(a,Path('/unused'),'vela',PROFILE,streams,UID,check_pixels=False)
@@ -170,7 +179,7 @@ class DesktopV2(unittest.TestCase):
         c.lines={}
         c.streams={}
         c.result={}
-        c.keyboard=object()
+        c.keyboard=Mock()
         c.sysfs=None
         c.errors=io.BytesIO()
         with patch.object(c,'collect',side_effect=BenchError('scene exited')),patch.object(desktop,'stop_instrument') as stop,patch.object(desktop,'stop_process') as terminate:

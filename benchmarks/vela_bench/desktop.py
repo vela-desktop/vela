@@ -14,8 +14,9 @@ from .archive import atomic_json,read_json,decode_json
 from .calibration import Lines,stop_process
 from .diagnostics import user_command,stop_instrument
 from .desktop_pixels import evidence
-from .measurements import SPEC_V3 as P2_SPEC_V3
+from .measurements import PRODUCER_ACQUIRE_EVIDENCE, SPEC_V3 as P2_SPEC_V3
 from .measurements import producer_metrics
+from .pixels import PNGRowCache
 from .platform_workloads import scaling_actions
 
 SCENE,LAUNCHED,DRAG_GRIP=legacy.SCENE,legacy.LAUNCHED,legacy.DRAG_GRIP
@@ -26,16 +27,25 @@ marker=legacy.marker
 validate_frames=legacy.validate_frames
 # Keep the original raw action functions available for historical callers.
 action_metrics=legacy.action_metrics
-VERSION='p3-desktop-observation-v3'
+VERSION='p3-desktop-observation-v4'
 PHASES=('responsiveness','motion','slow-apps')
-SPEC=dict(legacy.SPEC,version=VERSION,phases=list(PHASES),pixel_audit='native-marker-grid-from-original-png-v1',
+SPEC_V3=dict(legacy.SPEC,version='p3-desktop-observation-v3',phases=list(PHASES),pixel_audit='native-marker-grid-from-original-png-v1',
           menu_changed_tiles_minimum=4,producer_static_pixels=True,scene_method='native-desktop-scene-v2',alt_tab='held-native-switcher-and-identified-focus-return',
           window_menu={'vela':'Alt+Space','plasma':'Alt+F3'},
           motion=['drag','resize','snap-left','snap-right','maximize','restore','workspace-out','workspace-back'],
           workspaces='two-workspace-fixture; preserve-default-effects; remove-only-owned-addition',
           loads=['explicit','implicit','cpu','gpu'],load_controls='fresh-launcher-and-window-drag-before-each-load',
           contention=dict(contention.SPEC,capture=True,controls='fresh-launcher-and-drag-without-load'),observed_stable_state='coarse-fingerprint-only; not-usable-or-animation-completion')
-SPEC_V2=dict(SPEC,version='p3-desktop-observation-v2')
+SPEC_V2=dict(SPEC_V3,version='p3-desktop-observation-v2')
+SPEC=dict(SPEC_V3,version=VERSION,base=legacy.BASE_SPEC,timing='sampled-intervals-v1',
+          pointer_timing='identified-window-geometry-from-button-press',restore_timing='from-restore-after-observed-maximize',
+          motion=['drag','panel-open','panel-close',*SPEC_V3['motion'][1:]],
+          panel_motion='native-launcher-focus-and-endpoint-grid-transients-v1',
+          menu_response='open-and-close',paired_effects='loaded-minus-control-intervals',
+          producer_acquire_evidence=PRODUCER_ACQUIRE_EVIDENCE,
+          contention=dict(SPEC_V3['contention'],maximum_idle_ns=contention.MAX_IDLE_NS))
+SPECS={spec['version']:spec for spec in (legacy.SPEC,SPEC_V2,SPEC_V3,SPEC)}
+EXTENDED_VERSIONS=(SPEC_V2['version'],SPEC_V3['version'],VERSION)
 
 
 def integer(row,key):
@@ -87,7 +97,7 @@ def state_at(states,stamp):
     return valid[-1]
 
 
-def visual_timing(rows,receipts,minimum=12):
+def visual_timing(rows,receipts,minimum=12,*,method=VERSION,restore=False):
     if not receipts:
         raise BenchError('Missing desktop stimulus')
     if len([r for r in rows[2:] if r['begin_monotonic_ns']>=receipts[0].get('after_monotonic_ns',0)])<2:
@@ -104,6 +114,18 @@ def visual_timing(rows,receipts,minimum=12):
         raise BenchError('Desktop action not covered by capture')
     if changed(rows[0]['tiles'],rows[1]['tiles'])>8:
         raise BenchError('Desktop pre-action state unsettled')
+    if method==VERSION:
+        # Restore has its own stimulus. The earlier maximization is setup.
+        if restore and (len(receipts)!=2 or receipts[0]['after_monotonic_ns']>rows[6]['begin_monotonic_ns']
+                        or rows[6]['end_monotonic_ns']>receipts[1]['before_monotonic_ns']):
+            raise BenchError('Restore lacks a captured maximized baseline')
+        samples=rows[5:] if restore else rows
+        timing=legacy.grid_timing(samples,receipts[1] if restore else receipts[0],minimum)
+        return dict(timing,scope='coarse-output-state-only',fine_grained_motion=False,optical_latency=False,
+                    changed_tiles=[changed(samples[1]['tiles'],r['tiles']) for r in rows],
+                    maximum_capture_gap_ms=max(b['end_monotonic_ns']-a['begin_monotonic_ns'] for a,b in zip(rows,rows[1:]))/1e6)
+    # Historical v2/v3 action records bound only the first changed sample
+    # from above, from the first command, even for compound actions.
     before=receipts[0]['before_monotonic_ns']
     post=[r for r in rows[2:] if r['begin_monotonic_ns']>=receipts[0]['after_monotonic_ns']]
     changed_rows=[r for r in post if changed(rows[1]['tiles'],r['tiles'])>=minimum]
@@ -124,16 +146,67 @@ def visual_timing(rows,receipts,minimum=12):
     return result
 
 
-def metrics(action,directory,target,profile,streams,uid,*,check_pixels=True,pixel_reader=evidence):
-    rows=validate_frames(action['captures'],target,profile,directory,action['id'])
-    for row in rows if check_pixels else []:
-        pixels=pixel_reader(directory/row['image_file'])
-        if any(row.get(k)!=pixels[k] for k in ('width','height','tiles','markers')) or row.get('rectangles')!=pixels['rectangles']:
-            raise BenchError('Desktop derived metadata differs from original pixels')
+def panel_timing(rows, injection):
+    """Measure repeated samples only between the response and stable suffix."""
+    initial, final = rows[1], rows[-1]
+    minimum, limit = SPEC['changed_tiles_minimum'], SPEC['stable_tiles_maximum']
+    mask = legacy.changed_indices(initial['tiles'], final['tiles'])
+    if len(mask) < minimum:
+        raise BenchError('Launcher panel endpoints are indistinguishable')
+
+    def distance(a, b):
+        return len(mask & legacy.changed_indices(a['tiles'], b['tiles']))
+
+    post = [r for r in rows[2:] if r['begin_monotonic_ns'] >= injection['after_monotonic_ns']]
+    observations = [{'index':r['index'], 'from_initial':distance(initial, r), 'from_final':distance(final, r)}
+                    for r in post]
+    by_index = {sample['index']:sample for sample in observations}
+    timing, transient = legacy.sampled_transition(
+        post, injection, lambda r: by_index[r['index']]['from_initial'] >= minimum,
+        lambda r: by_index[r['index']]['from_final'] <= limit)
+    if transient is None:
+        raise BenchError('Launcher panel lacks a stable response after input')
+    repeated = longest = None
+    if len(transient) >= 2:
+        repeated = longest = start = 0
+        # All samples in a repeated run must agree with each other. Small
+        # differences between neighbours can otherwise hide a slow drift.
+        for i in range(1, len(transient)):
+            for j in range(i - 1, start - 1, -1):
+                if distance(transient[i], transient[j]) > limit:
+                    start = j + 1
+                    break
+            if start < i:
+                repeated += 1
+                longest = max(longest, transient[i]['end_monotonic_ns'] - transient[start]['begin_monotonic_ns'])
+    timing.update(panel_transition={'endpoint_tile_count':len(mask), 'observations':observations,
+                                    'transient_indices':[r['index'] for r in transient],
+                                    'status':'sampled' if repeated is not None else 'insufficient-temporal-resolution'},
+                  unchanged_adjacent_observations=repeated,
+                  longest_observed_unchanged_interval_upper_ms=None if longest is None else longest / 1e6,
+                  missed_refreshes=None)
+    return timing
+
+
+def check_motion_panel(opened, closed):
+    first, second = opened['captures'], closed['captures']
+    legacy.check_panel_pair(first, second, SPEC['changed_tiles_minimum'])
+    scene = opened['source_streams']['scene']
+    if (closed['source_streams']['scene'][:len(scene)] != scene
+            or marker(first[1], SCENE) != marker(second[-1], SCENE)):
+        raise BenchError('Launcher panel did not restore the same identified scene')
+
+
+def metrics(action,directory,target,profile,streams,uid,*,check_pixels=True,pixel_reader=legacy.decode_capture,method=VERSION):
+    options={'pixel_reader':pixel_reader,'rectangles':True} if check_pixels else {}
+    rows=validate_frames(action['captures'],target,profile,directory,action['id'],**options)
     kind=action['kind']
     receipts=action['injections']
     commands=[r.get('command') for r in receipts]
-    result=visual_timing(rows,receipts,SPEC['menu_changed_tiles_minimum'] if kind=='menu-open' else 12)
+    current=method==VERSION
+    menu=kind=='menu-open' or (current and kind=='menu-close')
+    result=visual_timing(rows,receipts,SPEC['menu_changed_tiles_minimum'] if menu else SPEC['changed_tiles_minimum'],
+                         method=method,restore=kind=='restore')
     state=sources_audit(streams['scene'],SCENE,uid)
     if any(s['monotonic_ns']>rows[-1]['end_monotonic_ns']+5_000_000_000 for s in state):
         raise BenchError('Desktop source clock outside captured work')
@@ -148,7 +221,16 @@ def metrics(action,directory,target,profile,streams,uid,*,check_pixels=True,pixe
                 or changed(rows[-2]['tiles'],rows[-1]['tiles'])>8):
             raise BenchError('Native launcher did not remain visibly open')
         if kind=='alt-tab':
+            # A change after releasing Alt can be the focus switch alone.
+            if current and not any(receipts[0]['after_monotonic_ns']<=r['begin_monotonic_ns']
+                       and r['end_monotonic_ns']<=receipts[1]['before_monotonic_ns']
+                       and changed(rows[1]['tiles'],r['tiles'])>=SPEC['changed_tiles_minimum'] for r in rows[2:]):
+                raise BenchError('Alt+Tab switcher did not visibly respond while Alt was held')
             peer=sources_audit(streams['peer'],PEER,uid)
+            if current:
+                marker(rows[1],PEER)
+                if state[0]['pid']==peer[0]['pid']:
+                    raise BenchError('Alt+Tab requires two independent scene processes')
             if (state_at(state,rows[1]['end_monotonic_ns'])['active'] is not False
                     or state_at(peer,rows[1]['end_monotonic_ns'])['active'] is not True
                     or not final_state['active'] or state_at(peer,rows[-1]['end_monotonic_ns'])['active']):
@@ -158,13 +240,18 @@ def metrics(action,directory,target,profile,streams,uid,*,check_pixels=True,pixe
             marker(rows[1],SCENE)
             if not state_at(state,rows[1]['end_monotonic_ns'])['active'] or final_state['active']:
                 raise BenchError('Native window menu did not take scene focus')
+            if current and any(changed(rows[1]['tiles'],r['tiles'])<SPEC['menu_changed_tiles_minimum'] for r in rows[-2:]):
+                raise BenchError('Native window menu did not remain visibly open')
     elif kind in ('launcher-close','menu-close'):
         if commands!=['escape'] or changed(rows[-2]['tiles'],rows[-1]['tiles'])>8 or not final_state['active']:
             raise BenchError('Native panel/menu did not close and return focus')
+        if current and (result['first_observed_response_upper_ms'] is None
+                        or kind=='menu-close' and state_at(state,rows[1]['end_monotonic_ns'])['active']):
+            raise BenchError('Native panel/menu was not visibly closed by Escape')
         marker(rows[-1],SCENE)
     elif kind in ('drag','resize'):
         if (len(commands)!=12 or commands[1]!='down' or commands[-1]!='up'
-                or any(not re.fullmatch(r'point [0-9]{1,5} [0-9]{1,5}',c) or any(int(v)>65535 for v in c.split()[1:])
+                or any(not isinstance(c,str) or not re.fullmatch(r'point [0-9]{1,5} [0-9]{1,5}',c) or any(int(v)>65535 for v in c.split()[1:])
                        for c in [commands[0],*commands[2:-1]])):
             raise BenchError('Desktop pointer workload changed')
         requests=[r for r in streams['scene'] if r.get('event')==('move-request' if kind=='drag' else 'resize-request')
@@ -185,19 +272,32 @@ def metrics(action,directory,target,profile,streams,uid,*,check_pixels=True,pixe
             raise BenchError('Insufficient observed native movement/resize')
         if kind=='resize' and any(abs(a-b)>2 for a,b in zip(rect[2:],[final_state['width'],final_state['height']])):
             raise BenchError('Resized pixels differ from native geometry')
-        pauses=[]
-        run_start=0
-        for i in range(1,len(selected)):
-            if selected[i]!=selected[i-1]:
-                run_start=i
-            elif i>run_start:
-                pauses.append(rows[i+2]['end_monotonic_ns']-rows[run_start+2]['begin_monotonic_ns'])
-        result.update(distance_pixels=distance,observed_geometry=positions,unchanged_adjacent_observations=sum(a==b for a,b in zip(selected,selected[1:])),
-                      longest_observed_unchanged_interval_upper_ms=max(pauses,default=0)/1e6,missed_refreshes=None)
+        result.update(distance_pixels=distance,observed_geometry=positions,missed_refreshes=None)
+        if current:
+            legacy.check_pointer_clock(rows,receipts)
+            def geometry(row):
+                rect=row['rectangles'][str(SCENE)]
+                return rect[:2] if kind=='drag' else rect[2:]
+            result.update(legacy.movement_timing(rows,receipts[1],geometry))
+        else:
+            pauses=[]
+            run_start=0
+            for i in range(1,len(selected)):
+                if selected[i]!=selected[i-1]:
+                    run_start=i
+                elif i>run_start:
+                    pauses.append(rows[i+2]['end_monotonic_ns']-rows[run_start+2]['begin_monotonic_ns'])
+            result.update(unchanged_adjacent_observations=sum(a==b for a,b in zip(selected,selected[1:])),
+                          longest_observed_unchanged_interval_upper_ms=max(pauses,default=0)/1e6)
     elif kind in ('snap-left','snap-right','maximize','restore'):
         expected=scaling_actions(target,{'maximize':'maximized','restore':'restored'}.get(kind,kind))
         if commands!=expected or not rect or any(abs(a-b)>2 for a,b in zip(rect[2:],[final_state['width'],final_state['height']])):
             raise BenchError('Window transition action/pixel/source geometry changed')
+        if current:
+            initial=rows[1]['rectangles'].get(str(SCENE))
+            if (not initial or initial[2:]!=SPEC['scene_size'] or state_at(state,rows[1]['end_monotonic_ns'])['maximized']
+                    or (kind!='restore' and initial==rect) or result['first_observed_response_upper_ms'] is None):
+                raise BenchError('No verified transition from the original visible window')
         width=profile['mode']['width']
         if kind.startswith('snap-'):
             if not .35<=rect[2]/width<=.65 or final_state['maximized']:
@@ -209,6 +309,13 @@ def metrics(action,directory,target,profile,streams,uid,*,check_pixels=True,pixe
                 raise BenchError('Window did not maximize')
         elif (final_state['maximized'] or rect[2:]!=[640,360] or not any(s['maximized'] and receipts[0]['before_monotonic_ns']<=s['monotonic_ns']<=receipts[1]['before_monotonic_ns'] for s in state)):
             raise BenchError('Window did not maximize before restoring original size')
+        if current and kind=='restore':
+            maximized=rows[6]['rectangles'].get(str(SCENE))
+            setup=state_at(state,rows[6]['end_monotonic_ns'])
+            if (not maximized or not setup['maximized'] or maximized[2]<.9*width
+                    or maximized[3]<.6*profile['mode']['height']
+                    or any(abs(a-b)>2 for a,b in zip(maximized[2:],[setup['width'],setup['height']]))):
+                raise BenchError('Restore lacks an identified maximized window before the second stimulus')
         result['final_geometry']=rect
     elif kind in ('workspace-out','workspace-back'):
         expected=('workspace-next' if kind=='workspace-out' else 'workspace-previous') if target=='vela' else ('workspace-second-plasma' if kind=='workspace-out' else 'workspace-first-plasma')
@@ -229,20 +336,30 @@ def metrics(action,directory,target,profile,streams,uid,*,check_pixels=True,pixe
             marker(rows[-1],SCENE)
     else:
         raise BenchError('Unknown extended desktop action')
+    if current and action['id'] in ('panel-open','panel-close'):
+        opening = action['id']=='panel-open'
+        baseline = rows[1]['end_monotonic_ns']
+        if (state_at(state, baseline)['active'] != opening or final_state['active'] == opening
+                or any(s['active'] != opening for s in state
+                       if baseline < s['monotonic_ns'] < receipts[0]['before_monotonic_ns'])):
+            raise BenchError('Launcher panel did not exchange native focus after input')
+        result.update(panel_timing(rows, receipts[0]))
     return result
 
 
 class Controller:
-    def __init__(self,host,record,directory,target,layout,profile,health,progress,result):
+    def __init__(self,host,record,directory,target,layout,profile,health,progress,result,*,on_instrument=None):
         self.host,self.record,self.directory,self.target,self.layout,self.profile=host,record,directory,target,layout,profile
         self.health,self.progress,self.result=health,progress,result
+        self.on_instrument=on_instrument
         self.processes={}
         self.lines={}
         self.streams={}
         self.keyboard=None
         self.input_lines=None
         self.sysfs=None
-        self.errors=(directory/f'{target}-desktop-v2.stderr').open('wb')
+        self.active_injections=None
+        self.errors=(directory/f'{target}-desktop-v4.stderr').open('wb')
     def collect(self):
         for role,lines in self.lines.items():
             while lines.pending or select.select([lines.process.stdout],[],[],0)[0]:
@@ -268,14 +385,14 @@ class Controller:
         time.sleep(.6)
         self.collect()
     def stop(self,role):
-        try:
-            self.collect()
-        finally:
-            try:
-                stop_instrument(self.host,self.record,self.layout,'observation' if role=='peer' else 'scene')
-            finally:
-                stop_process(self.processes.pop(role,None))
-                self.lines.pop(role,None)
+        errors=legacy.cleanup_steps(('Scene stream',self.collect))
+        process=self.processes.pop(role,None)
+        self.lines.pop(role,None)
+        unit='observation' if role=='peer' else 'scene'
+        errors.extend(legacy.cleanup_steps(('Scene unit',lambda: stop_instrument(self.host,self.record,self.layout,unit)),
+                                           ('Scene process',lambda: stop_process(process))))
+        if errors:
+            raise BenchError('; '.join(errors))
     def input(self):
         self.keyboard=self.host.spawn([str(self.layout.helper.parent/'vela-bench-input'),'--desktop'],self.errors)
         self.input_lines=Lines(self.keyboard)
@@ -283,6 +400,8 @@ class Controller:
         self.sysfs=row.get('sysfs','')
         if row.get('event')!='uinput-ready' or row.get('method')!=SPEC['input'] or row.get('clock')!='CLOCK_MONOTONIC' or not re.fullmatch(r'/sys/devices/virtual/input/input[0-9]+',self.sysfs):
             raise BenchError('Invalid desktop input device')
+        if self.on_instrument is not None:
+            self.on_instrument(self.sysfs)
         time.sleep(.5)
     def pulse(self,command):
         self.health()
@@ -290,6 +409,8 @@ class Controller:
         self.keyboard.stdin.flush()
         receipt=self.input_lines.next(time.monotonic()+5)
         receipt['command']=command
+        if self.active_injections is not None:
+            self.active_injections.append(receipt)
         return receipt
     def workspace(self,operation='state'):
         return decode_json(self.host.run(user_command(self.record,self.layout,'display',
@@ -304,19 +425,21 @@ class Controller:
         action={'id':name,'kind':kind,'captures':rows,'injections':injections}
         self.result['actions'].append(action)
         with (self.directory/f'{self.target}-desktop-{name}.stderr').open('wb') as errors:
+            self.active_injections=injections
             try:
                 process=self.host.spawn(command,errors)
-                lines=Lines(process,max_record_bytes=16*1024*1024)
+                lines=Lines(process,max_record_bytes=legacy.MAX_CAPTURE_RECORD_BYTES)
                 for index in range(12):
                     self.health()
                     row=lines.next(time.monotonic()+30)
-                    validate_frames([row],self.target,self.profile,self.directory,name,partial=True,offset=index,previous_end=rows[-1]['end_monotonic_ns'] if rows else -1)
+                    validate_frames([row],self.target,self.profile,self.directory,name,partial=True,offset=index,
+                                    previous_end=rows[-1]['end_monotonic_ns'] if rows else -1,allow_inline_png=True)
                     if not isinstance(row.get('rectangles'),dict):
                         raise BenchError('Capture lacks declared native scene geometry')
                     rows.append(row)
                     self.collect()
                     if index>=1:
-                        injections.extend(callback(index,rows) or [])
+                        callback(index,rows)
                 if process.wait(timeout=5):
                     raise BenchError('Desktop capture process failed')
                 self.collect()
@@ -330,10 +453,15 @@ class Controller:
                 action['error']=str(exc)
                 raise
             finally:
-                stop_process(process)
-                stop_instrument(self.host,self.record,self.layout,'capture')
-    def one(self,commands):return lambda i,rows:[self.pulse(c) for c in commands] if i==1 else []
-    def simple(self,name,kind,commands):return self.capture(name,kind,self.one(commands))
+                self.active_injections=None
+                legacy.finish_capture(action,lambda: stop_process(process),
+                                      lambda: stop_instrument(self.host,self.record,self.layout,'capture'))
+    def simple(self,name,kind,commands):
+        def inject(index,rows):
+            if index==1:
+                for command in commands:
+                    self.pulse(command)
+        return self.capture(name,kind,inject)
     def pointer(self,name,kind):
         path=None
         def move(i,rows):
@@ -343,10 +471,12 @@ class Controller:
                 if not rect:
                     raise BenchError('No identified scene before system move/resize')
                 path=pointer_path(rect,self.profile,kind)
-                return [self.pulse(path[0]),self.pulse('down')]
-            if i<11:
-                return [self.pulse(path[i-1])]
-            return [self.pulse('up')]
+                self.pulse(path[0])
+                self.pulse('down')
+            elif i<11:
+                self.pulse(path[i-1])
+            else:
+                self.pulse('up')
         return self.capture(name,kind,move)
     def point(self,x,y):return self.pulse(f"point {round(x*65535/(self.profile['mode']['width']-1))} {round(y*65535/(self.profile['mode']['height']-1))}")
     def close(self):
@@ -354,16 +484,17 @@ class Controller:
         try:
             try:
                 self.collect()
-            except (BenchError,OSError,ValueError) as exc:
+            except legacy.STOP_ERRORS as exc:
                 errors.append(str(exc))
             self.result['source_streams']=self.streams
             for role in list(self.processes):
                 try:
                     self.stop(role)
-                except (BenchError,OSError,ValueError) as exc:
+                except legacy.STOP_ERRORS as exc:
                     errors.append(str(exc))
         finally:
-            stop_process(self.keyboard)
+            legacy.quit_keyboard(self.keyboard)
+            errors.extend(legacy.cleanup_steps(('Keyboard stop',lambda: stop_process(self.keyboard))))
             if self.sysfs:
                 deadline=time.monotonic()+2
                 while Path(self.sysfs).exists() and time.monotonic()<deadline:
@@ -377,9 +508,78 @@ class Controller:
 def ui_actions(c,prefix=''):
     opened=c.simple(prefix+'launcher','launcher-open',['launcher'])
     closed=c.simple(prefix+'launcher-close','launcher-close',['escape'])
-    if changed(opened['captures'][1]['tiles'],closed['captures'][-1]['tiles'])>8:
-        raise BenchError('Launcher did not return to original closed state')
+    legacy.check_panel_pair(opened['captures'],closed['captures'],SPEC['changed_tiles_minimum'])
     c.pointer(prefix+'drag','drag')
+
+
+def same_workspaces(a, b):
+    return all(a[key] == b[key] for key in ('count', 'ids', 'names'))
+
+
+def check_fixture(initial, prepared):
+    if initial['count'] == 1:
+        expected = (prepared['count'] == 2 and prepared['ids'][:1] == initial['ids']
+                    and prepared['names'] == initial['names'] + ['Vela benchmark fixture'])
+    else:
+        expected = same_workspaces(initial, prepared)
+    if not expected or initial['current_index'] != 0 or prepared['current_index'] != 0:
+        raise BenchError('Workspace fixture does not match the initial desktop')
+
+
+def restore_workspaces(c, target, initial, prepared):
+    def read_state(operation='state'):
+        state = c.workspace(operation)
+        workspace_audit(state, target, c.record['uid'])
+        return state
+    expected = prepared or initial
+    state = read_state()
+    if not same_workspaces(state, expected):
+        raise BenchError('Workspace topology changed before cleanup, nothing removed')
+    if state['current_index'] != 0:
+        c.pulse('workspace-previous' if target == 'vela' else 'workspace-first-plasma')
+        deadline = time.monotonic() + 2
+        while state['current_index'] != 0 and time.monotonic() < deadline:
+            time.sleep(.1)
+            state = read_state()
+    if state['current_index'] != 0 or not same_workspaces(state, expected):
+        raise BenchError('Workspace one not restored or topology changed, nothing removed')
+    if initial['count'] == 1 and prepared is not None:
+        state = read_state('remove')
+    if state['current_index'] != 0 or not same_workspaces(state, initial):
+        raise BenchError('Workspace state did not restore to initial topology')
+    return state
+
+
+def workspace_actions(c, target, result):
+    initial = c.workspace()
+    result['workspace_initial'] = initial
+    workspace_audit(initial, target, c.record['uid'])
+    if initial['current_index'] != 0:
+        raise BenchError('Fresh desktop did not start on workspace one')
+    prepared = None
+    failed = False
+    try:
+        reported = c.workspace('create')
+        result['workspace_prepared'] = reported
+        workspace_audit(reported, target, c.record['uid'])
+        check_fixture(initial, reported)
+        # A failed or unacknowledged creation does not grant ownership.
+        prepared = reported
+        c.start()
+        commands = (('workspace-next', 'workspace-previous') if target == 'vela'
+                    else ('workspace-second-plasma', 'workspace-first-plasma'))
+        for kind, command in zip(('workspace-out', 'workspace-back'), commands):
+            c.simple(kind, kind, [command])
+    except BaseException:
+        failed = True
+        raise
+    finally:
+        try:
+            result['workspace_restored'] = restore_workspaces(c, target, initial, prepared)
+        except (*legacy.STOP_ERRORS, KeyError, TypeError) as exc:
+            if not failed:
+                raise BenchError('Workspace cleanup: ' + str(exc)) from exc
+            result['failures'].append('Workspace cleanup: ' + str(exc))
 
 
 def loaded(c,mode):
@@ -390,6 +590,8 @@ def loaded(c,mode):
          [str(c.layout.helper.parent/'vela-slowgpu'),'150','--json','--until-stdin-eof','--desktop-load',*(['--implicit'] if mode=='implicit' else [])])
     process=None
     lines=None
+    future=None
+    failed=False
     start=len(c.result['actions'])
     with prefix.with_suffix('.stderr').open('wb') as errors,ThreadPoolExecutor(max_workers=1) as pool:
         try:
@@ -422,21 +624,39 @@ def loaded(c,mode):
             window=[actions[0]['captures'][0]['begin_monotonic_ns'],actions[-1]['captures'][-1]['end_monotonic_ns']]
             metric = observed_load_metrics(lines.records, mode, window, c.record['uid'], capture=True)
             c.result['loads'][mode]={'window_monotonic_ns':window,'metrics':metric}
+        except BaseException:
+            failed=True
+            raise
         finally:
-            stop_instrument(c.host,c.record,c.layout,'producer')
-            stop_process(process)
+            errors=legacy.cleanup_steps(('Producer unit',lambda: stop_instrument(c.host,c.record,c.layout,'producer')),
+                                        ('Producer process',lambda: stop_process(process)))
+            if future is not None and not future.done():
+                # The producer may have been interrupted mid-stream. Let the
+                # reader finish before persisting whatever it already received.
+                try:
+                    future.result(timeout=2)
+                except legacy.STOP_ERRORS:
+                    pass
             if lines:
                 prefix.with_suffix('.jsonl').write_text(''.join(json.dumps(row)+'\n' for row in lines.records))
+            if errors:
+                if not failed:
+                    raise BenchError('; '.join(errors))
+                c.result['failures'].extend(errors)
 
 
-def observed_load_metrics(rows, mode, window, uid, *, capture):
-    # P3 archives retain their original load audit, independently of P2 revisions.
+def observed_load_metrics(rows, mode, window, uid, *, capture, method=VERSION):
+    # V2 and v3 predate the post-flush acquire and progress checks.
     if mode in ('explicit', 'implicit'):
+        if method==VERSION:
+            if not rows or rows[0].get('desktop_static') is not True:
+                raise BenchError('Observed producer must keep exposed pixels static')
+            return producer_metrics(rows, mode, window, uid=uid)
         return producer_metrics(rows, mode, window, uid=uid, method=P2_SPEC_V3['version'])
-    return contention.metrics(rows, mode, window, uid, capture=capture, verify_progress=False)
+    return contention.metrics(rows, mode, window, uid, capture=capture, verify_progress=method==VERSION)
 
 
-def run_observation(host,record,directory,target,layout,profile,phase,health,progress=None):
+def run_observation(host,record,directory,target,layout,profile,phase,health,progress=None,*,on_instrument=None):
     result={'schema':1,'method':VERSION,'spec':SPEC,'phase':phase,'status':'failed','failures':[],
             'actions':[],'loads':{},'source_streams':{},'uid':record['uid'],'uinput_cleanup':'failed','family_complete':False}
     c=None
@@ -444,48 +664,36 @@ def run_observation(host,record,directory,target,layout,profile,phase,health,pro
         if phase not in PHASES:
             raise BenchError('Unknown P3 phase')
         if phase in ('responsiveness','motion'):
-            base=legacy.run_observation(host,record,directory,target,layout,profile,phase,health,progress)
+            base=legacy.run_observation(host,record,directory,target,layout,profile,phase,health,progress,
+                                        intervals=True,on_instrument=on_instrument)
             atomic_json(directory/f'{target}-desktop-base.json',base)
             result['base']=base
             if base['status']!='passed':
                 raise BenchError('P3 base actions failed: '+'; '.join(base['failures']))
-        c=Controller(host,record,directory,target,layout,profile,health,progress,result)
+        c=Controller(host,record,directory,target,layout,profile,health,progress,result,on_instrument=on_instrument)
         c.input()
         c.start()
         if phase=='responsiveness':
             c.start(peer=True)
-            c.capture('alt-tab','alt-tab',lambda i,rows:[c.pulse('alt-tab-begin')] if i==1 else [c.pulse('alt-tab-end')] if i==5 else [])
+            c.capture('alt-tab','alt-tab',lambda i,rows:c.pulse('alt-tab-begin') if i==1 else c.pulse('alt-tab-end') if i==5 else None)
             c.stop('peer')
             time.sleep(.4)
             opened=c.simple('window-menu','menu-open',['window-menu' if target=='vela' else 'window-menu-plasma'])
             closed=c.simple('window-menu-close','menu-close',['escape'])
-            if changed(opened['captures'][1]['tiles'],closed['captures'][-1]['tiles'])>8:
-                raise BenchError('Window menu did not return to baseline')
+            legacy.check_panel_pair(opened['captures'],closed['captures'],SPEC['menu_changed_tiles_minimum'])
         elif phase=='motion':
+            opened=c.simple('panel-open','launcher-open',['launcher'])
+            closed=c.simple('panel-close','launcher-close',['escape'])
+            check_motion_panel(opened,closed)
             c.pointer('window-resize','resize')
             for kind in ('snap-left','snap-right','maximize','restore'):
                 c.start()
                 commands=scaling_actions(target,{'maximize':'maximized','restore':'restored'}.get(kind,kind))
                 if kind=='restore':
-                    c.capture(kind,kind,lambda i,rows:[c.pulse(commands[0])] if i==1 else [c.pulse(commands[1])] if i==6 else [])
+                    c.capture(kind,kind,lambda i,rows:c.pulse(commands[0]) if i==1 else c.pulse(commands[1]) if i==6 else None)
                 else:
                     c.simple(kind,kind,commands)
-            initial=c.workspace()
-            result['workspace_initial']=initial
-            if initial['current_index']!=0:
-                raise BenchError('Fresh desktop did not start on workspace one')
-            prepared=c.workspace('create')
-            result['workspace_prepared']=prepared
-            try:
-                c.start()
-                for kind in ('workspace-out','workspace-back'):
-                    command=('workspace-next' if kind=='workspace-out' else 'workspace-previous') if target=='vela' else ('workspace-second-plasma' if kind=='workspace-out' else 'workspace-first-plasma')
-                    c.simple(kind,kind,[command])
-            finally:
-                if c.workspace()['current_index']!=0:
-                    c.pulse('workspace-previous' if target=='vela' else 'workspace-first-plasma')
-                    time.sleep(.3)
-                result['workspace_restored']=c.workspace('remove') if initial['count']==1 else c.workspace()
+            workspace_actions(c,target,result)
         else:
             for mode in SPEC['loads']:
                 c.start()
@@ -494,6 +702,7 @@ def run_observation(host,record,directory,target,layout,profile,phase,health,pro
                 loaded(c,mode)
         if phase=='slow-apps':
             result['paired_effects']=paired_effects(result['actions'])
+        legacy.check_input_sequence(result['actions'])
         result['status']='passed'
     except (BenchError,OSError,ValueError,KeyError,TypeError,TimeoutError,subprocess.TimeoutExpired) as exc:
         result['failures'].append(str(exc))
@@ -501,7 +710,7 @@ def run_observation(host,record,directory,target,layout,profile,phase,health,pro
         if c:
             try:
                 c.close()
-            except (BenchError,OSError,ValueError) as exc:
+            except legacy.STOP_ERRORS as exc:
                 result['failures'].append('Desktop cleanup: '+str(exc))
                 result['status']='failed'
         if result['uinput_cleanup']!='passed':
@@ -516,7 +725,8 @@ def audit_observation(directory,target,profile,phase):
     saved=read_json(directory/f'{target}-desktop.json')
     if saved.get('method')==legacy.VERSION:
         return legacy.audit_observation(directory,target,profile,phase)
-    spec={VERSION:SPEC,SPEC_V2['version']:SPEC_V2}.get(saved.get('method'))
+    method=saved.get('method')
+    spec=SPECS.get(method)
     if (spec is None or saved.get('spec')!=spec or saved.get('status')!='passed' or saved.get('failures')!=[]
             or saved.get('phase')!=phase or phase not in PHASES or saved.get('uinput_cleanup')!='passed' or saved.get('family_complete') is not False):
         raise BenchError('P3 observation incomplete or fixed specification changed')
@@ -526,56 +736,64 @@ def audit_observation(directory,target,profile,phase):
     expected=([('alt-tab','alt-tab'),('window-menu','menu-open'),('window-menu-close','menu-close')] if phase=='responsiveness' else
               [('window-resize','resize'),*[(s,s) for s in ('snap-left','snap-right','maximize','restore','workspace-out','workspace-back')]] if phase=='motion' else
               [(mode+'-'+condition+'-'+name,kind) for mode in SPEC['loads'] for condition in ('control','loaded') for name,kind in (('launcher','launcher-open'),('launcher-close','launcher-close'),('drag','drag'))])
+    if phase=='motion' and method==VERSION:
+        expected[:0]=[('panel-open','launcher-open'),('panel-close','launcher-close')]
     if [(a.get('id'),a.get('kind')) for a in saved['actions']]!=expected:
         raise BenchError('P3 extended action matrix incomplete')
-    # Decode byte-identical captures once per audit, after checking each file's
-    # digest. The cache stores only derived detector data, never skips raw hashes.
+    # Reuse derived detector data for identical images. Similar images also
+    # share a bounded cache of decoded scanline segments within this audit.
     pixel_cache={}
-    def read_pixels(path):
-        from .pixels import image_hash
-        digest=image_hash(path)
+    row_cache=PNGRowCache()
+    def read_pixels(path,raw,digest):
         if digest not in pixel_cache:
-            pixel_cache[digest]=evidence(path)
+            pixel_cache[digest]=evidence(path,raw=raw,row_cache=row_cache)
         return pixel_cache[digest]
     previous=-1
     for action in saved['actions']:
         if action['captures'][0]['begin_monotonic_ns']<previous:
             raise BenchError('P3 action order changed')
-        if action.get('metrics')!=metrics(action,directory,target,profile,action['source_streams'],uid,pixel_reader=read_pixels):
+        if action.get('metrics')!=metrics(action,directory,target,profile,action['source_streams'],uid,
+                                          pixel_reader=read_pixels,method=method):
             raise BenchError('P3 metrics differ from raw pixels/sources')
         previous=action['captures'][-1]['end_monotonic_ns']
+    if method==VERSION:
+        legacy.check_input_sequence(saved['actions'])
     if phase in ('responsiveness','motion'):
         # Audit the original method from a separate immutable source file.
         basefile=directory/f'{target}-desktop-base.json'
         base=read_json(basefile)
-        if saved.get('base')!=base or base.get('method')!=legacy.VERSION:
+        if saved.get('base')!=base:
             raise BenchError('P3 base evidence changed')
-        legacy.audit_observation(directory,target,profile,phase,saved=base)
-        for action in base['actions']:
-            for row in action['captures']:
-                pixels=read_pixels(directory/row['image_file'])
-                if any(row.get(k)!=pixels[k] for k in ('width','height','tiles','markers')):
-                    raise BenchError('P3 base metadata differs from original PNG')
+        legacy.audit_observation(directory,target,profile,phase,saved=base,uid=uid,pixel_reader=read_pixels,
+                                 intervals=method==VERSION)
         if base['actions'][-1]['captures'][-1]['end_monotonic_ns']>saved['actions'][0]['captures'][0]['begin_monotonic_ns']:
             raise BenchError('P3 base/extension clocks overlap')
     if phase=='motion':
         before,prepared,after=(saved.get(k,{}) for k in ('workspace_initial','workspace_prepared','workspace_restored'))
         for value in (before,prepared,after):
             workspace_audit(value,target,uid)
-        added=before['count']==1
+        check_fixture(before,prepared)
         if not int(before['begin_monotonic_ns'])<=int(prepared['begin_monotonic_ns'])<=saved['actions'][-2]['captures'][0]['begin_monotonic_ns']<=int(after['begin_monotonic_ns']):
             raise BenchError('Workspace fixture clocks changed')
-        if (before['current_index']!=0 or prepared['count']!=max(2,before['count']) or prepared['current_index']!=0
-                or any(before[k]!=after[k] for k in ('count','names','ids','current_index'))
-                or (added and (prepared['names']!=before['names']+['Vela benchmark fixture'] or prepared['ids'][:1]!=before['ids']))
-                or (not added and any(before[k]!=prepared[k] for k in ('count','names','ids','current_index')))):
+        if after['current_index']!=0 or not same_workspaces(before,after):
             raise BenchError('Workspace fixture restoration failed')
+        if method==VERSION:
+            check_motion_panel(*saved['actions'][:2])
+            restore,out,back=saved['actions'][-3:]
+            if (restore['captures'][-1]['end_monotonic_ns']>int(before['begin_monotonic_ns'])
+                    or int(out['workspace_after']['begin_monotonic_ns'])>back['captures'][0]['begin_monotonic_ns']
+                    or int(back['workspace_after']['begin_monotonic_ns'])>int(after['begin_monotonic_ns'])
+                    or any(not same_workspaces(action['workspace_after'],prepared) for action in (out,back))):
+                raise BenchError('Workspace changes do not belong to the observed fixture')
     pairs=[(saved['actions'][1],saved['actions'][2])] if phase=='responsiveness' else [(saved['actions'][i],saved['actions'][i+1]) for i in range(0,24,3)] if phase=='slow-apps' else []
     for opened,closed in pairs:
-        if changed(opened['captures'][1]['tiles'],closed['captures'][-1]['tiles'])>8:
+        if method==VERSION:
+            minimum=SPEC['menu_changed_tiles_minimum'] if opened['kind']=='menu-open' else SPEC['changed_tiles_minimum']
+            legacy.check_panel_pair(opened['captures'],closed['captures'],minimum)
+        elif changed(opened['captures'][1]['tiles'],closed['captures'][-1]['tiles'])>8:
             raise BenchError('Native menu/launcher did not return to baseline')
     if phase=='slow-apps':
-        if saved.get('paired_effects')!=paired_effects(saved['actions']):
+        if saved.get('paired_effects')!=paired_effects(saved['actions'],method=method):
             raise BenchError('Paired observed load effects changed')
         if set(saved['loads'])!=set(SPEC['loads']):
             raise BenchError('Observed load matrix incomplete')
@@ -586,7 +804,7 @@ def audit_observation(directory,target,profile,phase):
             rows=[decode_json(line) for line in (directory/f'{target}-desktop-load-{mode}.jsonl').read_text().splitlines()]
             if mode in ('explicit','implicit') and (not rows or rows[0].get('uid')!=uid or rows[0].get('desktop_static') is not True):
                 raise BenchError('Observed producer UID differs')
-            value = observed_load_metrics(rows, mode, window, uid, capture=saved['method'] == VERSION)
+            value = observed_load_metrics(rows, mode, window, uid, capture=method!=SPEC_V2['version'], method=method)
             if saved['loads'][mode]!={'window_monotonic_ns':window,'metrics':value}:
                 raise BenchError('Observed load differs from source evidence')
             if mode!='cpu':
@@ -607,7 +825,34 @@ def workspace_audit(value,target,uid):
         raise BenchError('Invalid workspace source identity/topology')
 
 
-def paired_effects(actions):
+def paired_effects(actions, *, method=VERSION):
+    """Keep uncertainty in the difference between two sampled intervals."""
+    if method!=VERSION:
+        return historical_paired_effects(actions)
+    pairs={}
+    by_id={a['id']:a['metrics'] for a in actions}
+    for mode in SPEC['loads']:
+        result={}
+        for name in ('launcher','launcher-close','drag'):
+            control,loaded=[by_id[f'{mode}-{condition}-{name}'] for condition in ('control','loaded')]
+            effect={}
+            for interval in ('response','stable_state'):
+                key=f'first_observed_{interval}'
+                a,b=[None if m[key+'_upper_ms'] is None else [m[key+'_lower_ms'],m[key+'_upper_ms']]
+                     for m in (control,loaded)]
+                effect[key+'_ms']={'control':a,'loaded':b,
+                                   'loaded_minus_control_bounds':None if a is None or b is None else [b[0]-a[1],b[1]-a[0]]}
+            gap='maximum_capture_gap_ms'
+            effect[gap]={'control':control[gap],'loaded':loaded[gap],'loaded_minus_control':loaded[gap]-control[gap]}
+            if name=='drag':
+                key='longest_observed_unchanged_interval_upper_ms'
+                effect[key]={'control':control[key],'loaded':loaded[key]}
+            result[name]=effect
+        pairs[mode]=result
+    return pairs
+
+
+def historical_paired_effects(actions):
     pairs={}
     for mode in SPEC['loads']:
         result={}

@@ -3,6 +3,7 @@
 
 """Bounded, dependency-free PNG decoding and coordinate-pattern pixel oracle."""
 from collections import Counter
+from functools import lru_cache
 import hashlib
 from pathlib import Path
 import struct
@@ -23,8 +24,65 @@ def image_hash(path):
     return hashlib.sha256(image_bytes(path)).hexdigest()
 
 
-def png_rgb(path):
-    raw = image_bytes(path)
+def _unfilter(mode, channels, residual, above, left):
+    # One pixel of context precedes each row segment. The prediction is the
+    # same at segment boundaries as when traversing the entire row at once.
+    if mode in (2, 4) and (mode == 2 or left == above[:channels]) and residual.count(0) == len(residual):
+        # Up copies the preceding row. Paeth does too as long as left equals
+        # the upper-left pixel, an invariant preserved by each zero residual.
+        return above[channels:]
+    row = bytearray(left + residual)
+    if mode == 1:
+        for x in range(channels, len(row)):
+            row[x] = (row[x] + row[x - channels]) & 255
+    elif mode == 2:
+        for x in range(channels, len(row)):
+            row[x] = (row[x] + above[x]) & 255
+    elif mode == 3:
+        for x in range(channels, len(row)):
+            row[x] = (row[x] + ((row[x - channels] + above[x]) >> 1)) & 255
+    else:
+        for x in range(channels, len(row)):
+            a, b, c = row[x - channels], above[x], above[x - channels]
+            if a == c:
+                predictor = b
+            elif b == c or a == b:
+                predictor = a
+            else:
+                pa, pb, pc = abs(b-c), abs(a-c), abs(a+b-2*c)
+                predictor = a if pa <= pb and pa <= pc else b if pb <= pc else c
+            row[x] = (row[x] + predictor) & 255
+    return bytes(row[channels:])
+
+
+class PNGRowCache:
+    """Reuse unchanged parts of successive captures inside one offline audit.
+
+    Compare exact filtered bytes and all predictor inputs, including alpha.
+    At 256 pixels per entry the three byte strings (residual, upper row and
+    output) retain at most about 48 MiB, plus keys and cache bookkeeping.
+    """
+    def __init__(self):
+        self.decode = lru_cache(maxsize=16384)(_unfilter)
+
+    def row(self, mode, channels, residual, above):
+        result = bytearray()
+        step = channels * 256
+        left = bytes(channels)
+        for start in range(0, len(residual), step):
+            part = self.decode(mode, channels, residual[start:start+step],
+                               above[start:start+step+channels] if mode != 1 else b'',
+                               left if mode != 2 else bytes(channels))
+            result.extend(part)
+            left = part[-channels:]
+        return bytes(result)
+
+
+def png_rgb(path, *, raw=None, row_cache=None):
+    if raw is None:
+        raw = image_bytes(path)
+    elif len(raw) > 64 * 1024 * 1024:
+        raise BenchError('PNG exceeds the evidence size limit')
     if raw[:8] != b'\x89PNG\r\n\x1a\n':
         raise BenchError('Invalid pattern PNG')
     offset, compressed, header, ended = 8, bytearray(), None, False
@@ -63,48 +121,18 @@ def png_rgb(path):
         raise BenchError(f'Invalid PNG zlib stream in {path}: {exc}') from exc
     if len(decoded) != (stride+1)*height or not decoder.eof or decoder.unused_data or decoder.unconsumed_tail:
         raise BenchError('PNG decompression length changed')
-    previous, rgb = bytearray(stride), bytearray(width*height*3)
+    previous, rgb = bytes(stride), bytearray(width*height*3)
+    zero = bytes(channels)
     row_bytes = width * 3
     for y in range(height):
         begin = y * (stride+1)
         mode = decoded[begin]
         if mode > 4:
             raise BenchError('Unknown PNG filter')
-        row = bytearray(decoded[begin+1:begin+1+stride])
-        if mode == 1:
-            for x in range(channels, stride):
-                row[x] = (row[x] + row[x - channels]) & 255
-        elif mode == 2:
-            for x in range(stride):
-                row[x] = (row[x] + previous[x]) & 255
-        elif mode == 3:
-            for x in range(channels):
-                row[x] = (row[x] + (previous[x] >> 1)) & 255
-            for x in range(channels, stride):
-                row[x] = (row[x] + ((row[x - channels] + previous[x]) >> 1)) & 255
-        elif mode == 4:
-            for x in range(channels):
-                row[x] = (row[x] + previous[x]) & 255
-            for x in range(channels, stride):
-                left = row[x - channels]
-                up = previous[x]
-                corner = previous[x - channels]
-                pa = up - corner
-                if pa < 0:
-                    pa = -pa
-                pb = left - corner
-                if pb < 0:
-                    pb = -pb
-                pc = left + up - (corner << 1)
-                if pc < 0:
-                    pc = -pc
-                if pa <= pb and pa <= pc:
-                    predictor = left
-                elif pb <= pc:
-                    predictor = up
-                else:
-                    predictor = corner
-                row[x] = (row[x] + predictor) & 255
+        row = decoded[begin+1:begin+1+stride]
+        if mode:
+            row = (row_cache.row(mode, channels, row, zero + previous) if row_cache is not None
+                   else _unfilter(mode, channels, row, zero + previous, zero))
         destination = y * row_bytes
         if channels == 3:
             rgb[destination:destination + row_bytes] = row

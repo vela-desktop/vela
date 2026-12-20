@@ -12,8 +12,8 @@ _MAGENTA_CANDIDATE = re.compile(b'(?=' + b''.join(
     for channel in (208, 32, 208)) + b')')
 
 
-def evidence(path):
-    width,height,rgb=png_rgb(path)
+def evidence(path, *, raw=None, row_cache=None):
+    width,height,rgb=png_rgb(path,raw=raw,row_cache=row_cache)
     def pixel(x,y):
         if not 0<=x<width or not 0<=y<height:
             return (-999,)*3

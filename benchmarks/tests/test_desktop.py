@@ -36,11 +36,15 @@ def frames(kind='launcher-open'):
     return rows
 
 
-def actions(kind='launcher-open'):
-    commands={'launcher-open':['launcher'],'desktop-hide':['desktop'],'desktop-restore':['desktop'],
-              'drag':['point 100 100','down',*['point 200 100']*9,'up']}[kind]
-    return [{'event':'injected','command':c,'before_monotonic_ns':211_000_000+i*10_000_000,
-             'after_monotonic_ns':212_000_000+i*10_000_000} for i,c in enumerate(commands)]
+def actions(kind='launcher-open', *, width=1280, height=720):
+    if kind=='drag':
+        # Scene marker at (32,32), grip at (252,112), nine 18 px steps right.
+        path=[f'point {round((252+step*18)*65535/(width-1))} {round(112*65535/(height-1))}' for step in range(10)]
+        commands=[path[0],'down',*path[1:],'up']
+    else:
+        commands={'launcher-open':['launcher'],'desktop-hide':['desktop'],'desktop-restore':['desktop']}[kind]
+    return [{'event':'injected','command':c,'before_monotonic_ns':211_000_000+i*100_000_000,
+             'after_monotonic_ns':212_000_000+i*100_000_000} for i,c in enumerate(commands)]
 
 
 class DesktopObservation(unittest.TestCase):
@@ -76,10 +80,10 @@ class DesktopObservation(unittest.TestCase):
     def test_drag_requires_identified_visible_window_movement_and_fixed_input(self):
         rows=frames('drag')
         events=actions('drag')
-        result=action_metrics(rows,events,'drag')
+        result=action_metrics(rows,events,'drag',intervals=True)
         self.assertGreater(result['distance_pixels'],80)
         self.assertIsNone(result['missed_refreshes'])
-        for broken in ('stationary','wrong-window','short-path','invalid-input'):
+        for broken in ('stationary','wrong-window','short-path','wrong-path','invalid-input'):
             with self.subTest(broken=broken):
                 data=copy.deepcopy(rows)
                 injected=copy.deepcopy(events)
@@ -90,10 +94,12 @@ class DesktopObservation(unittest.TestCase):
                     data[-1]['markers'][0]['frame']=123
                 elif broken=='short-path':
                     data[-1]['markers'][0]['x']=33
+                elif broken=='wrong-path':
+                    injected[4]['command']='point 200 100'
                 else:
                     injected[-1]['command']='down'
                 with self.assertRaises(BenchError):
-                    action_metrics(data,injected,'drag')
+                    action_metrics(data,injected,'drag',intervals=True)
 
     def test_failed_marker_analysis_keeps_all_captures_and_injections_in_the_report(self):
         import subprocess
@@ -171,6 +177,16 @@ else:
                 row.update(image_file=name,image_sha256=hashlib.sha256(image).hexdigest())
             profile={'mode':{'width':1280,'height':720}}
             validate_frames(rows,'vela',profile,directory,'control')
+            import base64
+            import struct
+            data=copy.deepcopy(rows)
+            original=directory/rows[0]['image_file']
+            before=original.read_bytes()
+            png=b'\x89PNG\r\n\x1a\n'+b'\0'*8+struct.pack('!II',1280,720)
+            data[0]['png_base64']=base64.b64encode(png).decode()
+            with self.assertRaisesRegex(BenchError,'inline PNG'):
+                validate_frames(data,'vela',profile,directory,'control')
+            self.assertEqual(original.read_bytes(),before)
             for broken in ('route','geometry','hash','clock','marker'):
                 data=copy.deepcopy(rows)
                 if broken=='route':
@@ -244,10 +260,16 @@ else:
                                      zip(('launcher','search','enter','close'),(23_500_000_000,23_600_000_000,23_700_000_000,25_400_000_000))]
             profile={'mode':{'width':1280,'height':720}}
             originals={row['image_file']:copy.deepcopy(row) for action in sample['actions'] for row in action['captures']}
-            decoded.side_effect=lambda path:originals[path.name]
+            decoded.side_effect=lambda path,**kwargs:originals[path.name]
             path=directory/'vela-desktop.json'
             atomic_json(path,sample)
             self.assertEqual(audit_observation(directory,'vela',profile,'responsiveness'),sample)
+            # A standalone v1 archive has no account field. Nested observations
+            # must match the outer account and use its cached pixel decoder.
+            with self.assertRaisesRegex(BenchError,'receipt'):
+                desktop.legacy.audit_observation(directory,'vela',profile,'responsiveness',
+                                                 saved=sample,uid=1002,pixel_reader=lambda path,*args:originals[path.name])
+            self.assertEqual(decoded.call_count,180)
             for broken in ('receipt','search','visible-content','clock'):
                 data=copy.deepcopy(sample)
                 if broken=='receipt':
@@ -304,10 +326,11 @@ class ObservationCampaign(unittest.TestCase):
             (directory/name).write_bytes(image)
             row.update(image_file=name,image_sha256=hashlib.sha256(image).hexdigest())
         from vela_bench.desktop import VERSION
+        injected=actions('drag',width=1920,height=1080)
         result={'schema':1,'uid':1001,'method':VERSION,'spec':desktop.SPEC,'phase':'motion','status':'passed','failures':[],
                 'uinput_cleanup':'passed','family_complete':False,'actions':[{
-                    'id':'window-drag','kind':'drag','captures':rows,'injections':actions('drag'),
-                    'metrics':action_metrics(rows,actions('drag'),'drag')}]}
+                    'id':'window-drag','kind':'drag','captures':rows,'injections':injected,
+                    'metrics':action_metrics(rows,injected,'drag')}]}
         atomic_json(directory/f'{target}-desktop.json',result)
         atomic_json(directory/'block-workload.json',dict(request,status='passed'))
         return 0

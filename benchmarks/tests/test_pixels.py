@@ -4,6 +4,7 @@
 """Unit tests for bounded PNG decoding and desktop marker extraction."""
 
 from pathlib import Path
+import random
 import struct
 import tempfile
 import unittest
@@ -11,7 +12,7 @@ import zlib
 
 from vela_bench import BenchError
 from vela_bench.desktop_pixels import evidence
-from vela_bench.pixels import png_rgb
+from vela_bench.pixels import PNGRowCache, png_rgb
 
 
 def _chunk(kind, data):
@@ -54,6 +55,42 @@ def _encode_png(width, height, raw_rows, *, color=2, depth=8, filter_mode=0, ext
 
 
 class PixelsDecoder(unittest.TestCase):
+    def test_cached_png_segments_keep_all_predictor_inputs_and_alpha(self):
+        rng = random.Random(42)
+        cache = PNGRowCache()
+        width = 519  # Two full cache segments and one short tail.
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "image.png"
+            for color, channels in ((2, 3), (6, 4)):
+                for mode in range(5):
+                    base = rng.randbytes(width * channels)
+                    for shift in (0, 1, 0):
+                        # Exercise the previous pixel at a segment boundary,
+                        # zero residuals and identical residuals on new rows.
+                        row = bytearray(base)
+                        row[255*channels] ^= shift
+                        rows = [row, row, bytearray([42+shift] * len(row)), rng.randbytes(len(row)), base]
+                        expected = bytes(value for line in rows for i,value in enumerate(line) if i % channels < 3)
+                        data = _encode_png(width, len(rows), rows, color=color, filter_mode=mode)
+                        path.write_bytes(data)
+                        with self.subTest(color=color, mode=mode, shift=shift):
+                            self.assertEqual(png_rgb(path)[2], expected)
+                            self.assertEqual(png_rgb(path, raw=data, row_cache=cache)[2], expected)
+            self.assertGreater(cache.decode.cache_info().hits, 0)
+            # A matching payload never bypasses the container or CRC checks.
+            with self.assertRaisesRegex(BenchError, 'CRC'):
+                png_rgb(path, raw=data[:-1]+bytes([data[-1]^1]), row_cache=cache)
+
+    def test_zero_paeth_residuals_can_still_depend_on_the_left_pixel(self):
+        cache = PNGRowCache()
+        for channels in (3, 4):
+            above = bytes(channels * 512)
+            for value in (255, 0, 128):
+                row = bytes([value] * len(above))
+                residual = row[:channels] + bytes(len(row)-channels)
+                self.assertEqual(cache.row(4, channels, residual, bytes(channels)+above), row)
+                self.assertEqual(cache.row(2, channels, above, bytes(channels)+row), row)
+
     def test_decodes_all_five_png_filter_modes_for_rgb_and_rgba(self):
         width, height = 7, 5
         rgb_rows = [bytearray(((x * 37 + y * 53 + c * 19) & 255) for x in range(width) for c in range(3))

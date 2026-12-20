@@ -156,7 +156,7 @@ if(TARGET KF6::Screen AND TARGET Qt6::Gui AND TARGET Qt6::DBus)
     target_compile_options(vela-bench-desktop PRIVATE -Wall -Wextra)
     find_program(BENCH_KWIN NAMES kwin_wayland)
     find_program(BENCH_DBUS_RUN NAMES dbus-run-session)
-    if(BENCH_DBUS_RUN AND VELA_BUILD_COMPOSITOR)
+    if(BENCH_DBUS_RUN AND VELA_BUILD_COMPOSITOR AND VELA_BUILD_SHELL)
         foreach(phase motion responsiveness)
             add_test(NAME benchmark-p3-${phase}-integration COMMAND ${Python3_EXECUTABLE}
                 ${PROJECT_SOURCE_DIR}/benchmarks/tests/desktop_integration.py ${phase})
@@ -171,10 +171,19 @@ if(TARGET KF6::Screen AND TARGET Qt6::Gui AND TARGET Qt6::DBus)
             set_tests_properties(benchmark-plasma-corpus-integration PROPERTIES
                 TIMEOUT 550 LABELS "gpu" RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
         endif()
-        add_test(NAME benchmark-plasma-p3-motion-integration COMMAND ${Python3_EXECUTABLE}
-            ${PROJECT_SOURCE_DIR}/benchmarks/tests/desktop_integration.py --plasma motion)
-        set_tests_properties(benchmark-plasma-p3-motion-integration PROPERTIES TIMEOUT 900 LABELS "gpu"
-            RUN_SERIAL TRUE SKIP_RETURN_CODE 77 ENVIRONMENT "VELA_BUILD=${CMAKE_BINARY_DIR}")
+        # Native panel motion and launcher actions need a working Plasma shell.
+        find_program(BENCH_PLASMA_SHELL NAMES plasmashell)
+        find_program(BENCH_KSYCOCA NAMES kbuildsycoca6)
+        find_program(BENCH_ACTIVITY_MANAGER NAMES kactivitymanagerd
+            PATHS /usr/lib /usr/libexec /usr/lib/${CMAKE_LIBRARY_ARCHITECTURE}/libexec NO_DEFAULT_PATH)
+        if(BENCH_PLASMA_SHELL AND BENCH_KSYCOCA AND BENCH_ACTIVITY_MANAGER)
+            foreach(phase motion responsiveness)
+                add_test(NAME benchmark-plasma-p3-${phase}-integration COMMAND ${Python3_EXECUTABLE}
+                    ${PROJECT_SOURCE_DIR}/benchmarks/tests/desktop_integration.py --plasma ${phase})
+                set_tests_properties(benchmark-plasma-p3-${phase}-integration PROPERTIES TIMEOUT 900 LABELS "gpu"
+                    RUN_SERIAL TRUE SKIP_RETURN_CODE 77 ENVIRONMENT "VELA_BUILD=${CMAKE_BINARY_DIR}")
+            endforeach()
+        endif()
         add_test(NAME benchmark-plasma-integration COMMAND ${Python3_EXECUTABLE}
             ${PROJECT_SOURCE_DIR}/benchmarks/tests/plasma_integration.py $<TARGET_FILE:vela-bench-desktop>)
         set_tests_properties(benchmark-plasma-integration PROPERTIES TIMEOUT 45 LABELS "gpu")
@@ -286,7 +295,7 @@ if(TARGET vela-bench-desktop AND BENCH_KWIN AND BENCH_DBUS_RUN)
         ${PROJECT_SOURCE_DIR}/benchmarks/tests/plasma_scaling_integration.py $<TARGET_FILE:vela-bench-desktop> --contention)
     set_tests_properties(benchmark-plasma-contention-integration PROPERTIES TIMEOUT 150 LABELS "gpu" RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
 endif()
-if(TARGET vela-bench-desktop AND BENCH_DBUS_RUN AND VELA_BUILD_COMPOSITOR)
+if(TARGET vela-bench-desktop AND BENCH_DBUS_RUN AND VELA_BUILD_COMPOSITOR AND VELA_BUILD_SHELL)
     add_test(NAME benchmark-p3-loads-integration COMMAND ${Python3_EXECUTABLE}
         ${PROJECT_SOURCE_DIR}/benchmarks/tests/desktop_integration.py slow-apps)
     set_tests_properties(benchmark-p3-loads-integration PROPERTIES TIMEOUT 900 LABELS "gpu" RUN_SERIAL TRUE
