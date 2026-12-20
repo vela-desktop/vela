@@ -40,15 +40,11 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Can&apos;t find &quot;</source>
+        <source>Can&apos;t find &quot;%1&quot;. Check the spelling and try again.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>&quot;. Check the spelling and try again.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Search </source>
+        <source>Search %1</source>
         <translation type="unfinished"></translation>
     </message>
 </context>
@@ -210,6 +206,14 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Volume of %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Couldn&apos;t open the drive: %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Drive ejection is already in progress.</source>
         <translation type="unfinished"></translation>
     </message>
@@ -302,7 +306,19 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Couldn&apos;t copy special file %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Canceled</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Replaced %1, but couldn&apos;t locate the old item</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Restored %1, but couldn&apos;t remove its Recycle Bin record.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -350,6 +366,14 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Moving %1 to Recycle Bin</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Moved %1 to Recycle Bin</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Delete</source>
         <translation type="unfinished"></translation>
     </message>
@@ -358,7 +382,23 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Couldn&apos;t move %1 items to the Recycle Bin.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Deleting %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Deleted %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Couldn&apos;t delete &quot;%1&quot;.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Couldn&apos;t delete %1 items.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -366,11 +406,55 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Couldn&apos;t restore &quot;%1&quot;.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Couldn&apos;t restore %1 items.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Couldn&apos;t create archive &quot;%1&quot;.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Compressing to %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Compressed to %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Compress</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Extracting %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Extracted %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Extract</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Couldn&apos;t extract &quot;%1&quot;.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Couldn&apos;t start archive tool (bsdtar).</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Couldn&apos;t undo all changes.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Couldn&apos;t reach the Vela desktop shell.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -398,23 +482,15 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Volume of </source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Couldn&apos;t open the drive: </source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Couldn&apos;t find the drive.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>The drive is in use: close any open files and try again.</source>
+        <source>Couldn&apos;t eject the drive: %1</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Couldn&apos;t eject the drive: </source>
+        <source>The drive is in use: close any open files and try again.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -539,6 +615,14 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
+        <source>Close tab (Ctrl+W)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>New tab (Ctrl+T)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Cancel</source>
         <translation type="unfinished"></translation>
     </message>
@@ -547,19 +631,11 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>The destination already has a file named &quot;</source>
+        <source>The destination already has a file named &quot;%1&quot;.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>The destination already has </source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source> files with the same name (&quot;</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>&quot; and others).</source>
+        <source>The destination already has %1 files with the same name (&quot;%2&quot; and others).</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -660,19 +736,11 @@
 <context>
     <name>PreviewPane</name>
     <message>
-        <source> items selected</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
         <source>Select a file to preview.</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
         <source>No preview available.</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Total size: </source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -687,8 +755,19 @@
         <source>Dimensions</source>
         <translation type="unfinished"></translation>
     </message>
+    <message numerus="yes">
+        <source>%n item(s) selected</source>
+        <translation type="unfinished">
+            <numerusform></numerusform>
+            <numerusform></numerusform>
+        </translation>
+    </message>
     <message>
-        <source> x </source>
+        <source>Total size: %1</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1 × %2</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -735,15 +814,25 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>% complete</source>
+        <source>%1% complete</source>
         <translation type="unfinished"></translation>
     </message>
 </context>
 <context>
     <name>QuickPeek</name>
-    <message>
-        <source> items, </source>
-        <translation type="unfinished"></translation>
+    <message numerus="yes">
+        <source>%n item(s), %1</source>
+        <translation type="unfinished">
+            <numerusform></numerusform>
+            <numerusform></numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n item(s)</source>
+        <translation type="unfinished">
+            <numerusform></numerusform>
+            <numerusform></numerusform>
+        </translation>
     </message>
     <message>
         <source>Previous page (Page Up)</source>
@@ -754,7 +843,7 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source> x </source>
+        <source>%1 × %2</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
@@ -803,24 +892,30 @@
 </context>
 <context>
     <name>StatusBar</name>
+    <message numerus="yes">
+        <source>%n item(s)</source>
+        <translation type="unfinished">
+            <numerusform></numerusform>
+            <numerusform></numerusform>
+        </translation>
+    </message>
+    <message numerus="yes">
+        <source>%n item(s) selected</source>
+        <translation type="unfinished">
+            <numerusform></numerusform>
+            <numerusform></numerusform>
+        </translation>
+    </message>
     <message>
-        <source>item</source>
+        <source>Loading...</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>items</source>
+        <source>Details</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>item selected</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>items selected</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>      Loading...</source>
+        <source>Large icons</source>
         <translation type="unfinished"></translation>
     </message>
 </context>
@@ -853,16 +948,15 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>these </source>
+        <source>Permanently delete &quot;%1&quot;?</source>
         <translation type="unfinished"></translation>
     </message>
-    <message>
-        <source> items</source>
-        <translation type="unfinished"></translation>
-    </message>
-    <message>
-        <source>Permanently delete </source>
-        <translation type="unfinished"></translation>
+    <message numerus="yes">
+        <source>Permanently delete these %n item(s)?</source>
+        <translation type="unfinished">
+            <numerusform></numerusform>
+            <numerusform></numerusform>
+        </translation>
     </message>
     <message>
         <source>This can&apos;t be undone.</source>
@@ -1136,12 +1230,15 @@
         <source>&amp;New</source>
         <translation type="unfinished"></translation>
     </message>
-    <message>
-        <source>Paste &amp;shortcut</source>
-        <translation type="unfinished"></translation>
+    <message numerus="yes">
+        <source>%n drive(s)</source>
+        <translation type="unfinished">
+            <numerusform></numerusform>
+            <numerusform></numerusform>
+        </translation>
     </message>
     <message>
-        <source> drives</source>
+        <source>Paste &amp;shortcut</source>
         <translation type="unfinished"></translation>
     </message>
 </context>
@@ -1160,11 +1257,11 @@
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>, not opened yet</source>
+        <source>%1, not opened yet</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
-        <source> free of </source>
+        <source>%1 free of %2</source>
         <translation type="unfinished"></translation>
     </message>
     <message>
