@@ -1386,8 +1386,12 @@ compositor drag. Forwarding just the press to the seat left its button
 count elevated and blocked the next border resize. Only the initiating
 button ends a move or resize. When a client starts the operation, as
 Qt does with `QWindow::startSystemMove()` or `startSystemResize()`, the
-seat already owns the press. Vela uses the seat's grab button and lets
-the matching release reach the client. The
+seat already owns the press. Vela matches the XDG request serial to a
+held button and sends its release back to the client. XWayland supplies
+no such serial, so Vela uses the first press if still held or another
+held button if it has already been released. When two pointers hold
+the same button, only the last release ends the drag. Releasing a button
+held before keyboard Move or Size leaves the keyboard operation active. The
 [interaction tests](../tests/functional/test_interaction.py) check both
 release orders for extra buttons and the next click after a drag.
 

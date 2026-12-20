@@ -172,6 +172,24 @@ static void onUnlocked(void* data, struct zwp_locked_pointer_v1* locked)
 }
 static const struct zwp_locked_pointer_v1_listener lockedListener = { onLocked, onUnlocked };
 
+// A round trip lets the test release the initiating button only after
+// the compositor handled the request, even when it declined the request.
+static void onRequestDone(void *data, struct wl_callback *callback, uint32_t serial)
+{
+    wl_callback_destroy(callback);
+    fprintf(stderr, "vela-pattern: %s requested\n", (const char *)data);
+}
+static const struct wl_callback_listener requestListener = { .done = onRequestDone };
+
+static void syncRequest(const char *request)
+{
+    struct wl_callback *sync = wl_display_sync(connection);
+    if (!sync || wl_callback_add_listener(sync, &requestListener, (void *)request) < 0) {
+        fprintf(stderr, "vela-pattern: cannot synchronize the %s request\n", request);
+        exit(1);
+    }
+}
+
 static void onPointerEnter(void* data, struct wl_pointer* pointer, uint32_t serial, struct wl_surface* entered,
     wl_fixed_t x, wl_fixed_t y)
 {
@@ -187,6 +205,7 @@ static void onPointerEnter(void* data, struct wl_pointer* pointer, uint32_t seri
         lockedPointer = zwp_pointer_constraints_v1_lock_pointer(pointerConstraints, surface, pointer, NULL,
             ZWP_POINTER_CONSTRAINTS_V1_LIFETIME_PERSISTENT);
         zwp_locked_pointer_v1_add_listener(lockedPointer, &lockedListener, NULL);
+        syncRequest("lock");
     }
 }
 static void onPointerLeave(void* data, struct wl_pointer* pointer, uint32_t serial, struct wl_surface* surface)
@@ -194,13 +213,6 @@ static void onPointerLeave(void* data, struct wl_pointer* pointer, uint32_t seri
     pointerSurface = NULL;
 }
 static void onPointerMotion(void* data, struct wl_pointer* pointer, uint32_t time, wl_fixed_t x, wl_fixed_t y) { }
-static void onDragStarted(void *data, struct wl_callback *callback, uint32_t serial)
-{
-    wl_callback_destroy(callback);
-    fprintf(stderr, "vela-pattern: drag requested\n");
-}
-static const struct wl_callback_listener dragListener = { .done = onDragStarted };
-
 static void onPointerButton(void* data, struct wl_pointer* pointer, uint32_t serial, uint32_t time, uint32_t button,
     uint32_t state)
 {
@@ -213,12 +225,7 @@ static void onPointerButton(void* data, struct wl_pointer* pointer, uint32_t ser
         } else {
             xdg_toplevel_resize(toplevel, seat, serial, XDG_TOPLEVEL_RESIZE_EDGE_RIGHT);
         }
-        // Let the test send motion only after Vela has handled the request.
-        struct wl_callback *sync = wl_display_sync(connection);
-        if (!sync || wl_callback_add_listener(sync, &dragListener, NULL) < 0) {
-            fprintf(stderr, "vela-pattern: cannot synchronize the drag request\n");
-            exit(1);
-        }
+        syncRequest("drag");
     }
     if (lockedPointer && button == 0x112 && state == WL_POINTER_BUTTON_STATE_RELEASED) { // BTN_MIDDLE
         zwp_locked_pointer_v1_destroy(lockedPointer);

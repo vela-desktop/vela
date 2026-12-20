@@ -11,21 +11,25 @@
 #include "input.h"
 #include "layer.h"
 #include "lock.h"
+#include "output.h"
 #include "scene/scene.h"
 #include "scene/surface.h"
 #include "server.h"
 #include "snap.h"
 #include "util.h"
 #include "view.h"
+#include "workspace.h"
 
 #include <linux/input-event-codes.h>
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_cursor.h>
 #include <wlr/types/wlr_keyboard.h>
 #include <wlr/types/wlr_layer_shell_v1.h>
+#include <wlr/types/wlr_output.h>
 #include <wlr/types/wlr_pointer.h>
 #include <wlr/types/wlr_pointer_constraints_v1.h>
 #include <wlr/types/wlr_seat.h>
@@ -427,8 +431,7 @@ static void notify_button(struct vela_server *server, struct wlr_pointer_button_
     struct wlr_seat *seat = server->seat;
     size_t before = seat->pointer_state.button_count;
     uint32_t serial = wlr_seat_pointer_notify_button(seat, event->time_msec, event->button, event->state);
-    // Two devices can hold the same button. Track the first press and
-    // final release, just as the seat does.
+    // Keep only presses the seat actually delivered to a client.
     if (seat->pointer_state.button_count > before && serial && interaction->press_count < WLR_POINTER_BUTTONS_CAP) {
         size_t i = interaction->press_count++;
         interaction->presses[i].serial = serial;
@@ -467,12 +470,11 @@ void vela_interact_button(struct vela_server *server, struct wlr_pointer_button_
     }
 
     // For client-initiated moves and resizes, the seat owns the press.
-    // XDG identifies the initiating press. XWayland has no request serial,
-    // so keep using the seat's grab there. Leave grab_button unset so the
-    // matching release still goes to the client below.
+    // Leave grab_button unset so the matching release still goes to
+    // the client below.
     uint32_t drag_button = interaction->grab_button;
-    if (!drag_button && server->grabbed && !interaction->keyboard.view && seat->pointer_state.button_count > 0) {
-        drag_button = server->grabbed->xdg ? interaction->client_button : seat->pointer_state.grab_button;
+    if (!drag_button && server->grabbed && !interaction->keyboard.view) {
+        drag_button = interaction->client_button;
     }
     // A second button cannot take over a drag or end it on release.
     // Only finish presses the seat already saw. wlroots ignores unmatched
@@ -563,11 +565,14 @@ void vela_interact_button(struct vela_server *server, struct wlr_pointer_button_
         // All buttons released: the pointer goes back to what's under it.
         if (input->implicit_grab.surface && seat->pointer_state.button_count == 0) {
             memset(&input->implicit_grab, 0, sizeof(input->implicit_grab));
-            if (server->cursor_mode == VELA_CURSOR_PASSTHROUGH && !pointer_locked(server)) {
+            if (interaction->keyboard.view) {
+                wlr_seat_pointer_clear_focus(seat);
+            } else if (server->cursor_mode == VELA_CURSOR_PASSTHROUGH && !pointer_locked(server)) {
                 vela_interact_motion(server, event->time_msec);
             }
         }
-        if (server->cursor_mode != VELA_CURSOR_PASSTHROUGH) {
+        // A release from before keyboard Move or Size cannot finish it.
+        if (!interaction->keyboard.view && server->cursor_mode != VELA_CURSOR_PASSTHROUGH) {
             if (server->cursor_mode == VELA_CURSOR_MOVE) {
                 vela_snap_end_zone(server, true); // released on an edge: it snaps
             }
@@ -604,13 +609,16 @@ void vela_interact_begin_xdg(
 {
     struct vela_server *server = view->server;
     struct vela_interaction *interaction = server->interaction;
-    if (server->grabbed || seat != server->seat->pointer_state.focused_client) {
+    if (server->grabbed || interaction->keyboard.view || interaction->grab_button
+        || seat != server->seat->pointer_state.focused_client) {
         return;
     }
     for (size_t i = 0; i < interaction->press_count; ++i) {
         if (interaction->presses[i].serial == serial) {
-            interaction->client_button = interaction->presses[i].button;
             vela_interact_begin(server, view, mode, edges, false);
+            if (server->grabbed == view) {
+                interaction->client_button = interaction->presses[i].button;
+            }
             return;
         }
     }
@@ -621,13 +629,25 @@ void vela_interact_begin(struct vela_server *server, struct vela_view *view, int
 {
     struct vela_interaction *interaction = server->interaction;
     struct wlr_cursor *cursor = server->cursor;
-    // An app's request is accepted only from the window the pointer is on.
+    // An implicit grab can keep the pointer focused on a hidden window.
+    // It still gets the release, but cannot start a new move or resize.
     struct wlr_surface *focused = server->seat->pointer_state.focused_surface;
-    if (!from_modifier && (!focused || wlr_surface_get_root_surface(focused) != vela_view_surface(view))) {
+    if (!from_modifier
+        && (server->locked || !view->mapped || view->minimized || !vela_view_on_current_workspace(view) || !focused
+            || wlr_surface_get_root_surface(focused) != vela_view_surface(view))) {
         return;
     }
     if (view->fullscreen) {
         return;
+    }
+    if (!from_modifier && view->x11) {
+        // Xwayland provides no request serial. The seat's initial grab
+        // button can already be up by the time the XWM gets the request.
+        // Keep the first press if still held, otherwise use a live one.
+        if (server->grabbed || interaction->keyboard.view || interaction->grab_button || !interaction->press_count) {
+            return;
+        }
+        interaction->client_button = interaction->presses[0].button;
     }
     vela_view_finish_open_animation(view);
 
@@ -703,7 +723,11 @@ void vela_interact_begin_keyboard(struct vela_server *server, struct vela_view *
     } else {
         wlr_cursor_warp(cursor, NULL, frame.x + frame.width / 2.0, frame.y + frame.height / 2.0);
     }
-    wlr_seat_pointer_clear_focus(server->seat);
+    // A client still holding the pointer must receive its release. Clear
+    // focus when the implicit grab ends if the keyboard still owns Move/Size.
+    if (!server->input->implicit_grab.surface) {
+        wlr_seat_pointer_clear_focus(server->seat);
+    }
     set_cursor(server, mode == VELA_CURSOR_MOVE ? "move" : "all-scroll");
 }
 

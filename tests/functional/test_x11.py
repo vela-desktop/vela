@@ -210,6 +210,26 @@ class X11(unittest.TestCase):
         self.vela.wait_for(lambda state: not state.window(view_id)["maximized"], what="restored X11 window")
         self.assert_x11_geometry_matches(view_id, xid)
 
+    def test_move_and_resize_end_after_the_first_button_is_already_up(self):
+        for mode, field in (("move", "x"), ("resize", "w")):
+            with self.subTest(mode=mode):
+                clicks = os.path.join(self.vela.directory, f"{mode}-clicks")
+                view, xid = self.open_x11_xid(f"drag-{mode}", "--clicks", clicks, 500, 400)
+                frame = self.vela.state().window(view)
+                x, y = frame["x"] + frame["w"] // 2, frame["y"] + frame["h"] // 2
+                with self.vela.input_session() as send:
+                    # The seat still names middle as the first button when
+                    # the client's asynchronous request reaches the XWM.
+                    send("move", x, y, "down", "middle", "down", "left", "up", "middle")
+                    self.x11_control(f"--drag-{mode}", xid, x, y)
+                    send("sleep", 100, "rel", 30, 0)
+                    self.vela.wait_for(lambda s: s.window(view)[field] == frame[field] + 30, what="the drag started")
+                    send("up", "left", "rel", 60, 0)
+                self.vela.wait_for_client_log(clicks, lambda text: len(text.splitlines()) == 4,
+                                              "both X11 presses and both releases")
+                x, _, width, _ = self.vela.wait_still(view)
+                self.assertEqual(x if field == "x" else width, frame[field] + 30)
+
     def assert_fullscreen_remains(self, view_id, expected):
         # A single immediate state read can predate the asynchronous XWM
         # PropertyNotify. Observe the state across multiple compositor ticks.

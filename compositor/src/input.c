@@ -505,8 +505,12 @@ static void handle_new_constraint(struct wl_listener *listener, void *data)
     constraint->input = input;
     constraint->wlr = wlr;
     vela_listen(&wlr->events.destroy, &constraint->destroy, handle_constraint_destroy);
-    // The pointer is already on the surface: it applies at once.
-    if (input->server->seat->pointer_state.focused_surface == wlr->surface) {
+    // An implicit grab keeps focus for the release even after a desktop
+    // change. Only activate a new constraint on an actual pointer target.
+    // Otherwise the next normal enter can still activate it.
+    struct vela_server *server = input->server;
+    if (server->seat->pointer_state.focused_surface == wlr->surface
+        && vela_scene_at(server->scene, server->cursor->x, server->cursor->y).surface == wlr->surface) {
         vela_input_constrain(input, wlr->surface);
     }
 }
@@ -655,7 +659,24 @@ static void handle_motion_absolute(struct wl_listener *listener, void *data)
 static void handle_button(struct wl_listener *listener, void *data)
 {
     struct vela_input *input = wl_container_of(listener, input, button);
-    vela_interact_button(input->server, data);
+    struct wlr_pointer_button_event *event = data;
+    // Merge buttons before deciding who owns a press. While another
+    // device holds it, neither a press nor a release changes the seat's
+    // state. wlroots releases held buttons before removing each device.
+    const struct vela_pointer *other;
+    wl_list_for_each(other, &input->pointers, link)
+    {
+        if (other->device == &event->pointer->base) {
+            continue;
+        }
+        const struct wlr_pointer *pointer = wlr_pointer_from_input_device(other->device);
+        for (size_t i = 0; i < pointer->button_count; ++i) {
+            if (pointer->buttons[i] == event->button) {
+                return;
+            }
+        }
+    }
+    vela_interact_button(input->server, event);
 }
 
 static void handle_axis(struct wl_listener *listener, void *data)
