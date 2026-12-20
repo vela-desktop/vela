@@ -277,6 +277,55 @@ class ArchiveComparison(unittest.TestCase):
         with self.assertRaises(BenchError):
             compare_results(self.left, self.right, target="gnome")
 
+    @staticmethod
+    def display_profile():
+        from test_conditions import plasma
+        from vela_bench.conditions import desired_profile
+        outputs = plasma()
+        for row in outputs:
+            row["modes"].append(dict(row["modes"][0], id="slow", preferred=False, refresh_mhz=50000))
+        return desired_profile(outputs)
+
+    def test_kscreen_renumbering_and_enumeration_order_do_not_block_release_comparison(self):
+        self.right["plan"]["context"]["targets"]["vela"]["components"]["shell"]["sha256"] = "9"*64
+        self.left["blocks"][0]["profile"] = self.display_profile()
+        profile = self.right["blocks"][0]["profile"] = self.display_profile()
+        profile["outputs"].reverse()
+        for row in profile["outputs"]:
+            row["current_mode_id"] = row["modes"][0]["id"] = "161"
+            row["modes"][1]["id"] = "159"
+            row["modes"].reverse()
+        before = copy.deepcopy(profile)
+        result = compare_results(self.left, self.right, target="vela")
+        self.assertTrue(result["performance_comparison_available"])
+        self.assertEqual([d["field"] for d in result["differences"]], ["targets.vela.components.shell.sha256"])
+        self.assertEqual(profile, before)
+
+    def test_physical_output_changes_still_withhold_deltas(self):
+        self.left["blocks"][0]["profile"] = self.display_profile()
+        for change in ({"current_mode_id": "slow"}, {"scale": 1.5}, {"name": "DP-2"},
+                       {"rotation": 2}, {"vrr": 1}, {"x": 1}, {"priority": 2}, {"enabled": False}):
+            with self.subTest(change=change):
+                profile = self.right["blocks"][0]["profile"] = self.display_profile()
+                profile["outputs"][0].update(change)
+                self.assertFalse(compare_results(self.left, self.right)["performance_comparison_available"])
+        for field in ("width", "height", "refresh_mhz"):
+            with self.subTest(field=field):
+                profile = self.right["blocks"][0]["profile"] = self.display_profile()
+                profile["outputs"][0]["modes"][1][field] += 1
+                self.assertFalse(compare_results(self.left, self.right)["performance_comparison_available"])
+
+    def test_missing_or_ambiguous_active_mode_cannot_be_normalized(self):
+        for duplicate in (False, True):
+            with self.subTest(duplicate=duplicate), self.assertRaisesRegex(BenchError, "mode"):
+                profile = self.right["blocks"][0]["profile"] = self.display_profile()
+                row = profile["outputs"][0]
+                if duplicate:
+                    row["modes"][1]["id"] = row["current_mode_id"]
+                else:
+                    row["current_mode_id"] = "unrelated"
+                compare_results(self.left, self.right)
+
     def test_different_methods_drivers_or_conditions_withhold_deltas(self):
         for change in ("kernel", "mode", "workload", "profile", "installation", "same-run", "incomplete", "diagnostic"):
             other = copy.deepcopy(self.right)

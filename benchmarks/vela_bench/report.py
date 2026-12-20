@@ -11,6 +11,7 @@ import re
 from . import BenchError
 from .archive import atomic_json, atomic_text, inspect_archive, read_json
 from .discovery import runtime_packages_observed
+from .model import canonical
 
 
 def render_report(directory):
@@ -72,6 +73,30 @@ def _compare_preflight(left_dir, right_dir):
             "reason": "Preflight archives contain no performance measurements; matching inventory is not runtime qualification."}
 
 
+def _comparison_profile(profile):
+    """KScreen assigns mode IDs per query. Compare the physical modes instead."""
+    if not isinstance(profile, dict) or "outputs" not in profile:
+        return profile
+    outputs = []
+    try:
+        for original in profile["outputs"]:
+            row = dict(original)
+            current = row.pop("current_mode_id")
+            modes = row["modes"]
+            if row["enabled"]:
+                selected = [mode for mode in modes if mode["id"] == current]
+                if len(selected) != 1:
+                    raise BenchError("Missing or ambiguous active display mode")
+                row["active_mode"] = {k: selected[0][k] for k in ("width", "height", "refresh_mhz")}
+            # Enumeration order can change with the IDs. Keep all advertised
+            # physical modes and their flags, including on disabled outputs.
+            row["modes"] = sorted(({k: v for k, v in mode.items() if k != "id"} for mode in modes), key=canonical)
+            outputs.append(row)
+        return dict(profile, outputs=sorted(outputs, key=lambda row: row["name"]))
+    except (AttributeError, KeyError, TypeError, ValueError) as exc:
+        raise BenchError("Incomplete display mode evidence for comparison") from exc
+
+
 def _conditions(data):
     plan = data["plan"]
     context, schedule = plan["context"], plan.get("execution", {})
@@ -80,7 +105,7 @@ def _conditions(data):
     return {"environment": context.get("environment"), "resolved_conditions": data.get("resolved_conditions"),
             "load_devices": data.get("load_devices", {}),
             "display_policy": schedule.get("display_policy"), "scenario_revision": plan.get("scenario_revision"),
-            "profiles": {b["id"]: b.get("profile") for b in data["blocks"]},
+            "profiles": {b["id"]: _comparison_profile(b.get("profile")) for b in data["blocks"]},
             "runtime": schedule.get("vela_runtime_environment", {}),
             "mode": schedule.get("mode"), "seed": plan.get("seed"), "phases": schedule.get("phases"),
             "workloads": {b["id"]: {k: b.get(k) for k in ("workload", "measurement_spec", "requirements")}
