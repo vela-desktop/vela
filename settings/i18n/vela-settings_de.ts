@@ -1172,6 +1172,45 @@ Systemspezifikationen
     </message>
 </context>
 <context>
+    <name>CursorSizeField</name>
+    <message>
+        <source>Smaller cursor</source>
+        <translation>Kleinerer Cursor</translation>
+    </message>
+    <message>
+        <source>Cursor size in pixels</source>
+        <translation>Cursorgröße in Pixeln</translation>
+    </message>
+    <message>
+        <source>Larger cursor</source>
+        <translation>Größerer Cursor</translation>
+    </message>
+    <message>
+        <source>Default</source>
+        <translation>Standard</translation>
+    </message>
+    <message>
+        <source>Use the system&apos;s cursor size</source>
+        <translation>Cursorgröße des Systems verwenden</translation>
+    </message>
+    <message>
+        <source>Why these sizes</source>
+        <translation>Warum diese Größen</translation>
+    </message>
+    <message>
+        <source>This cursor theme&apos;s sizes can&apos;t be read, so any size from 8 to 256 is accepted. The pointer still shows the theme&apos;s drawing nearest to it.</source>
+        <translation>Die Größen dieses Cursordesigns können nicht gelesen werden, daher wird jede Größe von 8 bis 256 akzeptiert. Der Zeiger zeigt weiterhin die nächstliegende Zeichnung des Designs.</translation>
+    </message>
+    <message>
+        <source>A cursor theme is drawn at a few sizes only, %1 px for this one. Other sizes would be the nearest drawing, unchanged, so the size always snaps to one of them: − and + go to the previous or next one, and a typed size goes to the nearest.
+
+The size is at 100% scale. On a display at another scale the theme is loaded at the size times the scale, and the drawing nearest to that is shown: at 125%, 24 asks for 30, and a theme without 30 shows its nearest, which can be smaller or larger than you expect.</source>
+        <translation>Ein Cursordesign ist nur in wenigen Größen gezeichnet, bei diesem in %1 px. Andere Größen ergäben unverändert die nächstliegende Zeichnung, daher rastet die Größe immer auf einer davon ein: − und + wechseln zur vorherigen oder nächsten, und eine eingegebene Größe wechselt zur nächstliegenden.
+
+Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalierung wird das Design in der Größe mal der Skalierung geladen und die dazu nächstliegende Zeichnung angezeigt: Bei 125 % fordert 24 die Größe 30 an, und ein Design ohne 30 zeigt die nächstliegende, die kleiner oder größer sein kann, als du erwartest.</translation>
+    </message>
+</context>
+<context>
     <name>CustomShortcuts</name>
     <message>
         <source>This key can&apos;t be used for a shortcut.</source>
@@ -1994,6 +2033,61 @@ Systemspezifikationen
     </message>
 </context>
 <context>
+    <name>KeyboardPreview</name>
+    <message>
+        <source>Shift</source>
+        <translation>Umschalt</translation>
+    </message>
+    <message>
+        <source>Ctrl</source>
+        <translation>Strg</translation>
+    </message>
+    <message>
+        <source>Alt</source>
+        <translation>Alt</translation>
+    </message>
+    <message>
+        <source>Win</source>
+        <translation>Win</translation>
+    </message>
+    <message>
+        <source>AltGr</source>
+        <translation>Alt Gr</translation>
+    </message>
+    <message>
+        <source>Caps Lock</source>
+        <translation>Feststelltaste</translation>
+    </message>
+    <message>
+        <source>Compose</source>
+        <translation>Compose</translation>
+    </message>
+    <message>
+        <source>Esc</source>
+        <translation>Esc</translation>
+    </message>
+    <message>
+        <source>Backspace</source>
+        <translation>Rücktaste</translation>
+    </message>
+    <message>
+        <source>Tab</source>
+        <translation>Tab</translation>
+    </message>
+    <message>
+        <source>Enter</source>
+        <translation>Eingabe</translation>
+    </message>
+    <message>
+        <source>Menu</source>
+        <translation>Menü</translation>
+    </message>
+    <message>
+        <source>Num Lock</source>
+        <translation>Num</translation>
+    </message>
+</context>
+<context>
     <name>KeyboardShortcutsPage</name>
     <message>
         <source>Your shortcuts</source>
@@ -2130,61 +2224,6 @@ Systemspezifikationen
     <message>
         <source>Close</source>
         <translation>Schließen</translation>
-    </message>
-</context>
-<context>
-    <name>KeyboardPreview</name>
-    <message>
-        <source>Shift</source>
-        <translation>Umschalt</translation>
-    </message>
-    <message>
-        <source>Ctrl</source>
-        <translation>Strg</translation>
-    </message>
-    <message>
-        <source>Alt</source>
-        <translation>Alt</translation>
-    </message>
-    <message>
-        <source>Win</source>
-        <translation>Win</translation>
-    </message>
-    <message>
-        <source>AltGr</source>
-        <translation>Alt Gr</translation>
-    </message>
-    <message>
-        <source>Caps Lock</source>
-        <translation>Feststelltaste</translation>
-    </message>
-    <message>
-        <source>Compose</source>
-        <translation>Compose</translation>
-    </message>
-    <message>
-        <source>Esc</source>
-        <translation>Esc</translation>
-    </message>
-    <message>
-        <source>Backspace</source>
-        <translation>Rücktaste</translation>
-    </message>
-    <message>
-        <source>Tab</source>
-        <translation>Tab</translation>
-    </message>
-    <message>
-        <source>Enter</source>
-        <translation>Eingabe</translation>
-    </message>
-    <message>
-        <source>Menu</source>
-        <translation>Menü</translation>
-    </message>
-    <message>
-        <source>Num Lock</source>
-        <translation>Num</translation>
     </message>
 </context>
 <context>
@@ -2384,20 +2423,24 @@ Systemspezifikationen
         <translation>Passwortmanager auswählen</translation>
     </message>
     <message>
-        <source>Vela needs to know which existing password store your apps should use. KWallet is only a temporary fallback until you choose. No passwords will be transferred. Your choice will take effect after signing out and back in.</source>
-        <translation>Vela muss wissen, welchen vorhandenen Passwortspeicher deine Apps verwenden sollen. KWallet ist nur eine vorübergehende Ausweichlösung, bis du eine Auswahl triffst. Es werden keine Passwörter übertragen. Deine Auswahl wird wirksam, nachdem du dich ab- und wieder angemeldet hast.</translation>
+        <source>Both KWallet and GNOME&apos;s password manager are installed, and Vela should use only one of them. Until you choose, this session uses %1 provisionally and leaves the other one running, so apps may save passwords in different places. Choose the one that holds your passwords. Vela remembers your choice for your next login. To use just this manager, sign out of all other graphical sessions. No passwords are transferred.</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
-        <source> Unavailable providers are disabled; install the desired provider first.</source>
-        <translation> Nicht verfügbare Anbieter sind deaktiviert; installiere zuerst den gewünschten Anbieter.</translation>
+        <source>GNOME Keyring or oo7</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>KWallet</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>GNOME (Keyring/oo7)</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>KWallet (KDE)</source>
         <translation>KWallet (KDE)</translation>
-    </message>
-    <message>
-        <source>GNOME Keyring</source>
-        <translation>GNOME Keyring</translation>
     </message>
     <message>
         <source>Decide later</source>
@@ -2757,45 +2800,6 @@ Systemspezifikationen
     <message>
         <source>Next to the taskbar&apos;s clock. With Do not disturb on, its bell shows anyway</source>
         <translation>Neben der Uhr in der Taskleiste. Bei aktiviertem „Nicht stören“ wird die Glocke trotzdem angezeigt</translation>
-    </message>
-</context>
-<context>
-    <name>CursorSizeField</name>
-    <message>
-        <source>Smaller cursor</source>
-        <translation>Kleinerer Cursor</translation>
-    </message>
-    <message>
-        <source>Cursor size in pixels</source>
-        <translation>Cursorgröße in Pixeln</translation>
-    </message>
-    <message>
-        <source>Larger cursor</source>
-        <translation>Größerer Cursor</translation>
-    </message>
-    <message>
-        <source>Default</source>
-        <translation>Standard</translation>
-    </message>
-    <message>
-        <source>Use the system&apos;s cursor size</source>
-        <translation>Cursorgröße des Systems verwenden</translation>
-    </message>
-    <message>
-        <source>Why these sizes</source>
-        <translation>Warum diese Größen</translation>
-    </message>
-    <message>
-        <source>This cursor theme&apos;s sizes can&apos;t be read, so any size from 8 to 256 is accepted. The pointer still shows the theme&apos;s drawing nearest to it.</source>
-        <translation>Die Größen dieses Cursordesigns können nicht gelesen werden, daher wird jede Größe von 8 bis 256 akzeptiert. Der Zeiger zeigt weiterhin die nächstliegende Zeichnung des Designs.</translation>
-    </message>
-    <message>
-        <source>A cursor theme is drawn at a few sizes only, %1 px for this one. Other sizes would be the nearest drawing, unchanged, so the size always snaps to one of them: − and + go to the previous or next one, and a typed size goes to the nearest.
-
-The size is at 100% scale. On a display at another scale the theme is loaded at the size times the scale, and the drawing nearest to that is shown: at 125%, 24 asks for 30, and a theme without 30 shows its nearest, which can be smaller or larger than you expect.</source>
-        <translation>Ein Cursordesign ist nur in wenigen Größen gezeichnet, bei diesem in %1 px. Andere Größen ergäben unverändert die nächstliegende Zeichnung, daher rastet die Größe immer auf einer davon ein: − und + wechseln zur vorherigen oder nächsten, und eine eingegebene Größe wechselt zur nächstliegenden.
-
-Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalierung wird das Design in der Größe mal der Skalierung geladen und die dazu nächstliegende Zeichnung angezeigt: Bei 125 % fordert 24 die Größe 30 an, und ein Design ohne 30 zeigt die nächstliegende, die kleiner oder größer sein kann, als du erwartest.</translation>
     </message>
 </context>
 <context>
@@ -4420,12 +4424,16 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
         <translation>Passwortmanager (vorübergehend)</translation>
     </message>
     <message>
-        <source>Choose your password manager. The temporary KWallet fallback is not installed on this computer. No passwords are transferred; sign out and back in after choosing.</source>
-        <translation>Wähle deinen Passwortmanager aus. Die vorübergehende Ausweichlösung KWallet ist auf diesem Computer nicht installiert. Es werden keine Passwörter übertragen; melde dich nach der Auswahl ab und wieder an.</translation>
+        <source>No supported password manager is installed. Install KWallet, GNOME Keyring or oo7, then sign out and back in.</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
-        <source>Choose your existing password manager. KWallet is used only as a fallback until you choose. No passwords are transferred; sign out and back in to apply.</source>
-        <translation>Wähle deinen vorhandenen Passwortmanager aus. KWallet wird nur als Ausweichlösung verwendet, bis du eine Auswahl triffst. Es werden keine Passwörter übertragen; melde dich ab und wieder an, um die Auswahl anzuwenden.</translation>
+        <source>Both KWallet and GNOME&apos;s password manager are installed. Until you choose, Vela uses one provisionally and leaves the other running, so apps may save passwords in different places. No passwords are transferred; the choice applies from the next login.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>GNOME (Keyring/oo7)</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>The selected password manager is not installed. Install it or choose the other provider, then sign out and back in.</source>
@@ -4448,16 +4456,16 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
         <translation>Der ausgewählte Passwortmanager konnte nicht überprüft oder gestartet werden. Prüfe das Sitzungsprotokoll. Zum Ändern der Auswahl ist eine neue Anmeldung erforderlich.</translation>
     </message>
     <message>
+        <source>Vela uses the only password manager installed. No passwords are transferred.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Use this existing password store for apps. No passwords are transferred. Changes take effect after signing out and back in.</source>
         <translation>Diesen vorhandenen Passwortspeicher für Apps verwenden. Es werden keine Passwörter übertragen. Änderungen werden wirksam, nachdem du dich ab- und wieder angemeldet hast.</translation>
     </message>
     <message>
         <source>KWallet (KDE)</source>
         <translation>KWallet (KDE)</translation>
-    </message>
-    <message>
-        <source>GNOME Keyring</source>
-        <translation>GNOME Keyring</translation>
     </message>
     <message>
         <source>Select password manager</source>
