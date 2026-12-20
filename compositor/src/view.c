@@ -170,17 +170,17 @@ static struct vela_view *view_parent(const struct vela_view *view)
 #endif
 }
 
-void vela_view_configure_size(struct vela_view *view, int width, int height)
+uint32_t vela_view_configure_size(struct vela_view *view, int width, int height)
 {
     // Sizes are of the whole frame: the app gets the part below Vela's bar.
     int app_height = height > 0 ? vela_max(1, height - vela_view_title_bar_height(view)) : 0;
     if (view->xdg) {
-        wlr_xdg_toplevel_set_size(view->xdg, width, app_height);
-        return;
+        return wlr_xdg_toplevel_set_size(view->xdg, width, app_height);
     }
     view->x11_width = width;
     view->x11_height = app_height;
     vela_view_sync_x11(view);
+    return 0;
 }
 
 void vela_view_send_maximized(struct vela_view *view, bool on)
@@ -958,17 +958,36 @@ static void apply_maximized(struct vela_view *view)
     }
 }
 
-// Back to the free frame it had before being maximized or fullscreen.
-static void restore(struct vela_view *view)
+void vela_view_save_restore(struct vela_view *view)
 {
-    struct wlr_box back = vela_view_restore_box(view);
+    if (!view->mapped || view->maximized || view->fullscreen || !vela_snap_is_none(view->snap)) {
+        return;
+    }
+    struct wlr_box frame = vela_view_frame_box(view);
+    // The scene moves immediately, but the client may still show the old
+    // tile when a second shortcut arrives. Keep the requested floating size
+    // until the client commits its response, even if it moved meanwhile.
+    if (view->restore_pending) {
+        frame.width = view->restore.width;
+        frame.height = view->restore.height;
+    }
+    view->restore = frame;
+}
+
+void vela_view_restore_frame(struct vela_view *view, struct wlr_box back)
+{
     if (view->mapped && back.width > 0) {
         struct wlr_box geometry = vela_view_geometry(view);
         vela_node_set_position(&view->tree->node, back.x - geometry.x, back.y - geometry.y);
     }
     // For X11, configure after positioning: size-only then move-only
     // configurations can leave the X11 window offset from Vela's scene.
-    vela_view_configure_size(view, back.width, back.height);
+    uint32_t serial = vela_view_configure_size(view, back.width, back.height);
+    if (view->xdg && view->mapped) {
+        view->restore = back; // may be the fallback for an app that opened maximized
+        view->restore_serial = serial;
+        view->restore_pending = true;
+    }
 }
 
 void vela_view_morph(struct vela_view *view, struct wlr_box to, bool corners)
@@ -1000,9 +1019,7 @@ void vela_view_set_maximized(struct vela_view *view, bool on, bool animate)
                 view, (struct wlr_box) { (int)lround(place.x), (int)lround(place.y), place.width, place.height }, false);
         }
         vela_view_leave_snap_group(view);
-        if (view->mapped && vela_snap_is_none(view->snap)) {
-            view->restore = vela_view_frame_box(view); // from snapped it goes back to the free size
-        }
+        vela_view_save_restore(view);
         if (!vela_snap_is_none(view->snap)) {
             view->snap = vela_snap_none;
             vela_view_send_tiled(view, WLR_EDGE_NONE);
@@ -1013,15 +1030,16 @@ void vela_view_set_maximized(struct vela_view *view, bool on, bool animate)
         return;
     }
 
+    struct wlr_box back = vela_view_restore_box(view);
     if (animate) {
-        vela_view_morph(view, vela_view_restore_box(view), true);
+        vela_view_morph(view, back, true);
     }
     view->maximized = false;
     vela_view_send_maximized(view, false);
     if (view->handle) {
         wlr_foreign_toplevel_handle_v1_set_maximized(view->handle, false);
     }
-    restore(view);
+    vela_view_restore_frame(view, back);
     vela_view_refresh_decoration(view);
 }
 
@@ -1046,9 +1064,7 @@ void vela_view_set_fullscreen(struct vela_view *view, bool on)
     struct vela_output *output = view->mapped ? vela_view_output(view) : initial_output(view);
 
     if (on) {
-        if (view->mapped && !view->maximized && vela_snap_is_none(view->snap)) {
-            view->restore = vela_view_frame_box(view);
-        }
+        vela_view_save_restore(view);
         view->fullscreen = true;
         send_fullscreen(view, true);
         if (view->handle) {
@@ -1085,7 +1101,7 @@ void vela_view_set_fullscreen(struct vela_view *view, bool on)
     } else if (!vela_snap_is_none(view->snap)) {
         vela_view_apply_snap(view, vela_view_output(view));
     } else {
-        restore(view);
+        vela_view_restore_frame(view, vela_view_restore_box(view));
     }
     vela_view_refresh_decoration(view);
     if (view->mapped) {
@@ -1347,6 +1363,7 @@ void vela_view_unmapped(struct vela_view *view)
     view->attention = false;
     view->x11_urgent = false;
     view->mapped = false;
+    view->restore_pending = false;
     view->animating = false;
     if (view->minimized) {
         view->minimized = false;
@@ -1416,6 +1433,11 @@ static void handle_commit(struct wl_listener *listener, void *data)
 {
     struct vela_view *view = wl_container_of(listener, view, commit);
     struct wlr_xdg_toplevel *xdg = view->xdg;
+    // A client can skip configures and commit a later one. Compare across
+    // serial wrap and accept the size the client actually chose.
+    if (view->restore_pending && (int32_t)(xdg->base->current.configure_serial - view->restore_serial) >= 0) {
+        view->restore_pending = false;
+    }
     if (xdg->base->initial_commit) {
         // First commit: tell the client what we can do and let it choose its
         // size (0x0), unless it has already asked to start maximized or

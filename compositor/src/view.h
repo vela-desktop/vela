@@ -83,6 +83,8 @@ struct vela_view {
     bool sticky;
     uint64_t map_serial; // opening order, for the taskbar
     struct wlr_box restore; // position and size before maximizing or snapping
+    uint32_t restore_serial; // XDG configure requesting the floating size
+    bool restore_pending;
     // The output it was moved away from because it was unplugged (empty: none)
     // and where it was there: when the output comes back, so does the window.
     char home_output[64];
@@ -205,8 +207,10 @@ void vela_view_update_taskbar_output(struct vela_view *view);
 void vela_view_set_attention(struct vela_view *view, bool on);
 // Where it "goes" when minimized: its taskbar button.
 struct wlr_box vela_view_minimize_target(struct vela_view *view);
-// Where it returns when leaving maximized or fullscreen.
+// Save the floating frame before a snap, maximize or fullscreen transition.
+void vela_view_save_restore(struct vela_view *view);
 struct wlr_box vela_view_restore_box(struct vela_view *view);
+void vela_view_restore_frame(struct vela_view *view, struct wlr_box back);
 // Height of Vela's title bar (logical), 0 if the window has none or is
 // fullscreen.
 int vela_view_title_bar_height(const struct vela_view *view);
@@ -266,8 +270,9 @@ bool vela_view_is_transient_of(struct vela_view *view, struct vela_view *ancesto
 void vela_views_sync_transient_layers(struct vela_server *server);
 bool vela_view_resizable(const struct vela_view *view); // not if min = max
 pid_t vela_view_pid(const struct vela_view *view); // the process (for "End task")
-// Size of the whole frame (bar included); 0x0: the app chooses.
-void vela_view_configure_size(struct vela_view *view, int width, int height);
+// Size of the whole frame (bar included). Returns the XDG configure serial
+// or zero for X11. With 0x0 the app chooses its size.
+uint32_t vela_view_configure_size(struct vela_view *view, int width, int height);
 void vela_view_send_maximized(struct vela_view *view, bool on);
 void vela_view_send_tiled(struct vela_view *view, uint32_t edges);
 void vela_view_close(struct vela_view *view);
