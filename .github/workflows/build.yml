@@ -287,6 +287,15 @@ jobs:
             CMAKE_GENERATOR=Ninja CMAKE_BUILD_PARALLEL_LEVEL=$(nproc) \
             makepkg --noconfirm"
 
+      # The packaging-tests job has no makepkg: here the real makepkg and
+      # CMake must build with the job count vela-update exports (#401).
+      - name: Updater job count reaches a real makepkg build
+        if: steps.sources.outputs.heavy == 'true'
+        run: |
+          su -s /bin/bash builder -c \
+            "cd '$GITHUB_WORKSPACE/packaging/tests' && \
+            VELA_REQUIRE_MAKEPKG=1 PYTHONDONTWRITEBYTECODE=1 \
+            python3 -m unittest -v test_arch_build_parallelism"
 
       - name: Compiler cache statistics
         if: "always() && steps.sources.outputs.heavy == 'true'"
