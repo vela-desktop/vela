@@ -182,6 +182,15 @@ display keeps the drag attached to the same point. The hotplug tests in
 coordinates because a window outside the layout can still report the
 output under the pointer.
 
+On 0.3, a restore changes the scene position before the Wayland client
+has necessarily drawn the floating size. Until the client commits the
+requested configure or a later one, Vela uses the requested size to
+choose the output, save the next restore frame and start a keyboard
+resize. Reading the old tile's size can move the window center onto a
+neighboring display. After the commit, the client's actual size takes
+precedence again. The [window tests](../tests/functional/test_windows.py)
+hold the client between two shortcuts and check a subsequent resize.
+
 ### 3.7 The shell
 
 (S2: Qt 6 already uses `fractional-scale-v1` and the PassThrough rounding policy

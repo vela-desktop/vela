@@ -10,6 +10,14 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- Windows keep their normal size when you switch snapped sides quickly or
+  cancel a keyboard resize after snapping. At fractional scales, floating
+  windows keep their last row and column, and side-by-side windows at 175%
+  can fit both outer edges on screen (#413, #416).
+
+- In virtual machines using Mesa Venus, Vela stays responsive while another
+  application is using the GPU heavily (#412).
+
 - Settings offers a language once any Vela app has a finished translation.
   Spanish (Spain) also picks up Weblate's European Spanish catalog.
   Apps without that translation fall back to English.
