@@ -108,10 +108,7 @@ def run_resources(target, profile, env, tools, temporary, keyboard, *, renderer=
         def mapped(self, command):
             if command[-1] == '_resource-workload':
                 command = [*command[:-2], str(Path(__file__).resolve()), '_resource-workload']
-            mapped = super().mapped(command)
-            if mapped[0] == '/usr/bin/systemd-run' and 'MESA_LOADER_DRIVER_OVERRIDE' in env:
-                mapped.insert(2, '--setenv=MESA_LOADER_DRIVER_OVERRIDE=' + env['MESA_LOADER_DRIVER_OVERRIDE'])
-            return mapped
+            return super().mapped(command)
 
         def spawn(self, command, errors):
             if command[0].endswith('vela-bench-input'):

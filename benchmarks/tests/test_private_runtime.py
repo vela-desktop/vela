@@ -6,9 +6,11 @@ from io import StringIO
 import os
 from pathlib import Path
 import shutil
+import signal
+import subprocess
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 
 import private_runtime
 import selftest
@@ -103,3 +105,36 @@ class PrivateRuntime(unittest.TestCase):
             with self.assertRaisesRegex(selftest.CleanupError, 'runtime cleanup failed'):
                 selftest.execute(['controller'], self.base / 'test.log', env, 1)
             stop.assert_called_once()
+
+
+class ControllerCleanup(unittest.TestCase):
+    def setUp(self):
+        self.process = Mock(pid=73)
+        self.kill = self.enterContext(patch.object(selftest.os, 'killpg'))
+        self.stop = self.enterContext(patch.object(selftest, 'stop_slice'))
+        self.timeout = subprocess.TimeoutExpired('controller', 3)
+
+    def test_unreaped_controller_still_stops_the_slice_and_blocks_later_cases(self):
+        self.process.wait.side_effect = self.timeout
+        with self.assertRaisesRegex(selftest.CleanupError, 'controller cleanup'):
+            selftest.stop_controller(self.process, 'owned.slice', {})
+        self.assertEqual(self.kill.call_args_list, [call(73, signal.SIGTERM), call(73, signal.SIGKILL)])
+        self.stop.assert_called_once_with('owned.slice', {})
+
+    def test_failed_signal_also_releases_independent_instruments(self):
+        self.kill.side_effect = PermissionError()
+        with self.assertRaises(selftest.CleanupError):
+            selftest.stop_controller(self.process, 'owned.slice', {})
+        self.stop.assert_called_once_with('owned.slice', {})
+
+    def test_group_disappearing_before_kill_still_requires_a_successful_wait(self):
+        self.kill.side_effect = [None, ProcessLookupError()]
+        self.process.wait.side_effect = [self.timeout, 0]
+        selftest.stop_controller(self.process, 'owned.slice', {})
+        self.assertEqual(self.process.wait.call_args_list, [call(timeout=5), call(timeout=3)])
+        self.stop.assert_called_once_with('owned.slice', {})
+
+    def test_successful_wait_cannot_hide_a_slice_cleanup_error(self):
+        self.stop.side_effect = selftest.CleanupError('slice unavailable')
+        with self.assertRaisesRegex(selftest.CleanupError, 'slice unavailable'):
+            selftest.stop_controller(self.process, 'owned.slice', {})

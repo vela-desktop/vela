@@ -104,6 +104,27 @@ def stop_slice(owned_slice, control_env):
     raise CleanupError('Could not verify private test slice cleanup: ' + owned_slice)
 
 
+def stop_controller(process, owned_slice, control_env):
+    """Always release independent user services, even if the group cannot be reaped."""
+    try:
+        for sig, timeout in ((signal.SIGTERM, 5), (signal.SIGKILL, 3)):
+            try:
+                os.killpg(process.pid, sig)
+            except ProcessLookupError:
+                pass  # The group may have exited between the two signals.
+            try:
+                process.wait(timeout=timeout)
+                return
+            except subprocess.TimeoutExpired:
+                if sig == signal.SIGKILL:
+                    raise
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise CleanupError(f'Could not verify private controller cleanup for PID {process.pid}') from exc
+    finally:
+        if owned_slice:
+            stop_slice(owned_slice, control_env)
+
+
 def execute(command, path, env, timeout):
     with path.open('wb') as log:
         wrapped = ([sys.executable, str(TESTS / 'selftest_entry.py'), *command[1:]]
@@ -138,21 +159,7 @@ def execute(command, path, env, timeout):
         except subprocess.TimeoutExpired:
             return None, f'Case exceeded {timeout} seconds'
         finally:
-            # Own the whole test group, including private D-Bus activations.
-            try:
-                os.killpg(process.pid, signal.SIGTERM)
-            except ProcessLookupError:
-                pass
-            try:
-                process.wait(timeout=5)
-            except subprocess.TimeoutExpired:
-                os.killpg(process.pid, signal.SIGKILL)
-                process.wait(timeout=3)
-            # Instruments are independent user services, not children of the
-            # controller's process group. Stop only this case's private slice
-            # as well, including if the Python process exceeded its deadline.
-            if owned_slice := env.get('VELA_SELFTEST_SLICE'):
-                stop_slice(owned_slice, control_env)
+            stop_controller(process, env.get('VELA_SELFTEST_SLICE'), control_env)
 
 
 def main(argv=None):
