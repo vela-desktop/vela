@@ -476,6 +476,10 @@ static void handle_key(struct wl_listener *listener, void *data)
         handled = false;
     }
 
+    // Sticky Keys must see even the presses Move/Size consumes. Otherwise
+    // releasing Ctrl while an arrow is still down counts as a Ctrl tap.
+    const bool sticky = vela_a11y_sticky_key(server->a11y, keyboard->wlr, syms, count, pressed);
+
     // Move/Size owns new presses. Releases still belong to whoever took
     // the press, even if the operation started or ended in between.
     if (vela_interact_keyboard(server, syms, count, mods, pressed) && pressed) {
@@ -489,10 +493,6 @@ static void handle_key(struct wl_listener *listener, void *data)
     // The polkit dialog turns them off too (vela_focus_modal_layer).
     bool inhibited = vela_input_shortcuts_inhibited(input) || server->locked || vela_focus_modal_layer(server);
     vela_lock_note_activity(server->lock);
-    // Sticky keys: a modifier pressed and released applies to the next key
-    // (this key's modifiers, `mods`, already include it); they are let go when
-    // that key is released.
-    const bool sticky = vela_a11y_sticky_key(server->a11y, keyboard->wlr, syms, count, pressed);
     if (sticky) {
         input->super_tap = false;
         vela_input_hide_super_hints(input);

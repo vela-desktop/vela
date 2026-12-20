@@ -19,6 +19,9 @@ under "Unreleased" in the pull request that makes a user-visible change.
   interrupts the drag, including in Qt apps with their own title bars.
   A drag continues while a second mouse holds the same button.
 
+- With Sticky Keys enabled, releasing Ctrl before an arrow key restores
+  the normal step when moving or resizing a window with the keyboard.
+
 - Fullscreen windows follow display scale changes, and X11 games use the
   exact display resolution at fractional scales without covering the next
   monitor. Reverting a display preview brings windows back to the original
