@@ -59,7 +59,9 @@ static void on_terminate(int signal)
 {
     stop_requested = 1;
     if (child_pid > 0) {
-        kill(child_pid, signal);
+        // The compositor handles INT and TERM in its Wayland loop. Let it stop
+        // accepting once dispatch has ended.
+        kill(child_pid, signal == SIGHUP ? SIGTERM : signal);
     }
 }
 
@@ -380,6 +382,11 @@ int vela_supervise(int argc, char **argv)
             say("the compositor exited with an error (code %d)", WEXITSTATUS(status));
             snprintf(reason, sizeof(reason), "code %d", WEXITSTATUS(status));
         }
+        if (!vela_supervisor_can_accept(socket.fd)) {
+            say("Wayland listener unavailable, ending session");
+            exit_code = 1;
+            break;
+        }
         // Only the crashes of the last minute are kept.
         double t = now_seconds();
         int kept = 0;
@@ -405,6 +412,11 @@ int vela_supervise(int argc, char **argv)
     }
     free(arguments);
 
+    // Cover exits without compositor cleanup, including exhausted retries.
+    // Keep queued connections until session children have been stopped.
+    if (shutdown(socket.fd, SHUT_RDWR) != 0) {
+        say("can't stop accepting Wayland connections: %s", strerror(errno));
+    }
     close_children();
 
     // If the compositor couldn't do it (crash), the session is detached from

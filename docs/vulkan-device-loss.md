@@ -27,6 +27,28 @@
   launches** have no supervisor, so their compositor always runs the stop hook
   when a real session was established.
 
+## Wayland connections at logout
+
+The supervisor and compositor share a listening socket.
+After a crash or a terminal renderer failure it queues connections for the
+next compositor. Disabling `QT_WAYLAND_RECONNECT` would lose this recovery.
+At logout the same queue could leave Qt waiting for a replacement that
+would never start. Qt 6.12.1 could then crash while recreating a surface
+([#397](https://github.com/vela-desktop/vela/issues/397)).
+
+For an orderly exit the compositor stops dispatching events, then calls
+`shutdown(SHUT_RDWR)` on the shared listener before disconnecting clients.
+The supervisor forwards a hangup as `SIGTERM` to take this same path. It
+retains the display name and lock until cleanup. If teardown itself fails,
+Linux reports `POLLHUP` on the supervisor's descriptor, so it avoids
+restarting on an unusable socket. A client can still report a connection
+error at logout.
+
+The headless tests in `functional-session` check refusal before clients
+disconnect, failure during cleanup and an actual Wayland request on a
+connection queued across a crash. `functional-apps` checks that Settings
+and Files exit without a signal with reconnection enabled.
+
 ## Resource and synchronization ownership
 
 The renderer checks Vulkan results for queue submission, command buffer
