@@ -27,6 +27,29 @@ from vela_bench.calibration import Lines, run_input, stop_process
 
 
 class BenchmarkPresentationProbe(unittest.TestCase):
+    def test_vela_workspace_adapter_reports_stable_ids_and_refuses_mutation(self):
+        adapter = tool('vela-bench-desktop')
+        if not Path(adapter).is_file():
+            self.skipTest('optional native desktop adapter unavailable')
+        with Session(size='1024x768@60') as session:
+            def invoke(*args):
+                return subprocess.run([adapter, '--workspace', 'vela', *args], env=session.client_env,
+                                      capture_output=True, text=True, timeout=5)
+
+            expected = session.query('workspace new\nworkspace move 1 0\nworkspaces', timeout=5)
+            self.assertEqual(expected['current'], 1)
+            result = invoke('state')
+            self.assertEqual(result.returncode, 0, result.stderr)
+            record = json.loads(result.stdout)
+            self.assertIs(record['stable_ids'], True)
+            self.assertEqual(record['ids'], [str(i) for i in expected['ids']])
+            self.assertEqual(record['current_index'], expected['current'])
+            for operation in (('create',), ('remove', record['ids'][0])):
+                refused = invoke(*operation)
+                self.assertNotEqual(refused.returncode, 0)
+                self.assertIn('read-only', refused.stderr)
+            self.assertEqual(session.query('workspaces', timeout=5), expected)
+
     def test_half_width_snap_on_1024_output_keeps_native_and_python_marker_identity(self):
         if not all(Path(tool(name)).is_file() for name in ('vela-bench-scene','vela-bench-desktop')):
             self.skipTest('optional native Qt desktop instruments unavailable')
@@ -36,9 +59,23 @@ class BenchmarkPresentationProbe(unittest.TestCase):
             scene=subprocess.Popen([tool('vela-bench-scene'),'--observe'],env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,bufsize=0)
             self.addCleanup(stop_process,scene)
             lines=Lines(scene)
-            while lines.next(time.monotonic()+5).get('event')!='scene-state':
-                pass
+            deadline = time.monotonic() + 5
+            self.assertEqual(lines.next(deadline)['event'], 'scene-ready')
+
+            def wait_state(predicate):
+                deadline = time.monotonic() + 5
+                while True:
+                    state = lines.next(deadline)
+                    self.assertEqual(state['event'], 'scene-state')
+                    self.assertEqual(state['method'], 'native-desktop-scene-v3')
+                    self.assertEqual(state['id'], SCENE)
+                    self.assertEqual(state['sequence'], len(lines.records) - 1)
+                    if predicate(state):
+                        return
+
+            wait_state(lambda state: state['active'])
             session.input('key','super+Left')
+            wait_state(lambda state: state['width'] == 512)
             deadline=time.monotonic()+5
             path=Path(temporary)/'snapped.png'
             while True:
@@ -62,16 +99,28 @@ class BenchmarkPresentationProbe(unittest.TestCase):
             self.addCleanup(stop_process,process)
             lines=Lines(process)
             self.assertEqual(lines.next(time.monotonic()+5)['event'],'scene-ready')
-            def capture(name, *, cursor=False):
+            def capture(name, *, cursor=False, identity=SCENE):
                 image=str(Path(tmp)/name)
                 session.screenshot(image,cursor=cursor)
                 done=subprocess.run([tool('vela-bench-desktop'),'--analyze',image],env=env,
                                     capture_output=True,text=True,timeout=5)
                 self.assertEqual(done.returncode,0,done.stderr)
                 data=json.loads(done.stdout)
-                return data, next(m for m in data['markers'] if m['frame']==SCENE)
-            time.sleep(.3)
-            before,origin=capture('before.png')
+                return data, next((m for m in data['markers'] if m['frame'] == identity), None)
+
+            def wait_visible(name, identity):
+                # The first client flush can precede on-screen presentation and the opening animation.
+                deadline = time.monotonic() + 5
+                previous = None
+                while True:
+                    data, visible = capture(name, identity=identity)
+                    self.assertLess(time.monotonic(), deadline, f'Marker {identity} did not render and settle')
+                    if visible is not None and visible == previous:
+                        return data, visible
+                    previous = visible
+                    time.sleep(.1)
+
+            before,origin=wait_visible('before.png', SCENE)
             self.assertEqual(len(before['tiles']),576)
             x,y=origin['x']+DRAG_GRIP[0],origin['y']+DRAG_GRIP[1]
             # Capture while held, including the cursor. The former test only
@@ -89,6 +138,7 @@ class BenchmarkPresentationProbe(unittest.TestCase):
                 deadline=time.monotonic()+5
                 while True:
                     _, visible=capture(f'held-{index}.png',cursor=True)
+                    self.assertIsNotNone(visible, 'Cursor corrupted the scene marker')
                     if visible['x']>=origin['x']+index*80-5:
                         break
                     self.assertLess(time.monotonic(),deadline,'Held position did not render')
@@ -99,6 +149,7 @@ class BenchmarkPresentationProbe(unittest.TestCase):
             self.assertGreaterEqual(positions[-1]-positions[0],150)
             self.assertEqual(pointer.wait(timeout=3),0)
             after,final=capture('after.png')
+            self.assertIsNotNone(final)
             self.assertGreaterEqual(final['x']-origin['x'],150)
             self.assertGreater(changed(before['tiles'],after['tiles']),12)
             # Fixture receipt and distinct marker; the native launcher itself
@@ -106,11 +157,12 @@ class BenchmarkPresentationProbe(unittest.TestCase):
             launched=subprocess.Popen([tool('vela-bench-scene'),'--launch'],env=env,
                 stdout=subprocess.PIPE,stderr=subprocess.PIPE,bufsize=0)
             self.addCleanup(stop_process,launched)
-            Lines(launched).next(time.monotonic()+5)
+            self.assertEqual(Lines(launched).next(time.monotonic()+5)['event'], 'scene-ready')
             receipt=subprocess.run([tool('vela-bench-scene'),'--receipt'],env=env,
                                    capture_output=True,text=True,timeout=5)
             self.assertEqual(receipt.returncode,0,receipt.stderr)
             self.assertEqual(json.loads(receipt.stdout)['marker'],LAUNCHED)
+            wait_visible('launched.png', LAUNCHED)
 
     def test_p2_full_input_controller_drains_105_native_actions(self):
         # Exercise the production pipe controller with a debug-input fixture.

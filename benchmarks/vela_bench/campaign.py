@@ -30,6 +30,12 @@ from .model import MEASUREMENTS, fingerprint, load_campaign, make_plan, vela_env
 from .platform_workloads import CORPUS_VERSIONS
 from .qualification import P0_INSTRUMENTS, audit_pilot, evidence_name, qualification_summary
 
+# Every command used by P3 must be provided by the installed desktop input helper.
+INPUT_COMMANDS = ('pulse', 'launcher', 'escape', 'enter', 'search', 'close', 'desktop', 'snap-left', 'snap-right',
+                  'maximize', 'restore', 'maximize-toggle', 'alt-tab-begin', 'alt-tab-end', 'window-menu',
+                  'window-menu-plasma', 'workspace-next', 'workspace-previous', 'workspace-first-plasma',
+                  'workspace-second-plasma', 'down', 'up', 'point')
+
 
 def identity(value):
     if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{32}", value):
@@ -497,9 +503,18 @@ def inspect_campaign(directory):
                       measurement_scope="coarse-desktop-observation", observations=[
                           {"id":row["id"],"target":row["target"],"phase":row["phase"],
                            "result":row["audit"]["desktop_observation"]} for row in valid],
-                      families={name: ("partial-desktop-observation" if any(b.get("phase")==name for b in valid)
-                                else "observation-incomplete") if name in plan["execution"]["phases"] else "not-selected" for name in MEASUREMENTS})
+                      families=observation_families(plan, valid))
     return result
+
+
+def observation_families(plan, completed):
+    selected = set(plan["execution"]["phases"])
+    observed = {block["phase"] for block in completed}
+    return {
+        name: ("partial-desktop-observation" if name in observed else "observation-incomplete")
+        if name in selected else "not-selected"
+        for name in MEASUREMENTS
+    }
 
 
 def measurement_families(plan, completed):
@@ -561,37 +576,7 @@ def require_selection_instruments(host, layout, setup, current, selection):
         if "--idle-inhibit" not in host.run([str(adapter), "--help"], timeout=10).stdout:
             raise BenchError("Installed adapter lacks temporary idle control. Rebuild and refresh setup before takeover")
     if selection["case"] == "observe" or (selection["case"] == "suite" and neutral):
-        scene = layout.helper.parent / "vela-bench-scene"
-        if str(scene) not in setup["files"]:
-            raise BenchError("Desktop observation requires the installed vela-bench-scene instrument before takeover")
-        trusted(scene)
-        help=host.run([str(scene),'--help'],timeout=10).stdout
-        if '--observe' not in help or '--peer' not in help:
-            raise BenchError('Installed scene lacks P3 v2; rebuild instruments and refresh setup')
-        adapter=layout.helper.parent/'vela-bench-desktop'
-        if str(adapter) not in setup['files']:
-            raise BenchError('Desktop observation requires the installed vela-bench-desktop')
-        trusted(adapter)
-        if '--workspace' not in host.run([str(adapter),'--help'],timeout=10).stdout:
-            raise BenchError('Installed adapter lacks P3 workspace support')
-        input_tool=layout.helper.parent/'vela-bench-input'
-        if str(input_tool) not in setup['files']:
-            raise BenchError('Desktop observation requires installed vela-bench-input')
-        trusted(input_tool)
-        if 'P3 v2' not in host.run([str(input_tool),'--help'],timeout=10).stdout:
-            raise BenchError('Installed input helper lacks P3 v2 fixed shortcuts')
-        require_uinput()
-        if 'slow-apps' in selection['execution']['phases']:
-            for name in ('vela-slowgpu','vela-bench-cpuload'):
-                tool=layout.helper.parent/name
-                if str(tool) not in setup['files']:
-                    raise BenchError('Observed slow-apps requires installed '+name)
-                trusted(tool)
-            help=host.run([str(layout.helper.parent/'vela-slowgpu'),'--help'],timeout=10).stdout
-            if '--contention' not in help or '--desktop-load' not in help:
-                raise BenchError('Installed GPU helper lacks P3 observed load support')
-            if 'gpu-timestamp-calibration-v1' not in help:
-                raise BenchError('Installed GPU producer lacks GPU timestamp calibration; rebuild vela-slowgpu and refresh setup --tools-dir BUILD/tools before takeover')
+        require_desktop_instruments(host, layout, setup)
     if selection["case"] in ("measure", "suite") and "scaling" in selection["execution"]["phases"]:
         pattern = layout.helper.parent / "vela-pattern"
         if str(pattern) not in setup["files"]:
@@ -611,29 +596,55 @@ def require_selection_instruments(host, layout, setup, current, selection):
         from .platform_workloads import require_local_application
         require_local_application(host, layout, setup)
         require_uinput()
-    if selection["case"] in ("measure", "suite") and "slow-apps" in selection["execution"]["phases"]:
-        producer = layout.helper.parent / "vela-slowgpu"
-        if str(producer) not in setup["files"]:
-            raise BenchError("Selected slow-apps phase requires the installed vela-slowgpu instrument before takeover")
-        trusted(producer)
-        cpu=layout.helper.parent/'vela-bench-cpuload'
-        if str(cpu) not in setup['files']:
-            raise BenchError('Slow-apps requires the installed vela-bench-cpuload; build and refresh setup --tools-dir BUILD/tools')
-        trusted(cpu)
-        help = host.run([str(producer),'--help'],timeout=10).stdout
-        if '--contention' not in help:
-            raise BenchError('Installed GPU producer lacks the fixed contention workload; rebuild and refresh setup')
-        if '--timeout 1..240' not in help:
-            raise BenchError('Installed GPU producer lacks the extended slow-apps deadline; rebuild vela-slowgpu and refresh setup --tools-dir BUILD/tools before takeover')
-        if 'gpu-timestamp-calibration-v1' not in help:
-            raise BenchError('Installed GPU producer lacks GPU timestamp calibration; rebuild vela-slowgpu and refresh setup --tools-dir BUILD/tools before takeover')
-        from .measurements import PRODUCER_ACQUIRE_EVIDENCE
-        if selection["case"] == "suite" and "vulkan-driver-identity-v1" not in help:
-            raise BenchError("Rebuild vela-slowgpu with Vulkan driver identity and refresh setup before measuring")
-        if PRODUCER_ACQUIRE_EVIDENCE not in help:
-            raise BenchError('Installed GPU producer lacks verified acquire evidence at client flush; rebuild and refresh setup')
-        if '--timeout 1..240' not in host.run([str(cpu), '--help'], timeout=10).stdout:
-            raise BenchError('Installed CPU helper lacks the bounded contention deadline; rebuild and refresh setup')
+    if selection["case"] in ("observe", "measure", "suite") and "slow-apps" in selection["execution"]["phases"]:
+        require_load_instruments(host, layout, setup, selection["case"])
+
+
+def require_desktop_instruments(host, layout, setup):
+    def capabilities(name):
+        tool = layout.helper.parent / name
+        if str(tool) not in setup["files"]:
+            raise BenchError(f"Desktop observation requires the installed {name} instrument before takeover")
+        trusted(tool)
+        return host.run([str(tool), "--help"], timeout=10).stdout
+
+    scene = set(capabilities("vela-bench-scene").split())
+    if not {"--observe", "--peer", "native-desktop-scene-v3"} <= scene:
+        raise BenchError("Installed scene lacks native-desktop-scene-v3. Rebuild instruments and refresh setup")
+    if "--workspace" not in capabilities("vela-bench-desktop"):
+        raise BenchError("Installed adapter lacks P3 workspace support")
+    accepted = set(capabilities("vela-bench-input").split())
+    missing = [command for command in INPUT_COMMANDS if command not in accepted]
+    if missing:
+        raise BenchError(f"Installed input helper lacks P3 commands ({', '.join(missing)}). Rebuild and refresh setup")
+    require_uinput()
+
+
+def require_load_instruments(host, layout, setup, case):
+    from .measurements import PRODUCER_ACQUIRE_EVIDENCE
+    producer = layout.helper.parent / "vela-slowgpu"
+    if str(producer) not in setup["files"]:
+        raise BenchError("Selected slow-apps phase requires the installed vela-slowgpu instrument before takeover")
+    trusted(producer)
+    cpu = layout.helper.parent / "vela-bench-cpuload"
+    if str(cpu) not in setup["files"]:
+        raise BenchError("Slow-apps requires the installed vela-bench-cpuload. Refresh setup --tools-dir BUILD/tools")
+    trusted(cpu)
+    capabilities = host.run([str(producer), "--help"], timeout=10).stdout
+    if "--contention" not in capabilities:
+        raise BenchError("Installed GPU producer lacks the fixed contention workload. Rebuild and refresh setup")
+    if case != "measure" and "--desktop-load" not in capabilities:
+        raise BenchError("Installed GPU helper lacks P3 observed load support")
+    if case != "observe" and "--timeout 1..240" not in capabilities:
+        raise BenchError("Installed GPU producer lacks the extended slow-apps deadline. Rebuild and refresh setup")
+    if "gpu-timestamp-calibration-v1" not in capabilities:
+        raise BenchError("Installed GPU producer lacks GPU timestamp calibration. Rebuild and refresh setup")
+    if case == "suite" and "vulkan-driver-identity-v1" not in capabilities:
+        raise BenchError("Rebuild vela-slowgpu with Vulkan driver identity and refresh setup before measuring")
+    if PRODUCER_ACQUIRE_EVIDENCE not in capabilities:
+        raise BenchError("Installed GPU producer lacks verified acquire evidence at client flush. Rebuild and refresh setup")
+    if case != "observe" and "--timeout 1..240" not in host.run([str(cpu), "--help"], timeout=10).stdout:
+        raise BenchError("Installed CPU helper lacks the bounded contention deadline. Rebuild and refresh setup")
 
 
 @contextmanager
@@ -1496,6 +1507,15 @@ def _verify_export_plan(directory, files, data):
             or blocks != [dict(block, fault=None) for block in execution["blocks"]]
         ):
             raise BenchError("Exported exercise schedule changed")
+        if plan.get("case") == "observe":
+            # Unstarted and interrupted blocks have no captured evidence to
+            # bind them to the same observation method as completed blocks.
+            from .desktop import SPECS
+            revision = plan.get("scenario_revision")
+            spec = SPECS.get(revision)
+            if (spec is None or execution.get("scenario_revision") != revision
+                    or any(b.get("workload") != revision or b.get("measurement_spec") != spec for b in blocks)):
+                raise BenchError("Exported desktop observation method differs from the planned revision")
     return plan
 
 
@@ -1710,6 +1730,8 @@ def _read_export(directory):
             if actual != block.get("audit", {}).get("desktop_observation"):
                 raise BenchError("Exported desktop audit differs from captured evidence")
             observations.append({"id":block["id"],"target":block["target"],"phase":block["phase"],"result":actual})
-        if data.get("observations") != observations or data.get("measurement_blocks_executed") != len(valid):
+        if (data.get("observations") != observations
+                or data.get("measurement_blocks_executed") != len(valid)
+                or data.get("families") != observation_families(plan, valid)):
             raise BenchError("Exported desktop observation summary changed")
     return data

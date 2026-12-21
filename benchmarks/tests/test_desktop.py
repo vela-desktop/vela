@@ -11,7 +11,7 @@ from vela_bench.archive import atomic_json
 from vela_bench.desktop_legacy import SCENE, SPEC, action_metrics, validate_frames
 from vela_bench.desktop import audit_observation
 from vela_bench import desktop
-from vela_bench.campaign import execution_selection
+from vela_bench.campaign import INPUT_COMMANDS, execution_selection
 from vela_bench.cli import main
 
 
@@ -96,6 +96,51 @@ class DesktopObservation(unittest.TestCase):
                     injected[0]['command']='pulse'
                 with self.assertRaises(BenchError):
                     action_metrics(data,injected,'launcher-open')
+
+    def test_unstarted_observation_export_requires_one_known_method_across_targets(self):
+        from vela_bench.campaign import observation_families, read_export
+        from vela_bench.discovery import file_hash
+        from vela_bench.model import fingerprint
+        output = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        current = {'targets': {'vela': {}, 'plasma': {}}}
+        plan = execution_selection(current, ['vela', 'plasma'], case='observe', fast=True, seed=0,
+                                   phases=['motion'], exercise=False)
+        plan.update(run_id='a' * 32, context=current)
+        schedule = plan['execution']
+
+        def reopen(spec=desktop.SPEC, *, schedule_revision=None, **first_changes):
+            # Rehash the checkpoint so only the method bindings can catch a
+            # mixed schedule. No result or pilot receipt exists before launch.
+            plan['scenario_revision'] = spec['version']
+            schedule['scenario_revision'] = schedule_revision or spec['version']
+            for block in schedule['blocks']:
+                block.update(workload=spec['version'], measurement_spec=spec)
+            schedule['blocks'][0].update(first_changes)
+            schedule.pop('fingerprint')
+            schedule['fingerprint'] = fingerprint(schedule)
+            plan['blocks'] = [dict(b, fault=None) for b in schedule['blocks']]
+            data = dict(kind=plan['kind'], run_id=plan['run_id'], plan=plan, stage='running', revision=1,
+                        execution_id=None, execution_mode='observe', full_suite_complete=False,
+                        performance_comparison_available=False, selection_complete=False,
+                        blocks=[dict(b, status='not-run') for b in plan['blocks']], observations=[],
+                        measurement_blocks_executed=0, families=observation_families(plan, []))
+            atomic_json(output / 'campaign-plan.json', plan)
+            atomic_json(output / 'campaign-manifest.json', dict(stage='running', plan_fingerprint=fingerprint(plan)))
+            atomic_json(output / 'summary.json', data)
+            files = {name: file_hash(output / name) for name in ('campaign-plan.json', 'campaign-manifest.json', 'summary.json')}
+            atomic_json(output / 'manifest.json', dict(kind='execution-campaign-export', schema=1,
+                                                      run_id=plan['run_id'], files=files))
+            return read_export(output)
+
+        for revision, spec in desktop.SPECS.items():
+            with self.subTest(revision=revision):
+                self.assertEqual(reopen(spec)['plan'], plan)
+        old = desktop.SPEC_V6
+        for changes in (dict(workload=old['version'], measurement_spec=old), dict(workload=old['version']),
+                        dict(measurement_spec=old), dict(schedule_revision=old['version']),
+                        dict(spec={'version': 'unknown'})):
+            with self.subTest(changes=changes), self.assertRaisesRegex(BenchError, 'observation method'):
+                reopen(**changes)
 
     def test_drag_requires_identified_visible_window_movement_and_fixed_input(self):
         rows=frames('drag')
@@ -319,7 +364,13 @@ class ObservationCampaign(unittest.TestCase):
         patch('vela_bench.campaign.require_uinput').start()
         self.options=[]
         from types import SimpleNamespace
-        self.host=SimpleNamespace(run=lambda *a,**k:SimpleNamespace(stdout='--observe --peer --workspace --desktop-load --contention P3 v2 gpu-timestamp-calibration-v1'))
+        self.capabilities = {
+            'vela-bench-scene': '--observe --peer native-desktop-scene-v3',
+            'vela-bench-desktop': '--workspace',
+            'vela-bench-input': ' '.join(INPUT_COMMANDS),
+            'vela-slowgpu': '--desktop-load --contention gpu-timestamp-calibration-v1 pending-after-client-flush-v1',
+        }
+        self.host = SimpleNamespace(run=lambda args, **k: SimpleNamespace(stdout=self.capabilities[Path(args[0]).name]))
         for name in ('vela-bench-desktop','vela-bench-input','vela-slowgpu','vela-bench-cpuload'):
             self.setup['files'][str(self.layout.helper.parent/name)]='fixture-hash'
         patch('vela_bench.desktop.audit_observation',side_effect=self.audit_fixture).start()
@@ -411,6 +462,24 @@ class ObservationCampaign(unittest.TestCase):
         with self.assertRaisesRegex(BenchError,'[Mm]etrics differ'):
             read_export(output)
 
+    def test_export_recomputes_family_coverage_from_completed_observations(self):
+        from vela_bench.archive import read_json
+        from vela_bench.campaign import latest, export_campaign, read_export
+        from vela_bench.discovery import file_hash
+        self.assertEqual(self.run_campaign(), 0)
+        output = export_campaign(self.layout.path('exports'), latest(self.layout), self.layout)
+        original = read_export(output)
+        manifest = read_json(output / 'manifest.json')
+        for phase, claim in [('motion', 'observation-incomplete'), ('slow-apps', 'partial-desktop-observation')]:
+            with self.subTest(phase=phase):
+                summary = copy.deepcopy(original)
+                summary['families'][phase] = claim
+                atomic_json(output / 'summary.json', summary)
+                manifest['files']['summary.json'] = file_hash(output / 'summary.json')
+                atomic_json(output / 'manifest.json', manifest)
+                with self.assertRaisesRegex(BenchError, 'observation summary changed'):
+                    read_export(output)
+
     def test_v2_export_binds_method_and_uid_to_hashed_plan(self):
         from vela_bench.campaign import latest,export_campaign,read_export
         from vela_bench.archive import read_json
@@ -428,11 +497,25 @@ class ObservationCampaign(unittest.TestCase):
                 read_export(output)
 
     def test_old_native_capabilities_are_refused_before_takeover(self):
-        from types import SimpleNamespace
-        self.host.run=lambda *a,**k:SimpleNamespace(stdout='old instruments')
-        with self.assertRaisesRegex(BenchError,'P3 v2'):
+        self.capabilities['vela-bench-scene'] = '--observe --peer native-desktop-scene-v2'
+        with self.assertRaisesRegex(BenchError, 'native-desktop-scene-v3'):
             self.run_campaign()
         self.assertEqual(self.calls,[])
+
+    def test_partial_input_command_set_is_refused_before_takeover(self):
+        # A legacy version label and longer names like window-menu-plasma
+        # cannot stand in for the exact command the requested phase uses.
+        commands = [c for c in INPUT_COMMANDS if c != 'window-menu']
+        self.capabilities['vela-bench-input'] = 'P3 v2 ' + ' '.join(commands)
+        with self.assertRaisesRegex(BenchError, 'window-menu'):
+            self.run_campaign(phases=['responsiveness'])
+        self.assertEqual(self.calls, [])
+
+    def test_observed_load_requires_acquire_evidence_before_takeover(self):
+        self.capabilities['vela-slowgpu'] = '--desktop-load --contention gpu-timestamp-calibration-v1'
+        with self.assertRaisesRegex(BenchError, 'acquire evidence'):
+            self.run_campaign(phases=['slow-apps'])
+        self.assertEqual(self.calls, [])
 
     def test_normal_schedule_has_six_independent_motion_blocks_and_same_spec(self):
         from vela_bench.campaign import latest

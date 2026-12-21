@@ -53,9 +53,13 @@ static int point(const char *command, unsigned coordinates[2])
 int main(int argc, char **argv)
 {
     if (argc == 2 && !strcmp(argv[1], "--help")) {
-        puts("Usage: vela-bench-input [--desktop]\nPrivate stdin: pulse or quit for F24 calibration; desktop mode adds "
-             "fixed shortcuts, search and bounded absolute points. P3 v2: held Alt+Tab, window menus and workspace "
-             "shortcuts. No shell commands.");
+        puts("Usage: vela-bench-input [--desktop]\n"
+             "Private stdin, one command per line; no paths or shell commands.\n"
+             "Calibration (linux-uinput-f24-v1): pulse quit\n"
+             "Desktop (linux-uinput-fixed-desktop-v1) adds: launcher escape enter search close desktop "
+             "snap-left snap-right maximize restore maximize-toggle alt-tab-begin alt-tab-end window-menu "
+             "window-menu-plasma workspace-next workspace-previous workspace-first-plasma "
+             "workspace-second-plasma down up point X Y (0..65535)");
         return 0;
     }
     int desktop = argc == 2 && !strcmp(argv[1], "--desktop");

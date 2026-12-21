@@ -38,6 +38,7 @@ class Scene : public QWindow {
     quint32 id;
     QJsonObject previous;
     quint64 sequence = 0;
+    bool readyEmitted = false, snapshotQueued = false;
 
 public:
     explicit Scene(quint32 value)
@@ -46,11 +47,31 @@ public:
         setFlags(Qt::Window | Qt::FramelessWindowHint);
         setTitle(QStringLiteral("Vela benchmark scene"));
         resize(640, 360);
-        if (observing) setMinimumSize(QSize(352, 240));
+        if (!observing) return;
+        setMinimumSize(QSize(352, 240));
+        // Event-driven: each change of what scene-state reports queues one
+        // snapshot, so a resize (width, then height) gives one state.
+        connect(this, &QWindow::activeChanged, this, &Scene::queueSnapshot);
+        connect(this, &QWindow::widthChanged, this, &Scene::queueSnapshot);
+        connect(this, &QWindow::heightChanged, this, &Scene::queueSnapshot);
+        connect(this, &QWindow::windowStateChanged, this, &Scene::queueSnapshot);
+    }
+    void queueSnapshot()
+    {
+        if (snapshotQueued) return;
+        snapshotQueued = true;
+        QMetaObject::invokeMethod(
+            this,
+            [this] {
+                snapshotQueued = false;
+                snapshot();
+            },
+            Qt::QueuedConnection);
     }
     void snapshot()
     {
-        QJsonObject value { { "event", "scene-state" }, { "method", "native-desktop-scene-v2" }, { "id", qint64(id) },
+        if (!readyEmitted) return;
+        QJsonObject value { { "event", "scene-state" }, { "method", "native-desktop-scene-v3" }, { "id", qint64(id) },
             { "uid", qint64(getuid()) }, { "pid", qint64(getpid()) }, { "protocol", "wayland" }, { "width", width() },
             { "height", height() }, { "active", isActive() }, { "maximized", windowState() == Qt::WindowMaximized },
             { "scale", devicePixelRatio() } };
@@ -62,8 +83,9 @@ public:
     }
     bool event(QEvent *event) override
     {
-        if (event->type() == QEvent::Expose || event->type() == QEvent::Resize) paint();
-        if (event->type() == QEvent::MouseButtonPress) {
+        const QEvent::Type type = event->type();
+        if (type == QEvent::Expose || type == QEvent::Resize) paint();
+        if (type == QEvent::MouseButtonPress) {
             auto mouse = static_cast<QMouseEvent *>(event);
             if (mouse->button() == Qt::LeftButton
                 && ((mouse->position().y() >= 64 && mouse->position().y() < 128)
@@ -79,7 +101,9 @@ public:
                 std::fflush(stdout);
             }
         }
-        return QWindow::event(event);
+        const bool handled = QWindow::event(event);
+        if (observing && type == QEvent::DevicePixelRatioChange) queueSnapshot();
+        return handled;
     }
     void paint()
     {
@@ -111,12 +135,19 @@ public:
         painter.end();
         store.endPaint();
         store.flush(QRect(QPoint(), size()));
+        if (!readyEmitted) {
+            readyEmitted = true;
+            std::puts("{\"event\":\"scene-ready\",\"protocol\":\"wayland\",\"width\":640,\"height\":360}");
+            std::fflush(stdout);
+            if (observing) snapshot();
+        }
     }
 };
 int main(int argc, char **argv)
 {
     if (argc == 2 && QByteArray(argv[1]) == "--help") {
         std::puts("Usage: vela-bench-scene --scene | --launch | --receipt | --observe | --peer");
+        std::puts("Observation method: native-desktop-scene-v3");
         return 0;
     }
     if (getuid() == 0 || geteuid() == 0 || argc != 2) return 1;
@@ -147,13 +178,6 @@ int main(int argc, char **argv)
     }
     Scene window(operation == "--launch" ? launchedId : operation == "--peer" ? peerId : sceneId);
     window.show();
-    std::puts("{\"event\":\"scene-ready\",\"protocol\":\"wayland\",\"width\":640,\"height\":360}");
-    std::fflush(stdout);
-    QTimer stateTimer;
-    if (observing) {
-        QObject::connect(&stateTimer, &QTimer::timeout, &window, [&] { window.snapshot(); });
-        stateTimer.start(50);
-    }
     QTimer::singleShot(180000, &app, &QCoreApplication::quit);
     return app.exec();
 }

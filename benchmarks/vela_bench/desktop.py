@@ -27,7 +27,7 @@ marker=legacy.marker
 validate_frames=legacy.validate_frames
 # Keep the original raw action functions available for historical callers.
 action_metrics=legacy.action_metrics
-VERSION='p3-desktop-observation-v6'
+VERSION='p3-desktop-observation-v7'
 PHASES=('responsiveness','motion','slow-apps')
 SPEC_V3=dict(legacy.SPEC,version='p3-desktop-observation-v3',phases=list(PHASES),pixel_audit=LEGACY_DETECTOR,
           menu_changed_tiles_minimum=4,producer_static_pixels=True,scene_method='native-desktop-scene-v2',alt_tab='held-native-switcher-and-identified-focus-return',
@@ -46,10 +46,12 @@ SPEC_V4=dict(SPEC_V3,version='p3-desktop-observation-v4',base=legacy.BASE_SPEC,t
           contention=dict(SPEC_V3['contention'],maximum_idle_ns=contention.MAX_IDLE_NS))
 SPEC_V5 = dict(SPEC_V4, version='p3-desktop-observation-v5', pixel_audit=DETECTOR,
                workspaces='vela-disposable-pair-before-login-plasma-owned-id-v2')
-SPEC = dict(SPEC_V5, version=VERSION, load_scene='launcher-focus-and-drag-on-one-scene-v1',
-            panel_gaps='separate-pause-and-repeat-count')
-SPECS = {spec['version']: spec for spec in (legacy.SPEC, SPEC_V2, SPEC_V3, SPEC_V4, SPEC_V5, SPEC)}
-WORKSPACE_VERSIONS = (SPEC_V5['version'], VERSION)
+SPEC_V6 = dict(SPEC_V5, version='p3-desktop-observation-v6', load_scene='launcher-focus-and-drag-on-one-scene-v1',
+               panel_gaps='separate-pause-and-repeat-count')
+SPEC = dict(SPEC_V6, version=VERSION, scene_method='native-desktop-scene-v3')
+SPECS = {spec['version']: spec for spec in (legacy.SPEC, SPEC_V2, SPEC_V3, SPEC_V4, SPEC_V5, SPEC_V6, SPEC)}
+LOAD_SCENE_VERSIONS = (SPEC_V6['version'], VERSION)
+WORKSPACE_VERSIONS = (SPEC_V5['version'], *LOAD_SCENE_VERSIONS)
 INTERVAL_VERSIONS = (SPEC_V4['version'], *WORKSPACE_VERSIONS)
 EXTENDED_VERSIONS = (SPEC_V2['version'], SPEC_V3['version'], *INTERVAL_VERSIONS)
 
@@ -92,7 +94,7 @@ def integer(row,key):
     return value
 
 
-def sources_audit(stream,identity,uid):
+def sources_audit(stream,identity,uid,*,method=VERSION):
     if type(uid) is not int or uid<=0 or not stream or stream[0].get('event')!='scene-ready':
         raise BenchError('Missing native scene identity/readiness')
     states=[]
@@ -112,7 +114,7 @@ def sources_audit(stream,identity,uid):
             if row.get('accepted') is not True:
                 raise BenchError('Desktop system move/resize rejected')
             continue
-        if row.get('event')!='scene-state' or row.get('method')!=SPEC['scene_method'] or row.get('protocol')!='wayland' or row.get('uid')!=uid:
+        if row.get('event')!='scene-state' or row.get('method')!=SPECS[method]['scene_method'] or row.get('protocol')!='wayland' or row.get('uid')!=uid:
             raise BenchError('Desktop source backend/UID/method changed')
         if pid is None:
             pid=integer(row,'pid')
@@ -263,7 +265,7 @@ def metrics(action,directory,target,profile,streams,uid,*,check_pixels=True,pixe
     menu=kind=='menu-open' or (current and kind=='menu-close')
     result=visual_timing(rows,receipts,SPEC['menu_changed_tiles_minimum'] if menu else SPEC['changed_tiles_minimum'],
                          method=method,restore=kind=='restore')
-    state=sources_audit(streams['scene'],SCENE,uid)
+    state=sources_audit(streams['scene'],SCENE,uid,method=method)
     if any(s['monotonic_ns']>rows[-1]['end_monotonic_ns']+5_000_000_000 for s in state):
         raise BenchError('Desktop source clock outside captured work')
     final_state=state_at(state,rows[-1]['end_monotonic_ns'])
@@ -282,7 +284,7 @@ def metrics(action,directory,target,profile,streams,uid,*,check_pixels=True,pixe
                        and r['end_monotonic_ns']<=receipts[1]['before_monotonic_ns']
                        and changed(rows[1]['tiles'],r['tiles'])>=SPEC['changed_tiles_minimum'] for r in rows[2:]):
                 raise BenchError('Alt+Tab switcher did not visibly respond while Alt was held')
-            peer=sources_audit(streams['peer'],PEER,uid)
+            peer=sources_audit(streams['peer'],PEER,uid,method=method)
             if current:
                 marker(rows[1],PEER)
                 if state[0]['pid']==peer[0]['pid']:
@@ -400,7 +402,7 @@ def metrics(action,directory,target,profile,streams,uid,*,check_pixels=True,pixe
     else:
         raise BenchError('Unknown extended desktop action')
     panel_motion = current and action['id'] in ('panel-open','panel-close')
-    if panel_motion or (method == VERSION and kind in ('launcher-open', 'launcher-close')):
+    if panel_motion or (method in LOAD_SCENE_VERSIONS and kind in ('launcher-open', 'launcher-close')):
         opening = kind == 'launcher-open'
         baseline = rows[1]['end_monotonic_ns']
         if (state_at(state, baseline)['active'] != opening or final_state['active'] == opening
@@ -446,7 +448,7 @@ class Controller:
         self.lines[role]=Lines(process)
         ready=self.lines[role].next(time.monotonic()+10)
         if ready!={'event':'scene-ready','protocol':'wayland','width':640,'height':360}:
-            raise BenchError('Native v2 scene readiness failed')
+            raise BenchError('Native desktop scene readiness failed')
         time.sleep(.6)
         self.collect()
     def stop(self,role):
@@ -882,7 +884,7 @@ def audit_observation(directory,target,profile,phase):
         groups = [saved['actions'][i:i+3] for i in range(0, len(saved['actions']), 3)]
     for group in groups:
         opened, closed = group[:2]
-        if phase=='slow-apps' and method == VERSION:
+        if phase=='slow-apps' and method in LOAD_SCENE_VERSIONS:
             check_load_scene(*group)
         elif method in INTERVAL_VERSIONS:
             minimum=SPEC['menu_changed_tiles_minimum'] if opened['kind']=='menu-open' else SPEC['changed_tiles_minimum']

@@ -634,12 +634,14 @@ command with environment variables does not select this mode: the supervised
 launcher deliberately sanitizes its environment. `--vela-sync-test` is also
 available for `session-test`, `qualify`, `plan`, `run` and `observe`.
 
-P3 has its own fixed observation workload, [`p3-desktop-observation-v6`](desktop-observation.md), and
+P3 has its own fixed observation workload, [`p3-desktop-observation-v7`](desktop-observation.md), and
 keeps its results separate from P2 client timings. It reuses the same
 supervised campaign, account isolation, calibration, condition verification,
 checkpoint/resume, restoration and offline export. It does not change the
 desktops' effects, shortcuts or animation settings.
 
+V7 follows native Qt events and waits for the first client flush. V6 added
+launcher focus checks and scene continuity during observed loads.
 V5 validates scene corners with a per-channel tolerance and restricts
 workspace cleanup to identified additions. Vela uses a pair in its disposable
 profile with read-only workspace discovery. Plasma reports a creation ID.
@@ -648,6 +650,13 @@ observed CPU/GPU contention metrics. The v2 reader retains its historical
 metadata. Original PNGs are decoded for legacy and
 current P3 audits. The identified scene marker also fits a 512-pixel snapped
 window on a 1024-pixel output, without dropping identity bits.
+
+Before taking over the session, the controller checks the installed scene
+for `native-desktop-scene-v3` and the input helper for all 23 desktop
+commands. Observed slow-apps also requires `pending-after-client-flush-v1`
+from the GPU producer. Refresh the installed tools together. The Benchmark
+lifecycle workflow verifies command receipts and the resulting kernel
+events through uinput and evdev on a disposable runner.
 
 Build/install the scene alongside the existing instruments. Inspect the plan
 from the ordinary desktop without changing the host:

@@ -104,7 +104,12 @@ class WorkspaceTransitions(unittest.TestCase):
     def test_return_already_visible_before_shortcut_only_passes_historical_method(self):
         self.frame(self.back, 0, 'scene')
         self.frame(self.back, 1, 'scene')
+        scene = self.back['source_streams']['scene']
+        for state in scene[1:]:
+            state['method'] = 'native-desktop-scene-v2'
         old = self.measure(self.back, desktop.SPEC_V4['version'])
+        for state in scene[1:]:
+            state['method'] = desktop.SPEC['scene_method']
         self.assertIsNone(old['first_observed_response_upper_ms'])
         with self.assertRaisesRegex(BenchError, 'visible on the second desktop'):
             self.measure(self.back)
@@ -150,14 +155,27 @@ class WorkspaceTransitions(unittest.TestCase):
 
 
 class HistoricalDesktopMethods(unittest.TestCase):
+    def test_archive_binds_native_scene_method_to_observation_version(self):
+        ready = dict(event='scene-ready', protocol='wayland', width=640, height=360)
+        for version in desktop.EXTENDED_VERSIONS:
+            expected = 'native-desktop-scene-v3' if version == desktop.VERSION else 'native-desktop-scene-v2'
+            for method in ('native-desktop-scene-v2', 'native-desktop-scene-v3'):
+                state = dict(source(1, 1), method=method)
+                with self.subTest(version=version, method=method):
+                    if method == expected:
+                        self.assertEqual(desktop.sources_audit([ready, state], desktop.SCENE, UID, method=version), [state])
+                    else:
+                        with self.assertRaisesRegex(BenchError, 'method changed'):
+                            desktop.sources_audit([ready, state], desktop.SCENE, UID, method=version)
+
     def test_detector_and_observation_intervals_are_independent(self):
-        for spec in (desktop.SPEC_V2, desktop.SPEC_V3, desktop.SPEC_V4, desktop.SPEC_V5, desktop.SPEC):
+        for spec in (desktop.SPEC_V2, desktop.SPEC_V3, desktop.SPEC_V4, desktop.SPEC_V5, desktop.SPEC_V6, desktop.SPEC):
             version = spec['version']
-            expected = desktop.DETECTOR if spec in (desktop.SPEC_V5, desktop.SPEC) else desktop.LEGACY_DETECTOR
+            expected = desktop.DETECTOR if spec in (desktop.SPEC_V5, desktop.SPEC_V6, desktop.SPEC) else desktop.LEGACY_DETECTOR
             self.assertEqual(spec['pixel_audit'], expected)
             self.assertEqual(version in desktop.INTERVAL_VERSIONS,
-                             spec in (desktop.SPEC_V4, desktop.SPEC_V5, desktop.SPEC))
-            self.assertEqual(version in desktop.WORKSPACE_VERSIONS, spec in (desktop.SPEC_V5, desktop.SPEC))
+                             spec in (desktop.SPEC_V4, desktop.SPEC_V5, desktop.SPEC_V6, desktop.SPEC))
+            self.assertEqual(version in desktop.WORKSPACE_VERSIONS, spec in (desktop.SPEC_V5, desktop.SPEC_V6, desktop.SPEC))
             with patch.object(desktop, 'evidence') as read:
                 reader = desktop.capture_reader(spec['pixel_audit'])
                 reader('image.png', b'image', 'same-digest')
@@ -172,7 +190,8 @@ class HistoricalDesktopMethods(unittest.TestCase):
 
     def test_old_suites_are_readable_but_mixed_methods_are_rejected(self):
         for left, right in ((desktop.SPEC_V4, desktop.SPEC_V4), (desktop.SPEC_V5, desktop.SPEC_V5),
-                            (desktop.SPEC_V4, desktop.SPEC_V5), (desktop.SPEC_V5, desktop.SPEC)):
+                            (desktop.SPEC_V6, desktop.SPEC_V6), (desktop.SPEC_V4, desktop.SPEC_V5),
+                            (desktop.SPEC_V5, desktop.SPEC_V6), (desktop.SPEC_V6, desktop.SPEC)):
             plan, _ = fixture(phases=['motion'])
             schedule = plan['execution']
             for matrix in (schedule['blocks'], plan['blocks']):

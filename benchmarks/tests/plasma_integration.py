@@ -181,14 +181,24 @@ def child(adapter, base):
     if scene.is_file():
         applied = native("--apply", json.dumps(controlled), env=display_env)
         assert applied.returncode == 0, applied.stderr
-        process = subprocess.Popen([str(scene), "--scene"], env=display_env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        process = subprocess.Popen([str(scene), "--scene"], env=display_env, stdout=subprocess.PIPE,
+                                   stderr=subprocess.PIPE, bufsize=0)
         try:
-            time.sleep(.3)
-            captured = native("--capture", controlled[0]["name"], "1", env=display_env)
-            assert captured.returncode == 0, captured.stderr
-            record = json.loads(captured.stdout)
-            assert len(record["tiles"]) == 576, record.keys()
-            assert any(marker["frame"] == 0x715000 for marker in record["markers"]), record["markers"]
+            deadline = time.monotonic() + 5
+            assert Lines(process).next(deadline)["event"] == "scene-ready"
+            previous = None
+            while (remaining := deadline - time.monotonic()) > 0:
+                captured = native("--capture", controlled[0]["name"], "1", env=display_env, timeout=remaining)
+                assert captured.returncode == 0, captured.stderr
+                record = json.loads(captured.stdout)
+                assert len(record["tiles"]) == 576, record.keys()
+                visible = next((m for m in record["markers"] if m["frame"] == 0x715000), None)
+                if visible is not None and visible == previous:
+                    break
+                previous = visible
+                time.sleep(min(.05, max(0.0, deadline - time.monotonic())))
+            else:
+                raise AssertionError("scene marker did not render and settle in KWin capture")
             checks["native_scene_identified_through_declared_kwin_capture"] = True
         finally:
             process.terminate()

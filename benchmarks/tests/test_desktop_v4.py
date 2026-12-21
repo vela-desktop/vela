@@ -147,6 +147,10 @@ class PanelMotion(unittest.TestCase):
             action['source_streams']['scene'] = action['source_streams']['scene'][:2]
             with self.assertRaisesRegex(BenchError, 'exchange native focus'):
                 self.metrics(action)
+            scene = action['source_streams']['scene']
+            scene[1] = dict(scene[1], method='native-desktop-scene-v2')
+            with self.assertRaisesRegex(BenchError, 'exchange native focus'):
+                self.metrics(action, desktop.SPEC_V6['version'])
             for spec in (desktop.SPEC_V4, desktop.SPEC_V5):
                 self.assertNotIn('panel_transition', self.metrics(action, spec['version']))
 
@@ -163,7 +167,7 @@ class PanelMotion(unittest.TestCase):
 
     def test_insufficient_panel_statistics_are_separate_in_new_summaries_only(self):
         self.opened['metrics'] = self.metrics(self.opened)
-        for spec in (desktop.SPEC_V4, desktop.SPEC_V5, desktop.SPEC):
+        for spec in (desktop.SPEC_V4, desktop.SPEC_V5, desktop.SPEC_V6, desktop.SPEC):
             gaps = []
             data = {'actions':[self.opened], 'spec':spec}
             block = dict(status='complete', track='desktop', phase='motion', target='vela',
@@ -171,7 +175,7 @@ class PanelMotion(unittest.TestCase):
             series.statistics_by_block([block], gaps=gaps)
             missing = [g['metric'] for g in gaps]
             self.assertEqual(missing.count('longest_observed_unchanged_interval_upper_ms'), 1)
-            self.assertEqual(missing.count('unchanged_adjacent_observations'), int(spec == desktop.SPEC))
+            self.assertEqual(missing.count('unchanged_adjacent_observations'), int(spec in (desktop.SPEC_V6, desktop.SPEC)))
 
     def test_direct_or_single_sample_transitions_have_no_pause_estimate(self):
         desktop.check_motion_panel(self.opened, self.closed)

@@ -1,9 +1,23 @@
 # Reading the P3 desktop observations
 
 The desktop track of the [benchmark suite](README.md#p3-native-desktop-observation)
-uses `p3-desktop-observation-v6`. Its evidence describes visible changes on
+uses `p3-desktop-observation-v7`. Its evidence describes visible changes on
 the captured output. Keep these results separate from the neutral client's
 presentation feedback. Neither method measures optical input latency.
+
+## Native scene readiness
+
+In P3 v7 the Qt client reports readiness after its first backing-store
+flush. The flush does not prove that the window is visible. The Vela and
+Plasma integration tests wait for the same marker in two consecutive
+captures. The controller checks the captured pixels independently of the
+client's event stream.
+
+The client emits `native-desktop-scene-v3` on changes in focus, size, window
+state or device pixel ratio. It combines changes in the same event-loop
+turn into one snapshot. Earlier clients sampled every 50 ms. Replay uses
+the method recorded in the plan and rejects mixed methods, even in a
+partially completed campaign.
 
 ## What an action verifies
 
@@ -82,7 +96,10 @@ The native Vela motion block writes two entries to `.config/vela/desktop.conf`
 before starting the disposable profile. The second is named
 `Vela benchmark fixture`. The adapter only queries the workspace list,
 including on older versions of Vela that expose positions instead of stable
-IDs. The field `stable_ids` distinguishes the two. The switch uses the
+IDs. In Vela 0.3 the `workspaces` reply includes positive, session-local
+`ids` in the same order as `names`. They follow a workspace through renames
+and moves. A new workspace gets a fresh ID even at a reused index. The
+adapter records the distinction in `stable_ids`. The switch uses the
 normal keyboard shortcuts. The profile, including this pair, disappears
 with the block. The test never issues a workspace creation, rename or
 deletion command to Vela.
@@ -97,7 +114,7 @@ position alone cannot authorize removal. A cleanup error invalidates the
 observation even if all captures succeeded. CTest's
 `benchmark-desktop-workspace` covers both adapters on private test services.
 
-For each shortcut, v5 and v6 check the first two captures before input and the
+For each shortcut, v5 through v7 check the first two captures before input and the
 last two after it. The scene marker must be present on workspace one and
 absent on workspace two. The native scene history must begin by the first
 capture and continue across both actions. The marker must return to its
@@ -128,7 +145,7 @@ consecutive samples showing identical window geometry or a repeated panel
 state under the tolerance above. A zero means there were no such adjacent
 samples. It cannot prove uninterrupted motion. Neither this field nor the
 capture gap counts missed refreshes. When panel sampling is insufficient,
-v6 records separate `metric_gaps` entries for the pause and the repeat count.
+v6 and v7 record separate `metric_gaps` entries for the pause and the repeat count.
 Reports and comparisons expand the shared entry in older v4 and v5 archives.
 
 ## Reading the load pairs
@@ -141,7 +158,7 @@ continued progress across the observation window. The GPU case requires
 timestamp-based calibration. Device and account identities are checked
 across the load records. Contention does not establish global saturation.
 
-For each B3 control and load, v6 checks the visual change on opening and
+For each B3 control and load, v6 and v7 check the visual change on opening and
 the return to baseline on closing. It requires the scene to lose native
 focus after the launcher shortcut and regain it after Escape. The same
 scene stream must continue into the drag with the same window marker at
@@ -157,10 +174,10 @@ establish a slowdown. If either measurement is unavailable, the difference
 is null. Compare independent blocks. The five launcher interactions in one
 session share that session and do not provide five independent repetitions.
 
-Historical v1–v5 archives retain their original timing, load calculations
-and pixel detectors. V4 introduced the interval differences also used in v5 and v6.
+Historical v1–v6 archives retain their original timing, load calculations
+and pixel detectors. V4 introduced the interval differences also used in v5 through v7.
 Older v3 differences of upper bounds carry less information. An offline
-audit can reopen a complete v4 or v5 matrix. Resume and release comparisons
+audit can reopen a complete v4, v5 or v6 matrix. Resume and release comparisons
 require matching instruments and methods in every block.
 
 ## Reopening a private observation
