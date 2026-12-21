@@ -16,8 +16,8 @@
 #include <QUrl>
 
 #include <algorithm>
-#include <optional>
 
+#include "breezeicons.h"
 #include "kdeconfig.h"
 
 namespace vela::icons {
@@ -42,27 +42,6 @@ inline QString platformTheme()
     }
     return platform;
 }
-
-// Breeze in the current mode: the theme Vela's icon names come from.
-inline QString& breezeVariant()
-{
-    static QString theme = QStringLiteral("breeze-dark");
-    return theme;
-}
-
-// While it lives, QIcon also looks in Breeze for what the theme lacks. Not
-// for the whole process: QIcon::hasThemeIcon() would then find Breeze's names
-// in every theme, and firstThemeIcon() or Files' icons by type would leave
-// the chosen theme for a more specific Breeze drawing.
-class BreezeFallback {
-public:
-    BreezeFallback() { QIcon::setFallbackThemeName(breezeVariant()); }
-    ~BreezeFallback() { QIcon::setFallbackThemeName(m_previous); }
-    Q_DISABLE_COPY_MOVE(BreezeFallback)
-
-private:
-    const QString m_previous = QIcon::fallbackThemeName();
-};
 
 } // namespace vela::icons
 
@@ -124,13 +103,9 @@ inline void applyIconTheme(bool light)
     // Qt's generic platform theme can advertise only :/icons (for example
     // on a standalone Wayland desktop without the KDE platform plugin).
     // Preserve platform/custom paths and also discover installed XDG themes.
-    // Also ~/.icons, the legacy place Settings offers themes from.
     QStringList paths = QIcon::themeSearchPaths();
-    QStringList wanted { QDir::homePath() + QStringLiteral("/.icons") };
-    for (const QString& data : QStandardPaths::standardLocations(QStandardPaths::GenericDataLocation)) {
-        wanted.append(data + QStringLiteral("/icons"));
-    }
-    for (const QString& icons : std::as_const(wanted)) {
+    const QStringList wanted = vela::icons::themeDirectories();
+    for (const QString& icons : wanted) {
         if (!paths.contains(icons)) {
             paths.append(icons);
         }
@@ -154,7 +129,6 @@ inline void applyIconTheme(bool light)
         QGuiApplication::setPalette(palette);
     }
 
-    vela::icons::breezeVariant() = light ? QStringLiteral("breeze") : QStringLiteral("breeze-dark");
     // The platform's theme, remembered before QIcon gets Vela's: "System
     // default" falls back to it later, even when a choice was saved.
     vela::icons::platformTheme();
@@ -207,9 +181,9 @@ inline QString firstThemeIcon(const QString& names)
 //   Image { source: "image://icon/" + encodeURIComponent("org.kde.dolphin")
 //           sourceSize: Qt.size(width, height) }
 // Accepts theme icon names, lists of them ("a|b|c", firstThemeIcon()) and
-// absolute paths. What the theme lacks comes from Breeze, else it's the
-// theme's generic application-x-executable. The sourceSize is the logical
-// size it's shown at: Qt multiplies it by the output scale and here it's
+// absolute paths. What the theme lacks comes from Breeze (breezeicons.h), else
+// it's the theme's generic application-x-executable. The sourceSize is the
+// logical size it's shown at: Qt multiplies it by the output scale and here it's
 // drawn at exactly those pixels.
 //
 // Two modes: "icon" uses the theme's drawing for that size (command icons,
@@ -258,14 +232,19 @@ public:
             }
         }
 
-        const bool path = name.startsWith(u'/');
-        auto themed = [&name] { return QIcon::fromTheme(name.contains(u'|') ? firstThemeIcon(name) : name); };
-        QIcon icon = path ? QIcon(name) : themed();
-        // Until the icon is drawn: QIcon looks it up again when it draws.
-        std::optional<vela::icons::BreezeFallback> breeze;
-        if (icon.isNull() && !path && !name.isEmpty()) {
-            breeze.emplace();
-            icon = themed();
+        const QStringList names = name.startsWith(u'/') ? QStringList() : name.split(u'|', Qt::SkipEmptyParts);
+        if (names.size() > 1) {
+            name = firstThemeIcon(name);
+        }
+        QIcon icon = name.startsWith(u'/') ? QIcon(name) : QIcon::fromTheme(name);
+        if (icon.isNull() && !names.isEmpty()) {
+            // The mode from the address, not from a variable of the GUI's
+            // thread. A tinted icon has one color in both variants.
+            const QString breeze = vela::icons::breezeIcon(
+                names, std::max(extent, m_designSize), key.startsWith(QLatin1String("l/")), m_designSize > 0);
+            if (!breeze.isEmpty()) {
+                icon = QIcon(breeze);
+            }
         }
         if (icon.isNull()) {
             icon = QIcon::fromTheme(QStringLiteral("application-x-executable"));

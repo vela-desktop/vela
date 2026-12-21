@@ -157,8 +157,9 @@ After a successful write, Settings sends:
 
 Vela's own apps (the shell, Settings, Files) watch `kdeglobals` (its
 cascade). When the icon theme changes, `Style.iconRevision` goes up. Every
-icon address carries it (`image://icon/v<n>/l/<name>`, `Theme.fileIcons`,
-`Theme.versionedIcon()`), so QML asks for each icon again.
+icon address carries it and the mode (`image://icon/v<n>/l/<name>`,
+`Theme.fileIcons`, `Theme.versionedIcon()`), so QML asks for each icon again
+with a new theme or mode.
 
 The system font's family is their application font too (`Appearance`), from
 `kdeglobals`, with or without KDE's platform plugin; Vela's sizes stay its
@@ -201,10 +202,13 @@ it is the only one installed or already owns Secret Service. The title bars
 never followed the platform (`compositor/src/icons.c`).
 
 A chosen theme may lack icons too. `IconProvider` then draws Breeze's, in the
-mode's variant, before the generic icon, so all packages require Breeze. It is
-not `QIcon`'s fallback theme for the whole process: `QIcon::hasThemeIcon()`
-would find Breeze's names in every theme, and a list of names or Files' icons
-by type would leave the chosen theme where it has a more generic drawing.
+variant for the address's mode, before the generic icon, so all packages
+require Breeze. `common/src/breezeicons.h` finds the file itself instead of
+setting `QIcon`'s fallback theme, which belongs to the whole process:
+`QIcon::hasThemeIcon()` would find Breeze's names in every theme, and a list of
+names or Files' icons by type would leave the chosen theme where it has a more
+generic drawing. Setting it only during the lookup isn't enough, because
+asynchronous images ask for their icons from another thread.
 
 Earlier versions of Vela wrote the dark variant into `kdeglobals` on every mode
 switch. That value is left as it is: it may be a choice made in KDE, and Vela
