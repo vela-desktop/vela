@@ -10,6 +10,10 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- Signing out with Settings or Files open no longer crashes Qt when it
+  tries to reconnect. Both apps can still reconnect after a compositor
+  crash (#397).
+
 - Windows keep their normal size and position when you switch snapped sides
   quickly or cancel a keyboard resize, including X11 windows and apps
   that draw their own shadows. At fractional scales, floating

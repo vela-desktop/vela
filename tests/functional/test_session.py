@@ -948,15 +948,61 @@ class Supervisor(unittest.TestCase):
                     self.assertNotIn("the compositor crashed", log)
                     self.assertNotIn("restarting it", log)
 
+    def test_logout_refuses_reconnect_before_disconnect_even_if_cleanup_crashes(self):
+        options, setenv, _ = self._libc_failures()
+        trigger = os.path.join(os.path.dirname(setenv), "before-disconnect")
+        with Session(supervise=True, expected_exit=1, **options) as vela:
+            vela.open_window()
+            pid = child_compositor(vela.process.pid)
+            self.assertIsNotNone(pid)
+            path = os.path.join(vela.env["XDG_RUNTIME_DIR"], vela.display)
+            with open(trigger, "w"):
+                pass
+            vela.command("logout")
+
+            def stopped(_):
+                with open(f"/proc/{pid}/stat") as stat:
+                    return stat.read().rsplit(")", 1)[1].split()[0] == "T"
+
+            vela.wait_for(stopped, read_state=False, what="about to disconnect clients")
+            try:
+                self.assertIsNone(vela.clients[0].poll())
+                with socket.socket(socket.AF_UNIX) as client:
+                    client.settimeout(2 * TIME_SCALE)
+                    with self.assertRaises(ConnectionRefusedError):
+                        client.connect(path)
+            finally:
+                os.unlink(trigger)
+                os.kill(pid, signal.SIGKILL)
+            self.assertEqual(vela.process.wait(timeout=10 * TIME_SCALE), 1)
+            self.assertNotIn("restarting it", vela.log_text())
+
     def test_restart_after_crash(self):
-        with Session(supervise=True) as vela:
+        with Session(supervise=True) as vela, socket.socket(socket.AF_UNIX) as reconnect:
+            vela.open_window()
             first = child_compositor(vela.process.pid)
             self.assertIsNotNone(first)
-            os.kill(first, signal.SIGSEGV)
+            # Reconnect while there is no compositor. The replacement must
+            # actually serve this queued connection on the original listener.
+            vela.process.send_signal(signal.SIGSTOP)
+            try:
+                vela.wait_for(lambda _: os.waitid(os.P_PID, vela.process.pid, os.WSTOPPED | os.WNOHANG),
+                              read_state=False, what="supervisor stopped")
+                os.kill(first, signal.SIGSEGV)
+                vela.clients[0].wait(timeout=10 * TIME_SCALE)
+                reconnect.settimeout(2 * TIME_SCALE)
+                reconnect.connect(os.path.join(vela.env["XDG_RUNTIME_DIR"], vela.display))
+            finally:
+                vela.process.send_signal(signal.SIGCONT)
             vela.wait_for_log("restarted after a crash")
             vela.wait_for(lambda s: child_compositor(vela.process.pid) not in (None, first),
                           read_state=False, what="a new compositor")
             vela.wait_for(lambda s: s["outputs"], what="the new compositor responds", reconnect=True)
+            reconnect.setblocking(True)
+            fd = reconnect.fileno()
+            outputs = subprocess.check_output([tool("vela-randr")], pass_fds=(fd,), timeout=5 * TIME_SCALE,
+                                              env=dict(vela.client_env, WAYLAND_SOCKET=str(fd)))
+            self.assertIn(b"HEADLESS-1", outputs)
 
     def test_unwritable_lock_marker_ends_session_without_restart(self):
         # Replacing a non-empty directory with the marker must fail.
