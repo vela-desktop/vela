@@ -455,19 +455,12 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - *sources
-      - name: Install RPM packaging dependencies
+      # Only the tools outside the spec. "dnf builddep" in the build step then
+      # installs every BuildRequires, as vela-update does on a user's system,
+      # so a missing BuildRequires fails here too (#426).
+      - name: Install RPM packaging tools
         if: steps.sources.outputs.heavy == 'true'
-        run: >-
-          dnf install -y
-          git rpm-build dnf5-plugins ccache cmake ninja-build gcc gcc-c++ pkgconf-pkg-config
-          glslc vulkan-headers vulkan-loader-devel
-          wayland-devel wayland-protocols-devel wlroots-devel
-          libxkbcommon-devel pixman-devel libinput-devel libdrm-devel
-          mesa-libgbm-devel freetype-devel harfbuzz-devel fontconfig-devel
-          librsvg2-devel cairo-devel zlib-devel pam-devel polkit-devel
-          qt6-qtbase-devel qt6-qtbase-private-devel qt6-qtdeclarative-devel
-          qt6-qtsvg-devel qt6-qtwayland-devel qt6-qttools-devel
-          layer-shell-qt-devel python3 pipewire-devel wireplumber-devel systemd-devel
+        run: dnf install -y git rpm-build dnf5-plugins ccache
 
       - name: Restore Fedora RPM compiler cache
         if: steps.sources.outputs.heavy == 'true'

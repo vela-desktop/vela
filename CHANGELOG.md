@@ -10,6 +10,10 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- On Fedora, `vela-update` now installs every package that a local build
+  needs, so the build no longer stops while CMake generates its files
+  (#426).
+
 - Signing out with Settings or Files open no longer crashes Qt when it
   tries to reconnect. Both apps can still reconnect after a compositor
   crash (#397).

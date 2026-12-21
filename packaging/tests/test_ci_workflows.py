@@ -42,7 +42,8 @@ class CIUpdaterTestOwnership(unittest.TestCase):
                         self.assertGreater(steps.index("*dependencies"), source)
                         continue
                     dependencies = next(i for i, step in enumerate(steps)
-                                        if "$DEPENDENCIES" in step or "cmake ninja" in step)
+                                        if "$DEPENDENCIES" in step or "cmake ninja" in step
+                                        or "rpm-build" in step)
                     self.assertGreater(dependencies, source)
                     self.assertIn("if: steps.sources.outputs.heavy == 'true'", steps[dependencies])
 
@@ -158,6 +159,23 @@ class CIUpdaterTestOwnership(unittest.TestCase):
                 check(expected)
                 check("true", "push")
             self.assertEqual(index.read_bytes(), b"sentinel")
+
+    def test_fedora_rpm_job_takes_build_dependencies_from_the_spec(self):
+        """A BuildRequires missing from the spec must fail CI as it fails vela-update (#426)."""
+        build = (ROOT / ".github/workflows/build.yml").read_text()
+        steps = build.split("\n    steps: &rpm-build\n", 1)[1].split("\n  fedora-package-45:\n", 1)[0]
+        builddep = steps.index('dnf builddep -y --define "vela_version $VELA_RPM_VERSION"')
+        self.assertLess(builddep, steps.index("rpmbuild -bb"))
+        # Every package installed before builddep, folded YAML blocks included.
+        preinstalled = set()
+        for command in steps[:builddep].split("dnf install -y")[1:]:
+            preinstalled |= set(command.split("\n      - ", 1)[0].split())
+        self.assertIn("rpm-build", preinstalled)
+        spec = (ROOT / "packaging/fedora/vela.spec").read_text()
+        build_requires = {line.split(":", 1)[1].split()[0]
+                          for line in spec.splitlines() if line.startswith("BuildRequires:")}
+        self.assertEqual(sorted(preinstalled & build_requires), [],
+                         "the RPM job preinstalls BuildRequires and hides gaps in the spec")
 
     def test_fedora_beta_tag_pipeline_is_version_independent(self):
         # 0.1.2 is built from release/0.1 and 0.2.0 from main. Neither

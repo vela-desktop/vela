@@ -229,6 +229,21 @@ class CrossDistroPackagingParity(unittest.TestCase):
             self.assertNotIn(package, fields["DEPENDS"])
             self.assertNotIn(package, fields["RECOMMENDS"])
 
+    def test_fedora_spec_build_requires_cover_the_ci_source_build(self):
+        # vela-update installs only the spec's BuildRequires. Fedora's CI
+        # build passing with a package outside them hid #426.
+        workflow = read(".github/workflows/fedora.yml")
+        match = re.search(r"\n          dnf install -y\n(.*?)\n\n      - ", workflow, re.S)
+        self.assertIsNotNone(match, "fedora.yml dependency installation")
+        ci_build = set(match.group(1).split())
+        # Version control, compiler cache and the CPU tests' runtime tools.
+        ci_only = {"git", "ccache", "gtest-devel", "dbus-daemon", "shared-mime-info",
+                   "pipewire", "pipewire-utils", "wireplumber"}
+        self.assertTrue(ci_only <= ci_build, "CI-only package no longer installed")
+        build_requires = {entry.split()[0] for entry in fedora_spec_field("BuildRequires")}
+        self.assertEqual(sorted(ci_build - ci_only - build_requires), [])
+        self.assertIn("qt6-qtbase-private-devel", build_requires)
+
     def test_qt_multimedia_preview_parity(self):
         for path in ("packaging/arch/PKGBUILD", "packaging/arch/PKGBUILD.beta"):
             self.assertIn("qt6-multimedia", arch_array(path, "makedepends"), path)
