@@ -108,8 +108,7 @@ weak dependencies are disabled, while linking `libarchive` directly was
 deferred to keep archive work isolated in the existing subprocess path.
 Verification: the Fedora 44 and 45 `fedora-package-smoke` CI jobs install the
 built RPM in fresh Fedora containers via DNF. The 0.2 `explorer` CTest suite
-has no archive cases, so manual Compress and Extract All checks on a clean
-Fedora 45 installation remain to be confirmed on-system before release.
+has no archive cases.
 
 Fedora RPMs are built and installation-tested in separate Fedora 44 and 45
 containers before release. Vela verifies downloaded packages' Sigstore provenance

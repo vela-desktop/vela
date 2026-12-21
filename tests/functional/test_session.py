@@ -948,6 +948,14 @@ class Supervisor(unittest.TestCase):
                     self.assertNotIn("the compositor crashed", log)
                     self.assertNotIn("restarting it", log)
 
+    def test_supervisor_hangup_stops_the_compositor_in_order(self):
+        # The supervisor exits 0 even if the hangup kills the compositor, so
+        # look for the end of the compositor's own cleanup.
+        with Session(supervise=True) as vela:
+            os.kill(vela.process.pid, signal.SIGHUP)
+            self.assertEqual(vela.process.wait(timeout=15), 0)
+            self.assertIn("Shutdown: Vulkan resource cleanup complete", vela.log_text())
+
     def test_logout_refuses_reconnect_before_disconnect_even_if_cleanup_crashes(self):
         options, setenv, _ = self._libc_failures()
         trigger = os.path.join(os.path.dirname(setenv), "before-disconnect")

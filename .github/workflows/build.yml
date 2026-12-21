@@ -277,7 +277,6 @@ jobs:
       # The packaging-tests job has no makepkg: here the real makepkg and
       # CMake must build with the job count vela-update exports (#401).
       - name: Updater job count reaches a real makepkg build
-        if: steps.sources.outputs.heavy == 'true'
         run: |
           su -s /bin/bash builder -c \
             "cd '$GITHUB_WORKSPACE/packaging/tests' && \
