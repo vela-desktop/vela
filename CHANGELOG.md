@@ -34,6 +34,25 @@ under "Unreleased" in the pull request that makes a user-visible change.
   the panel a configure that it then forgot, and closed the shell for
   acknowledging it. Thanks to @cyberdarius for the report.
 
+- The lock screen keeps the typed password in one fixed buffer, wipes it
+  after use and never writes it to a core dump. It gives the password only to
+  a hidden password prompt, and reuses its images instead of allocating a
+  full-screen one for every key.
+
+- Bluetooth and the updater recognize sandboxed apps by the same rules as the
+  compositor: they no longer refuse classic Snap apps, and a strict Snap app
+  can no longer hide its sandbox by covering the files that reveal it.
+
+- In Files, the column borders in the Details view can be dragged to any
+  width again.
+
+- On Fedora, the package now installs `bsdtar`, which Files needs for
+  Compress and Extract All.
+
+- `vela-update` chooses how many files to compile at once from the CPUs and
+  the free memory on Arch, Fedora and Ubuntu, and `--jobs` now works where
+  `makepkg.conf` sets its own value (#401).
+
 ## 0.2.0 — 1 December 2026
 
 - Brazilian Portuguese: the shell, Files, Settings, the lock screen and the
