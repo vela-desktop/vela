@@ -10,6 +10,9 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- Add optional smart floating window placement, configurable window gaps and
+  placement shortcuts in System → Window Management.
+
 - Signing out with Settings or Files open no longer crashes Qt when it
   tries to reconnect. Both apps can still reconnect after a compositor
   crash (#397).

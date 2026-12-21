@@ -96,6 +96,11 @@ static const struct vela_binding table[] = {
     CODE(NORMAL, ALT, KEY_LEFT, NESTED, VELA_ACTION_SNAP_LEFT, NULL),
     CODE(NORMAL, ALT, KEY_RIGHT, NESTED, VELA_ACTION_SNAP_RIGHT, NULL),
     SYM(NORMAL, ALT, XKB_KEY_m, NESTED, VELA_ACTION_MAXIMIZE, NULL),
+    // Place the active floating window again, or center it on its output.
+    SYM(NORMAL, SUPER, XKB_KEY_s, VELA_WHEN_PLACEMENT, VELA_ACTION_PLACE_SMART, NULL),
+    SYM(NORMAL, SUPER, XKB_KEY_c, VELA_WHEN_PLACEMENT, VELA_ACTION_PLACE_CENTER, NULL),
+    SYM(NORMAL, ALT | SHIFT, XKB_KEY_s, NESTED | VELA_WHEN_PLACEMENT, VELA_ACTION_PLACE_SMART, NULL),
+    SYM(NORMAL, ALT | SHIFT, XKB_KEY_c, NESTED | VELA_WHEN_PLACEMENT, VELA_ACTION_PLACE_CENTER, NULL),
     // Win+Z: the active window's snap layouts.
     SYM(NORMAL, SUPER, XKB_KEY_z, 0, VELA_ACTION_SNAP_LAYOUTS, NULL),
     SYM(NORMAL, ALT, XKB_KEY_z, NESTED, VELA_ACTION_SNAP_LAYOUTS, NULL),
@@ -141,6 +146,7 @@ const struct vela_binding *vela_bindings_table(size_t *count)
 static bool applies(const struct vela_binding *row, const struct vela_modes *modes)
 {
     return (!(row->when & VELA_WHEN_NESTED) || modes->nested)
+        && (!(row->when & VELA_WHEN_PLACEMENT) || modes->placement)
         && (!(row->when & VELA_WHEN_COLOR_FILTER_SHORTCUT) || modes->color_filter_shortcut)
         && (!(row->when & VELA_WHEN_MAGNIFIER) || modes->magnifier)
         && (!(row->when & VELA_WHEN_SWITCHER) || modes->switcher)

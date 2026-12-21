@@ -60,6 +60,13 @@ Vela Settings preserves unrelated lines when it updates a key and asks the compo
 | `magnifier-step` | `100` | Magnifier step in percent. |
 | `sticky-keys` | `no` | Sticky modifier keys. |
 | `super-number-keys` | `apps` | `apps` opens taskbar apps, `desktops` switches desktops, `off` releases the digit shortcuts. Settings > Personalization > Taskbar. |
+| `window-placement` | `simple` | `simple` keeps the usual centered placement; `smart` minimizes weighted overlap for floating windows. Settings > System > Window management. |
+| `window-gap` | `16` | Logical pixels between smart-placed windows and the edges of the usable area, 0–32. Also used by the manual placement actions. |
+| `window-place-on-workspace` | `yes` | Smart-place floating windows moved to another desktop, in Smart mode. |
+| `window-center-threshold` | `50` | Center an automatic arrival on an empty workspace when its fitted frame covers at least this percentage of the inset work area, 0–100. |
+| `window-gaps-tiled` | `no` | In Smart mode, inset snapped windows, with one gap between adjacent tiles. |
+| `window-gaps-maximized` | `no` | In Smart mode, inset maximized windows. Fullscreen is unaffected. |
+| `window-placement-shortcuts` | `no` | Enable Win+S (smart place) and Win+C (center) on floating windows, in either placement mode. |
 | `animation-effects` | `yes` | Windows and the shell's panels move as they open, close and change. `no`: nothing moves (no rise, slide, scale, flight to the taskbar or magnifier zoom) and what fades takes at most 120 ms ([visual coherence](visual-coherence.md#65-animation-effects-one-switch-d11)). Settings > Accessibility > Visual effects. |
 | `animation-duration` | `100` | How long animations take, in percent of Vela's durations: 50–300 (Settings' slider, in steps of 25). With `animation-effects=no` fades stay at 120 ms. |
 | `tearing` | `yes` | Allow fullscreen apps that explicitly request tearing. |
@@ -78,6 +85,37 @@ Vela Settings preserves unrelated lines when it updates a key and asks the compo
 | `touchpad-four-fingers` | `desktop` | Four-finger gesture mode. |
 
 The Settings app is the preferred way to edit these values because it applies validation and reloads the compositor at the correct time.
+
+### Window management
+
+With the defaults, Simple retains the previous window geometry and shortcuts.
+Smart places ordinary floating windows in the chosen output's usable area
+(excluding reserved areas such as the taskbar). It scores the visible
+regions of other windows on the destination workspace, weighing recently
+used windows more heavily. Completely covered regions do not count twice.
+Minimized windows and windows on other desktops are ignored; sticky
+windows count on every desktop. Transient and system windows keep their
+usual placement. It is not automatic tiling.
+
+Smart first fits an oversized frame inside the configured edge margin,
+requesting a smaller size where necessary (clients can impose their own
+size constraints). It then minimizes overlap and refines the position to
+respect gaps where possible. If there is no room, windows can overlap.
+For extremely crowded desktops the exact search has a work limit and
+falls back to centering the fitted frame.
+
+On an empty workspace the centering threshold applies to automatic
+placement only. Manual smart placement ignores that threshold, and the
+manual center action centers within the inset area. Both shortcuts are
+optional, work even in Simple mode, and yield to matching custom
+shortcuts (see [shortcuts](shortcuts.md)). They do not unsnap, unmaximize
+or exit fullscreen.
+
+Changes take effect on `reload-config` (Settings sends it automatically).
+Existing floating windows do not move on a settings change; snapped and
+maximized windows are refitted if their effective gap changes. Neither
+mode changes true fullscreen geometry or persists window state between
+sessions.
 
 ### Custom shortcuts
 

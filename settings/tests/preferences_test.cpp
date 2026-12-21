@@ -444,6 +444,42 @@ private slots:
         QCOMPARE(prefs.distributionLogo(), home().filePath(QStringLiteral("data/pixmaps/test-logo.png")));
     }
 
+    void windowManagementSettings()
+    {
+        QVERIFY(writeFile(QStringLiteral("config/vela/vela.conf"), "# window management test\n"));
+        Preferences prefs;
+        QCOMPARE(prefs.windowPlacement(), QStringLiteral("simple"));
+        QCOMPARE(prefs.windowGap(), 16);
+        QCOMPARE(prefs.windowCenterThreshold(), 50);
+        QVERIFY(prefs.windowPlaceOnWorkspace());
+        QVERIFY(!prefs.windowGapsTiled());
+        QVERIFY(!prefs.windowGapsMaximized());
+        QVERIFY(!prefs.windowPlacementShortcuts());
+        prefs.setWindowPlacement(QStringLiteral("smart"));
+        prefs.setWindowGap(24);
+        prefs.setWindowCenterThreshold(60);
+        prefs.setWindowPlaceOnWorkspace(false);
+        prefs.setWindowGapsTiled(true);
+        prefs.setWindowGapsMaximized(true);
+        prefs.setWindowPlacementShortcuts(true);
+        Preferences reloaded;
+        QCOMPARE(reloaded.windowPlacement(), QStringLiteral("smart"));
+        QCOMPARE(reloaded.windowGap(), 24);
+        QCOMPARE(reloaded.windowCenterThreshold(), 60);
+        QVERIFY(!reloaded.windowPlaceOnWorkspace());
+        QVERIFY(reloaded.windowGapsTiled());
+        QVERIFY(reloaded.windowGapsMaximized());
+        QVERIFY(reloaded.windowPlacementShortcuts());
+        QVERIFY(writeFile(QStringLiteral("config/vela/vela.conf"),
+            "window-placement=unknown\nwindow-gap=2147483648\nwindow-center-threshold= "
+            "60\nwindow-place-on-workspace=\n"));
+        Preferences invalid;
+        QCOMPARE(invalid.windowPlacement(), QStringLiteral("simple"));
+        QCOMPARE(invalid.windowGap(), 16);
+        QCOMPARE(invalid.windowCenterThreshold(), 50);
+        QVERIFY(invalid.windowPlaceOnWorkspace());
+    }
+
     void readsTheFile()
     {
         write("[appearance]\nappTheme=dark\n[desktop]\nshowIcons=false\n[start]\nshowPinned=false\nicon=distribution\n"

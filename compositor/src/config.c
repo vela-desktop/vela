@@ -7,6 +7,7 @@
 #include "legacy_names.h"
 #include "path_security.h"
 
+#include <ctype.h>
 #include <errno.h>
 #include <limits.h>
 #include <stdio.h>
@@ -298,6 +299,33 @@ bool vela_config_flag(const struct vela_config *config, const char *key, bool fa
     return strcmp(value, "yes") == 0 || strcmp(value, "1") == 0 || strcmp(value, "true") == 0;
 }
 
+static int window_setting_number(const struct vela_config *config, const char *key, int fallback, int maximum)
+{
+    const char *text = vela_config_get(config, key, NULL);
+    if (!text || !*text || isspace((unsigned char)*text)) {
+        return fallback;
+    }
+    char *end;
+    errno = 0;
+    long number = strtol(text, &end, 10);
+    if (errno || end == text || *end || number < INT_MIN || number > INT_MAX) {
+        return fallback;
+    }
+    return number < 0 ? 0 : number > maximum ? maximum : (int)number;
+}
+
+struct vela_window_management vela_config_window_management(const struct vela_config *config)
+{
+    return (struct vela_window_management) {
+        .smart = strcmp(vela_config_get(config, "window-placement", "simple"), "smart") == 0,
+        .gap = window_setting_number(config, "window-gap", 16, 32),
+        .center_threshold = window_setting_number(config, "window-center-threshold", 50, 100),
+        .place_on_workspace = vela_config_flag(config, "window-place-on-workspace", true),
+        .gaps_tiled = vela_config_flag(config, "window-gaps-tiled", false),
+        .gaps_maximized = vela_config_flag(config, "window-gaps-maximized", false),
+        .shortcuts = vela_config_flag(config, "window-placement-shortcuts", false),
+    };
+}
 
 bool vela_config_write_checked(const char *key, const char *value)
 {

@@ -8,6 +8,8 @@ The modifiers of a shortcut are exact: <kbd>Super</kbd>+<kbd>Shift</kbd>+<kbd>E<
 
 Your own combinations, to open an app, run a command or open a link or file, are added in Settings > Keyboard > Custom shortcuts. Vela's combinations and the reserved ones (consoles, Lock, Quit, media keys) can't be taken; combinations without <kbd>Super</kbd> are allowed after a warning, since apps use them ([keyboard](keyboard.md#9-custom-shortcuts)).
 
+The placement shortcuts are off by default. Enable them in System > Window management, in either placement mode. Unlike the reserved built-in combinations, matching custom shortcuts take precedence. See [window management](configuration.md#window-management).
+
 ## Windows and multitasking
 
 | Action | Normal session | Nested session |
@@ -20,6 +22,8 @@ Your own combinations, to open an app, run a command or open a link or file, are
 | Switch windows | <kbd>Alt</kbd>+<kbd>Tab</kbd> | <kbd>Alt</kbd>+<kbd>J</kbd> |
 | Snap left / right | <kbd>Super</kbd>+<kbd>←</kbd> / <kbd>→</kbd> | <kbd>Alt</kbd>+<kbd>←</kbd> / <kbd>→</kbd> |
 | Maximize / restore, then minimize | <kbd>Super</kbd>+<kbd>↑</kbd> / <kbd>↓</kbd> | <kbd>Alt</kbd>+<kbd>M</kbd> |
+| Smart placement | <kbd>Super</kbd>+<kbd>S</kbd> | <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>S</kbd> |
+| Center floating window | <kbd>Super</kbd>+<kbd>C</kbd> | <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>C</kbd> |
 | Snap layouts | <kbd>Super</kbd>+<kbd>Z</kbd> | <kbd>Alt</kbd>+<kbd>Z</kbd> |
 | Previous / next desktop | <kbd>Super</kbd>+<kbd>Ctrl</kbd>+<kbd>←</kbd> / <kbd>→</kbd> | <kbd>Alt</kbd>+<kbd>Ctrl</kbd>+<kbd>←</kbd> / <kbd>→</kbd> |
 | New desktop | <kbd>Super</kbd>+<kbd>Ctrl</kbd>+<kbd>D</kbd> | <kbd>Alt</kbd>+<kbd>Ctrl</kbd>+<kbd>D</kbd> |

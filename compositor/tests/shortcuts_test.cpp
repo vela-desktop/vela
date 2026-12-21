@@ -19,6 +19,7 @@ extern "C" {
 #include <regex>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 #include <xkbcommon/xkbcommon.h>
 
@@ -361,6 +362,35 @@ TEST(Shortcuts, ModesGateTheirRows)
     ASSERT_NE(vela_binding_taken(&press, &modes), nullptr);
 }
 
+TEST(Shortcuts, PlacementIsOptIn)
+{
+    Keyboard us("us");
+    ASSERT_NE(us.keymap, nullptr);
+    vela_modes modes = normal();
+    us.hold(KEY_LEFTMETA);
+    for (auto [code, action] :
+        { std::pair { KEY_S, VELA_ACTION_PLACE_SMART }, std::pair { KEY_C, VELA_ACTION_PLACE_CENTER } }) {
+        const auto press = us.press(code);
+        modes.placement = false;
+        EXPECT_EQ(vela_binding_taken(&press, &modes), nullptr);
+        modes.placement = true;
+        const auto *row = vela_binding_taken(&press, &modes);
+        ASSERT_NE(row, nullptr);
+        EXPECT_EQ(row->action, action);
+    }
+    us.release(KEY_LEFTMETA);
+    us.hold(KEY_LEFTALT);
+    us.hold(KEY_LEFTSHIFT);
+    const auto press = us.press(KEY_S);
+    EXPECT_EQ(vela_binding_taken(&press, &modes), nullptr);
+    modes.nested = true;
+    const auto *row = vela_binding_taken(&press, &modes);
+    ASSERT_NE(row, nullptr);
+    EXPECT_EQ(row->action, VELA_ACTION_PLACE_SMART);
+    modes.placement = false;
+    EXPECT_EQ(vela_binding_taken(&press, &modes), nullptr);
+}
+
 // ------------------------------------------------- docs/shortcuts.md --
 
 namespace {
@@ -395,6 +425,8 @@ const std::map<std::string, std::pair<Cell, Cell>> expected = {
             { { VELA_ACTION_SNAP_LEFT }, { VELA_ACTION_SNAP_RIGHT } } } },
     { "Maximize / restore, then minimize",
         { { { VELA_ACTION_SNAP_UP }, { VELA_ACTION_SNAP_DOWN } }, { { VELA_ACTION_MAXIMIZE } } } },
+    { "Smart placement", { { { VELA_ACTION_PLACE_SMART } }, { { VELA_ACTION_PLACE_SMART } } } },
+    { "Center floating window", { { { VELA_ACTION_PLACE_CENTER } }, { { VELA_ACTION_PLACE_CENTER } } } },
     { "Snap layouts", { { { VELA_ACTION_SNAP_LAYOUTS } }, { { VELA_ACTION_SNAP_LAYOUTS } } } },
     { "Previous / next desktop",
         { { { VELA_ACTION_DESKTOP_PREVIOUS }, { VELA_ACTION_DESKTOP_NEXT } },
@@ -562,6 +594,7 @@ TEST(Shortcuts, EveryRowOfTheDocumentResolvesToItsAction)
     // the color-filter shortcut enabled.
     real.magnifier = true;
     real.color_filter_shortcut = true;
+    real.placement = true;
     vela_modes nested = real;
     nested.nested = true;
     std::string line;

@@ -13,6 +13,12 @@ Page {
             onClicked: root.navigate("display")
         }
         LinkCard {
+            icon: "preferences-system-windows"
+            title: qsTr("Window management")
+            description: qsTr("Window placement, spacing and placement shortcuts")
+            onClicked: root.navigate("window-management")
+        }
+        LinkCard {
             icon: "audio-speakers"
             title: qsTr("Sound")
             description: qsTr("Volume levels, output, input, sound devices")

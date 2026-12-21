@@ -83,6 +83,17 @@ class Preferences : public QObject {
     Q_PROPERTY(bool taskbarAttention READ taskbarAttention WRITE setTaskbarAttention NOTIFY taskbarChanged)
     Q_PROPERTY(bool taskbarBadges READ taskbarBadges WRITE setTaskbarBadges NOTIFY taskbarChanged)
     Q_PROPERTY(bool taskbarProgress READ taskbarProgress WRITE setTaskbarProgress NOTIFY taskbarChanged)
+    Q_PROPERTY(QString windowPlacement READ windowPlacement WRITE setWindowPlacement NOTIFY windowManagementChanged)
+    Q_PROPERTY(int windowGap READ windowGap WRITE setWindowGap NOTIFY windowManagementChanged)
+    Q_PROPERTY(bool windowPlaceOnWorkspace READ windowPlaceOnWorkspace WRITE setWindowPlaceOnWorkspace NOTIFY
+            windowManagementChanged)
+    Q_PROPERTY(int windowCenterThreshold READ windowCenterThreshold WRITE setWindowCenterThreshold NOTIFY
+            windowManagementChanged)
+    Q_PROPERTY(bool windowGapsTiled READ windowGapsTiled WRITE setWindowGapsTiled NOTIFY windowManagementChanged)
+    Q_PROPERTY(
+        bool windowGapsMaximized READ windowGapsMaximized WRITE setWindowGapsMaximized NOTIFY windowManagementChanged)
+    Q_PROPERTY(bool windowPlacementShortcuts READ windowPlacementShortcuts WRITE setWindowPlacementShortcuts NOTIFY
+            windowManagementChanged)
     Q_PROPERTY(QString superNumberKeys READ superNumberKeys WRITE setSuperNumberKeys NOTIFY taskbarChanged)
     Q_PROPERTY(bool taskbarNumberHints READ taskbarNumberHints WRITE setTaskbarNumberHints NOTIFY taskbarChanged)
     Q_PROPERTY(bool taskbarAllScreens READ taskbarAllScreens WRITE setTaskbarAllScreens NOTIFY taskbarChanged)
@@ -310,6 +321,20 @@ public:
     void setTaskbarBadges(bool value);
     bool taskbarProgress() const { return m_taskbarProgress; }
     void setTaskbarProgress(bool value);
+    QString windowPlacement() const { return m_windowPlacement; }
+    void setWindowPlacement(const QString& value);
+    int windowGap() const { return m_windowGap; }
+    void setWindowGap(int value);
+    bool windowPlaceOnWorkspace() const { return m_windowPlaceOnWorkspace; }
+    void setWindowPlaceOnWorkspace(bool value);
+    int windowCenterThreshold() const { return m_windowCenterThreshold; }
+    void setWindowCenterThreshold(int value);
+    bool windowGapsTiled() const { return m_windowGapsTiled; }
+    void setWindowGapsTiled(bool value);
+    bool windowGapsMaximized() const { return m_windowGapsMaximized; }
+    void setWindowGapsMaximized(bool value);
+    bool windowPlacementShortcuts() const { return m_windowPlacementShortcuts; }
+    void setWindowPlacementShortcuts(bool value);
     QString superNumberKeys() const { return m_superNumberKeys; }
     void setSuperNumberKeys(const QString& mode);
     bool taskbarNumberHints() const { return m_taskbarNumberHints; }
@@ -523,6 +548,7 @@ signals:
     void appThemeChanged();
     void desktopThemesChanged();
     void taskbarChanged();
+    void windowManagementChanged();
     void desktopChanged();
     void menusChanged();
     void startChanged();
@@ -625,6 +651,13 @@ private:
     bool m_taskbarAttention = true;
     bool m_taskbarBadges = true;
     bool m_taskbarProgress = true;
+    QString m_windowPlacement = QStringLiteral("simple");
+    int m_windowGap = 16;
+    bool m_windowPlaceOnWorkspace = true;
+    int m_windowCenterThreshold = 50;
+    bool m_windowGapsTiled = false;
+    bool m_windowGapsMaximized = false;
+    bool m_windowPlacementShortcuts = false;
     QString m_superNumberKeys = QStringLiteral("apps");
     bool m_taskbarNumberHints = true;
     bool m_taskbarAllScreens = true;

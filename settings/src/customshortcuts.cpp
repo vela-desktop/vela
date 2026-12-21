@@ -171,6 +171,8 @@ vela_modes tableModes(const CustomShortcuts::Modes& modes)
     out.magnifier = true;
     out.numbers = vela_super_numbers_parse(modes.superNumberKeys.toUtf8().constData());
     out.nested = modes.nested;
+    // Optional placement bindings are deliberately not reserved: custom shortcuts win.
+    out.placement = false;
     return out;
 }
 

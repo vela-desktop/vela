@@ -3015,6 +3015,10 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
         <translation>Schermo</translation>
     </message>
     <message>
+        <source>Window management</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Sound</source>
         <translation>Audio</translation>
     </message>
@@ -3173,6 +3177,10 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
     <message>
         <source>brightness backlight dim bright monitor ddc</source>
         <translation>luminosità retroilluminazione scuro luminoso monitor schermo ddc</translation>
+    </message>
+    <message>
+        <source>smart window placement gap snap tile maximize workspace shortcuts</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>volume speakers headphones microphone output input sound</source>
@@ -4384,6 +4392,14 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
         <translation>Monitor, luminosità, risoluzione, scala</translation>
     </message>
     <message>
+        <source>Window management</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Window placement, spacing and placement shortcuts</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Sound</source>
         <translation>Audio</translation>
     </message>
@@ -5377,6 +5393,93 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
             <numerusform>e un altro</numerusform>
             <numerusform>e altri %n</numerusform>
         </translation>
+    </message>
+</context>
+<context>
+    <name>WindowManagementPage</name>
+    <message>
+        <source>Window placement</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Simple centers most windows, Smart guesses the best placement given the current layout.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Simple</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Smart</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Smart placement settings</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Window gap</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1 px between windows and screen edges</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Place windows on workspace transfer</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Find a new position on the destination workspace.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Center large windows on an empty workspace</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>From %1% of the available area</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Empty workspace centering threshold</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Apply gaps to snapped windows</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Apply gaps to maximized windows</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Keyboard shortcuts</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Enable placement shortcuts</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Existing custom shortcuts take precedence.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Smart placement</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Win+S</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Center window</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Win+C</source>
+        <translation type="unfinished"></translation>
     </message>
 </context>
 <context>

@@ -474,20 +474,29 @@ void vela_workspaces_remove(struct vela_server *server, int index)
     finish_switch(server);
     // Like Windows: the windows move to the desktop on the left (or on the
     // right, if it was the first).
-    int target = index > 0 ? index - 1 : 0; // after removal, the first becomes 0
     bool was_current = index == ws->current;
     if (was_current) {
         vela_workspaces_switch(server, index > 0 ? index - 1 : 1, false);
         finish_switch(server);
     }
+    // Place each transferred floating window before renumbering desktops, so
+    // the next arrival sees it as a new obstacle on the destination.
+    int destination = index > 0 ? index - 1 : 1;
+    struct vela_view *view;
+    wl_list_for_each(view, &server->views, link)
+    {
+        if (view->workspace == index) {
+            view->workspace = destination;
+            if (!view->sticky) {
+                vela_view_place(view, destination, VELA_PLACE_AUTO);
+            }
+        }
+    }
     free(ws->names[index]);
     memmove(&ws->names[index], &ws->names[index + 1], (size_t)(ws->count - index - 1) * sizeof(*ws->names));
     --ws->count;
-    struct vela_view *view;
     wl_list_for_each (view, &server->views, link) {
-        if (view->workspace == index) {
-            view->workspace = target;
-        } else if (view->workspace > index) {
+        if (view->workspace > index) {
             --view->workspace;
         }
     }
@@ -591,6 +600,10 @@ void vela_workspaces_move_view(struct vela_server *server, struct vela_view *vie
     if (!view || index < 0 || index >= ws->count) {
         return;
     }
+    bool changed = view->workspace != index && !view->sticky;
+    if (changed && server->window_management.smart && server->window_management.place_on_workspace) {
+        finish_switch(server);
+    }
     if (view->mapped && vela_view_on_current_workspace(view) && index != ws->current) {
         vela_interact_hide_view(view);
         vela_switcher_forget(server, view);
@@ -598,6 +611,9 @@ void vela_workspaces_move_view(struct vela_server *server, struct vela_view *vie
     }
     view->sticky = false;
     view->workspace = index;
+    if (changed) {
+        vela_view_place(view, index, VELA_PLACE_AUTO);
+    }
     vela_view_leave_snap_group(view); // the group stays on the other desktop
     bool was_focused = vela_views_focused(server) == view;
     if (vela_view_on_current_workspace(view)) {

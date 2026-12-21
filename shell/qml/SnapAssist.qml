@@ -7,14 +7,14 @@ import Vela.Controls
 // Windows 11 Snap Assist: as soon as a window snaps, the other windows appear
 // as previews in the spaces left free; a click snaps the chosen one there, and
 // the next space follows. Esc or a click elsewhere closes. Spaces are in
-// twelfths of the output's usable area (the window covers exactly that: the
-// taskbar stays out).
+// twelfths of the output's usable area, inset by the compositor's gap.
 Window {
     id: root
     visible: false
     color: "transparent"
 
     property var zones: [] // the spaces to fill, in order
+    property int windowGap: 0 // logical pixels, supplied by the compositor
     property int current: 0 // the one whose windows are being chosen
     property var candidates: [] // [{id, title, icon}]
     property int revision: 0
@@ -55,6 +55,7 @@ Window {
                 root.visible = false
                 Shell.placeOnScreen(root, screen.name)
             }
+            root.windowGap = Math.max(0, state.gap || 0)
             root.zones = zones
             root.origin = state.window
             root.current = 0
@@ -91,15 +92,25 @@ Window {
         }
     }
     function zoneRect(z) {
-        return Qt.rect(Math.round(width * z[0] / 12), Math.round(height * z[1] / 12),
-            Math.round(width * z[2] / 12) - Math.round(width * z[0] / 12),
-            Math.round(height * z[3] / 12) - Math.round(height * z[1] / 12))
+        const x0 = Math.round(width * z[0] / 12)
+        const y0 = Math.round(height * z[1] / 12)
+        const x1 = Math.round(width * z[2] / 12)
+        const y1 = Math.round(height * z[3] / 12)
+        const gap = root.windowGap
+        if (gap === 0)
+            return Qt.rect(x0 + 4, y0 + 4, Math.max(0, x1 - x0 - 8), Math.max(0, y1 - y0 - 8))
+        const left = Math.min(z[0] === 0 ? gap : gap / 2, (x1 - x0) / 2)
+        const top = Math.min(z[1] === 0 ? gap : gap / 2, (y1 - y0) / 2)
+        const right = Math.min(z[2] === 12 ? gap : gap / 2, (x1 - x0) / 2)
+        const bottom = Math.min(z[3] === 12 ? gap : gap / 2, (y1 - y0) / 2)
+        return Qt.rect(x0 + left, y0 + top,
+            Math.max(0, x1 - x0 - left - right), Math.max(0, y1 - y0 - top - bottom))
     }
     function updateBlur() {
         if (visible) {
             Effects.setBlur(root, zones.slice(current).map(z => {
                 const r = zoneRect(z)
-                return Qt.rect(r.x + 4, r.y + 4, r.width - 8, r.height - 8)
+                return r
             }))
         }
     }
@@ -129,10 +140,10 @@ Window {
                 readonly property rect area: root.zoneRect(modelData)
                 readonly property bool active: index === root.current
                 visible: index >= root.current
-                x: area.x + 4
-                y: area.y + 4
-                width: area.width - 8
-                height: area.height - 8
+                x: area.x
+                y: area.y
+                width: area.width
+                height: area.height
                 radius: Theme.radiusOverlay
                 color: Theme.light ? (active ? Qt.rgba(0.94, 0.94, 0.96, 0.78) : Qt.rgba(0.94, 0.94, 0.96, 0.5))
                     : (active ? Qt.rgba(0.12, 0.12, 0.14, 0.72) : Qt.rgba(0.12, 0.12, 0.14, 0.45))

@@ -419,3 +419,65 @@ TEST(Geometry, WholePixelUnitsKeepTheLineBoxOnItsPixels)
             static_cast<double>(scale), whole_moved, positions, fraction_moved);
     }
 }
+
+TEST(Geometry, GappedTiles)
+{
+    const vela_pixel_box area { 100, 40, 1920, 1000 };
+    auto left = vela_gapped_tile(area, 0, 0, 6, 12, 16, 1.0);
+    auto right = vela_gapped_tile(area, 6, 0, 12, 12, 16, 1.0);
+    EXPECT_EQ(left.x, 116);
+    EXPECT_EQ(left.y, 56);
+    EXPECT_EQ(left.width, 936);
+    EXPECT_EQ(left.height, 968);
+    EXPECT_EQ(right.x - left.x - left.width, 16);
+    EXPECT_EQ(area.x + area.width - right.x - right.width, 16);
+
+    auto quarter = vela_gapped_tile(area, 6, 6, 12, 12, 16, 1.0);
+    EXPECT_EQ(quarter.x, 1068);
+    EXPECT_EQ(quarter.y, 548);
+    EXPECT_EQ(quarter.width, 936);
+    EXPECT_EQ(quarter.height, 476);
+
+    auto max = vela_gapped_tile(area, 0, 0, 12, 12, 16, 1.0);
+    EXPECT_EQ(max.x, 116);
+    EXPECT_EQ(max.y, 56);
+    EXPECT_EQ(max.width, 1888);
+    EXPECT_EQ(max.height, 968);
+
+    // 125% scale: 16 logical pixels = 20 physical pixels, odd output width.
+    const vela_pixel_box scaled { 0, 0, 1921, 1080 };
+    auto a = vela_gapped_tile(scaled, 0, 0, 4, 12, 20, 1.25);
+    auto b = vela_gapped_tile(scaled, 4, 0, 8, 12, 20, 1.25);
+    auto c = vela_gapped_tile(scaled, 8, 0, 12, 12, 20, 1.25);
+    EXPECT_EQ(a.x, 20);
+    EXPECT_EQ(b.x - a.x - a.width, 20);
+    EXPECT_EQ(c.x - b.x - b.width, 20);
+    EXPECT_EQ(scaled.width - c.x - c.width, 20);
+
+    // Odd physical gap and zero gap (useful when the setting is configurable).
+    a = vela_gapped_tile(scaled, 0, 0, 6, 12, 17, 1.25);
+    b = vela_gapped_tile(scaled, 6, 0, 12, 12, 17, 1.25);
+    EXPECT_EQ(b.x - a.x - a.width, 17);
+    max = vela_gapped_tile(area, 0, 0, 12, 12, 0, 1.0);
+    EXPECT_EQ(max.width, area.width);
+    EXPECT_EQ(max.height, area.height);
+    auto tiny = vela_gapped_tile({ 0, 0, 10, 4 }, 0, 0, 12, 12, 16, 1.0);
+    EXPECT_GT(tiny.width, 0);
+    EXPECT_GT(tiny.height, 0);
+}
+
+TEST(Geometry, GapsPreserveFractionalSnapDivider)
+{
+    const vela_pixel_box area { 0, 0, 1920, 1080 };
+    const int split = vela_snap_edge(area.width, 6, 1.75);
+    auto left = vela_gapped_tile(area, 0, 0, 6, 12, 0, 1.75);
+    auto right = vela_gapped_tile(area, 6, 0, 12, 12, 0, 1.75);
+    EXPECT_EQ(left.width, split);
+    EXPECT_EQ(right.x, split);
+    EXPECT_EQ(right.x + right.width, area.width);
+    left = vela_gapped_tile(area, 0, 0, 6, 12, 28, 1.75);
+    right = vela_gapped_tile(area, 6, 0, 12, 12, 28, 1.75);
+    EXPECT_EQ(left.x + left.width, split - 14);
+    EXPECT_EQ(right.x, split + 14);
+    EXPECT_EQ(right.x + right.width, area.width - 28);
+}

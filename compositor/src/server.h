@@ -18,6 +18,7 @@
 #include <wlr/render/pass.h>
 #include <wlr/util/box.h>
 
+#include "config.h"
 #include "discovery.h"
 #include "process.h"
 #include "scene/ready.h"
@@ -143,6 +144,7 @@ struct vela_server {
     struct wlr_cursor *cursor;
     struct wlr_xcursor_manager *cursor_manager;
     enum vela_cursor_mode cursor_mode;
+    struct vela_window_management window_management;
     struct vela_input *input; // devices, keyboards, gestures (input.h)
     struct vela_a11y *a11y; // night light, filters, magnifier, sticky keys (a11y.h)
     struct vela_lock *lock; // screen lock and inactivity (lock.h)

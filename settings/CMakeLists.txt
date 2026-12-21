@@ -121,6 +121,7 @@ set(SETTINGS_QML_FILES
     qml/Page.qml
     qml/pages/HomePage.qml
     qml/pages/SystemPage.qml
+    qml/pages/WindowManagementPage.qml
     qml/pages/DisplayPage.qml
     qml/pages/SoundPage.qml
     qml/pages/SoundDevicePage.qml

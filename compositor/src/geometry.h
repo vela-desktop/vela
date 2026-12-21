@@ -57,6 +57,12 @@ struct vela_pixel_box {
     int x, y, width, height;
 };
 
+// A tile in twelfths of the usable physical rectangle. Inset its exterior
+// sides by gap pixels, and shared sides by complementary halves of gap.
+// A gap of zero gives the original edge-to-edge geometry.
+struct vela_pixel_box vela_gapped_tile(
+    struct vela_pixel_box area, int x0, int y0, int x1, int y1, int gap, double scale);
+
 // A logical rectangle in pixels (§3.2): the edges are rounded, not position
 // and size, so adjacent rectangles stay adjacent. Halves round up everywhere,
 // so moving a rectangle by whole pixels moves its pixels by as many, also

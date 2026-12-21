@@ -8,6 +8,13 @@
 // key=value lines (# for comments). The Settings app writes them, then sends
 // "reload-config" to the compositor.
 //
+//   window-placement=simple  simple or smart (opt-in)
+//   window-gap=16            logical pixels, 0-32
+//   window-center-threshold=50  percent of inset usable area, 0-100
+//   window-place-on-workspace=yes
+//   window-gaps-tiled=no
+//   window-gaps-maximized=no
+//   window-placement-shortcuts=no
 //   screen-off=10            minutes of inactivity (0: never)
 //   lock-on-idle=yes         lock before turning off
 //   keyboard-layout=it,us    XKB layouts (Win+Space switches to the next)
@@ -68,6 +75,13 @@ struct vela_config {
     int count;
     int capacity;
 };
+
+// Optional window management policy; absent settings keep stock Vela.
+struct vela_window_management {
+    bool smart, place_on_workspace, gaps_tiled, gaps_maximized, shortcuts;
+    int gap, center_threshold;
+};
+struct vela_window_management vela_config_window_management(const struct vela_config *config);
 
 // Reads vela.conf (a missing or unreadable file, or a read error partway
 // through, gives an empty list: the defaults). Free with vela_config_finish.

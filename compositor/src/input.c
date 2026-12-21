@@ -306,12 +306,14 @@ void vela_input_hide_super_hints(struct vela_input *input)
 
 void vela_input_reload(struct vela_input *input)
 {
+    const struct vela_window_management previous = input->server->window_management;
     struct vela_config settings;
     vela_config_read(&settings);
     struct vela_keyboard *keyboard;
     wl_list_for_each (keyboard, &input->keyboards, link) {
         vela_keyboard_apply_settings(keyboard, &settings);
     }
+    input->server->window_management = vela_config_window_management(&settings);
     load_super_numbers(input, &settings);
     load_keyboard_choices(input, &settings);
     load_custom_shortcuts(input);
@@ -321,6 +323,16 @@ void vela_input_reload(struct vela_input *input)
         wlr_seat_set_keyboard(seat, seat->keyboard_state.keyboard); // the new layout to the apps
     }
     load_pointer_settings(input);
+    const struct vela_window_management next = input->server->window_management;
+    if ((previous.smart && previous.gaps_tiled ? previous.gap : 0) != (next.smart && next.gaps_tiled ? next.gap : 0)
+        || (previous.smart && previous.gaps_maximized ? previous.gap : 0)
+            != (next.smart && next.gaps_maximized ? next.gap : 0)) {
+        struct vela_output *output;
+        wl_list_for_each(output, &input->server->outputs, link)
+        {
+            vela_views_usable_changed(input->server, output);
+        }
+    }
 }
 
 bool vela_input_has_touchpad(const struct vela_input *input)
@@ -1090,6 +1102,7 @@ struct vela_input *vela_input_create(struct vela_server *server)
     }
     struct vela_config settings;
     vela_config_read(&settings);
+    input->server->window_management = vela_config_window_management(&settings);
     load_super_numbers(input, &settings);
     load_keyboard_choices(input, &settings);
     load_custom_shortcuts(input);

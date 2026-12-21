@@ -36,6 +36,8 @@ enum vela_action {
     VELA_ACTION_SNAP_DOWN, // restore, then minimize
     VELA_ACTION_MAXIMIZE, // maximize or restore (nested)
     VELA_ACTION_SNAP_LAYOUTS,
+    VELA_ACTION_PLACE_SMART,
+    VELA_ACTION_PLACE_CENTER,
     VELA_ACTION_WINDOW_MENU,
     // Run elsewhere: listed so that Settings knows they are taken.
     VELA_ACTION_TASKBAR_NUMBER, // Win+number (keyboard.c, super_numbers.h)
@@ -51,6 +53,7 @@ enum {
     VELA_WHEN_SWITCHER = 1 << 4, // Alt+Tab is choosing
     VELA_WHEN_NUMBERS_APPS = 1 << 5, // super-number-keys=apps
     VELA_WHEN_NUMBERS_DESKTOPS = 1 << 6, // super-number-keys=desktops
+    VELA_WHEN_PLACEMENT = 1 << 7, // opt-in window placement shortcuts
 };
 
 // The order the compositor checks them in.
@@ -80,6 +83,7 @@ struct vela_modes {
     bool color_filter_shortcut;
     bool magnifier;
     bool switcher;
+    bool placement;
     enum vela_super_numbers numbers;
 };
 

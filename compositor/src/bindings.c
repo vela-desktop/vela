@@ -42,6 +42,7 @@ static struct vela_modes current_modes(struct vela_server *server)
 {
     return (struct vela_modes) {
         .nested = server->nested,
+        .placement = server->window_management.shortcuts,
         .color_filter_shortcut = server->a11y->color_filter_shortcut,
         .magnifier = server->a11y->magnifier,
         .switcher = vela_switcher_active(server),
@@ -104,6 +105,11 @@ static bool run(struct vela_server *server, const struct vela_binding *row, cons
     case VELA_ACTION_SNAP_RIGHT: return snap(server, XKB_KEY_Right);
     case VELA_ACTION_SNAP_UP: return snap(server, XKB_KEY_Up);
     case VELA_ACTION_SNAP_DOWN: return snap(server, XKB_KEY_Down);
+    case VELA_ACTION_PLACE_SMART:
+    case VELA_ACTION_PLACE_CENTER:
+        vela_view_place(active, server->workspaces->current,
+            row->action == VELA_ACTION_PLACE_CENTER ? VELA_PLACE_CENTER : VELA_PLACE_SMART);
+        return true;
     case VELA_ACTION_MAXIMIZE:
         if (active) {
             vela_view_set_maximized(active, !active->maximized, true);
@@ -145,11 +151,12 @@ bool vela_bindings_handle(struct vela_server *server, const struct vela_press *p
         // desktop. Locking the screen is still possible (above).
         if (!row && !vela_focus_modal_layer(server)) {
             row = vela_binding_find(press, &modes, VELA_STAGE_NORMAL);
-            // Then the user's own, which Settings never lets take one of
-            // Vela's: the shell reads the file and runs the line. Only the
-            // combination goes on its socket, never the target.
+            // Then the user's own. Optional placement bindings yield to
+            // custom shortcuts; other built-ins take precedence. The shell
+            // reads the file and runs the line, so only the combination
+            // goes on its socket, never the target.
             const struct vela_input *input = server->input;
-            for (size_t i = 0; !row && i < input->custom_count; ++i) {
+            for (size_t i = 0; (!row || (row->when & VELA_WHEN_PLACEMENT)) && i < input->custom_count; ++i) {
                 if (vela_combo_matches(&input->custom[i].combo, press)) {
                     char line[160];
                     if (vela_format(line, sizeof(line), "shortcut %s", input->custom[i].text)) {

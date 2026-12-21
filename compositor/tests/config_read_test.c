@@ -469,6 +469,36 @@ static int remove_entry(const char *path, const struct stat *info, int type, str
     return type == FTW_DP ? rmdir(path) : unlink(path);
 }
 
+static void test_window_management(void)
+{
+    struct vela_config empty = { 0 };
+    struct vela_window_management settings = vela_config_window_management(&empty);
+    CHECK(!settings.smart && settings.gap == 16 && settings.center_threshold == 50);
+    CHECK(settings.place_on_workspace && !settings.gaps_tiled && !settings.gaps_maximized && !settings.shortcuts);
+    struct vela_config_entry entries[] = {
+        { "window-placement", "smart" },
+        { "window-gap", "99" },
+        { "window-center-threshold", "-2" },
+        { "window-place-on-workspace", "no" },
+        { "window-gaps-tiled", "yes" },
+        { "window-gaps-maximized", "yes" },
+        { "window-placement-shortcuts", "yes" },
+    };
+    struct vela_config config = { .entries = entries, .count = 7 };
+    settings = vela_config_window_management(&config);
+    CHECK(settings.smart && settings.gap == 32 && settings.center_threshold == 0);
+    CHECK(!settings.place_on_workspace && settings.gaps_tiled && settings.gaps_maximized && settings.shortcuts);
+    entries[1].value = "invalid";
+    entries[2].value = "invalid";
+    settings = vela_config_window_management(&config);
+    CHECK(settings.gap == 16 && settings.center_threshold == 50);
+    entries[1].value = "2147483648";
+    entries[2].value = " 60";
+    entries[3].value = "";
+    settings = vela_config_window_management(&config);
+    CHECK(settings.gap == 16 && settings.center_threshold == 50 && settings.place_on_workspace);
+}
+
 int main(void)
 {
     no_getline_failure();
@@ -508,6 +538,7 @@ int main(void)
 
     test_file_open_boundary();
     test_vela_conf(root_user);
+    test_window_management();
     test_outputs_conf(root_user);
     test_ini();
     test_desktop_conf();
