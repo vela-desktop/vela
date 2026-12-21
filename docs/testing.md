@@ -115,8 +115,9 @@ A merge must use the approved folder, and that folder must be distinct
 from the source even when the paths differ. A move can reuse an approved
 hard link to the same regular file or symbolic link.
 A merged move cannot be undone as a whole because that would also move
-unrelated files out of the destination. A filesystem without `RENAME_NOREPLACE` may reject
-a new name. An ordinary file copy can call `syncfs` through a descriptor
+unrelated files out of the destination. Some filesystems, such as NFS, don't
+support `RENAME_NOREPLACE`. There Files checks that the name is free and then
+renames, so another program can still take it in between. An ordinary file copy can call `syncfs` through a descriptor
 on its staging file, so a write-only drop folder need not be listable.
 When the first item is a folder or a symlink, Files can use an unnamed
 file in that directory for `syncfs`. If neither the directory nor an
@@ -229,9 +230,11 @@ another link, Files also compares its bytes with the copy. For symlinks
 it compares the stored targets without following them. A mismatch or
 an unreadable copy stops cleanup and leaves the remaining source intact.
 
-The transfer suite is the one from `main` (#407) without the 17 tests for
-features that 0.2 does not have. Against the 0.2.0 implementation 136 checks
-failed, 62 passed and three test functions never finished.
+The transfer suite is the one from `main` (#407) without the 16 tests for
+features that 0.2 does not have. I added checks for filesystems
+without `RENAME_NOREPLACE` and for a selected FIFO. Before those additions,
+136 checks failed and 62 passed against the 0.2.0 implementation, and three
+test functions never finished.
 
 The tests use hard links to exercise aliases
 and inject write errors. They do not simulate power loss or test a

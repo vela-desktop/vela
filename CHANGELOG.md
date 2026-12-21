@@ -17,7 +17,8 @@ under "Unreleased" in the pull request that makes a user-visible change.
   refuses to overwrite an item another program creates. An approved
   replacement can still race a change between the last check and the
   rename. Files no longer offers to undo a merged move by moving the
-  entire destination folder (#407).
+  entire destination folder. Merging no longer follows a link to a folder
+  inside the destination: Files reports an error instead (#407).
 
 - Copying a named pipe or another special file in Files now reports an
   error instead of blocking the transfer (#407).

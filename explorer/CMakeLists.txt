@@ -136,7 +136,7 @@ if(VELA_BUILD_TOOLS)
     add_test(NAME files-peek COMMAND vela-files-peek-test)
     set_tests_properties(files-peek PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     add_test(NAME files-copies COMMAND vela-files-test)
-    set_tests_properties(files-copies PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    set_tests_properties(files-copies PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
     # The icons the folder's entries show, on an icon theme of the test's own.
     qt_add_executable(vela-files-foldermodel-test tests/foldermodel_test.cpp)
     target_compile_options(vela-files-foldermodel-test PRIVATE -Wall -Wextra)

@@ -88,6 +88,8 @@ struct TransferFault {
     QByteArray substitutePath;
     bool substituteChild = false;
     bool competingFolder = false;
+    bool noRenameFlags = false;
+    std::function<void(const char*)> onRefusedFlag;
     bool addAfterExchange = false;
     int failSync = 0;
     int syncs = 0;
@@ -310,6 +312,13 @@ extern "C" int __wrap_renameat2(int oldfd, const char* from, int newfd, const ch
         state.inserted = createConcurrentFile(path);
     }
     if (interceptRename(from, to)) {
+        return -1;
+    }
+    if (state.noRenameFlags && flags) {
+        if (state.onRefusedFlag) {
+            state.onRefusedFlag(to);
+        }
+        errno = EINVAL;
         return -1;
     }
     if (flags == RENAME_EXCHANGE) {
@@ -2803,6 +2812,102 @@ private slots:
         const QString error = transfer({ path("a/tree") }, path("b"), 1);
         QVERIFY2(!error.isEmpty(), "copying a FIFO must fail cleanly");
         QCOMPARE(m_ops->activeJobCount(), 0);
+        QVERIFY(leftovers(m_dir->path()).isEmpty());
+    }
+
+    // The drive lookup before the job must not open the selected FIFO.
+    void copySelectedSpecialFileDoesNotHang_data()
+    {
+        QTest::addColumn<bool>("linked");
+        QTest::newRow("fifo") << false;
+        QTest::newRow("symlink") << true;
+    }
+
+    void copySelectedSpecialFileDoesNotHang()
+    {
+        QFETCH(bool, linked);
+        QVERIFY(QDir().mkpath(path("a")));
+        QVERIFY(QDir().mkpath(path("b")));
+        const QString fifo = path("a/pipe");
+        QCOMPARE(::mkfifo(QFile::encodeName(fifo).constData(), 0600), 0);
+        if (linked) {
+            QVERIFY(QFile::link(fifo, path("a/link")));
+        }
+
+        const QString error = transfer({ linked ? path("a/link") : fifo }, path("b"), 1);
+        QCOMPARE(error.isEmpty(), linked); // The link itself can be copied.
+        QCOMPARE(QFileInfo(path("b/link")).isSymLink(), linked);
+        QVERIFY(!QFileInfo::exists(path("b/pipe")));
+        QCOMPARE(m_ops->activeJobCount(), 0);
+        QVERIFY(leftovers(m_dir->path()).isEmpty());
+    }
+
+    // NFS and some FUSE servers reject every renameat2 flag.
+    void newNamesWithoutRenameFlags_data()
+    {
+        QTest::addColumn<bool>("move");
+        QTest::addColumn<bool>("crossDevice");
+        QTest::newRow("copy") << false << false;
+        QTest::newRow("move") << true << false;
+        QTest::newRow("cross-device move") << true << true;
+    }
+
+    void newNamesWithoutRenameFlags()
+    {
+        QFETCH(bool, move);
+        QFETCH(bool, crossDevice);
+        write(path("a/file.txt"), "file");
+        write(path("a/tree/sub/child.txt"), "child");
+        QVERIFY(QFile::link(QStringLiteral("file.txt"), path("a/link")));
+        QVERIFY(QDir().mkpath(path("b")));
+
+        for (const QString& name : { QStringLiteral("link"), QStringLiteral("file.txt"), QStringLiteral("tree") }) {
+            const QString source = path("a/" + name);
+            transferFault().noRenameFlags = true;
+            transferFault().crossDeviceSource = crossDevice ? QFile::encodeName(source) : QByteArray();
+            QCOMPARE(transfer({ source }, path("b"), move ? 2 : 1), QString());
+            QCOMPARE(QFileInfo::exists(source) || QFileInfo(source).isSymLink(), !move);
+        }
+        QCOMPARE(read(path("b/file.txt")), QByteArray("file"));
+        QCOMPARE(read(path("b/tree/sub/child.txt")), QByteArray("child"));
+        QCOMPARE(QFile::symLinkTarget(path("b/link")), path("b/file.txt"));
+        QVERIFY(leftovers(m_dir->path()).isEmpty());
+    }
+
+    void mergeWithoutRenameFlags()
+    {
+        write(path("a/tree/new.txt"), "new");
+        write(path("b/tree/old.txt"), "old");
+        transferFault().noRenameFlags = true;
+        m_policy = QStringLiteral("replace");
+        QCOMPARE(transfer({ path("a/tree") }, path("b"), 1), QString());
+        QCOMPARE(read(path("b/tree/new.txt")), QByteArray("new"));
+        QCOMPARE(read(path("b/tree/old.txt")), QByteArray("old"));
+    }
+
+    // A name taken before the check stays with the other program.
+    void takenNameWithoutRenameFlags_data()
+    {
+        QTest::addColumn<bool>("move");
+        QTest::newRow("copy") << false;
+        QTest::newRow("move") << true;
+    }
+
+    void takenNameWithoutRenameFlags()
+    {
+        QFETCH(bool, move);
+        write(path("a/file.txt"), "file");
+        QVERIFY(QDir().mkpath(path("b")));
+        const auto target = QFile::encodeName(path("b/file.txt"));
+        transferFault().noRenameFlags = true;
+        transferFault().onRefusedFlag = [target](const char* to) {
+            if (target == to) {
+                createConcurrentFile(target);
+            }
+        };
+        QVERIFY(!transfer({ path("a/file.txt") }, path("b"), move ? 2 : 1).isEmpty());
+        QCOMPARE(read(path("a/file.txt")), QByteArray("file"));
+        QCOMPARE(read(path("b/file.txt")), QByteArray("concurrent"));
         QVERIFY(leftovers(m_dir->path()).isEmpty());
     }
 

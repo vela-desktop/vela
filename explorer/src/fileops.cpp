@@ -335,6 +335,25 @@ struct CleanupFolders {
     }
 };
 
+// Give `from` a name that must be free. NFS and some FUSE servers reject
+// every renameat2 flag with EINVAL, so check the name first there. Another
+// program can still take it between the check and the rename.
+bool renameToFreeName(const QByteArray& from, int directory, const QByteArray& to)
+{
+    if (::renameat2(AT_FDCWD, from.constData(), directory, to.constData(), RENAME_NOREPLACE) == 0) {
+        return true;
+    }
+    if (errno != EINVAL && errno != ENOSYS) {
+        return false;
+    }
+    struct stat existing { };
+    if (::fstatat(directory, to.constData(), &existing, AT_SYMLINK_NOFOLLOW) == 0) {
+        errno = EEXIST;
+        return false;
+    }
+    return errno == ENOENT && ::renameat2(AT_FDCWD, from.constData(), directory, to.constData(), 0) == 0;
+}
+
 // mkdir does not return the inode it created. Observe the parent from
 // before mkdir through the first lookup. Reject any intervening change
 // to this name, including an exchange with another empty directory.
@@ -406,7 +425,7 @@ class DirectoryCreator {
             if (!owned()) {
                 return {};
             }
-            if (::renameat2(AT_FDCWD, bytes.constData(), fd, name.constData(), RENAME_NOREPLACE) == 0) {
+            if (renameToFreeName(bytes, fd, name)) {
                 unverified.clear();
                 return inode;
             }
@@ -540,9 +559,10 @@ bool removeCopiedSources(const QList<CopiedSource>& entries, const QString& dest
 bool publish(const QString& from, const QString& to, bool replace)
 {
     // A free name can be claimed by a concurrent writer, even after Keep Both.
-    return ::renameat2(AT_FDCWD, QFile::encodeName(from).constData(), AT_FDCWD, QFile::encodeName(to).constData(),
-               replace ? 0 : RENAME_NOREPLACE)
-        == 0;
+    const auto source = QFile::encodeName(from);
+    const auto target = QFile::encodeName(to);
+    return replace ? ::renameat2(AT_FDCWD, source.constData(), AT_FDCWD, target.constData(), 0) == 0
+                   : renameToFreeName(source, AT_FDCWD, target);
 }
 
 bool exchangeWith(const QString& from, const QString& to)

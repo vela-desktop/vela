@@ -44,12 +44,16 @@ inline QStringList transferDevices(const QStringList& sources, const QString& de
     QStringList paths = sources;
     paths.append(destination);
     for (const QString& path : paths) {
-        const QStorageInfo immediate(path);
-        if (immediate.isValid() && !immediate.device().isEmpty()) {
-            devices.insert(canonicalDevice(QFile::decodeName(immediate.device())));
-        }
         const QFileInfo entry(path);
-        if (entry.isSymLink()) {
+        // QStorageInfo opens the path, which blocks on a FIFO with no writer.
+        const bool special = entry.exists() && !entry.isFile() && !entry.isDir();
+        if (!special) {
+            const QStorageInfo immediate(path);
+            if (immediate.isValid() && !immediate.device().isEmpty()) {
+                devices.insert(canonicalDevice(QFile::decodeName(immediate.device())));
+            }
+        }
+        if (entry.isSymLink() || special) {
             // Copying a symlink reads the link itself, not only its target.
             // Keep the filesystem containing that directory protected too.
             const QStorageInfo owner(entry.absolutePath());
