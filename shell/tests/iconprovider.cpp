@@ -279,6 +279,90 @@ private slots:
         QCOMPARE(QIcon::themeName(), QStringLiteral("hicolor"));
     }
 
+    // Without QT_QPA_PLATFORMTHEME the platform's theme is only what Qt made
+    // of XDG_CURRENT_DESKTOP, Adwaita for Vela:GNOME (issue #431): it doesn't
+    // count. A platform theme that was asked for does, a saved choice always.
+    void platformThemeCountsOnlyWhenAskedFor()
+    {
+        const auto originalTheme = QIcon::themeName();
+        const auto originalPlatform = qgetenv("QT_QPA_PLATFORMTHEME");
+        const auto restore = qScopeGuard([&] {
+            QIcon::setThemeName(originalTheme);
+            QFile::remove(kdeglobals());
+            qunsetenv("VELA_ICON_THEME");
+            if (originalPlatform.isNull())
+                qunsetenv("QT_QPA_PLATFORMTHEME");
+            else
+                qputenv("QT_QPA_PLATFORMTHEME", originalPlatform);
+        });
+        QFile::remove(kdeglobals());
+        QIcon::setThemeName(QStringLiteral("vela-gnome"));
+        qputenv("QT_QPA_PLATFORMTHEME", "gtk3");
+        QCOMPARE(configuredIconTheme(), QStringLiteral("vela-gnome"));
+        QCOMPARE(defaultIconTheme(), QStringLiteral("vela-gnome"));
+        qunsetenv("QT_QPA_PLATFORMTHEME");
+        QCOMPARE(configuredIconTheme(), QStringLiteral("breeze-dark"));
+        QCOMPARE(defaultIconTheme(), QStringLiteral("breeze-dark"));
+        qputenv("VELA_ICON_THEME", "vela-fallback");
+        QCOMPARE(configuredIconTheme(), QStringLiteral("vela-fallback"));
+        QVERIFY(vela::kde::write(
+            kdeglobals(), { { QStringLiteral("Icons"), QStringLiteral("Theme"), QStringLiteral("vela-gnome") } }));
+        QCOMPARE(configuredIconTheme(), QStringLiteral("vela-gnome"));
+    }
+
+    // An icon the theme lacks is Breeze's, in the mode's variant, not the
+    // generic one. Only that: the theme's own icons stay, a list still takes
+    // the name the theme has, and QIcon doesn't find Breeze's afterwards.
+    void missingIconsComeFromBreeze()
+    {
+        const auto originalPaths = QIcon::themeSearchPaths();
+        const auto originalTheme = QIcon::themeName();
+        const auto originalFallback = QIcon::fallbackThemeName();
+        const auto restore = qScopeGuard([&] {
+            QFile::remove(kdeglobals());
+            QIcon::setThemeSearchPaths(originalPaths);
+            QIcon::setFallbackThemeName(originalFallback);
+            QIcon::setThemeName(originalTheme);
+        });
+        const QString chosen = QStringLiteral("vela-sparse");
+        const QString missing = QStringLiteral("velamissing"), own = QStringLiteral("velaown");
+        const QString generic = QStringLiteral("application-x-executable");
+        const QColor themes(30, 30, 200), light(30, 200, 30), dark(200, 200, 30), executable(200, 30, 200);
+        for (const QString& name : { chosen, QStringLiteral("breeze"), QStringLiteral("breeze-dark") }) {
+            writeTheme(name);
+        }
+        writeIcon(chosen, own, themes);
+        writeIcon(chosen, generic, executable);
+        for (const auto& [theme, color] :
+            { std::pair(QStringLiteral("breeze"), light), std::pair(QStringLiteral("breeze-dark"), dark) }) {
+            writeIcon(theme, missing, color);
+            writeIcon(theme, own, color);
+        }
+        QVERIFY(vela::kde::write(kdeglobals(), { { QStringLiteral("Icons"), QStringLiteral("Theme"), chosen } }));
+        // The test's themes first: never the desktop's Breeze.
+        QIcon::setThemeSearchPaths({ m_dir.filePath(QStringLiteral("data/icons")) });
+        QIcon::setFallbackThemeName(QStringLiteral("hicolor")); // as the apps do
+
+        IconProvider provider;
+        auto color = [&](const QString& names) {
+            const QString id = QString::fromLatin1(QUrl::toPercentEncoding(names));
+            const QImage image = provider.requestPixmap(id, nullptr, QSize(16, 16)).toImage();
+            return image.isNull() ? QColor() : image.pixelColor(8, 8);
+        };
+        for (const bool lightMode : { false, true, false }) {
+            applyIconTheme(lightMode);
+            QCOMPARE(QIcon::themeName(), chosen);
+            QCOMPARE(color(missing), lightMode ? light : dark);
+            QCOMPARE(color(own), themes);
+            QCOMPARE(color(missing + u'|' + own), themes);
+            // None of a list in the theme: the first one Breeze has.
+            QCOMPARE(color(missing + QStringLiteral("|velanowhere")), lightMode ? light : dark);
+            QCOMPARE(color(QStringLiteral("velanowhere")), executable);
+            QCOMPARE(QIcon::fallbackThemeName(), QStringLiteral("hicolor"));
+            QVERIFY(!QIcon::hasThemeIcon(missing));
+        }
+    }
+
     // "fileicon" (designSize 32) at sizes the theme has no drawing of: the
     // colored drawing larger than it, scaled down, never the nearest one in
     // pixels, which is a monochrome HiDPI copy of a small size, as in Breeze

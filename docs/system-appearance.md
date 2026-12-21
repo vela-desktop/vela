@@ -180,12 +180,31 @@ the user's choice. KDE apps follow the mode by themselves: KIconLoader
 recolors the theme's monochrome icons with the app's palette.
 
 Without a choice, the theme is a Global Theme's or the system's, else the
-platform's. If the platform has none (`hicolor`), it is `VELA_ICON_THEME`,
-else Breeze Dark. `hicolor` that was actually chosen stays `hicolor`. "The
-platform's" is the theme the platform named before Vela set its own: once
-`applyIconTheme()` has given QIcon the mode's variant, `QIcon::themeName()`
-is Vela's, and reading it back as the platform's would make every reload
-after a mode switch look like a new icon theme (and load every icon again).
+platform's, but only when `QT_QPA_PLATFORMTHEME` asks for a platform theme
+(the session sets `kde` when KDE's plugin is installed; `qt6ct` or `gtk3` are
+the user's). If there is none, or it has no icon theme (`hicolor`), it is
+`VELA_ICON_THEME`, else Breeze Dark. `hicolor` that was actually chosen
+stays `hicolor`. "The platform's" is the theme the platform named before Vela
+set its own: once `applyIconTheme()` has given QIcon the mode's variant,
+`QIcon::themeName()` is Vela's, and reading it back as the platform's would
+make every reload after a mode switch look like a new icon theme (and load
+every icon again).
+
+Without `QT_QPA_PLATFORMTHEME`, Qt picks a platform theme from
+`XDG_CURRENT_DESKTOP`. In a Vela session that variable follows the password
+manager ([credential compatibility](../session/credential-compat/README.md)):
+`Vela:GNOME` gave GNOME's Adwaita, which lacks a third of the names Vela
+uses, and the shell filled with the generic executable icon
+([#431](https://github.com/vela-desktop/vela/issues/431)). 0.2 does so only
+with the GNOME backend saved; 0.3.0 also picks that backend by itself when
+it is the only one installed or already owns Secret Service. The title bars
+never followed the platform (`compositor/src/icons.c`).
+
+A chosen theme may lack icons too. `IconProvider` then draws Breeze's, in the
+mode's variant, before the generic icon, so all packages require Breeze. It is
+not `QIcon`'s fallback theme for the whole process: `QIcon::hasThemeIcon()`
+would find Breeze's names in every theme, and a list of names or Files' icons
+by type would leave the chosen theme where it has a more generic drawing.
 
 Earlier versions of Vela wrote the dark variant into `kdeglobals` on every mode
 switch. That value is left as it is: it may be a choice made in KDE, and Vela
