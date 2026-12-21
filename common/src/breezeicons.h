@@ -43,10 +43,7 @@ struct IconDirectory {
     int scale = 1;
 
     // How far its drawings are from `pixels`; 0: made for that size.
-    int distance(int pixels) const
-    {
-        return std::max({ 0, smallest * scale - pixels, pixels - largest * scale });
-    }
+    int distance(int pixels) const { return std::max({ 0, smallest * scale - pixels, pixels - largest * scale }); }
 };
 
 // The directories in the index.theme of `theme`, a theme's directory.
@@ -87,9 +84,8 @@ inline QList<IconDirectory> readIconDirectories(const QString& theme)
             directory.largest = value.toInt();
         }
     }
-    directories.removeIf([](const IconDirectory& directory) {
-        return directory.path.isEmpty() || directory.largest <= 0;
-    });
+    directories.removeIf(
+        [](const IconDirectory& directory) { return directory.path.isEmpty() || directory.largest <= 0; });
     return directories;
 }
 
