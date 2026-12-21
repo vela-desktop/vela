@@ -42,7 +42,8 @@ class CIUpdaterTestOwnership(unittest.TestCase):
                         self.assertGreater(steps.index("*dependencies"), source)
                         continue
                     dependencies = next(i for i, step in enumerate(steps)
-                                        if "$DEPENDENCIES" in step or "cmake ninja" in step)
+                                        if "$DEPENDENCIES" in step or "cmake ninja" in step
+                                        or "packaging tools" in step.lower())
                     self.assertGreater(dependencies, source)
                     self.assertIn("if: steps.sources.outputs.heavy == 'true'", steps[dependencies])
 
@@ -315,6 +316,171 @@ class BetaUpgradeJobs(unittest.TestCase):
         self.assertIn('ci-beta-upgrade.py updater --version "$VERSION" --checkout "$GITHUB_WORKSPACE/release-tree"',
                       workflow)
         self.assertIn("workflow_dispatch:", workflow)
+
+
+def job_steps(workflow, job):
+    """The text of one job's steps, up to the next job, with its step aliases resolved."""
+    text = (ROOT / ".github/workflows" / workflow).read_text()
+    body = re.split(r"\n  [\w-]+:\n", text.split(f"\n  {job}:\n", 1)[1], maxsplit=1)[0]
+    for alias in set(re.findall(r"(?m)^      - \*([\w-]+)$", body)):
+        anchor = re.search(rf"(?ms)^      - &{alias}\n(.*?)(?=^      - |\Z)", text)
+        if anchor:
+            body = body.replace(f"      - *{alias}\n", f"      - {anchor.group(1)}")
+    return body
+
+
+# Anywhere in a command, so that `then`, `sudo`, `env X=y`, `xargs` or a path
+# before it cannot hide an installation.
+PACKAGE_MANAGER = re.compile(r"(?:^|\s)(?:\S*/)?(dnf5?|yum|pacman|apt-get|apt)\s+(.*)")
+# Commands that install nothing by name: refreshing metadata or upgrading.
+REFRESH = {"update", "upgrade", "makecache", "check-update"}
+
+
+def installed_before(steps, marker):
+    """Every word that a package-manager command before `marker` could install.
+
+    Flags and subcommands are skipped; anything else, including a variable such
+    as $DEPENDENCIES, is returned for comparison with an allowlist.
+    """
+    end = steps.index(marker)
+    lines = [line for line in steps[:end].splitlines() if not line.lstrip().startswith("#")]
+    commands, index = [], 0
+    while index < len(lines):
+        raw = lines[index]
+        line = raw.strip()
+        index += 1
+        if re.fullmatch(r"(?:- )?run: >-?", line):
+            # A folded block is one command: its lines indented past run:.
+            indent = len(raw) - len(raw.lstrip()) + (2 if line.startswith("- ") else 0)
+            folded = []
+            while (index < len(lines) and lines[index].strip()
+                   and len(lines[index]) - len(lines[index].lstrip()) > indent):
+                folded.append(lines[index].strip())
+                index += 1
+            line = " ".join(folded)
+        while line.endswith("\\") and index < len(lines):
+            line = line[:-1] + " " + lines[index].strip()
+            index += 1
+        commands.append(line)
+    words = set()
+    for line in commands:
+        for command in re.split(r"&&|\|\||[;|(]", line):
+            match = PACKAGE_MANAGER.search(command)
+            if not match:
+                continue
+            text = re.split(r"[<>)]", match.group(2), maxsplit=1)[0]
+            try:
+                tokens = shlex.split(text)
+            except ValueError:
+                tokens = text.split()
+            flags, names, skip = [], [], False
+            for token in tokens:
+                if skip:
+                    skip = False  # The value of an option such as --define.
+                elif token.startswith("-"):
+                    flags.append(token)
+                    skip = token in ("--define", "-D")
+                else:
+                    names.append(token)
+            if names[:1] == ["builddep"] and all(name.endswith(".spec") for name in names[1:]) \
+                    and len(names) > 1:
+                continue  # The recipe's own installer.
+            if names and names[0] in REFRESH | {"install", "reinstall"}:
+                subcommand, names = names[0], names[1:]
+            else:
+                subcommand = None
+            pacman_refresh = match.group(1) == "pacman" and all(
+                re.fullmatch(r"-S[yu]+", flag) or flag.startswith("--") for flag in flags)
+            if not names and subcommand not in REFRESH and not pacman_refresh:
+                # Packages from stdin or a file (xargs, -) escape the allowlist.
+                names = [f"<unnamed {match.group(1)} packages>"]
+            words.update(names)
+    return words
+
+
+class PackageJobsUseThePackagingMetadata(unittest.TestCase):
+    """CI builds each package from its recipe's dependencies, as vela-update does.
+
+    A hand-written dependency list in the package job hid a package missing
+    from the Fedora spec, and vela-update failed on users' systems (#426).
+    Before the recipe's own installer runs, a package job may install only
+    the tools below, which a recipe cannot declare.
+    """
+
+    def test_fedora_rpm_job_takes_build_dependencies_from_the_spec(self):
+        steps = job_steps("build.yml", "fedora-package")
+        builddep = 'dnf builddep -y --define "vela_version $VELA_RPM_VERSION"'
+        self.assertIn(builddep, steps)
+        self.assertLess(steps.index(builddep), steps.index("rpmbuild -bb"))
+        # Up to rpmbuild itself: nothing may be added after builddep either.
+        self.assertEqual(installed_before(steps, "rpmbuild -bb"),
+                         {"git-core", "git", "rpm-build", "dnf5-plugins", "ccache"})
+        self.assertIn("steps: *rpm-build", job_steps("build.yml", "fedora-package-45"))
+
+    def test_arch_package_job_takes_dependencies_from_the_pkgbuild(self):
+        # Ninja is CI's choice of generator (CMAKE_GENERATOR); the PKGBUILD uses make.
+        tools = {"base-devel", "git", "ccache", "ninja"}
+        recipe = set()
+        for name in ("PKGBUILD", "PKGBUILD.beta"):
+            # Comments may contain parentheses: drop them first.
+            text = re.sub(r"(?m)\s+#.*$|^#.*$", "", (ROOT / "packaging/arch" / name).read_text())
+            for array in ("depends", "makedepends"):
+                match = re.search(rf"(?ms)^{array}=\((.*?)\)", text)
+                self.assertIsNotNone(match, f"{name} {array}")
+                for entry in re.findall(r"""'([^']+)'|"([^"]+)"|([^\s'"]+)""", match.group(1)):
+                    recipe.add(re.split(r"[<>=]", "".join(entry))[0])
+        # Checkout needs Git before makepkg could install it.
+        self.assertEqual(sorted(tools & recipe), ["git"])
+        for workflow, job in (("build.yml", "package"), ("package-smoke.yml", "package-build")):
+            with self.subTest(workflow=workflow, job=job):
+                steps = job_steps(workflow, job)
+                makepkg = "makepkg --syncdeps --noconfirm"
+                self.assertIn(makepkg, steps, "makepkg must install the PKGBUILD's dependencies")
+                self.assertNotIn("makepkg --noconfirm", steps)
+                self.assertIn("NOPASSWD: /usr/bin/pacman", steps[:steps.index(makepkg)])
+                self.assertLessEqual(installed_before(steps, makepkg), tools)
+                self.assertIn("base-devel", installed_before(steps, makepkg))
+
+    def test_ubuntu_deb_is_built_from_build_depends_alone(self):
+        steps = job_steps("ubuntu.yml", "ubuntu-build")
+        cpack = "cpack --config build-ubuntu/CPackConfig.cmake -G DEB"
+        self.assertIn(cpack, steps)
+        self.assertEqual(installed_before(steps, cpack),
+                         {"ca-certificates", "git", "${build_depends[@]}", "ccache"})
+        before = steps[:steps.index(cpack)]
+        # The DEB build matches vela-update's: no tools, so no private Qt headers.
+        self.assertIn("-DVELA_BUILD_TOOLS=OFF", before)
+        self.assertNotIn("-DVELA_BUILD_TOOLS=ON", before)
+        after = steps[steps.index(cpack):]
+        self.assertLess(after.index("qt6-base-private-dev"), after.index("-DVELA_BUILD_TOOLS=ON"))
+        self.assertLess(after.index("-DVELA_BUILD_TOOLS=ON"), after.index("ctest --test-dir build-ubuntu"))
+
+    def test_install_parser_sees_every_spelling(self):
+        steps = textwrap.dedent("""\
+              - run: dnf install -y git && dnf -y install foo; echo done
+              - run: pacman -S --needed --noconfirm $DEPENDENCIES
+              - run: |
+                  sudo apt install -y bar \\
+                    baz
+                  echo 'x NOPASSWD: /usr/bin/pacman' > /etc/sudoers.d/x
+                  # apt-get install commented
+              - run: >-
+                  pacman -Syu
+                  qux
+              - run: if true; then apt-get install -y qt6-base-private-dev; fi
+              - run: |
+                  env DEBIAN_FRONTEND=noninteractive /usr/bin/apt-get install -y envpkg
+                  sed 's/#.*//' list | xargs apt-get install -y
+                  for package in a b; do dnf5 install -y "$package"; done
+                  apt-get update && pacman -Syu --noconfirm && dnf makecache
+                  dnf builddep -y --define "vela_version 1" vela.spec
+                  dnf builddep -y boost
+              - run: MARKER
+            """)
+        self.assertEqual(installed_before(steps, "MARKER"),
+                         {"git", "foo", "$DEPENDENCIES", "bar", "baz", "qux",
+                          "qt6-base-private-dev", "envpkg", "<unnamed apt-get packages>",
+                          "$package", "builddep", "boost"})
 
 
 if __name__ == "__main__":

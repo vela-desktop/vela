@@ -59,6 +59,9 @@ BuildRequires:  zlib-devel
 BuildRequires:  pam-devel
 BuildRequires:  polkit-devel
 BuildRequires:  qt6-qtbase-devel
+# foreigntoplevels.cpp and a few others use Qt's private Gui headers. Fedora
+# also ships qt6waylandclient_metatypes.json, which qt_add_qml_module reads for
+# Qt6::WaylandClient, in this subpackage.
 BuildRequires:  qt6-qtbase-private-devel
 BuildRequires:  qt6-qtdeclarative-devel
 BuildRequires:  qt6-qtsvg-devel
