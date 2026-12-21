@@ -6,10 +6,31 @@
 #include "alloc/alloc.h"
 #include "lock_state.h"
 
+#include <errno.h>
 #include <fcntl.h>
+#include <poll.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
+
+bool vela_supervisor_can_accept(int socket_fd)
+{
+    int listening = 0;
+    socklen_t size = sizeof(listening);
+    if (getsockopt(socket_fd, SOL_SOCKET, SO_ACCEPTCONN, &listening, &size) != 0 || !listening) {
+        return false;
+    }
+    // On Linux shutdown(SHUT_RDWR) leaves SO_ACCEPTCONN set but reports
+    // POLLHUP on both copies. Request no events so a waiting client (POLLIN)
+    // doesn't look like a failure: we want to serve it after restarting.
+    struct pollfd listener = { .fd = socket_fd };
+    int result;
+    do {
+        result = poll(&listener, 1, 0);
+    } while (result < 0 && errno == EINTR);
+    return result == 0;
+}
 
 char **vela_supervisor_arguments(int argc, char **argv, const char *self, int lock_state_fd, char *option,
     size_t option_size)
@@ -34,8 +55,8 @@ char **vela_supervisor_arguments(int argc, char **argv, const char *self, int lo
 bool vela_supervisor_prepare_child(int socket_fd, const char *display, int runtime_fd, int lock_state_fd,
     bool restarted)
 {
-    // The compositor restores CLOEXEC on the runtime directory and closes the
-    // lock state before it launches any application.
+    // The compositor restores CLOEXEC on the listener and runtime directory
+    // and closes the lock state before it launches any application.
     if (fcntl(socket_fd, F_SETFD, 0) != 0 || fcntl(runtime_fd, F_SETFD, 0) != 0
         || fcntl(lock_state_fd, F_SETFD, 0) != 0) {
         return false;
