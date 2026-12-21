@@ -25,6 +25,8 @@ class Logout(unittest.TestCase):
                        PIPEWIRE_REMOTE="vela-nonexistent")
             for command in ([SETTINGS, "--page", "credential-setup"], [FILES, env["HOME"]]):
                 vela.open_window(command=command, env=env, timeout=15)
+            for client in vela.clients:
+                self.assertIsNone(client.poll(), f"{client.args} exited before logout")
             vela.command("logout")
             for client in vela.clients:
                 # Qt may report a failed connection with a nonzero exit code.
