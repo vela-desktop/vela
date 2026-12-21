@@ -286,8 +286,9 @@ struct vela_texture {
 
 struct vela_texture *vela_texture_from_wlr_texture(struct wlr_texture *texture);
 struct wlr_texture *vela_texture_create(struct vela_renderer *renderer, struct wlr_buffer *buffer);
-// When the renderer closes: frees the Vulkan resources at once.
-void vela_texture_release(struct vela_texture *texture);
+// When the renderer closes: frees the Vulkan resources at once, or, when GPU
+// completion is unknown (`gpu_done` false), forgets them for process exit.
+void vela_texture_release(struct vela_texture *texture, bool gpu_done);
 
 // A CPU-visible block of memory for uploads and readbacks.
 struct vela_staging {
@@ -331,10 +332,12 @@ struct used_semaphore {
     uint64_t point;
     VkSemaphore semaphore;
     enum semaphore_retirement action;
+    VkFence fence; // instead of point for batches without a timeline signal
 };
 
 struct release_fence {
     VkFence handle;
+    uint64_t point; // timeline point covered by pending_fd
     int pending_fd; // private duplicate of the last exported sync_file, or zero when idle
 };
 
@@ -397,8 +400,21 @@ struct vela_renderer {
     struct used_semaphore *used_semaphores;
     int used_semaphore_count, used_semaphore_capacity;
     struct retired_image *retired;
-    struct wl_event_source *retire_timer;
-    bool destroying;
+    // Imported dmabufs keep their buffer lock until their import is freed;
+    // their release must not wait for another output frame. retire_watch
+    // waits for a sync_file of the GPU reaching retire_watch_point;
+    // retire_timer polls without sync_files, after a sync_file fallback, and
+    // while a retirement fence (struct used_semaphore) has not signaled.
+    struct wl_event_source *retire_watch, *retire_timer;
+    int retire_watch_fd;
+    uint64_t retire_watch_point;
+    uint64_t retire_poll_point; // timer-polling target after watch/sync_file fallback
+    bool retire_timer_armed, destroying;
+    // A copy of the latest sync_file a submission exported for its end
+    // (completion_point, 0: none): a retirement up to that point waits on it
+    // without another submission.
+    int completion_fd;
+    uint64_t completion_point;
     int retired_count, retired_capacity;
     struct staging_chunk *staging;
     int staging_count, staging_capacity;

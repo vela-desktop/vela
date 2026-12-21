@@ -745,8 +745,10 @@ If all slots are pending, the submission uses a binary semaphore. If
 export fails after submission, the renderer waits on the original timeline
 point before releasing buffers. Other drivers keep their existing paths.
 If exporting a binary semaphore fails, its signal has not been consumed.
-The renderer discards that semaphore after a later submission completes
-or at shutdown. It never signals it a second time.
+The binary signal and timeline signal in a batch can complete in either
+order. A fence submitted behind the batch proves when the renderer can
+discard that semaphore. If no such fence can be queued, the renderer holds
+it until shutdown. It never signals it a second time.
 
 **NVIDIA 580 compatibility.** The proprietary 580 branch defaults to CPU
 synchronization (`VELA_SYNC_FILE=0` behavior). This disables Vulkan sync_file
@@ -823,8 +825,24 @@ The buffer lock also lasts until the imported Vulkan memory is actually freed,
 including deferred retirement after GPU completion. Releasing the buffer as
 soon as the texture is destroyed lets its producer attach a new write fence
 while that import is still resident, stalling unrelated submissions again.
-A retirement timer collects these imports even when the desktop stops drawing;
-the producer need not wait for another output frame to receive its release.
+Vela 0.3 watches one completion sync_file in the Wayland event loop so
+a client can receive its release even if there is no next frame. On Venus
+the watch duplicates a covering submission fence. Without one it uses
+the 1 ms timer, since exporting another binary semaphore may block the
+compositor. Other drivers can reuse a cached submission sync_file or
+queue an empty batch that waits for the timeline and exports a semaphore.
+That batch has its own completion fence and does not advance the timeline.
+A failed watch or an early notification falls back to the timer. The
+timeline counter still decides when the image can be freed. If even the
+timer cannot be armed, the renderer uses its bounded GPU wait.
+
+Collection removes finished images from the shared list before releasing
+buffer locks. Release callbacks can retire and collect further images.
+Shutdown detaches each texture before releasing its pending upload and
+preserves the locks of live references. If the device idle wait fails
+without device loss, the compositor closes descriptors and releases host
+state while leaving Vulkan resources to process exit.
+
 Only shared-memory textures can be referenced by a pending upload. An
 imported DMA-BUF can therefore retire at the last submitted timeline point
 even when a separate upload has been recorded but has yet to be submitted.

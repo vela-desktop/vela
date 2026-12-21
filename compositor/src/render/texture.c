@@ -43,7 +43,10 @@ bool vela_texture_is_opaque(struct wlr_texture *wlr)
 static void retire(struct vela_texture *texture)
 {
     if (!texture->renderer) {
-        free(texture); // the renderer is already closed: nothing left to free
+        // The addon is detached at shutdown. Each outstanding reference
+        // still owns a buffer lock, including this last one.
+        if (texture->buffer) wlr_buffer_unlock(texture->buffer);
+        free(texture);
         return;
     }
     struct wlr_buffer *buffer = texture->buffer;
@@ -1265,21 +1268,21 @@ struct wlr_texture *vela_texture_create(struct vela_renderer *renderer, struct w
     return upload_buffer(renderer, buffer);
 }
 
-void vela_texture_release(struct vela_texture *texture)
+void vela_texture_release(struct vela_texture *texture, bool gpu_done)
 {
     VkDevice device = texture->renderer->vk->device;
     struct vela_upload *upload = &texture->upload;
-    if (upload->source) {
-        // The GPU is idle (or lost): the image goes at once.
-        if (upload->image) {
-            vkDestroyImageView(device, upload->view, NULL);
-            vkDestroyImage(device, upload->image, NULL);
-            vkFreeMemory(device, upload->memory, NULL);
-            upload->image = VK_NULL_HANDLE;
-            upload->view = VK_NULL_HANDLE;
-            upload->memory = VK_NULL_HANDLE;
-        }
-        finish_upload(texture);
+    if (!gpu_done) {
+        // The GPU may still read them: process exit reclaims them.
+        upload->image = texture->image = VK_NULL_HANDLE;
+    }
+    if (upload->image) {
+        vkDestroyImageView(device, upload->view, NULL);
+        vkDestroyImage(device, upload->image, NULL);
+        vkFreeMemory(device, upload->memory, NULL);
+        upload->image = VK_NULL_HANDLE;
+        upload->view = VK_NULL_HANDLE;
+        upload->memory = VK_NULL_HANDLE;
     }
     if (texture->image) {
         vkDestroyImageView(device, texture->view, NULL);
@@ -1293,11 +1296,12 @@ void vela_texture_release(struct vela_texture *texture)
     wl_list_init(&texture->link);
     if (texture->buffer) {
         wlr_addon_finish(&texture->addon);
-        texture->buffer = NULL;
         if (texture->refs <= 0) {
             free(texture); // only the buffer cache used it
             return;
         }
     }
-    texture->renderer = NULL; // wlroots will destroy it later
+    texture->renderer = NULL;
+    // Last: releasing the source can destroy this texture synchronously.
+    if (upload->source) finish_upload(texture);
 }
