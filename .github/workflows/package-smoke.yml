@@ -17,15 +17,9 @@ jobs:
       CCACHE_DIR: ${{ github.workspace }}/.ccache-package
       CCACHE_MAXSIZE: 350M
     steps:
-      - name: Build dependencies
-        run: >-
-          pacman -Syu --noconfirm --needed
-          base-devel git cmake ninja ccache python shaderc vulkan-headers wayland-protocols
-          qt6-tools wlroots0.20 wayland libxkbcommon pixman libinput
-          libdrm mesa vulkan-icd-loader freetype2 harfbuzz fontconfig
-          librsvg cairo qt6-base qt6-declarative qt6-svg qt6-wayland
-          layer-shell-qt pam polkit hicolor-icon-theme xorg-xwayland
-          pipewire wireplumber
+      # makepkg --syncdeps installs the PKGBUILD's dependencies, as vela-update does.
+      - name: Packaging tools
+        run: pacman -Syu --noconfirm --needed base-devel git ccache ninja
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -43,6 +37,8 @@ jobs:
           git config --system --add safe.directory '*'
           git checkout -B ci-package-source HEAD
           useradd -m builder
+          echo 'builder ALL=(root) NOPASSWD: /usr/bin/pacman' > /etc/sudoers.d/builder
+          chmod 440 /etc/sudoers.d/builder
           mkdir -p "$CCACHE_DIR"
           chown -R builder:builder "$CCACHE_DIR"
           cp -r packaging/arch /home/builder/pkgbuild
@@ -55,7 +51,7 @@ jobs:
             CMAKE_C_COMPILER_LAUNCHER=ccache CMAKE_CXX_COMPILER_LAUNCHER=ccache \
             VELA_GIT_URL=file://$GITHUB_WORKSPACE MAKEFLAGS=-j2 \
             CMAKE_GENERATOR=Ninja CMAKE_BUILD_PARALLEL_LEVEL=2 \
-            makepkg --noconfirm"
+            makepkg --syncdeps --noconfirm"
 
       - name: Compiler cache statistics
         if: always()

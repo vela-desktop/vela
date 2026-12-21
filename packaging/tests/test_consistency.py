@@ -156,17 +156,12 @@ class UbuntuBuildDepends(unittest.TestCase):
         self.assertEqual(len(listed), len(set(listed)), "duplicate package")
         for name in listed:
             self.assertRegex(name, r"^[a-z0-9][a-z0-9.+-]+$")
-
+        # CI reads the file with vela-update's parsing, not a copy of it.
+        update = read("packaging/vela-update")
         workflow = read(".github/workflows/ubuntu.yml")
-        command = re.search(r"apt-get install -y --no-install-recommends \\\n(.*?)\n\s*#",
-                            workflow, re.S)
-        self.assertIsNotNone(command, "ubuntu.yml's dependency install step")
-        installed = command.group(1).replace("\\", " ").split()
-        # CI also builds the RHI glyph test with private Qt headers.
-        ci_only = {"ccache", "qt6-base-private-dev"}
-        self.assertTrue(ci_only <= set(installed), "CI-only tool no longer installed")
-        installed = [name for name in installed if name not in ci_only]
-        self.assertEqual(sorted(installed), sorted(listed))
+        parse = "sed 's/#.*//'"
+        self.assertIn(f"show \"$latestFull:packaging/ubuntu/build-depends\" |\n            {parse} | tr -s ' \\t' '\\n\\n' | sed '/^$/d'", update)
+        self.assertIn(f"{parse} packaging/ubuntu/build-depends |\n            tr -s ' \\t' '\\n\\n' | sed '/^$/d'", workflow)
 
     def test_updater_fallback_matches_build_depends(self):
         update = read("packaging/vela-update")
