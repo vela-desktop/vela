@@ -1,36 +1,30 @@
 {
-  "collected_at": "2026-12-20T09:21:00+00:00",
+  "collected_at": "2026-12-21T10:31:56+00:00",
   "coverage": "top_10_only",
   "items": [
     {
-      "count": 278,
+      "count": 290,
       "path": "/vela-desktop/vela",
       "title": "Overview",
-      "uniques": 132
+      "uniques": 135
     },
     {
-      "count": 35,
+      "count": 40,
       "path": "/vela-desktop/vela/issues",
       "title": "/issues",
-      "uniques": 12
+      "uniques": 15
     },
     {
-      "count": 26,
+      "count": 30,
       "path": "/vela-desktop/vela/pulls",
       "title": "/pulls",
-      "uniques": 6
-    },
-    {
-      "count": 8,
-      "path": "/vela-desktop/vela/blob/main/docs/screenshots/files.webp",
-      "title": "/blob/main/docs/screenshots/files.webp",
       "uniques": 8
     },
     {
-      "count": 8,
+      "count": 9,
       "path": "/vela-desktop/vela/releases/tag/v0.2.0",
       "title": "/releases/tag/v0.2.0",
-      "uniques": 7
+      "uniques": 8
     },
     {
       "count": 8,
@@ -49,6 +43,12 @@
       "path": "/vela-desktop/vela/graphs/contributors",
       "title": "/graphs/contributors",
       "uniques": 4
+    },
+    {
+      "count": 6,
+      "path": "/vela-desktop/vela/blob/main/docs/screenshots/files.webp",
+      "title": "/blob/main/docs/screenshots/files.webp",
+      "uniques": 6
     },
     {
       "count": 6,
