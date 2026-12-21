@@ -236,8 +236,8 @@ the packages that its tests need, such as `qt6-base-private-dev`. The
 alternative was to keep hand-written lists in the workflows and compare them
 with the recipes. That still lets a package from a CI-only list mask a gap,
 as it did here. `packaging/tests/test_ci_workflows.py` rejects a package
-job that installs anything but those tools before the recipe's installer
-runs, or that skips the installer.
+job that skips the recipe's installer, or that installs anything else
+except those tools before the package is built.
 
 ### 5.3 State files
 

@@ -329,8 +329,11 @@ def job_steps(workflow, job):
     return body
 
 
-PACKAGE_MANAGER = re.compile(r"(?:- )?(?:run:\s*)?(?:sudo\s+)?(?:dnf|pacman|apt-get|apt)\s+(.*)")
-SUBCOMMANDS = {"install", "update", "upgrade", "makecache"}
+# Anywhere in a command, so that `then`, `sudo`, `env X=y`, `xargs` or a path
+# before it cannot hide an installation.
+PACKAGE_MANAGER = re.compile(r"(?:^|\s)(?:\S*/)?(dnf5?|yum|pacman|apt-get|apt)\s+(.*)")
+# Commands that install nothing by name: refreshing metadata or upgrading.
+REFRESH = {"update", "upgrade", "makecache", "check-update"}
 
 
 def installed_before(steps, marker):
@@ -362,12 +365,36 @@ def installed_before(steps, marker):
     words = set()
     for line in commands:
         for command in re.split(r"&&|\|\||[;|(]", line):
-            match = PACKAGE_MANAGER.fullmatch(command.strip())
+            match = PACKAGE_MANAGER.search(command)
             if not match:
                 continue
-            for word in re.split(r"[<>)]", match.group(1), maxsplit=1)[0].split():
-                if not word.startswith("-") and word not in SUBCOMMANDS:
-                    words.add(word)
+            text = re.split(r"[<>)]", match.group(2), maxsplit=1)[0]
+            try:
+                tokens = shlex.split(text)
+            except ValueError:
+                tokens = text.split()
+            flags, names, skip = [], [], False
+            for token in tokens:
+                if skip:
+                    skip = False  # The value of an option such as --define.
+                elif token.startswith("-"):
+                    flags.append(token)
+                    skip = token in ("--define", "-D")
+                else:
+                    names.append(token)
+            if names[:1] == ["builddep"] and all(name.endswith(".spec") for name in names[1:]) \
+                    and len(names) > 1:
+                continue  # The recipe's own installer.
+            if names and names[0] in REFRESH | {"install", "reinstall"}:
+                subcommand, names = names[0], names[1:]
+            else:
+                subcommand = None
+            pacman_refresh = match.group(1) == "pacman" and all(
+                re.fullmatch(r"-S[yu]+", flag) or flag.startswith("--") for flag in flags)
+            if not names and subcommand not in REFRESH and not pacman_refresh:
+                # Packages from stdin or a file (xargs, -) escape the allowlist.
+                names = [f"<unnamed {match.group(1)} packages>"]
+            words.update(names)
     return words
 
 
@@ -385,7 +412,8 @@ class PackageJobsUseThePackagingMetadata(unittest.TestCase):
         builddep = 'dnf builddep -y --define "vela_version $VELA_RPM_VERSION"'
         self.assertIn(builddep, steps)
         self.assertLess(steps.index(builddep), steps.index("rpmbuild -bb"))
-        self.assertEqual(installed_before(steps, builddep),
+        # Up to rpmbuild itself: nothing may be added after builddep either.
+        self.assertEqual(installed_before(steps, "rpmbuild -bb"),
                          {"git-core", "git", "rpm-build", "dnf5-plugins", "ccache"})
         self.assertIn("steps: *rpm-build", job_steps("build.yml", "fedora-package-45"))
 
@@ -418,7 +446,7 @@ class PackageJobsUseThePackagingMetadata(unittest.TestCase):
         cpack = "cpack --config build-ubuntu/CPackConfig.cmake -G DEB"
         self.assertIn(cpack, steps)
         self.assertEqual(installed_before(steps, cpack),
-                         {"ca-certificates", "git", '"${build_depends[@]}"', "ccache"})
+                         {"ca-certificates", "git", "${build_depends[@]}", "ccache"})
         before = steps[:steps.index(cpack)]
         # The DEB build matches vela-update's: no tools, so no private Qt headers.
         self.assertIn("-DVELA_BUILD_TOOLS=OFF", before)
@@ -439,10 +467,20 @@ class PackageJobsUseThePackagingMetadata(unittest.TestCase):
               - run: >-
                   pacman -Syu
                   qux
+              - run: if true; then apt-get install -y qt6-base-private-dev; fi
+              - run: |
+                  env DEBIAN_FRONTEND=noninteractive /usr/bin/apt-get install -y envpkg
+                  sed 's/#.*//' list | xargs apt-get install -y
+                  for package in a b; do dnf5 install -y "$package"; done
+                  apt-get update && pacman -Syu --noconfirm && dnf makecache
+                  dnf builddep -y --define "vela_version 1" vela.spec
+                  dnf builddep -y boost
               - run: MARKER
             """)
         self.assertEqual(installed_before(steps, "MARKER"),
-                         {"git", "foo", "$DEPENDENCIES", "bar", "baz", "qux"})
+                         {"git", "foo", "$DEPENDENCIES", "bar", "baz", "qux",
+                          "qt6-base-private-dev", "envpkg", "<unnamed apt-get packages>",
+                          "$package", "builddep", "boost"})
 
 
 if __name__ == "__main__":
