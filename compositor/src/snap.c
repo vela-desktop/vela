@@ -317,12 +317,15 @@ void vela_snap_update_zone(struct vela_server *server)
             zone = top ? VELA_SNAP_ZONE_MAXIMIZE : VELA_SNAP_ZONE_NONE;
         }
     }
-    if (zone == snapping->zone && vela_snap_equal(tile, snapping->tile) && output == snapping->output) {
+    int gap = zone == VELA_SNAP_ZONE_NONE ? 0 : window_gap(output, zone == VELA_SNAP_ZONE_MAXIMIZE);
+    if (zone == snapping->zone && vela_snap_equal(tile, snapping->tile) && output == snapping->output
+        && gap == snapping->gap) {
         return;
     }
     snapping->zone = zone;
     snapping->tile = tile;
     snapping->output = output;
+    snapping->gap = gap;
     if (zone == VELA_SNAP_ZONE_NONE) {
         remove_preview(snapping);
         return;
@@ -355,6 +358,7 @@ void vela_snap_end_zone(struct vela_server *server, bool apply)
     snapping->zone = VELA_SNAP_ZONE_NONE;
     snapping->tile = vela_snap_none;
     snapping->output = NULL;
+    snapping->gap = 0;
     struct vela_view *grabbed = server->grabbed;
     if (!apply || !grabbed || zone == VELA_SNAP_ZONE_NONE) {
         return;
@@ -374,13 +378,31 @@ static const char *view_id(const struct vela_view *view)
     return view->ext_handle ? view->ext_handle->identifier : NULL;
 }
 
+// Send the same physical dividers the compositor uses for every possible
+// layout. The shell can then update the gap without approximating the grid
+// from its rounded logical window size.
+static void append_snap_grid(struct vela_buffer *line, const struct vela_output *output)
+{
+    const struct wlr_box area = vela_output_physical_usable(output);
+    const double scale = output->wlr->scale;
+    vela_buffer_appendf(line, ",\"grid\":{\"scale\":%.9g,\"x\":[", scale);
+    for (int i = 0; i <= 12; ++i) {
+        vela_buffer_appendf(line, "%s%d", i ? "," : "", vela_snap_edge(area.width, i, scale));
+    }
+    vela_buffer_append(line, "],\"y\":[");
+    for (int i = 0; i <= 12; ++i) {
+        vela_buffer_appendf(line, "%s%d", i ? "," : "", vela_snap_edge(area.height, i, scale));
+    }
+    vela_buffer_append(line, "]}");
+}
+
 void vela_snap_offer_assist(struct vela_server *server, struct vela_view *view)
 {
     struct vela_output *output = view ? vela_view_output(view) : NULL;
     if (!output || vela_snap_is_none(view->snap) || !view_id(view)) {
         return;
     }
-    // {"window":id,"output":name,"tile":[x0,y0,x1,y1],"occupied":[[...]],"candidates":[id...]}
+    // The offer includes tile coordinates in twelfths and their physical grid.
     struct vela_buffer occupied = { 0 };
     struct vela_buffer candidates = { 0 };
     struct vela_view *other;
@@ -401,9 +423,11 @@ void vela_snap_offer_assist(struct vela_server *server, struct vela_view *view)
         struct vela_snap s = view->snap;
         vela_buffer_appendf(&line,
             "snap-assist {\"window\":\"%s\",\"output\":\"%s\",\"gap\":%d,\"tile\":[%d,%d,%d,%d],\"occupied\":[%s],"
-            "\"candidates\":[%s]}",
+            "\"candidates\":[%s]",
             view_id(view), output->wlr->name, window_gap(output, false), s.x0, s.y0, s.x1, s.y1,
             vela_buffer_text(&occupied), vela_buffer_text(&candidates));
+        append_snap_grid(&line, output);
+        vela_buffer_append(&line, "}");
         vela_shell_send(server, vela_buffer_text(&line));
         vela_buffer_finish(&line);
     }

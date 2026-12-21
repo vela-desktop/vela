@@ -584,7 +584,7 @@ private:
     // False when the file could not be opened, written or committed.
     bool saveCompositor(const QList<QPair<QString, QString>>& changes);
     bool saveCompositorKeys(const QStringList& keys); // the current values of these keys
-    void noteSaveFailure();
+    void noteSaveFailure(bool reread = true); // no reread when the existing file could not be read
     void publishSaveError();
     void clearSaveError();
     template<typename T>

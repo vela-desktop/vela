@@ -480,6 +480,46 @@ private slots:
         QVERIFY(invalid.windowPlaceOnWorkspace());
     }
 
+    void unreadableCompositorFileIsNotOverwritten()
+    {
+        if (geteuid() == 0) QSKIP("Root bypasses Unix read permissions.");
+        const QString relative = QStringLiteral("config/vela/vela.conf");
+        const QString path = home().filePath(relative);
+        const QByteArray original = "# keep this comment\nwindow-placement=simple\nscreen-off=17\nother-key=keep\n";
+        QVERIFY(writeFile(relative, original));
+        Preferences prefs;
+        CompositorSocket compositor;
+        QVERIFY(compositor.listening());
+        QCOMPARE(prefs.windowPlacement(), QStringLiteral("simple"));
+        QCOMPARE(prefs.screenOffMinutes(), 17);
+
+        const auto permissions = QFile::permissions(path);
+        const auto restore = qScopeGuard([&] { QFile::setPermissions(path, permissions); });
+        QVERIFY(QFile::setPermissions(path, QFileDevice::WriteOwner));
+        QFile probe(path);
+        QVERIFY(!probe.open(QIODevice::ReadOnly));
+
+        prefs.setWindowPlacement(QStringLiteral("smart"));
+        QCOMPARE(prefs.windowPlacement(), QStringLiteral("simple"));
+        prefs.setScreenOffMinutes(3);
+        QCOMPARE(prefs.screenOffMinutes(), 17);
+        QVERIFY(prefs.saveError().contains(path));
+
+        QVERIFY(QFile::setPermissions(path, permissions));
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), original);
+        file.close();
+        QVERIFY(!compositor.commands().contains("reload-config"));
+
+        prefs.setWindowPlacement(QStringLiteral("smart"));
+        QCOMPARE(prefs.windowPlacement(), QStringLiteral("smart"));
+        QCOMPARE(prefs.saveError(), QString());
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), QByteArray(original).replace("window-placement=simple", "window-placement=smart"));
+        QTRY_VERIFY(compositor.commands().contains("reload-config"));
+    }
+
     void readsTheFile()
     {
         write("[appearance]\nappTheme=dark\n[desktop]\nshowIcons=false\n[start]\nshowPinned=false\nicon=distribution\n"

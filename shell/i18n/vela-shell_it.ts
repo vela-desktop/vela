@@ -1164,7 +1164,7 @@
     </message>
     <message>
         <source>Window management</source>
-        <translation type="unfinished"></translation>
+        <translation>Gestione delle finestre</translation>
     </message>
     <message>
         <source>Sound</source>
@@ -1328,7 +1328,7 @@
     </message>
     <message>
         <source>smart window placement gap snap tile maximize workspace shortcuts</source>
-        <translation type="unfinished"></translation>
+        <translation>smart intelligente finestra finestre posizionamento spaziatura distanza aggancia affianca ingrandisci massimizza desktop area di lavoro scorciatoie</translation>
     </message>
     <message>
         <source>volume speakers headphones microphone output input sound</source>

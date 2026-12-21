@@ -87,6 +87,7 @@ struct vela_snapping {
     enum vela_snap_zone zone;
     struct vela_snap tile;
     struct vela_output *output;
+    int gap; // effective gap used for the cached preview
     // Below the dragged window, or NULL: a rectangle in a tree with rounded
     // corners (radius 8, as Vela's other floating things), no shadow.
     struct vela_tree *preview;

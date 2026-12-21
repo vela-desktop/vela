@@ -113,7 +113,8 @@ or exit fullscreen.
 
 Changes take effect on `reload-config` (Settings sends it automatically).
 Existing floating windows do not move on a settings change; snapped and
-maximized windows are refitted if their effective gap changes. Neither
+maximized windows are refitted if their effective gap changes. A drag
+preview or an open Snap Assist offer updates to match the new gap. Neither
 mode changes true fullscreen geometry or persists window state between
 sessions.
 

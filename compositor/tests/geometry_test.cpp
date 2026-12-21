@@ -481,3 +481,13 @@ TEST(Geometry, GapsPreserveFractionalSnapDivider)
     EXPECT_EQ(right.x, split + 14);
     EXPECT_EQ(right.x + right.width, area.width - 28);
 }
+
+TEST(Geometry, OddPhysicalGapKeepsComplementaryHalves)
+{
+    const vela_pixel_box area { 0, 0, 1920, 1080 };
+    const auto left = vela_gapped_tile(area, 0, 0, 6, 12, 17, 1.0);
+    const auto right = vela_gapped_tile(area, 6, 0, 12, 12, 17, 1.0);
+    EXPECT_EQ(left.x + left.width, 951);
+    EXPECT_EQ(right.x, 968);
+    EXPECT_EQ(right.x - left.x - left.width, 17);
+}

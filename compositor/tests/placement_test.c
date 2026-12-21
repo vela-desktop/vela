@@ -23,6 +23,23 @@ int main(void)
     const struct vela_place_obstacle first[] = { { { 16, 16, 20, 20 }, 110 } };
     check(area, first, 1, 20, 20, 16, true, 16, 52, 16);
 
+    // When the desired gaps cannot fit, keep the non-overlapping placement
+    // rather than let gap refinement penetrate either obstacle.
+    const struct vela_place_obstacle narrow[] = {
+        { { 0, 0, 40, 100 }, 110 },
+        { { 70, 0, 30, 100 }, 110 },
+    };
+    check(area, narrow, 2, 20, 100, 16, true, 0, 40, 0);
+    check(area, narrow, 2, 20, 100, 16, false, 0, 50, 0);
+
+    // When overlap is unavoidable, do not trade a larger weighted overlap
+    // for a smaller gap deficit.
+    const struct vela_place_obstacle tight[] = {
+        { { 0, 0, 40, 100 }, 120 },
+        { { 60, 0, 40, 100 }, 110 },
+    };
+    check(area, tight, 2, 30, 100, 16, true, 0, 40, 0);
+
     // In a fully occupied area, the less recent window takes the overlap.
     struct vela_place_obstacle halves[] = {
         { { 0, 0, 50, 100 }, 120 },

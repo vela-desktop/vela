@@ -282,8 +282,8 @@ bool vela_smart_place(rect area, const struct vela_place_obstacle *obstacles, si
     nx = unique(xs, nx);
     ny = unique(ys, ny);
     // Each candidate scans the visible cells. Reserve work for the local
-    // gap search too, including the initial deficit calculation.
-    size_t refine = (size_t)(2 * gap + 1) * (2 * gap + 1) + 1;
+    // gap search too (overlap and deficit), including the initial deficit.
+    size_t refine = 2 * (size_t)(2 * gap + 1) * (2 * gap + 1) + 1;
     if (n && (nx > SCORE_BUDGET / n / ny || refine > SCORE_BUDGET / n - nx * ny)) {
         free(xs);
         free(ys);
@@ -310,10 +310,17 @@ bool vela_smart_place(rect area, const struct vela_place_obstacle *obstacles, si
         for (int64_t y = max(min_y, anchor.y - gap); y <= min(max_y, anchor.y + gap); ++y) {
             for (int64_t x = max(min_x, anchor.x - gap); x <= min(max_x, anchor.x + gap); ++x) {
                 rect r = { x, y, width, height };
+                // Gaps are secondary to weighted overlap. Never introduce
+                // extra overlap merely to improve spacing.
+                double cost = overlap(cells, n, r);
+                if (cost > best_cost) {
+                    continue;
+                }
                 double d = gap_deficit(cells, n, gap, anchor, r);
                 int64_t dist = llabs(x - anchor.x) + llabs(y - anchor.y);
-                if (d < deficit || (d == deficit && dist < distance)) {
+                if (isfinite(d) && (cost < best_cost || d < deficit || (d == deficit && dist < distance))) {
                     best = r;
+                    best_cost = cost;
                     deficit = d;
                     distance = dist;
                 }

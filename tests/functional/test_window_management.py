@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Optional window management and unchanged Simple defaults."""
 
+import json
 import os
 import unittest
 
@@ -71,6 +72,31 @@ class WindowManagement(unittest.TestCase):
         self.vela.wait_for(lambda s: s.window(window)["w"] == out["w"] // 2)
         self.assertEqual(self.vela.wait_still(window), (out["x"], out["y"], out["w"] // 2, out["h"]))
 
+    def test_snap_assist_gap_update(self):
+        shell = self.vela.fake_shell()
+        self.configure(window_placement="smart", window_gap=16, window_gaps_tiled="yes")
+        self.vela.open_window(400, 300)
+        self.vela.open_focused(400, 300)
+        self.vela.keys("super+Left")
+        offer = json.loads(shell.wait_for("snap-assist ", containing='"gap":16').split(" ", 1)[1])
+        self.assertEqual(offer["grid"]["scale"], 1)
+        self.assertEqual(offer["grid"]["x"][6], 960)
+        shell.clear()
+
+        # Maximized-only changes must not invalidate an unchanged tile gap.
+        self.configure(window_placement="smart", window_gap=16,
+                       window_gaps_tiled="yes", window_gaps_maximized="yes")
+        shell.barrier()
+        self.assertEqual(shell.received("snap-assist-gap "), [])
+
+        self.configure(window_placement="smart", window_gap=20,
+                       window_gaps_tiled="yes", window_gaps_maximized="yes")
+        self.assertEqual(shell.wait_for("snap-assist-gap "), "snap-assist-gap 20")
+        shell.clear()
+        self.configure(window_placement="simple", window_gap=20,
+                       window_gaps_tiled="yes", window_gaps_maximized="yes")
+        self.assertEqual(shell.wait_for("snap-assist-gap "), "snap-assist-gap 0")
+
     def test_gapped_restore_keeps_client_shadow_origin(self):
         self.configure(window_placement="smart", window_gap=16,
                        window_gaps_tiled="yes", window_gaps_maximized="yes")
@@ -133,3 +159,69 @@ class WindowManagement(unittest.TestCase):
         self.vela.command(f"window {third} move-to 1")
         self.vela.wait_for(lambda s: s.window(third)["workspace"] == 1)
         self.assertEqual(self.vela.wait_still(third), before)
+
+
+class SnapPreviewReload(unittest.TestCase):
+    def test_gap_reload_updates_active_preview(self):
+        with Session(env={"VELA_DEBUG_ANIMATION": "1"}) as vela:
+            out = vela.state().output
+            window = vela.open_focused(400, 300, decorated=True)
+            x, y, _, _ = vela.wait_still(window)
+            x, y = x + 200, y + 16
+            center_x = out["x"] + out["w"] / 4
+            center_y = out["y"] + out["h"] / 2
+
+            def preview_at(cx):
+                geometry = f"geometry {cx:.3f} {center_y:.3f}"
+                return any("animation: snap-preview #" in line and geometry in line
+                           for line in vela.log_text().splitlines())
+
+            with vela.input_session() as send:
+                send("move", x, y, "sleep", "50", "down", "sleep", "50", "move", x, y + 10,
+                     "sleep", "50", "move", out["x"], int(center_y))
+                vela.wait_for(lambda _: preview_at(center_x), read_state=False, what="the original snap preview")
+
+                path = vela.config_path()
+                os.makedirs(os.path.dirname(path), exist_ok=True)
+                with open(path, "w") as config:
+                    config.write("window-placement=smart\nwindow-gap=20\nwindow-gaps-tiled=yes\n")
+                vela.command("reload-config")
+                # The preview must move before any further pointer event.
+                # A 20px exterior and 10px interior inset shift its center by 5px.
+                vela.wait_for(lambda _: preview_at(center_x + 5), read_state=False,
+                              what="the updated snap preview")
+                send("up")
+            self.assertEqual(vela.wait_still(window),
+                             (out["x"] + 20, out["y"] + 20, out["w"] // 2 - 30, out["h"] - 40))
+
+
+class SnapAssistPhysicalGrid(unittest.TestCase):
+    def test_fractional_dividers_in_offer(self):
+        with Session(scale=1.75) as vela:
+            shell = vela.fake_shell()
+            vela.open_window(400, 300)
+            vela.open_focused(400, 300)
+            vela.keys("super+Left")
+            offer = json.loads(shell.wait_for("snap-assist ").split(" ", 1)[1])
+            grid = offer["grid"]
+            self.assertEqual(grid["scale"], 1.75)
+            self.assertEqual(len(grid["x"]), 13)
+            self.assertEqual(len(grid["y"]), 13)
+            self.assertEqual(grid["x"][0], 0)
+            # vela_snap_edge moves the midpoint by one pixel at this scale.
+            self.assertEqual(grid["x"][6], 961)
+            self.assertEqual(grid["x"][-1], 1920)
+            self.assertEqual(grid["y"][0], 0)
+            self.assertEqual(grid["y"][-1], 1080)
+
+    def test_output_resize_invalidates_offer(self):
+        with Session() as vela:
+            shell = vela.fake_shell()
+            vela.open_window(400, 300)
+            vela.open_focused(400, 300)
+            vela.keys("super+Left")
+            offer = json.loads(shell.wait_for("snap-assist ").split(" ", 1)[1])
+            shell.clear()
+            vela.randr("--output", offer["output"], "--mode", "1367x769")
+            self.assertEqual(shell.wait_for("snap-assist-output-changed "),
+                             "snap-assist-output-changed " + offer["output"])

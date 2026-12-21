@@ -19,6 +19,7 @@
 #include "scene/frame.h"
 #include "scene/scene.h"
 #include "server.h"
+#include "shell.h"
 #include "util.h"
 #include "view.h"
 
@@ -291,12 +292,24 @@ void vela_output_create(struct vela_server *server, struct wlr_output *wlr)
     vela_output_schedule_frame(output);
 }
 
+// An open Snap Assist offer contains this output's physical grid.
+static void invalidate_snap_assist(struct vela_output *output)
+{
+    char line[256];
+    if (vela_format(line, sizeof(line), "snap-assist-output-changed %s", output->wlr->name)) {
+        vela_shell_send(output->server, line);
+    }
+}
+
 // A persisted disabled output is never initialized at creation: its cursor
 // swapchain is prepared after its first successful enable.
 static void handle_output_commit(struct wl_listener *listener, void *data)
 {
     struct vela_output *output = wl_container_of(listener, output, commit);
     const struct wlr_output_event_commit *event = data;
+    if (event->state->committed & (WLR_OUTPUT_STATE_MODE | WLR_OUTPUT_STATE_SCALE | WLR_OUTPUT_STATE_TRANSFORM)) {
+        invalidate_snap_assist(output);
+    }
     if (!output->wlr->enabled && (event->state->committed & WLR_OUTPUT_STATE_ENABLED)) {
         // A blanked output counts as black for an in-flight screen lock.
         vela_server_output_rendered(output->server, output);
@@ -916,6 +929,7 @@ void vela_output_arrange_layers(struct vela_output *output)
         || area.height != output->usable.height;
     output->usable = area;
     if (changed) {
+        invalidate_snap_assist(output);
         vela_views_usable_changed(output->server, output);
     }
 }

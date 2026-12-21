@@ -54,7 +54,9 @@ extern "C" {
 #include <QUrl>
 
 #include <algorithm>
+#include <cerrno>
 #include <cmath>
+#include <sys/stat.h>
 
 namespace {
 
@@ -2052,11 +2054,11 @@ void Preferences::publishSaveError()
     emit saveErrorChanged();
 }
 
-void Preferences::noteSaveFailure()
+void Preferences::noteSaveFailure(bool reread)
 {
     m_compositorSaveFailed = true;
     publishSaveError();
-    if (m_reportingSaveFailure) {
+    if (!reread || m_reportingSaveFailure) {
         return;
     }
     const QFileInfo info(compositorConfigPath());
@@ -2126,12 +2128,28 @@ bool Preferences::saveCompositor(const QList<QPair<QString, QString>>& changes)
     {
         QFile in(path);
         if (in.open(QIODevice::ReadOnly | QIODevice::Text)) {
-            lines = QString::fromUtf8(in.readAll()).split(u'\n');
+            const QByteArray original = in.readAll();
+            if (in.error() != QFileDevice::NoError) {
+                qWarning("vela-settings: cannot read %s: %s", qPrintable(path), qPrintable(in.errorString()));
+                noteSaveFailure(false);
+                return false;
+            }
+            lines = QString::fromUtf8(original).split(u'\n');
             for (QString& line : lines) {
                 line = modernLine(line); // the old Italian names, if the compositor hasn't changed them already
             }
             while (!lines.isEmpty() && lines.last().isEmpty()) {
                 lines.removeLast();
+            }
+        } else {
+            // Only a genuinely absent file may be created. A failed stat
+            // for any other reason (or an existing symlink) is not absence.
+            struct stat status { };
+            const QByteArray nativePath = QFile::encodeName(path);
+            if (::lstat(nativePath.constData(), &status) == 0 || errno != ENOENT) {
+                qWarning("vela-settings: cannot read %s: %s", qPrintable(path), qPrintable(in.errorString()));
+                noteSaveFailure(false);
+                return false;
             }
         }
     }

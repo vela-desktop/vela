@@ -354,6 +354,14 @@ void ShellController::handleCommand(const QByteArray& line)
         emit desktopTransferUndoReceived(command.mid(sizeof("desktop-transfer-undo ") - 1));
     } else if (parts.first() == "accessibility") {
         emit accessibilityReceived(command.mid(14));
+    } else if (command.startsWith("snap-assist-output-changed ")) {
+        emit snapAssistOutputChanged(QString::fromUtf8(command.mid(sizeof("snap-assist-output-changed ") - 1)));
+    } else if (parts.first() == "snap-assist-gap" && parts.size() == 2) {
+        bool ok = false;
+        const int gap = parts.at(1).toInt(&ok);
+        if (ok && gap >= 0 && gap <= 32) {
+            emit snapAssistGapChanged(gap);
+        }
     } else if (parts.first() == "snap-assist") {
         emit snapAssistRequested(QString::fromUtf8(command.mid(12)));
     } else if (parts.first() == "window-menu" && parts.size() == 8) {

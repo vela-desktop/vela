@@ -324,13 +324,27 @@ void vela_input_reload(struct vela_input *input)
     }
     load_pointer_settings(input);
     const struct vela_window_management next = input->server->window_management;
-    if ((previous.smart && previous.gaps_tiled ? previous.gap : 0) != (next.smart && next.gaps_tiled ? next.gap : 0)
+    const int tiled_gap = next.smart && next.gaps_tiled ? next.gap : 0;
+    const bool tiled_gap_changed = (previous.smart && previous.gaps_tiled ? previous.gap : 0) != tiled_gap;
+    if (tiled_gap_changed
         || (previous.smart && previous.gaps_maximized ? previous.gap : 0)
             != (next.smart && next.gaps_maximized ? next.gap : 0)) {
         struct vela_output *output;
         wl_list_for_each(output, &input->server->outputs, link)
         {
             vela_views_usable_changed(input->server, output);
+        }
+        // An existing drag preview must reflect the new gap even if the
+        // pointer stays in the same snap zone.
+        if (input->server->snapping->preview) {
+            vela_snap_update_zone(input->server);
+        }
+    }
+    // Snap Assist is a shell surface, not a compositor drag preview.
+    if (tiled_gap_changed) {
+        char line[64];
+        if (vela_format(line, sizeof(line), "snap-assist-gap %d", tiled_gap)) {
+            vela_shell_send(input->server, line);
         }
     }
 }
