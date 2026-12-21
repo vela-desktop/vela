@@ -286,8 +286,9 @@ struct vela_texture {
 
 struct vela_texture *vela_texture_from_wlr_texture(struct wlr_texture *texture);
 struct wlr_texture *vela_texture_create(struct vela_renderer *renderer, struct wlr_buffer *buffer);
-// When the renderer closes: frees the Vulkan resources at once, or, when GPU
-// completion is unknown (`gpu_done` false), forgets them for process exit.
+// The caller has detached the texture from the renderer's list. Release
+// may synchronously destroy it. Unknown GPU completion leaves the Vulkan
+// resources to process exit.
 void vela_texture_release(struct vela_texture *texture, bool gpu_done);
 
 // A CPU-visible block of memory for uploads and readbacks.

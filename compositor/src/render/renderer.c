@@ -333,8 +333,13 @@ static void destroy(struct vela_renderer *r)
     // Textures still alive lose their Vulkan resources; those wlroots no
     // longer uses vanish entirely, wlroots will destroy the others.
     // A pending upload's release callback may also remove the next texture.
-    while (!wl_list_empty(&r->textures)) {
-        struct vela_texture *texture = wl_container_of(r->textures.next, texture, link);
+    struct wl_list *head = &r->textures;
+    while (head->next != head) {
+        struct wl_list *link = head->next;
+        head->next = link->next;
+        head->next->prev = head;
+        wl_list_init(link);
+        struct vela_texture *texture = wl_container_of(link, texture, link);
         vela_texture_release(texture, !leave_to_exit);
     }
     if (gpu_idle && r->timeline && !vela_vulkan_unusable(r->vk)) vela_renderer_collect(r);

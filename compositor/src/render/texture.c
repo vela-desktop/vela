@@ -1292,8 +1292,6 @@ void vela_texture_release(struct vela_texture *texture, bool gpu_done)
         texture->image = VK_NULL_HANDLE;
         texture->memory = VK_NULL_HANDLE;
     }
-    wl_list_remove(&texture->link);
-    wl_list_init(&texture->link);
     if (texture->buffer) {
         wlr_addon_finish(&texture->addon);
         if (texture->refs <= 0) {

@@ -1868,7 +1868,12 @@ static void drop_textures_on_shm_release(struct wl_listener *listener, void *dat
     wl_list_remove(&ctx->release.link);
     // The final source unlock must be safe even if it destroys both the
     // texture being detached and the next one in the renderer's list.
-    assert(!own(ctx->owner)->renderer && !own(ctx->owner)->upload.source);
+    struct vela_texture *owner = own(ctx->owner);
+    struct vela_texture *sibling = own(ctx->sibling);
+    assert(!owner->renderer && !owner->upload.source);
+    assert(owner->link.next == &owner->link && owner->link.prev == &owner->link);
+    assert(sibling->link.prev == &sibling->renderer->textures);
+    assert(sibling->renderer->textures.next == &sibling->link);
     wlr_texture_destroy(ctx->owner->texture);
     ctx->owner->texture = NULL;
     wlr_texture_destroy(ctx->sibling->texture);
