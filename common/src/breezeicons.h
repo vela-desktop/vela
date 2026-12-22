@@ -106,8 +106,8 @@ inline QString breezeIcon(const QStringList& names, int pixels, bool light, bool
     for (const QString& variant : variants) {
         for (const QString& root : roots) {
             const QString theme = root + u'/' + variant;
-            auto index = indexes.constFind(theme);
-            if (index == indexes.cend()) {
+            auto index = indexes.find(theme);
+            if (index == indexes.end()) {
                 const QList<IconDirectory> read = readIconDirectories(theme);
                 if (read.isEmpty()) {
                     continue; // asked again: it may be installed later
