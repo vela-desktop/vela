@@ -1,21 +1,21 @@
 {
-  "collected_at": "2026-12-21T10:31:56+00:00",
+  "collected_at": "2026-12-22T10:11:23+00:00",
   "coverage": "top_10_only",
   "items": [
     {
-      "count": 290,
+      "count": 283,
       "path": "/vela-desktop/vela",
       "title": "Overview",
-      "uniques": 135
+      "uniques": 133
     },
     {
-      "count": 40,
+      "count": 42,
       "path": "/vela-desktop/vela/issues",
       "title": "/issues",
-      "uniques": 15
+      "uniques": 16
     },
     {
-      "count": 30,
+      "count": 31,
       "path": "/vela-desktop/vela/pulls",
       "title": "/pulls",
       "uniques": 8
@@ -27,22 +27,10 @@
       "uniques": 8
     },
     {
-      "count": 8,
-      "path": "/vela-desktop/vela/commits/main",
-      "title": "/commits/main",
-      "uniques": 5
-    },
-    {
-      "count": 8,
-      "path": "/vela-desktop/vela/issues/357",
-      "title": "/issues/357",
-      "uniques": 5
-    },
-    {
-      "count": 8,
+      "count": 7,
       "path": "/vela-desktop/vela/graphs/contributors",
       "title": "/graphs/contributors",
-      "uniques": 4
+      "uniques": 3
     },
     {
       "count": 6,
@@ -52,14 +40,26 @@
     },
     {
       "count": 6,
-      "path": "/vela-desktop/vela/releases",
-      "title": "/releases",
+      "path": "/vela-desktop/vela/issues/357",
+      "title": "/issues/357",
       "uniques": 5
     },
     {
       "count": 6,
       "path": "/vela-desktop/vela/commits",
       "title": "/commits",
+      "uniques": 4
+    },
+    {
+      "count": 5,
+      "path": "/vela-desktop/vela/actions/runs/44752368247/job/136343306678",
+      "title": "/actions/runs/44752368247/job/136343306678",
+      "uniques": 4
+    },
+    {
+      "count": 5,
+      "path": "/vela-desktop/vela/releases",
+      "title": "/releases",
       "uniques": 4
     }
   ],
