@@ -156,17 +156,12 @@ class UbuntuBuildDepends(unittest.TestCase):
         self.assertEqual(len(listed), len(set(listed)), "duplicate package")
         for name in listed:
             self.assertRegex(name, r"^[a-z0-9][a-z0-9.+-]+$")
-
+        # CI reads the file with vela-update's parsing, not a copy of it.
+        update = read("packaging/vela-update")
         workflow = read(".github/workflows/ubuntu.yml")
-        command = re.search(r"apt-get install -y --no-install-recommends \\\n(.*?)\n\s*#",
-                            workflow, re.S)
-        self.assertIsNotNone(command, "ubuntu.yml's dependency install step")
-        installed = command.group(1).replace("\\", " ").split()
-        # CI also builds the RHI glyph test with private Qt headers.
-        ci_only = {"ccache", "qt6-base-private-dev"}
-        self.assertTrue(ci_only <= set(installed), "CI-only tool no longer installed")
-        installed = [name for name in installed if name not in ci_only]
-        self.assertEqual(sorted(installed), sorted(listed))
+        parse = "sed 's/#.*//'"
+        self.assertIn(f"show \"$latestFull:packaging/ubuntu/build-depends\" |\n            {parse} | tr -s ' \\t' '\\n\\n' | sed '/^$/d'", update)
+        self.assertIn(f"{parse} packaging/ubuntu/build-depends |\n            tr -s ' \\t' '\\n\\n' | sed '/^$/d'", workflow)
 
     def test_updater_fallback_matches_build_depends(self):
         update = read("packaging/vela-update")
@@ -207,6 +202,15 @@ class CrossDistroPackagingParity(unittest.TestCase):
         self.assertTrue(core <= fedora_spec_field("Requires"))
         self.assertTrue(core <= deb_package_fields()["DEPENDS"])
 
+    def test_breeze_icons_are_required_everywhere(self):
+        # Vela's icon names are Breeze's: without it most icons are the
+        # theme's generic one (#431).
+        for path in ("packaging/arch/PKGBUILD", "packaging/arch/PKGBUILD.beta"):
+            self.assertIn("breeze-icons", arch_array(path, "depends"), path)
+        self.assertIn("breeze-icon-theme", fedora_spec_field("Requires"))
+        self.assertNotIn("breeze-icon-theme", fedora_spec_field("Recommends"))
+        self.assertIn("breeze-icon-theme", deb_package_fields()["DEPENDS"])
+
     def test_cosign_policy_matches_distribution_archives(self):
         # Arch and Ubuntu ship cosign in their repositories: Beta packages require it.
         self.assertIn("cosign", arch_array("packaging/arch/PKGBUILD.beta", "depends"))
@@ -228,6 +232,21 @@ class CrossDistroPackagingParity(unittest.TestCase):
         for package in ("python3-numpy", "python3-pil"):
             self.assertNotIn(package, fields["DEPENDS"])
             self.assertNotIn(package, fields["RECOMMENDS"])
+
+    def test_fedora_spec_build_requires_cover_the_ci_source_build(self):
+        # vela-update installs only the spec's BuildRequires. Fedora's CI
+        # build passing with a package outside them hid #426.
+        workflow = read(".github/workflows/fedora.yml")
+        match = re.search(r"\n          dnf install -y\n(.*?)\n\n      - ", workflow, re.S)
+        self.assertIsNotNone(match, "fedora.yml dependency installation")
+        ci_build = set(match.group(1).split())
+        # Version control, compiler cache and the CPU tests' runtime tools.
+        ci_only = {"git", "ccache", "gtest-devel", "dbus-daemon", "shared-mime-info",
+                   "pipewire", "pipewire-utils", "wireplumber"}
+        self.assertTrue(ci_only <= ci_build, "CI-only package no longer installed")
+        build_requires = {entry.split()[0] for entry in fedora_spec_field("BuildRequires")}
+        self.assertEqual(sorted(ci_build - ci_only - build_requires), [])
+        self.assertIn("qt6-qtbase-private-devel", build_requires)
 
     def test_qt_multimedia_preview_parity(self):
         for path in ("packaging/arch/PKGBUILD", "packaging/arch/PKGBUILD.beta"):

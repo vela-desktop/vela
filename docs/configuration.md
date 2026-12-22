@@ -415,7 +415,7 @@ These are useful for one-off overrides, nested sessions, experiments and trouble
 | Variable | Effect |
 |---|---|
 | `VELA_WALLPAPER` | Override the wallpaper image. SVG, PNG, JPEG and other supported formats can be used. |
-| `VELA_ICON_THEME` | Fallback icon theme when Qt cannot resolve one. Default: `breeze-dark`. |
+| `VELA_ICON_THEME` | Icon theme when none is chosen in Settings or KDE and no `QT_QPA_PLATFORMTHEME` names one ([system appearance](system-appearance.md#5-the-icon-theme-and-the-light-or-dark-mode)). Default: `breeze-dark`. |
 | `VELA_NESTED=1` | Set by the compositor for its apps when it runs in a window of another desktop (never inherited otherwise): Settings then treats the nested Alt shortcuts (Alt+E...) as taken. |
 
 ## Development and renderer diagnostics
