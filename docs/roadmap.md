@@ -107,7 +107,7 @@ taskbar layouts such as uncombined buttons, system sounds, font and regional
 settings, and printing/scanning integration. Which of these belongs in 0.4
 is provisional.
 
-**Vela UI Toolkit:** consolidate the existing shared `Vela.Controls`, theme
+**[Vela UI Toolkit](ui-toolkit.md):** consolidate the existing shared `Vela.Controls`, theme
 and motion infrastructure into a reusable Qt Quick/QML toolkit for the
 redesign. Define common design tokens, typography, iconography, controls,
 layouts, dialogs, menus, effects and animation policies, with keyboard and
@@ -177,6 +177,7 @@ own design, cost/maintenance analysis and definition of done.
 | **Touch, pen and tablet mode** | [#94](https://github.com/vela-desktop/vela/pull/94) | #94 (design) | design open, code pending | 0.3 proposed |
 | **On-screen keyboard** | [#95](https://github.com/vela-desktop/vela/pull/95) | #95 (design) | design open, code pending | 0.3 proposed |
 | **Experimental HDR** (renderer S7) | [renderer §11](renderer.md#11-stages) | — | not implemented | 0.3 candidate |
+| **Vela UI Toolkit** | [Toolkit proposal](ui-toolkit.md) | — | design proposed, shared controls already in use | 0.4 candidate, maturation in 0.5 (indicative) |
 | **Benchmark suite** | in PR | [#109](https://github.com/vela-desktop/vela/pull/109) | P0–P2 merged ([#353](https://github.com/vela-desktop/vela/pull/353), [#355](https://github.com/vela-desktop/vela/pull/355), [#358](https://github.com/vela-desktop/vela/pull/358)); further stages ongoing | 0.3 / unassigned |
 
 ## Next — Not yet assigned to a release
