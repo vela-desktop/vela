@@ -3,7 +3,7 @@
 > **Status:** Proposed. **Checked:** 22 December 2026, `04114e25`.
 >
 > **Remaining:** Review the module boundaries and the menu pilot. All
-> [migration stages](#migration-stages) and [measurements](#measuring-reuse-and-cost)
+> [migration stages](#migration-stages) and [performance measurements](#measuring-reuse-and-cost)
 > are open.
 
 Open a submenu in Files, move the pointer diagonally into it, then repeat
@@ -86,7 +86,7 @@ startup costs before we know which interfaces work.
 | **Foundation** | Semantic colors, text roles, spacing, shapes, motion, theme resolution and the data types describing capabilities | Qt value types, shared color math and validated data |
 | **Platform** | Native implementations for appearance, icons, navigation buttons, scaling helpers and window effects | Foundation contracts, Qt public APIs and the protocols required by each adapter |
 | **Primitives** | Text, SVG icons, fills, state layers, focus rings, outlines, shadows, clipping and motion | Foundation and Qt Quick |
-| **Controls** | Buttons, inputs, selection, sliders, list items, dialogs and individual menu panels | Primitives, Foundation and Qt Quick Templates |
+| **Controls** | Buttons, inputs, selection, sliders, list items, dialogs and individual menu panels | Primitives, Foundation, Qt Quick Templates and the Qt Quick Controls exceptions below |
 | **Patterns** | A stack of menus, command bars, navigation views, groups of rows, loading, empty and error states | Controls and lower visual layers |
 | **Application** | Optional engine setup, window defaults, action scope, navigation and translation helpers | Platform, Foundation and the visual layers selected by the application |
 
@@ -111,6 +111,16 @@ can use a dialog without bringing in file models or a navigation stack.
 The shell owns layer surfaces, output selection, activation and compositor
 requests. The compositor consumes only the small set of values it needs
 through a C-compatible boundary.
+
+Prefer `QtQuick.Templates` for standard behavior. Preserve the existing
+[Basic controls](visual-coherence.md#68-controls-qt-behaves-vela-looks-d12)
+where Vela reuses their editing or popup behavior. [TextBox](../common/controls/TextBox.qml)
+uses `QtQuick.Controls.Basic` for its text field and the Settings-local
+[Choice](../settings/qml/Choice.qml) uses it for the combo box.
+[Dialog](../common/controls/Dialog.qml) uses `QtQuick.Controls` for its
+scrollbar. Keep the existing `Qt6::QuickControls2` dependency. Document
+any new exception with the behavior it preserves and test the control
+in both looks. No custom global Qt style plugin is needed.
 
 ### Rules for accepting a component
 
@@ -165,9 +175,9 @@ compositor need not parse theme packages or load Qt.
 
 ### Rendering, input and accessibility
 
-- Use Qt Quick Templates for standard behavior. Keep the same focus order,
-  activation keys, accessible role, name, value and available actions in
-  every visual variant. A custom delegate must preserve that contract.
+- Follow the [control base rules](#boundaries-and-dependencies). Keep the
+  same focus order, activation keys, accessible role, name, value and
+  actions in every visual variant. A custom delegate must preserve that contract.
   A composite switch row should expose one toggle and one keyboard stop.
 - Use logical coordinates for layout. Align thin strokes and icons at the
   final output scale. Recompute on output changes. Preserve SVG sources,
@@ -193,26 +203,50 @@ compositor need not parse theme packages or load Qt.
 | Process | The executable explicitly chooses rendering and appearance mode. Keep the current one mode per process, Shell for the shell and prompt, Apps for Settings and Files. Install the mouse navigation filter once. |
 | QML engine | Register image providers per engine. Keep application-owned objects alive while exposed to QML. Drop engine callbacks and subscriptions on teardown. Start with one production engine per process. |
 | Window | Track activation, output, scale, focus return and modal action scope per window. Move the current singleton `Theme.windowActive` use behind a window context before supporting independent active and inactive windows in one engine. |
-| Window surface | For effects, register the window and role before showing it. Drop the effect on loss of a match. Keep watching while visible. Stop the watch on hide or surface teardown and restart on the next showing. |
-| Interaction | An opening owns its child panels, pending hover, focus target and action context. Closing invalidates pending work. A new opening cannot inherit it. |
+| Window surface | Register the window and role before showing it. Drop the effect on loss of a match. Watch while visible. Stop on hide or surface teardown and restart on show or surface recreation while visible. |
+| Interaction | An opening owns its child panels, pending hover and focus target. Dismissal cancels that work. Only an explicitly accepted command may pass to the host for deferred execution. A new opening cannot inherit it. |
 | Delegate | Bind to the current model identity. Clear transient hover, animation and pending callbacks on pooling or reuse. Persistent selection belongs to the model or view. |
 
-Follow [SurfaceWatch](../common/src/surfacewatch.h) and
-[BackgroundEffects](../common/src/backgroundeffects.h). A borrowed surface
-is valid only inside the ready callback. Keep the latest desired region,
-including an empty region, and reapply it on a fresh match. If discovery
-is missing or ambiguous, do not guess a surface. Test loss during an
-animation and reopening on a different output. A normal Files menu needs
-no separate Wayland role.
+### Blur readiness belongs to the window
+
+Today [BackgroundEffects](../common/src/backgroundeffects.cpp) exposes
+`Effects.blurAvailable` for the process. Losing a surface match drops
+that window's effect while this flag can stay true. Both
+[Settings](../settings/qml/Main.qml) and [Theme](../common/controls/Theme.qml)
+use the flag for transparency. A second live top-level on the same connection
+makes [top-level discovery](../protocols/vela-surface-discovery-v1.xml)
+ambiguous even when the compositor supports blur.
+
+Keep the global flag for capability discovery. The proposed window context
+exposes a separate observable `blurReady` for the current showing.
+
+1. Start opaque. Track the desired region from the component's geometry
+   and requested material independently of the fallback color. Otherwise
+   an opaque fallback can suppress the very request needed for recovery.
+2. With the capability present and a unique match, bind the effect and
+   submit the latest region, including an explicit clear for an empty
+   region. Use the borrowed surface only inside the
+   [ready callback](../common/src/surfacewatch.h). Enable the requested
+   translucent material only when its effect is ready for that commit.
+3. On loss, ambiguity, capability removal or hide, clear readiness and
+   use the opaque fallback for the affected content. Preserve transparent
+   space outside panels. Keep watching a visible window, ignore callbacks
+   from older showings and replay the latest request on recovery.
+
+Create and destroy a second `xdg_toplevel` role on the same connection
+mid-animation. Both top-levels must fall back while a uniquely matched layer
+keeps its blur. Check recovery without reopening, a cleared region while
+unmatched and a hide followed by a show on another output. A normal Files
+menu needs no separate Wayland role.
 
 ## Context menu pilot
 
 Use the [existing behavior](renderer.md#14-context-menus) as the baseline.
 Extract [MenuPanel](../shell/qml/MenuPanel.qml) and the
 [filter](../shell/qml/menufilter.js) together with the common interaction
-code. Moving those two files alone saves no implementation. Leave
-[Menus](../shell/qml/Menus.qml) and the Files `open` call sites intact
-during the first migration.
+code. Moving those two files alone saves no implementation. Preserve the
+opening signatures of [Menus](../shell/qml/Menus.qml) and the Files host.
+Audit the callbacks passed through them before switching each host.
 
 ### A stack hosted in an item
 
@@ -223,12 +257,12 @@ coordinate space for bounds, scrolled rows, submenus and reported regions.
 
 | Proposed interface | Contract |
 |---|---|
-| `open(entries, point, options)` | Replace the previous opening. Take a snapshot of the entry tree and action context, with explicit bindings for values that must stay live. Return whether there is anything to show. |
+| `open(entries, point, options)` | Replace the previous opening. Accept entries with host-bound command targets. Keep explicit bindings for live values such as transfer progress. Return whether there is anything to show. |
 | `hiddenKeys`, `fill`, available bounds | The host supplies the user's hidden entries, background role and usable rectangle. Above, centered, before, minimum width and keyboard mode are opening options. |
 | `isOpen`, `areas` | Read-only state and panel regions, including the travel of the entry animation. The host can clear blur with an empty list. |
-| `replaceEntries(entries)` | Rebuild the current root in place, for example after pinning. Invalidate affected descendants and stale hover work. |
+| `replaceEntries(entries)` | Rebuild the current root, refilter and dismiss if empty. Invalidate affected descendants and stale hover work. |
 | `dismiss()`, `closed(reason)` | Idempotent dismissal. Notify once after releasing the input area. Keep compatibility with each host's close callback through its adapter. |
-| `activated(entry)`, `pinRequested(entry)` | The host executes a command after dismissal or handles a pin in place. The stack knows nothing about files, tasks or running processes. |
+| `activated(command)`, `pinRequested(command)` | Transfer one accepted command to the host for execution after dismissal, or request a pin change in place. The stack knows nothing about files, tasks or running processes. |
 
 Keep a compatibility adapter for today's entry records. Support actions,
 disabled rows, checks and radio groups, icons, icon rows, shortcuts, live
@@ -239,6 +273,34 @@ only on an unambiguous key and text match. If the match disappears or is
 ambiguous, clear it. A translated label or an index alone cannot identify
 the target of a destructive action.
 
+### Command targets belong to the host
+
+Copying a JavaScript record preserves its function closures. In
+[TabPage](../explorer/qml/TabPage.qml), Copy uses the paths passed to
+`itemEntries`, while **Open** and **Delete permanently** read the selection
+again when invoked. Creating a file can change the selection in the meantime.
+Record this difference in P0. Before a host migrates, require the following
+contract for every command tied to an object, including legacy callbacks.
+
+1. At opening, the host binds a command to its owner, original target
+   identities and any model revision needed to detect replacement.
+   A menu `rowId` preserves focus only. A model index, mutable delegate or
+   function reading the current selection cannot serve as the target.
+2. Before releasing the panel, detach an accepted leaf command from the
+   view. After dismissal, the host checks owner, target and current
+   eligibility before dispatch. Recheck after any confirmation. Cancel on
+   removal, identity reuse, loss of eligibility or inability to prove the
+   match. Never redirect a command to the current selection or another tab.
+3. Keep the checks in the host or model. The stack only routes the command.
+   Give each opening a distinct identity so a late reply or rebuild cannot
+   update a replacement menu.
+
+| Host | Target and regression test |
+|---|---|
+| Files | Capture the originating tab, folder and selected paths. Invalidate on a location or model change that makes those targets uncertain. Open the menu on A and select B before activation. In a separate run, change selection during deferred dispatch. Open, Copy and the permanent-delete confirmation must refer to A or cancel. Repeat with the tab closed and with A replaced before confirming. Use fake operations. |
+| [Taskbar](../shell/qml/Taskbar.qml) | Bind the application and intended window identities. Reorder groups, remove the original group and reuse its row. Close and End task must never reach the replacement. Test with a fake task model. |
+| [System tray](../shell/src/tray.cpp) | Bind the item and service owner when requesting the menu. Validate them when the layout arrives and again on activation. Remove an item or restart its service between steps. Discard stale replies and never send the event to the new occupant of a row. |
+
 ### Interaction transitions
 
 | Event | Required outcome |
@@ -248,9 +310,19 @@ the target of a destructive action.
 | Click, tap or press Right on a parent | Open immediately. Flip the child at the available edge and account for scroll position. A secondary click opens the entry's own menu where present. |
 | Navigate by keyboard | Expand icon rows into reachable actions on keyboard opening. Skip disabled rows, keep focus visible, support arrows, Home, End, Enter, Space, mnemonics and escaped ampersands. Left or Esc returns one level. The Menu key dismisses the stack. |
 | Filter changes while open | Cancel stale timers, discard descendants of changed rows and restore a surviving selection. Dismiss if the root becomes empty. No invisible overlay may intercept the next click. |
-| Pin or unpin | Ask the host to toggle the item and rebuild the root. Keep the root open. A pin is a separate action from opening the file. |
-| Activate a leaf | Capture the intended action and target, reject a second activation, dismiss and restore focus, then queue one invocation. A callback may open another menu. Do not clear the new stack on return. |
+| Press the inline pin | The host validates the application and file, toggles the pin and rebuilds the root in place. Keep it open only if visible content remains. |
+| Activate a leaf | Accept its bound command once, dismiss and restore focus, then queue one invocation subject to host validation. A callback may open another menu. Do not clear the new stack on return. |
 | Outside press, lost host or teardown | Dismiss without executing an entry. Stop timers, disconnect callbacks and release child objects. A queued command must validate its owner before use. |
+
+Apply the empty-root rule after **every** rebuild, even if `hiddenKeys`
+has not changed. Test a taskbar app with no windows and only pinned files
+visible in [menu preferences](../settings/qml/pages/ContextMenuPage.qml).
+Use the inline pin to unpin the last file. The stack must stop hover
+work, release input, clear blur, return focus and notify the host exactly
+once. The next click must reach the underlying view. Repeat with a second
+pinned file and verify that the menu stays open without a close
+notification. The pin command in a file's secondary menu follows the
+ordinary leaf path and dismisses the stack.
 
 The shell adapter owns the transparent window, output moves, outside
 clicks, focus loss, `Menus.isOpen`, window actions, jump list rebuilds
@@ -279,7 +351,7 @@ T.Action {
     id: copyAction
     text: qsTr("Copy")
     icon.name: "edit-copy"
-    enabled: folder.selectionCount > 0
+    enabled: page.visible && page.model !== null && page.model.selectionCount > 0
     onTriggered: page.copySelection()
 }
 
@@ -291,26 +363,43 @@ Shortcut {
 
 ToolButton {
     visible: !page.isTrash
-    action: copyAction
-    text: ""
+    icon.name: copyAction.icon.name
+    enabled: copyAction.enabled
     tooltip: qsTr("Copy (Ctrl+C)")
+    onClicked: copyAction.trigger()
 }
 ```
 
 The example shows the bindings together. In Files, expose the action from
 the tab to the [command bar](../explorer/qml/CommandBar.qml). Derive the
 proposed `ownsFileShortcuts` from the active tab, view focus and modal
-state. Preserve the existing rules for Trash and read-only locations.
-Replace the old Ctrl+C handler in the same migration. Test copying text
-during rename, Ctrl+Shift+C for paths, toolbar clicks and Enter on the
-[tool button](../explorer/qml/ToolButton.qml). Each should trigger only
-its intended action.
+state. Replace the old Ctrl+C handler in the same migration. Keep the
+existing Trash and read-only rules. Use the tab's exposed `model` because
+the underlying folder can retain a selection on Home or This PC. Navigate
+there after selecting a file and verify that neither the shortcut nor the
+toolbar copies that file. Check Ctrl+Shift+C for paths and copying text
+during rename separately.
 
-A menu opened over a selection can outlive that selection. Share command
-metadata but capture the intended paths at opening when the existing
-command does so. On invocation recheck availability and the owning context.
-If the tab disappeared, cancel. Never silently substitute the new active
-tab or a new selection. Keep confirmation and error handling in Files.
+The explicit `onClicked` bridge preserves both Enter keys. The Files
+[tool button](../explorer/qml/ToolButton.qml) and the shared
+[button](../common/controls/Button.qml) call `clicked()` directly for
+Return and keypad Enter. With only `action: copyAction`, those handlers
+bypass the action. Use one activation path per button. Never combine this
+bridge with automatic dispatch through the button's `action` property.
+The toolbar uses the current selection. A menu can share the metadata but
+uses the [bound target](#command-targets-belong-to-the-host) from opening.
+
+Extend the [tool button test](../explorer/tests/tst_toolbutton.qml) to
+count both `triggered` and the model call. Require exactly one of each for
+a click, Space, Return, keypad Enter and Ctrl+C in the file view, and zero
+for an unavailable command. Counting `clicked` alone misses the regression.
+
+An offscreen Qt 6.12.1 check used the Files button and a fake model.
+The original example missed both Enter activations and left Copy enabled
+when simulating Home and This PC with a retained folder selection. The
+revised example passed those cases, mouse, Space, Ctrl+C, empty selection
+and shortcut suppression. Repeat in Files with real tab changes, focus
+and rename before accepting the migration.
 
 ## Preference row pilot
 
@@ -341,20 +430,47 @@ SwitchRow {
 Use the same control with a service and a local preference. The row
 forwards the user's proposed value once. A binding update must never
 emit a second request. Keep the label legible when only the switch is
-disabled. Preserve which part of the row is clickable. A `ChoiceRow`
-forwards a user choice by stable model identity where available. A list
-refresh or disappearing adapter must never commit a different choice.
+disabled. Preserve which part of the row is clickable.
 
-For [Bluetooth power](../common/bluetooth/bluetooth.cpp), the backend's
-[Requested](../shell/src/requested.h) owns the pending value and request
-number. Show the requested state immediately. Ignore older refusals, clear
-on matching confirmation and fall back to the reported value on refusal or
-timeout. Closing a page disconnects its view without cancelling the
-client's request. [Settings](../settings/src/main.cpp) and the
-[shell](../shell/src/main.cpp) have separate clients and request numbers.
-Use a fake service to test on, off, on again with the first refusal arriving
-last, service loss, timeout and a simultaneous change in Quick Settings.
-Check that both clients converge on the service's reported state.
+The [adapter choice](../settings/qml/pages/BluetoothPage.qml) currently
+looks up an index in the live adapter list. Give `ChoiceRow` a stable key
+such as the adapter address. Capture it when the user presses or selects
+the option and validate it on activation. For an index-only model, cancel
+if the list revision changes. Test removal and reordering between press
+and release and while navigating with the keyboard.
+
+### Bluetooth power and late replies
+
+The [Bluetooth client](../common/bluetooth/bluetooth.cpp) owns the
+[Requested](../shell/src/requested.h) value and request number. The
+current owner-generation check discards replies from a previous daemon.
+Within one generation, `Bluetooth::call` can publish an error before
+the `setPowered` callback checks the request number. The D-Bus timeout is 40 s and
+the switch timeout is 12 s. On service loss, `reported(false)` clears
+a pending off request but leaves a pending on request alive.
+
+Resolve these cases in the client before migrating the row. Keep the
+following rules independent of the lifetime of the page.
+
+| Event | Required client behavior |
+|---|---|
+| User requests a value | Show it immediately. Replace the old pending request and restart its deadline. Closing the page only disconnects the view. |
+| Property report | Remember the actual value. End the pending state on a matching report. A successful method reply alone cannot confirm the property. |
+| Method error | Check both the owner generation and `pending(id)` **before** publishing a power error or reverting the switch. Ignore superseded, already confirmed and expired calls. For a current refusal, restore the latest actual value and report the error. Keep `Cancelled` silent. Preserve unrelated operations' error handling. |
+| Timeout | Drop the pending request, show the latest actual value and ignore late method replies. Continue to accept authoritative property changes. |
+| Owner loss or replacement | Invalidate the generation, cancel the pending request in either direction, stop its timer and clear stale errors and adapter state. Add explicit cancellation to the client or its request helper. Initialize from the new owner's properties even when the value is still off. |
+
+Use a private fake service. Request on, off, on again and return a visible
+`Failed` error for the first request while the last is pending. Assert
+both the switch value and the absence of an error. Repeat after timeout
+and after confirmation. Refuse the current request as a positive control.
+Restart the service during a pending on request and return off in
+`GetAll`. Check immediately, then deliver the old reply and advance past
+the old deadline. Repeat in the other direction. Run concurrent changes
+from [Settings](../settings/src/main.cpp) and Quick Settings in the
+[shell](../shell/src/main.cpp). They have independent request numbers
+and must converge on the reported state without a spurious error when
+[a reversal cancels the other call](../bluetooth/src/power.c).
 
 A feature with shared presentation can follow the existing
 [Bluetooth UI module](../common/bluetooth/CMakeLists.txt). The shell
@@ -389,6 +505,24 @@ separable so a minimal program and the shell can take different paths.
 4. Cancel deferred work when its owner goes away. Destroy views before
    releasing the models they reference. Test closure before the first
    frame as well as a normal exit.
+
+Close the gap between the initial read and deferred watching. In
+[Files](../explorer/src/main.cpp), the [appearance provider](../common/src/appearance.cpp)
+reads configuration at construction. Its current `watch()` attaches
+watches without rereading. After the first swap, attach watches and
+reconcile with one fresh read in the provider. Keep ordinary watch repair
+separate from this one-time step because `reload()` can itself update
+the watched paths. Coalesce queued events without losing a later edit.
+Keep [Settings](../settings/src/main.cpp) on its early appearance watch.
+Its separate [external watchers](../settings/src/preferences.cpp) start
+once on the first swap or the 100 ms fallback, whichever comes first.
+
+In isolated configuration, change the theme and `menus/hidden` between
+the initial read and watch installation. Without a second write, verify
+the visible theme and filtered entries, including the independent
+`hiddenMenuEntriesChanged` signal. Also test an edit during watch repair,
+an unchanged file, both Settings startup orders and teardown before
+deferred work runs. Keep the catch-up read off the first-frame path.
 
 For a new client, make side-button navigation an explicit choice.
 The [current event filter](../common/src/navigationbuttons.cpp) consumes
@@ -526,7 +660,9 @@ After a full build with tools enabled, start with these existing checks.
 ```sh
 cmake --build build --target all_qmllint
 ctest --test-dir build --output-on-failure \
-    -R '^(controls|shell-controls|settings-controls|files-views)(-|$)|^(navigation-buttons|shell-themefile|context-menu-keys|qml-motion|shared-values)$|-qt-imports$'
+    -R '^(controls|shell-controls|shell-taskbar|settings-controls|files-views)(-|$)|^(navigation-buttons|shell-themefile|context-menu-keys|qml-motion|shared-values)$|-qt-imports$'
+ctest --test-dir build --output-on-failure \
+    -R '^(compositor[.]discovery|bluetooth-client|shell-requested-switches|settings-preferences)$'
 ```
 
 Run new component tests alongside these checks. Use the
@@ -574,24 +710,48 @@ There are no toolkit benchmark results yet.
    Hold the fixture, machine, GPU driver, power source, theme, scale,
    refresh rate and background load constant within each comparison.
 2. Alternate at least five paired runs per host and configuration. Start
-   a fresh process for each run. Record first open separately, then 50
-   reopen, submenu and close cycles with fixed entries and input timing.
-   Measure click or key activation separately from the intentional 400 ms
-   hover delay. Repeat under a documented competing workload.
+   a fresh process for each run. Use the three cases below in order,
+   with fixed entries and input timing. Open a submenu and close the
+   stack each time. Measure click or key activation separately from the
+   intentional 400 ms hover delay. Repeat under a documented competing
+   workload.
 3. Correlate input with the first presented frame containing the menu.
    Instrument that frame if the harness cannot identify it. Keep client
    swap time as a separate diagnostic. Record missed refreshes, failed
-   openings and incomplete samples. Retain raw samples, medians, p95 for
-   repeated opens and variation across runs.
-4. Sample process PSS from `/proc/PID/smaps_rollup` before the first open
-   and 15 seconds after the last close. Check live object counts after
-   deferred deletion and repeat the batch to detect continued growth.
+   openings and incomplete samples. Retain raw samples, valid counts and
+   variation across runs. Keep root and submenu timings separate.
+
+The [shell](../shell/src/main.cpp) keeps a hidden panel's graphics for
+10 seconds. Mixing the expensive rebuilds with quick reopens can hide a
+regression in either case. Compare each row independently.
+
+| Case per run | Shell context menu | Files in-window menu | Statistic across runs |
+|---|---|---|---|
+| First open | First use in the process | First use in the process | Median |
+| 50 warm reopens | Reopen 1 s after each hide on the same output. Verify the surface was retained. | Same delay with the window open | Median of per-run p95 values |
+| Five delayed reopens | Wait 15 s after each hide. Require `sceneGraphInvalidated` for the context menu and a new surface on reopening. | Same delay with the window open. The menu has no surface to release. | Median of per-run medians |
+
+Record a missing or late release as a failure. Never reclassify it as a
+warm sample. On remap, verify the first frame's blur, glyphs and curved
+shapes, including after the last release and rebuild.
+
+Sample process PSS from `/proc/PID/smaps_rollup` at settled idle before
+first use, 1 s after the last warm close and 15 s after the final close.
+Record absolute values and each change from initial idle. A new baseline
+allocation can disappear from a difference alone. At the same points,
+collect resident VRAM and GTT per DRM client from `/proc/PID/fdinfo`
+where supported, following [shell graphics memory](shell-graphics-memory.md).
+Mark unavailable counters explicitly. Check live objects after deferred
+deletion and repeat the warm and delayed batches in the same process to
+detect continued growth. After the 15 s sample, open and close once
+outside the timing series to prepare the next warm batch.
 
 | Metric per host and configuration | Proposed limit relative to the base |
 |---|---|
-| Median first-open latency and p95 repeated-open latency | At most one additional refresh period for each metric at the tested fixed rate |
+| First, warm and delayed latency as defined above | At most one additional refresh period for each metric at the tested fixed rate |
 | Missed refreshes and failed interactions | No repeatable increase in misses, zero lost or double actions |
-| Median retained PSS after closing | At most 1 MiB additional growth over the base, with no continuing growth across batches |
+| Median PSS at each sample point and median change from initial idle | At most 1 MiB above the corresponding base metric, with no continuing growth across batches |
+| Shell graphics release and resident memory | No missed release or repeatable increase in retained VRAM or GTT after release. Report warm residency separately. |
 | Closed stack | Zero live child panels, pending hover callbacks or active input grabs |
 
 Investigate a breach before proceeding. Repeat a noisy comparison and
@@ -603,19 +763,34 @@ sharpness or accessibility regression.
 ## Migration stages
 
 Each stage is a separate reviewable change or series. Keep a working build
-at each step. Migrate one caller at a time behind its existing entry point
-so a regression can be rolled back by reverting the affected change.
+at each step. Migrate callers independently behind existing entry points
+where possible. The two menu hosts currently compile the same panel and
+filter. Move those private files together with their callers in P3 so
+neither program needs a temporary public import for the internals.
 
 | Stage | Change | Exit condition |
 |---|---|---|
 | P0 | Record the two hosts' behavior, source counts and baseline timings. Add characterization tests. | The baseline identifies existing gaps separately from expected parity. |
-| P1 | Document theme roles, platform lifetimes and fallback fixtures. Start the gallery with existing controls. | Existing consumers and mixed theme combinations pass unchanged. |
-| P2 | Move the menu panel and filter into shared ownership. Keep the two hosts' public calls stable. | Files compiles without sourcing menu files from the shell. |
-| P3 | Extract the stack and migrate Files and the shell. Exercise one scoped Files action. | Both hosts pass the transition tests and the pilot meets the measured budget. Remove duplicate logic. |
-| P4 | Trial preference rows locally in Settings, then evaluate another real caller. | Both local and asynchronous settings work. Publish only the pieces with a second program. |
-| P5 | Extract optional setup helpers for Files and Settings. | Startup order, translations, input scope and independent teardown are verified for both. |
+| P1 | Document theme roles and platform lifetimes. Start the gallery with existing controls and per-window blur fixtures. | Verify mixed theme combinations, independent fallback and recovery after a lost match. |
+| P2 | Prepare both hosts in place. Bind and validate command targets, handle empty rebuilds and run shared fixtures through both entry points. Keep the current source paths. | Both programs build and pass the target, dismissal and empty-root tests. The shell also passes the last-pin test. |
+| P3 | Move the stack, panel, filter and both hosts' bindings together. Verify the scoped Files action in a separate change. | Both hosts pass the transition tests and meet the budget. One stack implementation remains. Files has no shell QML source dependency. |
+| P4 | Resolve stale Bluetooth replies and owner loss in the client. Trial preference rows in Settings, then evaluate another real caller. | Local and asynchronous settings pass the identity, timeout and restart cases. Share only the pieces with a second program. |
+| P5 | Extract optional setup helpers for Files and Settings. | Both verify deferred changes, startup order, translations, input scope and independent teardown. |
 | P6 | Apply proven patterns to remaining panels and clients. Keep surface and service adapters local. | All consumers rebuild. Check platform fallbacks, prompt isolation, display quality and input parity. |
 | P7 | Document stable imports and CMake targets. Test an installed example and evaluate distribution options. | A separate review determines whether external support and packaging are sustainable. |
+
+Treat the P3 menu move as one buildable, revertible change. Register
+`MenuStack` in [common](../common/CMakeLists.txt), keep its panel and
+filter private there and switch both hosts to the stack. Remove the old
+interaction logic and both source entries from each of the
+[shell](../shell/CMakeLists.txt) and [Files](../explorer/CMakeLists.txt)
+builds. Move the [relative filter import](../shell/tests/tst_menufilter.qml),
+[direct panel tests](../shell/tests/tst_menupanel.qml) and the menu cases
+from the [Expressive suite](../shell/tests/expressive/tst_controls.qml)
+to shared tests with access to the private sources. Keep host-specific
+tests in each application. Run a clean build, `all_qmllint` and both sets
+of tests. Revert the whole move if either host fails. The Files action
+can be reverted independently.
 
 ### Alternatives and decisions still open
 
