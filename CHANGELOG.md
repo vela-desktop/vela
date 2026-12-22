@@ -32,6 +32,9 @@ under "Unreleased" in the pull request that makes a user-visible change.
 - In virtual machines using Mesa Venus, Vela stays responsive while another
   application is using the GPU heavily (#412).
 
+- On AMD GPUs using RADV, an app that reuses buffers with implicit
+  synchronization no longer stalls animations in other windows (#438).
+
 - Settings offers a language once any Vela app has a finished translation.
   Spanish (Spain) also picks up Weblate's European Spanish catalog.
   Apps without that translation fall back to English.

@@ -42,6 +42,7 @@ the dependency to this target. Use the full build when collecting coverage.
 |---|---|---:|
 | **Benchmark P0/P1** (`benchmark-core`, `benchmark-probe-cli`, optional `benchmark-input-cli`) | Reserved-UID lifecycle, supervision, verified restoration, deterministic campaign planning, preflight archives, checkpoint/resume execution, instrument control parsing, and evidence checks. See the [P0/P1 operator guide](../benchmarks/README.md). | No |
 | **Benchmark P0 display fixtures** (`functional-benchmark-probe`, optional `benchmark-plasma-integration`) | Real Wayland input/presentation, capture marker identification, and KScreen read-back in an isolated virtual KWin. | Yes |
+| **Benchmark P3** (`benchmark-desktop-analyze`, `benchmark-desktop-workspace`, `benchmark-p3-*`, `benchmark-plasma-p3-*`) | Pixel detector parity, workspace ownership, native panel and window actions, and paired observations under load on isolated Vela and Plasma. The integration tests use virtual input and displays. Real kernel input is tested on a disposable CI runner. See the [P3 operator guide](../benchmarks/README.md#observe-native-desktop-interactions-p3). | Integration tests only |
 | **Compositor / GoogleTest** | FrameClock, vblank grid, late latching, adaptive margin, learned host latency, animation curves, output scale selection, display arrangement (overlap repair, gaps closed after unplugging, saved positions kept), pixel geometry, night light, color filters, sunrise/sunset, `vela.conf` parsing and `outputs.conf` persistence. | No |
 | **App activation** (`compositor.activation`) | Real Wayland clients and wlroots token/serial validation: background tokens with missing seat or source, stale background input and invalid serials cannot raise windows; valid foreground grants survive focus changes and source destruction, remain single-use, and cannot be issued or used while locked. Legacy X11 requests preserve the focused app or panel, minimized state and workspace; foreground dialogs still work. Final focus effects are stubbed. `functional-x11` also checks repeated `_NET_ACTIVE_WINDOW` requests against both Wayland and X11 fullscreen games, including unchanged pixels and explicit restoration of the background app. | Only the functional test |
 | **Files** (`files-copies`, `files-views`) | Copy/move behavior, atomic replacement across file/directory types, failed or unsupported exchanges, processes killed immediately before/after exchange, removal errors, and a simulated full disk with `RLIMIT_FSIZE`. Under Qt Quick Test, on a real `FolderModel` over 300 files: the Details and icon views' recycled delegates take their new file's state without a fade while scrolling, and the command bar's `ToolButton` (colors, `checked`, keys, focus, tooltip) ([visual coherence](visual-coherence.md#68-controls-qt-behaves-vela-looks-d12)). | No |
@@ -856,6 +857,15 @@ from `state` the missed vblanks, the frames shown and the commits held back:
 | implicit sync | at most 2 missed vblanks, commits held back |
 | CPU synchronization (`VELA_SYNC_FILE=0`) | implicit producer fences still respected, at most 2 missed vblanks |
 | `VELA_READY_WAIT=0` | at least 20 missed vblanks: proves the test really detects a stall |
+
+`tests/functional/test_benchmark_probe.py` also runs a foreground Wayland
+client that repaints a shared-memory buffer on every frame. This exercises
+pending uploads while the slow producer reuses DMA-BUFs (#438). Simply
+counting presented frames would miss the stall, since all 120 submissions
+can eventually reach the output. On RADV with a separate compute queue,
+both sync modes must yield at least 100 presentation intervals with a p95
+below three refresh periods (50 ms at 60 Hz). The test checks the feedback
+stream on other drivers and shared queues without imposing this timing bound.
 
 `tests/functional/test_capture.py` captures during four maximize/restore cycles
 at 2560x1440@180 Hz and fails on any capture error. When the allocated readback
