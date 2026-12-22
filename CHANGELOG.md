@@ -10,6 +10,15 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- Ubuntu packages match Arch and Fedora: File Explorer's quick preview plays
+  videos and sounds (`qml6-module-qtmultimedia` is recommended), the Beta
+  package installs Cosign itself, and NumPy and Pillow, used only by tests,
+  are no longer installed. Fedora packages require `sudo`, which the
+  updater uses.
+
+- `VELA_CPU_TARGET` (such as `znver5` or `native`) now applies to local
+  Experimental builds on Fedora and Ubuntu too, not only on Arch.
+
 ## 0.2.0 — 1 December 2026
 
 - Brazilian Portuguese: the shell, Files, Settings, the lock screen and the

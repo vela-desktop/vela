@@ -92,6 +92,9 @@ Never distribute a locally specialized binary as a standard v3 package.
 On Arch local package builds, set
 `VELA_CPU_TARGET=znver5 makepkg -si` (or use `native`), rather than relying
 only on `makepkg.conf` CFLAGS: Vela deliberately applies its CPU target last.
+`vela-update` passes the same variable to the local Experimental build on
+Arch, Fedora and Ubuntu (`VELA_CPU_TARGET=znver5 vela-update`); unset or
+empty means `x86-64-v3`.
 
 Measure the `vela-scene-diff-bench` executable **from each build directory**
 (method in [scene-diff-benchmark.md](scene-diff-benchmark.md)); a microbenchmark

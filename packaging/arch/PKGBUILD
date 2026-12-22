@@ -60,10 +60,10 @@ sha256sums=('SKIP')
 pkgver() {
     cd "$_name" || return 1
     local version count revision
-    # Accept normal CMake whitespace and trailing comments; reject empty output.
-    version=$(sed -nE 's/^[[:space:]]*VERSION[[:space:]]+([0-9]+(\.[0-9]+)+)([[:space:]]*(#.*|\))?)?$/\1/p' CMakeLists.txt | head -n 1)
+    # The single source of version metadata; reject empty output.
+    version=$(sed -n 's/^VELA_VERSION=\([0-9][0-9.]*\)$/\1/p' packaging/versions.conf | head -n 1)
     if [[ ! $version =~ ^[0-9]+(\.[0-9]+)+$ ]]; then
-        printf 'vela-git: unable to parse project VERSION from CMakeLists.txt\n' >&2
+        printf 'vela-git: unable to read VELA_VERSION from packaging/versions.conf\n' >&2
         return 1
     fi
     count=$(git rev-list --count HEAD) || return 1
@@ -75,6 +75,19 @@ build() {
     # vela-shell uses Qt6::GuiPrivate; rebuild the package after Qt upgrades.
     # Do not pin qt6-base to an exact version on rolling Arch derivatives.
 
+    # Keep allocation diagnostics useful even with !debug. Replace makepkg's
+    # unquoted debug mapping so paths with spaces stay one compiler argument.
+    local map="-ffile-prefix-map=$srcdir=${DBGSRCDIR:-/usr/src/debug}/${pkgbase:-$pkgname}" quoted
+    local cflags=" ${CFLAGS-} " cxxflags=" ${CXXFLAGS-} "
+    # Make and Ninja consume dollars before the shell sees the quotes.
+    quoted="${map//\$/\$\$}"
+    # Quote for the build shell. Bash %q can emit $'...' under LC_ALL=C,
+    # which Ninja treats as an invalid escape. Reopen quotes at apostrophes.
+    local apostrophe="'\\''"
+    quoted="'${quoted//\'/"$apostrophe"}'"
+    export CFLAGS="${cflags/" $map "/ }$quoted"
+    export CXXFLAGS="${cxxflags/" $map "/ }$quoted"
+
     # makepkg.conf gives the build options (CMAKE_BUILD_TYPE=None).
     cmake -B build -S "$_name" \
         -DCMAKE_BUILD_TYPE=None \
@@ -82,7 +95,7 @@ build() {
         -DCMAKE_INSTALL_PREFIX=/usr \
         -DCMAKE_INSTALL_LIBEXECDIR=lib/vela \
         -DVELA_BUILD_TOOLS=OFF \
-        -Wno-dev
+        -DVELA_BUILD_TREE_PATHS=OFF
     cmake --build build
 }
 

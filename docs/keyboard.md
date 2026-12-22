@@ -74,7 +74,9 @@ Plasma, GNOME, macOS and COSMIC, never the rule.
   libxkbcommon itself recommends v1 for keymaps sent to them.
 - **The layout's sources**, in order (`compositor/src/keyboard.c`): the
   `XKB_DEFAULT_*` variables, `vela.conf`, KDE's `kxkbrc` when KDE manages
-  the keyboard, systemd-localed's `/etc/X11/xorg.conf.d/00-keyboard.conf`.
+  the keyboard, systemd-localed's `/etc/X11/xorg.conf.d/00-keyboard.conf`
+  (`VELA_LOCALED_KEYBOARD` names another file, for the compositor and
+  Settings: the functional tests' missing one, [testing](testing.md)).
   Several layouts add `grp:win_space_toggle` unless `keyboard-options`
   already has a `grp:` option.
 - **`keyboard-options`** exists in `vela.conf` but has no control in
