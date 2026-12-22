@@ -105,11 +105,11 @@ static void pipelined_replies(struct vela_server *server)
     char name[201];
     memset(name, 'w', sizeof(name) - 1);
     name[sizeof(name) - 1] = '\0';
-    char *names[96];
-    for (size_t i = 0; i < sizeof(names) / sizeof(names[0]); ++i) {
-        names[i] = name;
+    struct vela_workspace desktops[96];
+    for (size_t i = 0; i < sizeof(desktops) / sizeof(desktops[0]); ++i) {
+        desktops[i] = (struct vela_workspace) { .name = name, .id = i + 1 };
     }
-    struct vela_workspaces ws = { .names = names, .count = 96 };
+    struct vela_workspaces ws = { .desktops = desktops, .count = 96 };
     server->workspaces = &ws;
     vela_buffer_append(&commands, "workspaces\n");
     vela_workspaces_json(server, &expected);
@@ -140,6 +140,33 @@ static void pipelined_replies(struct vela_server *server)
     vela_buffer_finish(&replies);
     vela_buffer_finish(&expected);
     vela_buffer_finish(&commands);
+    server->workspaces = NULL;
+}
+
+static void check_workspaces(struct vela_server *server, const char *commands, const char *expected)
+{
+    int fd = connect_client(server->loop);
+    request(fd, commands, strlen(commands));
+    request(fd, "workspaces\n", strlen("workspaces\n"));
+    struct vela_buffer reply = { 0 };
+    receive(server->loop, fd, &reply);
+    assert(strstr(reply.data, expected));
+    vela_buffer_finish(&reply);
+}
+
+static void workspace_identity(struct vela_server *server)
+{
+    server->workspaces = vela_workspaces_create(server);
+    server->workspaces->unreadable = true; // Keep fixture changes in memory.
+    check_workspaces(server, "workspace new\nworkspace new\n", "\"ids\":[1,2,3]");
+    check_workspaces(
+        server, "workspace rename 1 Work\n", "\"names\":[\"Desktop 1\",\"Work\",\"Desktop 3\"],\"ids\":[1,2,3]");
+    check_workspaces(server, "workspace move 1 0\n",
+        "\"current\":1,\"names\":[\"Work\",\"Desktop 2\",\"Desktop 3\"],\"ids\":[2,1,3]");
+    check_workspaces(server, "workspace move 0 2\n",
+        "\"current\":0,\"names\":[\"Desktop 1\",\"Desktop 2\",\"Work\"],\"ids\":[1,3,2]");
+    check_workspaces(server, "workspace close 1\nworkspace new\n", "\"ids\":[1,2,4]");
+    vela_workspaces_destroy(server->workspaces);
     server->workspaces = NULL;
 }
 
@@ -233,6 +260,7 @@ int main(void)
     vela_commands_listen(&server);
     snprintf(address.sun_path, sizeof(address.sun_path), "%s/vela-test.sock", directory);
     pipelined_replies(&server);
+    workspace_identity(&server);
     timezone_changes(&server);
     caffeine_expiry(&server);
 

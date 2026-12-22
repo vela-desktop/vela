@@ -745,8 +745,10 @@ If all slots are pending, the submission uses a binary semaphore. If
 export fails after submission, the renderer waits on the original timeline
 point before releasing buffers. Other drivers keep their existing paths.
 If exporting a binary semaphore fails, its signal has not been consumed.
-The renderer discards that semaphore after a later submission completes
-or at shutdown. It never signals it a second time.
+The binary signal and timeline signal in a batch can complete in either
+order. A fence submitted behind the batch proves when the renderer can
+discard that semaphore. If no such fence can be queued, the renderer holds
+it until shutdown. It never signals it a second time.
 
 **NVIDIA 580 compatibility.** The proprietary 580 branch defaults to CPU
 synchronization (`VELA_SYNC_FILE=0` behavior). This disables Vulkan sync_file
@@ -818,6 +820,45 @@ released, it isn't on screen) therefore blocked every frame until the app's GPU
 finished. So a client dmabuf's import is freed as soon as wlroots stops using it
 (when the GPU is done reading it) and redone if the app sends it again: 9 µs per
 import (median; 40 µs at most), against whole frames lost.
+
+The buffer lock also lasts until the imported Vulkan memory is actually freed,
+including deferred retirement after GPU completion. Releasing the buffer as
+soon as the texture is destroyed lets its producer attach a new write fence
+while that import is still resident, stalling unrelated submissions again.
+Vela 0.3 watches one completion sync_file in the Wayland event loop so
+a client can receive its release even if there is no next frame. On Venus
+the watch duplicates a covering submission fence. Without one it uses
+the 1 ms timer, since exporting another binary semaphore may block the
+compositor. Other drivers can reuse a cached submission sync_file or
+queue an empty batch that waits for the timeline and exports a semaphore.
+That batch has its own completion fence and does not advance the timeline.
+A failed watch or an early notification falls back to the timer. The
+timeline counter still decides when the image can be freed. If even the
+timer cannot be armed, the renderer uses its bounded GPU wait.
+
+Collection removes finished images from the shared list before releasing
+buffer locks. Release callbacks can retire and collect further images.
+Shutdown detaches each texture before releasing its pending upload and
+preserves the locks of live references. If the device idle wait fails
+without device loss, the compositor closes descriptors and releases host
+state while leaving Vulkan resources to process exit.
+
+Only shared-memory textures can be referenced by a pending upload. An
+imported DMA-BUF can therefore retire at the last submitted timeline point
+even when a separate upload has been recorded but has yet to be submitted.
+Waiting for that upload could put the wait ahead of its own signal. If
+image view creation fails, destroy the image and free its memory immediately.
+No GPU work references it and the producer is free to reuse the buffer.
+
+The regression in [#438](https://github.com/vela-desktop/vela/issues/438)
+needs a continuously repainting SHM client alongside the slow producer.
+On an RX 9070 XT with RADV 26.3.2 at 1920×1080 and 74.973 Hz, the physical
+output on `04114e25` showed 899 intervals longer than 1.5 refresh periods
+out of 1,797. In three matched headless runs on the same GPU, keeping the
+lock through retirement reduced that count from 897 to zero and the median
+of the three p95 frame intervals from 146.93 to 13.59 ms. Explicit sync
+had zero long intervals in both builds. The headless comparison measures
+GPU interference independently of physical scanout.
 
 Measured (headless at 60 Hz, `tools/vela-slowgpu`: an app whose GPU work, on a
 compute queue so as not to compete for the graphics one, ends ~150 ms after the

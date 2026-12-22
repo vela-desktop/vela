@@ -175,6 +175,33 @@ def child(adapter, base):
         finally:
             process.terminate()
             process.communicate(timeout=5)
+    scene = adapter.parent / "vela-bench-scene"
+    if scene.is_file():
+        applied = native("--apply", json.dumps(controlled), env=display_env)
+        assert applied.returncode == 0, applied.stderr
+        process = subprocess.Popen([str(scene), "--scene"], env=display_env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        try:
+            capture_deadline = time.monotonic() + 5
+            record = None
+            while time.monotonic() < capture_deadline:
+                remaining = capture_deadline - time.monotonic()
+                if remaining <= 0:
+                    break
+                captured = native("--capture", controlled[0]["name"], "1", env=display_env, timeout=min(12, remaining))
+                assert captured.returncode == 0, captured.stderr
+                if time.monotonic() > capture_deadline:
+                    break
+                candidate = json.loads(captured.stdout)
+                assert len(candidate["tiles"]) == 576, candidate.keys()
+                if any(marker["frame"] == 0x715000 for marker in candidate["markers"]):
+                    record = candidate
+                    break
+                time.sleep(min(.05, max(0.0, capture_deadline - time.monotonic())))
+            assert record is not None, "scene marker did not appear in KWin capture before deadline"
+            checks["native_scene_identified_through_declared_kwin_capture"] = True
+        finally:
+            process.terminate()
+            process.communicate(timeout=5)
     print("PLASMA_PREFLIGHT_EVIDENCE " + json.dumps({"schema": 1, "scope": "isolated-virtual-kwin-no-hardware-qualification",
            "checks": checks, "endpoint": found, "outputs": inventory}, sort_keys=True), flush=True)
 
