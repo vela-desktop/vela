@@ -31,6 +31,7 @@
 #include "session.h"
 #include "snap.h"
 #include "snapshot.h"
+#include "supervisor_child.h"
 #include "switcher.h"
 #include "text.h"
 #include "icons.h"
@@ -47,6 +48,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <wlr/backend.h>
 #include <wlr/backend/multi.h>
 #include <wlr/backend/wayland.h>
@@ -349,6 +351,22 @@ struct vela_server *vela_server_create(bool *unsupported_gpu, bool *device_lost)
     return server;
 }
 
+// Only the compositor inherits the supervisor's descriptors. Restore
+// CLOEXEC before launching any session programs.
+static int inherited_fd(const char *text)
+{
+    if (!text || *text < '0' || *text > '9') {
+        return -1;
+    }
+    char *end = NULL;
+    errno = 0;
+    long fd = strtol(text, &end, 10);
+    if (errno || *end || fd > INT_MAX || fcntl((int)fd, F_SETFD, FD_CLOEXEC) != 0) {
+        return -1;
+    }
+    return (int)fd;
+}
+
 bool vela_server_start(struct vela_server *server, const char *startup_command)
 {
     // In the supervised session the supervisor holds the socket and hands it
@@ -360,22 +378,16 @@ bool vela_server_start(struct vela_server *server, const char *startup_command)
     const char *runtime_fd_text = getenv("VELA_RUNTIME_DIR_FD");
     bool supervised = socket_fd && socket_display;
     if (supervised) {
-        char *end = NULL;
-        errno = 0;
-        long inherited = runtime_fd_text ? strtol(runtime_fd_text, &end, 10) : -1;
-        if (!runtime_fd_text || !*runtime_fd_text || !end || *end
-            || errno != 0 || inherited < 0 || inherited > INT_MAX
-            || !vela_runtime_dir_fd_private((int)inherited)
-            || fcntl((int)inherited, F_SETFD, FD_CLOEXEC) != 0) {
+        int runtime = inherited_fd(runtime_fd_text);
+        int listener = inherited_fd(socket_fd);
+        if (runtime < 0 || !vela_runtime_dir_fd_private(runtime)) {
             wlr_log(WLR_ERROR, "Supervisor did not provide a valid runtime-directory descriptor");
-            unsetenv("VELA_RUNTIME_DIR_FD");
-            unsetenv("VELA_WAYLAND_SOCKET_FD");
-            unsetenv("VELA_WAYLAND_DISPLAY");
-            return false;
-        }
-        server->runtime_dir_fd = (int)inherited;
-        snprintf(given, sizeof(given), "%s", socket_display);
-        if (wl_display_add_socket_fd(server->display, atoi(socket_fd)) == 0) {
+        } else if (!vela_supervisor_can_accept(listener)) {
+            wlr_log(WLR_ERROR, "Supervisor did not provide a listening socket");
+        } else if (wl_display_add_socket_fd(server->display, listener) == 0) {
+            server->runtime_dir_fd = runtime;
+            server->wayland_listener_fd = listener;
+            snprintf(given, sizeof(given), "%s", socket_display);
             socket = given;
         }
         unsetenv("VELA_RUNTIME_DIR_FD");
@@ -497,6 +509,14 @@ void vela_server_run(struct vela_server *server)
 
 void vela_server_destroy(struct vela_server *server)
 {
+    // On logout refuse new connections before dropping any clients. Otherwise
+    // Qt can reconnect to the supervisor's queue and try to recreate surfaces
+    // without a compositor. A terminal renderer failure needs that queue for
+    // the replacement compositor.
+    bool terminal_failure = vela_vulkan_terminal_failure(server->vulkan);
+    if (server->supervised && !terminal_failure && shutdown(server->wayland_listener_fd, SHUT_RDWR) != 0) {
+        wlr_log_errno(WLR_ERROR, "Can't stop accepting Wayland connections at logout");
+    }
     // Windows and outputs going away move nothing under a pointer any more.
     server->scene->rearranged = NULL;
     if (server->start_preview_timer) {
@@ -525,8 +545,7 @@ void vela_server_destroy(struct vela_server *server)
     // leave the systemd target/environment active until the supervisor ends
     // the session. Direct launches have no supervisor, so they must stop it
     // even on a terminal renderer failure.
-    if (vela_session_should_stop(server->session != NULL, server->supervised,
-            vela_vulkan_terminal_failure(server->vulkan))) {
+    if (vela_session_should_stop(server->session != NULL, server->supervised, terminal_failure)) {
         vela_session_run_hook("stop", NULL);
     }
     vela_xwayland_finish(server); // X11 windows before the Wayland clients

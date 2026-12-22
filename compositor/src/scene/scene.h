@@ -144,6 +144,12 @@ struct vela_scene {
     void (*rearranged)(void *data);
     void *rearranged_data;
     struct wl_event_source *rearranged_idle;
+    // Called when a surface that no output paces (hidden: covered, minimized,
+    // on another desktop) waits for a frame callback: it committed with one,
+    // or lost its last pacing output with one pending (scene/surface.c).
+    // Hidden surfaces get no callbacks; the owner may pace some anyway.
+    void (*unpaced)(struct wlr_surface *surface, void *data);
+    void *unpaced_data;
     // The acrylic tint of blurs (premultiplied sRGB): Windows 11's dark theme
     // one, or the light one when the shell is light.
     struct wlr_render_color acrylic_tint;

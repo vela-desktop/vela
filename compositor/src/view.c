@@ -10,6 +10,7 @@
 #include "command.h"
 #include "interact.h"
 #include "focus.h"
+#include "input.h"
 #include "bindings.h"
 #include "decoration.h"
 #include "layer.h"
@@ -202,6 +203,20 @@ static void send_fullscreen(struct vela_view *view, bool on)
     }
 #if WLR_HAS_XWAYLAND
     wlr_xwayland_surface_set_fullscreen(view->x11, on);
+#endif
+}
+
+// The minimized state has no xdg_toplevel configure state to send, but an
+// XWayland surface needs it mirrored: wlroots then writes the WM_STATE
+// property (Iconic/Normal) that clients like Wine wait for before they
+// accept focus again. Without it a deactivated Wine window stays in
+// "WM_STATE change pending" forever and ignores every WM_TAKE_FOCUS.
+static void send_minimized(struct vela_view *view, bool on)
+{
+#if WLR_HAS_XWAYLAND
+    if (view->x11) {
+        wlr_xwayland_surface_set_minimized(view->x11, on);
+    }
 #endif
 }
 
@@ -1114,10 +1129,14 @@ void vela_view_set_minimized(struct vela_view *view, bool on)
         return;
     }
     view->minimized = on;
+    // Before any focus work below: the WM_STATE ack must reach an X11
+    // client before the take-focus that comes with (re)activation.
+    send_minimized(view, on);
     if (view->handle) {
         wlr_foreign_toplevel_handle_v1_set_minimized(view->handle, on);
     }
     if (!on) {
+        view->restored_fullscreen_ns = view->fullscreen ? vela_now_ns() : 0;
         // The real window shows again at the end of the flight
         // (finish_restore); meanwhile it already gets the keyboard.
         vela_focus_view(server, view);
@@ -1129,6 +1148,11 @@ void vela_view_set_minimized(struct vela_view *view, bool on)
     vela_view_finish_open_animation(view);
     bool was_focused = vela_views_focused(server) == view;
     vela_node_set_enabled(&view->tree->node, false);
+    // A pointer the app locked or confined can't stay on a window no longer
+    // shown: let go, it goes to what is under it (vela_interact_rebase()). A
+    // game minimizing itself as Alt+Tab leaves it would keep it, still and
+    // hidden, until it let go on its own.
+    vela_input_release_constraint(server->input, vela_view_surface(view));
     vela_snapshot_animate(server, view, VELA_SNAPSHOT_MINIMIZE);
     if (server->grabbed == view) { // it was being dragged
         vela_snap_end_zone(server, false);

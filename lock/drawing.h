@@ -23,6 +23,7 @@
 #include <QSizeF>
 
 #include <algorithm>
+#include <string_view>
 
 namespace vela::lock {
 
@@ -138,7 +139,7 @@ inline void paintCapsDisplay(
 }
 
 // The characters of a UTF-8 password (multibyte ones count as one).
-inline qsizetype passwordCharacters(const std::string& password)
+inline qsizetype passwordCharacters(std::string_view password)
 {
     return std::count_if(password.begin(), password.end(),
         [](char c) { return (static_cast<unsigned char>(c) & 0xC0) != 0x80; });

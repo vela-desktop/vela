@@ -121,6 +121,7 @@ struct vela_server {
     bool unsupported_gpu; // renderer initialization failed; supervisor must not retry
     bool init_device_lost; // Vulkan context could not be created after a device loss
     bool supervised; // socket was handed over by supervisor; it owns the final stop hook
+    int wayland_listener_fd; // supervised only, borrowed from wl_display until its destruction
     char socket_name[64]; // our WAYLAND_DISPLAY
     // Exact XDG_RUNTIME_DIR inode inherited from the supervisor; -1 when
     // running nested/headless without supervision.
@@ -198,6 +199,10 @@ struct vela_server {
     // the state an app sets before mapping (xwayland.c)
     uint32_t xwayland_state_atoms[4];
     struct wl_event_source *xwayland_property_timer; // non-blocking property reply polling
+    // Paces the X11 windows that no output paces, while they ask for frames
+    // (xwayland.c); armed: a tick is due.
+    struct wl_event_source *xwayland_hidden_timer;
+    bool xwayland_hidden_armed;
     // The outputs as Xwayland sees them, in pixels (x11_root.h).
     struct vela_x11_root *x11_root;
     int xwayland_dpi; // the Xft.dpi published (xwayland.c), 0: none yet

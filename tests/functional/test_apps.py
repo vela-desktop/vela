@@ -1,17 +1,36 @@
 # SPDX-FileCopyrightText: 2026 Brando Giuffrida
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""What every Vela app gets from common/ (vela-app): the mouse's side buttons
-as the Back and Forward commands, whatever has the focus. Checked on File
-Explorer, through its window title."""
+"""Settings and Files on a live Wayland session: logout, and the mouse's side
+buttons as the Back and Forward commands, checked through the window title."""
 
 import os
 import tempfile
 import unittest
 
-from harness import BUILD, Session
+from harness import BUILD, TIME_SCALE, PrivateBus, Session
 
 FILES = os.path.join(BUILD, "explorer", "vela-files")
+SETTINGS = os.path.join(BUILD, "settings", "vela-settings")
+
+
+@unittest.skipUnless(os.path.exists(SETTINGS) and os.path.exists(FILES), "Desktop apps not built")
+class Logout(unittest.TestCase):
+    def test_reconnecting_clients_exit_without_a_signal(self):
+        # Like the session hook in #397. Start outside the supervisor's
+        # process tree so its SIGTERM cannot mask a crash in QtWayland.
+        with PrivateBus() as bus, Session(supervise=True, env={"DBUS_SESSION_BUS_ADDRESS": bus.address}) as vela:
+            env = dict(vela.client_env, QT_QPA_PLATFORM="wayland", QT_WAYLAND_RECONNECT="1",
+                       PIPEWIRE_REMOTE="vela-nonexistent")
+            for command in ([SETTINGS, "--page", "credential-setup"], [FILES, env["HOME"]]):
+                vela.open_window(command=command, env=env, timeout=15)
+            for client in vela.clients:
+                self.assertIsNone(client.poll(), f"{client.args} exited before logout")
+            vela.command("logout")
+            for client in vela.clients:
+                # Qt may report a failed connection with a nonzero exit code.
+                self.assertGreaterEqual(client.wait(timeout=10 * TIME_SCALE), 0, client.args)
+            self.assertEqual(vela.process.wait(timeout=15 * TIME_SCALE), 0)
 
 
 @unittest.skipUnless(os.path.exists(FILES), "vela-files not built (VELA_BUILD_SHELL=OFF)")
