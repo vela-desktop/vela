@@ -10,6 +10,19 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- When a move requires copying, Files leaves newly added files behind
+  if the copy did not include them. If copying or syncing an item fails,
+  Files keeps that item's source. Files checks that an item approved
+  for replacement still matches. For a previously free name, Files
+  refuses to overwrite an item another program creates. An approved
+  replacement can still race a change between the last check and the
+  rename. Files no longer offers to undo a merged move by moving the
+  entire destination folder. Merging no longer follows a link to a folder
+  inside the destination: Files reports an error instead (#407).
+
+- Copying a named pipe or another special file in Files now reports an
+  error instead of blocking the transfer (#407).
+
 - Signing out with Settings or Files open no longer crashes Qt when it
   tries to reconnect. Both apps can still reconnect after a compositor
   crash (#397).

@@ -1,7 +1,7 @@
 {
   "qt": {
     "clazy": {
-      "detaching-temporary": 145,
+      "detaching-temporary": 144,
       "non-pod-global-static": 87,
       "range-loop-detach": 137
     },
