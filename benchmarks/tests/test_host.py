@@ -432,6 +432,68 @@ class HostOperations(unittest.TestCase):
         self.assertIn(str(self.layout.probe), current["files"])
         self.assertFalse(any(command[0] in ("useradd", "userdel", "usermod") for command in self.host.calls))
 
+    def p2_code_layout(self):
+        from vela_bench.discovery import file_hash
+        record = self.setup_account()
+        desktop = self.layout.helper.parent / "vela_bench/desktop.py"
+        desktop.unlink()
+        del record["files"][str(desktop)]
+        # Ownership hashes describe the older installed code, rather than
+        # merely removing a module from an otherwise current installation.
+        installed = self.layout.helper.parent / "vela_bench/host.py"
+        installed.write_text("# Synthetic owned P2 launcher implementation\n")
+        record["files"][str(installed)] = file_hash(installed)
+        atomic_json(self.layout.record, record)
+        self.host.calls.clear()
+        return record, desktop
+
+    def test_setup_migrates_p2_to_p3_with_scene_tool_and_preserves_account_policies_and_evidence(self):
+        from vela_bench.discovery import file_hash
+        old, desktop = self.p2_code_layout()
+        account = self.host.user()
+        directory = self.pilot_state()
+        state = read_json(directory / "state.json")
+        state["stage"] = "done"
+        atomic_json(directory / "state.json", state)
+        evidence = directory / "sample.jsonl"
+        evidence.write_bytes(b'{"event":"prior-P2-evidence"}\n')
+        evidence_before = {path.name: path.read_bytes() for path in directory.iterdir()}
+        tools = self.layout.path("built-tools")
+        tools.mkdir()
+        for name in ("vela-bench-probe", "vela-bench-desktop", "vela-screen-dump", "vela-bench-input", "vela-slowgpu", "vela-bench-scene"):
+            (tools / name).write_bytes(b"\x7fELFsynthetic unexecuted fixture " + name.encode())
+        current = install(self.host, self.layout, pam_dir=self.pam, tools_dir=tools)
+        require_current_launcher(self.layout)
+        self.assertEqual(current["status"], "ready")
+        self.assertIs(self.host.user(), account)
+        for name in ("uid", "gid", "account_tag", "home", "private_homes"):
+            self.assertEqual(current[name], old[name])
+        self.assertEqual(current["files"][str(desktop)], file_hash(desktop))
+        self.assertEqual(desktop.stat().st_mode & 0o777, 0o644)
+        scene = self.layout.helper.parent / "vela-bench-scene"
+        self.assertEqual(scene.read_bytes(), (tools / scene.name).read_bytes())
+        self.assertEqual(scene.stat().st_mode & 0o777, 0o755)
+        self.assertEqual(current["files"][str(scene)], file_hash(scene))
+        for name, digest in old["files"].items():
+            if not Path(name).is_relative_to(self.layout.helper.parent):
+                self.assertEqual(file_hash(name), digest)
+                self.assertEqual(current["files"][name], digest)
+        self.assertEqual({path.name: path.read_bytes() for path in directory.iterdir()}, evidence_before)
+        self.assertFalse(any(command[0] in ("useradd", "userdel", "usermod", "chvt") for command in self.host.calls))
+        self.assertEqual(install(self.host, self.layout, pam_dir=self.pam, tools_dir=tools), current)
+
+    def test_p2_module_migration_also_works_without_tools_and_does_not_adopt_an_unowned_desktop_module(self):
+        old, desktop = self.p2_code_layout()
+        desktop.write_text("# Unowned file: do not overwrite\n")
+        with self.assertRaisesRegex(BenchError, "Unowned installed code path"):
+            install(self.host, self.layout, pam_dir=self.pam)
+        self.assertEqual(desktop.read_text(), "# Unowned file: do not overwrite\n")
+        self.assertEqual(read_json(self.layout.record), old)
+        desktop.unlink()
+        current = install(self.host, self.layout, pam_dir=self.pam)
+        self.assertIn(str(desktop), current["files"])
+        require_current_launcher(self.layout)
+
     def test_migration_does_not_adopt_a_missing_original_core_module(self):
         old = self.setup_account()
         path = self.layout.helper.parent / "vela_bench/archive.py"

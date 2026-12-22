@@ -4,8 +4,8 @@ The benchmark runner validates whether a local machine can run isolated Vela
 and Plasma Wayland sessions, acquire input and presentation evidence, and
 restore the machine after normal exit, a worker crash or a hung benchmark
 session (P0). It supports deterministic campaign planning, preflight archives,
-checkpoint/resume execution and offline reports (P1), plus fixed native Wayland
-client measurements (P2).
+checkpoint/resume execution and offline reports (P1), fixed native Wayland
+client measurements (P2), and coarse native desktop observations (P3).
 
 ## Preview, planning and setup
 
@@ -190,6 +190,57 @@ between archives are outside P2.
 Use `--vela-sync-test` to run a distinct Vela diagnostic profile with
 `VELA_SCANOUT=0` and `VELA_READY_WAIT=0`. The plan, resume and export checks
 bind results to the selected profile. Plasma uses its normal profile.
+
+## Observe native desktop interactions (P3)
+
+P3 (`p3-desktop-observation-v7`) runs fixed launcher, window and workspace actions inside isolated Vela and
+Plasma Wayland sessions, using full-output PNGs, native configure/focus streams
+and kernel input receipts to bound coarse visible response and stability.
+Frame-level motion cadence and optical latency are outside this method.
+
+Build `vela-bench-scene` alongside the P0/P2 instruments and refresh setup
+before running `observe`:
+
+```sh
+cmake --build build --target vela-bench-probe vela-bench-input vela-bench-desktop vela-screen-dump vela-bench-scene vela-bench-cpuload vela-slowgpu
+sudo scripts/vela-bench setup --update --tools-dir build/tools
+scripts/vela-bench observe --dry-run --target vela --target plasma --fast
+sudo scripts/vela-bench observe --target vela --target plasma --fast
+```
+
+The controller bounds visible response between the last capture before
+the change and the first capture that shows it. It checks launcher and menu
+tiles together with native focus events. For drag and resize it tracks the
+identified window's position or size from the button press. For restore it
+verifies the maximized window first and measures from the restore shortcut.
+The panel test reports missing observations when there are too few samples
+to determine a pause or repeat count. Each loaded sequence uses one scene
+across launcher open, close and drag. Paired effects subtract the control
+interval from the loaded interval (`loaded_minus_control_bounds`).
+
+P3 observes at scale 1 only. Its markers and resize grips are physical-pixel
+patterns, and the audit refuses a scene that reports another device pixel
+ratio; fractional scaling is outside this method.
+
+Select any subset of `responsiveness`, `motion` and `slow-apps` with `--phase`
+(defaults to all three; `--fast` runs one repetition per target, omitting it
+runs three). `--resume RUN_ID` and `--vela-sync-test` work as in P2.
+
+| Phase | Evidence |
+| --- | --- |
+| `responsiveness` | Six launcher open/close cycles (`launcher-0` warm-up), launcher search and verified app launch receipt, show-desktop hide/restore, held Alt+Tab focus exchange and native window menu open/close. |
+| `motion` | Identified window drag and resize along fixed physical paths, panel open and close, snap left and right, maximize and restore, and a round trip between two workspaces. |
+| `slow-apps` | Four fresh control/loaded pairs (explicit and implicit 150 ms delayed GPU producers with `--desktop-load`, pinned CPU contention and GPU compute contention), each exercising launcher open/close and window drag (24 sequences per desktop and repetition). |
+
+For Vela motion tests, the controller prepares both workspaces in the
+disposable profile before login. The adapter only queries them. It records
+whether the compositor exposes stable IDs or positional indices. On Plasma
+the adapter checks the D-Bus owner and the ID returned by KWin before removing
+an extra workspace it created. Cleanup verifies the initial topology.
+
+Use the same tool build for every repetition. Earlier development archives
+with different P3 workload identities cannot resume as v7. P0–P2 workflows
+remain available independently.
 
 After an interrupted or failed restoration, run
 `sudo scripts/vela-bench recover` from the local TTY before starting another

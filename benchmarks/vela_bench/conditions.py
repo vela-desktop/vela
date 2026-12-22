@@ -184,7 +184,11 @@ def compare_outputs(observed, wanted, *, priorities=False):
             before = next(mode for mode in row["modes"] if mode["id"] == row["current_mode_id"])
             after = next(mode for mode in current["modes"] if mode["id"] == current["current_mode_id"])
             if any(before[key] != after[key] for key in ("width", "height", "refresh_mhz")):
-                raise BenchError("Applied mode differs from the recorded physical mode")
+                raise BenchError(
+                    f"Applied mode differs from the recorded physical mode for {row['name']}: "
+                    f"expected {before['width']}x{before['height']} at {before['refresh_mhz']} mHz, "
+                    f"observed {after['width']}x{after['height']} at {after['refresh_mhz']} mHz"
+                )
 
 
 def display_command(layout, adapter, outputs=None):
@@ -597,6 +601,26 @@ def restore_non_output_conditions(host, snapshot):
     return result
 
 
+def _restored_output_config(saved_outputs, observed):
+    """Resolve saved physical modes against the observed backend IDs."""
+    wanted = []
+    current = {row["name"]: row for row in observed}
+    for saved in saved_outputs:
+        found = current.get(saved["name"])
+        if found is None:
+            raise BenchError("Original monitor is no longer connected during restoration")
+        restored = dict(saved, modes=found["modes"])
+        if saved["enabled"]:
+            mode = next(mode for mode in saved["modes"] if mode["id"] == saved["current_mode_id"])
+            match = next((row for row in found["modes"]
+                          if all(row[key] == mode[key] for key in ("width", "height", "refresh_mhz"))), None)
+            if match is None:
+                raise BenchError(f"Original output mode is unavailable during restoration: {saved['name']}")
+            restored["current_mode_id"] = match["id"]
+        wanted.append(restored)
+    return wanted
+
+
 def restore_conditions(host, layout, snapshot, get_sessions):
     result = {"status": "failed", "components": {}, "errors": []}
     output_stage = "greeter-query"
@@ -607,6 +631,14 @@ def restore_conditions(host, layout, snapshot, get_sessions):
                    and not (row.get("State") == "closing" and row.get("Active") == "no")
                    for row in sessions_):
                 raise BenchError("A personal graphical session is active; refusing output restoration")
+
+        def read_back():
+            actual = normalized_outputs(host.run(greeter_command(greeter, display_command(layout, "plasma")),
+                                                 timeout=8).stdout, "plasma")
+            result["outputs_after"] = actual
+            if output_identities(actual) != snapshot["output_identities"]:
+                raise BenchError("Connected monitors changed during output restoration")
+            return actual
 
         deadline = time.monotonic() + 10
         while True:
@@ -627,36 +659,32 @@ def restore_conditions(host, layout, snapshot, get_sessions):
         output_stage = "identity-and-mode-validation"
         if output_identities(fresh) != snapshot["output_identities"]:
             raise BenchError("Connected monitors changed; refusing output restoration to replacement hardware")
-        wanted = []
-        for saved in snapshot["outputs"]:
-            found = next((row for row in fresh if row["name"] == saved["name"]), None)
-            if found is None:
-                raise BenchError("Original monitor is no longer connected during restoration")
-            restored = dict(saved, modes=found["modes"])
-            if saved["enabled"]:
-                mode = next(mode for mode in saved["modes"] if mode["id"] == saved["current_mode_id"])
-                modes = [row for row in found["modes"] if all(row[key] == mode[key] for key in ("width", "height", "refresh_mhz"))]
-                if not modes:
-                    raise BenchError("Original output mode is unavailable during restoration")
-                restored["current_mode_id"] = modes[0]["id"]
-            wanted.append(restored)
+        wanted = _restored_output_config(snapshot["outputs"], fresh)
         result["outputs_requested"] = wanted
-        # A restarted greeter may already have the saved layout. Backend mode
-        # IDs can differ even when the physical mode is the same.
+        result["output_apply_needed"] = False
+        # A restarted greeter may initially report the saved layout and then
+        # switch modes as the outputs settle. Verify before skipping SetConfig.
         try:
             compare_outputs(fresh, wanted, priorities=True)
         except BenchError:
-            result["output_apply_needed"] = True
             output_stage = "apply"
-            host.run(greeter_command(greeter, display_command(layout, "plasma", wanted)), timeout=8)
         else:
-            result["output_apply_needed"] = False
-        output_stage = "read-back"
-        actual = normalized_outputs(host.run(greeter_command(greeter, display_command(layout, "plasma")), timeout=8).stdout, "plasma")
-        result["outputs_after"] = actual
-        if output_identities(actual) != snapshot["output_identities"]:
-            raise BenchError("Connected monitors changed during output restoration")
-        compare_outputs(actual, wanted, priorities=True)
+            output_stage = "read-back"
+            actual = read_back()
+            try:
+                compare_outputs(actual, wanted, priorities=True)
+            except BenchError:
+                result["outputs_before_correction"] = actual
+                output_stage = "read-back-mode-validation"
+                wanted = _restored_output_config(snapshot["outputs"], actual)
+                result["outputs_requested"] = wanted
+                output_stage = "read-back-apply"
+        if output_stage in ("apply", "read-back-apply"):
+            result["output_apply_needed"] = True
+            _reject_personal_sessions(get_sessions())
+            host.run(greeter_command(greeter, display_command(layout, "plasma", wanted)), timeout=8)
+            output_stage = "read-back"
+            compare_outputs(read_back(), wanted, priorities=True)
         result["components"]["outputs"] = "passed"
     except (BenchError, OSError, ValueError, StopIteration) as exc:
         result["components"]["outputs"] = "failed"
