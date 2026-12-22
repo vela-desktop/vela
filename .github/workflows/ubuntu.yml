@@ -97,9 +97,8 @@ jobs:
           cpack --config build-ubuntu/CPackConfig.cmake -G DEB -B build-ubuntu/packages
           dpkg-deb --info build-ubuntu/packages/*.deb
           dpkg-deb -f build-ubuntu/packages/*.deb Depends
-          # Icons and the wlr ScreenCast/Screenshot backend must be strong
-          # Depends, not Recommends, on a minimal Ubuntu installation.
-          for dependency in breeze-icon-theme qt6-svg-plugins xdg-desktop-portal-wlr; do
+          # A minimal install needs icons, the wlr backend and archive tools.
+          for dependency in breeze-icon-theme qt6-svg-plugins xdg-desktop-portal-wlr libarchive-tools; do
             dpkg-deb -f build-ubuntu/packages/*.deb Depends |
               tr ',' '\n' | grep -Eq "^[[:space:]]*${dependency}([[:space:]]|$)" || {
                 echo "Missing hard DEB dependency: $dependency" >&2
@@ -183,10 +182,10 @@ jobs:
           done
       # The tests need more than a build: the RHI glyph test uses Qt's
       # private headers (common/tests/text_rendering.cmake).
-      - name: Install test-only dependencies
+      - name: Install test dependencies
         env:
           DEBIAN_FRONTEND: noninteractive
-        run: apt-get install -y --no-install-recommends qt6-base-private-dev openssh-client
+        run: apt-get install -y --no-install-recommends qt6-base-private-dev openssh-client libarchive-tools
       - name: Build the tests
         run: |
           cmake -S . -B build-ubuntu -DVELA_BUILD_TOOLS=ON
@@ -255,8 +254,8 @@ jobs:
                 exit 1
               fi
             done
-          # --no-install-recommends must still install the icons and wlr backend.
-          for dependency in breeze-icon-theme qt6-svg-plugins xdg-desktop-portal-wlr; do
+          # Check the minimal install with --no-install-recommends.
+          for dependency in breeze-icon-theme qt6-svg-plugins xdg-desktop-portal-wlr libarchive-tools; do
             dpkg-query -W -f='${Status}\n' "$dependency" | grep -Fx 'install ok installed'
           done
           test -f /usr/share/icons/breeze-dark/index.theme
@@ -269,6 +268,7 @@ jobs:
           test -x /usr/libexec/vela/vela-update-daemon
           ldd /usr/libexec/vela/vela-update-daemon | grep -F libsystemd.so
           command -v xdg-terminal-exec
+          command -v bsdtar
           /usr/bin/vela-update --help >/dev/null
           test -f /usr/share/wayland-sessions/vela.desktop
           # Ensure session entry references an executable available in the clean image.

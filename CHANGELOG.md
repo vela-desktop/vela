@@ -10,6 +10,9 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- The Ubuntu package now requires `libarchive-tools` so Compress and
+  Extract All work even when APT skips recommended packages.
+
 - Icons no longer turn into a generic gear when Vela uses GNOME's password
   manager: Vela uses Breeze unless you choose another icon theme, and takes
   from Breeze the icons that theme lacks. The Fedora package now requires
