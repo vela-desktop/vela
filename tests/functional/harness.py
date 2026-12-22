@@ -94,6 +94,107 @@ def environment_without_display():
     return {key: value for key, value in os.environ.items() if key not in HOST_DISPLAY_VARIABLES}
 
 
+# What the functional tests keep of the environment they are run in
+# (docs/testing.md, "What the tests take from the machine"): the programs,
+# the user, the GPU driver's and the analyzers' settings, and their own
+# knobs. Everything else is the host session's (its buses, runtime
+# directory, displays, Qt and KDE settings, language, keyboard, time zone),
+# and would make a result depend on the machine and on who runs it.
+KEPT_VARIABLES = re.compile(
+    r"PATH|USER|LOGNAME|TMPDIR|LD_LIBRARY_PATH|PYTHONPATH|PYTHONDONTWRITEBYTECODE|PYTHONUNBUFFERED"
+    r"|[A-Z]*SAN_OPTIONS|LLVM_PROFILE_FILE|GCOV_PREFIX|GCOV_PREFIX_STRIP"
+    r"|VK_[A-Z0-9_]+|MESA_[A-Z0-9_]+|RADV_[A-Z0-9_]+|AMD_[A-Z0-9_]+|ANV_[A-Z0-9_]+|INTEL_[A-Z0-9_]+"
+    r"|__GL[A-Z0-9_]*|__EGL[A-Z0-9_]*|__NV[A-Z0-9_]*|LIBGL_[A-Z0-9_]+|GBM_BACKEND|DRI_PRIME"
+    r"|QSG_INFO|QT_FORCE_STDERR_LOGGING"
+    r"|VELA_(BUILD|TEST_[A-Z0-9_]+|GPU_[A-Z0-9_]+|FUNCTIONAL_PROFILE|SHUTDOWN_[A-Z0-9_]+|CAPTURE_TEST_[A-Z0-9_]+"
+    r"|QT_SYNC_FILE|VULKAN_VALIDATION)")
+
+# What the host's data directories may not show the sessions under test:
+# its applications (Start and the default apps would list them), the Vela
+# installed on it (its themes and pictures, older or newer than the build),
+# its portals' and D-Bus services' choices.
+HIDDEN_SYSTEM_DATA = ("applications", "desktop-directories", "vela", "xdg-desktop-portal", "dbus-1")
+SYSTEM_DATA_DIRS = ("/usr/local/share", "/usr/share")
+
+
+def _system_data_view(directory, sources=SYSTEM_DATA_DIRS, hidden=HIDDEN_SYSTEM_DATA):
+    """For each system data directory, one in `directory` with a link to
+    each of its entries but the hidden ones; their paths, in order."""
+    views = []
+    for index, source in enumerate(sources):
+        view = os.path.join(directory, f"share-{index}")
+        os.makedirs(view, exist_ok=True)
+        try:
+            names = os.listdir(source)
+        except OSError:
+            names = []
+        for name in names:
+            if name not in hidden:
+                os.symlink(os.path.join(source, name), os.path.join(view, name))
+        views.append(view)
+    return views
+
+
+def hermetic_environment(host, directory):
+    """The environment the functional tests run in: the variables of `host`
+    that KEPT_VARIABLES allows, and private directories in `directory` for
+    everything a session would otherwise find of the machine.
+
+    No session bus (each test that needs one starts a PrivateBus) and a
+    system bus that doesn't exist: UPower's batteries, NetworkManager,
+    BlueZ, logind and polkit are this machine's (a low mouse battery's
+    notification covered the panels under test). A runtime directory of its
+    own: no PipeWire, Wayland or X11 socket and no user service of the host
+    session. Neither its configuration nor its applications, keyboard
+    layout (systemd-localed's file), distribution (os-release), batteries
+    (/sys/class/power_supply), language or time zone."""
+    env = {key: value for key, value in host.items() if KEPT_VARIABLES.fullmatch(key)}
+    env.setdefault("PATH", "/usr/local/bin:/usr/bin:/bin")
+    for name in ("home", "config", "data", "cache", "state", "etc-xdg", "power-supply"):
+        os.makedirs(os.path.join(directory, name), exist_ok=True)
+    runtime = os.path.join(directory, "runtime")
+    os.makedirs(runtime, mode=0o700, exist_ok=True)
+    env.update({
+        "HOME": os.path.join(directory, "home"),
+        "XDG_CONFIG_HOME": os.path.join(directory, "config"),
+        "XDG_DATA_HOME": os.path.join(directory, "data"),
+        "XDG_CACHE_HOME": os.path.join(directory, "cache"),
+        "XDG_STATE_HOME": os.path.join(directory, "state"),
+        "XDG_RUNTIME_DIR": runtime,
+        "XDG_CONFIG_DIRS": os.path.join(directory, "etc-xdg"),
+        "XDG_DATA_DIRS": ":".join(_system_data_view(directory)),
+        "DBUS_SYSTEM_BUS_ADDRESS": "unix:path=" + os.path.join(directory, "no-system-bus"),
+        "VELA_LOCALED_KEYBOARD": os.path.join(directory, "no-00-keyboard.conf"),
+        "VELA_OS_RELEASE": os.path.join(directory, "no-os-release"),
+        "VELA_POWER_SUPPLY": os.path.join(directory, "power-supply"),
+        "SHELL": "/bin/sh",
+        "LANG": "C.UTF-8",
+        "TZ": "UTC",
+    })
+    return env
+
+
+_ISOLATED_DIRECTORY = None
+
+
+def isolate_from_host():
+    """Replace this process's environment with hermetic_environment(), once:
+    the sessions, tools and helpers the tests start inherit it. run.py does
+    it before loading the tests; the recording scripts, which want the
+    host's apps, don't."""
+    global _ISOLATED_DIRECTORY
+    if _ISOLATED_DIRECTORY:
+        return _ISOLATED_DIRECTORY
+    directory = tempfile.mkdtemp(prefix="vela-host-")
+    atexit.register(shutil.rmtree, directory, True)
+    env = hermetic_environment(os.environ, directory)
+    os.environ.clear()
+    os.environ.update(env)
+    time.tzset()
+    _ISOLATED_DIRECTORY = directory
+    return directory
+
+
 def _group_has_live_members(group):
     """Linux /proc: zombies still have PIDs and a process group, but no fds.
 
@@ -212,7 +313,10 @@ class PrivateBus:
         config = os.path.join(self.directory, "bus.conf")
         with open(config, "w") as file:
             file.write(_BUS_CONFIG.format(directory=xml_escape(self.directory), services=services))
-        env = {key: value for key, value in environment_without_display().items() if not key.startswith("DBUS_")}
+        # The bus gives its services its own address; a system bus chosen
+        # for the tests (isolate_from_host's missing one) stays theirs.
+        env = {key: value for key, value in environment_without_display().items()
+               if not key.startswith("DBUS_") or key == "DBUS_SYSTEM_BUS_ADDRESS"}
         env["XDG_RUNTIME_DIR"] = runtime
         self.env = env
         self.process = subprocess.Popen(["dbus-daemon", f"--config-file={config}", "--nofork", "--nopidfile",

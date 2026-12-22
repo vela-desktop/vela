@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "keyboardlayouts.h"
+#include "keyboardoptions.h"
 
 #include <QCollator>
 #include <QDebug>
@@ -351,9 +352,11 @@ QVariantMap KeyboardLayouts::sourceFrom(const QString& envLayout, const QString&
 QVariantMap KeyboardLayouts::source() const
 {
     QString localed;
-    QFile file(QStringLiteral("/etc/X11/xorg.conf.d/00-keyboard.conf"));
+    QFile file(vela::keyboardoptions::localedPath());
     if (file.open(QIODevice::ReadOnly)) {
         localed = QString::fromUtf8(file.read(64 * 1024));
     }
     return sourceFrom(qEnvironmentVariable("XKB_DEFAULT_LAYOUT"), qEnvironmentVariable("XKB_DEFAULT_VARIANT"), localed);
 }
+
+#include "moc_keyboardlayouts.cpp"

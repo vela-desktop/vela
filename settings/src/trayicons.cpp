@@ -115,3 +115,5 @@ void TrayIcons::refresh()
         }
     });
 }
+
+#include "moc_trayicons.cpp"

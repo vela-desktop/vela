@@ -2,9 +2,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
 # Ubuntu 26.10 packages needed to build and package Vela, one per line.
-# vela-update installs the list of the revision it builds; the Ubuntu
-# workflow installs the same list plus CI-only tools
-# (packaging/tests/test_consistency.py).
+# vela-update installs the list of the revision it builds. The Ubuntu
+# workflow reads this file and builds the DEB with it and ccache alone,
+# then installs the test-only packages (packaging/tests/test_ci_workflows.py).
 ca-certificates
 git
 build-essential
@@ -41,12 +41,11 @@ qt6-wayland-dev
 qt6-tools-dev
 qt6-tools-dev-tools
 qt6-l10n-tools
+qt6-multimedia-dev
 liblayershellqtinterface-dev
 libpipewire-0.3-dev
 libwireplumber-0.5-dev
 dpkg-dev
 file
 python3
-python3-numpy
-python3-pil
 dbus

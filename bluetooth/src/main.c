@@ -41,6 +41,7 @@ static const char *const *ui_executables(void)
     return testing;
 #else
     static const char *const installed[] = { VELA_BT_SHELL, VELA_BT_SETTINGS, NULL };
+#ifdef VELA_BT_BUILD_SELF
     static const char *const built[] = { VELA_BT_SHELL, VELA_BT_SETTINGS, VELA_BT_BUILD_SHELL, VELA_BT_BUILD_SETTINGS,
         NULL };
     char self[PATH_MAX];
@@ -51,6 +52,7 @@ static const char *const *ui_executables(void)
             return built;
         }
     }
+#endif
     return installed;
 #endif
 }

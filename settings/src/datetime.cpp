@@ -86,3 +86,5 @@ void DateTime::setTimezone(const QString& zone)
 {
     call(QStringLiteral("SetTimezone"), { zone, true });
 }
+
+#include "moc_datetime.cpp"

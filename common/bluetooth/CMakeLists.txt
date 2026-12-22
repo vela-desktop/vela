@@ -19,6 +19,9 @@ target_link_libraries(vela-bluetooth-client PUBLIC Qt6::Core Qt6::DBus)
 # state in words (DeviceState) and the agent's questions
 # (BluetoothQuestion, §9.3).
 find_package(Qt6 6.5 REQUIRED COMPONENTS Qml Quick)
+if(Qt6_VERSION VERSION_GREATER_EQUAL 6.8)
+    qt_policy(SET QTP0004 NEW) # Generate a qmldir for the qml/ subdirectory.
+endif()
 set_source_files_properties(qml/DeviceState.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 qt_add_qml_module(vela-bluetooth-ui
     URI Vela.Bluetooth.Ui

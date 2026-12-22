@@ -33,22 +33,8 @@ add_library(vela-files-core OBJECT
     src/places.cpp
     src/places.h
     ${PROJECT_SOURCE_DIR}/common/filetransferrequest.h # its notification's title is translated here
-    ${SHELL_SRC}/appmodel.cpp
-    ${SHELL_SRC}/appmodel.h
-    ${SHELL_SRC}/appsearch.cpp
-    ${SHELL_SRC}/appsearch.h
-    ${SHELL_SRC}/appusage.cpp
-    ${SHELL_SRC}/appusage.h
-    ${SHELL_SRC}/knownapps.cpp
-    ${SHELL_SRC}/knownapps.h
-    ${SHELL_SRC}/filethumbnails.cpp
-    ${SHELL_SRC}/filethumbnails.h
     ${SHELL_SRC}/iconprovider.h
-    ${SHELL_SRC}/links.h
-    ${SHELL_SRC}/servicemenus.cpp
-    ${SHELL_SRC}/servicemenus.h
-    ${SHELL_SRC}/systemactions.cpp
-    ${SHELL_SRC}/systemactions.h)
+    ${SHELL_SRC}/links.h)
 target_include_directories(vela-files-core PUBLIC src ${SHELL_SRC})
 target_compile_options(vela-files-core PRIVATE -Wall -Wextra)
 if(FILES_HAVE_PDF)
@@ -58,6 +44,7 @@ if(FILES_HAVE_MEDIA)
     target_compile_definitions(vela-files-core PUBLIC VELA_FILES_MEDIA)
 endif()
 target_link_libraries(vela-files-core PUBLIC
+    vela-apps vela-system-actions vela-service-menus vela-thumbnails
     vela-process
     Qt6::DBus
     Qt6::Gui
@@ -132,16 +119,13 @@ if(VELA_BUILD_TOOLS)
     target_link_options(vela-files-test PRIVATE "LINKER:--wrap=renameat2")
     qt_add_executable(vela-files-peek-test tests/peek.cpp)
     target_link_libraries(vela-files-peek-test PRIVATE vela-files-core Qt6::Test)
-    add_test(NAME files-peek COMMAND vela-files-peek-test)
-    set_tests_properties(files-peek PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
-    add_test(NAME files-copies COMMAND vela-files-test)
-    set_tests_properties(files-copies PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    vela_add_qt_test(NAME files-peek COMMAND vela-files-peek-test ISOLATE_XDG)
+    vela_add_qt_test(NAME files-copies COMMAND vela-files-test ISOLATE_XDG TIMEOUT 120)
     # The icons the folder's entries show, on an icon theme of the test's own.
     qt_add_executable(vela-files-foldermodel-test tests/foldermodel_test.cpp)
     target_compile_options(vela-files-foldermodel-test PRIVATE -Wall -Wextra)
     target_link_libraries(vela-files-foldermodel-test PRIVATE vela-files-core Qt6::Test)
-    add_test(NAME files-foldermodel COMMAND vela-files-foldermodel-test)
-    set_tests_properties(files-foldermodel PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QPA_PLATFORMTHEME=")
+    vela_add_qt_test(NAME files-foldermodel COMMAND vela-files-foldermodel-test ISOLATE_XDG)
 
     # The views under Qt Quick Test (tests/tst_*.qml), on the QML in qml/:
     # recycled delegates take their state without a fade.
@@ -151,15 +135,16 @@ if(VELA_BUILD_TOOLS)
     target_compile_options(vela-files-views-test PRIVATE -Wall -Wextra)
     target_include_directories(vela-files-views-test PRIVATE ${PROJECT_SOURCE_DIR}/common/tests)
     target_link_libraries(vela-files-views-test PRIVATE vela-files-core vela-controls vela-controlsplugin Qt6::QuickTest)
-    add_test(NAME files-views COMMAND vela-files-views-test)
-    set_tests_properties(files-views PROPERTIES TIMEOUT 120)
+    vela_add_qt_test(NAME files-views COMMAND vela-files-views-test TIMEOUT 120)
     # Under a theme of expressive controls and motion (common/tests/quicktest.h,
     # VELA_TEST_THEME), on tests/expressive/ only.
-    add_test(NAME files-views-expressive COMMAND vela-files-views-test -input ${CMAKE_CURRENT_SOURCE_DIR}/tests/expressive)
-    set_tests_properties(files-views-expressive PROPERTIES TIMEOUT 120 ENVIRONMENT "VELA_TEST_THEME=expressive")
+    vela_add_qt_test(NAME files-views-expressive
+        COMMAND vela-files-views-test -input ${CMAKE_CURRENT_SOURCE_DIR}/tests/expressive
+        TIMEOUT 120 ENVIRONMENT "VELA_TEST_THEME=expressive")
     # The expressive controls alone.
-    add_test(NAME files-views-expressive-controls COMMAND vela-files-views-test -input ${CMAKE_CURRENT_SOURCE_DIR}/tests/expressive)
-    set_tests_properties(files-views-expressive-controls PROPERTIES TIMEOUT 120 ENVIRONMENT "VELA_TEST_THEME=controls")
+    vela_add_qt_test(NAME files-views-expressive-controls
+        COMMAND vela-files-views-test -input ${CMAKE_CURRENT_SOURCE_DIR}/tests/expressive
+        TIMEOUT 120 ENVIRONMENT "VELA_TEST_THEME=controls")
 endif()
 
 install(TARGETS vela-files RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
@@ -171,6 +156,7 @@ install(FILES vela-files.desktop DESTINATION ${CMAKE_INSTALL_DATADIR}/applicatio
 #   cmake --build build --target update_translations
 find_package(Qt6 6.7 REQUIRED COMPONENTS LinguistTools)
 qt_add_translations(TARGETS vela-files SOURCE_TARGETS vela-files vela-files-core vela-controls
+    vela-apps vela-system-actions vela-service-menus vela-thumbnails
     TS_FILES i18n/vela-files_it.ts i18n/vela-files_pt.ts
     RESOURCE_PREFIX /i18n
     LUPDATE_TARGET vela-files_lupdate
