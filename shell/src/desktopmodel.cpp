@@ -8,6 +8,7 @@
 #include "../../common/filetransferrequest.h"
 #include "../../common/executablefile.h"
 #include "systemactions.h"
+#include "../../common/shellquote.h"
 
 #include <QCoreApplication>
 #include <QDBusConnection>
@@ -930,13 +931,9 @@ void DesktopModel::paste()
 
 void DesktopModel::copyAsPath(const QStringList& paths)
 {
-    QStringList quoted;
-    for (const QString& path : paths) {
-        if (path != trashPath) {
-            quoted.append(u'"' + path + u'"');
-        }
-    }
-    QGuiApplication::clipboard()->setText(quoted.join(u'\n'));
+    QStringList files = paths;
+    files.removeAll(trashPath);
+    QGuiApplication::clipboard()->setText(vela::shellArguments(files));
 }
 
 void DesktopModel::compress(const QStringList& paths, const QString& format)

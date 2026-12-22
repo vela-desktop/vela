@@ -11,6 +11,7 @@
 #include "peek.h"
 #include "systemactions.h"
 #include "transferlocks.h"
+#include "../../common/shellquote.h"
 
 #include <QClipboard>
 #include <QCollator>
@@ -2160,11 +2161,7 @@ void FileOps::paste(const QString& directory)
 
 void FileOps::copyAsPath(const QStringList& paths)
 {
-    QStringList quoted;
-    for (const QString& path : paths) {
-        quoted.append(u'"' + path + u'"');
-    }
-    QGuiApplication::clipboard()->setText(quoted.join(u'\n'));
+    QGuiApplication::clipboard()->setText(vela::shellArguments(paths));
 }
 
 void FileOps::drop(const QStringList& urls, const QString& directory, int action)

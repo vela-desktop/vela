@@ -10,6 +10,15 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- The updater now verifies the signed provenance of the exact package it
+  installs after authorization, on both Beta and Experimental downloads.
+  Experimental no longer suggests installing cached files directly after
+  a failed build. On Fedora and Ubuntu, Beta `--force` now reinstalls an
+  already installed version.
+
+- **Copy as path** in Files and on the desktop now quotes each path for a
+  POSIX shell. Pasting several paths passes them as separate arguments.
+
 - When a move requires copying, Files leaves newly added files behind
   if the copy did not include them. If copying or syncing an item fails,
   Files keeps that item's source. Files checks that an item approved

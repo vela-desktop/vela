@@ -13,8 +13,7 @@
 # no minutes of compiling, and no compiler crashes.
 #
 # The repository is kept in ~/.cache/vela-update, so each time only new commits
-# are fetched; the last packages stay there too, for rollback with native tools
-# from ~/.cache/vela-update/packages/<file>.
+# are fetched. Packages kept in the user's cache must be verified again.
 
 set -eu
 
@@ -347,32 +346,56 @@ betaVersion() {
     fi
 }
 installPackage() {
+    cached=$1
+    install_kind=${2:-}
     phase installing
     if [ "$backend" = arch ]; then
         if [ -n "$(pacmanVersion vela)" ]; then
             # Replace the Beta package in one transaction rather than
             # uninstalling Vela before the new package is ready.
-            sudo pacman --noconfirm --ask=4 -U "$1"
+            set -- pacman --noconfirm --ask=4 -U
         elif [ -t 0 ]; then
-            sudo pacman -U "$1"
+            set -- pacman -U
         else
             # Unattended, as makepkg --noconfirm used to install it.
-            sudo pacman -U --noconfirm "$1"
+            set -- pacman -U --noconfirm
         fi
     elif [ "$backend" = ubuntu ]; then
         # apt supports both upgrades and downgrades to an explicit local file.
-        sudo apt-get install -y --allow-downgrades --reinstall "$1"
+        set -- apt-get install -y --allow-downgrades --reinstall
     elif rpm -q vela >/dev/null 2>&1; then
         # Switching from the mutually-exclusive Beta RPM to vela-git.
-        sudo dnf install -y --allowerasing "$1"
+        set -- dnf install -y --allowerasing
     elif [ "$force" = 1 ] && [ "$native_rpm_mismatch" = 0 ] && [ -n "$installed" ] &&
          [ "${latestFull#"$installed"}" != "$latestFull" ]; then
         # DNF 'install' deliberately skips an already installed identical NEVRA.
-        sudo dnf reinstall -y "$1"
+        set -- dnf reinstall -y
     else
         # An explicit local file can upgrade or downgrade an existing RPM.
-        sudo dnf install -y "$1"
+        set -- dnf install -y
     fi
+    if [ -z "$install_kind" ]; then
+        # A local source build has no GitHub attestation.
+        sudo "$@" "$cached"
+        return
+    fi
+    set -- --commit "$latestFull" --kind "$install_kind" \
+        --sha256 "${verified%:*}" --size "${verified#*:}" "${cached##*/}" --install "$@"
+    # A checkout is trusted at bootstrap, but a writable Python pathname
+    # must never be reopened by root. Pin the exact source passed to -c.
+    case "$verifier" in
+        /usr/lib/vela/verify-attestation.py|/usr/libexec/vela/verify-attestation.py)
+            set -- "$verifier" "$@" ;;
+        *)
+            code=$(cat "$verifier") || return 1
+            checksum=$(printf '%s\n' "$code" | /usr/bin/sha256sum) || return 1
+            if [ "${checksum%% *}" != "87b49f129155724eaa9b8b26bffd30552d34258290fa132b8cc56edeb40733fa" ]; then
+                echo "vela-update: bootstrap verifier does not match this updater" >&2
+                return 1
+            fi
+            set -- -c "$code" "$@" ;;
+    esac
+    (cd "$PACKAGES" && sudo /usr/bin/python3 -I -S "$@")
 }
 # The newest Arch package of vela-git itself in directory $1, for revision $2
 # when given: never its -debug split package (makepkg.conf's "debug" option)
@@ -381,15 +404,6 @@ archPackages() {
     # ls -t: newest first by modification time, which a glob can't sort.
     # shellcheck disable=SC2010 # package file names are ours, no newlines
     ls -t "$1"/vela-git-[0-9]*${2:+".g$2"}-*.pkg.tar.* 2> /dev/null | grep -v '\.sig$' || true
-}
-packageLabel() {
-    if [ "$backend" = arch ]; then
-        printf '%s' 'sudo pacman -U'
-    elif [ "$backend" = fedora ]; then
-        printf '%s' 'sudo dnf install'
-    else
-        printf '%s' 'sudo apt-get install -y --allow-downgrades --reinstall'
-    fi
 }
 
 # Serialize every cache/config operation, including --check. Two updater
@@ -836,33 +850,35 @@ githubRepo() {
 # this finds only historical ones until they are retired; newer commits use
 # the gh workflow-artifact path below, or a local build.
 repo=$(githubRepo)
+# Only offer artifacts that the privileged verifier can accept. This also
+# keeps --check, the interactive prompt and --download in agreement.
+use_binaries=0
+if [ "$backend" != ubuntu ] && [ "$prefer" != build ] && [ "$repo" = vela-desktop/vela ]; then
+    use_binaries=1
+fi
 verifyProvenance() {
     artifact_path="$1"
     source_kind="$2"
     phase verifying
-    if ! command -v cosign >/dev/null 2>&1; then
-        echo "vela-update: cosign is required for signed binary verification; building locally instead." >&2
-        return 1
-    fi
     if ! command -v python3 >/dev/null 2>&1; then
         echo "vela-update: Python 3 is required for signed binary verification." >&2
         return 1
     fi
-    helper=""
+    verifier=""
     # Bootstrap from an ordinary checkout, or run after installation.
     for candidate in "$(dirname "$0")/verify-attestation.py" \
         /usr/libexec/vela/verify-attestation.py /usr/lib/vela/verify-attestation.py; do
         if [ -f "$candidate" ]; then
-            helper="$candidate"
+            verifier="$candidate"
             break
         fi
     done
-    if [ -z "$helper" ]; then
+    if [ -z "$verifier" ]; then
         echo "vela-update: missing installed Sigstore verifier; refusing downloaded binary." >&2
         return 1
     fi
-    helper="$(CDPATH='' cd -P -- "$(dirname "$helper")" && pwd)/$(basename "$helper")"
-    if ! (cd "$(dirname "$artifact_path")" && python3 -I "$helper" --repository "$repo" --commit "$latestFull" \
+    verifier="$(CDPATH='' cd -P -- "$(dirname "$verifier")" && pwd)/$(basename "$verifier")"
+    if ! verified=$(cd "$(dirname "$artifact_path")" && python3 -I "$verifier" --repository "$repo" --commit "$latestFull" \
         --kind "$source_kind" "./$(basename "$artifact_path")"); then
         echo "vela-update: package provenance verification failed for $latestFull; refusing binary." >&2
         return 1
@@ -881,7 +897,7 @@ if [ "$backend" = fedora ]; then
         artifact_name=vela-fedora-45-rpm
     fi
 fi
-if [ "$backend" != ubuntu ] && [ "$prefer" != build ] && [ -n "$repo" ] && command -v curl > /dev/null 2>&1; then
+if [ "$use_binaries" = 1 ] && command -v curl > /dev/null 2>&1; then
     release_url="https://github.com/$repo/releases/download/alpha-$latestFull"
     manifest="$CACHE/public-release-SHA256SUMS"
     # curl exit 22 covers every HTTP error, not only missing prereleases.
@@ -926,7 +942,7 @@ fi
 # Legacy 14-day workflow artifacts are an optional authenticated fallback,
 # mainly useful for manually built test branches without a public release.
 ciRun=""
-if [ "$backend" != ubuntu ] && [ -z "$release_package" ] && [ "$prefer" != build ] && [ -n "$repo" ] \
+if [ "$use_binaries" = 1 ] && [ -z "$release_package" ] \
     && command -v gh > /dev/null && gh auth status > /dev/null 2>&1; then
     # PR package artifacts are deliberately unsigned. Select only main-push
     # or manually dispatched builds (which attest their outputs), and search
@@ -1113,8 +1129,7 @@ if [ -n "$release_package" ]; then
         rm -rf -- "$DOWNLOAD"
         DOWNLOAD=""
         package="$PACKAGES/$release_package"
-        if ! installPackage "$package"; then
-            echo "   To install it: $(packageLabel) $package" >&2
+        if ! installPackage "$package" release; then
             fail install-failed "the verified package was downloaded but not installed."
         fi
         prune
@@ -1158,8 +1173,7 @@ if [ -n "$ciRun" ]; then
         rm -rf -- "$DOWNLOAD"
         DOWNLOAD=""
         package="$PACKAGES/$(basename "$package")"
-        if ! installPackage "$package"; then
-            echo "   To install it: $(packageLabel) $package" >&2
+        if ! installPackage "$package" workflow; then
             fail install-failed "the package was downloaded but not installed."
         fi
         prune
@@ -1323,8 +1337,6 @@ if [ "$backend" = arch ] && [ "$build_ok" = 1 ]; then
     if [ -z "$built" ]; then
         echo "vela-update: makepkg produced no package for the selected revision" >&2
         build_ok=0
-    elif ! installPackage "$built"; then
-        build_ok=0
     fi
 fi
 if [ "$backend" = ubuntu ] && [ "$build_ok" = 1 ]; then
@@ -1345,7 +1357,6 @@ if [ "$backend" = ubuntu ] && [ "$build_ok" = 1 ]; then
         if [ "$build_ok" = 1 ]; then
             mv -f "$built" "$PACKAGES/"
             built="$PACKAGES/$(basename "$built")"
-            if ! installPackage "$built"; then build_ok=0; fi
         fi
     fi
 fi
@@ -1357,27 +1368,18 @@ if [ "$backend" = fedora ] && [ "$build_ok" = 1 ]; then
     else
         mv -f "$built" "$PACKAGES/"
         built="$PACKAGES/$(basename "$built")"
-        if ! installPackage "$built"; then build_ok=0; fi
     fi
 fi
 if [ "$build_ok" = 0 ]; then
-    echo >&2
-    if [ "$backend" = arch ]; then
-        built=$(archPackages "$PACKAGES" "$latest" | head -n 1)
-    elif [ "$backend" = fedora ]; then
-        built=$(ls -t "$PACKAGES"/vela-git-[0-9]*."g$latest".*.x86_64.rpm 2>/dev/null | head -n 1)
-    else
-        built=$(ls -t "$PACKAGES"/vela-git_*+git"$latest"_*.deb 2>/dev/null | head -n 1)
-    fi
-    if [ -n "$built" ]; then
-        echo "   To install it: $(packageLabel) $built" >&2
-        fail install-failed "the package is ready but wasn't installed."
-    fi
+    # A cached file for this revision may belong to a previous download.
     if [ "$build_jobs" -gt 1 ]; then
         echo "If the compiler crashed (\"internal compiler error\") or ran out of" >&2
         echo "memory, try again with fewer parallel jobs: vela-update --jobs $(( (build_jobs + 1) / 2 ))" >&2
     fi
     fail build-failed "the update failed (see the messages above)."
+fi
+if ! installPackage "$built"; then
+    fail install-failed "the package is ready but wasn't installed. Retry with vela-update --channel experimental --commit $latestFull --force"
 fi
 cd "$CACHE"
 rm -rf -- "$WORK"
