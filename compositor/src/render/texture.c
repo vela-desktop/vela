@@ -183,14 +183,24 @@ static struct wlr_texture *import_dmabuf(struct vela_renderer *renderer, struct 
             vela_vulkan_dmabuf_max_extent(vk, dmabuf->format, dmabuf->modifier), true)) {
         return NULL;
     }
-    struct vela_texture *texture = new_texture(renderer, format, dmabuf->width, dmabuf->height);
+    VkImage image;
+    VkDeviceMemory memory;
     if (!vela_vulkan_import_dmabuf(vk, dmabuf, format->unorm,
-            VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, &texture->image, &texture->memory)
-        || !create_view(vk, format, texture->image, &texture->view)) {
+            VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, &image, &memory)) {
         wlr_log(WLR_ERROR, "Texture: can't import the dmabuf");
-        retire(texture);
         return NULL;
     }
+    VkImageView view;
+    if (!create_view(vk, format, image, &view)) {
+        // Never submitted. Do not retain an unlocked import behind an unrelated SHM upload.
+        vkDestroyImage(vk->device, image, NULL);
+        vkFreeMemory(vk->device, memory, NULL);
+        return NULL;
+    }
+    struct vela_texture *texture = new_texture(renderer, format, dmabuf->width, dmabuf->height);
+    texture->image = image;
+    texture->memory = memory;
+    texture->view = view;
     texture->foreign = true;
     texture->dmabuf_fd = dmabuf->fd[0];
     texture->buffer = wlr_buffer_lock(buffer);

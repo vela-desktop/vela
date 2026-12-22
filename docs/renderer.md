@@ -846,6 +846,19 @@ state while leaving Vulkan resources to process exit.
 Only shared-memory textures can be referenced by a pending upload. An
 imported DMA-BUF can therefore retire at the last submitted timeline point
 even when a separate upload has been recorded but has yet to be submitted.
+Waiting for that upload could put the wait ahead of its own signal. If
+image view creation fails, destroy the image and free its memory immediately.
+No GPU work references it and the producer is free to reuse the buffer.
+
+The regression in [#438](https://github.com/vela-desktop/vela/issues/438)
+needs a continuously repainting SHM client alongside the slow producer.
+On an RX 9070 XT with RADV 26.3.2 at 1920×1080 and 74.973 Hz, the physical
+output on `04114e25` showed 899 intervals longer than 1.5 refresh periods
+out of 1,797. In three matched headless runs on the same GPU, keeping the
+lock through retirement reduced that count from 897 to zero and the median
+of the three p95 frame intervals from 146.93 to 13.59 ms. Explicit sync
+had zero long intervals in both builds. The headless comparison measures
+GPU interference independently of physical scanout.
 
 Measured (headless at 60 Hz, `tools/vela-slowgpu`: an app whose GPU work, on a
 compute queue so as not to compete for the graphics one, ends ~150 ms after the

@@ -860,6 +860,15 @@ from `state` the missed vblanks, the frames shown and the commits held back:
 | CPU synchronization (`VELA_SYNC_FILE=0`) | implicit producer fences still respected, at most 2 missed vblanks |
 | `VELA_READY_WAIT=0` | at least 20 missed vblanks: proves the test really detects a stall |
 
+`tests/functional/test_benchmark_probe.py` also runs a foreground Wayland
+client that repaints a shared-memory buffer on every frame. This exercises
+pending uploads while the slow producer reuses DMA-BUFs (#438). Simply
+counting presented frames would miss the stall, since all 120 submissions
+can eventually reach the output. On RADV with a separate compute queue,
+both sync modes must yield at least 100 presentation intervals with a p95
+below three refresh periods (50 ms at 60 Hz). The test checks the feedback
+stream on other drivers and shared queues without imposing this timing bound.
+
 `tests/functional/test_capture.py` captures during four maximize/restore cycles
 at 2560x1440@180 Hz and fails on any capture error. When the allocated readback
 staging memory is cached, it also requires fewer missed vblanks than captures.

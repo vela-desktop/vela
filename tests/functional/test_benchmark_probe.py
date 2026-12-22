@@ -25,6 +25,8 @@ from vela_bench.host import Layout
 from vela_bench.measurements import input_metrics, motion_metrics, producer_metrics
 from vela_bench.calibration import Lines, run_input, stop_process
 
+VK_DRIVER_ID_MESA_RADV = 3
+
 
 class BenchmarkPresentationProbe(unittest.TestCase):
     def test_vela_workspace_adapter_reports_stable_ids_and_refuses_mutation(self):
@@ -217,8 +219,10 @@ finally:
     def test_p2_gpu_producer_reports_achieved_delay_and_visible_frames(self):
         if not Path(tool("vela-slowgpu")).is_file():
             self.skipTest("optional Vulkan/GBM producer unavailable")
+        frames = 120
+        refresh_hz = 60
         for mode in ("explicit", "implicit"):
-            with (self.subTest(mode=mode), Session(size="1280x720@60") as session,
+            with (self.subTest(mode=mode), Session(size=f"1280x720@{refresh_hz}") as session,
                   tempfile.TemporaryFile() as errors):
                 process = subprocess.Popen([tool("vela-slowgpu"), "150", "--json", "--until-stdin-eof",
                     *(["--implicit"] if mode == "implicit" else [])], env=session.client_env,
@@ -237,8 +241,8 @@ finally:
                     reader = pool.submit(drain)
                     try:
                         begin = time.monotonic_ns()
-                        # Implicit waits can delay foreground feedback by a full producer job.
-                        foreground = subprocess.run([tool('vela-bench-probe'), '--frames', '120', '--timeout', '40'],
+                        # Repaint SHM continuously while the producer reuses released DMA-BUFs.
+                        foreground = subprocess.run([tool('vela-bench-probe'), '--frames', str(frames), '--timeout', '40'],
                             env=session.client_env, capture_output=True, timeout=45)
                         end = time.monotonic_ns()
                         time.sleep(.3)
@@ -259,6 +263,16 @@ finally:
                 self.assertTrue(metrics["measurement_window_covered"])
                 self.assertTrue(metrics["visible_updates_verified"])
                 self.assertFalse(metrics["physical_output_verified"])
+                probe = parse_probe(foreground.stdout.decode(), frames=frames)
+                device = metrics["device"]
+                # RADV includes imported memory in unrelated submissions. Early
+                # reuse can stall every other frame (#438). With separate queues,
+                # allow scheduling jitter but keep p95 below three refresh periods.
+                if device["driver_id"] == VK_DRIVER_ID_MESA_RADV and device["compute_only_queue"]:
+                    self.assertGreaterEqual(probe["presented"], 101, "need 100 presentation intervals")
+                    self.assertLess(probe["presentation_intervals_ms"]["p95"], 3 * 1000 / refresh_hz,
+                                    f"foreground presentation stalled with {mode} sync")
+
     def stop(self, process):
         if process.poll() is None:
             process.terminate()

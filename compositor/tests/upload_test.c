@@ -106,6 +106,7 @@ static VkResult next_submit_result = VK_SUCCESS;
 static VkResult next_export_result = VK_SUCCESS;
 static VkResult next_wait_idle_result = VK_SUCCESS;
 static bool fail_watch, fail_update;
+static bool fail_view;
 static bool fail_timers; // wl_event_loop_add_timer returns NULL
 static uint64_t queued_end; // the latest point any batch queued so far ends at
 // Semaphores destroyed, in order: a handle must appear at most once.
@@ -297,6 +298,7 @@ VKAPI_ATTR void VKAPI_CALL vkDestroyImage(VkDevice device, VkImage image, const 
 VKAPI_ATTR VkResult VKAPI_CALL vkCreateImageView(VkDevice device, const VkImageViewCreateInfo *info,
     const VkAllocationCallbacks *allocator, VkImageView *view)
 {
+    if (fail_view) return VK_ERROR_OUT_OF_DEVICE_MEMORY;
     struct fake_view *fake = make(sizeof(*fake));
     fake->image = (struct fake_image *)info->image;
     *view = (VkImageView)fake;
@@ -1575,6 +1577,36 @@ static void dmabuf_release_with_pending_upload(bool in_flight)
     fixture_finish_dmabuf(&f);
 }
 
+// The producer may reuse a rejected buffer immediately. No frame is
+// guaranteed to submit the outstanding upload and collect a stale import.
+static void dmabuf_failed_view_drops_import(void)
+{
+    struct fixture f;
+    fixture_init_dmabuf(&f);
+    struct shm_buffer *shm = new_shm(64, 64, 1);
+    struct surface *other = attach(&f, shm);
+    assert(f.renderer->upload && released(shm));
+    struct wlr_buffer *buffer = new_target(64, 64);
+    const int images = live_images, memory = live_memory, before = imports;
+    fail_view = true;
+    assert(!texture_from_buffer(&f.renderer->base, buffer));
+    fail_view = false;
+    assert(imports == before + 1 && buffer->n_locks == 1);
+    assert(live_images == images && live_memory == memory);
+    assert(!f.renderer->retired_count && f.renderer->upload);
+
+    struct wlr_texture *texture = texture_from_buffer(&f.renderer->base, buffer);
+    assert(texture && buffer->n_locks == 2 && imports == before + 2);
+    wlr_texture_destroy(texture);
+    assert(buffer->n_locks == 1);
+    frame(&f);
+    assert(other->shown[0] == 1);
+    drop_shm(shm);
+    wlr_buffer_unlock(buffer);
+    wlr_buffer_drop(buffer);
+    fixture_finish_dmabuf(&f);
+}
+
 // A small buffer is copied when it comes (in place), in one frame's budget.
 static void small_upload_is_in_place(void)
 {
@@ -2063,6 +2095,7 @@ int main(void)
     dmabuf_retirement_handles_reentrant_collect();
     dmabuf_release_with_pending_upload(true);
     dmabuf_release_with_pending_upload(false);
+    dmabuf_failed_view_drops_import();
     small_upload_is_in_place();
     oversized_buffer_stays_within_budget();
     several_surfaces_share_the_budget();
