@@ -66,7 +66,7 @@ sudo apt install --no-install-recommends \
     libpolkit-gobject-1-dev zlib1g-dev libgtest-dev libsystemd-dev \
     qt6-base-dev qt6-base-private-dev qt6-declarative-dev \
     qt6-svg-dev qt6-wayland-dev qt6-tools-dev qt6-tools-dev-tools \
-    qt6-l10n-tools liblayershellqtinterface-dev \
+    qt6-l10n-tools qt6-multimedia-dev liblayershellqtinterface-dev \
     libpipewire-0.3-dev libwireplumber-0.5-dev \
     dpkg-dev file python3 python3-numpy python3-pil dbus
 cmake -S . -B build -G Ninja \
@@ -97,7 +97,7 @@ sudo zypper install cmake ninja gcc-c++ wlroots-devel wayland-protocols-devel \
 ```
 </details>
 
-Optional: `qt6-multimedia` (Fedora: `qt6-qtmultimedia-devel`) plays videos and sounds in File Explorer's quick preview (Space); without it they show as an icon.
+Optional: `qt6-multimedia` (Fedora: `qt6-qtmultimedia-devel`, Ubuntu: `qt6-multimedia-dev`) plays videos and sounds in File Explorer's quick preview (Space); without it they show as an icon.
 
 ## Build commands
 
@@ -110,6 +110,26 @@ cmake --build build
 
 Without an explicit build type, Vela defaults to `RelWithDebInfo`.
 
+To build just the desktop, including the session helpers, from the same
+development tree, run `cmake --build build --target vela-desktop`. A later
+`cmake --build build` adds the tools and tests and reuses the desktop objects.
+For a fresh build where you will never need the tests, you can also omit
+test dependencies at configuration time:
+
+```sh
+cmake -B build-desktop -G Ninja -DVELA_BUILD_TOOLS=OFF
+cmake --build build-desktop
+```
+
+For the CPU test suite, use `cmake --build build --target vela-cpu-tests`
+with test tools enabled. Run `ctest --test-dir build -LE 'gpu|rhi' --output-on-failure`.
+Use the default build for RHI or for an unfiltered [CTest run](testing.md).
+For smaller Debug builds with GCC and binutils supporting Zstandard, add
+`-DCMAKE_BUILD_TYPE=Debug "-DCMAKE_C_FLAGS_DEBUG=-g -gz=zstd"
+"-DCMAKE_CXX_FLAGS_DEBUG=-g -gz=zstd"` at configure time. These options
+replace the Debug flags, so preserve any other flags you need.
+See [CI lanes](ci-lanes.md) for measurements.
+
 Useful CMake options:
 
 The table lists CMake variable names, without the command-line `-D` prefix.
@@ -120,6 +140,7 @@ To set an option when configuring a build, use `-DNAME=VALUE` (for example,
 |---|---:|---|
 | `VELA_BUILD_COMPOSITOR` | `ON` | Build the Wayland compositor and session integration. |
 | `VELA_BUILD_SHELL` | `ON` | Build the Qt Quick shell, Settings, Files and lock screen. |
+| `VELA_BUILD_TREE_PATHS` | `ON` | Allow the Bluetooth and update daemons to use sibling binaries and the source updater when run from the build tree. Arch packages disable this and map compiler paths to `/usr/src/debug` to keep temporary directories out of executables. |
 | `VELA_BUILD_TOOLS` | `ON` | Build development tools and enable the CTest suites. |
 | `VELA_BUILD_REPORT` | `ON` | Install the standalone diagnostic reporter; requires Python 3.13 or newer. |
 | `VELA_REPORT_GUI` | Same as `VELA_BUILD_SHELL` | Build the ordinary Qt Widgets reporting window, also usable in other desktops. |
@@ -132,6 +153,26 @@ For example:
 cmake -B build -G Ninja -DVELA_BUILD_TOOLS=ON
 cmake --build build
 ```
+
+### Keeping builds incremental
+
+Link the shell model libraries from applications and their
+tests. Listing the same source and QObject header in each executable repeats
+both compilation and moc work. Include the library in each relevant
+`qt_add_translations(SOURCE_TARGETS ...)` list too. Keep separate builds for
+different instrumentation, such as the libFuzzer targets.
+
+For a model with a single QObject header, use `vela_add_model` and include
+the corresponding `moc_name.cpp` at the end of `name.cpp`. CMake's AUTOMOC
+still generates the file. The compiler then parses the Qt headers once for
+the implementation and meta-object together. Keep the fixture's definitions
+and Qt Test dependency on the test executable.
+
+CMake groups up to eight generated QML bytecode files per compilation within
+each module. This saves repeated parsing of Qt headers while keeping hand-written
+sources individually visible to the analysers. Changing a QML file rebuilds
+its group. Configure with `-DCMAKE_UNITY_BUILD=OFF` to compare individual
+compilations or diagnose a Qt generator change.
 
 ## Run Vela nested
 
@@ -263,6 +304,7 @@ The tools under `build/tools/` are small clients intended for development and fu
 | `vela-randr` | Configure outputs like Settings > Display (wlr-output-management): list them, or `--output NAME` with `--on`/`--off`, `--scale`, `--pos X,Y`, `--mode WxH`. |
 | `vela-testlock` | Test the lock path without requiring a password; it unlocks itself. |
 | `vela-slowgpu` | An app whose GPU finishes each frame late (Vulkan compute job, explicit or `--implicit` sync), to check that the screen never waits for it. |
+| `vela-layer-remap` | A layer surface hidden and shown again as Qt does (role destroyed, NULL buffer, new role on the same `wl_surface`) while `--frames N` of its frames are still held by their linux-drm-syncobj acquire point; `--raise` creates the new role in the bottom layer, moves it to the overlay in its initial commit and holds an empty commit behind it, under an opaque surface of its own in the top layer; `--keyboard` asks for the keyboard in that initial commit (the seat needs a keyboard) and checks that the new role gets it; fails on any protocol error, or if the compositor doesn't answer, the new role is not configured or its frame is not visible within 3 s (issue #361). |
 
 The compositor also exposes a command socket at:
 
@@ -513,6 +555,26 @@ The mapped-state regression tests also use `vela-x11 --override-redirect XID on|
 and `vela-x11 --state XID below|skip-taskbar on|off` to exercise transitions
 without first unmapping the X11 window. Switching to override-redirect does
 not create a close-animation snapshot: the same surface remains visible.
+
+### Minimized state and Wine's WM_STATE sync
+
+Many fullscreen games minimize themselves when they lose focus. Wine then
+asks for `IconicState` (`WM_CHANGE_STATE`) and waits for the window
+manager's `WM_STATE` answer, ignoring `WM_TAKE_FOCUS` meanwhile: without
+an answer the game never gets focus back and stays paused. Vela mirrors
+every minimize and restore, whoever starts it, with
+`wlr_xwayland_surface_set_minimized`, before any focus change, so the
+`WM_STATE` write reaches the client before the take-focus. A request that
+changes nothing (already in that state, or not mapped) is still answered
+with the real state. A fullscreen window is minimized like any other, as
+on other desktops. wlroots keeps its minimized flag across an unmap, so
+Vela clears it on the map request of a window shown again: otherwise
+MapNotify would advertise `Iconic` for a visible window. The initial
+state (fullscreen, maximized) is read first, because clearing the flag
+deletes `_NET_WM_STATE` while the window is withdrawn. `test_x11.py`
+checks each case with `vela-x11 --iconify XID` (which fails without a
+`WM_STATE` answer), `--map XID on|off`, `--initial-fullscreen XID` and
+`--wm-state XID`.
 
 ## Project layout
 

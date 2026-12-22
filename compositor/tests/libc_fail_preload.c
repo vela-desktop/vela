@@ -13,11 +13,13 @@
 //   "vela-locked-" (the lock marker) fails with EIO.
 // "command-watch": contains a command socket path; while present,
 //   registering an accepted connection on that socket fails with EMFILE.
+// "before-disconnect": pause logout just before Wayland drops its clients.
 
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <signal.h>
 #include <stdbool.h>
 #include <stdlib.h>
 #include <string.h>
@@ -56,6 +58,19 @@ static bool trigger(const char *name, char *text, size_t size)
         *newline = '\0';
     }
     return true;
+}
+
+void wl_display_destroy_clients(struct wl_display *display)
+{
+    static void (*real)(struct wl_display *);
+    if (!real) {
+        real = (void *)dlsym(RTLD_NEXT, "wl_display_destroy_clients");
+    }
+    char text[8];
+    if (trigger("before-disconnect", text, sizeof(text))) {
+        raise(SIGSTOP);
+    }
+    real(display);
 }
 
 struct wl_event_source *wl_event_loop_add_fd(struct wl_event_loop *loop, int fd, uint32_t mask,

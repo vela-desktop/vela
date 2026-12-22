@@ -113,7 +113,8 @@ def build_checks() -> list[str]:
     fedora = (ROOT / '.github/workflows/fedora.yml').read_text()
     try:
         arch_required = package_section(arch, '  DEPENDENCIES: >-', '\n\njobs:')
-        fedora_required = package_section(fedora, '          dnf install -y', '\n\n      - uses:')
+        # The one-line git-core bootstrap precedes the full dependency list.
+        fedora_required = package_section(fedora, '          dnf install -y\n', '\n\n      - ')
         arch_documented = documented_build_dependencies(
             development, 'pacman -S --needed', 'wlroots0.20')
         fedora_documented = documented_build_dependencies(

@@ -179,7 +179,8 @@ while True:
     subprocess.run(["git", "-C", "checkout", "checkout", "--quiet", "--detach", fragment], check=True)
     sha = subprocess.check_output(["git", "-C", "checkout", "rev-parse", "HEAD"], text=True).strip()
     record(sha=sha, url=url, pkgbuild=pathlib.Path("PKGBUILD").read_text(),
-           makeflags=os.environ.get("MAKEFLAGS"), argv=args)
+           makeflags=os.environ.get("MAKEFLAGS"),
+           cmake_jobs=os.environ.get("CMAKE_BUILD_PARALLEL_LEVEL"), argv=args)
     if os.environ.get("TEST_FAIL_BUILD_INSTALL"):
         dest = pathlib.Path(os.environ["PKGDEST"])
         dest.mkdir(parents=True, exist_ok=True)
@@ -365,6 +366,11 @@ class UpdateFixture(unittest.TestCase):
             stub = bin_dir / name
             stub.write_text(GIT_STUB if name == "git" else MV_STUB if name == "mv" else STUB)
             stub.chmod(0o755)
+        # The automatic job count reads only these two inputs.
+        nproc = bin_dir / "nproc"
+        # Like coreutils, honor OMP_NUM_THREADS: the updater must unset it.
+        nproc.write_text('#!/bin/sh\necho "${OMP_NUM_THREADS:-${TEST_NPROC:-4}}"\n')
+        nproc.chmod(0o755)
         # Installed/updater entry point is outside a checkout: only the
         # explicit bootstrap test below runs the updater from a Git checkout.
         self.update_script = bin_dir / "vela-update-under-test"
@@ -379,8 +385,20 @@ class UpdateFixture(unittest.TestCase):
         self.os_release.write_text("ID=arch\n")
         script = self.update_script.read_text()
         self.assertEqual(script.count("/etc/os-release"), 2)
+        # The host's memory and cgroup limits must not reach the tests.
+        self.meminfo = self.directory / "meminfo"
+        self.set_available_memory(16 * 1024 * 1024)
+        self.cgroup_root = self.directory / "cgroup"
+        self.cgroup_root.mkdir()
+        self.proc_cgroup = self.directory / "proc-cgroup"
+        self.proc_cgroup.write_text("0::/\n")
+        for path in ("/proc/meminfo", "/proc/self/cgroup", "build_root=/sys/fs/cgroup"):
+            self.assertEqual(script.count(path), 1, path)
         self.update_script.write_text(
-            script.replace("/etc/os-release", str(self.os_release)))
+            script.replace("/etc/os-release", str(self.os_release))
+            .replace("/proc/meminfo", str(self.meminfo))
+            .replace("/proc/self/cgroup", str(self.proc_cgroup))
+            .replace("build_root=/sys/fs/cgroup", f"build_root={self.cgroup_root}"))
         shutil.copyfile(ROOT / "packaging/verify-attestation.py", bin_dir / "verify-attestation.py")
         shutil.copyfile(ROOT / "packaging/vela-update-state", bin_dir / "vela-update-state")
         self.state = self.directory / "home/.local/state/vela-update"
@@ -389,6 +407,8 @@ class UpdateFixture(unittest.TestCase):
         # controls. Git is restricted to file transport even if a stub errs.
         self.env = {key: value for key, value in os.environ.items()
                     if not key.startswith(("GIT_", "TEST_", "VELA_", "SSH_", "GH_"))}
+        # Keep updater state under this test's HOME even in parallel runs.
+        self.env.pop("XDG_STATE_HOME", None)
         self.env.update(PATH=f"{bin_dir}:{os.environ['PATH']}",
                         HOME=str(self.directory / "home"),
                         XDG_CONFIG_HOME=str(self.directory / "config"),
@@ -425,6 +445,12 @@ class UpdateFixture(unittest.TestCase):
                         TEST_CI_RUN="", TEST_DOWNLOAD_SHA="", TEST_FAIL_DOWNLOAD="")
 
 
+
+    def set_available_memory(self, kib):
+        lines = ["MemTotal:       67108864 kB"]
+        if kib is not None:
+            lines.append(f"MemAvailable:   {kib} kB")
+        self.meminfo.write_text("\n".join(lines) + "\n")
 
     def git(self, *args):
         return subprocess.check_output(["git", "-C", str(self.source), *args],
@@ -663,11 +689,83 @@ class UpdateRevision(UpdateFixture):
         self.assertEqual(self.calls("makepkg") + self.calls("sudo"), [])
 
     def test_build_skips_ready_artifact_and_respects_jobs(self):
-        self.env.update(TEST_CI_RUN="123", TEST_DOWNLOAD_SHA=self.main[:7])
-        self.run_update("--build", "--jobs", "2")
+        self.env.update(TEST_CI_RUN="123", TEST_DOWNLOAD_SHA=self.main[:7], TEST_NPROC="16")
+        result = self.run_update("--build", "--jobs", "2")
         self.assertEqual(self.calls("gh") + self.download_installs(), [])
         self.assertEqual(self.calls("makepkg")[0]["sha"], self.main)
+        # makepkg.conf may replace MAKEFLAGS; only CMake's variable reaches the
+        # build unchanged and wins in cmake --build (issue #401).
+        self.assertEqual(self.calls("makepkg")[0]["cmake_jobs"], "2")
         self.assertEqual(self.calls("makepkg")[0]["makeflags"], "-j2")
+        self.assertIn(":: Building the arch package (2 parallel compile jobs)", result.stdout)
+
+    def test_default_jobs_follow_cpus_and_available_memory(self):
+        gib = 1024 * 1024
+        for cpus, available, expected in (
+                (8, 64 * gib, "8"),         # enough memory: one per CPU
+                (8, 6 * gib + 512, "4"),    # 1 GiB each beyond 2 GiB
+                (32, 2 * gib, "1"),         # never fewer than one
+                (1, 64 * gib, "1"),
+                (8, None, "2")):            # unknown memory: at most two
+            with self.subTest(cpus=cpus, available=available):
+                self.env["TEST_NPROC"] = str(cpus)
+                self.set_available_memory(available)
+                self.run_update("--build", "--force")
+                build = self.calls("makepkg")[-1]
+                self.assertEqual(build["cmake_jobs"], expected)
+                self.assertEqual(build["makeflags"], "-j" + expected)
+
+    def test_default_jobs_respect_the_tightest_cgroup_memory_limit(self):
+        # Containers and systemd's MemoryMax are invisible in /proc/meminfo.
+        gib = 1024 ** 3
+        self.env["TEST_NPROC"] = "16"
+        self.set_available_memory(64 * 1024 * 1024)
+        self.proc_cgroup.write_text("0::/machine.slice/build\n")
+        group = self.cgroup_root / "machine.slice/build"
+        group.mkdir(parents=True)
+        for directory, limit, used in ((self.cgroup_root / "machine.slice", "max", 0),
+                                       (group, str(7 * gib), 3 * gib)):
+            (directory / "memory.max").write_text(limit + "\n")
+            (directory / "memory.current").write_text(f"{used}\n")
+        # 2 GiB of the 3 GiB in use is reclaimable file cache.
+        (group / "memory.stat").write_text(
+            f"anon {gib}\nactive_file 0\ninactive_file {2 * gib}\n")
+        self.run_update("--build", "--force")
+        self.assertEqual(self.calls("makepkg")[-1]["cmake_jobs"], "4")
+        # A tighter parent wins over the process's own group.
+        (self.cgroup_root / "machine.slice/memory.max").write_text(f"{5 * gib}\n")
+        self.run_update("--build", "--force")
+        self.assertEqual(self.calls("makepkg")[-1]["cmake_jobs"], "3")
+        # Without MemAvailable the cgroup limit still applies.
+        self.set_available_memory(None)
+        self.run_update("--build", "--force")
+        self.assertEqual(self.calls("makepkg")[-1]["cmake_jobs"], "3")
+
+    def test_default_jobs_ignore_openmp_limits_and_bad_cpu_counts(self):
+        # OMP_NUM_THREADS=1 is common in scientific setups; it caps nproc.
+        self.env.update(TEST_NPROC="6", OMP_NUM_THREADS="1")
+        self.run_update("--build", "--force")
+        self.assertEqual(self.calls("makepkg")[-1]["cmake_jobs"], "6")
+        del self.env["OMP_NUM_THREADS"]
+        self.env["TEST_NPROC"] = "garbage"
+        result = self.run_update("--build", "--force")
+        self.assertEqual(self.calls("makepkg")[-1]["cmake_jobs"], "1")
+        self.assertIn(":: Building the arch package (1 compile job)", result.stdout)
+
+    def test_explicit_jobs_override_cpu_and_memory_limits(self):
+        self.env["TEST_NPROC"] = "2"
+        self.set_available_memory(1024 * 1024)
+        self.run_update("--build", "--jobs", "6")
+        self.assertEqual(self.calls("makepkg")[-1]["cmake_jobs"], "6")
+
+    def test_failed_build_suggests_half_the_jobs(self):
+        self.env.update(TEST_FAIL_BUILD="1", TEST_NPROC="8")
+        result = self.run_update("--build", status=1)
+        self.assertIn("vela-update --jobs 4", result.stderr)
+        result = self.run_update("--build", "--jobs", "3", status=1)
+        self.assertIn("vela-update --jobs 2", result.stderr)
+        result = self.run_update("--build", "--jobs", "1", status=1)
+        self.assertNotIn("fewer parallel jobs", result.stderr)
 
     def test_up_to_date_default_does_not_install(self):
         self.env["TEST_INSTALLED"] = self.main[:7]
@@ -769,7 +867,9 @@ class UpdateRevision(UpdateFixture):
         for args in (("--branch",), ("--commit",), ("--branch=",), ("--commit=",),
                      ("--branch", "../main"), ("--commit", "HEAD"),
                      ("--branch", "main", "--commit", self.main),
-                     ("--jobs",), ("--jobs=",), ("--source",), ("--source=",)):
+                     ("--jobs",), ("--jobs=",), ("--jobs", "0"), ("--jobs", "08"),
+                     ("--jobs", "10000"), ("--jobs=-1",), ("--jobs", "2x"),
+                     ("--source",), ("--source=",)):
             with self.subTest(args=args):
                 self.run_update(*args, status=2)
         self.assertEqual(self.calls("makepkg") + self.calls("sudo"), [])
@@ -1488,6 +1588,18 @@ class UpdateReport(UpdateFixture):
         self.assertEqual(payload["status"], "update-available")
         self.assertEqual(payload["installed_package"], "vela")
         self.assertEqual(payload["installed_version"], "0.1.0-1")
+
+    def test_version_comes_from_versions_conf(self):
+        # packaging/versions.conf wins over project(VERSION) at the selected
+        # commit; revisions from before it fall back to CMakeLists.txt.
+        self.git("checkout", "--quiet", "main")
+        (self.source / "CMakeLists.txt").write_text("project(vela\n    VERSION 0.1.0\n)\n")
+        self.commit("legacy version")
+        self.assertEqual(self.check_json()["version"], "0.1.0")
+        (self.source / "packaging/versions.conf").write_text(
+            "# comment\nVELA_VERSION=0.4.0\n")
+        self.commit("versions.conf")
+        self.assertEqual(self.check_json()["version"], "0.4.0")
 
     def test_json_needs_check(self):
         self.run_update("--json", status=2)

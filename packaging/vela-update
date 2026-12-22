@@ -95,8 +95,9 @@ Updates Vela to the repository's default branch and installs it (Arch/Fedora/Ubu
   --force            rebuild and reinstall even if Vela is up to date
   --build             always build here, even if GitHub has the package
   --download          use trusted GitHub package when available; on Ubuntu build locally
-  --jobs N            parallel compile jobs (makepkg, rpmbuild or CMake);
-                      1 is slow but safe
+  --jobs N            parallel compile jobs for a local build, from 1 to 9999;
+                      1 is slow but safe. Default: one per CPU, at most one
+                      per GiB of available memory beyond 2 GiB
   --source URL|DIR    where to get Vela from: a git repository or a folder
                       (its commits, not uncommitted changes). Remembered
                       for next time. GitHub URLs always use HTTPS.
@@ -170,9 +171,13 @@ if [ -n "$commit" ] && { [ "${#commit}" -lt 4 ] || [ "${#commit}" -gt 40 ]; }; t
     echo "vela-update: --commit needs a full or abbreviated commit SHA" >&2; exit 2
 fi
 if [ -n "$jobs" ]; then
+    # No leading zeros: the shell would read 08 as octal arithmetic.
     case "$jobs" in
-    *[!0-9]* | 0) echo "vela-update: --jobs needs a number" >&2; exit 2 ;;
+    *[!0-9]* | 0*) echo "vela-update: --jobs needs a number from 1 to 9999" >&2; exit 2 ;;
     esac
+    if [ "${#jobs}" -gt 4 ]; then
+        echo "vela-update: --jobs needs a number from 1 to 9999" >&2; exit 2
+    fi
 fi
 if [ "$json" = 1 ] && [ "$check" = 0 ]; then
     echo "vela-update: --json is only supported with --check" >&2; exit 2
@@ -267,6 +272,16 @@ trap 'status=$?; report_end "$status"; exit "$status"' 0
 trap 'exit 130' INT
 trap 'exit 143' TERM
 trap 'exit 129' HUP
+
+# The CPU baseline a local build targets, as the PKGBUILD reads it (unset or
+# empty: x86-64-v3). Checked before anything is fetched; a check builds nothing.
+cpu_target="${VELA_CPU_TARGET:-x86-64-v3}"
+if [ "$check" = 0 ]; then
+    case "$cpu_target" in
+    -* | *[!A-Za-z0-9._+-]*)
+        fail build-failed "invalid VELA_CPU_TARGET value: $cpu_target" ;;
+    esac
+fi
 
 # Select the native package manager. RPM/DNF presence alone is insufficient:
 # Fedora's RPM must not be installed on unrelated DNF-based distributions.
@@ -751,10 +766,17 @@ if [ "$backend" = fedora ] && [ -n "$installed_version" ]; then
     esac
 fi
 
-# The project version at the selected commit, as its package will have it.
+# The project version at the selected commit, as its package will have it:
+# VELA_VERSION in packaging/versions.conf, or the project(VERSION) line of
+# CMakeLists.txt in revisions from before that file.
 projectVersion() {
-    git -C "$MIRROR" show "$latestFull:CMakeLists.txt" 2>/dev/null |
-        sed -n 's/^[[:space:]]*VERSION[[:space:]]\([0-9][0-9.]*\).*/\1/p' | head -n 1
+    if git -C "$MIRROR" cat-file -e "$latestFull:packaging/versions.conf" 2>/dev/null; then
+        git -C "$MIRROR" show "$latestFull:packaging/versions.conf" |
+            sed -n 's/^VELA_VERSION=\([0-9][0-9.]*\)$/\1/p' | head -n 1
+    else
+        git -C "$MIRROR" show "$latestFull:CMakeLists.txt" 2>/dev/null |
+            sed -n 's/^[[:space:]]*VERSION[[:space:]]\([0-9][0-9.]*\).*/\1/p' | head -n 1
+    fi
 }
 # check_done STATUS: reports this check's outcome (§5.1).
 check_done() {
@@ -975,6 +997,58 @@ prune() {
     done
 }
 
+# Parallel compile jobs for a local build. An explicit --jobs wins. Otherwise
+# one job per CPU reported by nproc, but each job gets 1 GiB of the memory
+# available now after 2 GiB are left to the session: with -O2 -g the largest
+# C++ sources peak just under 1 GiB (GCC 16, docs/updates.md). Unknown
+# memory allows at most two jobs, the earlier Ubuntu default.
+buildJobs() {
+    if [ -n "$jobs" ]; then
+        printf '%s\n' "$jobs"
+        return
+    fi
+    # nproc would also obey OpenMP's thread limits, meant for other programs.
+    build_cpus=$(env -u OMP_NUM_THREADS -u OMP_THREAD_LIMIT nproc 2>/dev/null || true)
+    case "$build_cpus" in "" | *[!0-9]* | 0*) build_cpus=1 ;; esac
+    build_memory=$(awk '$1 == "MemAvailable:" { print $2; exit }' /proc/meminfo 2>/dev/null || true)
+    case "$build_memory" in "" | *[!0-9]*) build_memory="" ;; esac
+    # MemAvailable ignores cgroup v2 memory limits (a container, systemd's
+    # MemoryMax): the tightest one from this process's group up counts. Its
+    # inactive file cache is reclaimable, as MemAvailable counts it.
+    build_root=/sys/fs/cgroup
+    build_group=$(sed -n 's|^0::||p' /proc/self/cgroup 2>/dev/null || true)
+    case "$build_group" in
+    /*)
+        build_dir="$build_root${build_group%/}"
+        while :; do
+            build_limit=$(cat "$build_dir/memory.max" 2>/dev/null || true)
+            build_used=$(cat "$build_dir/memory.current" 2>/dev/null || true)
+            build_cache=$(awk '$1 == "inactive_file" { print $2; exit }' "$build_dir/memory.stat" 2>/dev/null || true)
+            case "$build_limit" in "" | *[!0-9]*) build_limit="" ;; esac
+            case "$build_used" in "" | *[!0-9]*) build_limit="" ;; esac
+            case "$build_cache" in "" | *[!0-9]*) build_cache=0 ;; esac
+            if [ -n "$build_limit" ]; then
+                [ "$build_cache" -le "$build_used" ] || build_cache="$build_used"
+                build_used=$(( build_used - build_cache ))
+                build_free=$(( (build_limit - build_used) / 1024 ))
+                if [ -z "$build_memory" ] || [ "$build_free" -lt "$build_memory" ]; then
+                    build_memory="$build_free"
+                fi
+            fi
+            case "$build_dir" in "$build_root"/*) build_dir="${build_dir%/*}" ;; *) break ;; esac
+        done
+        ;;
+    esac
+    if [ -n "$build_memory" ]; then
+        build_memory_jobs=$(( (build_memory - 2097152) / 1048576 ))
+    else
+        build_memory_jobs=2
+    fi
+    [ "$build_memory_jobs" -ge 1 ] || build_memory_jobs=1
+    [ "$build_cpus" -le "$build_memory_jobs" ] || build_cpus="$build_memory_jobs"
+    printf '%s\n' "$build_cpus"
+}
+
 # Always show what describes the package being installed, whether a verified
 # binary is available or we build it locally. Read the recipe from the pinned
 # commit, never from the updater's own (possibly older) installed files.
@@ -1101,13 +1175,18 @@ fi
 # Build exactly the selected commit with the distribution's native tooling.
 phase building
 WORK=$(mktemp -d "$CACHE/build.XXXXXXXX")
+build_jobs=$(buildJobs)
 if [ "$backend" = arch ]; then
     if ! git -C "$MIRROR" show "$latestFull:packaging/arch/PKGBUILD" > "$WORK/PKGBUILD"; then
         fail build-failed "cannot read PKGBUILD from selected revision $latestFull."
     fi
     git -C "$MIRROR" update-ref refs/vela-update/selected "$latestFull"
     export VELA_GIT_URL="file://$MIRROR#commit=$latestFull"
-    if [ -n "$jobs" ]; then export MAKEFLAGS="-j$jobs"; fi
+    # A MAKEFLAGS set in makepkg.conf replaces the environment's, so it would
+    # override the jobs chosen here. CMake's own variable passes through
+    # makepkg, and cmake --build, which every PKGBUILD revision uses, gives it
+    # precedence over MAKEFLAGS.
+    export CMAKE_BUILD_PARALLEL_LEVEL="$build_jobs" MAKEFLAGS="-j$build_jobs"
     # Build only, then install with installPackage, as for downloads: the
     # install is reported as its own phase, and a channel switch replaces both
     # package identities in one transaction (pacman's default noninteractive
@@ -1122,15 +1201,14 @@ elif [ "$backend" = ubuntu ]; then
     else
         build_depends="ca-certificates git build-essential cmake ninja-build pkgconf
             libwlroots-0.20-dev libwayland-dev wayland-protocols libxkbcommon-dev
-            libpixman-1-dev libinput-dev libgbm-dev libdrm-dev libvulkan-dev glslc
-            libfreetype-dev libharfbuzz-dev libfontconfig-dev libcairo2-dev
-            librsvg2-dev libpam0g-dev libpolkit-agent-1-dev libpolkit-gobject-1-dev
-            zlib1g-dev libgtest-dev libsystemd-dev qt6-base-dev
-            qt6-base-private-dev qt6-declarative-dev qt6-svg-dev qt6-wayland-dev
-            qt6-tools-dev qt6-tools-dev-tools qt6-l10n-tools
-            liblayershellqtinterface-dev libpipewire-0.3-dev
-            libwireplumber-0.5-dev dpkg-dev file python3 python3-numpy
-            python3-pil dbus"
+            libxkbregistry-dev libpixman-1-dev libinput-dev libgbm-dev libdrm-dev
+            libvulkan-dev glslc libfreetype-dev libharfbuzz-dev libfontconfig-dev
+            libcairo2-dev librsvg2-dev libpam0g-dev libpolkit-agent-1-dev
+            libpolkit-gobject-1-dev zlib1g-dev libgtest-dev libsystemd-dev
+            qt6-base-dev qt6-base-private-dev qt6-declarative-dev qt6-svg-dev
+            qt6-wayland-dev qt6-tools-dev qt6-tools-dev-tools qt6-l10n-tools
+            qt6-multimedia-dev liblayershellqtinterface-dev libpipewire-0.3-dev
+            libwireplumber-0.5-dev dpkg-dev file python3 dbus"
     fi
     # Debian package names only: the list reaches sudo apt-get as arguments.
     for dependency in $build_depends; do
@@ -1166,8 +1244,7 @@ else
     if ! git -C "$MIRROR" show "$latestFull:packaging/fedora/vela.spec" > "$WORK/SPECS/vela.spec"; then
         fail build-failed "this revision has no Fedora RPM spec ($latestFull)."
     fi
-    version=$(git -C "$MIRROR" show "$latestFull:CMakeLists.txt" |
-        sed -n 's/^[[:space:]]*VERSION[[:space:]]\([0-9][0-9.]*\).*/\1/p' | head -n 1)
+    version=$(projectVersion)
     if ! printf '%s\n' "$version" | grep -Eq '^[0-9]+(\.[0-9]+)+$'; then
         fail build-failed "invalid or missing project version in selected revision."
     fi
@@ -1179,9 +1256,8 @@ else
         fail build-failed "unable to install Fedora build dependencies (requires dnf5-plugins)."
     fi
     count=$(git -C "$MIRROR" rev-list --count "$latestFull")
-    RPM_BUILD_NCPUS=$(nproc)
-    [ -z "$jobs" ] || RPM_BUILD_NCPUS="$jobs"
-    export RPM_BUILD_NCPUS
+    # %cmake_build passes this to cmake --build.
+    export RPM_BUILD_NCPUS="$build_jobs"
 fi
 # Arch's base-devel is a build-time prerequisite, not a permanent Vela
 # dependency. Install it only when we actually fall back to local compilation.
@@ -1198,7 +1274,11 @@ if [ "$backend" = arch ] && ! pacman -Qq base-devel >/dev/null 2>&1; then
     fi
 fi
 cd "$WORK"
-echo ":: Building the $backend package"
+if [ "$build_jobs" = 1 ]; then
+    echo ":: Building the $backend package (1 compile job)"
+else
+    echo ":: Building the $backend package ($build_jobs parallel compile jobs)"
+fi
 if [ ! -t 0 ] && ! command -v setsid >/dev/null 2>&1; then
     fail missing-tool "setsid (util-linux) is required for unattended builds"
 fi
@@ -1215,23 +1295,24 @@ if [ "$backend" = arch ]; then
 elif [ "$backend" = ubuntu ]; then
     # Build from an immutable snapshot, never mutable working-tree content.
     # A commit-stamped Debian version makes --check and rollback meaningful.
-    ubuntu_jobs="${jobs:-2}"
     if [ -t 0 ]; then
-        sh -c 'cmake -S "$1/source" -B "$1/build" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_LIBEXECDIR=libexec/vela -DVELA_BUILD_TOOLS=OFF -DVELA_PACKAGE_DEB=ON -DVELA_PACKAGE_COMMIT="$2" && cmake --build "$1/build" --parallel "$3" && cpack --config "$1/build/CPackConfig.cmake" -G DEB -B "$1/packages"' sh "$WORK" "$latest" "$ubuntu_jobs" <&0 9>&- &
+        sh -c 'cmake -S "$1/source" -B "$1/build" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_LIBEXECDIR=libexec/vela -DVELA_CPU_TARGET="$4" -DVELA_BUILD_TOOLS=OFF -DVELA_PACKAGE_DEB=ON -DVELA_PACKAGE_COMMIT="$2" && cmake --build "$1/build" --parallel "$3" && cpack --config "$1/build/CPackConfig.cmake" -G DEB -B "$1/packages"' sh "$WORK" "$latest" "$build_jobs" "$cpu_target" <&0 9>&- &
         build_isolated=0
     else
-        setsid --wait sh -c 'cmake -S "$1/source" -B "$1/build" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_LIBEXECDIR=libexec/vela -DVELA_BUILD_TOOLS=OFF -DVELA_PACKAGE_DEB=ON -DVELA_PACKAGE_COMMIT="$2" && cmake --build "$1/build" --parallel "$3" && cpack --config "$1/build/CPackConfig.cmake" -G DEB -B "$1/packages"' sh "$WORK" "$latest" "$ubuntu_jobs" <&0 9>&- &
+        setsid --wait sh -c 'cmake -S "$1/source" -B "$1/build" -G Ninja -DCMAKE_BUILD_TYPE=RelWithDebInfo -DCMAKE_INSTALL_PREFIX=/usr -DCMAKE_INSTALL_LIBEXECDIR=libexec/vela -DVELA_CPU_TARGET="$4" -DVELA_BUILD_TOOLS=OFF -DVELA_PACKAGE_DEB=ON -DVELA_PACKAGE_COMMIT="$2" && cmake --build "$1/build" --parallel "$3" && cpack --config "$1/build/CPackConfig.cmake" -G DEB -B "$1/packages"' sh "$WORK" "$latest" "$build_jobs" "$cpu_target" <&0 9>&- &
         build_isolated=1
     fi
 elif [ -t 0 ]; then
     rpmbuild -bb "$WORK/SPECS/vela.spec" \
         --define "_topdir $WORK" --define "vela_version $version" --define "vela_commit $latestFull" \
-        --define "vela_short $latest" --define "vela_count $count" <&0 9>&- &
+        --define "vela_short $latest" --define "vela_count $count" \
+        --define "vela_cpu_target $cpu_target" <&0 9>&- &
     build_isolated=0
 else
     setsid --wait rpmbuild -bb "$WORK/SPECS/vela.spec" \
         --define "_topdir $WORK" --define "vela_version $version" --define "vela_commit $latestFull" \
-        --define "vela_short $latest" --define "vela_count $count" <&0 9>&- &
+        --define "vela_short $latest" --define "vela_count $count" \
+        --define "vela_cpu_target $cpu_target" <&0 9>&- &
     build_isolated=1
 fi
 makepkg_pid=$!
@@ -1292,8 +1373,10 @@ if [ "$build_ok" = 0 ]; then
         echo "   To install it: $(packageLabel) $built" >&2
         fail install-failed "the package is ready but wasn't installed."
     fi
-    echo "If the compiler crashed (\"internal compiler error\"), try again" >&2
-    echo "with fewer parallel jobs: vela-update --jobs 2" >&2
+    if [ "$build_jobs" -gt 1 ]; then
+        echo "If the compiler crashed (\"internal compiler error\") or ran out of" >&2
+        echo "memory, try again with fewer parallel jobs: vela-update --jobs $(( (build_jobs + 1) / 2 ))" >&2
+    fi
     fail build-failed "the update failed (see the messages above)."
 fi
 cd "$CACHE"

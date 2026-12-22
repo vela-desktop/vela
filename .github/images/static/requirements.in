@@ -1,0 +1,12 @@
+# SPDX-FileCopyrightText: 2026 Brando Giuffrida
+# SPDX-License-Identifier: GPL-3.0-or-later
+#
+# Tools of the static CI lanes (docs/static-checks.md). After a change, run
+#   uv pip compile --universal --generate-hashes --python-version 3.13 \
+#     .github/images/static/requirements.in -o .github/images/static/requirements.txt
+# clang-format 18.1.3 is the clang-format-18 of Ubuntu 24.04 that CI used
+# before this image; ruff must match required-version in ruff.toml.
+clang-format==18.1.3
+ruff==0.17.5
+# The Dockerfile installs the upstream binary on Linux arm64.
+shellcheck-py==0.11.0.1 ; platform_machine != "aarch64"

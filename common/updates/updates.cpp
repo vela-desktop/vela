@@ -412,3 +412,5 @@ void Updates::setProperties(const QVariantMap& values)
 }
 
 } // namespace vela::updates
+
+#include "moc_updates.cpp"

@@ -1,0 +1,48 @@
+# SPDX-FileCopyrightText: 2026 Brando Giuffrida
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+name: Static checks
+
+# Every lane in scripts/ci/static, run by scripts/ci-local.sh in the image of
+# .github/images/static: the same command and image as a local run, so a
+# lane added there runs here and on every machine (docs/static-checks.md).
+on:
+  pull_request:
+  push:
+    branches: [main, 'release/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: static-checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  static-checks:
+    name: Static checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      VELA_CI_ENGINE: docker
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: ${{ github.event_name == 'push' && '0' || '2' }}
+      - name: Run the static lanes
+        env:
+          BEFORE: ${{ github.event_name == 'push' && github.event.before || '' }}
+        run: |
+          # PR merge commits have the target as their first parent. A new
+          # branch has no previous tip, so check only its latest commit.
+          base='HEAD^1'
+          if [[ -n "$BEFORE" && ! "$BEFORE" =~ ^0+$ ]]; then
+            if ! git rev-parse --verify --quiet "$BEFORE^{commit}" >/dev/null; then
+              echo "Static checks: previous tip $BEFORE is not in local history; refusing to narrow the check to HEAD^1" >&2
+              exit 1
+            fi
+            base=$BEFORE
+          fi
+          bash scripts/ci-local.sh --base "$base"

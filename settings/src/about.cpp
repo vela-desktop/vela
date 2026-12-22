@@ -152,3 +152,5 @@ QString About::asText() const
     }
     return text;
 }
+
+#include "moc_about.cpp"

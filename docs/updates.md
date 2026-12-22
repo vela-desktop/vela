@@ -116,7 +116,8 @@ outside this repository yet, so it is replaced, not kept beside 2.
 - `installed_package`: `vela`, `vela-git` or empty, whatever the channel
   checked: a channel transition shows what will be replaced.
 - `version`: Beta, the release; Experimental, the project version at that
-  commit (`CMakeLists.txt`). `tag` is empty for Experimental.
+  commit (`VELA_VERSION` in `packaging/versions.conf`; `project(VERSION)`
+  in `CMakeLists.txt` for revisions from before that file). `tag` is empty for Experimental.
 - `changes`: Experimental only, `[{commit, summary}]`, newest first, at
   most 100; `changes_total` counts them all. Empty when the installed
   commit is not an ancestor of the new one (another branch).
@@ -169,6 +170,74 @@ arrow keys or PageUp/PageDown, then press **q** to close the preview and
 continue the update. The viewer runs in `LESSSECURE` mode (no shell escapes).
 For non-interactive runs, or if `less` is unavailable, the recipe is printed
 directly as before without waiting for input. No pager is opened for checks.
+
+### Parallel jobs for local builds
+
+Experimental local builds use the same number of parallel compile jobs on
+every distribution. `--jobs N` (1 to 9999) sets it. Otherwise `vela-update`
+uses one job per CPU reported by `nproc` and at most one job per GiB of
+available memory above 2 GiB. `nproc` counts CPU affinity and, in coreutils
+9.12 at least, cgroup CPU quotas. The updater ignores `OMP_NUM_THREADS` and
+`OMP_THREAD_LIMIT`, which `nproc` would otherwise obey. Available memory is
+`MemAvailable`, or the headroom under the tightest cgroup v2 `memory.max` if
+that is smaller, counting inactive file cache as free. That limit applies in
+containers and with systemd's `MemoryMax`, and `/proc/meminfo` does not show
+it. If the available memory is unknown, the updater uses at most two jobs. The
+build output states the number, and after a failed build the updater suggests
+half of it.
+
+The number reaches the build tool directly:
+
+- **Arch**: `CMAKE_BUILD_PARALLEL_LEVEL`, which takes precedence over `MAKEFLAGS`
+  in `cmake --build`. makepkg keeps `MAKEFLAGS` from the environment only
+  if its configuration does not set it. Before this change, the updater
+  exported only `MAKEFLAGS`, and only with `--jobs`. Stock Arch, whose
+  makepkg.conf leaves it unset, then built with one job by default. Where
+  makepkg.conf sets it, as on CachyOS, that value overrode `--jobs`. Every
+  PKGBUILD revision so far builds with `cmake --build`, so older selected
+  revisions follow the same value.
+- **Fedora**: `RPM_BUILD_NCPUS`, which `%cmake_build` passes to
+  `cmake --build` as `-j` (checked with rpm 6.1).
+- **Ubuntu**: `cmake --build --parallel`. The default used to be two jobs.
+
+Running makepkg or rpmbuild directly still follows the distribution's
+configuration and the user's: the PKGBUILDs and the RPM spec set no job count.
+The updater's value takes precedence over makepkg.conf because a `MAKEFLAGS`
+value written for other packages does not account for Vela's memory use. It
+also replaces `MAKEFLAGS` and `CMAKE_BUILD_PARALLEL_LEVEL` from the user's
+environment. `--jobs` remains the user's override. An alternative was to keep
+makepkg.conf's value when it sets one. That requires the updater to parse
+makepkg.conf, and the result would still lack a memory limit.
+
+The memory limit comes from a measurement made in December 2026 with GCC 16.2,
+RelWithDebInfo (`-O2 -g`) and 16 jobs. The largest translation unit,
+`shell/src/main.cpp`, peaked at 986 MiB RSS. The 90th percentile was 644 MiB
+and the largest link was 179 MiB. Link-time optimization, enabled by default in
+Arch's makepkg.conf, runs its own parallel link jobs that this limit does not
+cover. Issue #401 describes the serial build on stock Arch.
+
+### Build dependencies of local builds
+
+A local build installs only what the selected revision's recipe declares:
+makepkg `--syncdeps` for the PKGBUILD's `depends` and `makedepends`, `dnf
+builddep` for the spec's `BuildRequires`, and `packaging/ubuntu/build-depends`
+on Ubuntu. The recipe is therefore the whole list. A package that the build
+needs but the recipe omits breaks the update only on systems that lack it.
+On `main` the Fedora spec once lost `qt6-qtbase-private-devel`, which ships
+`qt6waylandclient_metatypes.json`, and only a CI-only list hid it (#426).
+0.2.x still declares it, because the shell uses Qt's private Gui headers.
+
+CI's package jobs follow the same rule, so the omission fails in CI first.
+Before building a package, each job installs only what the recipe can't
+declare: Git for checkout, the package tools, ccache, and Ninja on Arch,
+where CI picks the generator. The Ubuntu job builds the DEB with
+`VELA_BUILD_TOOLS=OFF`, as `vela-update` does, and only afterwards installs
+the packages that only its tests need, such as `openssh-client`. The
+alternative was to keep hand-written lists in the workflows and compare them
+with the recipes. That still lets a package from a CI-only list mask a gap,
+as it did here. `packaging/tests/test_ci_workflows.py` rejects a package
+job that skips the recipe's installer, or that installs anything else
+except those tools before the package is built.
 
 ### 5.3 State files
 
@@ -350,11 +419,14 @@ Errors are `org.vela.Updates.Error.*`: `NotAllowed`, `Busy`, `InvalidArgs`,
 `NoTerminal`, `Failed`.
 
 **Who may call:** reading needs the same user. Methods also need a caller
-that is not sandboxed (Flatpak, Snap): a sandboxed app must not be able to
-open a terminal that asks for the user's password. Any unsandboxed process
-of the user can already run `vela-update` itself, so no more is checked.
-The caller check is the one of `vela-bluetooth` (docs/bluetooth.md §7.3),
-moved to a small shared library.
+that is not sandboxed (a Flatpak, or a strict or devmode Snap): a sandboxed
+app must not be able to open a terminal that asks for the user's password.
+Classic snaps aren't sandboxed, so they and the programs they start, such
+as a shell in the terminal of a classic-snap editor, may call. Any
+unsandboxed process of the user can already run `vela-update` itself, so no
+more is checked. The caller check is the one of `vela-bluetooth`
+(docs/bluetooth.md §7.3), moved to a small shared library; the sandbox
+detection is the compositor's (docs/security-model.md).
 
 ## 8. `common/updates`
 
@@ -457,6 +529,9 @@ Experimental's version carries its commit, here and on the page
   again, none when up to date, "Sign out" once, closed or clicked elsewhere.
 - **Compositor** (`compositor/tests/updates_start_test.c`): which daemon
   it starts, if any.
+- **Package jobs** (CI): every distribution builds its package from the
+  recipe's dependencies alone, as `vela-update` does (see "Build
+  dependencies of local builds").
 - **By hand**: a real Beta and a real Experimental update on Arch, Fedora
   44 and Ubuntu 26.10; closing the terminal halfway; signing out after.
 

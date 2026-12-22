@@ -29,6 +29,7 @@
 #include "server.h"
 #include "snap.h"
 #include "switcher.h"
+#include "util.h"
 #include "workspace.h"
 #include "x11_root.h"
 
@@ -652,7 +653,17 @@ void vela_view_sync_x11(struct vela_view *view)
 static void handle_map_request(struct wl_listener *listener, void *data)
 {
     struct vela_view *view = wl_container_of(listener, view, map_request);
+    // First: clearing the flag below deletes _NET_WM_STATE (the window is
+    // withdrawn), and the read must get the states the client set before
+    // mapping. Both requests go out on the same connection, in order.
     request_initial_state(view);
+    // Vela shows every window that maps, but wlroots keeps the X11
+    // minimized flag across an unmap: MapNotify would then advertise
+    // Iconic for a window shown again. Clear it while the window is still
+    // withdrawn, so no Iconic state is ever written for it.
+    if (view->x11->minimized) {
+        wlr_xwayland_surface_set_minimized(view->x11, false);
+    }
 }
 
 static void handle_map(struct wl_listener *listener, void *data)
@@ -822,11 +833,49 @@ static void handle_request_fullscreen(struct wl_listener *listener, void *data)
     vela_view_set_fullscreen(view, view->x11->fullscreen);
 }
 
+// How long after a restore in fullscreen a minimize request from the focused
+// window is taken for the client's stale state rather than a request of its
+// own.
+#define STALE_MINIMIZE_NS (1000LL * 1000 * 1000)
+
 static void handle_request_minimize(struct wl_listener *listener, void *data)
 {
     struct vela_view *view = wl_container_of(listener, view, request_minimize);
     struct wlr_xwayland_minimize_event *event = data;
+    const bool focused = vela_views_focused(view->server) == view;
+    if (event->minimize && !view->minimized && focused && view->fullscreen && view->restored_fullscreen_ns != 0
+        && vela_now_ns() - view->restored_fullscreen_ns < STALE_MINIMIZE_NS) {
+        // Wine applies a restore asynchronously: if the game moves its window
+        // (a D3D mode switch on activation) before Wine has, Wine sends back
+        // the Iconic state it still has. Honoring it minimizes the game just
+        // restored, and every restore turns into a fight (issue #383). A game
+        // minimizes itself when it loses focus, not while focused: answer
+        // with the real state, and Wine completes the restore. Once the
+        // window leaves fullscreen, its own minimize button must work again.
+        wlr_log(WLR_DEBUG, "Xwayland: window 0x%x asked to minimize right after its restore, answered Normal",
+            view->x11->window_id);
+        wlr_xwayland_surface_set_minimized(view->x11, false);
+        return;
+    }
+    // A fullscreen game minimizing itself because it lost focus keeps its
+    // place in Alt+Tab, right behind the window that took over. Other windows
+    // go to the end, as with the user's own minimize: a launcher that hides
+    // when its game starts mustn't come back first.
+    struct wl_list *before = view->link.prev;
+    const bool keep_place = event->minimize && !view->minimized && !focused && view->fullscreen;
+    const bool was_minimized = view->minimized;
     vela_view_set_minimized(view, event->minimize);
+    if (keep_place && view->minimized) {
+        wl_list_remove(&view->link);
+        wl_list_insert(before, &view->link);
+    }
+    if (view->minimized == was_minimized) {
+        // Nothing changed (not mapped, or already in that state), so
+        // vela_view_set_minimized wrote nothing. Answer with the real state
+        // anyway: a client like Wine waits for WM_STATE after asking, and
+        // a _NET_WM_STATE_HIDDEN request has already flipped wlroots' flag.
+        wlr_xwayland_surface_set_minimized(view->x11, view->minimized);
+    }
 }
 
 static void update_urgency(struct vela_view *view)
@@ -1095,6 +1144,9 @@ static void handle_new_surface(struct wl_listener *listener, void *data)
     }
 }
 
+static int pace_hidden(void *data);
+static void handle_unpaced(struct wlr_surface *surface, void *data);
+
 void vela_xwayland_init(struct vela_server *server)
 {
     wl_list_init(&server->xwayland_ready.link);
@@ -1112,6 +1164,11 @@ void vela_xwayland_init(struct vela_server *server)
     // event to wlroots for normal XWM management.
     server->xwayland->data = server;
     server->xwayland_property_timer = wl_event_loop_add_timer(server->loop, poll_property_replies, server);
+    server->xwayland_hidden_timer = wl_event_loop_add_timer(server->loop, pace_hidden, server);
+    if (server->xwayland_hidden_timer) {
+        server->scene->unpaced = handle_unpaced;
+        server->scene->unpaced_data = server;
+    }
     if (server->xwayland_property_timer) {
         server->xwayland->user_event_handler = handle_x11_event;
     } else {
@@ -1129,6 +1186,11 @@ void vela_xwayland_finish(struct vela_server *server)
         wl_event_source_remove(server->xwayland_property_timer);
         server->xwayland_property_timer = NULL;
     }
+    if (server->xwayland_hidden_timer) {
+        server->scene->unpaced = NULL;
+        wl_event_source_remove(server->xwayland_hidden_timer);
+        server->xwayland_hidden_timer = NULL;
+    }
     // Closes the X11 windows (and their views) before the Wayland clients.
     if (server->xwayland) {
         vela_unlisten(&server->xwayland_ready);
@@ -1139,6 +1201,56 @@ void vela_xwayland_finish(struct vela_server *server)
     }
     vela_x11_root_destroy(server->x11_root);
     server->x11_root = NULL;
+}
+
+// X11 windows that no output paces (minimized, covered, on another desktop,
+// flying back from the taskbar): Xwayland waits up to a second for each frame
+// a window shows with no frame callback, so a game still running (its splash
+// video, say) stalls a second at a time and its music repeats. A Wayland app
+// stops drawing when hidden; an X11 one only slows down. Paced at a low rate
+// instead, and only while it asks for frames: a hidden X11 window that draws
+// nothing costs no wakeup (docs/renderer.md §4.5).
+#define HIDDEN_X11_FRAME_MS 33
+
+static bool x11_waiting(const struct vela_view *view)
+{
+    if (!view->x11 || !view->mapped) {
+        return false;
+    }
+    struct wlr_surface *surface = vela_view_surface(view);
+    const struct vela_surface_state *state = surface ? vela_surface_state_get(surface) : NULL;
+    return state && !state->pacing && !wl_list_empty(&surface->current.frame_callback_list);
+}
+
+static int pace_hidden(void *data)
+{
+    struct vela_server *server = data;
+    server->xwayland_hidden_armed = false;
+    const struct timespec when = vela_ns_timespec(vela_now_ns());
+    struct vela_view *view;
+    wl_list_for_each(view, &server->views, link)
+    {
+        if (x11_waiting(view)) {
+            // Its next commit asks again (handle_unpaced).
+            wlr_surface_send_frame_done(vela_view_surface(view), &when);
+        }
+    }
+    return 0;
+}
+
+// scene.h, unpaced: a hidden surface waits for a frame callback.
+static void handle_unpaced(struct wlr_surface *surface, void *data)
+{
+    struct vela_server *server = data;
+    if (server->xwayland_hidden_armed) {
+        return; // the next tick serves it too
+    }
+    struct wlr_xwayland_surface *x11 = wlr_xwayland_surface_try_from_wlr_surface(surface);
+    struct vela_view *view = x11 ? x11->data : NULL;
+    if (view && x11_waiting(view)) {
+        server->xwayland_hidden_armed = true;
+        wl_event_source_timer_update(server->xwayland_hidden_timer, HIDDEN_X11_FRAME_MS);
+    }
 }
 
 void vela_xwayland_sync(struct vela_server *server)

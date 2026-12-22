@@ -17,6 +17,7 @@
 #include <wlr/types/wlr_layer_shell_v1.h>
 #include <wlr/types/wlr_output.h>
 #include <wlr/types/wlr_xdg_shell.h>
+#include <wlr/version.h>
 
 // The scene layer for a surface: the "top" layer with the keyboard goes above
 // fullscreen.
@@ -49,6 +50,11 @@ bool vela_layer_surface_wants_keyboard(const struct vela_layer_surface *layer)
 static void handle_map(struct wl_listener *listener, void *data)
 {
     struct vela_layer_surface *layer = wl_container_of(listener, layer, map);
+    // Mapped by its initial commit: a held commit of an earlier role (see
+    // handle_commit), not the surface the client means to show.
+    if (layer->wlr->initial_commit) {
+        return;
+    }
     // Start menu, launcher and the like get the keyboard at once.
     uint32_t which = layer->wlr->current.layer;
     if (vela_layer_surface_wants_keyboard(layer)
@@ -64,16 +70,56 @@ static void handle_unmap(struct wl_listener *listener, void *data)
     vela_fullscreen_restack(layer->server);
 }
 
+// Whether commits the client already sent are still held behind this one
+// (wlr_surface_lock_pending: linux-drm-syncobj-v1 waiting for an acquire
+// point). wlroots applies a held commit while it is still the first of
+// surface->cached, and applies a commit directly only when nothing is held.
+// That is wlroots' internal order, not its API: check it again (and run
+// test_layers.HeldCommits) before moving to another wlroots release.
+_Static_assert(WLR_VERSION_MAJOR == 0 && WLR_VERSION_MINOR == 20,
+    "commits_held_behind() reads wlr_surface.cached as wlroots 0.20 orders it: check it for this release");
+static bool commits_held_behind(const struct wlr_surface *surface)
+{
+    return !wl_list_empty(&surface->cached) && surface->cached.next->next != &surface->cached;
+}
+
 static void handle_commit(struct wl_listener *listener, void *data)
 {
     struct vela_layer_surface *layer = wl_container_of(listener, layer, commit);
     struct wlr_layer_surface_v1 *wlr = layer->wlr;
     uint32_t committed = wlr->current.committed;
 
+    // Qt hides a panel by destroying its role and committing a NULL buffer,
+    // and shows it again with a new role on the same wl_surface. If a frame
+    // was still held, wlroots applies it as the new role's initial commit,
+    // with a buffer; the NULL commit held behind it then resets the role and
+    // forgets every configure sent in between, and the client's ack of the
+    // one it received is a protocol error ("wrong configure serial", issue
+    // #361). Such a surface is laid out only once none of its commits are
+    // held: by then it was reset (configured again on its real initial
+    // commit) or it stays as it is. The commits skipped meanwhile may have
+    // changed its layer or keyboard interactivity, and the last one need not
+    // say so again: its stacking and layout are then taken from the state
+    // they left.
+    if (wlr->initial_commit && wlr->surface->mapped) {
+        layer->held_initial = true;
+    }
+    bool held_released = false;
+    if (layer->held_initial) {
+        if (commits_held_behind(wlr->surface)) {
+            vela_node_set_enabled(&layer->tree->node, false);
+            return;
+        }
+        layer->held_initial = false;
+        held_released = true;
+        vela_node_set_enabled(&layer->tree->node, true);
+    }
+
     // The client can change layer (such as from "bottom" to "top"), or ask for
     // the keyboard (and rise above fullscreen).
     bool stacking_changed = wlr->initialized
-        && (committed & (WLR_LAYER_SURFACE_V1_STATE_LAYER | WLR_LAYER_SURFACE_V1_STATE_KEYBOARD_INTERACTIVITY));
+        && (held_released
+            || (committed & (WLR_LAYER_SURFACE_V1_STATE_LAYER | WLR_LAYER_SURFACE_V1_STATE_KEYBOARD_INTERACTIVITY)));
     if (stacking_changed) {
         layer->layer = wlr->current.layer;
         struct vela_tree *target = layer_tree(layer->server, layer->layer, vela_layer_surface_wants_keyboard(layer));
@@ -84,7 +130,7 @@ static void handle_commit(struct wl_listener *listener, void *data)
 
     // Rearrange only when something that matters changes: every configure
     // forces the client to redraw.
-    if (wlr->initial_commit || committed || wlr->surface->mapped != layer->mapped) {
+    if (held_released || wlr->initial_commit || committed || wlr->surface->mapped != layer->mapped) {
         layer->mapped = wlr->surface->mapped;
         struct vela_output *output = vela_layer_surface_output(layer);
         if (output) {
@@ -96,7 +142,9 @@ static void handle_commit(struct wl_listener *listener, void *data)
             && (wlr->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_TOP
                 || wlr->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY);
         // A mapped layer-shell client may promote/demote itself without an
-        // unmap/map pair. Keep both keyboard focus and visual stacking in sync.
+        // unmap/map pair, and a surface left mapped by held commits had its
+        // map skipped (handle_map). Keep both keyboard focus and visual
+        // stacking in sync.
         if (layer->server->focused_layer == layer && !can_take_focus) {
             vela_focus_refocus(layer->server);
         } else if (can_take_focus && layer->server->focused_layer != layer) {
@@ -258,7 +306,8 @@ void vela_layers_configure(struct vela_server *server, struct vela_output *outpu
         for (size_t i = 0; i < sizeof(order) / sizeof(order[0]); ++i) {
             struct vela_layer_surface *layer;
             wl_list_for_each (layer, &server->layer_surfaces, link) {
-                if (layer->wlr->output != output->wlr || layer->layer != order[i] || !layer->wlr->initialized) {
+                if (layer->wlr->output != output->wlr || layer->layer != order[i] || !layer->wlr->initialized
+                    || layer->held_initial) {
                     continue;
                 }
                 if ((layer->wlr->current.exclusive_zone > 0) != (bool)exclusive) {
