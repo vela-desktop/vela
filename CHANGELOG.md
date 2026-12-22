@@ -10,6 +10,11 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- Icons no longer turn into a generic gear when Vela uses GNOME's password
+  manager: Vela uses Breeze unless you choose another icon theme, and takes
+  from Breeze the icons that theme lacks. The Fedora package now requires
+  Breeze's icons (#431).
+
 - On Fedora, `vela-update` now installs every package that a local build
   needs, so the build no longer stops while CMake generates its files
   (#426).
