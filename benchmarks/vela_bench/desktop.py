@@ -10,7 +10,7 @@ import subprocess
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-from . import BenchError,desktop_legacy as legacy,contention
+from . import BenchError, desktop_base, contention
 from .archive import atomic_json,read_json,decode_json
 from .calibration import Lines,stop_process
 from .diagnostics import user_command,stop_instrument
@@ -20,16 +20,16 @@ from .measurements import producer_metrics
 from .pixels import PNGRowCache
 from .platform_workloads import scaling_actions
 
-SCENE,LAUNCHED,DRAG_GRIP=legacy.SCENE,legacy.LAUNCHED,legacy.DRAG_GRIP
+SCENE,LAUNCHED,DRAG_GRIP=desktop_base.SCENE,desktop_base.LAUNCHED,desktop_base.DRAG_GRIP
 PEER=0x715002
-changed=legacy.changed
-marker=legacy.marker
-validate_frames=legacy.validate_frames
+changed=desktop_base.changed
+marker=desktop_base.marker
+validate_frames=desktop_base.validate_frames
 # Keep the original raw action functions available for historical callers.
-action_metrics=legacy.action_metrics
+action_metrics=desktop_base.action_metrics
 VERSION='p3-desktop-observation-v7'
 PHASES=('responsiveness','motion','slow-apps')
-SPEC_V3=dict(legacy.SPEC,version='p3-desktop-observation-v3',phases=list(PHASES),pixel_audit=LEGACY_DETECTOR,
+SPEC_V3=dict(desktop_base.LEGACY_SPEC,version='p3-desktop-observation-v3',phases=list(PHASES),pixel_audit=LEGACY_DETECTOR,
           menu_changed_tiles_minimum=4,producer_static_pixels=True,scene_method='native-desktop-scene-v2',alt_tab='held-native-switcher-and-identified-focus-return',
           window_menu={'vela':'Alt+Space','plasma':'Alt+F3'},
           motion=['drag','resize','snap-left','snap-right','maximize','restore','workspace-out','workspace-back'],
@@ -37,7 +37,7 @@ SPEC_V3=dict(legacy.SPEC,version='p3-desktop-observation-v3',phases=list(PHASES)
           loads=['explicit','implicit','cpu','gpu'],load_controls='fresh-launcher-and-window-drag-before-each-load',
           contention=dict(contention.SPEC,capture=True,controls='fresh-launcher-and-drag-without-load'),observed_stable_state='coarse-fingerprint-only; not-usable-or-animation-completion')
 SPEC_V2=dict(SPEC_V3,version='p3-desktop-observation-v2')
-SPEC_V4=dict(SPEC_V3,version='p3-desktop-observation-v4',base=legacy.BASE_SPEC,timing='sampled-intervals-v1',
+SPEC_V4=dict(SPEC_V3,version='p3-desktop-observation-v4',base=desktop_base.SPEC,timing='sampled-intervals-v1',
           pointer_timing='identified-window-geometry-from-button-press',restore_timing='from-restore-after-observed-maximize',
           motion=['drag','panel-open','panel-close',*SPEC_V3['motion'][1:]],
           panel_motion='native-launcher-focus-and-endpoint-grid-transients-v1',
@@ -49,16 +49,24 @@ SPEC_V5 = dict(SPEC_V4, version='p3-desktop-observation-v5', pixel_audit=DETECTO
 SPEC_V6 = dict(SPEC_V5, version='p3-desktop-observation-v6', load_scene='launcher-focus-and-drag-on-one-scene-v1',
                panel_gaps='separate-pause-and-repeat-count')
 SPEC = dict(SPEC_V6, version=VERSION, scene_method='native-desktop-scene-v3')
-SPECS = {spec['version']: spec for spec in (legacy.SPEC, SPEC_V2, SPEC_V3, SPEC_V4, SPEC_V5, SPEC_V6, SPEC)}
+SPECS = {spec['version']: spec for spec in (desktop_base.LEGACY_SPEC, SPEC_V2, SPEC_V3, SPEC_V4, SPEC_V5, SPEC_V6, SPEC)}
 LOAD_SCENE_VERSIONS = (SPEC_V6['version'], VERSION)
 WORKSPACE_VERSIONS = (SPEC_V5['version'], *LOAD_SCENE_VERSIONS)
 INTERVAL_VERSIONS = (SPEC_V4['version'], *WORKSPACE_VERSIONS)
 EXTENDED_VERSIONS = (SPEC_V2['version'], SPEC_V3['version'], *INTERVAL_VERSIONS)
 
 
+# Every stdin command P3 sends to vela-bench-input --desktop. Its --help lists
+# the commands it accepts; setup refuses an installed helper missing one.
+INPUT_COMMANDS = ('pulse', 'launcher', 'escape', 'enter', 'search', 'close', 'desktop', 'snap-left', 'snap-right',
+                  'maximize', 'restore', 'maximize-toggle', 'alt-tab-begin', 'alt-tab-end', 'window-menu',
+                  'window-menu-plasma', 'workspace-next', 'workspace-previous', 'workspace-first-plasma',
+                  'workspace-second-plasma', 'down', 'up', 'point')
+
+
 def prepare_scene(layout, record, *, target=None, phase=None):
     """Prepare a fresh, disposable home with no active target processes."""
-    legacy.prepare_scene(layout, record)
+    desktop_base.prepare_scene(layout, record)
     if target != 'vela' or phase != 'motion':
         return
     # Older Vela releases address workspaces by index. Provide the pair
@@ -74,7 +82,7 @@ def prepare_scene(layout, record, *, target=None, phase=None):
         os.chown(path, record['uid'], record['gid'])
 
 
-def capture_reader(detector):
+def capture_reader(detector=DETECTOR):
     """Cache only within a single audit with one fixed detector."""
     pixel_cache = {}
     row_cache = PNGRowCache()
@@ -159,7 +167,7 @@ def visual_timing(rows,receipts,minimum=12,*,method=VERSION,restore=False):
                         or rows[6]['end_monotonic_ns']>receipts[1]['before_monotonic_ns']):
             raise BenchError('Restore lacks a captured maximized baseline')
         samples=rows[5:] if restore else rows
-        timing=legacy.grid_timing(samples,receipts[1] if restore else receipts[0],minimum)
+        timing=desktop_base.grid_timing(samples,receipts[1] if restore else receipts[0],minimum)
         return dict(timing,scope='coarse-output-state-only',fine_grained_motion=False,optical_latency=False,
                     changed_tiles=[changed(samples[1]['tiles'],r['tiles']) for r in rows],
                     maximum_capture_gap_ms=max(b['end_monotonic_ns']-a['begin_monotonic_ns'] for a,b in zip(rows,rows[1:]))/1e6)
@@ -189,18 +197,18 @@ def panel_timing(rows, injection):
     """Measure repeated samples only between the response and stable suffix."""
     initial, final = rows[1], rows[-1]
     minimum, limit = SPEC['changed_tiles_minimum'], SPEC['stable_tiles_maximum']
-    mask = legacy.changed_indices(initial['tiles'], final['tiles'])
+    mask = desktop_base.changed_indices(initial['tiles'], final['tiles'])
     if len(mask) < minimum:
         raise BenchError('Launcher panel endpoints are indistinguishable')
 
     def distance(a, b):
-        return len(mask & legacy.changed_indices(a['tiles'], b['tiles']))
+        return len(mask & desktop_base.changed_indices(a['tiles'], b['tiles']))
 
     post = [r for r in rows[2:] if r['begin_monotonic_ns'] >= injection['after_monotonic_ns']]
     observations = [{'index':r['index'], 'from_initial':distance(initial, r), 'from_final':distance(final, r)}
                     for r in post]
     by_index = {sample['index']:sample for sample in observations}
-    timing, transient = legacy.sampled_transition(
+    timing, transient = desktop_base.sampled_transition(
         post, injection, lambda r: by_index[r['index']]['from_initial'] >= minimum,
         lambda r: by_index[r['index']]['from_final'] <= limit)
     if transient is None:
@@ -229,7 +237,7 @@ def panel_timing(rows, injection):
 
 def check_motion_panel(opened, closed):
     first, second = opened['captures'], closed['captures']
-    legacy.check_panel_pair(first, second, SPEC['changed_tiles_minimum'])
+    desktop_base.check_panel_pair(first, second, SPEC['changed_tiles_minimum'])
     scene = opened['source_streams']['scene']
     if (closed['source_streams']['scene'][:len(scene)] != scene
             or marker(first[1], SCENE) != marker(second[-1], SCENE)):
@@ -332,11 +340,11 @@ def metrics(action,directory,target,profile,streams,uid,*,check_pixels=True,pixe
             raise BenchError('Resized pixels differ from native geometry')
         result.update(distance_pixels=distance,observed_geometry=positions,missed_refreshes=None)
         if current:
-            legacy.check_pointer_clock(rows,receipts)
+            desktop_base.check_pointer_clock(rows,receipts)
             def geometry(row):
                 rect=row['rectangles'][str(SCENE)]
                 return rect[:2] if kind=='drag' else rect[2:]
-            result.update(legacy.movement_timing(rows,receipts[1],geometry))
+            result.update(desktop_base.movement_timing(rows,receipts[1],geometry))
         else:
             pauses=[]
             run_start=0
@@ -380,7 +388,7 @@ def metrics(action,directory,target,profile,streams,uid,*,check_pixels=True,pixe
         if commands!=[expected]:
             raise BenchError('Workspace shortcut changed')
         workspace=action['workspace_after']
-        workspace_audit(workspace,target,uid)
+        workspace_audit(workspace, target, uid, require_identity=method in WORKSPACE_VERSIONS)
         stamp=int(workspace['begin_monotonic_ns'])
         if not rows[-1]['end_monotonic_ns']<=stamp<=rows[-1]['end_monotonic_ns']+10_000_000_000:
             raise BenchError('Workspace receipt outside action interval')
@@ -434,7 +442,10 @@ class Controller:
                     raise BenchError('Desktop scene exited during observation')
                 row=lines.next(time.monotonic()+2)
                 if 'monotonic_ns' in row:
-                    row['monotonic_ns']=int(row['monotonic_ns'])
+                    stamp = row['monotonic_ns']
+                    if isinstance(stamp, str) and re.fullmatch(r'[0-9]{1,20}', stamp):
+                        row['monotonic_ns'] = int(stamp)
+                    integer(row, 'monotonic_ns')
                 if len(lines.records)>4096:
                     raise BenchError('Desktop source stream exceeds limit')
             self.streams[role]=lines.records
@@ -452,21 +463,18 @@ class Controller:
         time.sleep(.6)
         self.collect()
     def stop(self,role):
-        errors=legacy.cleanup_steps(('Scene stream',self.collect))
+        errors=desktop_base.cleanup_steps(('Scene stream',self.collect))
         process=self.processes.pop(role,None)
         self.lines.pop(role,None)
         unit='observation' if role=='peer' else 'scene'
-        errors.extend(legacy.cleanup_steps(('Scene unit',lambda: stop_instrument(self.host,self.record,self.layout,unit)),
+        errors.extend(desktop_base.cleanup_steps(('Scene unit',lambda: stop_instrument(self.host,self.record,self.layout,unit)),
                                            ('Scene process',lambda: stop_process(process))))
         if errors:
             raise BenchError('; '.join(errors))
     def input(self):
         self.keyboard=self.host.spawn([str(self.layout.helper.parent/'vela-bench-input'),'--desktop'],self.errors)
         self.input_lines=Lines(self.keyboard)
-        row=self.input_lines.next(time.monotonic()+5)
-        self.sysfs=row.get('sysfs','')
-        if row.get('event')!='uinput-ready' or row.get('method')!=SPEC['input'] or row.get('clock')!='CLOCK_MONOTONIC' or not re.fullmatch(r'/sys/devices/virtual/input/input[0-9]+',self.sysfs):
-            raise BenchError('Invalid desktop input device')
+        self.sysfs=desktop_base.input_device(self.input_lines.next(time.monotonic()+5))
         if self.on_instrument is not None:
             self.on_instrument(self.sysfs)
         time.sleep(.5)
@@ -505,7 +513,7 @@ class Controller:
             self.active_injections=injections
             try:
                 process=self.host.spawn(command,errors)
-                lines=Lines(process,max_record_bytes=legacy.MAX_CAPTURE_RECORD_BYTES)
+                lines=Lines(process,max_record_bytes=desktop_base.MAX_CAPTURE_RECORD_BYTES)
                 for index in range(12):
                     self.health()
                     row=lines.next(time.monotonic()+30)
@@ -531,7 +539,7 @@ class Controller:
                 raise
             finally:
                 self.active_injections=None
-                legacy.finish_capture(action,lambda: stop_process(process),
+                desktop_base.finish_capture(action,lambda: stop_process(process),
                                       lambda: stop_instrument(self.host,self.record,self.layout,'capture'))
     def simple(self,name,kind,commands):
         def inject(index,rows):
@@ -561,17 +569,17 @@ class Controller:
         try:
             try:
                 self.collect()
-            except legacy.STOP_ERRORS as exc:
+            except desktop_base.STOP_ERRORS as exc:
                 errors.append(str(exc))
             self.result['source_streams']=self.streams
             for role in list(self.processes):
                 try:
                     self.stop(role)
-                except legacy.STOP_ERRORS as exc:
+                except desktop_base.STOP_ERRORS as exc:
                     errors.append(str(exc))
         finally:
-            legacy.quit_keyboard(self.keyboard)
-            errors.extend(legacy.cleanup_steps(('Keyboard stop',lambda: stop_process(self.keyboard))))
+            desktop_base.quit_keyboard(self.keyboard)
+            errors.extend(desktop_base.cleanup_steps(('Keyboard stop',lambda: stop_process(self.keyboard))))
             if self.sysfs:
                 deadline=time.monotonic()+2
                 while Path(self.sysfs).exists() and time.monotonic()<deadline:
@@ -594,7 +602,7 @@ def same_workspaces(a, b):
             and all(a[key] == b[key] for key in ('count', 'ids', 'names')))
 
 
-def check_fixture(initial, prepared, *, require_identity=False):
+def check_fixture(initial, prepared, *, require_identity=True):
     # Archived observations predating stable_ids retain their original audit.
     # A live run must have a creation receipt, even for an identically named pair.
     if require_identity or 'stable_ids' in initial or 'stable_ids' in prepared:
@@ -650,15 +658,13 @@ def workspace_actions(c, target, result):
         raise BenchError('Fresh desktop did not start on workspace one')
     if target == 'vela' and initial['count'] < 2:
         raise BenchError('Vela motion requires two preconfigured workspaces')
-    if 'stable_ids' not in initial:
-        raise BenchError('Workspace adapter lacks identity evidence')
     prepared = None
     failed = False
     try:
         reported = c.workspace('create') if initial['count'] == 1 else c.workspace()
         result['workspace_prepared'] = reported
         workspace_audit(reported, target, c.record['uid'], prepared=True)
-        check_fixture(initial, reported, require_identity=True)
+        check_fixture(initial, reported)
         # A failed or unacknowledged creation does not grant ownership.
         prepared = reported
         c.start()
@@ -672,7 +678,7 @@ def workspace_actions(c, target, result):
     finally:
         try:
             result['workspace_restored'] = restore_workspaces(c, target, initial, prepared)
-        except (*legacy.STOP_ERRORS, KeyError, TypeError) as exc:
+        except (*desktop_base.STOP_ERRORS, KeyError, TypeError) as exc:
             if not failed:
                 raise BenchError('Workspace cleanup: ' + str(exc)) from exc
             result['failures'].append('Workspace cleanup: ' + str(exc))
@@ -724,14 +730,14 @@ def loaded(c,mode):
             failed=True
             raise
         finally:
-            errors=legacy.cleanup_steps(('Producer unit',lambda: stop_instrument(c.host,c.record,c.layout,'producer')),
+            errors=desktop_base.cleanup_steps(('Producer unit',lambda: stop_instrument(c.host,c.record,c.layout,'producer')),
                                         ('Producer process',lambda: stop_process(process)))
             if future is not None and not future.done():
                 # The producer may have been interrupted mid-stream. Let the
                 # reader finish before persisting whatever it already received.
                 try:
                     future.result(timeout=2)
-                except legacy.STOP_ERRORS:
+                except desktop_base.STOP_ERRORS:
                     pass
             if lines:
                 prefix.with_suffix('.jsonl').write_text(''.join(json.dumps(row)+'\n' for row in lines.records))
@@ -760,8 +766,8 @@ def run_observation(host,record,directory,target,layout,profile,phase,health,pro
         if phase not in PHASES:
             raise BenchError('Unknown P3 phase')
         if phase in ('responsiveness','motion'):
-            base=legacy.run_observation(host,record,directory,target,layout,profile,phase,health,progress,
-                                        intervals=True,on_instrument=on_instrument)
+            base=desktop_base.run_observation(host,record,directory,target,layout,profile,phase,health,progress,
+                                        on_instrument=on_instrument)
             atomic_json(directory/f'{target}-desktop-base.json',base)
             result['base']=base
             if base['status']!='passed':
@@ -776,7 +782,7 @@ def run_observation(host,record,directory,target,layout,profile,phase,health,pro
             time.sleep(.4)
             opened=c.simple('window-menu','menu-open',['window-menu' if target=='vela' else 'window-menu-plasma'])
             closed=c.simple('window-menu-close','menu-close',['escape'])
-            legacy.check_panel_pair(opened['captures'],closed['captures'],SPEC['menu_changed_tiles_minimum'])
+            desktop_base.check_panel_pair(opened['captures'],closed['captures'],SPEC['menu_changed_tiles_minimum'])
         elif phase=='motion':
             opened=c.simple('panel-open','launcher-open',['launcher'])
             closed=c.simple('panel-close','launcher-close',['escape'])
@@ -799,7 +805,7 @@ def run_observation(host,record,directory,target,layout,profile,phase,health,pro
                 loaded(c,mode)
         if phase=='slow-apps':
             result['paired_effects']=paired_effects(result['actions'])
-        legacy.check_input_sequence(result['actions'])
+        desktop_base.check_input_sequence(result['actions'])
         result['status']='passed'
     except (BenchError,OSError,ValueError,KeyError,TypeError,TimeoutError,subprocess.TimeoutExpired) as exc:
         result['failures'].append(str(exc))
@@ -807,7 +813,7 @@ def run_observation(host,record,directory,target,layout,profile,phase,health,pro
         if c:
             try:
                 c.close()
-            except legacy.STOP_ERRORS as exc:
+            except desktop_base.STOP_ERRORS as exc:
                 result['failures'].append('Desktop cleanup: '+str(exc))
                 result['status']='failed'
         if result['uinput_cleanup']!='passed':
@@ -820,13 +826,14 @@ def run_observation(host,record,directory,target,layout,profile,phase,health,pro
 def audit_observation(directory,target,profile,phase):
     directory=Path(directory)
     saved=read_json(directory/f'{target}-desktop.json')
-    if saved.get('method')==legacy.VERSION:
-        return legacy.audit_observation(directory,target,profile,phase)
     method=saved.get('method')
     spec=SPECS.get(method)
     if (spec is None or saved.get('spec')!=spec or saved.get('status')!='passed' or saved.get('failures')!=[]
             or saved.get('phase')!=phase or phase not in PHASES or saved.get('uinput_cleanup')!='passed' or saved.get('family_complete') is not False):
         raise BenchError('P3 observation incomplete or fixed specification changed')
+    if method == desktop_base.LEGACY_SPEC['version']:
+        return desktop_base.audit_observation(directory, target, profile, phase, saved=saved,
+                                              intervals=False, pixel_reader=capture_reader(LEGACY_DETECTOR))
     uid=saved['uid']
     if type(uid) is not int or uid<=0:
         raise BenchError('Invalid desktop benchmark UID')
@@ -847,21 +854,22 @@ def audit_observation(directory,target,profile,phase):
             raise BenchError('P3 metrics differ from raw pixels/sources')
         previous=action['captures'][-1]['end_monotonic_ns']
     if method in INTERVAL_VERSIONS:
-        legacy.check_input_sequence(saved['actions'])
+        desktop_base.check_input_sequence(saved['actions'])
     if phase in ('responsiveness','motion'):
         # Audit the original method from a separate immutable source file.
         basefile=directory/f'{target}-desktop-base.json'
         base=read_json(basefile)
         if saved.get('base')!=base:
             raise BenchError('P3 base evidence changed')
-        legacy.audit_observation(directory,target,profile,phase,saved=base,uid=uid,pixel_reader=read_pixels,
+        desktop_base.audit_observation(directory,target,profile,phase,saved=base,uid=uid,pixel_reader=read_pixels,
                                  intervals=method in INTERVAL_VERSIONS)
         if base['actions'][-1]['captures'][-1]['end_monotonic_ns']>saved['actions'][0]['captures'][0]['begin_monotonic_ns']:
             raise BenchError('P3 base/extension clocks overlap')
     if phase=='motion':
         before,prepared,after=(saved.get(k,{}) for k in ('workspace_initial','workspace_prepared','workspace_restored'))
         for value in (before,prepared,after):
-            workspace_audit(value,target,uid,prepared=value is prepared)
+            workspace_audit(value, target, uid, prepared=value is prepared,
+                            require_identity=method in WORKSPACE_VERSIONS)
         check_fixture(before, prepared, require_identity=method in WORKSPACE_VERSIONS)
         if not int(before['begin_monotonic_ns'])<=int(prepared['begin_monotonic_ns'])<=saved['actions'][-2]['captures'][0]['begin_monotonic_ns']<=int(after['begin_monotonic_ns']):
             raise BenchError('Workspace fixture clocks changed')
@@ -888,7 +896,7 @@ def audit_observation(directory,target,profile,phase):
             check_load_scene(*group)
         elif method in INTERVAL_VERSIONS:
             minimum=SPEC['menu_changed_tiles_minimum'] if opened['kind']=='menu-open' else SPEC['changed_tiles_minimum']
-            legacy.check_panel_pair(opened['captures'],closed['captures'],minimum)
+            desktop_base.check_panel_pair(opened['captures'],closed['captures'],minimum)
         elif changed(opened['captures'][1]['tiles'],closed['captures'][-1]['tiles'])>8:
             raise BenchError('Native menu/launcher did not return to baseline')
     if phase=='slow-apps':
@@ -915,13 +923,15 @@ def audit_observation(directory,target,profile,phase):
     return saved
 
 
-def workspace_audit(value,target,uid,*,prepared=False):
+def workspace_audit(value, target, uid, *, prepared=False, require_identity=True):
     if (value.get('schema')!=1 or value.get('event')!='workspace-state' or value.get('target')!=target or value.get('uid')!=uid
             or type(value.get('count')) is not int or not 1<=value['count']<=32
             or type(value.get('current_index')) is not int or not 0<=value['current_index']<value['count']
             or any(not isinstance(value.get(k),list) or len(value[k])!=value['count'] or any(not isinstance(v,str) for v in value[k]) for k in ('ids','names'))
             or len(set(value['ids']))!=value['count'] or not str(value.get('begin_monotonic_ns','')).isdigit()):
         raise BenchError('Invalid workspace source identity/topology')
+    if require_identity and 'stable_ids' not in value:
+        raise BenchError('Workspace adapter lacks identity evidence')
     if 'stable_ids' in value:
         stable = value['stable_ids']
         if stable is True:

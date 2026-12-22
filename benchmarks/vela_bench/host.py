@@ -35,7 +35,7 @@ PILOT_SECONDS = 600
 RECOVERY_SECONDS = 300
 SAFE_ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C", "LANG": "C"}
 BASE_MODULES = ("__init__.py", "archive.py", "discovery.py", "host.py", "pilot.py")
-MODULES = BASE_MODULES + ("model.py", "diagnostics.py", "conditions.py", "calibration.py", "qualification.py", "campaign.py", "measurements.py", "desktop.py", "workloads.py", "suite.py", "series.py", "platform_workloads.py", "pixels.py", "energy.py", "resources.py", "interactions.py", "corpus.py", "contention.py", "desktop_legacy.py", "desktop_pixels.py", "input_isolation.py", "idle.py", "session_profile.py", "activity.py")
+MODULES = BASE_MODULES + ("model.py", "diagnostics.py", "conditions.py", "calibration.py", "qualification.py", "campaign.py", "measurements.py", "desktop.py", "workloads.py", "suite.py", "series.py", "platform_workloads.py", "pixels.py", "energy.py", "resources.py", "interactions.py", "corpus.py", "contention.py", "desktop_base.py", "desktop_pixels.py", "input_isolation.py", "idle.py", "session_profile.py", "activity.py")
 INSTRUMENTS = ("vela-bench-probe", "vela-bench-desktop", "vela-screen-dump", "vela-bench-input", "vela-slowgpu",
                "vela-bench-scene", "vela-pattern", "vela-bench-corpus-qt", "vela-bench-corpus-gtk",
                "vela-bench-corpus-web", "vela-bench-cpuload")
@@ -330,6 +330,9 @@ def owned_installation_files(record, layout):
         raise BenchError("Invalid owned installation UID")
     allowed = [layout.helper,
                *(layout.helper.parent / "vela_bench" / name for name in MODULES),
+               # Older suite installs own this predecessor of desktop_base.py.
+               # Verify its digest until uninstall without adding it to the launcher.
+               layout.helper.parent / "vela_bench" / "desktop_legacy.py",
                *(layout.helper.parent / name for name in INSTRUMENTS),
                layout.path("etc/pam.d/vela-benchmark"),
                layout.path("etc/systemd/system") / PILOT_UNIT,

@@ -12,7 +12,6 @@ import signal
 import subprocess
 import sys
 import sysconfig
-import tempfile
 import time
 from unittest.mock import patch
 
@@ -23,7 +22,7 @@ from harness import Session,tool,BUILD
 from vela_bench import BenchError, desktop
 from vela_bench.host import Layout
 from vela_bench.archive import atomic_json, decode_json, read_json
-from private_manager import PrivateManager, prepare_tools
+from private_manager import DRIVER_VARIABLES, PrivateManager, prepare_tools
 from private_runtime import private_directory
 from private_p2 import INPUT_PROTOCOL, profile_from_outputs
 import private_renderer
@@ -237,11 +236,24 @@ def main(phase):
 def vela_private(phase):
     # D-Bus-activated services can inherit test stdout after the controller
     # exits. Own their process group and log file as well as the compositor.
-    with tempfile.TemporaryDirectory(prefix='vela-p3-bus-') as temporary:
+    with private_directory(controller=True, prefix='vela-p3-bus-') as temporary:
         path=Path(temporary)/'session.log'
+        # D-Bus activates services before the nested controller starts.
+        # Give the bus and its descendants a disposable profile too.
+        base = Path(temporary)
+        env = {'PATH':'/usr/bin:/bin', 'LANG':'C.UTF-8', 'HOME':temporary,
+               'VELA_BUILD':str(BUILD), 'PIPEWIRE_REMOTE':str(base/'no-pipewire'),
+               'DBUS_SYSTEM_BUS_ADDRESS':'unix:path='+str(base/'no-system-bus')}
+        for key in ('XDG_CONFIG_HOME','XDG_DATA_HOME','XDG_STATE_HOME','XDG_CACHE_HOME','XDG_RUNTIME_DIR'):
+            (base/key).mkdir(mode=0o700)
+            env[key] = str(base/key)
+        for key in (*DRIVER_VARIABLES, 'VELA_P3_EVIDENCE', 'VELA_P3_DEFER_AUDIT', 'VELA_SELFTEST_SLICE',
+                    'VELA_GPU_EXPECT_VENDOR', 'VELA_VULKAN_VALIDATION', 'VELA_TEST_TIME_SCALE', 'VELA_FUNCTIONAL_PROFILE'):
+            if key in os.environ:
+                env[key] = os.environ[key]
         with path.open('w') as log:
             process=subprocess.Popen(['dbus-run-session','--',sys.executable,str(Path(__file__).resolve()),'--vela-child',phase],
-                stdout=log,stderr=subprocess.STDOUT,start_new_session=True)
+                env=env,stdout=log,stderr=subprocess.STDOUT,start_new_session=True)
             try:
                 status=process.wait(timeout=850)
                 print(path.read_text()[-8000:])
@@ -290,6 +302,8 @@ def plasma(phase):
         # The lab and standalone selftest supply their own fixed PATH.
         env['VELA_PLASMASHELL'] = os.environ.get('VELA_PLASMASHELL', 'plasmashell')
         env['VELA_KBUILDSYCOCA'] = os.environ.get('VELA_KBUILDSYCOCA', 'kbuildsycoca6')
+        env['PIPEWIRE_REMOTE']=str(base/'no-pipewire')
+        env.update({key: os.environ[key] for key in DRIVER_VARIABLES if key in os.environ})
         command=[os.environ.get('VELA_P3_DBUS_RUN','dbus-run-session'),'--',
             os.environ.get('VELA_P3_KWIN','kwin_wayland'),'--virtual','--width','1920','--height','1080',
             '--socket','wayland-private-p3','--no-lockscreen','--no-kactivities','--exit-with-session',

@@ -82,7 +82,7 @@ def main(binary):
 
 
 def desktop_commands(binary):
-    from vela_bench.campaign import INPUT_COMMANDS
+    from vela_bench.desktop import INPUT_COMMANDS
     words = set(subprocess.run([binary, '--help'], capture_output=True, text=True, timeout=5, check=True).stdout.split())
     assert set(INPUT_COMMANDS) <= words, set(INPUT_COMMANDS) - words
     assert set(INPUT_COMMANDS) == {*SEQUENCES, 'point'}

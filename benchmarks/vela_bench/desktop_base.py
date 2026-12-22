@@ -17,7 +17,7 @@ from .calibration import Lines, stop_process
 from .diagnostics import user_command, stop_instrument
 from .pixels import image_bytes
 
-VERSION = 'p3-desktop-observation-v1'
+VERSION = 'p3-desktop-base-v4'
 PHASES = ('responsiveness', 'motion')
 SCENE, LAUNCHED = 0x715000, 0x715001
 MAX_PNG_BYTES = 12 * 1024 * 1024
@@ -26,16 +26,18 @@ MAX_CAPTURE_RECORD_BYTES = ((MAX_PNG_BYTES + 2) // 3) * 4 + 256 * 1024
 # Relative to the marker's top-left, not the window: the pointer must remain
 # below the identity bits even when the capture contains a software cursor.
 DRAG_GRIP = (220, 80)
-SPEC = {'version': VERSION, 'capture_samples_per_action': 12, 'capture_interval_ms': 100,
+SPEC = {'version': VERSION, 'timing': 'sampled-intervals-v1',
+        'drag_timing': 'identified-marker-from-button-press', 'capture_samples_per_action': 12, 'capture_interval_ms': 100,
         'launcher_warmup': 1, 'launcher_actions': 5, 'scene_size': [640, 360],
         'input': 'linux-uinput-fixed-desktop-v1', 'capture_scope': 'coarse-output-state-only',
         'fine_grained_motion': False, 'capture_fallback': False, 'changed_tiles_minimum': 12,
         'stable_tiles_maximum': 8, 'tile_grid': [32,18], 'tile_rgb_l1_threshold': 30,
         'drag_minimum_distance_pixels': 80, 'drag_maximum_distance_pixels':162, 'drag_pointer_steps':9}
-# The historical v1 result is still read verbatim. Current base observations
-# have a separate identity because their response intervals are different.
-BASE_SPEC = dict(SPEC, version='p3-desktop-base-v4', timing='sampled-intervals-v1',
-                 drag_timing='identified-marker-from-button-press')
+
+
+# Pre-v4 archives used the original timing fields and detector.
+LEGACY_SPEC = dict({k: v for k, v in SPEC.items() if k not in ('timing', 'drag_timing')},
+                   version='p3-desktop-observation-v1')
 
 
 def prepare_scene(layout, record):
@@ -88,8 +90,8 @@ def drag_path(origin, width, height):
 
 
 def decode_capture(path, raw, digest):
-    from .desktop_pixels import LEGACY_DETECTOR, evidence
-    return evidence(path, raw=raw, detector=LEGACY_DETECTOR)
+    from .desktop_pixels import evidence
+    return evidence(path, raw=raw)
 
 
 def validate_frames(rows, target, profile, directory, stem, *, partial=False, offset=0, previous_end=-1,
@@ -269,7 +271,7 @@ def cleanup_steps(*steps):
 
 
 def finish_capture(observation, stop_child, stop_unit):
-    errors = cleanup_steps(('Capture process', stop_child), ('Capture unit', stop_unit))
+    errors = cleanup_steps(('Capture process', stop_child), ('Capture cleanup', stop_unit))
     if errors:
         observation['cleanup_error'] = '; '.join(errors)
         if 'error' not in observation:
@@ -286,7 +288,7 @@ def quit_keyboard(keyboard):
             pass  # The caller still stops the process and verifies the device.
 
 
-def action_metrics(rows, actions, kind, *, intervals=False):
+def action_metrics(rows, actions, kind, *, intervals=True):
     if not actions or any(a.get('event') != 'injected' or type(a.get('before_monotonic_ns')) is not int
                           or type(a.get('after_monotonic_ns')) is not int
                           or not 0 <= a['before_monotonic_ns'] <= a['after_monotonic_ns'] for a in actions):
@@ -356,10 +358,18 @@ def action_metrics(rows, actions, kind, *, intervals=False):
     return result
 
 
+def input_device(ready):
+    path = ready.get('sysfs')
+    if (ready.get('event') != 'uinput-ready' or ready.get('method') != SPEC['input']
+            or ready.get('clock') != 'CLOCK_MONOTONIC' or not isinstance(path, str)
+            or not re.fullmatch(r'/sys/devices/virtual/input/input[0-9]{1,10}', path)):
+        raise BenchError('Invalid desktop uinput identity')
+    return path
+
+
 def run_observation(host, record, directory, target, layout, profile, phase, health, progress=None, *,
-                    intervals=False, on_instrument=None):
-    spec = BASE_SPEC if intervals else SPEC
-    result = {'schema':1,'method':spec['version'],'spec':spec,'phase':phase,'status':'failed','failures':[],
+                    on_instrument=None):
+    result = {'schema':1,'method':VERSION,'spec':SPEC,'phase':phase,'status':'failed','failures':[],
               'actions':[],'launcher_launch_verified':False,'uinput_cleanup':'failed','family_complete':False}
     keyboard = scene = None
     sysfs = None
@@ -407,7 +417,7 @@ def run_observation(host, record, directory, target, layout, profile, phase, hea
                 finish_capture(observation,lambda: stop_process(process),lambda: stop_instrument(host,record,layout,'capture'))
         try:
             validate_frames(rows,target,profile,directory,stem)
-            observation['metrics'] = action_metrics(rows,injected,kind,intervals=intervals)
+            observation['metrics'] = action_metrics(rows,injected,kind)
         except (BenchError,OSError,ValueError,KeyError,TypeError) as exc:
             observation['error'] = str(exc)
             raise
@@ -424,12 +434,7 @@ def run_observation(host, record, directory, target, layout, profile, phase, hea
                 raise BenchError('Invalid native scene')
             keyboard = host.spawn([str(layout.helper.parent/'vela-bench-input'),'--desktop'],errors)
             input_lines = Lines(keyboard)
-            ready = input_lines.next(time.monotonic()+5)
-            sysfs = ready.get('sysfs','')
-            if (ready.get('event') != 'uinput-ready' or ready.get('method') != SPEC['input']
-                    or ready.get('clock') != 'CLOCK_MONOTONIC'
-                    or not re.fullmatch(r'/sys/devices/virtual/input/input[0-9]+',sysfs)):
-                raise BenchError('Invalid desktop uinput identity')
+            sysfs = input_device(input_lines.next(time.monotonic()+5))
             if on_instrument is not None:
                 on_instrument(sysfs)
             time.sleep(.5)
@@ -437,10 +442,7 @@ def run_observation(host, record, directory, target, layout, profile, phase, hea
                 for index in range(6):
                     opened = capture(f'launcher-{index}', 'launcher-open', one('launcher'))
                     closed = capture(f'close-{index}', 'baseline', one('escape'))
-                    if intervals:
-                        check_panel_pair(opened, closed, SPEC['changed_tiles_minimum'])
-                    elif changed(closed[-1]['tiles'],opened[1]['tiles'])>8:
-                        raise BenchError('Launcher did not return to its closed baseline')
+                    check_panel_pair(opened, closed, SPEC['changed_tiles_minimum'])
                     marker(closed[-1])
                 # Content verification: search the installed unique fixture
                 # through the native launcher and require its distinct surface.
@@ -479,8 +481,7 @@ def run_observation(host, record, directory, target, layout, profile, phase, hea
                         pulse('up')
                 path=None
                 capture('window-drag','drag',drag)
-        if intervals:
-            check_input_sequence(result['actions'], result.get('launch_actions', ()))
+        check_input_sequence(result['actions'], result.get('launch_actions', ()))
         result['status']='passed'
     except (BenchError,OSError,ValueError,KeyError,TypeError,TimeoutError,subprocess.TimeoutExpired) as exc:
         result['failures'].append(str(exc))
@@ -488,7 +489,7 @@ def run_observation(host, record, directory, target, layout, profile, phase, hea
         quit_keyboard(keyboard)
         result['failures'].extend(cleanup_steps(('Keyboard stop',lambda: stop_process(keyboard)),
                                                 ('Scene stop',lambda: stop_process(scene)),
-                                                ('Scene unit',lambda: stop_instrument(host,record,layout,'scene'))))
+                                                ('Scene cleanup',lambda: stop_instrument(host,record,layout,'scene'))))
         if sysfs:
             deadline=time.monotonic()+2
             while Path(sysfs).exists() and time.monotonic()<deadline:
@@ -502,12 +503,12 @@ def run_observation(host, record, directory, target, layout, profile, phase, hea
     return result
 
 
-def audit_observation(directory, target, profile, phase, *, saved=None, uid=None, pixel_reader=None, intervals=False):
+def audit_observation(directory, target, profile, phase, *, saved=None, uid=None, pixel_reader=None, intervals=True):
     if phase not in PHASES:
         raise BenchError('Unsupported desktop observation phase')
     if saved is None:
         saved = read_json(directory/f'{target}-desktop.json')
-    spec = BASE_SPEC if intervals else SPEC
+    spec = SPEC if intervals else LEGACY_SPEC
     if (saved.get('status')!='passed' or saved.get('method')!=spec['version'] or saved.get('spec')!=spec
             or saved.get('phase')!=phase or saved.get('failures')!=[] or saved.get('uinput_cleanup')!='passed'
             or saved.get('family_complete') is not False):
@@ -537,7 +538,8 @@ def audit_observation(directory, target, profile, phase, *, saved=None, uid=None
         receipt=saved.get('launch_receipt',{})
         if (receipt.get('schema')!=1 or receipt.get('event')!='launcher-app-started'
                 or type(receipt.get('uid')) is not int or type(receipt.get('pid')) is not int
-                or receipt['uid']<=0 or (uid is not None and receipt['uid']!=uid)
+                or receipt['uid']<=0 or (intervals and (type(uid) is not int or uid<=0))
+                or (uid is not None and receipt['uid']!=uid)
                 or receipt['pid']<=0 or receipt.get('marker')!=LAUNCHED):
             raise BenchError('Missing native launcher app receipt')
         for i in range(6):

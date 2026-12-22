@@ -26,6 +26,7 @@ import time
 import uuid
 
 from . import BenchError
+from .desktop import EXTENDED_VERSIONS
 from .archive import append_event, atomic_json, durable_mkdir, read_json
 from .discovery import COMPONENTS, sessions, file_hash
 from .host import HostOperationError, require_current_home_isolation
@@ -281,10 +282,16 @@ def begin(host, targets=None, seconds=30, assume_yes=False, layout=Layout(), pre
         if not calibrate and not (request["measurement_executed"] and request["block"]["phase"] == "overhead" and controlled and not presentation_probe):
             raise BenchError("Only resource blocks may omit input/capture calibration")
         if request["measurement_executed"] and request["block"]["phase"] == "slow-apps":
-            producer = layout.helper.parent / "vela-slowgpu"
-            if str(producer) not in record["files"]:
-                raise BenchError("Install the bounded GPU producer first: setup --tools-dir BUILD/tools")
-            trusted(producer)
+            for name in ("vela-slowgpu", "vela-bench-cpuload"):
+                tool_path = layout.helper.parent / name
+                if str(tool_path) not in record["files"]:
+                    raise BenchError(f"Install {name} first: setup --tools-dir BUILD/tools")
+                trusted(tool_path)
+        if request["workload"] in EXTENDED_VERSIONS:
+            scene_tool = layout.helper.parent / "vela-bench-scene"
+            if str(scene_tool) not in record["files"]:
+                raise BenchError("Install vela-bench-scene first: setup --tools-dir BUILD/tools")
+            trusted(scene_tool)
     if fault not in (None, "crash", "hang") or (fault and len(plan["targets"]) != 1):
         raise BenchError("Fault qualification selects exactly one desktop and a fixed fault")
     unit = FAULT_UNIT if fault else PILOT_UNIT
@@ -961,7 +968,6 @@ def worker(host, layout=Layout()):
                 atomic_json(directory / f"{target}-desktop-profile.json", profile)
                 cursor_profile = prepare_cursor_profile(layout, record)
                 atomic_json(directory / f"{target}-cursor-profile.json", cursor_profile)
-                from .desktop import EXTENDED_VERSIONS
                 if request and request["workload"] in EXTENDED_VERSIONS:
                     from .desktop import prepare_scene
                     prepare_scene(layout, record, target=target, phase=request['block']['phase'])

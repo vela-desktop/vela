@@ -30,12 +30,6 @@ from .model import MEASUREMENTS, fingerprint, load_campaign, make_plan, vela_env
 from .platform_workloads import CORPUS_VERSIONS
 from .qualification import P0_INSTRUMENTS, audit_pilot, evidence_name, qualification_summary
 
-# Every command used by P3 must be provided by the installed desktop input helper.
-INPUT_COMMANDS = ('pulse', 'launcher', 'escape', 'enter', 'search', 'close', 'desktop', 'snap-left', 'snap-right',
-                  'maximize', 'restore', 'maximize-toggle', 'alt-tab-begin', 'alt-tab-end', 'window-menu',
-                  'window-menu-plasma', 'workspace-next', 'workspace-previous', 'workspace-first-plasma',
-                  'workspace-second-plasma', 'down', 'up', 'point')
-
 
 def identity(value):
     if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{32}", value):
@@ -95,16 +89,18 @@ def execution_selection(current, targets, *, case, fast, seed, phases, exercise,
             phases=phases, targets=targets, fast=fast, exercise=True, vela_sync_test=vela_sync_test)
         for block in schedule["blocks"]:
             block.update(workload=VERSION, measurement_executed=True, measurement_spec=SPEC,
-                         measurement_budget_seconds=240 if block["phase"]=="slow-apps" else 120, requirements=["input", "capture", "native-scene", "instrument-calibration"])
+                         measurement_budget_seconds=240 if block["phase"] == "slow-apps" else 120,
+                         requirements=["input", "capture", "native-scene", "instrument-calibration"])
         schedule.update(execution_mode="observe", scenario_revision=VERSION)
         schedule["estimate"]["basis"] = "provisional desktop action/capture allowances; physical acceptance pending"
         schedule["estimate"]["minimum_seconds"] = 10 + sum(b["measurement_budget_seconds"] + b["preparation_budget_seconds"] for b in schedule["blocks"])
+        schedule["estimate"]["maximum_seconds"] = 10 + sum(b["deadline_seconds"] for b in schedule["blocks"])
         schedule["estimate"]["includes"] = ["fresh profile", "session launch", "instrument controls", "desktop actions and captures", "cleanup", "report"]
         schedule.pop("fingerprint", None)
         schedule["fingerprint"] = fingerprint(schedule)
-        return {"kind":"execution-campaign", "case":"observe", "fast":fast, "seed":seed,
-                "blocks":[dict(block, fault=None) for block in schedule["blocks"]],
-                "execution":schedule, "scenario_revision":VERSION, **profile}
+        return {"kind": "execution-campaign", "case": "observe", "fast": fast, "seed": seed,
+                "blocks": [dict(block, fault=None) for block in schedule["blocks"]],
+                "execution": schedule, "scenario_revision": VERSION, **profile}
     if case not in ("calibrate", "suite"):
         raise BenchError("Phase execution cannot select fault qualification cases")
     if not exercise:
@@ -130,7 +126,7 @@ def block_request(layout, run_id, block_id, target):
     plan, manifest = read_json(directory / "plan.json"), read_json(directory / "manifest.json")
     if (plan.get("run_id") != run_id or plan.get("kind") != "execution-campaign"
             or plan.get("case") not in ("exercise", "measure", "observe", "suite") or manifest.get("plan_fingerprint") != fingerprint(plan)):
-        raise BenchError("Exercise request does not match its immutable campaign")
+        raise BenchError("Block request does not match its immutable campaign")
     return planned_block_request(plan, block_id, target, verify_current=True)
 
 
@@ -470,7 +466,9 @@ def inspect_campaign(directory):
                          "pilot_run_id": record["pilot_run_id"], "status": "complete"})
     scheduled = plan["kind"] == "execution-campaign"
     measured = scheduled and plan["case"] == "measure"
-    qualification = ({"status": "not-requested", "checks": {}, "scope": "coarse-desktop-observation" if plan["case"]=="observe" else "neutral-client-measurements" if measured else "campaign-core-exercise"} if scheduled else
+    observed = scheduled and plan["case"] == "observe"
+    qualification = ({"status": "not-requested", "checks": {},
+                      "scope": "coarse-desktop-observation" if observed else "neutral-client-measurements" if measured else "campaign-core-exercise"} if scheduled else
                      qualification_summary(accepted, list(plan["context"]["targets"])))
     conditions = resolved_conditions(directory, plan)
     if conditions is None and any(block["status"] == "complete" for block in accepted):
@@ -483,7 +481,6 @@ def inspect_campaign(directory):
             "execution_complete": all(row['status'] in ('complete', 'failed') for row in accepted),
             "failed_blocks": sum(row['status'] == 'failed' for row in accepted),
             "full_suite_complete": False, "performance_comparison_available": False}
-    observed = scheduled and plan["case"] == "observe"
     if scheduled and plan["case"] == "suite":
         qualification["scope"] = "primary desktop-suite measurements"
         result.update(suite.summarize(plan, accepted, finalized=manifest["stage"] == "done"))
@@ -559,7 +556,7 @@ def require_selection_instruments(host, layout, setup, current, selection):
     neutral = selection["case"] in ("measure", "suite") and any(
         phase in neutral_phases for phase in selection["execution"]["phases"]
     )
-    needs_calibration = (selection["kind"] == "calibration-campaign" or selection["case"] == "exercise"
+    needs_calibration = (selection["kind"] == "calibration-campaign" or selection["case"] in ("exercise", "observe")
                          or neutral or (selection["case"] == "suite" and "scaling" in selection["execution"]["phases"]))
     if needs_calibration:
         for name in P0_INSTRUMENTS:
@@ -601,6 +598,8 @@ def require_selection_instruments(host, layout, setup, current, selection):
 
 
 def require_desktop_instruments(host, layout, setup):
+    from .desktop import INPUT_COMMANDS, SPEC
+
     def capabilities(name):
         tool = layout.helper.parent / name
         if str(tool) not in setup["files"]:
@@ -609,15 +608,17 @@ def require_desktop_instruments(host, layout, setup):
         return host.run([str(tool), "--help"], timeout=10).stdout
 
     scene = set(capabilities("vela-bench-scene").split())
-    if not {"--observe", "--peer", "native-desktop-scene-v3"} <= scene:
-        raise BenchError("Installed scene lacks native-desktop-scene-v3. Rebuild instruments and refresh setup")
-    if "--workspace" not in capabilities("vela-bench-desktop"):
-        raise BenchError("Installed adapter lacks P3 workspace support")
+    if not {"--observe", "--peer", SPEC["scene_method"]} <= scene:
+        raise BenchError(f"Installed scene lacks {SPEC['scene_method']}. Rebuild instruments and refresh setup")
+    # Older adapters also advertised --workspace, but assumed every
+    # compositor supplied stable IDs and could mutate Vela workspaces.
+    adapter_help = capabilities("vela-bench-desktop")
+    if "--workspace vela state" not in adapter_help or "--workspace plasma state" not in adapter_help:
+        raise BenchError("Installed adapter lacks P3 workspace support. Rebuild instruments and refresh setup")
     accepted = set(capabilities("vela-bench-input").split())
     missing = [command for command in INPUT_COMMANDS if command not in accepted]
     if missing:
         raise BenchError(f"Installed input helper lacks P3 commands ({', '.join(missing)}). Rebuild and refresh setup")
-    require_uinput()
 
 
 def require_load_instruments(host, layout, setup, case):
@@ -1116,14 +1117,21 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere}img{max-width:100%}
     if observed:
         document += "<h2>Verified desktop actions</h2><table><tr><th>Block</th><th>Action</th><th>Observation</th><th>Captures</th></tr>"
         for block in data["observations"]:
-            for action in block["result"].get("base",{}).get("actions",[])+block["result"]["actions"]:
+            for action in block["result"].get("base", {}).get("actions", []) + block["result"]["actions"]:
                 metric = action["metrics"]
-                detail = (f"First observed response: {metric.get('first_observed_response_lower_ms') or 0:.1f}–{metric['first_observed_response_upper_ms']:.1f} ms" if metric.get('first_observed_response_upper_ms') is not None else
-                          f"Identified movement: {metric['distance_pixels']:.1f} physical pixels" if action["kind"]=="drag" else "Final state verified")
-                if metric.get('first_observed_stable_state_upper_ms') is not None:
-                    detail+=f"; sampled stable state {metric.get('first_observed_stable_state_lower_ms') or 0:.1f}–{metric['first_observed_stable_state_upper_ms']:.1f} ms"
-                if action["kind"] == "resize" or (action["kind"] == "drag" and metric.get("first_observed_response_upper_ms") is not None):
-                    detail += f" · {metric['distance_pixels']:.1f} physical pixels"
+                if metric.get("first_observed_response_upper_ms") is not None:
+                    detail = (f"First observed response: {metric['first_observed_response_lower_ms']:.1f}–"
+                              f"{metric['first_observed_response_upper_ms']:.1f} ms")
+                    if action["kind"] in ("drag", "resize"):
+                        detail += f"; {metric['distance_pixels']:.1f} physical pixels"
+                elif action["kind"] in ("drag", "resize"):
+                    detail = f"Identified movement: {metric['distance_pixels']:.1f} physical pixels"
+                else:
+                    detail = "Final state verified"
+                if metric.get("first_observed_stable_state_upper_ms") is not None:
+                    # The earliest observation formats recorded only the upper bound.
+                    detail += (f"; sampled stable state {metric.get('first_observed_stable_state_lower_ms', 0):.1f}–"
+                               f"{metric['first_observed_stable_state_upper_ms']:.1f} ms")
                 if "longest_observed_unchanged_interval_upper_ms" in metric:
                     pause = metric["longest_observed_unchanged_interval_upper_ms"]
                     if pause is None:
@@ -1134,11 +1142,11 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere}img{max-width:100%}
                             detail += f" · Unchanged adjacent observations {metric['unchanged_adjacent_observations']}"
                 if "maximum_capture_gap_ms" in metric:
                     detail += f" · Maximum capture gap {metric['maximum_capture_gap_ms']:.1f} ms"
-                links = " · ".join("<a href='"+escape(block["id"]+'/'+image['image_file'])+"'>"+label+"</a>"
-                                    for image,label in ((action['captures'][0],'before'),(action['captures'][-1],'after')))
-                document += "<tr>" + "".join("<td>"+escape(value)+"</td>" for value in (block["id"],action["id"],detail))+"<td>"+links+"</td></tr>"
-        document += "</table><h2>Observed load effects</h2><pre>"+escape(json.dumps({b['id']:b['result'].get('paired_effects',{}) for b in data['observations'] if b['phase']=='slow-apps'},indent=2))+"</pre>"
-        document += "<p>Stable-state bounds describe sampled fingerprints, not usability or animation completion. Loaded/control deltas include capture delay and are not frame-level degradation scores.</p>"
+                links = " · ".join("<a href='" + escape(block["id"] + "/" + image["image_file"]) + "'>" + label + "</a>"
+                                    for image, label in ((action["captures"][0], "before"), (action["captures"][-1], "after")))
+                document += "<tr>" + "".join("<td>" + escape(value) + "</td>" for value in (block["id"], action["id"], detail)) + "<td>" + links + "</td></tr>"
+        document += "</table><h2>Observed load effects</h2><pre>" + escape(json.dumps({b["id"]: b["result"].get("paired_effects", {}) for b in data["observations"] if b["phase"] == "slow-apps"}, indent=2)) + "</pre>"
+        document += "<p>Stable-state bounds describe sampled fingerprints. Loaded minus control bounds range from loaded lower minus control upper to loaded upper minus control lower. They include capture delay and cannot establish frame-level degradation.</p>"
         document += "<p>The launcher-0 and close-0 pair is warm-up. Captures are evidence of coarse state changes, not frame cadence.</p>"
     if measured:
         document += "<h2>Independent block statistics</h2><p>Each row is a scenario/target. Values are the median and range of independent block statistics, in the displayed units; actions/frames are not pooled as repetitions. No p99 or significance claim.</p>"
@@ -1168,7 +1176,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere}img{max-width:100%}
              block["repetition"], block["status"], block.get("audit", {}).get("status", "not-run"))) + "</tr>"
         if block.get("error"):
             document += f"<tr><td colspan='6'>{escape(block['error'])}</td></tr>"
-    document += "</table><h2>" + ("Qualification scope" if exercise or measured else "P0 checks and repeatability") + "</h2><pre>" + escape(json.dumps(data["qualification"], indent=2)) + "</pre>"
+    document += "</table><h2>" + ("Qualification scope" if exercise or measured or observed else "P0 checks and repeatability") + "</h2><pre>" + escape(json.dumps(data["qualification"], indent=2)) + "</pre>"
     for block in data["blocks"]:
         calibration = block.get("audit", {}).get("calibration", {})
         if calibration:
@@ -1511,10 +1519,12 @@ def _verify_export_plan(directory, files, data):
             # Unstarted and interrupted blocks have no captured evidence to
             # bind them to the same observation method as completed blocks.
             from .desktop import SPECS
+            from .desktop_base import PHASES as BASE_PHASES
             revision = plan.get("scenario_revision")
             spec = SPECS.get(revision)
             if (spec is None or execution.get("scenario_revision") != revision
-                    or any(b.get("workload") != revision or b.get("measurement_spec") != spec for b in blocks)):
+                    or any(b["phase"] not in spec.get("phases", BASE_PHASES) or b.get("measurement_executed") is not True
+                           or b.get("workload") != revision or b.get("measurement_spec") != spec for b in blocks)):
                 raise BenchError("Exported desktop observation method differs from the planned revision")
     return plan
 
@@ -1714,22 +1724,16 @@ def _read_export(directory):
                 or data.get("performance_comparison_available") is not False):
             raise BenchError("Exported measurement aggregation or coverage changed")
     if data.get("execution_mode") == "observe":
-        from .desktop import EXTENDED_VERSIONS, audit_observation
-        valid = [block for block in data["blocks"] if block.get("status") == "complete"]
+        from .desktop import EXTENDED_VERSIONS
+        valid = [block for block in accepted if block.get("status") == "complete"]
         observations = []
         for block in valid:
-            actual = (block["audit"]["desktop_observation"] if checkpoint else
-                      audit_observation(directory / block_identity(block["id"]), block["target"], block["profile"], block["phase"]))
-            if actual.get('method')!=block.get('workload') or actual.get('spec')!=block.get('measurement_spec'):
-                raise BenchError('Exported desktop method differs from planned block')
-            if actual.get('method') in EXTENDED_VERSIONS:
-                if 'campaign-plan.json' not in manifest['files']:
-                    raise BenchError('Exported desktop has no hashed immutable plan')
-                if actual.get('uid')!=read_json(directory/'campaign-plan.json')['context']['uid']:
-                    raise BenchError('Exported desktop UID differs from planned benchmark account')
-            if actual != block.get("audit", {}).get("desktop_observation"):
-                raise BenchError("Exported desktop audit differs from captured evidence")
-            observations.append({"id":block["id"],"target":block["target"],"phase":block["phase"],"result":actual})
+            actual = block["audit"]["desktop_observation"]
+            if actual.get("method") != block.get("workload") or actual.get("spec") != block.get("measurement_spec"):
+                raise BenchError("Exported desktop method differs from planned block")
+            if actual.get("method") in EXTENDED_VERSIONS and actual.get("uid") != plan["context"]["uid"]:
+                raise BenchError("Exported desktop UID differs from planned benchmark account")
+            observations.append({"id": block["id"], "target": block["target"], "phase": block["phase"], "result": actual})
         if (data.get("observations") != observations
                 or data.get("measurement_blocks_executed") != len(valid)
                 or data.get("families") != observation_families(plan, valid)):

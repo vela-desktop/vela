@@ -382,6 +382,7 @@ class QtShell(RealShell):
         self.vela.keys("super+Right")
         self.vela.wait_for(lambda s: s.window(window)["snap"] == [6, 0, 12, 12],
                            what="next window receives the snap shortcut")
+        self.check_desktop()
 
     def test_a_qt_app_animates_with_its_own_images(self):
         """Settings (Qt, drawn on the GPU) through Vela's title bar and its taskbar

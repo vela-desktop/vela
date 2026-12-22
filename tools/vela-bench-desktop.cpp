@@ -426,45 +426,66 @@ static void capture(const QString &name, int count)
         if (i + 1 < count) QThread::msleep(100);
     }
 }
-static QByteArray velaCommand(const QByteArray &command, bool answer, pid_t *owner = nullptr)
+enum class VelaReply { NotSent, Missing, Received };
+
+static VelaReply velaCommand(const QByteArray &command, QByteArray *out, QString *error, pid_t *owner = nullptr)
 {
+    auto setError = [&](const char *message, VelaReply result = VelaReply::NotSent) {
+        if (error) *error = QString::fromLatin1(message);
+        return result;
+    };
     const QByteArray runtime = qgetenv("XDG_RUNTIME_DIR"), display = qgetenv("WAYLAND_DISPLAY");
     if (runtime.isEmpty() || display.isEmpty() || display.contains('/') || display.contains(".."))
-        fail("invalid Vela command endpoint");
+        return setError("invalid Vela command endpoint");
     QByteArray path = runtime + "/vela-" + display + ".sock";
     sockaddr_un address {};
     address.sun_family = AF_UNIX;
-    if (size_t(path.size()) >= sizeof(address.sun_path)) fail("Vela command endpoint too long");
+    if (size_t(path.size()) >= sizeof(address.sun_path)) return setError("Vela command endpoint too long");
     std::memcpy(address.sun_path, path.constData(), path.size() + 1);
     int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (fd < 0) return setError("Vela command socket creation failed");
     timeval timeout { 3, 0 };
     ucred peer {};
     socklen_t length = sizeof peer;
-    if (fd < 0 || setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout)
-        || connect(fd, reinterpret_cast<sockaddr *>(&address), sizeof address)
-        || getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &peer, &length) || length != sizeof peer || peer.uid != getuid())
-        fail("Vela command socket unavailable for this UID");
+    if (setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof timeout)
+        || setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof timeout)
+        || connect(fd, reinterpret_cast<sockaddr *>(&address), sizeof address)) {
+        close(fd);
+        return setError("Vela command socket connection failed");
+    }
+    if (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &peer, &length) || length != sizeof peer || peer.uid != getuid()) {
+        close(fd);
+        return setError("Vela command socket is not owned by this UID");
+    }
     if (owner) {
-        if (peer.pid <= 0 || (*owner && *owner != peer.pid)) fail("Vela command socket owner changed");
+        if (peer.pid <= 0 || (*owner && *owner != peer.pid)) {
+            close(fd);
+            return setError("Vela command socket owner changed");
+        }
         *owner = peer.pid;
     }
-    if (write(fd, command.constData(), size_t(command.size())) != command.size()) fail("Vela command write failed");
-    QByteArray reply;
-    if (answer)
-        while (!reply.endsWith('\n')) {
-            char buffer[4096];
-            ssize_t n = read(fd, buffer, sizeof buffer);
-            if (n <= 0 || reply.size() + n > 262144) {
-                close(fd);
-                // A missing caffeine-set reply can follow an applied command.
-                // Let the caller recheck the same owner before unwinding.
-                if (owner) return {};
-                fail("workspace state unavailable");
-            }
-            reply.append(buffer, n);
+    qsizetype written = 0;
+    while (written < command.size()) {
+        ssize_t n = write(fd, command.constData() + written, size_t(command.size() - written));
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0) {
+            close(fd);
+            return setError("Vela command write failed");
         }
+        written += n;
+    }
+    while (!out->endsWith('\n')) {
+        char buffer[4096];
+        ssize_t n = read(fd, buffer, sizeof buffer);
+        if (n < 0 && errno == EINTR) continue;
+        if (n <= 0 || out->size() + n > 262144) {
+            close(fd);
+            return setError("Vela command reply unavailable", VelaReply::Missing);
+        }
+        out->append(buffer, n);
+    }
     close(fd);
-    return reply;
+    return VelaReply::Received;
 }
 static bool caffeineState(const QJsonObject &state, bool held)
 {
@@ -492,13 +513,19 @@ static bool awaitRelease(const QJsonObject &receipt)
 static bool inhibitVela(const QJsonObject &receipt)
 {
     pid_t owner = 0;
-    auto verify = [&](bool held) {
-        const auto state = QJsonDocument::fromJson(velaCommand("accessibility\n", true, &owner)).object();
-        return caffeineState(state, held);
+    auto request = [&](const QByteArray &command) {
+        QByteArray reply;
+        QString error;
+        const auto status = velaCommand(command, &reply, &error, &owner);
+        if (status == VelaReply::NotSent) fail(error);
+        // A missing caffeine-set reply can follow an applied command.
+        // Recheck the same owner before unwinding, ignoring partial replies.
+        if (status == VelaReply::Missing) return QJsonObject {};
+        return QJsonDocument::fromJson(reply).object();
     };
+    auto verify = [&](bool held) { return caffeineState(request("accessibility\n"), held); };
     auto set = [&](bool enable) {
-        const auto command = enable ? "caffeine-set on\n" : "caffeine-set off\n";
-        const auto reply = QJsonDocument::fromJson(velaCommand(command, true, &owner)).object();
+        const auto reply = request(enable ? "caffeine-set on\n" : "caffeine-set off\n");
         return reply["ok"].toBool() && caffeineState(reply["state"].toObject(), enable);
     };
     if (!verify(false)) fail("Vela idle inhibition is already active or unavailable");
@@ -578,7 +605,9 @@ static bool tryWorkspaceState(const QString &target, const QString &owner, QJson
     QString current;
     bool stableIds = true;
     if (target == "vela") {
-        auto value = QJsonDocument::fromJson(velaCommand("workspaces\n", true)).object();
+        QByteArray reply;
+        if (velaCommand("workspaces\n", &reply, error) != VelaReply::Received) return false;
+        const auto value = QJsonDocument::fromJson(reply).object();
         names = value["names"].toArray();
         const int index = value["current"].toInt(-1);
         if (index < 0 || index >= names.size()) return setError("invalid Vela workspace state");
@@ -742,8 +771,7 @@ int main(int argc, char **argv)
         std::puts("Usage: vela-bench-desktop --resolve-wayland | --outputs | --apply JSON | --capture CONNECTOR "
                   "[COUNT] | --analyze PNG | --workspace vela state | --workspace plasma state|create|remove ID | "
                   "--idle-inhibit vela|plasma\n"
-                  "Unprivileged adapter; JSONL "
-                  "output; no backend fallback.");
+                  "Unprivileged adapter; JSONL output; no backend fallback.");
         return 0;
     }
     if (getuid() == 0 || geteuid() == 0) fail("desktop operations must run unprivileged");
