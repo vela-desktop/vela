@@ -14,6 +14,7 @@ In the table, *branches* means `main` and the `release/**` maintenance branches.
 | Workflow | What it checks | When it runs |
 |---|---|---|
 | [Build](../.github/workflows/build.yml) | Arch build and CTest, Arch and Fedora packages with clean-install smoke tests, `packaging/tests`; on Beta and rehearsal tags, an upgrade from the previous Beta before anything is published | Pull requests, pushes to branches, `v0.*` tags (Beta publication), `rehearsal/v0.*` tags (a draft release, [rehearsal](release-automation.md)), manual |
+| [Backports](../.github/workflows/backports.yml) | Prepare the [current Beta's draft](release-automation.md#maintenance-backports) and report conflicts | Pushes to branches carrying the workflow, every six hours, manual on `main` |
 | [Fedora Build](../.github/workflows/fedora.yml) | Fedora build and test, the Fedora package; gates public releases | Called by Build; manual |
 | [Standalone Package Test](../.github/workflows/package-smoke.yml) | The Arch package installed in a fresh container ([below](#standalone-package-test-manual-only)) | Manual |
 | [Ubuntu 26.10 build](../.github/workflows/ubuntu.yml) | Full source build and the non-GPU CTest suite; installs the DEB on a clean system | Pull requests, pushes to branches, manual; Build calls it on `v0.*` and `rehearsal/v0.*` tags |
