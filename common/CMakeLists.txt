@@ -199,6 +199,7 @@ qt_add_qml_module(vela-controls
         src/appearance.h
         src/backgroundeffects.cpp
         src/backgroundeffects.h
+        src/breezeicons.h
         src/defaults.h
         src/iconprovider.h
         src/language.h
