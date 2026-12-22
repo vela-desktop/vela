@@ -10,6 +10,8 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+## 0.2.1 — 22 December 2026
+
 - Files now compresses the selected files from different folders, even
   when they share a name. It reports success and offers Undo only after
   the archive is complete.
@@ -30,12 +32,13 @@ under "Unreleased" in the pull request that makes a user-visible change.
 - When a move requires copying, Files leaves newly added files behind
   if the copy did not include them. If copying or syncing an item fails,
   Files keeps that item's source. Files checks that an item approved
-  for replacement still matches. For a previously free name, Files
-  refuses to overwrite an item another program creates. An approved
-  replacement can still race a change between the last check and the
-  rename. Files no longer offers to undo a merged move by moving the
-  entire destination folder. Merging no longer follows a link to a folder
-  inside the destination: Files reports an error instead (#407).
+  for replacement still matches and that a new name is still free.
+  Another program can still change an approved item between the last
+  check and the rename. On NFS and some FUSE filesystems, it can also
+  take a new name in that interval. Files no longer offers to undo a
+  merged move by moving the entire destination folder. During a merge,
+  Files reports an error if it would need to follow a folder link in
+  the destination (#407).
 
 - Copying a named pipe or another special file in Files now reports an
   error instead of blocking the transfer (#407).
