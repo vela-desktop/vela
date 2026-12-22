@@ -242,15 +242,15 @@ QtObject {
     readonly property int iconRevision: Style.iconRevision
     readonly property string icons: "image://icon/v" + iconRevision + "/" + Style.iconMode
     readonly property string iconsOnAccent: Style.iconMode === "l/" ? "image://icon/v" + iconRevision + "/w/" : icons
-    // Files', folders' and places' icons ("image://fileicon/v<n>/<name>").
-    readonly property string fileIcons: "image://fileicon/v" + iconRevision + "/"
+    // Files', folders' and places' icons ("image://fileicon/v<n>/l/<name>").
+    readonly property string fileIcons: "image://fileicon/v" + iconRevision + "/" + Style.iconMode
     // An image://icon or image://fileicon address made elsewhere (a
-    // notification's, a tray item's), with the revision: reloaded with a new
-    // icon theme too. Other sources stay as they are.
+    // notification's, a tray item's), with the revision and the mode: reloaded
+    // with a new icon theme or mode too. Other sources stay as they are.
     function versionedIcon(source) {
         for (const provider of ["image://icon/", "image://fileicon/"]) {
             if (source && source.startsWith(provider))
-                return provider + "v" + iconRevision + "/" + source.slice(provider.length)
+                return provider + "v" + iconRevision + "/" + Style.iconMode + source.slice(provider.length)
         }
         return source
     }

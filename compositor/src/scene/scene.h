@@ -83,6 +83,9 @@ struct vela_tree {
     struct vela_node node;
     struct wl_list children; // vela_node.link, bottom to top
     struct vela_shape shape;
+    // When nonempty, only this output draws the tree and accepts input
+    // for it. In layout coordinates, independent of the native buffer size.
+    struct wlr_box output_box;
 };
 
 // How an acrylic blur looks (docs/configuration.md, "Theme files"): a theme
@@ -124,6 +127,8 @@ struct vela_buffer_node {
     struct wlr_fbox src;
     enum wl_output_transform transform;
     double width, height;
+    // Frozen root surface of a window, distinct from subsurfaces and decorations.
+    bool surface_root;
     // Only this part of it is drawn and takes clicks (vela_buffer_node_set_crop).
     bool cropped;
     struct wlr_fbox crop;
@@ -144,6 +149,12 @@ struct vela_scene {
     void (*rearranged)(void *data);
     void *rearranged_data;
     struct wl_event_source *rearranged_idle;
+    // Called when a surface that no output paces (hidden: covered, minimized,
+    // on another desktop) waits for a frame callback: it committed with one,
+    // or lost its last pacing output with one pending (scene/surface.c).
+    // Hidden surfaces get no callbacks; the owner may pace some anyway.
+    void (*unpaced)(struct wlr_surface *surface, void *data);
+    void *unpaced_data;
     // The acrylic tint of blurs (premultiplied sRGB): Windows 11's dark theme
     // one, or the light one when the shell is light.
     struct wlr_render_color acrylic_tint;
@@ -237,6 +248,7 @@ void vela_node_reparent(struct vela_node *node, struct vela_tree *parent);
 int vela_node_order(const struct vela_node *node, const struct vela_node *other);
 
 void vela_tree_set_shape(struct vela_tree *tree, const struct vela_shape *shape);
+void vela_tree_set_output_box(struct vela_tree *tree, struct wlr_box box);
 void vela_rect_node_set_size(struct vela_rect_node *rect, double width, double height);
 void vela_rect_node_set_color(struct vela_rect_node *rect, const struct wlr_render_color *color);
 void vela_buffer_node_set_size(struct vela_buffer_node *buffer, double width, double height);

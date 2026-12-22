@@ -420,6 +420,34 @@ class QtShell(RealShell):
         self.assertFalse(self.vela.state().window(window)["minimized"])
         act("close", "move", *button("close"), "sleep", 300, "down", "sleep", 30, "up")
 
+    def test_settings_glass_uses_its_own_toplevel(self):
+        self.use_checkout_themes()
+        with open(self.vela.config_path(), "w") as conf:
+            conf.write("theme=window-glass\n")
+        env = dict(self.vela.client_env, WAYLAND_DEBUG="client")
+        env.pop("QT_WAYLAND_RECONNECT", None)
+        path = os.path.join(self.vela.directory, "settings.log")
+        with open(path, "w") as log:
+            settings = subprocess.Popen([os.path.join(BUILD, "settings", "vela-settings")], env=env,
+                                        stdout=subprocess.DEVNULL, stderr=log)
+        self.vela.clients.append(settings)
+        self.vela.wait_for(lambda s: any(w["app"] == "vela-settings" for w in s.windows), timeout=15,
+                           what="Settings with Window Glass")
+        with open(path) as log:
+            trace = log.read()
+        role = re.search(r'get_xdg_surface\(new id xdg_surface[@#]\d+, wl_surface([@#]\d+)\)', trace)
+        self.assertIsNotNone(role)
+        surface = re.escape(role[1])
+        self.assertIn(".watch_toplevel(", trace)
+        effect = re.search(r'get_background_effect\(new id ext_background_effect_surface_v1'
+                           rf'([@#]\d+), wl_surface{surface}\)', trace)
+        self.assertIsNotNone(effect)
+        blur = re.search(rf'ext_background_effect_surface_v1{re.escape(effect[1])}\.set_blur_region\(wl_region', trace)
+        attach = re.search(rf'wl_surface{surface}\.attach\(wl_buffer', trace)
+        self.assertIsNotNone(blur)
+        self.assertIsNotNone(attach)
+        self.assertLess(blur.start(), attach.start())
+
     def test_settings_bar_continues_its_content(self):
         """docs/visual-coherence.md §6.6, D8: the shell sends the bars' Mica
         colors, computed as Vela's apps compute their content's, so the bar
@@ -601,6 +629,18 @@ class QtShell(RealShell):
                              rf'wl_surface([@#]\d+).*?"{namespace}"', log)
         self.assertIsNotNone(creation, f"{namespace} layer surface missing from protocol trace")
         role, surface = map(re.escape, creation.groups())
+        log = log[creation.end():]
+        # Check the object lifetime too. libwayland may reuse numeric IDs.
+        self.assertNotRegex(log, rf'wl_surface{surface}\.destroy\(\)')
+        discovered = re.search(rf'vela_surface_watch_v1[@#]\d+\.surface\(wl_surface{surface}\)', log)
+        self.assertIsNotNone(discovered)
+        effects = list(re.finditer(r'get_background_effect\(new id ext_background_effect_surface_v1'
+                                   rf'([@#]\d+), wl_surface{surface}\)', log))
+        self.assertEqual(len(effects), 1)
+        effect = rf'ext_background_effect_surface_v1{re.escape(effects[0][1])}'
+        blur = re.search(rf'{effect}\.set_blur_region\(wl_region', log)
+        self.assertIsNotNone(blur)
+        self.assertRegex(log[blur.end():], rf'{effect}\.destroy\(\)')
         # A new role on every opening: configure and ACK precede its buffer.
         configure = re.search(rf'zwlr_layer_surface_v1{role}\.configure\(', log)
         ack = re.search(rf'zwlr_layer_surface_v1{role}\.ack_configure\(', log)
@@ -608,6 +648,8 @@ class QtShell(RealShell):
         self.assertIsNotNone(configure)
         self.assertIsNotNone(ack)
         self.assertIsNotNone(attach)
+        self.assertLess(discovered.start(), configure.start())
+        self.assertLess(blur.start(), attach.start())
         self.assertLess(configure.start(), ack.start())
         self.assertLess(ack.start(), attach.start())
         # Hidden, it unmaps without its role (docs/shell-graphics-memory.md).
@@ -624,15 +666,6 @@ class QtShell(RealShell):
             self.check_desktop()
             log = self.vela.log_text()[offset:]
             surfaces.append(self.reopen_trace(log, "vela-start-menu"))
-            surface = re.escape(surfaces[-1])
-            self.assertNotRegex(log, rf'wl_surface{surface}\.destroy\(\)',
-                                "hidden Start gave its surface back within 10 s")
-            if len(surfaces) == 1:
-                effect = re.search(r'get_background_effect\(new id ext_background_effect_surface_v1'
-                                   rf'([@#]\d+), wl_surface{surface}\)', log)
-                self.assertIsNotNone(effect, "the menu has no compositor blur")
-            self.assertRegex(log, rf'ext_background_effect_surface_v1{re.escape(effect[1])}'
-                                 r'\.set_blur_region\(wl_region', "reopened menu lost compositor blur")
         self.assertEqual(len(set(surfaces)), 1, "Start reopened on another surface within 10 s")
 
     def test_other_panels_reopen_on_their_kept_surface(self):
@@ -939,7 +972,7 @@ class QtShell(RealShell):
                     if previous and previous[0] == name:
                         self.assertEqual(surface, previous[1], f"{namespace} gave its surface back within 10 s")
                     elif previous:
-                        self.assertNotEqual(surface, previous[1], f"{namespace} kept its surface on {name}")
+                        self.assertRegex(log, rf'create_surface\(new id wl_surface{re.escape(surface)}\)')
                         self.assertRegex(log, rf'wl_surface{re.escape(previous[1])}\.destroy\(\)',
                                          f"{namespace} kept its surface for {previous[0]}")
                     previous = (name, surface)

@@ -92,9 +92,7 @@ struct vela_blur_look_args {
 
 bool vela_command_parse_blur_look(const char *arguments, struct vela_blur_look_args *out);
 
-// workspace switch|close <n>, new [switch], rename <n> <name>, move <from> <to>;
-// close-id <id>, rename-id <id> <name>: the desktop with that id (the
-// "ids" of the workspaces state), or none if it is gone.
+// workspace switch|close <n>, new [switch], rename <n> <name>, move <from> <to>
 enum vela_workspace_verb {
     VELA_WORKSPACE_INVALID,
     VELA_WORKSPACE_SWITCH,
@@ -102,8 +100,6 @@ enum vela_workspace_verb {
     VELA_WORKSPACE_CLOSE,
     VELA_WORKSPACE_RENAME,
     VELA_WORKSPACE_MOVE,
-    VELA_WORKSPACE_CLOSE_ID,
-    VELA_WORKSPACE_RENAME_ID,
 };
 
 struct vela_workspace_args {

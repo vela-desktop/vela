@@ -20,6 +20,7 @@ PROGRESS = re.compile(r"animation: (\S+) #(\d+) start ([\d.]+) duration ([\d.]+)
 HZ = {"HEADLESS-1": 75, "HEADLESS-2": 180}
 RETIRED = re.compile(r"animation: (\S+) #(\d+) retired wall ([\d.]+) end ([\d.]+)")
 RADIUS = re.compile(r"animation: morph #(\d+) radius ([\d.]+)")
+WINDOW_RADIUS = re.compile(r"animation: morph #(\d+) window radius ([\d.]+)")
 
 
 def bezier(curve, x):
@@ -139,6 +140,9 @@ class Durations(unittest.TestCase):
 
     def play(self, vela, factor=1.0):
         """Every window animation once; their logged durations."""
+        # The previous run ends a drag at (700, 400). A desktop sliding
+        # under that stationary point can trigger a title button hover.
+        vela.input("move", 10, 10)
         mark = len(vela.log_text())
         window = vela.open_window(400, 300, decorated=True)
         vela.wait_for(lambda s: s["focused"] == window)
@@ -356,20 +360,33 @@ class MorphCorners(unittest.TestCase):
     def test_corners_follow_the_morph(self):
         with Session(env={"VELA_DEBUG_ANIMATION": "1"}) as vela:
             window = vela.open_window()
-            done = set()
             for action, first, last in (("maximize", 8.0, 0.0), ("restore", 0.0, 8.0)):
+                mark = len(vela.log_text())
                 vela.command(f"window {window} {action}")
+                vela.wait_for(lambda _: WINDOW_RADIUS.search(vela.log_text()[mark:]), read_state=False,
+                              what=f"{action}: the real window took over from the snapshot")
+                self.check_morph(vela.log_text()[mark:], action, first, last)
 
-                def morphed(_):
-                    return {int(m[2]) for m in RETIRED.finditer(vela.log_text()) if m[1] == "morph"} - done
-                vela.wait_for(morphed, read_state=False, what=f"{action}: the morph retired")
-                serial = morphed(None).pop()
-                done.add(serial)
-                radii = [float(m[2]) for m in RADIUS.finditer(vela.log_text()) if int(m[1]) == serial]
-                self.assertAlmostEqual(radii[0], first, places=3, msg=action)
-                self.assertAlmostEqual(radii[-1], last, places=3, msg=action)
-                steps = [b - a for a, b in zip(radii, radii[1:])]
-                self.assertTrue(all(step * (last - first) >= 0 for step in steps), f"{action}: {radii}")
+    def check_morph(self, log, action, first, last):
+        # A late frame can retire the snapshot before it ever samples
+        # progress 1. Check the destination on the live window itself.
+        serial, radius = WINDOW_RADIUS.search(log).groups()
+        retired = [m for m in RETIRED.finditer(log) if m[1] == "morph" and m[2] == serial]
+        self.assertEqual(len(retired), 1, action)
+        self.assertGreaterEqual(float(retired[0][3]), float(retired[0][4]), f"{action}: retired early")
+        self.assertAlmostEqual(float(radius), last, places=3, msg=action)
+
+        progress = [float(m[7]) for m in PROGRESS.finditer(log) if m[1] == "morph" and m[2] == serial]
+        radii = [float(m[2]) for m in RADIUS.finditer(log) if m[1] == serial]
+        self.assertEqual(len(radii), len(progress), action)
+        self.assertTrue(any(0 < p < 1 for p in progress), f"{action}: no intermediate sample")
+        self.assertAlmostEqual(radii[0], first, places=3, msg=action)
+        # Half a unit in the last logged digit for both radius and progress.
+        rounding = 0.5e-3 + abs(last - first) * 0.5e-9
+        for p, r in zip(progress, radii, strict=True):
+            self.assertAlmostEqual(r, first + (last - first) * p, delta=rounding, msg=f"{action} at {p}")
+        steps = [b - a for a, b in zip(radii, radii[1:])]
+        self.assertTrue(all(step * (last - first) >= 0 for step in steps), f"{action}: {radii}")
 
 
 if __name__ == "__main__":

@@ -10,7 +10,6 @@ import shutil
 import signal
 import subprocess
 import sys
-import tempfile
 import time
 from unittest.mock import patch
 
@@ -20,7 +19,8 @@ from harness import Session,tool,BUILD
 from vela_bench import desktop
 from vela_bench.host import Layout
 from vela_bench.archive import atomic_json
-from private_manager import PrivateManager, prepare_tools
+from private_manager import DRIVER_VARIABLES, PrivateManager, prepare_tools
+from private_runtime import private_directory
 
 KEYBOARD=r'''import json,subprocess,sys,time
 p=subprocess.Popen([sys.argv[1],'-'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)
@@ -55,8 +55,6 @@ def check(env,target,directory,phase,*,session=None,input_command=None,audit=Tru
     layout.home.mkdir(parents=True,exist_ok=True)
     layout.helper.parent.mkdir(parents=True,exist_ok=True)
     prepare_tools(layout,BUILD)
-    if not (layout.home/'.local/share/applications').exists():
-        desktop.prepare_scene(layout,{'uid':os.getuid(),'gid':os.getgid()})
     processes={}
     manager=PrivateManager(env,layout)
     class Host:
@@ -105,7 +103,7 @@ def check(env,target,directory,phase,*,session=None,input_command=None,audit=Tru
 
 
 def main(phase):
-    with tempfile.TemporaryDirectory(prefix='vela-p3-private-') as temp:
+    with private_directory(controller=True, prefix='vela-p3-private-') as temp:
         root=Path(temp)
         runtime=root/'runtime'
         runtime.mkdir(mode=0o700)
@@ -115,15 +113,14 @@ def main(phase):
         layout.home.mkdir(parents=True)
         layout.helper.parent.mkdir(parents=True,exist_ok=True)
         prepare_tools(layout,BUILD)
-        desktop.prepare_scene(layout,{'uid':os.getuid(),'gid':os.getgid()})
+        desktop.prepare_scene(layout,{'uid':os.getuid(),'gid':os.getgid()}, target='vela', phase=phase)
         env={'HOME':str(layout.home),'XDG_RUNTIME_DIR':str(runtime),
             'XDG_CONFIG_HOME':str(layout.home/'.config'),'XDG_CACHE_HOME':str(layout.home/'.cache'),
             'XDG_STATE_HOME':str(layout.home/'.local/state'),'XDG_DATA_HOME':str(layout.home/'.local/share'),
             'PIPEWIRE_REMOTE':str(root/'no-pipewire'),'DBUS_SYSTEM_BUS_ADDRESS':'unix:path='+str(root/'no-system-bus')}
         try:
-            with Session(size='1920x1080@60',env=env,startup=shlex.quote(str(Path(BUILD)/'shell/vela-shell')) if phase!='motion' else None) as session:
-                if phase!='motion':
-                    time.sleep(2)
+            with Session(size='1920x1080@60',env=env,startup=shlex.quote(str(Path(BUILD)/'shell/vela-shell'))) as session:
+                time.sleep(2)
                 check(session.client_env,'vela',directory,phase,session=session,audit=os.environ.get('VELA_P3_DEFER_AUDIT')!='1')
         finally:
             if os.environ.get('VELA_P3_EVIDENCE'):
@@ -132,11 +129,23 @@ def main(phase):
 def vela_private(phase):
     # D-Bus-activated services can inherit test stdout after the controller
     # exits. Own their process group and log file as well as the compositor.
-    with tempfile.TemporaryDirectory(prefix='vela-p3-bus-') as temporary:
+    with private_directory(controller=True, prefix='vela-p3-bus-') as temporary:
         path=Path(temporary)/'session.log'
+        # D-Bus activates services before the nested controller starts.
+        # Give the bus and its descendants a disposable profile too.
+        base = Path(temporary)
+        env = {'PATH':'/usr/bin:/bin', 'LANG':'C.UTF-8', 'HOME':temporary,
+               'VELA_BUILD':str(BUILD), 'PIPEWIRE_REMOTE':str(base/'no-pipewire'),
+               'DBUS_SYSTEM_BUS_ADDRESS':'unix:path='+str(base/'no-system-bus')}
+        for key in ('XDG_CONFIG_HOME','XDG_DATA_HOME','XDG_STATE_HOME','XDG_CACHE_HOME','XDG_RUNTIME_DIR'):
+            (base/key).mkdir(mode=0o700)
+            env[key] = str(base/key)
+        for key in (*DRIVER_VARIABLES, 'VELA_P3_EVIDENCE', 'VELA_P3_DEFER_AUDIT', 'VELA_SELFTEST_SLICE'):
+            if key in os.environ:
+                env[key] = os.environ[key]
         with path.open('w') as log:
             process=subprocess.Popen(['dbus-run-session','--',sys.executable,str(Path(__file__).resolve()),'--vela-child',phase],
-                stdout=log,stderr=subprocess.STDOUT,start_new_session=True)
+                env=env,stdout=log,stderr=subprocess.STDOUT,start_new_session=True)
             try:
                 status=process.wait(timeout=850)
                 print(path.read_text()[-8000:])
@@ -155,7 +164,7 @@ def vela_private(phase):
 
 
 def plasma(phase):
-    with tempfile.TemporaryDirectory(prefix='vela-p3-kwin-') as temporary:
+    with private_directory(controller=True, prefix='vela-p3-kwin-') as temporary:
         base=Path(temporary)
         runtime=base/'runtime'
         runtime.mkdir(mode=0o700)
@@ -178,7 +187,10 @@ def plasma(phase):
              'VELA_KBUILDSYCOCA':os.environ.get('VELA_KBUILDSYCOCA','kbuildsycoca6')}
         if 'VELA_SELFTEST_SLICE' in os.environ:
             env['VELA_SELFTEST_SLICE']=os.environ['VELA_SELFTEST_SLICE']
-        command=['dbus-run-session','--','kwin_wayland','--virtual','--width','1920','--height','1080',
+        env['PIPEWIRE_REMOTE']=str(base/'no-pipewire')
+        env.update({key: os.environ[key] for key in DRIVER_VARIABLES if key in os.environ})
+        command=[os.environ.get('VELA_P3_DBUS_RUN','dbus-run-session'),'--',
+            os.environ.get('VELA_P3_KWIN','kwin_wayland'),'--virtual','--width','1920','--height','1080',
             '--socket','wayland-private-p3','--no-lockscreen','--no-kactivities','--exit-with-session',
             shlex.join([sys.executable,str(Path(__file__).resolve()),'--plasma-child',str(directory),phase])]
         with (base/'kwin.log').open('w') as log:
@@ -206,15 +218,14 @@ def plasma_child(directory,phase):
     env=dict(os.environ)
     shell=activities=None
     try:
-        if phase!='motion':
-            activities=subprocess.Popen([env['VELA_KACTIVITYMANAGERD']],env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
-            time.sleep(1)
-            subprocess.run([env['VELA_KBUILDSYCOCA'],'--noincremental'],env=env,check=True,timeout=30)
-            with (Path(directory)/'plasmashell.log').open('wb') as errors:
-                shell=subprocess.Popen([env['VELA_PLASMASHELL'],'--no-respawn'],env=env,stdout=errors,stderr=errors)
-            time.sleep(5)
-            if shell.poll() is not None:
-                raise RuntimeError('Private plasmashell exited: '+(Path(directory)/'plasmashell.log').read_text()[-3000:])
+        activities=subprocess.Popen([env['VELA_KACTIVITYMANAGERD']],env=env,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL)
+        time.sleep(1)
+        subprocess.run([env['VELA_KBUILDSYCOCA'],'--noincremental'],env=env,check=True,timeout=30)
+        with (Path(directory)/'plasmashell.log').open('wb') as errors:
+            shell=subprocess.Popen([env['VELA_PLASMASHELL'],'--no-respawn'],env=env,stdout=errors,stderr=errors)
+        time.sleep(5)
+        if shell.poll() is not None:
+            raise RuntimeError('Private plasmashell exited: '+(Path(directory)/'plasmashell.log').read_text()[-3000:])
         check(env,'plasma',Path(directory),phase,input_command=[tool('vela-bench-kwin-input-fixture')],audit=os.environ.get('VELA_P3_DEFER_AUDIT')!='1')
     finally:
         for process in (shell,activities):

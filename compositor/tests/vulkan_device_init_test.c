@@ -12,6 +12,7 @@ static VkResult device_creation_result;
 static int device_creations, instance_destroys;
 static VkResult format_result;
 static VkExternalMemoryFeatureFlags external_features;
+static VkExternalFenceFeatureFlags fence_features;
 static VkApplicationInfo captured_app_info;
 static char captured_app_name[64];
 static char captured_engine_name[64];
@@ -100,6 +101,37 @@ VKAPI_ATTR void VKAPI_CALL vkGetPhysicalDeviceFeatures2(VkPhysicalDevice physica
     v13->dynamicRendering = VK_TRUE;
     v13->synchronization2 = VK_TRUE;
     v14->pushDescriptor = VK_TRUE;
+}
+
+VKAPI_ATTR void VKAPI_CALL vkGetPhysicalDeviceExternalSemaphoreProperties(
+    VkPhysicalDevice physical, const VkPhysicalDeviceExternalSemaphoreInfo *info, VkExternalSemaphoreProperties *props)
+{
+    assert(info->handleType == VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT);
+    props->externalSemaphoreFeatures =
+        VK_EXTERNAL_SEMAPHORE_FEATURE_EXPORTABLE_BIT | VK_EXTERNAL_SEMAPHORE_FEATURE_IMPORTABLE_BIT;
+}
+
+VKAPI_ATTR void VKAPI_CALL vkGetPhysicalDeviceExternalFenceProperties(
+    VkPhysicalDevice physical, const VkPhysicalDeviceExternalFenceInfo *info, VkExternalFenceProperties *props)
+{
+    assert(info->handleType == VK_EXTERNAL_FENCE_HANDLE_TYPE_SYNC_FD_BIT);
+    props->externalFenceFeatures = fence_features;
+}
+
+static void release_fence_selection(void)
+{
+    struct vela_vulkan vk = { .venus = true, .sync_file = true };
+    const VkExtensionProperties ext = { .extensionName = VK_KHR_EXTERNAL_FENCE_FD_EXTENSION_NAME };
+    fence_features = VK_EXTERNAL_FENCE_FEATURE_IMPORTABLE_BIT;
+    assert(!supports_release_fences(&vk, &ext, 1));
+    fence_features = VK_EXTERNAL_FENCE_FEATURE_EXPORTABLE_BIT;
+    assert(supports_release_fences(&vk, &ext, 1));
+    assert(!supports_release_fences(&vk, NULL, 0));
+    vk.sync_file = false;
+    assert(!supports_release_fences(&vk, &ext, 1));
+    vk.sync_file = true;
+    vk.venus = false;
+    assert(!supports_release_fences(&vk, &ext, 1));
 }
 
 VKAPI_ATTR VkResult VKAPI_CALL vkCreateDevice(VkPhysicalDevice physical,
@@ -222,6 +254,7 @@ int main(void)
     failed_device_creation(VK_ERROR_OUT_OF_HOST_MEMORY, false);
     failed_device_creation(VK_ERROR_OUT_OF_DEVICE_MEMORY, false);
     failed_device_creation(VK_ERROR_INITIALIZATION_FAILED, false);
+    release_fence_selection();
     allocator_selection();
     export_capabilities();
     client_environment();

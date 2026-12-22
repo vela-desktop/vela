@@ -59,6 +59,8 @@ BuildRequires:  zlib-devel
 BuildRequires:  pam-devel
 BuildRequires:  polkit-devel
 BuildRequires:  qt6-qtbase-devel
+# Fedora ships qt6waylandclient_metatypes.json, which qt_add_qml_module reads
+# for Qt6::WaylandClient, in the private subpackage. Vela uses no private Qt API.
 BuildRequires:  qt6-qtbase-private-devel
 BuildRequires:  qt6-qtdeclarative-devel
 BuildRequires:  qt6-qtsvg-devel
@@ -96,7 +98,10 @@ Requires:       python3 >= 3.13
 Requires:       xorg-x11-server-Xwayland
 Requires:       pipewire
 Requires:       wireplumber
+Requires:       bsdtar
 Requires:       hicolor-icon-theme
+# The icons Vela names, whatever theme is chosen (as on Arch and Ubuntu).
+Requires:       breeze-icon-theme
 # ScreenCast and Screenshot use the wlr backend selected in vela-portals.conf.
 Requires:       xdg-desktop-portal-wlr
 
@@ -109,7 +114,6 @@ Requires:       xdg-desktop-portal-wlr
 Recommends:     rpm-build
 Recommends:     dnf5-plugins
 Recommends:     xdg-desktop-portal-gtk
-Recommends:     breeze-icon-theme
 Recommends:     NetworkManager
 Recommends:     bluez
 Recommends:     konsole

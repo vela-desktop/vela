@@ -102,7 +102,7 @@ Item {
         parentPanel.currentIndex = index
     }
 
-    // Like Windows: submenus open (and close) after a short pause.
+    // Submenus open and close after a short hover delay.
     function onHovered(panel, index, rowY) {
         const entry = panel.visibleEntries[index]
         const child = panels[panel.level + 1]

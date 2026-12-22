@@ -22,6 +22,7 @@ struct vela_surface_on_output {
     struct wlr_output *output;
     int64_t overlap; // surface pixels that fall on the output
     int64_t visible; // of those, how many aren't covered
+    float scale; // committed scale at the last report
 };
 
 struct vela_surface_state {

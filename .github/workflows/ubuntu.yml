@@ -38,39 +38,37 @@ jobs:
       run:
         shell: bash
     steps:
-      - name: Install build dependencies
+      - name: Install Git for checkout
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates git
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # Exactly the list vela-update installs, parsed the same way, so a
+      # package missing from it fails here too (#426). Test-only packages
+      # come after the DEB.
+      - name: Install package build dependencies
         env:
           DEBIAN_FRONTEND: noninteractive
         run: |
           set -euo pipefail
-          apt-get update
-          apt-get install -y --no-install-recommends \
-            ca-certificates git build-essential cmake ninja-build ccache pkgconf \
-            libwlroots-0.20-dev libwayland-dev wayland-protocols libxkbcommon-dev libxkbregistry-dev \
-            libpixman-1-dev libinput-dev libgbm-dev libdrm-dev \
-            libvulkan-dev glslc libfreetype-dev libharfbuzz-dev libfontconfig-dev \
-            libcairo2-dev librsvg2-dev libpam0g-dev libpolkit-agent-1-dev \
-            libpolkit-gobject-1-dev zlib1g-dev libgtest-dev libsystemd-dev \
-            qt6-base-dev qt6-base-private-dev qt6-declarative-dev \
-            qt6-svg-dev qt6-wayland-dev qt6-tools-dev qt6-tools-dev-tools \
-            qt6-l10n-tools qt6-multimedia-dev liblayershellqtinterface-dev \
-            libpipewire-0.3-dev libwireplumber-0.5-dev \
-            dpkg-dev file \
-            python3 dbus
+          mapfile -t build_depends < <(sed 's/#.*//' packaging/ubuntu/build-depends |
+            tr -s ' \t' '\n\n' | sed '/^$/d')
+          (( ${#build_depends[@]} > 0 )) || { echo "packaging/ubuntu/build-depends is empty or missing" >&2; exit 1; }
+          apt-get install -y --no-install-recommends "${build_depends[@]}" ccache
           # Fail on missing packages: no distro-specific vendoring/fallbacks.
           pkg-config --modversion wlroots-0.20
           pkg-config --modversion vulkan
-          apt-get install -y --no-install-recommends openssh-client
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
       - name: Restore Ubuntu compiler cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: .ccache-ubuntu
-          key: ccache-ubuntu2610-relwithdebinfo-v1-${{ github.sha }}
-          restore-keys: |
-            ccache-ubuntu2610-relwithdebinfo-v1-
+          key: ccache-ubuntu2610-relwithdebinfo-ninja-v2-${{ github.event.pull_request.base.sha || github.sha }}
+          restore-keys: ccache-ubuntu2610-relwithdebinfo-ninja-v2-
+      # vela-update builds without the tools and tests (VELA_BUILD_TOOLS=OFF).
       - name: Configure all desktop components
         run: |
           channel=experimental
@@ -84,7 +82,7 @@ jobs:
             -DVELA_BUILD_SHELL=ON \
             -DVELA_BUILD_POLKIT=ON \
             -DVELA_BUILD_REPORT=ON \
-            -DVELA_BUILD_TOOLS=ON \
+            -DVELA_BUILD_TOOLS=OFF \
             -DCMAKE_INSTALL_PREFIX=/usr \
             -DCMAKE_INSTALL_LIBEXECDIR=libexec/vela \
             -DVELA_PACKAGE_DEB=ON \
@@ -93,22 +91,6 @@ jobs:
         run: |
           ccache --zero-stats
           cmake --build build-ubuntu --parallel "$(nproc)" # every core of the runner
-      - name: Ubuntu compiler cache statistics
-        if: always()
-        run: ccache --show-stats || true
-      - name: Non-GPU CTest suite
-        run: |
-          set -euo pipefail
-          # Test selection is driven by CTest labels, not name prefixes.
-          # Fail closed if the registered non-GPU suite unexpectedly shrinks.
-          ctest --test-dir build-ubuntu -N -LE 'gpu|distro-packaging' > /tmp/vela-ubuntu-tests.txt
-          cat /tmp/vela-ubuntu-tests.txt
-          count=$(sed -n 's/^Total Tests: //p' /tmp/vela-ubuntu-tests.txt)
-          if [[ ! "$count" =~ ^[0-9]+$ ]] || (( count < 200 )); then
-            echo "Expected at least 200 non-GPU tests; discovered ${count:-none}" >&2
-            exit 1
-          fi
-          ctest --test-dir build-ubuntu --output-on-failure --parallel 4 -LE 'gpu|distro-packaging'
       - name: Build channel-specific DEB
         run: |
           set -euo pipefail
@@ -199,6 +181,32 @@ jobs:
                 exit 1
               }
           done
+      # The tests need more than a build: the RHI glyph test uses Qt's
+      # private headers (common/tests/text_rendering.cmake).
+      - name: Install test-only dependencies
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: apt-get install -y --no-install-recommends qt6-base-private-dev openssh-client
+      - name: Build the tests
+        run: |
+          cmake -S . -B build-ubuntu -DVELA_BUILD_TOOLS=ON
+          cmake --build build-ubuntu --parallel "$(nproc)"
+      - name: Ubuntu compiler cache statistics
+        if: always()
+        run: ccache --show-stats || true
+      - name: Non-GPU CTest suite
+        run: |
+          set -euo pipefail
+          # Test selection is driven by CTest labels, not name prefixes.
+          # Fail closed if the registered non-GPU suite unexpectedly shrinks.
+          ctest --test-dir build-ubuntu -N -LE 'gpu|distro-packaging' > /tmp/vela-ubuntu-tests.txt
+          cat /tmp/vela-ubuntu-tests.txt
+          count=$(sed -n 's/^Total Tests: //p' /tmp/vela-ubuntu-tests.txt)
+          if [[ ! "$count" =~ ^[0-9]+$ ]] || (( count < 200 )); then
+            echo "Expected at least 200 non-GPU tests; discovered ${count:-none}" >&2
+            exit 1
+          fi
+          ctest --test-dir build-ubuntu --output-on-failure --parallel 4 -LE 'gpu|distro-packaging'
       - name: Attest official Ubuntu Beta DEB provenance
         if: inputs.beta_version != ''
         uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2

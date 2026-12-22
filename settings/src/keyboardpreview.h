@@ -74,6 +74,7 @@ signals:
     void keysChanged();
 
 private:
+    void ensureContext();
     void resetState();
 
     xkb_context* m_context = nullptr;

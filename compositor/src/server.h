@@ -18,6 +18,7 @@
 #include <wlr/render/pass.h>
 #include <wlr/util/box.h>
 
+#include "discovery.h"
 #include "process.h"
 #include "scene/ready.h"
 #include "shell.h"
@@ -99,6 +100,9 @@ enum vela_cursor_mode {
 struct vela_server {
     struct wl_display *display;
     struct wl_event_loop *loop;
+    struct wl_event_source *redraw_signal;
+    struct wl_event_source *interrupt_signal;
+    struct wl_event_source *terminate_signal;
     struct wlr_backend *backend;
     struct wlr_session *session; // only in the real session (DRM): VT switching
     // Vela's renderer (docs/renderer.md): our own Vulkan device, the renderer
@@ -121,6 +125,7 @@ struct vela_server {
     bool unsupported_gpu; // renderer initialization failed; supervisor must not retry
     bool init_device_lost; // Vulkan context could not be created after a device loss
     bool supervised; // socket was handed over by supervisor; it owns the final stop hook
+    int wayland_listener_fd; // supervised only, borrowed from wl_display until its destruction
     char socket_name[64]; // our WAYLAND_DISPLAY
     // Exact XDG_RUNTIME_DIR inode inherited from the supervisor; -1 when
     // running nested/headless without supervision.
@@ -131,6 +136,7 @@ struct vela_server {
 
     struct vela_layers layers;
     struct wlr_layer_shell_v1 *layer_shell;
+    struct vela_discovery discovery;
     struct wl_list layer_surfaces; // vela_layer_surface.link (layer.h)
     struct wl_listener new_layer_surface;
     struct wlr_seat *seat;
@@ -198,6 +204,10 @@ struct vela_server {
     // the state an app sets before mapping (xwayland.c)
     uint32_t xwayland_state_atoms[4];
     struct wl_event_source *xwayland_property_timer; // non-blocking property reply polling
+    // Paces the X11 windows that no output paces, while they ask for frames
+    // (xwayland.c); armed: a tick is due.
+    struct wl_event_source *xwayland_hidden_timer;
+    bool xwayland_hidden_armed;
     // The outputs as Xwayland sees them, in pixels (x11_root.h).
     struct vela_x11_root *x11_root;
     int xwayland_dpi; // the Xft.dpi published (xwayland.c), 0: none yet

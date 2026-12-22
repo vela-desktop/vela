@@ -51,4 +51,4 @@ jobs:
           gcc -O2 -Wall -Wextra -Werror -o "$RUNNER_TEMP/vela-bench-input" tools/vela-bench-input.c \
             $(pkg-config --cflags --libs libevdev)
           sudo modprobe uinput
-          sudo python3 benchmarks/tests/input_uinput_integration.py "$RUNNER_TEMP/vela-bench-input" --require
+          sudo python3 benchmarks/tests/input_uinput_integration.py "$RUNNER_TEMP/vela-bench-input" --disposable

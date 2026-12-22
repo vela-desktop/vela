@@ -12,6 +12,7 @@ import Vela.Controls
 // restarting audio (docs/audio.md §6.2, §8.1).
 Page {
     id: page
+    Component.onCompleted: Apps.ensureLoaded()
 
     readonly property var defaultOutput: Audio.outputs.find(d => d.isDefault)
     readonly property var defaultInput: Audio.inputs.find(d => d.isDefault)

@@ -16,13 +16,15 @@
 // and close values are the worst case for any filter.
 //
 // Usage: vela-pattern [--scale1] [--app-id ID] [--title TITLE] [--decorated] [--glass] [--popup X,Y]
-//                     [--cursor surface|hidden]
+//                     [--cursor surface|hidden] [--shadow-margins]
 //                     [WIDTH HEIGHT]   (logical; default 401x301)
 //
 // --scale1: like an old app, always draws at scale 1 (the compositor must
 // magnify): one-pixel lines and a checkerboard, to judge the filter.
 // --decorated: asks for Vela's title bar (xdg-decoration), like Qt and KDE
 // apps.
+// --shadow-margins: like a client-side decoration, extend the surface by
+// 8 units around the window geometry only while floating.
 // --title TITLE: the window's title instead of "vela-pattern" (title text
 // whose ink leaves the line box, for the title bar's tests).
 // --glass: instead of the pattern, a 50% black fill (ARGB) with the blur
@@ -41,6 +43,8 @@
 // --log-pointer: writes "vela-pattern: pointer-button BUTTON STATE SURFACE" to
 // stderr for every button event, SURFACE being "window" or "popup" (where
 // the clicks go).
+// --drag-window: ask the compositor to move on left press or resize the
+// right edge on right press, like an app with its own title bar. Logs buttons.
 // --lock-pointer: locks the pointer (pointer-constraints) once it enters the
 // window, as games do, and logs "vela-pattern: pointer-locked" and
 // "vela-pattern: pointer-unlocked"; a middle click lets the pointer go (the
@@ -56,6 +60,7 @@
 // compositor keeps (Super's numbers).
 
 #define _GNU_SOURCE
+#include <linux/input-event-codes.h>
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -91,6 +96,9 @@ static int logicalWidth = 401;
 static int logicalHeight = 301;
 static int pendingWidth;
 static int pendingHeight;
+static int shadowMargins;
+static int pendingMargin;
+static int margin;
 static uint32_t scale120 = 120;
 static int configured;
 static int legacy;
@@ -119,6 +127,7 @@ static int transientMaximized;
 static int transientSiblings;
 static int fullscreenParent;
 static int logPointer;
+static int dragWindow;
 static int logKeys;
 static int lockPointer;
 static struct wl_seat* seat;
@@ -168,6 +177,24 @@ static void onUnlocked(void* data, struct zwp_locked_pointer_v1* locked)
 }
 static const struct zwp_locked_pointer_v1_listener lockedListener = { onLocked, onUnlocked };
 
+// A round trip lets the test release the initiating button only after
+// the compositor handled the request, even when it declined the request.
+static void onRequestDone(void *data, struct wl_callback *callback, uint32_t serial)
+{
+    wl_callback_destroy(callback);
+    fprintf(stderr, "vela-pattern: %s requested\n", (const char *)data);
+}
+static const struct wl_callback_listener requestListener = { .done = onRequestDone };
+
+static void syncRequest(const char *request)
+{
+    struct wl_callback *sync = wl_display_sync(connection);
+    if (!sync || wl_callback_add_listener(sync, &requestListener, (void *)request) < 0) {
+        fprintf(stderr, "vela-pattern: cannot synchronize the %s request\n", request);
+        exit(1);
+    }
+}
+
 static void onPointerEnter(void* data, struct wl_pointer* pointer, uint32_t serial, struct wl_surface* entered,
     wl_fixed_t x, wl_fixed_t y)
 {
@@ -183,6 +210,7 @@ static void onPointerEnter(void* data, struct wl_pointer* pointer, uint32_t seri
         lockedPointer = zwp_pointer_constraints_v1_lock_pointer(pointerConstraints, surface, pointer, NULL,
             ZWP_POINTER_CONSTRAINTS_V1_LIFETIME_PERSISTENT);
         zwp_locked_pointer_v1_add_listener(lockedPointer, &lockedListener, NULL);
+        syncRequest("lock");
     }
 }
 static void onPointerLeave(void* data, struct wl_pointer* pointer, uint32_t serial, struct wl_surface* surface)
@@ -195,6 +223,15 @@ static void onPointerButton(void* data, struct wl_pointer* pointer, uint32_t ser
 {
     const char* where = !pointerSurface ? "none" : pointerSurface == popupSurface ? "popup" : "window";
     fprintf(stderr, "vela-pattern: pointer-button %u %u %s\n", button, state, where);
+    if (dragWindow && pointerSurface == surface && state == WL_POINTER_BUTTON_STATE_PRESSED
+        && (button == BTN_LEFT || button == BTN_RIGHT)) {
+        if (button == BTN_LEFT) {
+            xdg_toplevel_move(toplevel, seat, serial);
+        } else {
+            xdg_toplevel_resize(toplevel, seat, serial, XDG_TOPLEVEL_RESIZE_EDGE_RIGHT);
+        }
+        syncRequest("drag");
+    }
     if (lockedPointer && button == 0x112 && state == WL_POINTER_BUTTON_STATE_RELEASED) { // BTN_MIDDLE
         zwp_locked_pointer_v1_destroy(lockedPointer);
         lockedPointer = NULL;
@@ -281,7 +318,11 @@ static void onGlobal(void* data, struct wl_registry* registry, uint32_t name, co
     } else if (!strcmp(interface, wl_shm_interface.name)) {
         shm = wl_registry_bind(registry, name, &wl_shm_interface, 1);
     } else if (!strcmp(interface, xdg_wm_base_interface.name)) {
-        wmBase = wl_registry_bind(registry, name, &xdg_wm_base_interface, 1);
+        // The tiled states needed to hide client shadows arrived in version 2.
+        uint32_t required = shadowMargins ? 2 : 1;
+        if (version >= required) {
+            wmBase = wl_registry_bind(registry, name, &xdg_wm_base_interface, required);
+        }
     } else if (!strcmp(interface, wp_viewporter_interface.name)) {
         viewporter = wl_registry_bind(registry, name, &wp_viewporter_interface, 1);
     } else if (!strcmp(interface, wp_fractional_scale_manager_v1_interface.name)) {
@@ -309,8 +350,10 @@ static int physical(int logical)
 
 static void draw(void)
 {
-    const int width = physical(logicalWidth);
-    const int height = physical(logicalHeight);
+    const int surfaceWidth = logicalWidth + 2 * margin;
+    const int surfaceHeight = logicalHeight + 2 * margin;
+    const int width = physical(surfaceWidth);
+    const int height = physical(surfaceHeight);
     const int stride = width * 4;
     const size_t size = (size_t)stride * height;
 
@@ -357,12 +400,12 @@ static void draw(void)
         ext_background_effect_surface_v1_set_blur_region(effect, region);
         wl_region_destroy(region);
     }
-    wp_viewport_set_destination(viewport, logicalWidth, logicalHeight);
+    wp_viewport_set_destination(viewport, surfaceWidth, surfaceHeight);
     wl_surface_attach(surface, buffer, 0, 0);
     wl_surface_damage_buffer(surface, 0, 0, width, height);
     wl_surface_commit(surface);
-    fprintf(stderr, "vela-pattern: %dx%d logical, scale %u/120, buffer %dx%d\n", logicalWidth, logicalHeight,
-        scale120, width, height);
+    fprintf(stderr, "vela-pattern: %dx%d logical, scale %u/120, buffer %dx%d\n", surfaceWidth, surfaceHeight, scale120,
+        width, height);
 }
 
 // The menu: a magenta rectangle at scale 1.
@@ -524,6 +567,10 @@ static void onSurfaceConfigure(void* data, struct xdg_surface* xdg, uint32_t ser
         logicalWidth = pendingWidth;
         logicalHeight = pendingHeight;
     }
+    if (shadowMargins) {
+        margin = pendingMargin;
+        xdg_surface_set_window_geometry(xdg, margin, margin, logicalWidth, logicalHeight);
+    }
     configured = 1;
     draw();
     if (popupWanted && !popupSurface) {
@@ -548,6 +595,17 @@ static void onToplevelConfigure(void* data, struct xdg_toplevel* t, int32_t widt
 {
     pendingWidth = width;
     pendingHeight = height;
+    if (shadowMargins) {
+        pendingMargin = 8;
+        uint32_t *state;
+        wl_array_for_each(state, states)
+        {
+            if (*state == XDG_TOPLEVEL_STATE_MAXIMIZED || *state == XDG_TOPLEVEL_STATE_FULLSCREEN
+                || (*state >= XDG_TOPLEVEL_STATE_TILED_LEFT && *state <= XDG_TOPLEVEL_STATE_TILED_BOTTOM)) {
+                pendingMargin = 0;
+            }
+        }
+    }
 }
 
 static void onToplevelClose(void* data, struct xdg_toplevel* t)
@@ -574,6 +632,8 @@ int main(int argc, char** argv)
             legacy = 1;
         } else if (!strcmp(argv[arg], "--decorated")) {
             decorated = 1;
+        } else if (!strcmp(argv[arg], "--shadow-margins")) {
+            shadowMargins = 1;
         } else if (!strcmp(argv[arg], "--glass")) {
             glass = 1;
         } else if (!strcmp(argv[arg], "--popup") && arg + 1 < argc
@@ -601,6 +661,8 @@ int main(int argc, char** argv)
             logPointer = 1;
         } else if (!strcmp(argv[arg], "--log-pointer")) {
             logPointer = 1;
+        } else if (!strcmp(argv[arg], "--drag-window")) {
+            logPointer = dragWindow = 1;
         } else if (!strcmp(argv[arg], "--log-keys")) {
             logKeys = 1;
         } else if (!strcmp(argv[arg], "--lock-pointer")) {

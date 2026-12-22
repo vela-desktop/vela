@@ -6,6 +6,7 @@
 
 #include "keyboardlayouts.h"
 #include "keyboardoptions.h"
+#include "language.h"
 
 #include "../../common/taskbarsettings.h"
 #include "../../common/privatefile.h"
@@ -132,6 +133,21 @@ bool isIconTheme(const QString& dir)
     const std::optional<QString> directories = vela::kde::read(
         dir + QStringLiteral("/index.theme"), QStringLiteral("Icon Theme"), QStringLiteral("Directories"));
     return directories && !directories->trimmed().isEmpty();
+}
+
+bool hasInstalledIconTheme(const QString& dir)
+{
+    if (!usableThemeName(dir)) {
+        return false;
+    }
+    const QStringList roots = themeRoots();
+    for (const QString& root : roots) {
+        const QString path = root + u'/' + dir;
+        if (QFileInfo(path).isDir() && isIconTheme(path)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 bool isCursorTheme(const QString& dir)
@@ -272,7 +288,7 @@ void sendToCompositor(const QByteArray& command)
     }
 }
 
-Preferences::Preferences(QObject* parent)
+Preferences::Preferences(QObject* parent, WatchMode watchMode)
     : QObject(parent)
 {
     reload();
@@ -297,7 +313,6 @@ Preferences::Preferences(QObject* parent)
     });
     connect(&m_themesWatcher, &QFileSystemWatcher::fileChanged, &m_themesDebounce, qOverload<>(&QTimer::start));
     connect(&m_themesWatcher, &QFileSystemWatcher::directoryChanged, &m_themesDebounce, qOverload<>(&QTimer::start));
-    watchThemes();
     // KDE's files: a font, theme or size chosen in KDE (or a Global Theme)
     // while Themes is open shows there.
     m_kdeDebounce.setSingleShot(true);
@@ -308,8 +323,33 @@ Preferences::Preferences(QObject* parent)
     });
     connect(&m_kdeWatcher, &QFileSystemWatcher::fileChanged, &m_kdeDebounce, qOverload<>(&QTimer::start));
     connect(&m_kdeWatcher, &QFileSystemWatcher::directoryChanged, &m_kdeDebounce, qOverload<>(&QTimer::start));
+    if (watchMode == WatchMode::Eager) {
+        m_distribution = vela::start::distribution();
+        attachExternalWatchers();
+    }
+}
+
+void Preferences::startWatching()
+{
+    if (m_watchingExternal) {
+        return;
+    }
+    attachExternalWatchers();
+    // A page may have resolved a theme before its files were watched.
+    ++m_themesRevision;
+    emit themesChanged();
+}
+
+void Preferences::attachExternalWatchers()
+{
+    m_watchingExternal = true;
+    watchThemes();
     watchKde();
-    m_desktopSnapshot = desktopSnapshot();
+    if (m_desktopSnapshot.isEmpty()) {
+        m_desktopSnapshot = desktopSnapshot();
+    } else {
+        checkDesktopThemes();
+    }
 }
 
 void Preferences::watchKde()
@@ -1145,11 +1185,16 @@ QString Preferences::iconThemeChoice() const
     const QString chosen =
         vela::kde::read(vela::kde::configPath(kdeglobals), QStringLiteral("Icons"), QStringLiteral("Theme"))
             .value_or(QString());
-    QStringList installed;
-    for (const InstalledTheme& theme : installedIconThemes()) {
-        installed.append(theme.dir);
+    if (!chosen.endsWith(QLatin1String("-dark"))) {
+        return chosen;
     }
-    return plainVariant(chosen, installed);
+    const QString plain = chosen.chopped(5);
+    if (m_iconThemeCache) {
+        const bool found = std::any_of(m_iconThemeCache->cbegin(), m_iconThemeCache->cend(),
+            [&](const InstalledTheme& theme) { return theme.dir == plain; });
+        return found ? plain : chosen;
+    }
+    return hasInstalledIconTheme(plain) ? plain : chosen;
 }
 
 QVariantList Preferences::iconThemeChoices() const
@@ -2046,6 +2091,27 @@ void Preferences::setLockOnIdle(bool on)
     }
 }
 
+QVariantList Preferences::languages() const
+{
+    QVariantList entries;
+    for (const QString& code : vela::language::available()) {
+        QString label = QLocale(code).nativeLanguageName();
+        if (label.isEmpty() || label == QLatin1String("C")) {
+            label = code;
+        } else if (code == QLatin1String("en")) {
+            label = QStringLiteral("English");
+        } else if (code == QLatin1String("pt")) {
+            label = QStringLiteral("Português (Brasil)");
+        } else if (code == QLatin1String("es_150") || code == QLatin1String("es-150")) {
+            label = QStringLiteral("Español (Europa)");
+        } else if (code.contains(u'_') || code.contains(u'-')) {
+            label += QStringLiteral(" (%1)").arg(code);
+        }
+        entries.append(QVariantMap { { QStringLiteral("code"), code }, { QStringLiteral("text"), label } });
+    }
+    return entries;
+}
+
 void Preferences::setLanguage(const QString& language)
 {
     if (language != m_language) {
@@ -2061,9 +2127,30 @@ bool Preferences::isSecretBackendInstalled(const QString& backend) const
     if (backend != QLatin1String("gnome") && backend != QLatin1String("kwallet")) {
         return false;
     }
-    const QString binary = backend == QLatin1String("gnome")
-        ? QStringLiteral("/usr/bin/gnome-keyring-daemon") : QStringLiteral("/usr/bin/ksecretd");
-    return QFileInfo(binary).isExecutable();
+    // As vela_credential_installed in session/credential-compat/ensure-backend:
+    // GNOME's Secret Service is GNOME Keyring or oo7 (Fedora 45's default).
+    const QStringList binaries = backend == QLatin1String("gnome")
+        ? QStringList { QStringLiteral("/usr/bin/gnome-keyring-daemon"), QStringLiteral("/usr/libexec/oo7-daemon"),
+              QStringLiteral("/usr/lib/oo7-daemon") }
+        : QStringList { QStringLiteral("/usr/bin/ksecretd") };
+    for (const QString& binary : binaries) {
+        if (QFileInfo(binary).isExecutable()) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool Preferences::secretBackendChoiceNeeded() const
+{
+    // With a single provider family the session picks it on its own.
+    return !m_secretBackendConfigured && isSecretBackendInstalled(QStringLiteral("kwallet"))
+        && isSecretBackendInstalled(QStringLiteral("gnome"));
+}
+
+bool Preferences::anySecretBackendInstalled() const
+{
+    return isSecretBackendInstalled(QStringLiteral("kwallet")) || isSecretBackendInstalled(QStringLiteral("gnome"));
 }
 
 bool Preferences::secretBackendInstalled() const
@@ -2746,3 +2833,5 @@ void Preferences::clearClipboard()
         socket.waitForBytesWritten(200);
     }
 }
+
+#include "moc_preferences.cpp"

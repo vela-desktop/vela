@@ -109,7 +109,7 @@ public:
 
     // The window menu: an action (restore, move, resize, minimize, maximize,
     // close) on the window with that identifier, or on "active".
-    Q_INVOKABLE void windowAction(const QString& window, const QString& action);
+    Q_INVOKABLE bool windowAction(const QString& window, const QString& action);
     // Signs out: asks the compositor to close (apps close with it). Doesn't
     // shut down or restart the computer.
     Q_INVOKABLE void logout();

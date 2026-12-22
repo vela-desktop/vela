@@ -58,13 +58,15 @@ void configure(QWindow* window, bool dialog, QScreen* screen)
     } else {
         layer->setScreen(screen);
     }
+    // A null requested output stays null even after the dialog enters an output.
+    EffectsForeign::instance->registerWindow(
+        window, layer->scope(), [name = screen ? screen->name() : QString()] { return name; });
 }
 
 class Windows : public QObject {
 public:
     explicit Windows(QQmlEngine& engine)
-        : m_engine(engine)
-        , m_dialogComponent(&engine, QUrl(QStringLiteral("qrc:/qt/qml/Vela/Polkit/Dialog.qml")))
+        : m_dialogComponent(&engine, QUrl(QStringLiteral("qrc:/qt/qml/Vela/Polkit/Dialog.qml")))
         , m_veilComponent(&engine, QUrl(QStringLiteral("qrc:/qt/qml/Vela/Polkit/Veil.qml")))
     {
         connect(qGuiApp, &QGuiApplication::screenAdded, this, &Windows::updateVeils);
@@ -127,7 +129,6 @@ private:
         }
     }
 
-    QQmlEngine& m_engine;
     QQmlComponent m_dialogComponent;
     QQmlComponent m_veilComponent;
     QPointer<QQuickWindow> m_dialog;

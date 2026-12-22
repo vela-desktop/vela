@@ -71,7 +71,7 @@ public:
     void snapshot()
     {
         if (!readyEmitted) return;
-        QJsonObject value { { "event", "scene-state" }, { "method", "native-desktop-scene-v2" }, { "id", qint64(id) },
+        QJsonObject value { { "event", "scene-state" }, { "method", "native-desktop-scene-v3" }, { "id", qint64(id) },
             { "uid", qint64(getuid()) }, { "pid", qint64(getpid()) }, { "protocol", "wayland" }, { "width", width() },
             { "height", height() }, { "active", isActive() }, { "maximized", windowState() == Qt::WindowMaximized },
             { "scale", devicePixelRatio() } };
@@ -147,6 +147,7 @@ int main(int argc, char **argv)
 {
     if (argc == 2 && QByteArray(argv[1]) == "--help") {
         std::puts("Usage: vela-bench-scene --scene | --launch | --receipt | --observe | --peer");
+        std::puts("Observation method: native-desktop-scene-v3");
         return 0;
     }
     if (getuid() == 0 || geteuid() == 0 || argc != 2) return 1;
@@ -177,6 +178,6 @@ int main(int argc, char **argv)
     }
     Scene window(operation == "--launch" ? launchedId : operation == "--peer" ? peerId : sceneId);
     window.show();
-    QTimer::singleShot(240000, &app, &QCoreApplication::quit);
+    QTimer::singleShot(180000, &app, &QCoreApplication::quit);
     return app.exec();
 }

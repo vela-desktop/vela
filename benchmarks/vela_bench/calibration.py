@@ -43,8 +43,10 @@ class Lines:
         self.max_record_bytes = max_record_bytes
 
     def next(self, deadline):
-        newline = self.pending.find(b"\n")
-        while newline < 0:
+        # A capture can span many reads. Search only the new bytes, and
+        # charge bytes following a newline to the next record.
+        offset = 0
+        while (newline := self.pending.find(b"\n", offset)) < 0:
             if len(self.pending) > self.max_record_bytes:
                 raise BenchError("Oversized instrument record")
             if time.monotonic() >= deadline:
@@ -57,12 +59,9 @@ class Lines:
                 raise BenchError("Instrument stream ended before its expected record")
             offset = len(self.pending)
             self.pending.extend(data)
-            newline = self.pending.find(b"\n", offset)
-            if newline < 0 and len(self.pending) > self.max_record_bytes:
-                raise BenchError("Oversized instrument record")
         if newline > self.max_record_bytes:
             raise BenchError("Oversized instrument record")
-        raw = bytes(self.pending[:newline])
+        raw = self.pending[:newline]
         del self.pending[:newline + 1]
         row = decode_json(raw)
         if not isinstance(row, dict):

@@ -193,7 +193,7 @@ bind results to the selected profile. Plasma uses its normal profile.
 
 ## Observe native desktop interactions (P3)
 
-P3 runs fixed launcher, window and workspace actions inside isolated Vela and
+P3 (`p3-desktop-observation-v7`) runs fixed launcher, window and workspace actions inside isolated Vela and
 Plasma Wayland sessions, using full-output PNGs, native configure/focus streams
 and kernel input receipts to bound coarse visible response and stability.
 Frame-level motion cadence and optical latency are outside this method.
@@ -208,14 +208,15 @@ scripts/vela-bench observe --dry-run --target vela --target plasma --fast
 sudo scripts/vela-bench observe --target vela --target plasma --fast
 ```
 
-Response and settling times are intervals between two captures: the last that
-did not show the change yet and the first that did. For a launcher or menu the
-change is in the output's tiles, from the key press; for a window drag or
-resize it is in the identified window's own position or size, from the button
-press, so a background change before it never counts. Paired `slow-apps` effects
-compare those intervals, so their difference is an interval as well
-(`loaded_minus_control_bounds`), never a single number; only the capture gap,
-which is measured directly, has a plain difference.
+The controller bounds visible response between the last capture before
+the change and the first capture that shows it. It checks launcher and menu
+tiles together with native focus events. For drag and resize it tracks the
+identified window's position or size from the button press. For restore it
+verifies the maximized window first and measures from the restore shortcut.
+The panel test reports missing observations when there are too few samples
+to determine a pause or repeat count. Each loaded sequence uses one scene
+across launcher open, close and drag. Paired effects subtract the control
+interval from the loaded interval (`loaded_minus_control_bounds`).
 
 P3 observes at scale 1 only. Its markers and resize grips are physical-pixel
 patterns, and the audit refuses a scene that reports another device pixel
@@ -228,8 +229,18 @@ runs three). `--resume RUN_ID` and `--vela-sync-test` work as in P2.
 | Phase | Evidence |
 | --- | --- |
 | `responsiveness` | Six launcher open/close cycles (`launcher-0` warm-up), launcher search and verified app launch receipt, show-desktop hide/restore, held Alt+Tab focus exchange and native window menu open/close. |
-| `motion` | Identified window drag and resize along fixed physical paths, snap-left/snap-right, maximize/restore, and two-workspace switching with owned fixture cleanup: the fixture workspace is removed by the stable id its creation reported (on Vela, `workspace close-id`), never one that took its name or place. |
+| `motion` | Identified window drag and resize along fixed physical paths, panel open and close, snap left and right, maximize and restore, and a round trip between two workspaces. |
 | `slow-apps` | Four fresh control/loaded pairs (explicit and implicit 150 ms delayed GPU producers with `--desktop-load`, pinned CPU contention and GPU compute contention), each exercising launcher open/close and window drag (24 sequences per desktop and repetition). |
+
+For Vela motion tests, the controller prepares both workspaces in the
+disposable profile before login. The adapter only queries them. It records
+whether the compositor exposes stable IDs or positional indices. On Plasma
+the adapter checks the D-Bus owner and the ID returned by KWin before removing
+an extra workspace it created. Cleanup verifies the initial topology.
+
+Use the same tool build for every repetition. Earlier development archives
+with different P3 workload identities cannot resume as v7. P0–P2 workflows
+remain available independently.
 
 After an interrupted or failed restoration, run
 `sudo scripts/vela-bench recover` from the local TTY before starting another

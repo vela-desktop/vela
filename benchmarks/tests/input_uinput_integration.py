@@ -10,15 +10,14 @@ capabilities libinput classifies it by, every desktop command's events, the
 absolute axes, the receipt clocks against the kernel's own event timestamps,
 and the release of held keys when the helper exits.
 
-The helper only runs as root and needs /dev/uinput: without them the test
-exits 77 (skipped), unless --require makes that a failure (CI). The event node
-is grabbed before the first command, so no session on this machine receives
-the shortcuts it presses."""
+Use only on a disposable runner or VM with /dev/uinput. Grab the event
+node before the first command and retain it until the helper exits.
+"""
 import fcntl
 import glob
-import json
 import os
 from pathlib import Path
+import re
 import select
 import struct
 import subprocess
@@ -26,24 +25,14 @@ import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from input_cli import SEQUENCES, TEARDOWN  # noqa: E402
+from vela_bench.calibration import Lines  # noqa: E402
 
 EVENT = struct.Struct('llHHi')  # struct input_event on 64-bit Linux
 EV_SYN, EV_KEY, EV_ABS = 0, 1, 3
 INPUT_PROP_DIRECT = 1
 KEY_MAX = 0x2ff
-HELD = {'alt-tab-begin': [(56, 1), (15, 1), (15, 0)],
-        'alt-tab-end': [(56, 0)],
-        'window-menu': [(56, 1), (57, 1), (57, 0), (56, 0)],
-        'window-menu-plasma': [(56, 1), (61, 1), (61, 0), (56, 0)],
-        'workspace-next': [(125, 1), (29, 1), (106, 1), (106, 0), (29, 0), (125, 0)],
-        'workspace-previous': [(125, 1), (29, 1), (105, 1), (105, 0), (29, 0), (125, 0)],
-        'workspace-first-plasma': [(29, 1), (59, 1), (59, 0), (29, 0)],
-        'workspace-second-plasma': [(29, 1), (60, 1), (60, 0), (29, 0)],
-        'maximize': [(125, 1), (103, 1), (103, 0), (125, 0)],
-        'restore': [(125, 1), (108, 1), (108, 0), (125, 0)],
-        'maximize-toggle': [(125, 1), (104, 1), (104, 0), (125, 0)],
-        'pulse': [(194, 1), (194, 0)]}
 
 
 def ioc(direction, number, size):
@@ -62,11 +51,6 @@ def bit(buffer, index):
     return bool(buffer[index // 8] >> (index % 8) & 1)
 
 
-def skip(reason, require):
-    print(('FAIL: ' if require else 'SKIP: ') + reason, file=sys.stderr)
-    sys.exit(1 if require else 77)
-
-
 def read_events(fd, count, deadline):
     """count events (SYN included), each as (monotonic ns, type, code, value)."""
     events = []
@@ -81,24 +65,6 @@ def read_events(fd, count, deadline):
     return events
 
 
-def read_record(stream, what, deadline):
-    """One JSON line of the helper before `deadline`, never a blocking wait:
-    a helper that stays alive without finishing its record fails the test
-    here, not at the CI job's timeout."""
-    line = b''
-    while not line.endswith(b'\n'):
-        ready, _, _ = select.select([stream], [], [], max(0, deadline - time.monotonic()))
-        if not ready:
-            raise AssertionError(f'the helper did not complete its {what} record: {line!r}')
-        chunk = os.read(stream.fileno(), 4096)
-        if not chunk:
-            raise AssertionError(f'the helper exited before its {what} record: {line!r}')
-        line += chunk
-    if line.count(b'\n') != 1:
-        raise AssertionError(f'unexpected output after the {what} record: {line!r}')
-    return json.loads(line)
-
-
 def quiet(fd, seconds=.05):
     ready, _, _ = select.select([fd], [], [], seconds)
     assert not ready, 'unexpected extra kernel events'
@@ -109,19 +75,19 @@ def frames(keys):
     return [event for code, value in keys for event in ((EV_KEY, code, value), (EV_SYN, 0, 0))]
 
 
-def main(binary, require):
-    if os.geteuid() != 0:
-        skip('the helper only runs as root', require)
-    if not os.path.exists('/dev/uinput'):
-        skip('no /dev/uinput (modprobe uinput)', require)
-    # Unbuffered stdout: read_record reads the pipe itself, record by record
-    # (one at a time, the helper writes the next only after the next command).
+def main(binary):
+    if os.geteuid() != 0 or not os.path.exists('/dev/uinput'):
+        sys.exit('This test requires root and /dev/uinput on a disposable runner')
     helper = subprocess.Popen([binary, '--desktop'], stdin=subprocess.PIPE, stdout=subprocess.PIPE, bufsize=0)
     fd = None
     try:
-        ready = read_record(helper.stdout, 'ready', time.monotonic() + 5)
+        lines = Lines(helper)
+        ready = lines.next(time.monotonic() + 5)
         assert ready['event'] == 'uinput-ready' and ready['method'] == 'linux-uinput-fixed-desktop-v1', ready
+        assert ready['clock'] == 'CLOCK_MONOTONIC' and not lines.pending, ready
         sysfs = ready['sysfs']
+        if not re.fullmatch(r'/sys/devices/virtual/input/input[0-9]+', sysfs):
+            raise AssertionError(f'not a virtual input device: {sysfs}')
         deadline = time.monotonic() + 5
         node = None
         while node is None or not os.path.exists(node):
@@ -138,7 +104,7 @@ def main(binary, require):
         assert name == 'Vela benchmark desktop input', name
         assert bit(query(fd, 0x09, 4), INPUT_PROP_DIRECT), 'absolute pointer without INPUT_PROP_DIRECT'
         keys = query(fd, 0x20 + EV_KEY, KEY_MAX // 8 + 1)
-        used = {code for sequence in (*SEQUENCES.values(), *HELD.values(), TEARDOWN) for code, _ in sequence}
+        used = {code for sequence in (*SEQUENCES.values(), TEARDOWN) for code, _ in sequence}
         missing = sorted(code for code in used if not bit(keys, code))
         assert not missing, f'key codes the device cannot send: {missing}'
         for axis in (0, 1):  # ABS_X, ABS_Y: struct input_absinfo
@@ -149,8 +115,9 @@ def main(binary, require):
 
         def send(line, expected):
             helper.stdin.write((line + '\n').encode())
-            receipt = read_record(helper.stdout, f'{line!r} receipt', time.monotonic() + 2)
-            assert receipt['event'] == 'injected', receipt
+            receipt = lines.next(time.monotonic() + 2)
+            assert receipt['event'] == 'injected' and not lines.pending, receipt
+            assert receipt['action_id'] == len(lines.records) - 1, receipt
             events = read_events(fd, len(expected), time.monotonic() + 2)
             assert [event[1:] for event in events] == expected, (line, events)
             # The receipt brackets the kernel's own timestamps (microseconds).
@@ -159,7 +126,7 @@ def main(binary, require):
                     (line, receipt, stamp)
             quiet(fd)
 
-        for command, sequence in (*SEQUENCES.items(), *HELD.items()):
+        for command, sequence in SEQUENCES.items():
             send(command, frames(sequence))
         send('point 1000 2000', [(EV_ABS, 0, 1000), (EV_ABS, 1, 2000), (EV_SYN, 0, 0)])
         send('point 65535 0', [(EV_ABS, 0, 65535), (EV_ABS, 1, 0), (EV_SYN, 0, 0)])
@@ -169,10 +136,11 @@ def main(binary, require):
         # the real helper. Do not race evdev_read against UI_DEV_DESTROY (Linux
         # returns ENODEV once disconnected even with buffered events); input_cli
         # verifies the exact EOF release writes deterministically.
-        send('alt-tab-begin', frames(HELD['alt-tab-begin']))
-        send('down', frames([(272, 1)]))
+        send('alt-tab-begin', frames(SEQUENCES['alt-tab-begin']))
+        send('down', frames(SEQUENCES['down']))
         helper.stdin.close()
-        assert helper.wait(timeout=5) == 0
+        code = helper.wait(timeout=5)
+        assert code == 0 and not helper.stdout.read(), code
         deadline = time.monotonic() + 2
         while os.path.exists(sysfs):
             assert time.monotonic() < deadline, 'uinput device left behind'
@@ -189,5 +157,6 @@ def main(binary, require):
 
 
 if __name__ == '__main__':
-    arguments = [argument for argument in sys.argv[1:] if argument != '--require']
-    main(arguments[0], '--require' in sys.argv[1:])
+    if not __debug__ or len(sys.argv) != 3 or sys.argv[2] != '--disposable':
+        sys.exit('Usage on a disposable VM only: input_uinput_integration.py HELPER --disposable')
+    main(sys.argv[1])

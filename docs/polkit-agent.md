@@ -78,6 +78,13 @@ boilerplate is kept to one file. Qt is not linked.
     from a TTY.
   - If logind can't name the session, `XDG_SESSION_ID` is used.
 - Object path: `/org/vela/PolkitAgent`.
+- At startup the agent maps `language=` to a UTF-8 locale for polkitd.
+  The desktop build generates this table from the [enabled catalogs](development.md#translations)
+  using Qt's locale data, so the resident agent stays free of Qt. For example,
+  `es_150` selects `es_ES.UTF-8`. Empty or unknown settings keep the session
+  locale. The standalone build without the shell keeps its original four
+  languages. The action message also depends on the system's installed locales
+  and translations.
 - **Another agent already registered for this session:** registration fails.
   The agent logs it and exits with a distinct code (2). The compositor does
   not restart it in that case, to avoid a restart loop.

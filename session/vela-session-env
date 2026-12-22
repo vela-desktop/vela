@@ -8,10 +8,15 @@
 #
 # The user's systemd manager is one for all their sessions: if another
 # graphical session is already active (Plasma on another console, while trying
-# Vela from a VT), nothing is touched, so as not to break it.
+# Vela from a VT), nothing is touched, so as not to break it. A session that
+# starts after Vela overwrites the shared variables; Vela's exit then leaves
+# them to it.
 
 VARS="WAYLAND_DISPLAY DISPLAY XDG_CURRENT_DESKTOP KDE_SESSION_VERSION VELA_SECRET_BACKEND QT_WAYLAND_RECONNECT XDG_SESSION_TYPE XDG_SESSION_DESKTOP QT_QPA_PLATFORMTHEME XDG_MENU_PREFIX XDG_CONFIG_DIRS XCURSOR_THEME XCURSOR_SIZE"
 STATE="${XDG_RUNTIME_DIR:-/tmp}/vela-session-${WAYLAND_DISPLAY:-none}"
+# Raw NAME=value arguments for systemctl unset-environment. The manager
+# compares each value atomically, including those it quotes for display.
+ENV_STATE="$STATE.env"
 # TEMPORARY: vela-session has chosen GNOME or KWallet before this hook.
 # Restoring the apps of the last Plasma session is ksmserver's job, not ours; its autostart
 # entry is turned off for the duration of the session.
@@ -23,20 +28,171 @@ command -v systemctl > /dev/null || exit 0
 # queries run outside it; their short side effects take the same lock again.
 vela_credential_lock || exit 1
 
+# Use only values passed to import-environment. Another desktop can change
+# the manager immediately after the import. A restart can omit DISPLAY
+# (Xwayland failed) while the manager still holds the previous value, and
+# a new login keeps what an earlier one failed to remove.
+vela_session_record_environment()
+{
+    record_tmp=$(mktemp "$STATE.env.XXXXXX") || return 0
+    if [ -r "$ENV_STATE" ]; then
+        while IFS= read -r line; do
+            case " $1 " in
+                *" ${line%%=*} "*) continue ;;
+            esac
+            printf '%s\n' "$line"
+        done < "$ENV_STATE" > "$record_tmp"
+    fi
+    for name in $1; do
+        eval "value=\${$name-}"
+        # Never turn a multiline value into additional removal requests.
+        case "$value" in
+            *'
+'*) continue ;;
+        esac
+        printf '%s=%s\n' "$name" "$value"
+    done >> "$record_tmp"
+    mv -f "$record_tmp" "$ENV_STATE"
+}
+
+# Unsets what this session imported, without touching another session's.
+# While the manager still names this session's display, every recorded
+# variable that keeps its value is ours. Once another session replaced the
+# display, values such as KDE_SESSION_VERSION=6 or XDG_SESSION_TYPE=wayland
+# may be that session's too: only markers that can belong to Vela alone go.
+# "shared" limits the cleanup to those markers while another desktop runs.
+# Usage: vela_session_unset_own_environment RECORD [shared]
+vela_session_unset_own_environment()
+{
+    record=$1
+    mode=${2:-}
+    if [ ! -r "$record" ]; then
+        # No record (a session started by an older Vela): leave the shared
+        # manager alone rather than risk another session's variables.
+        echo "vela-session-env: no record of the imported environment, leaving it" >&2
+        return 0
+    fi
+    # Without the manager's answer nothing can be attributed: retry later.
+    current=$(systemctl --user show-environment 2> /dev/null) || {
+        echo "vela-session-env: cannot read the shared environment, keeping its record" >&2
+        return 1
+    }
+    current_display=$(printf '%s\n' "$current" | grep -E '^WAYLAND_DISPLAY=')
+    recorded_display=$(grep -E '^WAYLAND_DISPLAY=' "$record")
+    ours=0
+    [ -n "$recorded_display" ] && [ "$current_display" = "$recorded_display" ] && ours=1
+    [ "$mode" != shared ] || ours=0
+    set --
+    while IFS= read -r line; do
+        case " $VARS MESA_LOADER_DRIVER_OVERRIDE " in
+            *" ${line%%=*} "*) ;;
+            *) continue ;;
+        esac
+        case "$line" in *=*) ;; *) continue ;; esac
+        if [ "$ours" -eq 0 ]; then
+            case "$line" in
+                VELA_SECRET_BACKEND=*|XDG_CURRENT_DESKTOP=Vela*|XDG_SESSION_DESKTOP=vela) ;;
+                *) continue ;;
+            esac
+        fi
+        set -- "$@" "$line"
+    done < "$record"
+    # Keep the record for the next login or logout if the manager refused.
+    if [ "$#" -gt 0 ] && ! systemctl --user unset-environment "$@"; then
+        echo "vela-session-env: could not remove the imported environment, keeping its record" >&2
+        return 1
+    fi
+    rm -f "$record"
+}
+
+# A new login also retries the records of logins on other displays whose
+# logout could not finish its cleanup. A display with a state file still
+# has a login (or one that crashed): its own next login replays it.
+vela_session_recover_other_displays()
+{
+    for record in "${XDG_RUNTIME_DIR:-/tmp}"/vela-session-*.env "${XDG_RUNTIME_DIR:-/tmp}"/vela-session-*.units; do
+        [ -e "$record" ] || continue
+        owner=${record%.*}
+        [ "$owner" != "$STATE" ] && [ ! -e "$owner" ] || continue
+        case "$record" in
+            *.env) vela_session_unset_own_environment "$record" "${1:-}" ;;
+            *.units) vela_credential_release_units "$record" ;;
+        esac
+    done
+}
+
+# What an earlier Vela login left running when it missed its stop.
+STALE_UNITS="vela-gnome-keyring-compat.service vela-kwallet-compat.service vela-session.target"
+
+# Submitted by the credential worker under the session lock, after its
+# token check (vela_credential_action): a later login cannot have started
+# these units in between.
+vela_session_stop_stale()
+{
+    # shellcheck disable=SC2086
+    systemctl --user --no-block stop $STALE_UNITS
+}
+
+# Waits, outside the lock, until the stale units are down, so the owner
+# check does not find the earlier login's provider about to exit. Gives up
+# when this login is replaced, or after 90 seconds like a unit's stop.
+vela_session_wait_stale_stopped()
+{
+    waited=0
+    while vela_credential_session_current && [ "$waited" -lt 450 ]; do
+        # shellcheck disable=SC2086
+        states=$(systemctl --user show -p ActiveState --value $STALE_UNITS 2> /dev/null) || return 1
+        case " $(printf '%s' "$states" | tr '\n' ' ') " in
+            *" active "*|*" activating "*|*" deactivating "*|*" reloading "*) ;;
+            *) return 0 ;;
+        esac
+        sleep 0.2
+        waited=$((waited + 1))
+    done
+    return 1
+}
+
+# The launcher survives compositor restarts. A new launcher on a reused
+# display must not inherit the previous worker, even after a missed stop.
+login_id=${VELA_LOGIN_ID:-${XDG_SESSION_ID:-standalone}}
+FIRST_START=1
+STALE_SESSION=0
+if [ -r "$STATE" ] && IFS=: read -r previous_login previous_token < "$STATE"; then
+    if [ "$previous_login" = "$login_id" ] && [ -n "$previous_token" ]; then
+        FIRST_START=0
+    elif [ -n "$previous_login" ] && [ -z "$previous_token" ] && [ -z "${VELA_LOGIN_ID:-}" ]; then
+        # A token without login ID, and a launcher that sets none: this
+        # session started before an upgrade. Restarts and logout keep it.
+        FIRST_START=0
+    fi
+fi
+
 case "$1" in
 start)
-    # The active session may be ours, if the compositor was restarted after a
-    # crash (same display): then only the variables are updated (DISPLAY can
-    # change).
-    if [ ! -e "$STATE" ] && systemctl --user -q is-active graphical-session.target; then
-        echo "vela-session-env: another graphical session is already running, leaving it alone" >&2
-        vela_credential_unlock
-        exit 0
+    if [ "$FIRST_START" -eq 1 ]; then
+        rm -f "$STATE"
+        vela_credential_release_units "$STATE.units"
+        if systemctl --user -q is-active graphical-session.target; then
+            if systemctl --user -q is-active vela-session.target && ! vela_credential_other_graphical; then
+                # The target of an earlier Vela login that missed its stop,
+                # and logind lists no other desktop: the credential worker
+                # replaces it before it checks the password manager.
+                echo "vela-session-env: an earlier Vela login left its session running, replacing it" >&2
+                STALE_SESSION=1
+            else
+                # A previous login whose stop never ran: only its own markers.
+                [ ! -r "$ENV_STATE" ] || vela_session_unset_own_environment "$ENV_STATE" shared
+                vela_session_recover_other_displays shared
+                echo "vela-session-env: another graphical session is already running, leaving it alone" >&2
+                vela_credential_unlock
+                exit 0
+            fi
+        fi
+        # A previous login whose stop never ran: what it imported and still
+        # holds would outlive it where this login imports nothing.
+        [ ! -r "$ENV_STATE" ] || vela_session_unset_own_environment "$ENV_STATE"
+        vela_session_recover_other_displays
     fi
-    # A restarted compositor reimports environment but must not restart a
-    # credential provider (and certainly not switch it while apps are running).
-    FIRST_START=0
-    [ ! -e "$STATE" ] && FIRST_START=1
     # Only the variables that have a value.
     SET=""
     for var in $VARS; do
@@ -48,7 +204,9 @@ start)
     SYSTEMD_SET="$SET"
     [ -n "${MESA_LOADER_DRIVER_OVERRIDE:-}" ] && SYSTEMD_SET="$SET MESA_LOADER_DRIVER_OVERRIDE"
     # shellcheck disable=SC2086
-    systemctl --user import-environment $SYSTEMD_SET
+    if systemctl --user import-environment $SYSTEMD_SET; then
+        vela_session_record_environment "$SYSTEMD_SET"
+    fi
     # Importing only nonempty variables would preserve a stale KDE marker
     # in the shared user manager when a GNOME backend is selected.
     if [ "${VELA_SECRET_BACKEND:-kwallet}" = gnome ]; then
@@ -78,6 +236,7 @@ start)
             exit 1
         fi
         [ -z "${XDG_RUNTIME_DIR:-}" ] || rm -f "$XDG_RUNTIME_DIR/vela-credential-compat.status"
+        session_token="$login_id:$session_token"
         printf '%s\n' "$session_token" > "$STATE"
     fi
     systemctl --user -q mask --runtime "$RESTORE" 2> /dev/null
@@ -93,15 +252,28 @@ start)
             # shellcheck disable=SC2034
             VELA_CREDENTIAL_SESSION_TOKEN=$session_token
             vela_credential_session_current || exit 0
+            if [ "$STALE_SESSION" -eq 1 ]; then
+                # Off the hook's path: submit under the lock, wait outside.
+                vela_credential_action vela_session_stop_stale || :
+                vela_session_wait_stale_stopped ||
+                    echo "vela-session-env: the earlier login's session did not stop in time" >&2
+            fi
             credential_issue=0
             case "${VELA_SECRET_BACKEND:-kwallet}" in
                 gnome)
-                    vela_credential_ensure gnome /usr/bin/gnome-keyring-daemon \
-                        vela-gnome-keyring-compat.service || credential_issue=1 ;;
-                kwallet)
-                    vela_credential_ensure kwallet /usr/bin/ksecretd \
-                        vela-kwallet-compat.service || credential_issue=1 ;;
+                    # shellcheck disable=SC2046
+                    set -- gnome $(vela_credential_gnome_provider) ;;
+                *) set -- kwallet /usr/bin/ksecretd vela-kwallet-compat.service ;;
             esac
+            # Only the user's saved choice stops the other provider. A
+            # provisional backend (both installed, no choice yet) leaves
+            # both running; Settings asks the user to choose.
+            if [ "${VELA_SECRET_CONFIGURED:-0}" = 1 ] && vela_credential_installed "$1"; then
+                vela_credential_claim "$1"
+                # Until this session ends or another desktop logs in.
+                vela_credential_watch_logins "$(dirname "$0")/vela-login-watch" &
+            fi
+            vela_credential_ensure "$@" || credential_issue=1
             # Keep autostart activation behind provider verification, while
             # allowing the compositor itself to dispatch the provider's GUI.
             vela_credential_action vela_credential_activate_session
@@ -117,10 +289,12 @@ start)
         systemctl --user --no-block start vela-session.target
     fi
     if [ "$FIRST_START" -eq 1 ] && [ "${VELA_SECRET_CONFIGURED:-0}" = 0 ]; then
-        # An implicit KWallet fallback is NOT an explicit user decision.
-        # Show an actual choice dialog on every new login until the preference
-        # is saved; never write a preference automatically. Only this first
-        # session start launches the dialog, not supervised compositor restarts.
+        # Both provider families are installed and none was chosen: the
+        # provisional backend is NOT an explicit user decision. Show the
+        # choice dialog on every new login until the preference is saved;
+        # never write a preference automatically. With a single family
+        # (VELA_SECRET_CONFIGURED=auto) there is nothing to ask. Only this
+        # first session start launches the dialog, not compositor restarts.
         (
             exec 9>&-
             # Capture the identity of the login that scheduled this child.
@@ -147,7 +321,9 @@ start)
     fi
     ;;
 stop)
-    if [ ! -e "$STATE" ]; then
+    # A session from before an upgrade still owns Vela's units. Without a
+    # record, its environment stays untouched (see above).
+    if [ "$FIRST_START" -eq 1 ]; then
         vela_credential_unlock
         exit 0
     fi
@@ -155,12 +331,12 @@ stop)
     [ -z "${XDG_RUNTIME_DIR:-}" ] || rm -f "$XDG_RUNTIME_DIR/vela-credential-compat.status"
     # Only the services started by Vela. Other user/PAM-owned daemons remain.
     systemctl --user --no-block stop vela-gnome-keyring-compat.service vela-kwallet-compat.service 2> /dev/null
+    vela_credential_release_units "$STATE.units"
     if systemctl --user cat vela-session.target > /dev/null 2>&1; then
         systemctl --user --no-block stop vela-session.target
     fi
     systemctl --user -q unmask --runtime "$RESTORE" 2> /dev/null
-    # shellcheck disable=SC2086
-    systemctl --user unset-environment $VARS MESA_LOADER_DRIVER_OVERRIDE
+    vela_session_unset_own_environment "$ENV_STATE"
     ;;
 *)
     echo "Usage: vela-session-env start|stop" >&2

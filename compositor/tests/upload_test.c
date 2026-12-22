@@ -14,16 +14,23 @@
 #define VELA_UPLOAD_PIECE_BYTES (64u * 1024u)
 #define VELA_UPLOAD_MAX_CHUNKS 8
 #include <assert.h>
+#include <dirent.h>
 #include <drm_fourcc.h>
 #include <stdio.h>
-#include <dirent.h>
 #include <sys/eventfd.h>
 #include <sys/mman.h>
 #include <wayland-server-core.h>
-// The renderer's timer source, which a test can make fail.
+// Inject failures only in the renderer's retirement event sources.
+static struct wl_event_source *add_watch(
+    struct wl_event_loop *loop, int fd, uint32_t mask, wl_event_loop_fd_func_t func, void *data);
+static int update_timer(struct wl_event_source *timer, int ms);
+#define wl_event_loop_add_fd add_watch
+#define wl_event_source_timer_update update_timer
 static struct wl_event_source *add_timer(struct wl_event_loop *loop, wl_event_loop_timer_func_t func, void *data);
 #define wl_event_loop_add_timer add_timer
 #include "../src/render/renderer.c"
+#undef wl_event_loop_add_fd
+#undef wl_event_source_timer_update
 #include "../src/render/texture.c"
 #include "../src/render/pass.c"
 #undef wl_event_loop_add_timer
@@ -92,12 +99,14 @@ struct fake_fence {
 
 static uint64_t completed_point;
 static bool gpu_lag; // the GPU runs only when complete_gpu() says so
-static bool fence_lag; // empty-batch fences stay unsignaled until release_fences()
+static bool fence_lag; // empty-batch fences stay unsignaled until signal_pending_fences()
 static int queue_submissions; // vkQueueSubmit2 batches, empty ones included
 static int live_fences;
 static VkResult next_submit_result = VK_SUCCESS;
 static VkResult next_export_result = VK_SUCCESS;
 static VkResult next_wait_idle_result = VK_SUCCESS;
+static bool fail_watch, fail_update;
+static bool fail_view;
 static bool fail_timers; // wl_event_loop_add_timer returns NULL
 static uint64_t queued_end; // the latest point any batch queued so far ends at
 // Semaphores destroyed, in order: a handle must appear at most once.
@@ -289,6 +298,7 @@ VKAPI_ATTR void VKAPI_CALL vkDestroyImage(VkDevice device, VkImage image, const 
 VKAPI_ATTR VkResult VKAPI_CALL vkCreateImageView(VkDevice device, const VkImageViewCreateInfo *info,
     const VkAllocationCallbacks *allocator, VkImageView *view)
 {
+    if (fail_view) return VK_ERROR_OUT_OF_DEVICE_MEMORY;
     struct fake_view *fake = make(sizeof(*fake));
     fake->image = (struct fake_image *)info->image;
     *view = (VkImageView)fake;
@@ -542,6 +552,17 @@ static bool semaphore_destroyed(VkSemaphore semaphore)
     return false;
 }
 
+static struct wl_event_source *add_watch(
+    struct wl_event_loop *loop, int fd, uint32_t mask, wl_event_loop_fd_func_t func, void *data)
+{
+    return fail_watch ? NULL : wl_event_loop_add_fd(loop, fd, mask, func, data);
+}
+
+static int update_timer(struct wl_event_source *timer, int ms)
+{
+    return fail_update ? -1 : wl_event_source_timer_update(timer, ms);
+}
+
 static struct wl_event_source *add_timer(struct wl_event_loop *loop, wl_event_loop_timer_func_t func, void *data)
 {
     return fail_timers ? NULL : wl_event_loop_add_timer(loop, func, data);
@@ -611,8 +632,26 @@ bool wlr_drm_syncobj_timeline_import_sync_file(struct wlr_drm_syncobj_timeline *
     return true;
 }
 
-// Drawings export their end as a sync_file (so the CPU doesn't wait for the
-// GPU, which in_flight_staging_counts keeps behind): an fd to close.
+// Each exported sync_file signals when the GPU reaches its batch.
+static VkResult export_completion(uint64_t point, int *fd)
+{
+    *fd = eventfd(point <= completed_point, EFD_CLOEXEC | EFD_NONBLOCK);
+    if (*fd < 0) return VK_ERROR_OUT_OF_HOST_MEMORY;
+    if (point > completed_point) {
+        assert(pending_fd_count < (int)(sizeof(pending_fds) / sizeof(pending_fds[0])));
+        pending_fds[pending_fd_count++] = (struct pending_fd) { fcntl(*fd, F_DUPFD_CLOEXEC, 0), point };
+        assert(pending_fds[pending_fd_count - 1].fd >= 0);
+    }
+    return VK_SUCCESS;
+}
+
+static VkResult VKAPI_PTR export_fence_fd(VkDevice device, const VkFenceGetFdInfoKHR *info, int *fd)
+{
+    const struct fake_fence *fence = (const struct fake_fence *)info->fence;
+    assert(!fence->destroyed && info->handleType == VK_EXTERNAL_FENCE_HANDLE_TYPE_SYNC_FD_BIT);
+    return export_completion(fence->point, fd);
+}
+
 static VkResult VKAPI_PTR export_fd(VkDevice device, const VkSemaphoreGetFdInfoKHR *info, int *fd)
 {
     if (next_export_result != VK_SUCCESS) {
@@ -628,14 +667,8 @@ static VkResult VKAPI_PTR export_fd(VkDevice device, const VkSemaphoreGetFdInfoK
             break;
         }
     }
-    *fd = eventfd(point <= completed_point, EFD_CLOEXEC | EFD_NONBLOCK);
-    if (*fd < 0) return VK_ERROR_OUT_OF_HOST_MEMORY;
-    if (point > completed_point) {
-        assert(pending_fd_count < (int)(sizeof(pending_fds) / sizeof(pending_fds[0])));
-        pending_fds[pending_fd_count++] = (struct pending_fd) { fcntl(*fd, F_DUPFD_CLOEXEC, 0), point };
-        assert(pending_fds[pending_fd_count - 1].fd >= 0);
-    }
-    return VK_SUCCESS;
+    assert(point);
+    return export_completion(point, fd);
 }
 
 // ---------------------------------------------------- client buffers --
@@ -772,6 +805,7 @@ struct surface {
 
 struct fixture {
     struct vela_vulkan vk;
+    struct vela_dmabuf_extent limit;
     struct vela_renderer *renderer;
     struct wlr_buffer *output;
     struct surface surfaces[MAX_SURFACES];
@@ -810,7 +844,7 @@ static void fixture_init(struct fixture *f)
     next_submit_result = VK_SUCCESS;
     next_export_result = VK_SUCCESS;
     next_wait_idle_result = VK_SUCCESS;
-    fail_timers = false;
+    fail_timers = fail_watch = fail_update = false;
     queued_end = 0;
     destroyed_semaphore_count = 0;
     pending_fence_count = 0;
@@ -1013,18 +1047,18 @@ static void extent_cap_dmabuf(void)
     fixture_finish(&f);
 }
 
-// The fixture's dmabuf import path: a 640x480 ARGB8888 LINEAR limit.
-static void enable_dmabuf_imports(struct fixture *f, struct vela_dmabuf_extent *limit)
+static void fixture_init_dmabuf(struct fixture *f)
 {
+    fixture_init(f);
     f->vk.loss_display = wl_display_create();
     assert(f->vk.loss_display);
     wlr_drm_format_set_add(&f->vk.texture_formats, DRM_FORMAT_ARGB8888, DRM_FORMAT_MOD_LINEAR);
-    *limit = (struct vela_dmabuf_extent) { DRM_FORMAT_ARGB8888, DRM_FORMAT_MOD_LINEAR, { 640, 480 } };
-    f->vk.texture_extents = limit;
+    f->limit = (struct vela_dmabuf_extent) { DRM_FORMAT_ARGB8888, DRM_FORMAT_MOD_LINEAR, { 640, 480 } };
+    f->vk.texture_extents = &f->limit;
     f->vk.texture_extent_count = 1;
 }
 
-static void disable_dmabuf_imports(struct fixture *f)
+static void fixture_finish_dmabuf(struct fixture *f)
 {
     wlr_drm_format_set_finish(&f->vk.texture_formats);
     struct wl_display *display = f->vk.loss_display;
@@ -1034,7 +1068,7 @@ static void disable_dmabuf_imports(struct fixture *f)
 
 static struct fake_image *imported_image(struct wlr_texture *texture)
 {
-    return (struct fake_image *)((struct vela_texture *)texture)->image;
+    return (struct fake_image *)vela_texture_from_wlr_texture(texture)->image;
 }
 
 // Open descriptors of this process: retirement must not leak sync_files.
@@ -1050,7 +1084,10 @@ static int open_fds(void)
 
 enum release_wait {
     WAIT_EMPTY_BATCH, // no submission exported its end: one batch waits for the timeline
-    WAIT_SUBMISSION_END, // the last submission exported its end: no batch more
+    WAIT_SUBMISSION_END, // the last submission exported its end
+    WAIT_VENUS_FENCE, // a covering Venus fence is already available
+    WAIT_VENUS_STALE, // a later readback is not covered by that fence
+    WAIT_VENUS_NO_FENCE, // no external fence support
     WAIT_NO_SYNC_FILE, // a device without sync_files: a timer looks again
 };
 
@@ -1073,22 +1110,21 @@ static void check_import_gone_on_release(struct wl_listener *listener, void *dat
 
 // A released dmabuf can immediately receive another implicit write fence.
 // Its import must already be gone when the client gets that permission,
-// including when no subsequent output frame is scheduled; and the event loop
-// must not wake before the GPU is done with it.
+// including when no subsequent output frame is scheduled.
 static void dmabuf_release_follows_import_retirement(enum release_wait how, bool shutdown, bool lost)
 {
     const int fds = open_fds();
     struct fixture f;
-    fixture_init(&f);
-    struct vela_dmabuf_extent limit;
-    enable_dmabuf_imports(&f, &limit);
+    fixture_init_dmabuf(&f);
     f.vk.sync_file = how != WAIT_NO_SYNC_FILE;
+    f.vk.venus = how == WAIT_VENUS_FENCE || how == WAIT_VENUS_STALE || how == WAIT_VENUS_NO_FENCE;
+    if (f.vk.venus && how != WAIT_VENUS_NO_FENCE) f.vk.get_fence_fd = export_fence_fd;
     struct wl_event_loop *loop = wl_display_get_event_loop(f.vk.loss_display);
     struct wlr_buffer *buffer = new_target(64, 64);
     struct wlr_texture *texture = texture_from_buffer(&f.renderer->base, buffer);
     assert(texture && buffer->n_locks == 2);
     struct fake_image *image = imported_image(texture);
-    if (how == WAIT_SUBMISSION_END) {
+    if (how == WAIT_SUBMISSION_END || f.vk.get_fence_fd) {
         // A drawing still running, which exported its end.
         gpu_lag = true;
         int release_fd = -1;
@@ -1096,8 +1132,16 @@ static void dmabuf_release_follows_import_retirement(enum release_wait how, bool
         assert(cmd);
         const uint64_t point = vela_renderer_submit(f.renderer, cmd, NULL, 0, &release_fd);
         assert(point && point == f.renderer->last_point);
-        assert(release_fd >= 0 && f.renderer->completion_point == point);
+        assert(release_fd >= 0);
+        if (f.vk.venus)
+            assert(f.renderer->release_fences[0].pending_fd && !f.renderer->completion_point);
+        else
+            assert(f.renderer->completion_point == point);
         close(release_fd);
+        if (how == WAIT_VENUS_STALE) {
+            cmd = vela_renderer_begin_commands(f.renderer);
+            assert(cmd && vela_renderer_submit_readback(f.renderer, cmd) == point + 1);
+        }
     } else {
         // Read by work still on the GPU that exported no end (an upload, a
         // readback; without sync_files drawings make the CPU wait instead).
@@ -1108,13 +1152,19 @@ static void dmabuf_release_follows_import_retirement(enum release_wait how, bool
     assert(buffer->n_locks == 2 && !image->destroyed);
     switch (how) {
     case WAIT_EMPTY_BATCH: assert(f.renderer->retire_watch && queue_submissions == batches + 1); break;
+    case WAIT_VENUS_FENCE:
     case WAIT_SUBMISSION_END: assert(f.renderer->retire_watch && queue_submissions == batches); break;
-    case WAIT_NO_SYNC_FILE: assert(!f.renderer->retire_watch && f.renderer->retire_timer_armed); break;
+    case WAIT_VENUS_STALE:
+    case WAIT_VENUS_NO_FENCE:
+    case WAIT_NO_SYNC_FILE:
+        assert(!f.renderer->retire_watch && f.renderer->retire_timer_armed && queue_submissions == batches);
+        break;
     }
-    // Nothing happens before the GPU is done: no wake-up for a watch.
+    // Completing a stale Venus fence cannot release the readback's buffer.
+    if (how == WAIT_VENUS_STALE) complete_gpu(f.renderer->last_point - 1);
     assert(wl_event_loop_dispatch(loop, 5) == 0);
     assert(buffer->n_locks == 2 && !image->destroyed);
-    if (how != WAIT_NO_SYNC_FILE) {
+    if (how == WAIT_EMPTY_BATCH || how == WAIT_SUBMISSION_END || how == WAIT_VENUS_FENCE) {
         assert(f.renderer->retire_watch && !f.renderer->retire_timer_armed);
     }
     // From here the retirement holds the only lock: the release it sends must
@@ -1137,7 +1187,7 @@ static void dmabuf_release_follows_import_retirement(enum release_wait how, bool
     assert(image->destroyed && buffer->n_locks == 0 && check.fired && check.image_gone);
     gpu_lag = false;
     wlr_buffer_drop(buffer);
-    disable_dmabuf_imports(&f);
+    fixture_finish_dmabuf(&f);
     assert(open_fds() == fds);
 }
 
@@ -1146,9 +1196,7 @@ static void dmabuf_release_follows_import_retirement(enum release_wait how, bool
 static void dmabuf_release_survives_sync_file_ahead_of_counter(void)
 {
     struct fixture f;
-    fixture_init(&f);
-    struct vela_dmabuf_extent limit;
-    enable_dmabuf_imports(&f, &limit);
+    fixture_init_dmabuf(&f);
     struct wl_event_loop *loop = wl_display_get_event_loop(f.vk.loss_display);
     struct wlr_buffer *buffer = new_target(64, 64);
     struct wlr_texture *texture = texture_from_buffer(&f.renderer->base, buffer);
@@ -1166,7 +1214,7 @@ static void dmabuf_release_survives_sync_file_ahead_of_counter(void)
     assert(image->destroyed && buffer->n_locks == 1 && !f.renderer->retire_timer_armed);
     wlr_buffer_unlock(buffer);
     wlr_buffer_drop(buffer);
-    disable_dmabuf_imports(&f);
+    fixture_finish_dmabuf(&f);
 }
 
 // Optional retirement submit OOM falls back to the timer without aborting
@@ -1176,9 +1224,7 @@ static void dmabuf_retirement_submit_oom_and_device_loss(void)
 {
     for (int i = 0; i < 2; ++i) {
         struct fixture f;
-        fixture_init(&f);
-        struct vela_dmabuf_extent limit;
-        enable_dmabuf_imports(&f, &limit);
+        fixture_init_dmabuf(&f);
         struct wl_event_loop *loop = wl_display_get_event_loop(f.vk.loss_display);
         struct wlr_buffer *buffer = new_target(64, 64);
         struct wlr_texture *texture = texture_from_buffer(&f.renderer->base, buffer);
@@ -1200,13 +1246,11 @@ static void dmabuf_retirement_submit_oom_and_device_loss(void)
         assert(image->destroyed && buffer->n_locks == 1 && !f.renderer->retire_timer_armed);
         wlr_buffer_unlock(buffer);
         wlr_buffer_drop(buffer);
-        disable_dmabuf_imports(&f);
+        fixture_finish_dmabuf(&f);
     }
 
     struct fixture f;
-    fixture_init(&f);
-    struct vela_dmabuf_extent limit;
-    enable_dmabuf_imports(&f, &limit);
+    fixture_init_dmabuf(&f);
     struct wlr_buffer *buffer = new_target(64, 64);
     struct wlr_texture *texture = texture_from_buffer(&f.renderer->base, buffer);
     f.renderer->last_point = completed_point + 1;
@@ -1216,7 +1260,7 @@ static void dmabuf_retirement_submit_oom_and_device_loss(void)
     assert(!f.renderer->retire_watch && !f.renderer->retire_timer_armed);
     wlr_buffer_unlock(buffer);
     wlr_buffer_drop(buffer);
-    disable_dmabuf_imports(&f);
+    fixture_finish_dmabuf(&f);
 }
 
 // When vkGetSemaphoreFdKHR fails after the empty retirement batch succeeds,
@@ -1225,9 +1269,7 @@ static void dmabuf_retirement_submit_oom_and_device_loss(void)
 static void dmabuf_retirement_failed_export_tracks_batch_fence(void)
 {
     struct fixture f;
-    fixture_init(&f);
-    struct vela_dmabuf_extent limit;
-    enable_dmabuf_imports(&f, &limit);
+    fixture_init_dmabuf(&f);
     struct wl_event_loop *loop = wl_display_get_event_loop(f.vk.loss_display);
     struct wlr_buffer *buffer = new_target(64, 64);
     struct wlr_texture *texture = texture_from_buffer(&f.renderer->base, buffer);
@@ -1238,7 +1280,7 @@ static void dmabuf_retirement_failed_export_tracks_batch_fence(void)
     wlr_texture_destroy(texture);
     assert(!vela_vulkan_unusable(&f.vk));
     assert(!f.renderer->retire_watch && f.renderer->retire_timer_armed);
-    assert(f.renderer->used_semaphore_count == 1 && f.renderer->used_semaphores[0].destroy);
+    assert(f.renderer->used_semaphore_count == 1 && f.renderer->used_semaphores[0].action == DISCARD_RELEASE);
     assert(f.renderer->free_release_count == 0 && live_fences == 1);
     const VkSemaphore end = f.renderer->used_semaphores[0].semaphore;
     const int batches = queue_submissions;
@@ -1262,7 +1304,7 @@ static void dmabuf_retirement_failed_export_tracks_batch_fence(void)
     assert(semaphore_destroyed(end) && destroyed_semaphore_count == 1 && !f.renderer->retire_timer_armed);
     wlr_buffer_unlock(buffer);
     wlr_buffer_drop(buffer);
-    disable_dmabuf_imports(&f);
+    fixture_finish_dmabuf(&f);
 }
 
 // A drawing whose release semaphore fails to export: the CPU waits for its
@@ -1271,7 +1313,7 @@ static void dmabuf_retirement_failed_export_tracks_batch_fence(void)
 static void failed_draw_export_waits_for_the_whole_batch(void)
 {
     struct fixture f;
-    fixture_init(&f);
+    fixture_init_dmabuf(&f);
     fence_lag = true;
     next_export_result = VK_ERROR_OUT_OF_HOST_MEMORY;
     int release_fd = -1;
@@ -1282,15 +1324,17 @@ static void failed_draw_export_waits_for_the_whole_batch(void)
     assert(completed_point >= point); // the CPU waited for the point
     assert(f.renderer->used_semaphore_count == 1 && live_fences == 1);
     const struct used_semaphore used = f.renderer->used_semaphores[0];
-    assert(used.destroy && used.fence && ((struct fake_fence *)used.fence)->point == point);
-    vela_renderer_collect(f.renderer);
+    assert(used.action == DISCARD_RELEASE && used.fence && ((struct fake_fence *)used.fence)->point == point);
+    assert(f.renderer->retire_timer_armed);
+    assert(wl_event_loop_dispatch(wl_display_get_event_loop(f.vk.loss_display), 20) == 0);
     assert(f.renderer->used_semaphore_count == 1 && !semaphore_destroyed(used.semaphore));
     fence_lag = false;
     signal_pending_fences(completed_point);
-    vela_renderer_collect(f.renderer);
+    assert(f.renderer->retire_timer_armed);
+    assert(wl_event_loop_dispatch(wl_display_get_event_loop(f.vk.loss_display), 20) == 0);
     assert(f.renderer->used_semaphore_count == 0 && live_fences == 0 && f.renderer->free_release_count == 0);
     assert(semaphore_destroyed(used.semaphore) && destroyed_semaphore_count == 1);
-    fixture_finish(&f);
+    fixture_finish_dmabuf(&f);
 }
 
 // Without a timer source, retirement still watches a sync_file; without
@@ -1299,9 +1343,7 @@ static void retirement_survives_timer_failure(void)
 {
     for (int sync_file = 1; sync_file >= 0; --sync_file) {
         struct fixture f;
-        fixture_init(&f);
-        struct vela_dmabuf_extent limit;
-        enable_dmabuf_imports(&f, &limit);
+        fixture_init_dmabuf(&f);
         f.vk.sync_file = sync_file;
         fail_timers = true;
         struct wl_event_loop *loop = wl_display_get_event_loop(f.vk.loss_display);
@@ -1320,7 +1362,39 @@ static void retirement_survives_timer_failure(void)
         assert(!vela_vulkan_unusable(&f.vk));
         wlr_buffer_unlock(buffer);
         wlr_buffer_drop(buffer);
-        disable_dmabuf_imports(&f);
+        fixture_finish_dmabuf(&f);
+    }
+}
+
+// If epoll registration fails the exported fd is closed. Even if arming
+// the fallback timer also fails, the idle client gets its buffer back.
+static void retirement_survives_watch_failure(void)
+{
+    const int fds = open_fds();
+    for (int update = 0; update <= 1; ++update) {
+        struct fixture f;
+        fixture_init_dmabuf(&f);
+        fail_watch = true;
+        fail_update = update;
+        struct wlr_buffer *buffer = new_target(64, 64);
+        struct wlr_texture *texture = texture_from_buffer(&f.renderer->base, buffer);
+        struct fake_image *image = imported_image(texture);
+        f.renderer->last_point = completed_point + 1;
+        const int submissions = queue_submissions;
+        wlr_texture_destroy(texture);
+        assert(!f.renderer->retire_watch && f.renderer->retire_timer);
+        assert(queue_submissions == submissions + 1);
+        if (!fail_update) {
+            assert(f.renderer->retire_timer_armed && !image->destroyed);
+            complete_gpu(f.renderer->last_point);
+            assert(wl_event_loop_dispatch(wl_display_get_event_loop(f.vk.loss_display), 20) == 0);
+        }
+        assert(!f.renderer->retire_timer_armed && image->destroyed && buffer->n_locks == 1);
+        assert(!vela_vulkan_unusable(&f.vk));
+        wlr_buffer_unlock(buffer);
+        wlr_buffer_drop(buffer);
+        fixture_finish_dmabuf(&f);
+        assert(open_fds() == fds);
     }
 }
 
@@ -1330,9 +1404,7 @@ static void retirement_survives_timer_failure(void)
 static void shutdown_without_idle_wait_destroys_nothing(void)
 {
     struct fixture f;
-    fixture_init(&f);
-    struct vela_dmabuf_extent limit;
-    enable_dmabuf_imports(&f, &limit);
+    fixture_init_dmabuf(&f);
     struct wlr_buffer *buffer = new_target(64, 64);
     struct wlr_texture *texture = texture_from_buffer(&f.renderer->base, buffer);
     struct fake_image *image = imported_image(texture);
@@ -1354,7 +1426,53 @@ static void shutdown_without_idle_wait_destroys_nothing(void)
     pending_fence_count = 0;
     wlr_buffer_unlock(buffer);
     wlr_buffer_drop(buffer);
-    disable_dmabuf_imports(&f);
+    fixture_finish_dmabuf(&f);
+}
+
+// Two wlroots users can outlive the renderer. Each owns one lock even after
+// the import has been detached, on both ordinary and failed teardown.
+static void shutdown_with_live_venus_references(void)
+{
+    enum { IDLE, LOST, FAILED_WAIT, TERMINAL };
+    for (int mode = IDLE; mode <= TERMINAL; ++mode) {
+        const int fds = open_fds();
+        struct fixture f;
+        fixture_init_dmabuf(&f);
+        f.vk.venus = true;
+        f.vk.get_fence_fd = export_fence_fd;
+        struct wlr_buffer *buffer = new_target(64, 64);
+        struct wlr_texture *first = texture_from_buffer(&f.renderer->base, buffer);
+        struct wlr_texture *second = texture_from_buffer(&f.renderer->base, buffer);
+        assert(first && first == second && buffer->n_locks == 3);
+        struct fake_image *image = imported_image(first);
+        gpu_lag = true;
+        VkCommandBuffer cmd = vela_renderer_begin_commands(f.renderer);
+        int fd = -1;
+        assert(cmd && vela_renderer_submit(f.renderer, cmd, NULL, 0, &fd));
+        assert(fd >= 0 && live_fences == 1 && f.renderer->release_fences[0].pending_fd);
+        close(fd);
+        if (mode == FAILED_WAIT) next_wait_idle_result = VK_ERROR_OUT_OF_HOST_MEMORY;
+        if (mode == LOST) next_wait_idle_result = VK_ERROR_DEVICE_LOST;
+        if (mode == TERMINAL) f.vk.terminal_error = true;
+        destroy(f.renderer);
+        f.renderer = NULL;
+        const bool uncertain = mode == FAILED_WAIT || mode == TERMINAL;
+        assert(f.vk.terminal_error == uncertain && f.vk.loss.lost == (mode == LOST));
+        assert(image->destroyed == !uncertain && live_fences == (int)uncertain);
+        assert(buffer->n_locks == 3);
+        wlr_texture_destroy(first);
+        assert(buffer->n_locks == 2);
+        wlr_texture_destroy(second);
+        assert(buffer->n_locks == 1);
+        wlr_buffer_unlock(buffer);
+        wlr_buffer_drop(buffer);
+        if (uncertain) {
+            // These Vulkan resources are reclaimed by process exit.
+            live_fences = live_images = live_memory = pending_fence_count = 0;
+        }
+        fixture_finish_dmabuf(&f);
+        assert(open_fds() == fds);
+    }
 }
 
 struct reentrant_retire_context {
@@ -1378,27 +1496,10 @@ static void reentrant_retire_on_release(struct wl_listener *listener, void *data
     vela_renderer_collect(ctx->renderer);
 }
 
-static void dmabuf_retirement_handles_reentrant_collect_and_open_shm_upload(void)
+static void dmabuf_retirement_handles_reentrant_collect(void)
 {
     struct fixture f;
-    fixture_init(&f);
-    struct vela_dmabuf_extent limit;
-    enable_dmabuf_imports(&f, &limit);
-
-    // An open unsubmitted SHM upload must not delay dmabuf release.
-    struct shm_buffer *shm = new_shm(64, 32, 1);
-    struct surface *shm_surface = attach(&f, shm);
-    assert(shm_surface && f.renderer->upload);
-    struct wlr_buffer *dmabuf_immediate = new_target(64, 64);
-    struct wlr_texture *tex_immediate = texture_from_buffer(&f.renderer->base, dmabuf_immediate);
-    assert(tex_immediate && dmabuf_immediate->n_locks == 2);
-    struct fake_image *img_immediate = imported_image(tex_immediate);
-    wlr_texture_destroy(tex_immediate);
-    assert(img_immediate->destroyed && dmabuf_immediate->n_locks == 1 && !f.renderer->retire_watch);
-    wlr_buffer_unlock(dmabuf_immediate);
-    wlr_buffer_drop(dmabuf_immediate);
-    frame(&f);
-    drop_shm(shm);
+    fixture_init_dmabuf(&f);
 
     // Unlocking a buffer inside collect() can retire another texture and
     // collect again: the nested retirement stays queued, and nothing the
@@ -1437,7 +1538,73 @@ static void dmabuf_retirement_handles_reentrant_collect_and_open_shm_upload(void
     wlr_buffer_drop(sibling);
     wlr_buffer_unlock(inner);
     wlr_buffer_drop(inner);
-    disable_dmabuf_imports(&f);
+    fixture_finish_dmabuf(&f);
+}
+
+// No new output frame may arrive to submit an unrelated SHM upload. Only
+// the SHM image needs that submission, even when both textures go away.
+static void dmabuf_release_with_pending_upload(bool in_flight)
+{
+    struct fixture f;
+    fixture_init_dmabuf(&f);
+    struct wlr_buffer *buffer = new_target(64, 64);
+    struct wlr_texture *texture = texture_from_buffer(&f.renderer->base, buffer);
+    assert(texture && buffer->n_locks == 2);
+    struct fake_image *imported = imported_image(texture);
+    if (in_flight) f.renderer->last_point = completed_point + 1;
+
+    struct shm_buffer *shm = new_shm(64, 64, 1);
+    struct surface *other = attach(&f, shm);
+    struct fake_image *upload = (struct fake_image *)own(other)->image;
+    assert(f.renderer->upload && released(shm));
+    wlr_texture_destroy(other->texture);
+    other->texture = NULL;
+    wlr_texture_destroy(texture);
+    if (in_flight) {
+        assert(!imported->destroyed && buffer->n_locks == 2);
+        complete_gpu(f.renderer->last_point);
+        wl_event_loop_dispatch(wl_display_get_event_loop(f.vk.loss_display), 5);
+    }
+    assert(imported->destroyed && buffer->n_locks == 1 && !f.renderer->retire_watch);
+    assert(f.renderer->upload && !upload->destroyed);
+    assert(vela_renderer_flush_uploads(f.renderer));
+    vela_renderer_collect(f.renderer);
+    assert(upload->destroyed && f.renderer->retired_count == 0);
+
+    drop_shm(shm);
+    wlr_buffer_unlock(buffer);
+    wlr_buffer_drop(buffer);
+    fixture_finish_dmabuf(&f);
+}
+
+// The producer may reuse a rejected buffer immediately. No frame is
+// guaranteed to submit the outstanding upload and collect a stale import.
+static void dmabuf_failed_view_drops_import(void)
+{
+    struct fixture f;
+    fixture_init_dmabuf(&f);
+    struct shm_buffer *shm = new_shm(64, 64, 1);
+    struct surface *other = attach(&f, shm);
+    assert(f.renderer->upload && released(shm));
+    struct wlr_buffer *buffer = new_target(64, 64);
+    const int images = live_images, memory = live_memory, before = imports;
+    fail_view = true;
+    assert(!texture_from_buffer(&f.renderer->base, buffer));
+    fail_view = false;
+    assert(imports == before + 1 && buffer->n_locks == 1);
+    assert(live_images == images && live_memory == memory);
+    assert(!f.renderer->retired_count && f.renderer->upload);
+
+    struct wlr_texture *texture = texture_from_buffer(&f.renderer->base, buffer);
+    assert(texture && buffer->n_locks == 2 && imports == before + 2);
+    wlr_texture_destroy(texture);
+    assert(buffer->n_locks == 1);
+    frame(&f);
+    assert(other->shown[0] == 1);
+    drop_shm(shm);
+    wlr_buffer_unlock(buffer);
+    wlr_buffer_drop(buffer);
+    fixture_finish_dmabuf(&f);
 }
 
 // A small buffer is copied when it comes (in place), in one frame's budget.
@@ -1721,6 +1888,55 @@ static void in_flight_staging_counts(void)
     fixture_finish(&f);
 }
 
+struct shutdown_release {
+    struct wl_listener release;
+    struct surface *owner, *sibling;
+};
+
+static void drop_textures_on_shm_release(struct wl_listener *listener, void *data)
+{
+    (void)data;
+    struct shutdown_release *ctx = wl_container_of(listener, ctx, release);
+    wl_list_remove(&ctx->release.link);
+    // The final source unlock must be safe even if it destroys both the
+    // texture being detached and the next one in the renderer's list.
+    struct vela_texture *owner = own(ctx->owner);
+    struct vela_texture *sibling = own(ctx->sibling);
+    assert(!owner->renderer && !owner->upload.source);
+    assert(owner->link.next == &owner->link && owner->link.prev == &owner->link);
+    assert(sibling->link.prev == &sibling->renderer->textures);
+    assert(sibling->renderer->textures.next == &sibling->link);
+    wlr_texture_destroy(ctx->owner->texture);
+    ctx->owner->texture = NULL;
+    wlr_texture_destroy(ctx->sibling->texture);
+    ctx->sibling->texture = NULL;
+}
+
+static void shutdown_allows_reentrant_shm_release(void)
+{
+    struct fixture f;
+    fixture_init(&f);
+    struct shm_buffer *large = new_shm(256, BUDGET / (256 * BPP) + 1, 1);
+    struct shm_buffer *small = new_shm(64, 32, 2);
+    struct surface *sibling = attach(&f, large);
+    struct surface *owner = attach(&f, small); // queued behind large, first in the texture list
+    assert(own(owner)->upload.source == &small->base && own(sibling)->upload.source == &large->base);
+    struct shutdown_release ctx = {
+        .release = { .notify = drop_textures_on_shm_release },
+        .owner = owner,
+        .sibling = sibling,
+    };
+    wl_signal_add(&small->base.events.release, &ctx.release);
+    wlr_buffer_unlock(&small->base); // leave only the pending upload's lock
+    assert(small->base.n_locks == 1);
+    destroy(f.renderer);
+    f.renderer = NULL;
+    assert(!owner->texture && !sibling->texture && !small->base.n_locks && released(large));
+    wlr_buffer_drop(&small->base);
+    drop_shm(large);
+    fixture_finish(&f);
+}
+
 // A lost device stops the pending uploads. The renderer's teardown (here
 // before the textures, which wlroots destroys later) then releases the
 // clients' buffers and frees the images being filled, once; so does
@@ -1873,8 +2089,13 @@ int main(void)
     dmabuf_retirement_failed_export_tracks_batch_fence();
     failed_draw_export_waits_for_the_whole_batch();
     retirement_survives_timer_failure();
+    retirement_survives_watch_failure();
     shutdown_without_idle_wait_destroys_nothing();
-    dmabuf_retirement_handles_reentrant_collect_and_open_shm_upload();
+    shutdown_with_live_venus_references();
+    dmabuf_retirement_handles_reentrant_collect();
+    dmabuf_release_with_pending_upload(true);
+    dmabuf_release_with_pending_upload(false);
+    dmabuf_failed_view_drops_import();
     small_upload_is_in_place();
     oversized_buffer_stays_within_budget();
     several_surfaces_share_the_budget();
@@ -1883,6 +2104,7 @@ int main(void)
     competing_uploads_do_not_starve();
     blocked_deferred_upload_flushes_prior_commands();
     in_flight_staging_counts();
+    shutdown_allows_reentrant_shm_release();
     device_loss_releases_pending_uploads();
     uploads_allocate_nothing_once_warm();
     readbacks_return_the_committed_pixels();

@@ -15,19 +15,19 @@ from . import BenchError
 from .archive import atomic_json, decode_json, read_json
 from .calibration import Lines, stop_process
 from .diagnostics import user_command, stop_instrument
-from .pixels import image_hash
+from .pixels import image_bytes
 
-VERSION = 'p3-desktop-observation-v1'
+VERSION = 'p3-desktop-base-v4'
 PHASES = ('responsiveness', 'motion')
 SCENE, LAUNCHED = 0x715000, 0x715001
 MAX_PNG_BYTES = 12 * 1024 * 1024
-# 12 MiB PNG encodes to 16 MiB base64; leave headroom for tiles, markers,
-# rectangles, timestamps and JSON framing.
+# Base64 for a maximum-sized PNG plus the capture's JSON and detector data.
 MAX_CAPTURE_RECORD_BYTES = ((MAX_PNG_BYTES + 2) // 3) * 4 + 256 * 1024
 # Relative to the marker's top-left, not the window: the pointer must remain
 # below the identity bits even when the capture contains a software cursor.
 DRAG_GRIP = (220, 80)
-SPEC = {'version': VERSION, 'capture_samples_per_action': 12, 'capture_interval_ms': 100,
+SPEC = {'version': VERSION, 'timing': 'sampled-intervals-v1',
+        'drag_timing': 'identified-marker-from-button-press', 'capture_samples_per_action': 12, 'capture_interval_ms': 100,
         'launcher_warmup': 1, 'launcher_actions': 5, 'scene_size': [640, 360],
         'input': 'linux-uinput-fixed-desktop-v1', 'capture_scope': 'coarse-output-state-only',
         'fine_grained_motion': False, 'capture_fallback': False, 'changed_tiles_minimum': 12,
@@ -51,12 +51,16 @@ def prepare_scene(layout, record):
     os.chown(path, record['uid'], record['gid'])
 
 
-def changed(a, b):
+def changed_indices(a, b):
     if any(not isinstance(grid, list) or len(grid) != 576 or any(type(v) is not int or not 0 <= v <= 0xffffff for v in grid)
            for grid in (a, b)):
         raise BenchError('Invalid fixed 32x18 capture fingerprint')
-    return sum(sum(abs(((x >> shift) & 255) - ((y >> shift) & 255)) for shift in (0, 8, 16)) > SPEC['tile_rgb_l1_threshold']
-               for x, y in zip(a, b))
+    return {i for i, (x, y) in enumerate(zip(a, b))
+            if sum(abs(((x >> shift) & 255) - ((y >> shift) & 255)) for shift in (0, 8, 16)) > SPEC['tile_rgb_l1_threshold']}
+
+
+def changed(a, b):
+    return len(changed_indices(a, b))
 
 
 def marker(row, identity=SCENE):
@@ -68,21 +72,25 @@ def marker(row, identity=SCENE):
 
 
 def drag_path(origin, width, height):
+    # Keep the entire scene on the output, including for a vertical drag.
     x0, y0 = origin['x'] - 16, origin['y'] - 16
     room, dx, dy = max(((x0, -1, 0), (width - x0 - 640, 1, 0),
                         (y0, 0, -1), (height - y0 - 360, 0, 1)))
     distance = min(162, room - 2)
     if distance < 80:
         raise BenchError('Output has insufficient room for the fixed window-drag observation')
-    dx *= distance
-    dy *= distance
     px, py = origin['x'] + DRAG_GRIP[0], origin['y'] + DRAG_GRIP[1]
-    return [f'point {round((px + dx * step / 9) * 65535 / (width - 1))} '
-            f'{round((py + dy * step / 9) * 65535 / (height - 1))}' for step in range(10)]
+    return [f'point {round((px + dx * distance * step / 9) * 65535 / (width - 1))} '
+            f'{round((py + dy * distance * step / 9) * 65535 / (height - 1))}' for step in range(10)]
+
+
+def decode_capture(path, raw, digest):
+    from .desktop_pixels import evidence
+    return evidence(path, raw=raw)
 
 
 def validate_frames(rows, target, profile, directory, stem, *, partial=False, offset=0, previous_end=-1,
-                    allow_inline_png=False):
+                    allow_inline_png=False, pixel_reader=None, rectangles=False):
     if (not partial and len(rows) != 12) or not 1 <= len(rows) <= 12:
         raise BenchError('Incomplete desktop capture sequence')
     backend = 'ext-image-copy-capture-v1' if target == 'vela' else 'kwin-screenshot2-v1'
@@ -122,9 +130,157 @@ def validate_frames(rows, target, profile, directory, stem, *, partial=False, of
                 raise BenchError('Desktop PNG geometry differs from capture')
             (directory / name).write_bytes(png)
             row.update(image_file=name, image_sha256=hashlib.sha256(png).hexdigest())
-        if row.get('image_file') != name or image_hash(directory/name) != row.get('image_sha256'):
+        if row.get('image_file') != name:
             raise BenchError('Desktop capture image changed')
+        # Audit exactly the bytes whose digest was verified. Each file is
+        # checked even if another frame has byte-identical image content.
+        raw = image_bytes(directory/name)
+        digest = hashlib.sha256(raw).hexdigest()
+        if digest != row.get('image_sha256'):
+            raise BenchError('Desktop capture image changed')
+        if pixel_reader is not None:
+            pixels = pixel_reader(directory/name, raw, digest)
+            keys = ('width', 'height', 'tiles', 'markers') + (('rectangles',) if rectangles else ())
+            if any(row.get(key) != pixels[key] for key in keys):
+                raise BenchError('Desktop derived metadata differs from original pixels')
     return rows
+
+
+def sampled_timing(rows, injection, responds, settled):
+    return sampled_transition(rows, injection, responds, settled)[0]
+
+
+def sampled_transition(rows, injection, responds, settled):
+    """Bound a sampled response and the first stable suffix after that response.
+
+    An unchanged pixel was sampled no earlier than the capture's beginning.
+    A changed one was sampled no later than its end. Include uncertainty in
+    the injection interval at the corresponding end of each bound.
+    """
+    before, after = injection['before_monotonic_ns'], injection['after_monotonic_ns']
+    post = [row for row in rows if row['begin_monotonic_ns'] >= after]
+    if len(post) < 2:
+        raise BenchError('Insufficient observations after the desktop stimulus')
+    result = {'first_observed_response_lower_ms':None, 'first_observed_response_upper_ms':None,
+              'first_observed_stable_state_lower_ms':None, 'first_observed_stable_state_upper_ms':None}
+    def bounds(name, index):
+        lower = post[index-1]['begin_monotonic_ns'] - after if index else 0
+        result['first_observed_'+name+'_lower_ms'] = lower / 1e6
+        result['first_observed_'+name+'_upper_ms'] = (post[index]['end_monotonic_ns'] - before) / 1e6
+    first = next((i for i, row in enumerate(post) if responds(row)), None)
+    if first is not None:
+        bounds('response', first)
+        for i in range(first, len(post)-1):
+            if all(settled(row) for row in post[i:]):
+                bounds('stable_state', i)
+                return result, post[first:i]
+    return result, None
+
+
+def grid_timing(rows, injection, minimum):
+    initial, final = rows[1]['tiles'], rows[-1]['tiles']
+    limit = min(SPEC['stable_tiles_maximum'], minimum-1)
+    return sampled_timing(rows[2:], injection,
+                          lambda row: changed(initial, row['tiles']) >= minimum,
+                          lambda row: changed(final, row['tiles']) <= limit)
+
+
+def check_panel_pair(opened, closed, minimum):
+    # A panel smaller than the normal stability tolerance must still be
+    # distinguishable from its closed baseline on both sides of Escape.
+    limit = min(SPEC['stable_tiles_maximum'], minimum-1)
+    if changed(opened[-1]['tiles'], closed[1]['tiles']) > limit:
+        raise BenchError('Panel changed or disappeared before Escape')
+    if changed(opened[1]['tiles'], closed[-1]['tiles']) > limit:
+        raise BenchError('Panel did not return to its closed baseline')
+
+
+def movement_timing(rows, press, position):
+    """Only samples of the identified window while the button is down."""
+    initial, final = position(rows[1]), position(rows[-1])
+    post = [row for row in rows[2:] if row['begin_monotonic_ns'] >= press['after_monotonic_ns']]
+    if len({tuple(position(row)) for row in post}) < 3:
+        raise BenchError('Insufficient distinct window geometries after button press')
+    result = sampled_timing(post, press, lambda row: position(row) != initial, lambda row: position(row) == final)
+    start = 0
+    unchanged = longest = 0
+    for i in range(1, len(post)):
+        if position(post[i-1]) != position(post[i]):
+            start = i
+        else:
+            unchanged += 1
+            longest = max(longest, post[i]['end_monotonic_ns'] - post[start]['begin_monotonic_ns'])
+    result.update(unchanged_adjacent_observations=unchanged, longest_observed_unchanged_interval_upper_ms=longest/1e6)
+    return result
+
+
+def check_pointer_clock(rows, actions):
+    # Each step is requested after receiving its corresponding capture.
+    # The release is the final callback and is never part of a moving sample.
+    if (any(event['before_monotonic_ns'] < rows[index]['end_monotonic_ns']
+            for index, event in enumerate(actions[2:], 2))
+            or actions[-1]['after_monotonic_ns'] > rows[-1]['end_monotonic_ns'] + 5_000_000_000):
+        raise BenchError('Pointer steps do not follow the observed capture sequence')
+
+
+def check_input_sequence(actions, launch=()):
+    """One uninterrupted instrument per base or extended action sequence."""
+    sequence, previous = 0, -1
+
+    def consume(receipts):
+        nonlocal sequence, previous
+        for item in receipts:
+            sequence += 1
+            start, end = item.get('before_monotonic_ns'), item.get('after_monotonic_ns')
+            if (item.get('event') != 'injected' or type(item.get('action_id')) is not int
+                    or item['action_id'] != sequence or type(start) is not int or type(end) is not int
+                    or not previous <= start <= end):
+                raise BenchError('Desktop input sequence missing, reordered or overlapping')
+            previous = end
+
+    for action in actions:
+        if action['id'] == 'launched':
+            consume(launch[:3])
+        rows = action['captures']
+        if rows[0]['begin_monotonic_ns'] < previous:
+            raise BenchError('Desktop action overlaps the preceding capture or input')
+        previous = rows[1]['end_monotonic_ns']
+        consume(action['injections'])
+        previous = max(previous, rows[-1]['end_monotonic_ns'])
+        if action['id'] == 'launched':
+            consume(launch[3:])
+
+
+STOP_ERRORS = (BenchError, OSError, ValueError, TimeoutError, subprocess.TimeoutExpired)
+
+
+def cleanup_steps(*steps):
+    """Run all owned stops even when an earlier one times out."""
+    failures = []
+    for label, stop in steps:
+        try:
+            stop()
+        except STOP_ERRORS as exc:
+            failures.append(label + ': ' + str(exc))
+    return failures
+
+
+def finish_capture(observation, stop_child, stop_unit):
+    errors = cleanup_steps(('Capture process', stop_child), ('Capture cleanup', stop_unit))
+    if errors:
+        observation['cleanup_error'] = '; '.join(errors)
+        if 'error' not in observation:
+            raise BenchError(observation['cleanup_error'])
+
+
+def quit_keyboard(keyboard):
+    if keyboard and keyboard.poll() is None and keyboard.stdin:
+        try:
+            keyboard.stdin.write(b'quit\n')
+            keyboard.stdin.flush()
+            keyboard.wait(timeout=2)
+        except (OSError,ValueError,subprocess.TimeoutExpired):
+            pass  # The caller still stops the process and verifies the device.
 
 
 def action_metrics(rows, actions, kind):
@@ -143,10 +299,10 @@ def action_metrics(rows, actions, kind):
                 or any(not isinstance(c,str) or not re.fullmatch(r'point [0-9]{1,5} [0-9]{1,5}',c)
                        or any(int(v)>65535 for v in c.split()[1:]) for c in [commands[0],*commands[2:-1]])):
             raise BenchError('Invalid fixed pointer drag sequence')
-        origin = marker(rows[1])
-        expected_path = drag_path(origin, rows[1]['width'], rows[1]['height'])
-        if commands != [expected_path[0], 'down', *expected_path[1:], 'up']:
+        path = drag_path(marker(rows[1]), rows[1]['width'], rows[1]['height'])
+        if commands != [path[0], 'down', *path[1:], 'up']:
             raise BenchError('Base pointer drag trace differs from fixed physical path')
+        check_pointer_clock(rows, actions)
     if any(a['after_monotonic_ns']>b['before_monotonic_ns'] for a,b in zip(actions,actions[1:])):
         raise BenchError('Desktop injection ordering changed')
     injection = actions[0]
@@ -165,13 +321,7 @@ def action_metrics(rows, actions, kind):
         if (len(responsive) < 2 or any(changed(baseline,r['tiles']) < 12 for r in post[-2:])
                 or changed(post[-2]['tiles'],post[-1]['tiles']) > 8):
             raise BenchError('Launcher absent, ambiguous or not settled in captured output')
-        # The capture before the first one showing the launcher did not show
-        # it yet when it was taken, no earlier than its begin; subtract the end
-        # of the injection interval for the lower bound and its start for upper.
-        first=post.index(responsive[0])
-        lower=max(0,post[first-1]['begin_monotonic_ns']-injection['after_monotonic_ns'])/1e6 if first else 0
-        result.update(first_observed_response_upper_ms=(responsive[0]['end_monotonic_ns']-injection['before_monotonic_ns'])/1e6,
-                      first_observed_response_lower_ms=lower, changed_tiles=changed(baseline,post[-1]['tiles']))
+        result['changed_tiles'] = changed(baseline, post[-1]['tiles'])
     elif kind == 'desktop-hide':
         marker(rows[1])
         if any(v['frame']==SCENE for r in post[-2:] for v in r['markers']):
@@ -191,10 +341,26 @@ def action_metrics(rows, actions, kind):
                       missed_refreshes=None, frame_by_frame_regularity=None)
     elif kind != 'baseline':
         raise BenchError('Unknown desktop observation case')
+    if kind == 'drag':
+        result.update(movement_timing(rows, actions[1], lambda row: (marker(row)['x'], marker(row)['y'])))
+    elif kind == 'launcher-open' or commands == ['escape']:
+        result.update(grid_timing(rows, injection, SPEC['changed_tiles_minimum']))
+        if result['first_observed_response_upper_ms'] is None:
+            raise BenchError('Launcher failed to visibly respond')
     return result
 
 
-def run_observation(host, record, directory, target, layout, profile, phase, health, progress=None, *, on_instrument=None):
+def input_device(ready):
+    path = ready.get('sysfs')
+    if (ready.get('event') != 'uinput-ready' or ready.get('method') != SPEC['input']
+            or ready.get('clock') != 'CLOCK_MONOTONIC' or not isinstance(path, str)
+            or not re.fullmatch(r'/sys/devices/virtual/input/input[0-9]{1,10}', path)):
+        raise BenchError('Invalid desktop uinput identity')
+    return path
+
+
+def run_observation(host, record, directory, target, layout, profile, phase, health, progress=None, *,
+                    on_instrument=None):
     result = {'schema':1,'method':VERSION,'spec':SPEC,'phase':phase,'status':'failed','failures':[],
               'actions':[],'launcher_launch_verified':False,'uinput_cleanup':'failed','family_complete':False}
     keyboard = scene = None
@@ -218,12 +384,10 @@ def run_observation(host, record, directory, target, layout, profile, phase, hea
         command = user_command(record,layout,'capture',['/usr/bin/python3','-I',str(layout.helper),'_capture',target,profile['primary']],runtime_seconds=60)
         process = None
         rows, injected = [], []
-        active_injections = injected
-        # Registered before collection: whatever fails later, its trace stays.
         observation = {'id':stem,'kind':kind,'injections':injected,'captures':rows}
         result['actions'].append(observation)
-        failed = False
         with (directory/f'{target}-desktop-{stem}.stderr').open('wb') as errors:
+            active_injections = injected
             try:
                 process = host.spawn(command,errors)
                 lines = Lines(process, max_record_bytes=MAX_CAPTURE_RECORD_BYTES)
@@ -234,69 +398,43 @@ def run_observation(host, record, directory, target, layout, profile, phase, hea
                                     previous_end=rows[-1]['end_monotonic_ns'] if rows else -1,allow_inline_png=True)
                     rows.append(row)
                     if i >= 1:
-                        for receipt in action(i,rows) or []:
-                            if not any(existing is receipt for existing in injected):
-                                injected.append(receipt)
+                        action(i,rows)
                 if process.wait(timeout=5):
                     raise BenchError('Desktop capture failed')
             except BaseException as exc:
-                failed = True
-                try:
-                    validate_frames(rows,target,profile,directory,stem,partial=True)
-                except (BenchError,OSError,ValueError,KeyError,TypeError):
-                    for row in rows:
-                        row.pop('png_base64',None)
                 observation['error'] = str(exc)
                 raise
             finally:
                 active_injections = None
-                # Cleanup errors are recorded apart and never replace the
-                # capture's own; alone, they still fail the run.
-                cleanup = []
-                for stop in (lambda: stop_process(process), lambda: stop_instrument(host,record,layout,'capture')):
-                    try:
-                        stop()
-                    except (BenchError,OSError,ValueError,TimeoutError,subprocess.TimeoutExpired) as exc:
-                        cleanup.append(str(exc))
-                if cleanup:
-                    observation['cleanup_error'] = '; '.join(cleanup)
-                    if not failed:
-                        raise BenchError('Capture cleanup: '+observation['cleanup_error'])
-        validate_frames(rows,target,profile,directory,stem)
+                finish_capture(observation,lambda: stop_process(process),lambda: stop_instrument(host,record,layout,'capture'))
         try:
+            validate_frames(rows,target,profile,directory,stem)
             observation['metrics'] = action_metrics(rows,injected,kind)
         except (BenchError,OSError,ValueError,KeyError,TypeError) as exc:
             observation['error'] = str(exc)
             raise
         return rows
-    def one(command): return lambda i,rows: [pulse(command)] if i==1 else []
+    def one(command): return lambda i,rows: pulse(command) if i==1 else None
     try:
         if phase not in PHASES:
             raise BenchError('Unsupported desktop observation phase')
         with scene_log.open('wb') as errors:
-            scene = host.spawn(user_command(record,layout,'scene',[str(layout.helper.parent/'vela-bench-scene'),'--scene'],runtime_seconds=240),errors)
+            scene = host.spawn(user_command(record,layout,'scene',[str(layout.helper.parent/'vela-bench-scene'),'--scene'],runtime_seconds=180),errors)
             scene_lines = Lines(scene)
             ready = scene_lines.next(time.monotonic()+10)
             if ready != {'event':'scene-ready','protocol':'wayland','width':640,'height':360}:
                 raise BenchError('Invalid native scene')
             keyboard = host.spawn([str(layout.helper.parent/'vela-bench-input'),'--desktop'],errors)
             input_lines = Lines(keyboard)
-            ready = input_lines.next(time.monotonic()+5)
-            sysfs = ready.get('sysfs','')
-            if (ready.get('event') != 'uinput-ready' or ready.get('method') != SPEC['input']
-                    or ready.get('clock') != 'CLOCK_MONOTONIC'
-                    or not re.fullmatch(r'/sys/devices/virtual/input/input[0-9]+',sysfs)):
-                raise BenchError('Invalid desktop uinput identity')
-            if on_instrument:
+            sysfs = input_device(input_lines.next(time.monotonic()+5))
+            if on_instrument is not None:
                 on_instrument(sysfs)
             time.sleep(.5)
             if phase == 'responsiveness':
                 for index in range(6):
                     opened = capture(f'launcher-{index}', 'launcher-open', one('launcher'))
-                    baseline = opened[1]['tiles']
                     closed = capture(f'close-{index}', 'baseline', one('escape'))
-                    if changed(closed[-1]['tiles'],baseline)>8:
-                        raise BenchError('Launcher did not return to its closed baseline')
+                    check_panel_pair(opened, closed, SPEC['changed_tiles_minimum'])
                     marker(closed[-1])
                 # Content verification: search the installed unique fixture
                 # through the native launcher and require its distinct surface.
@@ -321,54 +459,38 @@ def run_observation(host, record, directory, target, layout, profile, phase, hea
             else:
                 def drag(i, rows):
                     nonlocal path
-                    events=[]
                     if i==1:
-                        origin=marker(rows[-1])
-                        path=drag_path(origin,profile['mode']['width'],profile['mode']['height'])
-                        events.append(pulse(path[0]))
+                        path=drag_path(marker(rows[-1]),profile['mode']['width'],profile['mode']['height'])
+                        pulse(path[0])
                         time.sleep(.1)
-                        events.append(pulse('down'))
+                        pulse('down')
                         moved=scene_lines.next(time.monotonic()+5)
                         if moved != {'event':'move-request','accepted':True}:
                             raise BenchError('Scene move request was not accepted')
                     elif i<11:
-                        events.append(pulse(path[i-1]))
+                        pulse(path[i-1])
                     elif i==11:
-                        events.append(pulse('up'))
-                    return events
+                        pulse('up')
                 path=None
                 capture('window-drag','drag',drag)
+        check_input_sequence(result['actions'], result.get('launch_actions', ()))
         result['status']='passed'
-    except (BenchError,OSError,ValueError,TimeoutError,subprocess.TimeoutExpired) as exc:
+    except (BenchError,OSError,ValueError,KeyError,TypeError,TimeoutError,subprocess.TimeoutExpired) as exc:
         result['failures'].append(str(exc))
     finally:
-        cleanup_errors = []
-        if keyboard and keyboard.poll() is None:
-            try:
-                keyboard.stdin.write(b'quit\n')
-                keyboard.stdin.flush()
-                keyboard.wait(timeout=2)
-            except (OSError,subprocess.TimeoutExpired):
-                pass
-        # Each step on its own: one that fails must not skip the others or
-        # the saved result.
-        for name, stop in (('Keyboard stop', lambda: stop_process(keyboard)),
-                           ('Scene stop', lambda: stop_process(scene)),
-                           ('Scene cleanup', lambda: stop_instrument(host,record,layout,'scene'))):
-            try:
-                stop()
-            except (BenchError,OSError,ValueError,TimeoutError,subprocess.TimeoutExpired) as exc:
-                cleanup_errors.append(name+': '+str(exc))
+        quit_keyboard(keyboard)
+        result['failures'].extend(cleanup_steps(('Keyboard stop',lambda: stop_process(keyboard)),
+                                                ('Scene stop',lambda: stop_process(scene)),
+                                                ('Scene cleanup',lambda: stop_instrument(host,record,layout,'scene'))))
         if sysfs:
             deadline=time.monotonic()+2
             while Path(sysfs).exists() and time.monotonic()<deadline:
                 time.sleep(.05)
             result['uinput_cleanup']='failed' if Path(sysfs).exists() else 'passed'
         if result['uinput_cleanup']!='passed':
-            cleanup_errors.append('Desktop input device cleanup not verified')
-        if cleanup_errors:
+            result['failures'].append('Desktop input device cleanup not verified')
+        if result['failures']:
             result['status']='failed'
-            result['failures'].extend(cleanup_errors)
         atomic_json(directory/f'{target}-desktop.json',result)
     return result
 
@@ -389,32 +511,30 @@ def audit_observation(directory, target, profile, phase, *, uid, saved=None, pix
         raise BenchError('Missing or unexpected desktop actions')
     previous_end=-1
     for action in saved['actions']:
-        validate_frames(action['captures'],target,profile,directory,action['id'])
-        if pixel_reader is None:
-            from .desktop_pixels import evidence as reader
-        else:
-            reader = pixel_reader
-        for capture in action['captures']:
-            pixels = reader(directory/capture['image_file'])
-            if any(capture.get(key) != pixels[key] for key in ('width', 'height', 'tiles', 'markers')):
-                raise BenchError('Base desktop metadata differs from original pixels')
+        validate_frames(action['captures'],target,profile,directory,action['id'],pixel_reader=pixel_reader or decode_capture)
+        if action['kind']=='baseline':
+            expected_command = 'pulse' if action['id']=='launched' else 'escape'
+            if [r.get('command') for r in action['injections']] != [expected_command]:
+                raise BenchError('Desktop baseline stimulus changed')
         if action['captures'][0]['begin_monotonic_ns'] < previous_end:
             raise BenchError('Desktop observation sequences overlap or reverse their clock')
         previous_end=action['captures'][-1]['end_monotonic_ns']
         if action['metrics'] != action_metrics(action['captures'],action['injections'],action['kind']):
             raise BenchError('Desktop metrics differ from captured evidence')
+    check_input_sequence(saved['actions'], saved.get('launch_actions', ()))
     if phase=='responsiveness':
         if saved.get('launcher_launch_verified') is not True:
             raise BenchError('Unverified launcher content')
         receipt=saved.get('launch_receipt',{})
         if (receipt.get('schema')!=1 or receipt.get('event')!='launcher-app-started'
-                or type(uid) is not int or uid<=0 or type(receipt.get('uid')) is not int or receipt['uid']!=uid
-                or type(receipt.get('pid')) is not int or receipt['pid']<=0 or receipt.get('marker')!=LAUNCHED):
+                or type(receipt.get('uid')) is not int or type(receipt.get('pid')) is not int
+                or type(uid) is not int or uid<=0 or receipt['uid']!=uid
+                or receipt['pid']<=0 or receipt.get('marker')!=LAUNCHED):
             raise BenchError('Missing native launcher app receipt')
         for i in range(6):
             opened,closed=saved['actions'][i*2:i*2+2]
-            if changed(opened['captures'][1]['tiles'],closed['captures'][-1]['tiles'])>8:
-                raise BenchError('Launcher failed its return-to-baseline control')
+            check_panel_pair(opened['captures'],closed['captures'],SPEC['changed_tiles_minimum'])
+            marker(closed['captures'][-1])
         marker(saved['actions'][12]['captures'][1],LAUNCHED)
         launch=saved.get('launch_actions',[])
         if ([a.get('command') for a in launch] != ['launcher','search','enter','close']

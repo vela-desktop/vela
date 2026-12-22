@@ -5,95 +5,108 @@ import re
 from . import BenchError
 from .pixels import png_rgb
 
-# These are binary RGB samples, including control-byte values in the green
-# channel. List each accepted byte explicitly rather than using text ranges.
-_MAGENTA_CANDIDATE = re.compile(b'(?=' + b''.join(
-    b'[' + re.escape(bytes(range(channel - 20, channel + 21))) + b']'
-    for channel in (208, 32, 208)) + b')')
+DETECTOR = 'native-marker-grid-from-original-png-v2'
 
 
 def _candidates(color):
-    """Pixels within the markers' tolerance of `color`, as a byte pattern."""
-    return re.compile(b'(?=' + b''.join(
-        b'[' + re.escape(bytes(range(max(0, channel - 20), min(255, channel + 20) + 1))) + b']'
-        for channel in color) + b')')
+    # Match the first byte and look ahead for the other two. This preserves
+    # overlapping matches even when an unaligned byte triplet also qualifies.
+    channels = [b'[' + re.escape(bytes(range(max(0, c - 20), min(255, c + 20) + 1))) + b']'
+                for c in color]
+    return re.compile(channels[0] + b'(?=' + channels[1] + channels[2] + b')')
 
 
-# The scenes' resize grips (vela-bench-scene), with their candidate patterns.
+_MAGENTA_CANDIDATE = _candidates((208, 32, 208))
 _GRIPS = tuple((identity, color, _candidates(color)) for identity, color in
                ((0x715000, (200, 80, 120)), (0x715002, (200, 120, 80))))
 
 
-def evidence(path):
-    width,height,rgb=png_rgb(path)
-    def pixel(x,y):
-        if not 0<=x<width or not 0<=y<height:
-            return (-999,)*3
-        at=(y*width+x)*3
-        return tuple(rgb[at:at+3])
-    def close(value,color):return all(abs(a-b)<=20 for a,b in zip(value,color))
-    found=[]
-    for match in _MAGENTA_CANDIDATE.finditer(rgb):
-        if match.start()%3:
+def _close(value, color):
+    return all(abs(a - b) <= 20 for a, b in zip(value, color))
+
+
+def _frame(pixel, width, x, y):
+    for stride in (17, 8):
+        tail = x + 48 + 32 * stride
+        if (tail + 16 > width or not _close(pixel(tail - 16, y), (32, 64, 224))
+                or not _close(pixel(tail, y), (224, 128, 32))):
             continue
-        p=match.start()//3
-        x,y=p%width,p//width
-        if x+320>width or y+32>height:
-            continue
-        if (not close(pixel(x+15,y),(208,32,208)) or not close(pixel(x+16,y),(32,208,32))
-                or not close(pixel(x+31,y),(32,208,32)) or y and close(pixel(x,y-1),(208,32,208))
-                or not close(pixel(x,y+31),(208,32,208))):
-            continue
-        for stride in (17, 8):
-            if x+64+32*stride>width:
-                continue
-            tail=x+48+32*stride
-            if (not close(pixel(x+32+32*stride,y),(32,64,224))
-                    or not close(pixel(tail,y),(224,128,32))
-                    or not close(pixel(tail,y+31),(224,128,32))):
-                continue
-            frame=0
+        if _close(pixel(tail, y + 31), (224, 128, 32)):
+            frame = 0
             for bit in range(32):
-                color=pixel(x+32+bit*stride+stride//2,y+16)
-                if all(v>200 for v in color):
-                    frame|=1<<bit
-                elif not close(color,(32,40,48)):
+                color = pixel(x + 32 + bit * stride + stride // 2, y + 16)
+                if all(v > 200 for v in color):
+                    frame |= 1 << bit
+                elif not _close(color, (32, 40, 48)):
                     break
             else:
-                found.append({'x':x,'y':y,'frame':frame,'marker':'vela-frame-id-v2'})
+                return frame
+    return None
+
+
+def _rectangles(rgb, width, height, pixel, found):
+    rectangles = {}
+    for identity, color, pattern in _GRIPS:
+        headers = [m for m in found if m['frame'] == identity]
+        if len(headers) != 1:
+            continue
+        header = headers[0]
+        offsets = (m.start() for m in pattern.finditer(rgb))
+
+        def matches(x, y):
+            sample = pixel(x, y)
+            return _close(sample, color)
+
+        grip = None
+        for offset in offsets:
+            if offset % 3:
+                continue
+            y, x = divmod(offset // 3, width)
+            if (x < header['x'] or y < header['y'] + 32):
+                continue
+            if (x + 16 > width or y + 16 > height or matches(x - 1, y) or matches(x, y - 1)
+                    or not all(matches(x + dx, y + dy) for dx, dy in ((15, 0), (0, 15), (15, 15), (8, 8)))):
+                continue
+            if grip is not None:
+                grip = None  # More than one eligible corner is ambiguous.
                 break
-    if len(found)>16:
-        raise BenchError('Ambiguous desktop pixel markers')
-    tiles=[]
+            grip = x + 8, y + 8
+        if grip is not None:
+            x, y = header['x'] - 16, header['y'] - 16
+            cx, cy = grip
+            rectangles[str(identity)] = [x, y, cx - x + 16, cy - y + 16]
+    return rectangles
+
+
+def evidence(path, *, raw=None, row_cache=None):
+    width, height, rgb = png_rgb(path, raw=raw, row_cache=row_cache)
+
+    def pixel(x, y):
+        if not 0 <= x < width or not 0 <= y < height:
+            return (-999,) * 3
+        at = (y * width + x) * 3
+        return tuple(rgb[at:at+3])
+
+    found = []
+    for match in _MAGENTA_CANDIDATE.finditer(rgb):
+        if match.start() % 3:
+            continue
+        y, x = divmod(match.start() // 3, width)
+        if x + 320 > width or y + 32 > height:
+            continue
+        if (not _close(pixel(x + 15, y), (208, 32, 208)) or not _close(pixel(x + 16, y), (32, 208, 32))
+                or not _close(pixel(x + 31, y), (32, 208, 32)) or y and _close(pixel(x, y - 1), (208, 32, 208))
+                or not _close(pixel(x, y + 31), (208, 32, 208))):
+            continue
+        frame = _frame(pixel, width, x, y)
+        if frame is not None:
+            found.append({'x': x, 'y': y, 'frame': frame, 'marker': 'vela-frame-id-v2'})
+            if len(found) > 16:
+                raise BenchError('Ambiguous desktop pixel markers')
+    tiles = []
     for y in range(18):
         for x in range(32):
-            r,g,b=pixel((2*x+1)*width//64,(2*y+1)*height//36)
-            tiles.append((r<<16)|(g<<8)|b)
-    rectangles={}
-    # Same rules as sceneRectangles() in vela-bench-desktop: one 16x16 square
-    # of the identity colour whose top-left corner has no such pixel above or
-    # to its left, within the markers' tolerance, and that lies below the
-    # marker and not left of it, where a window's bottom-right corner can be.
-    # A square elsewhere is not counted: it can neither make the rectangle
-    # nor make it ambiguous.
-    for identity,color,pattern in _GRIPS:
-        headers=[m for m in found if m['frame']==identity]
-        if len(headers)!=1:
-            continue
-        candidates=[]
-        for match in pattern.finditer(rgb):
-            if match.start()%3:
-                continue
-            p=match.start()//3
-            x,y=p%width,p//width
-            if (close(pixel(x-1,y),color) or close(pixel(x,y-1),color) or x+16>width or y+16>height
-                    or x<headers[0]['x'] or y<headers[0]['y']+32
-                    or any(not close(pixel(x+dx,y+dy),color) for dx,dy in ((15,0),(0,15),(15,15),(8,8)))):
-                continue
-            candidates.append((x+8,y+8))
-        if len(candidates)==1:
-            header=headers[0]
-            x,y=header['x']-16,header['y']-16
-            cx,cy=candidates[0]
-            rectangles[str(identity)]=[x,y,cx-x+16,cy-y+16]
-    return {'width':width,'height':height,'tiles':tiles,'markers':found,'rectangles':rectangles}
+            r, g, b = pixel((2*x+1)*width//64, (2*y+1)*height//36)
+            tiles.append((r << 16) | (g << 8) | b)
+    return {'width': width, 'height': height, 'tiles': tiles, 'markers': found,
+            'rectangles': _rectangles(rgb, width, height, pixel, found)}

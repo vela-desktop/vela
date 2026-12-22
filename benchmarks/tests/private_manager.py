@@ -18,6 +18,23 @@ from vela_bench.host import HostOperationError
 
 OPERATIONS = ('probe', 'display', 'capture', 'calibration', 'measurement', 'producer', 'scene', 'observation')
 
+DRIVER_VARIABLES = (
+    'MESA_LOADER_DRIVER_OVERRIDE', 'LIBGL_DRIVERS_PATH', 'VK_DRIVER_FILES', 'VK_ADD_DRIVER_FILES',
+    'VK_ICD_FILENAMES', 'VK_LAYER_PATH', 'VK_ADD_LAYER_PATH', 'VK_INSTANCE_LAYERS', 'DRI_PRIME',
+)
+
+# Only the explicitly supplied private session may configure a graphical
+# instrument. Keep its library and driver paths, including a Venus override.
+CLIENT_VARIABLES = (
+    'PATH', 'LANG', 'LC_ALL', 'HOME', 'USER', 'LOGNAME', 'TMPDIR', 'LD_LIBRARY_PATH',
+    'XDG_RUNTIME_DIR', 'XDG_CONFIG_HOME', 'XDG_CONFIG_DIRS', 'XDG_DATA_HOME', 'XDG_DATA_DIRS',
+    'XDG_CACHE_HOME', 'XDG_STATE_HOME', 'XDG_CURRENT_DESKTOP', 'XDG_SESSION_TYPE',
+    'WAYLAND_DISPLAY', 'DISPLAY', 'XAUTHORITY', 'DBUS_SESSION_BUS_ADDRESS', 'DBUS_SYSTEM_BUS_ADDRESS',
+    'PIPEWIRE_REMOTE', 'QT_QPA_PLATFORM', 'QT_QPA_PLATFORM_PLUGIN_PATH', 'QT_PLUGIN_PATH',
+    'QML_IMPORT_PATH', 'QML2_IMPORT_PATH', 'QT_FORCE_STDERR_LOGGING', 'QT_LOGGING_TO_CONSOLE',
+    *DRIVER_VARIABLES,
+)
+
 
 def prepare_tools(layout, build):
     layout.home.mkdir(parents=True, exist_ok=True)
@@ -82,13 +99,16 @@ class PrivateManager:
         if Path(native[0]).name == 'vela-bench-cpuload':
             cpus = ','.join(map(str, sorted(os.sched_getaffinity(0))[:2]))
             native = ['taskset', '-c', cpus, *native]
-        # Set environment on this unit only. The control connection always uses
-        # the real user bus; the native client uses its private compositor bus.
-        settings = ['--setenv=' + key + '=' + value for key, value in self.environment.items()
-                    if key in ('PATH', 'LANG', 'HOME', 'WAYLAND_DISPLAY', 'DISPLAY', 'DBUS_SESSION_BUS_ADDRESS')
-                    or key.startswith(('XDG_', 'QT_', 'VK_', 'WLR_', 'VELA_'))]
+        # A transient user service inherits the user manager's environment
+        # even when systemd-run itself has a clean environment. Clear it at
+        # exec inside the unit and never expand manager variables in argv.
+        options = args[:start]
+        if self.environment:
+            settings = [key + '=' + self.environment[key] for key in CLIENT_VARIABLES if key in self.environment]
+            options.append('--expand-environment=no')
+            native = ['/usr/bin/env', '-i', *settings, *native]
         slice_option = ['--slice=' + self.slice] if self.slice else []
-        return [*args[:start], *slice_option, *settings, *native]
+        return [*options, *slice_option, *native]
 
     def run(self, command, **options):
         return self.native(self.mapped(command), **options)

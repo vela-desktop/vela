@@ -29,13 +29,13 @@ Vela Settings preserves unrelated lines when it updates a key and asks the compo
 
 | Key | Default | Meaning |
 |---|---|---|
-| `language` | system | Interface language: `it`, `en`, `pt` (Brazilian Portuguese), `de`, or empty to follow the system (Italian, Brazilian Portuguese or German if the system is in one of them, English otherwise). |
+| `language` | system | Interface language from the [built catalogs](development.md#translations). Use the exact filename suffix, such as `it`, `de` or `pt` (Brazilian Portuguese), or `en` for English. An empty or unknown value follows the system. |
 | `theme` | `vela` | A theme's name (Settings > Personalization > Themes): `themes/<name>.conf`, see [Theme files](#theme-files). `vela` (or empty) is Vela Official, Vela's own look. |
 | `taskbar-style`, `startmenu-style`, `notifications-style` | empty | A style's name for that surface over the theme (Settings > Personalization > Taskbar for the taskbar and quick settings, > Start for the Start menu): `themes/taskbar/<name>.conf`, `themes/startmenu/`, `themes/notifications/`. Empty: as the theme draws it. |
 | `screen-off` | `10` | Minutes of inactivity before the idle action. `0` disables it. |
 | `lock-on-idle` | `yes` | Lock before turning displays off. |
 | `polkit-agent` | `yes` | Start Vela's polkit agent (the User Account Control dialog) in the real session. `no` leaves the job to another agent. |
-| `secret-backend` | `kwallet` | **Temporary until Vela Secrets:** `kwallet` or `gnome` (GNOME Keyring). When absent, the old KWallet behavior is retained but Settings asks for an explicit choice. The chosen provider must be installed and own `org.freedesktop.secrets`; errors appear in Settings and the session log. Changes require a new login and never migrate passwords. |
+| `secret-backend` | automatic | **Temporary until Vela Secrets:** `kwallet` or `gnome` (GNOME Keyring or oo7). When absent and only one of them is installed, Vela uses that one; with both installed it uses one provisionally (the one already running, else KWallet), stops neither, and Settings asks for a choice at every login. With a saved choice and no other graphical session, Vela keeps the other provider from starting and stops the one PAM or D-Bus activation already started, so apps use only the chosen store. The chosen provider must be installed and own `org.freedesktop.secrets`; errors appear in Settings and the session log. Changes require a new login and never migrate passwords. |
 | `bluetooth-adapter` | empty | The address of the Bluetooth adapter to use when there are two or more ([Bluetooth](bluetooth.md#62-the-model)), written by Settings > Bluetooth & devices > Advanced. Empty, or an adapter that isn't there: the first one. |
 | `brightness` | `yes` | Drive the monitors' own brightness ([brightness](brightness.md)) in the real session. `no` starts no `vela-brightness` and shows no brightness slider. |
 | `update-check` | `yes` | Check for Vela updates in the background and notify when one is available ([updates](updates.md#62-checking)), never on a metered connection. Written by Settings > System > Updates. |
@@ -376,7 +376,7 @@ These are useful for one-off overrides, nested sessions, experiments and trouble
 | Variable | Effect |
 |---|---|
 | `VELA_WALLPAPER` | Override the wallpaper image. SVG, PNG, JPEG and other supported formats can be used. |
-| `VELA_ICON_THEME` | Fallback icon theme when Qt cannot resolve one. Default: `breeze-dark`. |
+| `VELA_ICON_THEME` | Icon theme when none is chosen in Settings or KDE and no `QT_QPA_PLATFORMTHEME` names one ([system appearance](system-appearance.md#5-the-icon-theme-and-the-light-or-dark-mode)). Default: `breeze-dark`. |
 | `VELA_NESTED=1` | Set by the compositor for its apps when it runs in a window of another desktop (never inherited otherwise): Settings then treats the nested Alt shortcuts (Alt+E...) as taken. |
 
 ## Development and renderer diagnostics

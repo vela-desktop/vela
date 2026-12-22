@@ -163,6 +163,8 @@ def hermetic_environment(host, directory):
         "XDG_RUNTIME_DIR": runtime,
         "XDG_CONFIG_DIRS": os.path.join(directory, "etc-xdg"),
         "XDG_DATA_DIRS": ":".join(_system_data_view(directory)),
+        # System Flatpak launchers live outside the XDG data directories.
+        "FLATPAK_SYSTEM_DIR": os.path.join(directory, "flatpak"),
         "DBUS_SYSTEM_BUS_ADDRESS": "unix:path=" + os.path.join(directory, "no-system-bus"),
         "VELA_LOCALED_KEYBOARD": os.path.join(directory, "no-00-keyboard.conf"),
         "VELA_OS_RELEASE": os.path.join(directory, "no-os-release"),

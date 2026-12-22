@@ -142,13 +142,17 @@ class Preferences : public QObject {
     // --- Power ---
     Q_PROPERTY(int screenOffMinutes READ screenOffMinutes WRITE setScreenOffMinutes NOTIFY idleChanged)
     Q_PROPERTY(bool lockOnIdle READ lockOnIdle WRITE setLockOnIdle NOTIFY idleChanged)
-    // Vela's language (language= in vela.conf): "", "it" or "en". Empty: like
-    // the system. The apps apply it themselves (common/src/language.h).
+    // A built catalog suffix, or empty to follow the system.
+    Q_PROPERTY(QVariantList languages READ languages CONSTANT)
     Q_PROPERTY(QString language READ language WRITE setLanguage NOTIFY languageChanged)
     // TEMPORARY until Vela Secrets: selected at the next graphical login.
     Q_PROPERTY(QString secretBackend READ secretBackend WRITE setSecretBackend NOTIFY secretBackendChanged)
     Q_PROPERTY(bool secretBackendConfigured READ secretBackendConfigured NOTIFY secretBackendChanged)
+    Q_PROPERTY(bool anySecretBackendInstalled READ anySecretBackendInstalled NOTIFY secretBackendChanged)
     Q_PROPERTY(bool secretBackendInstalled READ secretBackendInstalled NOTIFY secretBackendChanged)
+    // No saved choice while both KWallet and GNOME's provider are installed:
+    // the session's backend is provisional until the user chooses.
+    Q_PROPERTY(bool secretBackendChoiceNeeded READ secretBackendChoiceNeeded NOTIFY secretBackendChanged)
     Q_PROPERTY(QString credentialStatus READ credentialStatus NOTIFY secretBackendChanged)
     Q_PROPERTY(QString activeSecretBackend READ activeSecretBackend CONSTANT)
     // theme= in vela.conf: a theme's file name without .conf (themes/,
@@ -227,7 +231,13 @@ class Preferences : public QObject {
     Q_PROPERTY(int animationDuration READ animationDuration WRITE setAnimationDuration NOTIFY accessibilityChanged)
 
 public:
-    explicit Preferences(QObject* parent = nullptr);
+    enum class WatchMode {
+        Eager,
+        Deferred,
+    };
+
+    explicit Preferences(QObject* parent = nullptr, WatchMode watchMode = WatchMode::Eager);
+    void startWatching();
 
     QString wallpaper() const { return m_wallpaper; }
     QString defaultWallpaper() const { return vela::defaults::wallpaper(); }
@@ -364,11 +374,14 @@ public:
     void setScreenOffMinutes(int minutes);
     bool lockOnIdle() const { return m_lockOnIdle; }
     void setLockOnIdle(bool on);
+    QVariantList languages() const;
     QString language() const { return m_language; }
     void setLanguage(const QString& language);
     QString secretBackend() const { return m_secretBackend; }
     bool secretBackendConfigured() const { return m_secretBackendConfigured; }
+    bool anySecretBackendInstalled() const;
     bool secretBackendInstalled() const;
+    bool secretBackendChoiceNeeded() const;
     // Check both choices separately before presenting first-login options.
     Q_INVOKABLE bool isSecretBackendInstalled(const QString& backend) const;
     QString credentialStatus() const;
@@ -561,6 +574,7 @@ private:
     void reloadCompositor(); // vela.conf and the compositor's state
     void queryCompositor(); // night light, magnifier...: the current state
     void watchConfig();
+    void attachExternalWatchers();
     void watchThemes();
     bool saveLayouts();
     QString m_saveError;
@@ -590,6 +604,7 @@ private:
     QFileSystemWatcher m_kdeWatcher;
     QTimer m_kdeDebounce;
     QStringList m_desktopSnapshot;
+    bool m_watchingExternal = false;
     bool m_restoredFromFile = false;
     bool m_reportingSaveFailure = false;
 
@@ -623,7 +638,7 @@ private:
     bool m_rememberAppUsage = true;
     QString m_startIcon = QStringLiteral("vela");
     QString m_startIconSource;
-    vela::start::Distribution m_distribution = vela::start::distribution();
+    vela::start::Distribution m_distribution;
     bool m_clockDate = true;
     bool m_clock24 = true;
     bool m_clockSeconds = false;

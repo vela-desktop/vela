@@ -10,6 +10,7 @@
 #include "server.h"
 #include "util.h"
 #include "view.h"
+#include "workspace.h"
 
 #include <math.h>
 #include <stdlib.h>
@@ -47,6 +48,7 @@ static void add_piece(struct vela_snapshot *snapshot, struct vela_node *node, do
 // The surfaces of a surface node, copied as frozen buffers.
 struct surface_copy {
     struct vela_snapshot *snapshot;
+    struct wlr_surface *root;
     double lx, ly; // where the node is, minus the frame's center
     double density; // surface coordinates per logical unit (scene/surface.h)
 };
@@ -66,6 +68,7 @@ static void add_surface_copy(struct wlr_surface *surface, int sx, int sy, void *
     double height = surface->current.height / context->density;
     struct vela_buffer_node *copy = vela_buffer_node_create(context->snapshot->tree, &buffer->base, buffer->texture,
         &src, wlr_output_transform_invert(surface->current.transform), width, height);
+    copy->surface_root = surface == context->root;
     add_piece(context->snapshot, &copy->node, context->lx + sx / context->density,
         context->ly + sy / context->density, width, height);
     ++context->snapshot->surfaces;
@@ -118,7 +121,9 @@ static void collect(struct vela_snapshot *snapshot, struct vela_node *node, doub
     }
     case VELA_NODE_SURFACE: {
         struct wlr_surface *root = ((struct vela_surface_node *)node)->surface;
-        struct surface_copy context = { snapshot, lx - cx, ly - cy, vela_surface_density(root) };
+        // A popup is flattened into this tree too, but never sizes the window.
+        struct wlr_surface *content = node->parent && !node->parent->node.unclipped ? root : NULL;
+        struct surface_copy context = { snapshot, content, lx - cx, ly - cy, vela_surface_density(root) };
         vela_for_each_surface(root, add_surface_copy, &context);
         return;
     }
@@ -139,9 +144,12 @@ static struct vela_snapshot *snapshot_create(struct vela_tree *parent, struct ve
         vela_node_coords(&source->parent->node, &lx, &ly);
     }
     collect(snapshot, source, lx, ly, false);
-    // The window's corners and shadow follow it in the animation.
+    // Keep the window's output restriction while its corners and shadow
+    // follow it in the animation.
     if (source->type == VELA_NODE_TREE) {
-        snapshot->shape = ((struct vela_tree *)source)->shape;
+        const struct vela_tree *tree = (const struct vela_tree *)source;
+        snapshot->shape = tree->shape;
+        snapshot->tree->output_box = tree->output_box;
     }
     if (source->parent == parent) {
         vela_node_place_above(&snapshot->tree->node, source);
@@ -199,6 +207,7 @@ struct animation {
     struct wl_list link; // vela_server.snapshot_animations
     enum vela_snapshot_kind kind;
     struct vela_view *owner; // the window, while it exists (not for closing)
+    bool sticky_close; // the window was pinned to all desktops when it closed
     struct vela_snapshot *snapshot;
     struct vela_tween tween;
     double from_x, from_y, to_x, to_y; // center
@@ -237,17 +246,35 @@ void vela_snapshots_finish(struct vela_server *server)
     }
 }
 
+static void cancel_animation(struct animation *animation)
+{
+    if (animation->owner && animation->kind == VELA_SNAPSHOT_MORPH) {
+        vela_node_set_opacity(&animation->owner->tree->node, 1.0f);
+    }
+    animation_destroy(animation);
+}
+
 void vela_snapshot_cancel(struct vela_server *server, struct vela_view *view)
 {
     struct animation *animation, *next;
     wl_list_for_each_safe (animation, next, &server->snapshot_animations, link) {
-        if (animation->owner != view) {
-            continue;
+        if (animation->owner == view) {
+            cancel_animation(animation);
         }
-        if (animation->kind == VELA_SNAPSHOT_MORPH) {
-            vela_node_set_opacity(&view->tree->node, 1.0f);
+    }
+}
+
+void vela_snapshots_cancel_hidden(struct vela_server *server)
+{
+    struct animation *animation, *next;
+    wl_list_for_each_safe(animation, next, &server->snapshot_animations, link)
+    {
+        // A close has no live owner. It started on the desktop we just
+        // left, so only a window pinned to all desktops can keep fading.
+        bool visible = animation->owner ? vela_view_on_current_workspace(animation->owner) : animation->sticky_close;
+        if (!visible) {
+            cancel_animation(animation);
         }
-        animation_destroy(animation);
     }
 }
 
@@ -257,6 +284,7 @@ static struct animation *animation_create(struct vela_view *view, enum vela_snap
     struct animation *animation = VELA_NEW(struct animation);
     animation->kind = kind;
     animation->owner = kind == VELA_SNAPSHOT_CLOSE ? NULL : view;
+    animation->sticky_close = kind == VELA_SNAPSHOT_CLOSE && view->sticky;
     animation->snapshot = snapshot_create(tree->node.parent, &tree->node, frame);
     animation->from_x = frame.x + frame.width / 2.0;
     animation->from_y = frame.y + frame.height / 2.0;
@@ -273,6 +301,11 @@ static struct animation *animation_create(struct vela_view *view, enum vela_snap
 
 bool vela_snapshot_animate(struct vela_server *server, struct vela_view *view, enum vela_snapshot_kind kind)
 {
+    // A client can minimize or close after losing focus on a desktop
+    // switch. A copy of its disabled tree would still draw here.
+    if (!vela_view_on_current_workspace(view)) {
+        return false;
+    }
     struct wlr_box frame = vela_view_frame_box(view);
     if (frame.width <= 0 || frame.height <= 0) {
         return false;
@@ -362,6 +395,11 @@ bool vela_snapshots_tick(struct vela_server *server, double now_ms, double wall_
             bool restored = a->kind == VELA_SNAPSHOT_RESTORE;
             if (a->kind == VELA_SNAPSHOT_MORPH) {
                 vela_node_set_opacity(&owner->tree->node, 1.0f);
+                if (vela_motion_logger) {
+                    const struct vela_shape *shape = &owner->tree->shape;
+                    wlr_log(WLR_INFO, "animation: morph #%u window radius %.3f", a->tween.serial,
+                        shape->enabled ? shape->radius : 0.0);
+                }
             }
             animation_destroy(a);
             if (restored && owner) {

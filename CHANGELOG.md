@@ -10,9 +10,121 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- Icons no longer turn into a generic gear when Vela uses GNOME's password
+  manager: Vela uses Breeze unless you choose another icon theme, and takes
+  from Breeze the icons that theme lacks. The Fedora package now requires
+  Breeze's icons (#431).
+
+- On Fedora, `vela-update` now installs every package that a local build
+  needs, so the build no longer stops while CMake generates its files
+  (#426).
+
+- Signing out with Settings or Files open no longer crashes Qt when it
+  tries to reconnect. Both apps can still reconnect after a compositor
+  crash (#397).
+
+- Windows keep their normal size and position when you switch snapped sides
+  quickly or cancel a keyboard resize, including X11 windows and apps
+  that draw their own shadows. At fractional scales, floating
+  windows keep their last row and column, and side-by-side windows at 175%
+  can fit both outer edges on screen (#413, #416).
+
+- In virtual machines using Mesa Venus, Vela stays responsive while another
+  application is using the GPU heavily (#412).
+
+- On AMD GPUs using RADV, an app that reuses buffers with implicit
+  synchronization no longer stalls animations in other windows (#438).
+
+- Settings offers a language once any Vela app has a finished translation.
+  Spanish (Spain) also picks up Weblate's European Spanish catalog.
+  Apps without that translation fall back to English.
+
+- Start now finds Flatpak apps and their icons even if you install Flatpak
+  during the current session. You can search for and launch them immediately
+  without signing out (#408).
+
+- Switching desktops or minimizing a window releases its pointer lock and
+  ends any window move or resize. Hidden windows stay hidden during animations,
+  and a desktop shortcut no longer sends an arrow key to the newly focused app.
+  X11 windows reopened during a desktop switch accept clicks again.
+
+- Clicking another mouse button while moving or resizing a window no longer
+  interrupts the drag, including in Qt apps with their own title bars.
+  A drag continues while a second mouse holds the same button.
+
+- With Sticky Keys enabled, releasing Ctrl before an arrow key restores
+  the normal step when moving or resizing a window with the keyboard.
+
+- Fullscreen windows follow display scale changes, and X11 games use the
+  exact display resolution at fractional scales without covering the next
+  monitor. Reverting a display preview brings windows back to the original
+  monitor. Maximized windows remember their normal size when a larger
+  monitor disconnects and returns. Restoring a window after a scale change
+  keeps its title bar within reach.
+
+- When a move requires copying, Files leaves newly added files behind
+  if the copy did not include them. If copying or syncing an item fails,
+  Files keeps that item's source. Files checks that an item approved
+  for replacement still matches. For a previously free name, Files
+  refuses to overwrite an item another program creates. An approved
+  replacement can still race a change between the last check and the
+  rename. Files no longer offers to undo a merged move by moving the
+  entire destination folder.
+
+- Icons in the system tray and across Vela stay sharp at 100% and fractional
+  scales. Open Wayland windows now redraw at the new scale when you change
+  it, even if the windows stay in place. Thanks to @juan-giovanolli (#370).
+
+- The shell, Settings, Files and authorization prompt no longer link
+  directly to private Qt APIs, reducing the risk of startup failures after
+  Qt updates. Settings uses an opaque background outside Vela.
+
+- Quick Settings and Notification Center keep their shadows as they
+  slide past their resting position with Expressive motion enabled.
+
+- Vela uses only the password manager you chose. On a computer with both
+  Plasma and GNOME installed, the login could start KWallet and GNOME
+  Keyring (or oo7) together, so apps saved passwords in different places
+  and Vela warned that the password manager was unavailable. With a choice
+  saved in Settings > System, Vela now stops the other one when it signs in,
+  and KWallet is unlocked with the login password as in Plasma. If Plasma or
+  GNOME then logs in alongside Vela, its password manager can start again.
+  With only one of them installed Vela uses it without asking; with both installed
+  and no choice yet, a window explains that the session is provisional
+  until you choose.
+
+- Logging out of Vela while a Plasma or GNOME session of the same user is
+  still running no longer breaks that session: Vela used to clear the display
+  and desktop variables in the user's shared systemd environment even after
+  the other session had replaced them, so apps started there afterwards could
+  not find their display. Vela now removes only what is still its own.
+
+- The updater now verifies the signed provenance of the exact package it
+  installs after authorization, on both Beta and Experimental downloads.
+  Experimental no longer suggests installing cached files directly after
+  a failed build. On Fedora and Ubuntu, Beta `--force` now reinstalls an
+  already installed version.
+
+- **Copy as path** in Files and on the desktop now quotes each path for a
+  POSIX shell. Pasting several paths passes them as separate arguments.
+
 - X11 games under Wine, such as STRAFE, regain focus and resume after
   switching away and back: Vela now tells X11 windows when they are
-  minimized or restored.
+  minimized or restored. A fullscreen game restored from the taskbar or
+  with Alt+Tab no longer minimizes itself again at once, and one Alt+Tab
+  brings back a fullscreen game that minimized itself when left. A game that
+  locked the mouse lets it go as soon as it is minimized, so the cursor is
+  back on the desktop right away. An X11 game still playing music while it
+  is minimized, covered or on another desktop no longer stutters. Thanks to
+  @20plays.
+
+- A `vela-compositor` that can't find its session hook or a helper program,
+  such as one built for another install layout and copied over an installed
+  Vela, now logs an error that names the compositor's directory and the
+  libexec directory it searched, and how to build a matching one. The missing session hook, which leaves the services
+  that D-Bus and systemd start without a display, was only an INFO line. The
+  development guide lists the build options that match each package. Thanks to
+  @20plays.
 
 - German: the shell, Files, Settings, the lock screen and the authorization
   prompt, chosen in Settings > Time and language or from the system's

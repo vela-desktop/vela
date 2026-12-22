@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include "applicationpaths.h"
+
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -101,8 +103,18 @@ inline QStringList names(const QString& mime)
 
 inline bool installed(const QString& desktopId)
 {
-    return !desktopId.isEmpty()
-        && !QStandardPaths::locate(QStandardPaths::ApplicationsLocation, desktopId).isEmpty();
+    // Settings offers the same catalogue as Start. A newly discovered
+    // Flatpak must still be found when reading back a saved default.
+    if (desktopId.isEmpty() || desktopId.contains(u'/')) {
+        return false;
+    }
+    const QStringList locations = vela::applicationDataLocations();
+    for (const QString& data : locations) {
+        if (QFileInfo(data + QStringLiteral("/applications/") + desktopId).isFile()) {
+            return true;
+        }
+    }
+    return false;
 }
 
 // The default app for a type (.desktop id), or empty.

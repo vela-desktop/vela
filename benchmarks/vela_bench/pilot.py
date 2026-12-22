@@ -26,6 +26,7 @@ import time
 import uuid
 
 from . import BenchError
+from .desktop import VERSION as DESKTOP_VERSION
 from .archive import append_event, atomic_json, durable_mkdir, read_json
 from .discovery import sessions, file_hash
 from .host import HostOperationError, require_current_home_isolation
@@ -286,7 +287,7 @@ def begin(host, targets=None, seconds=30, assume_yes=False, layout=Layout(), pre
                 if str(tool_path) not in record["files"]:
                     raise BenchError(f"Install {name} first: setup --tools-dir BUILD/tools")
                 trusted(tool_path)
-        if request["workload"] == "p3-desktop-observation-v3":
+        if request["workload"] == DESKTOP_VERSION:
             scene_tool = layout.helper.parent / "vela-bench-scene"
             if str(scene_tool) not in record["files"]:
                 raise BenchError("Install vela-bench-scene first: setup --tools-dir BUILD/tools")
@@ -800,9 +801,9 @@ def worker(host, layout=Layout()):
                 atomic_json(directory / f"{target}-desktop-profile.json", profile)
                 cursor_profile = prepare_cursor_profile(layout, record)
                 atomic_json(directory / f"{target}-cursor-profile.json", cursor_profile)
-                if request and request["workload"] == "p3-desktop-observation-v3":
+                if request and request["workload"] == DESKTOP_VERSION:
                     from .desktop import prepare_scene
-                    prepare_scene(layout, record)
+                    prepare_scene(layout, record, target=target, phase=request["block"]["phase"])
                 marker = layout.home / ".pilot-profile"
                 marker.write_text(target + "\n")
                 os.chown(marker, record["uid"], record["gid"])
@@ -875,7 +876,7 @@ def worker(host, layout=Layout()):
                     phase = request["block"]["phase"]
                     update(directory, state, "measure" if request["measurement_executed"] else "exercise", target=target, scenario=phase)
                     if request["measurement_executed"] and not diagnostic_failures:
-                        if request["workload"] == "p3-desktop-observation-v3":
+                        if request["workload"] == DESKTOP_VERSION:
                             from .desktop import run_observation
                             measured = run_observation(host, record, directory, target, layout,
                                 state["conditions_snapshot"]["profile"], phase, health,
@@ -1487,7 +1488,6 @@ def launcher_main(argv=None):
     capture = sub.add_parser("_capture")
     capture.add_argument("target", choices=("vela", "plasma"))
     capture.add_argument("primary")
-    capture.add_argument("--one", action="store_true")
     qualify = sub.add_parser("qualify")
     qualify.add_argument("--target", action="append", choices=("vela", "plasma"))
     qualify.add_argument("--yes", action="store_true")
@@ -1514,7 +1514,7 @@ def launcher_main(argv=None):
             if os.getuid() != user.pw_uid or os.geteuid() != user.pw_uid or user.pw_uid == 0:
                 raise BenchError("Capture may only run as the reserved unprivileged account")
             check_profile_environment(os.environ, user.pw_dir, f"/run/user/{user.pw_uid}")
-            capture_worker(args.target, args.primary, Layout(), count=1 if args.one else 12)
+            capture_worker(args.target, args.primary, Layout())
             return 0
         if args.command == "_session":
             print("vela-benchmark-session: " + json.dumps({"stage": "entry", "pid": os.getpid(),

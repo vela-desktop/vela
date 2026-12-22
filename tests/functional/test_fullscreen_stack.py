@@ -55,6 +55,37 @@ def wait_pixel_change(vela, x, y, baseline, timeout=0.45):
 
 
 class FullscreenStack(unittest.TestCase):
+    def test_fractional_x11_fullscreen_stays_on_its_output(self):
+        # 2560 native pixels at 150% occupy 1706 2/3 logical units, but
+        # the next output starts at 1706. Check both shared edges.
+        for width, height, x, y, edge in ((2560, 1440, 1706, 0, (0, 200)),
+                                          (1440, 2560, 0, 1706, (200, 0))):
+            with self.subTest(edge=edge), Session(size=f"{width}x{height}@60",
+                                                  scale="HEADLESS-1=1.5,HEADLESS-2=1") as vela:
+                vela.command("test-output add 1920x1080")
+                vela.wait_for(lambda s: len(s["outputs"]) == 2, what="second output")
+                vela.randr("--output", "HEADLESS-2", "--pos", f"{x},{y}")
+                vela.input("move", x + 200, y + 300)
+                panel(vela, "taskbar", "fullscreen-taskbar")
+                vela.input("move", 500, 300)
+                first = game(vela, x11=True)
+                vela.input("move", x + 200, y + 300)
+                second = game(vela)
+                vela.wait_still(second)
+                reference = vela.pixels(output=1)
+
+                vela.command(f"window {first} activate")
+                vela.wait_for(lambda s: s["focused"] == first, what="X11 game activated")
+                self.assertEqual(vela.wait_still(first), (0, 0, width * 2 // 3, height * 2 // 3))
+                # The last native pixel must still be drawn on the first
+                # output. Neither it nor the taskbar may cover the second.
+                self.assertEqual(vela.pixels().at(width - 1, height - 1), (255, 128, 0))
+                current = vela.pixels(output=1)
+                self.assertEqual(current.at(128, 1060), reference.at(128, 1060))
+                self.assertEqual(current.at(*edge), reference.at(*edge))
+                vela.input("move", x + edge[0], y + edge[1], "sleep", 80, "click")
+                vela.wait_for(lambda s: s["focused"] == second, what="click on the shared edge")
+
     def test_new_app_is_visibly_above_fullscreen(self):
         with Session(size="1280x720@60") as vela:
             fullscreen = game(vela)

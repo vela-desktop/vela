@@ -29,16 +29,17 @@ struct vela_buffer;
 struct vela_server;
 struct vela_view;
 
+struct vela_workspace {
+    char *name; // "": "Desktop N"
+    uint64_t id; // session-local identity, preserved across renames and moves
+};
+
 struct vela_workspaces {
     struct vela_server *server;
-    char **names; // one per desktop; "": "Desktop N"
+    struct vela_workspace *desktops;
+    uint64_t last_id;
     int count;
     int capacity;
-    // One per desktop: never reused in a session, so that a tool can act on
-    // the desktop it made and on no other that took its place or position.
-    int *ids;
-    int id_capacity;
-    int next_id;
     int current;
     char **sticky_apps; // their windows are on all desktops
     int sticky_count;
@@ -65,8 +66,6 @@ void vela_workspaces_destroy(struct vela_workspaces *workspaces);
 // it's already being given to a window there).
 void vela_workspaces_switch(struct vela_server *server, int index, bool refocus_after);
 int vela_workspaces_add(struct vela_server *server); // the new desktop's index
-// The index of the desktop with that id, -1 if it is gone.
-int vela_workspaces_index_of(const struct vela_workspaces *workspaces, int id);
 void vela_workspaces_remove(struct vela_server *server, int index);
 void vela_workspaces_rename(struct vela_server *server, int index, const char *name);
 void vela_workspaces_move(struct vela_server *server, int from, int to);

@@ -461,8 +461,7 @@ static void theme(struct vela_server *server, const struct vela_theme_args *args
 }
 
 // workspace switch|close <n>, workspace new [switch], workspace rename <n>
-// <name>, workspace move <from> <to>: from Task View. workspace close-id|
-// rename-id <id>: the desktop with that id only (the benchmark's fixture).
+// <name>, workspace move <from> <to>: from Task View.
 static void workspace(struct vela_server *server, const struct vela_workspace_args *args)
 {
     switch (args->verb) {
@@ -476,16 +475,6 @@ static void workspace(struct vela_server *server, const struct vela_workspace_ar
     }
     case VELA_WORKSPACE_CLOSE: vela_workspaces_remove(server, args->a); break;
     case VELA_WORKSPACE_RENAME: vela_workspaces_rename(server, args->a, args->name); break;
-    case VELA_WORKSPACE_CLOSE_ID: {
-        const int index = vela_workspaces_index_of(server->workspaces, args->a);
-        if (index >= 0) vela_workspaces_remove(server, index);
-        break;
-    }
-    case VELA_WORKSPACE_RENAME_ID: {
-        const int index = vela_workspaces_index_of(server->workspaces, args->a);
-        if (index >= 0) vela_workspaces_rename(server, index, args->name);
-        break;
-    }
     case VELA_WORKSPACE_MOVE: vela_workspaces_move(server, args->a, args->b); break;
     case VELA_WORKSPACE_INVALID: break;
     }

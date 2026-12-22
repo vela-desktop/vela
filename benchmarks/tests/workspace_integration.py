@@ -1,209 +1,169 @@
 #!/usr/bin/env python3
 # SPDX-FileCopyrightText: 2026 Brando Giuffrida
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""vela-bench-desktop --workspace against a private Vela compositor.
+"""Exercise --workspace with a fake Vela socket and a private mock KWin bus."""
 
-The P3 motion integration covers the fixture's normal create/remove cycle;
-this covers what must not happen: creating twice, removing from another
-workspace, removing a workspace the fixture did not add, removing the last
-one."""
-from pathlib import Path
 import json
 import os
+from pathlib import Path
+import shutil
 import socket
 import subprocess
 import sys
 import tempfile
-import threading
 import time
-
-sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests/functional"))
-from harness import Session, isolate_from_host, tool  # noqa: E402
+import unittest
 
 FIXTURE = 'Vela benchmark fixture'
+KWIN = 'org.kde.KWin.VirtualDesktopManager'
 
 
-class FakeVela:
-    """The command socket of a Vela session, one command per connection, as
-    the adapter speaks it: a workspaces state with stable ids, workspace new,
-    rename-id and close-id. `on_rename` decides what a rename does."""
+class WorkspaceAdapter(unittest.TestCase):
+    def setUp(self):
+        root = self.enterContext(tempfile.TemporaryDirectory(prefix='vela-workspace-', dir='/tmp'))
+        self.env = {'HOME': root, 'PATH': '/usr/bin:/bin', 'XDG_RUNTIME_DIR': root, 'WAYLAND_DISPLAY': 'fake',
+                    'DBUS_SESSION_BUS_ADDRESS': 'unix:path=' + root + '/no-user-bus',
+                    'DBUS_SYSTEM_BUS_ADDRESS': 'unix:path=' + root + '/no-system-bus'}
+        self.context = None
 
-    def __init__(self, directory, on_rename):
-        self.path = Path(directory) / 'vela-wayland-fake.sock'
-        self.state = {'current': 0, 'names': [''], 'ids': [1]}
-        self.next_id = 2
-        self.seen = []
-        self.on_rename = on_rename
-        self.listener = None
-        self.unbind_on_ack = False
-        self.stop = threading.Event()
-        self.bind()
-        self.thread = threading.Thread(target=self.serve, daemon=True)
-        self.thread.start()
-
-    def bind(self):
-        listener = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        listener.bind(str(self.path))
-        listener.listen(16)
-        listener.settimeout(.05)
-        self.listener = listener
-
-    def unbind(self):
-        self.listener.close()
-        self.path.unlink()
-        self.listener = None
-
-    def add(self, name):
-        self.state['names'].append(name)
-        self.state['ids'].append(self.next_id)
-        self.next_id += 1
-
-    def remove(self, workspace_id):
-        if workspace_id in self.state['ids']:
-            index = self.state['ids'].index(workspace_id)
-            del self.state['names'][index], self.state['ids'][index]
-
-    def serve(self):
-        unbound_at = None
-        while not self.stop.is_set():
-            if self.listener is None:
-                # Back once the adapter has certainly tried to connect for
-                # its rename; its rollback keeps trying for a second.
-                if time.monotonic() - unbound_at >= .1:
-                    self.bind()
-                time.sleep(.01)
-                continue
+    def invoke(self, target, operation, *args, reply=None, error=None):
+        with subprocess.Popen([ADAPTER, '--workspace', target, operation, *args], env=self.env,
+                              stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True) as process:
             try:
-                conn, _ = self.listener.accept()
-            except TimeoutError:
-                continue
-            with conn:
-                data = conn.recv(4096).decode(errors='replace')
-                self.seen.append(data.strip())
-                words = data.split(maxsplit=3)
-                if data == 'workspaces\n':
-                    reply = (json.dumps(self.state) + '\n').encode()
-                    if self.unbind_on_ack and len(self.state['names']) == 2:
-                        # Gone before the adapter reads the acknowledgement:
-                        # its rename cannot connect.
-                        self.unbind_on_ack = False
-                        self.unbind()
-                        unbound_at = time.monotonic()
-                    conn.sendall(reply)
-                elif data == 'workspace new\n':
-                    self.add('')
-                elif words[:2] == ['workspace', 'rename-id']:
-                    self.on_rename(self, int(words[2]), words[3].rstrip('\n'))
-                elif words[:2] == ['workspace', 'close-id']:
-                    self.remove(int(words[2]))
-
-    def close(self):
-        self.stop.set()
-        self.thread.join(timeout=3)
-        if self.listener:
-            self.listener.close()
-
-
-def rename(fake, workspace_id, name):
-    fake.state['names'][fake.state['ids'].index(workspace_id)] = name
-
-
-def replace(fake, workspace_id, name):
-    # Someone closes the new workspace and adds one of theirs, with the
-    # fixture's name, in its place.
-    fake.remove(workspace_id)
-    fake.add(name)
-
-
-def fake_vela_socket_rollback_checks():
-    """The adapter removes the workspace it saw appear, by its id, whatever
-    stops the creation, and never another one in its place."""
-    scenarios = {
-        # The rename never reaches Vela: the transport fails.
-        'rename-transport-fails': (rename, True, 'workspace socket connection failed', [''], [1]),
-        # Vela takes the rename but never applies it: the state does not settle.
-        'rename-not-applied': (lambda *_: None, False, 'did not settle', [''], [1]),
-        # Ours is replaced under the fixture's name before it settles.
-        'replaced-under-fixture-name': (replace, False, 'did not settle', ['', FIXTURE], [1, 3]),
-    }
-    for scenario, (on_rename, unbind, message, names, ids) in scenarios.items():
-        with tempfile.TemporaryDirectory(prefix='vela-ws-fake-') as tmp:
-            fake = FakeVela(tmp, on_rename)
-            fake.unbind_on_ack = unbind
-            try:
-                env = dict(os.environ, XDG_RUNTIME_DIR=tmp, WAYLAND_DISPLAY='wayland-fake')
-                result = subprocess.run([tool('vela-bench-desktop'), '--workspace', 'vela', 'create'],
-                                        env=env, capture_output=True, text=True, timeout=15)
+                if reply is not None:
+                    connection, _ = self.listener.accept()
+                    with connection:
+                        connection.settimeout(3)
+                        self.assertEqual(connection.recv(256), b'workspaces\n')
+                        connection.sendall((json.dumps(reply) + '\n').encode())
+                deadline = time.monotonic() + 8
+                while self.context and process.poll() is None and time.monotonic() < deadline:
+                    while self.context.pending():
+                        self.context.iteration(False)
+                    time.sleep(.005)
+                output, errors = process.communicate(timeout=3)
             finally:
-                fake.close()
-            assert result.returncode != 0 and message in result.stderr, (scenario, result.stderr)
-            assert (fake.state['names'], fake.state['ids']) == (names, ids), (scenario, fake.state, fake.seen)
-            assert 'workspace rename-id 2 ' + FIXTURE in fake.seen or unbind, (scenario, fake.seen)
-            closes = [command for command in fake.seen if command.startswith('workspace close-id')]
-            assert closes == (['workspace close-id 2'] if ids == [1] else []), (scenario, fake.seen)
+                if process.poll() is None:
+                    process.kill()
+                    process.wait(timeout=3)
+        if error is not None:
+            self.assertNotEqual(process.returncode, 0)
+            self.assertIn(error, errors)
+            self.assertEqual(output, '')
+            return None
+        self.assertEqual(process.returncode, 0, errors)
+        return json.loads(output)
 
+    def test_vela_is_read_only_even_with_real_ids(self):
+        self.listener = self.enterContext(socket.socket(socket.AF_UNIX))
+        self.listener.bind(str(Path(self.env['XDG_RUNTIME_DIR']) / 'vela-fake.sock'))
+        self.listener.listen()
+        self.listener.settimeout(3)
+        for args in (('create',), ('remove', '2')):
+            self.invoke('vela', *args, error='read-only')
+        single = {'names': ['Main'], 'current': 0}
+        pair = {'names': ['Main', 'Other'], 'current': 1}
+        for state, ids, stable in ((single, ['0'], False), (pair, ['0', '1'], False),
+                                   (dict(pair, ids=[34, 78]), ['34', '78'], True)):
+            result = self.invoke('vela', 'state', reply=state)
+            self.assertEqual(result['names'], state['names'])
+            self.assertEqual(result['current_index'], state['current'])
+            self.assertEqual(result['ids'], ids)
+            self.assertIs(result['stable_ids'], stable)
+            self.assertNotIn('created_id', result)
+        for invalid in ([2], [2, 2], [0, 7]):
+            self.invoke('vela', 'state', reply=dict(pair, ids=invalid), error='invalid')
 
-def workspace(env, operation, *arguments, ok=True):
-    result = subprocess.run([tool('vela-bench-desktop'), '--workspace', 'vela', operation, *arguments], env=env,
-                            capture_output=True, text=True, timeout=30)
-    assert (result.returncode == 0) == ok, (operation, result.returncode, result.stdout, result.stderr)
-    return json.loads(result.stdout) if ok else result.stderr
+    def fake_kwin(self, after_ack=None):
+        try:
+            from gi.repository import Gio, GLib
+        except ImportError:
+            self.skipTest('Gio Python bindings unavailable')
+        if not shutil.which('dbus-daemon'):
+            self.skipTest('dbus-daemon unavailable')
+        daemon = Gio.TestDBus.new(Gio.TestDBusFlags.NONE)
+        daemon.up()
+        self.addCleanup(daemon.down)
+        address = daemon.get_bus_address()
+        self.assertTrue(address)
+        self.env['DBUS_SESSION_BUS_ADDRESS'] = address
+        flags = Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT | Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION
+        bus = Gio.DBusConnection.new_for_address_sync(address, flags, None, None)
+        self.addCleanup(bus.close_sync, None)
+        self.context = GLib.MainContext.default()
+        self.desktops = [('first', 'Main')]
+        self.active = 'first'
+        self.calls = []
+        interface = Gio.DBusNodeInfo.new_for_xml(f"""<node><interface name="{KWIN}">
+          <property name="current" type="s" access="read"/>
+          <property name="count" type="u" access="read"/>
+          <property name="desktops" type="a(uss)" access="read"/>
+          <method name="createDesktop"><arg type="u" direction="in"/><arg type="s" direction="in"/></method>
+          <method name="removeDesktop"><arg type="s" direction="in"/></method>
+        </interface></node>""")
 
+        def get_property(connection, sender, path, interface, name):
+            nonlocal after_ack
+            if name == 'current':
+                return GLib.Variant('s', self.active)
+            if name == 'count':
+                return GLib.Variant('u', len(self.desktops))
+            reply = GLib.Variant('a(uss)', [(i, *item) for i, item in enumerate(self.desktops)])
+            if len(self.desktops) == 2 and after_ack:
+                self.desktops[1] = after_ack
+                after_ack = None
+            return reply
 
-def settle(vela, count):
-    deadline = time.monotonic() + 5
-    while len(vela.query('workspaces')['names']) != count:
-        assert time.monotonic() < deadline, f'expected {count} workspaces'
-        time.sleep(.05)
+        def method(connection, sender, path, interface, member, parameters, invocation):
+            args = parameters.unpack()
+            self.calls.append((member, *args))
+            if member == 'createDesktop':
+                self.desktops.insert(args[0], ('added', args[1]))
+            elif member == 'removeDesktop':
+                self.desktops = [item for item in self.desktops if item[0] != args[0]]
+            invocation.return_value(GLib.Variant('()', ()))
 
+        registration = bus.register_object('/VirtualDesktopManager', interface.interfaces[0], method, get_property, None)
+        self.addCleanup(bus.unregister_object, registration)
+        answer = bus.call_sync('org.freedesktop.DBus', '/org/freedesktop/DBus', 'org.freedesktop.DBus', 'RequestName',
+                               GLib.Variant('(su)', ('org.kde.KWin', 4)), None, Gio.DBusCallFlags.NONE, 3000, None)
+        self.assertEqual(answer.unpack(), (1,))
 
-def main():
-    # A runtime directory of its own: the compositor refuses its command
-    # socket without a private one, and CTest may pass none.
-    isolate_from_host()
-    with Session(size='1280x720@60') as vela:
-        env = vela.client_env
-        initial = workspace(env, 'state')
-        assert (initial['count'], initial['current_index'], initial['event']) == (1, 0, 'workspace-state'), initial
-        created = workspace(env, 'create')
-        assert created['count'] == 2 and created['names'][1] == FIXTURE and created['current_index'] == 0, created
-        ours = created['ids'][1]
-        assert ours != initial['ids'][0], created
-        # Creating again adds nothing: the fixture only fills a one-workspace desktop.
-        assert workspace(env, 'create')['names'] == created['names']
-        # Never removed from another workspace than the first.
-        vela.command('workspace switch 1')
-        deadline = time.monotonic() + 5
-        while vela.query('workspaces')['current'] != 1:
-            assert time.monotonic() < deadline
-            time.sleep(.05)
-        assert 'refusing' in workspace(env, 'remove', ours, ok=False)
-        vela.command('workspace switch 0')
-        # Nor by an id that is not the fixture's.
-        assert 'refusing' in workspace(env, 'remove', initial['ids'][0], ok=False)
-        removed = workspace(env, 'remove', ours)
-        assert removed['count'] == 1 and removed['names'] == initial['names'], removed
-        assert removed['ids'] == initial['ids'], removed
-        # Nothing left of ours; a workspace someone else added, even under
-        # the fixture's name at the fixture's place, is not ours.
-        assert 'refusing' in workspace(env, 'remove', ours, ok=False)
-        vela.command('workspace new')
-        settle(vela, 2)
-        vela.command('workspace rename 1 ' + FIXTURE)
-        deadline = time.monotonic() + 5
-        while vela.query('workspaces')['names'][1] != FIXTURE:
-            assert time.monotonic() < deadline
-            time.sleep(.05)
-        assert 'refusing' in workspace(env, 'remove', ours, ok=False)
-        # The compositor's own guard: a gone id closes nothing.
-        vela.command(f'workspace close-id {ours}')
-        replacement = workspace(env, 'state')
-        assert replacement['count'] == 2 and replacement['ids'][1] != ours, replacement
-        vela.command(f"workspace close-id {replacement['ids'][1]}")
-        settle(vela, 1)
-    fake_vela_socket_rollback_checks()
-    print('vela-bench-desktop --workspace refuses everything but its own fixture.')
+    def test_plasma_removal_requires_the_id_of_the_created_desktop(self):
+        self.fake_kwin()
+        initial = self.invoke('plasma', 'state')
+        created = self.invoke('plasma', 'create')
+        self.assertTrue(created['stable_ids'])
+        self.assertEqual(created['created_id'], 'added')
+        self.assertNotIn('created_id', self.invoke('plasma', 'create'))
+        self.invoke('plasma', 'remove', error='refusing')
+        self.invoke('plasma', 'remove', 'first', error='refusing')
+        self.active = 'added'
+        self.invoke('plasma', 'remove', 'added', error='refusing')
+        self.active = 'first'
+        restored = self.invoke('plasma', 'remove', created['created_id'])
+        self.assertEqual(restored['ids'], initial['ids'])
+        self.assertEqual(restored['names'], initial['names'])
+        self.invoke('plasma', 'remove', 'added', error='refusing')
+        self.desktops.append(('another', FIXTURE))
+        self.invoke('plasma', 'remove', 'added', error='refusing')
+        self.assertEqual(self.calls, [('createDesktop', 1, FIXTURE), ('removeDesktop', 'added')])
+
+    def test_plasma_failed_settle_rolls_back_by_id_even_if_renamed(self):
+        self.fake_kwin(after_ack=('added', 'Renamed before confirmation'))
+        self.invoke('plasma', 'create', error='did not settle')
+        self.assertEqual(self.desktops, [('first', 'Main')])
+        self.assertEqual(self.calls, [('createDesktop', 1, FIXTURE), ('removeDesktop', 'added')])
+
+    def test_plasma_never_removes_a_replacement_with_the_same_name(self):
+        self.fake_kwin(after_ack=('another', FIXTURE))
+        self.invoke('plasma', 'create', error='did not settle')
+        self.assertEqual(self.desktops, [('first', 'Main'), ('another', FIXTURE)])
+        self.assertEqual(self.calls, [('createDesktop', 1, FIXTURE)])
 
 
 if __name__ == '__main__':
-    main()
+    if os.getuid() == 0:
+        raise SystemExit(77)
+    ADAPTER = sys.argv.pop(1)
+    unittest.main()

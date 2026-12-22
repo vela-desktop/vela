@@ -24,6 +24,7 @@ struct wlr_layer_surface_v1;
 
 struct vela_layer_surface {
     struct vela_owner owner; // first field: the tree's vela_node.data
+    struct vela_discovery_role discovery;
     struct wl_list link; // vela_server.layer_surfaces
     struct vela_server *server;
     struct wlr_layer_surface_v1 *wlr;

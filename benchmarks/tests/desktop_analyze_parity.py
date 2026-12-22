@@ -5,8 +5,9 @@
 """The two P3 pixel detectors agree: vela-bench-desktop --analyze, which the
 capture route records, and desktop_pixels.evidence, which the audit recomputes
 from the original PNGs. Scenes are drawn as vela-bench-scene paints them."""
-from pathlib import Path
+import base64
 import json
+from pathlib import Path
 import subprocess
 import sys
 import tempfile
@@ -46,6 +47,16 @@ class Picture:
         return self
 
 
+def narrow_decoy():
+    # A full stride-17 footer outside the 400-pixel scene. Its bits are
+    # invalid, so the decoder must still try the real stride-8 marker.
+    picture = Picture().scene(200, 50, 400, 300)
+    picture.fill(200 + 16 + 32 + 32 * 17, 50 + 16, 1, 1, (32, 64, 224))
+    picture.fill(200 + 16 + 48 + 32 * 17, 50 + 16, 1, 1, (224, 128, 32))
+    picture.fill(200 + 16 + 48 + 32 * 17, 50 + 16 + 31, 1, 1, (224, 128, 32))
+    return picture
+
+
 def both(binary, picture, directory, name):
     path = Path(directory) / (name + '.png')
     path.write_bytes(png_bytes(WIDTH, HEIGHT, picture.rgb))
@@ -53,8 +64,10 @@ def both(binary, picture, directory, name):
     assert native.returncode == 0, (name, native.stderr)
     native = json.loads(native.stdout)
     audit = evidence(path)
+    archived = evidence(path, raw=base64.b64decode(native['png_base64'], validate=True))
     for key in ('width', 'height', 'markers', 'tiles', 'rectangles'):
         assert native[key] == audit[key], (name, key, native[key], audit[key])
+        assert native[key] == archived[key], (name, key, 'saved PNG differs', archived[key])
     return audit
 
 
@@ -63,6 +76,8 @@ def frames(result):
 
 
 def main(binary):
+    if not __debug__:
+        raise RuntimeError('Pixel parity checks require Python assertions')
     with tempfile.TemporaryDirectory(prefix='vela-p3-parity-') as directory:
         result = both(binary, Picture().scene(100, 120, 640, 360), directory, 'exact')
         assert frames(result) == [SCENE] and result['rectangles'] == {str(SCENE): [100, 120, 640, 360]}, result
@@ -73,26 +88,24 @@ def main(binary):
         # Narrow windows use the 8-pixel identity stride.
         result = both(binary, Picture().scene(900, 50, 400, 300), directory, 'narrow')
         assert frames(result) == [SCENE] and result['rectangles'] == {str(SCENE): [900, 50, 400, 300]}, result
-        # Stride-17 decoy pixels outside a 400-pixel scene must not hide its
-        # valid stride-8 marker: the whole stride-17 footer matches (both
-        # orange samples), but its bit samples beyond the scene are invalid,
-        # so the decoder must go on to stride 8.
-        decoy = Picture().scene(200, 50, 400, 300)
-        decoy.fill(200 + 16 + 32 + 32 * 17, 50 + 16, 1, 1, (32, 64, 224))
-        decoy.fill(200 + 16 + 48 + 32 * 17, 50 + 16, 1, 1, (224, 128, 32))
-        decoy.fill(200 + 16 + 48 + 32 * 17, 50 + 16 + 31, 1, 1, (224, 128, 32))
-        result = both(binary, decoy, directory, 'narrow-stride17-decoy')
+        result = both(binary, narrow_decoy(), directory, 'narrow-stride17-decoy')
         assert frames(result) == [SCENE] and result['rectangles'] == {str(SCENE): [200, 50, 400, 300]}, result
         # The scene and its Alt+Tab peer side by side.
         result = both(binary, Picture().scene(50, 50, 640, 360).scene(720, 420, 640, 360, PEER), directory, 'two')
         assert result['rectangles'] == {str(SCENE): [50, 50, 640, 360], str(PEER): [720, 420, 640, 360]}, result
+        # A unique grip cannot disambiguate two headers of the same identity.
+        picture = Picture().scene(50, 50, 640, 360, grip_drift=(21, 0, 0)).scene(720, 420, 640, 360)
+        result = both(binary, picture, directory, 'duplicate-header')
+        assert frames(result) == [SCENE, SCENE] and result['rectangles'] == {}, result
         # A second grip-coloured square is ambiguous: no rectangle, no guess.
         picture = Picture().scene(100, 120, 640, 360)
         picture.fill(1400, 800, 16, 16, (200, 80, 120))
         result = both(binary, picture, directory, 'ambiguous')
         assert frames(result) == [SCENE] and result['rectangles'] == {}, result
-        # Beyond the tolerance the grip no longer counts.
-        result = both(binary, Picture().scene(100, 120, 640, 360, grip_drift=(25, 0, 0)), directory, 'far')
+        # The tolerance of 20 is inclusive on each channel.
+        result = both(binary, Picture().scene(100, 120, 640, 360, grip_drift=(20, -20, 20)), directory, 'limit')
+        assert result['rectangles'] == {str(SCENE): [100, 120, 640, 360]}, result
+        result = both(binary, Picture().scene(100, 120, 640, 360, grip_drift=(21, 0, 0)), directory, 'far')
         assert frames(result) == [SCENE] and result['rectangles'] == {}, result
         # A valid grip square above and left of the marker cannot be the
         # window's corner: it neither makes a rectangle nor a negative one...

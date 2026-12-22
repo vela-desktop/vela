@@ -270,6 +270,20 @@ static bool select_buffer_allocator(struct vela_vulkan *vk, const VkPhysicalDevi
     return true;
 }
 
+static bool supports_release_fences(const struct vela_vulkan *vk, const VkExtensionProperties *exts, uint32_t count)
+{
+    if (!vk->venus || !vk->sync_file || !has_extension(exts, count, VK_KHR_EXTERNAL_FENCE_FD_EXTENSION_NAME)) {
+        return false;
+    }
+    const VkPhysicalDeviceExternalFenceInfo info = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_FENCE_INFO,
+        .handleType = VK_EXTERNAL_FENCE_HANDLE_TYPE_SYNC_FD_BIT,
+    };
+    VkExternalFenceProperties props = { .sType = VK_STRUCTURE_TYPE_EXTERNAL_FENCE_PROPERTIES };
+    vkGetPhysicalDeviceExternalFenceProperties(vk->physical, &info, &props);
+    return (props.externalFenceFeatures & VK_EXTERNAL_FENCE_FEATURE_EXPORTABLE_BIT) != 0;
+}
+
 static bool create_device(struct vela_vulkan *vk)
 {
     uint32_t family_count = 0;
@@ -321,6 +335,27 @@ static bool create_device(struct vela_vulkan *vk)
         .timelineSemaphore = VK_TRUE,
     };
 
+    const VkPhysicalDeviceExternalSemaphoreInfo semaphore_info = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_SEMAPHORE_INFO,
+        .handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT,
+    };
+    VkExternalSemaphoreProperties semaphore_props = { .sType = VK_STRUCTURE_TYPE_EXTERNAL_SEMAPHORE_PROPERTIES };
+    vkGetPhysicalDeviceExternalSemaphoreProperties(vk->physical, &semaphore_info, &semaphore_props);
+    const VkExternalSemaphoreFeatureFlags both =
+        VK_EXTERNAL_SEMAPHORE_FEATURE_EXPORTABLE_BIT | VK_EXTERNAL_SEMAPHORE_FEATURE_IMPORTABLE_BIT;
+    bool sync_supported = (semaphore_props.externalSemaphoreFeatures & both) == both;
+    VkPhysicalDeviceDriverProperties driver = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES };
+    VkPhysicalDeviceProperties2 properties = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2,
+        .pNext = &driver,
+    };
+    vkGetPhysicalDeviceProperties2(vk->physical, &properties);
+    if (!select_buffer_allocator(vk, &driver)) return false;
+    bool nvidia = driver.driverID == VK_DRIVER_ID_NVIDIA_PROPRIETARY;
+    unsigned driver_major = properties.properties.driverVersion >> 22;
+    const char *override = getenv("VELA_SYNC_FILE");
+    vk->sync_file = vela_sync_file_enabled(sync_supported, nvidia, driver_major, override);
+
     // The extensions: the required ones, calibrated timestamps (optional:
     // when, on our clock, the GPU finishes a frame) and the high-priority
     // queue (§4.3: the compositor's frames go ahead of the apps' work, even a
@@ -328,7 +363,7 @@ static bool create_device(struct vela_vulkan *vk)
     // CAP_SYS_NICE, like kwin_wayland).
     uint32_t ext_count = 0;
     VkExtensionProperties *exts = device_extensions(vk->physical, &ext_count);
-    const char *extensions[REQUIRED_COUNT + 2];
+    const char *extensions[REQUIRED_COUNT + 3];
     uint32_t extension_count = 0;
     for (size_t i = 0; i < REQUIRED_COUNT; ++i) {
         extensions[extension_count++] = required_extensions[i];
@@ -342,6 +377,10 @@ static bool create_device(struct vela_vulkan *vk)
     bool global_priority = may_raise && has_extension(exts, ext_count, VK_KHR_GLOBAL_PRIORITY_EXTENSION_NAME);
     if (global_priority) {
         extensions[extension_count++] = VK_KHR_GLOBAL_PRIORITY_EXTENSION_NAME;
+    }
+    bool release_fences = supports_release_fences(vk, exts, ext_count);
+    if (release_fences) {
+        extensions[extension_count++] = VK_KHR_EXTERNAL_FENCE_FD_EXTENSION_NAME;
     }
     free(exts);
 
@@ -402,27 +441,11 @@ static bool create_device(struct vela_vulkan *vk)
         = (PFN_vkGetMemoryFdPropertiesKHR)vkGetDeviceProcAddr(vk->device, "vkGetMemoryFdPropertiesKHR");
     vk->get_semaphore_fd = (PFN_vkGetSemaphoreFdKHR)vkGetDeviceProcAddr(vk->device, "vkGetSemaphoreFdKHR");
     vk->import_semaphore_fd = (PFN_vkImportSemaphoreFdKHR)vkGetDeviceProcAddr(vk->device, "vkImportSemaphoreFdKHR");
+    if (release_fences) {
+        vk->get_fence_fd = (PFN_vkGetFenceFdKHR)vkGetDeviceProcAddr(vk->device, "vkGetFenceFdKHR");
+        if (vk->get_fence_fd) wlr_log(WLR_INFO, "Venus: using submission fences for release sync_files");
+    }
 
-    const VkPhysicalDeviceExternalSemaphoreInfo semaphore_info = {
-        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_SEMAPHORE_INFO,
-        .handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT,
-    };
-    VkExternalSemaphoreProperties semaphore_props = { .sType = VK_STRUCTURE_TYPE_EXTERNAL_SEMAPHORE_PROPERTIES };
-    vkGetPhysicalDeviceExternalSemaphoreProperties(vk->physical, &semaphore_info, &semaphore_props);
-    const VkExternalSemaphoreFeatureFlags both
-        = VK_EXTERNAL_SEMAPHORE_FEATURE_EXPORTABLE_BIT | VK_EXTERNAL_SEMAPHORE_FEATURE_IMPORTABLE_BIT;
-    bool sync_supported = (semaphore_props.externalSemaphoreFeatures & both) == both;
-    VkPhysicalDeviceDriverProperties driver = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES };
-    VkPhysicalDeviceProperties2 properties = {
-        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2,
-        .pNext = &driver,
-    };
-    vkGetPhysicalDeviceProperties2(vk->physical, &properties);
-    if (!select_buffer_allocator(vk, &driver)) return false;
-    bool nvidia = driver.driverID == VK_DRIVER_ID_NVIDIA_PROPRIETARY;
-    unsigned driver_major = properties.properties.driverVersion >> 22;
-    const char *override = getenv("VELA_SYNC_FILE");
-    vk->sync_file = vela_sync_file_enabled(sync_supported, nvidia, driver_major, override);
     if (!vk->sync_file) {
         wlr_log(WLR_INFO, "%s: CPU synchronization (driver %s; sync_file support=%d; VELA_SYNC_FILE=%s)",
             vk->name, driver.driverInfo, sync_supported, override ? override : "auto");

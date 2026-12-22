@@ -475,14 +475,17 @@ def require_selection_instruments(host, layout, setup, selection):
         if str(scene) not in setup["files"]:
             raise BenchError("Desktop observation requires the installed vela-bench-scene instrument before takeover")
         trusted(scene)
-        scene_help = host.run([str(scene), "--help"], timeout=10).stdout
-        if "--observe" not in scene_help or "--peer" not in scene_help:
-            raise BenchError("Installed scene lacks P3 observation flags; rebuild instruments and refresh setup")
+        from .desktop import INPUT_COMMANDS, SPEC
+        scene_help = host.run([str(scene), "--help"], timeout=10).stdout.split()
+        if not {"--observe", "--peer", SPEC["scene_method"]}.issubset(scene_help):
+            raise BenchError(f"Installed scene lacks {SPEC['scene_method']}. Rebuild instruments and refresh setup")
         adapter = layout.helper.parent / "vela-bench-desktop"
-        if "--workspace" not in host.run([str(adapter), "--help"], timeout=10).stdout:
-            raise BenchError("Installed adapter lacks P3 workspace support")
+        # Older adapters also advertised --workspace, but assumed every
+        # compositor supplied stable IDs and could mutate Vela workspaces.
+        adapter_help = host.run([str(adapter), "--help"], timeout=10).stdout
+        if "--workspace vela state" not in adapter_help or "--workspace plasma state" not in adapter_help:
+            raise BenchError("Installed adapter lacks P3 workspace support. Rebuild instruments and refresh setup")
         input_tool = layout.helper.parent / "vela-bench-input"
-        from .desktop import INPUT_COMMANDS
         accepted = set(host.run([str(input_tool), "--help"], timeout=10).stdout.split())
         missing = [command for command in INPUT_COMMANDS if command not in accepted]
         if missing:
@@ -854,8 +857,16 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere}img{max-width:100%}
                 if metric.get("first_observed_stable_state_upper_ms") is not None:
                     detail += (f"; sampled stable state {metric['first_observed_stable_state_lower_ms']:.1f}–"
                                f"{metric['first_observed_stable_state_upper_ms']:.1f} ms")
-                if action["kind"] in ("drag", "resize") and "longest_observed_unchanged_interval_upper_ms" in metric:
-                    detail += f"; longest sampled pause bound {metric['longest_observed_unchanged_interval_upper_ms']:.1f} ms"
+                if "longest_observed_unchanged_interval_upper_ms" in metric:
+                    pause = metric["longest_observed_unchanged_interval_upper_ms"]
+                    if pause is None:
+                        detail += " · Too few intermediate samples to estimate repeats or pause bounds"
+                    else:
+                        detail += f" · Longest observed pause upper bound {pause:.1f} ms"
+                        if "unchanged_adjacent_observations" in metric:
+                            detail += f" · Unchanged adjacent observations {metric['unchanged_adjacent_observations']}"
+                if "maximum_capture_gap_ms" in metric:
+                    detail += f" · Maximum capture gap {metric['maximum_capture_gap_ms']:.1f} ms"
                 links = " · ".join("<a href='" + escape(block["id"] + "/" + image["image_file"]) + "'>" + label + "</a>"
                                     for image, label in ((action["captures"][0], "before"), (action["captures"][-1], "after")))
                 document += "<tr>" + "".join("<td>" + escape(value) + "</td>" for value in (block["id"], action["id"], detail)) + "<td>" + links + "</td></tr>"
@@ -1214,6 +1225,14 @@ def _verify_export_plan(directory, files, data):
             or blocks != [dict(block, fault=None) for block in execution["blocks"]]
         ):
             raise BenchError("Exported exercise schedule changed")
+        if plan.get("case") == "observe":
+            # Unstarted blocks have no capture receipts to bind their
+            # observation method to the rest of the schedule.
+            from .desktop import PHASES, SPEC, VERSION
+            if (plan.get("scenario_revision") != VERSION or execution.get("scenario_revision") != VERSION
+                    or any(b["phase"] not in PHASES or b.get("measurement_executed") is not True
+                           or b.get("workload") != VERSION or b.get("measurement_spec") != SPEC for b in blocks)):
+                raise BenchError("Exported desktop observation method differs from the planned revision")
     return plan
 
 
@@ -1320,7 +1339,7 @@ def _read_export(directory):
     checkpoint = "revision" in data or "campaign-manifest.json" in files
     # Desktop observation postdates checkpoints: without one, nothing would
     # bind the summary rows to the hashed schedule.
-    if not checkpoint and data.get("execution_mode") == "observe":
+    if not checkpoint and (data.get("execution_mode") == "observe" or data.get("plan", {}).get("case") == "observe"):
         raise BenchError("Exported desktop observation has no verified checkpoint")
     plan = _verify_export_plan(directory, files, data) if checkpoint else data["plan"]
     frozen_plan = (_read_export_evidence(directory, files, "campaign-plan.json")
@@ -1390,24 +1409,17 @@ def _read_export(directory):
                 or data.get("performance_comparison_available") is not False):
             raise BenchError("Exported measurement aggregation or coverage changed")
     if data.get("execution_mode") == "observe":
-        from .desktop import audit_observation
-        if "campaign-plan.json" not in manifest["files"]:
-            raise BenchError("Exported desktop has no hashed immutable plan")
-        immutable_plan = read_json(directory / "campaign-plan.json")
-        valid = [block for block in data["blocks"] if block.get("status") == "complete"]
+        valid = [block for block in accepted if block.get("status") == "complete"]
         observations = []
         for block in valid:
-            actual = (block["audit"]["desktop_observation"] if checkpoint else
-                      audit_observation(directory / block_identity(block["id"]), block["target"], block["profile"], block["phase"]))
+            actual = block["audit"]["desktop_observation"]
             if actual.get("method") != block.get("workload") or actual.get("spec") != block.get("measurement_spec"):
                 raise BenchError("Exported desktop method differs from planned block")
-            if actual.get("uid") != immutable_plan["context"]["uid"]:
+            if actual.get("uid") != plan["context"]["uid"]:
                 raise BenchError("Exported desktop UID differs from planned benchmark account")
-            if actual != block.get("audit", {}).get("desktop_observation"):
-                raise BenchError("Exported desktop audit differs from captured evidence")
             observations.append({"id": block["id"], "target": block["target"], "phase": block["phase"], "result": actual})
         if (data.get("observations") != observations
                 or data.get("measurement_blocks_executed") != len(valid)
-                or data.get("families") != observation_families(immutable_plan, valid)):
+                or data.get("families") != observation_families(plan, valid)):
             raise BenchError("Exported desktop observation summary changed")
     return data

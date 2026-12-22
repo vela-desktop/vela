@@ -6,7 +6,7 @@ import hashlib
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from vela_bench import BenchError,desktop
 from vela_bench.desktop_pixels import evidence
@@ -50,7 +50,7 @@ def resize(directory):
     commands=[path[0],'down',*path[1:],'up']
     injections=[]
     for i,c in enumerate(commands):
-        stamp=211_000_000+i*70_000_000
+        stamp=211_000_000+i*70_000_000 if i<2 else 111_000_000+i*100_000_000
         injections.append({'event':'injected','action_id':i+1,'command':c,'before_monotonic_ns':stamp,'after_monotonic_ns':stamp+1_000_000})
     stream.append({'event':'resize-request','accepted':True,'id':desktop.SCENE,'monotonic_ns':282_000_000})
     for i in range(12):
@@ -70,7 +70,7 @@ def resize(directory):
     return action
 
 
-class DesktopV2(unittest.TestCase):
+class DesktopEvidence(unittest.TestCase):
     def test_binary_marker_tolerance_includes_low_green_bytes_and_excludes_outside_values(self):
         from vela_bench.pixels import png_rgb
         with tempfile.TemporaryDirectory() as temporary:
@@ -220,7 +220,7 @@ class DesktopV2(unittest.TestCase):
 
     def test_held_alt_tab_requires_two_identified_native_focus_sources(self):
         rows=[{'tiles':[0]*576,'begin_monotonic_ns':i*100_000_000,'end_monotonic_ns':i*100_000_000+1,
-               'markers':[{'frame':desktop.SCENE}], 'rectangles':{}} for i in range(12)]
+               'markers':[{'frame':desktop.PEER if i<6 else desktop.SCENE}], 'rectangles':{}} for i in range(12)]
         for row in rows[3:6]:
             row['tiles'][:20]=[0xffffff]*20
         receipts=[{'event':'injected','action_id':i+1,'command':c,'before_monotonic_ns':stamp,'after_monotonic_ns':stamp+1} for i,(c,stamp) in enumerate([('alt-tab-begin',110_000_000),('alt-tab-end',510_000_000)])]
@@ -229,26 +229,46 @@ class DesktopV2(unittest.TestCase):
         streams={'scene':[ready,source(1,1,active=False),source(2,520_000_000)],
                  'peer':[ready,source(1,1,identity=desktop.PEER),source(2,520_000_000,active=False,identity=desktop.PEER)]}
         with patch.object(desktop,'validate_frames',side_effect=lambda rows,*a:rows):
+            with self.assertRaisesRegex(BenchError,'independent scene'):
+                desktop.metrics(a,Path('/unused'),'vela',PROFILE,streams,UID,check_pixels=False)
+            for event in streams['peer'][1:]:
+                event['pid']=43
             desktop.metrics(a,Path('/unused'),'vela',PROFILE,streams,UID,check_pixels=False)
-            # If captures 2..5 stay unchanged and only capture 6+ changes after Alt is released, reject.
-            delayed = copy.deepcopy(a)
-            for row in delayed['captures'][2:6]:
-                row['tiles'] = [0] * 576
-            for row in delayed['captures'][6:]:
-                row['tiles'][:20] = [0xffffff] * 20
-            with self.assertRaisesRegex(BenchError, 'while Alt was held'):
-                desktop.metrics(delayed, Path('/unused'), 'vela', PROFILE, streams, UID, check_pixels=False)
+            only_after=copy.deepcopy(a)
+            for row in only_after['captures'][2:]:
+                row['tiles']=[0]*576 if row['begin_monotonic_ns']<510_000_000 else [0xffffff]*576
+            with self.assertRaisesRegex(BenchError,'while Alt was held'):
+                desktop.metrics(only_after,Path('/unused'),'vela',PROFILE,streams,UID,check_pixels=False)
             streams['peer'][-1]['active']=True
             with self.assertRaisesRegex(BenchError,'focus'):
                 desktop.metrics(a,Path('/unused'),'vela',PROFILE,streams,UID,check_pixels=False)
 
     def test_workspace_identity_and_topology_cannot_be_inferred_from_a_changed_picture(self):
-        value={'schema':1,'event':'workspace-state','target':'plasma','uid':UID,'count':2,'current_index':0,'ids':['a','b'],'names':['Desktop 1','Vela benchmark fixture'],'begin_monotonic_ns':'100'}
+        value={'schema':1,'event':'workspace-state','target':'plasma','stable_ids':True,'uid':UID,'count':2,'current_index':0,'ids':['a','b'],'names':['Desktop 1','Vela benchmark fixture'],'begin_monotonic_ns':'100'}
         desktop.workspace_audit(value,'plasma',UID)
         for key,replacement in [('uid',1),('ids',['a','a']),('count',3),('current_index',2),('begin_monotonic_ns','none')]:
             broken=dict(value,**{key:replacement})
             with self.subTest(key=key),self.assertRaises(BenchError):
                 desktop.workspace_audit(broken,'plasma',UID)
+
+    def test_invalid_scene_clock_does_not_prevent_shutdown(self):
+        for value in (None, False, -1, 1.5, '1.2'):
+            with self.subTest(value=value):
+                c = desktop.Controller.__new__(desktop.Controller)
+                c.host = c.record = c.layout = None
+                process = object()
+                lines = Mock(pending=True, records=[])
+                lines.process.poll.return_value = None
+                lines.next.side_effect = [{'event': 'scene-state', 'monotonic_ns': value}]
+                c.lines = {'scene': lines}
+                c.processes = {'scene': process}
+                c.streams = {}
+                with patch.object(desktop, 'stop_instrument') as stop, patch.object(desktop, 'stop_process') as terminate:
+                    with self.assertRaisesRegex(BenchError, 'clock'):
+                        c.stop('scene')
+                stop.assert_called_once_with(None, None, None, 'scene')
+                terminate.assert_called_once_with(process)
+                self.assertFalse(c.processes)
 
     def test_source_failure_still_stops_every_owned_scene_and_keyboard(self):
         import io
@@ -310,7 +330,7 @@ class DesktopV2(unittest.TestCase):
                 desktop.audit_observation(directory,'vela',PROFILE,'slow-apps')
             # The method alone, matrix aside: a legacy one fails the
             # specification check before the matrix is looked at.
-            for legacy in ('p3-desktop-observation-v1','p3-desktop-observation-v2'):
+            for legacy in (f'p3-desktop-observation-v{i}' for i in range(1,7)):
                 atomic_json(directory/'vela-desktop.json',dict(value,method=legacy))
                 with self.subTest(method=legacy),self.assertRaisesRegex(BenchError,'specification changed'):
                     desktop.audit_observation(directory,'vela',PROFILE,'slow-apps')
@@ -347,7 +367,7 @@ class DesktopV2(unittest.TestCase):
             c.lines = {}
             c.streams = {}
             c.keyboard = SimpleNamespace(stdin=io.BytesIO())
-            c._active_injections = None
+            c.active_injections = None
             c.errors = io.BytesIO()
             pulses = iter([
                 {'event': 'injected', 'action_id': 1, 'before_monotonic_ns': 250, 'after_monotonic_ns': 251},
@@ -430,7 +450,7 @@ print(json.dumps({"event":"producer-summary","frames":1}), flush=True)
             self.assertTrue(jsonl.is_file())
             rows = [json.loads(line) for line in jsonl.read_text().splitlines()]
             self.assertEqual(rows[0]['event'], 'producer-presented')
-            self.assertTrue(any('Producer cleanup:' in f for f in c.result['failures']), c.result['failures'])
+            self.assertTrue(any('Producer unit:' in f for f in c.result['failures']), c.result['failures'])
 
     def test_compact_marker_keeps_all_32_identity_bits_in_a_half_width_scene(self):
         width,height=512,360
@@ -448,131 +468,3 @@ print(json.dumps({"event":"producer-summary","frames":1}), flush=True)
             path.write_bytes(png_bytes(width,height,rgb))
             result=evidence(path)
         self.assertEqual(result['rectangles'],{str(desktop.SCENE):[0,0,512,360]})
-
-
-class FakeWorkspaces:
-    """A desktop's workspaces behind the Controller calls workspace_actions makes."""
-    FIXTURE = 'Vela benchmark fixture'
-
-    def __init__(self, count=1, fail=None):
-        self.names, self.current, self.fail, self.calls = ['Desktop 1', *['Other'] * (count - 1)], 0, fail, []
-        self.ids, self.next_id = [str(i + 1) for i in range(count)], count + 1
-
-    def add(self, name):
-        self.names.append(name)
-        self.ids.append(str(self.next_id))
-        self.next_id += 1
-
-    def state(self):
-        return {'schema': 1, 'event': 'workspace-state', 'target': 'vela', 'uid': UID, 'count': len(self.names),
-                'current_index': self.current, 'ids': list(self.ids), 'names': list(self.names),
-                'begin_monotonic_ns': '1'}
-
-    def workspace(self, operation='state', *arguments):
-        self.calls.append(' '.join((operation, *arguments)))
-        if self.fail == operation:
-            if operation == 'create':
-                self.add('Unnamed')  # created, never named
-            raise BenchError(operation + ' failed')
-        if operation == 'create' and len(self.names) == 1:
-            self.add(self.FIXTURE)
-        elif operation == 'remove':
-            if self.names[1:] != [self.FIXTURE] or self.ids[1:] != list(arguments) or self.current:
-                raise BenchError('refusing to remove a workspace not created by the fixture')
-            self.names.pop()
-            self.ids.pop()
-        return self.state()
-
-    def start(self):
-        pass
-
-    def pulse(self, command):
-        self.calls.append(command)
-        self.current = 0 if command == 'workspace-previous' else self.current
-
-    def simple(self, name, kind, commands):
-        self.calls.append(name)
-        if self.fail == name:
-            self.current = 1  # stopped on the fixture workspace
-            raise BenchError(name + ' failed')
-        self.current = 1 if kind == 'workspace-out' else 0
-
-
-class WorkspaceFixture(unittest.TestCase):
-    def run_actions(self, desktop_state):
-        result = {'failures': []}
-        with patch('vela_bench.desktop.time.sleep'):
-            desktop.workspace_actions(desktop_state, 'vela', result)
-        return result
-
-    def test_adds_switches_and_removes_only_its_own_workspace(self):
-        fake = FakeWorkspaces()
-        result = self.run_actions(fake)
-        self.assertEqual(fake.calls, ['state', 'create', 'workspace-out', 'workspace-back', 'state', 'remove 2'])
-        self.assertEqual(result['workspace_restored']['names'], ['Desktop 1'])
-        fake = FakeWorkspaces(count=2)
-        result = self.run_actions(fake)
-        self.assertFalse(any(call.startswith('remove') for call in fake.calls))
-        self.assertEqual(result['workspace_restored']['names'], ['Desktop 1', 'Other'])
-
-    def test_a_failed_switch_still_returns_and_removes_the_fixture(self):
-        fake = FakeWorkspaces(fail='workspace-back')
-        with self.assertRaisesRegex(BenchError, 'workspace-back failed'):
-            self.run_actions(fake)
-        self.assertEqual(fake.calls[-4:], ['state', 'workspace-previous', 'state', 'remove 2'])
-        self.assertEqual(fake.names, ['Desktop 1'])
-
-    def test_a_failed_creation_is_cleaned_up_without_hiding_its_error(self):
-        # The workspace appeared but the creation never reported it (the
-        # adapter rolls back what it acknowledged): with no id of ours,
-        # nothing is removed, and that is reported next to the creation
-        # error, which still stops P3.
-        fake = FakeWorkspaces(fail='create')
-        result = {'failures': []}
-        with patch('vela_bench.desktop.time.sleep'), self.assertRaisesRegex(BenchError, 'create failed'):
-            desktop.workspace_actions(fake, 'vela', result)
-        self.assertFalse(any(call.startswith('remove') for call in fake.calls))
-        self.assertEqual(fake.names, ['Desktop 1', 'Unnamed'])
-        self.assertEqual(result['failures'], ['Workspace cleanup: Workspace fixture ownership unknown; nothing removed'])
-
-    def test_a_replacement_with_the_fixture_name_is_never_removed(self):
-        # Ours goes and another takes its place and name before cleanup: the
-        # removal names our id, which the replacement does not have.
-        fake = FakeWorkspaces()
-        original = fake.simple
-        def simple(name, kind, commands):
-            original(name, kind, commands)
-            if name == 'workspace-back':
-                fake.names.pop()
-                fake.ids.pop()
-                fake.add(fake.FIXTURE)
-        fake.simple = simple
-        with self.assertRaisesRegex(BenchError, 'Workspace cleanup: refusing'):
-            self.run_actions(fake)
-        self.assertEqual(fake.calls[-1], 'remove 2')
-        self.assertEqual((fake.names, fake.ids), (['Desktop 1', fake.FIXTURE], ['1', '3']))
-
-    def test_a_cleanup_failure_alone_fails_the_observation(self):
-        fake = FakeWorkspaces()
-        fake.FIXTURE = 'Renamed meanwhile'
-        fake.workspace = (lambda original: lambda operation='state', *arguments: (
-            original(operation, *arguments) if operation != 'remove'
-            else (_ for _ in ()).throw(BenchError('removal failed'))))(fake.workspace)
-        with self.assertRaisesRegex(BenchError, 'Workspace cleanup: removal failed'):
-            self.run_actions(fake)
-
-    def test_a_failed_switch_on_two_workspaces_reports_unrestored_cleanup(self):
-        fake = FakeWorkspaces(count=2, fail='workspace-back')
-        fake.pulse = lambda command: fake.calls.append(command)  # shortcut does not move back to index 0
-        result = {'failures': []}
-        with patch('vela_bench.desktop.time.sleep'), self.assertRaisesRegex(BenchError, 'workspace-back failed'):
-            desktop.workspace_actions(fake, 'vela', result)
-        self.assertNotIn('workspace_restored', result)
-        self.assertTrue(any('Workspace cleanup:' in f for f in result['failures']), result['failures'])
-
-    def test_a_desktop_not_on_workspace_one_is_refused_untouched(self):
-        fake = FakeWorkspaces(count=2)
-        fake.current = 1
-        with self.assertRaisesRegex(BenchError, 'workspace one'):
-            self.run_actions(fake)
-        self.assertEqual(fake.calls, ['state'])

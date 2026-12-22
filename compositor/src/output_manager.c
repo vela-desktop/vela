@@ -219,17 +219,23 @@ static void finish_layout_change(
         struct wlr_output_layout_output *layout
             = wlr_output_layout_get(server->output_layout, entry->output);
         if (!layout || !entry->output->enabled) {
-            continue; // A disabled head is rescued by check_outputs below.
+            // The surviving head can already occupy the old coordinates.
+            // Rescue by the tracked identity so preview rollback knows
+            // which windows should return to the disabled head.
+            vela_view_rescue(entry->view, entry->output->name, entry->x, entry->y);
+            continue;
         }
         struct wlr_box new_box = { 0 };
         wlr_output_layout_get_box(server->output_layout, entry->output, &new_box);
         double dx = (double)new_box.x - entry->x;
         double dy = (double)new_box.y - entry->y;
         struct vela_view *view = entry->view;
-        if (server->cursor_mode == VELA_CURSOR_RESIZE && server->grabbed == view) {
+        if (server->grabbed == view) {
             struct vela_interaction *interaction = server->interaction;
-            interaction->grab_box.x += dx;
-            interaction->grab_box.y += dy;
+            if (server->cursor_mode == VELA_CURSOR_RESIZE) {
+                interaction->grab_box.x += dx;
+                interaction->grab_box.y += dy;
+            }
             // The pointer can move with a different output than the window.
             interaction->grab_x += pointer_dx - dx;
             interaction->grab_y += pointer_dy - dy;
@@ -427,6 +433,8 @@ static bool commit_configuration(
     }
     int n;
     struct vela_tracked_view *tracked = track_views(server, &n);
+    double pointer_x = server->cursor ? server->cursor->x : 0;
+    double pointer_y = server->cursor ? server->cursor->y : 0;
     bool ok = true, changed = false;
     struct wlr_output_configuration_head_v1 *head;
     wl_list_for_each(head, &config->heads, link)
@@ -477,7 +485,8 @@ static bool commit_configuration(
         }
     }
     if (changed) {
-        finish_layout_change(server, tracked, n, 0, 0);
+        finish_layout_change(server, tracked, n, server->cursor ? server->cursor->x - pointer_x : 0,
+            server->cursor ? server->cursor->y - pointer_y : 0);
     } else {
         free(tracked);
     }

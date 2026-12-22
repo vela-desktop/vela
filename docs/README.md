@@ -3,8 +3,13 @@
 Every document in this directory, grouped by what it is for. The
 [project README](../README.md) links only the most important ones.
 
+## Contributor workspaces
+
+- [Vela in Orca](orca.md) covers optional local worktrees and private handoffs.
+
 ## Using Vela
 
+- [Project philosophy](philosophy.md) covers the audience, design goals and tradeoffs behind Vela.
 - [Features](features.md): what Vela does today, area by area.
 - [Installation and updates](installation.md): prerequisites, channels, updates and rollback.
 - [Keyboard shortcuts](shortcuts.md).
@@ -34,6 +39,7 @@ Each design document opens with a status header (see [below](#status-headers)).
   - [Host allocation policy](memory-allocation-policy.md): how C code obtains memory and fails when it cannot.
   - [Compositor security model](security-model.md): trust boundaries, privileged protocols and the lock across crashes.
 - **Shell and appearance**
+  - [Removing private Qt imports](qt-private-api.md) covers shortcut recording, surface discovery, QML compilation and upgrade tests.
   - [Visual coherence](visual-coherence.md): one look and one motion across the compositor, the shell and Vela's apps.
   - [Theme system](theme-system.md): themes, styles and their contract.
   - [System appearance](system-appearance.md): the system font, icon theme and cursor theme shared with KDE and Qt apps, without KDE.
@@ -69,6 +75,7 @@ the current behavior.
 - [Performance methodology](performance.md): the scope of published numbers and how to reproduce them.
 - [Scene comparison benchmark](scene-diff-benchmark.md): the CPU benchmark of the scene diff.
 - [CI quality checks](ci-quality.md): sanitizers, static analysis, coverage and GPU CI.
+- [Static checks](static-checks.md): the formatting and lint lanes, run locally in the same image as CI.
 - [CI lanes](ci-lanes.md): native and Qt lanes, every analyser over all of its lane, and finding ceilings.
 - [Code quality integrations](code-quality-integrations.md): labeler, Codecov, SonarQube Cloud and DCO.
 

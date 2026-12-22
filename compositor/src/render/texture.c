@@ -43,7 +43,10 @@ bool vela_texture_is_opaque(struct wlr_texture *wlr)
 static void retire(struct vela_texture *texture)
 {
     if (!texture->renderer) {
-        free(texture); // the renderer is already closed: nothing left to free
+        // The addon is detached at shutdown. Each outstanding reference
+        // still owns a buffer lock, including this last one.
+        if (texture->buffer) wlr_buffer_unlock(texture->buffer);
+        free(texture);
         return;
     }
     struct wlr_buffer *buffer = texture->buffer;
@@ -180,14 +183,24 @@ static struct wlr_texture *import_dmabuf(struct vela_renderer *renderer, struct 
             vela_vulkan_dmabuf_max_extent(vk, dmabuf->format, dmabuf->modifier), true)) {
         return NULL;
     }
-    struct vela_texture *texture = new_texture(renderer, format, dmabuf->width, dmabuf->height);
-    if (!vela_vulkan_import_dmabuf(vk, dmabuf, format->unorm,
-            VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, &texture->image, &texture->memory)
-        || !create_view(vk, format, texture->image, &texture->view)) {
+    VkImage image;
+    VkDeviceMemory memory;
+    if (!vela_vulkan_import_dmabuf(
+            vk, dmabuf, format->unorm, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, &image, &memory)) {
         wlr_log(WLR_ERROR, "Texture: can't import the dmabuf");
-        retire(texture);
         return NULL;
     }
+    VkImageView view;
+    if (!create_view(vk, format, image, &view)) {
+        // Never submitted. Do not retain an unlocked import behind an unrelated SHM upload.
+        vkDestroyImage(vk->device, image, NULL);
+        vkFreeMemory(vk->device, memory, NULL);
+        return NULL;
+    }
+    struct vela_texture *texture = new_texture(renderer, format, dmabuf->width, dmabuf->height);
+    texture->image = image;
+    texture->memory = memory;
+    texture->view = view;
     texture->foreign = true;
     texture->dmabuf_fd = dmabuf->fd[0];
     texture->buffer = wlr_buffer_lock(buffer);
@@ -1273,17 +1286,13 @@ void vela_texture_release(struct vela_texture *texture, bool gpu_done)
         // The GPU may still read them: process exit reclaims them.
         upload->image = texture->image = VK_NULL_HANDLE;
     }
-    if (upload->source) {
-        // The GPU is idle (or lost): the image goes at once.
-        if (upload->image) {
-            vkDestroyImageView(device, upload->view, NULL);
-            vkDestroyImage(device, upload->image, NULL);
-            vkFreeMemory(device, upload->memory, NULL);
-            upload->image = VK_NULL_HANDLE;
-            upload->view = VK_NULL_HANDLE;
-            upload->memory = VK_NULL_HANDLE;
-        }
-        finish_upload(texture);
+    if (upload->image) {
+        vkDestroyImageView(device, upload->view, NULL);
+        vkDestroyImage(device, upload->image, NULL);
+        vkFreeMemory(device, upload->memory, NULL);
+        upload->image = VK_NULL_HANDLE;
+        upload->view = VK_NULL_HANDLE;
+        upload->memory = VK_NULL_HANDLE;
     }
     if (texture->image) {
         vkDestroyImageView(device, texture->view, NULL);
@@ -1293,15 +1302,14 @@ void vela_texture_release(struct vela_texture *texture, bool gpu_done)
         texture->image = VK_NULL_HANDLE;
         texture->memory = VK_NULL_HANDLE;
     }
-    wl_list_remove(&texture->link);
-    wl_list_init(&texture->link);
     if (texture->buffer) {
         wlr_addon_finish(&texture->addon);
-        texture->buffer = NULL;
         if (texture->refs <= 0) {
             free(texture); // only the buffer cache used it
             return;
         }
     }
-    texture->renderer = NULL; // wlroots will destroy it later
+    texture->renderer = NULL;
+    // Last: releasing the source can destroy this texture synchronously.
+    if (upload->source) finish_upload(texture);
 }

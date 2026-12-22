@@ -287,21 +287,20 @@ bool vela_command_parse_workspace(const char *arguments, struct vela_workspace_a
         out->switch_to_new = strcmp(rest, "switch") == 0;
         return true;
     }
-    const bool by_id = strcmp(verb, "close-id") == 0 || strcmp(verb, "rename-id") == 0;
-    if (strcmp(verb, "close") == 0 || strcmp(verb, "close-id") == 0) {
+    if (strcmp(verb, "close") == 0) {
         const char *p = rest;
-        if (!next_int(&p, &out->a) || (by_id && out->a <= 0)) {
+        if (!next_int(&p, &out->a)) {
             return false;
         }
-        out->verb = by_id ? VELA_WORKSPACE_CLOSE_ID : VELA_WORKSPACE_CLOSE;
+        out->verb = VELA_WORKSPACE_CLOSE;
         return true;
     }
-    if (strcmp(verb, "rename") == 0 || strcmp(verb, "rename-id") == 0) {
+    if (strcmp(verb, "rename") == 0) {
         const char *p = rest;
-        if (!next_int(&p, &out->a) || (by_id && out->a <= 0)) {
+        if (!next_int(&p, &out->a)) {
             return false;
         }
-        out->verb = by_id ? VELA_WORKSPACE_RENAME_ID : VELA_WORKSPACE_RENAME;
+        out->verb = VELA_WORKSPACE_RENAME;
         out->name = skip_ws(p);
         return true;
     }

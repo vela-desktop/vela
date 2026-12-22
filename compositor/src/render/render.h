@@ -92,6 +92,7 @@ struct vela_vulkan {
 
     PFN_vkGetMemoryFdPropertiesKHR get_memory_fd_properties;
     PFN_vkGetSemaphoreFdKHR get_semaphore_fd;
+    PFN_vkGetFenceFdKHR get_fence_fd; // optional on Venus, for release sync_files only
     PFN_vkImportSemaphoreFdKHR import_semaphore_fd;
 
     // GPU timestamps (§4.3: what a frame costs): ns per tick; 0 if the queue
@@ -285,8 +286,9 @@ struct vela_texture {
 
 struct vela_texture *vela_texture_from_wlr_texture(struct wlr_texture *texture);
 struct wlr_texture *vela_texture_create(struct vela_renderer *renderer, struct wlr_buffer *buffer);
-// When the renderer closes: frees the Vulkan resources at once, or, when GPU
-// completion is unknown (`gpu_done` false), forgets them for process exit.
+// The caller has detached the texture from the renderer's list. Release
+// may synchronously destroy it. Unknown GPU completion leaves the Vulkan
+// resources to process exit.
 void vela_texture_release(struct vela_texture *texture, bool gpu_done);
 
 // A CPU-visible block of memory for uploads and readbacks.
@@ -321,20 +323,23 @@ struct retired_image {
     struct wlr_buffer *buffer; // ownership until the import has been freed
 };
 
-// A semaphore used by a submission: free again when the timeline reaches
-// `point`, or, with a `fence`, when that fence signals: the empty retirement
-// batch's own fence (the batch does not advance the timeline), or a fence
-// behind everything queued so far, when a binary semaphore whose export
-// failed must be destroyed (the timeline signal of the same batch is not
-// ordered with the binary one). `destroy` marks a semaphore whose sync_file
-// export failed: it may remain signaled and must be destroyed rather than
-// returned to the reuse pool. UINT64_MAX, no fence: only shutdown frees it.
+enum semaphore_retirement {
+    RECYCLE_WAIT,
+    RECYCLE_RELEASE,
+    DISCARD_RELEASE, // failed sync_file export, still signaled
+};
+
 struct used_semaphore {
     uint64_t point;
     VkSemaphore semaphore;
-    VkFence fence;
-    bool release;
-    bool destroy;
+    enum semaphore_retirement action;
+    VkFence fence; // instead of point for batches without a timeline signal
+};
+
+struct release_fence {
+    VkFence handle;
+    uint64_t point; // timeline point covered by pending_fd
+    int pending_fd; // private duplicate of the last exported sync_file, or zero when idle
 };
 
 struct staging_chunk {
@@ -384,6 +389,10 @@ struct vela_renderer {
     uint64_t last_point;
     uint64_t completed;
     uint64_t readback_point; // later draws must follow submitted readback reads, even after cancellation
+
+    // Bound the number of descriptors held even if a queue stops making progress.
+    struct release_fence release_fences[8];
+    bool release_fences_disabled;
 
     VkSemaphore *free_waits;
     int free_wait_count, free_wait_capacity;

@@ -9,6 +9,7 @@ import Vela.Controls
 // 12-hour: the taskbar, the notification center, the lock screen and here).
 Page {
     id: page
+    Component.onCompleted: DateTime.refresh()
     property date now: new Date()
     Timer {
         interval: 1000

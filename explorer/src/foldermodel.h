@@ -52,12 +52,14 @@ public:
         ThumbnailRole, // an image or a video: there is a thumbnail
         SelectedRole,
         LocationRole, // the folder containing it (search results)
+        OriginalLocationRole, // parent directory before trashing (Recycle Bin)
         CutRole, // cut (on the clipboard): shown faded
     };
 
     struct Entry {
         QString name;
         QString path;
+        QString originalLocation;
         bool isDir = false;
         bool isLink = false;
         bool hidden = false;
@@ -112,6 +114,7 @@ public:
     Q_INVOKABLE void invertSelection();
     Q_INVOKABLE void selectPath(const QString& path); // as soon as it appears (new, pasted)
     Q_INVOKABLE QStringList selectedPaths() const;
+    Q_INVOKABLE QList<int> selectedRows() const;
     Q_INVOKABLE QStringList selectedUrls() const;
     Q_INVOKABLE QString urlAt(int row) const;
 
@@ -133,6 +136,7 @@ private:
     void merge(QList<Entry> fresh); // update: compares and changes only what's needed
     void insertSorted(const Entry& entry);
     void insertBatch(QList<Entry> entries);
+    void mergeSortedBatch(QList<Entry> shown);
     void removeAt(int row);
     void resort(); // order or filter changed: everything is redone, keeping the selection
     void checkPending(int row);
@@ -164,5 +168,5 @@ private:
     QTimer m_refresh;
 };
 
-// "1.2 MB", like Windows (1024 units, one decimal).
+// "1.2 MB" (binary 1024 units, one decimal above KB).
 QString formatSize(qint64 bytes);
