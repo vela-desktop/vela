@@ -237,16 +237,13 @@ jobs:
           persist-credentials: false
           fetch-depth: 0 # the package version counts commits
       - *sources
-      - name: Dependencies
+      # Only the tools outside the PKGBUILD: Ninja is CI's generator choice
+      # (CMAKE_GENERATOR), the PKGBUILD uses make. makepkg --syncdeps installs
+      # its depends and makedepends, as vela-update does, so a dependency
+      # missing from the PKGBUILD fails here too (#426).
+      - name: Packaging tools
         if: steps.sources.outputs.heavy == 'true'
-        run: |
-          pacman -S --noconfirm --needed $DEPENDENCIES
-          # makepkg runs unprivileged without --syncdeps: install only the
-          # additional *runtime* desktop packages needed by the PKGBUILD.
-          # cosign is a hard dependency of PKGBUILD.beta (tag builds only).
-          pacman -S --noconfirm --needed \
-            konsole breeze-icons xdg-desktop-portal xdg-desktop-portal-gtk \
-            xdg-desktop-portal-wlr xdg-utils xdg-terminal-exec cosign
+        run: pacman -S --noconfirm --needed base-devel ccache ninja
 
       - name: Restore Arch package compiler cache
         if: steps.sources.outputs.heavy == 'true'
@@ -262,6 +259,9 @@ jobs:
         if: steps.sources.outputs.heavy == 'true'
         run: |
           useradd -m builder
+          # makepkg --syncdeps installs the dependencies through sudo pacman.
+          echo 'builder ALL=(root) NOPASSWD: /usr/bin/pacman' > /etc/sudoers.d/builder
+          chmod 440 /etc/sudoers.d/builder
           mkdir -p "$CCACHE_DIR"
           chown -R builder:builder "$CCACHE_DIR"
           cp -r packaging/arch /home/builder/pkgbuild
@@ -285,7 +285,7 @@ jobs:
             CMAKE_C_COMPILER_LAUNCHER=ccache CMAKE_CXX_COMPILER_LAUNCHER=ccache \
             VELA_GIT_URL=file://$GITHUB_WORKSPACE#commit=$GITHUB_SHA VELA_RELEASE_VERSION=$VELA_BETA_VERSION MAKEFLAGS=-j$(nproc) \
             CMAKE_GENERATOR=Ninja CMAKE_BUILD_PARALLEL_LEVEL=$(nproc) \
-            makepkg --noconfirm"
+            makepkg --syncdeps --noconfirm"
 
       # The packaging-tests job has no makepkg: here the real makepkg and
       # CMake must build with the job count vela-update exports (#401).
@@ -455,19 +455,12 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - *sources
-      - name: Install RPM packaging dependencies
+      # Only the tools outside the spec. "dnf builddep" in the build step then
+      # installs every BuildRequires, as vela-update does on a user's system,
+      # so a missing BuildRequires fails here too (#426).
+      - name: Install RPM packaging tools
         if: steps.sources.outputs.heavy == 'true'
-        run: >-
-          dnf install -y
-          git rpm-build dnf5-plugins ccache cmake ninja-build gcc gcc-c++ pkgconf-pkg-config
-          glslc vulkan-headers vulkan-loader-devel
-          wayland-devel wayland-protocols-devel wlroots-devel
-          libxkbcommon-devel pixman-devel libinput-devel libdrm-devel
-          mesa-libgbm-devel freetype-devel harfbuzz-devel fontconfig-devel
-          librsvg2-devel cairo-devel zlib-devel pam-devel polkit-devel
-          qt6-qtbase-devel qt6-qtbase-private-devel qt6-qtdeclarative-devel
-          qt6-qtsvg-devel qt6-qtwayland-devel qt6-qttools-devel
-          layer-shell-qt-devel python3 pipewire-devel wireplumber-devel systemd-devel
+        run: dnf install -y git rpm-build dnf5-plugins ccache
 
       - name: Restore Fedora RPM compiler cache
         if: steps.sources.outputs.heavy == 'true'
@@ -616,7 +609,7 @@ jobs:
           if [[ "$package_name" == vela ]]; then other_package=vela-git; else other_package=vela; fi
           rpm -q --conflicts "$package_name" | grep -Fx "$other_package"
           installed_requires=$(rpm -q --requires "$package_name")
-          for dependency in git sudo util-linux rpm dnf5 xdg-desktop-portal-wlr; do
+          for dependency in git sudo util-linux rpm dnf5 breeze-icon-theme xdg-desktop-portal-wlr; do
             grep -Fx "$dependency" <<< "$installed_requires"
           done
           # The DNF fixture job exercises rpmbuild. Here, verify the package

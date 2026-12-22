@@ -33,6 +33,7 @@ add_library(vela-files-core OBJECT
     src/places.cpp
     src/places.h
     ${PROJECT_SOURCE_DIR}/common/filetransferrequest.h # its notification's title is translated here
+    ${PROJECT_SOURCE_DIR}/common/src/breezeicons.h
     ${PROJECT_SOURCE_DIR}/common/src/iconprovider.h
     ${SHELL_SRC}/links.h)
 target_include_directories(vela-files-core PUBLIC src ${SHELL_SRC} ${PROJECT_SOURCE_DIR}/common/src)

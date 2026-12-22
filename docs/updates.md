@@ -217,6 +217,28 @@ and the largest link was 179 MiB. Link-time optimization, enabled by default in
 Arch's makepkg.conf, runs its own parallel link jobs that this limit does not
 cover. Issue #401 describes the serial build on stock Arch.
 
+### Build dependencies of local builds
+
+A local build installs only what the selected revision's recipe declares:
+makepkg `--syncdeps` for the PKGBUILD's `depends` and `makedepends`, `dnf
+builddep` for the spec's `BuildRequires`, and `packaging/ubuntu/build-depends`
+on Ubuntu. The recipe is therefore the whole list. A package that the build
+needs but the recipe omits breaks the update only on systems that lack it.
+Fedora ships `qt6waylandclient_metatypes.json` in `qt6-qtbase-private-devel`,
+and the spec lost that package with the private Qt imports in #395 (#426).
+
+CI's package jobs follow the same rule, so the omission fails in CI first.
+Before building a package, each job installs only what the recipe can't
+declare: Git for checkout, the package tools, ccache, and Ninja on Arch,
+where CI picks the generator. The Ubuntu job builds the DEB with
+`VELA_BUILD_TOOLS=OFF`, as `vela-update` does, and only afterwards installs
+the packages that its tests need, such as `qt6-base-private-dev`. The
+alternative was to keep hand-written lists in the workflows and compare them
+with the recipes. That still lets a package from a CI-only list mask a gap,
+as it did here. `packaging/tests/test_ci_workflows.py` rejects a package
+job that skips the recipe's installer, or that installs anything else
+except those tools before the package is built.
+
 ### 5.3 State files
 
 In `${XDG_STATE_HOME:-~/.local/state}/vela-update/`, always written, by a
@@ -507,6 +529,9 @@ Experimental's version carries its commit, here and on the page
   again, none when up to date, "Sign out" once, closed or clicked elsewhere.
 - **Compositor** (`compositor/tests/updates_start_test.c`): which daemon
   it starts, if any.
+- **Package jobs** (CI): every distribution builds its package from the
+  recipe's dependencies alone, as `vela-update` does (see "Build
+  dependencies of local builds").
 - **By hand**: a real Beta and a real Experimental update on Arch, Fedora
   44 and Ubuntu 26.10; closing the terminal halfway; signing out after.
 

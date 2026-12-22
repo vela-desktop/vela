@@ -486,7 +486,8 @@ if(VELA_BUILD_TOOLS)
     target_link_libraries(vela-start-icon-test PRIVATE Qt6::Gui Qt6::Test)
     vela_add_qt_test(NAME shell-start-icon COMMAND vela-start-icon-test)
 
-    qt_add_executable(vela-icon-provider-test tests/iconprovider.cpp ${PROJECT_SOURCE_DIR}/common/src/iconprovider.h)
+    qt_add_executable(vela-icon-provider-test tests/iconprovider.cpp
+        ${PROJECT_SOURCE_DIR}/common/src/breezeicons.h ${PROJECT_SOURCE_DIR}/common/src/iconprovider.h)
     target_include_directories(vela-icon-provider-test PRIVATE src ${PROJECT_SOURCE_DIR}/common/src)
     target_compile_options(vela-icon-provider-test PRIVATE -Wall -Wextra)
     target_link_libraries(vela-icon-provider-test PRIVATE vela-kdeconfig Qt6::Quick Qt6::DBus Qt6::Test)
