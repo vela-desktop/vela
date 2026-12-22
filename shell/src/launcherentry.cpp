@@ -139,3 +139,5 @@ LauncherEntry::Badge LauncherEntry::badge(const QString& desktopId) const
     }
     return { entry->countVisible ? entry->count : 0, entry->progressVisible ? entry->progress : -1, entry->urgent };
 }
+
+#include "moc_launcherentry.cpp"

@@ -81,15 +81,16 @@ sh vela/packaging/vela-update --channel beta
 ```
 
 No `gh` installation or GitHub login is needed for Beta releases. If Cosign
-is missing or verification fails, Beta stops without installing anything;
-Experimental builds the selected source commit locally instead of trusting an
-unsigned binary.
+is missing or verification fails, Beta stops without installing anything.
 
 For Experimental, the updater can use the signed CI RPM for the exact selected
 commit through an authenticated GitHub CLI, and verifies both its checksum and
-signed GitHub build provenance. If no trusted RPM exists, it builds one from
-that commit with `rpmbuild` and installs it with DNF. On Fedora, `--build` also installs build dependencies with
-`dnf builddep`. An existing Arch package is **never** installed on Fedora.
+signed GitHub build provenance. If the updater cannot obtain a verified RPM
+before authorization, it builds one from that commit with `rpmbuild` and
+installs it with DNF. A failed [second check](#integrity-of-downloaded-packages)
+after authorization stops the installation. On Fedora, `--build` also
+installs build dependencies with `dnf builddep`. An existing Arch package
+is **never** installed on Fedora.
 Use `vela-update --check` to inspect changes without installing.
 
 The RPM requires Git, DNF5, RPM and `flock` (from util-linux), even when
@@ -98,6 +99,17 @@ installed directly without following the bootstrap commands above. It recommends
 `dnf5-plugins` for the local build fallback. If weak dependencies were
 disabled during installation, install those optional tools before using their
 respective updater modes. Cosign is installed separately (see above).
+
+From 0.2.1 the RPM also requires `bsdtar` (Fedora 44 and 45, `vela` and
+`vela-git` packages). Files (`vela-files`) invokes `bsdtar` for Compress and
+Extract All ([`explorer/src/fileops.cpp`](../explorer/src/fileops.cpp)), and
+Fedora ships the CLI in its own `bsdtar` package rather than with `libarchive`.
+Making it a weak dependency (`Recommends`) would break archive actions when
+weak dependencies are disabled, while linking `libarchive` directly was
+deferred to keep archive work isolated in the existing subprocess path.
+Verification: the Fedora 44 and 45 `fedora-package-smoke` CI jobs install the
+built RPM in fresh Fedora containers via DNF. The 0.2 `explorer` CTest suite
+has no archive cases.
 
 Fedora RPMs are built and installation-tested in separate Fedora 44 and 45
 containers before release. Vela verifies downloaded packages' Sigstore provenance
@@ -253,7 +265,7 @@ vela-update                 # update if something new is available
 vela-update --check         # only check, and list the changes
 vela-update --download      # download a verified CI package if available, or build
 vela-update --build         # always build locally
-vela-update --jobs 2        # fewer parallel compile jobs
+vela-update --jobs 2        # build locally with at most 2 parallel compile jobs
 vela-update --branch YOUR_TEST_BRANCH --download  # replace with an existing branch
 vela-update --commit abc1234 --download    # test an exact commit
 ```

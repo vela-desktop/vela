@@ -26,6 +26,16 @@ ctest --test-dir build -L '^gpu$' --output-on-failure  # Real-GPU suites
 xvfb-run -a env LIBGL_ALWAYS_SOFTWARE=1 ctest --test-dir build -L '^rhi$' --output-on-failure # Qt RHI via Mesa
 ```
 
+With test tools enabled, build `vela-cpu-tests` before running only the
+CPU suites with `-LE 'gpu|rhi'`. Use the default build for RHI or for
+an unfiltered CTest run.
+
+For a development tree configured with the compositor and test tools, use
+`cmake --build build --target vela-gpu-tests` before running only the
+`gpu` label. This builds the desktop, clients and fixtures used by the GPU
+jobs. When a Python test starts a new binary or loads a module by path, add
+the dependency to this target. Use the full build when collecting coverage.
+
 ## Test suites
 
 | Suite | What it covers | GPU required |
@@ -39,12 +49,12 @@ xvfb-run -a env LIBGL_ALWAYS_SOFTWARE=1 ctest --test-dir build -L '^rhi$' --outp
 | **Settings** (`settings-displays`) | Native Wayland inventory and hotplug, modes, scale, rotation, dragged monitors snapping to an edge and overlapping layouts refused, confirmation-only persistence, explicit revert, compositor deadlines with the GUI thread blocked, client disconnection and SIGKILL, competing clients, failed commits and hotplug during preview. Uses real wlroots headless outputs and Vela’s output manager/preview; rendering and window rearrangement are stubbed. | No |
 | **Vela Report** (`reporting`, `reporting-gui`) | Guided CLI without a display, shared Qt worker and ZIP export, explicit collection boundaries, redaction, review exclusion, process identity, resource recording, bounded commands and archive failures. | No |
 | **Package updater** (`packaging-update`) | Public HTTPS defaults in both the updater and PKGBUILD, first run and cached fetches, migration of saved SSH URLs and old mirrors, local sources, branch/commit selection, exact CI artifacts, download fallback and failed fetch/build/install handling. Uses real Git repositories with simulated package tools. | No |
-| **Test infrastructure** (`functional-harness`) | Unexpected compositor exits, explicit intentional failure status, failed startup cleanup, reaping clients, a private bus activating nothing by default and stopping what it was given to activate (also a service ignoring SIGTERM) without passing it the host's display, all five PNG filters with known pixels, and exact bounds of changed pixels. | No |
+| **Test infrastructure** (`functional-harness`) | Unexpected compositor exits, explicit intentional failure status, failed startup cleanup, reaping clients, a private bus activating nothing by default and stopping what it was given to activate (also a service ignoring SIGTERM) without passing it the host's display, the environment the functional tests run in (only the kept variables, private directories, no system bus, the host's applications and installed Vela hidden), all five PNG filters with known pixels, and exact bounds of changed pixels. | No |
 | **Scripts and documentation** (`script-tests`, `documentation`, `shared-values`, `qml-motion`) | Distribution metrics, API failures without partial writes, offline Markdown links/anchors and build dependency lists; the motion durations and curve written in both `motion.h` and `Theme.qml` agreeing ([visual coherence](visual-coherence.md#64-one-duration-scale-written-twice-and-checked-d10)); QML durations that aren't `Theme` tokens and state colors or backgrounds' opacities that don't fade, failing ([§6.11](visual-coherence.md#611-keeping-it-so)). | No |
 | **Functional** (`functional`) | Opening and manipulating windows (Wayland and X11), menus (popups and X11 override-redirect menus) kept where they belong, resizing from the invisible borders (not where a game or a menu covers them), the pointer at rest following windows that open under it (X11 ones rising as they open), close above it or go fullscreen over a border (a pointer an app locked stays with it), keyboard Move/Resize, the window menu, drag-to-edge snap with Snap Assist, snap layouts and snap groups, snap, maximize/restore, minimize/Alt+Tab, virtual desktops, Vela's title bar (text, buttons, double click, the shell's Mica colors and accent, the buttons' fading hover, no seam with Settings' content), every window animation from every trigger (with the app's images in its snapshots), the shell's panels entering animated (Start, Quick Settings, Notification Center, Task View, captured at 300% duration), dialogs and panels leaving animated and menus and Task View at once, hidden panels giving their graphics back 10 s after they close (not while open or reopened) and looking the same reopened, the exit, shadow room and blur during the slide of Start, Quick Settings, Notification Center and clipboard, Quick Settings' page heights, animation durations following `animation-duration`, shell layers (reserved space, live blur, Vela's acrylic only on `vela-` surfaces and a plain blur for other clients), partial redraws identical to full redraws, output hotplug, per-output scale and position set like Settings does, accessibility quick settings (night light and its schedule, color filters, magnifier, sticky keys), Super alone opening Start, the media and volume keys (held volume keys repeat), the mouse's side buttons as Back and Forward in Vela's apps (File Explorer, also with the focus elsewhere or on an inactive window), lock/unlock, screen power, compositor crash recovery, a shell that crashes (restarted, then given up) or exits cleanly (left alone), and an app whose GPU finishes 150 ms late (explicit and implicit sync) without a missed vblank, and the polkit agent (below). | Yes |
 | **Audio** (`audio-*`) | The private PipeWire and WirePlumber the audio tests run on ([audio](audio.md#11-tests)): fake devices, defaults, streams following the default output, recording, levels, restarts and isolation from the user's audio. On it, the `vela-audio` library: the model, changes from outside, the volume's grid and 100% cap, balance, values shown at once and the server winning, microphone actions shown only once confirmed, apps grouped by program with their volume, mute, output and input, devices appearing, PipeWire and WirePlumber restarts; a Bluetooth headset's battery from a fake `vela-bluetooth`, matched by address. The shell's sound keys on it: volume keys, the microphone key whose indicator waits for the server, the wheel on a taskbar button. | No |
 | **Bluetooth** (`bluetooth.*`, `bluetooth-daemon`, `bluetooth-client`, `bluetooth-shell`) | GoogleTest: BlueZ's errors in plain words, an Add's steps, rfkill switches on a fake `/sys` (the adapter's own, platform ones, the event written), the sandbox checks on a fake `/proc`, Vela's executables, device types and names. Then the real `vela-bluetooth` against a fake BlueZ and a fake logind on private buses ([Bluetooth](bluetooth.md#11-tests)): the model and a `bluetoothd` restart, the adapter in use and the one remembered, every operation and each early ending, Cancel, one Add at a time, power with retries and refusals, only the adapter's own rfkill switch unblocked, hard blocks, a platform switch with no adapter, the agent and every kind of question, the session in the background or locked, search leases (each way one ends, the Discoverable filter only when nobody else searches, "still visible" and "Stop being visible", an Add suspending discovery, restarts three times a minute), `dbus-send` unable to draw Vela's questions; after each case, no operation, question or lease left open and no adapter-wide setting written. On the same daemon: the client library (`Vela.Bluetooth`), and the shell's side: questions as the dialog or a notification with its actions, Settings handing a question over, the "still visible" notification and airplane mode. | No |
-| **Polkit agent / GoogleTest** (`polkit.*`) | The agent's queue, cancellations by polkit and by the user, a crashed dialog counting as "No", retries after a wrong password, sessions that fail by themselves, identity order and choice, the dialog protocol. | No |
+| **Polkit agent / GoogleTest** (`polkit.*`) | The agent's queue, cancellations by polkit and by the user, a crashed dialog counting as "No", retries after a wrong password, sessions that fail by themselves, identity order and choice, the dialog protocol, and no block freed by Vela's code holding the password, as typed or escaped, long, short or with escaped characters in the middle (`polkit.Secret.*`, its own executable with a replaced `operator delete`; skipped under Valgrind, which replaces it in turn). | No |
 | **Sharpness** (`sharpness`) | Pixel-level checks that windows reach the expected physical pixels across fractional scales and common window states. | Yes |
 
 `ctest --test-dir build -N` lists the CTest entries of a build.
@@ -90,9 +100,156 @@ destination stays in place; there is no delete-then-rename fallback. After a
 successful exchange, the old item is removed from the hidden staging path. If
 that removal fails, the job reports the remaining path and a move retains its
 source. A process killed before that cleanup may leave a hidden
-`.name.vela-copy-XXXXXX` item containing the old destination. These interruption
+`.name.vela-copy-*` item containing the old destination. These interruption
 tests kill a separate process at the syscall boundary; they do not simulate
 power loss. Directory-to-directory replacements still merge file by file.
+
+For moves that require copying, Files records each source entry before
+copying it. After syncing the destination it checks the recorded identities
+and timestamps, unlinks only copied entries and removes only empty directories.
+A fresh recursive deletion could include files added during the transfer.
+Same-filesystem renames skip the list. New names use `RENAME_NOREPLACE`
+because an existence check alone cannot reserve them.
+
+For folder merges, a separate worker scans overlapping names before the
+conflict dialog opens, even when every transfer worker is busy. On shutdown
+the worker stops between entries after the current filesystem call returns.
+Files records the device and inode of each conflict and checks them again
+before replacement. Top-level aliases share one approval. For files,
+Files also checks size and change time. For merges, children have their
+own approvals because the folder timestamps can change. Replacing the
+first of several hard links changes the inode's change time. Before
+replacing a later name, even in a different folder in the same selection,
+Files checks the original identity, size, modification time and contents.
+A merge must use the approved folder, and that folder must be distinct
+from the source even when the paths differ. A move can reuse an approved
+hard link to the same regular file or symbolic link.
+A merged move cannot be undone as a whole because that would also move
+unrelated files out of the destination. Some filesystems, such as NFS, don't
+support `RENAME_NOREPLACE`. There Files checks that the name is free and then
+renames, so another program can still take it in between. An ordinary file copy can call `syncfs` through a descriptor
+on its staging file, so a write-only drop folder need not be listable.
+When the first item is a folder or a symlink, Files can use an unnamed
+file in that directory for `syncfs`. If neither the directory nor an
+unnamed file can be opened, the transfer stops before writing that item.
+The drop-folder tests probe `O_TMPFILE` only for rows that need it.
+Merges stop at a different destination filesystem because syncing the
+parent filesystem would leave the nested writes unchecked. Files rechecks
+the destination folder before each child. A source enumeration error stops
+the copy so an unreadable folder cannot pass as an empty replacement.
+
+When a file or symlink replaces a folder, the conflict worker records
+the whole destination tree before the prompt. It rejects entries on
+another device and directories reported as mount points before descending
+into them. A merge into an approved bind mount on the same device can
+proceed because it preserves the destination folder. A nested change can
+leave the root timestamps untouched. Files checks the tree before the exchange
+and again at the old folder's staging path after sync. Cleanup unlinks
+only recorded names, children first, and removes only empty directories.
+For repeated hard links to a regular file in that tree, Files compares
+each name's contents against a digest taken before the exchange. A read
+failure before the exchange leaves the original folder in place. If a
+read fails during cleanup, some children may already be gone. Files
+rechecks the recorded parent directories before each removal and the
+displaced folder's identity before removing it. A link pointing to a
+moved folder must never authorize cleanup under the new path.
+Cancellation stops further removals, including the final `rmdir`.
+
+An exchange changes the old item's change time. Files verifies its size
+and modification time against the approval and checks for further changes
+since the exchange before deleting it. For a folder replacing a regular
+file, Files also reads the old file before and after the exchange to
+compare digests. This catches a same-size write with a restored timestamp
+even if it happens before the first post-exchange lookup. Files checks
+the published tree after reading the displaced file, then rechecks the
+displaced file's metadata just before unlinking it. Files also checks
+the published folder itself after verifying its children. A symlink to
+the moved folder would still resolve the same child names. Cancellation
+during the final lookup must stop deletion.
+
+For type exchanges, Copy hashes each regular file as it writes, including
+children of a staged folder. It compares the written bytes with the file
+after its internal rename. This catches changes before the first lookup.
+If cancellation interrupts that check, Files reports the path of the
+unverified temporary and keeps the existing destination.
+When a regular file replaces a folder, Copy checks its digest again after
+the exchange and sync. These reads use the original descriptor because
+the final mode may prevent reopening the copy. A regular file replacing
+another regular file uses a single rename that immediately replaces the
+old name.
+
+During cleanup of a displaced folder, Copy and Move recheck the published
+item's identity and metadata after scanning the old tree and before each
+removal, including the final `rmdir`. This catches edits during a hard
+link digest read without rereading the entire replacement for each child.
+
+Files creates temporary files and symlinks exclusively and checks their
+device and inode before publication or cleanup. For a symlink, Files also
+compares the raw target bytes. A relative target can become dangling in
+the new folder. If Files detects a substitute, it leaves the entry alone
+and reports its path. Failed staging removes only recorded entries and
+empty folders. An already missing entry counts as removed. A new nested
+file prevents removal of its parent.
+
+For new directories, `mkdirat` alone does not identify the new inode.
+Files pins the parent and watches it with inotify from before creation
+through the first lookup. It requires a single creation for that name
+and rejects a move, deletion, lost events or a mount substitution.
+An unverified directory may remain for inspection. This check covers
+local filesystem events. Changes made remotely may not generate events.
+
+A write-only folder cannot be watched. Files tries to move an empty,
+verified folder from the temporary directory or the drop folder's parent
+with `RENAME_NOREPLACE`. This requires a usable location on the same
+mount. Files refuses the fallback if it cannot rule out setgid or default
+ACL inheritance that the rename could bypass.
+
+The `files-copies` tests inject `EXDEV`, a competing writer and `syncfs`
+errors at the syscall boundaries. The scan hook covers both `lstat` and
+glibc's `lstat64` with `_FILE_OFFSET_BITS=64`. It waits for the shutdown
+flag with a timeout. Tests cover merged folders, changes to the source
+during sync, and failures before and after a type exchange.
+After a failed post-exchange sync, Files retains the source and reports
+the staging path only if it still identifies the displaced item. If the
+old item has moved, Files reports that it could not locate it.
+Files announces the first published item even if verification or sync
+fails. In a merge, publishing a child
+or creating a subfolder selects the visible merge folder even if copying
+the next entry fails. A pre-existing subfolder or private staging path
+does not trigger this notification. The job reports completion
+after the Undo decision.
+
+Before removing a move source, Files checks the destination against the
+synced device and the inode recorded before publication, including each
+child in a merge. For files and symlinks it also checks size and change
+time after sync and immediately before unlinking the source. The baseline
+is taken after publication because renaming changes the inode's change time.
+To catch a same-size edit before that lookup, copy-based moves reread
+the source and destination in bounded chunks after sync. For exchanges
+this includes every copied child before the old item is removed. Files
+rechecks the metadata before source cleanup. Same-device renames avoid
+the extra reads. For an approved replacement, Files rechecks the
+destination after looking up the source and before the rename.
+
+A direct move onto another hard link to the same file reports an error
+and leaves both names intact because the rename would silently do nothing.
+A merge keeps an existing hard link to the source in a distinct
+directory. Removing one source link changes
+the inode's change time, which can hide a concurrent write. Before removing
+another link, Files also compares its bytes with the copy. For symlinks
+it compares the stored targets without following them. A mismatch or
+an unreadable copy stops cleanup and leaves the remaining source intact.
+
+The transfer suite is the one from `main` (#407) without the 16 tests for
+features that 0.2 does not have. I added checks for filesystems
+without `RENAME_NOREPLACE` and for a selected FIFO. Before those additions,
+136 checks failed and 62 passed against the 0.2.0 implementation, and three
+test functions never finished.
+
+The tests use hard links to exercise aliases
+and inject write errors. They do not simulate power loss or test a
+case-insensitive volume. A concurrent change can still race the final
+check and rename or unlink.
 
 The `shell-service-models` suite starts fake `nmcli` clients, with a private
 D-Bus bus (`dbus-daemon` is required). It verifies that refresh calls return
@@ -158,7 +315,9 @@ ctest --test-dir build -R '^reporting' --output-on-failure
 ```
 
 Functional session tests, one ctest entry per module of `tests/functional`
-(`test_shell.py` is `functional-shell`):
+(`test_shell.py` is `functional-shell`; the real shell's other modules,
+`test_shell_notifications.py`, `test_shell_outputs.py`, `test_shell_taskbar.py`
+and `test_shell_look.py`, are `functional-shell-notifications` and so on):
 
 ```sh
 ctest --test-dir build -L '^functional$' --output-on-failure
@@ -168,16 +327,19 @@ ctest --test-dir build -R '^functional-shell$' --output-on-failure
 Package and updater contracts (also runnable without building Vela):
 
 ```sh
-python3 -m unittest discover -s packaging/tests -v
+python3 scripts/ci/packaging-tests.py
 ctest --test-dir build -R '^packaging-update$' --output-on-failure
 ```
 
-These tests require Python 3.13+, Git, Bash and a POSIX shell. Each scenario uses
-temporary repositories and an isolated home/config/cache. Git's global and
-system configuration is disabled; only file transport is allowed. The test
-adapter records the requested clone/fetch URL, rejects SSH and unexpected
-repositories, and maps the expected public HTTPS URL to a real local Git
-repository. Package builds, authentication, artifact downloads and installation
+Both commands run up to four classes in parallel. To debug a failure
+serially, run `python3 -m unittest discover -s packaging/tests -v`.
+These tests require Python 3.13+, Git, Bash and a POSIX shell. The Arch
+compiler flag check also uses CMake, C and C++ compilers and Make or Ninja.
+Each scenario uses temporary repositories and an isolated home/config/cache.
+Git's global and system configuration is disabled. Only file transport is
+allowed. The test adapter records the requested clone/fetch URL, rejects
+SSH and unexpected repositories, and maps the expected public HTTPS URL to
+a real local Git repository. Package builds, authentication, downloads and installation
 are simulated, so the suite needs no network, GPU, Arch installation, SSH keys,
 GitHub login or administrator privileges.
 
@@ -458,8 +620,54 @@ symlinks are skipped during opt-in import.
 They retain the host runtime directory (for Wayland sockets) and session D-Bus,
 so they are **not** a security boundary. By default they use fresh Vela settings;
 set `VELA_TEST_COPY_CONFIG=1` to import a private copy of Vela's existing settings.
-The automated functional harness uses the same private-home/XDG-path policy,
-but may explicitly override it for specialized fixtures.
+The automated functional harness goes further: it takes nothing of the host
+session (see below), and may explicitly override that for specialized fixtures.
+
+### What the tests take from the machine
+
+`run.py` (what ctest runs) replaces its environment with
+`hermetic_environment()` (`tests/functional/harness.py`) before loading the
+tests, so the sessions, tools and helpers they start all inherit it. A result
+must not depend on the machine running the tests or on the session they are
+started from: in December 2026 the AMD runner failed eleven cases of
+`functional-brightness` and `functional-shell` on every commit because the
+machine's mouse had a low battery, and the shell, on the real system bus,
+showed that notification over the panels under test.
+
+Kept from the environment (`KEPT_VARIABLES`): `PATH`, the user, `TMPDIR`,
+`LD_LIBRARY_PATH`, `PYTHONPATH`, the analyzers' settings (`*SAN_OPTIONS`,
+`LLVM_PROFILE_FILE`, `GCOV_PREFIX`), the GPU driver's (`VK_*`, `MESA_*`,
+`RADV_*`, `__GL*`, `__NV*`, …), `QSG_INFO`, `QT_FORCE_STDERR_LOGGING` and the
+tests' own knobs (`VELA_BUILD`, `VELA_TEST_*`, `VELA_GPU_*`, …). Everything
+else is replaced or left out:
+
+| Of the host | In the tests |
+| --- | --- |
+| Session bus | None: a test that needs one starts a `PrivateBus` |
+| System bus (UPower's batteries, NetworkManager, BlueZ, logind, polkit) | `DBUS_SYSTEM_BUS_ADDRESS` names a socket that doesn't exist; fakes (`fake_polkitd.py`, the Bluetooth suite's) pass their own |
+| `XDG_RUNTIME_DIR` (PipeWire, Wayland and X11 sockets, user services) | A private one; the audio tests start their own PipeWire |
+| Home, `XDG_*_HOME` | Private (each `Session` then gets its own) |
+| `XDG_CONFIG_DIRS` (`/etc/xdg`, Plasma's `kdedefaults`) | An empty directory |
+| `XDG_DATA_DIRS` | `/usr/local/share` and `/usr/share` without `applications`, `desktop-directories`, `vela` (an installed Vela's themes and pictures), `xdg-desktop-portal` and `dbus-1`; tests write their `.desktop` files in `XDG_DATA_HOME` |
+| Keyboard layout (`/etc/X11/xorg.conf.d/00-keyboard.conf`) | `VELA_LOCALED_KEYBOARD` names a missing file: `us`, unless a test chooses one in `vela.conf` |
+| Distribution (`os-release`) | `VELA_OS_RELEASE` names a missing file; a test may pass its own |
+| Batteries (`/sys/class/power_supply`, the Win+X menu) | `VELA_POWER_SUPPLY` names an empty directory: a desktop |
+| Language, time zone, Qt and KDE settings, cursor theme, `QT_*`, `XKB_*` | `LANG=C.UTF-8`, `TZ=UTC`, nothing else |
+
+What stays the machine's: the GPU and its driver (what the GPU suites are
+for), the installed programs, libraries, fonts and icon themes, and the user
+and limits the tests run as. This is isolation for repeatable results, not a
+sandbox: the processes still see the host's filesystem and devices, and no
+namespace or container separates them (the rented NVIDIA runners can't
+create user namespaces anyway).
+
+`test_shell.HostIsolation` checks the real shell's own environment
+(`/proc/<pid>/environ`) and that a fresh session shows no notification;
+`HostIsolationControl` gives the same shell a system bus whose fake UPower
+(`fake_upower.py`) has a mouse at 10%, and expects the notification, so the
+first check means something on machines without a wireless mouse too. The recording scripts (`scripts/recording_core.py`
+and the promo and before-after ones) use `Session` without this isolation,
+since they film the host's apps.
 
 
 ```sh
@@ -514,7 +722,7 @@ with Session(scale=1.25) as vela:
 `tests/functional/test_polkit.py` never talks to the real polkitd or PAM: a wrong password sent to PAM can lock the account (`pam_faillock`).
 
 - **The dialog** (`vela-polkit-prompt`) is started by the test, which plays the agent over its stdin/stdout ([protocol](polkit-agent.md#5-agent--prompt-protocol)). Covered: veil and dialog on the right outputs, the keyboard kept by the dialog while windows open, shortcuts switched off, clicks outside going nowhere, answers, "try again", Esc, cancellation by the agent, a dead agent, unavailable authentication, choosing another identity, a keyboard Move ended by the dialog.
-- **The agent** (`vela-polkit-agent`) is started by the compositor (`VELA_POLKIT_AGENT`) and registers with `fake_polkitd.py`, a fake polkitd on a private D-Bus bus passed as `DBUS_SYSTEM_BUS_ADDRESS`. `VELA_POLKIT_TEST_PASSWORD` replaces PAM with a session that accepts one password; the agent refuses that mode unless the authority reports itself as the fake one. Covered: registration for the session in Vela's language, authorizing after a wrong password, "No", a request withdrawn by polkit, a crashed dialog counting as "No", queued requests, restart after a crash, no restart when another agent owns the session, test mode refused against another authority.
+- **The agent** (`vela-polkit-agent`) is started by the compositor (`VELA_POLKIT_AGENT`) and registers with `fake_polkitd.py`, a fake polkitd on a private D-Bus bus passed as `DBUS_SYSTEM_BUS_ADDRESS`. `VELA_POLKIT_TEST_PASSWORD` replaces PAM with a session that accepts one password; the agent refuses that mode unless the authority reports itself as the fake one. Covered: registration for the session in Vela's language, authorizing after a wrong password, "No", a request withdrawn by polkit, a crashed dialog counting as "No", queued requests, restart after a crash, no restart when another agent owns the session, registering again when polkitd restarts, test mode refused against another authority.
 
 The agent tests need `dbus-python` and `dbus-daemon`; without them they are skipped.
 Strict self-hosted GPU CI treats these skips as failures. On the Arch/CachyOS AMD
@@ -634,7 +842,7 @@ connected to the session the tests run in. The bus runs without the host's
 (SIGTERM, then SIGKILL), also after a failed test or setup. A program that
 leaves the group itself (`setsid`) is not followed.
 
-`tests/functional/test_shell.py` runs the actual Qt shell with a private D-Bus
+`tests/functional/test_shell.py` and its `test_shell_*.py` siblings run the actual Qt shell with a private D-Bus
 session and isolated configuration, using threaded Vulkan rendering, CPU
 compositor synchronization and a 100 Hz output. The custom shortcut test checks
 that the shell renders with Vulkan while the launched process inherits the original
@@ -691,7 +899,10 @@ Reporter fixtures separately check protocol errors and shell restarts without
 descriptor exhaustion, including removing derived summaries during review.
 
 `sharpness-cpu` repeats the pixel comparison at all five scales with
-`VELA_SYNC_FILE=0`, so CPU compatibility must preserve exactly the same pixels.
+`VELA_SYNC_FILE=0` (`run.py --sharpness --sync-file=0`: an argument, since
+the isolated environment keeps no `VELA_SYNC_FILE` of the host's), so CPU
+compatibility must preserve exactly the same pixels; it fails if the
+compositor's log doesn't confirm CPU synchronization.
 Both sharpness suites honor `VELA_BUILD`, including build paths with spaces,
 and fail immediately if an executable is missing.
 
@@ -794,6 +1005,52 @@ layers to be enabled and fails on logged Vulkan validation errors, including
 errors emitted during compositor shutdown.
 
 Additional rendering switches such as `VELA_DEBUG_DAMAGE`, `VELA_DEBUG_SYNC`, `VELA_DEBUG_LINEAR` and `VELA_DEBUG_SCANOUT` are documented in [configuration.md](configuration.md).
+
+## Qt unit test isolation
+
+A shared CMake helper keeps the same isolation
+defaults for local and CI runs. Repeating environment lists in each module
+made it easy to miss a setting. Setting them once for the entire CTest run
+would also affect integration tests that need a display or a session bus.
+
+Qt unit tests in `common/`, `shell/`, `settings/`, `explorer/` and `lock/` are
+registered through `vela_add_qt_test(...)` in
+[`cmake/VelaQtTest.cmake`](../cmake/VelaQtTest.cmake). Each test defaults to
+`QT_QPA_PLATFORM=offscreen`, `QT_QPA_PLATFORMTHEME=generic` and
+`PIPEWIRE_REMOTE=vela-nonexistent`. CTest unsets `QT_WAYLAND_RECONNECT` and
+applies a 60 s timeout scaled by `VELA_TEST_TIMEOUT_SCALE`. Use `PLATFORM <name>`
+or `INHERIT_PLATFORM` for another platform and `KEEP_PIPEWIRE` for a private
+audio fixture.
+
+Both D-Bus addresses default to a nonexistent socket. `PRIVATE_DBUS` starts
+a private session bus and sets `VELA_TEST_PRIVATE_BUS=1` when
+`dbus-run-session` is available. Otherwise the session bus stays disabled
+and CTest clears the marker, even if the parent exported it.
+`REQUIRE_PRIVATE_DBUS` omits the test when the launcher is unavailable.
+The system bus stays disabled in either case.
+
+Use `ISOLATE_XDG` for a test that writes settings or opens local sockets.
+[`qt-test-xdg.sh`](../scripts/qt-test-xdg.sh) checks the executable and every
+argument against the command registered by CMake. It rejects missing or
+changed arguments before creating fresh mode-0700 directories
+for `HOME`, `XDG_*_HOME`, `XDG_CONFIG_DIRS` and `XDG_RUNTIME_DIR` before
+starting the test or its private bus. Explicit environment overrides take
+precedence. A short random path under `/tmp` keeps Unix socket names within
+the kernel limit and prevents concurrent runs from sharing locks or settings.
+The launcher removes the tree when the child exits.
+
+The CTest command includes the build-tree executable so
+[`ci-lanes.py`](../scripts/ci-lanes.py) can classify it. The XDG launcher
+runs outside [Memcheck](ci-lanes.md#stage-3-memcheck-per-lane). CMake
+resolves directory symlinks when registering the launcher because Memcheck
+compares its path literally. With an unresolved checkout alias, the test
+passed under CTest but Memcheck omitted it.
+
+For the original change on `main`, all 13 tests in
+[`test_qt_test_cmake.py`](../scripts/tests/test_qt_test_cmake.py) passed,
+including the host environment, opt-out and symlink cases. With the source
+directory accessed through a symlink, Valgrind 3.25.1 ran both a minimal
+isolated Qt test and `lock-drawing` with zero Memcheck defects.
 
 ## Continuous integration
 

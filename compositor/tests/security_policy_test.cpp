@@ -122,6 +122,10 @@ struct FakeRoot {
 
 } // namespace
 
+constexpr const char *kSession = "0::/user.slice/user-1000.slice/session-2.scope\n";
+constexpr const char *kSnapScope =
+    "0::/user.slice/user-1000.slice/user@1000.service/app.slice/snap.firefox.firefox-1234.scope\n";
+
 TEST(SecurityPolicy, RootSandbox)
 {
     int host = open("/", O_PATH | O_DIRECTORY | O_CLOEXEC);
@@ -129,11 +133,15 @@ TEST(SecurityPolicy, RootSandbox)
     {
         FakeRoot root;
         ASSERT_GE(root.fd, 0);
-        // Another root without a marker: a container, a classic snap's
-        // program in a chroot. Only the label can make it a Snap.
-        EXPECT_EQ(vela_root_sandbox(root.fd, host, nullptr), VELA_SANDBOX_NONE);
-        EXPECT_EQ(vela_root_sandbox(root.fd, host, "unconfined\n"), VELA_SANDBOX_NONE);
-        EXPECT_EQ(vela_root_sandbox(root.fd, host, "snap.firefox.firefox (enforce)\n"), VELA_SANDBOX_SNAP);
+        // Another root without a marker, outside a snap's scope: a toolbox
+        // or distrobox container. Only the label can make it a Snap.
+        EXPECT_EQ(vela_root_sandbox(root.fd, host, nullptr, kSession), VELA_SANDBOX_NONE);
+        EXPECT_EQ(vela_root_sandbox(root.fd, host, "unconfined\n", kSession), VELA_SANDBOX_NONE);
+        EXPECT_EQ(vela_root_sandbox(root.fd, host, "snap.firefox.firefox (enforce)\n", kSession), VELA_SANDBOX_SNAP);
+        // A strict snap whose layout covers /meta, without AppArmor: its
+        // scope still gives it away. An unreadable cgroup fails closed.
+        EXPECT_EQ(vela_root_sandbox(root.fd, host, nullptr, kSnapScope), VELA_SANDBOX_SNAP);
+        EXPECT_EQ(vela_root_sandbox(root.fd, host, nullptr, nullptr), VELA_SANDBOX_UNKNOWN);
     }
     {
         // A base snap as the root: a strict snap without AppArmor.
@@ -141,27 +149,38 @@ TEST(SecurityPolicy, RootSandbox)
         ASSERT_GE(root.fd, 0);
         ASSERT_EQ(mkdir((root.path + "/meta").c_str(), 0700), 0);
         root.file("meta/snap.yaml");
-        EXPECT_EQ(vela_root_sandbox(root.fd, host, nullptr), VELA_SANDBOX_SNAP);
-        EXPECT_EQ(vela_root_sandbox(root.fd, host, "unconfined\n"), VELA_SANDBOX_SNAP);
+        EXPECT_EQ(vela_root_sandbox(root.fd, host, nullptr, kSession), VELA_SANDBOX_SNAP);
+        EXPECT_EQ(vela_root_sandbox(root.fd, host, "unconfined\n", kSession), VELA_SANDBOX_SNAP);
         // The same root as the compositor's: the host itself is a base snap
-        // (Ubuntu Core), and its programs aren't sandboxed.
-        EXPECT_EQ(vela_root_sandbox(root.fd, root.fd, nullptr), VELA_SANDBOX_NONE);
+        // (Ubuntu Core), and its programs aren't sandboxed, even in a classic
+        // snap's scope.
+        EXPECT_EQ(vela_root_sandbox(root.fd, root.fd, nullptr, kSession), VELA_SANDBOX_NONE);
+        EXPECT_EQ(vela_root_sandbox(root.fd, root.fd, nullptr, kSnapScope), VELA_SANDBOX_NONE);
+        EXPECT_EQ(vela_root_sandbox(root.fd, root.fd, nullptr, nullptr), VELA_SANDBOX_NONE);
     }
     {
         FakeRoot root;
         ASSERT_GE(root.fd, 0);
         root.file(".flatpak-info");
-        EXPECT_EQ(vela_root_sandbox(root.fd, host, nullptr), VELA_SANDBOX_FLATPAK);
+        EXPECT_EQ(vela_root_sandbox(root.fd, host, nullptr, kSession), VELA_SANDBOX_FLATPAK);
     }
     {
         // A planted symlink is never followed: unknown, not unsandboxed.
         FakeRoot root;
         ASSERT_GE(root.fd, 0);
         ASSERT_EQ(symlink("/nonexistent", (root.path + "/.flatpak-info").c_str()), 0);
-        EXPECT_EQ(vela_root_sandbox(root.fd, host, nullptr), VELA_SANDBOX_UNKNOWN);
+        EXPECT_EQ(vela_root_sandbox(root.fd, host, nullptr, kSession), VELA_SANDBOX_UNKNOWN);
+    }
+    {
+        // A planted symlink at /meta/snap.yaml fails closed as well.
+        FakeRoot root;
+        ASSERT_GE(root.fd, 0);
+        ASSERT_EQ(mkdir((root.path + "/meta").c_str(), 0700), 0);
+        ASSERT_EQ(symlink("/nonexistent", (root.path + "/meta/snap.yaml").c_str()), 0);
+        EXPECT_EQ(vela_root_sandbox(root.fd, host, nullptr, kSession), VELA_SANDBOX_UNKNOWN);
     }
     if (access("/.flatpak-info", F_OK) != 0) {
-        EXPECT_EQ(vela_root_sandbox(host, host, nullptr), VELA_SANDBOX_NONE);
+        EXPECT_EQ(vela_root_sandbox(host, host, nullptr, kSession), VELA_SANDBOX_NONE);
     }
     close(host);
 }

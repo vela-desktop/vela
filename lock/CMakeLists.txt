@@ -29,7 +29,7 @@ foreach(xml
     list(APPEND LOCK_PROTOCOL_SOURCES ${header} ${code})
 endforeach()
 
-qt_add_executable(vela-lock main.cpp drawing.h look.h ${LOCK_PROTOCOL_SOURCES})
+qt_add_executable(vela-lock main.cpp coredump.h drawing.h look.h secret.h pam_auth.h shm_pool.h ${LOCK_PROTOCOL_SOURCES})
 # The shell's default wallpaper.
 qt_add_resources(vela-lock "images"
     PREFIX "/vela"
@@ -47,24 +47,29 @@ if(VELA_BUILD_TOOLS)
     add_executable(vela-lock-blur-tests tests/test_wallpaper_blur.cpp)
     target_link_libraries(vela-lock-blur-tests PRIVATE Qt6::Gui)
     target_compile_options(vela-lock-blur-tests PRIVATE -Wall -Wextra)
-    add_test(NAME lock-wallpaper-blur COMMAND vela-lock-blur-tests)
-    set_tests_properties(lock-wallpaper-blur PROPERTIES TIMEOUT 30 LABELS unit)
+    vela_add_qt_test(NAME lock-wallpaper-blur COMMAND vela-lock-blur-tests TIMEOUT 30 LABELS unit)
 
     # The lock's theme, accent and colors (look.h), on private settings.
     add_executable(vela-lock-look-tests tests/test_lock_look.cpp)
     target_include_directories(vela-lock-look-tests PRIVATE ${PROJECT_SOURCE_DIR}/shell/src)
     target_link_libraries(vela-lock-look-tests PRIVATE Qt6::Gui vela-color vela-theme-tokens)
     target_compile_options(vela-lock-look-tests PRIVATE -Wall -Wextra)
-    add_test(NAME lock-look COMMAND vela-lock-look-tests)
-    set_tests_properties(lock-look PROPERTIES TIMEOUT 30 LABELS unit)
+    vela_add_qt_test(NAME lock-look COMMAND vela-lock-look-tests TIMEOUT 30 LABELS unit)
 
     # The lock's drawing (drawing.h), painted offscreen and read back.
     add_executable(vela-lock-drawing-tests tests/test_lock_drawing.cpp)
     target_include_directories(vela-lock-drawing-tests PRIVATE ${PROJECT_SOURCE_DIR}/shell/src)
     target_link_libraries(vela-lock-drawing-tests PRIVATE Qt6::Gui vela-color vela-theme-tokens)
     target_compile_options(vela-lock-drawing-tests PRIVATE -Wall -Wextra)
-    add_test(NAME lock-drawing COMMAND vela-lock-drawing-tests)
-    set_tests_properties(lock-drawing PROPERTIES TIMEOUT 30 LABELS unit)
+    vela_add_qt_test(NAME lock-drawing COMMAND vela-lock-drawing-tests ISOLATE_XDG TIMEOUT 30 LABELS unit)
+
+    # Pure C++20 tests for vela-lock's security-sensitive pieces (no Qt,
+    # Wayland server, or system PAM needed).
+    add_executable(vela-lock-security-tests tests/test_lock_security.cpp)
+    target_link_libraries(vela-lock-security-tests PRIVATE PkgConfig::LOCK_DEPS ${PAM_LIBRARY})
+    target_compile_options(vela-lock-security-tests PRIVATE -Wall -Wextra -Werror)
+    add_test(NAME lock-security COMMAND vela-lock-security-tests)
+    set_tests_properties(lock-security PROPERTIES TIMEOUT 30 LABELS unit)
 endif()
 
 install(TARGETS vela-lock RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})

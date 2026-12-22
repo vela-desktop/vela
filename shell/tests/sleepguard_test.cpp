@@ -31,7 +31,6 @@ namespace {
 
 constexpr QLatin1StringView service("org.freedesktop.login1");
 constexpr QLatin1StringView path("/org/freedesktop/login1");
-constexpr QLatin1StringView managerInterface("org.freedesktop.login1.Manager");
 
 } // namespace
 

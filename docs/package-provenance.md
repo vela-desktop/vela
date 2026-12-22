@@ -19,8 +19,8 @@ Arch assets use `SHA256SUMS`, Fedora 44 RPMs `SHA256SUMS-fedora`, Fedora 45 RPMs
 `SHA256SUMS-ubuntu`, with one checksum entry in each. A matching filename and manifest downloaded together
 are **not** proof of origin:
 both files can be replaced by the same attacker. Downloaded packages must pass
-cryptographic provenance verification **before** `sudo pacman -U` or
-`sudo dnf install`.
+cryptographic provenance verification **before** the updater passes them
+to pacman, DNF or APT.
 
 ## Trust model
 
@@ -38,18 +38,17 @@ and do not replace this release gate.
 
 `vela-update` verifies downloaded **public release assets** and
 **GitHub Actions artifacts** using the public GitHub attestation API and
-`cosign verify-blob-attestation`, without using `gh` for verification. Verification
-requires the expected repository, signer workflow
-`.github/workflows/build.yml`, the precise selected 40-character source SHA,
-and GitHub-hosted runners. For Beta releases it also requires the
-`refs/tags/v0.x.y` source ref of the release being installed. A failed or missing attestation, a missing
-Cosign binary or installed Sigstore verifier helper, or an unavailable
-attestation service means **no binary install**: the updater reports the
-applicable verifier, helper, or service failure. Beta then stops without
-installing anything; Experimental falls back to building from the selected
-Git revision with native packaging tools (`makepkg` on Arch, `rpmbuild` plus
-`dnf builddep` on Fedora 44/45).
-The optional GitHub CLI downloads workflow artifacts but does not verify them.
+`cosign verify-blob-attestation`. It checks the repository, the selected
+40-character commit SHA, the GitHub-hosted runner and the signer workflow
+(`ubuntu.yml` for DEBs, `build.yml` for Arch packages and RPMs). Beta also
+requires the release's `refs/tags/v0.x.y` source ref. The optional GitHub
+CLI downloads workflow artifacts but does not verify them.
+
+If the updater cannot verify the download, Beta stops and Experimental
+can build the selected revision locally. After authorization, the installer
+[verifies a private copy](installation.md#integrity-of-downloaded-packages)
+and gives that same copy to the package manager. If this second check fails,
+both channels stop without installing anything or starting a local build.
 
 The standalone `packaging/verify-attestation.py` helper accepts only regular
 package files contained in its current working directory. Run it from the

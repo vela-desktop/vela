@@ -7,6 +7,8 @@
 // The compositor's trust decisions that need neither wlroots nor a GPU, so
 // that the tests can cover them (docs/security-model.md).
 
+#include "caller/sandbox.h"
+
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -28,25 +30,7 @@ bool vela_command_test_only(const char *line);
 // Snap sandbox, for sandboxes that don't use wp_security_context_v1. `pid` is
 // the peer's SO_PEERCRED pid. The peer's identity is tied to the connection
 // with SO_PEERPIDFD (Linux 6.5): without it, unknown.
-enum vela_sandbox {
-    VELA_SANDBOX_NONE, // verified: no Flatpak marker, not a strict Snap
-    VELA_SANDBOX_FLATPAK,
-    VELA_SANDBOX_SNAP,
-    // Not established: the peer is gone, outside our pid namespace, has no
-    // pidfd, or its root can't be inspected (non-dumpable). Callers deny.
-    VELA_SANDBOX_UNKNOWN,
-};
 enum vela_sandbox vela_peer_sandbox(int socket_fd, pid_t pid);
-
-// What a process's root (an O_PATH descriptor of /proc/PID/root) and its
-// AppArmor label (NULL: none) say about its sandbox: /.flatpak-info, a Snap
-// label, or a base snap as a root other than `host`, the compositor's own.
-// Classic snaps aren't sandboxed and count as NONE. Kept apart from
-// vela_peer_sandbox() so the tests can hand it directories of their own.
-enum vela_sandbox vela_root_sandbox(int root, int host, const char *label);
-
-// An AppArmor label that snap-confine gives a strict or devmode Snap.
-bool vela_snap_apparmor_label(const char *label);
 
 // System credential prompts (KWallet and ksecretd, KDE's polkit agent,
 // pinentry, GNOME's keyring prompt) stay above full-screen windows and take

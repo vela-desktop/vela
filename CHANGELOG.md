@@ -19,6 +19,71 @@ under "Unreleased" in the pull request that makes a user-visible change.
 - **Copy as path** in Files and on the desktop now quotes each path for a
   POSIX shell. Pasting several paths passes them as separate arguments.
 
+- When a move requires copying, Files leaves newly added files behind
+  if the copy did not include them. If copying or syncing an item fails,
+  Files keeps that item's source. Files checks that an item approved
+  for replacement still matches. For a previously free name, Files
+  refuses to overwrite an item another program creates. An approved
+  replacement can still race a change between the last check and the
+  rename. Files no longer offers to undo a merged move by moving the
+  entire destination folder. Merging no longer follows a link to a folder
+  inside the destination: Files reports an error instead (#407).
+
+- Copying a named pipe or another special file in Files now reports an
+  error instead of blocking the transfer (#407).
+
+- Signing out with Settings or Files open no longer crashes Qt when it
+  tries to reconnect. Both apps can still reconnect after a compositor
+  crash (#397).
+
+- X11 games under Wine, such as STRAFE, regain focus and resume after
+  switching away and back: Vela now tells X11 windows when they are
+  minimized or restored. A fullscreen game restored from the taskbar or
+  with Alt+Tab no longer minimizes itself again at once, and one Alt+Tab
+  brings back a fullscreen game that minimized itself when left. A game that
+  locked the mouse lets it go as soon as it is minimized, so the cursor is
+  back on the desktop right away. An X11 game still playing music while it
+  is minimized, covered or on another desktop no longer stutters. Thanks to
+  @20plays.
+
+- The authorization dialog's own code no longer leaves copies of the password
+  in freed memory: the answer it sends, the line the agent reads and the
+  answer the agent parses are wiped before they are freed. Qt's text field
+  and the libraries that take the password to PAM keep their own copies.
+
+- The shell no longer restarts at random when a panel opens again while the
+  GPU is busy, such as when starting a browser: the compositor used to send
+  the panel a configure that it then forgot, and closed the shell for
+  acknowledging it. Thanks to @cyberdarius for the report.
+
+- The lock screen keeps the typed password in one fixed buffer, wipes it
+  after use and never writes it to a core dump. It gives the password only to
+  a hidden password prompt, and reuses its images instead of allocating a
+  full-screen one for every key.
+
+- Bluetooth and the updater recognize sandboxed apps by the same rules as the
+  compositor: they no longer refuse classic Snap apps, and a strict Snap app
+  can no longer hide its sandbox by covering the files that reveal it.
+
+- In Files, the column borders in the Details view can be dragged to any
+  width again.
+
+- On Fedora, the package now installs `bsdtar`, which Files needs for
+  Compress and Extract All.
+
+- `vela-update` chooses how many files to compile at once from the CPUs and
+  the free memory on Arch, Fedora and Ubuntu, and `--jobs` now works where
+  `makepkg.conf` sets its own value (#401).
+
+- Ubuntu packages match Arch and Fedora: File Explorer's quick preview plays
+  videos and sounds (`qml6-module-qtmultimedia` is recommended), the Beta
+  package installs Cosign itself, and NumPy and Pillow, used only by tests,
+  are no longer installed. Fedora packages require `sudo`, which the
+  updater uses.
+
+- `VELA_CPU_TARGET` (such as `znver5` or `native`) now applies to local
+  Experimental builds on Fedora and Ubuntu too, not only on Arch.
+
 ## 0.2.0 — 1 December 2026
 
 - Brazilian Portuguese: the shell, Files, Settings, the lock screen and the
