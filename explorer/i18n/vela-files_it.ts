@@ -378,6 +378,22 @@
         <translation>Comprimi</translation>
     </message>
     <message>
+        <source>Compressing to %1</source>
+        <translation>Compressione in %1</translation>
+    </message>
+    <message>
+        <source>Compressed to %1</source>
+        <translation>Compresso in %1</translation>
+    </message>
+    <message>
+        <source>Couldn&apos;t start archive tool (bsdtar).</source>
+        <translation>Impossibile avviare lo strumento per archivi (bsdtar).</translation>
+    </message>
+    <message>
+        <source>Couldn&apos;t create archive &quot;%1&quot;.</source>
+        <translation>Impossibile creare l&apos;archivio &quot;%1&quot;.</translation>
+    </message>
+    <message>
         <source>Extract</source>
         <translation>Estrai</translation>
     </message>

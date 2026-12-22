@@ -200,6 +200,17 @@ class CrossDistroPackagingParity(unittest.TestCase):
         self.assertTrue(core <= fedora_spec_field("Requires"))
         self.assertTrue(core <= deb_package_fields()["DEPENDS"])
 
+    def test_breeze_icons_are_required_everywhere(self):
+        for path in ("packaging/arch/PKGBUILD", "packaging/arch/PKGBUILD.beta"):
+            self.assertIn("breeze-icons", arch_array(path, "depends"), path)
+        self.assertIn("breeze-icon-theme", fedora_spec_field("Requires"))
+        self.assertNotIn("breeze-icon-theme", fedora_spec_field("Recommends"))
+        self.assertIn("breeze-icon-theme", deb_package_fields()["DEPENDS"])
+
+    def test_bsdtar_is_required_on_fedora_and_ubuntu(self):
+        self.assertIn("bsdtar", fedora_spec_field("Requires"))
+        self.assertIn("libarchive-tools", deb_package_fields()["DEPENDS"])
+
     def test_cosign_policy_matches_distribution_archives(self):
         # Arch and Ubuntu ship cosign in their repositories: Beta packages require it.
         self.assertIn("cosign", arch_array("packaging/arch/PKGBUILD.beta", "depends"))

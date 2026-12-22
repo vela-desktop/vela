@@ -10,6 +10,14 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- Files now compresses the selected files from different folders, even
+  when they share a name. It reports success and offers Undo only after
+  the archive is complete.
+
+- The Ubuntu package now requires `libarchive-tools` for Compress and
+  Extract All. The Fedora package requires the default Breeze icons
+  even when optional dependencies are disabled.
+
 - The updater now verifies the signed provenance of the exact package it
   installs after authorization, on both Beta and Experimental downloads.
   Experimental no longer suggests installing cached files directly after

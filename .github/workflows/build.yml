@@ -609,14 +609,14 @@ jobs:
           if [[ "$package_name" == vela ]]; then other_package=vela-git; else other_package=vela; fi
           rpm -q --conflicts "$package_name" | grep -Fx "$other_package"
           installed_requires=$(rpm -q --requires "$package_name")
-          for dependency in git sudo util-linux rpm dnf5 xdg-desktop-portal-wlr; do
+          for dependency in git sudo util-linux rpm dnf5 bsdtar breeze-icon-theme xdg-desktop-portal-wlr; do
             grep -Fx "$dependency" <<< "$installed_requires"
           done
           # The DNF fixture job exercises rpmbuild. Here, verify the package
           # recommends the build toolchain for users who need a local build.
           rpm -q --recommends "$package_name" | grep -Fx rpm-build
           rpm -q --recommends "$package_name" | grep -Fx xdg-desktop-portal-gtk
-          for tool in git flock curl dnf python3; do
+          for tool in git flock curl dnf python3 bsdtar; do
             command -v "$tool"
           done
           for name in vela-compositor vela-session vela-shell vela-settings vela-files vela-lock vela-update vela-report; do

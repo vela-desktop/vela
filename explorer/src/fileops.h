@@ -185,6 +185,8 @@ private:
     void publishJob(int id, bool snapshot = false) const;
     void publishRemoved(int id) const;
     void pushUndo(UndoStep step);
+    std::shared_ptr<Job> createJob(
+        const QString& title, const QString& doneTitle, const QStringList& sources, const QString& directory);
     void startTransfer(const Transfer& transfer, const QString& policy);
     void requestTransfer(const Transfer& transfer);
     void promptNextConflict();

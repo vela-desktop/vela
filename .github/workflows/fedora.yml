@@ -108,9 +108,9 @@ jobs:
           fi
 
 
-      - name: Install release-signing test dependency
+      - name: Install release-signing and archive test dependencies
         if: steps.sources.outputs.heavy == 'true'
-        run: dnf install -y openssh-clients
+        run: dnf install -y openssh-clients bsdtar
 
       - name: CPU-only tests
         if: steps.sources.outputs.heavy == 'true'

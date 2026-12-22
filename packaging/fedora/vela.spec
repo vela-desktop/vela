@@ -101,6 +101,8 @@ Requires:       pipewire
 Requires:       wireplumber
 Requires:       bsdtar
 Requires:       hicolor-icon-theme
+# Vela uses Breeze for its default icons.
+Requires:       breeze-icon-theme
 # ScreenCast and Screenshot use the wlr backend selected in vela-portals.conf.
 Requires:       xdg-desktop-portal-wlr
 
@@ -113,7 +115,6 @@ Requires:       xdg-desktop-portal-wlr
 Recommends:     rpm-build
 Recommends:     dnf5-plugins
 Recommends:     xdg-desktop-portal-gtk
-Recommends:     breeze-icon-theme
 Recommends:     NetworkManager
 Recommends:     bluez
 Recommends:     konsole
