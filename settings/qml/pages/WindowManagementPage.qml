@@ -5,7 +5,9 @@ import Vela.Controls
 
 Page {
     id: page
-    readonly property bool smart: Prefs.windowPlacement === "smart"
+    // Settings' Preferences, named once: qmllint can check page.prefs.
+    readonly property var prefs: Prefs
+    readonly property bool smart: page.prefs.windowPlacement === "smart"
 
     CardGroup {
         Card {
@@ -17,7 +19,7 @@ Page {
                 model: [qsTr("Simple"), qsTr("Smart")]
                 currentIndex: page.smart ? 1 : 0
                 Accessible.name: qsTr("Window placement")
-                onChosen: index => Prefs.windowPlacement = index === 1 ? "smart" : "simple"
+                onChosen: index => page.prefs.windowPlacement = index === 1 ? "smart" : "simple"
             }
         }
     }
@@ -26,7 +28,7 @@ Page {
         title: qsTr("Smart placement settings")
         Card {
             title: qsTr("Window gap")
-            description: qsTr("%1 px between windows and screen edges").arg(Prefs.windowGap)
+            description: qsTr("%1 px between windows and screen edges").arg(page.prefs.windowGap)
             trailing: Slider {
                 objectName: "windowGap"
                 width: 220
@@ -34,9 +36,9 @@ Page {
                 to: 32
                 stepSize: 1
                 live: false
-                value: Prefs.windowGap
+                value: page.prefs.windowGap
                 Accessible.name: qsTr("Window gap")
-                onReleased: value => Prefs.windowGap = Math.round(value)
+                onReleased: value => page.prefs.windowGap = Math.round(value)
             }
         }
         Card {
@@ -46,14 +48,14 @@ Page {
             opacity: enabled ? 1 : 0.6
             trailing: Switch {
                 objectName: "windowPlaceOnWorkspace"
-                checked: Prefs.windowPlaceOnWorkspace
+                checked: page.prefs.windowPlaceOnWorkspace
                 Accessible.name: qsTr("Place windows on workspace transfer")
-                onToggled: Prefs.windowPlaceOnWorkspace = checked
+                onToggled: page.prefs.windowPlaceOnWorkspace = checked
             }
         }
         Card {
             title: qsTr("Center large windows on an empty workspace")
-            description: qsTr("From %1% of the available area").arg(Prefs.windowCenterThreshold)
+            description: qsTr("From %1% of the available area").arg(page.prefs.windowCenterThreshold)
             enabled: page.smart
             opacity: enabled ? 1 : 0.6
             trailing: Slider {
@@ -63,9 +65,9 @@ Page {
                 to: 100
                 stepSize: 1
                 live: false
-                value: Prefs.windowCenterThreshold
+                value: page.prefs.windowCenterThreshold
                 Accessible.name: qsTr("Empty workspace centering threshold")
-                onReleased: value => Prefs.windowCenterThreshold = Math.round(value)
+                onReleased: value => page.prefs.windowCenterThreshold = Math.round(value)
             }
         }
         Card {
@@ -74,9 +76,9 @@ Page {
             opacity: enabled ? 1 : 0.6
             trailing: Switch {
                 objectName: "windowGapsTiled"
-                checked: Prefs.windowGapsTiled
+                checked: page.prefs.windowGapsTiled
                 Accessible.name: qsTr("Apply gaps to snapped windows")
-                onToggled: Prefs.windowGapsTiled = checked
+                onToggled: page.prefs.windowGapsTiled = checked
             }
         }
         Card {
@@ -85,9 +87,9 @@ Page {
             opacity: enabled ? 1 : 0.6
             trailing: Switch {
                 objectName: "windowGapsMaximized"
-                checked: Prefs.windowGapsMaximized
+                checked: page.prefs.windowGapsMaximized
                 Accessible.name: qsTr("Apply gaps to maximized windows")
-                onToggled: Prefs.windowGapsMaximized = checked
+                onToggled: page.prefs.windowGapsMaximized = checked
             }
         }
     }
@@ -100,20 +102,20 @@ Page {
             description: qsTr("Existing custom shortcuts take precedence.")
             trailing: Switch {
                 objectName: "windowPlacementShortcuts"
-                checked: Prefs.windowPlacementShortcuts
+                checked: page.prefs.windowPlacementShortcuts
                 Accessible.name: qsTr("Enable placement shortcuts")
-                onToggled: Prefs.windowPlacementShortcuts = checked
+                onToggled: page.prefs.windowPlacementShortcuts = checked
             }
         }
         Card {
             title: qsTr("Smart placement")
             description: qsTr("Win+S")
-            opacity: Prefs.windowPlacementShortcuts ? 1 : 0.6
+            opacity: page.prefs.windowPlacementShortcuts ? 1 : 0.6
         }
         Card {
             title: qsTr("Center window")
             description: qsTr("Win+C")
-            opacity: Prefs.windowPlacementShortcuts ? 1 : 0.6
+            opacity: page.prefs.windowPlacementShortcuts ? 1 : 0.6
         }
     }
 }
