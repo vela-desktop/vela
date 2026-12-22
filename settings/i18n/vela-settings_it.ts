@@ -3015,6 +3015,10 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
         <translation>Schermo</translation>
     </message>
     <message>
+        <source>Window management</source>
+        <translation>Gestione delle finestre</translation>
+    </message>
+    <message>
         <source>Sound</source>
         <translation>Audio</translation>
     </message>
@@ -3173,6 +3177,10 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
     <message>
         <source>brightness backlight dim bright monitor ddc</source>
         <translation>luminosità retroilluminazione scuro luminoso monitor schermo ddc</translation>
+    </message>
+    <message>
+        <source>smart window placement gap snap tile maximize workspace shortcuts</source>
+        <translation>smart intelligente finestra finestre posizionamento spaziatura distanza aggancia affianca ingrandisci massimizza desktop area di lavoro scorciatoie</translation>
     </message>
     <message>
         <source>volume speakers headphones microphone output input sound</source>
@@ -4384,6 +4392,14 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
         <translation>Monitor, luminosità, risoluzione, scala</translation>
     </message>
     <message>
+        <source>Window management</source>
+        <translation>Gestione delle finestre</translation>
+    </message>
+    <message>
+        <source>Window placement, spacing and placement shortcuts</source>
+        <translation>Posizionamento, spaziatura delle finestre e scorciatoie di posizionamento</translation>
+    </message>
+    <message>
         <source>Sound</source>
         <translation>Audio</translation>
     </message>
@@ -5377,6 +5393,93 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
             <numerusform>e un altro</numerusform>
             <numerusform>e altri %n</numerusform>
         </translation>
+    </message>
+</context>
+<context>
+    <name>WindowManagementPage</name>
+    <message>
+        <source>Window placement</source>
+        <translation>Posizionamento delle finestre</translation>
+    </message>
+    <message>
+        <source>Simple centers most windows, Smart guesses the best placement given the current layout.</source>
+        <translation>Semplice centra la maggior parte delle finestre; Intelligente cerca la posizione migliore in base alla disposizione attuale.</translation>
+    </message>
+    <message>
+        <source>Simple</source>
+        <translation>Semplice</translation>
+    </message>
+    <message>
+        <source>Smart</source>
+        <translation>Intelligente</translation>
+    </message>
+    <message>
+        <source>Smart placement settings</source>
+        <translation>Impostazioni del posizionamento intelligente</translation>
+    </message>
+    <message>
+        <source>Window gap</source>
+        <translation>Spaziatura delle finestre</translation>
+    </message>
+    <message>
+        <source>%1 px between windows and screen edges</source>
+        <translation>%1 px tra le finestre e dai bordi dello schermo</translation>
+    </message>
+    <message>
+        <source>Place windows on workspace transfer</source>
+        <translation>Posiziona le finestre spostate su un altro desktop</translation>
+    </message>
+    <message>
+        <source>Find a new position on the destination workspace.</source>
+        <translation>Trova una nuova posizione nel desktop di destinazione.</translation>
+    </message>
+    <message>
+        <source>Center large windows on an empty workspace</source>
+        <translation>Centra le finestre grandi su un desktop vuoto</translation>
+    </message>
+    <message>
+        <source>From %1% of the available area</source>
+        <translation>A partire dal %1% dell’area disponibile</translation>
+    </message>
+    <message>
+        <source>Empty workspace centering threshold</source>
+        <translation>Soglia di centratura su un desktop vuoto</translation>
+    </message>
+    <message>
+        <source>Apply gaps to snapped windows</source>
+        <translation>Applica la spaziatura alle finestre agganciate</translation>
+    </message>
+    <message>
+        <source>Apply gaps to maximized windows</source>
+        <translation>Applica la spaziatura alle finestre ingrandite</translation>
+    </message>
+    <message>
+        <source>Keyboard shortcuts</source>
+        <translation>Scorciatoie da tastiera</translation>
+    </message>
+    <message>
+        <source>Enable placement shortcuts</source>
+        <translation>Attiva le scorciatoie di posizionamento</translation>
+    </message>
+    <message>
+        <source>Existing custom shortcuts take precedence.</source>
+        <translation>Le scorciatoie personalizzate esistenti hanno la precedenza.</translation>
+    </message>
+    <message>
+        <source>Smart placement</source>
+        <translation>Posizionamento intelligente</translation>
+    </message>
+    <message>
+        <source>Win+S</source>
+        <translation>Win+S</translation>
+    </message>
+    <message>
+        <source>Center window</source>
+        <translation>Centra la finestra</translation>
+    </message>
+    <message>
+        <source>Win+C</source>
+        <translation>Win+C</translation>
     </message>
 </context>
 <context>

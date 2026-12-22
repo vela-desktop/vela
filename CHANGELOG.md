@@ -10,6 +10,9 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- Add optional smart floating window placement, configurable window gaps and
+  placement shortcuts in System → Window Management.
+
 - Icons no longer turn into a generic gear when Vela uses GNOME's password
   manager: Vela uses Breeze unless you choose another icon theme, and takes
   from Breeze the icons that theme lacks. The Fedora package now requires

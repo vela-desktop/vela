@@ -21,6 +21,7 @@
 
 #include "discovery.h"
 #include "motion.h"
+#include "placement.h"
 #include "snap.h"
 
 struct vela_decoration;
@@ -214,6 +215,8 @@ struct wlr_fbox vela_view_exact_frame(struct vela_view *view);
 struct wlr_box vela_round_frame(struct wlr_fbox frame);
 struct wlr_fbox vela_view_fit_frame(
     const struct vela_view *view, const struct vela_output *output, struct wlr_fbox frame);
+// Re-place a floating view on its output, scoring the specified workspace.
+void vela_view_place(struct vela_view *view, int workspace, enum vela_place_mode mode);
 // The output under the window's center, or the cursor's.
 struct vela_output *vela_view_output(struct vela_view *view);
 void vela_view_update_taskbar_output(struct vela_view *view);

@@ -537,7 +537,10 @@ Refused, with the reason under the combination:
 
 Settings counts the magnifier's keys (Win+minus, Win+Esc) as taken
 whether or not it is on, since it may be when the shortcut is used;
-Alt+Tab's Esc is not, the switcher being a moment.
+Alt+Tab's Esc is not, the switcher being a moment. The optional window
+placement shortcuts (Win+S and Win+C, with nested alternatives) are not
+reserved: a matching custom shortcut takes precedence even when placement
+shortcuts are enabled.
 
 **Warned about**, with a prominent caution bar that stays while the
 combination is shown, and a confirmation on *Save*: any combination

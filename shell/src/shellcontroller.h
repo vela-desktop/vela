@@ -157,6 +157,8 @@ signals:
     void snapLayoutsRequested(const QString& window, const QString& output, int x, int y, bool keyboard);
     // After a snap: the windows to offer for the free spaces (JSON).
     void snapAssistRequested(const QString& json);
+    void snapAssistOutputChanged(const QString& output);
+    void snapAssistGapChanged(int gap); // update an offer already on screen
     void propertiesRequested(const QStringList& paths); // from Explorer
     void shareRequested(const QStringList& paths); // "Share", from Explorer
     void openWithRequested(const QString& path); // "Choose another app", from Explorer

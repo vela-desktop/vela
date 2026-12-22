@@ -137,6 +137,37 @@ int vela_physical_edge(int logical, int full_start, int full_end, int pixels, do
     return (int)lround((logical - full_start) * scale);
 }
 
+// Reduce the gap on exceptionally small zones rather than produce a
+// negative or empty rectangle where the original zone had room.
+static void inset_tile_axis(int *start, int *end, int before, int after)
+{
+    int size = *end - *start;
+    if (size <= 0) {
+        return;
+    }
+    if (before + after >= size) {
+        before = vela_min(before, (size - 1) / 2);
+        after = vela_min(after, size - 1 - before);
+    }
+    *start += before;
+    *end -= after;
+}
+
+struct vela_pixel_box vela_gapped_tile(
+    struct vela_pixel_box area, int x0, int y0, int x1, int y1, int gap, double scale)
+{
+    int left = area.x + vela_snap_edge(area.width, x0, scale);
+    int right = area.x + vela_snap_edge(area.width, x1, scale);
+    int top = area.y + vela_snap_edge(area.height, y0, scale);
+    int bottom = area.y + vela_snap_edge(area.height, y1, scale);
+    gap = vela_max(0, gap);
+    // Complementary halves preserve the full gap even for an odd pixel count.
+    int first = gap / 2, second = gap - first;
+    inset_tile_axis(&left, &right, x0 == 0 ? gap : first, x1 == 12 ? gap : second);
+    inset_tile_axis(&top, &bottom, y0 == 0 ? gap : first, y1 == 12 ? gap : second);
+    return (struct vela_pixel_box) { left, top, right - left, bottom - top };
+}
+
 // Halves up, on both sides of 0: lround rounds -1.5 to -2 but 1.5 to 2, so a
 // rectangle moved by whole pixels across the output's edge would land a pixel
 // off (or change size).

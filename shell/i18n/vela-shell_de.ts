@@ -1163,6 +1163,10 @@
         <translation>Bildschirm</translation>
     </message>
     <message>
+        <source>Window management</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Sound</source>
         <translation>Sound</translation>
     </message>
@@ -1321,6 +1325,10 @@
     <message>
         <source>brightness backlight dim bright monitor ddc</source>
         <translation>helligkeit hintergrundbeleuchtung dunkler heller monitor ddc</translation>
+    </message>
+    <message>
+        <source>smart window placement gap snap tile maximize workspace shortcuts</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>volume speakers headphones microphone output input sound</source>

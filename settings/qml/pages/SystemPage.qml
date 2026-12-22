@@ -5,36 +5,48 @@ import QtQuick
 import Vela.Controls
 
 Page {
+    id: page
+    // The Settings window owns navigation; resolve its context in one place.
+    function navigateTo(name) {
+        root.navigate(name)
+    }
+
     CardGroup {
         LinkCard {
             icon: "video-display"
             title: qsTr("Display")
             description: qsTr("Monitors, brightness, resolution, scale")
-            onClicked: root.navigate("display")
+            onClicked: page.navigateTo("display")
+        }
+        LinkCard {
+            icon: "preferences-system-windows"
+            title: qsTr("Window management")
+            description: qsTr("Window placement, spacing and placement shortcuts")
+            onClicked: page.navigateTo("window-management")
         }
         LinkCard {
             icon: "audio-speakers"
             title: qsTr("Sound")
             description: qsTr("Volume levels, output, input, sound devices")
-            onClicked: root.navigate("sound")
+            onClicked: page.navigateTo("sound")
         }
         LinkCard {
             icon: "preferences-desktop-notification"
             title: qsTr("Notifications")
             description: qsTr("Alerts from apps and the system, do not disturb, their number by the clock")
-            onClicked: root.navigate("notifications")
+            onClicked: page.navigateTo("notifications")
         }
         LinkCard {
             icon: "preferences-system-power-management"
             title: qsTr("Power")
             description: Status.batteryPresent ? qsTr("Sleep, battery usage, energy saver") : qsTr("Screen and sleep, power mode")
-            onClicked: root.navigate("power")
+            onClicked: page.navigateTo("power")
         }
         LinkCard {
             icon: "edit-paste"
             title: qsTr("Clipboard")
             description: qsTr("Clipboard history (Win+V), clear")
-            onClicked: root.navigate("clipboard")
+            onClicked: page.navigateTo("clipboard")
         }
         Card {
             id: credentialsCard
@@ -82,13 +94,13 @@ Page {
             icon: "system-software-update"
             title: qsTr("Updates")
             description: qsTr("Check for updates, what's new, update channel")
-            onClicked: root.navigate("updates")
+            onClicked: page.navigateTo("updates")
         }
         LinkCard {
             icon: "help-about"
             title: qsTr("About")
             description: qsTr("Device specifications, rename your PC, operating system specifications")
-            onClicked: root.navigate("about")
+            onClicked: page.navigateTo("about")
         }
     }
 }

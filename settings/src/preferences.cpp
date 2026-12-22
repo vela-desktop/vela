@@ -54,7 +54,9 @@ extern "C" {
 #include <QUrl>
 
 #include <algorithm>
+#include <cerrno>
 #include <cmath>
+#include <sys/stat.h>
 
 namespace {
 
@@ -641,6 +643,26 @@ void Preferences::reloadCompositor()
         const QString v = value(key, fallback ? QStringLiteral("yes") : QStringLiteral("no"));
         return v == QLatin1String("yes") || v == QLatin1String("1") || v == QLatin1String("true");
     };
+    auto windowNumber = [&](const QString& key, int fallback, int maximum) {
+        bool ok = false;
+        const QString text = value(key, QString::number(fallback));
+        int n = text.toInt(&ok);
+        return ok && text == text.trimmed() ? std::clamp(n, 0, maximum) : fallback;
+    };
+    auto windowFlag = [&](const QString& key, bool fallback) {
+        const QString text = value(key, {});
+        return text.isEmpty() ? fallback : flag(key, fallback);
+    };
+    m_windowPlacement = value(QStringLiteral("window-placement"), QStringLiteral("simple")) == QLatin1String("smart")
+        ? QStringLiteral("smart")
+        : QStringLiteral("simple");
+    m_windowGap = windowNumber(QStringLiteral("window-gap"), 16, 32);
+    m_windowPlaceOnWorkspace = windowFlag(QStringLiteral("window-place-on-workspace"), true);
+    m_windowCenterThreshold = windowNumber(QStringLiteral("window-center-threshold"), 50, 100);
+    m_windowGapsTiled = windowFlag(QStringLiteral("window-gaps-tiled"), false);
+    m_windowGapsMaximized = windowFlag(QStringLiteral("window-gaps-maximized"), false);
+    m_windowPlacementShortcuts = windowFlag(QStringLiteral("window-placement-shortcuts"), false);
+    emit windowManagementChanged();
     const QString numberKeys = value(QStringLiteral("super-number-keys"), {});
     m_superNumberKeys = numberKeys == QLatin1String("desktops") || numberKeys == QLatin1String("off")
         ? numberKeys
@@ -1585,6 +1607,91 @@ void Preferences::setTaskbarProgress(bool value)
     }
 }
 
+void Preferences::setWindowPlacement(const QString& value)
+{
+    if (value != QLatin1String("simple") && value != QLatin1String("smart")) {
+        return;
+    }
+    if (value != m_windowPlacement) {
+        const auto previous = m_windowPlacement;
+        m_windowPlacement = value;
+        keepOrRestore(saveCompositor({ { QStringLiteral("window-placement"), value } }), m_windowPlacement, previous);
+        emit windowManagementChanged();
+    }
+}
+
+void Preferences::setWindowGap(int value)
+{
+    value = std::clamp(value, 0, 32);
+    if (value != m_windowGap) {
+        const auto previous = m_windowGap;
+        m_windowGap = value;
+        keepOrRestore(
+            saveCompositor({ { QStringLiteral("window-gap"), QString::number(value) } }), m_windowGap, previous);
+        emit windowManagementChanged();
+    }
+}
+
+void Preferences::setWindowPlaceOnWorkspace(bool value)
+{
+    if (value != m_windowPlaceOnWorkspace) {
+        const auto previous = m_windowPlaceOnWorkspace;
+        m_windowPlaceOnWorkspace = value;
+        keepOrRestore(saveCompositor({ { QStringLiteral("window-place-on-workspace"),
+                          value ? QStringLiteral("yes") : QStringLiteral("no") } }),
+            m_windowPlaceOnWorkspace, previous);
+        emit windowManagementChanged();
+    }
+}
+
+void Preferences::setWindowCenterThreshold(int value)
+{
+    value = std::clamp(value, 0, 100);
+    if (value != m_windowCenterThreshold) {
+        const auto previous = m_windowCenterThreshold;
+        m_windowCenterThreshold = value;
+        keepOrRestore(saveCompositor({ { QStringLiteral("window-center-threshold"), QString::number(value) } }),
+            m_windowCenterThreshold, previous);
+        emit windowManagementChanged();
+    }
+}
+
+void Preferences::setWindowGapsTiled(bool value)
+{
+    if (value != m_windowGapsTiled) {
+        const auto previous = m_windowGapsTiled;
+        m_windowGapsTiled = value;
+        keepOrRestore(saveCompositor({ { QStringLiteral("window-gaps-tiled"),
+                          value ? QStringLiteral("yes") : QStringLiteral("no") } }),
+            m_windowGapsTiled, previous);
+        emit windowManagementChanged();
+    }
+}
+
+void Preferences::setWindowGapsMaximized(bool value)
+{
+    if (value != m_windowGapsMaximized) {
+        const auto previous = m_windowGapsMaximized;
+        m_windowGapsMaximized = value;
+        keepOrRestore(saveCompositor({ { QStringLiteral("window-gaps-maximized"),
+                          value ? QStringLiteral("yes") : QStringLiteral("no") } }),
+            m_windowGapsMaximized, previous);
+        emit windowManagementChanged();
+    }
+}
+
+void Preferences::setWindowPlacementShortcuts(bool value)
+{
+    if (value != m_windowPlacementShortcuts) {
+        const auto previous = m_windowPlacementShortcuts;
+        m_windowPlacementShortcuts = value;
+        keepOrRestore(saveCompositor({ { QStringLiteral("window-placement-shortcuts"),
+                          value ? QStringLiteral("yes") : QStringLiteral("no") } }),
+            m_windowPlacementShortcuts, previous);
+        emit windowManagementChanged();
+    }
+}
+
 void Preferences::setSuperNumberKeys(const QString& mode)
 {
     if ((mode == QLatin1String("apps") || mode == QLatin1String("desktops") || mode == QLatin1String("off"))
@@ -1947,11 +2054,11 @@ void Preferences::publishSaveError()
     emit saveErrorChanged();
 }
 
-void Preferences::noteSaveFailure()
+void Preferences::noteSaveFailure(bool reread)
 {
     m_compositorSaveFailed = true;
     publishSaveError();
-    if (m_reportingSaveFailure) {
+    if (!reread || m_reportingSaveFailure) {
         return;
     }
     const QFileInfo info(compositorConfigPath());
@@ -2021,12 +2128,28 @@ bool Preferences::saveCompositor(const QList<QPair<QString, QString>>& changes)
     {
         QFile in(path);
         if (in.open(QIODevice::ReadOnly | QIODevice::Text)) {
-            lines = QString::fromUtf8(in.readAll()).split(u'\n');
+            const QByteArray original = in.readAll();
+            if (in.error() != QFileDevice::NoError) {
+                qWarning("vela-settings: cannot read %s: %s", qPrintable(path), qPrintable(in.errorString()));
+                noteSaveFailure(false);
+                return false;
+            }
+            lines = QString::fromUtf8(original).split(u'\n');
             for (QString& line : lines) {
                 line = modernLine(line); // the old Italian names, if the compositor hasn't changed them already
             }
             while (!lines.isEmpty() && lines.last().isEmpty()) {
                 lines.removeLast();
+            }
+        } else {
+            // Only a genuinely absent file may be created. A failed stat
+            // for any other reason (or an existing symlink) is not absence.
+            struct stat status { };
+            const QByteArray nativePath = QFile::encodeName(path);
+            if (::lstat(nativePath.constData(), &status) == 0 || errno != ENOENT) {
+                qWarning("vela-settings: cannot read %s: %s", qPrintable(path), qPrintable(in.errorString()));
+                noteSaveFailure(false);
+                return false;
             }
         }
     }

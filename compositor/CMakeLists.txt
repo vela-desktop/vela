@@ -150,6 +150,7 @@ add_library(vela-pure STATIC
     src/output_config.c
     src/output_key.c
     src/path_security.c
+    src/placement.c
     src/security_policy.c
     src/sun.c
     src/supervisor_child.c
@@ -282,6 +283,12 @@ install(TARGETS vela-compositor RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 # sharpness geometry, color, sun, settings. They need GoogleTest (the gtest
 # package) and the test tools enabled.
 if(VELA_BUILD_TOOLS)
+    add_executable(vela-placement-test tests/placement_test.c)
+    target_link_libraries(vela-placement-test PRIVATE vela-pure)
+    target_compile_options(vela-placement-test PRIVATE -Wall -Wextra -Werror)
+    set_target_properties(vela-placement-test PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON)
+    add_test(NAME compositor.placement COMMAND vela-placement-test)
+
     # The LD_PRELOAD test shims below are never instrumented. With ASan its
     # runtime must come first in the initial library list, so a test's
     # LD_PRELOAD becomes "<asan runtime>:<shim>"; ASan's interceptors then

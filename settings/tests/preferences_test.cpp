@@ -444,6 +444,82 @@ private slots:
         QCOMPARE(prefs.distributionLogo(), home().filePath(QStringLiteral("data/pixmaps/test-logo.png")));
     }
 
+    void windowManagementSettings()
+    {
+        QVERIFY(writeFile(QStringLiteral("config/vela/vela.conf"), "# window management test\n"));
+        Preferences prefs;
+        QCOMPARE(prefs.windowPlacement(), QStringLiteral("simple"));
+        QCOMPARE(prefs.windowGap(), 16);
+        QCOMPARE(prefs.windowCenterThreshold(), 50);
+        QVERIFY(prefs.windowPlaceOnWorkspace());
+        QVERIFY(!prefs.windowGapsTiled());
+        QVERIFY(!prefs.windowGapsMaximized());
+        QVERIFY(!prefs.windowPlacementShortcuts());
+        prefs.setWindowPlacement(QStringLiteral("smart"));
+        prefs.setWindowGap(24);
+        prefs.setWindowCenterThreshold(60);
+        prefs.setWindowPlaceOnWorkspace(false);
+        prefs.setWindowGapsTiled(true);
+        prefs.setWindowGapsMaximized(true);
+        prefs.setWindowPlacementShortcuts(true);
+        Preferences reloaded;
+        QCOMPARE(reloaded.windowPlacement(), QStringLiteral("smart"));
+        QCOMPARE(reloaded.windowGap(), 24);
+        QCOMPARE(reloaded.windowCenterThreshold(), 60);
+        QVERIFY(!reloaded.windowPlaceOnWorkspace());
+        QVERIFY(reloaded.windowGapsTiled());
+        QVERIFY(reloaded.windowGapsMaximized());
+        QVERIFY(reloaded.windowPlacementShortcuts());
+        QVERIFY(writeFile(QStringLiteral("config/vela/vela.conf"),
+            "window-placement=unknown\nwindow-gap=2147483648\nwindow-center-threshold= "
+            "60\nwindow-place-on-workspace=\n"));
+        Preferences invalid;
+        QCOMPARE(invalid.windowPlacement(), QStringLiteral("simple"));
+        QCOMPARE(invalid.windowGap(), 16);
+        QCOMPARE(invalid.windowCenterThreshold(), 50);
+        QVERIFY(invalid.windowPlaceOnWorkspace());
+    }
+
+    void unreadableCompositorFileIsNotOverwritten()
+    {
+        if (geteuid() == 0) QSKIP("Root bypasses Unix read permissions.");
+        const QString relative = QStringLiteral("config/vela/vela.conf");
+        const QString path = home().filePath(relative);
+        const QByteArray original = "# keep this comment\nwindow-placement=simple\nscreen-off=17\nother-key=keep\n";
+        QVERIFY(writeFile(relative, original));
+        Preferences prefs;
+        CompositorSocket compositor;
+        QVERIFY(compositor.listening());
+        QCOMPARE(prefs.windowPlacement(), QStringLiteral("simple"));
+        QCOMPARE(prefs.screenOffMinutes(), 17);
+
+        const auto permissions = QFile::permissions(path);
+        const auto restore = qScopeGuard([&] { QFile::setPermissions(path, permissions); });
+        QVERIFY(QFile::setPermissions(path, QFileDevice::WriteOwner));
+        QFile probe(path);
+        QVERIFY(!probe.open(QIODevice::ReadOnly));
+
+        prefs.setWindowPlacement(QStringLiteral("smart"));
+        QCOMPARE(prefs.windowPlacement(), QStringLiteral("simple"));
+        prefs.setScreenOffMinutes(3);
+        QCOMPARE(prefs.screenOffMinutes(), 17);
+        QVERIFY(prefs.saveError().contains(path));
+
+        QVERIFY(QFile::setPermissions(path, permissions));
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), original);
+        file.close();
+        QVERIFY(!compositor.commands().contains("reload-config"));
+
+        prefs.setWindowPlacement(QStringLiteral("smart"));
+        QCOMPARE(prefs.windowPlacement(), QStringLiteral("smart"));
+        QCOMPARE(prefs.saveError(), QString());
+        QVERIFY(file.open(QIODevice::ReadOnly));
+        QCOMPARE(file.readAll(), QByteArray(original).replace("window-placement=simple", "window-placement=smart"));
+        QTRY_VERIFY(compositor.commands().contains("reload-config"));
+    }
+
     void readsTheFile()
     {
         write("[appearance]\nappTheme=dark\n[desktop]\nshowIcons=false\n[start]\nshowPinned=false\nicon=distribution\n"

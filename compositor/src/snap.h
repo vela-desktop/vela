@@ -50,9 +50,10 @@ static inline bool vela_snap_valid(struct vela_snap s)
     return s.x0 >= 0 && s.y0 >= 0 && s.x1 <= 12 && s.y1 <= 12 && s.x1 > s.x0 && s.y1 > s.y0;
 }
 
-// A snap's area on the output. The edges are taken in physical pixels:
-// neighboring zones touch with no gaps or overlaps at any scale.
+// A snap's area on the output, with outer and shared gaps in physical pixels.
 struct vela_area vela_snap_area(const struct vela_output *output, struct vela_snap snap);
+// Maximization uses the same outer gap, without changing the usable area.
+struct vela_area vela_maximized_area(const struct vela_output *output);
 
 // Snaps (or unsnaps, with vela_snap_none) the window; `output`: the output, if
 // not the one it's on. animate: false when it leaves its snap because it's
@@ -86,6 +87,7 @@ struct vela_snapping {
     enum vela_snap_zone zone;
     struct vela_snap tile;
     struct vela_output *output;
+    int gap; // effective gap used for the cached preview
     // Below the dragged window, or NULL: a rectangle in a tree with rounded
     // corners (radius 8, as Vela's other floating things), no shadow.
     struct vela_tree *preview;

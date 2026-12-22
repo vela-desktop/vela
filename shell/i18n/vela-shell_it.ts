@@ -1163,6 +1163,10 @@
         <translation>Schermo</translation>
     </message>
     <message>
+        <source>Window management</source>
+        <translation>Gestione delle finestre</translation>
+    </message>
+    <message>
         <source>Sound</source>
         <translation>Audio</translation>
     </message>
@@ -1321,6 +1325,10 @@
     <message>
         <source>brightness backlight dim bright monitor ddc</source>
         <translation>luminosità retroilluminazione scuro luminoso monitor schermo ddc</translation>
+    </message>
+    <message>
+        <source>smart window placement gap snap tile maximize workspace shortcuts</source>
+        <translation>smart intelligente finestra finestre posizionamento spaziatura distanza aggancia affianca ingrandisci massimizza desktop area di lavoro scorciatoie</translation>
     </message>
     <message>
         <source>volume speakers headphones microphone output input sound</source>

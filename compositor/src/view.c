@@ -15,6 +15,7 @@
 #include "layer.h"
 #include "listen.h"
 #include "output.h"
+#include "placement.h"
 #include "popup.h"
 #include "scene/capture.h"
 #include "scene/scene.h"
@@ -553,7 +554,7 @@ static struct vela_placement fixed_placement(struct vela_view *view, struct vela
         return (struct vela_placement) { box.x, box.y, box.width, box.height };
     }
     struct vela_area area = view->fullscreen ? vela_output_full_area(output)
-        : view->maximized                    ? vela_output_usable_area(output)
+        : view->maximized                    ? vela_maximized_area(output)
                                              : vela_snap_area(output, view->snap);
     return vela_output_place(output, area);
 }
@@ -1082,7 +1083,7 @@ static void apply_maximized(struct vela_view *view)
         return;
     }
     vela_view_send_maximized(view, true);
-    struct vela_placement place = vela_output_place(output, vela_output_usable_area(output));
+    struct vela_placement place = vela_output_place(output, vela_maximized_area(output));
     // Set the scene position first. vela_view_configure_size() sends an X11
     // ConfigureWindow request using the scene node's *current* coordinates.
     // Sending the new size first leaves Xwayland at the old window position.
@@ -1128,7 +1129,7 @@ void vela_view_set_maximized(struct vela_view *view, bool on, bool animate)
     if (on) {
         struct vela_output *output = vela_view_output(view);
         if (animate && output) {
-            struct vela_placement place = vela_output_place(output, vela_output_usable_area(output));
+            struct vela_placement place = vela_output_place(output, vela_maximized_area(output));
             vela_view_morph(
                 view, (struct wlr_box) { (int)lround(place.x), (int)lround(place.y), place.width, place.height }, false);
         }
@@ -1430,6 +1431,122 @@ static void forget(struct vela_view *view)
     vela_focus_forget_view(server, view, was_focused);
 }
 
+// MRU and scene stacking are separate: dialogs and fullscreen layers can
+// change the latter without changing the order of server->views.
+struct placement_item {
+    struct vela_view *view;
+    struct vela_place_obstacle obstacle;
+};
+
+static int compare_placement_stack(const void *a, const void *b)
+{
+    const struct placement_item *left = a, *right = b;
+    return -vela_node_order(&left->view->tree->node, &right->view->tree->node);
+}
+
+static struct vela_place_rect placement_rect(struct wlr_box box)
+{
+    return (struct vela_place_rect) { box.x, box.y, box.width, box.height };
+}
+
+static bool can_smart_place(struct vela_view *view)
+{
+    return !view_parent(view) && !view->prompt_program && !vela_view_stays_below(view);
+}
+
+static bool smart_place_view(
+    struct vela_view *view, struct wlr_box area, struct wlr_box *frame, int workspace, enum vela_place_mode mode)
+{
+    const struct vela_window_management *settings = &view->server->window_management;
+    const int gap = settings->gap;
+    if (!can_smart_place(view)) {
+        return false;
+    }
+    struct placement_item *items = NULL;
+    size_t count = 0, capacity = 0;
+    struct vela_view *other;
+    wl_list_for_each(other, &view->server->views, link)
+    {
+        if (mode == VELA_PLACE_CENTER || other == view || !other->mapped || other->minimized
+            || (!other->sticky && other->workspace != workspace) || vela_view_stays_below(other)) {
+            continue;
+        }
+        struct wlr_box box = other->fullscreen ? vela_view_frame_box(other) : output_frame(other);
+        // Ignore the opening animation's temporary offset.
+        if (other->animating) {
+            struct wlr_box geometry = vela_view_geometry(other);
+            box.x = (int)lround(other->target_x) + geometry.x;
+            box.y = (int)lround(other->target_y) + geometry.y;
+        }
+        if (box.width <= 0 || box.height <= 0) {
+            continue;
+        }
+        items = vela_grow(items, &capacity, count + 1, sizeof(*items));
+        items[count++] = (struct placement_item) {
+            .view = other,
+            .obstacle = { .rect = placement_rect(box) },
+        };
+    }
+
+    // Same weights as Window Tricks: least recent 110, newest 100 + 10*n.
+    for (size_t i = 0; i < count; ++i) {
+        items[i].obstacle.weight = 100.0 + 10.0 * (count - i);
+    }
+    if (count > 1) {
+        qsort(items, count, sizeof(*items), compare_placement_stack);
+    }
+    struct vela_place_obstacle *obstacles = count ? VELA_NEW_N(struct vela_place_obstacle, count) : NULL;
+    for (size_t i = 0; i < count; ++i) {
+        obstacles[i] = items[i].obstacle;
+    }
+    free(items);
+
+    struct vela_place_rect result;
+    bool placed = vela_place_floating(placement_rect(area), obstacles, count, frame->width, frame->height, gap,
+        settings->center_threshold, mode, &result);
+    if (placed) {
+        *frame = (struct wlr_box) { (int)result.x, (int)result.y, (int)result.width, (int)result.height };
+    }
+    free(obstacles);
+    return placed;
+}
+
+void vela_view_place(struct vela_view *view, int workspace, enum vela_place_mode mode)
+{
+    // Reposition only ordinary floating windows, never change their state.
+    if (!view || !view->mapped || view->maximized || view->fullscreen || !vela_snap_is_none(view->snap)
+        || !can_smart_place(view) || view->server->grabbed == view
+        || view->server->interaction->keyboard.view == view) {
+        return;
+    }
+    if (mode == VELA_PLACE_AUTO
+        && (!view->server->window_management.smart || !view->server->window_management.place_on_workspace)) {
+        return;
+    }
+    vela_view_finish_open_animation(view);
+    struct vela_output *output = vela_view_output(view);
+    if (!output) {
+        return;
+    }
+    struct wlr_box geometry = vela_view_geometry(view);
+    struct wlr_box frame = output_frame(view);
+    const int width = frame.width, height = frame.height;
+    if (!smart_place_view(view, output->usable, &frame, workspace, mode)) {
+        return;
+    }
+    view->target_x = frame.x - geometry.x;
+    view->target_y = frame.y - geometry.y;
+    // Configure X11 only after setting the coordinates; Wayland clients
+    // receive a new size only when the frame really needs shrinking.
+    vela_node_set_position(&view->tree->node, view->target_x, view->target_y);
+    if (frame.width != width || frame.height != height) {
+        vela_view_configure_size(view, frame.width, frame.height);
+    } else if (!view->xdg) {
+        vela_view_sync_x11(view);
+    }
+    vela_view_update_taskbar_output(view);
+}
+
 void vela_view_mapped(struct vela_view *view)
 {
     struct vela_server *server = view->server;
@@ -1449,16 +1566,25 @@ void vela_view_mapped(struct vela_view *view)
             vela_view_configure_size(view, place.width, place.height);
         }
     } else if (output) {
-        // New windows in the center of the usable area, like Windows; never
-        // larger than it (some apps remember the size they had on another
-        // output or in another session).
         const struct wlr_box area = output->usable;
-        struct wlr_box frame = vela_output_fit(output, (struct wlr_box) { 0, 0, geometry.width, geometry.height });
-        if (frame.width < geometry.width || frame.height < geometry.height) {
-            vela_view_configure_size(view, frame.width, frame.height);
+        struct wlr_box frame = { 0, 0, geometry.width, geometry.height };
+        if (server->window_management.smart
+            && smart_place_view(view, area, &frame, server->workspaces->current, VELA_PLACE_AUTO)) {
+            view->target_x = frame.x - geometry.x;
+            view->target_y = frame.y - geometry.y;
+            vela_node_set_position(&view->tree->node, view->target_x, view->target_y);
+            if (frame.width < geometry.width || frame.height < geometry.height) {
+                vela_view_configure_size(view, frame.width, frame.height);
+            }
+        } else {
+            // Upstream Simple mode (also used for transient/system windows).
+            frame = vela_output_fit(output, frame);
+            if (frame.width < geometry.width || frame.height < geometry.height) {
+                vela_view_configure_size(view, frame.width, frame.height);
+            }
+            view->target_x = area.x + (area.width - frame.width) / 2 - geometry.x;
+            view->target_y = area.y + (area.height - frame.height) / 2 - geometry.y;
         }
-        view->target_x = area.x + (area.width - frame.width) / 2 - geometry.x;
-        view->target_y = area.y + (area.height - frame.height) / 2 - geometry.y;
     }
     // Focus/restack must test the real output, not the default (0, 0)
     // position before the opening animation starts.
