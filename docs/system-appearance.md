@@ -181,15 +181,15 @@ the user's choice. KDE apps follow the mode by themselves: KIconLoader
 recolors the theme's monochrome icons with the app's palette.
 
 Without a choice, the theme is a Global Theme's or the system's, else the
-platform's, but only when `QT_QPA_PLATFORMTHEME` asks for a platform theme
-(the session sets `kde` when KDE's plugin is installed; `qt6ct` or `gtk3` are
-the user's). If there is none, or it has no icon theme (`hicolor`), it is
-`VELA_ICON_THEME`, else Breeze Dark. `hicolor` that was actually chosen
-stays `hicolor`. "The platform's" is the theme the platform named before Vela
-set its own: once `applyIconTheme()` has given QIcon the mode's variant,
-`QIcon::themeName()` is Vela's, and reading it back as the platform's would
-make every reload after a mode switch look like a new icon theme (and load
-every icon again).
+platform's, but only when `QT_QPA_PLATFORMTHEME` asks for a platform theme (the
+session sets `kde` when KDE's plugin is installed; any other value, such as
+`qt6ct` or `gtk3`, is the user's). If there is none, or it has no icon theme
+(`hicolor`), it is `VELA_ICON_THEME`, else Breeze Dark. `hicolor` that was
+actually chosen stays `hicolor`. "The platform's" is the theme the platform
+named before Vela set its own: once `applyIconTheme()` has given QIcon the
+mode's variant, `QIcon::themeName()` is Vela's, and reading it back as the
+platform's would make every reload after a mode switch look like a new icon
+theme (and load every icon again).
 
 Without `QT_QPA_PLATFORMTHEME`, Qt picks a platform theme from
 `XDG_CURRENT_DESKTOP`. In a Vela session that variable follows the password

@@ -62,6 +62,8 @@ private slots:
         // As ctest does (cmake/VelaQtTest.cmake), for a run by hand too:
         // without it the platform's theme doesn't count.
         qputenv("QT_QPA_PLATFORMTHEME", "generic");
+        // The host's would be the fallback the tests expect to be Breeze.
+        qunsetenv("VELA_ICON_THEME");
         qputenv("XDG_CONFIG_HOME", m_dir.filePath(QStringLiteral("config")).toUtf8());
         qputenv("XDG_CONFIG_DIRS", m_dir.filePath(QStringLiteral("system-config")).toUtf8());
         m_icon = m_dir.filePath(QStringLiteral("drawing.png"));
