@@ -366,6 +366,11 @@ private slots:
             QCOMPARE(color(missing), lightMode ? light : dark);
             QCOMPARE(color(own), themes);
             QCOMPARE(color(missing + u'|' + own), themes);
+            // One name and an empty one: that name, not "velaown|".
+            QCOMPARE(color(own + u'|'), themes);
+            QCOMPARE(color(u'|' + own), themes);
+            QCOMPARE(color(missing + u'|'), lightMode ? light : dark);
+            QCOMPARE(color(QStringLiteral("|")), executable);
             // None of a list in the theme: the first one Breeze has.
             QCOMPARE(color(missing + QStringLiteral("|velanowhere")), lightMode ? light : dark);
             // Breeze Dark inherits Breeze.
@@ -514,6 +519,51 @@ private slots:
         QCOMPARE(directory(96, true), QStringLiteral("a/48"));
         // A name is a name, never a path out of the theme.
         QCOMPARE(vela::icons::breezeIcon({ QStringLiteral("../16/vela-sized") }, 16, true, false), QString());
+    }
+
+    // The keys of a directory in index.theme come in any order: the same sizes
+    // are read, and the same drawing is chosen.
+    void breezeDirectoryKeysInAnyOrder()
+    {
+        const QTemporaryDir data;
+        const auto originalData = qgetenv("XDG_DATA_HOME");
+        const auto restore = qScopeGuard([&] {
+            if (originalData.isNull())
+                qunsetenv("XDG_DATA_HOME");
+            else
+                qputenv("XDG_DATA_HOME", originalData);
+        });
+        QByteArrayList keys { "MaxSize=512\n", "MinSize=8\n", "Size=16\n", "Type=Scalable\n" }; // sorted
+        int order = 0;
+        do {
+            const QByteArray written = keys.join();
+            // A folder of its own each time: the index is read once.
+            const QString root = data.filePath(QString::number(order++));
+            qputenv("XDG_DATA_HOME", root.toUtf8());
+            const QString theme = root + QStringLiteral("/icons/breeze");
+            for (const char* directory : { "scalable", "fixed" }) {
+                const QString path = theme + u'/' + QLatin1String(directory);
+                QVERIFY(QDir().mkpath(path));
+                QFile drawing(path + QStringLiteral("/vela-ordered.svg"));
+                QVERIFY(drawing.open(QIODevice::WriteOnly));
+            }
+            QFile index(theme + QStringLiteral("/index.theme"));
+            QVERIFY(index.open(QIODevice::WriteOnly));
+            // Without bounds they're the size; a fixed directory has none.
+            index.write("[Icon Theme]\nName=Breeze\n[scalable]\n" + written
+                + "[plain]\nType=Scalable\nSize=22\n[fixed]\nMinSize=8\nMaxSize=512\nSize=48\nType=Fixed\n");
+            index.close();
+
+            const QList<vela::icons::IconDirectory> read = vela::icons::readIconDirectories(theme);
+            QCOMPARE(read.size(), 3);
+            const auto sizes = [&](int i) { return QList<int> { read[i].size, read[i].smallest, read[i].largest }; };
+            QVERIFY2(sizes(0) == QList<int>({ 16, 8, 512 }), written.constData());
+            QCOMPARE(sizes(1), QList<int>({ 22, 22, 22 }));
+            QCOMPARE(sizes(2), QList<int>({ 48, 48, 48 }));
+            QCOMPARE(vela::icons::breezeIcon({ QStringLiteral("vela-ordered") }, 64, true, false),
+                theme + QStringLiteral("/scalable/vela-ordered.svg"));
+        } while (std::next_permutation(keys.begin(), keys.end()));
+        QCOMPARE(order, 24);
     }
 
     // Settings offers the themes in ~/.icons too: QIcon must find them.

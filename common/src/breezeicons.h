@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <optional>
 #include <tuple>
 
 // Breeze's drawing of an icon the theme in use lacks (iconprovider.h), found
@@ -54,13 +55,26 @@ inline QList<IconDirectory> readIconDirectories(const QString& theme)
         return {};
     }
     QList<IconDirectory> directories;
+    // The keys come in any order: the sizes are settled at a section's end.
     bool scalable = false;
+    std::optional<int> smallest;
+    std::optional<int> largest;
+    const auto endSection = [&] {
+        if (!directories.isEmpty()) {
+            IconDirectory& directory = directories.last();
+            directory.smallest = scalable ? smallest.value_or(directory.size) : directory.size;
+            directory.largest = scalable ? largest.value_or(directory.size) : directory.size;
+        }
+        scalable = false;
+        smallest.reset();
+        largest.reset();
+    };
     while (!file.atEnd()) {
         const QString line = QString::fromUtf8(file.readLine()).trimmed();
         if (line.startsWith(u'[') && line.endsWith(u']')) {
+            endSection();
             const QString name = line.mid(1, line.size() - 2);
             directories.append({ name == QLatin1String("Icon Theme") ? QString() : theme + u'/' + name });
-            scalable = false;
             continue;
         }
         const qsizetype equals = line.indexOf(u'=');
@@ -70,20 +84,19 @@ inline QList<IconDirectory> readIconDirectories(const QString& theme)
         IconDirectory& directory = directories.last();
         const QString key = line.first(equals).trimmed();
         const QString value = line.sliced(equals + 1).trimmed();
-        // In the order of Breeze's index.theme: Size, Scale, Type, MinSize,
-        // MaxSize.
         if (key == QLatin1String("Size")) {
-            directory.size = directory.smallest = directory.largest = value.toInt();
+            directory.size = value.toInt();
         } else if (key == QLatin1String("Scale")) {
             directory.scale = std::max(1, value.toInt());
         } else if (key == QLatin1String("Type")) {
             scalable = value == QLatin1String("Scalable");
-        } else if (key == QLatin1String("MinSize") && scalable) {
-            directory.smallest = value.toInt();
-        } else if (key == QLatin1String("MaxSize") && scalable) {
-            directory.largest = value.toInt();
+        } else if (key == QLatin1String("MinSize")) {
+            smallest = value.toInt();
+        } else if (key == QLatin1String("MaxSize")) {
+            largest = value.toInt();
         }
     }
+    endSection();
     directories.removeIf(
         [](const IconDirectory& directory) { return directory.path.isEmpty() || directory.largest <= 0; });
     return directories;

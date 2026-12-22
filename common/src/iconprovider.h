@@ -233,7 +233,7 @@ public:
         }
 
         const QStringList names = name.startsWith(u'/') ? QStringList() : name.split(u'|', Qt::SkipEmptyParts);
-        if (names.size() > 1) {
+        if (!name.startsWith(u'/') && name.contains(u'|')) {
             name = firstThemeIcon(name);
         }
         QIcon icon = name.startsWith(u'/') ? QIcon(name) : QIcon::fromTheme(name);
