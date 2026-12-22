@@ -185,8 +185,8 @@ static struct wlr_texture *import_dmabuf(struct vela_renderer *renderer, struct 
     }
     VkImage image;
     VkDeviceMemory memory;
-    if (!vela_vulkan_import_dmabuf(vk, dmabuf, format->unorm,
-            VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, &image, &memory)) {
+    if (!vela_vulkan_import_dmabuf(
+            vk, dmabuf, format->unorm, VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT, &image, &memory)) {
         wlr_log(WLR_ERROR, "Texture: can't import the dmabuf");
         return NULL;
     }
