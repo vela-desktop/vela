@@ -93,6 +93,13 @@ Files and shell tests:
 ctest --test-dir build -R 'files-copies|shell-' --output-on-failure
 ```
 
+With `bsdtar` installed, `files-copies` creates ZIP, TAR and 7z archives
+from two folders containing different files with the same name. The test
+extracts each archive and checks both paths and their contents. Distinct
+names stay flat, including names starting with `-` or `@`. Two concurrent
+jobs must publish separate archives. Failed and canceled jobs must leave
+no archive or Undo entry.
+
 For replacements between different item types, Explorer stages the complete copy
 and exchanges it with the destination using Linux `renameat2(RENAME_EXCHANGE)`.
 If the exchange fails (including unsupported kernels/filesystems), the old

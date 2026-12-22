@@ -1203,6 +1203,9 @@ private slots:
         QCOMPARE(failed.size(), 1);
         QCOMPARE(m_ops->activeJobCount(), 0);
         QVERIFY(!QFileInfo::exists(path("target/file.bin")));
+        m_ops->compress({ path("source/file.bin") }, QStringLiteral("zip"));
+        QCOMPARE(failed.size(), 2);
+        QCOMPARE(m_ops->activeJobCount(), 0);
     }
 
     void detectsFilesystemsMountedBelowCopiedFolders()
@@ -2982,6 +2985,138 @@ private slots:
         QCOMPARE(read(path("b/one.txt")), QByteArray("new1"));
         QCOMPARE(read(path("b/two.txt")), QByteArray("old2"));
         QCOMPARE(read(path("b/two (2).txt")), QByteArray("new2"));
+    }
+
+    void archiveDuplicateNames_data()
+    {
+        QTest::addColumn<QString>("format");
+        for (const char* format : { "zip", "tar", "7z" }) {
+            QTest::newRow(format) << QString::fromLatin1(format);
+        }
+    }
+
+    // Two search results can have the same basename. Check the contents
+    // after extraction, since bsdtar succeeds even if given the first file twice.
+    void archiveDuplicateNames()
+    {
+        QFETCH(QString, format);
+        if (QStandardPaths::findExecutable(QStringLiteral("bsdtar")).isEmpty()) {
+            QSKIP("bsdtar not available");
+        }
+        write(path("one/report.txt"), "first");
+        write(path("two/report.txt"), "second");
+        QSignalSpy created(m_ops, &FileOps::created);
+        m_ops->compress({ path("one/report.txt"), path("two/report.txt") }, format);
+        QTRY_COMPARE_WITH_TIMEOUT(created.count(), 1, 10000);
+        const QString archive = created.constFirst().at(0).toString();
+        QCOMPARE(QFileInfo(archive).suffix(), format);
+        // Extraction alone would accept a ZIP with a .tar or .7z name.
+        const QByteArray bytes = read(archive);
+        if (format == "zip") {
+            QVERIFY(bytes.startsWith(QByteArray::fromHex("504b0304")));
+        } else if (format == "7z") {
+            QVERIFY(bytes.startsWith(QByteArray::fromHex("377abcaf271c")));
+        } else {
+            QCOMPARE(bytes.mid(257, 5), QByteArray("ustar"));
+        }
+        QCOMPARE(m_ops->undoText(), QStringLiteral("Compress"));
+        QVERIFY(QDir().mkpath(path("out")));
+        QCOMPARE(QProcess::execute("bsdtar", { "-xf", archive, "-C", path("out") }), 0);
+        QCOMPARE(read(path("out/one/report.txt")), QByteArray("first"));
+        QCOMPARE(read(path("out/two/report.txt")), QByteArray("second"));
+    }
+
+    void concurrentCompressionsKeepDistinctNamesFlat()
+    {
+        if (QStandardPaths::findExecutable(QStringLiteral("bsdtar")).isEmpty()) {
+            QSKIP("bsdtar not available");
+        }
+        write(path("one/plain.txt"), "plain");
+        write(path("one/@list"), "not selected");
+        write(path("two/@list"), "at");
+        write(path("two/-Cetc"), "dash");
+        const QStringList paths { path("one/plain.txt"), path("two/@list"), path("two/-Cetc") };
+        QSignalSpy created(m_ops, &FileOps::created);
+        m_ops->compress(paths, QStringLiteral("tar"));
+        m_ops->compress(paths, QStringLiteral("tar"));
+        QTRY_COMPARE_WITH_TIMEOUT(created.count(), 2, 10000);
+        const QString first = created.constFirst().at(0).toString();
+        const QString second = created.constLast().at(0).toString();
+        QVERIFY(first != second);
+        for (const QString& archive : { first, second }) {
+            QTemporaryDir out;
+            QVERIFY(out.isValid());
+            QCOMPARE(QProcess::execute("bsdtar", { "-xf", archive, "-C", out.path() }), 0);
+            QCOMPARE(read(out.filePath("plain.txt")), QByteArray("plain"));
+            QCOMPARE(read(out.filePath("@list")), QByteArray("at"));
+            QCOMPARE(read(out.filePath("-Cetc")), QByteArray("dash"));
+        }
+    }
+
+    void compressionWithoutRenameFlagsPreservesCompetingFile()
+    {
+        if (QStandardPaths::findExecutable(QStringLiteral("bsdtar")).isEmpty()) {
+            QSKIP("bsdtar not available");
+        }
+        write(path("report.txt"), "data");
+        fault.noRenameFlags = true;
+        fault.competingDestination = QFile::encodeName(path("report.zip"));
+        QSignalSpy created(m_ops, &FileOps::created);
+        m_ops->compress({ path("report.txt") }, QStringLiteral("zip"));
+        QTRY_COMPARE_WITH_TIMEOUT(created.count(), 1, 10000);
+        QCOMPARE(created.constFirst().at(0).toString(), path("report (2).zip"));
+        QCOMPARE(read(path("report.zip")), QByteArray("concurrent"));
+        QCOMPARE(QDir(m_dir->path()).entryList(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot).size(), 3);
+    }
+
+    void failedCompressionLeavesNoArchiveOrUndo()
+    {
+        if (QStandardPaths::findExecutable(QStringLiteral("bsdtar")).isEmpty()) {
+            QSKIP("bsdtar not available");
+        }
+        write(path("first.txt"), "data");
+        write(path("first.tar"), "existing");
+        QSignalSpy created(m_ops, &FileOps::created);
+        QSignalSpy failed(m_ops, &FileOps::failed);
+        m_ops->compress({ path("first.txt"), path("missing.txt") }, QStringLiteral("tar"));
+        QTRY_VERIFY_WITH_TIMEOUT(!failed.isEmpty() || !created.isEmpty(), 10000);
+        QCOMPARE(failed.count(), 1);
+        QVERIFY(created.isEmpty());
+        QVERIFY(m_ops->undoText().isEmpty());
+        QCOMPARE(read(path("first.tar")), QByteArray("existing"));
+        QCOMPARE(read(path("first.txt")), QByteArray("data"));
+        QCOMPARE(QDir(m_dir->path()).entryList(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot).size(), 2);
+    }
+
+    void canceledCompressionLeavesNoArchiveOrUndo()
+    {
+        write(path("first.txt"), "data");
+        QSignalSpy created(m_ops, &FileOps::created);
+        QSignalSpy failed(m_ops, &FileOps::failed);
+        // Cancel at registration, before dispatch to the worker.
+        connect(m_ops, &FileOps::jobsChanged, this, [this] {
+            if (m_ops->activeJobCount()) {
+                m_ops->cancelJob(m_ops->jobs().constLast().toMap().value("id").toInt());
+            }
+        });
+        m_ops->compress({ path("first.txt") }, QStringLiteral("tar"));
+        QTRY_COMPARE(m_ops->activeJobCount(), 0);
+        QCOMPARE(m_ops->jobs().constLast().toMap().value("error").toString(), QStringLiteral("Canceled"));
+        QVERIFY(created.isEmpty());
+        QVERIFY(failed.isEmpty());
+        QVERIFY(m_ops->undoText().isEmpty());
+        QVERIFY(!QFileInfo::exists(path("first.tar")));
+    }
+
+    void compressionRefusesOutputInsideSource()
+    {
+        write(path("folder/file.txt"), "data");
+        QSignalSpy failed(m_ops, &FileOps::failed);
+        m_ops->compress({ path("folder/file.txt"), path("folder") }, QStringLiteral("zip"));
+        QTRY_COMPARE(failed.size(), 1);
+        QCOMPARE(m_ops->activeJobCount(), 0);
+        QVERIFY(!QFileInfo::exists(path("folder/file.zip")));
+        QVERIFY(m_ops->undoText().isEmpty());
     }
 };
 

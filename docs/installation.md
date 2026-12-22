@@ -100,16 +100,11 @@ installed directly without following the bootstrap commands above. It recommends
 disabled during installation, install those optional tools before using their
 respective updater modes. Cosign is installed separately (see above).
 
-From 0.2.1 the RPM also requires `bsdtar` (Fedora 44 and 45, `vela` and
-`vela-git` packages). Files (`vela-files`) invokes `bsdtar` for Compress and
-Extract All ([`explorer/src/fileops.cpp`](../explorer/src/fileops.cpp)), and
-Fedora ships the CLI in its own `bsdtar` package rather than with `libarchive`.
-Making it a weak dependency (`Recommends`) would break archive actions when
-weak dependencies are disabled, while linking `libarchive` directly was
-deferred to keep archive work isolated in the existing subprocess path.
-Verification: the Fedora 44 and 45 `fedora-package-smoke` CI jobs install the
-built RPM in fresh Fedora containers via DNF. The 0.2 `explorer` CTest suite
-has no archive cases.
+Starting with 0.2.1, the Fedora 44 and 45 RPMs (`vela` and `vela-git`)
+require `bsdtar` and `breeze-icon-theme` even when DNF skips weak
+dependencies. Files [uses `bsdtar`](../explorer/src/fileops.cpp) for
+Compress and Extract All. Fedora packages this tool separately from
+`libarchive`. Breeze provides Vela's default icons.
 
 Fedora RPMs are built and installation-tested in separate Fedora 44 and 45
 containers before release. Vela verifies downloaded packages' Sigstore provenance
@@ -168,6 +163,9 @@ sh vela/packaging/vela-update --channel beta
 
 Beta downloads the release's DEB, verifies its checksum and signed
 provenance, and installs it with APT.
+
+Starting with Beta 0.2.1, the DEB requires `libarchive-tools`. This provides
+`bsdtar` for Compress and Extract All even when APT skips recommendations.
 
 On Beta `v0.1.2`, install the following packages for file choosers in
 sandboxed apps, screenshots and screen sharing. The Experimental DEB built

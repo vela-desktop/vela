@@ -378,6 +378,22 @@
             <translation>Compactar</translation>
         </message>
         <message>
+            <source>Compressing to %1</source>
+            <translation>Compactando para %1</translation>
+        </message>
+        <message>
+            <source>Compressed to %1</source>
+            <translation>Compactado para %1</translation>
+        </message>
+        <message>
+            <source>Couldn't start archive tool (bsdtar).</source>
+            <translation>Não foi possível iniciar a ferramenta de compactação (bsdtar).</translation>
+        </message>
+        <message>
+            <source>Couldn't create archive "%1".</source>
+            <translation>Não foi possível criar o arquivo "%1".</translation>
+        </message>
+        <message>
             <source>Extract</source>
             <translation>Extrair</translation>
         </message>
