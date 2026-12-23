@@ -29,6 +29,7 @@ from .host import Layout, campaign_lock, load_setup, qualification_lock, require
 from .model import MEASUREMENTS, fingerprint, load_campaign, make_plan, vela_environment
 from .platform_workloads import CORPUS_VERSIONS, SESSION_VERSIONS, VERSION as PLATFORM_VERSION
 from .qualification import P0_INSTRUMENTS, audit_pilot, evidence_name, qualification_summary
+from .targets import MEASURED, MEASURED_TITLES
 
 
 def identity(value):
@@ -48,8 +49,9 @@ def tail_status(distribution):
 
 def block_identity(value):
     phases = "|".join(("calibrate", *MEASUREMENTS))
+    targets = "|".join(MEASURED)
     if not isinstance(value, str) or not re.fullmatch(
-        rf"(?:(?:desktop-)?(?:{phases})-(?:vela|plasma)-r[1-3]|(?:crash|hang)-(?:vela|plasma))", value
+        rf"(?:(?:desktop-)?(?:{phases})-(?:{targets})-r[1-3]|(?:crash|hang)-(?:{targets}))", value
     ):
         raise BenchError("Invalid fixed campaign block identity")
     return value
@@ -265,9 +267,9 @@ def blocks_for(targets, case, seed=0):
         not isinstance(targets, list)
         or not targets
         or len(set(targets)) != len(targets)
-        or any(target not in ("vela", "plasma") for target in targets)
+        or any(target not in MEASURED for target in targets)
     ):
-        raise BenchError("Campaign requires installed Vela/Plasma targets once each")
+        raise BenchError(f"Campaign requires installed {MEASURED_TITLES} targets once each")
     if type(seed) is not int or not 0 <= seed <= 0xFFFFFFFF:
         raise BenchError("Campaign seed is outside uint32 range")
     if case not in ("calibrate", "all", "calibration", "crash", "hang"):
@@ -644,7 +646,7 @@ def require_desktop_instruments(host, layout, setup):
     # Older adapters also advertised --workspace, but assumed every
     # compositor supplied stable IDs and could mutate Vela workspaces.
     adapter_help = capabilities("vela-bench-desktop")
-    if "--workspace vela state" not in adapter_help or "--workspace plasma state" not in adapter_help:
+    if any(f"--workspace {target} state" not in adapter_help for target in MEASURED):
         raise BenchError("Installed adapter lacks P3 workspace support. Rebuild instruments and refresh setup")
     accepted = set(capabilities("vela-bench-input").split())
     missing = [command for command in INPUT_COMMANDS if command not in accepted]

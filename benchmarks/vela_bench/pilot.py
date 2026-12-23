@@ -36,6 +36,7 @@ from .conditions import apply_conditions, restore_conditions, restore_non_output
 from .input_isolation import InputIsolation, POLICY as INPUT_POLICY, cursor_environment, prepare_cursor_profile
 from .session_profile import POLICY as PROFILE_POLICY, autostart_inventory, prepare_profile
 from .calibration import CAPTURES, capture_worker, prepare_fault_input, require_uinput, run_input
+from .targets import MEASURED, MEASURED_TITLES, WLR_RANDR, measured
 from .host import (ACCOUNT, Host, Layout, PILOT_UNIT, SESSION_UNIT, check_account,
                    control_lock, isolation_properties, load_setup, require_root, reset_profile, stop_user, trusted,
                    PILOT_SECONDS, RECOVERY_SECONDS, FAULT_UNIT, require_workers_stopped)
@@ -142,9 +143,9 @@ def tty_preconditions(host, fd=0):
 
 def resolve_targets(requested=None, *, check_trust=True):
     available, rejected = sessions()
-    chosen = requested if requested is not None else [x for x in ("vela", "plasma") if x in available]
-    if not chosen or len(set(chosen)) != len(chosen) or any(x not in ("vela", "plasma") for x in chosen):
-        raise BenchError("P0 selects installed Vela and/or Plasma once each; GNOME is not qualified")
+    chosen = requested if requested is not None else [x for x in MEASURED if x in available]
+    if not chosen or len(set(chosen)) != len(chosen) or any(x not in MEASURED for x in chosen):
+        raise BenchError(f"P0 selects installed desktops once each. Qualified: {MEASURED_TITLES}")
     missing = [x for x in chosen if x not in available]
     if missing:
         raise BenchError(f"Requested session unavailable: {', '.join(missing)}; {rejected}")
@@ -318,7 +319,7 @@ def begin(host, targets=None, seconds=30, assume_yes=False, layout=Layout(), pre
     conditions = None
     if controlled:
         needed = [layout.helper.parent / "vela-bench-desktop"]
-        if "vela" in plan["targets"]:
+        if any(measured(target).display == WLR_RANDR for target in plan["targets"]):
             needed.append(Path("/usr/bin/wlr-randr"))
         for path in needed:
             trusted(path)
@@ -481,7 +482,7 @@ def approved_target_digest(descriptor):
 
 
 def session_command(target, vt, record, layout=Layout(), *, directory=None, approved=None, vela_sync_test=False):
-    if target not in ("vela", "plasma") or type(vt) is not int or not 1 <= vt <= 63:
+    if target not in MEASURED or type(vt) is not int or not 1 <= vt <= 63:
         raise BenchError("Invalid fixed session operation")
     props = {"Description": "Vela benchmark P0 session " + record["account_tag"],
              "PAMName": "vela-benchmark", "TTYPath": f"/dev/tty{vt}", "StandardInput": "tty-fail",
@@ -503,7 +504,7 @@ def session_command(target, vt, record, layout=Layout(), *, directory=None, appr
     command += [f"--property={key}={value}" for key, value in props.items()]
     session_env = {"XDG_SESSION_TYPE": "wayland", "XDG_SESSION_CLASS": "user",
                    "XDG_SEAT": "seat0", "XDG_VTNR": str(vt), "XDG_SESSION_DESKTOP": target,
-                   "XDG_CURRENT_DESKTOP": "Vela:KDE" if target == "vela" else "KDE"}
+                   "XDG_CURRENT_DESKTOP": measured(target).current_desktop}
     if approved is not None:
         session_env["VELA_BENCH_APPROVED"] = approved_target_digest(approved)
     command += [f"--setenv={key}={value}" for key, value in session_env.items()]
@@ -847,7 +848,7 @@ def preserve_session_log(directory, state, record, layout):
 
 def preserve_session_stop(directory, state, evidence):
     target = state.get("target")
-    if target in ("vela", "plasma") and evidence is not None:
+    if target in MEASURED and evidence is not None:
         path = directory / f"{target}-session-stop.json"
         if not path.exists():
             atomic_json(path, evidence)
@@ -1741,7 +1742,7 @@ def desktop_environment(target, user, inherited, *, vela_sync_test=False):
                    "XDG_DATA_DIRS": "/usr/local/share:/usr/share", "XDG_CONFIG_DIRS": "/etc/xdg",
                    "XDG_RUNTIME_DIR": runtime, "DBUS_SESSION_BUS_ADDRESS": f"unix:path={runtime}/bus",
                    "XDG_SESSION_TYPE": "wayland", "XDG_SESSION_CLASS": "user", "XDG_SESSION_DESKTOP": target,
-                   "XDG_CURRENT_DESKTOP": "Vela:KDE" if target == "vela" else "KDE"}
+                   "XDG_CURRENT_DESKTOP": measured(target).current_desktop}
     environment.update({key: inherited[key] for key in required})
     environment.update(cursor_environment(Path(user.pw_dir)))
     from .model import vela_environment
@@ -1756,7 +1757,7 @@ def launcher_main(argv=None):
     parser = argparse.ArgumentParser(description="Fixed-operation Vela benchmark P0 launcher")
     sub = parser.add_subparsers(dest="command", required=True)
     live = sub.add_parser("session-test")
-    live.add_argument("--target", action="append", choices=("vela", "plasma"))
+    live.add_argument("--target", action="append", choices=MEASURED)
     live.add_argument("--seconds", type=int, default=30)
     live.add_argument("--yes", action="store_true")
     live.add_argument("--probe", action="store_true")
@@ -1768,18 +1769,18 @@ def launcher_main(argv=None):
     campaign_results.add_argument("--run-id")
     campaign_results.add_argument("--execution-id")
     child = sub.add_parser("_session")
-    child.add_argument("target", choices=("vela", "plasma"))
+    child.add_argument("target", choices=MEASURED)
     sub.add_parser("_resource-workload")
     capture = sub.add_parser("_capture")
-    capture.add_argument("target", choices=("vela", "plasma"))
+    capture.add_argument("target", choices=MEASURED)
     capture.add_argument("primary")
     capture.add_argument("--one", action="store_true")
     qualify = sub.add_parser("qualify")
-    qualify.add_argument("--target", action="append", choices=("vela", "plasma"))
+    qualify.add_argument("--target", action="append", choices=MEASURED)
     qualify.add_argument("--yes", action="store_true")
     campaign = sub.add_parser("campaign")
     campaign.add_argument("--case", choices=("calibrate", "all", "calibration", "crash", "hang", "observe", "suite"), default="calibrate")
-    campaign.add_argument("--target", action="append", choices=("vela", "plasma"))
+    campaign.add_argument("--target", action="append", choices=MEASURED)
     campaign_ids = campaign.add_mutually_exclusive_group()
     campaign_ids.add_argument("--resume")
     campaign_ids.add_argument("--run-id")

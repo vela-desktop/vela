@@ -14,6 +14,7 @@ from .calibration import Lines, stop_process
 from .diagnostics import user_command, stop_instrument
 from .pixels import png_rgb, png_bytes, image_hash, save_capture
 from .input_isolation import PARK_COMMAND
+from .targets import measured
 
 METHOD='toolkit-scaling-corpus-v1'
 CONTENT='Vela toolkit corpus v1|DejaVu Sans|16px|480x320|Alpha,100%,Ready|Beta,125%,Local|Gamma,150%,Fixed|Delta,200%,Offline|0123456789 AaBb CcDd|markers:8,16'
@@ -210,7 +211,7 @@ def row_metrics(row,directory,profile,target,item,uid,*,parking=PARK_COMMAND):
     if row.get('source')!=meta:
         raise BenchError('Corpus summary differs from source events')
     cap=row['capture']
-    backend='ext-image-copy-capture-v1' if target=='vela' else 'kwin-screenshot2-v1'
+    backend=measured(target).capture
     if (cap.get('event')!='capture' or cap.get('backend')!=backend or cap.get('index')!=0
             or [cap.get('width'),cap.get('height')]!=[profile['mode']['width'],profile['mode']['height']]
             or any(type(cap.get(k)) is not int for k in ('begin_monotonic_ns','end_monotonic_ns'))

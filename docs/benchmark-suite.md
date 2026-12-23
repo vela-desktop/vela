@@ -723,6 +723,19 @@ Initial adapters are Vela, Plasma Wayland and GNOME Wayland. Additional
 adapters must not change the meaning of a shared metric. Desktop-specific
 diagnostics may be attached but cannot replace missing common metrics.
 
+[`targets.py`](../benchmarks/vela_bench/targets.py) describes each desktop in
+one place: session entry, processes, packages and the adapter's capture,
+display, idle and shortcut routes. A desktop without an adapter, currently
+GNOME, can be discovered but not measured. Shared code selects a route from
+this description and refuses a desktop that lacks one. It never falls back to
+another desktop's route. To add a desktop, describe it there, then implement
+and qualify any route that does not exist yet. The native helpers
+`vela-bench-desktop` and `vela-bench-input` keep their own fixed command lists.
+Archived measurement specifications stay literal in the module that owns them,
+so editing a description cannot change the method of an existing result.
+Vela-only features such as the sync test, session log and build metadata, and
+the Plasma/Vela pair in the suite report, are still handled where they are used.
+
 Portability means capability discovery and no machine-specific assumptions.
 It does not make Vela run on a GPU without its required Vulkan support,
 make every desktop expose every capture protocol, or make an unknown

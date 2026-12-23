@@ -15,6 +15,7 @@ import tempfile
 
 from . import BenchError
 from .archive import atomic_json, decode_json, read_json
+from .targets import MEASURED
 
 SCENARIOS = {"baseline": 0, "client-delay": 40}
 FRAMES = 120
@@ -172,7 +173,7 @@ def probe_command(record, scenario, layout):
 
 
 def run_probe(host, record, directory, target, scenario, layout):
-    if target not in ("vela", "plasma") or scenario not in SCENARIOS:
+    if target not in MEASURED or scenario not in SCENARIOS:
         raise BenchError("Unknown fixed presentation diagnostic operation")
     prefix = directory / f"{target}-{scenario}"
     outcome = {"target": target, "scenario": scenario, "status": "failed", "frames": FRAMES,
@@ -214,7 +215,7 @@ def read_bounded_text(path, limit=MAX_PROBE_BYTES):
 def pilot_results(directory, state):
     plan = state.get("plan", {})
     order = plan.get("target_order", list(plan.get("targets", {})))
-    if not isinstance(order, list) or any(target not in ("vela", "plasma") for target in order):
+    if not isinstance(order, list) or any(target not in MEASURED for target in order):
         raise BenchError("Invalid pilot target order")
     samples = []
     for target in order:
@@ -235,8 +236,8 @@ def pilot_results(directory, state):
             samples.append(row)
     complete = bool(samples) and all(row.get("status") == "complete" for row in samples)
     logs = {}
-    for name in ("vela-session-log.json", "vela-session-exit.json", "plasma-session-exit.json",
-                 "vela-session-stop.json", "plasma-session-stop.json", "display-manager-recovery.json",
+    for name in ("vela-session-log.json", *(f"{target}-session-exit.json" for target in MEASURED),
+                 *(f"{target}-session-stop.json" for target in MEASURED), "display-manager-recovery.json",
                  "conditions-recovery.json", "greeter-user-release.json",
                  "failed-operation.json", "input-isolation.json"):
         path = directory / name

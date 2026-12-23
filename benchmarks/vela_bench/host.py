@@ -39,7 +39,7 @@ MODULES = BASE_MODULES + ("model.py", "diagnostics.py", "conditions.py", "calibr
                           "campaign.py", "measurements.py", "desktop.py", "desktop_base.py", "contention.py",
                           "workloads.py", "pixels.py", "desktop_pixels.py", "input_isolation.py", "session_profile.py",
                           "platform_workloads.py", "corpus.py", "energy.py", "interactions.py", "resources.py",
-                          "suite.py", "series.py", "idle.py", "activity.py")
+                          "suite.py", "series.py", "idle.py", "activity.py", "targets.py")
 INSTRUMENTS = ("vela-bench-probe", "vela-bench-desktop", "vela-screen-dump", "vela-bench-input",
                "vela-slowgpu", "vela-bench-scene", "vela-bench-cpuload", "vela-pattern",
                "vela-bench-corpus-qt", "vela-bench-corpus-gtk", "vela-bench-corpus-web")
