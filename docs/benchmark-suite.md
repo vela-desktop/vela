@@ -1265,8 +1265,12 @@ that option is never exposed by the privileged campaign interface. Tests
 exercise all 105 native input actions, all 630 animation submissions and both
 GPU synchronization modes while a separate foreground client presents.
 They validate protocols and real GPU timestamps, not physical display timing.
-Real-TTY P2 `--fast` acceptance passed on the initial Vela/Plasma machine on
-2026-10-22: campaign `20722bd65af2469ea242b323bcade07c` completed all six
+
+The real-TTY `--fast` run on the initial Vela/Plasma machine on 2026-10-22
+qualified only the historical `p2-neutral-client-v1` selection. It did not
+include the dedicated CPU and GPU contention cases introduced in v2.
+Physical qualification of `p2-neutral-client-v4` remains open.
+Campaign `20722bd65af2469ea242b323bcade07c` completed all six
 responsiveness/motion/slow-apps blocks in about 7 minutes 33 seconds. The
 offline review verified all 355 hashed export files, recomputed raw input,
 animation and producer metrics, and checked calibration, workload receipts,
@@ -1391,15 +1395,14 @@ independently verified. Both blocks restored conditions without cleanup errors
 or a greeter recovery restart.
 
 Together these campaigns establish initial-machine fast acceptance of the
-implemented P3 actions on Vela and Plasma. They use different scene builds
+historical P3 v1 actions on Vela and Plasma. They use different scene builds
 because of the grip correction; they are separate functional acceptance evidence,
 not one complete campaign or repeated performance-comparison evidence.
 Normal three-repetition P3 acceptance has not been run. Coarse captures do not
 establish frame-by-frame regularity or missed refreshes.
-Those physical campaigns used the historical v1 action subset. The v2
-implementation closes the P3 scope described below; physical v2 acceptance
-is still outstanding. This is partial B1/B2/B3 coverage, not full-suite v1
-acceptance.
+Physical qualification remains open for both the v2 implementation
+described below and the current `p3-desktop-observation-v7` method.
+The historical runs cover only part of B1/B2/B3.
 See [P3 commands](../benchmarks/README.md#p3-native-desktop-observation).
 
 ### P3 implementation closure: native actions and observed loads (v2)
