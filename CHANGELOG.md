@@ -15,6 +15,10 @@ under "Unreleased" in the pull request that makes a user-visible change.
   button. Maximizing, snapping and restoring are one continuous motion, with no
   second image of the window. Notifications slide and fade out when dismissed
   or expired (#452).
+- Vela's benchmark suite now generates a printable English report and an
+  offline explorer with interactive charts, repetition filters and CSV
+  export. Release comparisons list what changed and explain which results
+  can be compared.
 
 - The Ubuntu package now requires `libarchive-tools` so Compress and
   Extract All work even when APT skips recommended packages.

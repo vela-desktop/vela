@@ -10,6 +10,7 @@ import time
 from . import BenchError
 from .archive import atomic_json, decode_json
 from .calibration import Lines
+from .targets import MEASURED, measured
 
 METHOD='native-window-maximize-restore-v1'
 SPEC={'method':METHOD,'cycles':12,'actions_per_cycle':['maximize','restore'],
@@ -20,9 +21,9 @@ SPEC={'method':METHOD,'cycles':12,'actions_per_cycle':['maximize','restore'],
 
 
 def command(target,operation):
-    if target not in ('vela','plasma') or operation not in ('maximize','restore'):
+    if target not in MEASURED or operation not in ('maximize','restore'):
         raise BenchError('Unknown fixed window interaction')
-    return operation if target=='vela' else 'maximize-toggle'
+    return measured(target).maximize if operation=='maximize' else measured(target).restore
 
 
 def native_pattern(row,profile):

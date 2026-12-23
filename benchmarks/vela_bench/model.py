@@ -9,6 +9,7 @@ from pathlib import Path
 import tomllib
 
 from . import BenchError, SCHEMA
+from .targets import MEASURED, MEASURED_TITLES, TARGETS
 
 
 PHASES = {
@@ -22,7 +23,6 @@ PHASES = {
     "report": {"description": "Validate an archive and generate offline HTML", "requirements": [], "takeover": False},
 }
 MEASUREMENTS = tuple(name for name in PHASES if name not in ("check", "calibrate", "report"))
-TARGETS = ("vela", "plasma", "gnome")
 # Planning allowances, not frozen scenario definitions or measured runtimes.
 # Each tuple is (measurement, fresh-session/calibration/cleanup, deadline) seconds.
 BUDGETS = {
@@ -111,9 +111,9 @@ def make_plan(campaign, discovery, *, phases=None, targets=None, fast=False, exe
     if requested is not None:
         validate_names("targets", requested, TARGETS)
     installed = discovery["targets"]
-    supported = ('vela', 'plasma') if any(phase in MEASUREMENTS or phase == 'calibrate' for phase in selected) else TARGETS
+    supported = MEASURED if any(phase in MEASUREMENTS or phase == 'calibrate' for phase in selected) else TARGETS
     if requested is not None and any(target not in supported for target in requested):
-        raise BenchError('Selected phases support only Vela and Plasma targets; unsupported: ' +
+        raise BenchError(f'Selected phases support only {MEASURED_TITLES} targets; unsupported: ' +
                          ', '.join(name for name in requested if name not in supported))
     resolved = [x for x in supported if x in (requested if requested is not None else installed)]
     missing = [x for x in resolved if x not in installed]

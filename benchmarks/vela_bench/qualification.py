@@ -15,6 +15,7 @@ from .input_isolation import POLICY as INPUT_POLICY
 from .pixels import image_hash
 from .desktop_pixels import evidence
 from .session_profile import LEGACY_POLICY, POLICY as PROFILE_POLICY, autostart_inventory
+from .targets import measured
 
 P0_INSTRUMENTS = ("vela-bench-probe", "vela-bench-input", "vela-bench-desktop", "vela-screen-dump")
 
@@ -33,7 +34,7 @@ def calibration_evidence(directory, target, *, expected_mode=None, evidence_file
         if scope.get("physical_acceptance") is not False or scope.get("uid_isolation") is not False:
             raise BenchError("Expected private calibration evidence without UID isolation")
     samples = {}
-    expected_backend = "ext-image-copy-capture-v1" if target == "vela" else "kwin-screenshot2-v1"
+    expected_backend = measured(target).capture
     for name, count, delay in (("input", 20, 0), ("input-capture", 20, 0), ("input-delay", 5, 40)):
         prefix = directory / f"{target}-{name}"
         for suffix in (".json", ".jsonl", ".injections.json"):
