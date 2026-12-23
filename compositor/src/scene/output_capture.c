@@ -41,6 +41,7 @@ SOFTWARE.
 
 #include "alloc/alloc.h"
 #include "scene/capture.h"
+#include "region_wlr.h"
 #include "server.h"
 
 struct vela_output_capture_manager {
@@ -80,7 +81,7 @@ struct vela_output_capture_source {
 	// Do not feed later damage to wlroots while ready() can still clear it.
 	// Several sessions can copy one offered image concurrently. Changes made
 	// during that batch are retained here until every frame has terminated.
-	pixman_region32_t damage;
+	struct vela_region damage;
 	size_t pending;
 	bool frame_requested;
 	bool finishing;
@@ -129,7 +130,7 @@ static void output_source_request_frame(struct wlr_ext_image_capture_source_v1 *
 	struct vela_output_capture_source *source = wl_container_of(base, source, base);
 	if (source->pending > 0) {
 		source->frame_requested = true;
-	} else if (schedule_frame || pixman_region32_not_empty(&source->damage)) {
+	} else if (schedule_frame || vela_region_not_empty(&source->damage)) {
 		wlr_output_update_needs_frame(source->output);
 	}
 }
@@ -203,8 +204,8 @@ static void source_update_buffer_constraints(struct vela_output_capture_source *
 
 	wlr_ext_image_capture_source_v1_set_constraints_from_swapchain(&source->base,
 		output->swapchain, output->renderer);
-	pixman_region32_clear(&source->damage);
-	pixman_region32_union_rect(&source->damage, &source->damage, 0, 0,
+	vela_region_clear(&source->damage);
+	vela_region_union_rect(&source->damage, &source->damage, 0, 0,
 		source->base.width, source->base.height);
 }
 
@@ -220,32 +221,35 @@ static void source_handle_output_commit(struct wl_listener *listener,
 
 	if (event->state->committed & WLR_OUTPUT_STATE_BUFFER) {
 		struct wlr_buffer *buffer = event->state->buffer;
-		if (event->state->committed & WLR_OUTPUT_STATE_DAMAGE) {
-			pixman_region32_union(&source->damage, &source->damage, &event->state->damage);
-		} else {
-			pixman_region32_union_rect(&source->damage, &source->damage, 0, 0,
-				buffer->width, buffer->height);
+		struct vela_region delta = { 0 };
+		bool known = (event->state->committed & WLR_OUTPUT_STATE_DAMAGE)
+			&& vela_region_from_wlr(&delta, &event->state->damage)
+			&& vela_region_union(&source->damage, &source->damage, &delta);
+		vela_region_fini(&delta);
+		if (!known) {
+			// A missed update would otherwise survive all subsequent captures.
+			vela_region_fini(&source->damage);
+			vela_region_init_rect(&source->damage, 0, 0, buffer->width, buffer->height);
 		}
 		if (source->pending > 0) {
 			return;
 		}
 
-		pixman_region32_t damage;
-		pixman_region32_init(&damage);
-		pixman_region32_copy(&damage, &source->damage);
-		pixman_region32_clear(&source->damage);
+		struct vela_wlr_damage damage;
+		vela_wlr_damage_init(&damage, &source->damage, buffer->width, buffer->height);
+		vela_region_clear(&source->damage);
 		source->frame_requested = false;
 
 		struct vela_output_capture_source_frame_event frame_event = {
 			.base = {
-				.damage = &damage,
+				.damage = &damage.region,
 			},
 			.buffer = buffer,
 			.when = event->when, // TODO: predict next presentation time instead
 		};
 		wl_signal_emit_mutable(&source->base.events.frame, &frame_event);
 
-		pixman_region32_fini(&damage);
+		vela_wlr_damage_finish(&damage);
 	}
 }
 
@@ -258,7 +262,7 @@ static void output_addon_destroy(struct wlr_addon *addon) {
 	source->finishing = true;
 	wlr_ext_image_capture_source_v1_finish(&source->base);
 	assert(source->pending == 0);
-	pixman_region32_fini(&source->damage);
+	vela_region_fini(&source->damage);
 	output_cursor_source_finish(&source->cursor);
 	wl_list_remove(&source->output_commit.link);
 	wl_list_remove(&source->client_destroy.link);
@@ -296,7 +300,7 @@ static void output_manager_handle_create_source(struct wl_client *client,
 		source = VELA_NEW(struct vela_output_capture_source);
 
 		wlr_ext_image_capture_source_v1_init(&source->base, &output_source_impl);
-		pixman_region32_init(&source->damage);
+		vela_region_init(&source->damage);
 		wlr_addon_init(&source->addon, &output->addons, client, &output_addon_impl);
 		source->output = output;
 		source->server = manager->server;
@@ -439,18 +443,18 @@ static void output_cursor_source_handle_output_commit(struct wl_listener *listen
 
 	struct wlr_buffer *buffer = cursor_source->output->cursor_front_buffer;
 	if (buffer != NULL && (buffer != cursor_source->prev_buffer || cursor_source->needs_frame)) {
-		pixman_region32_t full_damage;
-		pixman_region32_init_rect(&full_damage, 0, 0, buffer->width, buffer->height);
+		struct vela_wlr_damage full_damage;
+		vela_wlr_damage_init(&full_damage, NULL, buffer->width, buffer->height);
 		struct vela_output_capture_source_frame_event frame_event = {
 			.base = {
-				.damage = &full_damage,
+				.damage = &full_damage.region,
 			},
 			.buffer = buffer,
 			.when = event->when, // TODO: predict next presentation time instead
 		};
 		wl_signal_emit_mutable(&cursor_source->base.base.events.frame, &frame_event);
 
-		pixman_region32_fini(&full_damage);
+		vela_wlr_damage_finish(&full_damage);
 
 		assert(buffer->n_locks > 0);
 		cursor_source->prev_buffer = buffer;

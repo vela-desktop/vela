@@ -8,6 +8,7 @@
 #include "render/render.h"
 
 #include "alloc/alloc.h"
+#include "region_wlr.h"
 #include "security_policy.h"
 #include "util.h"
 
@@ -257,7 +258,7 @@ static void to_shown(VkCommandBuffer cmd, VkImage image)
 // the renderer (vela_renderer_stage_rows), until the rectangle is done or the
 // upload budget is used up. Returns the next row to copy.
 static int32_t copy_pieces(struct vela_renderer *renderer, VkCommandBuffer cmd, VkImage image, const uint8_t *data,
-    size_t stride, uint32_t bpp, const pixman_box32_t *rect, int32_t row)
+    size_t stride, uint32_t bpp, const struct vela_rect *rect, int32_t row)
 {
     uint32_t width = (uint32_t)(rect->x2 - rect->x1);
     size_t row_bytes = (size_t)width * bpp;
@@ -289,8 +290,8 @@ static int32_t copy_pieces(struct vela_renderer *renderer, VkCommandBuffer cmd, 
 
 // Copies the `rects` zones of the `data` pixels into the image, now: the
 // caller has reserved the staging (vela_renderer_reserve_upload).
-static bool upload(struct vela_texture *texture, const uint8_t *data, size_t stride, const pixman_box32_t *rects,
-    int count)
+static bool upload(
+    struct vela_texture *texture, const uint8_t *data, size_t stride, const struct vela_rect *rects, int count)
 {
     struct vela_renderer *renderer = texture->renderer;
     uint32_t bpp = texture->format->bytes_per_pixel;
@@ -402,20 +403,20 @@ static void abandon_upload(struct vela_texture *texture, const char *why)
     finish_upload(texture);
 }
 
-static bool covers(const pixman_box32_t *rects, int count, int width, int height)
+static bool covers(const struct vela_rect *rects, int count, int width, int height)
 {
     return count == 1 && rects[0].x1 <= 0 && rects[0].y1 <= 0 && rects[0].x2 >= width && rects[0].y2 >= height;
 }
 
 // The rectangles of `region`, at most VELA_UPLOAD_MAX_RECTS of them.
-static int upload_rects(const pixman_region32_t *region, pixman_box32_t *out)
+static int upload_rects(const struct vela_region *region, struct vela_rect *out)
 {
     int count = 0;
-    const pixman_box32_t *rects = pixman_region32_rectangles((pixman_region32_t *)region, &count);
+    const struct vela_rect *rects = vela_region_rectangles(region, &count);
     // Too many little pieces: better a single copy of the rectangle
     // containing them.
     if (count > VELA_UPLOAD_MAX_RECTS) {
-        rects = pixman_region32_extents((pixman_region32_t *)region);
+        rects = vela_region_extents(region);
         count = 1;
     }
     int kept = 0;
@@ -432,8 +433,8 @@ static int upload_rects(const pixman_region32_t *region, pixman_box32_t *out)
 // of the queue. A pending upload it replaces had a buffer the client sent
 // before: that one is released unseen, and what it had left to copy is
 // copied from the new buffer instead.
-static bool defer_upload(struct vela_texture *texture, struct wlr_buffer *buffer, const pixman_box32_t *rects,
-    int count)
+static bool defer_upload(
+    struct vela_texture *texture, struct wlr_buffer *buffer, const struct vela_rect *rects, int count)
 {
     struct vela_renderer *renderer = texture->renderer;
     struct vela_upload *upload = &texture->upload;
@@ -442,19 +443,26 @@ static bool defer_upload(struct vela_texture *texture, struct wlr_buffer *buffer
     if (upload->source) {
         // What the shown image lacks: everything the replaced uploads
         // brought, and the new damage.
-        pixman_region32_t region;
-        pixman_region32_init_rects(&region, upload->rects, upload->rect_count);
-        for (int i = 0; i < count; ++i) {
-            vela_region_ok(pixman_region32_union_rect(&region, &region, rects[i].x1, rects[i].y1,
-                (unsigned)(rects[i].x2 - rects[i].x1), (unsigned)(rects[i].y2 - rects[i].y1)));
+        struct vela_region region;
+        vela_region_init(&region);
+        // upload_rects preserves band order or returns a single rectangle.
+        struct vela_rect *prior = vela_region_set_size(&region, upload->rect_count);
+        bool valid = prior != NULL;
+        if (valid) {
+            memcpy(prior, upload->rects, (size_t)upload->rect_count * sizeof(*prior));
+            vela_region_update_extents(&region);
         }
-        if (!pixman_region32_selfcheck(&region)) {
+        for (int i = 0; valid && i < count; ++i) {
+            valid = vela_region_union_rect(&region, &region, rects[i].x1, rects[i].y1,
+                (unsigned)(rects[i].x2 - rects[i].x1), (unsigned)(rects[i].y2 - rects[i].y1));
+        }
+        if (!vela_region_ok(valid)) {
             // No memory for the union: the whole buffer is what it lacks.
-            pixman_region32_fini(&region);
-            pixman_region32_init_rect(&region, 0, 0, (unsigned)width, (unsigned)height);
+            vela_region_fini(&region);
+            vela_region_init_rect(&region, 0, 0, (unsigned)width, (unsigned)height);
         }
         upload->rect_count = upload_rects(&region, upload->rects);
-        pixman_region32_fini(&region);
+        vela_region_fini(&region);
         struct wlr_buffer *replaced = upload->source;
         upload->source = wlr_buffer_lock(buffer);
         wl_list_remove(&upload->link);
@@ -555,8 +563,8 @@ struct vela_upload_progress vela_renderer_continue_uploads(struct vela_renderer 
         if (upload->rect < upload->rect_count) {
             // Not even its next row fits: the oldest waits, and the newer
             // ones wait behind it.
-            const pixman_box32_t *rect = &upload->rects[upload->rect];
-            const pixman_box32_t next = { rect->x1, upload->row, rect->x2, upload->row + 1 };
+            const struct vela_rect *rect = &upload->rects[upload->rect];
+            const struct vela_rect next = { rect->x1, upload->row, rect->x2, upload->row + 1 };
             if (!vela_renderer_reserve_upload(renderer, &next, 1, bpp)) break;
         }
         if (!cmd && !(cmd = vela_renderer_upload_commands(renderer))) break;
@@ -582,7 +590,7 @@ struct vela_upload_progress vela_renderer_continue_uploads(struct vela_renderer 
         start_pieces(texture, cmd);
         VkImage image = upload->image ? upload->image : texture->image;
         while (upload->rect < upload->rect_count) {
-            const pixman_box32_t *rect = &upload->rects[upload->rect];
+            const struct vela_rect *rect = &upload->rects[upload->rect];
             upload->row = copy_pieces(renderer, cmd, image, data, stride, bpp, rect, upload->row);
             if (upload->row < rect->y2) break; // the budget is used up
             if (++upload->rect < upload->rect_count) upload->row = upload->rects[upload->rect].y1;
@@ -648,7 +656,7 @@ static struct wlr_texture *upload_buffer(struct vela_renderer *renderer, struct 
     bool ok = create_image(renderer, format, (uint32_t)buffer->width, (uint32_t)buffer->height, &texture->image,
         &texture->memory, &texture->view);
     if (ok) {
-        const pixman_box32_t whole = { 0, 0, buffer->width, buffer->height };
+        const struct vela_rect whole = { 0, 0, buffer->width, buffer->height };
         if (wl_list_empty(&renderer->uploads)
             && vela_renderer_reserve_upload(renderer, &whole, 1, format->bytes_per_pixel)) {
             ok = upload(texture, data, stride, &whole, 1);
@@ -684,18 +692,19 @@ static bool update_from_buffer(struct wlr_texture *wlr, struct wlr_buffer *buffe
     bool ok = drm_format == texture->format->drm
         && vela_shm_layout_valid(buffer->width, buffer->height, stride, texture->format->bytes_per_pixel);
     if (ok) {
-        pixman_region32_t region;
-        pixman_region32_init(&region);
-        if (texture->uploaded || texture->upload.source) {
-            pixman_region32_intersect_rect(&region, damage, 0, 0, (unsigned)buffer->width,
-                (unsigned)buffer->height);
-        } else {
-            // Its first upload was abandoned: nothing of it is there yet.
-            pixman_region32_union_rect(&region, &region, 0, 0, (unsigned)buffer->width, (unsigned)buffer->height);
+        struct vela_region region;
+        vela_region_init(&region);
+        if ((!texture->uploaded && !texture->upload.source) || !damage
+            || !vela_region_ok(vela_region_from_wlr(&region, damage)
+                && vela_region_intersect_rect(
+                    &region, &region, 0, 0, (unsigned)buffer->width, (unsigned)buffer->height))) {
+            // First upload abandoned or damage unavailable: copy the whole buffer.
+            vela_region_fini(&region);
+            vela_region_init_rect(&region, 0, 0, (unsigned)buffer->width, (unsigned)buffer->height);
         }
-        pixman_box32_t rects[VELA_UPLOAD_MAX_RECTS];
+        struct vela_rect rects[VELA_UPLOAD_MAX_RECTS];
         int count = upload_rects(&region, rects);
-        pixman_region32_fini(&region);
+        vela_region_fini(&region);
         if (texture->upload.source) {
             ok = defer_upload(texture, buffer, rects, count); // replaces the pending one
         } else if (count > 0) {
