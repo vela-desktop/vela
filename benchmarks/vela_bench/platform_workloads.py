@@ -12,18 +12,19 @@ from pathlib import Path
 import re
 import select
 import subprocess
+from threading import Event
 import time
 
 from . import BenchError
 from .archive import atomic_json, decode_json, read_json
 from .calibration import Lines, stop_process
-from .conditions import compare_outputs, display_command, normalized_outputs
+from .conditions import compare_outputs, desired_profile, display_command, normalized_outputs, output_identities
 from .diagnostics import user_command, stop_instrument, parse_probe
-from .pixels import pattern_metrics, image_hash
+from .pixels import pattern_metrics, pattern_size, image_hash, save_capture
 from . import resources, interactions, corpus, energy
 from .input_isolation import PARK_COMMAND, POLICY as INPUT_POLICY
 
-VERSION = 'p4-pattern-resources-v9'
+VERSION = 'p4-pattern-resources-v10'
 PHASES = ('scaling','overhead')
 SCALES = (1.0,1.25,1.5,1.75,2.0)
 STATES = ('opened','snap-left','snap-right','maximized','restored')
@@ -51,9 +52,12 @@ SPEC_V7=dict(SPEC_V6, version='p4-pattern-resources-v7', resource_conditions=lis
           energy=energy.SPEC,
           scope='native-pattern-controlled-toolkit-corpus-and-session-resources')
 SPEC_V8=dict(SPEC_V7, version='p4-pattern-resources-v8', active_resource_sampling='fixed-period-until-completion-then-final-sample')
-SPEC=dict(SPEC_V8, version=VERSION, idle_resource_sampling='first-periodic-inventory-after-full-window')
-CORPUS_VERSIONS = tuple(spec['version'] for spec in (SPEC_V5, SPEC_V6, SPEC_V7, SPEC_V8, SPEC))
-SESSION_VERSIONS = tuple(spec['version'] for spec in (SPEC_V7, SPEC_V8, SPEC))
+SPEC_V9=dict(SPEC_V8, version='p4-pattern-resources-v9', idle_resource_sampling='first-periodic-inventory-after-full-window')
+SPEC=dict(SPEC_V9, version=VERSION, local_application_identity=['toolkit_version', 'font_sha256'],
+          active_process_required=True, powercap_wrap_interval='previous-read-start-to-current-read-end',
+          scaling_restore_requires_maximized_state=True, after_configure_ms=corpus.AFTER_CONFIGURE_MS)
+SESSION_VERSIONS = tuple(spec['version'] for spec in (SPEC_V7, SPEC_V8, SPEC_V9, SPEC))
+CORPUS_VERSIONS = (SPEC_V5['version'], SPEC_V6['version'], *SESSION_VERSIONS)
 
 
 def require_window_instruments(host, layout, phases):
@@ -64,7 +68,7 @@ def require_window_instruments(host, layout, phases):
         raise BenchError("Rebuild vela-pattern with P4 support and refresh setup before takeover")
     commands = {"maximize", "restore", "maximize-toggle"}
     if "scaling" in phases:
-        commands.update(("point", "snap-left", "snap-right"))
+        commands.update(("point", "repeatable-parking", "snap-left", "snap-right"))
     help_text = host.run([str(tools / "vela-bench-input"), "--help"], timeout=10).stdout
     if not commands.issubset(help_text.split()):
         raise BenchError("Rebuild vela-bench-input with P4 window commands and refresh setup before takeover")
@@ -79,7 +83,8 @@ def require_local_application(host, layout, setup):
     trusted(path)
     description = decode_json(host.run([str(path), '--describe'], timeout=15).stdout)
     if (not isinstance(description, dict) or description.get('local_workload') != resources.APPLICATION['method']
-            or description.get('toolkit') != 'Qt' or not description.get('toolkit_version')
+            or description.get('toolkit') != 'Qt' or not isinstance(description.get('toolkit_version'), str)
+            or not description['toolkit_version']
             or description.get('font_resolved') != resources.APPLICATION['font']
             or description.get('font_size_px') != resources.APPLICATION['font_size_px']
             or not re.fullmatch('[0-9a-f]{64}', str(description.get('font_sha256')))):
@@ -93,8 +98,27 @@ def query_outputs(host,record,layout,target):
 
 
 def apply_outputs(host,record,layout,target,outputs):
+    # Private compositor tests have virtual outputs and no physical VT.
+    # For a live session re-resolve the mode on the same monitors, including
+    # when restoring scale 1 after a failed capture.
+    physical = layout.root == Path('/')
+    if physical:
+        expected = record.get('output_identities')
+        actual = query_outputs(host,record,layout,target)
+        if not expected or output_identities(actual) != expected:
+            raise BenchError('Connected monitor identities changed before scaling')
+        primary, = (row for row in outputs if row['enabled'])
+        mode = next(m for m in primary['modes'] if m['id'] == primary['current_mode_id'])
+        fixed = {key: mode[key] for key in ('width', 'height', 'refresh_mhz')}
+        outputs = desired_profile(actual, primary['name'], fixed)['outputs']
+        for row in outputs:
+            if row['enabled']:
+                row['scale'] = primary['scale']
+        record['before_input']()
     host.run(user_command(record,layout,'display',display_command(layout,target,outputs)),timeout=30)
     observed=query_outputs(host,record,layout,target)
+    if physical and output_identities(observed) != expected:
+        raise BenchError('Connected monitor identities changed during scaling')
     compare_outputs(observed,outputs)
     return observed
 
@@ -107,7 +131,62 @@ def scaling_actions(target,state):
             'maximized':[maximize],'restored':[maximize,restore]}[state]
 
 
-def scaling_metrics(row,directory,profile,target):
+def scaling_transition(row, events, target, parking):
+    """Return the last client state before restore, if one was requested."""
+    injections = row.get('injections')
+    if (not isinstance(injections, list) or not all(isinstance(r, dict) for r in injections)
+            or [r.get('command') for r in injections] != scaling_actions(target, row['state'])):
+        raise BenchError('Scaling actions were not verified before the captured configure')
+    park = row.get('pointer_parking')
+    if not isinstance(park, dict) or park.get('command') != parking:
+        raise BenchError('Scaling pointer parking changed')
+    previous = 0
+    for receipt in [park, *injections]:
+        before, after = receipt.get('before_monotonic_ns'), receipt.get('after_monotonic_ns')
+        if (receipt.get('event') != 'injected' or type(before) is not int or type(after) is not int
+                or not previous <= before <= after <= row['capture']['begin_monotonic_ns']
+                or before > events[-1]['monotonic_ns']):
+            raise BenchError('Scaling action/source ordering changed')
+        previous = after
+    if park['after_monotonic_ns'] > events[0]['monotonic_ns'] or events[0]['maximized']:
+        raise BenchError('Scaling actions require a fresh, non-maximized client')
+    if not injections:
+        return None
+    first = injections[0]['before_monotonic_ns']
+    if events[0]['monotonic_ns'] >= first or any(e['maximized'] for e in events if e['monotonic_ns'] < first):
+        raise BenchError('Scaling action did not start from a normal window')
+    if row['state'] == 'restored':
+        # A configure may arrive before the injector finishes releasing keys.
+        # It must precede the *start* of the restore shortcut.
+        second = injections[1]['before_monotonic_ns']
+        prior = next(e for e in reversed(events) if e['monotonic_ns'] < second)
+        if prior['monotonic_ns'] < first or not prior['maximized']:
+            raise BenchError('Scaling restore lacks an intermediate maximized state')
+        return prior
+    return None
+
+
+def scaling_geometry(state, mode, scale, size, origin=None):
+    """Verify the physical work area in both client records and captures."""
+    if state not in ('maximized', 'snap-left', 'snap-right'):
+        return
+    width, height = mode['width'], mode['height']
+    left = width/2 if state == 'snap-right' else 0
+    right = width/2 if state == 'snap-left' else width
+    # Allow a side panel and frame, or a horizontal panel plus title bar.
+    # Bound these in logical pixels so larger modes don't admit short tiles.
+    dx = min(.1*width, 72*scale + 2)
+    dy = min(.4*height, 128*scale + 2)
+    w, h = size
+    if not right-left-dx <= w <= right-left+2 or not height-dy <= h <= height+2:
+        raise BenchError(f'Scaling {state} geometry incomplete')
+    if origin is not None:
+        x, y = origin
+        if (abs(x-left) > dx or abs(x+w-right) > dx or abs(y) > dy or abs(y+h-height) > dy):
+            raise BenchError(f'Scaling {state} is not aligned with the expected output edges')
+
+
+def scaling_metrics(row,directory,profile,target,*,parking=PARK_COMMAND):
     scale,state=row['scale'],row['state']
     if type(scale) is not float or scale not in SCALES or state not in STATES:
         raise BenchError('Unknown scaling condition')
@@ -128,34 +207,37 @@ def scaling_metrics(row,directory,profile,target):
         if output['enabled']:
             output['scale']=scale
     compare_outputs(outputs,wanted)
-    meta=row['pattern']
-    if type(meta.get('monotonic_ns')) is not int or not 0 <= meta['monotonic_ns'] <= capture['begin_monotonic_ns']:
-        raise BenchError('Pattern state was not established before capture')
+    events = row.get('pattern_events')
+    if not isinstance(events, list) or not 1 <= len(events) <= 128 or events[-1] != row.get('pattern'):
+        raise BenchError('Pattern summary differs from native configure evidence')
+    mode = profile['mode']
+    output_size = [mode['width'], mode['height']]
+    previous = 0
+    for index, event in enumerate(events, 1):
+        if (not isinstance(event, dict) or event.get('sequence') != index or type(event.get('monotonic_ns')) is not int
+                or not previous <= event['monotonic_ns'] <= capture['begin_monotonic_ns']
+                or type(event.get('maximized')) is not bool):
+            raise BenchError('Pattern configure stream identity or ordering changed')
+        # A fresh Wayland surface can draw at 1x before its preferred scale arrives.
+        pattern_size(event, output_size, 1. if event.get('scale120') == 120 else scale)
+        previous = event['monotonic_ns']
+    if [events[0].get('logical_width'), events[0].get('logical_height')] != SPEC['pattern_logical_size']:
+        raise BenchError('Scaling pattern did not start at its original logical size')
+    prior = scaling_transition(row, events, target, parking)
+    if prior is not None:
+        scaling_geometry('maximized', mode, scale, pattern_size(prior, output_size, scale))
+    meta = events[-1]
     logical=[meta.get('logical_width'),meta.get('logical_height')]
-    if state in ('opened','restored') and (logical != [401,301] or meta.get('maximized') is not False):
+    if state in ('opened','restored') and (logical != SPEC['pattern_logical_size'] or meta.get('maximized') is not False):
         raise BenchError('Normal/restored pattern did not retain its original logical size')
-    if state=='maximized' and (meta.get('maximized') is not True
-            or meta['buffer_width']<.9*profile['mode']['width'] or meta['buffer_height']<.6*profile['mode']['height']):
+    if state=='maximized' and meta.get('maximized') is not True:
         raise BenchError('Pattern did not acknowledge maximization')
-    if state.startswith('snap-') and (meta.get('maximized') is not False or
-            not .35 <= logical[0]*scale/profile['mode']['width'] <= .65):
+    if state.startswith('snap-') and meta.get('maximized') is not False:
         raise BenchError('Pattern did not establish half-output geometry')
-    injections=row['injections']
-    commands=scaling_actions(target,state)
-    if ([r.get('command') for r in injections]!=commands or any(r.get('event')!='injected'
-            or any(type(r.get(k)) is not int for k in ('before_monotonic_ns','after_monotonic_ns'))
-            or not 0 <= r['before_monotonic_ns'] <= r['after_monotonic_ns'] <= capture['begin_monotonic_ns']
-            or meta['monotonic_ns'] < r['before_monotonic_ns']
-            for r in injections)):
-        raise BenchError('Scaling actions were not verified before the captured configure')
-    result=pattern_metrics(path,meta,[profile['mode']['width'],profile['mode']['height']],scale)
+    result=pattern_metrics(path,meta,output_size,scale)
     # Pixel differences are the measured outcome, not an instrument failure.
     # Invalid identity/scale/capture/state still rejects the measurement.
-    if state.startswith('snap-'):
-        midpoint=result['origin'][0]+result['buffer_size'][0]/2
-        if (state=='snap-left' and midpoint >= profile['mode']['width']/2
-                or state=='snap-right' and midpoint <= profile['mode']['width']/2):
-            raise BenchError('Snapped pattern is on the wrong output side')
+    scaling_geometry(state, mode, scale, result['buffer_size'], result['origin'])
     return result
 
 
@@ -180,6 +262,7 @@ def run_scaling(host,record,directory,target,layout,profile,health,progress,resu
                         output['scale']=scale
                 health()
                 observed=apply_outputs(host,record,layout,target,wanted)
+                record.get('before_input', health)()
                 keyboard.stdin.write((PARK_COMMAND+'\n').encode())
                 keyboard.stdin.flush()
                 parked=lines.next(time.monotonic()+5)
@@ -198,6 +281,8 @@ def run_scaling(host,record,directory,target,layout,profile,health,progress,resu
                     actions=scaling_actions(target,state)
                     for action in actions:
                         health()
+                        if 'before_input' in record:
+                            record['before_input']()
                         keyboard.stdin.write((action+'\n').encode())
                         keyboard.stdin.flush()
                         injection=lines.next(time.monotonic()+5)
@@ -216,12 +301,10 @@ def run_scaling(host,record,directory,target,layout,profile,health,progress,resu
                     captured=host.run(command,timeout=30)
                     row=decode_json(captured.stdout)
                     png=base64.b64decode(row.pop('png_base64'),validate=True)
-                    if len(png)>12*1024*1024:
-                        raise BenchError('Scaling image exceeds evidence limit')
                     for k in ('begin_monotonic_ns','end_monotonic_ns'):
                         row[k]=int(row[k])
                     name=f'{target}-scale-{label}.png'
-                    (directory/name).write_bytes(png)
+                    save_capture(directory/name, png)
                     observation={'scale':scale,'state':state,'outputs':observed,'pattern':meta,
                         'pattern_events':scene_lines.records,'injections':injections,'pointer_parking':parked,'capture':row,
                         'image_file':name,'image_sha256':hashlib.sha256(png).hexdigest()}
@@ -319,6 +402,30 @@ def resource_condition(host,record,directory,target,layout,label,health,progress
     sysfs=None
     input_cleanup='not-started'
     completion = None
+    cancelled = Event()
+
+    def before_input():
+        if cancelled.is_set():
+            raise BenchError('Resource input cancelled')
+        check = record.get('before_input')
+        if check:
+            check()
+        if cancelled.is_set():
+            raise BenchError('Resource input cancelled')
+
+    def verify_removal():
+        nonlocal input_cleanup
+        if keyboard is None:
+            return
+        input_cleanup = 'unverified'
+        if sysfs:
+            deadline = time.monotonic() + 2
+            while Path(sysfs).exists() and time.monotonic() < deadline:
+                time.sleep(.05)
+            if Path(sysfs).exists():
+                input_cleanup = 'failed'
+                raise BenchError('Window interaction input device was not removed')
+            input_cleanup = 'passed'
 
     def inventory():
         rows.append(resources.snapshot(record['uid'], transport=transport, private_slice=private_slice))
@@ -335,7 +442,7 @@ def resource_condition(host,record,directory,target,layout,label,health,progress
             if label=='idle':
                 # Count from after the initial energy reading. If an inventory
                 # straddles the boundary, wait for the next regular sample.
-                start = time.monotonic_ns()
+                start = energy_samples[0]['end_monotonic_ns']
                 end = start + SPEC['resource_idle_seconds'] * 1_000_000_000
                 while rows[-1]['begin_monotonic_ns'] < end:
                     time.sleep(SPEC['resource_sample_interval_seconds'])
@@ -366,7 +473,7 @@ def resource_condition(host,record,directory,target,layout,label,health,progress
                 if private_slice is None:
                     transport=resources.transport_identity(process,request)
                 future=(pool.submit(timed_work,interactions.run,process,keyboard,target,profile,ready,key_lines,
-                                    directory/f'{target}-window-interaction-failure.json')
+                                    directory/f'{target}-window-interaction-failure.json',before_input)
                         if label=='window-interaction' else pool.submit(timed_work,process.communicate))
                 # Close CPU and energy accounting before serializing client output.
                 (output, _), completion = sample_active_work(future, health, inventory)
@@ -377,18 +484,15 @@ def resource_condition(host,record,directory,target,layout,label,health,progress
                     raise BenchError('Resource workload failed or output limit exceeded')
                 raw=output.decode()
         finally:
-            stop_process(keyboard)
-            if sysfs:
-                deadline=time.monotonic()+2
-                while Path(sysfs).exists() and time.monotonic()<deadline:
-                    time.sleep(.05)
-                input_cleanup='passed' if not Path(sysfs).exists() else 'failed'
-            elif keyboard is not None:
-                input_cleanup='unverified'
+            # Sampling can fail while the interaction worker is still running.
+            cancelled.set()
             cleanup_end = None
             try:
-                stop_process(process)
-                stop_instrument(host,record,layout,'measurement')
+                with ExitStack() as cleanup:
+                    cleanup.callback(stop_instrument, host, record, layout, 'measurement')
+                    cleanup.callback(stop_process, process)
+                    cleanup.callback(verify_removal)
+                    cleanup.callback(stop_process, keyboard)
                 cleanup_end = time.monotonic_ns()
             finally:
                 atomic_json(directory/f'{target}-resources-{label}.json',{'uid':record['uid'],'samples':rows,
@@ -396,8 +500,6 @@ def resource_condition(host,record,directory,target,layout,label,health,progress
                     'controller_cleanup_end_monotonic_ns':cleanup_end,
                     **({'worker_completion_monotonic_ns':completion} if label!='idle' else {}),
                     **({'interaction_input_cleanup':input_cleanup} if label=='window-interaction' else {})})
-            if label=='window-interaction' and sysfs and input_cleanup!='passed':
-                raise BenchError('Window interaction input device was not removed')
     return resource_metrics(rows,record['uid'],label,raw,transport,target=target,profile=profile,
                             private_slice=private_slice,energy_samples=energy_samples,completion=completion)
 
@@ -407,26 +509,28 @@ def resource_metrics(rows,uid,label,raw,transport=None,*,target=None,profile=Non
     metrics=resources.metrics(rows,uid,transport,private_slice=private_slice)
     if energy_samples is not None:
         metrics['energy'] = energy.metrics(energy_samples, rows)
-    if private_slice is not None and label != 'idle' and not any(
-            process['classification'] == 'benchmark-workload' for row in rows for process in row['processes']):
+    workloads = [{(p['pid'], p['start_ticks'], p['cgroup']) for p in row['processes']
+                  if p['classification'] == 'benchmark-workload'} for row in rows]
+    if method == VERSION and private_slice is None and any(
+            'vela-benchmark-measurement.service' not in group.split('/')
+            for identities in workloads for _, _, group in identities):
+        raise BenchError('Unexpected workload service during resource measurement')
+    if private_slice is not None and label != 'idle' and not any(workloads):
         raise BenchError('No measurement service observed in the private resource slice')
     if label=='idle':
         if raw or metrics['elapsed_seconds']<SPEC['resource_idle_seconds']:
             raise BenchError('Resource idle window incomplete')
-        if transport is not None or any(p['classification'] == 'benchmark-workload'
-                                        for row in rows for p in row['processes']):
+        if transport is not None or any(workloads):
             raise BenchError('Unexpected benchmark workload during idle sampling')
-        if method == VERSION and energy_samples is not None:
+        if method in (SPEC_V9['version'], VERSION) and energy_samples is not None:
             interval = SPEC['resource_sample_interval_seconds'] * 1_000_000_000
             if any(row['begin_monotonic_ns'] < previous['end_monotonic_ns'] + interval
                    for row, previous in zip(rows[1:], energy_samples)):
                 raise BenchError('Idle inventory taken before the sampling interval elapsed')
-            window = SPEC['resource_idle_seconds'] * 1_000_000_000
-            # Every sleep starts after the preceding sample. Slower collection
-            # can only reduce the number of ticks needed to cover the window.
-            if len(rows) > 1 + math.ceil(window / interval):
+            deadline = energy_samples[0]['end_monotonic_ns'] + SPEC['resource_idle_seconds'] * 1_000_000_000
+            if rows[-2]['begin_monotonic_ns'] >= deadline:
                 raise BenchError('Unexpected extra idle inventory after the full window')
-            if rows[-1]['begin_monotonic_ns'] < energy_samples[0]['end_monotonic_ns'] + window:
+            if rows[-1]['begin_monotonic_ns'] < deadline:
                 raise BenchError('Final idle inventory started before the end of the window')
     elif label=='active-animation':
         work=parse_probe(raw,frames=SPEC['active_animation_frames'],delay=0)
@@ -460,6 +564,15 @@ def resource_metrics(rows,uid,label,raw,transport=None,*,target=None,profile=Non
             end=times.get('end_monotonic_ns')
         if (type(begin) is not int or type(end) is not int or not rows[0]['cpu_end_monotonic_ns']<=begin<=end<=rows[-1]['cpu_begin_monotonic_ns']):
             raise BenchError('Resource samples do not cover the completed workload')
+        if method == VERSION:
+            # Ignore inventories straddling launch or exit. The interaction
+            # scene must also survive through the final CPU and PSS sample.
+            active = [ids for row, ids in zip(rows[1:-1], workloads[1:-1])
+                      if begin <= row['begin_monotonic_ns'] and row['end_monotonic_ns'] <= end]
+            if workloads[0] or not active or not (live := set.intersection(*active)):
+                raise BenchError('Missing or inconsistent workload process during the active interval')
+            if label == 'window-interaction' and live.isdisjoint(workloads[-1]):
+                raise BenchError('Window workload exited before the final resource sample')
         if completion is not None:
             if (type(completion) is not int or energy_samples is None or
                     not energy_samples[0]['end_monotonic_ns'] <= begin <= end <= completion or
@@ -468,9 +581,7 @@ def resource_metrics(rows,uid,label,raw,transport=None,*,target=None,profile=Non
             metrics.update(
                 work_end_to_cpu_sample_ms=(rows[-1]['cpu_end_monotonic_ns'] - end) / 1e6,
                 worker_end_to_inventory_ms=(rows[-1]['begin_monotonic_ns'] - completion) / 1e6,
-                workload_samples_during_run=sum(
-                    any(p['classification'] == 'benchmark-workload' for p in row['processes'])
-                    for row in rows[1:-1]))
+                workload_samples_during_run=sum(bool(ids) for ids in workloads[1:-1]))
     return metrics
 
 
@@ -538,7 +649,7 @@ def audit_measurements(directory,target,profile,phase,*,private_slice=None):
     directory=Path(directory)
     saved=read_json(directory/f'{target}-measurements.json')
     legacy=saved.get('method')==SPEC_V3['version']
-    specs={spec['version']:spec for spec in (SPEC_V3,SPEC_V4,SPEC_V5,SPEC_V6,SPEC_V7,SPEC_V8,SPEC)}
+    specs={spec['version']:spec for spec in (SPEC_V3,SPEC_V4,SPEC_V5,SPEC_V6,SPEC_V7,SPEC_V8,SPEC_V9,SPEC)}
     full_resources = saved.get('method') in SESSION_VERSIONS
     if (saved.get('private_slice') != private_slice or private_slice is not None and
             (phase != 'overhead' or not full_resources or saved.get('physical_acceptance') is not False)):
@@ -550,31 +661,20 @@ def audit_measurements(directory,target,profile,phase,*,private_slice=None):
     if phase=='scaling':
         expected=[f'{round(scale*100)}-{state}' for scale in SCALES for state in STATES]
         parking=PARK_COMMAND if full_resources or saved['method']==SPEC_V6['version'] else 'point 65535 65535'
-        corpus_cases=corpus.audit(saved,directory,profile,target,parking=parking,
-                                  settling=full_resources) if saved['method'] in CORPUS_VERSIONS else []
+        corpus_cases = []
+        if saved['method'] in CORPUS_VERSIONS:
+            corpus_cases = corpus.audit(saved, directory, profile, target, parking=parking, settling=full_resources,
+                after_configure_ms=saved['spec'].get('after_configure_ms', corpus.SETTLE_MS['quiet']))
         if sorted(saved['scenarios'])!=sorted(expected+corpus_cases) or saved.get('scale1_restored') is not True:
             raise BenchError('Incomplete scaling matrix or scale restoration')
         previous_end=-1
         for name in expected:
             row=saved['scenarios'][name]
-            if row['capture']['begin_monotonic_ns']<previous_end:
+            if name!=f"{round(row['scale']*100)}-{row['state']}" or row.get('metrics')!=scaling_metrics(row,directory,profile,target,parking=parking):
+                raise BenchError('Scaling summary differs from original pixels')
+            if row['pattern_events'][0]['monotonic_ns']<previous_end:
                 raise BenchError('Scaling evidence order changed')
             previous_end=row['capture']['end_monotonic_ns']
-            if name!=f"{round(row['scale']*100)}-{row['state']}" or row.get('metrics')!=scaling_metrics(row,directory,profile,target):
-                raise BenchError('Scaling summary differs from original pixels')
-            if not row.get('pattern_events') or row['pattern_events'][-1]!=row['pattern']:
-                raise BenchError('Pattern summary differs from native configure evidence')
-            parked=row.get('pointer_parking',{})
-            if (parked.get('event')!='injected' or parked.get('command')!=parking
-                    or any(type(parked.get(k)) is not int for k in ('before_monotonic_ns','after_monotonic_ns'))
-                    or not 0<=parked['before_monotonic_ns']<=parked['after_monotonic_ns']<=row['pattern']['monotonic_ns']):
-                raise BenchError('Pattern pointer parking was not verified before rendering')
-            last=-1
-            for index,event in enumerate(row['pattern_events'],1):
-                if (event.get('sequence')!=index or type(event.get('monotonic_ns')) is not int
-                        or event['monotonic_ns']<last or event.get('method')!='coordinate-pattern-v1'):
-                    raise BenchError('Pattern configure stream identity or ordering changed')
-                last=event['monotonic_ns']
         if corpus_cases and min(saved['scenarios'][name]['source_events'][0]['monotonic_ns'] for name in corpus_cases)<previous_end:
             raise BenchError('Corpus evidence precedes native pattern completion')
     elif phase=='overhead':
@@ -619,7 +719,7 @@ def audit_measurements(directory,target,profile,phase,*,private_slice=None):
                 if not isinstance(energy_samples, list):
                     raise BenchError('Missing energy samples for the resource condition')
             completion = source.get('worker_completion_monotonic_ns')
-            if saved['method'] in (SPEC_V8['version'], VERSION) and label != 'idle':
+            if saved['method'] in (SPEC_V8['version'], SPEC_V9['version'], VERSION) and label != 'idle':
                 if type(completion) is not int:
                     raise BenchError('Missing resource completion observation')
             elif 'worker_completion_monotonic_ns' in source:

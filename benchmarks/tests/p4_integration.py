@@ -22,6 +22,8 @@ from vela_bench.conditions import normalized_outputs,desired_profile
 from p4_fixture import run_fixture
 import private_renderer
 
+WLR_RANDR = os.environ.get('VELA_TEST_WLR_RANDR', 'wlr-randr')
+
 KEYBOARD='''import json,subprocess,sys,time
 device=subprocess.Popen([sys.argv[1],'-'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)
 print(json.dumps({'event':'uinput-ready','method':'linux-uinput-fixed-desktop-v1','clock':'CLOCK_MONOTONIC','sysfs':'/sys/devices/virtual/input/input999999999'}),flush=True)
@@ -65,7 +67,7 @@ def corpus_environment(session):
 
 
 def current_profile(env):
-    initial = normalized_outputs(subprocess.check_output(['wlr-randr', '--json'], env=env, text=True), 'vela')
+    initial = normalized_outputs(subprocess.check_output([WLR_RANDR, '--json'], env=env, text=True), 'vela')
     current = next(m for m in initial[0]['modes'] if m['id'] == initial[0]['current_mode_id'])
     return desired_profile(initial, initial[0]['name'], {k: current[k] for k in ('width', 'height', 'refresh_mhz')})
 
@@ -92,7 +94,7 @@ class ScalingController(unittest.TestCase):
                         return SimpleNamespace(stdout='inactive\n',returncode=0)
                     if 'wlr-randr' in command or '/usr/bin/wlr-randr' in command:
                         at=next(i for i,v in enumerate(command) if v.endswith('wlr-randr'))
-                        return subprocess.run(command[at:],env=env,capture_output=True,text=True,check=True,timeout=15)
+                        return subprocess.run([WLR_RANDR,*command[at+1:]],env=env,capture_output=True,text=True,check=True,timeout=15)
                     if '_capture' in command:
                         path=str(directory/'transient.png')
                         began=time.monotonic_ns()

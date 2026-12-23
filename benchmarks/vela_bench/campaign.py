@@ -26,7 +26,7 @@ from .calibration import require_uinput
 from .discovery import discover, file_hash
 from .host import Layout, campaign_lock, load_setup, qualification_lock, require_workers_stopped, trusted
 from .model import MEASUREMENTS, fingerprint, load_campaign, make_plan, vela_environment
-from .platform_workloads import CORPUS_VERSIONS, SESSION_VERSIONS
+from .platform_workloads import CORPUS_VERSIONS, SESSION_VERSIONS, VERSION as PLATFORM_VERSION
 from .qualification import P0_INSTRUMENTS, audit_pilot, evidence_name, qualification_summary
 
 
@@ -147,6 +147,22 @@ def planned_block_request(plan, block_id, target, *, verify_current=False):
                if measured and block.get("phase")=="scaling" and workload in CORPUS_VERSIONS else {})}
 
 
+def application_identity(description):
+    return {key: description[key] for key in ("toolkit_version", "font_sha256")}
+
+
+def verify_platform_identity(context, state, target, measurements):
+    pilot = state.get("plan", {})
+    if (not context.get("launcher_files") or state.get("launcher_files") != context["launcher_files"]
+            or pilot.get("targets") != {target: context["targets"][target]}
+            or not context.get("input_policy") or pilot.get("input_policy") != context["input_policy"]):
+        raise BenchError("Platform pilot differs from the planned tools, desktop or input policy")
+    if measurements["phase"] == "overhead":
+        workload = measurements["scenarios"]["local-application"]["resources"]["workload"]
+        if application_identity(workload) != context.get("local_application"):
+            raise BenchError("Qt version or font differs from the planned local application")
+
+
 def audit_block(source, block, plan, state, *, evidence_files=None):
     instruments = not (plan.get("case") == "measure" and block.get("phase") == "overhead")
     audit = dict(audit_pilot(source, block["target"], block["fault"], instruments=instruments, evidence_files=evidence_files))
@@ -180,14 +196,16 @@ def audit_block(source, block, plan, state, *, evidence_files=None):
             if "corpus_inventory" in expected:
                 checks['corpus_inventory_binding']=(audit['measurements'].get('corpus_inventory')==expected['corpus_inventory']
                     and audit['measurements'].get('corpus_uid')==plan['context']['uid'])
-            if block["phase"] == "overhead":
-                # The resource auditor binds each sample to this login. Also
-                # bind the login to the account frozen before session takeover.
+            if block["phase"] == "overhead" or expected["workload"] == PLATFORM_VERSION:
+                # Bind the actual login even when the scaling corpus has no
+                # supported clients from which to obtain a process UID.
                 session = read_json(source / evidence_name(f"{block['target']}-session.json", evidence_files))
                 if session["session"]["User"] != str(context["uid"]):
-                    raise BenchError("Resource session differs from the planned benchmark account")
+                    raise BenchError("Platform session differs from the planned benchmark account")
             checks['measurement_method_binding']=(audit['measurements'].get('method')==expected['workload']
                 and audit['measurements'].get('spec')==expected['block']['measurement_spec'])
+            if expected["workload"] == PLATFORM_VERSION and checks["measurement_method_binding"]:
+                verify_platform_identity(context, state, block["target"], audit["measurements"])
         if plan["case"] == "observe":
             from .desktop import audit_observation
             audit["desktop_observation"] = audit_observation(source, block["target"],
@@ -505,7 +523,7 @@ def require_selection_instruments(host, layout, setup, current, selection):
             if str(path) not in setup["files"]:
                 raise BenchError(f"Resource interactions require installed {name} before takeover")
             trusted(path)
-        require_local_application(host, layout, setup)
+        current["local_application"] = application_identity(require_local_application(host, layout, setup))
     if phases != ["overhead"]:
         for name in P0_INSTRUMENTS:
             path = layout.helper.parent / name
@@ -724,6 +742,10 @@ def execute(
                 if "corpus_inventory" in plan["context"]:
                     from .corpus import describe_inventory
                     refreshed["corpus_inventory"] = describe_inventory(host, layout, load_setup(host, layout))
+                if "local_application" in plan["context"]:
+                    from .platform_workloads import require_local_application
+                    description = require_local_application(host, layout, load_setup(host, layout))
+                    refreshed["local_application"] = application_identity(description)
                 if refreshed != plan["context"]:
                     raise BenchError("Installed versions or environment changed during campaign")
                 options = {"campaign_block_id": block["id"]} if exercise or measured or observed else {}

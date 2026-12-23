@@ -1,7 +1,7 @@
 # Session resource measurement (P4)
 
 The [`overhead` phase](README.md#measure-scaling-and-session-resources-p4)
-of `p4-pattern-resources-v9` records five separate conditions.
+of `p4-pattern-resources-v10` records five separate conditions.
 Every repetition starts a fresh session. The controller inventories shared
 services, then allows ten seconds for startup to settle. Screen capture and
 presentation calibration stay off throughout this phase. The regular and
@@ -26,7 +26,9 @@ controller and sample start. The pauses are outside the measurement windows.
 
 Build `vela-bench-corpus-qt` as part of the existing `vela-bench-corpus`
 target. The installed runner checks the Qt descriptor and fixed DejaVu Sans
-font before takeover. The same binary provides a dedicated
+font before takeover. The campaign freezes the Qt version and font file
+hash, rechecks them before every block and compares them with the client
+records during live and offline review. The same binary provides a dedicated
 `--local-workload` mode on native Wayland at scale 1. It uses no files from the
 operator's home and makes no network requests.
 
@@ -51,7 +53,9 @@ The installed runner samples the reserved UID's cgroup v2 `cpu.stat` and
 the live processes' `smaps_rollup` at roughly one-second intervals. It takes
 samples before and after each workload, verifies that their times cover the
 completed work, and rejects counter resets, sampling gaps over five seconds
-or unexplained UID process placement. CPU seconds include exited processes.
+between inventory starts or CPU readings, and unexplained UID process
+placement. A PID may appear only once in each inventory. Missing PSS
+requires evidence of process exit. CPU seconds include exited processes.
 CPU percentage is normalized to one logical CPU and can exceed 100%.
 PSS is in MiB and represents a non-atomic inventory of live processes. Every
 sample records the collection interval and processes lost during enumeration.
@@ -72,6 +76,12 @@ deadline or worker completion, whichever comes first. Deadlines are
 relative to the start of sampling after launch. Inventories do not shift the
 next deadline and the controller skips missed ticks. It never waits out a
 partial second after the worker finishes.
+
+At least one inventory must fall entirely within the active work interval.
+These inventories must share a process in the measurement service with
+the same PID and start time. The window interaction client must remain
+present through the final sample. Losing the active VT or input isolation
+cancels further actions.
 
 The worker timestamps the return of client communication or the last
 interaction. If that happens during an inventory, one further inventory
@@ -99,9 +109,11 @@ finish just before the workload and add another second of idle time to the
 denominator. Version 8 changes the active sampling method and preserves
 version 7's scaling procedure. Version 9 removes the extra idle inventory
 that used to follow the last periodic reading immediately. Active workloads
-and scaling retain their version 8 procedures. The offline reader checks
-older records against their original specifications. Start fresh campaigns
-when changing tools or versions.
+and scaling retain their version 8 procedures. Version 10 binds Qt and font
+identity to the plan and requires process evidence during active work.
+The reader checks older records against the saved specification and
+rejects evidence that fails current consistency or rollover checks.
+Start fresh campaigns when changing tools or versions.
 
 ### Process attribution
 

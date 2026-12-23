@@ -21,6 +21,7 @@ from . import BenchError
 from .archive import atomic_json, decode_json
 from .conditions import connector
 from .diagnostics import distribution, parse_probe, stop_instrument, user_command
+from .pixels import CAPTURE_LIMIT, require_capture_space, save_capture
 
 INPUTS = 20
 MEASUREMENT_INPUT_TIMEOUT = 40
@@ -149,6 +150,7 @@ def capture_worker(target, primary, layout, count=CAPTURES):
     path = layout.home / ".benchmark-capture.png"
     try:
         for index in range(count):
+            require_capture_space(layout.home)
             begin = time.monotonic_ns()
             env = {key: value for key, value in os.environ.items() if not key.startswith("VELA_SCREEN_DUMP_")}
             completed = subprocess.run([str(layout.helper.parent / "vela-screen-dump"), str(path)], env=env,
@@ -178,11 +180,11 @@ def _validate_capture_row(row, index, directory, target, profile, backend, previ
         png = base64.b64decode(row.pop("png_base64"), validate=True)
     except (ValueError, KeyError, TypeError) as exc:
         raise BenchError("Invalid capture PNG encoding") from exc
-    if (len(png) > 12 * 1024 * 1024 or len(png) < 24 or png[:8] != b"\x89PNG\r\n\x1a\n"
+    if (len(png) > CAPTURE_LIMIT or len(png) < 24 or png[:8] != b"\x89PNG\r\n\x1a\n"
             or png[8:16] != b"\x00\x00\x00\rIHDR" or struct.unpack("!II", png[16:24]) != (row["width"], row["height"])):
         raise BenchError("Capture PNG header/size does not match recorded geometry")
     image = directory / f"{target}-capture-{index:02d}.png"
-    image.write_bytes(png)
+    save_capture(image, png)
     row.update(image_file=image.name, image_sha256=hashlib.sha256(png).hexdigest())
     for key in ("begin_monotonic_ns", "end_monotonic_ns"):
         if not isinstance(row.get(key), str) or not row[key].isascii() or not row[key].isdigit():

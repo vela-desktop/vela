@@ -13,7 +13,8 @@ import zlib
 from vela_bench import BenchError
 from vela_bench.archive import atomic_json
 from vela_bench.campaign import execution_selection
-from vela_bench.pixels import png_rgb, pattern_metrics
+from vela_bench.input_isolation import PARK_COMMAND
+from vela_bench.pixels import png_bytes, png_rgb, pattern_metrics
 from vela_bench.platform_workloads import SPEC, VERSION, RESOURCE_CONDITIONS, scaling_metrics, audit_measurements
 from vela_bench.resources import metrics, snapshot, process_stat
 from vela_bench import resources, energy
@@ -52,6 +53,17 @@ def sample(stamp=1_000_000_000,cpu=100_000,pid=22,start=42):
 
 
 class Pixels(unittest.TestCase):
+    def test_larger_pattern_cannot_pass_as_a_smaller_buffer(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)/'image.png'
+            path.write_bytes(png_bytes(128, 96, pattern(128, 96)))
+            for width, height in ((64, 48), (64, 96), (127, 96), (128, 95)):
+                meta = {'event':'pattern', 'method':'coordinate-pattern-v1', 'protocol':'wayland',
+                        'viewport':True, 'logical_width':width, 'logical_height':height,
+                        'buffer_width':width, 'buffer_height':height, 'scale120':120, 'sequence':1}
+                with self.subTest(width=width, height=height), self.assertRaisesRegex(BenchError, 'beyond'):
+                    pattern_metrics(path, meta, [128, 96], 1.)
+
     def test_all_png_filters_and_rgba_decode_without_resampling(self):
         with tempfile.TemporaryDirectory() as tmp:
             path=Path(tmp)/'image.png'
@@ -89,35 +101,102 @@ class Pixels(unittest.TestCase):
 
 
 class ScalingState(unittest.TestCase):
+    profile = {'outputs':[], 'mode':{'width':640, 'height':480}}
+
+    def fixture(self, directory, state, *, size=None, origin=(8, 32)):
+        def event(sequence, stamp, width, height, maximized):
+            return {'event':'pattern', 'method':'coordinate-pattern-v1', 'protocol':'wayland',
+                    'viewport':True, 'scale120':120, 'sequence':sequence, 'monotonic_ns':stamp,
+                    'logical_width':width, 'logical_height':height, 'buffer_width':width,
+                    'buffer_height':height, 'maximized':maximized}
+
+        def receipt(command, stamp):
+            return {'event':'injected', 'command':command, 'before_monotonic_ns':stamp,
+                    'after_monotonic_ns':stamp+2}
+
+        events = [event(1, 5, 401, 301, False)]
+        if state.startswith('snap-'):
+            events.append(event(2, 11, *(size or (304, 420)), False))
+            actions = [receipt(state, 10)]
+        else:
+            events.append(event(2, 11, *(size or (624, 420)), True))
+            actions = [receipt('maximize-toggle', 10)]
+            if state == 'restored':
+                events.append(event(3, 21, 401, 301, False))
+                actions.append(receipt('maximize-toggle', 20))
+        w, h = events[-1]['buffer_width'], events[-1]['buffer_height']
+        x, y = origin
+        pixels = bytearray(640*480*3)
+        field = pattern(w, h)
+        for i in range(h):
+            start = ((y+i)*640+x)*3
+            pixels[start:start+w*3] = field[i*w*3:(i+1)*w*3]
+        data = png_bytes(640, 480, pixels)
+        name = f'plasma-scale-100-{state}.png'
+        (directory/name).write_bytes(data)
+        return {'scale':1., 'state':state, 'image_file':name, 'image_sha256':hashlib.sha256(data).hexdigest(),
+                'outputs':[], 'capture':{'event':'capture', 'index':0, 'backend':'kwin-screenshot2-v1',
+                    'width':640, 'height':480, 'begin_monotonic_ns':30, 'end_monotonic_ns':31},
+                'pattern':events[-1], 'pattern_events':events, 'injections':actions,
+                'pointer_parking':receipt(PARK_COMMAND, 1)}
+
     def test_plasma_toggle_receipts_cannot_accept_top_tiling_or_vela_shortcuts(self):
         with tempfile.TemporaryDirectory() as tmp:
-            directory=Path(tmp)
-            profile={'outputs':[],'mode':{'width':1920,'height':1080}}
-            def fixture(state,commands):
-                name=f'plasma-scale-100-{state}.png'
-                (directory/name).write_bytes(b'fixture')
-                return {'scale':1.,'state':state,'image_file':name,'image_sha256':hashlib.sha256(b'fixture').hexdigest(),
-                    'outputs':[],'capture':{'event':'capture','index':0,'backend':'kwin-screenshot2-v1',
-                        'width':1920,'height':1080,'begin_monotonic_ns':30,'end_monotonic_ns':31},
-                    'pattern':{'monotonic_ns':20,'logical_width':1920,'logical_height':1000,
-                        'buffer_width':1920,'buffer_height':1000,'maximized':True},
-                    'injections':[{'event':'injected','command':c,'before_monotonic_ns':10+i,
-                                   'after_monotonic_ns':11+i} for i,c in enumerate(commands)]}
-            with patch('vela_bench.platform_workloads.pattern_metrics',return_value={'fixture':True}):
-                row=fixture('maximized',['maximize-toggle'])
-                self.assertEqual(scaling_metrics(row,directory,profile,'plasma'),{'fixture':True})
-                row['pattern'].update(maximized=False,logical_height=517,buffer_height=517)
-                with self.assertRaisesRegex(BenchError,'acknowledge maximization'):
-                    scaling_metrics(row,directory,profile,'plasma')
-                row=fixture('maximized',['maximize'])
-                with self.assertRaisesRegex(BenchError,'actions were not verified'):
-                    scaling_metrics(row,directory,profile,'plasma')
-                row=fixture('restored',['maximize-toggle','maximize-toggle'])
-                row['pattern'].update(maximized=False,logical_width=401,logical_height=301,buffer_width=401,buffer_height=301)
-                self.assertEqual(scaling_metrics(row,directory,profile,'plasma'),{'fixture':True})
-                row['injections'][1]['command']='restore'
-                with self.assertRaisesRegex(BenchError,'actions were not verified'):
-                    scaling_metrics(row,directory,profile,'plasma')
+            directory = Path(tmp)
+            for state, command in (('maximized', 'maximize'), ('restored', 'restore')):
+                row = self.fixture(directory, state)
+                self.assertTrue(scaling_metrics(row, directory, self.profile, 'plasma')['pixel_equality'])
+                row['injections'][-1]['command'] = command
+                with self.assertRaisesRegex(BenchError, 'actions were not verified'):
+                    scaling_metrics(row, directory, self.profile, 'plasma')
+            row = self.fixture(directory, 'maximized', size=(624, 220))
+            row['pattern']['maximized'] = False
+            with self.assertRaisesRegex(BenchError, 'acknowledge maximization'):
+                scaling_metrics(row, directory, self.profile, 'plasma')
+
+    def test_snap_requires_both_edges_and_full_work_area_height(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            for state, x in (('snap-left', 8), ('snap-right', 328)):
+                row = self.fixture(directory, state, origin=(x, 32))
+                self.assertTrue(scaling_metrics(row, directory, self.profile, 'plasma')['pixel_equality'])
+                for size, offset in (((304, 220), x), ((304, 420), (x+160)//2)):
+                    row = self.fixture(directory, state, size=size, origin=(offset, 32))
+                    with self.subTest(state=state, size=size), self.assertRaises(BenchError):
+                        scaling_metrics(row, directory, self.profile, 'plasma')
+
+    def test_restore_needs_maximized_geometry_between_ordered_actions(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            original = self.fixture(directory, 'restored')
+            for change in ('missing', 'already-maximized', 'early', 'late', 'short', 'width', 'scale',
+                           'viewport', 'premature-restore', 'overlap'):
+                row = copy.deepcopy(original)
+                events = row['pattern_events']
+                if change == 'missing':
+                    events.pop(1)
+                    events[-1]['sequence'] = 2
+                elif change == 'already-maximized':
+                    events[0]['maximized'] = True
+                elif change == 'early':
+                    events[1]['monotonic_ns'] = 9
+                elif change == 'late':
+                    events[1]['monotonic_ns'] = 20
+                elif change == 'short':
+                    events[1].update(logical_height=220, buffer_height=220)
+                elif change == 'width':
+                    events[1].update(logical_width=320, buffer_width=320)
+                elif change == 'scale':
+                    events[1]['scale120'] = 150
+                elif change == 'viewport':
+                    events[0]['viewport'] = False
+                elif change == 'premature-restore':
+                    events.insert(2, dict(events[-1], monotonic_ns=18))
+                    events[-1]['sequence'] = 4
+                else:
+                    row['injections'][0]['after_monotonic_ns'] = 21
+                with self.subTest(change=change), self.assertRaises(BenchError):
+                    scaling_metrics(row, directory, self.profile, 'plasma')
 
 
 class ResourceAccounting(unittest.TestCase):
@@ -126,7 +205,7 @@ class ResourceAccounting(unittest.TestCase):
         from vela_bench.archive import read_json
         with tempfile.TemporaryDirectory() as tmp, patch.object(workloads, 'time') as clock, \
                 patch.object(workloads, 'stop_instrument') as stop, patch.object(resources, 'snapshot'), \
-                patch.object(energy, 'sample', return_value={}), patch.object(workloads, 'resource_metrics'):
+                patch.object(energy, 'sample', return_value={'end_monotonic_ns': 10}), patch.object(workloads, 'resource_metrics'):
             directory = Path(tmp)
             for failed in (False, True):
                 clock.monotonic_ns.return_value = 10
@@ -244,7 +323,7 @@ class PlatformControls(unittest.TestCase):
         from vela_bench.platform_workloads import require_window_instruments
         host, layout = Mock(), Layout(Path('/fixture'))
         pattern = Mock(returncode=0, stdout='coordinate-pattern-v1\n')
-        actions = Mock(stdout='maximize restore maximize-toggle')
+        actions = Mock(stdout='maximize restore maximize-toggle point snap-left snap-right')
         host.run.side_effect = [Mock(returncode=1), pattern, actions, pattern, actions]
         with self.assertRaisesRegex(BenchError, 'vela-pattern'):
             require_window_instruments(host, layout, ['overhead'])
@@ -336,6 +415,8 @@ class ResourceCampaign(unittest.TestCase):
         patch('vela_bench.platform_workloads.require_window_instruments').start()
         self.input_check=patch('vela_bench.campaign.require_uinput').start()
         self.qt_check=patch('vela_bench.platform_workloads.require_local_application').start()
+        self.qt_check.return_value = {'toolkit_version': '6.10', 'font_sha256': 'c' * 64}
+        self.context.update(launcher_files=self.setup['files'], input_policy='fixture')
         self.setup['files'][str(self.layout.probe)]='fixture-probe-hash'
         for name in ('vela-pattern','vela-bench-input'):
             self.setup['files'][str(self.layout.helper.parent/name)]='fixture-instrument-hash'
@@ -354,6 +435,7 @@ class ResourceCampaign(unittest.TestCase):
         request=block_request(self.layout,options['campaign_run_id'],options['campaign_block_id'],target)
         state=read_json(source/'state.json')
         state['campaign_block']=request
+        state.update(launcher_files=self.setup['files'], plan={'targets': {target: {}}, 'input_policy': 'fixture'})
         atomic_json(source/'state.json',state)
         services={'scope':resources.SERVICE_SCOPE,'attributed':False,'units':{'dbus.service':1},
                   'begin_monotonic_ns':0,'end_monotonic_ns':0}
@@ -387,9 +469,11 @@ class ResourceCampaign(unittest.TestCase):
                 from test_interactions import transcript
                 raw=json.dumps(transcript(target,state['conditions_snapshot']['profile'],12_000_000_000+offset))
             if label=='local-application':
-                from test_p4_resources import application,workload_sample
+                from test_p4_resources import application
                 raw=''.join(json.dumps(event)+'\n' for event in application(12_000_000_000+offset))
-                for row in rows[1:13]:
+            if raw:
+                from test_p4_resources import workload_sample
+                for row in rows[1:] if label == 'window-interaction' else rows[1:-1]:
                     workload_sample(row)
             energy_samples = []
             completion = offset + 43_500_000_000 if raw else None
@@ -429,11 +513,32 @@ class ResourceCampaign(unittest.TestCase):
         self.assertFalse(data['full_suite_complete'])
         self.assertIn('window-interaction',data['blocks'][0]['audit']['measurements']['scenarios'])
         self.assertIn('local-application',data['blocks'][0]['audit']['measurements']['scenarios'])
-        self.qt_check.assert_called_once()
+        self.assertEqual(self.qt_check.call_count, len(self.options) + 1)
+        self.assertEqual(data['plan']['context']['local_application'], self.qt_check.return_value)
         first=next(output.glob('overhead-*/vela-resources-idle.json'))
         first.write_text('{}')
         with self.assertRaises(BenchError):
             read_export(output)
+
+    def test_qt_drift_stops_the_next_block_before_takeover(self):
+        import test_measurements
+        from vela_bench.campaign import latest
+        original = self.qt_check.return_value
+        self.qt_check.side_effect = [original, original, dict(original, toolkit_version='6.11')]
+        self.assertEqual(test_measurements.MeasurementCampaign.run_campaign(self, phases=['overhead'], fast=False), 1)
+        self.assertEqual(len(self.options), 1)
+        blocks = latest(self.layout)['blocks']
+        self.assertEqual(blocks[0]['status'], 'complete')
+        self.assertIn('environment changed', blocks[1]['error'])
+
+    def test_consistent_work_with_a_different_font_fails_campaign_audit(self):
+        import test_measurements
+        from vela_bench.campaign import latest
+        self.qt_check.return_value['font_sha256'] = 'd' * 64
+        self.assertEqual(test_measurements.MeasurementCampaign.run_campaign(self, phases=['overhead']), 1)
+        result = latest(self.layout)
+        self.assertIn('planned local application', result['blocks'][0]['error'])
+        self.assertEqual(result['measurement_blocks_executed'], 0)
 
     def test_consistent_samples_from_a_different_login_cannot_pass(self):
         import test_measurements
@@ -518,7 +623,7 @@ class ResourceCampaign(unittest.TestCase):
         import test_measurements
         from vela_bench.archive import read_json
         from vela_bench.campaign import latest
-        from vela_bench.platform_workloads import SPEC_V3, SPEC_V4, SPEC_V5, SPEC_V6, SPEC_V7, SPEC_V8
+        from vela_bench.platform_workloads import SPEC_V3, SPEC_V4, SPEC_V5, SPEC_V6, SPEC_V7, SPEC_V8, SPEC_V9
         self.assertEqual(test_measurements.MeasurementCampaign.run_campaign(self,phases=['overhead']),0)
         block = latest(self.layout)['blocks'][0]
         source = self.layout.base / 'pilots' / block['pilot_run_id']
@@ -538,9 +643,10 @@ class ResourceCampaign(unittest.TestCase):
                 atomic_json(path, broken)
                 with self.subTest(case=case, label=label), self.assertRaisesRegex(BenchError, 'settling'):
                     audit_measurements(source, target, block['profile'], 'overhead')
-        archived = dict(original, method=SPEC_V8['version'], spec=SPEC_V8)
-        atomic_json(path, archived)
-        self.assertEqual(audit_measurements(source, target, block['profile'], 'overhead'), archived)
+        for spec in (SPEC_V9, SPEC_V8):
+            archived = dict(original, method=spec['version'], spec=spec)
+            atomic_json(path, archived)
+            self.assertEqual(audit_measurements(source, target, block['profile'], 'overhead'), archived)
         remove_worker_timing(source, target, original)
         archived = dict(original, method=SPEC_V7['version'], spec=SPEC_V7)
         atomic_json(path, archived)
@@ -584,7 +690,7 @@ class ResourceCampaign(unittest.TestCase):
             evidence=read_json(samples)
             for index,row in enumerate(evidence['samples']):
                 row['private_slice']=SLICE
-                workload=label!='idle' and 1<=index<13
+                workload=row['processes'][0]['classification']=='benchmark-workload'
                 row['processes'][0].update(cgroup=group+'/'+(UNIT if workload else 'controller.scope'),
                     classification='benchmark-workload' if workload else 'session')
                 row['processes'].extend(dict(identity, name=name[:15], executable=name, pss_kib=100,

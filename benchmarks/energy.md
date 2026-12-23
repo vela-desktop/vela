@@ -38,14 +38,16 @@ wrap only if *a* is in the top quarter and *b* in the bottom quarter.
 The step then contributes *R − a + b*. Larger steps than half the range,
 changing ranges, missing samples and stationary counters are unsupported.
 When `max_power_range_uw` is available, a step must also fit that bound,
-and the bound must exclude a full wrap between reads. Without this field
+and the bound must exclude a full wrap between reads. This check uses the
+longest possible interval, from the start of the earlier read to the end of
+the later one. Mean power still uses read midpoints. Without this field
 the calculation assumes at most one rollover per interval. Counter resets
 near the boundary and hidden full wraps can be indistinguishable from normal
 progress. The raw series and observed wrap counts remain available for review.
 
 ## Reopening one condition
 
-Each v9 `<target>-resources-<condition>.json` file holds `samples` and
+Each v10 `<target>-resources-<condition>.json` file holds `samples` and
 `energy_samples`. From the repository root, the following command checks
 their timing and recomputes both results using the file alone.
 

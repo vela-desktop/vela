@@ -730,6 +730,14 @@ def observe_session(host, record, state, layout, *, check=None):
         time.sleep(1)
 
 
+def check_input_target(input_guard, target_vt, layout):
+    # The interaction thread runs concurrently with UID accounting. Avoid
+    # launching session probes which would be charged to that inventory.
+    input_guard.check()
+    if layout.path('sys/class/tty/tty0/active').read_text().strip() != f'tty{target_vt}':
+        raise BenchError("Measurement lost the active benchmark VT")
+
+
 def worker(host, layout=Layout()):
     record = load_setup(host, layout)
     with control_lock(layout, wait=True):
@@ -755,6 +763,9 @@ def worker(host, layout=Layout()):
                         or not state["plan"].get("controlled_conditions") or state.get("fault")
                         or request != block_request(layout, state["campaign_run_id"], request["block"]["id"], targets[0])):
                     raise BenchError("Worker campaign request changed before takeover")
+                if request["measurement_executed"] and request["block"]["phase"] == "scaling":
+                    from .pixels import require_capture_space
+                    require_capture_space(directory)
             require_no_graphical_sessions(logind_sessions(host), after_authorization=True)
             if autostart_inventory(layout) != state['plan'].get('autostart_inventory', []):
                 raise BenchError('System autostart entries changed after authorization')
@@ -907,6 +918,10 @@ def worker(host, layout=Layout()):
                             run_workload = implementation(phase).run_workload
                             workload_record = (dict(record, corpus_inventory=request["corpus_inventory"])
                                                if "corpus_inventory" in request else record)
+                            if phase in ("scaling", "overhead"):
+                                workload_record = dict(workload_record,
+                                    before_input=lambda: check_input_target(input_guard, target_vt, layout),
+                                    output_identities=state["conditions_snapshot"]["output_identities"])
                             measured = run_workload(host, workload_record, directory, target, layout,
                                 state["conditions_snapshot"]["profile"], phase, health,
                                 progress=lambda label: update(directory, state, "measure", target=target, scenario=phase + '/' + label))

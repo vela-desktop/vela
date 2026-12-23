@@ -12,7 +12,7 @@ from . import BenchError
 from .archive import decode_json
 from .calibration import Lines, stop_process
 from .diagnostics import user_command, stop_instrument
-from .pixels import png_rgb, png_bytes, image_hash
+from .pixels import png_rgb, png_bytes, image_hash, save_capture
 from .input_isolation import PARK_COMMAND
 
 METHOD='toolkit-scaling-corpus-v1'
@@ -21,6 +21,7 @@ CONTENT_HASH=hashlib.sha256(CONTENT.encode()).hexdigest()
 CASES={'qt-wayland':'vela-bench-corpus-qt','gtk-wayland':'vela-bench-corpus-gtk',
        'browser-wayland':'vela-bench-corpus-web','qt-xwayland':'vela-bench-corpus-qt'}
 SETTLE_MS = {"opened": 600, "action": 700, "quiet": 200}
+AFTER_CONFIGURE_MS = 500
 REASONS=('fixed-font-unavailable','x11-display-unavailable','x11-display-unreachable',
          'browser-rendering-overrides','browser-sandbox-user-namespace-unavailable')
 SPEC={'method':METHOD,'cases':list(CASES),'content_sha256':CONTENT_HASH,'font':'DejaVu Sans',
@@ -138,12 +139,19 @@ def source_audit(events,case,item,uid):
                 or any(type(event.get(k)) is not int or not 32<event[k]<=8192 for k in ('canvas_width','canvas_height'))
                 or type(event.get('reported_scale')) not in (int,float) or not .5<=event['reported_scale']<=4):
             raise BenchError('Corpus source identity, backend, font or geometry changed')
-        if event.get('font_resolved')!='DejaVu Sans' or not re.fullmatch('[0-9a-f]{64}',event.get('font_sha256','')):
+        if (event.get('font_resolved') != SPEC['font'] or not re.fullmatch('[0-9a-f]{64}',event.get('font_sha256',''))
+                or case != 'gtk-wayland' and event.get('font_actual_family') != SPEC['font']):
             raise BenchError('Corpus fixed font unavailable')
-        if case=='browser-wayland' and (event.get('sandbox')!='enabled' or event.get('page_requests')!='inline-local-only'
-                or event.get('dom',{}).get('ready') is not True
-                or [event['dom'].get('width'),event['dom'].get('height')]!=[event['canvas_width'],event['canvas_height']]):
-            raise BenchError('Browser local page is not ready in its sandbox')
+        if case == 'browser-wayland':
+            dom = event.get('dom')
+            if (event.get('sandbox') != 'enabled' or event.get('page_requests') != 'inline-local-only'
+                    or not isinstance(dom, dict) or dom.get('ready') is not True
+                    or [dom.get('width'), dom.get('height')] != [event['canvas_width'], event['canvas_height']]):
+                raise BenchError('Browser local page is not ready in its sandbox')
+            # CSSOM can serialize a single family name with quotes.
+            font = SPEC['font']
+            if dom.get('font') not in (font, f'"{font}"', f"'{font}'"):
+                raise BenchError('Browser computed font differs from the fixed family')
         previous=event['monotonic_ns']
     return events[-1]
 
@@ -185,7 +193,7 @@ def image_metrics(path,meta,case,mode,scale):
 
 
 def row_metrics(row,directory,profile,target,item,uid,*,parking=PARK_COMMAND):
-    from .platform_workloads import SCALES,STATES,scaling_actions
+    from .platform_workloads import SCALES,STATES,scaling_geometry,scaling_transition
     from .conditions import compare_outputs
     case,scale,state=row['case'],row['scale'],row['state']
     if case not in CASES or type(scale) is not float or scale not in SCALES or state not in STATES:
@@ -213,22 +221,7 @@ def row_metrics(row,directory,profile,target,item,uid,*,parking=PARK_COMMAND):
         if output['enabled']:
             output['scale']=scale
     compare_outputs(row['outputs'],wanted)
-    injections=row['injections']
-    park=row['pointer_parking']
-    if [r.get('command') for r in injections]!=scaling_actions(target,state):
-        raise BenchError('Corpus actions changed')
-    previous=park.get('before_monotonic_ns',0)
-    for receipt in [park,*injections]:
-        if (receipt.get('event')!='injected' or any(type(receipt.get(k)) is not int for k in ('before_monotonic_ns','after_monotonic_ns'))
-                or not 0<=receipt['before_monotonic_ns']<=receipt['after_monotonic_ns']<=cap['begin_monotonic_ns']
-                or meta['monotonic_ns']<receipt['before_monotonic_ns']
-                or receipt['before_monotonic_ns']<previous):
-            raise BenchError('Corpus action/source ordering changed')
-        previous=receipt['after_monotonic_ns']
-    if injections and injections[0]['before_monotonic_ns']<row['source_events'][0]['monotonic_ns']:
-        raise BenchError('Corpus action precedes its fresh client')
-    if park.get('command')!=parking:
-        raise BenchError('Corpus pointer parking changed')
+    prior = scaling_transition(row, row['source_events'], target, parking)
     initial=row['initial_canvas']
     if initial!=[row['source_events'][0]['canvas_width'],row['source_events'][0]['canvas_height']]:
         raise BenchError('Corpus initial size differs from fresh client source')
@@ -236,32 +229,45 @@ def row_metrics(row,directory,profile,target,item,uid,*,parking=PARK_COMMAND):
             or state in ('opened','restored') and [meta['canvas_width'],meta['canvas_height']]!=initial
             or meta['maximized']!=(state=='maximized')):
         raise BenchError('Corpus window state not acknowledged')
-    sx,sy=physical_scale(meta,case,profile['mode'],scale)
-    if state=='maximized' and (meta['canvas_width']*sx<.9*profile['mode']['width'] or meta['canvas_height']*sy<.6*profile['mode']['height']):
-        raise BenchError('Corpus maximized geometry incomplete')
-    if state.startswith('snap-') and not .35<=meta['canvas_width']*sx/profile['mode']['width']<=.65:
-        raise BenchError('Corpus half-output geometry incomplete')
+    mode = profile['mode']
+    if prior is not None:
+        sx, sy = physical_scale(prior, case, mode, scale)
+        scaling_geometry('maximized', mode, scale, (prior['canvas_width']*sx, prior['canvas_height']*sy))
+    sx, sy = physical_scale(meta, case, mode, scale)
+    scaling_geometry(state, mode, scale, (meta['canvas_width']*sx, meta['canvas_height']*sy))
     metrics,crop=image_metrics(paths['image'],meta,case,profile['mode'],scale)
     if png_rgb(paths['crop'])!=(crop[0],crop[1],bytearray(crop[2])):
         raise BenchError('Corpus crop resampled or differs from original pixels')
-    if state.startswith('snap-'):
-        center=(metrics['canvas_bounds'][0]+metrics['canvas_bounds'][2])/2
-        if (state=='snap-left' and center>=profile['mode']['width']/2 or state=='snap-right' and center<=profile['mode']['width']/2):
-            raise BenchError('Corpus snap is on the wrong output side')
+    left, top, right, bottom = metrics['canvas_bounds']
+    scaling_geometry(state, mode, scale, (right-left, bottom-top), (left, top))
     return metrics
 
 
-def settle(process, source, step):
+def settle(process, source, step, *, receipt=None, maximized=None, restored_size=None):
     """Keep opening and window-management effects apart on both compositors."""
     time.sleep(SETTLE_MS[step] / 1000)
     deadline = time.monotonic() + 3
-    while source.pending or select.select([process.stdout], [], [], SETTLE_MS["quiet"] / 1000)[0]:
+    while True:
+        # A quiet pipe can still contain only the state *before* the shortcut.
+        # XWayland may also repeat the maximized configure while restoring.
+        last = source.records[-1]
+        acknowledged = receipt is None or (
+            int(last['monotonic_ns']) >= receipt['before_monotonic_ns']
+            and last['maximized'] is maximized
+            and (restored_size is None or [last['canvas_width'], last['canvas_height']] == restored_size))
+        if acknowledged and not source.pending:
+            # A late resize can start a fresh compositor animation. Keep the
+            # normal cadence when the client responded during the fixed wait.
+            age = max(0, time.monotonic_ns() - int(last['monotonic_ns'])) / 1e6
+            quiet = max(SETTLE_MS["quiet"], AFTER_CONFIGURE_MS - age)
+            if not select.select([process.stdout], [], [], quiet / 1000)[0]:
+                return
         if time.monotonic() > deadline or len(source.records) >= 128:
             raise BenchError("Corpus configure stream did not settle")
         source.next(deadline)
 
 
-def audit_settling(row):
+def audit_settling(row, *, after_configure_ms=AFTER_CONFIGURE_MS):
     """A configure response can precede the end of the opening transition."""
     events = row["source_events"]
     previous = events[0]["monotonic_ns"]
@@ -271,7 +277,7 @@ def audit_settling(row):
                 else next_step["before_monotonic_ns"])
         if when - previous < (SETTLE_MS[phase] + SETTLE_MS["quiet"]) * 1_000_000:
             raise BenchError("Corpus window transitions overlap the fixed settling interval")
-        if any(0 <= when - event["monotonic_ns"] < SETTLE_MS["quiet"] * 1_000_000 for event in events):
+        if any(0 <= when - event["monotonic_ns"] < after_configure_ms * 1_000_000 for event in events):
             raise BenchError("Corpus configure stream changed within the quiet interval")
         if next_step is not None:
             previous = next_step["after_monotonic_ns"]
@@ -299,6 +305,7 @@ def run(host,record,directory,target,layout,profile,health,progress,result,keybo
                     output['scale']=scale
             health()
             outputs=apply_outputs(host,record,layout,target,wanted)
+            record.get('before_input', health)()
             keyboard.stdin.write((PARK_COMMAND+'\n').encode())
             keyboard.stdin.flush()
             parked=keys.next(time.monotonic()+5)
@@ -323,13 +330,18 @@ def run(host,record,directory,target,layout,profile,health,progress,result,keybo
                     initial=[meta.get('canvas_width'),meta.get('canvas_height')]
                     injections=[]
                     settle(process, source, "opened")
-                    for action in scaling_actions(target,state):
+                    actions = scaling_actions(target,state)
+                    for action in actions:
+                        record.get('before_input', health)()
                         keyboard.stdin.write((action+'\n').encode())
                         keyboard.stdin.flush()
                         receipt=keys.next(time.monotonic()+5)
                         receipt['command']=action
                         injections.append(receipt)
-                        settle(process, source, "action")
+                        expected = state if len(injections) == len(actions) else 'maximized'
+                        settle(process, source, "action", receipt=receipt,
+                               maximized=expected == 'maximized',
+                               restored_size=initial if expected == 'restored' else None)
                     meta = source.records[-1]
                     for event in source.records:
                         event['monotonic_ns']=int(event['monotonic_ns'])
@@ -337,14 +349,12 @@ def run(host,record,directory,target,layout,profile,health,progress,result,keybo
                     cap=decode_json(host.run(user_command(record,layout,'capture',['/usr/bin/python3','-I',str(layout.helper),
                         '_capture',target,profile['primary'],'--one'],runtime_seconds=25),timeout=30).stdout)
                     png=base64.b64decode(cap.pop('png_base64'),validate=True)
-                    if len(png)>12*1024*1024:
-                        raise BenchError('Corpus capture exceeds evidence limit')
                     for key in ('begin_monotonic_ns','end_monotonic_ns'):
                         cap[key]=int(cap[key])
                     stem=f'{target}-{label}'
                     image=stem+'.png'
                     cropname=stem+'-crop.png'
-                    (directory/image).write_bytes(png)
+                    save_capture(directory/image, png)
                     row={'case':case,'scale':scale,'state':state,'initial_canvas':initial,'outputs':outputs,
                          'source':meta,'source_events':source.records,'injections':injections,'pointer_parking':parked,'capture':cap,
                          'image_file':image,'image_sha256':hashlib.sha256(png).hexdigest(),'crop_file':cropname}
@@ -352,7 +362,7 @@ def run(host,record,directory,target,layout,profile,health,progress,result,keybo
                     audit_settling(row)
                     metrics,crop=image_metrics(directory/image,meta,case,profile['mode'],scale)
                     encoded=png_bytes(*crop)
-                    (directory/cropname).write_bytes(encoded)
+                    save_capture(directory/cropname, encoded, crop=True)
                     row['crop_sha256']=hashlib.sha256(encoded).hexdigest()
                     row['metrics']=row_metrics(row,directory,profile,target,item,record['uid'])
                     if row['metrics']!=metrics:
@@ -370,7 +380,7 @@ def run(host,record,directory,target,layout,profile,health,progress,result,keybo
             availability[case]={'status':'supported','cases':len(SCALES)*len(STATES)}
 
 
-def audit(saved,directory,profile,target,*,parking=PARK_COMMAND,settling=False):
+def audit(saved,directory,profile,target,*,parking=PARK_COMMAND,settling=False,after_configure_ms=AFTER_CONFIGURE_MS):
     from .platform_workloads import SCALES,STATES
     inventory=validate_inventory(saved.get('corpus_inventory'))
     availability=saved.get('corpus_availability',{})
@@ -399,7 +409,7 @@ def audit(saved,directory,profile,target,*,parking=PARK_COMMAND,settling=False):
                 expected.append(name)
                 row=saved['scenarios'][name]
                 if settling:
-                    audit_settling(row)
+                    audit_settling(row, after_configure_ms=after_configure_ms)
                 if [row.get('case'),row.get('scale'),row.get('state')]!=[case,scale,state] or row.get('metrics')!=row_metrics(row,directory,profile,target,item,uid,parking=parking):
                     raise BenchError('Corpus metrics differ from original evidence')
                 if row['source_events'][0]['monotonic_ns']<previous:

@@ -3,11 +3,12 @@
 
 import copy
 import json
+import os
 from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from vela_bench import BenchError, interactions
 
@@ -46,6 +47,48 @@ class WindowInteractions(unittest.TestCase):
             self.assertFalse(result['capture_enabled'])
             self.assertFalse(result['latency_measurement'])
 
+    def test_later_configure_cannot_contradict_verified_restore(self):
+        row = transcript()
+        events = row['pattern_events']
+        for event in events[2:]:
+            event['sequence'] += 1
+        events.insert(2, dict(events[0], sequence=3, monotonic_ns=row['actions'][0]['verified_monotonic_ns']-1))
+        with self.assertRaisesRegex(BenchError, 'native state'):
+            interactions.audit(json.dumps(row), 'vela', self.profile)
+        for offset in (-1, 1):
+            row = transcript()
+            events = row['pattern_events']
+            verified = row['actions'][-1]['verified_monotonic_ns']
+            events.append(dict(events[-2], sequence=len(events)+1, monotonic_ns=verified+offset))
+            with self.subTest(offset=offset), self.assertRaises(BenchError):
+                interactions.audit(json.dumps(row), 'vela', self.profile)
+
+    def test_configure_during_final_wait_prevents_completion(self):
+        source = transcript()
+        reader, writer = os.pipe()
+        self.addCleanup(os.close, writer)
+        scene = SimpleNamespace(stdout=self.enterContext(os.fdopen(reader, 'rb')))
+        keys = Mock()
+        keys.next.side_effect = [a['injection'] for a in source['actions']]
+        times = [stamp for a in source['actions'] for stamp in
+                 (a['injection']['before_monotonic_ns'], a['verified_monotonic_ns'], a['verified_monotonic_ns'])]
+        times.append(source['end_monotonic_ns'])
+        events = source['pattern_events']
+
+        def settled(lines, *args):
+            event = events[len(lines.records)]
+            lines.records.append(event)
+            return event
+
+        def wait(_):
+            if keys.next.call_count == len(source['actions']):
+                late = dict(events[-2], sequence=26, monotonic_ns=source['end_monotonic_ns']-1)
+                os.write(writer, (json.dumps(late)+'\n').encode())
+
+        with patch.object(interactions, 'settled', settled), patch('time.sleep', wait), \
+                patch('time.monotonic_ns', side_effect=times), self.assertRaisesRegex(BenchError, 'final restore'):
+            interactions.run(scene, Mock(), 'vela', self.profile, source['keyboard_ready'], keys)
+
     def test_incomplete_wrong_backend_scale_state_receipt_or_cadence_is_rejected(self):
         for case in ('count','order','backend','scale','state','receipt','source','cadence','clock','input','geometry',
                      'shape','device','start'):
@@ -83,13 +126,19 @@ class WindowInteractions(unittest.TestCase):
                 interactions.audit(json.dumps(row),'plasma',self.profile)
 
     def test_resource_window_must_cover_the_entire_interaction_transcript(self):
+        from test_p4_resources import workload_sample
         from test_platform_workloads import sample
         from vela_bench.platform_workloads import resource_metrics
         # Intermediate samples maintain the fixed inventory gap bound.
         rows=[sample(i*1_000_000_000,100000+i) for i in range(11,39)]
+        for inventory in rows[1:]:
+            workload_sample(inventory)
         raw=json.dumps(transcript())
         result=resource_metrics(rows,1001,'window-interaction',raw,target='vela',profile=self.profile)
         self.assertEqual(result['workload']['cycles'],12)
+        for final in (sample(38_000_000_000, 100038), workload_sample(sample(38_000_000_000, 100038, start=43))):
+            with self.subTest(final=final), self.assertRaisesRegex(BenchError, 'workload'):
+                resource_metrics([*rows[:-1], final],1001,'window-interaction',raw,target='vela',profile=self.profile)
         row=transcript()
         row['end_monotonic_ns']=39_000_000_000
         with self.assertRaisesRegex(BenchError,'cover the completed workload'):
@@ -112,7 +161,6 @@ class WindowInteractions(unittest.TestCase):
             self.assertEqual(saved['pattern_events'],[])
 
     def test_failed_input_start_keeps_the_original_error_and_unverified_cleanup(self):
-        from unittest.mock import Mock
         from vela_bench.archive import read_json
         from vela_bench.host import Layout
         from vela_bench.platform_workloads import resource_condition

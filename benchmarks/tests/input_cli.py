@@ -102,6 +102,11 @@ def desktop_commands(binary):
     result, events, _, rows = run(binary, 'point 100 65535\npoint 7\t0\nquit\n')
     assert result.returncode == 0, result.stderr
     assert events[:6] == [(3, 0, 100), (3, 1, 65535), (0, 0, 0), (3, 0, 7), (3, 1, 0), (0, 0, 0)], events
+    assert 'repeatable-parking' in words
+    result, events, _, rows = run(binary, 'point 0 32768\npoint 0 32768\nquit\n')
+    assert result.returncode == 0 and len(rows) == 3, (result, rows)
+    parking = [(3, 0, 0), (3, 1, 32767), (0, 0, 0), (3, 0, 0), (3, 1, 32768), (0, 0, 0)]
+    assert events[:12] == parking * 2, events
     for command in ('point 1', 'point', 'point 1  ', 'point 1x 2', 'point 1 2x', 'pointer 1 2'):
         result, events, _, rows = run(binary, command + '\n')
         assert result.returncode != 0 and not any(event[0] == 3 for event in events), (command, events)

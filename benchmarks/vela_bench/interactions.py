@@ -59,7 +59,7 @@ def settled(lines,operation,profile,after):
         matched=row if matches(row,operation,profile) and row['monotonic_ns']>=after else None
 
 
-def run(scene,keyboard,target,profile,ready,keyboard_lines,failure_path=None):
+def run(scene,keyboard,target,profile,ready,keyboard_lines,failure_path=None,before_input=None):
     lines=Lines(scene)
     actions=[]
     try:
@@ -68,6 +68,8 @@ def run(scene,keyboard,target,profile,ready,keyboard_lines,failure_path=None):
             for operation in SPEC['actions_per_cycle']:
                 began=time.monotonic_ns()
                 key=command(target,operation)
+                if before_input:
+                    before_input()
                 keyboard.stdin.write((key+'\n').encode())
                 keyboard.stdin.flush()
                 injection=keyboard_lines.next(time.monotonic()+5)
@@ -81,8 +83,13 @@ def run(scene,keyboard,target,profile,ready,keyboard_lines,failure_path=None):
                 remaining=(injection['before_monotonic_ns']+SPEC['minimum_command_interval_ns']-time.monotonic_ns())/1e9
                 if remaining>0:
                     time.sleep(remaining)
+        end = time.monotonic_ns()
+        # The last cadence wait has no next action to consume a late configure.
+        if lines.pending or select.select([scene.stdout], [], [], 0)[0]:
+            lines.next(time.monotonic()+1)
+            raise BenchError('Unverified window state after the final restore')
         row={'event':'window-interaction-complete','method':METHOD,'target':target,'spec':SPEC,
-             'begin_monotonic_ns':lines.records[0]['monotonic_ns'],'end_monotonic_ns':time.monotonic_ns(),
+             'begin_monotonic_ns':lines.records[0]['monotonic_ns'],'end_monotonic_ns':end,
              'keyboard_ready':ready,'initial':initial,'pattern_events':lines.records,'actions':actions}
         audit(json.dumps(row),target,profile)
         return (json.dumps(row)+'\n').encode(),None
@@ -144,11 +151,14 @@ def audit(raw,target,profile):
                 or (last_before is not None and before-last_before<SPEC['minimum_command_interval_ns'])
                 or type(pattern.get('sequence')) is not int or pattern['sequence']<=last_sequence
                 or by_sequence.get(pattern['sequence'])!=pattern
+                or (pattern['sequence'] < len(events) and events[pattern['sequence']]['monotonic_ns'] <= verified)
                 or not before<=pattern['monotonic_ns']<=verified or not matches(pattern,operation,profile)):
             raise BenchError('Window interaction action, receipt or native state was not verified')
         last_sequence=pattern['sequence']
         last_before=before
         last_verified=verified
+    if last_sequence != events[-1]['sequence']:
+        raise BenchError('Unverified window state after the final restore')
     return {'method':METHOD,'cycles':SPEC['cycles'],'verified_actions':len(actions),
             'state_evidence':SPEC['state_evidence'],'capture_enabled':False,'latency_measurement':False,
             'minimum_command_interval_ns':SPEC['minimum_command_interval_ns'],

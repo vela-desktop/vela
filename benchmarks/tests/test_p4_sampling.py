@@ -5,11 +5,14 @@
 from concurrent.futures import Future
 from pathlib import Path
 import tempfile
+from threading import Event
 from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, call, patch
 
 from vela_bench import BenchError, platform_workloads as work
+from vela_bench.archive import read_json
+from vela_bench.host import Layout
 
 
 class IdleTests(unittest.TestCase):
@@ -33,13 +36,14 @@ class IdleTests(unittest.TestCase):
 
         def energy(*args, **kwargs):
             readings.append(now)
-            return {}
+            return {'end_monotonic_ns': now}
 
         with tempfile.TemporaryDirectory() as tmp, patch.object(work, 'time') as clock, \
                 patch.object(work, 'stop_instrument'), patch.object(work, 'resource_metrics'), \
                 patch.object(work.resources, 'snapshot', side_effect=inventory), \
                 patch.object(work.energy, 'sample', side_effect=energy):
-            clock.monotonic_ns.side_effect = lambda: now
+            # The next clock read is already later than the recorded energy endpoint.
+            clock.monotonic_ns.side_effect = lambda: now + 1
             clock.sleep.side_effect = wait
             work.resource_condition(None, {'uid': 1001}, Path(tmp), 'vela', None, 'idle', lambda: None, None)
         self.assertEqual(readings, [t + cost for t in snapshots])
@@ -81,10 +85,87 @@ class IdleTests(unittest.TestCase):
             replay(duplicate)
         with self.assertRaisesRegex(BenchError, 'extra idle'):
             replay([*regular, regular[-1] + 1_000_000_100])
+        slow = regular[::2]
+        self.assertEqual(replay(slow)['samples'], 16)
+        with self.assertRaisesRegex(BenchError, 'extra idle'):
+            replay([*slow, slow[-1] + 2_000_000_200])
         with self.assertRaisesRegex(BenchError, 'workload'):
             replay(regular, with_workload=True)
         for spec in (work.SPEC_V7, work.SPEC_V8):
             self.assertEqual(replay(duplicate, spec)['samples'], 32)
+
+
+class CleanupTests(unittest.TestCase):
+    def setUp(self):
+        from test_interactions import transcript
+        from test_platform_workloads import sample
+
+        self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.host = Mock()
+        self.keyboard, self.scene = Mock(), Mock(returncode=None)
+        self.scene.poll.return_value = None
+        self.record = {'uid': 1001, 'gid': 1001, 'before_input': Mock()}
+        self.enterContext(patch.object(work, 'Lines')).return_value.next.return_value = transcript()['keyboard_ready']
+        self.enterContext(patch.object(work, 'Path')).return_value.exists.return_value = False
+        self.enterContext(patch.object(work.time, 'sleep'))
+        self.enterContext(patch.object(work.resources, 'snapshot', return_value=sample()))
+        self.enterContext(patch.object(work.resources, 'transport_identity', return_value=None))
+        self.enterContext(patch.object(work.energy, 'sample', return_value={}))
+        self.run_actions = self.enterContext(patch.object(work.interactions, 'run', return_value=(b'{}', None)))
+        self.stop = self.enterContext(patch.object(work, 'stop_process'))
+        self.unit = self.enterContext(patch.object(work, 'stop_instrument'))
+
+    def measure(self):
+        self.host.spawn.side_effect = [self.keyboard, self.scene]
+        work.resource_condition(self.host, self.record, self.root, 'vela', Layout(self.root),
+                                'window-interaction', lambda: None, None)
+
+    def check_cleanup(self):
+        self.assertEqual(self.stop.call_args_list, [call(self.keyboard), call(self.scene)])
+        self.unit.assert_called_once_with(self.host, self.record, Layout(self.root), 'measurement')
+        return read_json(self.root / 'vela-resources-window-interaction.json')
+
+    def test_failed_process_stop_preserves_evidence_and_still_stops_the_unit(self):
+        for index in (0, 1):
+            with self.subTest(stop=index):
+                self.stop.reset_mock()
+                self.unit.reset_mock()
+                outcomes = [None, None]
+                outcomes[index] = BenchError('stop failed')
+                self.stop.side_effect = outcomes
+                with self.assertRaisesRegex(BenchError, 'stop failed'):
+                    self.measure()
+                source = self.check_cleanup()
+                self.assertIsNone(source['controller_cleanup_end_monotonic_ns'])
+                self.assertEqual(len(source['samples']), 2)
+                self.assertEqual(len(source['energy_samples']), 2)
+
+    def test_inventory_failure_cancels_worker_input_before_cleanup(self):
+        started, stopping, cancelled = Event(), Event(), Event()
+
+        def actions(*args):
+            before_input = args[-1]
+            before_input()
+            started.set()
+            self.assertTrue(stopping.wait(2))
+            try:
+                before_input()
+            except BenchError:
+                cancelled.set()
+                raise
+
+        def fail_inventory(*args):
+            self.assertTrue(started.wait(2))
+            raise BenchError('inventory failed')
+
+        self.run_actions.side_effect = actions
+        self.stop.side_effect = lambda _: stopping.set()
+        with patch.object(work, 'sample_active_work', side_effect=fail_inventory), \
+                self.assertRaisesRegex(BenchError, 'inventory failed'):
+            self.measure()
+        self.check_cleanup()
+        self.assertTrue(cancelled.is_set())
+        self.record['before_input'].assert_called_once_with()
 
 
 class CompletionTests(unittest.TestCase):

@@ -262,24 +262,41 @@ run the same selection.
 sudo scripts/vela-bench run --phase scaling --phase overhead --target vela --target plasma --fast
 ```
 
-This schedules four independent blocks with `p4-pattern-resources-v9`.
+This schedules four independent blocks with `p4-pattern-resources-v10`.
 Omit `--fast` for twelve blocks with the same work per block. Select a
 single phase by dropping the other `--phase` argument, or add P2 phases to
 the same campaign. Changing tools or the workload version requires a fresh
 campaign. Use `--resume RUN_ID` with the original selection to resume.
+The reader still recognizes v3 through v9 archives. It rechecks the original
+evidence and rejects summaries that rely on ambiguous energy readings,
+incomplete window transitions or inconsistent process records. Run a fresh
+campaign for the v10 checks that require new evidence, including the planned
+Qt version and font hash.
 
 ### Scaling
 
 The `scaling` phase captures a Wayland coordinate pattern at 100%, 125%,
 150%, 175% and 200%. Each scale has five window states (opened, snapped
 left, snapped right, maximized and restored), for 25 captures per block.
-The controller reads back each scale, parks the pointer halfway down the
-left edge and checks input, window state, buffer and viewport records.
-It restores scale 1 before teardown.
+The controller checks monitor identities and mode availability before each
+display change, including the return to scale 1. It checks the active VT
+and input isolation before every shortcut and pointer movement. The pointer
+parks halfway down the left edge even after repeated scale changes.
+
+A restored window must first acknowledge maximization between the two
+shortcuts. For toolkit clients the runner waits for the requested state
+and at least 500 ms after the last configuration before capturing the frame
+or sending another shortcut. A snapped window must span the work area on
+the requested side.
+The geometry check allows up to 72 logical pixels horizontally and 128
+vertically for panels and decorations, plus two physical pixels for rounding.
+The allowances never exceed 10% of output width or 40% of output height.
 
 The offline audit checks pixels across the expected client buffer, excluding
 rounded corners with a recorded allowance for the pixel grid. It counts
 offscreen pixels separately, allowing up to two pixels of edge overhang.
+It rejects a larger pattern continuing beyond the expected buffer, which
+can indicate a capture from a previous window state.
 Pixel differences are measured outcomes. Missing evidence, an unexpected
 scale or capture backend, or failed restoration invalidates the block.
 
@@ -300,6 +317,11 @@ checks marker geometry and regenerates each crop from the original output
 PNG. The HTML report links the captures and unscaled crops for visual
 inspection. It assigns no text quality score.
 
+Allow space for 12 calibration PNGs, up to 125 scaling PNGs and 100 crops per block. Each
+original has a 12 MiB limit. The runner checks for 24 MiB free before
+takeover and checks the actual image size before each write, leaving
+12 MiB for logs and recovery. Other processes can still consume that space.
+
 ### Session resources
 
 The `overhead` phase requires the Qt Widgets client and DejaVu Sans even
@@ -317,7 +339,10 @@ After an interrupted or failed restoration, run
 pilot. Recovery verifies configuration and monitor identities, including when
 the greeter already has its original settings. An eligible native KScreen
 rejection can trigger one recorded greeter restart. Recovery preserves
-evidence of any unsuccessful attempt.
+evidence of any unsuccessful attempt. If the evidence filesystem fills up,
+the runner still attempts independent restoration steps and reports
+incomplete recovery. Free space without removing the pilot directory and
+retry `recover` before starting another run.
 
 ```sh
 sudo scripts/vela-bench uninstall

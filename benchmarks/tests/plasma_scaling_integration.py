@@ -186,7 +186,7 @@ def main(adapter, mode='pattern'):
             process = subprocess.Popen(command, env=env, start_new_session=True, stdout=log, stderr=subprocess.STDOUT)
         passed = False
         try:
-            status = process.wait(timeout={'full': 550, 'corpus': 500}.get(mode, 160))
+            status = process.wait(timeout={'full': 550, 'corpus': 500, 'interactions': 65}.get(mode, 160))
             if status:
                 raise RuntimeError(f'Private KWin exited with {status} during {mode}')
             log = log_path.read_text(errors='replace')

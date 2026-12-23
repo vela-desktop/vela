@@ -21,6 +21,7 @@ def run_condition(env,target,profile,directory,pattern,keyboard):
     from vela_bench.host import Layout
     from vela_bench.platform_workloads import resource_condition,resource_metrics
     from vela_bench.archive import read_json
+    from test_p4_resources import workload_sample
     from test_platform_workloads import sample
     processes=[]
     counter=0
@@ -43,7 +44,10 @@ def run_condition(env,target,profile,directory,pattern,keyboard):
         nonlocal counter
         assert uid==1001
         counter+=1
-        return sample(time.monotonic_ns(),100000+counter*1000)
+        row=sample(time.monotonic_ns(),100000+counter*1000)
+        if len(processes)==2 and processes[-1].poll() is None:
+            workload_sample(row)
+        return row
     energy_sample = energy.sample
     with patch('vela_bench.resources.snapshot',side_effect=snapshot), \
             patch('vela_bench.resources.transport_identity',return_value=None), \
@@ -66,10 +70,10 @@ def run_condition(env,target,profile,directory,pattern,keyboard):
 
 def main():
     from harness import tool
-    from p4_integration import KEYBOARD, private_session
+    from p4_integration import KEYBOARD, WLR_RANDR, private_session
     from vela_bench.conditions import normalized_outputs,desired_profile
     with private_session() as session, tempfile.TemporaryDirectory(prefix='vela-interaction-') as temporary:
-        initial=normalized_outputs(subprocess.check_output(['wlr-randr','--json'],env=session.client_env,text=True),'vela')
+        initial=normalized_outputs(subprocess.check_output([WLR_RANDR,'--json'],env=session.client_env,text=True),'vela')
         mode=initial[0]['modes'][0]
         profile=desired_profile(initial,initial[0]['name'],{k:mode[k] for k in ('width','height','refresh_mhz')})
         result=run_condition(session.client_env,'vela',profile,Path(temporary),tool('vela-pattern'),
