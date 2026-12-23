@@ -10,7 +10,7 @@ The privileged launcher accepts only fixed operations, never shell commands.
 
 import argparse
 import array
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 import fcntl
 import hashlib
 import json
@@ -366,6 +366,7 @@ def begin(host, targets=None, seconds=30, assume_yes=False, layout=Layout(), pre
     if cancel_requested and cancel_requested():
         return 130
     start_requested = False
+    cancellation_errors = []
     try:
         with control_lock(layout, wait=campaign_run_id is not None):
             active = layout.base / "active.json"
@@ -409,8 +410,12 @@ def begin(host, targets=None, seconds=30, assume_yes=False, layout=Layout(), pre
                 # The worker cannot yet have acquired this lock. Revoke the
                 # queued request before releasing it. Once start was attempted,
                 # keep the run nonterminal until PID 1 has stopped the unit.
-                update(directory, state, "restoring" if start_requested else "cancelled",
-                       result="failed", operator_cancelled=True, error="Pilot interrupted during launch")
+                # Preserve the interrupt even if the revocation cannot be
+                # written. The outer handler must still stop the owned unit.
+                with _recovery_evidence(state, "launch cancellation"):
+                    update(directory, state, "restoring" if start_requested else "cancelled",
+                           result="failed", operator_cancelled=True, error="Pilot interrupted during launch")
+                cancellation_errors = state["cleanup_errors"]
                 raise
             except BenchError as exc:
                 update(directory, state, "failed", result="failed", error=str(exc))
@@ -456,13 +461,16 @@ def begin(host, targets=None, seconds=30, assume_yes=False, layout=Layout(), pre
             try:
                 current = read_json(directory / "state.json")
             except (BenchError, OSError):
-                return 130
+                current = {}
             if (current.get("stage") in ("queued", "restoring")
                     and current.get("restore_required") is False):
                 require_workers_stopped(host)
                 recover(host, layout, expected_run_id=run_id)
                 current = read_json(directory / "state.json")
-            for error in current.get("cleanup_errors", []):
+            cancellation_errors.extend(current.get("cleanup_errors", []))
+        # stderr can be redirected to the same full disk.
+        with suppress(OSError, ValueError):
+            for error in cancellation_errors:
                 print(error, file=sys.stderr)
         return 130
 

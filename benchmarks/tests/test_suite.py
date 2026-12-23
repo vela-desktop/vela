@@ -4,6 +4,7 @@
 
 import contextlib
 import copy
+import errno
 import io
 import json
 import signal
@@ -644,6 +645,27 @@ class SuiteCampaign(unittest.TestCase):
         self.fail_plasma = False
         self.assertEqual(self.run_suite(phases=["motion"], resume=data["run_id"]), 0)
         self.assertEqual(self.calls, ["vela", "vela", "plasma", "plasma", "plasma"])
+        self.assertTrue(campaign.read_export(self.export())["selection_complete"])
+
+    def test_partial_block_start_does_not_corrupt_the_failure_record_or_resume(self):
+        append = campaign.append_event
+
+        def partial(path, event, **options):
+            if event["event"] == "block-start":
+                with path.open("ab") as stream:
+                    stream.write(b'{"event":"block-st')
+                raise OSError(errno.ENOSPC, "disk full")
+            return append(path, event, **options)
+
+        with patch.object(campaign, "append_event", side_effect=partial), self.assertRaisesRegex(OSError, "disk full"):
+            self.run_suite(phases=["overhead"])
+        self.begin.assert_not_called()
+        run = read_json(self.layout.base / "campaign-active.json")["run_id"]
+        root = self.layout.base / "campaigns" / run
+        self.assertEqual(campaign.read_events(root / "events.jsonl")[-1]["event"], "campaign-failed")
+        fragment, = root.glob("events-interrupted-*.txt")
+        self.assertEqual(bytes.fromhex(fragment.read_text()), b'{"event":"block-st')
+        self.assertEqual(self.run_suite(phases=["overhead"], resume=run), 0)
         self.assertTrue(campaign.read_export(self.export())["selection_complete"])
 
     def test_cancel_during_final_audit_keeps_checkpoint_and_resume_only_finalizes(self):

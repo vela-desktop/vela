@@ -2,7 +2,8 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Interrupt the controller at each boundary of a simulated PID 1 handoff."""
 
-from contextlib import ExitStack, redirect_stdout
+from contextlib import ExitStack, redirect_stderr, redirect_stdout
+import errno
 import io
 from pathlib import Path
 import tempfile
@@ -120,6 +121,40 @@ class PilotHandoff(unittest.TestCase):
         self.assertEqual(self.commands, ['show', 'reset-failed', 'start', 'stop'])
         self.assertEqual(self.state()['stage'], 'failed')
         self.recover.assert_not_called()
+
+    def interrupt_with_full_disk(self, operation, *, stderr_full=False):
+        self.interrupt = 'start'
+        original = getattr(pilot, operation)
+
+        def write(path, data):
+            if data.get('stage', data.get('event')) == 'restoring':
+                # The worker may still see a queued state if the atomic
+                # replacement failed. Stopping it must not depend on that write.
+                self.interrupt = None
+                raise OSError(errno.ENOSPC, 'disk full')
+            original(path, data)
+
+        errors = io.StringIO()
+        if stderr_full:
+            errors = Mock()
+            errors.write.side_effect = OSError(errno.ENOSPC, 'disk full')
+        with patch.object(pilot, operation, side_effect=write), redirect_stderr(errors):
+            self.cancel()
+        if not stderr_full:
+            self.assertIn('disk full', errors.getvalue())
+        self.assertEqual(self.commands, ['show', 'reset-failed', 'start', 'stop'])
+        self.assertEqual(self.state()['stage'], 'failed')
+
+    def test_ctrl_c_during_start_stops_even_when_state_write_fails(self):
+        self.interrupt_with_full_disk('atomic_json')
+
+    def test_ctrl_c_during_start_stops_even_when_journal_write_fails(self):
+        self.interrupt_with_full_disk('append_event')
+
+    def test_ctrl_c_recovers_without_stop_post_even_when_stderr_is_full(self):
+        self.stop_stage = None
+        self.interrupt_with_full_disk('atomic_json', stderr_full=True)
+        self.recover.assert_called_once_with(self.host, self.layout, expected_run_id=self.run_id)
 
     def test_cancelled_start_job_without_stop_post_recovers_only_the_owned_run(self):
         self.interrupt = 'start'

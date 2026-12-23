@@ -736,13 +736,16 @@ def _checkpoint_abort(directory, run_id, execution_id):
             manifest = read_json(path)
             if manifest["stage"] == "running" and manifest.get("execution_id") == execution_id:
                 manifest.pop("progress", None)
+                journal = directory / "events.jsonl"
                 if isinstance(exc, KeyboardInterrupt):
-                    resume_journal(directory / "events.jsonl")
+                    resume_journal(journal)
                     publish_cancellation(directory, manifest, run_id, interrupted=True)
                 else:
                     manifest.update(stage="interrupted", error=str(exc))
                     atomic_json(path, manifest)
-                    append_event(directory / "events.jsonl", {"event": "campaign-failed", "error": str(exc)},
+                    # The error may have interrupted a write to this journal.
+                    resume_journal(journal)
+                    append_event(journal, {"event": "campaign-failed", "error": str(exc)},
                                  campaign=True)
         raise
 
