@@ -151,7 +151,7 @@ def make_plan(campaign, discovery, *, phases=None, targets=None, fast=False, exe
             "includes": (["fresh profile", "session launch", "calibration", "measurement", "cleanup", "report"]
                          if blocks else ["host discovery", "plan validation", "report"]),
             "retries": 0}, "environment_fingerprint": fingerprint(discovery["environment"])}
-    from .measurements import PHASES as AVAILABLE, SPEC, VERSION
+    from .workloads import PHASES as AVAILABLE, implementation
     if exercise:
         plan["execution_mode"] = "exercise"
         plan["estimate"]["basis"] = "provisional instrument-control allowances; uncalibrated"
@@ -161,12 +161,17 @@ def make_plan(campaign, discovery, *, phases=None, targets=None, fast=False, exe
         plan["scenario_revision"] = "fixed-measurement-phases-v1"
         plan["measurement_scope"] = "fixed-native-workloads; family coverage remains partial"
         for block in blocks:
-            requirements = ["input", "presentation", "instrument-calibration"]
+            module = implementation(block["phase"])
+            requirements = block["requirements"]
+            if block["phase"] not in ("scaling", "overhead"):
+                requirements = ["input", "presentation", "instrument-calibration"]
             if block["phase"] == "slow-apps":
                 requirements += ["delayed-gpu-producer-explicit-and-implicit",
                                  "pinned-cpu-contention", "graphics-compute-contention"]
-            block.update(workload=VERSION, measurement_executed=True, measurement_spec=SPEC,
+            block.update(workload=module.VERSION, measurement_executed=True, measurement_spec=module.SPEC,
                          requirements=requirements, deadline_seconds=900)
+        if selected == ["overhead"]:
+            plan["estimate"]["includes"].remove("calibration")
         plan["estimate"]["maximum_seconds"] = 10 + sum(x["deadline_seconds"] for x in blocks)
     if runtime:
         plan.update(vela_sync_test=True, vela_runtime_environment=runtime)
