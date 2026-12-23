@@ -2,14 +2,19 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Compositor renderer receipts, with no display, session bus or graphics driver."""
 import json
+import os
 from pathlib import Path
 import subprocess
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
 
+import desktop_integration
+import p4_fixture
 import private_renderer as renderer
-from vela_bench import BenchError
+import private_resources
+import session_integration
+from vela_bench import BenchError, resources
 from vela_bench.archive import atomic_json
 
 VELA = ('[INFO] Vela renderer: Virtio-GPU Venus (RADV Example) (/dev/dri/renderD129)\n'
@@ -24,7 +29,7 @@ class Renderer(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
         self.runtime = self.root / 'runtime'
-        self.env = {'WAYLAND_DISPLAY': 'wayland-vela-scaling-check', 'XDG_RUNTIME_DIR': str(self.runtime),
+        self.env = {'WAYLAND_DISPLAY': 'wayland-session-selftest', 'XDG_RUNTIME_DIR': str(self.runtime),
                     'DBUS_SESSION_BUS_ADDRESS': 'unix:path=/tmp/dbus-X12345,guid=' + '1' * 32,
                     'UNRELATED': 'private'}
         self.session = Mock()
@@ -71,7 +76,7 @@ class Renderer(unittest.TestCase):
         self.assertEqual(renderer.vela(self.session)['reason'], 'session-log-unavailable')
 
     def test_kwin_queries_only_the_running_compositor_and_keeps_only_gl_fields(self):
-        for socket in (*renderer.KWIN_SOCKETS, str(self.runtime / 'wayland-vela-scaling-check')):
+        for socket in (*renderer.KWIN_SOCKETS, str(self.runtime / 'wayland-private-p3')):
             data = self.reopen('plasma', renderer.kwin(dict(self.env, WAYLAND_DISPLAY=socket), self.runtime))
             self.assertEqual(data, {'schema': 1, 'source': 'org.kde.KWin.supportInformation', 'target': 'plasma',
                 'status': 'observed', 'renderer': 'virgl (Example)', 'gl_vendor': 'Mesa',
@@ -88,7 +93,7 @@ class Renderer(unittest.TestCase):
         for changed in ({'DBUS_SESSION_BUS_ADDRESS': ''}, {'DBUS_SESSION_BUS_ADDRESS': 'unix:path=/run/user/1000/bus'},
                         {'DBUS_SESSION_BUS_ADDRESS': 'unix:path=/tmp/dbus-fake;autolaunch:'},
                         {'DBUS_SESSION_BUS_ADDRESS': 'tcp:host=remote'}, {'WAYLAND_DISPLAY': 'wayland-0'},
-                        {'WAYLAND_DISPLAY': '/other/wayland-vela-scaling-check'},
+                        {'WAYLAND_DISPLAY': '/other/wayland-private-p3'},
                         {'WAYLAND_SOCKET': '4'}, {'XDG_RUNTIME_DIR': '/run/user/1000'}):
             with self.subTest(changed=changed):
                 result = renderer.kwin(dict(self.env, **changed), self.runtime)
@@ -128,3 +133,46 @@ class Renderer(unittest.TestCase):
         (self.root / 'renderer.json').symlink_to('copy')
         with self.assertRaises(BenchError):
             renderer.audit(self.root, 'vela')
+
+    def test_optional_private_controllers_record_before_the_workload_only_with_evidence(self):
+        # Stop at the next setup step to exercise the real controller wiring.
+        with (patch.object(session_integration, 'private_socket'), patch.object(desktop_integration, 'private_socket'),
+              patch.object(session_integration, 'Layout', side_effect=RuntimeError('stop')),
+              patch.object(desktop_integration, 'private_scope', side_effect=RuntimeError('stop')),
+              patch.object(subprocess, 'check_output', return_value='[]')):
+            for enabled in (False, True):
+                for target in ('vela', 'plasma'):
+                    env = dict(self.env, VELA_RECORD_RENDERER='1' if enabled else '0')
+                    destination = 'requested' if enabled else ''
+                    with patch.dict(os.environ, VELA_SELFTEST_EVIDENCE=destination, VELA_P3_EVIDENCE=destination):
+                        for label in ('session', 'desktop'):
+                            folder = self.root / f'{label}-{target}-{enabled}'
+                            folder.mkdir()
+                            with self.assertRaisesRegex(RuntimeError, 'stop'):
+                                if label == 'session':
+                                    session_integration.check(target, folder, env, session=self.session)
+                                else:
+                                    desktop_integration.check(env, target, folder, 'motion', session=self.session)
+                            self.assertEqual((folder / 'renderer.json').exists(), enabled)
+                            if enabled:
+                                self.assertEqual(renderer.audit(folder, target)['status'], 'observed')
+                if not enabled:
+                    self.run.assert_not_called()
+
+    def test_p4_both_controllers_keep_renderer_even_after_an_instrument_failure(self):
+        owned = 'vela_selftest_' + '1' * 32 + '.slice'
+        group = resources.accounting_cgroup(1001, owned)
+        receipt = renderer.vela(self.session)
+        with (patch.object(p4_fixture, 'inventory', side_effect=RuntimeError('stop')),
+              patch('private_manager.prepare_tools', side_effect=RuntimeError('stop')),
+              patch.object(os, 'getuid', return_value=1001), patch.object(os, 'geteuid', return_value=1001)):
+            for phase in ('scaling', 'resources'):
+                folder = self.root / phase
+                with patch.dict(os.environ, VELA_P4_EVIDENCE=str(folder), VELA_SELFTEST_SLICE=owned):
+                    with self.assertRaisesRegex(RuntimeError, 'stop'):
+                        if phase == 'scaling':
+                            p4_fixture.run_fixture(Mock(), 'vela', {}, 'full', self.root, {}, self.root, renderer=receipt)
+                        else:
+                            with patch.object(Path, 'read_text', return_value=group + '/controller.scope'):
+                                private_resources.run_resources('vela', {}, {}, self.root, self.root, [], renderer=receipt)
+                self.assertEqual(renderer.audit(folder, 'vela')['render_node'], '/dev/dri/renderD129')

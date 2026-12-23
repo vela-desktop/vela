@@ -10,7 +10,7 @@ The privileged launcher accepts only fixed operations, never shell commands.
 
 import argparse
 import array
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 import fcntl
 import hashlib
 import json
@@ -27,9 +27,9 @@ import time
 import uuid
 
 from . import BenchError
-from .desktop import VERSION as DESKTOP_VERSION
+from .desktop import EXTENDED_VERSIONS
 from .archive import append_event, atomic_json, durable_mkdir, read_json, resume_journal
-from .discovery import sessions, file_hash
+from .discovery import COMPONENTS, sessions, file_hash
 from .host import HostOperationError, require_current_home_isolation
 from .diagnostics import SCENARIOS, pilot_results, run_probe
 from .conditions import apply_conditions, restore_conditions, restore_non_output_conditions, snapshot_conditions, verify_conditions
@@ -272,7 +272,7 @@ def _print_terminal_status(directory, current, presentation_probe):
 
 def begin(host, targets=None, seconds=30, assume_yes=False, layout=Layout(), presentation_probe=False, controlled=False,
           calibrate=False, countdown=True, run_id=None, fault=None, campaign_run_id=None, campaign_block_id=None,
-          vela_sync_test=False, expected_conditions=None):
+          vela_sync_test=False, expected_conditions=None, cancel_requested=None):
     if campaign_run_id is not None and not re.fullmatch(r"[0-9a-f]{32}", campaign_run_id):
         raise BenchError("Invalid campaign identity for controlled pilot")
     record = load_setup(host, layout)
@@ -301,7 +301,7 @@ def begin(host, targets=None, seconds=30, assume_yes=False, layout=Layout(), pre
                 if str(tool_path) not in record["files"]:
                     raise BenchError(f"Install {name} first: setup --tools-dir BUILD/tools")
                 trusted(tool_path)
-        if request["workload"] == DESKTOP_VERSION:
+        if request["workload"] in EXTENDED_VERSIONS:
             scene_tool = layout.helper.parent / "vela-bench-scene"
             if str(scene_tool) not in record["files"]:
                 raise BenchError("Install vela-bench-scene first: setup --tools-dir BUILD/tools")
@@ -363,52 +363,67 @@ def begin(host, targets=None, seconds=30, assume_yes=False, layout=Layout(), pre
     for remaining in range(5 if countdown else 0, 0, -1):
         print(f"Starting in {remaining}s; Ctrl+C cancels.", flush=True)
         time.sleep(1)
-    with control_lock(layout, wait=campaign_run_id is not None):
-        active = layout.base / "active.json"
-        if active.exists():
-            previous = read_json(state_directory(layout) / "state.json")
-            if previous.get("stage") not in TERMINAL:
-                raise BenchError("An active/incompletely restored pilot exists; run recover before starting another")
-        # Recheck after the notice; another login must not slip into takeover.
-        if tty_preconditions(host) != tty:
-            raise BenchError("TTY/logind conditions changed during authorization")
-        result = host.run(["systemctl", "show", "display-manager.service", "--property=ActiveState", "--value"], check=False)
-        manager_state = result.stdout.strip()
-        if manager_state not in ("active", "inactive", "failed"):
-            raise BenchError("Display manager is transitioning; try again after it settles")
-        run_id = run_id or uuid.uuid4().hex
-        if not re.fullmatch(r"[0-9a-f]{32}", run_id):
-            raise BenchError("Invalid fixed pilot run identity")
-        directory = layout.base / "pilots" / run_id
-        durable_mkdir(directory)
-        state = {"schema": 1, "run_id": run_id, "plan": plan, **tty,
-                 "launcher_files": dict(record["files"]),
-                 "conditions_snapshot": conditions,
-                 "conditions_restore_required": False,
-                 "campaign_run_id": campaign_run_id,
-                 "campaign_block": request,
-                 "expected_conditions": expected_conditions,
-                 "input_isolation_acquisition": "not-started",
-                 "fault": fault, "unit": unit,
-                 "display_manager_was_active": manager_state == "active", "restore_required": False,
-                 "cleanup_errors": [], "result": "pending", "fixture": f"/home/.vela-benchmark-{run_id}",
-                 "boot_id": Path("/proc/sys/kernel/random/boot_id").read_text().strip(), "masked_units": []}
-        update(directory, state, "queued")
-        atomic_json(active, {"run_id": run_id})
-        # --no-block lets the worker obtain the same control lock after this
-        # operation returns. PID 1 owns both runtime and recovery deadlines.
-        try:
-            require_no_graphical_sessions(logind_sessions(host), after_authorization=True)
-            host.run(["systemctl", "reset-failed", unit], check=False)
-            host.run(["systemctl", "start", "--no-block", unit])
-        except BenchError as exc:
-            update(directory, state, "failed", result="failed", error=str(exc))
-            raise
-    print(f"Pilot evidence: {directory}. Cancel: sudo systemctl stop {unit}", flush=True)
-    last = None
-    deadline = time.monotonic() + PILOT_SECONDS + RECOVERY_SECONDS + 30
-    started_waiting = time.monotonic()
+    if cancel_requested and cancel_requested():
+        return 130
+    start_requested = False
+    cancellation_errors = []
     try:
+        with control_lock(layout, wait=campaign_run_id is not None):
+            active = layout.base / "active.json"
+            if active.exists():
+                previous = read_json(state_directory(layout) / "state.json")
+                if previous.get("stage") not in TERMINAL:
+                    raise BenchError("An active/incompletely restored pilot exists; run recover before starting another")
+            # Recheck after the notice; another login must not slip into takeover.
+            if tty_preconditions(host) != tty:
+                raise BenchError("TTY/logind conditions changed during authorization")
+            result = host.run(["systemctl", "show", "display-manager.service", "--property=ActiveState", "--value"], check=False)
+            manager_state = result.stdout.strip()
+            if manager_state not in ("active", "inactive", "failed"):
+                raise BenchError("Display manager is transitioning; try again after it settles")
+            run_id = run_id or uuid.uuid4().hex
+            if not re.fullmatch(r"[0-9a-f]{32}", run_id):
+                raise BenchError("Invalid fixed pilot run identity")
+            directory = layout.base / "pilots" / run_id
+            durable_mkdir(directory)
+            state = {"schema": 1, "run_id": run_id, "plan": plan, **tty,
+                     "launcher_files": dict(record["files"]),
+                     "conditions_snapshot": conditions,
+                     "conditions_restore_required": False,
+                     "campaign_run_id": campaign_run_id,
+                     "campaign_block": request,
+                     "expected_conditions": expected_conditions,
+                     "input_isolation_acquisition": "not-started",
+                     "fault": fault, "unit": unit,
+                     "display_manager_was_active": manager_state == "active", "restore_required": False,
+                     "cleanup_errors": [], "result": "pending", "fixture": f"/home/.vela-benchmark-{run_id}",
+                     "boot_id": Path("/proc/sys/kernel/random/boot_id").read_text().strip(), "masked_units": []}
+            try:
+                update(directory, state, "queued")
+                atomic_json(active, {"run_id": run_id})
+                require_no_graphical_sessions(logind_sessions(host), after_authorization=True)
+                host.run(["systemctl", "reset-failed", unit], check=False)
+                # --no-block lets the worker take this same lock after handoff.
+                start_requested = True
+                host.run(["systemctl", "start", "--no-block", unit])
+            except KeyboardInterrupt:
+                # The worker cannot yet have acquired this lock. Revoke the
+                # queued request before releasing it. Once start was attempted,
+                # keep the run nonterminal until PID 1 has stopped the unit.
+                # Preserve the interrupt even if the revocation cannot be
+                # written. The outer handler must still stop the owned unit.
+                with _recovery_evidence(state, "launch cancellation"):
+                    update(directory, state, "restoring" if start_requested else "cancelled",
+                           result="failed", operator_cancelled=True, error="Pilot interrupted during launch")
+                cancellation_errors = state["cleanup_errors"]
+                raise
+            except BenchError as exc:
+                update(directory, state, "failed", result="failed", error=str(exc))
+                raise
+        print(f"Pilot evidence: {directory}. Cancel: sudo systemctl stop {unit}", flush=True)
+        last = None
+        deadline = time.monotonic() + PILOT_SECONDS + RECOVERY_SECONDS + 30
+        started_waiting = time.monotonic()
         while True:
             current = read_json(directory / "state.json")
             stage = current.get("stage")
@@ -418,6 +433,8 @@ def begin(host, targets=None, seconds=30, assume_yes=False, layout=Layout(), pre
                 print(f"[{stage}] {progress[1]} {progress[2]}".rstrip(), flush=True)
             if stage in TERMINAL or stage == "cleanup-failed":
                 return _print_terminal_status(directory, current, presentation_probe)
+            if cancel_requested and cancel_requested():
+                raise KeyboardInterrupt
             if time.monotonic() >= deadline:
                 if _active_run_id(layout) != run_id:
                     final = read_json(directory / "state.json")
@@ -438,14 +455,23 @@ def begin(host, targets=None, seconds=30, assume_yes=False, layout=Layout(), pre
                     raise BenchError("Pilot unit ended before publishing completion; restoration was retried")
             time.sleep(.5)
     except KeyboardInterrupt:
-        if _stop_owned_unit(host, layout, unit, run_id):
+        # Never wait for PID 1 while holding the control lock needed by
+        # ExecStopPost. A cancelled start job may never run ExecStopPost.
+        if start_requested and _stop_owned_unit(host, layout, unit, run_id):
             try:
                 current = read_json(directory / "state.json")
-                if current.get("stage") == "cleanup-failed" or current.get("cleanup_errors"):
-                    for error in current.get("cleanup_errors", []):
-                        print(error, file=sys.stderr)
             except (BenchError, OSError):
-                pass
+                current = {}
+            if (current.get("stage") in ("queued", "restoring")
+                    and current.get("restore_required") is False):
+                require_workers_stopped(host)
+                recover(host, layout, expected_run_id=run_id)
+                current = read_json(directory / "state.json")
+            cancellation_errors.extend(current.get("cleanup_errors", []))
+        # stderr can be redirected to the same full disk.
+        with suppress(OSError, ValueError):
+            for error in cancellation_errors:
+                print(error, file=sys.stderr)
         return 130
 
 
@@ -567,7 +593,59 @@ def check_profile_environment(environment, home, runtime):
             raise BenchError(f"Unexpected {key} in session/user-manager environment")
 
 
-def verify_session(host, record, state, layout=Layout()):
+def _process_lifetime(proc, pid, uid):
+    """PID reuse must not stitch two different process lifetimes together."""
+    from .resources import process_stat
+    directory = proc / str(pid)
+    status = (directory / "status").read_text()
+    uids = next((line.split()[1:] for line in status.splitlines() if line.startswith("Uid:")), [])
+    if uids != [str(uid)] * 4:
+        raise BenchError("Session process does not belong to the reserved UID")
+    _, start = process_stat((directory / "stat").read_text())
+    return {"pid": pid, "start_ticks": start}
+
+
+def _suite_identity(host, state, uid, session, manager, proc, *, final=False):
+    """Identify the actual desktop processes in addition to the PAM leader."""
+    target = state["target"]
+    approved = state["plan"]["targets"][target]["components"]
+    previous = state.get("suite_identity")
+    full_inventory = previous is None or final
+    result = {"uid": uid, "session_id": session["Id"],
+              "leader": _process_lifetime(proc, int(session["Leader"]), uid),
+              "manager": _process_lifetime(proc, manager, uid), "components": {}}
+    # Hash each running executable at both ends. During the measured work
+    # check only the bound PIDs so health probes never rescan the host.
+    pids = host.pids(uid) if full_inventory else [p["pid"] for p in previous["components"].values()]
+    names = COMPONENTS[target]
+    paths = {spec["path"]: name for name in names if (spec := approved.get(name)) and spec.get("sha256")}
+    if len(paths) != len(names):
+        raise BenchError("Missing installed desktop component identities")
+    for pid in pids:
+        directory = proc / str(pid)
+        try:
+            path = os.readlink(directory / "exe")
+            name = paths.get(path)
+            if name is None:
+                continue
+            # Vela's supervisor shares the compositor executable and retains
+            # the Wayland socket across a child crash. Bind the child itself.
+            if name == "vela-compositor" and (directory / "comm").read_text().strip() == "vela-supervise":
+                continue
+            lifetime = _process_lifetime(proc, pid, uid)
+        except (FileNotFoundError, ProcessLookupError):
+            continue  # Short-lived unrelated helpers may disappear at startup.
+        if name in result["components"]:
+            raise BenchError(f"Ambiguous live desktop component: {name}")
+        if full_inventory and file_hash(directory / "exe") != approved[name]["sha256"]:
+            raise BenchError(f"Live desktop executable differs from the installed target: {name}")
+        result["components"][name] = dict(lifetime, **approved[name])
+    if set(result["components"]) != set(names) or (previous is not None and result != previous):
+        raise BenchError("Login session, manager, compositor or shell changed during the block")
+    return result
+
+
+def verify_session(host, record, state, layout=Layout(), *, final=False):
     fixture = fixture_path(state)
     uid = record["uid"]
     session, managers = select_login_session(logind_sessions(host), uid)
@@ -607,9 +685,99 @@ def verify_session(host, record, state, layout=Layout()):
                       "/org/freedesktop/systemd1/unit/graphical_2dsession_2etarget", "org.freedesktop.systemd1.Unit", "ActiveState"])
     if shlex.split(query.stdout) != ["s", "active"]:
         raise BenchError("The full graphical session target is not active")
-    return {"session": session, "manager_sessions": managers, "user_manager_pid": int(manager), "runtime": str(runtime),
+    evidence = {"session": session, "manager_sessions": managers, "user_manager_pid": int(manager), "runtime": str(runtime),
             "vela_runtime_environment": observed,
             "fixture_hidden_from_both_trees": True, "graphical_session_target": "active"}
+    if (state.get("campaign_block") or {}).get("block", {}).get("track"):
+        evidence["identity"] = _suite_identity(host, state, uid, session, int(manager), layout.path("proc"), final=final)
+    return evidence
+
+
+def audit_suite_session(directory, target, context, state, evidence_files=None):
+    """Reopen physical session receipts for the unified matrix, never private fixtures."""
+    from .conditions import audit_condition_readback
+    from .qualification import evidence_name
+
+    def evidence(name):
+        return read_json(directory / evidence_name(name, evidence_files))
+
+    try:
+        uid = context["uid"]
+        identity = state["suite_identity"]
+        roles = identity["components"]
+        if (type(uid) is not int or uid <= 0 or type(identity["uid"]) is not int or identity["uid"] != uid
+                or state["target"] != target or state["plan"]["controlled_conditions"] is not True
+                or type(state["target_vt"]) is not int or not 1 <= state["target_vt"] <= 63
+                or not re.fullmatch(r"[A-Za-z0-9_-]+", identity["session_id"])
+                or set(roles) != set(COMPONENTS[target])
+                or len({row["pid"] for row in roles.values()}) != len(roles)
+                or identity["manager"]["pid"] == identity["leader"]["pid"]):
+            raise BenchError("Missing or ambiguous physical session identities")
+        for process in (identity["leader"], identity["manager"], *roles.values()):
+            if (type(process["pid"]) is not int or process["pid"] <= 1
+                    or type(process["start_ticks"]) is not int or process["start_ticks"] <= 0):
+                raise BenchError("Invalid physical process lifetime")
+        for name, process in roles.items():
+            spec = context["targets"][target]["components"][name]
+            if (not re.fullmatch(r"[a-f0-9]{64}", process["sha256"])
+                    or any(process[key] != spec[key] for key in ("path", "sha256"))):
+                raise BenchError("Desktop process differs from the installed target")
+        expected = {"User": str(uid), "Id": identity["session_id"], "Leader": str(identity["leader"]["pid"]),
+                    "VTNr": str(state["target_vt"]), "Seat": "seat0", "Active": "yes", "Remote": "no",
+                    "Class": "user", "Type": "wayland"}
+        for suffix in ("session", "session-end"):
+            row = evidence(f"{target}-{suffix}.json")
+            if (row["identity"] != identity or row["user_manager_pid"] != identity["manager"]["pid"]
+                    or row["runtime"] != f"/run/user/{uid}" or row["fixture_hidden_from_both_trees"] is not True
+                    or row["graphical_session_target"] != "active" or row.get("private_slice") is not None
+                    or row["vela_runtime_environment"] != runtime_environment(state["plan"], target)
+                    or any(row["session"].get(key) != value for key, value in expected.items())):
+                raise BenchError("Physical login session changed during the block")
+        guard = evidence("input-isolation.json")
+        if (context["input_policy"] != INPUT_POLICY or state["plan"]["input_policy"] != INPUT_POLICY
+                or state["input_isolation_acquisition"] != "active" or guard["policy"] != INPUT_POLICY
+                or guard["status"] != "released" or guard["release_verified_after_worker_exit"] is not True
+                or guard["error"] is not None or guard["hotplug_events"] != []):
+            raise BenchError("Physical input isolation differs from the approved policy")
+        timeline = []
+        for suffix in ("conditions", "conditions-before", "conditions-after"):
+            observed = evidence(f"{target}-{suffix}.json")
+            audit_condition_readback(state["conditions_snapshot"], target, observed)
+            if suffix == "conditions-after":
+                timeline.extend((state["suite_workload_start_ns"], state["suite_workload_end_ns"]))
+            timeline.extend((observed["begin_monotonic_ns"], observed["end_monotonic_ns"]))
+        if (any(type(t) is not int or t <= 0 for t in timeline)
+                or any(a >= b for a, b in zip(timeline, timeline[1:]))):
+            raise BenchError("Physical read-backs must bracket the measurement in monotonic time")
+        # Older archives predate the optional kernel readings. New launchers
+        # must preserve the samples even when no thermal sensor is exposed.
+        if "system_activity" in state or any(name.endswith("/vela_bench/activity.py")
+                                             for name in context.get("launcher_files", {})):
+            from . import activity
+            activity.audit(state["system_activity"], activity.PHYSICAL, bounds=timeline)
+        from .idle import audit as audit_idle
+        inhibitors = audit_idle(evidence(f"{target}-idle-inhibitor.json"), target, uid, timeline[0], timeline[-1])
+        if state["campaign_block"]["block"]["phase"] == "overhead":
+            # The resource auditor validates counters and per-process records.
+            # Bind every inventory to the same login and compositor lifetimes.
+            from .suite import RESOURCES
+            required = {(p["pid"], p["start_ticks"])
+                        for p in (identity["leader"], identity["manager"], *roles.values())}
+            for label in RESOURCES:
+                source = evidence(f"{target}-resources-{label}.json")
+                if source["uid"] != uid or not source["samples"]:
+                    raise BenchError("Resource evidence differs from the reserved session")
+                for sample in source["samples"]:
+                    processes = {(p["pid"], p["start_ticks"]) for p in sample["processes"]
+                                 if p["classification"] == "session"}
+                    if not required <= processes:
+                        raise BenchError("Desktop process lifetime missing in the resource inventory")
+                    guards = {(p["pid"], p["start_ticks"], p["cgroup"]) for p in sample["processes"]
+                              if p["classification"] == "benchmark-guard"}
+                    if guards != {(p["pid"], p["start_ticks"], p["cgroup"]) for p in inhibitors.values()}:
+                        raise BenchError("Idle control is missing from the resource inventory")
+    except (AttributeError, KeyError, TypeError, ValueError) as exc:
+        raise BenchError("Incomplete physical desktop session evidence") from exc
 
 
 def freeze_reserved_uid(host, uid):
@@ -747,6 +915,7 @@ def worker(host, layout=Layout()):
             raise BenchError("Pilot is not queued")
         state['input_isolation_acquisition'] = 'not-started'
         input_guard = None
+        idle_guard = None
         try:
             require_current_home_isolation(record)
             runtime_environment(state.get('plan', {}), 'vela')
@@ -754,6 +923,7 @@ def worker(host, layout=Layout()):
             if type(target_vt) is not int or not 1 <= target_vt <= 63:
                 raise BenchError("Invalid launch virtual terminal")
             request = state.get("campaign_block")
+            suite_block = bool(request and request["block"].get("track"))
             if request:
                 from .campaign import block_request
                 targets = list(state["plan"]["targets"])
@@ -832,9 +1002,9 @@ def worker(host, layout=Layout()):
                 atomic_json(directory / f"{target}-desktop-profile.json", profile)
                 cursor_profile = prepare_cursor_profile(layout, record)
                 atomic_json(directory / f"{target}-cursor-profile.json", cursor_profile)
-                if request and request["workload"] == DESKTOP_VERSION:
+                if request and request["workload"] in EXTENDED_VERSIONS:
                     from .desktop import prepare_scene
-                    prepare_scene(layout, record, target=target, phase=request["block"]["phase"])
+                    prepare_scene(layout, record, target=target, phase=request['block']['phase'])
                 marker = layout.home / ".pilot-profile"
                 marker.write_text(target + "\n")
                 os.chown(marker, record["uid"], record["gid"])
@@ -845,9 +1015,18 @@ def worker(host, layout=Layout()):
                     raise BenchError(f"Target VT tty{target_vt} became occupied before launch")
                 host.run(["chvt", str(target_vt)])
                 options = {'vela_sync_test': True} if runtime_environment(state['plan'], target) else {}
+                if suite_block:
+                    from . import activity
+                    state["system_activity"] = {"before-session": activity.snapshot(layout.root)}
                 launch_session(host, target, target_vt, record, layout, directory, approved=identity, **options)
                 evidence = wait_session(host, record, state, directory, layout)
+                if suite_block:
+                    state["suite_identity"] = evidence["identity"]
                 atomic_json(directory / f"{target}-session.json", evidence)
+                if suite_block:
+                    from .idle import IdleGuard
+                    idle_guard = IdleGuard(host, layout, record, directory, target)
+                    idle_guard.acquire()
                 if state.get("conditions_snapshot"):
                     update(directory, state, "configure", target=target)
                     observed = apply_conditions(host, record, layout, target, state["conditions_snapshot"])
@@ -866,6 +1045,8 @@ def worker(host, layout=Layout()):
                     while True:
                         signal.pause()  # PID 1's fixed 90-second worker deadline must recover it.
                 update(directory, state, "observe", target=target)
+                if suite_block:
+                    state["system_activity"]["before-observation"] = activity.snapshot(layout.root)
                 observe_session(host, record, state, layout, check=input_guard.check)
                 if state["plan"].get("presentation_probe"):
                     for scenario in SCENARIOS:
@@ -878,9 +1059,11 @@ def worker(host, layout=Layout()):
                         input_guard.check()
                         verify_session(host, record, state, layout)
                 if state.get("conditions_snapshot"):
-                    verify_conditions(host, record, layout, target, state["conditions_snapshot"])
+                    before = verify_conditions(host, record, layout, target, state["conditions_snapshot"])
                 def health():
                     input_guard.check()
+                    if idle_guard is not None:
+                        idle_guard.check()
                     verify_session(host, record, state, layout)
                     if host.run(["fgconsole"], timeout=5).stdout.strip() != str(target_vt):
                         raise BenchError("Measurement lost the active benchmark VT")
@@ -902,33 +1085,49 @@ def worker(host, layout=Layout()):
                             diagnostic_failures.append(f"{target}: known 40 ms defect not distinguished by input timing")
                     atomic_json(directory / f"{target}-calibration.json", {"schema": 1, "conditions": calibration,
                         "sensitivity_minimum_difference_ms": 25, "comparative_benchmark": False})
-                    verify_conditions(host, record, layout, target, state["conditions_snapshot"])
+                    before = verify_conditions(host, record, layout, target, state["conditions_snapshot"])
                 if request:
                     phase = request["block"]["phase"]
                     update(directory, state, "measure" if request["measurement_executed"] else "exercise", target=target, scenario=phase)
                     if request["measurement_executed"] and not diagnostic_failures:
-                        if request["workload"] == DESKTOP_VERSION:
-                            from .desktop import run_observation
-                            measured = run_observation(host, record, directory, target, layout,
-                                state["conditions_snapshot"]["profile"], phase, health,
-                                progress=lambda label: update(directory, state, "measure", target=target, scenario=phase + '/' + label),
-                                on_instrument=input_guard.allow_instrument)
+                        if suite_block:
+                            atomic_json(directory / f"{target}-conditions-before.json", before)
+                            health()
+                        workload_options = {}
+                        if request["workload"] in EXTENDED_VERSIONS:
+                            workload_options["on_instrument"] = input_guard.allow_instrument
+                            from .desktop import run_observation as run_workload
                         else:
                             from .workloads import implementation
                             run_workload = implementation(phase).run_workload
-                            workload_record = (dict(record, corpus_inventory=request["corpus_inventory"])
-                                               if "corpus_inventory" in request else record)
-                            if phase in ("scaling", "overhead"):
-                                workload_record = dict(workload_record,
-                                    before_input=lambda: check_input_target(input_guard, target_vt, layout),
-                                    output_identities=state["conditions_snapshot"]["output_identities"])
-                            measured = run_workload(host, workload_record, directory, target, layout,
-                                state["conditions_snapshot"]["profile"], phase, health,
-                                progress=lambda label: update(directory, state, "measure", target=target, scenario=phase + '/' + label))
+                        workload_record = (dict(record, corpus_inventory=request["corpus_inventory"])
+                                           if "corpus_inventory" in request else record)
+                        if phase in ("scaling", "overhead"):
+                            workload_record = dict(workload_record,
+                                before_input=lambda: check_input_target(input_guard, target_vt, layout),
+                                output_identities=state["conditions_snapshot"]["output_identities"])
+                        if suite_block:
+                            state["system_activity"]["before-workload"] = activity.snapshot(layout.root)
+                            state["suite_workload_start_ns"] = time.monotonic_ns()
+                        measured = run_workload(host, workload_record, directory, target, layout,
+                            state["conditions_snapshot"]["profile"], phase, health,
+                            progress=lambda label: update(directory, state, "measure", target=target, scenario=phase + '/' + label),
+                            **workload_options)
+                        if suite_block:
+                            state["suite_workload_end_ns"] = time.monotonic_ns()
+                            state["system_activity"]["after-workload"] = activity.snapshot(layout.root)
                         if measured["status"] != "passed":
                             diagnostic_failures.append(f"{target}/{phase}: " + "; ".join(measured["failures"]))
-                        verify_conditions(host, record, layout, target, state["conditions_snapshot"])
+                        after = verify_conditions(host, record, layout, target, state["conditions_snapshot"])
+                        if suite_block:
+                            atomic_json(directory / f"{target}-conditions-after.json", after)
+                            input_guard.check()
+                            final = verify_session(host, record, state, layout, final=True)
+                            atomic_json(directory / f"{target}-session-end.json", final)
                     atomic_json(directory / "block-workload.json", dict(request, status='pending'))
+                if idle_guard is not None:
+                    idle_guard.release()
+                    idle_guard = None
                 update(directory, state, "teardown", target=target)
                 stopped = stop_user(host, record, layout)
                 preserve_session_stop(directory, state, stopped)
@@ -949,11 +1148,15 @@ def worker(host, layout=Layout()):
             raise
         finally:
             try:
-                if input_guard is not None:
-                    input_guard.close()
-                    atomic_json(directory / "input-isolation.json", input_guard.evidence())
-                    if input_guard.error:
-                        update(directory, state, 'restoring', result='failed', error=input_guard.error)
+                try:
+                    if idle_guard is not None:
+                        idle_guard.close()
+                finally:
+                    if input_guard is not None:
+                        input_guard.close()
+                        atomic_json(directory / "input-isolation.json", input_guard.evidence())
+                        if input_guard.error:
+                            update(directory, state, 'restoring', result='failed', error=input_guard.error)
             except BaseException as exc:
                 update(directory, state, 'restoring', result='failed', error=str(exc))
                 raise
@@ -1575,7 +1778,7 @@ def launcher_main(argv=None):
     qualify.add_argument("--target", action="append", choices=("vela", "plasma"))
     qualify.add_argument("--yes", action="store_true")
     campaign = sub.add_parser("campaign")
-    campaign.add_argument("--case", choices=("calibrate", "all", "calibration", "crash", "hang", "observe"), default="calibrate")
+    campaign.add_argument("--case", choices=("calibrate", "all", "calibration", "crash", "hang", "observe", "suite"), default="calibrate")
     campaign.add_argument("--target", action="append", choices=("vela", "plasma"))
     campaign_ids = campaign.add_mutually_exclusive_group()
     campaign_ids.add_argument("--resume")

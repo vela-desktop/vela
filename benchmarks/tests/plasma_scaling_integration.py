@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 Brando Giuffrida
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""Private KWin controller with fake-input scaling and D-Bus window interactions."""
+"""Private KWin controller for scaling, D-Bus window interactions and resource fixtures."""
 import argparse
 import json
 from importlib import import_module
@@ -83,6 +83,28 @@ def scaling_input(adapter):
             print(json.dumps(receipt), flush=True)
 
 
+def resource_check(adapter, directory, profile, env, renderer):
+    from private_resources import run_resources
+    from vela_bench.calibration import stop_process
+    shell = activities = None
+    log_path = directory / 'plasmashell.log'
+    try:
+        with log_path.open('wb') as log:
+            activities = subprocess.Popen([env['VELA_KACTIVITYMANAGERD']], env=env, stdout=log,
+                                          stderr=subprocess.STDOUT)
+            time.sleep(1)
+            subprocess.run(['kbuildsycoca6', '--noincremental'], env=env, check=True, timeout=30,
+                           stdout=log, stderr=subprocess.STDOUT)
+            shell = subprocess.Popen(['plasmashell', '--no-respawn'], env=env, stdout=log, stderr=subprocess.STDOUT)
+            summary = run_resources('plasma', profile, env, adapter.parent, directory,
+                                    [sys.executable, str(Path(__file__).resolve()), '--keyboard'], renderer=renderer)
+    finally:
+        stop_process(shell)
+        stop_process(activities)
+    summary['default_shortcuts_verified'] = True
+    print('PLASMA_SCALING_EVIDENCE ' + json.dumps(summary), flush=True)
+
+
 def child(adapter, directory, mode):
     from types import SimpleNamespace
     from vela_bench.calibration import Lines,stop_process
@@ -108,6 +130,10 @@ def child(adapter, directory, mode):
     rejected=subprocess.run([str(adapter),'--apply',json.dumps(repeated)],env=env,capture_output=True,text=True,timeout=20)
     assert rejected.returncode and 'duplicate' in rejected.stderr.lower(),rejected
     assert normalized_outputs(native('--outputs').stdout,'plasma')==initial,'duplicate request changed output topology'
+    if mode == 'contention':
+        from contention_integration import motion_only
+        print('PLASMA_SCALING_EVIDENCE '+json.dumps(motion_only(env,'plasma',directory,adapter.parent)),flush=True)
+        return
     if mode == 'interactions':
         from interaction_integration import run_condition
         result=run_condition(env,'plasma',profile,directory,adapter.parent/'vela-pattern',
@@ -116,6 +142,8 @@ def child(adapter, directory, mode):
         print('PLASMA_SCALING_EVIDENCE '+json.dumps(result),flush=True)
         return
     renderer = private_renderer.kwin(env, directory / 'runtime') if env.get('VELA_P4_EVIDENCE') else None
+    if mode == 'resources':
+        return resource_check(adapter, directory, profile, env, renderer)
     # Reproduce the original stimulus: Meta+Up is top tiling, not maximize.
     process=subprocess.Popen([str(adapter.parent/'vela-pattern'),'--benchmark','401','301'],
         env=env,stdout=subprocess.PIPE,stderr=subprocess.PIPE,bufsize=0)
@@ -157,6 +185,11 @@ def child(adapter, directory, mode):
 
 def main(adapter, mode='pattern'):
     corpus_mode = mode in ('corpus', 'full')
+    if mode == 'resources' and not os.environ.get('VELA_SELFTEST_SLICE'):
+        raise RuntimeError('Run the resource fixture through the unprivileged selftest supervisor')
+    if mode == 'contention' and (os.getuid()==0 or not any(Path('/dev/dri').glob('renderD*'))):
+        print('SKIP: private contention needs an unprivileged user and render node')
+        return 77
     try:
         import_module("gi")
     except ImportError:
@@ -175,8 +208,15 @@ def main(adapter, mode='pattern'):
              'XDG_STATE_HOME':str(home/'state'),'XDG_CACHE_HOME':str(home/'cache'),
              **({'VELA_P4_EVIDENCE':os.environ['VELA_P4_EVIDENCE']} if os.environ.get('VELA_P4_EVIDENCE') else {}),
              'QT_QPA_PLATFORM':'wayland','DBUS_SYSTEM_BUS_ADDRESS':'unix:path='+str(base/'no-system-bus')}
+        if mode == 'resources':
+            from desktop_integration import activity_manager
+            env.update(VELA_SELFTEST_SLICE=os.environ['VELA_SELFTEST_SLICE'],
+                       VELA_KACTIVITYMANAGERD=os.environ.get('VELA_KACTIVITYMANAGERD') or activity_manager(),
+                       XDG_CURRENT_DESKTOP='KDE', XDG_SESSION_TYPE='wayland', KDE_FULL_SESSION='true',
+                       QT_FORCE_STDERR_LOGGING='1', QT_LOGGING_TO_CONSOLE='1', PIPEWIRE_REMOTE=str(base / 'no-pipewire'))
         command=['dbus-run-session','--','kwin_wayland','--virtual','--width','1920','--height','1080',
-            *(['--xwayland'] if corpus_mode else []),'--socket','wayland-vela-scaling-check','--no-lockscreen','--no-kactivities','--exit-with-session',
+            *(['--xwayland'] if corpus_mode else []),'--socket',private_renderer.KWIN_SCALING_SOCKET,
+            '--no-lockscreen','--no-kactivities','--exit-with-session',
             shlex.join([sys.executable, str(Path(__file__).resolve()), '--child',
                         str(Path(adapter).resolve()), str(base), mode])]
         # A portal may inherit stdout, survive KWin and flood the end of the
@@ -188,7 +228,7 @@ def main(adapter, mode='pattern'):
         passed = False
         try:
             try:
-                status = process.wait(timeout={'full': 550, 'corpus': 500, 'interactions': 65}.get(mode, 160))
+                status = process.wait(timeout={'full': 550, 'corpus': 500, 'resources': 550, 'interactions': 65}.get(mode, 160))
                 if status:
                     raise RuntimeError(f'Private KWin exited with {status} during {mode}')
             finally:
@@ -202,9 +242,12 @@ def main(adapter, mode='pattern'):
             passed = True
         finally:
             if not passed:
-                with log_path.open(errors='replace') as stream:
-                    for line in stream:
-                        sys.stderr.write(line)
+                for path in (log_path, base / 'plasmashell.log'):
+                    if path.is_file():
+                        print(f'--- {path.name} ---', file=sys.stderr, flush=True)
+                        with path.open(errors='replace') as stream:
+                            for line in stream:
+                                sys.stderr.write(line)
                 sys.stderr.flush()
     return 0
 
@@ -225,7 +268,7 @@ def cli(argv):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('adapter', type=Path)
     selection = parser.add_mutually_exclusive_group()
-    for mode in ('full', 'corpus', 'interactions'):
+    for mode in ('full', 'corpus', 'resources', 'interactions', 'contention'):
         selection.add_argument('--' + mode, dest='mode', action='store_const', const=mode)
     parser.set_defaults(mode='pattern')
     args = parser.parse_args(argv)

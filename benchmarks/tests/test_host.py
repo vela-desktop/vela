@@ -505,6 +505,52 @@ class HostOperations(unittest.TestCase):
         uninstall(self.host, self.layout)
         self.assertFalse(any(Path(name).exists() for name in current["files"]))
 
+    def legacy_desktop_layout(self):
+        from vela_bench.discovery import file_hash
+        record = self.setup_account()
+        current = self.layout.helper.parent / "vela_bench/desktop_base.py"
+        legacy = current.with_name("desktop_legacy.py")
+        current.unlink()
+        del record["files"][str(current)]
+        legacy.write_text("# Owned by the previous benchmark suite\n")
+        self.layout.helper.write_text(self.layout.helper.read_text().replace(current.name, legacy.name))
+        for path in (legacy, self.layout.helper):
+            record["files"][str(path)] = file_hash(path)
+        atomic_json(self.layout.record, record)
+        self.host.calls.clear()
+        return record, legacy, current
+
+    def test_legacy_desktop_module_stays_owned_but_inactive_after_update(self):
+        record, legacy, current = self.legacy_desktop_layout()
+        updated = update_launcher(self.host, self.layout)
+        self.assertEqual(updated["uid"], record["uid"])
+        self.assertEqual(updated["files"][str(legacy)], record["files"][str(legacy)])
+        self.assertIn(str(current), updated["files"])
+        self.assertNotIn(legacy.name, MODULES)
+        self.assertNotIn(legacy.name, self.layout.helper.read_text())
+        require_current_launcher(self.layout)
+        self.assertEqual(update_launcher(self.host, self.layout), updated)
+        uninstall(self.host, self.layout)
+        self.assertFalse(legacy.exists())
+        self.assertFalse(current.exists())
+
+    def test_legacy_desktop_module_can_be_uninstalled_without_update(self):
+        _, legacy, _ = self.legacy_desktop_layout()
+        uninstall(self.host, self.layout)
+        self.assertFalse(legacy.exists())
+        self.assertIsNone(self.host.user())
+
+    def test_changed_legacy_desktop_module_blocks_update_and_uninstall(self):
+        record, legacy, current = self.legacy_desktop_layout()
+        legacy.write_text("# Changed after setup\n")
+        for operation in (update_launcher, uninstall):
+            with self.subTest(operation=operation.__name__), self.assertRaisesRegex(BenchError, "resource changed"):
+                operation(self.host, self.layout)
+            self.assertEqual(read_json(self.layout.record), record)
+            self.assertFalse(current.exists())
+            self.assertEqual(legacy.read_text(), "# Changed after setup\n")
+            self.assertIsNotNone(self.host.user())
+
     def p2_code_layout(self):
         from vela_bench.discovery import file_hash
         record = self.setup_account()
