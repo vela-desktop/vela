@@ -67,19 +67,21 @@ with its `.pkg.tar.zst` path. The [Build workflow](../.github/workflows/build.ym
 keeps an unsigned `vela-bench` test artifact for 14 days. Only install
 packages from sources you trust. Setup runs their code as root.
 
-Preview setup and plan one scaling run on Vela without changing the machine.
+Preview setup and all five benchmark families without changing the machine.
+This example selects one repetition on Vela. Use `--target plasma` for
+Plasma or omit `--target` to include all supported installed desktops.
 
 ```sh
 vela-bench setup --dry-run
-vela-bench plan --target vela --phase scaling --fast
+vela-bench run-all --dry-run --target vela --fast
 ```
 
 Check the [benchmark requirements](../benchmarks/README.md), also in
 `/usr/share/doc/vela-bench/README.md`. Controlled runs need a supported
 Wayland greeter, a performance profile through `powerprofilesctl` and
 hardware brightness control (such as `ddcutil` for external displays).
-In the guide and any prompts, use `vela-bench` in place of
-`scripts/vela-bench`. Skip the build steps and `--tools-dir` option.
+The [operator guide](../benchmarks/suite.md) is also installed as
+`/usr/share/doc/vela-bench/suite.md`.
 
 Run `sudo vela-bench setup` once to create the locked `vela-benchmark`
 account, PAM configuration and systemd units. This step is separate from
@@ -91,13 +93,18 @@ confirming. The benchmark takes control of input and temporarily changes
 display settings, brightness and the power profile.
 
 ```sh
-sudo vela-bench run --target vela --phase scaling --fast
+sudo vela-bench run-all --target vela --fast
 ```
 
+Omit `--fast` for three repetitions. To stop the campaign from another
+console, run `sudo vela-bench cancel RUN_ID` with the displayed ID.
 If restoration fails, run `sudo vela-bench recover` from the TTY before
-continuing. Find the report in `benchmark-results/campaign-RUN_ID/report.html`.
-Keep the same suite revision for comparisons. After upgrading the package,
-run `sudo vela-bench setup --update` before starting a new campaign.
+continuing. After export the CLI prints the path to `report.html` under
+`benchmark-results/`.
+Keep the same suite revision for comparisons. Finish or recover a campaign
+before upgrading the package. Status, cancellation and resume require the
+matching launcher. After upgrading, run `sudo vela-bench setup --update`
+before starting a new campaign.
 
 If you ran setup, remove its resources before removing the package.
 Exported reports and recorded evidence are retained.

@@ -1,5 +1,11 @@
 # Desktop benchmark implementation
 
+On Arch Linux and CachyOS with the optional `vela-bench` package, run
+`vela-bench` in place of `scripts/vela-bench` from any directory. Preview
+the plan with `vela-bench run-all --dry-run`. Skip the build steps and
+use `sudo vela-bench setup` without `--tools-dir` or `--probe`. The package
+includes all native instruments. The lab and self-test require a checkout.
+
 See the [P5 operator guide](suite.md) for a complete campaign, private VM
 runs, resume, cancellation, offline reporting and release comparisons.
 The [suite design](../docs/benchmark-suite.md) records the qualification

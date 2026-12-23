@@ -478,6 +478,9 @@ jobs:
           [[ "$GITHUB_SHA" == "${BASH_REMATCH[1]}"* ]]
           pacman -U --noconfirm "${packages[0]}"
           useradd -m tester
+          # Discovery only reads the session entry. No desktop is installed or started.
+          install -d /usr/share/wayland-sessions
+          printf '[Desktop Entry]\nName=Vela\nExec=/usr/bin/true\nType=Application\n' > /usr/share/wayland-sessions/vela.desktop
           cd /tmp
           runuser -u tester -- python3 -I - <<'PY'
           import json, os, subprocess, sys
@@ -489,8 +492,12 @@ jobs:
               return json.loads(subprocess.check_output(["vela-bench", *args]))
 
           bench("phases", "--json")
+          plan = bench("run-all", "--dry-run", "--target", "vela", "--fast")
+          if plan["targets"] != ["vela"] or plan["measure"]["blocks"] != 5 or plan["observe"]["blocks"] != 3:
+              sys.exit("Incomplete installed suite plan")
           tools = Path(bench("setup", "--dry-run")["native_tools_source"])
-          if tools != Path("/usr/lib/vela-bench/tools"):
+          update = bench("setup", "--update", "--dry-run")
+          if tools != Path("/usr/lib/vela-bench/tools") or Path(update["native_tools_source"]) != tools:
               sys.exit(f"Unexpected native tools directory: {tools}")
           launcher_payload()  # Read all setup inputs without applying changes.
           for name in INSTRUMENTS:
@@ -501,10 +508,11 @@ jobs:
               if "not found" in libraries:
                   sys.exit(f"Missing shared libraries for {tool}: {libraries}")
           PY
+          vela-bench setup --dry-run > /dev/null
+          if getent passwd vela-benchmark; then exit 1; fi
           test ! -e /var/lib/vela-benchmark
           test ! -e /usr/local/libexec/vela-benchmark
           test ! -e /etc/pam.d/vela-benchmark
-          vela-bench setup --dry-run > /dev/null
           test ! -e /usr/lib/vela-bench/benchmarks/vela_bench/__pycache__
           pacman -R --noconfirm vela-bench
           test ! -L /usr/bin/vela-bench

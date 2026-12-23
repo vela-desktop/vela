@@ -76,5 +76,11 @@ package() {
         install -Dm755 "build/tools/$tool" "$root/tools/$tool"
     done < instruments.txt
     install -Dm644 -t "$doc" vela/benchmarks/*.md
+    # Keep links within the operator guides local. Point repository-only
+    # references at the matching source revision.
+    local revision
+    revision=$(git -C vela rev-parse HEAD) || return 1
+    sed -i -e "s|](\\.\\./docs/|]($url/blob/$revision/docs/|g" \
+           -e "s|](vela_bench/|]($url/blob/$revision/benchmarks/vela_bench/|g" "$doc"/*.md
     install -Dm644 -t "$doc/campaigns" vela/benchmarks/campaigns/*.toml
 }

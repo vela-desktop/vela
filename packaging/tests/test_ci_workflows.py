@@ -455,7 +455,9 @@ class PackageJobsUseThePackagingMetadata(unittest.TestCase):
         self.assertNotIn("actions/checkout", smoke)
         self.assertLess(smoke.index("pacman -U"), smoke.index("runuser -u tester"))
         self.assertIn('bench("phases", "--json")', smoke)
+        self.assertIn('bench("run-all", "--dry-run", "--target", "vela", "--fast")', smoke)
         self.assertIn('bench("setup", "--dry-run")', smoke)
+        self.assertIn('bench("setup", "--update", "--dry-run")', smoke)
         for job in ("package", "beta-upgrade", "publish-beta"):
             self.assertNotIn("vela-bench", job_steps("build.yml", job))
 

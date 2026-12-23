@@ -834,7 +834,8 @@ def execute(
         print("This takes over the machine, changes/restores hardware conditions and launches fresh isolated desktops.", flush=True)
         print("The display manager may stop. The original session, display, brightness and power conditions "
               "will be restored. No target installation or reboot is planned.", flush=True)
-        print(f"Cancel from another console with sudo scripts/vela-bench cancel {run_id}", flush=True)
+        print(f"Cancel from another console with sudo scripts/vela-bench cancel {run_id} from the checkout "
+              f"or sudo vela-bench cancel {run_id} with the installed package.", flush=True)
         print("After START, the supervised worker activates the greeter VT to resolve and freeze the hardware profile.", flush=True)
         print(
             "A failed block is retained and later blocks continue after verified restoration. "
