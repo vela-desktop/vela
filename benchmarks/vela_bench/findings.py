@@ -2,9 +2,15 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """English observations drawn from complete, audited suite statistics."""
 
+import math
+
+from .report import frame_rates
+from .series import contrasts
+
 _INPUT = "injection_to_presentation_ms/p95"
-_SCENARIOS = {"neutral": "No load", "implicit": "Implicit sync", "explicit": "Explicit sync",
-              "cpu": "CPU contention", "gpu": "GPU contention"}
+_EFFECT = "loaded_minus_control/" + _INPUT
+SCENARIOS = {"neutral": "No load", "implicit": "Implicit sync", "explicit": "Explicit sync",
+             "cpu": "CPU contention", "gpu": "GPU contention"}
 
 
 def _number(value):
@@ -15,7 +21,8 @@ def _number(value):
 
 def _display(value, unit):
     if isinstance(value, list):
-        return f"{_number(value[0])} to {_number(value[1])} {unit}"
+        low, high = map(_number, value)
+        return f"{low} {unit}" if low == high else f"{low} to {high} {unit}"
     if unit == "fraction":
         return _number(100 * value) + "%"
     if unit == "% of one CPU":
@@ -29,22 +36,49 @@ def _observations(row, names):
     return [(names[0], row["left"], row["left_range"]), (names[1], row["right"], row["right_range"])]
 
 
+def _sentence(text):
+    return text[0].upper() + text[1:]
+
+
+def _order(row, names, where=""):
+    """Compare repeated blocks of two sides, always with the size of the difference."""
+    # A separation of medians alone cannot establish consistent ordering.
+    low, high = row["right_minus_left_range"]
+    if low <= 0 <= high:
+        return f" The observed ranges{where} overlap, so the order is inconclusive."
+    direction = "lower" if high < 0 else "higher"
+    relative = row["relative_percent"]
+    if relative is not None and abs(relative) >= .1:
+        return f" The median for {names[1]}{where} was {abs(relative):.1f}% {direction}."
+    size = _display(sorted((abs(low), abs(high))), row["unit"])
+    return f" {_sentence(names[1])} was {direction}{where} in every pairing of blocks, by {size}."
+
+
+def separation_by_chance(repetitions):
+    """Upper bound for full separation of two exchangeable groups of blocks."""
+    return 2 / math.comb(2 * repetitions, repetitions)
+
+
 def _describe(row, names, repeated):
     values = [f"{_display(value, row['unit'])} for {name}" for name, value, _ in _observations(row, names)]
     if not repeated:
         return "A single pass measured " + " and ".join(values) + ". Repeatability is unknown."
     text = "The median across blocks was " + " and ".join(values) + "."
-    if len(names) == 1:
-        return text
-    # A separation of medians alone cannot establish consistent ordering.
-    low, high = row["right_minus_left_range"]
-    if low <= 0 <= high:
-        return text + " The observed ranges overlap, so the order is inconclusive."
-    direction = "lower" if high < 0 else "higher"
-    relative = row["relative_percent"]
-    if relative is not None and abs(relative) >= .1:
-        return text + f" The median for {names[1]} was {abs(relative):.1f}% {direction}."
-    return text + f" {names[1].capitalize()} had {direction} values across all observed blocks."
+    return text if len(names) == 1 else text + _order(row, names)
+
+
+def _load_effect(effect, control, loaded, names, repeated):
+    """Report every side. An effect on one side alone can look like a new regression."""
+    text = []
+    for (name, change, span), (_, before, _), (_, after, _) in zip(
+            *(_observations(row, names) for row in (effect, control, loaded)), strict=True):
+        trend = ("Single-pass change" if not repeated else "Higher in every block, median change" if span[0] > 0
+                 else "Lower in every block, median change" if span[1] < 0
+                 else "No consistent direction across blocks, median change")
+        text.append(f"{_sentence(name)} had an input p95 of {_display(before, 'ms')} in the control and "
+                    f"{_display(after, 'ms')} under load. {trend} {_display(change, 'ms')}.")
+    order = _order(loaded, names, " under load") if repeated and len(names) > 1 else ""
+    return " ".join(text) + order
 
 
 def _highlights(rows, names, repeated):
@@ -60,32 +94,43 @@ def _highlights(rows, names, repeated):
 
     feature("responsiveness", "client", "neutral", _INPUT, "Input to presentation · p95 without load")
 
+    def slowest(row):
+        rate = index.get((row["phase"], "client", row["scenario"], "motion/effective_fps"))
+        return min(span[0] for _, _, span in _observations(rate, names)) if rate else math.inf
+
     # Keep isolated stalls visible even when the median gap rate is zero.
     gaps = [r for r in rows if r["track"] == "client" and r["metric"] == "motion/gap_fraction"
-            and r["scenario"] in _SCENARIOS]
+            and r["scenario"] in SCENARIOS]
     if gaps:
-        row = max(gaps, key=peak)
+        row = max(gaps, key=lambda r: (peak(r), -slowest(r)))
         parts = [f"{_display(span[1], 'fraction')} for {name}" for name, _, span in _observations(row, names)]
         label = "The highest share per block" if repeated else "The single-pass share"
         text = f"{label} of intervals over 1.5 refresh periods was " + " and ".join(parts) + "."
+        # The share alone hides how long each interval lasted.
+        rate = index.get((row["phase"], "client", row["scenario"], "motion/effective_fps"))
+        if rate:
+            rates = [f"{_display(span[0], 'fps')} for {name}" for name, _, span in _observations(rate, names)]
+            label = "The lowest effective rate in a block" if repeated else "The effective rate"
+            text += f" {label} was " + " and ".join(rates) + "."
         drops = index.get((row["phase"], "client", row["scenario"], "motion/discarded"))
         if drops and peak(drops):
             counts = [f"{_number(span[1])} for {name}" for name, _, span in _observations(drops, names)]
             text += " Discarded submissions per block peaked at " + " and ".join(counts) + "."
-        findings.append((f"Long frame intervals · {_SCENARIOS[row['scenario']]}", text))
+        findings.append((f"Long frame intervals · {SCENARIOS[row['scenario']]}", text))
 
     # Select a sustained increase using the smallest lower bound, never
     # the difference between medians of separate load and control series.
-    effects = [(span[0], name, r["scenario"], value) for r in rows
-               if r["track"] == "client" and r["metric"] == "loaded_minus_control/" + _INPUT
-               and r["scenario"] in _SCENARIOS
-               for name, value, span in _observations(r, names) if span[0] > 0]
+    effects = []
+    for scenario in SCENARIOS:
+        effect, control, loaded = (index.get(("slow-apps", "client", *key)) for key in
+                                   ((scenario, _EFFECT), (scenario + "-control", _INPUT), (scenario, _INPUT)))
+        if effect and control and loaded:
+            rise = max(span[0] for _, _, span in _observations(effect, names))
+            if rise > 0:
+                effects.append((rise, scenario, (effect, control, loaded)))
     if effects:
-        _, name, scenario, value = max(effects, key=lambda effect: effect[0])
-        effect = _display(value, "ms")
-        text = (f"Input p95 exceeded its matched control in every block. The median increase was {effect}."
-                if repeated else f"Input p95 exceeded its matched control by {effect} in this single pass.")
-        findings.append((f"{_SCENARIOS[scenario]} · {name}", text))
+        _, scenario, series = max(effects, key=lambda item: item[0])
+        findings.append((f"Input under load · {SCENARIOS[scenario]}", _load_effect(*series, names, repeated)))
 
     # Compare shares of the checked area, since the canvases may differ.
     for metric, title in (("offscreen_fraction", "Content outside the display"),
@@ -110,14 +155,16 @@ def suite_findings(data):
             or plan.get("vela_sync_test") or not data["consistent_load_device"]):
         return []
     comparison = data["desktop_comparison"]
+    rates = frame_rates(data)
     if data["performance_comparison_available"]:
         names = [comparison[side].capitalize() for side in ("left", "right")]
-        rows = comparison["differences"]
+        rows = comparison["differences"] + contrasts(
+            rates, rates, comparison["left"], comparison["right"], data["planned_repetitions"])[0]
     else:
         names = [target.capitalize() for target in plan["execution"]["targets"]]
         if len(names) != 1:
             return []
-        rows = [r for r in data["series"] if r["independent_blocks"] == data["planned_repetitions"]]
+        rows = [r for r in data["series"] + rates if r["independent_blocks"] == data["planned_repetitions"]]
     return _highlights(rows, names, data["replicated_selection"])
 
 

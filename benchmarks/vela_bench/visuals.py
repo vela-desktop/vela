@@ -6,6 +6,7 @@ import math
 import statistics
 
 from . import suite
+from .report import frame_rates
 from .report_style import _e, _number, _table
 
 
@@ -24,6 +25,7 @@ CSS = """
 """
 
 _INPUT = "injection_to_presentation_ms/"
+_FPS = "motion/effective_fps"
 _GAPS = "motion/gaps_over_1_5_refresh_periods"
 _LOADS = {"explicit": "Explicit sync", "implicit": "Implicit sync", "cpu": "CPU contention", "gpu": "GPU contention"}
 
@@ -115,7 +117,7 @@ def _native(desktop, phase):
                  "A dash marks unavailable or incomplete measurements.")
 
 
-def _strips(traces, phase, scenario, title):
+def _strips(traces, phase, scenario, title, note=""):
     samples = [t for t in traces if t["phase"] == phase and t["scenario"] == scenario and t["intervals"]]
     if not samples:
         return ""
@@ -137,7 +139,7 @@ def _strips(traces, phase, scenario, title):
                      f'<polyline points="{points}" stroke="currentColor" stroke-width="1.6" fill="none" '
                      'stroke-linejoin="round" vector-effect="non-scaling-stroke"/></svg></div>')
     return _card(title, "".join(lines),
-                 f"Successive presentation intervals on a shared vertical scale from 0 to {_number(ceiling)} ms. "
+                 f"{note}Successive presentation intervals on a shared vertical scale from 0 to {_number(ceiling)} ms. "
                  "Each line spans one block. Effective fps divides the interval count by elapsed presentation time.")
 
 
@@ -205,20 +207,34 @@ def _load(client, traces):
         row = rows.get((mode, metric))
         return " / ".join(_number(b["value"]) for b in row["blocks"]) if row else "—"
 
+    def pacing(mode):
+        """The same choice as the findings, so the plot always shows the reported stalls."""
+        shares, rates = ([rows[mode, metric]["range"] for rows in client.values() if (mode, metric) in rows]
+                         for metric in ("motion/gap_fraction", _FPS))
+        return max((span[1] for span in shares), default=0), -min((span[0] for span in rates), default=math.inf)
+
+    def slowest(rows, mode):
+        row = rows.get((mode, _FPS))
+        return _number(row["range"][0]) if row else "—"
+
+    worst = max(sorted(_LOADS), key=pacing)
+    reason = ("This load had the highest share of long intervals in one block. " if pacing(worst)[0] else
+              "No load produced a long interval. This load had the lowest effective rate in one block. ")
     table = []
     for mode, name in _LOADS.items():
         for target, rows in client.items():
             table.append((name, target.capitalize(), _value(rows, mode, _INPUT + "p50"),
                           _value(rows, mode + "-control", _INPUT + "p95"), _value(rows, mode, _INPUT + "p95"),
                           _value(rows, mode, "loaded_minus_control/" + _INPUT + "p95"),
-                          counts(rows, mode, _GAPS), counts(rows, mode, "motion/discarded")))
+                          slowest(rows, mode), counts(rows, mode, _GAPS), counts(rows, mode, "motion/discarded")))
     return (_card("Input timing and client motion", _table(
         ("Load", "Desktop", "Loaded p50 · ms", "Control p95 · ms", "Loaded p95 · ms",
-         "Change in p95 · ms", "Long intervals", "Discarded"), table),
+         "Change in p95 · ms", "Lowest fps", "Long intervals", "Discarded"), table),
         "Each load has its own control. The change pairs the two observations within each block before taking "
-        "the median. Positive bounds mean longer input latency under load. Long intervals and discarded "
+        "the median. Positive bounds mean longer input latency under load. The lowest effective "
+        "frame rate comes from the slowest block. Long intervals and discarded "
         "frames are listed separately for each loaded repetition.")
-        + _strips(traces, "slow-apps", "implicit", "Frame pacing under implicit synchronization"))
+        + _strips(traces, "slow-apps", worst, "Frame pacing under load · " + _LOADS[worst], reason))
 
 
 def _scaling(platform):
@@ -287,6 +303,7 @@ def _resources(platform):
 def sections(data, traces, curves=()):
     """Keep incomplete series in the audit tables only. Never pool repetitions."""
     targets = data["plan"]["execution"]["targets"]
+    series = data["series"] + frame_rates(data)
     families = []
     for i, (phase, title) in enumerate((
         ("responsiveness", "Responsiveness"), ("motion", "Motion and smoothness"),
@@ -296,7 +313,7 @@ def sections(data, traces, curves=()):
         if data["families"][phase] != "complete":
             continue
         tracks = {track: {target: {} for target in targets} for track in suite.tracks(phase)}
-        for row in data["series"]:
+        for row in series:
             if row["phase"] == phase and row["independent_blocks"] == data["planned_repetitions"]:
                 tracks[row["track"]][row["target"]][row["scenario"], row["metric"]] = row
         if phase == "responsiveness":

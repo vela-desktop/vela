@@ -65,18 +65,29 @@ repetitions withhold the corresponding comparison.
 
 The English findings follow fixed rules over the accepted series. Only
 eligible pairs can produce a comparison. The report describes ordering
-across repeated blocks only when their observed ranges are disjoint.
-Overlap leaves that ordering inconclusive. The single-pass view cannot
+across repeated blocks only when their observed ranges are disjoint, and
+gives the relative change or the range of differences over all pairings.
+Overlap leaves that ordering inconclusive. Disjoint ranges are weak
+evidence with few blocks. For two equivalent series of `n` blocks each,
+full separation has a probability of at most `2 / C(2n, n)`, or 10% with
+three blocks. The report prints this limit below the findings. It assumes
+exchangeable blocks and applies to one metric at a time. The single-pass view cannot
 establish repeatability.
 
 Input p95 without load, session PSS at idle and CPU during animation
 give fixed reference points. To keep occasional stalls visible, the
 report selects the scenario with the highest per-block share of long
-intervals among the unloaded animation and the four loads. The header
-counts long intervals across all implicit-sync blocks. Its denominator
-is the sum of the presented frame counts minus one **per block**.
-For load sensitivity, the report selects the largest positive minimum
-lower bound of the paired p95 change across the observed blocks. Scaling
+intervals among the unloaded animation and the four loads. The lowest
+effective frame rate breaks ties and appears next to the share, which
+alone cannot show how long each interval lasted. The load section plots
+the load chosen by the same rule. The header counts long intervals across
+all blocks of every measured animation, with the slowest block of each
+desktop. Its denominator is the sum of the presented frame counts minus
+one **per block**.
+For load sensitivity, the report selects the load with the largest
+positive minimum lower bound of the paired p95 change across the observed
+blocks. It then shows control, loaded value and change for every desktop
+or archive, including those that improve. Scaling
 highlights the largest offscreen fraction first, then visible pattern
 differences if no clipping is observed. These choices do not rank desktops.
 
@@ -85,7 +96,7 @@ p1 through p95 and takes the median at each endpoint across blocks.
 The explorer shows one block at a time. Frame traces omit warm-up frames
 and follow the archived method's ordering. Both plots use listed streams
 and check their distributions against the accepted measurements.
-Release comparisons also derive `motion/effective_fps` from the reciprocal
+Findings, charts and release comparisons also derive `motion/effective_fps` from the reciprocal
 of each block's mean presentation interval in seconds. This equals the
 number of intervals divided by their total duration. It receives the
 same matching and absolute-difference checks as other scalar series.

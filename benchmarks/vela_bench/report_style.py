@@ -45,7 +45,7 @@ a,.vt{color:var(--v)}.pt{color:var(--p)}a{text-underline-offset:.2em}
 .brand a{display:flex;align-items:center;gap:.6rem;text-decoration:none;color:var(--ink)}
 .brand svg{height:2rem;width:2rem}.brand span{font-size:.85rem;color:var(--muted);font-weight:500}
 header{padding:clamp(1.25rem,3vw,2.5rem);border-radius:1.15rem;color:white;background:#132e35}
-header p,header .run{color:#d8e9e7}header .eyebrow{color:#89e1bf}
+header p,header .run,header .small{color:#d8e9e7}header .eyebrow{color:#89e1bf}
 .meta{border-top:1px solid #416068;margin-top:1.3rem;padding-top:1rem;font-size:.88rem;color:#deeeec}
 nav{padding:.95rem 0;border-bottom:1px solid var(--line);margin-bottom:1rem;font-size:.91rem;gap:.5rem 1rem}
 nav a{text-decoration:none;color:var(--ink);font-weight:570}nav a:hover{text-decoration:underline}
@@ -59,7 +59,7 @@ section{margin-top:2.6rem;scroll-margin-top:1.5rem}
 .charts{grid-template-columns:repeat(auto-fit,minmax(min(100%,16rem),1fr))}
 .chart b{display:block;color:var(--muted);font-size:.86rem;margin-bottom:.8rem}
 .chart div{display:flex;align-items:center;gap:.45rem;justify-content:space-between;font-size:.87rem}
-.chart strong{font-size:1.07rem;letter-spacing:-.03em}.chart span{min-width:3rem}
+.chart strong{font-size:1.07rem;letter-spacing:-.03em;white-space:nowrap}.chart span{min-width:3rem}
 meter{width:100%;min-width:1rem;accent-color:currentColor}
 summary{cursor:pointer;font-weight:640}summary::marker{color:var(--v)}details[open] summary{margin-bottom:1rem}
 .warn,.ok{padding:.85rem 1rem;border-radius:.6rem;font-size:.92rem;max-width:none}
@@ -78,7 +78,7 @@ footer{padding-top:2rem;text-align:right}
 @media(max-width:735px){.grid,.findings{grid-template-columns:1fr}nav a.action{margin-left:0}}
 @media print{
  body{background:white;padding:0;font-size:10pt}nav,footer,.brand span{display:none}
- header{background:white;border:1px solid var(--line)}header,header p,header .eyebrow,header .meta,header .run,.hero b{color:black}
+ header{background:white;border:1px solid var(--line)}header,header p,header .eyebrow,header .meta,header .run,header .small,.hero b{color:black}
  .hero aside{background:white;padding:0}
  h2,h3{break-after:avoid}.chart,.card,.finding,tr,svg{break-inside:avoid}
  .scroll{max-height:none;overflow:visible}table,details table{table-layout:fixed;width:100%;font-size:7pt}

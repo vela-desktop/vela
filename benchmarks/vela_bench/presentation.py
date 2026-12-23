@@ -14,7 +14,7 @@ from .archive import atomic_text
 from .model import MEASUREMENTS
 from .report_data import report_context
 from .report_style import STYLE, _e, _number, _table
-from .report import CARDS, OVERVIEW, case_gaps, overview_key, reported_gaps
+from .report import CARDS, OVERVIEW, case_gaps, frame_rates, overview_key, reported_gaps
 from .suite import APPLICATION_MISMATCH, actions, application_identities, consistent_application
 
 
@@ -76,34 +76,45 @@ def _environment(data):
 
 
 def _headline(data):
-    """Keep a single slow frame visible even when the median block has none."""
+    """Count long intervals in every measured animation, never in one chosen load."""
     targets = data["plan"]["execution"]["targets"]
-    key = ("slow-apps", "client", "implicit", "motion/gap_fraction")
-    if len(targets) > 1 and not any(overview_key(r) == key for r in data["desktop_comparison"]["differences"]):
+    if len(targets) > 1 and not data["performance_comparison_available"]:
         return ""
-    rows = {r["target"]: r for r in data["series"] if overview_key(r) == key
-            and r["independent_blocks"] == data["planned_repetitions"]}
-    counts = {r["target"]: r for r in data["series"]
-              if overview_key(r) == (*key[:3], "motion/gaps_over_1_5_refresh_periods")
-              and r["independent_blocks"] == data["planned_repetitions"]}
-    if set(rows) != set(targets) or set(counts) != set(targets):
-        return ""
+    cases = [("motion" if name == "neutral" else "slow-apps", name) for name in findings.SCENARIOS]
+    cases = [(phase, name) for phase, name in cases if data["families"][phase] == "complete"]
+    rows = {(r["target"], r["phase"], r["scenario"], r["metric"]): r for r in data["series"] + frame_rates(data)
+            if r["track"] == "client" and r["independent_blocks"] == data["planned_repetitions"]}
     lines = []
-    for name in targets:
-        samples = rows[name]["blocks"]
-        total = sum(b["samples"] for b in samples)
-        gaps = sum(b["value"] for b in counts[name]["blocks"])
-        lines.append(f'<div class="row">{_e(name.capitalize())}<span><b>{gaps:,}</b> / {total:,}</span></div>')
-    return ('<aside>Implicit sync · long intervals' + "".join(lines) +
+    for target in targets:
+        shares, counts, rates = ([rows.get((target, *case, "motion/" + metric)) for case in cases] for metric in
+                                 ("gap_fraction", "gaps_over_1_5_refresh_periods", "effective_fps"))
+        if not cases or not all(shares + counts):
+            return ""
+        total = sum(b["samples"] for r in shares for b in r["blocks"])
+        gaps = sum(b["value"] for r in counts for b in r["blocks"])
+        lines.append(f'<div class="row">{_e(target.capitalize())}<span><b>{gaps:,}</b> / {total:,}</span></div>')
+        if all(rates):
+            slowest = min(rates, key=lambda r: r["range"][0])
+            lines.append(f'<div class="small">Slowest block {_number(round(slowest["range"][0], 2))} fps · '
+                         f'{_e(findings.SCENARIOS[slowest["scenario"]])}</div>')
+    phases = {phase for phase, _ in cases}
+    scope = " and ".join(label for phase, label in (("motion", "no load"), ("slow-apps", "four loads")) if phase in phases)
+    return ('<aside>Long frame intervals · ' + scope + "".join(lines) +
             '<p>Over 1.5 refresh periods across all blocks</p></aside>')
 
 
-def _findings(items):
+def _findings(items, *, repetitions=1):
     if not items:
         return ""
+    note = ""
+    if repetitions > 1:
+        chance = _number(round(100 * findings.separation_by_chance(repetitions), 1))
+        note = (f'<p class="small">With {repetitions} blocks per side, two equivalent series can still separate '
+                f'completely by chance up to {chance}% of the time. Repeat the campaign before relying on a small '
+                'difference.</p>')
     return '<h2>Key findings</h2><div class="findings">' + "".join(
         f'<article class="finding"><h3>{_e(title)}</h3><p>{_e(text)}</p></article>'
-        for title, text in items) + "</div>"
+        for title, text in items) + "</div>" + note
 
 
 def _details(summary, body):
@@ -256,7 +267,8 @@ def comparison_html(result):
         extra = [r for r in outcome["reasons"] if r not in result["reason"]]
         if extra:
             chunks.append('<p class="warn">' + _e(". ".join(extra)) + "</p>")
-        chunks.append(_findings(findings.comparison_findings(outcome, result["replicated"])))
+        chunks.append(_findings(findings.comparison_findings(outcome, result["replicated"]),
+                                repetitions=max((r["repetitions"] for r in outcome["metrics"]), default=1)))
         chunks.append(_release_summary(outcome))
         chunks.append(_details("Installed artifact identity on each side",
                                _json({key: outcome[key] for key in ("left", "right")})))
@@ -382,7 +394,8 @@ def render_suite(directory, data):
         chunks.append('<p class="small">Values are medians across independent blocks. Brackets preserve timing bounds. '
                       'Frames and actions within a block do not count as repetitions.</p>')
     if ready:
-        chunks.extend((_findings(findings.suite_findings(data)),
+        chunks.extend((_findings(findings.suite_findings(data), repetitions=(
+                           data["planned_repetitions"] if data["performance_comparison_available"] else 1)),
                        _charts(data["series"], repetitions=data["planned_repetitions"]),
                        visuals.sections(data, traces, curves)))
     chunks += ['<h2 id="coverage">Family coverage</h2>',

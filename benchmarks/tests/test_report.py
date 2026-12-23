@@ -108,6 +108,34 @@ class Report(unittest.TestCase):
         self.assertIn("file-mismatch", presentation._version("vela", {"artifact": {
             "package": "vela", "version": "0.3", "status": "file-mismatch"}}))
 
+    def test_header_counts_every_animation_and_names_the_slowest(self):
+        def stalls(blocks):
+            for block in blocks:
+                if block["track"] == "client":
+                    for name, sample in block["audit"]["measurements"]["scenarios"].items():
+                        hit = name == "cpu" and block["target"] == "plasma" and block["repetition"] == 2
+                        sample["motion"]["gaps_over_1_5_refresh_periods"] = 9 if hit else 0
+                        intervals = sample["motion"]["presentation_intervals_ms"]
+                        sample["motion"]["presentation_intervals_ms"] = dict(intervals, mean=20 if hit else 10)
+
+        header = render(archive("slow-apps", fast=False, change=stalls)).split("</aside>")[0].split("<aside>")[1]
+        self.assertIn("Long frame intervals · four loads", header)
+        self.assertIn("Plasma<span><b>9</b> / 7,188", header)
+        self.assertIn("Slowest block 50 fps · CPU contention", header)
+        self.assertIn("Vela<span><b>0</b> / 7,188", header)
+        self.assertIn("Slowest block 100 fps", header)
+        self.assertIn("Long frame intervals · no load<", render(archive("motion", targets=["vela"])))
+        self.assertNotIn("<aside>", render(archive("overhead")))
+        self.assertNotIn("<aside>", render(archive("motion", environment={})))
+
+    def test_chance_note_accompanies_repeated_pairs_only(self):
+        note = "separate completely by chance up to 10% of the time"
+        repeated = archive("responsiveness", fast=False)
+        self.assertIn(note, render(repeated))
+        self.assertIn(note, presentation.comparison_html(compare(repeated, target="vela")))
+        for data in (archive("responsiveness"), archive("responsiveness", targets=["vela"], fast=False)):
+            self.assertNotIn("by chance", render(data))
+
     def test_independent_context_never_unlocks_an_incompatible_delta(self):
         def set_times(blocks):
             for b in blocks:
@@ -117,7 +145,8 @@ class Report(unittest.TestCase):
                     motion["presentation_intervals_ms"]["mean"] = (10, 25, 50)[b["repetition"] - 1]
 
         first = archive("slow-apps", fast=False, change=set_times)
-        self.assertIn("<b>1</b> / 1,797", render(first))
+        # Implicit sync has one gap. Each other load keeps two in every block.
+        self.assertIn("<b>19</b> / 7,188", render(first))
         result = compare(first, target="vela")
         self.assertIn("Input latency · ms", presentation.comparison_html(result))
         rates = [r for r in result["targets"]["vela"]["metrics"] if r["metric"] == "motion/effective_fps"]

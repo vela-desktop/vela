@@ -9,7 +9,7 @@ from vela_bench import suite, visuals
 
 
 def render(plan, blocks, traces=(), curves=()):
-    return visuals.sections(dict(suite.summarize(plan, blocks), plan=plan), traces, curves)
+    return visuals.sections(dict(suite.summarize(plan, blocks), plan=plan, blocks=blocks), traces, curves)
 
 
 class StaticViews(unittest.TestCase):
@@ -59,6 +59,28 @@ class StaticViews(unittest.TestCase):
         first = blocks[0]["audit"]["measurements"]["scenarios"]["neutral"]["input"]
         first["injection_to_presentation_lower_ms"]["samples"] = 99
         self.assertNotIn("<polyline", render(plan, blocks, curves=curves))
+
+    def test_load_strip_follows_the_worst_load(self):
+        plan, blocks = fixture(phases=["slow-apps"], fast=False)
+        clients = [b["audit"]["measurements"]["scenarios"] for b in blocks if b["track"] == "client"]
+        for scenarios in clients:
+            for sample in scenarios.values():
+                sample["motion"]["gaps_over_1_5_refresh_periods"] = 0
+                sample["motion"]["presentation_intervals_ms"] = dict(sample["motion"]["presentation_intervals_ms"], mean=10)
+        traces = [dict(target="vela", phase="slow-apps", scenario=mode, repetition=1, intervals=[10, peak])
+                  for mode, peak in (("implicit", 111), ("cpu", 222), ("gpu", 333))]
+        clients[0]["gpu"]["motion"]["presentation_intervals_ms"]["mean"] = 12.5
+        text = render(plan, blocks, traces)
+        self.assertIn("No load produced a long interval", text)
+        self.assertIn("333 ms peak", text)
+        self.assertIn("<td>80</td><td>0 / 0 / 0</td>", text)
+        # One stall in one block outranks a slower load without any stall.
+        clients[-1]["cpu"]["motion"]["gaps_over_1_5_refresh_periods"] = 1
+        text = render(plan, blocks, traces)
+        self.assertIn("Frame pacing under load · CPU contention", text)
+        self.assertIn("222 ms peak", text)
+        self.assertNotIn("111 ms peak", text)
+        self.assertNotIn("333 ms peak", text)
 
     def test_matched_effect_uses_control_in_each_block(self):
         plan, blocks = fixture(phases=["slow-apps"], targets=["vela"], fast=False)

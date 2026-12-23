@@ -211,7 +211,7 @@ def overview_key(row):
     return row["phase"], row["track"], row["scenario"], row["metric"]
 
 
-def _release_series(data):
+def frame_rates(data):
     """Derive effective frame rates from audited intervals without changing archived statistics."""
     from .series import combine_series
     rates = []
@@ -228,7 +228,11 @@ def _release_series(data):
                              samples=intervals["samples"])
                 rates.append(dict(phase=block["phase"], track="client", target=block["target"], scenario=scenario,
                                   metric="motion/effective_fps", interval=False, unit="fps", blocks=[value]))
-    return data["series"] + combine_series([rates])
+    return combine_series([rates])
+
+
+def _release_series(data):
+    return data["series"] + frame_rates(data)
 
 
 def _snapshot(data, target):
