@@ -9,6 +9,7 @@ addresses the display manager, PAM, a desktop, a VT or physical hardware.
 Requires a running user manager and PyGObject. Run explicitly, unprivileged.
 """
 
+from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
@@ -18,8 +19,6 @@ import tempfile
 import time
 import uuid
 
-from gi.repository import Gio, GLib
-
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from vela_bench import BenchError
 from vela_bench.archive import atomic_json, read_json
@@ -28,6 +27,8 @@ from vela_bench.pilot import properties, restore_display_manager
 
 
 def main(output=None):
+    from gi.repository import Gio, GLib
+
     if os.getuid() == 0:
         raise RuntimeError("run the user-manager integration unprivileged")
     address = f"unix:path=/run/user/{os.getuid()}/bus"
@@ -155,12 +156,15 @@ def main(output=None):
                 path.write_text(json.dumps(evidence, indent=2) + "\n")
             print(json.dumps(evidence, indent=2))
     finally:
-        for unit in units:
-            run(["systemctl", "--user", "stop", unit], check=False)
-            run(["systemctl", "--user", "reset-failed", unit], check=False)
-        for unit in refs:
-            reference("UnrefUnit", unit)
-        connection.close_sync(None)
+        # Stop and reset each unit before releasing references, even if a
+        # previous stop timed out. ExitStack runs callbacks in reverse order.
+        with ExitStack() as cleanup:
+            cleanup.callback(connection.close_sync, None)
+            for unit in reversed(refs):
+                cleanup.callback(reference, "UnrefUnit", unit)
+            for unit in reversed(units):
+                cleanup.callback(run, ["systemctl", "--user", "reset-failed", unit], check=False)
+                cleanup.callback(run, ["systemctl", "--user", "stop", unit], check=False)
 
 
 if __name__ == "__main__":

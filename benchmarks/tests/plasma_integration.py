@@ -31,6 +31,11 @@ from vela_bench.desktop_pixels import evidence
 from vela_bench.pixels import pattern_metrics
 
 
+def check_fractional_pattern(metrics):
+    if metrics['checked_pixels'] <= 100000 or not metrics['pixel_equality']:
+        raise AssertionError(metrics)
+
+
 def child(adapter, base):
     runtime = Path(os.environ["XDG_RUNTIME_DIR"])
     inherited = dict(os.environ)
@@ -225,7 +230,7 @@ def child(adapter, base):
             path = base / 'fractional-pattern.png'
             path.write_bytes(base64.b64decode(record['png_base64'], validate=True))
             metrics = pattern_metrics(path, meta, [800, 600], 1.25)
-            assert metrics['checked_pixels'] > 100000, metrics
+            check_fractional_pattern(metrics)
             checks['fractional_pattern_native_kwin_capture_and_scale_restore'] = True
         finally:
             process.terminate()

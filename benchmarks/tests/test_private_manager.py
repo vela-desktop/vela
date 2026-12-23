@@ -5,8 +5,9 @@ import os
 from pathlib import Path
 import subprocess
 import sys
+import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import MagicMock, call, patch
 
 from private_manager import PrivateManager
 from vela_bench.diagnostics import user_command
@@ -70,3 +71,52 @@ class PrivateUnits(unittest.TestCase):
         mapped = manager.mapped(command[:command.index('/usr/bin/systemd-run')] + control)
         self.assertEqual(mapped, [*control[:-1], manager.prefix + 'scene.service'])
         self.assertNotIn('/usr/bin/env', PrivateManager().mapped(command))
+
+
+class FixtureCleanup(unittest.TestCase):
+    """Interrupt each standalone fixture before it completes the measurement."""
+
+    def setUp(self):
+        repository = MagicMock()
+        self.enterContext(patch.dict(sys.modules, {'gi.repository': repository}))
+        self.enterContext(patch.object(sys, 'path', sys.path.copy()))
+        self.connection = repository.Gio.DBusConnection.new_for_address_sync.return_value
+        self.enterContext(patch.object(os, 'getuid', return_value=1001))
+        self.run = self.enterContext(patch.object(subprocess, 'run'))
+        self.ok = subprocess.CompletedProcess([], 0)
+        self.timeout = subprocess.TimeoutExpired('systemctl', 8)
+
+    def test_vt_stop_timeout_still_closes_bus_removes_templates_and_reloads(self):
+        import vt_integration
+        root = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.run.side_effect = [RuntimeError('initial reload failed'), self.timeout, self.ok,
+                                self.ok, self.ok, self.ok]
+        with patch.object(vt_integration, 'Path', return_value=root), self.assertRaises(subprocess.TimeoutExpired):
+            vt_integration.main()
+        self.assertEqual([c.args[0][2] for c in self.run.call_args_list],
+                         ['daemon-reload', 'stop', 'stop', 'daemon-reload', 'reset-failed', 'reset-failed'])
+        self.connection.close_sync.assert_called_once_with(None)
+        self.assertEqual(list((root / '1001/systemd/user').iterdir()), [])
+
+    def test_manager_stop_timeout_still_resets_unit_and_releases_reference(self):
+        import manager_integration
+        self.run.side_effect = [self.ok, RuntimeError('show failed'), self.timeout, self.ok]
+        with self.assertRaises(subprocess.TimeoutExpired):
+            manager_integration.main()
+        self.assertEqual([c.args[0][2] for c in self.run.call_args_list[-2:]], ['stop', 'reset-failed'])
+        self.assertEqual([c.args[3] for c in self.connection.call_sync.call_args_list], ['RefUnit', 'UnrefUnit'])
+        self.connection.close_sync.assert_called_once_with(None)
+
+    def test_resource_stop_timeout_still_terminates_and_reaps_the_launch_client(self):
+        import resource_integration
+        self.run.side_effect = self.timeout
+        with patch.object(subprocess, 'Popen') as launch:
+            process = launch.return_value
+            process.stdout.readline.side_effect = RuntimeError('measurement failed')
+            process.poll.return_value = None
+            process.communicate.side_effect = [subprocess.TimeoutExpired('systemd-run', 3), (b'', b'')]
+            with self.assertRaises(subprocess.TimeoutExpired):
+                resource_integration.main()
+        process.terminate.assert_called_once_with()
+        process.kill.assert_called_once_with()
+        self.assertEqual(process.communicate.call_args_list, [call(timeout=3), call(timeout=3)])

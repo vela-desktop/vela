@@ -7,6 +7,7 @@
 No VT, getty, PAM, desktop or system service is addressed. Production names
 are mapped to random private templates whose only command is /usr/bin/true.
 """
+from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
@@ -15,14 +16,14 @@ import sys
 import tempfile
 import uuid
 
-from gi.repository import Gio,GLib
-
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]))
 from vela_bench.host import Layout,SAFE_ENV,HostOperationError
 from vela_bench.pilot import reserve_vt
 
 
 def main():
+    from gi.repository import Gio, GLib
+
     if os.getuid()==0:
         raise RuntimeError('Run this isolated user-manager check unprivileged')
     runtime=Path('/run/user')/str(os.getuid())
@@ -45,7 +46,18 @@ def main():
     address=env['DBUS_SESSION_BUS_ADDRESS']
     connection=Gio.DBusConnection.new_for_address_sync(address,
         Gio.DBusConnectionFlags.AUTHENTICATION_CLIENT|Gio.DBusConnectionFlags.MESSAGE_BUS_CONNECTION,None,None)
-    try:
+    with ExitStack() as cleanup:
+        # Register in reverse order. A timed-out stop must not strand the
+        # other alias, the bus connection or any of the private masks.
+        for name in reversed(names):
+            cleanup.callback(run, ['systemctl', '--user', 'reset-failed', name], check=False)
+        cleanup.callback(run, ['systemctl', '--user', 'daemon-reload'])
+        for path in paths:
+            cleanup.callback(path.unlink, missing_ok=True)
+        cleanup.callback(connection.close_sync, None)
+        for name in reversed(names):
+            cleanup.callback(run, ['systemctl', '--user', 'stop', name], check=False)
+
         paths[0].write_text('[Unit]\nDescription=Vela isolated alias mask check\n[Service]\nType=oneshot\nExecStart=/usr/bin/true\nRemainAfterExit=yes\n')
         paths[1].symlink_to(canonical)
         run(['systemctl','--user','daemon-reload'])
@@ -86,15 +98,6 @@ def main():
                 assert attempted.returncode and 'masked' in attempted.stderr,attempted.stderr
             print(json.dumps({'scope':'real-user-manager-private-aliases-no-vt-or-system-units',
                 'both_names_masked':True,'both_starts_refused':True,'owned_masks':state['masked_units'],**observations}))
-    finally:
-        for name in names:
-            run(['systemctl','--user','stop',name],check=False)
-        connection.close_sync(None)
-        for path in reversed(paths):
-            path.unlink(missing_ok=True)
-        run(['systemctl','--user','daemon-reload'])
-        for name in names:
-            run(['systemctl','--user','reset-failed',name],check=False)
 
 
 if __name__=='__main__':

@@ -58,14 +58,16 @@ def main():
             'live_pid_start_parent_command_identity_verified':True,'transport_pss_recorded_separately':True,
             'offline_metrics_recomputed':True,'root_controller_cgroup_case':'CPU-fixture-only'}))
     finally:
-        subprocess.run(['systemctl','--user','stop',unit],env=env,stdin=subprocess.DEVNULL,capture_output=True,timeout=8)
-        if process.poll() is None:
-            process.terminate()
         try:
-            process.communicate(timeout=3)
-        except subprocess.TimeoutExpired:
-            process.kill()
-            process.communicate(timeout=3)
+            subprocess.run(['systemctl','--user','stop',unit],env=env,stdin=subprocess.DEVNULL,capture_output=True,timeout=8)
+        finally:
+            if process.poll() is None:
+                process.terminate()
+            try:
+                process.communicate(timeout=3)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.communicate(timeout=3)
 
 
 if __name__=='__main__':
