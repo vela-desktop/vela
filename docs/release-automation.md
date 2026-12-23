@@ -77,6 +77,95 @@ what a hotfix is for; what has to shrink is the work around it.
   Neither lives in the file, so publishing a patch release never edits
   `main`'s `versions.conf`.
 
+## Maintenance backports
+
+A patch should require reviewing the selected fixes once, while each change
+is still fresh. During review, apply the [maintenance policy](release-channels.md#release-branches).
+Use the series label on the original PR, for example `backport-0.2` for
+0.2.x. Create the label on GitHub if this is the first fix in a new series.
+Keep the label after the backport merges. Unlabelled PRs stay out of the
+queue. An agent should flag a doubtful choice in the source PR.
+
+Run these from an up-to-date `main` with Git, a Git identity and authenticated
+GitHub CLI. The older 0.2 branch predates these commands.
+
+```sh
+python3 scripts/release.py backports          # preview, no publication
+python3 scripts/release.py backports --sync   # update or open a draft
+```
+
+[Backports](../.github/workflows/backports.yml) runs the second command
+after pushes to `main` and maintenance branches carrying the workflow.
+It also runs every six hours to pick up late labels and missed events.
+Use Actions → Backports → Run workflow on `main` to reconcile sooner.
+The job summary and warnings identify fixes needing manual work. A green
+sync means the queue was processed. Check the outstanding items separately.
+
+### What gets published
+
+The highest numeric published Beta selects the only supported branch.
+The script matches the labelled squash SHAs on `main` against the original
+commits of open and merged maintenance PRs. Their `-x` markers survive in
+the PR even after squash merging. This also covers existing manual ports.
+Keep one marker per source, on its own line, when adapting a fix by hand.
+
+```text
+(cherry picked from commit <full original SHA>)
+```
+
+The script uses a temporary worktree. It merges the release tip into
+the draft and tries outstanding picks in mainline order. Only complete
+picks reach the remote, in one ordinary push. Reserve
+`backport/0.<minor>-queue-<first PR number>` for this automation. Manual
+commits on an open draft stay in its history. Marking it ready freezes
+the batch. An open version preparation PR or a version ahead of the
+published Beta pauses new work until publication. State is rechecked
+before pushing. Check the final head SHA when reviewing, since changing
+draft status and pushing are separate GitHub operations.
+
+The workflow can open drafts with the repository token when Actions is
+allowed to create PRs. GitHub then requires a maintainer to [start the
+resulting CI runs](https://docs.github.com/en/actions/concepts/security/github_token).
+For automatic CI, install a dedicated GitHub App on this repository only.
+Give it read and write access to Contents and Pull requests. Set the
+Actions secret `BACKPORT_APP_PRIVATE_KEY` to its PEM key and the Actions
+variable `BACKPORT_APP_ID` to its application ID. The workflow never
+approves, merges, tags or runs code from a PR.
+
+### Conflicts and recovery
+
+- A conflict in `CHANGELOG.md` is resolved only for whole new entries
+  under Unreleased. Import just the delta of the selected fix. Published
+  notes must remain unchanged, even after a clean Git pick. Independent
+  additions to `CONTRIBUTORS.md` use the contributor's login as the key.
+  A blanket union could import unrelated features or the wrong credits.
+- For a guide in `docs/`, both sides must append distinct prose sections
+  to the same unchanged text. For a Qt catalog, the script can rebuild
+  the conflicted file from the Beta copy and complete new messages in
+  existing contexts. It preserves the language and existing translations.
+- A source merge commit needs a maintainer to choose the mainline parent.
+  The queue defers it along with ambiguous fixes, workflow changes and
+  version bumps. Other independent fixes can proceed. For remaining conflicts,
+  adapt the fix in a separate PR. Regenerate affected Qt catalogs on
+  the maintenance branch as needed and verify existing translations.
+  If the base merge conflicts, update the draft manually before asking
+  the workflow to append more fixes.
+- Inspect the final diff, original author sign-offs, tests and release
+  notes before merging. Review any dependencies omitted from the Beta.
+  Follow the [usual GPU policy](ci-quality.md#gpu-ci-policy) for the batch.
+  Run the report again before preparing the version.
+- After an interrupted first push, a retry verifies the unpublished
+  branch by replaying the picks. Unexpected commits need inspection.
+  Removing a label after a pick pauses the draft and preserves its
+  commits. Restore the label to resume, or review the draft manually
+  and revert the unwanted change before merging. Closing a queue without
+  merging holds its picks. Reopen it to resume or prepare a manual port.
+
+In an isolated replay of twelve 0.2.1 candidates from `main` at `b99a0d6d`
+onto `f74b2270`, six applied automatically. No changelog conflict blocked
+a pick. Six needed review of other files, including workflow changes
+and the Files adaptation. This checks Git integration only.
+
 ## 4. The rehearsal tag
 
 `rehearsal/v0.2.1` on the candidate commit starts `build.yml` like
@@ -224,6 +313,11 @@ patch release whose branch does not exist.
   `v0.2.0`.
 
 ## 10. Tests
+
+- `python3 -m unittest discover -s scripts/tests -p 'test_backport*.py'`
+  exercises real Git histories, a bare remote and an offline GitHub CLI
+  fixture, including conflicts, duplicate runs, concurrent changes, recovery
+  and the workflow's bot identity.
 
 - `packaging/tests/test_beta_publication.py` runs the real publication
   script with a fake `gh`: a real tag creates a normal release, a

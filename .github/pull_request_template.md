@@ -4,6 +4,9 @@
 
 <!-- The problem, and what this change does about it. Link the issue. -->
 
+<!-- For a fix, say whether it affects the current Beta and how badly.
+     Maintainers label important fixes backport-0.<minor> during review. -->
+
 ## How it was tested
 
 <!-- Tests added or run. For renderer, compositor or shell changes, the GPU
