@@ -3,7 +3,7 @@
 <a id="01--first-beta-stability-integration-release-readiness"></a>
 <a id="02--personalization-productivity-and-architectural-hardening"></a>
 
-The current Beta is [`v0.2.0`](https://github.com/vela-desktop/vela/releases/tag/v0.2.0).
+The current Beta is [`v0.2.1`](https://github.com/vela-desktop/vela/releases/tag/v0.2.1).
 The [release history](release-history.md) covers every Beta series and its
 maintenance releases. `main` carries the next release, available on the
 Experimental channel. The targets for 0.3–0.6 are provisional. See
