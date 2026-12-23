@@ -143,8 +143,9 @@ approves, merges, tags or runs code from a PR.
   to the same unchanged text. For a Qt catalog, the script can rebuild
   the conflicted file from the Beta copy and complete new messages in
   existing contexts. It preserves the language and existing translations.
-- An ambiguous fix, a workflow change or a version bump stays out of
-  the batch. Other independent fixes can proceed. For remaining conflicts,
+- A source merge commit needs a maintainer to choose the mainline parent.
+  The queue defers it along with ambiguous fixes, workflow changes and
+  version bumps. Other independent fixes can proceed. For remaining conflicts,
   adapt the fix in a separate PR. Regenerate affected Qt catalogs on
   the maintenance branch as needed and verify existing translations.
   If the base merge conflicts, update the draft manually before asking

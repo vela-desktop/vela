@@ -35,17 +35,28 @@ elif args[:2] == ["pr", "list"] and arg("--base") == "main":
     result = data["sources"]
 elif args[:2] == ["pr", "list"]:
     assert arg("--base") == "release/0.2" and arg("--state") == "all"
-    result = [pr.copy() for pr in data["prs"]]
+    limit = int(arg("--limit"))
+    assert limit <= 40 or "commits" not in arg("--json").split(",")
+    result = [pr.copy() for pr in data["prs"][:limit]]
     if os.environ.get("TEST_READY_DURING_SYNC"):
         data["prs"][0]["isDraft"] = False
         state.write_text(json.dumps(data))
     for pr in result:
+        if "commits" in pr:
+            continue
         head = pr["headRefName"]
         pr["headRefOid"] = git("rev-parse", head)
         pr["commits"] = [
             {"oid": sha, "messageHeadline": git("show", "-s", "--format=%s", sha),
              "messageBody": git("show", "-s", "--format=%b", sha)}
             for sha in git("rev-list", "--reverse", "release/0.2.." + head).splitlines()]
+elif args[:2] == ["pr", "view"]:
+    assert arg("--json") == "commits"
+    pr = next(row for row in data["prs"] if row["number"] == int(args[2]))
+    data.setdefault("views", []).append(pr["number"])
+    state.write_text(json.dumps(data))
+    print(json.dumps({"commits": pr["commits"]}))
+    sys.exit(0)
 elif args[:2] == ["pr", "create"]:
     assert "--draft" in args and arg("--base") == "release/0.2"
     if os.environ.get("TEST_FAIL_CREATE"):
@@ -116,6 +127,26 @@ class Backports(unittest.TestCase):
 
     def refs(self):
         return self.git("ls-remote", "origin")
+
+    def test_forty_targets_fetch_commits_only_for_eligible_prs(self):
+        self.change("first", "merged port", 349)
+        first = self.git("rev-parse", "HEAD")
+        self.change("second", "open port", 359)
+        second = self.git("rev-parse", "HEAD")
+        data = self.data()
+        # A merged fork and an open local port count. Open forks do not.
+        data["prs"] = [dict(number=n, state="OPEN", isDraft=True, isCrossRepository=True,
+                            headRefName=f"port-{n}", headRefOid=second, mergeCommit=None, commits=[])
+                       for n in range(400, 440)]
+        data["prs"][0].update(state="MERGED", isDraft=False, mergeCommit={"oid": first},
+                              commits=[{"messageBody": f"(cherry picked from commit {first})"}])
+        data["prs"][-1].update(isCrossRepository=False,
+                               commits=[{"messageBody": f"(cherry picked from commit {second})"}])
+        self.state.write_text(json.dumps(data))
+        report = self.run_queue()
+        self.assertIn("#349 integrated via #400", report)
+        self.assertIn("#359 in review via #439", report)
+        self.assertCountEqual(self.data()["views"], [400, 439])
 
     def test_preview_and_cumulative_queue_skip_only_the_conflict(self):
         self.change("shared", "one", 379)
@@ -278,4 +309,24 @@ class Backports(unittest.TestCase):
         self.state.write_text(json.dumps(data))
         before = self.refs()
         self.assertIn("paused", self.run_queue("--sync"))
+        self.assertEqual(self.refs(), before)
+
+    def test_merge_commit_defers_only_its_own_fix(self):
+        self.change("first", "before merge", 349)
+        self.git("switch", "-c", "topic")
+        self.change("topic-only", "requires a mainline decision")
+        self.git("switch", "main")
+        self.git("merge", "--no-ff", "--signoff", "-m", "Merge topic", "topic")
+        data = self.data()
+        data["sources"].append(dict(number=350, mergeCommit={"oid": self.git("rev-parse", "HEAD")}))
+        self.state.write_text(json.dumps(data))
+        self.change("last", "after merge", 359)
+
+        report = self.run_queue("--sync")
+        self.assertIn("#350 needs manual work on merge commit", report)
+        pr, = self.data()["prs"]
+        head = f"origin/{pr['headRefName']}"
+        self.assertEqual(self.git("diff", "--name-only", BASE, head).splitlines(), ["first", "last"])
+        before = self.refs()
+        self.assertIn("#350 needs manual work on merge commit", self.run_queue("--sync"))
         self.assertEqual(self.refs(), before)

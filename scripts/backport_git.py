@@ -238,6 +238,9 @@ def _integrate(tree, sha, *, merge):
     else:
         command = ("cherry-pick", "-x", "-s")
         pending = git_dir / "CHERRY_PICK_HEAD"
+        # A maintainer must choose the mainline parent for a merge commit.
+        if _git(tree, "rev-list", "--no-walk", "--merges", sha).stdout:
+            return ["merge commit"]
         if blocked := _check_fix(tree, sha + "^", sha):
             return blocked
 
