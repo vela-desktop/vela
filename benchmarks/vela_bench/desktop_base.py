@@ -16,6 +16,7 @@ from .archive import atomic_json, decode_json, read_json
 from .calibration import Lines, stop_process
 from .diagnostics import user_command, stop_instrument
 from .pixels import image_bytes
+from .targets import measured
 
 VERSION = 'p3-desktop-base-v4'
 PHASES = ('responsiveness', 'motion')
@@ -98,7 +99,7 @@ def validate_frames(rows, target, profile, directory, stem, *, partial=False, of
                     allow_inline_png=False, pixel_reader=None, rectangles=False):
     if (not partial and len(rows) != 12) or not 1 <= len(rows) <= 12:
         raise BenchError('Incomplete desktop capture sequence')
-    backend = 'ext-image-copy-capture-v1' if target == 'vela' else 'kwin-screenshot2-v1'
+    backend = measured(target).capture
     end = previous_end
     for index, row in enumerate(rows,offset):
         if (row.get('event') != 'capture' or row.get('index') != index or row.get('backend') != backend

@@ -12,6 +12,7 @@ import resource
 import time
 
 from . import BenchError
+from .targets import MEASURED, measured
 
 HASH_CHUNKS = 16384
 HASH_DATA = bytes(range(256))*4096
@@ -20,8 +21,7 @@ APPLICATION = {'method': 'qt-table-local-v1', 'rows': 512, 'steps': 48, 'timer_m
                'backend': 'wayland', 'capture_enabled': False,
                'evidence': 'visible selection, viewport paint and ordered table contents'}
 SERVICE_SCOPE = 'populated-service-units-under-system.slice-v1'
-PRIVATE_DESKTOP = {'vela': ('vela-compositor', 'vela-shell'),
-                   'plasma': ('kwin_wayland', 'plasmashell', 'kactivitymanagerd')}
+PRIVATE_DESKTOP = {target: measured(target).private_components for target in MEASURED}
 
 
 def application_metrics(events, uid, samples):

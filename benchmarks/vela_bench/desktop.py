@@ -19,6 +19,7 @@ from .measurements import PRODUCER_ACQUIRE_EVIDENCE, SPEC_V3 as P2_SPEC_V3
 from .measurements import producer_metrics
 from .pixels import PNGRowCache
 from .platform_workloads import scaling_actions
+from .targets import DESKTOPS, measured
 
 SCENE,LAUNCHED,DRAG_GRIP=desktop_base.SCENE,desktop_base.LAUNCHED,desktop_base.DRAG_GRIP
 PEER=0x715002
@@ -279,7 +280,7 @@ def metrics(action,directory,target,profile,streams,uid,*,check_pixels=True,pixe
     final_state=state_at(state,rows[-1]['end_monotonic_ns'])
     rect=rows[-1]['rectangles'].get(str(SCENE))
     if kind in ('launcher-open','menu-open','alt-tab'):
-        expected={'launcher-open':['launcher'],'menu-open':['window-menu' if target=='vela' else 'window-menu-plasma'],
+        expected={'launcher-open':['launcher'],'menu-open':[measured(target).window_menu],
                   'alt-tab':['alt-tab-begin','alt-tab-end']}[kind]
         if commands!=expected or result['first_observed_response_upper_ms'] is None:
             raise BenchError('Native UI did not visibly respond to its declared action')
@@ -384,7 +385,7 @@ def metrics(action,directory,target,profile,streams,uid,*,check_pixels=True,pixe
                 raise BenchError('Restore lacks an identified maximized window before the second stimulus')
         result['final_geometry']=rect
     elif kind in ('workspace-out','workspace-back'):
-        expected=('workspace-next' if kind=='workspace-out' else 'workspace-previous') if target=='vela' else ('workspace-second-plasma' if kind=='workspace-out' else 'workspace-first-plasma')
+        expected=measured(target).workspace_out if kind=='workspace-out' else measured(target).workspace_back
         if commands!=[expected]:
             raise BenchError('Workspace shortcut changed')
         workspace=action['workspace_after']
@@ -488,8 +489,8 @@ class Controller:
             self.active_injections.append(receipt)
         return receipt
     def workspace(self, operation='state', owned_id=None):
-        if operation != 'state' and self.target != 'plasma':
-            raise BenchError('Vela workspace access is read-only')
+        if operation != 'state' and not measured(self.target).owns_workspace:
+            raise BenchError(DESKTOPS[self.target].title + ' workspace access is read-only')
         args = [str(self.layout.helper.parent/'vela-bench-desktop'), '--workspace', self.target, operation]
         if operation == 'remove':
             if not isinstance(owned_id, str) or not re.fullmatch(r'[0-9A-Za-z{}-]{1,64}', owned_id):
@@ -609,12 +610,12 @@ def check_fixture(initial, prepared, *, require_identity=True):
         if ('stable_ids' not in initial or initial['stable_ids'] != prepared.get('stable_ids')
                 or 'created_id' in initial or (initial['count'] > 1 and 'created_id' in prepared)):
             raise BenchError('Workspace identity evidence changed')
-        if initial['count'] == 1 and (initial['target'] != 'plasma' or not initial['stable_ids']
+        if initial['count'] == 1 and (not measured(initial['target']).owns_workspace or not initial['stable_ids']
                 or prepared['count'] != 2 or prepared.get('created_id') != prepared['ids'][1]):
             raise BenchError('Missing workspace creation receipt')
-    if require_identity and initial['target'] == 'vela' and (
+    if require_identity and not measured(initial['target']).owns_workspace and (
             initial['count'] != 2 or initial['names'][1] != 'Vela benchmark fixture'):
-        raise BenchError('Vela did not load the disposable workspace pair')
+        raise BenchError(DESKTOPS[initial['target']].title + ' did not load the disposable workspace pair')
     if initial['count'] == 1:
         expected = (prepared['count'] == 2 and prepared['ids'][:1] == initial['ids']
                     and prepared['names'] == initial['names'] + ['Vela benchmark fixture'])
@@ -634,7 +635,7 @@ def restore_workspaces(c, target, initial, prepared):
     if not same_workspaces(state, expected):
         raise BenchError('Workspace topology changed before cleanup, nothing removed')
     if state['current_index'] != 0:
-        c.pulse('workspace-previous' if target == 'vela' else 'workspace-first-plasma')
+        c.pulse(measured(target).workspace_back)
         deadline = time.monotonic() + 2
         while state['current_index'] != 0 and time.monotonic() < deadline:
             time.sleep(.1)
@@ -642,8 +643,8 @@ def restore_workspaces(c, target, initial, prepared):
     if state['current_index'] != 0 or not same_workspaces(state, expected):
         raise BenchError('Workspace one not restored or topology changed, nothing removed')
     if initial['count'] == 1 and prepared is not None:
-        if target != 'plasma':
-            raise BenchError('Vela workspace access is read-only')
+        if not measured(target).owns_workspace:
+            raise BenchError(DESKTOPS[target].title + ' workspace access is read-only')
         state = read_state('remove', prepared['created_id'])
     if state['current_index'] != 0 or not same_workspaces(state, initial):
         raise BenchError('Workspace state did not restore to initial topology')
@@ -656,8 +657,8 @@ def workspace_actions(c, target, result):
     workspace_audit(initial, target, c.record['uid'])
     if initial['current_index'] != 0:
         raise BenchError('Fresh desktop did not start on workspace one')
-    if target == 'vela' and initial['count'] < 2:
-        raise BenchError('Vela motion requires two preconfigured workspaces')
+    if not measured(target).owns_workspace and initial['count'] < 2:
+        raise BenchError(DESKTOPS[target].title + ' motion requires two preconfigured workspaces')
     prepared = None
     failed = False
     try:
@@ -668,8 +669,7 @@ def workspace_actions(c, target, result):
         # A failed or unacknowledged creation does not grant ownership.
         prepared = reported
         c.start()
-        commands = (('workspace-next', 'workspace-previous') if target == 'vela'
-                    else ('workspace-second-plasma', 'workspace-first-plasma'))
+        commands = (measured(target).workspace_out, measured(target).workspace_back)
         for kind, command in zip(('workspace-out', 'workspace-back'), commands):
             c.simple(kind, kind, [command])
     except BaseException:
@@ -780,7 +780,7 @@ def run_observation(host,record,directory,target,layout,profile,phase,health,pro
             c.capture('alt-tab','alt-tab',lambda i,rows:c.pulse('alt-tab-begin') if i==1 else c.pulse('alt-tab-end') if i==5 else None)
             c.stop('peer')
             time.sleep(.4)
-            opened=c.simple('window-menu','menu-open',['window-menu' if target=='vela' else 'window-menu-plasma'])
+            opened=c.simple('window-menu','menu-open',[measured(target).window_menu])
             closed=c.simple('window-menu-close','menu-close',['escape'])
             desktop_base.check_panel_pair(opened['captures'],closed['captures'],SPEC['menu_changed_tiles_minimum'])
         elif phase=='motion':
@@ -935,14 +935,13 @@ def workspace_audit(value, target, uid, *, prepared=False, require_identity=True
     if 'stable_ids' in value:
         stable = value['stable_ids']
         if stable is True:
-            pattern = r'[1-9][0-9]*' if target == 'vela' else r'[0-9A-Za-z{}-]{1,64}'
-            valid = all(re.fullmatch(pattern, item) for item in value['ids'])
+            valid = all(re.fullmatch(measured(target).workspace_id, item) for item in value['ids'])
         else:
-            valid = (stable is False and target == 'vela'
+            valid = (stable is False and measured(target).indexed_workspaces
                      and all(item == str(index) for index, item in enumerate(value['ids'])))
         if not valid:
             raise BenchError('Invalid workspace ID provenance')
-    if 'created_id' in value and (not prepared or target != 'plasma' or value.get('stable_ids') is not True
+    if 'created_id' in value and (not prepared or not measured(target).owns_workspace or value.get('stable_ids') is not True
             or value['count'] != 2 or value['created_id'] != value['ids'][1]):
         raise BenchError('Invalid workspace creation receipt')
 
