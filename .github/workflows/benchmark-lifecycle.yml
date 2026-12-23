@@ -40,6 +40,8 @@ jobs:
         run: python3 benchmarks/tests/quiescence_integration.py
       - name: Native greeter service outside the display-manager cgroup
         run: python3 benchmarks/tests/greeter_integration.py
+      - name: Deadline releases setsid descendants and independent instruments
+        run: python3 benchmarks/tests/selftest_timeout_integration.py
       # The desktop input helper through the real kernel, as root: only the
       # TTY acceptance would exercise it otherwise. The test grabs the event
       # node, so nothing else on the runner receives its shortcuts.

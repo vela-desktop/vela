@@ -52,6 +52,30 @@ class Fixture(unittest.TestCase):
                 with self.subTest(args=args), self.assertRaisesRegex(RuntimeError, 'private KWin'):
                     kwin.cli(args)
 
+    def test_kwin_input_only_targets_the_scaling_controller_socket(self):
+        runtime = self.base / 'runtime'
+        env = {'XDG_RUNTIME_DIR': str(runtime), 'DBUS_SESSION_BUS_ADDRESS': 'unix:path=' + str(runtime / 'bus')}
+        with patch.dict(os.environ, env, clear=True), patch.object(Path, 'is_socket', return_value=True), \
+                patch.object(kwin, 'keyboard') as send:
+            for other in ('wayland-session-selftest', 'wayland-private-p3'):
+                os.environ['WAYLAND_DISPLAY'] = other
+                with self.subTest(other=other), self.assertRaisesRegex(RuntimeError, 'private KWin'):
+                    kwin.cli(['--keyboard'])
+            send.assert_not_called()
+            os.environ['WAYLAND_DISPLAY'] = 'wayland-vela-scaling-check'
+            kwin.cli(['--keyboard'])
+            send.assert_called_once_with()
+
+    def test_full_supervisor_selects_both_matrices_and_both_resource_controllers(self):
+        import selftest
+        cases = {name: (argv, env) for name, argv, _, env in selftest.cases('full', self.base)}
+        self.assertEqual(cases['p4-vela'][1]['VELA_TEST_CORPUS'], 'full')
+        self.assertIn('--full', cases['p4-plasma'][0])
+        for desktop in ('vela', 'plasma'):
+            command, env = cases['resources-' + desktop]
+            self.assertIn('--resources', command)
+            self.assertEqual(env['VELA_P4_EVIDENCE'], 'evidence')
+
     def test_kwin_parking_reaches_the_left_edge_midpoint_at_every_scale(self):
         device = Mock()
         device.stdin = StringIO()
@@ -80,11 +104,13 @@ class Fixture(unittest.TestCase):
             p4_fixture.verify_kwin_input(fake)
 
     def test_kwin_selects_both_matrices_with_xwayland_and_preserves_standalone_modes(self):
-        for mode in ('full', 'pattern', 'corpus', 'interactions'):
+        for mode in ('full', 'pattern', 'corpus', 'resources', 'interactions', 'contention'):
             with self.subTest(mode=mode), patch.object(kwin, 'main') as main:
                 kwin.cli(['adapter'] + ([] if mode == 'pattern' else ['--' + mode]))
                 main.assert_called_once_with(Path('adapter'), mode)
-        with patch.object(kwin, 'import_module'), patch.object(kwin.os, 'getuid', return_value=1001), \
+        owned = 'vela_selftest_' + '2' * 32 + '.slice'
+        with patch.dict(os.environ, VELA_SELFTEST_SLICE=owned, VELA_KACTIVITYMANAGERD='/fake/kactivitymanagerd'), \
+                patch.object(kwin, 'import_module'), patch.object(kwin.os, 'getuid', return_value=1001), \
                 patch.object(kwin.subprocess, 'Popen') as launch, patch.object(kwin, 'stop_process_group') as stop:
             def started(*args, **kwargs):
                 kwargs['stdout'].write(b'PLASMA_SCALING_EVIDENCE {}\n')
@@ -92,7 +118,7 @@ class Fixture(unittest.TestCase):
                 process.wait.return_value = 0
                 return process
             launch.side_effect = started
-            for mode in ('full', 'pattern', 'corpus', 'interactions'):
+            for mode in ('full', 'pattern', 'corpus', 'resources', 'interactions'):
                 with self.subTest(mode=mode), patch('builtins.print'):
                     self.assertEqual(kwin.main(self.base / 'adapter', mode), 0)
                     self.assertTrue(launch.call_args.kwargs['start_new_session'])
@@ -100,6 +126,8 @@ class Fixture(unittest.TestCase):
                     command = launch.call_args.args[0]
                     self.assertEqual('--xwayland' in command, mode in ('full', 'corpus'))
                     self.assertEqual(shlex.split(command[-1])[-1], mode)
+                    if mode == 'resources':
+                        self.assertEqual(launch.call_args.kwargs['env']['VELA_SELFTEST_SLICE'], owned)
 
     def test_kwin_group_outlives_successful_launcher(self):
         def launch(*args, **kwargs):
@@ -120,6 +148,7 @@ class Fixture(unittest.TestCase):
         def failed(*args, **kwargs):
             kwargs['stdout'].write(b'first controller traceback\n' + b'bus closed\n' * 1000)
             process = Mock()
+            (Path(kwargs['stdout'].name).parent / 'plasmashell.log').write_text('shell diagnostics\n')
             process.wait.return_value = 1
             return process
 
@@ -129,6 +158,7 @@ class Fixture(unittest.TestCase):
                 patch('sys.stderr', log), self.assertRaisesRegex(RuntimeError, 'exited with 1'):
             kwin.main(self.base / 'adapter')
         self.assertIn('first controller traceback', log.getvalue())
+        self.assertIn('shell diagnostics', log.getvalue())
         stop.assert_called_once()
 
     def test_both_controllers_keep_and_reopen_pattern_and_corpus_evidence(self):

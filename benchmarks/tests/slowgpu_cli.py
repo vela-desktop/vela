@@ -14,7 +14,10 @@ TOOL=str(Path(sys.argv.pop(1)).resolve())
 
 class Failures(unittest.TestCase):
     def test_help_and_invalid_arguments_before_display_connection(self):
-        self.assertEqual(subprocess.run([TOOL,'--help'],env={},capture_output=True).returncode,0)
+        help_result = subprocess.run([TOOL, '--help'], env={}, capture_output=True, timeout=3)
+        self.assertEqual(help_result.returncode, 0)
+        self.assertIn(b'pending-after-client-flush-v1', help_result.stdout)
+        self.assertIn(b'vulkan-driver-identity-v1', help_result.stdout)
         for args in (['150oops'],['nan'],['0'],['1001'],['--json'],['--until-stdin-eof'],
                      ['--desktop-load'],['--desktop-load','--contention','--json','--until-stdin-eof'],
                      ['--desktop-load','--fullscreen','--json','--until-stdin-eof'],['--contention'],['5','--contention','--json','--until-stdin-eof'],

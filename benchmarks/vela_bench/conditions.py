@@ -572,8 +572,10 @@ def apply_conditions(host, record, layout, target, snapshot):
 
 
 def verify_conditions(host, record, layout, target, snapshot):
+    began = time.monotonic_ns()
     actual = normalized_outputs(host.run(user_command(record, layout, "display", display_command(layout, target)), timeout=32).stdout, target)
-    if output_identities(actual) != snapshot["output_identities"]:
+    identities = output_identities(actual)
+    if identities != snapshot["output_identities"]:
         raise BenchError("Connected monitor identities changed during the block")
     profile = desired_profile(actual, snapshot["profile"]["primary"], snapshot["profile"]["mode"])
     compare_outputs(actual, profile["outputs"], priorities=target == "plasma")
@@ -583,8 +585,41 @@ def verify_conditions(host, record, layout, target, snapshot):
         raise BenchError("Hardware brightness/identity changed during the block")
     if power_snapshot(host) != "performance" or power_sources() != snapshot["power_sources"]:
         raise BenchError("Power profile or power source changed during the block")
-    return {"status": "passed", "outputs": actual, "brightness": brightness, "power_profile": "performance",
+    return {"status": "passed", "begin_monotonic_ns": began, "end_monotonic_ns": time.monotonic_ns(),
+            "outputs": actual, "output_identities": identities,
+            "brightness": brightness, "power_profile": "performance",
             "power_sources": snapshot["power_sources"]}
+
+
+def audit_condition_readback(snapshot, target, observed):
+    """Recheck a normalized physical output inventory without touching hardware."""
+    try:
+        profile = snapshot["profile"]
+        if (snapshot["source"] != "declared-wayland-greeter" or profile != desired_profile(snapshot["outputs"])
+                or observed["status"] != "passed" or observed["power_profile"] != "performance"
+                or observed["power_sources"] != snapshot["power_sources"]
+                or observed["output_identities"] != snapshot["output_identities"]):
+            raise BenchError("Physical profile, power source or monitor identity changed")
+        # Both adapters serialize the same normalized fields. Re-resolve the
+        # mode using this backend's own IDs, exactly as in verify_conditions.
+        outputs = observed["outputs"]
+        if (len(outputs) != len(profile["outputs"])
+                or {item["name"] for item in outputs} != set(snapshot["output_identities"])):
+            raise BenchError("Physical output set changed")
+        wanted = desired_profile(outputs, profile["primary"], profile["mode"])
+        compare_outputs(outputs, wanted["outputs"], priorities=target == "plasma")
+        primary = snapshot["output_identities"][profile["primary"]]
+        brightness = observed["brightness"]
+        if (brightness["backend"] not in ("sysfs-backlight", "ddcutil-vcp10")
+                or type(brightness["maximum"]) is not int or brightness["maximum"] <= 0
+                or type(brightness["value"]) is not int or brightness["value"] != brightness["maximum"]
+                or not re.fullmatch(r"[a-f0-9]{64}", primary["edid_sha256"])
+                or any(primary[key] != brightness[key] for key in ("connector", "edid_sha256"))
+                or any(brightness.get(key) != snapshot["brightness"].get(key)
+                       for key in ("backend", "connector", "edid_sha256", "maximum", "bus", "device"))):
+            raise BenchError("Physical brightness read-back differs from the controlled endpoint")
+    except (AttributeError, KeyError, TypeError, ValueError, StopIteration) as exc:
+        raise BenchError("Incomplete physical condition read-back") from exc
 
 
 def restore_non_output_conditions(host, snapshot):
