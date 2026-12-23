@@ -131,6 +131,9 @@ def main(binary):
         send('point 1000 2000', [(EV_ABS, 0, 1000), (EV_ABS, 1, 2000), (EV_SYN, 0, 0)])
         send('point 65535 0', [(EV_ABS, 0, 65535), (EV_ABS, 1, 0), (EV_SYN, 0, 0)])
         send('point 65535 7', [(EV_ABS, 1, 7), (EV_SYN, 0, 0)])  # the kernel drops an unchanged X
+        parking = [(EV_ABS, 1, 32767), (EV_SYN, 0, 0), (EV_ABS, 1, 32768), (EV_SYN, 0, 0)]
+        send('point 0 32768', [(EV_ABS, 0, 0), *parking])
+        send('point 0 32768', parking)
 
         # Leave Alt and the button held when stdin ends to exercise teardown on
         # the real helper. Do not race evdev_read against UI_DEV_DESTROY (Linux

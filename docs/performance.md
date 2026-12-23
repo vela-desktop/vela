@@ -2,6 +2,13 @@
 
 This page records Vela's published measurements and explains how to measure memory use, frame timing and visual quality.
 
+For installed Vela and Plasma sessions, the [P4 benchmark guide](../benchmarks/README.md#measure-scaling-and-session-resources-p4)
+describes two independent measurements. `scaling` preserves output pixels
+and checks client geometry across five scales. `overhead` measures CPU
+and proportional set size (PSS) across the reserved user session with
+capture disabled. See the [accounting boundaries](../benchmarks/resources.md#accounting-boundaries)
+before interpreting totals or attributing changes to the compositor.
+
 ## Existing published observations
 
 The README previously reported, from the primary development machine (Ryzen 9 9950X, Radeon RX 9070 XT, CachyOS with Mesa/RADV):

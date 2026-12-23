@@ -68,6 +68,7 @@
 #include <string.h>
 #include <sys/mman.h>
 #include <unistd.h>
+#include <time.h>
 #include <wayland-client.h>
 
 #include "ext-background-effect-v1-client-protocol.h"
@@ -103,6 +104,9 @@ static uint32_t scale120 = 120;
 static int configured;
 static int legacy;
 static int running = 1;
+static int benchmark;
+static unsigned benchmarkSequence;
+static int maximized;
 
 #define POPUP_WIDTH 200
 #define POPUP_HEIGHT 150
@@ -406,6 +410,17 @@ static void draw(void)
     wl_surface_commit(surface);
     fprintf(stderr, "vela-pattern: %dx%d logical, scale %u/120, buffer %dx%d\n", surfaceWidth, surfaceHeight, scale120,
         width, height);
+    if (benchmark) {
+        struct timespec now;
+        clock_gettime(CLOCK_MONOTONIC, &now);
+        printf("{\"event\":\"pattern\",\"method\":\"coordinate-pattern-v1\",\"protocol\":\"wayland\","
+               "\"viewport\":true,\"sequence\":%u,\"logical_width\":%d,\"logical_height\":%d,"
+               "\"scale120\":%u,\"buffer_width\":%d,\"buffer_height\":%d,\"maximized\":%s,"
+               "\"monotonic_ns\":%llu}\n",
+            ++benchmarkSequence, surfaceWidth, surfaceHeight, scale120, width, height, maximized ? "true" : "false",
+            (unsigned long long)now.tv_sec * 1000000000ull + (unsigned long long)now.tv_nsec);
+        fflush(stdout);
+    }
 }
 
 // The menu: a magenta rectangle at scale 1.
@@ -595,15 +610,15 @@ static void onToplevelConfigure(void* data, struct xdg_toplevel* t, int32_t widt
 {
     pendingWidth = width;
     pendingHeight = height;
-    if (shadowMargins) {
-        pendingMargin = 8;
-        uint32_t *state;
-        wl_array_for_each(state, states)
-        {
-            if (*state == XDG_TOPLEVEL_STATE_MAXIMIZED || *state == XDG_TOPLEVEL_STATE_FULLSCREEN
-                || (*state >= XDG_TOPLEVEL_STATE_TILED_LEFT && *state <= XDG_TOPLEVEL_STATE_TILED_BOTTOM)) {
-                pendingMargin = 0;
-            }
+    maximized = 0;
+    pendingMargin = shadowMargins ? 8 : 0;
+    uint32_t *state;
+    wl_array_for_each(state, states)
+    {
+        if (*state == XDG_TOPLEVEL_STATE_MAXIMIZED) maximized = 1;
+        if (*state == XDG_TOPLEVEL_STATE_MAXIMIZED || *state == XDG_TOPLEVEL_STATE_FULLSCREEN
+            || (*state >= XDG_TOPLEVEL_STATE_TILED_LEFT && *state <= XDG_TOPLEVEL_STATE_TILED_BOTTOM)) {
+            pendingMargin = 0;
         }
     }
 }
@@ -622,6 +637,10 @@ static const struct xdg_toplevel_listener toplevelListener = {
 
 int main(int argc, char** argv)
 {
+    if (argc == 2 && !strcmp(argv[1], "--describe")) {
+        puts("coordinate-pattern-v1");
+        return 0;
+    }
     int arg = 1;
     const char* appId = "vela.pattern";
     const char *title = "vela-pattern";
@@ -630,6 +649,8 @@ int main(int argc, char** argv)
     for (; arg < argc && !strncmp(argv[arg], "--", 2); ++arg) {
         if (!strcmp(argv[arg], "--scale1")) {
             legacy = 1;
+        } else if (!strcmp(argv[arg], "--benchmark")) {
+            benchmark = 1;
         } else if (!strcmp(argv[arg], "--decorated")) {
             decorated = 1;
         } else if (!strcmp(argv[arg], "--shadow-margins")) {
