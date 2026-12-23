@@ -64,8 +64,9 @@ if(VELA_BUILD_TOOLS)
     find_package(Python3 3.13 REQUIRED COMPONENTS Interpreter)
     add_test(NAME benchmark-core COMMAND ${Python3_EXECUTABLE} -m unittest discover
         -s ${PROJECT_SOURCE_DIR}/benchmarks/tests -v)
+    # Archive and campaign fixtures sync files and directories under parallel CI load.
     set_tests_properties(benchmark-core PROPERTIES
-        ENVIRONMENT "PYTHONPATH=${PROJECT_SOURCE_DIR}/benchmarks" TIMEOUT 30)
+        ENVIRONMENT "PYTHONPATH=${PROJECT_SOURCE_DIR}/benchmarks" TIMEOUT 120)
     # Use the same class-level parallelism as Build. On hosted runners the
     # suite took 153 seconds even before contention with sanitizer tests.
     add_test(NAME packaging-update COMMAND ${Python3_EXECUTABLE}

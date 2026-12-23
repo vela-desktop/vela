@@ -142,10 +142,21 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateFence(
     VkDevice device, const VkFenceCreateInfo *info, const VkAllocationCallbacks *allocator, VkFence *fence)
 {
     const VkExportFenceCreateInfo *external = info->pNext;
-    assert(!info->flags && external && external->sType == VK_STRUCTURE_TYPE_EXPORT_FENCE_CREATE_INFO);
-    assert(external->handleTypes == VK_EXTERNAL_FENCE_HANDLE_TYPE_SYNC_FD_BIT);
+    assert(!info->flags);
+    if (external) {
+        assert(external->sType == VK_STRUCTURE_TYPE_EXPORT_FENCE_CREATE_INFO);
+        assert(external->handleTypes == VK_EXTERNAL_FENCE_HANDLE_TYPE_SYNC_FD_BIT);
+    } else {
+        // The extra fence after a failed semaphore export also hits the OOM.
+        assert(fence_create_result == VK_ERROR_OUT_OF_HOST_MEMORY);
+    }
     if (fence_create_result == VK_SUCCESS) *fence = (VkFence)(uintptr_t)++fence_creates;
     return fence_create_result;
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL vkGetFenceStatus(VkDevice device, VkFence fence)
+{
+    abort(); // No pending local fence was created in this fixture.
 }
 
 VKAPI_ATTR void VKAPI_CALL vkDestroyFence(VkDevice device, VkFence fence, const VkAllocationCallbacks *allocator)
@@ -307,6 +318,7 @@ static void semaphore_creation_loss(void)
 static void free_submit_arrays(struct vela_renderer *renderer)
 {
     destroy_release_fences(renderer);
+    if (renderer->completion_point) close(renderer->completion_fd);
     free(renderer->wait_infos);
     free(renderer->wait_semaphores);
     free(renderer->used_semaphores);
@@ -400,7 +412,12 @@ static void failed_export_never_recycles_signaled_semaphore(void)
     assert(semaphore_creates == 2 && wait_calls == 1);
     completed_point = 2;
     vela_renderer_collect(&renderer);
-    assert(semaphore_destroys == 1 && !renderer.used_semaphore_count);
+    // The failed export has no completion fence. A later timeline point
+    // cannot substitute for it, so retain that semaphore until shutdown.
+    assert(!semaphore_destroys && renderer.used_semaphore_count == 1);
+    assert(renderer.used_semaphores[0].semaphore == failed);
+    assert(renderer.used_semaphores[0].action == DISCARD_RELEASE && !renderer.used_semaphores[0].fence);
+    assert(renderer.used_semaphores[0].point == UINT64_MAX);
     assert(renderer.free_release_count == 1 && renderer.free_releases[0] != failed);
     free_submit_arrays(&renderer);
     fence_create_result = VK_SUCCESS;
