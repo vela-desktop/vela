@@ -89,10 +89,15 @@ report selects the scenario with the highest per-block share of long
 intervals among the unloaded animation and the four loads. The lowest
 effective frame rate breaks ties and appears next to the share, which
 alone cannot show how long each interval lasted. The load section plots
-the load chosen by the same rule. The header counts long intervals across
-all blocks of every measured animation, with the slowest block of each
-desktop. Its denominator is the sum of the presented frame counts minus
-one **per block**.
+the load chosen by the same rule.
+
+The header covers every measured client animation. It includes the
+unloaded B2 animation and, for B3, the four loads and their four separate
+controls. Only selected families contribute. Each recording contributes its
+presented frame count minus one to the denominator, including each load
+and control within a B3 block. The B3 control counts
+are a subset of the displayed totals. The slowest block can be a control.
+
 For load sensitivity, the report selects the load with the largest
 positive minimum lower bound of the paired p95 change across the observed
 blocks. It then shows the change, with p50 and p95 for the control and the
@@ -111,11 +116,15 @@ between archives use saved statistics and cannot show this location.
 
 Release comparisons list every outcome with disjoint ranges, grouped by
 metric. Metrics that separate in most of their cases come first. The text
-gives the average number that equivalent releases could still produce, the
-limit above multiplied by the number of outcomes tested. Properties of the
-instruments, the generated load and the checked canvas are counted apart
-and stay in the full table. Pixel counts also stay there because their
-fractions carry the same result.
+gives an upper bound on the average number of separations under the same
+exchangeability assumption. With three blocks per side and 19 outcomes,
+the bound is 1.9. The count of repeated visual states during motion
+is an outcome. Interpret it alongside the gaps between captures, which
+describe sampling. Instrument readings, the generated load and the checked
+canvas are counted apart and stay in the full table. Pixel counts also
+stay there because their fractions carry the same result. Comparison tables
+show extra decimal places where rounding would hide a difference between
+values or interval endpoints.
 
 The percentile curve applies the within-block interpolation above for
 p1 through p95 and takes the median at each endpoint across blocks.

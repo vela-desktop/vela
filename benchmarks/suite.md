@@ -177,7 +177,10 @@ Keep personal annotations under a different filename.
   presentation interval. Search by scenario, metric or unit and select
   a measurement to see the individual blocks. Plots of one scenario share
   a vertical scale. For an eligible pair, both desktops appear together and
-  a checkbox hides the second one. The repetition selector
+  a checkbox hides the second one. A thin line identifies the second
+  recording when visible. Frame traces align by interval number. **All**
+  covers the longer recording, and the shorter trace ends at its last
+  measured interval. The repetition selector
   affects the table and CSV. CSV includes every matching row across pages
   and preserves both endpoints of bounded measurements. Scalars occupy
   both columns. Empty cells indicate missing or withheld values.

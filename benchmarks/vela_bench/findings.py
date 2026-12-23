@@ -9,6 +9,7 @@ import math
 
 from .model import MEASUREMENTS
 from .report import SCENARIOS, desktop_differences, measured_series
+from .report_style import _comparison_places, _number
 
 _INPUT = "injection_to_presentation_ms/p95"
 _TYPICAL = "injection_to_presentation_ms/p50"
@@ -16,21 +17,15 @@ _EFFECT = "loaded_minus_control/" + _INPUT
 _LAUNCHER = ("responsiveness", "desktop", "launcher", "first_observed_stable_state/p50")
 
 
-def _number(value):
-    if 0 < abs(value) < .01:
-        return f"{value:.2g}"
-    return f"{value:,.2f}".rstrip("0").rstrip(".")
-
-
-def _display(value, unit):
+def _display(value, unit, *, places=2):
     if isinstance(value, list):
-        low, high = map(_number, value)
+        low, high = (_number(v, places=places) for v in value)
         return f"{low} {unit}" if low == high else f"{low} to {high} {unit}"
     if unit == "fraction":
-        return _number(100 * value) + "%"
+        return _number(100 * value, places=places) + "%"
     if unit == "% of one CPU":
-        return _number(value) + "% of one logical CPU"
-    return f"{_number(value)} {unit}"
+        return _number(value, places=places) + "% of one logical CPU"
+    return f"{_number(value, places=places)} {unit}"
 
 
 def _observations(row, names):
@@ -63,7 +58,9 @@ def separation_by_chance(repetitions):
 
 
 def _medians(row, names):
-    return " and ".join(f"{_display(value, row['unit'])} for {name}" for name, value, _ in _observations(row, names))
+    observations = _observations(row, names)
+    places = _comparison_places(*(value for _, value, _ in observations), minimum=2)
+    return " and ".join(f"{_display(value, row['unit'], places=places)} for {name}" for name, value, _ in observations)
 
 
 def _describe(row, names, repeated):
@@ -101,10 +98,12 @@ def _input_latency(tail, typical, names, repeated, slow):
 def _load_effect(effect, control, loaded, typical, names, repeated):
     """Report every side. An effect on one side alone can look like a new regression."""
     parts = []
-    for name, change, span in _observations(effect, names):
+    observations = _observations(effect, names)
+    places = _comparison_places(*(change for _, change, _ in observations), minimum=2)
+    for name, change, span in observations:
         trend = ("" if not repeated else ", higher in every block" if span[0] > 0 else ", lower in every block"
                  if span[1] < 0 else ", with no consistent direction across blocks")
-        parts.append(f"{_display(change, 'ms')} for {name}{trend}")
+        parts.append(f"{_display(change, 'ms', places=places)} for {name}{trend}")
     text = ("The median change in p95 within a block was " if repeated else
             "The single-pass change in p95 was ") + ("; and " if len(parts) > 1 else "").join(parts) + "."
     series = (*typical, control, loaded)
@@ -242,12 +241,13 @@ def comparison_findings(outcome, replicated):
 
 # Properties of the tools, the generated load and the checked canvas. Pixel
 # counts repeat the fractions, which stay comparable when a canvas changes.
+# Capture gaps describe sampling. Repeated positions describe observed motion.
 _BOOKKEEPING = (
     "buffer_size/", "canvas_pixels", "capture_count", "checked_pixels", "collector_", "contention/", "different_pixels",
     "distance_pixels", "elapsed_seconds", "excluded_corner_side_pixels", "expected_physical_scale/", "gpu_duration_ms/",
     "idle_control_", "injection_interval_ms/", "input/", "inventory_process_identities", "matching_coordinate_extent_pixels/",
     "maximum_capture_gap_ms", "maximum_inventory_span_ms", "motion/presented", "motion/submitted", "offscreen_pixels",
-    "producer/", "samples", "sampling_rate_hz", "unchanged_adjacent_observations", "vanished_during_inventory",
+    "producer/", "samples", "sampling_rate_hz", "vanished_during_inventory",
     "work_end_to_cpu_sample_ms", "worker_end_to_inventory_ms", "workload/", "workload_samples_during_run")
 
 

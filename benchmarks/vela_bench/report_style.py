@@ -9,14 +9,30 @@ def _e(value):
     return html.escape(str(value), quote=True)
 
 
-def _number(value):
+def _number(value, *, places=3):
     if value is None:
         return "—"
     if isinstance(value, (tuple, list)):
-        return "[" + ", ".join(_number(v) for v in value) + "]"
-    if 0 < abs(value) < 0.001:
-        return f"{value:.4g}"
-    return f"{value:,.3f}".rstrip("0").rstrip(".")
+        return "[" + ", ".join(_number(v, places=places) for v in value) + "]"
+    if places == 2 and 0 < abs(value) < .01:
+        return f"{value:.2g}"
+    if 0 < abs(value) < .001:
+        return f"{value:.{places+1}g}"
+    return f"{value:,.{places}f}".rstrip("0").rstrip(".")
+
+
+def _comparison_places(*measurements, minimum=3):
+    """Keep distinct measurements and interval endpoints distinguishable after rounding."""
+    values = {v for side in measurements for v in (side if isinstance(side, (list, tuple)) else (side,))}
+    for places in (minimum, 6, 9, 12, 15, 18):
+        if len({_number(v, places=places) for v in values}) == len(values):
+            return places
+    return 21
+
+
+def _comparison_numbers(*values):
+    places = _comparison_places(*values)
+    return tuple(_number(value, places=places) for value in values)
 
 
 def _table(headings, rows):

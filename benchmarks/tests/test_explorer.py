@@ -4,6 +4,8 @@
 
 import html
 import json
+import shutil
+import subprocess
 import unittest
 
 from test_suite import fixture
@@ -43,7 +45,78 @@ class Explorer(unittest.TestCase):
         data, body, _ = document(plan, blocks, curves=curves)
         self.assertIn('id="curve"', body)
         self.assertNotIn('id="timeline"', body)
+        self.assertNotIn("A thin line shows the other desktop", body)
         self.assertEqual(data["curves"], curves)
+
+    @unittest.skipUnless(shutil.which("node"), "Node unavailable for offline chart controls")
+    def test_chart_overlay_preserves_the_longer_tail(self):
+        plan, blocks = fixture(phases=["motion", "responsiveness"])
+        traces = [dict(target=target, phase="motion", scenario="neutral", repetition=1, intervals=intervals)
+                  for target, intervals in (("plasma", [10]*590), ("vela", [10]*598 + [50]))]
+        curves = [dict(target=t["target"], phase="responsiveness", scenario="neutral", repetition=1,
+                       percentiles=[[1, 2]]*95) for t in traces]
+        data, _, script = document(plan, blocks, traces, curves)
+        # Exercise the embedded script with a minimal DOM and no browser.
+        surface = """
+const assert = require('assert').strict;
+const node = () => ({
+    children: [], style: {}, clientWidth: 700, selectedIndex: 0, value: '', options: [],
+    add(n) {this.options.push(n)}, setAttribute(k,v) {this[k]=v},
+    append(n) {this.children.push(n)}, replaceChildren() {this.children=[]}
+});
+const elements = {};
+const document = {getElementById: id => elements[id] ??= node(), createElement: node, createElementNS: node};
+const window = {addEventListener() {}};
+function Option() {}
+document.getElementById('explorer-data').textContent = require('fs').readFileSync(0,'utf8');
+document.getElementById('overlay').checked = true;
+document.getElementById('percentile').value = 95;
+const offset = document.getElementById('offset');
+Object.defineProperty(offset, 'value', {
+    get() {return Math.min(this.position || 0, this.max)}, set(v) {this.position = v}
+});
+document.getElementById('window').value = 0;
+"""
+        checks = """
+const lengths = () => byId('timeline').children.filter(n => n.points).map(n => n.points.split(' ').length);
+const thin = id => byId(id).children.some(n => /thin line/i.test(n.textContent));
+assert.deepEqual(lengths(), [599,590]);
+assert.equal(byId('offset').disabled, true);
+assert.ok(thin('stats') && thin('bounds'));
+for (const width of [40,120]) {
+    byId('window').value = width;
+    byId('window').onchange();
+    assert.equal(+offset.max, 599-width);
+    offset.value = offset.max;
+    offset.oninput();
+    assert.deepEqual(lengths(), [width,width-9]);
+}
+byId('overlay').checked = false;
+byId('overlay').onchange();
+assert.ok(!thin('stats') && !thin('bounds'));
+assert.equal(+offset.max, 470);
+assert.deepEqual(lengths(), [120]);
+byId('trace').selectedIndex = 1;
+byId('trace').onchange();
+byId('peak').onclick();
+assert.deepEqual(lengths(), [120]);
+assert.match(byId('slice').textContent, /480–599 of 599/);
+byId('overlay').checked = true;
+byId('overlay').onchange();
+assert.deepEqual(lengths(), [111,120]);
+traces[0].intervals.length = 480;
+timeline();
+assert.match(byId('stats').children[1].textContent, /One point/);
+traces[0].intervals.length = 479;
+timeline();
+assert.match(byId('stats').children[1].textContent, /Outside window/);
+traces[0].repetition = 2;
+timeline();
+assert.equal(byId('stats').children.length, 1);
+"""
+        run = subprocess.run(["node", "-e", surface + script + checks],
+                             input=json.dumps(data), text=True, capture_output=True, timeout=10)
+        self.assertEqual(run.returncode, 0, run.stderr)
 
     def test_sparse_repetitions_do_not_shift_or_promote_to_a_comparison(self):
         plan, blocks = fixture(fast=False, phases=["motion"])
@@ -81,6 +154,7 @@ class Explorer(unittest.TestCase):
         trace = dict(target="vela", phase="motion", scenario=text, repetition=1, intervals=[14.02])
         data, body, script = document(plan, blocks, [trace])
         self.assertIn("Diagnostic profile", body)
+        self.assertNotIn("A thin line shows the other desktop", body)
         self.assertNotIn("<script>", body)
         self.assertNotIn("innerHTML", script)
         self.assertEqual(data["traces"][0]["scenario"], text)

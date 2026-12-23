@@ -94,7 +94,7 @@ _CURVE = """
 <h2>Input latency distribution</h2>
 <p>From software input injection to presentation feedback in one block.
 The solid line shows the upper bound and the dashed line the lower bound. They may overlap.
-The vertical scale covers every recording of the same scenario. A thin line shows the other desktop.</p>
+The vertical scale covers every recording of the same scenario.</p>
 <div class="tools"><label class="expand">Client recording<select id="curve-recording"></select></label>
 <label class="expand">Percentile<input id="percentile" type="range" min="1" max="95" value="95"></label></div>
 <svg id="curve" class="plot" role="img"></svg>
@@ -106,12 +106,12 @@ _TIMELINE = """
 <h2>Frame pacing</h2>
 <p>Inspect consecutive presentation intervals after warm-up. The dashed line marks 1.5 refresh periods when
 the refresh rate is known. Discarded submissions are counted separately in the measurements.
-The vertical scale covers every recording of the same scenario. A thin line shows the other desktop.
+The vertical scale covers every recording of the same scenario.
 Recordings align by interval number, so the same position can mean a different elapsed time.</p>
 <div class="tools">
 <label class="expand">Client recording<select id="trace"></select></label>
 <label>Visible intervals<select id="window"><option>40</option><option>120</option><option value="0">All</option></select></label>
-<button id="peak">Jump to longest</button></div>
+<button id="peak">Jump to longest in selected recording</button></div>
 <svg id="timeline" class="plot" role="img"></svg>
 <div class="tools"><label class="expand"><span id="slice"></span><input id="offset" type="range" min="0" value="0"></label></div>
 <div id="stats"></div></section>
@@ -214,14 +214,15 @@ function curve() {
     for (const p of [1,25,50,75,a.length])
         draw(svg, 'text', {x:x(p-1), y:212, 'text-anchor':'middle'}, 'p'+p);
     draw(svg, 'line', {x1:x(k), x2:x(k), y1:16, y2:189, stroke:'var(--muted)'});
-    for (const t of items.toReversed()) for (const side of [1,0]) {
+    for (const t of [...items].reverse()) for (const side of [1,0]) {
         const ink = color(t.target);
         draw(svg, 'polyline', {points:t.percentiles.map((v,i) => x(i)+','+y(v[side])).join(' '),
                                fill:'none', stroke:ink, 'stroke-width':t === block ? 2.4 : 1.2, 'stroke-linejoin':'round',
                                'stroke-dasharray':side ? 'none' : '5 3'});
         draw(svg, 'circle', {cx:x(k), cy:y(t.percentiles[k][side]), r:t === block ? 4 : 3, fill:ink});
     }
-    readout('bounds', items, t => 'p' + (k+1) + ' · ' + show(t.percentiles[k]) + ' ms' + (t.slow ? ' · ' +
+    readout('bounds', items, t => (t === block ? '' : 'Thin lines · ') +
+        'p' + (k+1) + ' · ' + show(t.percentiles[k]) + ' ms' + (t.slow ? ' · ' +
         [...new Set(t.slow)].join(' to ') + ' of ' + t.inputs + ' inputs over ' + show(threshold) + ' ms' : ''));
 }
 if (curves.length) {
@@ -231,33 +232,46 @@ if (curves.length) {
 }
 function timeline() {
     const trace = traces[byId('trace').selectedIndex];
-    const a = trace.intervals;
-    const count = Math.min(+byId('window').value || a.length, a.length);
+    const items = plotted(traces, trace);
+    // Discarded submissions can leave the selected recording shorter than its partner.
+    const total = Math.max(...items.map(t => t.intervals.length));
+    const count = Math.min(+byId('window').value || total, total);
     const offset = byId('offset');
-    offset.max = a.length - count;
-    offset.disabled = count === a.length;
+    offset.max = total - count;
+    offset.disabled = count === total;
     const start = +offset.value;
-    const peak = Math.max(...a), largest = a.indexOf(peak);
-    const items = plotted(traces, trace), longest = t => t.intervals.reduce((m, v) => Math.max(m, v));
+    const longest = t => Math.max(...t.intervals);
+    const largest = trace.intervals.indexOf(longest(trace));
     const top = Math.max(ceiling(traces, trace, longest), threshold || 0);
     const {svg,width,x,y} = axes('timeline', 'Time between presentations in milliseconds', top, count);
     if (threshold) draw(svg, 'line', {x1:60, x2:width-22, y1:y(threshold), y2:y(threshold),
                                      stroke:'#a05e22', 'stroke-dasharray':'5 3'});
-    for (const t of items.toReversed())
-        draw(svg, 'polyline', {points:t.intervals.slice(start, start+count).map((n,i) => x(i)+','+y(n)).join(' '),
-                               fill:'none', stroke:color(t.target), 'stroke-width':t === trace ? 2.4 : 1.2,
-                               'stroke-linejoin':'round'});
-    const values = a.slice(start, start+count), ink = color(trace.target);
+    const visible = t => t.intervals.slice(start, start+count);
+    for (const t of [...items].reverse()) {
+        const values = visible(t);
+        if (values.length === 1)
+            draw(svg, 'circle', {cx:x(0), cy:y(values[0]), r:3, fill:color(t.target)});
+        else if (values.length)
+            draw(svg, 'polyline', {points:values.map((n,i) => x(i)+','+y(n)).join(' '),
+                                   fill:'none', stroke:color(t.target), 'stroke-width':t === trace ? 2.4 : 1.2,
+                                   'stroke-linejoin':'round'});
+    }
     for (const i of new Set([0, Math.floor(count/2), count-1]))
         draw(svg, 'text', {x:x(i), y:212, 'text-anchor':'middle'}, start+i+1);
-    values.forEach((v,i) => {
-        const point = draw(svg, 'circle', {cx:x(i), cy:y(v), r:4, fill:ink,
+    visible(trace).forEach((v,i) => {
+        const point = draw(svg, 'circle', {cx:x(i), cy:y(v), r:4, fill:color(trace.target),
             'fill-opacity':i+start === largest || (threshold && v > threshold) ? 1 : 0});
         draw(point, 'title', {}, 'Interval ' + (start+i+1) + ' · ' + show(v) + ' ms');
     });
-    byId('slice').textContent = 'Intervals ' + (start+1) + '–' + (start+count) + ' of ' + a.length;
-    readout('stats', items, t => 'Longest interval ' + show(longest(t)) + ' ms at ' + (t.intervals.indexOf(longest(t))+1) +
-        (threshold ? ' · ' + t.intervals.filter(v => v > threshold).length + ' above ' + show(threshold) + ' ms' : ''));
+    byId('slice').textContent = 'Intervals ' + (start+1) + '–' + (start+count) + ' of ' + total;
+    readout('stats', items, t => {
+        const n = visible(t).length;
+        const label = n === 0 ? 'Outside window · ' : n === 1 ? 'One point · ' : t === trace ? '' : 'Thin line · ';
+        const peak = longest(t);
+        return label + t.intervals.length + ' intervals · Longest interval ' + show(peak) +
+            ' ms at ' + (t.intervals.indexOf(peak)+1) +
+            (threshold ? ' · ' + t.intervals.filter(v => v > threshold).length + ' above ' + show(threshold) + ' ms' : '');
+    });
     byId('peak').onclick = () => {offset.value = Math.max(0, largest - Math.floor(count/2)); timeline()};
 }
 if (traces.length) {

@@ -6,7 +6,6 @@ from collections import Counter
 import base64
 import hashlib
 import json
-import math
 from pathlib import Path
 from urllib.parse import quote
 
@@ -14,10 +13,10 @@ from . import BenchError, explorer, findings, visuals
 from .archive import atomic_text
 from .model import MEASUREMENTS
 from .report_data import pixel_edges, report_context
-from .report_style import STYLE, _e, _number, _table
+from .report_style import STYLE, _comparison_numbers, _e, _number, _table
 from .report import (CARDS, LATENCY, OVERVIEW, SCENARIOS, case_gaps, desktop_differences, measured_series, overview_key,
                      reported_gaps)
-from .suite import APPLICATION_MISMATCH, actions, application_identities, consistent_application
+from .suite import APPLICATION_MISMATCH, actions, application_identities, consistent_application, scenarios
 
 
 def _json(data):
@@ -82,27 +81,40 @@ def _headline(data):
     targets = data["plan"]["execution"]["targets"]
     if len(targets) > 1 and not data["performance_comparison_available"]:
         return ""
-    cases = [("motion" if name == "neutral" else "slow-apps", name) for name in SCENARIOS]
-    cases = [(phase, name) for phase, name in cases if data["families"][phase] == "complete"]
+    phases = [phase for phase in ("motion", "slow-apps") if data["families"][phase] == "complete"]
+    cases = [(phase, name) for phase in phases for name in scenarios(phase, "client")]
     rows = {(r["target"], r["phase"], r["scenario"], r["metric"]): r for r in measured_series(data)
             if r["track"] == "client" and r["independent_blocks"] == data["planned_repetitions"]}
+
+    def intervals(series, field, *, controls=False):
+        return sum(b[field] for r in series if not controls or r["scenario"].endswith("-control") for b in r["blocks"])
+
     lines = []
     for target in targets:
         shares, counts, rates = ([rows.get((target, *case, "motion/" + metric)) for case in cases] for metric in
                                  ("gap_fraction", "gaps_over_1_5_refresh_periods", "effective_fps"))
         if not cases or not all(shares + counts):
             return ""
-        total = sum(b["samples"] for r in shares for b in r["blocks"])
-        gaps = sum(b["value"] for r in counts for b in r["blocks"])
+        total, gaps = intervals(shares, "samples"), intervals(counts, "value")
         lines.append(f'<div class="row">{_e(target.capitalize())}<span><b>{gaps:,}</b> / {total:,}</span></div>')
+        if "slow-apps" in phases:
+            lines.append(f'<div class="small">B3 controls alone · {intervals(counts, "value", controls=True):,} / '
+                         f'{intervals(shares, "samples", controls=True):,}</div>')
         if all(rates):
             slowest = min(rates, key=lambda r: r["range"][0])
+            name = slowest["scenario"]
+            label = SCENARIOS[name.removesuffix("-control")] + (" control" if name.endswith("-control") else "")
             lines.append(f'<div class="small">Slowest block {_number(round(slowest["range"][0], 2))} fps · '
-                         f'{_e(SCENARIOS[slowest["scenario"]])}</div>')
-    phases = {phase for phase, _ in cases}
-    scope = " and ".join(label for phase, label in (("motion", "no load"), ("slow-apps", "four loads")) if phase in phases)
+                         f'{_e(label)}</div>')
+    scope = ", ".join("no load" if phase == "motion" else "four loads and their controls" for phase in phases)
     return ('<aside>Long frame intervals · ' + scope + "".join(lines) +
             '<p>Over 1.5 refresh periods across all blocks</p></aside>')
+
+
+def _finding_table(headings, rows):
+    names, *columns = zip(*rows, strict=True)
+    cells = [_comparison_numbers(*column) for column in columns]
+    return _table(headings, zip(names, *cells, strict=True))
 
 
 def _findings(items, *, repetitions=1):
@@ -112,12 +124,12 @@ def _findings(items, *, repetitions=1):
     if repetitions > 1:
         chance = _number(round(100 * findings.separation_by_chance(repetitions), 1))
         note = (f'<p class="small">With {repetitions} blocks per side, two equivalent series can still separate '
-                f'completely by chance up to {chance}% of the time. Repeat the campaign before relying on a small '
-                'difference.</p>')
+                f'completely by chance up to {chance}% of the time. This assumes exchangeable blocks and applies '
+                'to one metric at a time. Repeat the campaign before relying on a small difference.</p>')
     return '<h2>Key findings</h2><div class="findings">' + "".join(
         f'<article class="finding"><h3>{_e(title)}</h3><p>{_e(text)}</p>' + "".join(
-            _table(headings, ((name, *map(_number, values)) for name, *values in rows))
-            for headings, rows in tables) + "</article>" for title, text, *tables in items) + "</div>" + note
+            _finding_table(headings, rows) for headings, rows in tables)
+        + "</article>" for title, text, *tables in items) + "</div>" + note
 
 
 def _details(summary, body):
@@ -163,10 +175,9 @@ def _activity(blocks, *, private=False):
 def _delta_table(rows):
     return _table(("Family", "Track", "Scenario", "Metric", "Unit", "Left", "Right", "Right − left", "Change (%)",
                    "Left range", "Right range", "Difference range", "Blocks each"),
-                  ((r["phase"], r["track"], r["scenario"], r["metric"], r["unit"], _number(r["left"]), _number(r["right"]),
+                  ((r["phase"], r["track"], r["scenario"], r["metric"], r["unit"], *_comparison_numbers(r["left"], r["right"]),
                     _number(r["right_minus_left"]), _number(r["relative_percent"]),
-                    _number(r["left_range"] if r["repetitions"] > 1 else None),
-                    _number(r["right_range"] if r["repetitions"] > 1 else None),
+                    *(_comparison_numbers(r["left_range"], r["right_range"]) if r["repetitions"] > 1 else ("—", "—")),
                     _number(r["right_minus_left_range"]), r["repetitions"]) for r in rows))
 
 
@@ -234,8 +245,9 @@ def _release_changes(metrics):
     repetitions = metrics[0]["repetitions"]
     chance = findings.separation_by_chance(repetitions)
     separated = sum(len(c["rows"]) for c in changes)
-    note = (f"{separated} of {tested:,} outcomes have ranges that do not overlap. Two equivalent releases could "
-            f"still produce up to {math.floor(chance * tested):,} on average with {repetitions} blocks per side.")
+    note = (f"{separated} of {tested:,} outcomes have ranges that do not overlap. If the blocks are exchangeable, "
+            f"two equivalent releases could still produce up to {_number(chance * tested)} on average "
+            f"with {repetitions} blocks per side.")
     if bookkeeping:
         note += (f" {bookkeeping} more separated values only describe the instruments, the generated load or the "
                  "checked canvas. These appear under all matched measurements.")
@@ -249,7 +261,7 @@ def _release_changes(metrics):
     for change in changes:
         top = change["rows"][0]
         rows.append((change["phase"], change["metric"], f'{len(change["rows"])} of {change["tested"]}', direction(change),
-                     top["scenario"], _number(top["left"]), _number(top["right"]),
+                     top["scenario"], *_comparison_numbers(top["left"], top["right"]),
                      _number(top["right_minus_left"]), top["unit"]))
     full = [r for change in changes for r in change["rows"]]
     return ("<h3>What changed</h3><p>" + _e(note) + '</p><div class="full">' + _table(
@@ -284,7 +296,7 @@ def _release_summary(outcome):
             span = r["right_minus_left_range"]
             direction = ("One pass" if span is None else "Lower" if span[1] < 0 else
                          "Higher" if span[0] > 0 else "Ranges overlap")
-            rows.append((title, r["unit"], _number(r["left"]), _number(r["right"]),
+            rows.append((title, r["unit"], *_comparison_numbers(r["left"], r["right"]),
                          _number(r["right_minus_left"]), _number(r["relative_percent"]), direction))
             if key in LATENCY:
                 times[key] = r
@@ -349,7 +361,8 @@ def _charts(series, *, repetitions=None):
             continue
         maximum = max(r["range"][1] for r in rows) or 1
         panel = '<section class="chart"><b>' + _e(title) + " (" + _e(rows[0]["unit"]) + ")</b>"
-        for row in rows:
+        labels = _comparison_numbers(*(row["median"] for row in rows))
+        for row, label in zip(rows, labels, strict=True):
             name, value = _e(row["target"].capitalize()), row["median"]
             if repetitions is None:
                 name += f' ({row["independent_blocks"]} blocks)'
@@ -357,7 +370,7 @@ def _charts(series, *, repetitions=None):
             # A single scalar bar would hide one endpoint of a latency bound.
             bar = (f'<meter aria-label="{name}" min="0" max="{maximum}" value="{value}"></meter>'
                    if len(rows) > 1 and not row["interval"] else "")
-            panel += f'<div class="{color}"><span>{name}</span>{bar}<strong>{_number(value)}</strong></div>'
+            panel += f'<div class="{color}"><span>{name}</span>{bar}<strong>{label}</strong></div>'
         panels.append(panel + "</section>")
     return '<div class="charts">' + "".join(panels) + "</div>" if panels else ""
 

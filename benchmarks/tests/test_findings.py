@@ -217,6 +217,28 @@ class Findings(unittest.TestCase):
         self.assertNotIn("window edge.", text)
         self.assertIn("does not establish a scaling error", text)
 
+    def test_release_changes_count_repeated_positions_separately_from_capture_gaps(self):
+        def drag(phase, scenario, repeats, gap):
+            def change(blocks):
+                for block in blocks:
+                    if block["track"] == "desktop":
+                        actions = block["audit"]["desktop_observation"]["actions"]
+                        action = next(a for a in actions if a["id"] == scenario)
+                        action["captures"] *= 12
+                        action["metrics"].update(unchanged_adjacent_observations=repeats,
+                                                 longest_observed_unchanged_interval_upper_ms=40,
+                                                 maximum_capture_gap_ms=gap)
+            return archive(phase, targets=("vela",), fast=False, change=change)
+
+        for phase, scenario in (("motion", "window-drag"), ("slow-apps", "cpu-loaded-drag")):
+            with self.subTest(scenario=scenario):
+                result = compare(drag(phase, scenario, 1, 20), drag(phase, scenario, 5, 21))
+                changes, _, bookkeeping = release_changes(result["targets"]["vela"]["metrics"])
+                self.assertEqual([c["metric"] for c in changes], ["unchanged_adjacent_observations"])
+                row, = changes[0]["rows"]
+                self.assertEqual((row["scenario"], row["right_minus_left_range"]), (scenario, [4, 4]))
+                self.assertEqual(bookkeeping, 1)
+
     def test_release_changes_group_outcomes_and_set_bookkeeping_apart(self):
         def resources(memory, collector):
             def change(blocks):

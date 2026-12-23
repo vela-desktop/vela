@@ -115,18 +115,22 @@ class Report(unittest.TestCase):
             for block in blocks:
                 if block["track"] == "client":
                     for name, sample in block["audit"]["measurements"]["scenarios"].items():
-                        hit = name == "cpu" and block["target"] == "plasma" and block["repetition"] == 2
+                        hit = name == ("cpu" if block["target"] == "plasma" else "gpu-control") and block["repetition"] == 2
                         sample["motion"]["gaps_over_1_5_refresh_periods"] = 9 if hit else 0
                         intervals = sample["motion"]["presentation_intervals_ms"]
                         sample["motion"]["presentation_intervals_ms"] = dict(intervals, mean=20 if hit else 10)
 
         header = render(archive("slow-apps", fast=False, change=stalls)).split("</aside>")[0].split("<aside>")[1]
-        self.assertIn("Long frame intervals · four loads", header)
-        self.assertIn("Plasma<span><b>9</b> / 7,188", header)
+        self.assertIn("Long frame intervals · four loads and their controls", header)
+        self.assertIn("Plasma<span><b>9</b> / 14,376", header)
+        self.assertIn("B3 controls alone · 0 / 7,188", header)
         self.assertIn("Slowest block 50 fps · CPU contention", header)
-        self.assertIn("Vela<span><b>0</b> / 7,188", header)
-        self.assertIn("Slowest block 100 fps", header)
-        self.assertIn("Long frame intervals · no load<", render(archive("motion", targets=["vela"])))
+        self.assertIn("Vela<span><b>9</b> / 14,376", header)
+        self.assertIn("B3 controls alone · 9 / 7,188", header)
+        self.assertIn("Slowest block 50 fps · GPU contention control", header)
+        motion = render(archive("motion", targets=["vela"]))
+        self.assertIn("Long frame intervals · no load<", motion)
+        self.assertNotIn("B3 controls alone", motion)
         self.assertNotIn("<aside>", render(archive("overhead")))
         self.assertNotIn("<aside>", render(archive("motion", environment={})))
 
@@ -147,8 +151,8 @@ class Report(unittest.TestCase):
                     motion["presentation_intervals_ms"]["mean"] = (10, 25, 50)[b["repetition"] - 1]
 
         first = archive("slow-apps", fast=False, change=set_times)
-        # Implicit sync has one gap. Each other load keeps two in every block.
-        self.assertIn("<b>19</b> / 7,188", render(first))
+        # Implicit sync has one gap. Three other loads and all four controls keep two per block.
+        self.assertIn("<b>43</b> / 14,376", render(first))
         result = compare(first, target="vela")
         document = presentation.comparison_html(result)
         for quantile in ("p50", "p95"):
@@ -208,6 +212,47 @@ class Report(unittest.TestCase):
         self.assertIn("on average with 3 blocks per side", section)
         self.assertIn("presentation_intervals_ms/p50</td><td>1 of 1</td><td>1 higher</td><td>neutral</td><td>12</td><td>40", section)
         self.assertNotIn("What changed", presentation.comparison_html(compare(archive("motion", targets=["vela"]))))
+
+    def test_expected_separations_keep_the_fractional_upper_bound(self):
+        data = archive("motion", targets=["vela"], fast=False)
+        row = next(r for r in compare(data)["targets"]["vela"]["metrics"] if r["metric"] == "motion/discarded")
+        for n, bound in ((1, "0.1"), (19, "1.9"), (777, "77.7")):
+            section = presentation._release_changes([dict(row, scenario=str(i)) for i in range(n)])
+            self.assertIn(f"up to {bound} on average", section)
+            self.assertIn("exchangeable", section)
+
+    def test_close_measurements_remain_distinct_in_comparison_tables(self):
+        data = archive("motion", targets=["vela"], fast=False)
+        outcome = compare(data)["targets"]["vela"]
+        row = next(r for r in outcome["metrics"] if r["metric"] == "presentation_intervals_ms/p95")
+        a, b = 1.7504835589941974, 1.75
+        row.update(left=a, right=b, left_range=[a, a], right_range=[b, b], right_minus_left=b-a,
+                   right_minus_left_range=[b-a, b-a])
+        cells = "<td>1.750484</td><td>1.75</td><td>-0.0004836</td>"
+        changes = presentation._release_changes([row])
+        self.assertEqual(changes.count(cells), 2)
+        self.assertIn(cells, presentation._release_summary(outcome))
+        self.assertIn("[1.750484, 1.750484]</td><td>[1.75, 1.75]", changes)
+        row.update(left=[1.2, b], right=[a, 2.0])
+        self.assertIn("[1.2, 1.75]</td><td>[1.750484, 2]", presentation._delta_table([row]))
+
+    def test_findings_and_bars_distinguish_close_latency_bounds(self):
+        def latency(value):
+            def change(blocks):
+                for block in blocks:
+                    if block["track"] == "client":
+                        sample = block["audit"]["measurements"]["scenarios"]["neutral"]["input"]
+                        for side in ("lower", "upper"):
+                            sample[f"injection_to_presentation_{side}_ms"].update(p50=value, p95=value)
+            return archive("responsiveness", targets=["vela"], fast=False, change=change)
+
+        page = presentation.comparison_html(compare(latency(11.7504), latency(11.75)))
+        self.assertIn("11.7504 ms for the first archive and 11.75 ms for the second archive", page)
+        self.assertIn("<strong>[11.7504, 11.7504]</strong>", page)
+        self.assertIn("<strong>[11.75, 11.75]</strong>", page)
+        table = presentation._finding_table(("ms", "Control p50"), [("First", [11.7504, 11.7504]),
+                                                                    ("Second", [11.75, 11.75])])
+        self.assertIn("<td>[11.7504, 11.7504]</td>", table)
 
     def test_effective_rate_reaches_tables_and_desktop_differences(self):
         def rate(blocks):

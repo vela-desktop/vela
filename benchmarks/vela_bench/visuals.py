@@ -7,7 +7,7 @@ import statistics
 
 from . import suite
 from .report import SCENARIOS, measured_series
-from .report_style import _e, _number, _table
+from .report_style import _comparison_places, _e, _number, _table
 
 
 CSS = """
@@ -59,7 +59,7 @@ def _bars(title, by_target, metrics, note):
             if row:
                 value = row["median"]
                 lo, hi = value if row["interval"] else (0, value)
-                values.append((target, _number(value), lo, hi, row["interval"]))
+                values.append((target, value, lo, hi, row["interval"]))
                 maximum = max(maximum, hi)
         if values:
             groups.append((label, values))
@@ -72,7 +72,7 @@ def release_latency(times):
     cards = []
     # One axis for both cards, because a tail can move while typical inputs do not.
     for quantile in ("p50", "p95"):
-        groups = [(SCENARIOS[scenario], [(label, _number(value), *value, True) for label, value in
+        groups = [(SCENARIOS[scenario], [(label, value, *value, True) for label, value in
                                          (("first", row["left"]), ("second", row["right"]))])
                   for (_, _, scenario, metric), row in times.items() if metric.endswith("/" + quantile)]
         cards.append(_bar_card(f"Input latency · {quantile} · ms", groups, maximum,
@@ -86,6 +86,7 @@ def _bar_card(title, groups, maximum, note):
     parts = ['<div class="measures">']
     for label, values in groups:
         parts.append(f"<b>{_e(label)}</b>")
+        places = _comparison_places(*(row[1] for row in values))
         for target, value, lo, hi, bounded in values:
             start, end = (100 * x / (maximum or 1) for x in (lo, hi))
             shape = f'<rect width="{end:.4f}%" height="100%" fill="currentColor"/>'
@@ -96,7 +97,7 @@ def _bar_card(title, groups, maximum, note):
                                    'vector-effect="non-scaling-stroke"/>' for x in (start, end)))
             parts.append(f'<div class="measure {_color(target)}"><span>{_e(target.capitalize())}</span>'
                          f'<svg aria-hidden="true" viewBox="0 0 100 10" preserveAspectRatio="none">{shape}</svg>'
-                         f'<strong>{value}</strong></div>')
+                         f'<strong>{_number(value, places=places)}</strong></div>')
     parts.append("</div>")
     return _card(title, "".join(parts), note)
 
