@@ -5,12 +5,18 @@
 import unittest
 
 from test_comparison_gaps import archive, compare
-from vela_bench.findings import comparison_findings, separation_by_chance, suite_findings
+from vela_bench.findings import comparison_findings, release_changes, separation_by_chance, suite_findings
 
 
-def latency(sample, lo, hi, count=100):
+def latency(sample, lo, hi, count=100, typical=5):
     for bound, value in (("lower", lo), ("upper", hi)):
-        sample["input"][f"injection_to_presentation_{bound}_ms"] = {"samples": count, "p50": 5, "p95": value, "max": 80}
+        sample["input"][f"injection_to_presentation_{bound}_ms"] = {
+            "samples": count, "p50": typical, "p95": value, "max": 80}
+
+
+def recordings(*shares):
+    return [dict(target=target, phase="responsiveness", scenario="neutral", repetition=i, inputs=100, slow=slow)
+            for target, blocks in shares for i, slow in enumerate(blocks, 1)]
 
 
 class Findings(unittest.TestCase):
@@ -24,14 +30,14 @@ class Findings(unittest.TestCase):
         measured = archive("responsiveness", change=change, fast=False)
         observation = suite_findings(measured)[0][1]
         self.assertIn("30 to 31 ms for Vela", observation)
-        self.assertIn("Vela was higher in every pairing of blocks, by 16 to 19 ms", observation)
+        self.assertIn("Vela was higher at p95 in every pairing of blocks, by 16 to 19 ms", observation)
         self.assertNotIn("%", observation)
         same = archive("responsiveness", fast=False)
         self.assertIn("inconclusive", suite_findings(same)[0][1])
         for before, after, direction in ((same, measured, "higher"), (measured, same, "lower")):
             result = compare(before, after, target="vela")
             text = comparison_findings(result["targets"]["vela"], result["replicated"])[0][1]
-            self.assertIn(f"The second archive was {direction} in every pairing of blocks, by 16 to 19 ms", text)
+            self.assertIn(f"The second archive was {direction} at p95 in every pairing of blocks, by 16 to 19 ms", text)
 
     def test_single_pass_and_ineligible_archives(self):
         fast = archive("overhead", targets=("plasma",))
@@ -74,7 +80,7 @@ class Findings(unittest.TestCase):
         self.assertIn("4 for Vela", observations[0][1])
         self.assertNotIn("fps", observations[0][1])
         self.assertIn("GPU contention", observations[1][0])
-        self.assertIn("Higher in every block, median change 3 to 5 ms", observations[1][1])
+        self.assertIn("within a block was 3 to 5 ms for Vela, higher in every block", observations[1][1])
         data["series"] = [r for r in data["series"] if r["scenario"] != "gpu"]
         self.assertNotIn("Input under load", str(suite_findings(data)))
 
@@ -91,23 +97,23 @@ class Findings(unittest.TestCase):
             return change
 
         # Vela alone slows down under load and is still the faster desktop.
-        title, text = suite_findings(archive("slow-apps", change=loaded(plasma=(28, 24), vela=(16, 20)), fast=False))[1]
+        title, text, table = suite_findings(
+            archive("slow-apps", change=loaded(plasma=(28, 24), vela=(16, 20)), fast=False))[1]
         self.assertEqual(title, "Input under load · GPU contention")
-        self.assertIn("Plasma had an input p95 of 28 ms in the control and 24 ms under load. "
-                      "Lower in every block, median change -4 ms.", text)
-        self.assertIn("Higher in every block, median change 4 ms.", text)
-        self.assertIn("Vela was lower under load in every pairing of blocks, by 4 ms.", text)
+        self.assertIn("was -4 ms for Plasma, lower in every block; and 4 ms for Vela, higher in every block.", text)
+        self.assertIn("Vela was lower at p95 under load in every pairing of blocks, by 4 ms.", text)
+        self.assertEqual(table[1], [("Plasma", [5, 5], [5, 5], [28, 28], [24, 24]),
+                                    ("Vela", [5, 5], [5, 5], [16, 16], [20, 20])])
 
         # A smaller old effect must not look like a regression in the second release.
         releases = [archive("slow-apps", targets=("vela",), change=loaded(vela=(16, after)), fast=False)
                     for after in (27, 26)]
         result = compare(*releases, target="vela")
-        text = comparison_findings(result["targets"]["vela"], result["replicated"])[1][1]
-        self.assertIn("The first archive had an input p95 of 16 ms in the control and 27 ms", text)
-        self.assertIn("The second archive had an input p95 of 16 ms in the control and 26 ms", text)
-        self.assertIn("The second archive was lower under load", text)
+        _, text, table = comparison_findings(result["targets"]["vela"], result["replicated"])[1]
+        self.assertEqual([row[3:] for row in table[1]], [([16, 16], [27, 27]), ([16, 16], [26, 26])])
+        self.assertIn("The second archive was lower at p95 under load", text)
         single = suite_findings(archive("slow-apps", change=loaded(plasma=(28, 24), vela=(16, 20))))[1][1]
-        self.assertIn("Single-pass change 4 ms.", single)
+        self.assertIn("The single-pass change in p95 was -4 ms for Plasma; and 4 ms for Vela.", single)
         self.assertNotIn("every", single)
 
     def test_long_intervals_include_the_effective_rate(self):
@@ -147,3 +153,88 @@ class Findings(unittest.TestCase):
         title, text = suite_findings(archive("scaling", change=change))[0]
         self.assertIn("175-snap-left", title)
         self.assertIn("0.1% for Plasma and 0.2% for Vela", text)
+
+    def test_tail_never_appears_without_the_typical_input(self):
+        def change(blocks):
+            for block in blocks:
+                if block["track"] == "client":
+                    slower = block["target"] == "vela"
+                    for sample in block["audit"]["measurements"]["scenarios"].values():
+                        latency(sample, 16 if slower else 28, 16 if slower else 28, typical=12 if slower else 11)
+
+        data = archive("responsiveness", change=change, fast=False)
+        text = suite_findings(data)[0][1]
+        self.assertIn("Vela was lower at p95 in every pairing of blocks, by 12 ms", text)
+        self.assertIn("Vela was higher at p50 in every pairing of blocks, by 1 ms", text)
+        self.assertNotIn("share of inputs", text)
+        slow = recordings(("plasma", [(12, 13), (9, 9), (20, 22)]), ("vela", [(0, 0), (1, 1), (0, 1)]))
+        text = suite_findings(data, slow)[0][1]
+        self.assertIn("over 1.5 refresh periods across blocks was 9 to 22% for Plasma and 0 to 1% for Vela", text)
+        # A missing repetition or an unknown refresh rate must not look like a complete range.
+        self.assertNotIn("share of inputs", suite_findings(data, slow[1:])[0][1])
+        del slow[0]["slow"]
+        self.assertNotIn("share of inputs", suite_findings(data, slow)[0][1])
+        single = suite_findings(archive("responsiveness", change=change))[0][1]
+        self.assertIn("A single pass measured a p95 of 28 ms for Plasma and 16 ms for Vela. A single pass measured a p50",
+                      single)
+
+    def test_launcher_result_is_reported_when_vela_is_slower(self):
+        def change(blocks):
+            for block in blocks:
+                if block["track"] == "desktop":
+                    lo, hi = (89, 327) if block["target"] == "vela" else (0, 87)
+                    for action in block["audit"]["desktop_observation"]["actions"]:
+                        action["metrics"].update(first_observed_stable_state_lower_ms=lo,
+                                                 first_observed_stable_state_upper_ms=hi)
+
+        findings = dict(suite_findings(archive("responsiveness", change=change, fast=False)))
+        text = findings["Launcher open · stable image"]
+        self.assertIn("0 to 87 ms for Plasma and 89 to 327 ms for Vela", text)
+        self.assertIn("Vela was higher in every pairing of blocks", text)
+        self.assertIn("opening animation", text)
+
+    def test_border_differences_do_not_outrank_content(self):
+        def change(blocks):
+            for block in blocks:
+                for name, sample in block["audit"]["measurements"]["scenarios"].items():
+                    different = {"200-maximized": 90, "150-opened": 10}.get(name, 0) if block["target"] == "plasma" else 0
+                    sample["metrics"] = {"checked_pixels": 1000, "different_pixels": different, "offscreen_pixels": 0}
+
+        data = archive("scaling", change=change, fast=False)
+        edges = {("plasma", "200-maximized"): {"sides": {"bottom": 12}, "border": 17},
+                 ("plasma", "150-opened"): {"sides": {"bottom": 1, "right": 1}, "border": 13}}
+        title, text = suite_findings(data, edges=edges)[0]
+        self.assertIn("200-maximized", title)
+        self.assertIn("For Plasma, every differing pixel lay within 12 px of the bottom window edge.", text)
+        self.assertIn("does not establish a scaling error", text)
+        edges["plasma", "150-opened"]["sides"]["left"] = 40
+        title, text = suite_findings(data, edges=edges)[0]
+        self.assertIn("150-opened", title)
+        self.assertIn("reached 40 px into the window", text)
+        # A comparison of summaries has no captures, but keeps the same caution.
+        title, text = suite_findings(data)[0]
+        self.assertIn("200-maximized", title)
+        self.assertNotIn("window edge.", text)
+        self.assertIn("does not establish a scaling error", text)
+
+    def test_release_changes_group_outcomes_and_set_bookkeeping_apart(self):
+        def resources(memory, collector):
+            def change(blocks):
+                for block in blocks:
+                    for name, sample in block["audit"]["measurements"]["scenarios"].items():
+                        sample["resources"].update(session_pss_mib_median=memory.get(name, 42) + block["repetition"],
+                                                   collector_cpu_seconds=collector)
+            return change
+
+        first = archive("overhead", targets=("vela",), change=resources({}, 1), fast=False)
+        second = archive("overhead", targets=("vela",), change=resources({"idle": 90, "local-hash": 30}, 2), fast=False)
+        metrics = compare(first, second)["targets"]["vela"]["metrics"]
+        changes, tested, bookkeeping = release_changes(metrics)
+        self.assertEqual([c["metric"] for c in changes], ["session_pss_mib_median"])
+        self.assertEqual((changes[0]["higher"], changes[0]["lower"], changes[0]["tested"]), (1, 1, 5))
+        self.assertEqual([r["scenario"] for r in changes[0]["rows"]], ["idle", "local-hash"])
+        self.assertEqual(bookkeeping, 5)
+        self.assertLess(tested, len(metrics))
+        self.assertEqual(release_changes(compare(first)["targets"]["vela"]["metrics"])[0], [])
+        single = compare(archive("overhead", targets=("vela",)))["targets"]["vela"]["metrics"]
+        self.assertEqual(release_changes(single), ([], 0, 0))

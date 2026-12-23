@@ -8,8 +8,8 @@ from test_suite import fixture
 from vela_bench import suite, visuals
 
 
-def render(plan, blocks, traces=(), curves=()):
-    return visuals.sections(dict(suite.summarize(plan, blocks), plan=plan, blocks=blocks), traces, curves)
+def render(plan, blocks, traces=(), curves=(), edges=None):
+    return visuals.sections(dict(suite.summarize(plan, blocks), plan=plan, blocks=blocks), traces, curves, edges)
 
 
 class StaticViews(unittest.TestCase):
@@ -110,7 +110,11 @@ class StaticViews(unittest.TestCase):
                                      "offscreen_pixels": 100 if spike else 0}
         text = render(plan, blocks)
         self.assertIn("<td>175%</td><td>Vela</td><td>0%</td><td>1%</td>", text)
-        self.assertIn("<td>1 / 75</td>", text)
+        # Without the captures the location stays unknown, never zero.
+        self.assertIn("<td>—</td><td>1 / 75</td>", text)
+        self.assertIn("<td>None</td><td>0 / 75</td>", text)
+        edges = {("vela", "175-snap-left"): {"sides": {"bottom": 3, "right": 1}, "border": 15}}
+        self.assertIn("<td>bottom 3 · right 1</td><td>1 / 75</td>", render(plan, blocks, edges=edges))
         self.assertIn("<td>Native pattern</td><td>Vela</td><td>n/a</td><td>10%</td>", text)
         self.assertIn("<td>qt-xwayland</td><td>Vela</td><td>—</td>", text)
 

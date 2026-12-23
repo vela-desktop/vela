@@ -11,7 +11,7 @@ import re
 from . import BenchError
 from .archive import atomic_json, atomic_text, inspect_archive, read_json
 from .discovery import runtime_packages_observed
-from .model import canonical
+from .model import MEASUREMENTS, canonical
 from .suite import APPLICATION_MISMATCH, application_identities, consistent_application
 
 
@@ -187,12 +187,22 @@ def _packages_observed(data):
 # A compact selection of absolute observations for the two archive summaries.
 # Only contrasts() may supply changes, including their sign and uncertainty.
 CARDS = {
+    ("responsiveness", "client", "neutral", "injection_to_presentation_ms/p50"): "Input to presentation · p50 bounds",
     ("responsiveness", "client", "neutral", "injection_to_presentation_ms/p95"): "Input to presentation · p95 bounds",
     ("motion", "client", "neutral", "presentation_intervals_ms/p95"): "Animation interval · p95",
     ("overhead", "platform", "idle", "session_pss_mib_median"): "Idle session PSS",
 }
 
+SCENARIOS = {"neutral": "No load", "implicit": "Implicit sync", "explicit": "Explicit sync",
+             "cpu": "CPU contention", "gpu": "GPU contention"}
+
+# A p95 alone can move by a whole refresh while typical inputs stay the same.
+LATENCY = {("responsiveness" if name == "neutral" else "slow-apps", "client", name, f"injection_to_presentation_ms/{q}"):
+           f"{'Input to presentation' if name == 'neutral' else label} · {'' if name == 'neutral' else 'input '}{q} bounds"
+           for name, label in SCENARIOS.items() for q in ("p50", "p95")}
+
 OVERVIEW = {
+    **LATENCY,
     **CARDS,
     ("motion", "client", "neutral", "motion/gaps_over_1_5_refresh_periods"): "Intervals over 1.5 refresh periods",
     ("slow-apps", "client", "implicit", "motion/gaps_over_1_5_refresh_periods"): "Implicit sync · long intervals",
@@ -200,7 +210,6 @@ OVERVIEW = {
     ("slow-apps", "client", "implicit", "motion/effective_fps"): "Implicit sync · effective rate",
     ("slow-apps", "client", "explicit", "motion/gaps_over_1_5_refresh_periods"): "Explicit sync · long intervals",
     ("slow-apps", "client", "cpu", "motion/discarded"): "CPU contention · discarded frames",
-    ("slow-apps", "client", "gpu", "injection_to_presentation_ms/p95"): "GPU contention · input p95 bounds",
     ("scaling", "platform", "175-snap-left", "offscreen_fraction"): "175% · left snap offscreen share",
     ("scaling", "platform", "175-snap-right", "offscreen_fraction"): "175% · right snap offscreen share",
     ("overhead", "platform", "active-animation", "cpu_percent_one_logical_cpu"): "Animation CPU",
@@ -231,14 +240,82 @@ def frame_rates(data):
     return combine_series([rates])
 
 
-def _release_series(data):
+def measured_series(data):
+    """Archived statistics plus the derived frame rate, for every table and view."""
     return data["series"] + frame_rates(data)
 
 
+def _with_relative_rates(rows):
+    """A frame rate has a true zero, so its relative change is meaningful."""
+    return [dict(row, relative_percent=100 * row["right_minus_left"] / row["left"])
+            if row["metric"] == "motion/effective_fps" and row["left"] >= .1 else row for row in rows]
+
+
+def desktop_differences(data):
+    """Only an eligible pair of desktops has differences, including the derived rate."""
+    from .series import contrasts
+    if not data["performance_comparison_available"]:
+        return []
+    pair, rates = data["desktop_comparison"], frame_rates(data)
+    rows, _ = contrasts(rates, rates, pair["left"], pair["right"], data["planned_repetitions"])
+    return pair["differences"] + _with_relative_rates(rows)
+
+
 def _snapshot(data, target):
-    rows = {overview_key(r): r for r in _release_series(data) if r["target"] == target
+    rows = {overview_key(r): r for r in measured_series(data) if r["target"] == target
             and r["independent_blocks"] == data["planned_repetitions"]}
     return [rows[key] for key in OVERVIEW if key in rows]
+
+
+def _brief_change(row):
+    def brief(value):
+        if value is None:
+            return "not recorded"
+        if isinstance(value, (dict, list)):
+            return "recorded"
+        text = str(value)
+        return text[:12] + "…" if re.fullmatch(r"[a-f0-9]{40,64}", text) else text
+
+    before, after = brief(row["left"]), brief(row["right"])
+    return f"{before} → {after}" if before != after else "changed"
+
+
+def condition_changes(rows):
+    """Name what differs between two campaigns without listing every digest."""
+    methods, settings, files, groups = {}, set(), 0, {}
+    for row in rows:
+        area, _, field = row["field"].partition(".")
+        if area == "workloads":
+            block, _, key = field.partition(".")
+            family = next((name for name in MEASUREMENTS if name in block), block)
+            if key == "workload":
+                methods.setdefault(_brief_change(row), set()).add(family)
+            else:
+                settings.add(family)
+        elif row["field"].startswith("installation.launcher_files."):
+            files += 1
+        else:
+            # Two levels keep a package update apart from a kernel update.
+            groups.setdefault(".".join(row["field"].split(".")[:2]), []).append(row)
+
+    def families(names):
+        return ", ".join(name for name in MEASUREMENTS if name in names) or ", ".join(sorted(names))
+
+    changes = [{"condition": "Measurement method · " + families(names), "change": change}
+               for change, names in sorted(methods.items())]
+    # A new method normally brings new settings. Repeat them only when they stand alone.
+    settings -= set().union(*methods.values())
+    if settings:
+        changes.append({"condition": "Measurement settings · " + families(settings), "change": "changed"})
+    if files:
+        changes.append({"condition": "Installed benchmark files", "change": f"{files} changed"})
+    for name, items in sorted(groups.items()):
+        if len(items) > 3:
+            changes.append({"condition": name, "change": f"{len(items)} changed values"})
+        else:
+            changes += [{"condition": row["field"], "change": _brief_change(row)}
+                        for row in items]
+    return changes
 
 
 def compare_results(left, right, *, target=None):
@@ -289,7 +366,9 @@ def compare_results(left, right, *, target=None):
             blocked.append("Another installed desktop changed")
         rows, omitted = [], []
         if not blocked:
-            rows, omitted = contrasts(_release_series(left), _release_series(right), name, name, left["planned_repetitions"])
+            rows, omitted = contrasts(measured_series(left), measured_series(right), name, name,
+                                      left["planned_repetitions"])
+            rows = _with_relative_rates(rows)
             if not rows:
                 blocked.append("No matched metrics with all required repetitions")
         gaps = {side: [r for r in values if r["target"] == name] for side, values in unavailable.items()}
@@ -315,6 +394,7 @@ def compare_results(left, right, *, target=None):
                        "runtime_packages_observed": _packages_observed(data)}
                 for side, data in sides.items()}
     return {"left": left["run_id"], "right": right["run_id"], "targets": targets, "coverage": coverage,
+            "condition_changes": condition_changes(changed),
             "differences": changed + artifact_changes, "observed_metadata_match": not (changed or artifact_changes),
             "performance_comparison_available": comparable, "replicated": replicated,
             "reason": ("Descriptive differences of independent block medians, right minus left. "

@@ -6,6 +6,8 @@ import html
 import json
 
 from .model import MEASUREMENTS
+from .report import desktop_differences, measured_series
+from .report_data import refresh_period_ms
 
 
 def _payload(data, traces, curves):
@@ -17,14 +19,13 @@ def _payload(data, traces, curves):
         return tuple(row[k] for k in fields)
 
     rows = {}
-    for series in data["series"]:
+    for series in measured_series(data):
         item = rows.setdefault(key(series), {})
         item[series["target"]] = {"median": series["median"],
                                   "blocks": {b["repetition"]: b["value"] for b in series["blocks"]}}
     comparison = data["desktop_comparison"]
-    deltas = {key(d): d["right_minus_left"] for d in comparison["differences"]}
-    mode = (data.get("resolved_conditions") or {}).get("mode")
-    rate = mode.get("refresh_mhz") if isinstance(mode, dict) else None
+    deltas = {key(d): d["right_minus_left"] for d in desktop_differences(data)}
+    period = refresh_period_ms(data)
     targets = list(data["plan"]["execution"]["targets"])
     labels = [comparison["right"], comparison["left"]] if deltas else []
     table = []
@@ -32,8 +33,7 @@ def _payload(data, traces, curves):
         table.append(dict(zip(fields, k), values=[rows[k].get(t) for t in targets], delta=deltas.get(k)))
     return {"targets": targets, "difference": " − ".join(name.capitalize() for name in labels),
             "repetitions": data["planned_repetitions"], "traces": traces, "curves": curves,
-            "threshold": 1.5e6 / rate if isinstance(rate, (int, float)) and rate > 0 else None,
-            "rows": table}
+            "threshold": 1.5 * period if period else None, "campaign": data.get("run_id") or "", "rows": table}
 
 
 def render_explorer(data, traces, curves=()):
@@ -55,7 +55,9 @@ def render_explorer(data, traces, curves=()):
     if not data["desktop_comparison"]["differences"]:
         notes.append("No desktop comparisons are available.")
     warning = '<p class="warn">' + " ".join(notes) + "</p>" if notes else ""
-    return (warning + '<div hidden id="explorer-data">' + encoded + '</div>' +
+    # Only an eligible pair may share a plot, like the difference column.
+    overlay = _OVERLAY if payload["difference"] else ""
+    return (warning + '<div hidden id="explorer-data">' + encoded + '</div>' + overlay +
             '<noscript>Open the static report to read the results without JavaScript.</noscript>' +
             (_CURVE if curves else "") + (_TIMELINE if traces else "") + _BROWSER, _SCRIPT)
 
@@ -77,33 +79,42 @@ STYLE = """
 #metrics small{display:block;color:var(--muted)}
 #metrics tr.selected{background:#e8f4f1}
 #found{margin-right:auto;align-self:center}
+.overlay{display:block;margin:1rem 0;font-weight:600}
 .plot{display:block;width:100%;font:12px system-ui;fill:var(--muted)}
 #detail-title{overflow-wrap:anywhere}
+"""
+
+_OVERLAY = """
+<label class="overlay"><input id="overlay" type="checkbox" checked> Plot both desktops for the same scenario and
+repetition number</label>
 """
 
 _CURVE = """
 <section class="card" id="input">
 <h2>Input latency distribution</h2>
 <p>From software input injection to presentation feedback in one block.
-The solid line shows the upper bound and the dashed line the lower bound. They may overlap.</p>
+The solid line shows the upper bound and the dashed line the lower bound. They may overlap.
+The vertical scale covers every recording of the same scenario. A thin line shows the other desktop.</p>
 <div class="tools"><label class="expand">Client recording<select id="curve-recording"></select></label>
 <label class="expand">Percentile<input id="percentile" type="range" min="1" max="95" value="95"></label></div>
 <svg id="curve" class="plot" role="img"></svg>
-<p id="bounds" role="status"></p></section>
+<div id="bounds" role="status"></div></section>
 """
 
 _TIMELINE = """
 <section class="card" id="pacing">
 <h2>Frame pacing</h2>
 <p>Inspect consecutive presentation intervals after warm-up. The dashed line marks 1.5 refresh periods when
-the refresh rate is known. Discarded submissions are counted separately in the measurements.</p>
+the refresh rate is known. Discarded submissions are counted separately in the measurements.
+The vertical scale covers every recording of the same scenario. A thin line shows the other desktop.
+Recordings align by interval number, so the same position can mean a different elapsed time.</p>
 <div class="tools">
 <label class="expand">Client recording<select id="trace"></select></label>
 <label>Visible intervals<select id="window"><option>40</option><option>120</option><option value="0">All</option></select></label>
 <button id="peak">Jump to longest</button></div>
 <svg id="timeline" class="plot" role="img"></svg>
 <div class="tools"><label class="expand"><span id="slice"></span><input id="offset" type="range" min="0" value="0"></label></div>
-<p id="stats"></p></section>
+<div id="stats"></div></section>
 """
 
 _BROWSER = """
@@ -134,8 +145,9 @@ The selected repetition applies to the table and CSV. The chart always shows all
 _SCRIPT = r"""
 'use strict';
 const byId = id => document.getElementById(id);
-const {targets, rows, traces, curves, threshold, difference, repetitions} = JSON.parse(byId('explorer-data').textContent);
-const names = targets.map(t => t[0].toUpperCase() + t.slice(1));
+const {targets, rows, traces, curves, threshold, difference, repetitions, campaign} = JSON.parse(byId('explorer-data').textContent);
+const title = name => name[0].toUpperCase() + name.slice(1);
+const names = targets.map(title);
 const color = t => t === 'vela' ? 'var(--v)' : t === 'plasma' ? 'var(--p)' : 'var(--ink)';
 const format = new Intl.NumberFormat('en-US', {maximumSignificantDigits: 6});
 function show(x) {
@@ -166,6 +178,20 @@ function plot(id, height, label) {
 function recording(t) {
     return new Option([t.target, t.phase, t.scenario, 'R'+t.repetition].join(' · '));
 }
+const alike = (a, b) => a.phase === b.phase && a.scenario === b.scenario;
+// Repetitions are independent blocks. The shared number only selects one of each.
+function plotted(list, item) {
+    if (!byId('overlay')?.checked) return [item];
+    return [item, ...list.filter(t => t.target !== item.target && alike(t, item) && t.repetition === item.repetition)];
+}
+function ceiling(list, item, peak) {
+    return Math.max(1, ...list.filter(t => alike(t, item)).map(peak));
+}
+function readout(id, items, text) {
+    byId(id).replaceChildren();
+    for (const t of items)
+        append(byId(id), 'p', title(t.target) + ' R' + t.repetition + ' · ' + text(t)).style.color = color(t.target);
+}
 function axes(id, caption, top, count) {
     const {svg, width} = plot(id, 221, caption);
     const x = i => 60 + (width - 82)*i/Math.max(1, count - 1);
@@ -179,21 +205,24 @@ function axes(id, caption, top, count) {
 }
 function curve() {
     const block = curves[byId('curve-recording').selectedIndex];
-    const a = block.percentiles, ink = color(block.target);
+    const a = block.percentiles, items = plotted(curves, block);
     const slider = byId('percentile');
     slider.max = a.length;
     const k = +slider.value-1;
-    const {svg,x,y} = axes('curve', 'Client latency bounds by percentile', Math.max(1,a.at(-1)[1]), a.length);
+    const {svg,x,y} = axes('curve', 'Client latency bounds by percentile',
+                             ceiling(curves, block, c => c.percentiles.at(-1)[1]), a.length);
     for (const p of [1,25,50,75,a.length])
         draw(svg, 'text', {x:x(p-1), y:212, 'text-anchor':'middle'}, 'p'+p);
     draw(svg, 'line', {x1:x(k), x2:x(k), y1:16, y2:189, stroke:'var(--muted)'});
-    for (const side of [1,0]) {
-        draw(svg, 'polyline', {points:a.map((v,i) => x(i)+','+y(v[side])).join(' '),
-                               fill:'none', stroke:ink, 'stroke-width':2, 'stroke-linejoin':'round',
+    for (const t of items.toReversed()) for (const side of [1,0]) {
+        const ink = color(t.target);
+        draw(svg, 'polyline', {points:t.percentiles.map((v,i) => x(i)+','+y(v[side])).join(' '),
+                               fill:'none', stroke:ink, 'stroke-width':t === block ? 2.4 : 1.2, 'stroke-linejoin':'round',
                                'stroke-dasharray':side ? 'none' : '5 3'});
-        draw(svg, 'circle', {cx:x(k), cy:y(a[k][side]), r:4, fill:ink});
+        draw(svg, 'circle', {cx:x(k), cy:y(t.percentiles[k][side]), r:t === block ? 4 : 3, fill:ink});
     }
-    byId('bounds').textContent = 'p' + (k+1) + ' · ' + show(a[k]) + ' ms';
+    readout('bounds', items, t => 'p' + (k+1) + ' · ' + show(t.percentiles[k]) + ' ms' + (t.slow ? ' · ' +
+        [...new Set(t.slow)].join(' to ') + ' of ' + t.inputs + ' inputs over ' + show(threshold) + ' ms' : ''));
 }
 if (curves.length) {
     for (const c of curves) byId('curve-recording').add(recording(c));
@@ -209,14 +238,16 @@ function timeline() {
     offset.disabled = count === a.length;
     const start = +offset.value;
     const peak = Math.max(...a), largest = a.indexOf(peak);
-    const top = Math.max(peak, threshold || 0, 1);
+    const items = plotted(traces, trace), longest = t => t.intervals.reduce((m, v) => Math.max(m, v));
+    const top = Math.max(ceiling(traces, trace, longest), threshold || 0);
     const {svg,width,x,y} = axes('timeline', 'Time between presentations in milliseconds', top, count);
     if (threshold) draw(svg, 'line', {x1:60, x2:width-22, y1:y(threshold), y2:y(threshold),
                                      stroke:'#a05e22', 'stroke-dasharray':'5 3'});
-    const values = a.slice(start, start+count);
-    const ink = color(trace.target);
-    draw(svg, 'polyline', {points:values.map((n,i) => x(i)+','+y(n)).join(' '),
-                           fill:'none', stroke:ink, 'stroke-width':2, 'stroke-linejoin':'round'});
+    for (const t of items.toReversed())
+        draw(svg, 'polyline', {points:t.intervals.slice(start, start+count).map((n,i) => x(i)+','+y(n)).join(' '),
+                               fill:'none', stroke:color(t.target), 'stroke-width':t === trace ? 2.4 : 1.2,
+                               'stroke-linejoin':'round'});
+    const values = a.slice(start, start+count), ink = color(trace.target);
     for (const i of new Set([0, Math.floor(count/2), count-1]))
         draw(svg, 'text', {x:x(i), y:212, 'text-anchor':'middle'}, start+i+1);
     values.forEach((v,i) => {
@@ -225,8 +256,8 @@ function timeline() {
         draw(point, 'title', {}, 'Interval ' + (start+i+1) + ' · ' + show(v) + ' ms');
     });
     byId('slice').textContent = 'Intervals ' + (start+1) + '–' + (start+count) + ' of ' + a.length;
-    byId('stats').textContent = 'Longest in this recording · ' + show(peak) + ' ms at interval ' + (largest+1) +
-        (threshold ? ' · ' + a.filter(v => v > threshold).length + ' above ' + show(threshold) + ' ms' : '');
+    readout('stats', items, t => 'Longest interval ' + show(longest(t)) + ' ms at ' + (t.intervals.indexOf(longest(t))+1) +
+        (threshold ? ' · ' + t.intervals.filter(v => v > threshold).length + ' above ' + show(threshold) + ' ms' : ''));
     byId('peak').onclick = () => {offset.value = Math.max(0, largest - Math.floor(count/2)); timeline()};
 }
 if (traces.length) {
@@ -235,6 +266,10 @@ if (traces.length) {
     byId('offset').oninput = byId('window').onchange = timeline;
     timeline();
 }
+if (byId('overlay')) byId('overlay').onchange = () => {
+    if (curves.length) curve();
+    if (traces.length) timeline();
+};
 
 const pageSize = 14;
 let selection = [], start = 0, current;
@@ -341,16 +376,16 @@ function csvCell(value) {
     return '"' + safe.replaceAll('"', '""') + '"';
 }
 byId('csv').onclick = () => {
-    const lines = [['Family','Track','Scenario','Metric','Unit','Statistic',
+    const lines = [['Campaign','Family','Track','Scenario','Metric','Unit','Statistic',
         ...columns().flatMap(c => [c+' lower',c+' upper'])]];
     const statistic = byId('rep').selectedOptions[0].textContent;
     for (const row of selection)
-        lines.push([row.phase,row.track,row.scenario,row.metric,row.unit,statistic,
+        lines.push([campaign,row.phase,row.track,row.scenario,row.metric,row.unit,statistic,
                     ...values(row).flatMap(v => Array.isArray(v) ? v : [v,v])]);
     const csv = lines.map(r => r.map(csvCell).join(',')).join('\r\n')+'\r\n';
     const link = document.createElement('a');
     link.href = URL.createObjectURL(new Blob([csv], {type:'text/csv;charset=utf-8'}));
-    link.download = 'vela-bench.csv';
+    link.download = ['vela-bench', campaign.slice(0,8)].filter(Boolean).join('-') + '.csv';
     link.click();
     setTimeout(() => URL.revokeObjectURL(link.href), 10000);
 };

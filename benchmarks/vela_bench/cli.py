@@ -713,6 +713,8 @@ def main(argv=None):
                 print(json.dumps(result, indent=2))
             else:
                 print(result["reason"])
+                for change in result.get("condition_changes", []):
+                    print(f"  {change['condition']}: {change['change']}")
                 for side, coverage in result.get("coverage", {}).items():
                     print_comparison_gaps(f"{side} · other targets missing required cases", coverage["other_primary_gaps"])
                     print_comparison_gaps(f"{side} · other targets missing optional cases", coverage["other_optional_gaps"])

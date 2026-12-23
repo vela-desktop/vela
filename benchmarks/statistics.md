@@ -74,8 +74,17 @@ three blocks. The report prints this limit below the findings. It assumes
 exchangeable blocks and applies to one metric at a time. The single-pass view cannot
 establish repeatability.
 
-Input p95 without load, session PSS at idle and CPU during animation
-give fixed reference points. To keep occasional stalls visible, the
+Input latency without load, the launcher, session PSS at idle and CPU
+during animation give fixed reference points. A p95 near a refresh boundary
+can move by a whole period while typical inputs stay equal, so the input
+findings always show p50 next to it. The report also counts the inputs
+presented more than 1.5 refresh periods after injection, the threshold
+already used for long frame intervals. Each block gives a range from its
+two injection bounds. The finding is left out if the refresh rate or a
+planned block is missing. At high refresh rates the normal pipeline can
+exceed this threshold, so compare the share only between equal modes.
+The launcher finding uses the first stable image. Its bounds include the
+opening animation and the time between captures. To keep occasional stalls visible, the
 report selects the scenario with the highest per-block share of long
 intervals among the unloaded animation and the four loads. The lowest
 effective frame rate breaks ties and appears next to the share, which
@@ -86,20 +95,38 @@ desktop. Its denominator is the sum of the presented frame counts minus
 one **per block**.
 For load sensitivity, the report selects the load with the largest
 positive minimum lower bound of the paired p95 change across the observed
-blocks. It then shows control, loaded value and change for every desktop
-or archive, including those that improve. Scaling
+blocks. It then shows the change, with p50 and p95 for the control and the
+load, for every desktop or archive, including those that improve. Scaling
 highlights the largest offscreen fraction first, then visible pattern
 differences if no clipping is observed. These choices do not rank desktops.
 
+A count of different pixels cannot tell wrong content from a panel shadow
+drawn over the window. The report reopens the original captures, repeats
+the audited count and gives the greatest distance of a differing pixel from
+its nearest window edge. Differences no deeper than the corner already
+excluded by the pattern check count as border differences. Any deeper case
+takes precedence in the findings. The location does not identify the cause:
+a buffer of the wrong size also differs along its border. Comparisons
+between archives use saved statistics and cannot show this location.
+
+Release comparisons list every outcome with disjoint ranges, grouped by
+metric. Metrics that separate in most of their cases come first. The text
+gives the average number that equivalent releases could still produce, the
+limit above multiplied by the number of outcomes tested. Properties of the
+instruments, the generated load and the checked canvas are counted apart
+and stay in the full table. Pixel counts also stay there because their
+fractions carry the same result.
+
 The percentile curve applies the within-block interpolation above for
 p1 through p95 and takes the median at each endpoint across blocks.
-The explorer shows one block at a time. Frame traces omit warm-up frames
+The explorer shows one block of each desktop. Frame traces omit warm-up frames
 and follow the archived method's ordering. Both plots use listed streams
 and check their distributions against the accepted measurements.
 Findings, charts and release comparisons also derive `motion/effective_fps` from the reciprocal
 of each block's mean presentation interval in seconds. This equals the
 number of intervals divided by their total duration. It receives the
-same matching and absolute-difference checks as other scalar series.
+same matching checks as other scalar series and has a relative change.
+The explorer, its CSV and the measurement tables include it.
 These calculations leave the recorded statistics and checkpoints intact.
 
 ## Family-specific conventions

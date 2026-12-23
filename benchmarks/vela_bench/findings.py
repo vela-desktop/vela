@@ -1,16 +1,19 @@
 # SPDX-FileCopyrightText: 2026 Brando Giuffrida
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""English observations drawn from complete, audited suite statistics."""
+"""English observations drawn from complete, audited suite statistics.
+
+Each finding has a title, a sentence or more, and optionally a small table.
+"""
 
 import math
 
-from .report import frame_rates
-from .series import contrasts
+from .model import MEASUREMENTS
+from .report import SCENARIOS, desktop_differences, measured_series
 
 _INPUT = "injection_to_presentation_ms/p95"
+_TYPICAL = "injection_to_presentation_ms/p50"
 _EFFECT = "loaded_minus_control/" + _INPUT
-SCENARIOS = {"neutral": "No load", "implicit": "Implicit sync", "explicit": "Explicit sync",
-             "cpu": "CPU contention", "gpu": "GPU contention"}
+_LAUNCHER = ("responsiveness", "desktop", "launcher", "first_observed_stable_state/p50")
 
 
 def _number(value):
@@ -59,40 +62,94 @@ def separation_by_chance(repetitions):
     return 2 / math.comb(2 * repetitions, repetitions)
 
 
+def _medians(row, names):
+    return " and ".join(f"{_display(value, row['unit'])} for {name}" for name, value, _ in _observations(row, names))
+
+
 def _describe(row, names, repeated):
-    values = [f"{_display(value, row['unit'])} for {name}" for name, value, _ in _observations(row, names)]
     if not repeated:
-        return "A single pass measured " + " and ".join(values) + ". Repeatability is unknown."
-    text = "The median across blocks was " + " and ".join(values) + "."
+        return f"A single pass measured {_medians(row, names)}. Repeatability is unknown."
+    text = f"The median across blocks was {_medians(row, names)}."
     return text if len(names) == 1 else text + _order(row, names)
 
 
-def _load_effect(effect, control, loaded, names, repeated):
-    """Report every side. An effect on one side alone can look like a new regression."""
+def _slow_inputs(curves, names, repetitions):
+    """Shares over 1.5 refresh periods across blocks. Every planned block is required."""
+    parts = []
+    for name in names:
+        shares = [[count / c["inputs"] for count in c["slow"]] for c in curves if c["target"] == name.lower()
+                  and c["phase"] == "responsiveness" and c["scenario"] == "neutral" and "slow" in c]
+        if len(shares) != repetitions:
+            return ""
+        low, high = min(s[0] for s in shares), max(s[1] for s in shares)
+        parts.append((f"{_number(100 * low)}%" if low == high else
+                      f"{_number(100 * low)} to {_number(100 * high)}%") + f" for {name}")
+    scope = "across blocks" if repetitions > 1 else "in this pass"
+    return f" The share of inputs over 1.5 refresh periods {scope} was " + " and ".join(parts) + "."
+
+
+def _input_latency(tail, typical, names, repeated, slow):
+    """Keep p50 next to p95. A tail crossing one refresh can hide equal typical inputs."""
     text = []
-    for (name, change, span), (_, before, _), (_, after, _) in zip(
-            *(_observations(row, names) for row in (effect, control, loaded)), strict=True):
-        trend = ("Single-pass change" if not repeated else "Higher in every block, median change" if span[0] > 0
-                 else "Lower in every block, median change" if span[1] < 0
-                 else "No consistent direction across blocks, median change")
-        text.append(f"{_sentence(name)} had an input p95 of {_display(before, 'ms')} in the control and "
-                    f"{_display(after, 'ms')} under load. {trend} {_display(change, 'ms')}.")
-    order = _order(loaded, names, " under load") if repeated and len(names) > 1 else ""
-    return " ".join(text) + order
+    for label, row in (("p95", tail), ("p50", typical)):
+        text.append(f"The median {label} across blocks was {_medians(row, names)}." +
+                    (_order(row, names, " at " + label) if len(names) > 1 else "") if repeated else
+                    f"A single pass measured a {label} of {_medians(row, names)}.")
+    return " ".join(text) + ("" if repeated else " Repeatability is unknown.") + slow
 
 
-def _highlights(rows, names, repeated):
+def _load_effect(effect, control, loaded, typical, names, repeated):
+    """Report every side. An effect on one side alone can look like a new regression."""
+    parts = []
+    for name, change, span in _observations(effect, names):
+        trend = ("" if not repeated else ", higher in every block" if span[0] > 0 else ", lower in every block"
+                 if span[1] < 0 else ", with no consistent direction across blocks")
+        parts.append(f"{_display(change, 'ms')} for {name}{trend}")
+    text = ("The median change in p95 within a block was " if repeated else
+            "The single-pass change in p95 was ") + ("; and " if len(parts) > 1 else "").join(parts) + "."
+    series = (*typical, control, loaded)
+    if repeated and len(names) > 1:
+        text += _order(loaded, names, " at p95 under load") + _order(typical[1], names, " at p50 under load")
+    table = [(_sentence(name), *(_observations(row, names)[i][1] for row in series)) for i, name in enumerate(names)]
+    return text, (("ms", "Control p50", "Loaded p50", "Control p95", "Loaded p95"), table)
+
+
+def _pixel_location(row, names, edges):
+    """A difference count cannot tell a shadow over the border from wrong content."""
+    parts = []
+    for name, _, span in _observations(row, names):
+        item = edges.get((name.lower(), row["scenario"]))
+        if item and span[1] > 0:
+            depth, sides = max(item["sides"].values()), " and ".join(sorted(item["sides"]))
+            parts.append(f" For {name}, every differing pixel lay within {depth} px of the {sides} window edge"
+                         f"{'s' if len(item['sides']) > 1 else ''}." if _at_border(item) else
+                         f" For {name}, differences reached {depth} px into the window.")
+    return "".join(parts) + (" A panel shadow over the window also counts as a difference, so this alone does not "
+                             "establish a scaling error.")
+
+
+def _at_border(item):
+    return max(item["sides"].values()) <= item["border"]
+
+
+def _highlights(rows, names, repeated, *, slow="", edges=()):
     findings = []
     index = {(r["phase"], r["track"], r["scenario"], r["metric"]): r for r in rows}
 
     def peak(row):
         return max(span[1] for _, _, span in _observations(row, names))
 
-    def feature(phase, track, scenario, metric, title):
-        if row := index.get((phase, track, scenario, metric)):
-            findings.append((title, _describe(row, names, repeated)))
+    edges = dict(edges)
 
-    feature("responsiveness", "client", "neutral", _INPUT, "Input to presentation · p95 without load")
+    def feature(phase, track, scenario, metric, title, note=""):
+        if row := index.get((phase, track, scenario, metric)):
+            findings.append((title, _describe(row, names, repeated) + note))
+
+    tail, typical = (index.get(("responsiveness", "client", "neutral", metric)) for metric in (_INPUT, _TYPICAL))
+    if tail and typical:
+        findings.append(("Input to presentation · without load", _input_latency(tail, typical, names, repeated, slow)))
+    feature(*_LAUNCHER, "Launcher open · stable image",
+            " These bounds include the opening animation and the time between captures.")
 
     def slowest(row):
         rate = index.get((row["phase"], "client", row["scenario"], "motion/effective_fps"))
@@ -124,23 +181,32 @@ def _highlights(rows, names, repeated):
     for scenario in SCENARIOS:
         effect, control, loaded = (index.get(("slow-apps", "client", *key)) for key in
                                    ((scenario, _EFFECT), (scenario + "-control", _INPUT), (scenario, _INPUT)))
-        if effect and control and loaded:
+        typical = [index.get(("slow-apps", "client", name, _TYPICAL)) for name in (scenario + "-control", scenario)]
+        if effect and control and loaded and all(typical):
             rise = max(span[0] for _, _, span in _observations(effect, names))
             if rise > 0:
-                effects.append((rise, scenario, (effect, control, loaded)))
+                effects.append((rise, scenario, (effect, control, loaded, typical)))
     if effects:
         _, scenario, series = max(effects, key=lambda item: item[0])
-        findings.append((f"Input under load · {SCENARIOS[scenario]}", _load_effect(*series, names, repeated)))
+        findings.append((f"Input under load · {SCENARIOS[scenario]}", *_load_effect(*series, names, repeated)))
 
     # Compare shares of the checked area, since the canvases may differ.
     for metric, title in (("offscreen_fraction", "Content outside the display"),
                           ("different_pixel_fraction", "Visible pixels differing from the reference")):
         candidates = [r for r in rows if r["phase"] == "scaling" and r["metric"] == metric]
-        row = max(candidates, key=peak, default=None)
+        if metric == "different_pixel_fraction":
+            # Differences inside the window outrank those confined to its border.
+            def rank(r):
+                items = [edges.get((name.lower(), r["scenario"])) for name in names]
+                return any(item and not _at_border(item) for item in items), peak(r)
+        else:
+            rank = peak
+        row = max(candidates, key=rank, default=None)
         if row and peak(row) > 0:
             parts = [f"{_display(span[1], 'fraction')} for {name}" for name, _, span in _observations(row, names)]
             label = "The largest share in a block" if repeated else "The single-pass share"
-            findings.append((f"{title} · {row['scenario']}", label + " was " + " and ".join(parts) + "."))
+            findings.append((f"{title} · {row['scenario']}", label + " was " + " and ".join(parts) + "." +
+                             (_pixel_location(row, names, edges) if metric == "different_pixel_fraction" else "")))
             break
     feature("overhead", "platform", "idle", "session_pss_mib_median", "Session memory at idle · PSS")
     feature("overhead", "platform", "active-animation", "cpu_percent_one_logical_cpu",
@@ -148,24 +214,23 @@ def _highlights(rows, names, repeated):
     return findings
 
 
-def suite_findings(data):
+def suite_findings(data, curves=(), edges=()):
     """Keep single-target observations separate from eligible comparisons."""
     plan = data["plan"]
     if (data["stage"] != "done" or not data["selection_complete"] or not data["execution_complete"]
             or plan.get("vela_sync_test") or not data["consistent_load_device"]):
         return []
     comparison = data["desktop_comparison"]
-    rates = frame_rates(data)
     if data["performance_comparison_available"]:
         names = [comparison[side].capitalize() for side in ("left", "right")]
-        rows = comparison["differences"] + contrasts(
-            rates, rates, comparison["left"], comparison["right"], data["planned_repetitions"])[0]
+        rows = desktop_differences(data)
     else:
         names = [target.capitalize() for target in plan["execution"]["targets"]]
         if len(names) != 1:
             return []
-        rows = [r for r in data["series"] + rates if r["independent_blocks"] == data["planned_repetitions"]]
-    return _highlights(rows, names, data["replicated_selection"])
+        rows = [r for r in measured_series(data) if r["independent_blocks"] == data["planned_repetitions"]]
+    return _highlights(rows, names, data["replicated_selection"], edges=edges,
+                       slow=_slow_inputs(curves, names, data["planned_repetitions"]))
 
 
 def comparison_findings(outcome, replicated):
@@ -173,3 +238,42 @@ def comparison_findings(outcome, replicated):
     if not outcome["compatible"]:
         return []
     return _highlights(outcome["metrics"], ["the first archive", "the second archive"], replicated)
+
+
+# Properties of the tools, the generated load and the checked canvas. Pixel
+# counts repeat the fractions, which stay comparable when a canvas changes.
+_BOOKKEEPING = (
+    "buffer_size/", "canvas_pixels", "capture_count", "checked_pixels", "collector_", "contention/", "different_pixels",
+    "distance_pixels", "elapsed_seconds", "excluded_corner_side_pixels", "expected_physical_scale/", "gpu_duration_ms/",
+    "idle_control_", "injection_interval_ms/", "input/", "inventory_process_identities", "matching_coordinate_extent_pixels/",
+    "maximum_capture_gap_ms", "maximum_inventory_span_ms", "motion/presented", "motion/submitted", "offscreen_pixels",
+    "producer/", "samples", "sampling_rate_hz", "unchanged_adjacent_observations", "vanished_during_inventory",
+    "work_end_to_cpu_sample_ms", "worker_end_to_inventory_ms", "workload/", "workload_samples_during_run")
+
+
+def _separated(row):
+    span = row["right_minus_left_range"]
+    return span is not None and not span[0] <= 0 <= span[1]
+
+
+def release_changes(metrics):
+    """Group every separated outcome by metric. Return groups, tested and bookkeeping counts."""
+    outcomes = [r for r in metrics if r["right_minus_left_range"] is not None
+                and not r["metric"].removeprefix("loaded_minus_control/").startswith(_BOOKKEEPING)]
+    tested, groups = {}, {}
+    for row in outcomes:
+        key = row["phase"], row["track"], row["metric"]
+        tested[key] = tested.get(key, 0) + 1
+        if _separated(row):
+            groups.setdefault(key, []).append(row)
+    changes = []
+    # A metric that separates in most of its cases is the least likely to do so by chance.
+    for key in sorted(groups, key=lambda key: (-len(groups[key]) / tested[key], MEASUREMENTS.index(key[0]), key[1:])):
+        relative = all(r["relative_percent"] is not None for r in groups[key])
+        # Rank by the smallest change over all pairings of blocks, as a share where every row has one.
+        rows = sorted(groups[key], reverse=True, key=lambda r: min(map(abs, r["right_minus_left_range"])) /
+                      (r["left"] if relative else 1))
+        higher = sum(r["right_minus_left_range"][0] > 0 for r in rows)
+        changes.append({"phase": key[0], "metric": key[2], "tested": tested[key], "higher": higher,
+                        "lower": len(rows) - higher, "rows": rows})
+    return changes, len(outcomes), sum(map(_separated, metrics)) - sum(len(c["rows"]) for c in changes)

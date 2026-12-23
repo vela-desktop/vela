@@ -6,15 +6,17 @@ from collections import Counter
 import base64
 import hashlib
 import json
+import math
 from pathlib import Path
 from urllib.parse import quote
 
 from . import BenchError, explorer, findings, visuals
 from .archive import atomic_text
 from .model import MEASUREMENTS
-from .report_data import report_context
+from .report_data import pixel_edges, report_context
 from .report_style import STYLE, _e, _number, _table
-from .report import CARDS, OVERVIEW, case_gaps, frame_rates, overview_key, reported_gaps
+from .report import (CARDS, LATENCY, OVERVIEW, SCENARIOS, case_gaps, desktop_differences, measured_series, overview_key,
+                     reported_gaps)
 from .suite import APPLICATION_MISMATCH, actions, application_identities, consistent_application
 
 
@@ -80,9 +82,9 @@ def _headline(data):
     targets = data["plan"]["execution"]["targets"]
     if len(targets) > 1 and not data["performance_comparison_available"]:
         return ""
-    cases = [("motion" if name == "neutral" else "slow-apps", name) for name in findings.SCENARIOS]
+    cases = [("motion" if name == "neutral" else "slow-apps", name) for name in SCENARIOS]
     cases = [(phase, name) for phase, name in cases if data["families"][phase] == "complete"]
-    rows = {(r["target"], r["phase"], r["scenario"], r["metric"]): r for r in data["series"] + frame_rates(data)
+    rows = {(r["target"], r["phase"], r["scenario"], r["metric"]): r for r in measured_series(data)
             if r["track"] == "client" and r["independent_blocks"] == data["planned_repetitions"]}
     lines = []
     for target in targets:
@@ -96,7 +98,7 @@ def _headline(data):
         if all(rates):
             slowest = min(rates, key=lambda r: r["range"][0])
             lines.append(f'<div class="small">Slowest block {_number(round(slowest["range"][0], 2))} fps · '
-                         f'{_e(findings.SCENARIOS[slowest["scenario"]])}</div>')
+                         f'{_e(SCENARIOS[slowest["scenario"]])}</div>')
     phases = {phase for phase, _ in cases}
     scope = " and ".join(label for phase, label in (("motion", "no load"), ("slow-apps", "four loads")) if phase in phases)
     return ('<aside>Long frame intervals · ' + scope + "".join(lines) +
@@ -113,8 +115,9 @@ def _findings(items, *, repetitions=1):
                 f'completely by chance up to {chance}% of the time. Repeat the campaign before relying on a small '
                 'difference.</p>')
     return '<h2>Key findings</h2><div class="findings">' + "".join(
-        f'<article class="finding"><h3>{_e(title)}</h3><p>{_e(text)}</p></article>'
-        for title, text in items) + "</div>" + note
+        f'<article class="finding"><h3>{_e(title)}</h3><p>{_e(text)}</p>' + "".join(
+            _table(headings, ((name, *map(_number, values)) for name, *values in rows))
+            for headings, rows in tables) + "</article>" for title, text, *tables in items) + "</div>" + note
 
 
 def _details(summary, body):
@@ -223,6 +226,41 @@ def _comparison_coverage(coverage):
     return _details("Coverage and execution by archive", table) + "".join(gaps)
 
 
+def _release_changes(metrics):
+    """List what separated, next to how much could separate without any change."""
+    changes, tested, bookkeeping = findings.release_changes(metrics)
+    if not tested:
+        return ""
+    repetitions = metrics[0]["repetitions"]
+    chance = findings.separation_by_chance(repetitions)
+    separated = sum(len(c["rows"]) for c in changes)
+    note = (f"{separated} of {tested:,} outcomes have ranges that do not overlap. Two equivalent releases could "
+            f"still produce up to {math.floor(chance * tested):,} on average with {repetitions} blocks per side.")
+    if bookkeeping:
+        note += (f" {bookkeeping} more separated values only describe the instruments, the generated load or the "
+                 "checked canvas. These appear under all matched measurements.")
+    if not changes:
+        return "<h3>What changed</h3><p>" + _e(note) + "</p>"
+
+    def direction(change):
+        return " · ".join(f"{change[side]} {side}" for side in ("higher", "lower") if change[side])
+
+    rows = []
+    for change in changes:
+        top = change["rows"][0]
+        rows.append((change["phase"], change["metric"], f'{len(change["rows"])} of {change["tested"]}', direction(change),
+                     top["scenario"], _number(top["left"]), _number(top["right"]),
+                     _number(top["right_minus_left"]), top["unit"]))
+    full = [r for change in changes for r in change["rows"]]
+    return ("<h3>What changed</h3><p>" + _e(note) + '</p><div class="full">' + _table(
+        ("Family", "Metric", "Separated cases", "Second vs first", "Clearest case", "First", "Second", "Second − first", "Unit"), rows)
+        + "</div>" + _details(f"All {separated} separated outcomes", _delta_table(full)))
+
+
+def _condition_changes(changes):
+    return _table(("What differs", "First → second"), ((c["condition"], c["change"]) for c in changes)) if changes else ""
+
+
 def _release_summary(outcome):
     if not outcome["compatible"]:
         snapshots = outcome.get("observations")
@@ -237,7 +275,7 @@ def _release_summary(outcome):
                          (_table(("Observation", "Median", "Unit", "Per block"), rows) if rows
                           else "<p>No complete overview series.</p>") + "</div>")
         return ('<p>Independent observations only. Conditions changed between these archives. '
-                'These values cannot establish a gain or a regression.</p><div class="grid">' +
+                'These values cannot establish a gain or a regression.</p><div class="grid full">' +
                 "".join(cards) + "</div>")
     index = {overview_key(r): r for r in outcome["metrics"]}
     rows, times = [], {}
@@ -248,19 +286,19 @@ def _release_summary(outcome):
                          "Higher" if span[0] > 0 else "Ranges overlap")
             rows.append((title, r["unit"], _number(r["left"]), _number(r["right"]),
                          _number(r["right_minus_left"]), _number(r["relative_percent"]), direction))
-            if r["unit"] == "ms" and r["metric"] == "injection_to_presentation_ms/p95":
-                times[title] = r
+            if key in LATENCY:
+                times[key] = r
     if not rows:
         return ""
-    return (visuals.release_latency(times) + '<h3>Selected measurements</h3>' + _table(
-        ("Metric", "Unit", "First", "Second", "Second − first", "Change (%)", "Second vs first"), rows))
+    return (visuals.release_latency(times) + '<h3>Selected measurements</h3><div class="full">' + _table(
+        ("Metric", "Unit", "First", "Second", "Second − first", "Change (%)", "Second vs first"), rows) + "</div>")
 
 
 def comparison_html(result):
     chunks = [_start("Archive comparison", label="Installed releases", status="First → second", css=visuals.CSS),
               f'<p class="run">{_e(result["left"])} → {_e(result["right"])}</p></header>',
               '<p class="' + ("ok" if result["performance_comparison_available"] else "warn") + '">' +
-              _e(result["reason"]) + "</p>"]
+              _e(result["reason"]) + "</p>", _condition_changes(result.get("condition_changes"))]
     for target, outcome in result.get("targets", {}).items():
         chunks.append("<h2>" + _e(target.capitalize()) + "</h2><p>" +
                       " → ".join(_e(_version(target, outcome[side])) for side in ("left", "right")) + "</p>")
@@ -269,6 +307,7 @@ def comparison_html(result):
             chunks.append('<p class="warn">' + _e(". ".join(extra)) + "</p>")
         chunks.append(_findings(findings.comparison_findings(outcome, result["replicated"]),
                                 repetitions=max((r["repetitions"] for r in outcome["metrics"]), default=1)))
+        chunks.append(_release_changes(outcome["metrics"]))
         chunks.append(_release_summary(outcome))
         chunks.append(_details("Installed artifact identity on each side",
                                _json({key: outcome[key] for key in ("left", "right")})))
@@ -288,7 +327,7 @@ def comparison_html(result):
                "presentations in each block. Interval differences use opposing endpoints. With repeated evidence, the difference range "
                "shows all extremes compatible with the observed block ranges. It is descriptive and has no "
                "confidence level. Relative changes are omitted for intervals, "
-               "counts, signed effects and baselines below 0.1 in the displayed unit.</p>", _END]
+               "counts, fractions, signed effects and baselines below 0.1 in the displayed unit.</p>", _END]
     return "".join(chunks)
 
 
@@ -394,10 +433,11 @@ def render_suite(directory, data):
         chunks.append('<p class="small">Values are medians across independent blocks. Brackets preserve timing bounds. '
                       'Frames and actions within a block do not count as repetitions.</p>')
     if ready:
-        chunks.extend((_findings(findings.suite_findings(data), repetitions=(
+        edges = pixel_edges(directory, data)
+        chunks.extend((_findings(findings.suite_findings(data, curves, edges), repetitions=(
                            data["planned_repetitions"] if data["performance_comparison_available"] else 1)),
                        _charts(data["series"], repetitions=data["planned_repetitions"]),
-                       visuals.sections(data, traces, curves)))
+                       visuals.sections(data, traces, curves, edges)))
     chunks += ['<h2 id="coverage">Family coverage</h2>',
                _table(("Family", "Coverage", "Accepted blocks", "Planned blocks"),
                       ((name, data["families"][name], sum(b["phase"] == name and b["status"] == "complete" for b in data["blocks"]),
@@ -418,8 +458,9 @@ def render_suite(directory, data):
                "Geometry and pixel differences do not score text quality. CPU is normalized to one logical core. "
                "PSS excludes shared system service costs. Energy sources remain separate. "
                "The p95 requires at least 100 observations per distribution. Warm-up actions are checks only.</p>"]
+    series = measured_series(data)
     for name in MEASUREMENTS:
-        rows = [r for r in data["series"] if r["phase"] == name]
+        rows = [r for r in series if r["phase"] == name]
         if not rows:
             continue
         chunks.append(_details(name + f" · {len(rows)} statistics", _statistics_table(rows)))
@@ -428,7 +469,7 @@ def render_suite(directory, data):
         chunks.append("<h2>Vela and Plasma</h2><p>Left is Plasma. Right is Vela. Differences are descriptive, "
                       "with no overall score or significance claim. Interval subtraction and the observed "
                       "difference range use opposing endpoints. Ranges have no confidence level.</p>")
-        chunks.append(_details("Vela minus Plasma by scenario", _delta_table(comparison["differences"])))
+        chunks.append(_details("Vela minus Plasma by scenario", _delta_table(desktop_differences(data))))
     if comparison["omitted"]:
         chunks.append(_details("Omitted comparisons", _json(comparison["omitted"])))
     chunks += ['<h2 id="audit">Methodology and audit trail</h2>', f'<p class="run">{_e(data["run_id"])}</p>',

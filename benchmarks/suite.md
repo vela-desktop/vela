@@ -175,10 +175,13 @@ Keep personal annotations under a different filename.
 - **explorer.html** runs locally in a browser with JavaScript enabled.
   Select a recording, move the percentile slider or jump to the longest
   presentation interval. Search by scenario, metric or unit and select
-  a measurement to see the individual blocks. The repetition selector
+  a measurement to see the individual blocks. Plots of one scenario share
+  a vertical scale. For an eligible pair, both desktops appear together and
+  a checkbox hides the second one. The repetition selector
   affects the table and CSV. CSV includes every matching row across pages
   and preserves both endpoints of bounded measurements. Scalars occupy
   both columns. Empty cells indicate missing or withheld values.
+  Every row has the campaign ID, also used in the file name.
   The exporter prefixes formula-like text with an apostrophe.
 
 The [statistics guide](statistics.md#reading-the-visual-reports) explains
@@ -208,8 +211,11 @@ example. Use `--json` or `--output` to see individual gaps and inspect
 the other target’s coverage. Preflight archives support inventory differences only.
 When both individual campaigns are eligible but conditions differ,
 `compare` can display independent observations side by side. The report
-labels the mismatch and withholds changes. In JSON, these separate
+labels the mismatch, names the changed conditions and withholds changes.
+In JSON, the conditions are under `condition_changes` and these separate
 snapshots are under `observations`. Only `metrics` contains matched pairs.
+Eligible comparisons start with the findings and a **What changed** table.
+Read its note about chance before treating a single case as a regression.
 
 ### System activity
 

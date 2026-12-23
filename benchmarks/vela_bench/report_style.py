@@ -60,11 +60,15 @@ section{margin-top:2.6rem;scroll-margin-top:1.5rem}
 .chart b{display:block;color:var(--muted);font-size:.86rem;margin-bottom:.8rem}
 .chart div{display:flex;align-items:center;gap:.45rem;justify-content:space-between;font-size:.87rem}
 .chart strong{font-size:1.07rem;letter-spacing:-.03em;white-space:nowrap}.chart span{min-width:3rem}
-meter{width:100%;min-width:1rem;accent-color:currentColor}
+meter{appearance:none;width:100%;min-width:1rem;height:.6rem;border:0;border-radius:1rem;overflow:hidden;background:var(--line)}
+meter::-webkit-meter-bar{height:100%;border:0;background:var(--line)}
+meter::-webkit-meter-optimum-value{background:currentColor}
+meter::-moz-meter-bar{background:currentColor}
 summary{cursor:pointer;font-weight:640}summary::marker{color:var(--v)}details[open] summary{margin-bottom:1rem}
 .warn,.ok{padding:.85rem 1rem;border-radius:.6rem;font-size:.92rem;max-width:none}
 .warn{background:#ffefd6;color:#783c0e}.ok{background:var(--pale);color:#075945}
 .scroll{overflow:auto;max-height:40rem;margin:.75rem 0;max-width:100%}
+.finding :is(th,td){overflow-wrap:normal}.full .scroll{max-height:none}
 table{border-collapse:separate;border-spacing:0;font-size:.89rem;width:100%;background:white}
 th,td{padding:.65rem .62rem;text-align:left;vertical-align:middle;border-bottom:1px solid #e4ebe9}
 th{background:#e5efeb;color:#27484d;position:sticky;top:0;font-size:.81rem;z-index:1}

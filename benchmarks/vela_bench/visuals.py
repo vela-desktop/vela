@@ -6,7 +6,7 @@ import math
 import statistics
 
 from . import suite
-from .report import frame_rates
+from .report import SCENARIOS, measured_series
 from .report_style import _e, _number, _table
 
 
@@ -68,15 +68,16 @@ def _bars(title, by_target, metrics, note):
 
 def release_latency(times):
     """Use only the two bounds from each admitted comparison."""
-    groups = []
-    maximum = 0
-    for title, row in times.items():
-        values = []
-        for label, value in (("first", row["left"]), ("second", row["right"])):
-            values.append((label, _number(value), *value, True))
-            maximum = max(maximum, value[1])
-        groups.append((title, values))
-    return _bar_card("Input latency · ms", groups, maximum, "Both endpoints include software injection uncertainty.")
+    maximum = max((value[1] for row in times.values() for value in (row["left"], row["right"])), default=0)
+    cards = []
+    # One axis for both cards, because a tail can move while typical inputs do not.
+    for quantile in ("p50", "p95"):
+        groups = [(SCENARIOS[scenario], [(label, _number(value), *value, True) for label, value in
+                                         (("first", row["left"]), ("second", row["right"]))])
+                  for (_, _, scenario, metric), row in times.items() if metric.endswith("/" + quantile)]
+        cards.append(_bar_card(f"Input latency · {quantile} · ms", groups, maximum,
+                               "Both endpoints include software injection uncertainty."))
+    return _pair(*cards)
 
 
 def _bar_card(title, groups, maximum, note):
@@ -237,7 +238,7 @@ def _load(client, traces):
         + _strips(traces, "slow-apps", worst, "Frame pacing under load · " + _LOADS[worst], reason))
 
 
-def _scaling(platform):
+def _scaling(platform, edges):
     def peak(rows, cases, key, percent=False):
         if any((case, key) not in rows for case in cases):
             return "—"
@@ -253,6 +254,21 @@ def _scaling(platform):
             counts.extend(b["value"] > 0 for b in series["blocks"])
         return f"{sum(counts)} / {len(counts)}"
 
+    def depth(rows, target, cases):
+        """Farthest differing pixel from the window border over all states of one scale."""
+        if any((case, "different_pixel_fraction") not in rows for case in cases):
+            return "—"
+        different = [case for case in cases if rows[case, "different_pixel_fraction"]["range"][1] > 0]
+        if not different:
+            return "None"
+        if any((target, case) not in edges for case in different):
+            return "—"
+        sides = {}
+        for case in different:
+            for side, value in edges[target, case]["sides"].items():
+                sides[side] = max(sides.get(side, 0), value)
+        return " · ".join(f"{side} {value}" for side, value in sorted(sides.items()))
+
     pattern = [s for s in suite.scenarios("scaling", "platform") if not s.startswith("corpus-")]
     scales = dict.fromkeys(s.split("-")[0] for s in pattern)
     states = dict.fromkeys(s.split("-", 1)[1] for s in pattern)
@@ -260,7 +276,7 @@ def _scaling(platform):
     cases_by_scale = {s: [f"{prefix}{s}-{state}" for prefix in prefixes for state in states] for s in scales}
     cells = [(f"{scale}%", target.capitalize(),
               *(peak(rows, [f"{scale}-{state}"], "different_pixel_fraction", True) for state in states),
-              clipped(rows, scale))
+              depth(rows, target, [f"{scale}-{state}" for state in states]), clipped(rows, scale))
              for scale in scales for target, rows in platform.items()]
     geometry = []
     for tool in ("", *suite.TOOLKITS):
@@ -270,9 +286,10 @@ def _scaling(platform):
                              peak(rows, cases, "span_error_pixels") if tool else "n/a",
                              peak(rows, cases, "offscreen_fraction", True)))
     return (_card("Reference pattern and screen edges", _table(
-        ("Scale", "Desktop", *(s.replace("-", " ").capitalize() for s in states), "Clipped cases"), cells),
+        ("Scale", "Desktop", *(s.replace("-", " ").capitalize() for s in states), "Depth · px", "Clipped cases"), cells),
         "Each state shows the peak percentage of visible checked pixels differing from the reference, excluding "
-        "corners. The final column counts cases with offscreen pixels across all patterns, apps and repetitions. "
+        "corners. Depth is the greatest distance of those pixels from their nearest window edge. A few pixels "
+        "along one edge can be the shadow of a panel drawn over the window. The final column counts cases with offscreen pixels across all patterns, apps and repetitions. "
         "Differences alone cannot establish text quality.")
         + _card("Application geometry", _table(("Canvas", "Desktop", "Max span error · px", "Max offscreen"), geometry),
                 "Maxima span all scales, window states and repetitions. Offscreen share uses the full checked "
@@ -300,10 +317,10 @@ def _resources(platform):
                           "power draw. See coverage for missing GPU utilization, GPU memory and energy readings.")
 
 
-def sections(data, traces, curves=()):
+def sections(data, traces, curves=(), edges=None):
     """Keep incomplete series in the audit tables only. Never pool repetitions."""
     targets = data["plan"]["execution"]["targets"]
-    series = data["series"] + frame_rates(data)
+    series = measured_series(data)
     families = []
     for i, (phase, title) in enumerate((
         ("responsiveness", "Responsiveness"), ("motion", "Motion and smoothness"),
@@ -323,7 +340,7 @@ def sections(data, traces, curves=()):
         elif phase == "slow-apps":
             body = _load(tracks["client"], traces)
         elif phase == "scaling":
-            body = _scaling(**tracks)
+            body = _scaling(**tracks, edges=edges or {})
         else:
             body = _resources(**tracks)
         families.append(f'<section id="b{i}"><div class="eyebrow">B{i}</div><h2>{title}</h2>{body}</section>')

@@ -12,7 +12,7 @@ from vela_bench import explorer, suite
 
 def document(plan, blocks, traces=(), curves=()):
     data = suite.summarize(plan, blocks)
-    data.update(plan=plan, stage="done", resolved_conditions={"mode": {"refresh_mhz": 120000}})
+    data.update(plan=plan, stage="done", blocks=blocks, run_id="c" * 32, resolved_conditions={"mode": {"refresh_mhz": 120000}})
     body, script = explorer.render_explorer(data, traces, curves)
     encoded = body.split('<div hidden id="explorer-data">')[1].split('</div>')[0]
     return json.loads(html.unescape(encoded)), body, script
@@ -27,6 +27,8 @@ class Explorer(unittest.TestCase):
                 sample["injection_to_presentation_lower_ms"] = dict(sample["injection_to_presentation_lower_ms"], p95=9)
         data, body, _ = document(plan, blocks)
         self.assertNotIn('id="timeline"', body)
+        self.assertIn('id="overlay"', body)
+        self.assertEqual(data["campaign"], "c" * 32)
         self.assertEqual(data["difference"], "Vela − Plasma")
         rows = {r["metric"]: r for r in data["rows"] if r["track"] == "client"}
         p95 = rows["injection_to_presentation_ms/p95"]
@@ -54,6 +56,7 @@ class Explorer(unittest.TestCase):
         self.assertEqual(data["traces"], [trace])
         self.assertEqual(data["threshold"], 12.5)
         self.assertFalse(data["difference"])
+        self.assertNotIn('id="overlay"', body)
         for row in data["rows"]:
             self.assertIsNone(row["delta"])
             if row["track"] == "client":
@@ -82,3 +85,19 @@ class Explorer(unittest.TestCase):
         self.assertNotIn("innerHTML", script)
         self.assertEqual(data["traces"][0]["scenario"], text)
         self.assertEqual(script, original)
+
+    def test_effective_rate_follows_the_same_eligibility(self):
+        plan, blocks = fixture(fast=False, phases=["motion"])
+        for block in blocks:
+            if block["track"] == "client":
+                motion = block["audit"]["measurements"]["scenarios"]["neutral"]["motion"]
+                motion["presentation_intervals_ms"] = dict(motion["presentation_intervals_ms"],
+                                                           mean=10 if block["target"] == "vela" else 20)
+
+        def rate():
+            return next(r for r in document(plan, blocks)[0]["rows"] if r["metric"] == "motion/effective_fps")
+
+        self.assertEqual(rate()["delta"], 50)
+        self.assertEqual(sorted(v["median"] for v in rate()["values"]), [50, 100])
+        next(b for b in blocks if b["id"] == "motion-vela-r1").update(status="interrupted", audit={})
+        self.assertIsNone(rate()["delta"])
