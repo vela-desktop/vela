@@ -8,6 +8,7 @@
 #include "geometry.h"
 #include "listen.h"
 #include "output.h"
+#include "region_wlr.h"
 #include "render/renderer.h"
 #include "scene/effects.h"
 #include "scene/scene.h"
@@ -35,7 +36,6 @@
 #include <wlr/types/wlr_tearing_control_v1.h>
 #include <wlr/types/wlr_xdg_shell.h>
 #include <wlr/util/log.h>
-#include <wlr/util/region.h>
 #include <wlr/util/transform.h>
 
 #if WLR_HAS_XWAYLAND
@@ -81,20 +81,9 @@ static bool same_blur_look(const struct vela_blur_look *a, const struct vela_blu
     return a->saturation == b->saturation && a->strength == b->strength && a->tint == b->tint && a->glass == b->glass;
 }
 
-static int64_t region_area(const pixman_region32_t *region)
+static void union_box(struct vela_region *region, const struct wlr_box *box)
 {
-    int count = 0;
-    const pixman_box32_t *rects = pixman_region32_rectangles(region, &count);
-    int64_t area = 0;
-    for (int i = 0; i < count; ++i) {
-        area += (int64_t)(rects[i].x2 - rects[i].x1) * (rects[i].y2 - rects[i].y1);
-    }
-    return area;
-}
-
-static void union_box(pixman_region32_t *region, const struct wlr_box *box)
-{
-    vela_region_ok(pixman_region32_union_rect(region, region, box->x, box->y, (unsigned)(box->width > 0 ? box->width : 0),
+    vela_region_ok(vela_region_union_rect(region, region, box->x, box->y, (unsigned)(box->width > 0 ? box->width : 0),
         (unsigned)(box->height > 0 ? box->height : 0)));
 }
 
@@ -136,32 +125,95 @@ static float blur_strength(const struct vela_element *e)
     return e->acrylic && e->look.strength >= 0.0f ? vela_clampf(strength * e->look.strength, 0.5f, 6.0f) : strength;
 }
 
-// A region of the surface (in its coordinates) in pixels, within the
-// element. `outward` covers every pixel the region touches (blur); otherwise
-// only the pixels it fills entirely (the opaque region must never cover too
-// much). Clamped while still in floating point: clients send INT32_MAX for
-// "the whole surface", which scaled would not fit an int.
-static void surface_region_to_pixels(const struct vela_element *e, const pixman_region32_t *region, bool outward,
-    pixman_region32_t *out)
+// Opaque pixels round inward, blur rounds outward, and non-integral
+// surface damage also needs the neighbors sampled by the filter.
+enum projection { OPAQUE_PIXELS, BLUR_PIXELS, DAMAGED_PIXELS };
+
+struct pixel_map {
+    double x, y, scale_x, scale_y, pad;
+    struct wlr_box bounds;
+    bool outward;
+    enum wl_output_transform transform;
+};
+
+// A rotation can change the band order and rounding can join neighboring
+// rectangles. Merge groups pairwise instead of sweeping all the preceding
+// bands again for each rectangle of a fragmented client region.
+static bool map_rects(struct vela_region *out, const struct vela_rect *rects, int count, const struct pixel_map *map)
 {
-    double left = e->box.x, top = e->box.y;
-    double right = left + e->box.width, bottom = top + e->box.height;
-    pixman_region32_clear(out);
-    int count = 0;
-    const pixman_box32_t *rects = pixman_region32_rectangles(region, &count);
+    if (count > 8) {
+        struct vela_region left = { 0 }, right = { 0 };
+        int mid = count / 2;
+        bool ok = map_rects(&left, rects, mid, map) && map_rects(&right, rects + mid, count - mid, map)
+            && vela_region_union(out, &left, &right);
+        vela_region_fini(&left);
+        vela_region_fini(&right);
+        if (!ok) {
+            vela_region_set_size(out, -1);
+        }
+        return ok;
+    }
+
+    double left = map->bounds.x, top = map->bounds.y;
+    double right = left + map->bounds.width, bottom = top + map->bounds.height;
     for (int i = 0; i < count; ++i) {
-        double x1 = e->origin_x + rects[i].x1 * e->scale_x;
-        double y1 = e->origin_y + rects[i].y1 * e->scale_y;
-        double x2 = e->origin_x + rects[i].x2 * e->scale_x;
-        double y2 = e->origin_y + rects[i].y2 * e->scale_y;
-        int px1 = (int)fmax(left, outward ? floor(x1) : ceil(x1));
-        int py1 = (int)fmax(top, outward ? floor(y1) : ceil(y1));
-        int px2 = (int)fmin(right, outward ? ceil(x2) : floor(x2));
-        int py2 = (int)fmin(bottom, outward ? ceil(y2) : floor(y2));
-        if (px2 > px1 && py2 > py1) {
-            vela_region_ok(pixman_region32_union_rect(out, out, px1, py1, (unsigned)(px2 - px1), (unsigned)(py2 - py1)));
+        double x1 = map->x + rects[i].x1 * map->scale_x;
+        double y1 = map->y + rects[i].y1 * map->scale_y;
+        double x2 = map->x + rects[i].x2 * map->scale_x;
+        double y2 = map->y + rects[i].y2 * map->scale_y;
+        // A scaled INT32_MAX from a client need not fit in an int.
+        x1 = fmax(left, map->outward ? floor(x1) - map->pad : ceil(x1));
+        y1 = fmax(top, map->outward ? floor(y1) - map->pad : ceil(y1));
+        x2 = fmin(right, map->outward ? ceil(x2) + map->pad : floor(x2));
+        y2 = fmin(bottom, map->outward ? ceil(y2) + map->pad : floor(y2));
+        if (x2 <= x1 || y2 <= y1) {
+            continue;
+        }
+        struct wlr_box box = { (int)x1, (int)y1, (int)(x2 - x1), (int)(y2 - y1) };
+        if (map->transform != WL_OUTPUT_TRANSFORM_NORMAL) {
+            wlr_box_transform(&box, &box, map->transform, map->bounds.width, map->bounds.height);
+        }
+        if (!vela_region_union_rect(out, out, box.x, box.y, (unsigned)box.width, (unsigned)box.height)) {
+            return false;
         }
     }
+    return true;
+}
+
+static void surface_region_to_pixels(
+    const struct vela_element *e, const struct vela_region *region, enum projection mode, struct vela_region *out)
+{
+    struct pixel_map map = { .x = e->origin_x,
+        .y = e->origin_y,
+        .scale_x = e->scale_x,
+        .scale_y = e->scale_y,
+        .bounds = e->box,
+        .outward = mode != OPAQUE_PIXELS };
+    if (mode == DAMAGED_PIXELS) {
+        map.x = floor(e->origin_x);
+        map.y = floor(e->origin_y);
+        bool exact = map.x == e->origin_x && map.y == e->origin_y && map.scale_x == floor(map.scale_x)
+            && map.scale_y == floor(map.scale_y);
+        map.pad = exact ? 0 : 1;
+    }
+    vela_region_clear(out);
+    int count;
+    const struct vela_rect *rects = vela_region_rectangles(region, &count);
+    vela_region_ok(map_rects(out, rects, count, &map));
+}
+
+static void transform_region(struct vela_region *region, enum wl_output_transform transform, int width, int height)
+{
+    if (transform == WL_OUTPUT_TRANSFORM_NORMAL || !vela_region_not_empty(region)) {
+        return;
+    }
+    struct pixel_map map = { .scale_x = 1, .scale_y = 1, .bounds = { 0, 0, width, height }, .transform = transform };
+    struct vela_region rotated = { 0 };
+    int count;
+    const struct vela_rect *rects = vela_region_rectangles(region, &count);
+    vela_region_ok(map_rects(&rotated, rects, count, &map));
+    vela_region_fini(region);
+    *region = rotated;
 }
 
 // ----------------------------------------------------------- flattening --
@@ -371,14 +423,18 @@ static void add_surface(struct wlr_surface *surface, int sx, int sy, void *data)
     e->scale_x = width > 0 ? box.width / (double)surface->current.width : p->scale / v->density;
     e->scale_y = height > 0 ? box.height / (double)surface->current.height : p->scale / v->density;
     apply_clip(e, &v->clip);
-    const pixman_region32_t *blur = vela_blur_region(surface);
+    const struct vela_region *blur = vela_blur_region(surface);
     if (blur) {
-        pixman_region32_t pixels;
-        pixman_region32_init(&pixels);
-        surface_region_to_pixels(e, blur, true, &pixels);
-        if (pixman_region32_not_empty(&pixels)) {
-            const pixman_box32_t *ext = pixman_region32_extents(&pixels);
-            e->blur_box = (struct wlr_box) { ext->x1, ext->y1, ext->x2 - ext->x1, ext->y2 - ext->y1 };
+        struct vela_region pixels;
+        vela_region_init(&pixels);
+        surface_region_to_pixels(e, blur, BLUR_PIXELS, &pixels);
+        if (vela_region_not_empty(&pixels) || vela_region_broken(&pixels)) {
+            // If bounds are unknown, include the whole element in blur
+            // dependencies and retry the exact clip at drawing time.
+            const struct vela_rect *ext = vela_region_extents(&pixels);
+            e->blur_box = vela_region_broken(&pixels)
+                ? e->box
+                : (struct wlr_box) { ext->x1, ext->y1, ext->x2 - ext->x1, ext->y2 - ext->y1 };
             // Mechanism for clients, policy for ourselves: Vela's surfaces
             // are layer surfaces named vela-... (the shell's panels, the
             // polkit prompt) and windows whose app id is vela-... (Vela's
@@ -393,7 +449,7 @@ static void add_surface(struct wlr_surface *surface, int sx, int sy, void *data)
             e->look = !e->acrylic ? VELA_BLUR_LOOK_DEFAULT
                 : vela_scene_blur_look(v->scene, layer ? layer->namespace : NULL);
         }
-        pixman_region32_fini(&pixels);
+        vela_region_fini(&pixels);
     }
 }
 
@@ -532,30 +588,44 @@ void vela_build_elements(struct vela_scene *scene, struct vela_node *root, const
 
 // ------------------------------------------------------------- occlusion --
 
-// Rounded corners aren't opaque: four squares are removed.
-static void subtract_corners(const struct vela_element *e, pixman_region32_t *region)
+// The two strips between the corner squares are surely inside the
+// rounded box. They remain opaque and receive no shadow.
+static bool inside_cross(const struct vela_rect *bounds, const struct wlr_box *box, int inset)
 {
-    if (e->shape_radius <= 0.0f) {
+    int64_t right = (int64_t)box->x + box->width;
+    int64_t bottom = (int64_t)box->y + box->height;
+    return bounds->x1 >= box->x && bounds->x2 <= right && bounds->y1 >= box->y && bounds->y2 <= bottom
+        && ((bounds->x1 >= (int64_t)box->x + inset && bounds->x2 <= right - inset)
+            || (bounds->y1 >= (int64_t)box->y + inset && bounds->y2 <= bottom - inset));
+}
+
+// Rounded corners aren't opaque: four squares are removed.
+static void subtract_corners(const struct vela_element *e, struct vela_region *region)
+{
+    if (e->shape_radius <= 0.0f || !vela_region_not_empty(region)) {
         return;
     }
     const struct wlr_box *r = &e->shape_rect;
-    vela_region_ok(pixman_region32_intersect_rect(region, region, r->x, r->y, (unsigned)r->width, (unsigned)r->height));
+    vela_region_ok(vela_region_intersect_rect(region, region, r->x, r->y, (unsigned)r->width, (unsigned)r->height));
     int c = (int)ceilf(e->shape_radius);
-    pixman_region32_t corners;
-    pixman_region32_init(&corners);
-    vela_region_ok(pixman_region32_union_rect(&corners, &corners, r->x, r->y, (unsigned)c, (unsigned)c));
-    vela_region_ok(pixman_region32_union_rect(&corners, &corners, r->x + r->width - c, r->y, (unsigned)c, (unsigned)c));
-    vela_region_ok(pixman_region32_union_rect(&corners, &corners, r->x, r->y + r->height - c, (unsigned)c, (unsigned)c));
-    vela_region_ok(pixman_region32_union_rect(&corners, &corners, r->x + r->width - c, r->y + r->height - c, (unsigned)c,
-        (unsigned)c));
-    vela_region_ok(pixman_region32_subtract(region, region, &corners));
-    pixman_region32_fini(&corners);
+    if (!vela_region_not_empty(region) || inside_cross(vela_region_extents(region), r, c)) {
+        return;
+    }
+    struct vela_region corners;
+    vela_region_init(&corners);
+    vela_region_ok(vela_region_union_rect(&corners, &corners, r->x, r->y, (unsigned)c, (unsigned)c));
+    vela_region_ok(vela_region_union_rect(&corners, &corners, r->x + r->width - c, r->y, (unsigned)c, (unsigned)c));
+    vela_region_ok(vela_region_union_rect(&corners, &corners, r->x, r->y + r->height - c, (unsigned)c, (unsigned)c));
+    vela_region_ok(vela_region_union_rect(
+        &corners, &corners, r->x + r->width - c, r->y + r->height - c, (unsigned)c, (unsigned)c));
+    vela_region_ok(vela_region_subtract(region, region, &corners));
+    vela_region_fini(&corners);
 }
 
 // The surely opaque part of an element, in pixels.
-static void opaque_region(const struct vela_element *e, pixman_region32_t *out)
+static void opaque_region(const struct vela_element *e, struct vela_region *out)
 {
-    pixman_region32_clear(out);
+    vela_region_clear(out);
     if (e->opacity < 1.0f || e->shadow_sigma > 0.0f) {
         return;
     }
@@ -573,41 +643,66 @@ static void opaque_region(const struct vela_element *e, pixman_region32_t *out)
         subtract_corners(e, out);
         return;
     }
-    surface_region_to_pixels(e, &e->surface->opaque_region, false, out); // what the app declares opaque
+    struct vela_region opaque = { 0 };
+    if (vela_region_ok(vela_region_from_wlr(&opaque, &e->surface->opaque_region))) {
+        surface_region_to_pixels(e, &opaque, OPAQUE_PIXELS, out);
+    }
+    vela_region_fini(&opaque);
     subtract_corners(e, out);
+}
+
+// Each covered pixel belongs to exactly one rectangle. Count the pixels
+// left in the element without constructing a region for the difference.
+static int64_t visible_pixels(const struct wlr_box *box, const struct vela_region *covered)
+{
+    if (!vela_region_ok(!vela_region_broken(covered))) {
+        return (int64_t)box->width * box->height;
+    }
+    if (box->width <= 0 || box->height <= 0) return 0;
+    struct vela_rect bounds = vela_rect_from_size(box->x, box->y, (unsigned)box->width, (unsigned)box->height);
+    int64_t area = (int64_t)(bounds.x2 - bounds.x1) * (bounds.y2 - bounds.y1);
+    if (!vela_region_not_empty(covered) || !vela_rect_overlaps(&bounds, vela_region_extents(covered))) {
+        return area;
+    }
+
+    int count;
+    const struct vela_rect *rects = vela_region_rectangles(covered, &count);
+    for (int i = 0; i < count; ++i) {
+        const struct vela_rect *r = &rects[i];
+        if (r->y1 >= bounds.y2) break;
+        if (r->y2 <= bounds.y1) continue;
+        int x1 = vela_max(bounds.x1, r->x1), x2 = vela_min(bounds.x2, r->x2);
+        if (x1 >= x2) continue;
+        int y1 = vela_max(bounds.y1, r->y1), y2 = vela_min(bounds.y2, r->y2);
+        area -= (int64_t)(x2 - x1) * (y2 - y1);
+    }
+    return area;
 }
 
 // Drops what is covered by opaque surfaces (top to bottom).
 static void cull_occluded(struct vela_elements *elements)
 {
-    pixman_region32_t covered, visible, opaque;
-    pixman_region32_init(&covered);
-    pixman_region32_init(&opaque);
+    struct vela_region covered, opaque;
+    vela_region_init(&covered);
+    vela_region_init(&opaque);
     for (int i = elements->count - 1; i >= 0; --i) {
         struct vela_element *e = &elements->items[i];
-        pixman_region32_init_rect(&visible, e->box.x, e->box.y, (unsigned)e->box.width, (unsigned)e->box.height);
-        // Out of memory, `covered` (or `visible`) is broken, and stays broken
-        // for every element below: keep them all. Drawing too much is
-        // correct; dropping an element that shows is not, and redrawing the
-        // whole output would not bring it back.
-        bool known = vela_region_ok(pixman_region32_subtract(&visible, &visible, &covered));
-        e->visible = !known || pixman_region32_not_empty(&visible);
-        e->visible_area = !known ? (int64_t)e->box.width * e->box.height
-            : e->visible        ? region_area(&visible)
-                                : 0;
+        // A full redraw cannot recover a dropped element. Keep everything
+        // below a failed union and let the frame retry with fresh coverage.
+        e->visible_area = visible_pixels(&e->box, &covered);
+        e->visible = e->visible_area > 0 || vela_region_broken(&covered);
         if (e->visible) {
             opaque_region(e, &opaque);
-            vela_region_ok(pixman_region32_union(&covered, &covered, &opaque));
+            vela_region_ok(vela_region_union(&covered, &covered, &opaque));
         }
-        pixman_region32_fini(&visible);
     }
-    pixman_region32_fini(&covered);
-    pixman_region32_fini(&opaque);
+    vela_region_fini(&covered);
+    vela_region_fini(&opaque);
 }
 
 // Blurred zones read what lies around them: if the damage touches one (within
 // the blur radius) it's redrawn whole, radius included.
-static void expand_damage_for_blur(const struct vela_elements *elements, pixman_region32_t *damage)
+static void expand_damage_for_blur(const struct vela_elements *elements, struct vela_region *damage)
 {
     // Several rounds: an enlarged zone can touch another (Start menu over the
     // taskbar).
@@ -619,17 +714,11 @@ static void expand_damage_for_blur(const struct vela_elements *elements, pixman_
                 continue;
             }
             int reach = vela_blur_reach(blur_strength(e));
-            const pixman_box32_t zone = { e->blur_box.x - reach, e->blur_box.y - reach,
+            const struct vela_rect zone = { e->blur_box.x - reach, e->blur_box.y - reach,
                 e->blur_box.x + e->blur_box.width + reach, e->blur_box.y + e->blur_box.height + reach };
-            pixman_region32_t inside;
-            pixman_region32_init_rect(&inside, zone.x1, zone.y1, (unsigned)(zone.x2 - zone.x1),
-                (unsigned)(zone.y2 - zone.y1));
-            vela_region_ok(pixman_region32_intersect(&inside, &inside, damage));
-            bool touched = pixman_region32_not_empty(&inside);
-            pixman_region32_fini(&inside);
-            if (touched && pixman_region32_contains_rectangle(damage, &zone) != PIXMAN_REGION_IN) {
-                vela_region_ok(pixman_region32_union_rect(damage, damage, zone.x1, zone.y1, (unsigned)(zone.x2 - zone.x1),
-                    (unsigned)(zone.y2 - zone.y1)));
+            if (vela_region_contains_rectangle(damage, &zone) == VELA_REGION_PART) {
+                vela_region_ok(vela_region_union_rect(
+                    damage, damage, zone.x1, zone.y1, (unsigned)(zone.x2 - zone.x1), (unsigned)(zone.y2 - zone.y1)));
                 grown = true;
             }
         }
@@ -658,9 +747,10 @@ static bool same_look(const struct vela_element *a, const struct vela_element *b
 // ---------------------------------------------------------------- drawing --
 
 void vela_draw_elements(struct vela_scene *scene, struct vela_pass *pass, const struct vela_elements *elements,
-    const pixman_region32_t *clip, enum wl_output_transform output_transform, int width, int height)
+    const struct vela_region *clip, enum wl_output_transform output_transform, int width, int height)
 {
     enum wl_output_transform to_buffer = wlr_output_transform_invert(output_transform);
+    const struct vela_rect *damage = clip && vela_region_not_empty(clip) ? vela_region_extents(clip) : NULL;
     for (int i = 0; i < elements->count; ++i) {
         const struct vela_element *e = &elements->items[i];
         if (!e->visible) {
@@ -668,6 +758,11 @@ void vela_draw_elements(struct vela_scene *scene, struct vela_pass *pass, const 
         }
         struct wlr_box dst;
         wlr_box_transform(&dst, &e->box, to_buffer, width, height);
+        // Even a fully clipped client buffer must register its acquire wait.
+        if (damage && !e->surface) {
+            struct vela_rect bounds = vela_rect_from_size(dst.x, dst.y, (unsigned)dst.width, (unsigned)dst.height);
+            if (!vela_rect_overlaps(&bounds, damage)) continue;
+        }
         struct wlr_box shape = { 0 };
         if (e->shape_radius > 0.0f) {
             wlr_box_transform(&shape, &e->shape_rect, to_buffer, width, height);
@@ -675,25 +770,27 @@ void vela_draw_elements(struct vela_scene *scene, struct vela_pass *pass, const 
         if (e->shadow_sigma > 0.0f) {
             struct wlr_box window;
             wlr_box_transform(&window, &e->shadow_window, to_buffer, width, height);
+            int inset = (int)ceilf(e->shape_radius);
+            bool has_inner = window.width > 2LL * inset && window.height > 2LL * inset;
+            if (has_inner && damage && inside_cross(damage, &window, inset)) continue;
             // Under the window the shadow isn't visible: the shader works only
             // on the frame around it (the corners stay, they're rounded).
-            pixman_region32_t ring;
-            pixman_region32_init_rect(&ring, dst.x, dst.y, (unsigned)dst.width, (unsigned)dst.height);
+            struct vela_region ring;
+            vela_region_init_rect(&ring, dst.x, dst.y, (unsigned)dst.width, (unsigned)dst.height);
             if (clip) {
-                vela_region_ok(pixman_region32_intersect(&ring, &ring, clip));
+                vela_region_ok(vela_region_intersect(&ring, &ring, clip));
             }
-            int inset = (int)ceilf(e->shape_radius);
-            if (window.width > 2 * inset && window.height > 2 * inset) {
-                pixman_region32_t inner;
-                pixman_region32_init_rect(&inner, window.x + inset, window.y, (unsigned)(window.width - 2 * inset),
-                    (unsigned)window.height);
-                vela_region_ok(pixman_region32_union_rect(&inner, &inner, window.x, window.y + inset, (unsigned)window.width,
-                    (unsigned)(window.height - 2 * inset)));
-                vela_region_ok(pixman_region32_subtract(&ring, &ring, &inner));
-                pixman_region32_fini(&inner);
+            if (has_inner && vela_region_not_empty(&ring)) {
+                struct vela_region inner;
+                vela_region_init_rect(
+                    &inner, window.x + inset, window.y, (unsigned)(window.width - 2 * inset), (unsigned)window.height);
+                vela_region_ok(vela_region_union_rect(&inner, &inner, window.x, window.y + inset,
+                    (unsigned)window.width, (unsigned)(window.height - 2 * inset)));
+                vela_region_ok(vela_region_subtract(&ring, &ring, &inner));
+                vela_region_fini(&inner);
             }
             vela_pass_add_shadow(pass, &dst, &shape, &window, e->shape_radius, e->shadow_sigma, &e->color, &ring);
-            pixman_region32_fini(&ring);
+            vela_region_fini(&ring);
             continue;
         }
         if (!e->texture) {
@@ -726,17 +823,17 @@ void vela_draw_elements(struct vela_scene *scene, struct vela_pass *pass, const 
             }
         }
         // Under the surface, the blurred background it asked for (§8.3).
-        const pixman_region32_t *blur = e->surface && !wlr_box_empty(&e->blur_box) ? vela_blur_region(e->surface)
-                                                                                   : NULL;
+        const struct vela_region *blur =
+            e->surface && !wlr_box_empty(&e->blur_box) ? vela_blur_region(e->surface) : NULL;
         if (blur) {
-            pixman_region32_t region;
-            pixman_region32_init(&region);
-            surface_region_to_pixels(e, blur, true, &region);
-            wlr_region_transform(&region, &region, to_buffer, width, height);
+            struct vela_region region;
+            vela_region_init(&region);
+            surface_region_to_pixels(e, blur, BLUR_PIXELS, &region);
+            transform_region(&region, to_buffer, width, height);
             if (clip) {
-                vela_region_ok(pixman_region32_intersect(&region, &region, clip));
+                vela_region_ok(vela_region_intersect(&region, &region, clip));
             }
-            if (pixman_region32_not_empty(&region)) {
+            if (vela_region_not_empty(&region) || vela_region_broken(&region)) {
                 struct vela_texture_draw panel = draw;
                 panel.clip = NULL;
                 // A theme's blur-tint replaces the acrylic tint's opacity
@@ -751,7 +848,7 @@ void vela_draw_elements(struct vela_scene *scene, struct vela_pass *pass, const 
                 vela_pass_add_blur(pass, &panel, &region, blur_strength(e), e->acrylic ? &tint : NULL, saturation,
                     e->acrylic && e->look.glass);
             }
-            pixman_region32_fini(&region);
+            vela_region_fini(&region);
         }
         vela_pass_add_texture(pass, &draw);
     }
@@ -785,7 +882,10 @@ static void handle_damage(struct wl_listener *listener, void *data)
     // Upright output coordinates, already like scene_damage: wlroots' header
     // calls them buffer-local, but its cursors emit their box as is, and its
     // own scene converts that damage to the buffer as we do in render(), once.
-    vela_region_ok(pixman_region32_union(&frame->scene_damage, &frame->scene_damage, event->damage));
+    struct vela_region damage = { 0 };
+    vela_region_ok(vela_region_from_wlr(&damage, event->damage)
+        && vela_region_union(&frame->scene_damage, &frame->scene_damage, &damage));
+    vela_region_fini(&damage);
     vela_output_schedule_frame(frame->owner);
 }
 
@@ -805,7 +905,7 @@ struct vela_output_frame *vela_output_frame_create(struct vela_scene *scene, str
     frame->owner = owner;
     frame->zoom = 1.0;
     wlr_damage_ring_init(&frame->ring);
-    pixman_region32_init(&frame->scene_damage);
+    vela_region_init(&frame->scene_damage);
     wl_list_insert(scene->frames.prev, &frame->link);
 
     // The cursor we draw (when there is no hardware one) and whoever asks for
@@ -845,7 +945,7 @@ void vela_output_frame_destroy(struct vela_output_frame *frame)
         wlr_drm_syncobj_timeline_unref(frame->scanout_timeline);
     }
     wlr_damage_ring_finish(&frame->ring);
-    pixman_region32_fini(&frame->scene_damage);
+    vela_region_fini(&frame->scene_damage);
     free(frame->last.items);
     free(frame->current.items);
     free(frame->found);
@@ -1044,32 +1144,26 @@ void vela_output_frame_surface_committed(struct vela_output_frame *frame, struct
     if (!e) {
         return;
     }
-    pixman_region32_t region;
-    pixman_region32_init(&region);
-    wlr_surface_get_effective_damage(surface, &region);
+    struct vela_region region;
+    vela_region_init(&region);
+    vela_region_ok(vela_region_surface_damage(&region, surface));
 #if WLR_HAS_XWAYLAND
     // Xwayland flips a presented pixmap with only the Present update region
     // as damage, which can be empty: nothing would be redrawn and the window
     // kept its previous frame. A new buffer from X11 is damaged whole.
-    if (!pixman_region32_not_empty(&region) && (surface->current.committed & WLR_SURFACE_STATE_BUFFER)
+    if (!vela_region_not_empty(&region) && (surface->current.committed & WLR_SURFACE_STATE_BUFFER)
         && wlr_surface_state_has_buffer(&surface->current) && wlr_xwayland_surface_try_from_wlr_surface(surface)) {
-        vela_region_ok(pixman_region32_union_rect(&region, &region, 0, 0, (unsigned)surface->current.width,
-            (unsigned)surface->current.height));
+        vela_region_ok(vela_region_union_rect(
+            &region, &region, 0, 0, (unsigned)surface->current.width, (unsigned)surface->current.height));
     }
 #endif
-    if (pixman_region32_not_empty(&region)) {
-        bool exact = e->scale_x == floor(e->scale_x) && e->scale_y == floor(e->scale_y)
-            && e->origin_x == floor(e->origin_x) && e->origin_y == floor(e->origin_y);
-        wlr_region_scale_xy(&region, &region, (float)e->scale_x, (float)e->scale_y);
-        pixman_region32_translate(&region, (int)floor(e->origin_x), (int)floor(e->origin_y));
-        if (!exact) {
-            wlr_region_expand(&region, &region, 1); // the filter touches the neighbors too
-        }
-        vela_region_ok(pixman_region32_intersect_rect(&region, &region, e->box.x, e->box.y, (unsigned)e->box.width,
-            (unsigned)e->box.height));
-        vela_region_ok(pixman_region32_union(&frame->scene_damage, &frame->scene_damage, &region));
+    if (vela_region_not_empty(&region)) {
+        struct vela_region pixels = { 0 };
+        surface_region_to_pixels(e, &region, DAMAGED_PIXELS, &pixels);
+        vela_region_ok(vela_region_union(&frame->scene_damage, &frame->scene_damage, &pixels));
+        vela_region_fini(&pixels);
     }
-    pixman_region32_fini(&region);
+    vela_region_fini(&region);
     // Even without damage: the app waits for its frame callback.
     vela_output_schedule_frame(frame->owner);
 }
@@ -1164,23 +1258,14 @@ static void restart_damage_whole(struct vela_output_frame *frame, const struct w
 {
     wlr_damage_ring_finish(&frame->ring);
     wlr_damage_ring_init(&frame->ring);
-    pixman_region32_fini(&frame->scene_damage);
-    pixman_region32_init_rect(&frame->scene_damage, whole->x, whole->y, (unsigned)whole->width,
-        (unsigned)whole->height);
+    vela_region_fini(&frame->scene_damage);
+    vela_region_init_rect(&frame->scene_damage, whole->x, whole->y, (unsigned)whole->width, (unsigned)whole->height);
 }
 
-static void region_set_whole(pixman_region32_t *region, int width, int height)
+static void region_set_whole(struct vela_region *region, int width, int height)
 {
-    pixman_region32_fini(region);
-    pixman_region32_init_rect(region, 0, 0, (unsigned)(width > 0 ? width : 0), (unsigned)(height > 0 ? height : 0));
-}
-
-// A broken region (pixman's result after a failed allocation) fails the
-// self-check; the regions wlroots computes for us are checked this way, since
-// its own region calls do not report failures.
-static bool region_valid(pixman_region32_t *region)
-{
-    return pixman_region32_selfcheck(region);
+    vela_region_fini(region);
+    vela_region_init_rect(region, 0, 0, (unsigned)(width > 0 ? width : 0), (unsigned)(height > 0 ? height : 0));
 }
 
 // The three damage checks of vela_output_frame_render, each covering the
@@ -1193,14 +1278,13 @@ static bool region_valid(pixman_region32_t *region)
 // redrawn whole, in this same frame.
 //
 // A counted failure may also have hit this frame's elements, built just
-// before: a broken blur region reads as empty, so the element is drawn
-// without its blur. One more frame, scheduled now, builds them again; it
+// before. One more frame, scheduled now, builds them again. It
 // does not repeat, since check_damage_after_drawing records the count.
 static unsigned long check_damage_before_drawing(struct vela_output_frame *frame, const struct wlr_box *whole)
 {
     bool failed_since = vela_region_failures != frame->region_failures_seen;
-    if (frame->damage_unknown || failed_since || !region_valid(&frame->scene_damage)
-        || !region_valid(&frame->ring.current)) {
+    if (frame->damage_unknown || failed_since || vela_region_broken(&frame->scene_damage)
+        || !vela_wlr_region_valid(&frame->ring.current)) {
         if (!frame->damage_unknown) {
             wlr_log(WLR_ERROR, "%s: damage lost (out of memory); redrawing the whole output", frame->output->name);
         }
@@ -1213,15 +1297,19 @@ static unsigned long check_damage_before_drawing(struct vela_output_frame *frame
     return vela_region_failures;
 }
 
-// After the damage ring: the ring and wlr_region_transform (wlroots) do not
-// report failures, so what they produced is checked too.
+// After the damage ring: wlroots does not report allocation failures, so
+// check the ring as well as both regions imported from it.
 static unsigned long check_damage_after_ring(struct vela_output_frame *frame, unsigned long checked,
-    pixman_region32_t *frame_damage, pixman_region32_t *buffer_damage, int width, int height)
+    struct vela_region *frame_damage, struct vela_region *buffer_damage, int width, int height)
 {
-    if (vela_region_failures != checked || !region_valid(frame_damage) || !region_valid(buffer_damage)
-        || !region_valid(&frame->ring.current)) {
+    if (vela_region_failures != checked || vela_region_broken(frame_damage) || vela_region_broken(buffer_damage)
+        || !vela_wlr_region_valid(&frame->ring.current)) {
         if (!frame->damage_unknown) {
             wlr_log(WLR_ERROR, "%s: damage lost (out of memory); redrawing the whole output", frame->output->name);
+        }
+        // The caller must also replace any already exported clips.
+        if (vela_region_failures == checked) {
+            vela_region_ok(false);
         }
         region_set_whole(frame_damage, width, height);
         region_set_whole(buffer_damage, width, height);
@@ -1254,7 +1342,7 @@ void vela_output_frame_reset_damage(struct vela_output_frame *frame)
     wlr_damage_ring_init(&frame->ring);
     frame->width = 0;
     frame->height = 0;
-    pixman_region32_clear(&frame->scene_damage);
+    vela_region_clear(&frame->scene_damage);
     vela_output_schedule_frame(frame->owner);
 }
 
@@ -1330,8 +1418,8 @@ static void diff_with_last(struct vela_output_frame *frame)
 {
     struct vela_elements *current = &frame->current;
     struct vela_elements *last = &frame->last;
-    pixman_region32_t changed;
-    pixman_region32_init(&changed);
+    struct vela_region changed;
+    vela_region_init(&changed);
     frame->found = vela_grow(frame->found, &frame->found_capacity, last->count, sizeof(*frame->found));
     bool *found = frame->found;
     if (last->count > 0) {
@@ -1379,8 +1467,8 @@ static void diff_with_last(struct vela_output_frame *frame)
             vela_surface_forget(last->items[j].surface, frame->output);
         }
     }
-    vela_region_ok(pixman_region32_union(&frame->scene_damage, &frame->scene_damage, &changed));
-    pixman_region32_fini(&changed);
+    vela_region_ok(vela_region_union(&frame->scene_damage, &frame->scene_damage, &changed));
+    vela_region_fini(&changed);
 
     struct vela_elements swap = *last;
     *last = *current;
@@ -1447,7 +1535,7 @@ bool vela_output_frame_render(struct vela_output_frame *frame, double lx, double
         frame->height = height;
         frame->scale = scale;
         frame->transform = transform;
-        pixman_region32_clear(&frame->scene_damage);
+        vela_region_clear(&frame->scene_damage);
         union_box(&frame->scene_damage, &whole);
     }
 
@@ -1469,8 +1557,8 @@ bool vela_output_frame_render(struct vela_output_frame *frame, double lx, double
     const struct vela_elements *elements = &frame->last;
     expand_damage_for_blur(elements, &frame->scene_damage);
     // Diagnostics: VELA_DEBUG_DAMAGE=1 redraws everything on every frame.
-    if (vela_env_one("VELA_DEBUG_DAMAGE") && (pixman_region32_not_empty(&frame->scene_damage)
-            || pixman_region32_not_empty(&frame->ring.current))) {
+    if (vela_env_one("VELA_DEBUG_DAMAGE")
+        && (vela_region_not_empty(&frame->scene_damage) || vela_wlr_region_not_empty(&frame->ring.current))) {
         wlr_damage_ring_finish(&frame->ring);
         wlr_damage_ring_init(&frame->ring);
         union_box(&frame->scene_damage, &whole);
@@ -1506,8 +1594,8 @@ bool vela_output_frame_render(struct vela_output_frame *frame, double lx, double
     const struct vela_element *candidate = pending || filtered ? NULL : scanout_candidate(frame, elements, transform);
     update_feedback(frame, candidate);
 
-    bool damaged = pixman_region32_not_empty(&frame->scene_damage)
-        || pixman_region32_not_empty(&frame->ring.current) || frame->night_commit_pending;
+    bool damaged = vela_region_not_empty(&frame->scene_damage) || vela_wlr_region_not_empty(&frame->ring.current)
+        || frame->night_commit_pending;
     // While uploads wait for their pieces, frames go on (with nothing to
     // draw, one costs almost nothing), paced by the output like any other.
     if (!damaged && !output->needs_frame && !pending && !uploads.pending) {
@@ -1546,8 +1634,8 @@ bool vela_output_frame_render(struct vela_output_frame *frame, double lx, double
         frame->night_commit_pending = false;
         // The output is up to date: the accumulated damage is no longer needed
         // (our buffers, instead, fell behind; see below).
-        pixman_region32_clear(&frame->ring.current);
-        pixman_region32_clear(&frame->scene_damage);
+        vela_wlr_region_clear(&frame->ring.current);
+        vela_region_clear(&frame->scene_damage);
         if (!frame->scanout) {
             wlr_log(WLR_INFO, "%s: direct scanout on", output->name);
         }
@@ -1576,31 +1664,48 @@ bool vela_output_frame_render(struct vela_output_frame *frame, double lx, double
 
     // This frame's damage (for the backend) and that of the buffer we're about
     // to reuse (for the buffer age: what it lacks compared with now).
-    pixman_region32_t frame_damage, buffer_damage;
-    pixman_region32_init(&frame_damage);
-    pixman_region32_init(&buffer_damage);
+    struct vela_region frame_damage, buffer_damage;
+    vela_region_init(&frame_damage);
+    vela_region_init(&buffer_damage);
     enum wl_output_transform to_buffer = wlr_output_transform_invert(transform);
     // The ring requires buffer coordinates, including its full damage for a
     // newly acquired buffer. Never rotate that implicit full damage as though
     // it were upright: a rectangular portrait output would lose a strip.
-    wlr_region_transform(&frame_damage, &frame->scene_damage, to_buffer, width, height);
-    wlr_damage_ring_add(&frame->ring, &frame_damage);
-    pixman_region32_clear(&frame->scene_damage);
-    vela_region_ok(pixman_region32_copy(&frame_damage, &frame->ring.current));
-    wlr_damage_ring_rotate_buffer(&frame->ring, buffer, &buffer_damage);
+    transform_region(&frame->scene_damage, to_buffer, width, height);
+    struct vela_wlr_damage submitted;
+    vela_region_ok(vela_wlr_damage_init(&submitted, &frame->scene_damage, buffer->width, buffer->height));
+    wlr_damage_ring_add(&frame->ring, &submitted.region);
+    vela_wlr_damage_finish(&submitted);
+    vela_region_clear(&frame->scene_damage);
+    vela_region_ok(vela_region_from_wlr(&frame_damage, &frame->ring.current));
+    vela_region_ok(vela_region_rotate_buffer(&buffer_damage, &frame->ring, buffer));
     // Blur dependencies live in upright scene coordinates.
-    wlr_region_transform(&buffer_damage, &buffer_damage, transform, buffer->width, buffer->height);
+    transform_region(&buffer_damage, transform, buffer->width, buffer->height);
     expand_damage_for_blur(elements, &buffer_damage);
-    wlr_region_transform(&buffer_damage, &buffer_damage, to_buffer, width, height);
+    transform_region(&buffer_damage, to_buffer, width, height);
 
     // The damage ring may contain rectangles outside the output (for example
     // when a window crosses a monitor edge). Only valid buffer coordinates
     // must reach the renderer and wlroots' screencopy path.
-    vela_region_ok(pixman_region32_intersect_rect(&buffer_damage, &buffer_damage, 0, 0, buffer->width, buffer->height));
-    vela_region_ok(pixman_region32_intersect_rect(&frame_damage, &frame_damage, 0, 0, buffer->width, buffer->height));
+    vela_region_ok(vela_region_intersect_rect(&buffer_damage, &buffer_damage, 0, 0, buffer->width, buffer->height));
+    vela_region_ok(vela_region_intersect_rect(&frame_damage, &frame_damage, 0, 0, buffer->width, buffer->height));
+    // Convert both before drawing. A broader cursor clip on its own could
+    // blend a translucent cursor twice over the previous frame.
+    struct vela_wlr_damage cursors;
+    bool valid = vela_wlr_damage_init(&submitted, &frame_damage, buffer->width, buffer->height);
+    valid &= vela_wlr_damage_init(&cursors, &buffer_damage, buffer->width, buffer->height);
+    vela_region_ok(valid);
+
     // From here on a failure means this frame may show stale pixels.
     const unsigned long drawing_failures =
         check_damage_after_ring(frame, checked_failures, &frame_damage, &buffer_damage, buffer->width, buffer->height);
+
+    if (drawing_failures != checked_failures) {
+        vela_wlr_damage_finish(&submitted);
+        vela_wlr_damage_finish(&cursors);
+        vela_wlr_damage_init(&submitted, NULL, buffer->width, buffer->height);
+        vela_wlr_damage_init(&cursors, NULL, buffer->width, buffer->height);
+    }
 
     bool ok = false;
     bool color_commit_failed = false;
@@ -1614,7 +1719,7 @@ bool vela_output_frame_render(struct vela_output_frame *frame, double lx, double
         const struct wlr_render_color black = { 0.0f, 0.0f, 0.0f, 1.0f };
         vela_pass_add_rect(pass, &all, &black, &buffer_damage, false, NULL, 0.0f);
         vela_draw_elements(scene, pass, elements, &buffer_damage, transform, width, height);
-        wlr_output_add_software_cursors_to_render_pass(output, vela_pass_wlr(pass), &buffer_damage);
+        wlr_output_add_software_cursors_to_render_pass(output, vela_pass_wlr(pass), &cursors.region);
         vela_pass_measure(pass);
         struct vela_pass_result result;
         ok = vela_pass_submit(pass, &result);
@@ -1627,7 +1732,7 @@ bool vela_output_frame_render(struct vela_output_frame *frame, double lx, double
 
     if (ok) {
         wlr_output_state_set_buffer(state, buffer);
-        wlr_output_state_set_damage(state, &frame_damage);
+        vela_wlr_set_damage(state, &submitted, buffer->width, buffer->height);
         for (int i = 0; i < frame->visible_count; ++i) {
             struct wlr_surface *surface = frame->visible_surfaces[i];
             const struct vela_surface_state *info = vela_surface_state_get(surface);
@@ -1712,7 +1817,7 @@ bool vela_output_frame_render(struct vela_output_frame *frame, double lx, double
     if (!ok) {
         // The frame didn't reach the output: its damage must be redrawn.
         frame->delivered = previous_delivery;
-        wlr_damage_ring_add(&frame->ring, &frame_damage);
+        wlr_damage_ring_add(&frame->ring, &submitted.region);
     }
     if (color_commit_failed) {
         // Also needed when the buffer-only retry succeeded: that success
@@ -1720,8 +1825,10 @@ bool vela_output_frame_render(struct vela_output_frame *frame, double lx, double
         night_color_commit_failed(frame);
     }
     check_damage_after_drawing(frame, drawing_failures);
-    pixman_region32_fini(&frame_damage);
-    pixman_region32_fini(&buffer_damage);
+    vela_wlr_damage_finish(&cursors);
+    vela_wlr_damage_finish(&submitted);
+    vela_region_fini(&frame_damage);
+    vela_region_fini(&buffer_damage);
     return ok;
 }
 
@@ -1782,8 +1889,11 @@ static const struct vela_element *scanout_candidate(struct vela_output_frame *fr
             // over everything.
             bool opaque = vela_texture_is_opaque(e->texture);
             if (!opaque) {
-                pixman_box32_t all = { 0, 0, e->surface->current.width, e->surface->current.height };
-                opaque = pixman_region32_contains_rectangle(&e->surface->opaque_region, &all) == PIXMAN_REGION_IN;
+                struct vela_rect all = { 0, 0, e->surface->current.width, e->surface->current.height };
+                struct vela_region declared = { 0 };
+                opaque = vela_region_from_wlr(&declared, &e->surface->opaque_region)
+                    && vela_region_contains_rectangle(&declared, &all) == VELA_REGION_IN;
+                vela_region_fini(&declared);
             }
             if (!opaque) {
                 reason = "has alpha and doesn't declare itself opaque";

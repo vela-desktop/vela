@@ -46,4 +46,4 @@ Checked against wlroots 0.20.2, libwayland 1.26.0 and systemd 262.
 
 | Call | Fallback |
 |---|---|
-| `pixman_region32_*` | The damage fallback ("The premise", item 4): the output is redrawn whole. |
+| wlroots region conversion in `region_wlr.c` | Redraw or report the full buffer if damage is lost. An invalid clip fails the pass. See item 4 in the allocation policy. |
