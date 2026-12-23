@@ -172,6 +172,10 @@ sh vela/packaging/vela-update --channel beta
 Beta downloads the release's DEB, verifies its checksum and signed
 provenance, and installs it with APT.
 
+The Experimental DEB and Beta packages starting with `v0.2.1` require
+`libarchive-tools`. It provides `bsdtar` for Compress and Extract All
+even when APT skips recommendations.
+
 Both the Beta `v0.2.0` and Experimental DEBs require `xdg-desktop-portal-wlr`
 and recommend `xdg-desktop-portal` and `xdg-desktop-portal-gtk`, so file
 choosers in sandboxed apps, screenshots and screen sharing work after a
