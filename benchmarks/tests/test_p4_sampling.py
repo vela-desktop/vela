@@ -1,6 +1,6 @@
 # SPDX-FileCopyrightText: 2026 Brando Giuffrida
 # SPDX-License-Identifier: GPL-3.0-or-later
-"""Deterministic tests for B5 sampling."""
+"""Deterministic tests for B5 sampling and archived P4 schedules."""
 
 from concurrent.futures import Future
 from pathlib import Path
@@ -10,9 +10,12 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, call, patch
 
-from vela_bench import BenchError, platform_workloads as work
-from vela_bench.archive import read_json
+import lab
+from test_suite import fixture
+from vela_bench import BenchError, activity, desktop, platform_workloads as work, suite
+from vela_bench.archive import atomic_json, read_json
 from vela_bench.host import Layout
+from vela_bench.model import fingerprint
 
 
 class IdleTests(unittest.TestCase):
@@ -243,3 +246,82 @@ class CompletionTests(unittest.TestCase):
                 clock.return_value = 10
                 return value
             self.assertEqual(work.timed_work(complete, b'test'), (b'test', 10))
+
+
+class ResourceArchives(unittest.TestCase):
+    @staticmethod
+    def rehash(schedule):
+        schedule.pop('fingerprint')
+        schedule['fingerprint'] = fingerprint(schedule)
+
+    @staticmethod
+    def historical(blocks, platform):
+        for block in blocks:
+            spec = {'desktop': desktop.SPEC_V4, 'platform': platform}.get(block['track'])
+            if spec:
+                block.update(workload=spec['version'], measurement_spec=spec)
+
+    def test_complete_prior_methods_reopen_with_their_own_specifications(self):
+        for platform in (work.SPEC_V7, work.SPEC_V8, work.SPEC_V9):
+            with self.subTest(version=platform['version']):
+                plan, _ = fixture(phases=['motion', 'scaling', 'overhead'])
+                schedule = plan['execution']
+                for blocks in (schedule['blocks'], plan['blocks']):
+                    self.historical(blocks, platform)
+                self.rehash(schedule)
+                suite.verify_schedule(plan)
+
+    def test_only_historical_overhead_plans_included_calibration_in_the_estimate(self):
+        plan, _ = fixture(phases=['overhead'])
+        schedule = plan['execution']
+        includes = schedule['estimate']['includes']
+        self.assertNotIn('calibration', includes)
+        includes.insert(2, 'calibration')
+        self.rehash(schedule)
+        with self.assertRaisesRegex(BenchError, 'matrix'):
+            suite.verify_schedule(plan)
+        for blocks in (schedule['blocks'], plan['blocks']):
+            self.historical(blocks, work.SPEC_V9)
+        self.rehash(schedule)
+        suite.verify_schedule(plan)
+        includes.remove('calibration')
+        self.rehash(schedule)
+        with self.assertRaisesRegex(BenchError, 'matrix'):
+            suite.verify_schedule(plan)
+
+    def test_p5_reopens_v9_but_rejects_rehashed_mixed_v9_v10_platform_blocks(self):
+        plan, _ = fixture(phases=['motion', 'scaling', 'overhead'])
+        schedule = plan['execution']
+        self.assertEqual({b['workload'] for b in plan['blocks'] if b['track'] == 'platform'},
+                         {'p4-pattern-resources-v10'})
+        for blocks in (schedule['blocks'], plan['blocks']):
+            for block in blocks:
+                if block['track'] == 'platform':
+                    block.update(workload=work.SPEC_V9['version'], measurement_spec=work.SPEC_V9)
+        self.rehash(schedule)
+        suite.verify_schedule(plan)
+        for blocks in (schedule['blocks'], plan['blocks']):
+            block = next(b for b in blocks if b['phase'] == 'overhead')
+            block.update(workload=work.VERSION, measurement_spec=work.SPEC)
+        self.rehash(schedule)
+        with self.assertRaisesRegex(BenchError, 'matrix'):
+            suite.verify_schedule(plan)
+
+    def test_private_reader_rejects_mixed_methods_and_current_runner_refuses_history(self):
+        directory = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        selection = dict(targets=['vela', 'plasma'], phases=['motion', 'scaling', 'overhead'], fast=True, seed=0)
+        rows = lab.schedule(**selection)
+        plan = dict(kind=lab.KIND, selection=selection, blocks=rows, physical_acceptance=False,
+                    limitations=lab.LIMITS, activity_method=activity.METHOD)
+        for spec in (work.SPEC_V7, work.SPEC_V8, work.SPEC_V9):
+            self.historical(rows, spec)
+            atomic_json(directory / 'plan.json', dict(plan, fingerprint=fingerprint(plan)))
+            self.assertEqual(lab.read_plan(directory, historical=True)['blocks'], rows)
+            with self.assertRaises(BenchError):
+                lab.read_plan(directory)
+            platform = next(b for b in rows if b['phase'] == 'overhead')
+            for version in (work.VERSION, spec['version']):
+                platform.update(workload=version, measurement_spec=work.SPEC)
+                atomic_json(directory / 'plan.json', dict(plan, fingerprint=fingerprint(plan)))
+                with self.subTest(version=version), self.assertRaises(BenchError):
+                    lab.read_plan(directory, historical=True)

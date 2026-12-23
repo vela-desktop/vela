@@ -53,6 +53,25 @@ def sample(stamp=1_000_000_000,cpu=100_000,pid=22,start=42):
 
 
 class Pixels(unittest.TestCase):
+    def test_kwin_preflight_rejects_one_wrong_pixel_outside_the_voting_grid(self):
+        from plasma_integration import check_fractional_pattern
+        meta = {'event': 'pattern', 'method': 'coordinate-pattern-v1', 'protocol': 'wayland',
+                'viewport': True, 'logical_width': 401, 'logical_height': 301,
+                'buffer_width': 501, 'buffer_height': 376, 'scale120': 150, 'sequence': 1}
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / 'pattern.png'
+            pixels = bytearray(pattern(501, 376))
+            path.write_bytes(png_bytes(501, 376, pixels))
+            good = pattern_metrics(path, meta, [501, 376], 1.25)
+            check_fractional_pattern(good)
+            pixels[3 * (501 * 101 + 101)] ^= 1
+            path.write_bytes(png_bytes(501, 376, pixels))
+            bad = pattern_metrics(path, meta, [501, 376], 1.25)
+            self.assertEqual(good['checked_pixels'], bad['checked_pixels'])
+            self.assertEqual(bad['different_pixels'], 1)
+            with self.assertRaises(AssertionError):
+                check_fractional_pattern(bad)
+
     def test_larger_pattern_cannot_pass_as_a_smaller_buffer(self):
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp)/'image.png'

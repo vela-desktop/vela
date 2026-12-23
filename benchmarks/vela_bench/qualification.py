@@ -25,7 +25,13 @@ def evidence_name(name, files):
     return name
 
 
-def calibration_evidence(directory, target, *, expected_mode=None, evidence_files=None):
+def calibration_evidence(directory, target, *, expected_mode=None, evidence_files=None, private=False):
+    if private:
+        # Only the unprivileged private-session auditor selects this scope.
+        # The physical auditor above the UID boundary always uses the default.
+        scope = read_json(directory / "development-scope.json")
+        if scope.get("physical_acceptance") is not False or scope.get("uid_isolation") is not False:
+            raise BenchError("Expected private calibration evidence without UID isolation")
     samples = {}
     expected_backend = "ext-image-copy-capture-v1" if target == "vela" else "kwin-screenshot2-v1"
     for name, count, delay in (("input", 20, 0), ("input-capture", 20, 0), ("input-delay", 5, 40)):
@@ -40,7 +46,8 @@ def calibration_evidence(directory, target, *, expected_mode=None, evidence_file
         metrics = parse_input(rows, injections, count=count, delay=delay)
         accounting = saved.get("session_accounting")
         if (saved.get("status") != "passed" or saved.get("uinput_cleanup") != "passed"
-                or not isinstance(accounting, dict) or accounting.get("status") != "passed"):
+                or not isinstance(accounting, dict)
+                or accounting.get("status") not in (("passed", "unsupported") if private else ("passed",))):
             raise BenchError("Calibration did not verify input cleanup and complete UID accounting")
         saved_metrics = saved.get("metrics")
         if not isinstance(saved_metrics, dict):

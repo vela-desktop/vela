@@ -126,6 +126,13 @@ The root input helper runs outside the reserved UID and its CPU cost is
 unmeasured. Use `pss_mib_median` for the live session and workload together
 and `session_pss_mib_median` for the session alone.
 
+The installed five-family plan also keeps the temporary desktop idle
+inhibitor and its transport in the reserved UID. Their two process lifetimes
+must appear in every sample under the `benchmark-guard` classification.
+The report includes them in UID totals and reports their combined CPU time
+and median PSS separately. They do not enter the session-only PSS. Private
+lab sessions have no such inhibitor.
+
 Before settling, the controller records populated service units under
 `system.slice`, including nested slices. Instance identifiers are collapsed
 to template names with counts. This point-in-time inventory provides context
@@ -139,3 +146,71 @@ coverage. Device batteries are excluded. Short windows, ambiguous wraps,
 changing sources and missing or inaccessible counters produce explicit
 unsupported entries. GPU utilization and GPU memory remain unsupported.
 See the [energy collection method](energy.md) for the source checks and units.
+
+## Private VM checks
+
+Use the unprivileged supervisor in the guest with an existing build and
+running user manager. It creates a fresh user slice, runtime directory and
+session bus for each case. Use a new output directory for each run.
+
+```sh
+scripts/vela-bench-selftest --build build-native-displays --suite full \
+  --case resources-vela --case resources-plasma --output benchmark-results/p4-vm
+python3 benchmarks/tests/private_resources.py benchmark-results/p4-vm/resources-vela/evidence
+python3 benchmarks/tests/private_resources.py benchmark-results/p4-vm/resources-plasma/evidence
+```
+
+The private path reads CPU and PSS only inside the assigned slice. It includes
+the test controller, input fixture and launch clients. Processes elsewhere
+under the same UID are excluded. Vela runs its compositor and shell. Plasma
+runs KWin, plasmashell and kactivitymanagerd. Each required process must
+remain in the slice with the original PID, start time and executable across
+every sample.
+
+On cgroup v2 the private collector reads `cgroup.procs` recursively under
+the assigned slice instead of opening the status file of every process
+in the VM. It checks each member's credentials, executable, start time and
+group across the PSS read. It retries discovery if a transient subgroup
+disappears. A missing controller, a live member that cannot be read, or
+an inconsistent identity fails the measurement. The process list is not
+atomic. Already exited processes, including zombies omitted by cgroup v2,
+have no live PSS. Exits detected during inventory remain in the evidence.
+The installed runner continues to scan the entire UID, including processes
+that may have left its accounting group.
+
+The supervisor starts both private resource controllers with
+`setpriv --no-new-privs`. Their compositor and shell descendants inherit the
+restriction. The collector verifies `NoNewPrivs: 1` in the controller and
+each required desktop process, and the offline audit checks the flag in
+every sample. Workloads started separately by the user manager are outside
+that inheritance chain. This configuration prevents KWin from acquiring
+`CAP_SYS_NICE` through file capabilities, which can change scheduling
+relative to an installed session. It also avoids granting the collector
+extra privileges to read another process's PSS. A denied `smaps_rollup`
+read still fails the check. Diagnostics retain the path, PID, task name,
+cgroup and available privilege flags. No RSS substitution is made.
+
+Hardware energy counters are never read in this mode. Private
+observations cannot qualify kernel uinput, physical output or a full
+reserved-UID login. Do not rank installed desktops using these data.
+
+Each evidence directory contains `development-scope.json`, the target's
+session and measurement records, the separate system-service inventory and
+per-condition raw samples, energy records, client output and stderr. The
+offline commands use the archived UID and explicitly select the private
+slice validator. The production auditor refuses these records. For earlier
+workloads, the reader uses the recorded condition set and timing method
+and still checks the consistency of the evidence.
+
+The separate `p4-vela` and `p4-plasma` scaling cases run the same 25 native
+patterns and 25 captures per supported toolkit in isolated compositors.
+Vela uses its virtual pointer and keyboard. KWin uses the development-only
+`vela-bench-kwin-input-fixture` for both pointer motion and keyboard events.
+The controller reads the active scale and converts the midpoint of the left
+edge to KWin's logical coordinate system. The input receipts record the
+translated command and scale. The fixture verifies submission, while the
+independent pixel audit checks the resulting window geometry.
+
+Both cases retain an HTML capture index and unscaled crops. Reopen either evidence
+directory with `python3 benchmarks/tests/p4_fixture.py EVIDENCE` to validate
+the recorded pixels and coverage without a display.

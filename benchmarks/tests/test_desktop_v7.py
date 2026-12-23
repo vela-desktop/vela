@@ -15,7 +15,7 @@ from test_contention import load_rows
 from test_desktop import frames
 from test_desktop_v2 import PROFILE, UID, picture, source
 from test_measurements import gpu_rows
-from vela_bench import BenchError, desktop, desktop_base
+from vela_bench import BenchError, desktop, desktop_base, series
 from vela_bench.archive import atomic_json, read_json
 from vela_bench.host import Layout
 from vela_bench.pixels import png_bytes, png_rgb
@@ -27,7 +27,7 @@ def receipt(command, start, index=1):
 
 
 class ObservationTiming(unittest.TestCase):
-    def test_sample_intervals_include_both_clock_uncertainties(self):
+    def test_sample_intervals_include_both_clock_uncertainties_and_keep_v3(self):
         rows = frames('baseline')
         pulses = [receipt('launcher', 211)]
         for row in rows[5:]:
@@ -39,6 +39,10 @@ class ObservationTiming(unittest.TestCase):
         for result in (current, base):
             self.assertEqual([result['first_observed_response_'+side+'_ms'] for side in ('lower', 'upper')], [288, 399])
             self.assertEqual([result['first_observed_stable_state_'+side+'_ms'] for side in ('lower', 'upper')], [488, 599])
+        for version in (desktop.SPEC_V2, desktop.SPEC_V3):
+            old = desktop.visual_timing(rows, pulses, method=version['version'])
+            self.assertEqual(old['first_observed_response_lower_ms'], 0)
+            self.assertNotIn('first_observed_stable_state_lower_ms', old)
 
     def test_movement_timing_excludes_prepress_samples_and_includes_pauses(self):
         rows = frames('baseline')
@@ -133,10 +137,10 @@ class PanelMotion(unittest.TestCase):
                        'injections':[receipt('escape',2211,2)],
                        'source_streams':{'scene':[*scene, source(3,2_230_000_000)]}}
 
-    def metrics(self, action):
+    def metrics(self, action, method=desktop.VERSION):
         with patch.object(desktop, 'validate_frames', side_effect=lambda rows,*args:rows):
             return desktop.metrics(action, Path('/unused'), 'vela', PROFILE, action['source_streams'], UID,
-                                   check_pixels=False)
+                                   check_pixels=False, method=method)
 
     def test_load_launcher_requires_focus_exchange_without_panel_statistics(self):
         for action, suffix in ((self.opened, 'launcher'), (self.closed, 'launcher-close')):
@@ -145,6 +149,12 @@ class PanelMotion(unittest.TestCase):
             action['source_streams']['scene'] = action['source_streams']['scene'][:2]
             with self.assertRaisesRegex(BenchError, 'exchange native focus'):
                 self.metrics(action)
+            scene = action['source_streams']['scene']
+            scene[1] = dict(scene[1], method='native-desktop-scene-v2')
+            with self.assertRaisesRegex(BenchError, 'exchange native focus'):
+                self.metrics(action, desktop.SPEC_V6['version'])
+            for spec in (desktop.SPEC_V4, desktop.SPEC_V5):
+                self.assertNotIn('panel_transition', self.metrics(action, spec['version']))
 
     def test_load_drag_must_continue_the_restored_scene(self):
         drag = {'captures':frames(), 'source_streams':{'scene':list(self.closed['source_streams']['scene'])}}
@@ -157,6 +167,17 @@ class PanelMotion(unittest.TestCase):
         with self.assertRaisesRegex(BenchError, 'Launcher and drag'):
             desktop.check_load_scene(self.opened, self.closed, drag)
 
+    def test_insufficient_panel_statistics_are_separate_in_new_summaries_only(self):
+        self.opened['metrics'] = self.metrics(self.opened)
+        for spec in (desktop.SPEC_V4, desktop.SPEC_V5, desktop.SPEC_V6, desktop.SPEC):
+            gaps = []
+            data = {'actions':[self.opened], 'spec':spec}
+            block = dict(status='complete', track='desktop', phase='motion', target='vela',
+                         repetition=1, audit={'desktop_observation':data})
+            series.statistics_by_block([block], gaps=gaps)
+            missing = [g['metric'] for g in gaps]
+            self.assertEqual(missing.count('longest_observed_unchanged_interval_upper_ms'), 1)
+            self.assertEqual(missing.count('unchanged_adjacent_observations'), int(spec in (desktop.SPEC_V6, desktop.SPEC)))
 
     def test_direct_or_single_sample_transitions_have_no_pause_estimate(self):
         desktop.check_motion_panel(self.opened, self.closed)
@@ -250,16 +271,18 @@ class PanelMotion(unittest.TestCase):
         with self.assertRaisesRegex(BenchError, 'same identified scene'):
             desktop.check_motion_panel(self.opened, self.closed)
 
-    def test_motion_requires_both_panel_actions(self):
+    def test_panel_is_required_only_by_the_current_motion_matrix(self):
         actions = [{'id':'window-resize' if kind=='resize' else kind, 'kind':kind, 'captures':frames(),
-                    'source_streams':{}} for kind in desktop.SPEC['motion'][3:]]
+                    'source_streams':{}} for kind in desktop.SPEC_V3['motion'][1:]]
         with tempfile.TemporaryDirectory() as temporary, patch.object(
                 desktop, 'metrics', side_effect=BenchError('reached metrics')):
-            saved = {'spec':desktop.SPEC, 'method':desktop.VERSION, 'phase':'motion', 'uid':UID, 'status':'passed',
-                     'failures':[], 'family_complete':False, 'uinput_cleanup':'passed', 'actions':actions}
-            atomic_json(Path(temporary)/'vela-desktop.json', saved)
-            with self.assertRaisesRegex(BenchError, 'matrix incomplete'):
-                desktop.audit_observation(temporary, 'vela', PROFILE, 'motion')
+            for spec in (desktop.SPEC_V2, desktop.SPEC_V3, desktop.SPEC_V4, desktop.SPEC):
+                saved = {'spec':spec, 'method':spec['version'], 'phase':'motion', 'uid':UID, 'status':'passed',
+                         'failures':[], 'family_complete':False, 'uinput_cleanup':'passed', 'actions':actions}
+                atomic_json(Path(temporary)/'vela-desktop.json', saved)
+                message = 'matrix incomplete' if spec['version'] in desktop.INTERVAL_VERSIONS else 'reached metrics'
+                with self.assertRaisesRegex(BenchError, message):
+                    desktop.audit_observation(temporary, 'vela', PROFILE, 'motion')
             saved['actions'] = [self.opened, self.closed, *actions]
             atomic_json(Path(temporary)/'vela-desktop.json', saved)
             with self.assertRaisesRegex(BenchError, 'reached metrics'):
@@ -355,12 +378,16 @@ class WorkspaceFixture(unittest.TestCase):
                 self.assertTrue(all(not call.args for call in self.c.workspace.call_args_list))
                 self.assertEqual(self.result['workspace_restored'], pair)
 
-    def test_replay_requires_provenance_of_ids(self):
-        for report in (self.initial, self.prepared):
-            stale = dict(report)
-            del stale['stable_ids']
-            with self.assertRaisesRegex(BenchError, 'ID provenance'):
-                desktop.workspace_audit(stale, 'plasma', UID)
+    def test_replay_distinguishes_historical_and_stable_id_evidence(self):
+        before, prepared = (dict(value) for value in (self.initial, self.pair))
+        for value in (before, prepared):
+            del value['stable_ids']
+            desktop.workspace_audit(value, 'plasma', UID, require_identity=False)
+            with self.assertRaisesRegex(BenchError, 'identity evidence'):
+                desktop.workspace_audit(value, 'plasma', UID)
+        desktop.check_fixture(before, prepared, require_identity=False)
+        with self.assertRaisesRegex(BenchError, 'identity evidence'):
+            desktop.check_fixture(before, prepared)
         for value in (dict(self.pair, stable_ids=False), dict(self.pair, target='vela'),
                       dict(self.pair, target='vela', stable_ids=False, ids=['0','3']),
                       dict(self.pair, stable_ids=1), self.prepared):
@@ -400,7 +427,7 @@ class WorkspaceFixture(unittest.TestCase):
 
 
 class ObservedLoads(unittest.TestCase):
-    def test_interval_subtraction_preserves_overlap_missing_evidence(self):
+    def test_interval_subtraction_preserves_overlap_missing_evidence_and_history(self):
         actions = []
         for mode in desktop.SPEC['loads']:
             for condition, lo, hi in (('control',10,130), ('loaded',70,210)):
@@ -414,6 +441,8 @@ class ObservedLoads(unittest.TestCase):
         self.assertIsNone(result['first_observed_stable_state_ms']['loaded_minus_control_bounds'])
         self.assertEqual(result['maximum_capture_gap_ms']['loaded_minus_control'], 80)
         self.assertEqual(result['longest_observed_unchanged_interval_upper_ms'], {'control':10,'loaded':70})
+        old = desktop.paired_effects(actions, method=desktop.SPEC_V3['version'])['explicit']['drag']
+        self.assertEqual(old['first_observed_response_upper_ms']['loaded_minus_control'], 80)
 
     def test_desktop_producer_requires_static_pixels_and_pending_fences(self):
         window = [400_000_000,1_400_000_000]
@@ -439,6 +468,10 @@ class ObservedLoads(unittest.TestCase):
                 row.update(chunks=baseline['chunks'], cpu_time_ns=baseline['cpu_time_ns'])
         with self.assertRaisesRegex(BenchError, 'stalled'):
             desktop.observed_load_metrics(rows, 'cpu', window, UID, capture=True)
+        for spec in (desktop.SPEC_V2, desktop.SPEC_V3):
+            old = desktop.observed_load_metrics(rows, 'cpu', window, UID, capture=spec==desktop.SPEC_V3,
+                                                method=spec['version'])
+            self.assertEqual(old['capture'], spec==desktop.SPEC_V3)
 
 
 class CleanupEvidence(unittest.TestCase):
@@ -502,6 +535,7 @@ class DisposableDesktops(unittest.TestCase):
 
     def test_observation_requires_the_prepared_vela_pair_and_origin_of_ids(self):
         pair = dict(target='vela', current_index=0, count=2, ids=['0', '1'], names=['Desktop 1', 'Vela benchmark fixture'])
+        desktop.check_fixture(pair, pair, require_identity=False)
         with self.assertRaisesRegex(BenchError, 'identity'):
             desktop.check_fixture(pair, pair)
         pair['stable_ids'] = False
@@ -531,7 +565,7 @@ class WorkspaceTransitions(unittest.TestCase):
 
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory()))
-        self.reader = desktop.capture_reader()
+        self.reader = desktop.capture_reader(desktop.DETECTOR)
         scene = [dict(event='scene-ready', protocol='wayland', width=640, height=360),
                  source(1, 1), source(2, 230_000_000, active=False)]
         self.out = self.action('workspace-out', 'workspace-second-plasma', 1, scene)
@@ -559,13 +593,32 @@ class WorkspaceTransitions(unittest.TestCase):
             self.frame(action, i, 'scene' if visible else 'blank')
         return action
 
-    def measure(self, action):
+    def measure(self, action, method=desktop.VERSION):
         return desktop.metrics(action, self.root, 'plasma', PROFILE, action['source_streams'], UID,
-                               pixel_reader=self.reader)
+                               pixel_reader=self.reader if method == desktop.VERSION else None, method=method)
 
-    def test_rejects_return_already_visible_before_shortcut(self):
+    def test_workspace_receipts_require_identity_from_v5_onwards(self):
+        del self.out['workspace_after']['stable_ids']
+        for revision in (desktop.SPEC_V4, desktop.SPEC_V5, desktop.SPEC_V6, desktop.SPEC):
+            with self.subTest(method=revision['version']):
+                for state in self.out['source_streams']['scene'][1:]:
+                    state['method'] = revision['scene_method']
+                if revision is desktop.SPEC_V4:
+                    self.measure(self.out, revision['version'])
+                else:
+                    with self.assertRaisesRegex(BenchError, 'identity evidence'):
+                        self.measure(self.out, revision['version'])
+
+    def test_return_already_visible_before_shortcut_only_passes_historical_method(self):
         self.frame(self.back, 0, 'scene')
         self.frame(self.back, 1, 'scene')
+        scene = self.back['source_streams']['scene']
+        for state in scene[1:]:
+            state['method'] = 'native-desktop-scene-v2'
+        old = self.measure(self.back, desktop.SPEC_V4['version'])
+        for state in scene[1:]:
+            state['method'] = desktop.SPEC['scene_method']
+        self.assertIsNone(old['first_observed_response_upper_ms'])
         with self.assertRaisesRegex(BenchError, 'visible on the second desktop'):
             self.measure(self.back)
 
@@ -607,8 +660,6 @@ class WorkspaceTransitions(unittest.TestCase):
         self.out['source_streams']['scene'][1]['monotonic_ns'] = 220_000_000
         with self.assertRaisesRegex(BenchError, 'No source state'):
             self.measure(self.out)
-
-
 
     def test_observation_rejects_previous_scene_protocol(self):
         stream = self.out['source_streams']['scene']

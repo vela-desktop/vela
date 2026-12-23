@@ -94,7 +94,8 @@ def validate_names(label, names, choices):
         raise BenchError(f"Duplicate {label} selections")
 
 
-def make_plan(campaign, discovery, *, phases=None, targets=None, fast=False, exercise=False, vela_sync_test=False):
+def make_plan(campaign, discovery, *, phases=None, targets=None, fast=False, exercise=False, vela_sync_test=False,
+              include_desktop=True):
     selected = phases if phases is not None else campaign["phases"]
     if selected is None:
         selected = list(MEASUREMENTS)
@@ -173,6 +174,9 @@ def make_plan(campaign, discovery, *, phases=None, targets=None, fast=False, exe
         if selected == ["overhead"]:
             plan["estimate"]["includes"].remove("calibration")
         plan["estimate"]["maximum_seconds"] = 10 + sum(x["deadline_seconds"] for x in blocks)
+    if include_desktop and plan.get("execution_mode") == "measure":
+        from .suite import expand
+        expand(plan)
     if runtime:
         plan.update(vela_sync_test=True, vela_runtime_environment=runtime)
     plan["fingerprint"] = fingerprint(plan)

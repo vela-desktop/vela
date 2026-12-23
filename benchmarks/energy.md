@@ -2,8 +2,9 @@
 
 The [resource controller](resources.md) takes a read-only sysfs sample after
 each process and cgroup snapshot, usually about once per second. It runs no
-power-management command and never changes permissions. The private interaction
-tests skip these reads.
+power-management command and never changes permissions. Private compositor
+tests, including runs in a VM, skip these reads because their counters cannot
+establish the energy used by the desktop under test.
 
 Each condition has two independent results in `resources.energy`. A missing
 or unreliable reading has status `unsupported` and a reason. Other resource

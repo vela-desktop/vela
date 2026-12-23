@@ -4,15 +4,17 @@
 import copy
 import base64
 import json
+import os
 from pathlib import Path
 import struct
 import tempfile
+import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 from vela_bench import BenchError
-from vela_bench.calibration import capture_worker, collect_capture, parse_input
+from vela_bench.calibration import Lines, capture_worker, collect_capture, parse_input
 from vela_bench.host import Layout
 from test_diagnostics import stream
 
@@ -40,6 +42,33 @@ def samples(count=3, delay=0):
             result.append({"event": "input-ready", "monotonic_ns": timestamp + 4_000_000})
     result.append(rows[-1])
     return result, injections
+
+
+class InstrumentRecords(unittest.TestCase):
+    def test_limit_applies_to_one_record_even_when_the_next_record_is_buffered(self):
+        read_fd, write_fd = os.pipe()
+        with os.fdopen(read_fd, "rb", buffering=0) as source:
+            with os.fdopen(write_fd, "wb") as writer:
+                writer.write(b'{"n":1}\n{"n":2}\n{"n":33}\n')
+            lines = Lines(SimpleNamespace(stdout=source), max_record_bytes=7)
+            deadline = time.monotonic() + 2
+            self.assertEqual(lines.next(deadline), {"n": 1})
+            self.assertEqual(lines.next(deadline), {"n": 2})
+            with self.assertRaisesRegex(BenchError, "Oversized"):
+                lines.next(deadline)
+            self.assertEqual(lines.records, [{"n": 1}, {"n": 2}])
+
+    def test_large_capture_spans_reads_and_an_oversized_unterminated_record_fails(self):
+        # A regular file gives deterministic read boundaries even on small pipes.
+        with tempfile.TemporaryFile() as source:
+            row = {"png_base64": "A" * 200_000}
+            payload = json.dumps(row).encode()
+            source.write(payload + b"\n" + payload + b" ")
+            source.seek(0)
+            lines = Lines(SimpleNamespace(stdout=source), max_record_bytes=len(payload))
+            self.assertEqual(lines.next(time.monotonic() + 2), row)
+            with self.assertRaisesRegex(BenchError, "Oversized"):
+                lines.next(time.monotonic() + 2)
 
 
 class CommonInputCalibration(unittest.TestCase):
