@@ -532,7 +532,11 @@ game's buffer) as soon as the game commits. It is turned off in Settings
   snap previews.
 - Each node has a position relative to its parent, an opacity (multiplied by
   the ancestors') and visibility; no transform: a snapshot that scales resizes
-  its pieces. A **tree** can have a shape: its children clipped to a **rounded
+  its pieces. The one exception is a tree's **stretch** (`struct vela_stretch`),
+  while a window morphs into another frame: what lies in one rectangle is drawn
+  in another, surfaces included, still live, with their blur and their frame
+  callbacks. Only drawing changes: input, positions and captures of the window
+  don't. A **tree** can have a shape: its children clipped to a **rounded
   rectangle**, with a shadow below. Background blur belongs to app surfaces
   (the protocol, §8.3).
 

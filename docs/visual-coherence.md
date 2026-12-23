@@ -458,6 +458,39 @@ keyboard, dragging to an edge) and requires its snapshots to hold the app's
 surfaces; the shell's tests do the same with Settings, a Qt app drawn on the
 GPU, and its taskbar button.
 
+**One window during the morph** (0.3.0, #452). The old image used to grow
+towards the new frame while the real window faded in there already, at its
+final size: two windows on screen, and a jump from one to the other. Now both
+are drawn in the same place, the interpolated frame: the real window through
+`vela_tree.stretch` ([renderer.md §5.1](renderer.md#51-what-it-contains)), its
+old image over it.
+
+- The old image fades out from when the app has redrawn at the new size, over
+  half of the animation. Until then the stretched window is the old image. An
+  app slower than half the animation is stretched as it is, and its new content
+  appears when it comes, as before.
+- Behind the fading image an opaque window stays opaque, so nothing shows
+  through; a see-through one fades in as the image fades out, or it would be
+  darker for a moment. A blurred one shows no old image, which would hide the
+  blur: its content changes at once, inside the same motion.
+- The frame it ends in is the window's own once the app has redrawn: a terminal
+  can take a slightly smaller size than the one asked.
+  A window of fixed size only moves.
+- Turning back halfway starts from the frame on screen. A drag, a resize or
+  fullscreen ends the morph: the window is at once where the user has it.
+- On X11 the frame changes before the app redraws, so there the old image
+  covers the window until its buffer has the new size.
+
+*Rejected:* a second frozen image, of the new content. The real window would be
+hidden meanwhile, and a hidden window gets no frame callbacks: an app that
+waits for one before drawing wouldn't redraw until the end. It would also lose
+its blur and stop a video. *Rejected:* only fading later, which keeps the old
+content distorted for longer and still jumps.
+
+`MorphIsOneWindow` in the same file checks captures at 100, 125 and 150%: the
+left and top edges are always equally far along, and the title bar as solid as
+at rest.
+
 ### 6.4 One duration scale, written twice and checked (D10)
 
 | Token | ms | Compositor (`compositor/src/motion.h`) | QML (`Theme.qml`) |
@@ -468,7 +501,20 @@ GPU, and its taskbar button.
 | long | 300 | desktop switch | Settings' page transition (literal today) |
 
 One curve, decelerate `(0, 0, 0.2, 1)`, for entrances and exits, exits shorter;
-`Theme.accelerate` goes. Night light keeps its one second: Windows' value, and
+`Theme.accelerate` goes.
+
+**What goes out fades with time, not with the curve** (0.3.0, #452). A window's
+opacity used to follow `1.4 × progress`: decelerated and then hurried, it was at
+20% after 50 ms of a 200 ms close and gone after 72, four frames at 60 Hz; a
+minimized one was gone at 90 ms of 250, before reaching its button. People saw
+no animation. Now a close fades linearly over all of it, a minimize stays opaque
+for the first 40% (76% of the way) and then fades, and a notification's exit
+fades linearly as well. Movement keeps the curve, durations don't change, and
+entrances keep their opacity ahead of the motion: what comes in must be readable
+at once. `ExitsAreSeen` (`test_animation.py`) checks every logged frame.
+Panels' exits (`PanelMotion`) still fade on the curve.
+
+Night light keeps its one second: Windows' value, and
 it isn't motion.
 
 The four numbers and the curve are written in `motion.h`
@@ -980,6 +1026,16 @@ have blur behind every pixel where the panel isn't fully transparent (Quick
 Settings, Start and the clipboard row by row, the Notification Center column by
 column); Run, Properties and the clipboard leave in `normal`, the desktop menu
 and Task View at once.
+
+**Notifications leave too** (0.3.0, #452). A toast that is dismissed, clicked or
+expires goes back to the right and fades in `normal`, then the others close the
+gap in `fast`. The app hears that it closed at once, and the tile takes no more
+input: `NotificationStack` (`shell/src/notificationstack.h`) keeps its last
+values, between the D-Bus server, which knows nothing of it, and the popups'
+window, which keeps its height until the last one is out. At most five tiles
+show, whatever an app sends: the oldest leaving one goes at once. They still vanish at
+once when the notification center opens over them and when the screen starts
+being shared ([screen-sharing.md §7](screen-sharing.md)), even halfway out.
 
 ### 6.10 Quick Settings (D13)
 
