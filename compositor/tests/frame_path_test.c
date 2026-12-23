@@ -26,6 +26,12 @@
 #include "alloc_count.h"
 #include "vulkan_stubs.h"
 
+// upload_test.c counts destructions; nothing here looks at them.
+VKAPI_ATTR void VKAPI_CALL vkDestroySemaphore(
+    VkDevice device, VkSemaphore semaphore, const VkAllocationCallbacks *allocator)
+{
+}
+
 #define WARM_FRAMES 4
 #define FRAMES 240
 
@@ -151,6 +157,19 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateSemaphore(VkDevice device, const VkSemaph
 {
     *semaphore = HANDLE(VkSemaphore);
     return VK_SUCCESS;
+}
+VKAPI_ATTR VkResult VKAPI_CALL vkCreateFence(
+    VkDevice device, const VkFenceCreateInfo *info, const VkAllocationCallbacks *allocator, VkFence *fence)
+{
+    *fence = HANDLE(VkFence);
+    return VK_SUCCESS;
+}
+VKAPI_ATTR VkResult VKAPI_CALL vkGetFenceStatus(VkDevice device, VkFence fence)
+{
+    return VK_SUCCESS;
+}
+VKAPI_ATTR void VKAPI_CALL vkDestroyFence(VkDevice device, VkFence fence, const VkAllocationCallbacks *allocator)
+{
 }
 
 // Uploads and readbacks: outside what this test draws, so never reached.
