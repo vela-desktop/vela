@@ -480,6 +480,31 @@ class SuiteCampaign(unittest.TestCase):
     def export(self):
         return campaign.export_campaign(self.layout.path("exports"), campaign.latest(self.layout), self.layout)
 
+    def test_report_regenerates_both_views_without_writing_evidence(self):
+        self.assertEqual(self.run_suite(phases=["responsiveness"]), 0)
+        directory = self.export()
+        report = directory / "report.html"
+        explorer = directory / "explorer.html"
+        original = (report.read_bytes(), explorer.read_bytes())
+        manifest = file_hash(directory / "manifest.json")
+        self.assertNotIn("explorer.html", read_json(directory / "manifest.json")["files"])
+        report.write_text("outdated")
+        explorer.unlink()
+        explorer.symlink_to(directory / "summary.json")
+        with contextlib.redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(cli.main(["report", str(directory)]), 0)
+        self.assertIn("explorer.html", output.getvalue())
+        self.assertFalse(explorer.is_symlink())
+        self.assertEqual((report.read_bytes(), explorer.read_bytes()), original)
+        self.assertEqual(file_hash(directory / "manifest.json"), manifest)
+        self.assertTrue(campaign.read_export(directory)["selection_complete"])
+        report.write_text("last good report")
+        (directory / "summary.json").write_text("{}")
+        with contextlib.redirect_stderr(io.StringIO()):
+            self.assertEqual(cli.main(["report", str(directory)]), 2)
+        self.assertEqual(report.read_text(), "last good report")
+        self.assertEqual(explorer.read_bytes(), original[1])
+
     def test_activity_in_rehashed_summary_and_checkpoint_must_match_pilot(self):
         from vela_bench import activity
 
