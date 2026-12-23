@@ -2,7 +2,7 @@
 
 <a id="01--first-beta-stability-integration-release-readiness"></a>
 
-The current Beta is [`v0.2.0`](https://github.com/vela-desktop/vela/releases/tag/v0.2.0).
+The current Beta is [`v0.2.1`](https://github.com/vela-desktop/vela/releases/tag/v0.2.1).
 The [0.1 release history](release-history.md#01) covers the first Beta and its
 maintenance releases.
 The targets for 0.3–0.6 are provisional. See [hardware coverage](hardware.md)
