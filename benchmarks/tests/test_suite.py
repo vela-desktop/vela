@@ -480,6 +480,32 @@ class SuiteCampaign(unittest.TestCase):
     def export(self):
         return campaign.export_campaign(self.layout.path("exports"), campaign.latest(self.layout), self.layout)
 
+    def test_activity_in_rehashed_summary_and_checkpoint_must_match_pilot(self):
+        from vela_bench import activity
+
+        def with_activity(host, targets, **options):
+            self.fake_begin(host, targets, **options)
+            path = self.layout.base / "pilots" / options["run_id"] / "state.json"
+            samples = {stage: activity.snapshot(self.layout.root) for stage in activity.PHYSICAL}
+            atomic_json(path, dict(read_json(path), system_activity=samples))
+
+        self.begin.side_effect = with_activity
+        self.assertEqual(self.run_suite(phases=["overhead"]), 0)
+        directory = self.export()
+        data = campaign.read_export(directory)
+        block = data["blocks"][0]
+        checkpoint = f"attempts/{block['id']}-complete.json"
+        complete = read_json(directory / checkpoint)
+        manifest = read_json(directory / "manifest.json")
+        for audit in (block["audit"], complete["audit"]):
+            audit["system_activity"]["samples"]["before-workload"]["load_1m"] = 42.0
+        for name, value in (("summary.json", data), (checkpoint, complete)):
+            atomic_json(directory / name, value)
+            manifest["files"][name] = file_hash(directory / name)
+        atomic_json(directory / "manifest.json", manifest)
+        with self.assertRaisesRegex(BenchError, "differs from raw pilot evidence"):
+            campaign.read_export(directory)
+
     def test_platform_block_must_use_the_planned_qt_application_even_without_scaling(self):
         self.qt.return_value["font_sha256"] = "b" * 64
         self.assertEqual(self.run_suite(phases=["overhead"]), 1)

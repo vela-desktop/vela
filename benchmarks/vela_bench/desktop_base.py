@@ -327,8 +327,11 @@ def action_metrics(rows, actions, kind, *, intervals=True):
         if (len(responsive) < 2 or any(changed(baseline,r['tiles']) < 12 for r in post[-2:])
                 or changed(post[-2]['tiles'],post[-1]['tiles']) > 8):
             raise BenchError('Launcher absent, ambiguous or not settled in captured output')
-        result.update(first_observed_response_upper_ms=(responsive[0]['end_monotonic_ns']-injection['before_monotonic_ns'])/1e6,
-                      first_observed_response_lower_ms=0, changed_tiles=changed(baseline,post[-1]['tiles']))
+        result['changed_tiles'] = changed(baseline, post[-1]['tiles'])
+        if not intervals:
+            # P3 v1–v3 recorded a zero lower bound and the first changed capture's end.
+            result.update(first_observed_response_lower_ms=0,
+                          first_observed_response_upper_ms=(responsive[0]['end_monotonic_ns']-injection['before_monotonic_ns'])/1e6)
     elif kind == 'desktop-hide':
         marker(rows[1])
         if any(v['frame']==SCENE for r in post[-2:] for v in r['markers']):

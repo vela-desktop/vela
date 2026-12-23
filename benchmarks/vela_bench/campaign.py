@@ -1608,6 +1608,8 @@ def _audit_export_block(directory, files, data, plan, block):
         or fresh.get("calibration") != saved.get("calibration")
         or fresh.get("measurements") != saved.get("measurements")
         or fresh.get("desktop_observation") != saved.get("desktop_observation")
+        or ("system_activity" in fresh) != ("system_activity" in saved)
+        or fingerprint(fresh.get("system_activity")) != fingerprint(saved.get("system_activity"))
     ):
         reason = fresh.get("error") or ", ".join(key for key, value in fresh.get("checks", {}).items() if not value)
         raise BenchError("Exported lifecycle acceptance differs from raw pilot evidence: " + block_id + ": " + reason)
