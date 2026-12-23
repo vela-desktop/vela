@@ -89,18 +89,25 @@ extern const struct vela_curve vela_decelerate;
 #define VELA_WINDOW_OPEN_MS VELA_MOTION_SLOW_MS
 #define VELA_WINDOW_OPEN_RISE 36
 
-// Close: the window shrinks a little and disappears.
+// Close: the window shrinks a little and disappears. What goes out fades with
+// time, not with the curve: decelerated twice, a window was gone after a third
+// of its animation and seemed to vanish at once (docs/visual-coherence.md
+// §6.4).
 #define VELA_WINDOW_CLOSE_MS VELA_MOTION_NORMAL_MS
 #define VELA_WINDOW_CLOSE_SCALE 0.94
 
 // Minimize and restore: the window flies to its taskbar button (and back),
-// shrinking and fading.
+// shrinking. It stays opaque for this part of the time, most of the way, so
+// one sees where it goes; then it fades.
 #define VELA_WINDOW_MINIMIZE_MS VELA_MOTION_SLOW_MS
 #define VELA_WINDOW_MINIMIZE_SCALE 0.3
+#define VELA_WINDOW_MINIMIZE_OPAQUE 0.4
 
-// Maximize, snap (a half, a quarter, a layout's zone) and back: the old
-// content morphs into the new frame and fades into the real window.
+// Maximize, snap (a half, a quarter, a layout's zone) and back: the window
+// morphs into the new frame; its old image fades into the new one over this
+// part of the time, from when the app has redrawn.
 #define VELA_WINDOW_MAXIMIZE_MS VELA_MOTION_SLOW_MS
+#define VELA_WINDOW_MAXIMIZE_CROSSFADE 0.5
 
 // Snap preview: grows from the center of the area and lights up.
 #define VELA_SNAP_PREVIEW_MS VELA_MOTION_FAST_MS

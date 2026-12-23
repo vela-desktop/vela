@@ -16,6 +16,7 @@
 #include "listen.h"
 #include "output.h"
 #include "popup.h"
+#include "render/renderer.h"
 #include "scene/capture.h"
 #include "scene/scene.h"
 #include "security_policy.h"
@@ -312,6 +313,22 @@ struct wlr_box vela_view_frame_box(struct vela_view *view)
         geometry.width,
         geometry.height,
     };
+}
+
+bool vela_view_image_fits(const struct vela_view *view)
+{
+    struct wlr_texture *texture = view->surface_node ? wlr_surface_get_texture(view->surface_node->surface) : NULL;
+    if (texture && !vela_texture_shown(texture)) {
+        return false;
+    }
+#if WLR_HAS_XWAYLAND
+    if (view->x11 && view->x11->surface) {
+        const struct wlr_surface_state *current = &view->x11->surface->current;
+        // In fullscreen the two can round differently (vela_view_frame_box).
+        return abs(current->width - view->x11->width) <= 1 && abs(current->height - view->x11->height) <= 1;
+    }
+#endif
+    return true;
 }
 
 // Resolve a mapped XDG parent by protocol identity, not a retained view
@@ -1106,6 +1123,12 @@ void vela_view_restore_frame(struct vela_view *view, struct wlr_fbox frame)
 
 void vela_view_morph(struct vela_view *view, struct wlr_box to, bool corners)
 {
+    if (!vela_view_resizable(view)) {
+        // It only moves there: stretched, it would jump back at the end.
+        const struct wlr_box frame = vela_view_frame_box(view);
+        to.width = frame.width;
+        to.height = frame.height;
+    }
     if (view->mapped && !view->minimized && view->tree->node.enabled && vela_view_on_current_workspace(view)) {
         vela_snapshot_morph(view->server, view, to, corners && !has_own_shadow(view) ? CORNER_RADIUS : 0.0);
     }
@@ -1124,6 +1147,9 @@ void vela_view_set_maximized(struct vela_view *view, bool on, bool animate)
         return;
     }
     vela_view_finish_open_animation(view);
+    if (!animate) {
+        vela_snapshot_cancel(view->server, view); // on its way to a frame it no longer takes
+    }
 
     if (on) {
         struct vela_output *output = vela_view_output(view);
@@ -1177,6 +1203,7 @@ void vela_view_set_fullscreen(struct vela_view *view, bool on)
         return;
     }
     vela_view_finish_open_animation(view);
+    vela_snapshot_cancel(view->server, view); // its old image would stay in the layer it leaves
     struct vela_output *output = view->mapped ? vela_view_output(view) : initial_output(view);
 
     if (on) {

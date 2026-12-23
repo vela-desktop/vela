@@ -15,7 +15,7 @@
 // finds it and compares everything bit for bit. Alternating rows and columns
 // and close values are the worst case for any filter.
 //
-// Usage: vela-pattern [--scale1] [--app-id ID] [--title TITLE] [--decorated] [--glass] [--popup X,Y]
+// Usage: vela-pattern [--scale1] [--app-id ID] [--title TITLE] [--decorated] [--glass] [--see-through] [--popup X,Y]
 //                     [--cursor surface|hidden] [--shadow-margins]
 //                     [WIDTH HEIGHT]   (logical; default 401x301)
 //
@@ -30,6 +30,9 @@
 // --glass: instead of the pattern, a 50% black fill (ARGB) with the blur
 // behind all of it (ext-background-effect-v1), like Vela's apps with a theme's
 // see-through background: for the blur tests of windows.
+// --see-through: the same fill without the blur, like a transparent terminal.
+// --fixed-size: minimum and maximum size are the window's, and it keeps that
+// size whatever the compositor asks, like many dialogs.
 // --popup X,Y: also opens a 200x150 magenta menu (xdg-popup), anchored at
 // point (X, Y) of the window; it may slide to stay on screen.
 // --transient-delay MS: after the parent maps, opens another xdg_toplevel
@@ -86,6 +89,8 @@ static struct zxdg_decoration_manager_v1* decorationManager;
 static struct ext_background_effect_manager_v1* effectsManager;
 static struct ext_background_effect_surface_v1* effect; // with --glass
 static int glass;
+static int seeThrough; // glass without the blur
+static int fixedSize;
 
 static struct wl_surface* surface;
 static struct wp_viewport* viewport;
@@ -563,7 +568,7 @@ static const struct xdg_wm_base_listener wmBaseListener = { onPing };
 static void onSurfaceConfigure(void* data, struct xdg_surface* xdg, uint32_t serial)
 {
     xdg_surface_ack_configure(xdg, serial);
-    if (pendingWidth > 0 && pendingHeight > 0) {
+    if (pendingWidth > 0 && pendingHeight > 0 && !fixedSize) {
         logicalWidth = pendingWidth;
         logicalHeight = pendingHeight;
     }
@@ -636,6 +641,10 @@ int main(int argc, char** argv)
             shadowMargins = 1;
         } else if (!strcmp(argv[arg], "--glass")) {
             glass = 1;
+        } else if (!strcmp(argv[arg], "--see-through")) {
+            glass = seeThrough = 1;
+        } else if (!strcmp(argv[arg], "--fixed-size")) {
+            fixedSize = 1;
         } else if (!strcmp(argv[arg], "--popup") && arg + 1 < argc
             && sscanf(argv[arg + 1], "%d,%d", &popupX, &popupY) == 2) {
             popupWanted = 1;
@@ -695,7 +704,7 @@ int main(int argc, char** argv)
         return 1;
     }
     xdg_wm_base_add_listener(wmBase, &wmBaseListener, NULL);
-    if (glass && !effectsManager) {
+    if (glass && !seeThrough && !effectsManager) {
         fprintf(stderr, "vela-pattern: no ext-background-effect-v1\n");
         return 1;
     }
@@ -707,13 +716,17 @@ int main(int argc, char** argv)
     wp_fractional_scale_v1_add_listener(fractional, &fractionalListener, NULL);
     xdgSurface = xdg_wm_base_get_xdg_surface(wmBase, surface);
     xdg_surface_add_listener(xdgSurface, &surfaceListener, NULL);
-    if (glass) {
+    if (glass && !seeThrough) {
         effect = ext_background_effect_manager_v1_get_background_effect(effectsManager, surface);
     }
     toplevel = xdg_surface_get_toplevel(xdgSurface);
     xdg_toplevel_add_listener(toplevel, &toplevelListener, NULL);
     xdg_toplevel_set_title(toplevel, title);
     xdg_toplevel_set_app_id(toplevel, appId);
+    if (fixedSize) {
+        xdg_toplevel_set_min_size(toplevel, logicalWidth, logicalHeight);
+        xdg_toplevel_set_max_size(toplevel, logicalWidth, logicalHeight);
+    }
     if (fullscreenParent) {
         xdg_toplevel_set_fullscreen(toplevel, NULL);
     }

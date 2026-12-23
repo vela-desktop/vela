@@ -9,10 +9,11 @@ with two outputs at 75 and 180 Hz, with late latching and without."""
 import os
 from pathlib import Path
 import re
+import signal
 import time
 import unittest
 
-from harness import Session
+from harness import Image, Session, tool
 
 FRAME = re.compile(r"animation: frame (\S+) present ([\d.]+) wall ([\d.]+)")
 PROGRESS = re.compile(r"animation: (\S+) #(\d+) start ([\d.]+) duration ([\d.]+) curve ([\d.,-]+) "
@@ -350,6 +351,239 @@ class EveryTrigger(unittest.TestCase):
             other = vela.open_window(500, 360, decorated=True)
             vela.wait_for(lambda s: s["focused"] == other)
             self.expect(["close"], "Alt+F4", self.keys("alt+F4"))
+
+
+OPACITY = re.compile(r"animation: (\S+) #(\d+) geometry [-\d.]+ [-\d.]+ ([\d.]+) [\d.]+ opacity ([\d.]+)")
+LIVE = re.compile(r"animation: morph #(\d+) window ([-\d.]+) ([-\d.]+) ([\d.]+) ([\d.]+) opacity ([\d.]+) "
+                  r"crossfade ([\d.]+)( redrawn)?")
+
+
+def slow_animations(vela):
+    """animation-duration=300 (Settings' slider): captures land inside them."""
+    os.makedirs(os.path.dirname(vela.config_path()), exist_ok=True)
+    with open(vela.config_path(), "w") as conf:
+        conf.write("animation-duration=300\n")
+    vela.command("reload-config")
+
+
+class ExitsAreSeen(unittest.TestCase):
+    """docs/visual-coherence.md §6.4: what goes out fades with time. With the
+    curve a window was at 20% after 50 ms and gone after 70, a third of its
+    animation, and seemed to vanish at once (#452)."""
+
+    def samples(self, vela, window, action):
+        """(fraction of the time, opacity, scale) for each frame."""
+        mark = len(vela.log_text())
+        vela.command(f"window {window} {action}")
+        vela.wait_for(lambda _: re.search(rf"animation: {action} #\d+ retired", vela.log_text()[mark:]),
+                      read_state=False, what=f"{action} retired")
+        found, x = [], None
+        for line in vela.log_text()[mark:].splitlines():
+            if (m := PROGRESS.search(line)) and m[1] == action:
+                x = float(m[6])
+            elif (m := OPACITY.search(line)) and m[1] == action:
+                found.append((x, float(m[4]), float(m[3])))
+        self.assertGreater(len(found), 5, f"{action}: {found}")
+        return found
+
+    def test_windows_fade_over_the_whole_animation(self):
+        with Session(env={"VELA_DEBUG_ANIMATION": "1"}) as vela:
+            slow_animations(vela)
+            window = vela.open_window(400, 300, decorated=True)
+            for x, opacity, scale in self.samples(vela, window, "minimize"):
+                # Opaque for most of the way, then gone as it arrives.
+                expected = 1.0 if x <= 0.4 else 1.0 - (x - 0.4) / 0.6
+                self.assertAlmostEqual(opacity, expected, delta=2e-3, msg=f"minimize at {x}")
+                if opacity < 0.9:
+                    self.assertLess(scale, 0.5, "it fades only near its button")
+            vela.command(f"window {window} restore")
+            time.sleep(1.2)
+            for x, opacity, _ in self.samples(vela, window, "close"):
+                self.assertAlmostEqual(opacity, 1.0 - x, delta=2e-3, msg=f"close at {x}")
+
+
+class MorphIsOneWindow(unittest.TestCase):
+    """docs/visual-coherence.md §6.3: maximizing and back, the window and its
+    old image are drawn in the same place. The window used to appear in its
+    new frame while the image was still growing towards it (#452)."""
+
+    def live(self, vela, mark):
+        return [(int(m[1]), tuple(float(v) for v in m.group(2, 3, 4, 5)), float(m[6]), float(m[7]), bool(m[8]))
+                for m in LIVE.finditer(vela.log_text()[mark:])]
+
+    def edges(self, image):
+        """Where the window begins on a black desktop, and its bar's color."""
+        x, y = image.width // 2, image.height // 2
+        left = next(i for i in range(image.width) if image.at(i, y) != (0, 0, 0))
+        top = next(i for i in range(image.height) if image.at(x, i) != (0, 0, 0))
+        return left, top, image.at(x, top + 6)
+
+    def test_one_edge_all_the_way(self):
+        for scale in (1.0, 1.25, 1.5):
+            with self.subTest(scale=scale), Session(scale=scale) as vela:
+                slow_animations(vela)
+                window = vela.open_window(800, 400, decorated=True)
+                left, top, bar = self.edges(vela.pixels())
+                for action in ("maximize", "restore"):
+                    vela.command(f"window {window} {action}")
+                    paths = [os.path.join(vela.directory, f"{action}-{i}.png") for i in range(8)]
+                    for path in paths:
+                        vela.screenshot(path)
+                    time.sleep(1.0)
+                    halfway = 0
+                    for path in paths:
+                        x, y, color = self.edges(Image.read(path))
+                        where = f"{action}: edges at {x}, {y} of {left}, {top}"
+                        # Both edges as far along, and the bar as solid as at rest.
+                        self.assertAlmostEqual(x / left, y / top, delta=2 / min(left, top) + 0.005, msg=where)
+                        self.assertLessEqual(max(abs(a - b) for a, b in zip(color, bar)), 3, f"{where}: {color}")
+                        halfway += 0.1 < x / left < 0.9
+                    self.assertGreater(halfway, 0, f"{action}: no capture landed halfway")
+
+    def test_it_ends_in_the_windows_frame(self):
+        with Session(env={"VELA_DEBUG_ANIMATION": "1"}) as vela:
+            slow_animations(vela)
+            window = vela.open_window(800, 400, decorated=True)
+            for action in ("maximize", "restore"):
+                mark = len(vela.log_text())
+                vela.command(f"window {window} {action}")
+                vela.wait_for(lambda _: WINDOW_RADIUS.search(vela.log_text()[mark:]), read_state=False,
+                              what=f"{action} retired")
+                w = vela.state().window(window)
+                live = self.live(vela, mark)
+                self.assertTrue(live[-1][4], "the app has redrawn")
+                self.assertEqual(live[-1][3], 1.0, "the old image is gone")
+                for got, want in zip(live[-1][1], (w["x"], w["y"], w["w"], w["h"])):
+                    self.assertAlmostEqual(got, want, delta=max(2.0, want * 0.01), msg=action)
+                self.assertTrue(all(opacity == 1.0 for _, _, opacity, _, _ in live), "an opaque window stays opaque")
+
+    def test_turning_back_halfway_goes_on_from_there(self):
+        with Session(env={"VELA_DEBUG_ANIMATION": "1"}) as vela:
+            slow_animations(vela)
+            window = vela.open_window(800, 400, decorated=True)
+            mark = len(vela.log_text())
+            vela.command(f"window {window} maximize")
+            time.sleep(0.15)
+            vela.command(f"window {window} restore")
+            vela.wait_for(lambda _: WINDOW_RADIUS.search(vela.log_text()[mark:]), read_state=False, what="retired")
+            live = self.live(vela, mark)
+            first = live[0][0]
+            before = [box for serial, box, *_ in live if serial == first][-1]
+            after = [box for serial, box, *_ in live if serial != first][0]
+            self.assertGreater(before[2], 850, "it was on its way")
+            for a, b in zip(before, after):
+                self.assertAlmostEqual(a, b, delta=0.01, msg="the window jumped")
+
+    def test_an_app_that_does_not_answer(self):
+        """Its old image stretches, and the window is still there afterwards."""
+        with Session(env={"VELA_DEBUG_ANIMATION": "1"}) as vela:
+            slow_animations(vela)
+            window = vela.open_window(800, 400, decorated=True)
+            client = vela.clients[-1]
+            mark = len(vela.log_text())
+            os.kill(client.pid, signal.SIGSTOP)
+            try:
+                vela.command(f"window {window} maximize")
+                vela.wait_for(lambda _: WINDOW_RADIUS.search(vela.log_text()[mark:]), read_state=False,
+                              what="the morph retired")
+                live = self.live(vela, mark)
+                self.assertFalse(any(redrawn for *_, redrawn in live))
+                self.assertGreater(live[-1][1][2], 1880, "it reached the new frame")
+            finally:
+                os.kill(client.pid, signal.SIGCONT)
+            vela.wait_for(lambda s: s.window(window)["w"] == 1920, what="the app redrew")
+            self.assertNotEqual(vela.pixels().at(960, 540), (0, 0, 0))
+
+    def pattern(self, *options):
+        return [tool("vela-pattern"), *options, "800", "400"]
+
+    def morph(self, vela, window, action):
+        """The logged frames of one morph: old image's opacity, live window."""
+        mark = len(vela.log_text())
+        vela.command(f"window {window} {action}")
+        vela.wait_for(lambda _: WINDOW_RADIUS.search(vela.log_text()[mark:]), read_state=False, what="retired")
+        images = [float(m[4]) for m in OPACITY.finditer(vela.log_text()[mark:]) if m[1] == "morph"]
+        live = self.live(vela, mark)
+        self.assertEqual(len(images), len(live))
+        return list(zip(images, live)), vela.log_text()[mark:]
+
+    def test_see_through_windows(self):
+        with Session(env={"VELA_DEBUG_ANIMATION": "1"}) as vela:
+            slow_animations(vela)
+            # One image fades out as the other fades in: never as dark as two.
+            window = vela.open_window(command=self.pattern("--see-through"))
+            for image, (_, _, opacity, _, _) in self.morph(vela, window, "maximize")[0]:
+                self.assertLessEqual(image + opacity, 1.011)
+                self.assertGreater(opacity, 0.0, "a window not drawn gets no frame callbacks")
+            # Images have no blur: with one, the window alone keeps it throughout.
+            window = vela.open_window(command=self.pattern("--glass"))
+            for image, (_, _, opacity, _, _) in self.morph(vela, window, "maximize")[0]:
+                self.assertEqual((image, opacity), (0.0, 1.0))
+
+    def test_an_app_with_its_own_shadow_is_not_clipped(self):
+        """It has no margins while maximized: only its new image shows that it
+        draws its own shadow, which Vela's corners would cut."""
+        with Session(env={"VELA_DEBUG_ANIMATION": "1"}) as vela:
+            slow_animations(vela)
+            window = vela.open_window(command=self.pattern("--shadow-margins"))
+            self.morph(vela, window, "maximize")
+            _, log = self.morph(vela, window, "restore")
+            redrawn, checked = False, 0
+            for line in log.splitlines():
+                if m := LIVE.search(line):
+                    redrawn = bool(m[8])
+                elif (m := RADIUS.search(line)) and redrawn:
+                    self.assertEqual(float(m[2]), 0.0, line)
+                    checked += 1
+            self.assertGreater(checked, 0)
+
+    def test_a_window_of_fixed_size_only_moves(self):
+        with Session(env={"VELA_DEBUG_ANIMATION": "1"}) as vela:
+            slow_animations(vela)
+            window = vela.open_window(command=self.pattern("--fixed-size"))
+            before = vela.state().window(window)
+            frames, _ = self.morph(vela, window, "maximize")
+            self.assertEqual({box[2:] for _, (_, box, _, _, _) in frames}, {(800.0, 400.0)})
+            self.assertNotEqual(frames[0][1][1][:2], frames[-1][1][1][:2])
+            self.assertEqual((before["w"], before["h"]), (800, 400))
+
+    def test_a_drag_takes_the_window_at_once(self):
+        with Session(env={"VELA_DEBUG_ANIMATION": "1"}) as vela:
+            slow_animations(vela)
+            window = vela.open_window(800, 400, decorated=True)
+            vela.input("move", 700, 12)
+            mark = len(vela.log_text())
+            vela.command(f"window {window} maximize")
+            vela.wait_for(lambda s: s.window(window)["w"] == 1920 and self.live(vela, mark), what="maximizing")
+            vela.input("down", "sleep", 20, "move", 720, 40, "move", 760, 300, "sleep", 60)
+            frames = len(self.live(vela, mark))
+            time.sleep(1.0)
+            self.assertEqual(len(self.live(vela, mark)), frames, "the morph went on under the drag")
+            self.assertIsNone(WINDOW_RADIUS.search(vela.log_text()[mark:]), "it ran to its end")
+            self.assertFalse(vela.state().window(window)["maximized"])
+            vela.input("up")
+
+    def test_x11_covers_the_window_until_it_redraws(self):
+        """An X11 window's frame changes before its image does."""
+        if not os.path.exists(tool("vela-x11")):
+            self.skipTest("vela-x11 not built (needs xcb)")
+        with Session(env={"VELA_DEBUG_ANIMATION": "1"}) as vela:
+            if "Xwayland not available" in vela.log_text():
+                self.skipTest("Xwayland not available")
+            display = vela.wait_for_log("Xwayland on DISPLAY=", lambda line: line.split("DISPLAY=")[1].split()[0])
+            slow_animations(vela)
+            window = vela.open_window(command=[tool("vela-x11"), "800", "400"], timeout=15,
+                                      env=dict(vela.client_env, DISPLAY=display))
+            for action in ("maximize", "restore"):
+                frames, _ = self.morph(vela, window, action)
+                self.assertTrue(frames[-1][1][4], "the app has redrawn")
+                w = vela.state().window(window)
+                self.assertAlmostEqual(frames[-1][1][1][2], w["w"], delta=max(2, w["w"] * 0.01))
+                for image, (_, _, _, crossfade, redrawn) in frames:
+                    if not redrawn:
+                        self.assertAlmostEqual(image, 0.99, delta=1e-3)
+                    else:
+                        self.assertAlmostEqual(image, min(0.99, 1.0 - crossfade), delta=2e-3)
 
 
 class MorphCorners(unittest.TestCase):
