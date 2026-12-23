@@ -3,7 +3,9 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Direct allocations in the host C code (docs/memory-allocation-policy.md,
 "Enforcement"). Outside common/alloc/alloc.c, the in-scope sources call the
-helpers of common/alloc/alloc.h, never the libc allocators. Rejected:
+helpers of common/alloc/alloc.h, never the libc allocators. Only native region
+storage and the wlroots adapter have a recovery path for vela_try_realloc.
+Rejected:
 
 - malloc, calloc, realloc, reallocarray, strdup, strndup, asprintf,
   vasprintf, posix_memalign, aligned_alloc, open_memstream and scandir;
@@ -35,8 +37,9 @@ BASELINE = ROOT / "common/alloc/legacy-sites.txt"
 SCOPE = ("compositor", "bluetooth", "brightness", "capture", "updates", "common/alloc", "common/caller",
          "common/terminal")
 EXEMPT = {"common/alloc/alloc.c"}
+REGION_STORAGE = {"common/alloc/alloc.h", "compositor/src/region.c", "compositor/src/region_wlr.c"}
 
-ALLOCATORS = ("malloc", "calloc", "realloc", "reallocarray", "strdup", "strndup", "asprintf",
+ALLOCATORS = ("vela_try_realloc", "malloc", "calloc", "realloc", "reallocarray", "strdup", "strndup", "asprintf",
               "vasprintf", "posix_memalign", "aligned_alloc", "open_memstream", "scandir")
 # A call, not a member (x.malloc, x->malloc) or part of a longer name.
 CALL = re.compile(r"(?<![\w.$])(?<!->)\b(" + "|".join(ALLOCATORS + ("realpath", "getline", "getdelim"))
@@ -159,8 +162,11 @@ def collect(root: Path = ROOT) -> dict[str, list[tuple[int, str]]]:
     sites = {}
     for path in sources(root):
         found = scan(path.read_text(encoding="utf-8", errors="replace"))
+        relative = path.relative_to(root).as_posix()
+        if relative in REGION_STORAGE:
+            found = [site for site in found if site[1] != "vela_try_realloc"]
         if found:
-            sites[path.relative_to(root).as_posix()] = found
+            sites[relative] = found
     return sites
 
 

@@ -934,8 +934,8 @@ bool vela_renderer_stage_rows(struct vela_renderer *r, size_t row_bytes, uint32_
     return true;
 }
 
-bool vela_renderer_reserve_upload(struct vela_renderer *r, const pixman_box32_t *rects, int count,
-    uint32_t bytes_per_pixel)
+bool vela_renderer_reserve_upload(
+    struct vela_renderer *r, const struct vela_rect *rects, int count, uint32_t bytes_per_pixel)
 {
     if (vela_vulkan_unusable(r->vk)) return false;
     uint64_t done = vela_renderer_completed(r);

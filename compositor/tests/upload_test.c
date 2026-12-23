@@ -929,19 +929,28 @@ static struct surface *attach(struct fixture *f, struct shm_buffer *shm)
     return s;
 }
 
+static bool update_texture(struct wlr_texture *texture, struct wlr_buffer *buffer, const struct vela_region *damage)
+{
+    struct vela_wlr_damage tmp;
+    assert(vela_wlr_damage_init(&tmp, damage, buffer->width, buffer->height));
+    bool ok = wlr_texture_update_from_buffer(texture, buffer, &tmp.region);
+    vela_wlr_damage_finish(&tmp);
+    return ok;
+}
+
 // The same surface commits another buffer, with this damage (NULL: whole).
-static void commit(struct surface *s, struct shm_buffer *shm, const pixman_box32_t *damage)
+static void commit(struct surface *s, struct shm_buffer *shm, const struct vela_rect *damage)
 {
     remember(s, shm);
-    pixman_region32_t region;
+    struct vela_region region;
     if (damage) {
-        pixman_region32_init_rect(&region, damage->x1, damage->y1, (unsigned)(damage->x2 - damage->x1),
-            (unsigned)(damage->y2 - damage->y1));
+        vela_region_init_rect(
+            &region, damage->x1, damage->y1, (unsigned)(damage->x2 - damage->x1), (unsigned)(damage->y2 - damage->y1));
     } else {
-        pixman_region32_init_rect(&region, 0, 0, (unsigned)s->width, (unsigned)s->height);
+        vela_region_init_rect(&region, 0, 0, (unsigned)s->width, (unsigned)s->height);
     }
-    assert(wlr_texture_update_from_buffer(s->texture, &shm->base, &region));
-    pixman_region32_fini(&region);
+    assert(update_texture(s->texture, &shm->base, &region));
+    vela_region_fini(&region);
 }
 
 // One output frame: the uploads continue, then every surface is drawn.
@@ -1628,6 +1637,40 @@ static void small_upload_is_in_place(void)
     fixture_finish(&f);
 }
 
+// Two disjoint changes stay separate. More pieces than the upload holds
+// become one copy of their bounds, with the same final pixels.
+static void fragmented_damage_preserves_pixels(void)
+{
+    for (int collapse = 0; collapse < 2; ++collapse) {
+        struct fixture f;
+        fixture_init(&f);
+        const int count = collapse ? VELA_UPLOAD_MAX_RECTS + 1 : 2;
+        const int width = 3 * count;
+        struct shm_buffer *first = new_shm(width, 32, 1);
+        struct surface *s = attach(&f, first);
+        frame(&f);
+        struct shm_buffer *next = new_shm(width, 32, 1);
+        struct vela_region damage;
+        vela_region_init(&damage);
+        for (int x = 0; x < width; x += 3) {
+            assert(vela_region_union_rect(&damage, &damage, x, 2, 1, 16));
+            for (int y = 2; y < 18; ++y) {
+                next->pixels[y * width + x] = pixel(2, x, y);
+            }
+        }
+        remember(s, next);
+        int copies = piece_copies;
+        assert(update_texture(s->texture, &next->base, &damage));
+        vela_region_fini(&damage);
+        frame(&f);
+        assert(s->shown[1] == 1);
+        assert(piece_copies - copies == (collapse ? 1 : count));
+        drop_shm(first);
+        drop_shm(next);
+        fixture_finish(&f);
+    }
+}
+
 // One buffer of three budgets: copied over several frames, never more upload
 // staging than the budget, no piece above one, the client's buffer locked
 // until the last piece, nothing drawn before it (a first buffer has nothing
@@ -1714,7 +1757,7 @@ static void deferred_update_switches_atomically(void)
         assert(own(s)->uploaded && released(old));
         uint64_t content = own(s)->content;
         struct shm_buffer *next = new_shm(256, height, 2);
-        pixman_box32_t damage = { 0, 3, 256, height - 3 };
+        struct vela_rect damage = { 0, 3, 256, height - 3 };
         if (partial) {
             // The undamaged rows are the old buffer's, as a client's would be.
             memcpy(next->pixels, old->pixels, (size_t)3 * 256 * BPP);
@@ -1768,7 +1811,7 @@ static void new_commit_replaces_pending_upload(void)
     assert(!released(v2));
     // v3 damages only a few rows, but v2's rows aren't on screen either:
     // everything v2 brought is copied from v3.
-    pixman_box32_t small = { 0, 0, 256, 2 };
+    struct vela_rect small = { 0, 0, 256, 2 };
     commit(s, v3, &small);
     assert(released(v2) && !released(v3) && f.renderer->upload_stats.replaced == 1);
     while (frame(&f).pending) {
@@ -1808,8 +1851,7 @@ static void competing_uploads_do_not_starve(void)
             ++greedy_count;
         } else {
             // The versions are all used: keep committing the last one.
-            assert(wlr_texture_update_from_buffer(a->texture, &greedy[greedy_count - 1]->base,
-                &(pixman_region32_t) { .extents = { 0, 0, 256, big_height } }));
+            assert(update_texture(a->texture, &greedy[greedy_count - 1]->base, NULL));
         }
     }
     printf("upload: the other surface completed in %d frames under a competing client\n", frames);
@@ -1961,10 +2003,10 @@ static void device_loss_releases_pending_uploads(void)
     struct vela_upload_progress progress = vela_renderer_continue_uploads(f.renderer);
     assert(progress.pending == 2 && piece_copies == pieces);
     assert(!texture_from_buffer(&f.renderer->base, &v1->base));
-    pixman_region32_t one;
-    pixman_region32_init_rect(&one, 0, 0, 1, 1);
-    assert(!wlr_texture_update_from_buffer(s->texture, &v1->base, &one));
-    pixman_region32_fini(&one);
+    struct vela_region one;
+    vela_region_init_rect(&one, 0, 0, 1, 1);
+    assert(!update_texture(s->texture, &v1->base, &one));
+    vela_region_fini(&one);
     assert(!released(v2) && !released(v3));
     destroy(f.renderer);
     f.renderer = NULL;
@@ -1992,16 +2034,16 @@ static void uploads_allocate_nothing_once_warm(void)
     remember(b, big[1]);
     while (frame(&f).pending) {
     }
-    pixman_region32_t whole_small, whole_big;
-    pixman_region32_init_rect(&whole_small, 0, 0, 64, 32);
-    pixman_region32_init_rect(&whole_big, 0, 0, 256, (unsigned)big_height);
+    struct vela_region whole_small, whole_big;
+    vela_region_init_rect(&whole_small, 0, 0, 64, 32);
+    vela_region_init_rect(&whole_big, 0, 0, 256, (unsigned)big_height);
     for (int phase = 0; phase < 2; ++phase) {
         struct vela_alloc_count before = { 0 };
         uint64_t in_place = f.renderer->upload_stats.in_place;
         for (int i = 0; i < 40; ++i) {
             if (i == 8) before = vela_alloc_count_get();
-            assert(wlr_texture_update_from_buffer(a->texture, &small[(i + 1) % 2]->base, &whole_small));
-            if (phase) assert(wlr_texture_update_from_buffer(b->texture, &big[(i + 1) % 2]->base, &whole_big));
+            assert(update_texture(a->texture, &small[(i + 1) % 2]->base, &whole_small));
+            if (phase) assert(update_texture(b->texture, &big[(i + 1) % 2]->base, &whole_big));
             frame(&f);
         }
         struct vela_alloc_count after = vela_alloc_count_get();
@@ -2013,8 +2055,8 @@ static void uploads_allocate_nothing_once_warm(void)
         // Phase 0 copies in place; phase 1 defers both (oldest first).
         assert((f.renderer->upload_stats.in_place - in_place == 40) == !phase);
     }
-    pixman_region32_fini(&whole_small);
-    pixman_region32_fini(&whole_big);
+    vela_region_fini(&whole_small);
+    vela_region_fini(&whole_big);
     for (int i = 0; i < 2; ++i) {
         drop_shm(small[i]);
         drop_shm(big[i]);
@@ -2097,6 +2139,7 @@ int main(void)
     dmabuf_release_with_pending_upload(false);
     dmabuf_failed_view_drops_import();
     small_upload_is_in_place();
+    fragmented_damage_preserves_pixels();
     oversized_buffer_stays_within_budget();
     several_surfaces_share_the_budget();
     deferred_update_switches_atomically();

@@ -325,26 +325,25 @@ class Lock(unittest.TestCase):
 
 
 class DamageFailure(unittest.TestCase):
-    """A pixman region operation that runs out of memory must never leave
-    stale pixels: the frame redraws whole buffers instead of trusting broken
-    damage. The failures are real (an LD_PRELOAD shim makes malloc fail
-    inside the chosen operation), not simulated in Vela's code."""
+    """A region operation that runs out of memory must never leave stale
+    pixels. The test binary makes the first growth request in the chosen
+    call fail. The compositor must recover by redrawing whole buffers."""
 
-    SHIM = os.path.join(BUILD, "compositor", "libvela-pixman-fail-preload.so")
-    # copy also reaches wlroots' own region code (wlr_region_transform).
-    OPERATIONS = ("union", "union_rect", "intersect", "subtract", "copy")
+    BINARY = "vela-compositor-region-fail"
+    # from_wlr copies the damage accumulated by the wlroots ring.
+    OPERATIONS = ("union", "union_rect", "intersect", "subtract", "from_wlr")
 
     def start(self, **options):
-        self.assertTrue(os.path.exists(self.SHIM), "build the vela-pixman-fail-preload target")
-        directory = tempfile.mkdtemp(prefix="vela-pixman-fail-")
-        self.addCleanup(lambda: subprocess.run(["rm", "-rf", directory], check=False))
-        # The shim gets the directory as an inherited descriptor and opens a
+        self.assertTrue(os.path.exists(os.path.join(BUILD, "compositor", self.BINARY)),
+                        f"build the {self.BINARY} target")
+        directory = tempfile.TemporaryDirectory(prefix="vela-region-fail-")
+        self.addCleanup(directory.cleanup)
+        # The binary gets the directory as an inherited descriptor and opens a
         # fixed name in it: no path travels through the environment.
-        fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+        fd = os.open(directory.name, os.O_RDONLY | os.O_DIRECTORY)
         self.addCleanup(os.close, fd)
-        self.trigger = os.path.join(directory, "pixman-fail")
-        self.injections = 0
-        return Session(env={"LD_PRELOAD": self.SHIM, "VELA_TEST_PIXMAN_FAIL_DIR": str(fd)}, pass_fds=(fd,),
+        self.trigger = os.path.join(directory.name, "region-fail")
+        return Session(binary=self.BINARY, env={"VELA_TEST_REGION_FAIL_DIR": str(fd)}, pass_fds=(fd,),
                        **options)
 
     def arm(self, vela, operation, skip, case):
@@ -352,12 +351,14 @@ class DamageFailure(unittest.TestCase):
             trigger.write(f"{vela.process.pid} {operation} {skip} {case}")
         os.replace(self.trigger + ".tmp", self.trigger)
 
-    def disarm(self, vela):
+    def disarm(self, vela, operation, case):
         """True when the armed failure really happened."""
-        injected = not os.path.exists(self.trigger)
-        if not injected:
+        try:
             os.unlink(self.trigger)  # this change needed fewer allocations
-        return injected
+        except FileNotFoundError:
+            vela.wait_for_log(f"region-fail: injected {operation} failure (case {case})")
+            return True
+        return False
 
     def assert_matches_full_redraw(self, vela, what):
         # One capture after each of a few small frames (the pointer moving in
@@ -392,7 +393,15 @@ class DamageFailure(unittest.TestCase):
 
     def check_failed_region_operations(self, decorated):
         with self.start() as vela:
-            window = vela.open_window(400, 300, decorated=decorated)
+            # A horizontal move of one window can leave a single rectangle.
+            # The protruding popup makes the damage span several bands. Its
+            # intersection with the stationary window's shadow also needs
+            # storage, so this reaches both the ring import and drawing.
+            vela.open_window(1100, 800)
+            command = [tool("vela-pattern"), "--popup", "350,80"]
+            if decorated:
+                command.append("--decorated")
+            window = vela.open_window(command=command + ["400", "300"])
             vela.wait_for(lambda s: s["focused"] == window)
             injected = {operation: 0 for operation in self.OPERATIONS}
             case = 0
@@ -411,7 +420,7 @@ class DamageFailure(unittest.TestCase):
                         vela.input("key", "Right" if case % 2 else "Left")
                         vela.wait_for(lambda s: s.window(window)["x"] != before, what="the window moved")
                         time.sleep(0.2 * TIME_SCALE)
-                        if self.disarm(vela):
+                        if self.disarm(vela, operation, case):
                             injected[operation] += 1
                             # Recovered on its own, before a screen capture
                             # could force a frame of its own.
@@ -426,21 +435,33 @@ class DamageFailure(unittest.TestCase):
             self.assertIn("drawing hit a failed region operation", log)
 
     def test_failed_region_operation_while_locking_shows_only_the_lock(self):
-        for operation in self.OPERATIONS:
+        # Full-screen black needs no heap storage. Exercise recovery both
+        # before drawing and after a successful submission of an unsafe frame.
+        for operation, message in (("rotate", "damage lost (out of memory)"),
+                                   ("draw", "drawing hit a failed region operation")):
             with self.subTest(operation=operation):
-                with self.start(lock_hold_ms=10000) as vela:
-                    vela.open_window(800, 600)
-                    self.arm(vela, operation, 0, 1)
-                    vela.command("lock")
-                    vela.wait_for_log("vela-testlock: locked")
-                    time.sleep(0.2 * TIME_SCALE)
-                    self.disarm(vela)
-                    image = vela.pixels()
-                    lock_color = (16, 32, 64)  # what vela-testlock paints
-                    for y in range(0, image.height, 16):
-                        for x in range(0, image.width, 16):
-                            self.assertEqual(image.at(x, y), lock_color, (x, y))
-                    self.assert_matches_full_redraw(vela, f"lock after {operation}")
+                self.check_lock_recovery(operation, message)
+
+    def check_lock_recovery(self, operation, message):
+        with self.start(lock_hold_ms=10000) as vela:
+            vela.open_window(800, 600)
+            time.sleep(0.5 * TIME_SCALE)
+            self.arm(vela, operation, 0, 1)
+            vela.command("lock")
+            vela.wait_for_log("vela-testlock: locked")
+            self.assertTrue(self.disarm(vela, operation, 1))
+            log = vela.log_text()
+            injected = log.index(f"region-fail: injected {operation} failure")
+            self.assertLess(log.index("Screen locked"), injected)
+            self.assertLess(log.index(message, injected), log.index("vela-testlock: locked"))
+            self.assertNotIn("unsafe frame reported to the lock", log)
+            time.sleep(0.2 * TIME_SCALE)
+            image = vela.pixels()
+            lock_color = (16, 32, 64)  # what vela-testlock paints
+            for y in range(0, image.height, 16):
+                for x in range(0, image.width, 16):
+                    self.assertEqual(image.at(x, y), lock_color, (x, y))
+            self.assert_matches_full_redraw(vela, f"lock after {operation}")
 
 
 class ConfigurationRead(unittest.TestCase):

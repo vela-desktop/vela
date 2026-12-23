@@ -150,6 +150,7 @@ add_library(vela-pure STATIC
     src/output_config.c
     src/output_key.c
     src/path_security.c
+    src/region.c
     src/security_policy.c
     src/sun.c
     src/supervisor_child.c
@@ -166,6 +167,13 @@ find_library(MATH_LIBRARY m)
 if(MATH_LIBRARY)
     target_link_libraries(vela-pure PUBLIC ${MATH_LIBRARY})
 endif()
+
+# Only the adapter exchanges region storage with wlroots.
+add_library(vela-wlr-region STATIC src/region_wlr.c)
+target_compile_definitions(vela-wlr-region PRIVATE WLR_USE_UNSTABLE)
+target_compile_options(vela-wlr-region PRIVATE -Wall -Wextra)
+target_link_libraries(vela-wlr-region PUBLIC vela-pure PkgConfig::WLROOTS PRIVATE PkgConfig::PIXMAN)
+set_target_properties(vela-wlr-region PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
 
 # The compositor's objects, compiled once: the installed executable links
 # them, and so does the test build that counts allocations (below).
@@ -257,7 +265,7 @@ target_link_libraries(vela-compositor-objects PUBLIC
     PkgConfig::WAYLAND_SERVER
     PkgConfig::WAYLAND_CLIENT
     PkgConfig::XKBCOMMON
-    PkgConfig::PIXMAN
+    vela-wlr-region
     PkgConfig::LIBINPUT
     PkgConfig::VULKAN
     PkgConfig::GBM
@@ -303,7 +311,7 @@ if(VELA_BUILD_TOOLS)
 
     # The helpers' entry points, wrapped by tests/alloc_count.c to count the
     # calls of Vela's own code (docs/memory-allocation-policy.md, "Frame path").
-    set(VELA_ALLOC_COUNT_WRAP -Wl,--wrap=vela_alloc_at -Wl,--wrap=vela_grow_size_at
+    set(VELA_ALLOC_COUNT_WRAP -Wl,--wrap=vela_try_realloc -Wl,--wrap=vela_alloc_at -Wl,--wrap=vela_grow_size_at
         -Wl,--wrap=vela_grow_int_at -Wl,--wrap=vela_strdup_at -Wl,--wrap=vela_strndup_at
         -Wl,--wrap=vela_asprintf_at)
     # The same compositor, objects and all, with the counter: the functional
@@ -315,12 +323,27 @@ if(VELA_BUILD_TOOLS)
     target_compile_options(vela-compositor-alloc-count PRIVATE -Wall -Wextra -Werror)
     set_target_properties(vela-compositor-alloc-count PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON)
 
-    # LD_PRELOAD shim that makes one pixman region operation really fail
-    # (tests/functional/test_session.py, damage fallback).
-    add_library(vela-pixman-fail-preload MODULE tests/pixman_fail_preload.c)
-    target_link_libraries(vela-pixman-fail-preload PRIVATE PkgConfig::PIXMAN ${CMAKE_DL_LIBS})
-    target_compile_options(vela-pixman-fail-preload PRIVATE -Wall -Wextra -Werror -fno-sanitize=all)
-    set_target_properties(vela-pixman-fail-preload PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON)
+    add_executable(vela-region-test tests/region_test.c)
+    target_link_libraries(vela-region-test PRIVATE vela-pure)
+    target_compile_options(vela-region-test PRIVATE -Wall -Wextra -Werror)
+    set_target_properties(vela-region-test PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+    add_test(NAME compositor.region COMMAND vela-region-test)
+
+    # Exercise the fallible growth path even on small test scenes. Only
+    # region.c changes its inline threshold. The layout stays identical.
+    add_library(vela-small-region OBJECT src/region.c)
+    target_link_libraries(vela-small-region PRIVATE vela-pure)
+    target_compile_definitions(vela-small-region PRIVATE VELA_REGION_INLINE=1)
+    set_target_properties(vela-small-region PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+    add_executable(vela-compositor-region-fail tests/region_fail.c)
+    target_link_libraries(vela-compositor-region-fail PRIVATE vela-compositor-objects vela-small-region)
+    target_compile_definitions(vela-compositor-region-fail PRIVATE WLR_USE_UNSTABLE)
+    target_link_options(vela-compositor-region-fail PRIVATE -Wl,--wrap=vela_try_realloc
+        -Wl,--wrap=vela_pass_submit -Wl,--wrap=vela_server_output_rendered
+        -Wl,--wrap=vela_region_union -Wl,--wrap=vela_region_union_rect -Wl,--wrap=vela_region_intersect
+        -Wl,--wrap=vela_region_subtract -Wl,--wrap=vela_region_from_wlr -Wl,--wrap=vela_region_rotate_buffer)
+    target_compile_options(vela-compositor-region-fail PRIVATE -Wall -Wextra -Werror)
+    set_target_properties(vela-compositor-region-fail PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON)
 
     # LD_PRELOAD shim that makes getline fail partway through a chosen file,
     # and the configuration-read test that runs under it.
@@ -435,7 +458,7 @@ if(VELA_BUILD_TOOLS)
     target_compile_definitions(vela-gbm-allocator-test PRIVATE WLR_USE_UNSTABLE)
     target_compile_options(vela-gbm-allocator-test PRIVATE -Wall -Wextra -Wno-unused-parameter -Werror)
     target_link_libraries(vela-gbm-allocator-test PRIVATE vela-pure PkgConfig::GBM PkgConfig::LIBDRM
-        PkgConfig::WLROOTS PkgConfig::WAYLAND_SERVER PkgConfig::PIXMAN PkgConfig::VULKAN)
+        PkgConfig::WLROOTS PkgConfig::WAYLAND_SERVER PkgConfig::VULKAN)
     set_target_properties(vela-gbm-allocator-test PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON)
     add_test(NAME compositor.gbm-allocator COMMAND vela-gbm-allocator-test)
 
@@ -447,7 +470,7 @@ if(VELA_BUILD_TOOLS)
     target_compile_definitions(vela-cursor-plane-test PRIVATE WLR_USE_UNSTABLE)
     target_compile_options(vela-cursor-plane-test PRIVATE -Wall -Wextra -Wno-unused-parameter -Werror)
     target_link_libraries(vela-cursor-plane-test PRIVATE vela-pure PkgConfig::GBM PkgConfig::LIBDRM
-        PkgConfig::WLROOTS PkgConfig::WAYLAND_SERVER PkgConfig::PIXMAN)
+        PkgConfig::WLROOTS PkgConfig::WAYLAND_SERVER)
     set_target_properties(vela-cursor-plane-test PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON)
     add_test(NAME compositor.cursor-plane COMMAND vela-cursor-plane-test)
 
@@ -460,7 +483,7 @@ if(VELA_BUILD_TOOLS)
         -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers)
     target_link_options(vela-shell-ipc-test PRIVATE -Wl,--gc-sections)
     target_link_libraries(vela-shell-ipc-test PRIVATE vela-pure PkgConfig::WLROOTS
-        PkgConfig::WAYLAND_SERVER PkgConfig::VULKAN PkgConfig::LIBDRM PkgConfig::PIXMAN)
+        PkgConfig::WAYLAND_SERVER PkgConfig::VULKAN PkgConfig::LIBDRM)
     set_target_properties(vela-shell-ipc-test PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON)
     add_test(NAME compositor.shell-ipc COMMAND vela-shell-ipc-test)
     set_tests_properties(compositor.shell-ipc PROPERTIES TIMEOUT 10)
@@ -494,7 +517,7 @@ if(VELA_BUILD_TOOLS)
         target_compile_options(${driver} PRIVATE -ffunction-sections -fdata-sections
             -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers)
         target_link_libraries(${driver} PRIVATE vela-pure PkgConfig::WLROOTS
-            PkgConfig::WAYLAND_SERVER PkgConfig::PIXMAN)
+            PkgConfig::WAYLAND_SERVER)
         set_target_properties(${driver} PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
     endforeach()
     if(VELA_SCENE_DIFF_REFERENCE)
@@ -511,13 +534,13 @@ if(VELA_BUILD_TOOLS)
         target_compile_definitions(${target} PRIVATE WLR_USE_UNSTABLE)
         target_compile_options(${target} PRIVATE -Wall -Wextra)
         target_link_options(${target} PRIVATE -Wl,--gc-sections)
-        target_link_libraries(${target} PRIVATE vela-pure PkgConfig::WLROOTS
-            PkgConfig::WAYLAND_SERVER PkgConfig::PIXMAN)
+        target_link_libraries(${target} PRIVATE vela-wlr-region
+            PkgConfig::WAYLAND_SERVER)
         set_target_properties(${target} PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
     endforeach()
     target_compile_definitions(vela-scene-diff-test PRIVATE VELA_DIFF_ALLOCATION_TEST)
 
-    # The frame path's damage fallback on the CPU, with real pixman failures
+    # The frame path's damage fallback on the CPU, with region allocation failures
     # (the test's own malloc). Not with ASan, whose allocator it would replace.
     if(NOT VELA_TEST_ASAN)
         add_executable(vela-damage-fallback-test tests/damage_fallback_test.c ${VELA_PROTOCOL_HEADERS})
@@ -527,8 +550,8 @@ if(VELA_BUILD_TOOLS)
         target_compile_options(vela-damage-fallback-test PRIVATE -ffunction-sections -fdata-sections
             -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers -Wno-unused-function)
         target_link_options(vela-damage-fallback-test PRIVATE -Wl,--gc-sections)
-        target_link_libraries(vela-damage-fallback-test PRIVATE vela-pure PkgConfig::WLROOTS
-            PkgConfig::WAYLAND_SERVER PkgConfig::PIXMAN)
+        target_link_libraries(vela-damage-fallback-test PRIVATE vela-wlr-region vela-small-region
+            PkgConfig::WAYLAND_SERVER)
         set_target_properties(vela-damage-fallback-test PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON
             C_EXTENSIONS OFF)
         add_test(NAME compositor.damage-fallback COMMAND vela-damage-fallback-test)
@@ -564,8 +587,8 @@ if(VELA_BUILD_TOOLS)
     target_compile_options(vela-readback-test PRIVATE -ffunction-sections -fdata-sections
         -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers)
     target_link_options(vela-readback-test PRIVATE -Wl,--gc-sections)
-    target_link_libraries(vela-readback-test PRIVATE vela-pure PkgConfig::WLROOTS
-        PkgConfig::VULKAN PkgConfig::WAYLAND_SERVER PkgConfig::LIBDRM PkgConfig::PIXMAN)
+    target_link_libraries(vela-readback-test PRIVATE vela-wlr-region
+        PkgConfig::VULKAN PkgConfig::WAYLAND_SERVER PkgConfig::LIBDRM)
     set_target_properties(vela-readback-test PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
     add_test(NAME compositor.readback COMMAND vela-readback-test)
 
@@ -582,8 +605,8 @@ if(VELA_BUILD_TOOLS)
     target_compile_options(vela-frame-path-test PRIVATE -ffunction-sections -fdata-sections
         -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers)
     target_link_options(vela-frame-path-test PRIVATE -Wl,--gc-sections ${VELA_ALLOC_COUNT_WRAP})
-    target_link_libraries(vela-frame-path-test PRIVATE vela-pure PkgConfig::WLROOTS
-        PkgConfig::WAYLAND_SERVER PkgConfig::LIBDRM PkgConfig::PIXMAN)
+    target_link_libraries(vela-frame-path-test PRIVATE vela-wlr-region
+        PkgConfig::WAYLAND_SERVER PkgConfig::LIBDRM)
     set_target_properties(vela-frame-path-test PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
     add_test(NAME compositor.frame-path COMMAND vela-frame-path-test)
 
@@ -599,8 +622,8 @@ if(VELA_BUILD_TOOLS)
     target_compile_options(vela-upload-test PRIVATE -ffunction-sections -fdata-sections
         -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers)
     target_link_options(vela-upload-test PRIVATE -Wl,--gc-sections ${VELA_ALLOC_COUNT_WRAP})
-    target_link_libraries(vela-upload-test PRIVATE vela-pure PkgConfig::WLROOTS
-        PkgConfig::WAYLAND_SERVER PkgConfig::LIBDRM PkgConfig::PIXMAN)
+    target_link_libraries(vela-upload-test PRIVATE vela-wlr-region
+        PkgConfig::WAYLAND_SERVER PkgConfig::LIBDRM)
     set_target_properties(vela-upload-test PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
     add_test(NAME compositor.upload-staging COMMAND vela-upload-test)
 
@@ -612,8 +635,8 @@ if(VELA_BUILD_TOOLS)
     target_compile_options(vela-capture-damage-test PRIVATE -ffunction-sections -fdata-sections
         -Wall -Wextra -Wno-unused-parameter)
     target_link_options(vela-capture-damage-test PRIVATE -Wl,--gc-sections)
-    target_link_libraries(vela-capture-damage-test PRIVATE vela-server-protocols vela-alloc PkgConfig::WLROOTS
-        PkgConfig::WAYLAND_SERVER PkgConfig::LIBDRM PkgConfig::PIXMAN PkgConfig::VULKAN m)
+    target_link_libraries(vela-capture-damage-test PRIVATE vela-server-protocols vela-wlr-region
+        PkgConfig::WAYLAND_SERVER PkgConfig::LIBDRM PkgConfig::VULKAN m)
     set_target_properties(vela-capture-damage-test PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
     add_test(NAME compositor.capture-damage COMMAND vela-capture-damage-test)
 
@@ -642,7 +665,7 @@ if(VELA_BUILD_TOOLS)
     target_compile_options(vela-x11-root-test PRIVATE -Wall -Wextra -Wno-unused-parameter
         -Wno-missing-field-initializers)
     target_link_libraries(vela-x11-root-test PRIVATE vela-server-protocols vela-pure PkgConfig::WLROOTS PkgConfig::WAYLAND_SERVER
-        PkgConfig::WAYLAND_CLIENT PkgConfig::PIXMAN)
+        PkgConfig::WAYLAND_CLIENT)
     set_target_properties(vela-x11-root-test PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
     add_test(NAME compositor.x11-root COMMAND vela-x11-root-test)
 
@@ -723,7 +746,7 @@ if(VELA_BUILD_TOOLS)
     target_compile_options(vela-capture-watch-test PRIVATE -Wall -Wextra -Wno-unused-parameter
         -Wno-missing-field-initializers)
     target_link_libraries(vela-capture-watch-test PRIVATE vela-server-protocols vela-alloc PkgConfig::WLROOTS PkgConfig::WAYLAND_SERVER
-        PkgConfig::WAYLAND_CLIENT PkgConfig::PIXMAN)
+        PkgConfig::WAYLAND_CLIENT)
     set_target_properties(vela-capture-watch-test PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON)
     add_test(NAME compositor.capture-watch COMMAND vela-capture-watch-test)
 
@@ -736,7 +759,7 @@ if(VELA_BUILD_TOOLS)
     target_compile_definitions(vela-command-socket-test PRIVATE WLR_USE_UNSTABLE)
     target_compile_options(vela-command-socket-test PRIVATE -Wall -Wextra -Werror)
     target_link_libraries(vela-command-socket-test PRIVATE vela-compositor-test-core vela-pure
-        PkgConfig::WLROOTS PkgConfig::WAYLAND_SERVER PkgConfig::PIXMAN)
+        PkgConfig::WLROOTS PkgConfig::WAYLAND_SERVER)
     target_link_options(vela-command-socket-test PRIVATE -Wl,--wrap=fopen -Wl,--wrap=accept4)
     add_test(NAME compositor.command-socket COMMAND vela-command-socket-test)
     set_tests_properties(compositor.command-socket PROPERTIES TIMEOUT 30)
@@ -749,7 +772,7 @@ if(VELA_BUILD_TOOLS)
     target_compile_definitions(vela-cursor-allocator-test PRIVATE WLR_USE_UNSTABLE)
     target_compile_options(vela-cursor-allocator-test PRIVATE -Wall -Wextra -Wno-unused-parameter -Werror)
     target_link_libraries(vela-cursor-allocator-test PRIVATE vela-compositor-test-core vela-pure
-        PkgConfig::WLROOTS PkgConfig::WAYLAND_SERVER PkgConfig::PIXMAN)
+        PkgConfig::WLROOTS PkgConfig::WAYLAND_SERVER)
     add_test(NAME compositor.cursor-allocator COMMAND vela-cursor-allocator-test)
     set_tests_properties(compositor.cursor-allocator PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 77 LABELS gpu)
 
@@ -757,7 +780,7 @@ if(VELA_BUILD_TOOLS)
     target_include_directories(vela-lock-launcher-test PRIVATE src ${VELA_GENERATED_DIR})
     target_compile_definitions(vela-lock-launcher-test PRIVATE WLR_USE_UNSTABLE)
     target_link_libraries(vela-lock-launcher-test PRIVATE vela-compositor-test-core vela-pure
-        PkgConfig::WLROOTS PkgConfig::WAYLAND_SERVER PkgConfig::PIXMAN)
+        PkgConfig::WLROOTS PkgConfig::WAYLAND_SERVER)
     add_test(NAME compositor.lock-launcher COMMAND vela-lock-launcher-test)
     set_tests_properties(compositor.lock-launcher PROPERTIES TIMEOUT 15)
 
@@ -777,7 +800,7 @@ if(VELA_BUILD_TOOLS)
         target_include_directories(vela-bluetooth-hint-test PRIVATE src ${VELA_GENERATED_DIR})
         target_compile_definitions(vela-bluetooth-hint-test PRIVATE WLR_USE_UNSTABLE VELA_HAVE_LOGIND=1)
         target_link_libraries(vela-bluetooth-hint-test PRIVATE vela-pure PkgConfig::WLROOTS
-            PkgConfig::WAYLAND_SERVER PkgConfig::PIXMAN PkgConfig::VELA_COMPOSITOR_SYSTEMD)
+            PkgConfig::WAYLAND_SERVER PkgConfig::VELA_COMPOSITOR_SYSTEMD)
         target_link_options(vela-bluetooth-hint-test PRIVATE -Wl,--wrap=sd_bus_process)
         add_test(NAME compositor.bluetooth-hint
             COMMAND ${Python3_EXECUTABLE} -c
@@ -794,8 +817,7 @@ with PrivateBus() as bus: subprocess.run([sys.argv[1], bus.address], check=True,
     target_include_directories(vela-updates-start-test PRIVATE src ${VELA_GENERATED_DIR})
     target_compile_definitions(vela-updates-start-test PRIVATE WLR_USE_UNSTABLE _POSIX_C_SOURCE=200809L)
     target_compile_options(vela-updates-start-test PRIVATE -Wall -Wextra -Wno-unused-parameter)
-    target_link_libraries(vela-updates-start-test PRIVATE PkgConfig::WLROOTS PkgConfig::WAYLAND_SERVER
-        PkgConfig::PIXMAN)
+    target_link_libraries(vela-updates-start-test PRIVATE PkgConfig::WLROOTS PkgConfig::WAYLAND_SERVER)
     set_target_properties(vela-updates-start-test PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
     add_test(NAME compositor.updates-start COMMAND vela-updates-start-test)
 

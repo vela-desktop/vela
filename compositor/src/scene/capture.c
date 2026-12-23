@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "scene/capture.h"
+#include "region_wlr.h"
 
 #include "alloc/alloc.h"
 #include "render/renderer.h"
@@ -215,12 +216,14 @@ static void request_frame(struct wlr_ext_image_capture_source_v1 *source, bool s
         }
     }
     if (ok) {
-        pixman_region32_t damage;
-        pixman_region32_init_rect(&damage, 0, 0, (unsigned)buffer->width, (unsigned)buffer->height);
-        struct frame_event event = { .base = { .damage = &damage }, .buffer = buffer, .renderer = capture->renderer };
+        struct vela_wlr_damage damage;
+        vela_wlr_damage_init(&damage, NULL, buffer->width, buffer->height);
+        struct frame_event event = {
+            .base = { .damage = &damage.region }, .buffer = buffer, .renderer = capture->renderer
+        };
         clock_gettime(CLOCK_MONOTONIC, &event.when);
         wl_signal_emit_mutable(&capture->base.events.frame, &event.base);
-        pixman_region32_fini(&damage);
+        vela_wlr_damage_finish(&damage);
     }
     wlr_buffer_unlock(buffer);
 }

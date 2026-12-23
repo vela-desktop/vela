@@ -298,7 +298,7 @@ struct fixture {
     struct wlr_buffer *output, *capture; // render targets
     struct vela_texture *shm, *imported;
     struct fake_timeline acquire, done;
-    pixman_region32_t damage;
+    struct vela_region damage;
 };
 
 static void fixture_init(struct fixture *f)
@@ -335,9 +335,9 @@ static void fixture_init(struct fixture *f)
     f->acquire.refs = 1;
     f->done.refs = 1;
     // Damage in three pieces: every quad is drawn in several clip pieces.
-    pixman_region32_init_rect(&f->damage, 0, 0, 600, 400);
-    pixman_region32_union_rect(&f->damage, &f->damage, 800, 100, 300, 300);
-    pixman_region32_union_rect(&f->damage, &f->damage, 100, 700, 900, 200);
+    vela_region_init_rect(&f->damage, 0, 0, 600, 400);
+    assert(vela_region_union_rect(&f->damage, &f->damage, 800, 100, 300, 300));
+    assert(vela_region_union_rect(&f->damage, &f->damage, 100, 700, 900, 200));
 }
 
 static void fixture_finish(struct fixture *f)
@@ -353,7 +353,7 @@ static void fixture_finish(struct fixture *f)
     wlr_buffer_unlock(f->capture);
     wlr_buffer_drop(f->output);
     wlr_buffer_drop(f->capture);
-    pixman_region32_fini(&f->damage);
+    vela_region_fini(&f->damage);
     wlr_drm_format_set_finish(&f->vk.render_formats);
     assert(f->acquire.refs == 1 && f->done.refs == 1);
     assert(open_handles == 0); // every image, view and memory destroyed
@@ -393,10 +393,10 @@ static void draw_scene(struct fixture *f, struct vela_pass *pass, int width, int
         .alpha = 0.9f,
         .blend = true,
     };
-    pixman_region32_t behind;
-    pixman_region32_init_rect(&behind, 0, height - 48, (unsigned)width, 48);
+    struct vela_region behind;
+    vela_region_init_rect(&behind, 0, height - 48, (unsigned)width, 48);
     vela_pass_add_blur(pass, &panel, &behind, 2.0f, &tint, 1.25f, false);
-    pixman_region32_fini(&behind);
+    vela_region_fini(&behind);
     vela_pass_add_texture(pass, &panel);
 }
 
@@ -452,6 +452,92 @@ static void steady_frames_allocate_nothing(void)
     fixture_finish(&f);
 }
 
+static void check_scissor(const struct draw *piece, int x, int y, uint32_t width, uint32_t height)
+{
+    assert(piece->scissor.offset.x == x && piece->scissor.offset.y == y);
+    assert(piece->scissor.extent.width == width && piece->scissor.extent.height == height);
+}
+
+static void clips_respect_target_and_quad(void)
+{
+    struct fixture f;
+    fixture_init(&f);
+    struct vela_pass *pass = vela_renderer_begin_pass(f.renderer, f.capture); // 640 x 480
+    const struct wlr_render_color gray = { 0.5f, 0.5f, 0.5f, 1.0f };
+    const struct wlr_box over = { 620, -10, INT32_MAX, 500 };
+    vela_pass_add_rect(pass, &over, &gray, NULL, false, NULL, 0.0f);
+    assert(pass->draw_count == 1);
+    check_scissor(&pass->draws[0], 620, 0, 20, 480);
+
+    // An empty clip skips all pieces but keeps the texture's acquire wait.
+    struct vela_region clip;
+    vela_region_init(&clip);
+    struct vela_wlr_damage tmp;
+    assert(vela_wlr_damage_init(&tmp, &clip, 640, 480));
+    struct wlr_render_texture_options texture = {
+        .texture = &f.imported->base,
+        .dst_box = { -5, 4, 635, 500 },
+        .clip = &tmp.region,
+        .wait_timeline = &f.acquire.base,
+        .wait_point = 7,
+    };
+    wlr_pass_add_texture(vela_pass_wlr(pass), &texture);
+    assert(pass->draw_count == 1 && pass->wait_count == 1 && f.acquire.refs == 2);
+    vela_wlr_damage_finish(&tmp);
+
+    assert(vela_region_union_rect(&clip, &clip, -20, -20, 50, 40));
+    assert(vela_region_union_rect(&clip, &clip, 615, -20, 100, 40));
+    assert(vela_region_union_rect(&clip, &clip, 10, 500, 300, 10));
+    assert(vela_wlr_damage_init(&tmp, &clip, 640, 480));
+    wlr_pass_add_texture(vela_pass_wlr(pass), &texture);
+    assert(pass->draw_count == 3 && pass->wait_count == 1);
+    check_scissor(&pass->draws[1], 0, 4, 30, 16);
+    check_scissor(&pass->draws[2], 615, 4, 15, 16);
+    const struct wlr_render_rect_options rect = { .color = gray, .clip = &tmp.region };
+    wlr_pass_add_rect(vela_pass_wlr(pass), &rect);
+    assert(pass->draw_count == 5);
+    check_scissor(&pass->draws[3], 0, 0, 30, 20);
+    check_scissor(&pass->draws[4], 615, 0, 25, 20);
+    vela_wlr_damage_finish(&tmp);
+    vela_region_fini(&clip);
+
+    // The extra piece at x=800 splits the damage into bands. It falls
+    // outside this target, so the two matching spans need one draw each.
+    vela_region_init_rect(&clip, 5, 0, 20, 40);
+    assert(vela_region_union_rect(&clip, &clip, 30, 0, 20, 40));
+    assert(vela_region_union_rect(&clip, &clip, 800, 10, 10, 20));
+    const struct wlr_box quad = { 10, 4, 850, 32 };
+    vela_pass_add_rect(pass, &quad, &gray, &clip, false, NULL, 0.0f);
+    assert(pass->draw_count == 7);
+    check_scissor(&pass->draws[5], 10, 4, 15, 32);
+    check_scissor(&pass->draws[6], 30, 4, 20, 32);
+    vela_region_fini(&clip);
+    assert(vela_pass_submit(pass, NULL));
+    fixture_finish(&f);
+}
+
+static void lost_clip_releases_the_pass(void)
+{
+    struct fixture f;
+    fixture_init(&f);
+    struct vela_pass *pass = vela_renderer_begin_pass(f.renderer, f.output);
+    vela_pass_signal_on_done(pass, &f.done.base, 1);
+    draw_scene(&f, pass, 1920, 1080);
+    struct vela_region broken;
+    vela_region_init(&broken);
+    assert(!vela_region_set_size(&broken, -1));
+    const struct wlr_box all = { 0, 0, 1920, 1080 };
+    const struct wlr_render_color gray = { 0.5f, 0.5f, 0.5f, 1.0f };
+    unsigned long failures = vela_region_failures;
+    vela_pass_add_rect(pass, &all, &gray, &broken, false, NULL, 0.0f);
+    vela_region_fini(&broken);
+    assert(!vela_pass_submit(pass, NULL));
+    assert(vela_region_failures == failures + 1);
+    assert(f.output->n_locks == 1 && f.acquire.refs == 1 && f.done.refs == 1);
+    frame(&f, 0); // A later frame can reuse this pass.
+    fixture_finish(&f);
+}
+
 // A pass ended by a lost device is never recorded, and still goes back to the
 // list with what it held dropped. The renderer then frees it once.
 static void lost_device_releases_the_pass(void)
@@ -499,14 +585,17 @@ static void huge_drawing_is_not_kept(void)
 {
     struct fixture f;
     fixture_init(&f);
-    pixman_region32_t pieces;
-    pixman_region32_init(&pieces);
+    struct vela_region pieces;
+    vela_region_init(&pieces);
+    struct vela_rect *rects = vela_region_set_size(&pieces, 6000);
+    assert(rects);
     for (int y = 0; y < 60; ++y) {
         for (int x = 0; x < 100; ++x) {
-            pixman_region32_union_rect(&pieces, &pieces, x * 16, y * 16, 8, 8);
+            rects[y * 100 + x] = (struct vela_rect) { x * 16, y * 16, x * 16 + 8, y * 16 + 8 };
         }
     }
-    assert(pixman_region32_n_rects(&pieces) == 6000);
+    vela_region_update_extents(&pieces);
+    assert(vela_region_n_rects(&pieces) == 6000);
     struct vela_pass *pass = vela_renderer_begin_pass(f.renderer, f.output);
     const struct wlr_box all = { 0, 0, 1920, 1080 };
     const struct wlr_render_color gray = { 0.5f, 0.5f, 0.5f, 1.0f };
@@ -518,7 +607,7 @@ static void huge_drawing_is_not_kept(void)
     assert(!pass->draws && pass->draw_capacity == 0); // the same object, kept
     frame(&f, 0);
     assert(pass->draws && (size_t)pass->draw_capacity * sizeof(*pass->draws) <= VELA_PASS_KEEP_BYTES);
-    pixman_region32_fini(&pieces);
+    vela_region_fini(&pieces);
     fixture_finish(&f);
 }
 
@@ -544,6 +633,8 @@ static void destroy_frees_every_pass_once(void)
 int main(void)
 {
     steady_frames_allocate_nothing();
+    clips_respect_target_and_quad();
+    lost_clip_releases_the_pass();
     lost_device_releases_the_pass();
     free_list_is_capped();
     huge_drawing_is_not_kept();
