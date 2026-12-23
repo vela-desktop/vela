@@ -13,6 +13,8 @@
 #   built with the PKGBUILD,
 #   downloadable from the run's page (Artifacts) and installable with
 #   sudo pacman -U.
+# - bench-package: standalone vela-bench artifact for Arch and CachyOS.
+#   Its clean install runs without a checkout or desktop session.
 
 name: Build
 
@@ -411,6 +413,102 @@ jobs:
             fi
             rm -rf -- "$work"
           fi
+
+  # Benchmarks are opt-in and distributed separately from desktop releases.
+  bench-package:
+    if: github.ref_type != 'tag'
+    runs-on: ubuntu-latest
+    container: archlinux@sha256:522dd24e4a16f41afe71c7561febe519f7575404c291565e9f0be823d1794ca4
+    outputs:
+      heavy: ${{ steps.sources.outputs.heavy }}
+    steps:
+      - *arch-git
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # pkgver counts commits
+      - *sources
+      - name: Packaging tools
+        if: steps.sources.outputs.heavy == 'true'
+        run: pacman -S --noconfirm --needed base-devel
+      - name: Build vela-bench from the checked-out revision
+        if: steps.sources.outputs.heavy == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          useradd -m builder
+          echo 'builder ALL=(root) NOPASSWD: /usr/bin/pacman' > /etc/sudoers.d/builder
+          chmod 440 /etc/sudoers.d/builder
+          git config --system --add safe.directory "$GITHUB_WORKSPACE"
+          git config --system --add safe.directory "$GITHUB_WORKSPACE/.git"
+          install -o builder -m644 packaging/arch/vela-bench/PKGBUILD /home/builder/PKGBUILD
+          cd /home/builder
+          runuser -u builder -- env \
+            VELA_GIT_URL="file://$GITHUB_WORKSPACE#commit=$GITHUB_SHA" \
+            CMAKE_BUILD_PARALLEL_LEVEL="$(nproc)" \
+            makepkg --syncdeps --noconfirm
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: steps.sources.outputs.heavy == 'true'
+        with:
+          name: vela-bench
+          path: /home/builder/vela-bench-[0-9]*.pkg.tar.zst
+          if-no-files-found: error
+          retention-days: 14
+
+  bench-package-smoke:
+    needs: bench-package
+    if: needs.bench-package.outputs.heavy == 'true'
+    runs-on: ubuntu-latest
+    container: archlinux@sha256:522dd24e4a16f41afe71c7561febe519f7575404c291565e9f0be823d1794ca4
+    steps:
+      - name: Update fresh Arch image
+        run: pacman -Syu --noconfirm
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: vela-bench
+          path: dist
+      - name: Check installed CLI and native tools without configuring the host
+        shell: bash
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          packages=(dist/vela-bench-[0-9]*.pkg.tar.zst)
+          test "${#packages[@]}" -eq 1
+          [[ "${packages[0]}" =~ \.g([0-9a-f]{7,40})- ]]
+          [[ "$GITHUB_SHA" == "${BASH_REMATCH[1]}"* ]]
+          pacman -U --noconfirm "${packages[0]}"
+          useradd -m tester
+          cd /tmp
+          runuser -u tester -- python3 -I - <<'PY'
+          import json, os, subprocess, sys
+          from pathlib import Path
+          sys.path.insert(0, "/usr/lib/vela-bench/benchmarks")
+          from vela_bench.host import INSTRUMENTS, launcher_payload
+
+          def bench(*args):
+              return json.loads(subprocess.check_output(["vela-bench", *args]))
+
+          bench("phases", "--json")
+          tools = Path(bench("setup", "--dry-run")["native_tools_source"])
+          if tools != Path("/usr/lib/vela-bench/tools"):
+              sys.exit(f"Unexpected native tools directory: {tools}")
+          launcher_payload()  # Read all setup inputs without applying changes.
+          for name in INSTRUMENTS:
+              tool = tools / name
+              if not os.access(tool, os.X_OK):
+                  sys.exit(f"Missing or non-executable tool: {tool}")
+              libraries = subprocess.check_output(["ldd", tool], text=True)
+              if "not found" in libraries:
+                  sys.exit(f"Missing shared libraries for {tool}: {libraries}")
+          PY
+          test ! -e /var/lib/vela-benchmark
+          test ! -e /usr/local/libexec/vela-benchmark
+          test ! -e /etc/pam.d/vela-benchmark
+          vela-bench setup --dry-run > /dev/null
+          test ! -e /usr/lib/vela-bench/benchmarks/vela_bench/__pycache__
+          pacman -R --noconfirm vela-bench
+          test ! -L /usr/bin/vela-bench
+          test ! -e /usr/lib/vela-bench
 
   # Fedora CTest and updater integration tests gate releases.
   fedora-tests:

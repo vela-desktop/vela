@@ -1,0 +1,80 @@
+# SPDX-FileCopyrightText: 2026 Brando Giuffrida
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+# Independent of the desktop and its release channels. Set VELA_GIT_URL to
+# file:///path/to/vela#commit=<sha> to package a particular local revision.
+pkgname=vela-bench
+pkgver=0.3.0.r0.g0000000
+pkgrel=1
+pkgdesc="Vela desktop benchmark suite and native measurement tools"
+arch=('x86_64')
+url="https://github.com/vela-desktop/vela"
+license=('GPL-3.0-or-later')
+depends=(
+    'python>=3.13' 'systemd' 'shadow' 'pambase' 'util-linux' 'kbd' 'dbus'
+    'wayland' 'wlr-randr' 'zlib' 'libevdev' 'libkscreen' 'qt6-base' 'qt6-webengine'
+    'fontconfig' 'ttf-dejavu' 'libxcb' 'gtk4' 'xorg-xwayland'
+    'mesa' 'libdrm' 'vulkan-icd-loader'
+)
+makedepends=('git' 'cmake' 'ninja' 'shaderc' 'vulkan-headers' 'wayland-protocols>=1.37' 'libxkbcommon')
+optdepends=(
+    'power-profiles-daemon: powerprofilesctl and a performance profile for controlled measurements'
+    'ddcutil: hardware brightness control for external displays'
+)
+source=("vela::git+${VELA_GIT_URL:-https://github.com/vela-desktop/vela.git}")
+sha256sums=('SKIP')
+
+pkgver() {
+    cd vela || return 1
+    local version count revision
+    version=$(sed -n 's/^VELA_VERSION=\([0-9][0-9.]*\)$/\1/p' packaging/versions.conf)
+    [[ $version =~ ^[0-9]+(\.[0-9]+)+$ ]] || return 1
+    count=$(git rev-list --count HEAD) || return 1
+    revision=$(git rev-parse --short=7 HEAD) || return 1
+    printf '%s.r%s.g%s' "$version" "$count" "$revision"
+}
+
+# Use the launcher's fixed list for both the build and the private payload.
+# A missing optional CMake dependency must fail the package build.
+_instruments() {
+    python -IB -c 'import sys
+sys.path.insert(0, "vela/benchmarks")
+from vela_bench.host import INSTRUMENTS
+print(*INSTRUMENTS, sep="\n")'
+}
+
+build() {
+    local -a instruments
+    _instruments > instruments.txt
+    mapfile -t instruments < instruments.txt
+    cmake -S vela -B build -G Ninja \
+        -DCMAKE_BUILD_TYPE=None -DCMAKE_INSTALL_PREFIX=/usr \
+        -DVELA_BUILD_COMPOSITOR=OFF -DVELA_BUILD_SHELL=OFF \
+        -DVELA_BUILD_POLKIT=OFF -DVELA_BUILD_REPORT=OFF \
+        -DVELA_BUILD_TREE_PATHS=OFF -DVELA_BUILD_TOOLS=ON -DVELA_BUILD_GPU_TEST_TOOLS=ON
+    cmake --build build --target "${instruments[@]}"
+}
+
+check() {
+    python -IB -c 'import sys
+sys.path.insert(0, "vela/benchmarks")
+from pathlib import Path
+from vela_bench.host import INSTRUMENTS, launcher_payload
+payload = launcher_payload(tools_dir=Path("build/tools"))
+assert {Path(path).name for path in payload} >= set(INSTRUMENTS)'
+    vela/scripts/vela-bench phases --json > /dev/null
+}
+
+package() {
+    local root="$pkgdir/usr/lib/vela-bench" doc="$pkgdir/usr/share/doc/vela-bench" tool
+    install -Dm755 vela/scripts/vela-bench "$root/scripts/vela-bench"
+    install -d "$pkgdir/usr/bin"
+    ln -s ../lib/vela-bench/scripts/vela-bench "$pkgdir/usr/bin/vela-bench"
+    install -Dm644 vela/benchmarks/launcher.py "$root/benchmarks/launcher.py"
+    install -Dm644 -t "$root/benchmarks/vela_bench" vela/benchmarks/vela_bench/*.py
+    while IFS= read -r tool; do
+        install -Dm755 "build/tools/$tool" "$root/tools/$tool"
+    done < instruments.txt
+    install -Dm644 -t "$doc" vela/benchmarks/*.md
+    install -Dm644 -t "$doc/campaigns" vela/benchmarks/campaigns/*.toml
+}

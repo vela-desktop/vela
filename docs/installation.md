@@ -45,6 +45,67 @@ verified the same way; otherwise it builds the native package locally.
 
 Once installed, use **`vela-update`** to install updates.
 
+### Optional benchmark suite
+
+On Arch Linux and CachyOS, `vela-bench` lets you measure an installed
+Vela or Plasma desktop without keeping a checkout. The package includes
+the runner and all 11 native tools. Install the desktop separately.
+`vela-update` manages only the desktop.
+
+To build the [package](../packaging/arch/vela-bench/PKGBUILD) at the exact
+commit of a trusted checkout, run these commands as a regular user from
+the repository root. Without `VELA_GIT_URL`, `makepkg` fetches the latest
+upstream commit.
+
+```sh
+cd packaging/arch/vela-bench
+VELA_GIT_URL="file://$(git rev-parse --show-toplevel)#commit=$(git rev-parse HEAD)" makepkg -si
+```
+
+If you already have a package, use `sudo pacman -U FILE`, replacing `FILE`
+with its `.pkg.tar.zst` path. The [Build workflow](../.github/workflows/build.yml)
+keeps an unsigned `vela-bench` test artifact for 14 days. Only install
+packages from sources you trust. Setup runs their code as root.
+
+Preview setup and plan one scaling run on Vela without changing the machine.
+
+```sh
+vela-bench setup --dry-run
+vela-bench plan --target vela --phase scaling --fast
+```
+
+Check the [benchmark requirements](../benchmarks/README.md), also in
+`/usr/share/doc/vela-bench/README.md`. Controlled runs need a supported
+Wayland greeter, a performance profile through `powerprofilesctl` and
+hardware brightness control (such as `ddcutil` for external displays).
+In the guide and any prompts, use `vela-bench` in place of
+`scripts/vela-bench`. Skip the build steps and `--tools-dir` option.
+
+Run `sudo vela-bench setup` once to create the locked `vela-benchmark`
+account, PAM configuration and systemd units. This step is separate from
+package installation and finds the packaged tools automatically.
+
+Sign out of all personal graphical sessions and log in on a local TTY.
+From a writable directory, start the run and review the prompt before
+confirming. The benchmark takes control of input and temporarily changes
+display settings, brightness and the power profile.
+
+```sh
+sudo vela-bench run --target vela --phase scaling --fast
+```
+
+If restoration fails, run `sudo vela-bench recover` from the TTY before
+continuing. Find the report in `benchmark-results/campaign-RUN_ID/report.html`.
+Keep the same suite revision for comparisons. After upgrading the package,
+run `sudo vela-bench setup --update` before starting a new campaign.
+
+If you ran setup, remove its resources before removing the package.
+Exported reports and recorded evidence are retained.
+
+```sh
+sudo vela-bench uninstall && sudo pacman -R vela-bench
+```
+
 ## Fedora 44 and 45
 
 Fedora 44 and 45 (x86_64) have distinct native Beta `vela` and Experimental
