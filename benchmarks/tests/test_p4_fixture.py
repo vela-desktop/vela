@@ -6,9 +6,10 @@ from io import StringIO
 import json
 from pathlib import Path
 import shlex
+import signal
 import tempfile
 import unittest
-from unittest.mock import Mock, patch
+from unittest.mock import Mock, call, patch
 
 import p4_fixture
 import p4_integration as vela
@@ -84,7 +85,7 @@ class Fixture(unittest.TestCase):
                 kwin.cli(['adapter'] + ([] if mode == 'pattern' else ['--' + mode]))
                 main.assert_called_once_with(Path('adapter'), mode)
         with patch.object(kwin, 'import_module'), patch.object(kwin.os, 'getuid', return_value=1001), \
-                patch.object(kwin.subprocess, 'Popen') as launch, patch.object(kwin.os, 'killpg'):
+                patch.object(kwin.subprocess, 'Popen') as launch, patch.object(kwin, 'stop_process_group') as stop:
             def started(*args, **kwargs):
                 kwargs['stdout'].write(b'PLASMA_SCALING_EVIDENCE {}\n')
                 process = Mock()
@@ -94,9 +95,26 @@ class Fixture(unittest.TestCase):
             for mode in ('full', 'pattern', 'corpus', 'interactions'):
                 with self.subTest(mode=mode), patch('builtins.print'):
                     self.assertEqual(kwin.main(self.base / 'adapter', mode), 0)
+                    self.assertTrue(launch.call_args.kwargs['start_new_session'])
+                    self.assertEqual(stop.call_count, launch.call_count)
                     command = launch.call_args.args[0]
                     self.assertEqual('--xwayland' in command, mode in ('full', 'corpus'))
                     self.assertEqual(shlex.split(command[-1])[-1], mode)
+
+    def test_kwin_group_outlives_successful_launcher(self):
+        def launch(*args, **kwargs):
+            kwargs['stdout'].write(b'PLASMA_SCALING_EVIDENCE {}\n')
+            process = Mock(pid=101)
+            process.wait.return_value = 0
+            return process
+
+        with patch.object(kwin, 'import_module'), patch.object(kwin.os, 'getuid', return_value=1001), \
+                patch.object(kwin.subprocess, 'Popen', side_effect=launch), patch.object(kwin.os, 'killpg') as send, \
+                patch('harness._group_has_live_members', side_effect=[True, False]), \
+                patch('harness.time') as clock, patch('builtins.print'):
+            clock.monotonic.side_effect = [0, 1, 4, 4, 5]
+            self.assertEqual(kwin.main(self.base / 'adapter'), 0)
+        self.assertEqual(send.call_args_list, [call(101, signal.SIGTERM), call(101, signal.SIGKILL)])
 
     def test_controller_failure_is_retained_before_portal_shutdown_noise(self):
         def failed(*args, **kwargs):
@@ -107,10 +125,11 @@ class Fixture(unittest.TestCase):
 
         log = StringIO()
         with patch.object(kwin, 'import_module'), patch.object(kwin.os, 'getuid', return_value=1001), \
-                patch.object(kwin.subprocess, 'Popen', side_effect=failed), patch.object(kwin.os, 'killpg'), \
+                patch.object(kwin.subprocess, 'Popen', side_effect=failed), patch.object(kwin, 'stop_process_group') as stop, \
                 patch('sys.stderr', log), self.assertRaisesRegex(RuntimeError, 'exited with 1'):
             kwin.main(self.base / 'adapter')
         self.assertIn('first controller traceback', log.getvalue())
+        stop.assert_called_once()
 
     def test_both_controllers_keep_and_reopen_pattern_and_corpus_evidence(self):
         for target in ('vela', 'plasma'):

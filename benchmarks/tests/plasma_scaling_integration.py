@@ -10,13 +10,14 @@ import os
 from pathlib import Path
 import select
 import shlex
-import signal
 import subprocess
 import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests/functional"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from harness import stop_process_group
 from private_runtime import private_directory
 import private_renderer
 
@@ -180,15 +181,18 @@ def main(adapter, mode='pattern'):
                         str(Path(adapter).resolve()), str(base), mode])]
         # A portal may inherit stdout, survive KWin and flood the end of the
         # log when the private bus closes. Keep the whole diagnostic, including
-        # the controller traceback, and wait on the owned session process only.
+        # the controller traceback, and stop the private group before reading it.
         log_path = base / 'kwin.log'
         with log_path.open('wb') as log:
             process = subprocess.Popen(command, env=env, start_new_session=True, stdout=log, stderr=subprocess.STDOUT)
         passed = False
         try:
-            status = process.wait(timeout={'full': 550, 'corpus': 500, 'interactions': 65}.get(mode, 160))
-            if status:
-                raise RuntimeError(f'Private KWin exited with {status} during {mode}')
+            try:
+                status = process.wait(timeout={'full': 550, 'corpus': 500, 'interactions': 65}.get(mode, 160))
+                if status:
+                    raise RuntimeError(f'Private KWin exited with {status} during {mode}')
+            finally:
+                stop_process_group(process)
             log = log_path.read_text(errors='replace')
             records=[line.removeprefix('PLASMA_SCALING_EVIDENCE ') for line in log.splitlines()
                      if line.startswith('PLASMA_SCALING_EVIDENCE ')]
@@ -197,15 +201,6 @@ def main(adapter, mode='pattern'):
             print(json.dumps(json.loads(records[0]),indent=2))
             passed = True
         finally:
-            try:
-                os.killpg(process.pid,signal.SIGTERM)
-            except ProcessLookupError:
-                pass
-            try:
-                process.wait(timeout=3)
-            except subprocess.TimeoutExpired:
-                os.killpg(process.pid,signal.SIGKILL)
-                process.wait(timeout=3)
             if not passed:
                 with log_path.open(errors='replace') as stream:
                     for line in stream:
