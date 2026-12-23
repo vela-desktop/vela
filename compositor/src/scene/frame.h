@@ -11,7 +11,7 @@
 // (direct scanout, §5.3).
 
 #include "scene/scene.h"
-#include <pixman.h>
+#include "region.h"
 #include <stdbool.h>
 #include <stdint.h>
 #include <time.h>
@@ -89,7 +89,7 @@ void vela_build_elements(struct vela_scene *scene, struct vela_node *root, const
 // Elements are in the rotated output space (width x height); the buffer can be
 // rotated relative to it.
 void vela_draw_elements(struct vela_scene *scene, struct vela_pass *pass, const struct vela_elements *elements,
-    const pixman_region32_t *clip, enum wl_output_transform output_transform, int width, int height);
+    const struct vela_region *clip, enum wl_output_transform output_transform, int width, int height);
 
 // After a drawing that read `elements`: apps with explicit sync get their
 // buffers back when the renderer timeline reaches `sync_point` (the GPU has
@@ -115,7 +115,7 @@ struct vela_output_frame {
     struct wlr_output *output;
     struct vela_output *owner;
     struct wlr_damage_ring ring; // buffer-age history in swapchain-buffer coordinates
-    pixman_region32_t scene_damage; // current scene damage in upright output coordinates
+    struct vela_region scene_damage; // current scene damage in upright output coordinates
     int width, height;
     float scale;
     enum wl_output_transform transform; // damage history is bound to this orientation

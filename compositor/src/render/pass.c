@@ -11,6 +11,7 @@
 
 #include "alloc/alloc.h"
 #include "color.h"
+#include "region_wlr.h"
 #include "util.h"
 
 #include <inttypes.h>
@@ -63,6 +64,7 @@ struct vela_pass {
 
     struct draw *draws;
     int draw_count, draw_capacity;
+    bool clip_failed;
     struct blur_op *blur_ops;
     int blur_count, blur_capacity;
     struct sync_wait *waits;
@@ -182,6 +184,7 @@ static void pass_empty(struct vela_pass *pass)
     pass->target = NULL;
     pass->buffer = NULL;
     pass->draw_count = 0;
+    pass->clip_failed = false;
     pass->blur_count = 0;
     pass->wait_count = 0;
     pass->foreign_count = 0;
@@ -281,29 +284,71 @@ void vela_pass_set_color_filter(struct vela_pass *pass, const float *matrix)
 
 // ---------------------------------------------------------------- quads --
 
-// One draw per clip rectangle, with the scissor.
-static void add_draw(struct vela_pass *pass, const struct draw *draw, const struct wlr_box *dst,
-    const pixman_region32_t *clip)
+// After clipping, adjacent bands can have identical spans. Keep a single
+// row of draws for them. Return the start of the last nonempty band.
+static int finish_band(struct vela_pass *pass, int previous, int start)
 {
-    pixman_region32_t region;
-    pixman_region32_init_rect(&region, dst->x, dst->y, (unsigned)(dst->width > 0 ? dst->width : 0),
-        (unsigned)(dst->height > 0 ? dst->height : 0));
-    vela_region_ok(pixman_region32_intersect_rect(&region, &region, 0, 0, pass->target->width, pass->target->height));
-    if (clip) {
-        vela_region_ok(pixman_region32_intersect(&region, &region, clip));
-    }
-    int count = 0;
-    const pixman_box32_t *rects = pixman_region32_rectangles(&region, &count);
-    pass->draws = vela_grow(pass->draws, &pass->draw_capacity, pass->draw_count + count, sizeof(*pass->draws));
+    int count = pass->draw_count - start;
+    if (!count) return previous;
+    if (start - previous != count) return start;
+    struct draw *above = pass->draws + previous;
+    const struct draw *here = pass->draws + start;
+    if (above->scissor.offset.y + (int)above->scissor.extent.height != here->scissor.offset.y) return start;
     for (int i = 0; i < count; ++i) {
+        if (above[i].scissor.offset.x != here[i].scissor.offset.x
+            || above[i].scissor.extent.width != here[i].scissor.extent.width) {
+            return start;
+        }
+    }
+    for (int i = 0; i < count; ++i) {
+        above[i].scissor.extent.height += here->scissor.extent.height;
+    }
+    pass->draw_count = start;
+    return previous;
+}
+
+// The clip rectangles are disjoint. Clamping each to the quad and target
+// keeps them disjoint, without building a temporary region for every quad.
+static void add_draw(
+    struct vela_pass *pass, const struct draw *draw, const struct wlr_box *dst, const struct vela_region *clip)
+{
+    if (clip && !vela_region_not_empty(clip)) {
+        pass->clip_failed |= vela_region_broken(clip);
+        return;
+    }
+    const int64_t right = (int64_t)dst->x + dst->width;
+    const int64_t bottom = (int64_t)dst->y + dst->height;
+    const struct vela_rect bounds = {
+        vela_max(0, dst->x),
+        vela_max(0, dst->y),
+        (int)(right < pass->target->width ? right : pass->target->width),
+        (int)(bottom < pass->target->height ? bottom : pass->target->height),
+    };
+    if (bounds.x1 >= bounds.x2 || bounds.y1 >= bounds.y2) {
+        return;
+    }
+    int count = 1;
+    const struct vela_rect *rects = clip ? vela_region_rectangles(clip, &count) : &bounds;
+    int previous = pass->draw_count, start = previous;
+    for (int i = 0; i < count; ++i) {
+        if (rects[i].y1 >= bounds.y2) break;
+        if (rects[i].y2 <= bounds.y1) continue;
+        if (i && rects[i].y1 != rects[i - 1].y1) {
+            previous = finish_band(pass, previous, start);
+            start = pass->draw_count;
+        }
+        int x1 = vela_max(bounds.x1, rects[i].x1), x2 = vela_min(bounds.x2, rects[i].x2);
+        if (x1 >= x2) continue;
+        int y1 = vela_max(bounds.y1, rects[i].y1), y2 = vela_min(bounds.y2, rects[i].y2);
+        if (pass->draw_count == pass->draw_capacity) {
+            pass->draws =
+                vela_grow(pass->draws, &pass->draw_capacity, (int64_t)pass->draw_count + 1, sizeof(*pass->draws));
+        }
         struct draw *piece = &pass->draws[pass->draw_count++];
         *piece = *draw;
-        piece->scissor = (VkRect2D) {
-            { rects[i].x1, rects[i].y1 },
-            { (uint32_t)(rects[i].x2 - rects[i].x1), (uint32_t)(rects[i].y2 - rects[i].y1) },
-        };
+        piece->scissor = (VkRect2D) { { x1, y1 }, { (uint32_t)(x2 - x1), (uint32_t)(y2 - y1) } };
     }
-    pixman_region32_fini(&region);
+    if (start > previous) finish_band(pass, previous, start);
 }
 
 // A texture's quad, before the clip pieces. false if there is nothing to draw.
@@ -396,7 +441,7 @@ void vela_pass_add_texture(struct vela_pass *pass, const struct vela_texture_dra
 }
 
 void vela_pass_add_rect(struct vela_pass *pass, const struct wlr_box *box, const struct wlr_render_color *color,
-    const pixman_region32_t *clip, bool blend, const struct wlr_box *shape_rect, float shape_radius)
+    const struct vela_region *clip, bool blend, const struct wlr_box *shape_rect, float shape_radius)
 {
     if (box->width <= 0 || box->height <= 0) {
         return;
@@ -420,7 +465,7 @@ void vela_pass_add_rect(struct vela_pass *pass, const struct wlr_box *box, const
 
 void vela_pass_add_shadow(struct vela_pass *pass, const struct wlr_box *box, const struct wlr_box *caster,
     const struct wlr_box *window, float radius, float sigma, const struct wlr_render_color *color,
-    const pixman_region32_t *clip)
+    const struct vela_region *clip)
 {
     if (box->width <= 0 || box->height <= 0 || color->a <= 0.0f) {
         return;
@@ -453,14 +498,17 @@ int vela_blur_reach(float strength)
     return (int)ceilf(strength * 3.0f * (float)(1 << VELA_BLUR_LEVELS)) + 2;
 }
 
-void vela_pass_add_blur(struct vela_pass *pass, const struct vela_texture_draw *panel,
-    const pixman_region32_t *region, float strength, const struct wlr_render_color *tint, float saturation,
-    bool glass)
+void vela_pass_add_blur(struct vela_pass *pass, const struct vela_texture_draw *panel, const struct vela_region *region,
+    float strength, const struct wlr_render_color *tint, float saturation, bool glass)
 {
-    if (!pass->target->sampleable || !region || !pixman_region32_not_empty(region)) {
+    if (!pass->target->sampleable || !region) {
         return;
     }
-    const pixman_box32_t *extents = pixman_region32_extents(region);
+    if (!vela_region_not_empty(region)) {
+        pass->clip_failed |= vela_region_broken(region);
+        return;
+    }
+    const struct vela_rect *extents = vela_region_extents(region);
     int reach = vela_blur_reach(strength);
     struct wlr_box source = {
         extents->x1 - reach,
@@ -862,7 +910,9 @@ bool vela_pass_submit(struct vela_pass *pass, struct vela_pass_result *result)
     struct vela_target *target = pass->target;
     vela_renderer_collect(renderer);
 
-    VkCommandBuffer cmd = vela_renderer_begin_commands(renderer);
+    // A lost clip could expose old or unintended pixels in an output or
+    // capture. Fail before recording and release the pass as on begin failure.
+    VkCommandBuffer cmd = vela_region_ok(!pass->clip_failed) ? vela_renderer_begin_commands(renderer) : VK_NULL_HANDLE;
     if (!cmd) {
         if (pass->signal_timeline && !vela_vulkan_unusable(renderer->vk)) {
             // Whoever waits for this point must not stay blocked.
@@ -987,10 +1037,18 @@ static void wlr_pass_add_texture(struct wlr_render_pass *wlr, const struct wlr_r
     draw.alpha = wlr_render_texture_options_get_alpha(options);
     draw.linear = options->filter_mode == WLR_SCALE_FILTER_BILINEAR;
     draw.blend = options->blend_mode == WLR_RENDER_BLEND_MODE_PREMULTIPLIED;
-    draw.clip = options->clip;
+    struct vela_region clip;
+    vela_region_init(&clip);
+    if (options->clip) {
+        if (!vela_region_from_wlr(&clip, options->clip)) {
+            ((struct vela_pass *)wlr)->clip_failed = true;
+        }
+        draw.clip = &clip;
+    }
     draw.wait_timeline = options->wait_timeline;
     draw.wait_point = options->wait_point;
     vela_pass_add_texture((struct vela_pass *)wlr, &draw);
+    vela_region_fini(&clip);
 }
 
 static void wlr_pass_add_rect(struct wlr_render_pass *wlr, const struct wlr_render_rect_options *options)
@@ -1000,8 +1058,14 @@ static void wlr_pass_add_rect(struct wlr_render_pass *wlr, const struct wlr_rend
     if (wlr_box_empty(&box)) {
         box = (struct wlr_box) { 0, 0, (int)pass->target->width, (int)pass->target->height };
     }
-    vela_pass_add_rect(pass, &box, &options->color, options->clip,
+    struct vela_region clip;
+    vela_region_init(&clip);
+    if (options->clip && !vela_region_from_wlr(&clip, options->clip)) {
+        pass->clip_failed = true;
+    }
+    vela_pass_add_rect(pass, &box, &options->color, options->clip ? &clip : NULL,
         options->blend_mode == WLR_RENDER_BLEND_MODE_PREMULTIPLIED, NULL, 0.0f);
+    vela_region_fini(&clip);
 }
 
 static const struct wlr_render_pass_impl pass_impl = {

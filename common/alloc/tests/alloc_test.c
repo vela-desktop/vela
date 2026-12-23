@@ -348,8 +348,30 @@ static void contract(void)
     assert(vela_size_mul(0, SIZE_MAX) == 0);
 }
 
+// Region growth can fail without losing the previous storage. Zero and
+// overflow must never reach realloc, which may free a zero-size request.
+static void recoverable_growth(void)
+{
+    reset_counts();
+    int *p = vela_try_realloc(NULL, 4, sizeof(*p));
+    assert(p);
+    p[0] = 42;
+    assert(!vela_try_realloc(p, 0, sizeof(*p)));
+    assert(!vela_try_realloc(p, 1, 0));
+    assert(!vela_try_realloc(p, SIZE_MAX / 2 + 1, 2));
+    assert(realloc_calls == 1);
+    fail_realloc = 2;
+    assert(!vela_try_realloc(p, 8, sizeof(*p)));
+    assert(p[0] == 42);
+    int *grown = vela_try_realloc(p, 8, sizeof(*p));
+    assert(grown && grown[0] == 42);
+    free(grown);
+    reset_counts();
+}
+
 int main(void)
 {
+    recoverable_growth();
     contract();
     overflow_names_the_call_site();
     misuse_is_reported_as_such();
