@@ -10,6 +10,7 @@ The privileged launcher accepts only fixed operations, never shell commands.
 
 import argparse
 import array
+from contextlib import contextmanager
 import fcntl
 import hashlib
 import json
@@ -27,7 +28,7 @@ import uuid
 
 from . import BenchError
 from .desktop import VERSION as DESKTOP_VERSION
-from .archive import append_event, atomic_json, durable_mkdir, read_json
+from .archive import append_event, atomic_json, durable_mkdir, read_json, resume_journal
 from .discovery import sessions, file_hash
 from .host import HostOperationError, require_current_home_isolation
 from .diagnostics import SCENARIOS, pilot_results, run_probe
@@ -198,10 +199,18 @@ def state_directory(layout=Layout()):
     return directory
 
 
+def _pilot_event(directory, stage, **fields):
+    journal = directory / "events.jsonl"
+    if stage in ("restoring", "cleanup-failed") and journal.exists() and not journal.read_bytes().endswith(b"\n"):
+        # A failed worker or recovery append may have left a partial line.
+        resume_journal(journal)
+    append_event(journal, {"event": stage, **fields})
+
+
 def update(directory, state, stage, **fields):
     state.update(stage=stage, **fields)
     atomic_json(directory / "state.json", state)
-    append_event(directory / "events.jsonl", {"event": stage, **fields})
+    _pilot_event(directory, stage, **fields)
 
 
 def fixture_path(state):
@@ -1120,6 +1129,19 @@ def quiesce_display_manager(host, directory, state, layout):
     update(directory, state, 'takeover')
 
 
+@contextmanager
+def _recovery_evidence(state, name):
+    """Report lost evidence without blocking independent restoration steps.
+
+    Only wrap writes. Ownership checks and intent recorded before stopping a
+    greeter or resetting a rate limit must still succeed before acting.
+    """
+    try:
+        yield
+    except (OSError, ValueError, BenchError) as exc:
+        state.setdefault("cleanup_errors", []).append(f"Cannot save {name}: {exc}")
+
+
 def release_display_manager_quiescence(host, directory, state, layout):
     guard = state.get('display_manager_quiescence')
     if not guard or guard.get('status') == 'released':
@@ -1156,7 +1178,8 @@ def release_display_manager_quiescence(host, directory, state, layout):
             override.parent.rmdir()
     host.run(['systemctl', 'daemon-reload'])
     guard['status'] = 'released'
-    update(directory, state, 'restoring')
+    with _recovery_evidence(state, "display-manager release"):
+        update(directory, state, 'restoring')
 
 
 def restore_display_manager(host, directory, state):
@@ -1172,7 +1195,8 @@ def restore_display_manager(host, directory, state):
     before = observe()
     evidence = {"schema": 1, "before": before, "rate_limit_reset": False, "status": "pending"}
     path = directory / "display-manager-recovery.json"
-    atomic_json(path, evidence)
+    with _recovery_evidence(state, path.name):
+        atomic_json(path, evidence)
     try:
         if before.get("ActiveState") != "active":
             try:
@@ -1193,16 +1217,19 @@ def restore_display_manager(host, directory, state):
                 # before reset-failed can still resume once, then mark complete.
                 update(directory, state, "restoring", display_manager_rate_limit_reset="pending")
                 evidence["rate_limit_reset"] = True
-                atomic_json(path, evidence)
+                with _recovery_evidence(state, path.name):
+                    atomic_json(path, evidence)
                 host.run(["systemctl", "reset-failed", "display-manager.service"], timeout=5)
-                update(directory, state, "restoring", display_manager_rate_limit_reset=True)
+                with _recovery_evidence(state, "display-manager rate limit reset"):
+                    update(directory, state, "restoring", display_manager_rate_limit_reset=True)
                 host.run(["systemctl", "start", "display-manager.service"], timeout=45)
         evidence["status"] = "passed"
-    except BenchError as exc:
+    except (BenchError, OSError) as exc:
         evidence.update(status="failed", error=str(exc))
         raise
     finally:
-        atomic_json(path, evidence)
+        with _recovery_evidence(state, path.name):
+            atomic_json(path, evidence)
 
 
 def restore_hardware_conditions(host, layout, directory, state, record):
@@ -1218,6 +1245,9 @@ def restore_hardware_conditions(host, layout, directory, state, record):
     path = directory / "conditions-recovery.json"
     evidence = read_json(path) if path.exists() else {"schema": 1, "attempts": [], "greeter_restart": False,
                                                     "attempt_count": 0}
+    if (not isinstance(evidence, dict) or not isinstance(evidence.get("attempts"), list)
+            or type(evidence.get("attempt_count")) is not int):
+        raise BenchError("Invalid hardware recovery evidence")
     def save_attempt(result):
         evidence["attempts"].append(result)
         evidence["attempt_count"] += 1
@@ -1267,7 +1297,8 @@ def restore_hardware_conditions(host, layout, directory, state, record):
                 first['errors'].append('Display manager fallback: ' + str(error))
         return first
     finally:
-        atomic_json(path, evidence)
+        with _recovery_evidence(state, path.name):
+            atomic_json(path, evidence)
 
 
 def preserve_input_release(directory, state):
@@ -1299,10 +1330,15 @@ def recover(host, layout=Layout(), *, expected_run_id=None):
         directory = state_directory(layout)
         if expected_run_id is not None and directory.name != expected_run_id:
             return
+        trusted(directory / "state.json")
         state = read_json(directory / "state.json")
+        if (not isinstance(state, dict) or state.get("schema") != 1 or state.get("run_id") != directory.name
+                or type(state.get("restore_required")) is not bool
+                or type(state.get("display_manager_was_active")) is not bool):
+            raise BenchError("Invalid or mismatched pilot state")
         if state.get("stage") in TERMINAL:
             return
-        errors = []
+        errors = state["cleanup_errors"] = []
         if os.environ.get("SERVICE_RESULT"):
             state["supervision"] = {key: os.environ.get(key) for key in ("SERVICE_RESULT", "EXIT_CODE", "EXIT_STATUS")}
             if (os.environ.get('SERVICE_RESULT') != 'timeout'
@@ -1317,7 +1353,8 @@ def recover(host, layout=Layout(), *, expected_run_id=None):
             state.pop('display_manager_quiescence', None)
             if state.pop('fault_uinput_sysfs', None):
                 state['fault_uinput_cleanup'] = 'not-applicable-reboot'
-        update(directory, state, "restoring")
+        with _recovery_evidence(state, "recovery state"):
+            update(directory, state, "restoring")
         # ExecStopPost runs after the worker and its children have exited.
         try:
             preserve_input_release(directory, state)
@@ -1326,9 +1363,18 @@ def recover(host, layout=Layout(), *, expected_run_id=None):
         stopped = False
         try:
             released = stop_user(host, record, layout)
-            preserve_session_stop(directory, state, released)
-            preserve_session_log(directory, state, record, layout)
-            reset_profile(host, record, layout)
+            try:
+                # Leave the profile for a retry if its evidence cannot be saved.
+                preserve_session_stop(directory, state, released)
+                preserve_session_log(directory, state, record, layout)
+                reset_profile(host, record, layout)
+            except OSError as exc:
+                errors.append(f"Reserved profile cleanup failed: {exc}")
+                # A full filesystem can prevent profile recreation even after
+                # a verified stop. Recheck the UID before allowing login.
+                user = check_account(record, host, layout)
+                if host.pids(user.pw_uid) or layout.path(f"run/user/{user.pw_uid}").exists():
+                    raise BenchError("Reserved UID regained processes/runtime state")
             stopped = True
         except (BenchError, OSError) as exc:
             errors.append(str(exc))
@@ -1450,9 +1496,16 @@ def recover(host, layout=Layout(), *, expected_run_id=None):
                             host.run(["systemctl", "unmask", "--runtime", unit], timeout=5)
                         except (BenchError, OSError) as exc:
                             errors.append(str(exc))
+        # The coordinator may observe a terminal state immediately. Publish
+        # it only after the final journal append has succeeded.
         stage = "cleanup-failed" if errors else "done" if state.get("result") == "passed" else "failed"
-        update(directory, state, stage, cleanup_errors=errors)
+        with _recovery_evidence(state, "recovery outcome"):
+            _pilot_event(directory, stage, cleanup_errors=errors)
+            if not errors:
+                atomic_json(directory / "state.json", dict(state, stage=stage))
         if errors:
+            with _recovery_evidence(state, "cleanup failure"):
+                atomic_json(directory / "state.json", dict(state, stage="cleanup-failed"))
             raise BenchError("Pilot restoration failed: " + "; ".join(errors))
 
 
