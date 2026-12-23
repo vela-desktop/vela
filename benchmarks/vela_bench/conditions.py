@@ -17,6 +17,7 @@ from . import BenchError
 from .archive import decode_json
 from .host import SAFE_ENV, Layout, HostOperationError
 from .diagnostics import user_command
+from .targets import KSCREEN, WLR_RANDR, measured
 
 # Fixed timing/configuration across targets. The root worker intentionally
 # has no operator HOME; ddcutil's default DSA cache otherwise fails at init.
@@ -39,11 +40,12 @@ def normalized_outputs(raw, adapter):
         data = decode_json(raw)
     except ValueError as exc:
         raise BenchError(f"Malformed {adapter} output JSON: {exc}") from exc
-    if adapter == "plasma":
+    display = measured(adapter).display
+    if display == KSCREEN:
         if not isinstance(data, dict) or data.get("backend") != "libkscreen-wayland-v1":
             raise BenchError("Unexpected Plasma output backend")
         rows = data.get("outputs")
-    elif adapter == "vela":
+    elif display == WLR_RANDR:
         rows = data
     else:
         raise BenchError("No qualified display adapter for this target")
@@ -57,7 +59,7 @@ def normalized_outputs(raw, adapter):
         if not isinstance(row, dict):
             raise BenchError("Invalid output inventory entry")
         name = connector(row.get("name"))
-        if adapter == "vela":
+        if display == WLR_RANDR:
             raw_modes = row.get("modes", [])
             if not isinstance(raw_modes, list):
                 raise BenchError("Missing display state")
@@ -84,7 +86,7 @@ def normalized_outputs(raw, adapter):
             elif row.get("enabled") is False:
                 vrr = None
             else:
-                raise BenchError("Cannot verify Vela adaptive-sync state")
+                raise BenchError(f"Cannot verify {adapter} adaptive-sync state")
             position = row.get("position")
             if position is None:
                 position = {}
@@ -192,7 +194,8 @@ def compare_outputs(observed, wanted, *, priorities=False):
 
 
 def display_command(layout, adapter, outputs=None):
-    if adapter == "plasma":
+    display = measured(adapter).display
+    if display == KSCREEN:
         if outputs is None:
             return [str(layout.helper.parent / "vela-bench-desktop"), "--outputs"]
         # Strip non-selected modes so high-mode-count multi-monitor configs stay
@@ -203,7 +206,7 @@ def display_command(layout, adapter, outputs=None):
                      if row["enabled"] else [])
             compact.append(dict(row, modes=modes))
         return [str(layout.helper.parent / "vela-bench-desktop"), "--apply", json.dumps(compact, allow_nan=False)]
-    if adapter != "vela":
+    if display != WLR_RANDR:
         raise BenchError("Unsupported display adapter")
     if outputs is None:
         return ["/usr/bin/wlr-randr", "--json"]
@@ -578,7 +581,7 @@ def verify_conditions(host, record, layout, target, snapshot):
     if identities != snapshot["output_identities"]:
         raise BenchError("Connected monitor identities changed during the block")
     profile = desired_profile(actual, snapshot["profile"]["primary"], snapshot["profile"]["mode"])
-    compare_outputs(actual, profile["outputs"], priorities=target == "plasma")
+    compare_outputs(actual, profile["outputs"], priorities=measured(target).display == KSCREEN)
     brightness = brightness_snapshot(host, profile["primary"])
     if any(brightness.get(key) != snapshot["brightness"].get(key) for key in
            ("backend", "connector", "edid_sha256", "maximum", "bus", "device")) or brightness["value"] != brightness["maximum"]:
@@ -607,7 +610,7 @@ def audit_condition_readback(snapshot, target, observed):
                 or {item["name"] for item in outputs} != set(snapshot["output_identities"])):
             raise BenchError("Physical output set changed")
         wanted = desired_profile(outputs, profile["primary"], profile["mode"])
-        compare_outputs(outputs, wanted["outputs"], priorities=target == "plasma")
+        compare_outputs(outputs, wanted["outputs"], priorities=measured(target).display == KSCREEN)
         primary = snapshot["output_identities"][profile["primary"]]
         brightness = observed["brightness"]
         if (brightness["backend"] not in ("sysfs-backlight", "ddcutil-vcp10")

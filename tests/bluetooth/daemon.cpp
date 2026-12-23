@@ -547,6 +547,9 @@ private slots:
 
     void init()
     {
+        // A failed check in the last init() or cleanup() leaves its daemon
+        // running, and this test couldn't start its own.
+        stopDaemon();
         fake->run([this] {
             fake->comeBack();
             logind->active = true;
@@ -1861,6 +1864,10 @@ private slots:
         onDevice(mouse, [](FakeBluez::Device& device) { device.pairHangs = true; });
         const qulonglong lease = startSearch(true);
         QTRY_COMPARE(discovering().size(), 1);
+        // The fake has the call before the daemon has its reply. Until then
+        // the daemon can't stop a discovery, and Pair would go first. BlueZ
+        // sends Discovering after the reply.
+        QTRY_VERIFY(adapterInUse().value(QStringLiteral("discovering")).toBool());
         QDBusPendingCall add = start(QStringLiteral("Add"), { object(mouse), false });
         QTRY_VERIFY(discovering().isEmpty());
         QTRY_VERIFY(fakeCalls().contains(QStringLiteral("Pair ") + mouse));

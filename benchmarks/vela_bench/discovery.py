@@ -14,21 +14,17 @@ import shutil
 import subprocess
 
 from . import BenchError, VERSION
+from .targets import DESKTOPS
 
-SESSION_FILES = {"vela": "vela.desktop", "plasma": "plasma.desktop", "gnome": "gnome.desktop"}
-COMPONENTS = {"vela": ("vela-compositor", "vela-shell"), "plasma": ("kwin_wayland", "plasmashell"),
-              "gnome": ("gnome-shell",)}
+SESSION_FILES = {name: desktop.session_file for name, desktop in DESKTOPS.items()}
+COMPONENTS = {name: desktop.components for name, desktop in DESKTOPS.items()}
 TOOLS = ("systemctl", "systemd-run", "loginctl", "powerprofilesctl", "udevadm", "cc", "wayland-scanner")
 TRUSTED_PATH = "/usr/local/bin:/usr/bin:/bin"
 SYSTEM_PATH = "/usr/bin:/bin"
 
 # A target upgrade must not, by itself, change the environment fingerprint.
 # Keep display servers, graphics stacks and toolkit libraries in that fingerprint.
-TARGET_PACKAGES = {
-    "vela": ("vela", "vela-git"),
-    "plasma": ("plasma-workspace", "kwin", "kwin-wayland", "kwin-common", "kwin-libs"),
-    "gnome": ("gnome-shell", "mutter"),
-}
+TARGET_PACKAGES = {name: desktop.packages for name, desktop in DESKTOPS.items()}
 RUNTIME_PACKAGES = {
     "pacman": ("glibc", "linux", "systemd", "wlroots0.20", "qt6-base", "qt6-wayland", "qt6-declarative",
                "wayland", "libdrm", "mesa", "vulkan-icd-loader", "vulkan-radeon", "vulkan-intel", "nvidia-utils",

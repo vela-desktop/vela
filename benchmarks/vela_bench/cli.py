@@ -16,12 +16,13 @@ from .archive import create_check_archive, decode_json, inspect_archive, read_js
 from .campaign import blocks_for, export_campaign, export_campaign_as_operator, identity, read_export, render_export
 from .diagnostics import export_report
 from .discovery import discover
-from .model import load_campaign, make_plan, MEASUREMENTS, PHASES, TARGETS, vela_environment
+from .model import load_campaign, make_plan, MEASUREMENTS, PHASES, vela_environment
 from .report import compare_archives, render_report
 from .host import (Host, Layout, SAFE_ENV, campaign_lock, install, load_setup, personal_homes, qualification_lock,
                    require_current_launcher, require_root, require_workers_stopped, setup_preview, trusted, uninstall,
                    update_launcher)
 from .pilot import TERMINAL, preview, state_directory, tty_preconditions
+from .targets import MEASURED, MEASURED_TITLES, TARGETS
 
 
 def parser():
@@ -36,7 +37,7 @@ def parser():
     setup.add_argument("--tools-dir", type=Path, help="Install fixed input, presentation, display and capture instruments from a build tools directory")
     pilot = commands.add_parser("session-test", help="P0 lifecycle diagnostic; no performance measurements")
     pilot.add_argument("--dry-run", action="store_true")
-    pilot.add_argument("--target", action="append", choices=("vela", "plasma"))
+    pilot.add_argument("--target", action="append", choices=MEASURED)
     pilot.add_argument("--seconds", type=int, default=30)
     pilot.add_argument("--yes", action="store_true", help="Acknowledge the printed takeover notice")
     pilot.add_argument("--probe", action="store_true", help="Run both fixed presentation diagnostics in each desktop")
@@ -46,7 +47,7 @@ def parser():
     report = commands.add_parser("pilot-report", help="Export the latest pilot's diagnostic JSON and offline HTML (root)")
     report.add_argument("--output", type=Path, default=Path("benchmark-results"))
     qualification = commands.add_parser("qualify", help="Run fixed P0 instrument and crash/hang acceptance cases from a TTY")
-    qualification.add_argument("--target", action="append", choices=("vela", "plasma"))
+    qualification.add_argument("--target", action="append", choices=MEASURED)
     qualification.add_argument("--case", choices=("all", "calibration", "crash", "hang"), default="all")
     qualification.add_argument("--resume", help="Resume a root-owned campaign ID, retaining accepted blocks")
     qualification.add_argument("--yes", action="store_true")
@@ -54,7 +55,7 @@ def parser():
     qualification.add_argument("--seed", type=int, default=0)
     qualification.add_argument("--output", type=Path, default=Path("benchmark-results"))
     observe = commands.add_parser("observe", help="P3 native launcher/window/desktop observations from a TTY")
-    observe.add_argument("--target", action="append", choices=("vela", "plasma"))
+    observe.add_argument("--target", action="append", choices=MEASURED)
     observe.add_argument("--phase", action="append", choices=("responsiveness", "motion", "slow-apps"))
     observe.add_argument("--fast", action="store_true")
     observe.add_argument("--dry-run", action="store_true", help="Show the fixed P3 plan without changing the host")
@@ -63,7 +64,7 @@ def parser():
     observe.add_argument("--seed", type=int, default=0)
     observe.add_argument("--output", type=Path, default=Path("benchmark-results"))
     complete = commands.add_parser('run-all', help='Refresh/recover, then run all five families with one START confirmation')
-    complete.add_argument('--target', action='append', choices=('vela', 'plasma'))
+    complete.add_argument('--target', action='append', choices=MEASURED)
     complete.add_argument('--fast', action='store_true', help='One repetition; default is three complete repetitions')
     complete.add_argument('--dry-run', action='store_true', help='Preview the complete campaign without changing the host')
     complete.add_argument('--yes', action='store_true')
@@ -115,7 +116,7 @@ def parser():
     compare.add_argument("left", type=Path)
     compare.add_argument("right", type=Path)
     compare.add_argument("--json", action="store_true")
-    compare.add_argument("--target", choices=("vela", "plasma"), help="Limit the comparison to a shared installed target")
+    compare.add_argument("--target", choices=MEASURED, help="Limit the comparison to a shared installed target")
     compare.add_argument("--output", type=Path, help="Write a new offline comparison HTML file")
     return root
 
@@ -294,8 +295,8 @@ def run_calibration_campaign(args, targets, case, seed=0, *, phases=None, exerci
         "--execution-id", execution_id, "--resume" if args.resume is not None else "--run-id", run_id,
     ]
     for target in targets:
-        if target not in ("vela", "plasma"):
-            raise BenchError("Calibration is currently implemented only for Vela/Plasma")
+        if target not in MEASURED:
+            raise BenchError(f"Calibration is currently implemented only for {MEASURED_TITLES}")
         command += ["--target", target]
     if args.yes:
         command.append("--yes")
@@ -544,7 +545,7 @@ def main(argv=None):
             return run_all(args)
         if args.command == "observe":
             current = discover()
-            selected = args.target or [name for name in ('vela', 'plasma') if name in current['targets']]
+            selected = args.target or [name for name in MEASURED if name in current['targets']]
             if args.dry_run:
                 from .campaign import execution_selection
                 print(json.dumps(execution_selection(current,selected,case="observe",fast=args.fast,seed=args.seed,
