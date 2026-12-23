@@ -28,12 +28,12 @@ def _evidence(directory, files, name):
     # listed file. A replacement link must not redirect a plot read.
     flags = os.O_RDONLY | os.O_NOFOLLOW
     with ExitStack() as stack:
-        parent = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+        parent = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)  # NOSONAR S8707: local operator-selected export, no agent input.
         stack.callback(os.close, parent)
         for part in path.relative_to(directory).parts[:-1]:
             parent = os.open(part, flags | os.O_DIRECTORY, dir_fd=parent)
             stack.callback(os.close, parent)
-        fd = os.open(path.name, flags | os.O_NONBLOCK, dir_fd=parent)
+        fd = os.open(path.name, flags | os.O_NONBLOCK, dir_fd=parent)  # NOSONAR S8707: validated manifest basename under a pinned directory.
         stack.callback(os.close, fd)
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise BenchError("Report input must be a regular archive file")
