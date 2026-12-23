@@ -1068,6 +1068,7 @@ captures/           original images and relevant capture metadata
 logs/               owned session, workload and collector logs
 summary.json        aggregates, coverage, validity and comparison decisions
 report.html         static standalone HTML with inline assets/charts
+explorer.html       P5 suite runs only, with interactive charts and local CSV export
 ```
 
 Include hardware/driver/kernel/library versions, output modes and scales,
@@ -1080,6 +1081,14 @@ JSON/JSONL are the canonical machine-readable formats. Report generation
 reads those local files and requires no database or web service. A block
 completion record identifies its validated files and attempt, so recovery
 can retain completed work without reconstructing application state.
+
+Starting with the 0.3 development branch, P5 adds a separate interactive
+view so the main report stays printable and script-free. Both views use
+the same accepted statistics. The explorer embeds its data as escaped text
+and permits only its bundled script by hash. Keeping these views in the
+offline Python renderer adds no browser dependency to measurement and no
+extra sampling to a timed block. The [operator guide](../benchmarks/suite.md#read-and-compare-archives)
+describes regeneration and compatibility checks.
 
 Every planned metric has an explicit status:
 
