@@ -19,8 +19,11 @@ from .pixels import PNGRowCache, png_rgb
 from .series import MIN_P95_SAMPLES
 from .suite import scenarios
 
+# Match pixels.image_bytes and png_rgb when reading from a pinned file descriptor.
+_PNG_LIMIT = 64 * 1024 * 1024
 
-def _evidence(directory, files, name):
+
+def _evidence(directory, files, name, *, limit=None):
     """Only reopen listed inputs. Bind the exact bytes plotted to their digest."""
     if name not in files:
         return None
@@ -39,7 +42,9 @@ def _evidence(directory, files, name):
         if not stat.S_ISREG(os.fstat(fd).st_mode):
             raise BenchError("Report input must be a regular archive file")
         with os.fdopen(fd, "rb", closefd=False) as stream:
-            raw = stream.read()
+            raw = stream.read(-1 if limit is None else limit + 1)
+            if limit is not None and len(raw) > limit:
+                raise BenchError("PNG exceeds the evidence size limit")
     if hashlib.sha256(raw).hexdigest() != files[name]:
         raise BenchError("Report input changed after the campaign audit")
     return raw
@@ -194,7 +199,7 @@ def pixel_edges(directory, data):
     located, cache = {}, PNGRowCache()
     # Adjacent repetitions of a case share most rows, which the cache reuses.
     for target, name, _, block, sample in sorted(cases, key=lambda case: case[:3]):
-        raw = _evidence(directory, files, f"{block}/{sample['image_file']}")
+        raw = _evidence(directory, files, f"{block}/{sample['image_file']}", limit=_PNG_LIMIT)
         if raw is None:
             raise BenchError("Pattern capture is not listed in the archive")
         metrics = sample["metrics"]

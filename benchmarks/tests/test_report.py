@@ -270,6 +270,8 @@ class Report(unittest.TestCase):
         self.assertFalse(report.desktop_differences(archive("motion", environment={}, change=rate)))
 
     def test_pixel_edges_separate_a_border_shadow_from_wrong_content(self):
+        from unittest.mock import mock_open, patch
+
         width, height, corner = 300, 290, 9
         image = bytearray(b"\x20" * (width * height * 3))
         columns, rows = 280, 270
@@ -300,6 +302,15 @@ class Report(unittest.TestCase):
 
             located, _ = locate()
             self.assertEqual(located, {("vela", "100-maximized"): {"sides": {"bottom": 5}, "border": corner}})
+            # A capture may grow between the archive audit and the plot read.
+            raw = path.read_bytes()
+            with patch.object(report_data, "_PNG_LIMIT", len(raw)):
+                with patch.object(report_data.os, "fdopen", mock_open(read_data=raw)) as stream:
+                    self.assertEqual(report_data.pixel_edges(root, data), located)
+                    stream.return_value.read.assert_called_once_with(len(raw) + 1)
+                path.write_bytes(raw + b"x")
+                with self.assertRaisesRegex(BenchError, "PNG exceeds"):
+                    report_data.pixel_edges(root, data)
             for x in (40, columns - 3):
                 image[3 * ((100 + 4) * width + x + 6)] ^= 1
             located, sample = locate()

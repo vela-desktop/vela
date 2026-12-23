@@ -1068,7 +1068,7 @@ captures/           original images and relevant capture metadata
 logs/               owned session, workload and collector logs
 summary.json        aggregates, coverage, validity and comparison decisions
 report.html         static standalone HTML with inline assets/charts
-explorer.html       P5 interactive companion with embedded data and local CSV export
+explorer.html       P5 suite runs only, with interactive charts and local CSV export
 ```
 
 Include hardware/driver/kernel/library versions, output modes and scales,
