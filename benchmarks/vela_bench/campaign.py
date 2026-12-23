@@ -26,6 +26,7 @@ from .calibration import require_uinput
 from .discovery import discover, file_hash
 from .host import Layout, campaign_lock, load_setup, qualification_lock, require_workers_stopped, trusted
 from .model import MEASUREMENTS, fingerprint, load_campaign, make_plan, vela_environment
+from .platform_workloads import CORPUS_VERSIONS, SESSION_VERSIONS
 from .qualification import P0_INSTRUMENTS, audit_pilot, evidence_name, qualification_summary
 
 
@@ -141,11 +142,14 @@ def planned_block_request(plan, block_id, target, *, verify_current=False):
             raise BenchError("Campaign workload differs from the installed instrument")
     return {"schema": 1, "campaign_run_id": plan["run_id"], "plan_fingerprint": fingerprint(plan),
             "block": block, "workload": workload, "measurement_executed": measured,
-            **({'vela_runtime_environment': vela_environment(True)} if plan.get('vela_sync_test') is True and target == 'vela' else {})}
+            **({'vela_runtime_environment': vela_environment(True)} if plan.get('vela_sync_test') is True and target == 'vela' else {}),
+            **({"corpus_inventory": plan["context"]["corpus_inventory"]}
+               if measured and block.get("phase")=="scaling" and workload in CORPUS_VERSIONS else {})}
 
 
 def audit_block(source, block, plan, state, *, evidence_files=None):
-    audit = dict(audit_pilot(source, block["target"], block["fault"], evidence_files=evidence_files))
+    instruments = not (plan.get("case") == "measure" and block.get("phase") == "overhead")
+    audit = dict(audit_pilot(source, block["target"], block["fault"], instruments=instruments, evidence_files=evidence_files))
     if audit["status"] != "passed":
         audit["error"] = state.get("error") or audit.get("error") or "Pilot did not pass lifecycle/instrument acceptance"
         return audit
@@ -173,6 +177,15 @@ def audit_block(source, block, plan, state, *, evidence_files=None):
                 checks['contention_uid_binding']=audit['measurements'].get('contention_uid')==plan['context']['uid']
                 checks['producer_uid_binding']=all(sample['producer']['device'].get('uid')==plan['context']['uid']
                     for sample in audit['measurements']['scenarios'].values() if 'producer' in sample)
+            if "corpus_inventory" in expected:
+                checks['corpus_inventory_binding']=(audit['measurements'].get('corpus_inventory')==expected['corpus_inventory']
+                    and audit['measurements'].get('corpus_uid')==plan['context']['uid'])
+            if block["phase"] == "overhead":
+                # The resource auditor binds each sample to this login. Also
+                # bind the login to the account frozen before session takeover.
+                session = read_json(source / evidence_name(f"{block['target']}-session.json", evidence_files))
+                if session["session"]["User"] != str(context["uid"]):
+                    raise BenchError("Resource session differs from the planned benchmark account")
             checks['measurement_method_binding']=(audit['measurements'].get('method')==expected['workload']
                 and audit['measurements'].get('spec')==expected['block']['measurement_spec'])
         if plan["case"] == "observe":
@@ -392,8 +405,10 @@ def inspect_campaign(directory):
     scheduled = plan["kind"] == "execution-campaign"
     measured = scheduled and plan["case"] == "measure"
     observed = scheduled and plan["case"] == "observe"
+    scope = ("fixed-native-workloads" if any(b.get("phase") in ("scaling", "overhead") for b in accepted)
+             else "neutral-client-measurements")
     qualification = ({"status": "not-requested", "checks": {},
-                      "scope": "coarse-desktop-observation" if observed else "neutral-client-measurements" if measured else "campaign-core-exercise"} if scheduled else
+                      "scope": "coarse-desktop-observation" if observed else scope if measured else "campaign-core-exercise"} if scheduled else
                      qualification_summary(accepted, list(plan["context"]["targets"])))
     conditions = resolved_conditions(directory, plan)
     if conditions is None and any(block["status"] == "complete" for block in accepted):
@@ -437,8 +452,16 @@ def observation_families(plan, completed):
 def measurement_families(plan, completed):
     selected = set(plan["execution"]["phases"])
     measured = {block["phase"] for block in completed}
+    corpus_supported = any(
+        item.get("status") == "supported"
+        for block in completed if block["phase"] == "scaling"
+        for item in block.get("audit", {}).get("measurements", {}).get("corpus_availability", {}).values()
+    )
+    coverage = dict.fromkeys(measured, "partial-client-only")
+    coverage["scaling"] = "partial-pattern-and-corpus-evidence" if corpus_supported else "partial-pattern-only"
+    coverage["overhead"] = "partial-session-resources"
     return {
-        name: ("partial-client-only" if name in measured else "measurement-incomplete")
+        name: (coverage[name] if name in measured else "measurement-incomplete")
         if name in selected else "not-selected"
         for name in MEASUREMENTS
     }
@@ -462,14 +485,37 @@ def exercise_coverage(plan, rows):
 
 
 
-def require_selection_instruments(host, layout, setup, selection):
+def require_selection_instruments(host, layout, setup, current, selection):
     """Check installed instruments before any session takeover."""
-    for name in P0_INSTRUMENTS:
-        path = layout.helper.parent / name
-        if str(path) not in setup["files"]:
-            raise BenchError("Install all P0 instruments first: setup --tools-dir BUILD/tools")
-        trusted(path)
+    phases = selection["execution"]["phases"] if selection["case"] == "measure" else []
+    if "scaling" in phases:
+        from .corpus import describe_inventory
+        pattern = layout.helper.parent / "vela-pattern"
+        if str(pattern) not in setup["files"]:
+            raise BenchError("Scaling requires installed vela-pattern. Run setup --tools-dir BUILD/tools")
+        trusted(pattern)
+        current["corpus_inventory"] = describe_inventory(host, layout, setup)
+    if "overhead" in phases:
+        from .platform_workloads import require_local_application
+        if str(layout.probe) not in setup["files"]:
+            raise BenchError("Resource animation requires installed vela-bench-probe before takeover")
+        trusted(layout.probe)
+        for name in ("vela-pattern", "vela-bench-input", "vela-bench-desktop"):
+            path = layout.helper.parent / name
+            if str(path) not in setup["files"]:
+                raise BenchError(f"Resource interactions require installed {name} before takeover")
+            trusted(path)
+        require_local_application(host, layout, setup)
+    if phases != ["overhead"]:
+        for name in P0_INSTRUMENTS:
+            path = layout.helper.parent / name
+            if str(path) not in setup["files"]:
+                raise BenchError("Install all P0 instruments first: setup --tools-dir BUILD/tools")
+            trusted(path)
     require_uinput()
+    if "scaling" in phases or "overhead" in phases:
+        from .platform_workloads import require_window_instruments
+        require_window_instruments(host, layout, phases)
     if selection["case"] == "observe":
         scene = layout.helper.parent / "vela-bench-scene"
         if str(scene) not in setup["files"]:
@@ -571,7 +617,7 @@ def execute(
             vela_sync_test=vela_sync_test,
         )
         selection["failure_policy"] = "continue-after-verified-restoration-v1"
-        require_selection_instruments(host, layout, setup, selection)
+        require_selection_instruments(host, layout, setup, current, selection)
         directory = root / run_id
         if resume is not None:
             previous = inspect_campaign(directory)
@@ -623,7 +669,7 @@ def execute(
         if observed:
             print("P3 native launcher/window/desktop actions; coarse captures only, no frame-level motion ranking.", flush=True)
         elif measured:
-            print("P2 measures native-client input and presentation under fixed workloads.", flush=True)
+            print(f"Fixed measurements for {', '.join(plan['execution']['phases'])}. Family coverage is partial.", flush=True)
         else:
             print("This schedule runs instrument controls.", flush=True)
         if exercise:
@@ -670,10 +716,14 @@ def execute(
                 append_event(journal, {"event": "phase-start", "phase": phase}, campaign=True)
                 print(f"[phase {phase}]", flush=True)
             append_event(journal, {"event": "block-start", **attempt}, campaign=True)
-            print(f"[{block['id']}] fresh profile/session/calibration; attempt {attempts}", flush=True)
+            instruments = not block["fault"] and not (measured and phase == "overhead")
+            print(f"[{block['id']}] fresh profile and session, attempt {attempts}", flush=True)
             source = layout.base / "pilots" / attempt["pilot_run_id"]
             try:
-                refreshed=context(host, layout, selected)
+                refreshed = context(host, layout, selected)
+                if "corpus_inventory" in plan["context"]:
+                    from .corpus import describe_inventory
+                    refreshed["corpus_inventory"] = describe_inventory(host, layout, load_setup(host, layout))
                 if refreshed != plan["context"]:
                     raise BenchError("Installed versions or environment changed during campaign")
                 options = {"campaign_block_id": block["id"]} if exercise or measured or observed else {}
@@ -685,9 +735,9 @@ def execute(
                     seconds=5,
                     assume_yes=True,
                     layout=layout,
-                    presentation_probe=not block["fault"],
+                    presentation_probe=instruments,
                     controlled=True,
-                    calibrate=not block["fault"],
+                    calibrate=instruments,
                     countdown=False,
                     run_id=attempt["pilot_run_id"],
                     fault=block["fault"],
@@ -764,6 +814,17 @@ def execute(
                 actions = observation.get("base", {}).get("actions", []) + observation["actions"]
                 print(f"  P3 {block['phase']}: {len(actions)} verified native action sequences; coarse output observations only.", flush=True)
             for scenario, sample in audit.get("measurements", {}).get("scenarios", {}).items():
+                if 'resources' in sample:
+                    metric=sample['resources']
+                    print(f"  P4 {scenario}: UID CPU {metric['cpu_percent_one_logical_cpu']:.2f}% of one logical CPU; median PSS {metric['pss_mib_median']:.2f} MiB; {metric['samples']} samples; capture off.",flush=True)
+                    if scenario=='window-interaction':
+                        print(f"    {metric['workload']['verified_actions']} native window actions verified; configure/buffer evidence, not presentation latency.",flush=True)
+                if phase=='scaling' and 'metrics' in sample:
+                    metric=sample['metrics']
+                    if 'span_error_pixels' in metric:
+                        print(f"  P4 {scenario}: canvas span error {metric['span_error_pixels']:.2f} physical pixels; {metric['offscreen_pixels']} offscreen; original and unscaled crop retained; text quality not scored.",flush=True)
+                    else:
+                        print(f"  P4 {scenario}: {metric['different_pixels']} different pixels, {metric['offscreen_pixels']} offscreen; original capture retained.",flush=True)
                 if "input" in sample:
                     metric = sample["input"]["injection_to_presentation_upper_ms"]
                     print(f"  P2 {scenario}: 100 measured input actions; software presentation upper bound p50 {metric['p50']:.3f}, p95 {metric['p95']:.3f} ms.", flush=True)
@@ -778,6 +839,9 @@ def execute(
                     detail=(f"{load['worker_count']} pinned CPU workers; mean achieved CPU fraction {load['mean_worker_cpu_fraction']:.3f}" if load['kind']=='cpu' else
                             f"{load['jobs']} completed GPU jobs; timestamp span / elapsed {load['timestamp_span_fraction']:.3f}; global GPU utilization unmeasured")
                     print(f"    P2 {scenario} contention: {detail}; paired control and complete measurement-window coverage verified.",flush=True)
+            for client,availability in audit.get('measurements',{}).get('corpus_availability',{}).items():
+                print(f"  P4 corpus {client}: {availability['status']}"+
+                      (f" ({availability['reason']})" if availability.get('reason') else ''),flush=True)
         result = inspect_campaign(directory)
         acceptable = result["selection_complete"]
         if case in ("all", "calibration"):
@@ -823,7 +887,9 @@ body{font:16px/1.5 system-ui;max-width:75rem;margin:3rem auto;padding:0 1rem;bac
 table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:.5rem;border-bottom:1px solid #ccd4dc}
 pre{white-space:pre-wrap;overflow-wrap:anywhere}img{max-width:100%}
 </style>"""
+    platform = measured and any(b["phase"] in ("scaling", "overhead") for b in data["blocks"])
     document += ("<h1>P3 desktop observation</h1><p>Native launcher, window and desktop actions verified through coarse output captures. No frame-level motion or optical latency claims.</p>" if observed else
+                 "<h1>Native benchmark measurements</h1><p>Scaling uses original captures. Resource measurements run without capture.</p>" if platform else
                  "<h1>P2 native-client measurements</h1><p>Fixed input, animation and paired contention workloads. "
                  "Presentation metrics use software timestamps.</p>" if measured else
                  "<h1>P1 campaign core exercise</h1><p>Scheduled phase slots ran fixed instrument controls only. "
@@ -882,6 +948,19 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere}img{max-width:100%}
                     (group["phase"], group["target"], group["scenario"], group["independent_blocks"], metric + ' (' + values['unit'] + ')',
                      f"{values['median']:.3f}", f"{values['min']:.3f}–{values['max']:.3f}")) + "</tr>"
         document += "</table><h2>Raw-derived scenario results and paired load effects</h2><pre>" + escape(json.dumps(data["measurements"], indent=2)) + "</pre>"
+    if measured and any(b["phase"] == "scaling" for b in data["blocks"]):
+        document += '<h2>Original scaling captures</h2>'
+        for block in data['blocks']:
+            if block.get('status')=='complete' and block.get('phase')=='scaling':
+                for name, sample in block['audit']['measurements']['scenarios'].items():
+                    link=block['id']+'/'+sample['image_file']
+                    document += "<p><a href='"+escape(link)+"'>"+escape(block['id']+' / '+name)+"</a>"
+                    if sample.get('crop_file'):
+                        document += " · <a href='"+escape(block['id']+'/'+sample['crop_file'])+"'>physical pixel crop</a>"
+                    document += '</p>'
+                corpus=block['audit']['measurements'].get('corpus_availability')
+                if corpus is not None:
+                    document += '<p>Controlled Qt, GTK, embedded Qt WebEngine and Xwayland fixtures. Geometry and original visual evidence; text quality is not scored.</p><pre>'+escape(json.dumps(corpus,indent=2))+'</pre>'
     document += "<table><tr><th>Block</th><th>Phase</th><th>Target</th><th>Repetition</th><th>State</th><th>Acceptance</th></tr>"
     for block in data["blocks"]:
         document += "<tr>" + "".join(f"<td>{escape(value)}</td>" for value in
@@ -905,7 +984,10 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere}img{max-width:100%}
         for image in (f"{block['id']}/{block['target']}-capture-00.png", f"{block['id']}/{block['target']}-capture-11.png"):
             if (directory / image).is_file():
                 document += f"<p><img src='{escape(image)}' alt='Original isolated-session calibration capture'></p>"
-    document += "<p>Capture is calibrated for coarse state observations only; fine-grained desktop motion remains unsupported.</p>"
+    if measured and {b.get('phase') for b in data['blocks']}=={'overhead'}:
+        document += '<p>Resource measurements keep capture off. Native state records do not establish presentation or optical latency.</p>'
+    else:
+        document += "<p>Capture is calibrated for coarse state observations only; fine-grained desktop motion remains unsupported.</p>"
     document += '</html>\n'
     atomic_text(directory / "report.html", document)
 
@@ -1311,7 +1393,8 @@ def audit_legacy_export(directory, files, data):
             accepted.append(block)
             continue
         verify_export_runtime(directory, files, data["plan"], block)
-        fresh = audit_pilot(directory / block_identity(block['id']), block['target'], block.get('fault'))
+        fresh = audit_pilot(directory / block_identity(block['id']), block['target'], block.get('fault'),
+                            instruments=not (data.get('execution_mode')=='measure' and block.get('phase')=='overhead'))
         saved = block.get('audit', {})
         if (fresh.get('status') != 'passed' or saved.get('status') != 'passed'
                 or any(saved.get('checks', {}).get(key) != value for key,value in fresh.get('checks', {}).items())
@@ -1344,6 +1427,12 @@ def _read_export(directory):
     plan = _verify_export_plan(directory, files, data) if checkpoint else data["plan"]
     frozen_plan = (_read_export_evidence(directory, files, "campaign-plan.json")
                    if "campaign-plan.json" in files else {})
+    if not checkpoint:
+        # P4 v7 and later always exported a checkpoint. Do not let a
+        # stripped manifest route those blocks through the legacy reader.
+        for source in (data, plan, frozen_plan):
+            if any(row.get("workload") in SESSION_VERSIONS for row in source.get("blocks", [])):
+                raise BenchError("Exported platform measurement has no verified checkpoint")
     if plan.get("vela_sync_test") is not None or frozen_plan.get("vela_sync_test") is not None:
         flags = vela_environment(plan.get("vela_sync_test", False))
         if not flags or plan != frozen_plan or plan.get("execution", {}).get("vela_runtime_environment", flags) != flags:
@@ -1402,6 +1491,17 @@ def _read_export(directory):
                 if any(sample.get('producer',{}).get('device',{}).get('uid')!=plan['context']['uid']
                        for sample in actual['scenarios'].values() if 'producer' in sample):
                     raise BenchError('Exported producer UID differs from the planned benchmark account')
+            if not checkpoint and block.get("phase") in ("scaling", "overhead"):
+                if not frozen_plan or plan != frozen_plan:
+                    raise BenchError("Exported platform measurement differs from its frozen plan")
+                if block["phase"] == "overhead":
+                    session = _read_export_evidence(directory, files, f"{block['id']}/{block['target']}-session.json")
+                    if session["session"]["User"] != str(plan["context"]["uid"]):
+                        raise BenchError("Exported resource session differs from the planned benchmark account")
+                elif actual.get("method") in CORPUS_VERSIONS and (
+                        actual.get("corpus_inventory") != plan["context"].get("corpus_inventory")
+                        or actual.get("corpus_uid") != plan["context"]["uid"]):
+                    raise BenchError('Exported corpus differs from frozen campaign tools/session')
             if actual != block.get("audit", {}).get("measurements"):
                 raise BenchError("Exported measurement audit differs from raw evidence")
         if (data.get("measurement_blocks_executed") != len(valid) or data.get("measurements") != aggregate(data["blocks"])

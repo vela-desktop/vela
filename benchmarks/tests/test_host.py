@@ -432,6 +432,32 @@ class HostOperations(unittest.TestCase):
         self.assertIn(str(self.layout.probe), current["files"])
         self.assertFalse(any(command[0] in ("useradd", "userdel", "usermod") for command in self.host.calls))
 
+    def test_p4_refresh_installs_only_present_tools_and_keeps_account(self):
+        from vela_bench.discovery import file_hash
+        old = self.setup_account()
+        modules = ("platform_workloads.py", "corpus.py", "energy.py", "interactions.py", "resources.py")
+        for name in modules:
+            path = self.layout.helper.parent / "vela_bench" / name
+            path.unlink()
+            del old["files"][str(path)]
+        atomic_json(self.layout.record, old)
+        tools = self.layout.path("p4-tools")
+        tools.mkdir()
+        required = ("vela-bench-probe", "vela-bench-desktop", "vela-screen-dump", "vela-bench-input")
+        for name in (*required, "vela-pattern", "vela-bench-corpus-qt"):
+            (tools / name).write_bytes(b"\x7fELFsynthetic fixture " + name.encode())
+        current = install(self.host, self.layout, pam_dir=self.pam, tools_dir=tools)
+        require_current_launcher(self.layout)
+        self.assertEqual(current["uid"], old["uid"])
+        for name in ("vela-pattern", "vela-bench-corpus-qt"):
+            path = self.layout.helper.parent / name
+            self.assertEqual(current["files"][str(path)], file_hash(tools / name))
+        for name in ("vela-bench-corpus-gtk", "vela-bench-corpus-web"):
+            self.assertNotIn(str(self.layout.helper.parent / name), current["files"])
+        self.assertEqual(install(self.host, self.layout, pam_dir=self.pam, tools_dir=tools), current)
+        uninstall(self.host, self.layout)
+        self.assertFalse(any(Path(name).exists() for name in current["files"]))
+
     def p2_code_layout(self):
         from vela_bench.discovery import file_hash
         record = self.setup_account()

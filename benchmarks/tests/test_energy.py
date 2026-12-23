@@ -1,0 +1,157 @@
+# SPDX-FileCopyrightText: 2026 Brando Giuffrida
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Replay temporary sysfs trees. These tests never sample the host."""
+import copy
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+from vela_bench import BenchError, energy
+
+
+class Energy(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.sysclass = self.root / "class"
+        self.samples, self.rows = [], []
+
+    def device(self, relative, **fields):
+        path = self.sysclass / relative
+        path.mkdir(parents=True, exist_ok=True)
+        for field, value in fields.items():
+            (path / field).write_text(f"{value}\n")
+        return path
+
+    def capture(self, *, private=False, second=None):
+        stamp = (len(self.rows) + 1 if second is None else second) * 1_000_000_000
+        row = {"begin_monotonic_ns": stamp - 100, "end_monotonic_ns": stamp}
+        if private:
+            row["private_slice"] = "test.slice"
+        self.rows.append(row)
+        with (patch.object(energy.time, "monotonic_ns", side_effect=[stamp, stamp + 100]),
+              patch.object(energy.time, "thread_time_ns", side_effect=[1000, 1010])):
+            self.samples.append(energy.sample(private=private, sysroot=self.root))
+
+    def result(self, samples=None):
+        values = self.samples if samples is None else samples
+        return energy.metrics(values, self.rows[:len(values)])
+
+    def unsupported(self, reading):
+        self.assertEqual(reading["status"], "unsupported")
+        self.assertTrue(reading["reason"])
+        self.assertNotIn("energy_j", reading)
+        self.assertNotIn("mean_power_w", reading)
+
+    def test_overlapping_zones_keep_separate_joules_and_observed_wraps(self):
+        parent = self.device("powercap/intel-rapl/intel-rapl:0", name="package-0", enabled=1,
+                             max_energy_range_uj=100_000_000, max_power_range_uw=20_000_000)
+        # A class link to the same zone must never duplicate its energy.
+        (self.sysclass / "powercap/intel-rapl:0").symlink_to(parent)
+        self.device("powercap/intel-rapl:0/intel-rapl:0:1", name="cores", max_energy_range_uj=100_000_000)
+        for i, reading in enumerate((95_000_000, 5_000_000, 15_000_000)):
+            self.device("powercap/intel-rapl:0", energy_uj=reading)
+            self.device("powercap/intel-rapl:0/intel-rapl:0:1", energy_uj=i * 2_000_000)
+            self.capture()
+        result = self.result()
+        components = result["component-energy"]
+        self.assertEqual(components["status"], "valid")
+        self.assertNotIn("energy_j", components)
+        self.assertEqual(len(components["domains"]), 2)
+        package = components["domains"]["intel-rapl:0"]
+        self.assertEqual((package["wraps"], package["energy_j"], package["mean_power_w"]), (1, 20, 10))
+        self.assertEqual(components["domains"]["intel-rapl:0:1"]["energy_j"], 4)
+        self.assertEqual(components["sampling"]["samples"], 3)
+        self.assertEqual(components["sampling"]["collector_thread_seconds"], 30 / 1e9)
+        self.unsupported(result["system-energy"])
+
+    def test_counter_reset_domain_change_or_ambiguous_wrap_are_unsupported(self):
+        self.device("powercap/zone:0", name="package", max_energy_range_uj=1000, energy_uj=450)
+        self.capture()
+        self.device("powercap/zone:0", energy_uj=550)
+        self.capture()
+        for change in ({"energy_uj": 440}, {"energy_uj": 450}, {"energy_uj": 1001}, {"energy_uj": True},
+                       {"max_energy_range_uj": 1100}, {"enabled": 0}, {"name": "other"}):
+            samples = copy.deepcopy(self.samples)
+            samples[1]["powercap"]["devices"]["zone:0"].update(change)
+            with self.subTest(change=change):
+                result = self.result(samples)["component-energy"]
+                self.unsupported(result)
+                self.unsupported(result["domains"]["zone:0"])
+        for row in self.samples:
+            row["powercap"]["devices"]["zone:0"]["max_power_range_uw"] = 1500
+        self.unsupported(self.result()["component-energy"])
+        self.samples[1]["powercap"]["devices"].clear()
+        self.unsupported(self.result()["component-energy"])
+
+    def battery(self):
+        self.device("power_supply/BAT0", type="Battery", scope="System", present=1, status="Discharging", capacity=60)
+        self.device("power_supply/AC", type="Mains", online=0)
+        self.device("power_supply/mouse", type="Battery", scope="Device", status="Charging")
+        self.device("backlight/panel", actual_brightness=400, max_brightness=400)
+
+    def test_system_battery_needs_continuous_discharge_and_stable_settings(self):
+        self.battery()
+        for i in range(31):
+            self.device("power_supply/BAT0", energy_now=60_000_000 - 1000 * i)
+            self.capture()
+        self.unsupported(self.result(self.samples[:-1])["system-energy"])
+        whole = self.result()["system-energy"]
+        self.assertEqual(whole["status"], "valid")
+        self.assertEqual(whole["method"], "energy_now-delta")
+        self.assertEqual(whole["source"], "BAT0")
+        self.assertEqual(whole["energy_j"], 108)
+        self.assertEqual(whole["mean_power_w"], 3.6)
+        self.assertEqual(whole["capacity_percent"], [60, 60])
+        self.assertEqual(whole["backlights"]["panel"]["value"], 400)
+        for device, changes in (("BAT0", {"status": "Charging"}), ("BAT0", {"scope": "Device"}),
+                                ("BAT0", {"scope": None}), ("BAT0", {"present": 0}),
+                                ("BAT0", {"energy_now_uwh": 61_000_000}), ("BAT0", {"capacity": 61}),
+                                ("AC", {"online": 1}), ("panel", {"value": 200})):
+            with self.subTest(device=device, changes=changes):
+                samples = copy.deepcopy(self.samples)
+                group = "backlight" if device == "panel" else "power_supply"
+                samples[10][group]["devices"][device].update(changes)
+                self.unsupported(self.result(samples)["system-energy"])
+        for row in self.samples:
+            row["power_supply"]["devices"]["BAT0"]["energy_now_uwh"] = 60_000_000
+        self.unsupported(self.result()["system-energy"])
+
+    def test_integrates_power_only_series_with_actual_irregular_intervals(self):
+        self.battery()
+        for second in [*range(1, 11), *range(12, 32)]:
+            self.device("power_supply/BAT0", power_now=(second - 1) * 100_000 + 5_000_000)
+            self.capture(second=second)
+        result = self.result()["system-energy"]
+        self.assertEqual(result["method"], "power_now-trapezoid")
+        self.assertAlmostEqual(result["mean_power_w"], 6.5)
+        self.assertAlmostEqual(result["energy_j"], 195)
+        self.samples[0]["power_supply"]["devices"]["BAT0"]["power_now_uw"] = 0
+        self.unsupported(self.result()["system-energy"])
+
+    def test_no_permissions_or_only_peripheral_do_not_create_zero_watts(self):
+        self.device("powercap/rapl:0", name="core", energy_uj=100)
+        self.device("power_supply/keyboard", type="Battery", scope="Device", status="Discharging")
+        with patch.object(energy, "_read", side_effect=PermissionError):
+            self.capture()
+        self.capture()
+        result = self.result()
+        self.unsupported(result["component-energy"])
+        self.assertIn("permission", result["component-energy"]["domains"]["rapl:0"]["reason"])
+        self.unsupported(result["system-energy"])
+
+    def test_private_sampling_never_opens_sysfs_and_audit_checks_window(self):
+        with patch.object(energy, "_inventory", side_effect=AssertionError("unexpected sysfs read")):
+            self.capture(private=True)
+            self.capture(private=True)
+            for reading in self.result().values():
+                self.unsupported(reading)
+                self.assertIn("private", reading["reason"])
+        with self.assertRaises(BenchError):
+            energy.metrics(self.samples[:-1], self.rows)
+        for change in ({"begin_monotonic_ns": 10}, {"end_monotonic_ns": 2_000_000_001},
+                       {"collector_thread_ns": -1}, {"powercap": {}}, {"method": "other"}):
+            with self.subTest(change=change), self.assertRaises(BenchError):
+                self.result([dict(self.samples[0], **change), self.samples[1]])
