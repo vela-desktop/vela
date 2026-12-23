@@ -564,6 +564,29 @@ signaled (§7.3). Reading the current state never means waiting for an app.
 | Direct scanout | a single visible, opaque surface (format without alpha, or an opaque region covering everything) covering the output 1:1 with its transform, with no cursor drawn by us and no capture in progress → its buffer goes straight to the primary plane; with explicit sync the backend waits for the acquire point and signals the release when it stops showing it | ✔ S3 |
 | YUV formats (video) | NV12 and similar, with conversion in the shader | S7 |
 
+### 5.4 Region ownership
+
+Starting with 0.3.0, Vela computes damage, opaque coverage, blur, upload
+areas and capture updates in C17. `region.c` stores half-open rectangles in
+horizontal bands. The rectangles never overlap, so a pixel under a
+translucent surface is blended once. The Vulkan pass clips each quad directly
+to those rectangles and joins identical adjacent bands after clipping.
+Projection merges small groups pairwise to avoid reprocessing the entire
+region for each transformed rectangle.
+
+wlroots 0.20 exposes Pixman regions for surface state, buffer age, cursor
+drawing, capture events and render callbacks. `region_wlr.c` converts those
+at the interface, copying the coordinates into owned storage. Pixman remains
+a build and runtime dependency there. The CPU-only cursor and capture-watch
+fixtures use wlroots' software renderer. Desktop rendering always uses Vela's
+Vulkan renderer. The [allocation policy](memory-allocation-policy.md)
+describes the full redraw and lock guarantees when a region fails.
+
+`compositor.region` checks the geometry against an independent pixel grid.
+The frame-path and damage-fallback tests exercise fragmented clips, output
+transforms, memory failures and recovery. Verify partial redraws against
+whole frames on a GPU with the functional layer and output rotation tests.
+
 ## 6. The frame, step by step
 
 For each output, when the time comes (§4.3):

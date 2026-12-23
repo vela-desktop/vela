@@ -266,7 +266,7 @@ struct vela_texture {
     struct vela_upload {
         struct wl_list link; // renderer->uploads, oldest first
         struct wlr_buffer *source; // the client's buffer, locked until the last piece
-        pixman_box32_t rects[VELA_UPLOAD_MAX_RECTS]; // what to copy, in buffer pixels
+        struct vela_rect rects[VELA_UPLOAD_MAX_RECTS]; // what to copy, in buffer pixels
         int rect_count;
         int rect; // the rectangle being copied
         int32_t row; // its next row
@@ -484,8 +484,8 @@ bool vela_renderer_stage_rows(struct vela_renderer *renderer, size_t row_bytes, 
 // Whether every row of these rectangles fits in the upload budget now, with
 // the chunks it needs allocated: then vela_renderer_stage_rows can't fail
 // for them until the next submission. Nothing is staged.
-bool vela_renderer_reserve_upload(struct vela_renderer *renderer, const pixman_box32_t *rects, int count,
-    uint32_t bytes_per_pixel);
+bool vela_renderer_reserve_upload(
+    struct vela_renderer *renderer, const struct vela_rect *rects, int count, uint32_t bytes_per_pixel);
 // The same for copies the CPU reads back (captures): cached memory, where
 // reading is many times faster than from the uncached memory uploads use.
 bool vela_renderer_stage_readback(struct vela_renderer *renderer, VkDeviceSize size, struct vela_staging *out);
