@@ -31,20 +31,9 @@ static bool valid(const struct vela_rect *r)
     return r->x1 < r->x2 && r->y1 < r->y2;
 }
 
-static bool overlaps(const struct vela_rect *a, const struct vela_rect *b)
-{
-    return a->x1 < b->x2 && a->y1 < b->y2 && a->x2 > b->x1 && a->y2 > b->y1;
-}
-
 static bool covers(const struct vela_rect *a, const struct vela_rect *b)
 {
     return a->x1 <= b->x1 && a->y1 <= b->y1 && a->x2 >= b->x2 && a->y2 >= b->y2;
-}
-
-static int32_t endpoint(int32_t start, unsigned length)
-{
-    int64_t end = (int64_t)start + length;
-    return end > INT32_MAX ? INT32_MAX : (int32_t)end;
 }
 
 static struct vela_rect *storage(struct vela_region *r)
@@ -63,7 +52,7 @@ static bool single(struct vela_region *r, struct vela_rect box)
 void vela_region_init_rect(struct vela_region *r, int x, int y, unsigned width, unsigned height)
 {
     vela_region_init(r);
-    struct vela_rect box = { x, y, endpoint(x, width), endpoint(y, height) };
+    struct vela_rect box = vela_rect_from_size(x, y, width, height);
     if (valid(&box)) single(r, box);
 }
 
@@ -256,7 +245,7 @@ static bool combine(
     if (op == JOIN) {
         if (a == b || !b->count || (a->count == 1 && covers(&a->bounds, &b->bounds))) return vela_region_copy(dst, a);
         if (!a->count || (b->count == 1 && covers(&b->bounds, &a->bounds))) return vela_region_copy(dst, b);
-    } else if (!a->count || !b->count || !overlaps(&a->bounds, &b->bounds)) {
+    } else if (!a->count || !b->count || !vela_rect_overlaps(&a->bounds, &b->bounds)) {
         if (op == SUBTRACT) return vela_region_copy(dst, a);
         vela_region_clear(dst);
         return true;
@@ -339,7 +328,7 @@ bool vela_region_union_rect(
 {
     if (dst == src) {
         if (vela_region_broken(dst)) return false;
-        struct vela_rect box = { x, y, endpoint(x, width), endpoint(y, height) };
+        struct vela_rect box = vela_rect_from_size(x, y, width, height);
         if (!valid(&box)) return true;
         if (!dst->count || covers(&box, &dst->bounds)) return single(dst, box);
         struct vela_rect *last = &storage(dst)[dst->count - 1];
@@ -379,14 +368,15 @@ bool vela_region_intersect_rect(
 
 enum vela_region_overlap vela_region_contains_rectangle(const struct vela_region *r, const struct vela_rect *box)
 {
-    if (!r->count || vela_region_broken(r) || !valid(box) || !overlaps(&r->bounds, box)) return VELA_REGION_OUT;
+    if (!r->count || vela_region_broken(r) || !valid(box) || !vela_rect_overlaps(&r->bounds, box))
+        return VELA_REGION_OUT;
     if (r->count == 1) return covers(&r->bounds, box) ? VELA_REGION_IN : VELA_REGION_PART;
     const struct vela_rect *rects = vela_region_rectangles(r, NULL);
     int32_t y = box->y1;
     for (int i = 0; i < r->count; ++i) {
         const struct vela_rect *p = &rects[i];
         if (p->y1 >= box->y2) break;
-        if (!overlaps(p, box)) continue;
+        if (!vela_rect_overlaps(p, box)) continue;
         // A band with any uncovered part of the box cannot become full:
         // the next rectangle starts after a horizontal gap.
         if (p->y1 > y || p->x1 > box->x1 || p->x2 < box->x2) return VELA_REGION_PART;

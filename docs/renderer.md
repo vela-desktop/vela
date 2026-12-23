@@ -574,6 +574,18 @@ to those rectangles and joins identical adjacent bands after clipping.
 Projection merges small groups pairwise to avoid reprocessing the entire
 region for each transformed rectangle.
 
+Occlusion needs the visible pixel count for each element. Subtracting the
+area of each disjoint overlap with the opaque coverage gives that count
+without building a temporary region, even when the element has many holes.
+If coverage breaks, the compositor keeps the remaining elements visible
+and retries the frame. A full redraw alone cannot recover a dropped element.
+
+The two strips between the corner squares of a rounded window are opaque
+where the content is opaque. Damage wholly inside either strip needs no
+shadow. In buffer coordinates the compositor can also skip decorations
+outside the damage bounds. Client surfaces still reach the render pass
+so it can collect acquire waits even when clipping removes every pixel.
+
 wlroots 0.20 exposes Pixman regions for surface state, buffer age, cursor
 drawing, capture events and render callbacks. `region_wlr.c` converts those
 at the interface, copying the coordinates into owned storage. Pixman remains

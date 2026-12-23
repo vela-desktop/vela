@@ -14,6 +14,20 @@ struct vela_rect {
     int32_t x1, y1, x2, y2;
 };
 
+// Keep the same saturated endpoints for area queries and stored regions.
+static inline struct vela_rect vela_rect_from_size(int x, int y, unsigned width, unsigned height)
+{
+    int64_t right = (int64_t)x + width;
+    int64_t bottom = (int64_t)y + height;
+    return (struct vela_rect) { x, y, right > INT32_MAX ? INT32_MAX : (int32_t)right,
+        bottom > INT32_MAX ? INT32_MAX : (int32_t)bottom };
+}
+
+static inline bool vela_rect_overlaps(const struct vela_rect *a, const struct vela_rect *b)
+{
+    return a->x1 < b->x2 && a->y1 < b->y2 && a->x2 > b->x1 && a->y2 > b->y1;
+}
+
 enum vela_region_overlap { VELA_REGION_OUT, VELA_REGION_IN, VELA_REGION_PART };
 
 // Zero-initialization gives an empty region. A region owns its storage:

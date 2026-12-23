@@ -81,17 +81,6 @@ static bool same_blur_look(const struct vela_blur_look *a, const struct vela_blu
     return a->saturation == b->saturation && a->strength == b->strength && a->tint == b->tint && a->glass == b->glass;
 }
 
-static int64_t region_area(const struct vela_region *region)
-{
-    int count = 0;
-    const struct vela_rect *rects = vela_region_rectangles(region, &count);
-    int64_t area = 0;
-    for (int i = 0; i < count; ++i) {
-        area += (int64_t)(rects[i].x2 - rects[i].x1) * (rects[i].y2 - rects[i].y1);
-    }
-    return area;
-}
-
 static void union_box(struct vela_region *region, const struct wlr_box *box)
 {
     vela_region_ok(vela_region_union_rect(region, region, box->x, box->y, (unsigned)(box->width > 0 ? box->width : 0),
@@ -555,15 +544,29 @@ void vela_build_elements(struct vela_scene *scene, struct vela_node *root, const
 
 // ------------------------------------------------------------- occlusion --
 
+// The two strips between the corner squares are surely inside the
+// rounded box. They remain opaque and receive no shadow.
+static bool inside_cross(const struct vela_rect *bounds, const struct wlr_box *box, int inset)
+{
+    int64_t right = (int64_t)box->x + box->width;
+    int64_t bottom = (int64_t)box->y + box->height;
+    return bounds->x1 >= box->x && bounds->x2 <= right && bounds->y1 >= box->y && bounds->y2 <= bottom
+        && ((bounds->x1 >= (int64_t)box->x + inset && bounds->x2 <= right - inset)
+            || (bounds->y1 >= (int64_t)box->y + inset && bounds->y2 <= bottom - inset));
+}
+
 // Rounded corners aren't opaque: four squares are removed.
 static void subtract_corners(const struct vela_element *e, struct vela_region *region)
 {
-    if (e->shape_radius <= 0.0f) {
+    if (e->shape_radius <= 0.0f || !vela_region_not_empty(region)) {
         return;
     }
     const struct wlr_box *r = &e->shape_rect;
     vela_region_ok(vela_region_intersect_rect(region, region, r->x, r->y, (unsigned)r->width, (unsigned)r->height));
     int c = (int)ceilf(e->shape_radius);
+    if (!vela_region_not_empty(region) || inside_cross(vela_region_extents(region), r, c)) {
+        return;
+    }
     struct vela_region corners;
     vela_region_init(&corners);
     vela_region_ok(vela_region_union_rect(&corners, &corners, r->x, r->y, (unsigned)c, (unsigned)c));
@@ -604,29 +607,50 @@ static void opaque_region(const struct vela_element *e, struct vela_region *out)
     subtract_corners(e, out);
 }
 
+// Each covered pixel belongs to exactly one rectangle. Count the pixels
+// left in the element without constructing a region for the difference.
+static int64_t visible_pixels(const struct wlr_box *box, const struct vela_region *covered)
+{
+    if (!vela_region_ok(!vela_region_broken(covered))) {
+        return (int64_t)box->width * box->height;
+    }
+    if (box->width <= 0 || box->height <= 0) return 0;
+    struct vela_rect bounds = vela_rect_from_size(box->x, box->y, (unsigned)box->width, (unsigned)box->height);
+    int64_t area = (int64_t)(bounds.x2 - bounds.x1) * (bounds.y2 - bounds.y1);
+    if (!vela_region_not_empty(covered) || !vela_rect_overlaps(&bounds, vela_region_extents(covered))) {
+        return area;
+    }
+
+    int count;
+    const struct vela_rect *rects = vela_region_rectangles(covered, &count);
+    for (int i = 0; i < count; ++i) {
+        const struct vela_rect *r = &rects[i];
+        if (r->y1 >= bounds.y2) break;
+        if (r->y2 <= bounds.y1) continue;
+        int x1 = vela_max(bounds.x1, r->x1), x2 = vela_min(bounds.x2, r->x2);
+        if (x1 >= x2) continue;
+        int y1 = vela_max(bounds.y1, r->y1), y2 = vela_min(bounds.y2, r->y2);
+        area -= (int64_t)(x2 - x1) * (y2 - y1);
+    }
+    return area;
+}
+
 // Drops what is covered by opaque surfaces (top to bottom).
 static void cull_occluded(struct vela_elements *elements)
 {
-    struct vela_region covered, visible, opaque;
+    struct vela_region covered, opaque;
     vela_region_init(&covered);
     vela_region_init(&opaque);
     for (int i = elements->count - 1; i >= 0; --i) {
         struct vela_element *e = &elements->items[i];
-        vela_region_init_rect(&visible, e->box.x, e->box.y, (unsigned)e->box.width, (unsigned)e->box.height);
-        // Out of memory, `covered` (or `visible`) is broken, and stays broken
-        // for every element below: keep them all. Drawing too much is
-        // correct; dropping an element that shows is not, and redrawing the
-        // whole output would not bring it back.
-        bool known = vela_region_ok(vela_region_subtract(&visible, &visible, &covered));
-        e->visible = !known || vela_region_not_empty(&visible);
-        e->visible_area = !known ? (int64_t)e->box.width * e->box.height
-            : e->visible        ? region_area(&visible)
-                                : 0;
+        // A full redraw cannot recover a dropped element. Keep everything
+        // below a failed union and let the frame retry with fresh coverage.
+        e->visible_area = visible_pixels(&e->box, &covered);
+        e->visible = e->visible_area > 0 || vela_region_broken(&covered);
         if (e->visible) {
             opaque_region(e, &opaque);
             vela_region_ok(vela_region_union(&covered, &covered, &opaque));
         }
-        vela_region_fini(&visible);
     }
     vela_region_fini(&covered);
     vela_region_fini(&opaque);
@@ -682,6 +706,7 @@ void vela_draw_elements(struct vela_scene *scene, struct vela_pass *pass, const 
     const struct vela_region *clip, enum wl_output_transform output_transform, int width, int height)
 {
     enum wl_output_transform to_buffer = wlr_output_transform_invert(output_transform);
+    const struct vela_rect *damage = clip && vela_region_not_empty(clip) ? vela_region_extents(clip) : NULL;
     for (int i = 0; i < elements->count; ++i) {
         const struct vela_element *e = &elements->items[i];
         if (!e->visible) {
@@ -689,6 +714,11 @@ void vela_draw_elements(struct vela_scene *scene, struct vela_pass *pass, const 
         }
         struct wlr_box dst;
         wlr_box_transform(&dst, &e->box, to_buffer, width, height);
+        // Even a fully clipped client buffer must register its acquire wait.
+        if (damage && !e->surface) {
+            struct vela_rect bounds = vela_rect_from_size(dst.x, dst.y, (unsigned)dst.width, (unsigned)dst.height);
+            if (!vela_rect_overlaps(&bounds, damage)) continue;
+        }
         struct wlr_box shape = { 0 };
         if (e->shape_radius > 0.0f) {
             wlr_box_transform(&shape, &e->shape_rect, to_buffer, width, height);
@@ -696,6 +726,9 @@ void vela_draw_elements(struct vela_scene *scene, struct vela_pass *pass, const 
         if (e->shadow_sigma > 0.0f) {
             struct wlr_box window;
             wlr_box_transform(&window, &e->shadow_window, to_buffer, width, height);
+            int inset = (int)ceilf(e->shape_radius);
+            bool has_inner = window.width > 2LL * inset && window.height > 2LL * inset;
+            if (has_inner && damage && inside_cross(damage, &window, inset)) continue;
             // Under the window the shadow isn't visible: the shader works only
             // on the frame around it (the corners stay, they're rounded).
             struct vela_region ring;
@@ -703,8 +736,7 @@ void vela_draw_elements(struct vela_scene *scene, struct vela_pass *pass, const 
             if (clip) {
                 vela_region_ok(vela_region_intersect(&ring, &ring, clip));
             }
-            int inset = (int)ceilf(e->shape_radius);
-            if (window.width > 2 * inset && window.height > 2 * inset) {
+            if (has_inner && vela_region_not_empty(&ring)) {
                 struct vela_region inner;
                 vela_region_init_rect(
                     &inner, window.x + inset, window.y, (unsigned)(window.width - 2 * inset), (unsigned)window.height);

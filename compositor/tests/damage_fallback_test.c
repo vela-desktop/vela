@@ -186,10 +186,120 @@ static void frame_finish(struct vela_output_frame *frame)
     vela_region_fini(&frame->scene_damage);
 }
 
+// Compare culling with the original region subtraction. Translucent probes
+// all see the same opaque mask, including holes and one-pixel slivers.
+static void test_visible_area(void)
+{
+    const struct wlr_box probes[] = {
+        { -1, -1, 3, 3 },
+        { 0, 0, 1, 1 },
+        { -2, 0, 2, 3 },
+        { 2, -1, 1, 1 },
+        { INT_MIN, INT_MIN, INT_MAX, INT_MAX },
+        { -2, -1, INT_MAX, INT_MAX },
+        { INT_MAX - 3, INT_MAX - 2, 8, 8 },
+        { INT_MAX, 0, 1, 1 },
+    };
+    struct vela_elements list = { 0 };
+    for (size_t i = 0; i < sizeof(probes) / sizeof(probes[0]); ++i) {
+        const struct wlr_box *b = &probes[i];
+        add_element(&list, b->x, b->y, b->width, b->height);
+        list.items[i].opacity = 0.5f;
+    }
+    const int count = list.count;
+    for (int mask = 0; mask < (1 << 10); ++mask) {
+        list.count = count;
+        for (int bit = 0; bit < 9; ++bit) {
+            if (mask & (1 << bit)) add_element(&list, bit % 3 - 1, bit / 3 - 1, 1, 1);
+        }
+        // Repeat each 3x3 mask with a large intersection and a clipped one.
+        if (mask & (1 << 9)) {
+            add_element(&list, INT_MIN, INT_MIN, 100000, 100000);
+            add_element(&list, INT_MAX - 2, INT_MAX - 1, 8, 8);
+        }
+        unsigned long before = vela_region_failures;
+        cull_occluded(&list);
+        CHECK(vela_region_failures == before);
+
+        struct vela_region covered = { 0 };
+        for (int i = count; i < list.count; ++i) {
+            const struct wlr_box *b = &list.items[i].box;
+            CHECK(vela_region_union_rect(&covered, &covered, b->x, b->y, (unsigned)b->width, (unsigned)b->height));
+        }
+        for (int i = 0; i < count; ++i) {
+            const struct wlr_box *b = &probes[i];
+            struct vela_region visible;
+            vela_region_init_rect(&visible, b->x, b->y, (unsigned)b->width, (unsigned)b->height);
+            CHECK(vela_region_subtract(&visible, &visible, &covered));
+            int n;
+            const struct vela_rect *rects = vela_region_rectangles(&visible, &n);
+            int64_t area = 0;
+            for (int j = 0; j < n; ++j) {
+                area += (int64_t)(rects[j].x2 - rects[j].x1) * (rects[j].y2 - rects[j].y1);
+            }
+            CHECK(list.items[i].visible == vela_region_not_empty(&visible));
+            CHECK(list.items[i].visible_area == area);
+            vela_region_fini(&visible);
+        }
+        vela_region_fini(&covered);
+    }
+    free(list.items);
+}
+
+static void test_rounded_bounds(void)
+{
+    const struct vela_element e = { .shape_rect = { -4, 1, 8, 6 }, .shape_radius = 1.5f };
+    // The shadow must stay visible just outside the window and in all
+    // four corner squares. Test the first pixel on both sides of each edge.
+    for (int y = 0; y <= 7; ++y) {
+        for (int x = -5; x <= 4; ++x) {
+            bool inside = x >= -4 && x < 4 && y >= 1 && y < 7;
+            bool corner = (x < -2 || x >= 2) && (y < 3 || y >= 5);
+            struct vela_rect pixel = { x, y, x + 1, y + 1 };
+            CHECK(inside_cross(&pixel, &e.shape_rect, 2) == (inside && !corner));
+        }
+    }
+
+    // A strip ending at the corner needs no temporary storage. Moving
+    // one pixel into the corner must still remove the overlapping part.
+    struct vela_region region;
+    vela_region_init_rect(&region, -4, 3, 8, 2);
+    unsigned long before = vela_region_failures;
+    failing = true;
+    subtract_corners(&e, &region);
+    failing = false;
+    CHECK(vela_region_failures == before && is_rect(&region, -4, 3, 8, 2));
+    vela_region_fini(&region);
+    vela_region_init_rect(&region, -4, 2, 8, 2);
+    subtract_corners(&e, &region);
+    CHECK(vela_region_n_rects(&region) == 2);
+    CHECK(visible_pixels(&(struct wlr_box) { -4, 2, 8, 2 }, &region) == 4);
+    vela_region_fini(&region);
+}
+
 // Occlusion culling drops what opaque elements cover; when its regions
 // fail it must keep everything instead.
 static void test_culling(void)
 {
+    // A hole would split a temporary visible region into four rectangles.
+    // Measuring it must still work when all allocations fail.
+    struct vela_region covered;
+    vela_region_init_rect(&covered, 1, 1, 1, 1);
+    unsigned long failures = vela_region_failures;
+    failing = true;
+    int64_t area = visible_pixels(&(struct wlr_box) { 0, 0, 3, 3 }, &covered);
+    failing = false;
+    CHECK(area == 8 && vela_region_failures == failures);
+    const struct wlr_box clipped = { INT_MAX - 3, INT_MAX - 2, 8, 8 };
+    CHECK(visible_pixels(&clipped, &covered) == 6);
+    vela_region_fini(&covered);
+
+    // A broken mask keeps the full logical area, even at a saturated edge.
+    make_broken(&covered);
+    CHECK(visible_pixels(&clipped, &covered) == 64);
+    CHECK(vela_region_failures == failures + 1);
+    vela_region_fini(&covered);
+
     for (int fail = 0; fail < 2; ++fail) {
         struct vela_elements list = { 0 };
         add_element(&list, 60, 10, 10, 10); // below the right one: covered
@@ -372,6 +482,7 @@ static void test_mapping(void)
 
 int main(void)
 {
+    test_visible_area();
     // Needs no failing allocator (its counters are local), so Memcheck
     // still sees the frame damage handling and the region cleanup.
     test_after_drawing();
@@ -382,6 +493,7 @@ int main(void)
     }
     test_mapping();
     test_damage_copies();
+    test_rounded_bounds();
     test_culling();
     test_before_drawing();
     test_after_ring();
