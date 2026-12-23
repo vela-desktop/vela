@@ -7,6 +7,7 @@ from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
+import shlex
 import subprocess
 import sys
 import tempfile
@@ -72,6 +73,24 @@ def current_profile(env):
     return desired_profile(initial, initial[0]['name'], {k: current[k] for k in ('width', 'height', 'refresh_mhz')})
 
 
+def resource_check():
+    from harness import BUILD
+    from private_resources import run_resources
+    if not os.environ.get('VELA_SELFTEST_SLICE'):
+        raise RuntimeError('Run the resource fixture through the unprivileged selftest supervisor')
+    with tempfile.TemporaryDirectory() as temporary:
+        root = Path(temporary)
+        isolation = {'PIPEWIRE_REMOTE': str(root / 'no-pipewire'),
+                     'DBUS_SYSTEM_BUS_ADDRESS': 'unix:path=' + str(root / 'no-system-bus')}
+        shell = shlex.quote(str(Path(BUILD) / 'shell/vela-shell'))
+        with Session(size='1920x1080@60', env=isolation, startup=shell) as session:
+            env = client_environment(session)
+            renderer = private_renderer.vela(session) if os.environ.get('VELA_P4_EVIDENCE') else None
+            summary = run_resources('vela', current_profile(env), env, Path(tool('vela-pattern')).parent,
+                                    root, [sys.executable, '-c', KEYBOARD, tool('vela-input')], renderer=renderer)
+            print('VELA_RESOURCE_EVIDENCE ' + json.dumps(summary), flush=True)
+
+
 class ScalingController(unittest.TestCase):
     def test_scaling_matrix_real_fractional_buffers_and_offline_pixel_audit(self):
         from types import SimpleNamespace
@@ -111,5 +130,8 @@ class ScalingController(unittest.TestCase):
             print('VELA_SCALING_EVIDENCE ' + json.dumps(summary), flush=True)
 
 
-if __name__ == "__main__":
-    unittest.main()
+if __name__=='__main__':
+    if sys.argv[1:] == ['--resources']:
+        resource_check()
+    else:
+        unittest.main()

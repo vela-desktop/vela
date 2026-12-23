@@ -18,7 +18,8 @@ PARSE_ERRORS = {'renderer-unavailable', 'ambiguous-renderer', 'invalid-renderer-
 GL_FIELDS = {'Compositing Type': 'compositing_type', 'OpenGL vendor string': 'gl_vendor',
              'OpenGL renderer string': 'renderer', 'OpenGL version string': 'gl_version'}
 ZINK = 'Venus: OpenGL clients use Zink on Vulkan'
-KWIN_SOCKETS = ('wayland-vela-scaling-check',)
+KWIN_SCALING_SOCKET = 'wayland-vela-scaling-check'
+KWIN_SOCKETS = ('wayland-session-selftest', 'wayland-private-p3', KWIN_SCALING_SOCKET)
 
 
 def _base(target):
@@ -80,7 +81,7 @@ def vela(session):
         return _unsupported('vela', 'session-log-unavailable')
 
 
-def private_kwin_session(env, runtime):
+def private_kwin_session(env, runtime, *, sockets=(KWIN_SCALING_SOCKET,)):
     """Verify the virtual KWin endpoint and its private session bus."""
     runtime = Path(runtime)
     address = env.get('DBUS_SESSION_BUS_ADDRESS', '')
@@ -89,14 +90,14 @@ def private_kwin_session(env, runtime):
     # Never fall back to the login bus, a list of addresses or autolaunch.
     endpoint = re.fullmatch(r'unix:(?:path|abstract)=([^,;]+)(?:,guid=[a-fA-F0-9]{32})?', address)
     return bool(runtime.name == 'runtime' and runtime.is_absolute() and env.get('XDG_RUNTIME_DIR') == str(runtime)
-                and socket.parent == runtime and socket.name in KWIN_SOCKETS and 'WAYLAND_SOCKET' not in env and endpoint
+                and socket.parent == runtime and socket.name in sockets and 'WAYLAND_SOCKET' not in env and endpoint
                 and (re.fullmatch(r'/(?:var/)?tmp/dbus-[A-Za-z0-9_-]+', endpoint[1])
                      or endpoint[1] == str(runtime / 'bus')) and socket.is_socket())
 
 
 def kwin(env, runtime):
     """Query the existing compositor on the explicitly isolated dbus-run-session bus."""
-    if not private_kwin_session(env, runtime):
+    if not private_kwin_session(env, runtime, sockets=KWIN_SOCKETS):
         return _unsupported('plasma', 'private-session-unverified')
     address = env['DBUS_SESSION_BUS_ADDRESS']
     command = ['/usr/bin/busctl', '--address=' + address, '--auto-start=no', '--json=short', '--timeout=3s',

@@ -159,6 +159,9 @@ if(TARGET KF6::Screen AND TARGET Qt6::Gui AND TARGET Qt6::DBus)
     add_test(NAME benchmark-desktop-analyze COMMAND ${Python3_EXECUTABLE}
         ${PROJECT_SOURCE_DIR}/benchmarks/tests/desktop_analyze_parity.py $<TARGET_FILE:vela-bench-desktop>)
     set_tests_properties(benchmark-desktop-analyze PROPERTIES TIMEOUT 60)
+    add_test(NAME benchmark-idle-inhibit-cli COMMAND ${Python3_EXECUTABLE}
+        ${PROJECT_SOURCE_DIR}/benchmarks/tests/idle_inhibit.py $<TARGET_FILE:vela-bench-desktop>)
+    set_tests_properties(benchmark-idle-inhibit-cli PROPERTIES TIMEOUT 45 SKIP_RETURN_CODE 77)
     add_test(NAME benchmark-desktop-workspace COMMAND ${Python3_EXECUTABLE}
         ${PROJECT_SOURCE_DIR}/benchmarks/tests/workspace_integration.py $<TARGET_FILE:vela-bench-desktop>)
     set_tests_properties(benchmark-desktop-workspace PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 77)
@@ -309,6 +312,11 @@ add_test(NAME benchmark-gpu-calibration COMMAND vela-gpu-calibration-test)
 add_test(NAME benchmark-slowgpu-cli COMMAND ${Python3_EXECUTABLE}
     ${PROJECT_SOURCE_DIR}/benchmarks/tests/slowgpu_cli.py $<TARGET_FILE:vela-slowgpu>)
 set_tests_properties(benchmark-slowgpu-cli PROPERTIES TIMEOUT 20)
+if(TARGET vela-bench-desktop AND BENCH_KWIN AND BENCH_DBUS_RUN)
+    add_test(NAME benchmark-plasma-contention-integration COMMAND ${Python3_EXECUTABLE}
+        ${PROJECT_SOURCE_DIR}/benchmarks/tests/plasma_scaling_integration.py $<TARGET_FILE:vela-bench-desktop> --contention)
+    set_tests_properties(benchmark-plasma-contention-integration PROPERTIES TIMEOUT 150 LABELS "gpu" RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
+endif()
 if(TARGET vela-bench-desktop AND BENCH_DBUS_RUN AND VELA_BUILD_COMPOSITOR AND VELA_BUILD_SHELL)
     add_test(NAME benchmark-p3-loads-integration COMMAND ${Python3_EXECUTABLE}
         ${PROJECT_SOURCE_DIR}/benchmarks/tests/desktop_integration.py slow-apps)
