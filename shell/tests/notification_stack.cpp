@@ -130,6 +130,27 @@ private slots:
         QCOMPARE(tiles(stack), QStringLiteral("(45), 46, 47, 48, 49"));
     }
 
+    // New ones over a full stack that is leaving.
+    void newOnesOverLeavingOnes()
+    {
+        NotificationServer server;
+        NotificationStack stack(&server);
+        QAbstractItemModelTester tester(&stack);
+        std::vector<uint> old;
+        for (const char* name : { "a", "b", "c", "d" }) {
+            old.push_back(notify(server, QString::fromLatin1(name)));
+        }
+        for (const uint id : old) {
+            server.dismiss(id);
+        }
+        QCOMPARE(tiles(stack), QStringLiteral("(a), (b), (c), (d)"));
+        for (const char* name : { "e", "f", "g", "h" }) {
+            notify(server, QString::fromLatin1(name));
+            QVERIFY(stack.count() <= 5);
+        }
+        QCOMPARE(tiles(stack), QStringLiteral("(d), e, f, g, h"));
+    }
+
     // Sharing starts, or the center opens: nothing stays on screen, not even
     // what was already leaving.
     void atOnce()

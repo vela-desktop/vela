@@ -112,6 +112,31 @@ Item {
             compare(invoked.count + dismissed.count, 0, "on its way out it takes no input")
         }
 
+        // Pressed when it starts to leave (a fifth one pushes it out), released
+        // on its way: the notification is already in the center.
+        function test_toast_leaves_under_a_press() {
+            const links = "Read <a href=\"https://example.org\">the engine's notes in full</a>"
+            for (const target of ["tile", "action", "close", "link"]) {
+                const t = toast({ body: target === "link" ? links : "The engine's notes" })
+                const spies = ["invoked", "dismissed", "linkActivated"].map(
+                    name => createTemporaryObject(spy, root, { target: t, signalName: name }))
+                const asked = () => spies.reduce((sum, s) => sum + s.count, 0)
+                tryCompare(t, "opacity", 1, 5000)
+                tryCompare(t.transform[0], "x", 0, 5000)
+                const text = textsOf(t).find(x => x.text === links)
+                const [item, x, y] = target === "tile" ? [t, 200, 20]
+                    : target === "action" ? [findButton(t, "Reply"), 30, 15]
+                    : target === "close" ? [findButton(t, "", "Close"), 12, 12] : [text, 70, 8]
+                mouseClick(item, x, y)
+                compare(asked(), 1, `${target}: a click counts`)
+                mousePress(item, x, y)
+                t.leaving = true
+                mouseRelease(item, x, y)
+                compare(asked(), 1, `${target}: released on its way out`)
+                t.destroy()
+            }
+        }
+
         // Dismissed while it still comes in.
         function test_toast_turns_back() {
             const t = toast()

@@ -35,6 +35,20 @@ Rectangle {
     property bool leaving: false
     signal gone()
 
+    // A press can come before it leaves and its release after.
+    function invoke(key) {
+        if (!leaving)
+            invoked(key)
+    }
+    function dismiss() {
+        if (!leaving)
+            dismissed()
+    }
+    function activateLink(link) {
+        if (!leaving)
+            linkActivated(link)
+    }
+
     readonly property bool expressive: Theme.expressive
     objectName: "toast"
     height: content.implicitHeight + 28
@@ -73,7 +87,7 @@ Rectangle {
     TapHandler {
         acceptedButtons: Qt.RightButton
         enabled: !toast.leaving
-        onTapped: toast.dismissed()
+        onTapped: toast.dismiss()
     }
 
     MouseArea {
@@ -82,7 +96,7 @@ Rectangle {
         hoverEnabled: true
         // Left click: invoke the app's default action, if any;
         // otherwise dismiss as before.
-        onClicked: toast.hasDefaultAction ? toast.invoked("default") : toast.dismissed()
+        onClicked: toast.hasDefaultAction ? toast.invoke("default") : toast.dismiss()
     }
 
     Column {
@@ -131,7 +145,7 @@ Rectangle {
             maximumLineCount: 4
             elide: Text.ElideRight
             linkColor: Theme.accentFill
-            onLinkActivated: link => toast.linkActivated(link)
+            onLinkActivated: link => toast.activateLink(link)
         }
 
         // The app's actions ("Reply", "Mark as read"...).
@@ -147,7 +161,7 @@ Rectangle {
                     implicitHeight: 30
                     text: modelData.label
                     font.pixelSize: Theme.fontCaption
-                    onClicked: toast.invoked(modelData.key)
+                    onClicked: toast.invoke(modelData.key)
                 }
             }
         }
@@ -164,7 +178,7 @@ Rectangle {
         opacity: toastMouse.containsMouse || hovered ? 1 : 0
         Behavior on opacity { Eased { duration: Theme.fast } }
         Accessible.name: qsTr("Close")
-        onClicked: toast.dismissed()
+        onClicked: toast.dismiss()
         contentItem: Item {
             Shape {
                 anchors.centerIn: parent

@@ -7,6 +7,14 @@
 
 #include <algorithm>
 
+namespace {
+
+// The popups and one on its way out. A client that sends many at once pushes
+// out one with each: they would pile up over the whole screen.
+constexpr int mostTiles = NotificationServer::maxVisible + 1;
+
+} // namespace
+
 NotificationStack::NotificationStack(NotificationServer* server, QObject* parent)
     : QAbstractListModel(parent)
     , m_server(server)
@@ -83,6 +91,7 @@ void NotificationStack::inserted(int first, int last)
         endInsertRows();
     }
     Q_EMIT countChanged();
+    dropLeaving(mostTiles);
 }
 
 // The server still has the rows: their values are kept for the way out.
@@ -107,9 +116,7 @@ void NotificationStack::removed()
 {
     Q_EMIT dataChanged(index(0), index(count() - 1), { LeavingRole });
     Q_EMIT leavingChanged();
-    // A client that sends many at once pushes out one with each: only the last
-    // of them is seen leaving, or they would pile up over the whole screen.
-    dropLeaving(NotificationServer::maxVisible + 1);
+    dropLeaving(mostTiles);
 }
 
 void NotificationStack::dropLeaving(int most)
