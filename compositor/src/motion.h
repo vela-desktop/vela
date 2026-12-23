@@ -108,6 +108,9 @@ extern const struct vela_curve vela_decelerate;
 // part of the time, from when the app has redrawn.
 #define VELA_WINDOW_MAXIMIZE_MS VELA_MOTION_SLOW_MS
 #define VELA_WINDOW_MAXIMIZE_CROSSFADE 0.5
+// An app that has answered and still has its old size by this part of the time
+// keeps it. Later there is no way left to turn back in.
+#define VELA_WINDOW_MAXIMIZE_KEPT 0.7
 
 // Snap preview: grows from the center of the area and lights up.
 #define VELA_SNAP_PREVIEW_MS VELA_MOTION_FAST_MS

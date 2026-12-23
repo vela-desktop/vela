@@ -263,10 +263,14 @@ static void show_window(struct vela_view *view)
 
 static void cancel_animation(struct animation *animation)
 {
-    if (animation->owner && animation->kind == VELA_SNAPSHOT_MORPH) {
-        show_window(animation->owner);
-    }
+    struct vela_view *owner = animation->owner;
+    const enum vela_snapshot_kind kind = animation->kind;
     animation_destroy(animation);
+    if (owner && kind == VELA_SNAPSHOT_MORPH) {
+        show_window(owner);
+    } else if (owner && kind == VELA_SNAPSHOT_RESTORE) {
+        vela_view_finish_restore(owner); // hidden until now
+    }
 }
 
 void vela_snapshot_cancel(struct vela_server *server, struct vela_view *view)
@@ -429,14 +433,33 @@ static void morph_towards(struct animation *a, struct wlr_box to)
     a->to_scale_y = (double)to.height / from->height;
 }
 
-// Whether the real window shows what the app drew for its new frame.
-static bool morph_redrawn(const struct animation *a, struct wlr_box frame)
+// Heads for another frame from what is on screen, the motion at `p`.
+static void morph_retarget(struct animation *a, struct wlr_box to, double p)
+{
+    const double x = a->to_x, y = a->to_y, scale_x = a->to_scale, scale_y = a->to_scale_y;
+    morph_towards(a, to);
+    // The start that puts the window where it is now, on the way to `to`. Near
+    // the end there is no way left to bend: the start would be so far off that
+    // an output a frame behind would show the window elsewhere.
+    p = fmin(p, 0.95);
+    const double rest = p / (1.0 - p);
+    a->from_x += (x - a->to_x) * rest;
+    a->from_y += (y - a->to_y) * rest;
+    a->from_scale += (scale_x - a->to_scale) * rest;
+    a->from_scale_y += (scale_y - a->to_scale_y) * rest;
+}
+
+// Whether the real window shows what the app drew for its new frame, after a
+// fraction `x` of the time. Many apps answer with an image of the old size and
+// redraw later: only after a while does that mean that they keep it.
+static bool morph_redrawn(const struct animation *a, struct wlr_box frame, double x)
 {
     const struct wlr_box *old = &a->snapshot->frame;
     const bool resized = frame.width != old->width || frame.height != old->height;
     const bool same_size =
         fabs(old->width * a->to_scale - old->width) < 1.0 && fabs(old->height * a->to_scale_y - old->height) < 1.0;
-    return !a->owner->size_pending && vela_view_image_fits(a->owner) && (resized || same_size);
+    return !a->owner->size_pending && vela_view_image_fits(a->owner)
+        && (resized || same_size || x >= VELA_WINDOW_MAXIMIZE_KEPT);
 }
 
 // The morph after a fraction `x` of its time, the motion at `p`. The window
@@ -447,11 +470,11 @@ static void apply_morph(struct animation *a, double x, double p)
     struct vela_view *view = a->owner;
     const struct wlr_box frame = vela_view_frame_box(view);
     const bool fits = vela_view_image_fits(view);
-    const bool redrawn = morph_redrawn(a, frame);
+    const bool redrawn = morph_redrawn(a, frame, x);
     if (redrawn) {
         // Where the window really is: an app can take another size than the
         // one asked (a terminal's whole cells).
-        morph_towards(a, frame);
+        morph_retarget(a, frame, p);
         // So with its corners: only now does an app that draws its own shadow,
         // but not while maximized, show it, and it isn't clipped.
         a->to_radius = view->tree->shape.enabled ? view->tree->shape.radius : 0.0;

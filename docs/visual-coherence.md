@@ -474,10 +474,15 @@ old image over it.
   darker for a moment. A blurred one shows no old image, which would hide the
   blur: its content changes at once, inside the same motion.
 - The frame it ends in is the window's own once the app has redrawn: a terminal
-  can take a slightly smaller size than the one asked.
+  can take a slightly smaller size than the one asked. It bends towards that
+  frame from where it is; only near the end does it jump the rest. An app that
+  answered but still has its old size after 70% of the time is taken to keep
+  it, and the window comes back. Not sooner: many apps answer first and redraw
+  later, and one that redraws after that point turns the window round twice.
   A window of fixed size only moves.
 - Turning back halfway starts from the frame on screen. A drag, a resize or
-  fullscreen ends the morph: the window is at once where the user has it.
+  fullscreen ends the morph: the window is at once where the user has it. They
+  end the flight of a window restored from the taskbar too, which shows it.
 - On X11 the frame changes before the app redraws, so there the old image
   covers the window until its buffer has the new size.
 

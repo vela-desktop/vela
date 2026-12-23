@@ -33,6 +33,9 @@
 // --see-through: the same fill without the blur, like a transparent terminal.
 // --fixed-size: minimum and maximum size are the window's, and it keeps that
 // size whatever the compositor asks, like many dialogs.
+// --keep-size: it keeps its size too, but doesn't say so in advance.
+// --late-size MS: answers a new size with an image of the old one, and draws
+// at the new one MS later, like apps that lay out in another thread.
 // --popup X,Y: also opens a 200x150 magenta menu (xdg-popup), anchored at
 // point (X, Y) of the window; it may slide to stay on screen.
 // --transient-delay MS: after the parent maps, opens another xdg_toplevel
@@ -92,6 +95,8 @@ static struct ext_background_effect_surface_v1* effect; // with --glass
 static int glass;
 static int seeThrough; // glass without the blur
 static int fixedSize;
+static int keepSize;
+static int lateSizeMs;
 
 static struct wl_surface* surface;
 static struct wp_viewport* viewport;
@@ -583,7 +588,13 @@ static const struct xdg_wm_base_listener wmBaseListener = { onPing };
 static void onSurfaceConfigure(void* data, struct xdg_surface* xdg, uint32_t serial)
 {
     xdg_surface_ack_configure(xdg, serial);
-    if (pendingWidth > 0 && pendingHeight > 0 && !fixedSize) {
+    if (pendingWidth > 0 && pendingHeight > 0 && !fixedSize && !keepSize) {
+        if (lateSizeMs > 0 && configured && (pendingWidth != logicalWidth || pendingHeight != logicalHeight)) {
+            wl_surface_commit(surface);
+            wl_display_flush(connection);
+            fprintf(stderr, "vela-pattern: answered %dx%d with the old size\n", pendingWidth, pendingHeight);
+            usleep((useconds_t)lateSizeMs * 1000);
+        }
         logicalWidth = pendingWidth;
         logicalHeight = pendingHeight;
     }
@@ -666,6 +677,10 @@ int main(int argc, char** argv)
             glass = seeThrough = 1;
         } else if (!strcmp(argv[arg], "--fixed-size")) {
             fixedSize = 1;
+        } else if (!strcmp(argv[arg], "--keep-size")) {
+            keepSize = 1;
+        } else if (!strcmp(argv[arg], "--late-size") && arg + 1 < argc) {
+            lateSizeMs = atoi(argv[++arg]);
         } else if (!strcmp(argv[arg], "--popup") && arg + 1 < argc
             && sscanf(argv[arg + 1], "%d,%d", &popupX, &popupY) == 2) {
             popupWanted = 1;

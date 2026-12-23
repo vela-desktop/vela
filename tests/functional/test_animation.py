@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import re
 import signal
+import subprocess
 import time
 import unittest
 
@@ -547,6 +548,37 @@ class MorphIsOneWindow(unittest.TestCase):
             self.assertNotEqual(frames[0][1][1][:2], frames[-1][1][1][:2])
             self.assertEqual((before["w"], before["h"]), (800, 400))
 
+    def steps(self, frames):
+        """How far the window's width goes from one frame to the next."""
+        widths = [box[2] for _, (_, box, _, _, _) in frames]
+        return [b - a for a, b in zip(widths, widths[1:])]
+
+    def test_an_app_that_keeps_its_size(self):
+        """It answers and doesn't change: the window comes back to its own
+        frame inside the animation, not with a jump at the end."""
+        with Session(env={"VELA_DEBUG_ANIMATION": "1"}) as vela:
+            slow_animations(vela)
+            window = vela.open_window(command=self.pattern("--keep-size"))
+            frames, _ = self.morph(vela, window, "maximize")
+            w = vela.state().window(window)
+            self.assertEqual((w["w"], w["h"]), (800, 400))
+            # Loosely: the last frame sampled can be a little before the end.
+            for got, want in zip(frames[-1][1][1], (w["x"], w["y"], w["w"], w["h"])):
+                self.assertAlmostEqual(got, want, delta=60)
+
+    def test_an_app_that_answers_before_it_redraws(self):
+        """Its first answer still has the old size: the window keeps growing."""
+        with Session(env={"VELA_DEBUG_ANIMATION": "1"}) as vela:
+            slow_animations(vela)
+            path = vela.next_client_log()
+            window = vela.open_window(command=self.pattern("--late-size", "80"))
+            frames, _ = self.morph(vela, window, "maximize")
+            self.assertIn("answered 1920x1080 with the old size", Path(path).read_text())
+            self.assertFalse(frames[0][1][4], "the old size isn't the new image")
+            self.assertTrue(frames[-1][1][4], "the app has redrawn")
+            self.assertGreaterEqual(min(self.steps(frames)), -0.01, "the window went back")
+            self.assertAlmostEqual(frames[-1][1][1][2], 1920, delta=20)
+
     def test_a_drag_takes_the_window_at_once(self):
         with Session(env={"VELA_DEBUG_ANIMATION": "1"}) as vela:
             slow_animations(vela)
@@ -584,6 +616,60 @@ class MorphIsOneWindow(unittest.TestCase):
                         self.assertAlmostEqual(image, 0.99, delta=1e-3)
                     else:
                         self.assertAlmostEqual(image, min(0.99, 1.0 - crossfade), delta=2e-3)
+
+
+class RestoreCutShort(unittest.TestCase):
+    """The real window is hidden until the flight from the taskbar ends. What
+    ends it early must show the window."""
+
+    def restore(self, vela, window, cut, undo):
+        slow_animations(vela)
+        shown = vela.pixels().at(960, 540)
+        self.assertNotEqual(shown, (0, 0, 0))
+        for _ in range(4):
+            mark = len(vela.log_text())
+            vela.command(f"window {window} minimize")
+            vela.wait_for(lambda _: re.search(r"animation: minimize #\d+ retired", vela.log_text()[mark:]),
+                          read_state=False, what="minimized")
+            self.assertEqual(vela.pixels().at(960, 540), (0, 0, 0))
+            mark = len(vela.log_text())
+            vela.command(f"window {window} restore")
+            vela.wait_for(lambda _: "animation: restore #" in vela.log_text()[mark:], read_state=False,
+                          what="restoring")
+            cut()
+            time.sleep(1.2)
+            if not re.search(r"animation: restore #\d+ retired", vela.log_text()[mark:]):
+                break
+            undo() # too late, on a busy machine
+        else:
+            self.fail("the restore always ended before it could be cut short")
+        self.assertNotEqual(vela.pixels().at(960, 540), (0, 0, 0), "the window stayed hidden")
+
+    def test_keyboard_move(self):
+        with Session(env={"VELA_DEBUG_ANIMATION": "1"}) as vela:
+            window = vela.open_window(800, 400, decorated=True)
+            self.restore(vela, window, lambda: vela.command(f"window {window} move"),
+                         lambda: vela.keys("Escape"))
+
+    def test_fullscreen(self):
+        if not os.path.exists(tool("vela-x11")):
+            self.skipTest("vela-x11 not built (needs xcb)")
+        with Session(env={"VELA_DEBUG_ANIMATION": "1"}) as vela:
+            if "Xwayland not available" in vela.log_text():
+                self.skipTest("Xwayland not available")
+            display = vela.wait_for_log("Xwayland on DISPLAY=", lambda line: line.split("DISPLAY=")[1].split()[0])
+            env = dict(vela.client_env, DISPLAY=display)
+            id_file = os.path.join(vela.directory, "xid")
+            window = vela.open_window(command=[tool("vela-x11"), "--id-file", id_file, "800", "400"],
+                                      timeout=15, env=env)
+            xid = Path(id_file).read_text().strip()
+
+
+            def fullscreen(state):
+                subprocess.run([tool("vela-x11"), "--fullscreen", xid, state], env=env, check=True, timeout=10)
+                vela.wait_for(lambda s: s.window(window)["fullscreen"] == (state == "on"), what=f"fullscreen {state}")
+            self.restore(vela, window, lambda: fullscreen("on"), lambda: fullscreen("off"))
+            self.assertTrue(vela.state().window(window)["fullscreen"])
 
 
 class MorphCorners(unittest.TestCase):
