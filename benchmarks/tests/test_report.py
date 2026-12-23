@@ -27,6 +27,11 @@ class Report(unittest.TestCase):
             for i, key in enumerate(("lower", "upper")):
                 self.assertAlmostEqual(points[q-1][i], audit[f"injection_to_presentation_{key}_ms"][f"p{q}"])
         self.assertFalse(report_data._percentiles(rows, injections[:-1], audit))
+        for sample, events in ((dict(audit, warmup_actions=0), injections),
+                               (dict(audit, actions=99), injections),
+                               (audit, injections + injections[-1:])):
+            with self.assertRaisesRegex(BenchError, "measurement budget"):
+                report_data._percentiles(rows, events, sample)
         injections[-1]["before_monotonic_ns"] -= 3000
         with self.assertRaisesRegex(BenchError, "Input curve"):
             report_data._percentiles(rows, injections, audit)
@@ -59,6 +64,25 @@ class Report(unittest.TestCase):
                 report_data.report_context(root, data)
             with self.assertRaisesRegex(BenchError, "Frame trace"):
                 report_data._intervals(rows, dict(motion, warmup_frames=0))
+
+    def test_plot_reader_keeps_the_listed_directory_open(self):
+        from unittest.mock import patch
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = root / "block"
+            folder.mkdir()
+            name = "block/client.jsonl"
+            path = root / name
+            path.write_text("measured block")
+            files = {name: file_hash(path)}
+            self.assertIsNone(report_data._evidence(root, {}, name))
+            self.assertEqual(report_data._evidence(root, files, name), b"measured block")
+            # The original path was checked before the directory changed.
+            with patch.object(report_data, "_archived_file", return_value=path):
+                original = folder.rename(root / "previous")
+                folder.symlink_to(original, target_is_directory=True)
+                with self.assertRaises(OSError):
+                    report_data._evidence(root, files, name)
 
     def test_document_policy_and_package_claims(self):
         data = archive("responsiveness")

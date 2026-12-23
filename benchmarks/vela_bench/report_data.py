@@ -2,16 +2,19 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """Read the small part of an audited P5 export needed for timeline plots."""
 
+from contextlib import ExitStack
 from datetime import datetime
 import hashlib
+import os
 from pathlib import Path
+import stat
 from statistics import quantiles
 
 from . import BenchError
 from .archive import decode_json, read_json
 from .campaign import _archived_file
 from .diagnostics import distribution
-from .measurements import VERSION
+from .measurements import INPUT_SAMPLES, INPUT_WARMUP, VERSION
 from .series import MIN_P95_SAMPLES
 from .suite import scenarios
 
@@ -20,7 +23,22 @@ def _evidence(directory, files, name):
     """Only reopen listed inputs. Bind the exact bytes plotted to their digest."""
     if name not in files:
         return None
-    raw = _archived_file(directory, name).read_bytes()
+    path = _archived_file(directory, name)
+    # Pin the archive and each validated subdirectory while opening the
+    # listed file. A replacement link must not redirect a plot read.
+    flags = os.O_RDONLY | os.O_NOFOLLOW
+    with ExitStack() as stack:
+        parent = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+        stack.callback(os.close, parent)
+        for part in path.relative_to(directory).parts[:-1]:
+            parent = os.open(part, flags | os.O_DIRECTORY, dir_fd=parent)
+            stack.callback(os.close, parent)
+        fd = os.open(path.name, flags | os.O_NONBLOCK, dir_fd=parent)
+        stack.callback(os.close, fd)
+        if not stat.S_ISREG(os.fstat(fd).st_mode):
+            raise BenchError("Report input must be a regular archive file")
+        with os.fdopen(fd, "rb", closefd=False) as stream:
+            raw = stream.read()
     if hashlib.sha256(raw).hexdigest() != files[name]:
         raise BenchError("Report input changed after the campaign audit")
     return raw
@@ -35,13 +53,15 @@ def _percentiles(events, injections, sample):
     """Match input_metrics, retaining order statistics only up to the p95 budget."""
     frames = {r["input_id"]: r["frame"] for r in events if r.get("event") == "commit"}
     stamps = {r["frame"]: r["presentation_ns"] for r in events if r.get("event") == "presented"}
-    warmup = sample["warmup_actions"]
-    shown = [stamps[frames[i]] for i in range(warmup + 1, len(injections) + 1)]
-    if len(shown) < MIN_P95_SAMPLES:
+    if len(injections) - INPUT_WARMUP < MIN_P95_SAMPLES:
         return []
+    if (sample["warmup_actions"] != INPUT_WARMUP or sample["actions"] != INPUT_SAMPLES
+            or len(injections) != INPUT_WARMUP + INPUT_SAMPLES):
+        raise BenchError("Input curve differs from the client measurement budget")
+    shown = [stamps[frames[i]] for i in range(INPUT_WARMUP + 1, INPUT_WARMUP + INPUT_SAMPLES + 1)]
     curves = []
     for endpoint, key in (("lower", "after_monotonic_ns"), ("upper", "before_monotonic_ns")):
-        values = [max(0, stamp - event[key]) for stamp, event in zip(shown, injections[warmup:])]
+        values = [max(0, stamp - event[key]) for stamp, event in zip(shown, injections[INPUT_WARMUP:], strict=True)]
         if distribution(values) != sample[f"injection_to_presentation_{endpoint}_ms"]:
             raise BenchError("Input curve disagrees with audited presentation times")
         # Inclusive quantiles interpolate at (n - 1) * q within each block.
