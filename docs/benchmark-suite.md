@@ -1229,8 +1229,10 @@ remain P3–P5 work.
 
 ### P2 implementation and acceptance scope
 
-The current `p2-neutral-client-v2` workload runs through the same executor after
-fresh instrument calibration. Each block keeps its own raw evidence and can
+The historical `p2-neutral-client-v2` workload has been superseded by
+[`p2-neutral-client-v4`](../benchmarks/README.md#p2-neutral-client-measurements).
+Both use the same executor after fresh instrument calibration.
+Each block keeps its own raw evidence and can
 be resumed only under the same immutable selection, installation and hardware
 conditions. `--fast` changes independent repetition count only, never sample
 budgets, warm-up or controls:
@@ -1336,8 +1338,9 @@ normal repetitions remain deferred; no old acceptance is transferred to v2.
 
 ### P3 implementation and acceptance scope
 
-`observe` executes the separate fixed `p3-desktop-observation-v2` workload,
-with independently selectable responsiveness/motion/slow-apps phases, one repetition
+`observe` now runs [`p3-desktop-observation-v7`](../benchmarks/desktop-observation.md).
+The following description covers the superseded `p3-desktop-observation-v2`
+workload, with independently selectable responsiveness/motion/slow-apps phases, one repetition
 in fast mode or three in normal mode. It uses the common privileged campaign
 and per-block session/calibration/restoration contracts. P2 archives and metric
 identities remain unchanged. A missing scene tool fails before takeover.

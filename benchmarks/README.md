@@ -216,7 +216,10 @@ benchmarks or a desktop ranking. With `--probe` alone there is no input or
 optical measurement, controlled monitor/power state, campaign repetition or
 warm-up qualification. Use `qualify` for the full instrument acceptance report.
 The CPU sleep is an instrument control rather than the slow-GPU B3 workload.
-Without `--probe`, `session-test` continues to run only lifecycle checks.
+`session-test` runs only lifecycle checks when you omit `--probe`,
+`--conditions` and `--calibrate`. On its own, `--conditions` changes the
+physical display, brightness and power profile during the session.
+`--calibrate` enables both the probe and controlled conditions.
 
 The root worker lives outside the reserved UID's teardown scope. PID 1 invokes
 cleanup through `ExecStopPost`, including after timeout or worker failure.
