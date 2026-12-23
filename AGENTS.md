@@ -30,6 +30,11 @@ Read the [Vela philosophy](docs/philosophy.md) before proposing features, settin
 - Reproduce regressions on the base where feasible and show that the test catches the original failure. Exercise relevant real triggers including keyboard, mouse, taskbar, Qt clients and multiple outputs. For display work cover 100%, 125% and 150% scaling and relevant refresh rates from 60 to 360 Hz, including VRR where available. Report hardware gaps explicitly.
 - Distinguish passed, skipped, not run and not applicable. CPU results cannot establish GPU behavior. For documentation changes run `python3 scripts/check-docs.py` and `git diff --check`.
 
+## Choose backports during review
+
+- For each fix on `main`, check whether the latest published Beta is affected. Record the decision and evidence in the PR. Apply `backport-0.<minor>` to the source PR for important fixes only, including crashes, data loss, security fixes after disclosure, serious regressions and broken installs or updates. Leave ordinary improvements, features and refactors for the next minor. Flag uncertainty for the maintainer. See [release branches](docs/release-channels.md#release-branches).
+- Keep fixes separable from refactors. Include the regression test and any user-visible note. For a conflict, inspect the [backport report](docs/release-automation.md#maintenance-backports), preserve the original SHA and author, and verify the adaptation on the supported branch. Never discard changes to the cumulative draft or use a blanket conflict override.
+
 ## Review before external feedback
 
 Review the full diff against the target branch before the first push, before pushing substantial revisions and before requesting external review. Reuse an audit if the diff and base are unchanged. Choose the depth by the impact of a failure.
