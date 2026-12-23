@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Brando Giuffrida
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import Vela.Controls
 
@@ -15,6 +17,7 @@ Window {
     // C++ controls visibility so the layer can remap without losing notifications.
     visible: false
     color: "transparent"
+    readonly property var popups: Popups
 
     // The tiles and the room around them. While one leaves, the window keeps
     // its height: the others move inside it, and it shrinks once, at the end.
@@ -22,11 +25,11 @@ Window {
     readonly property int gap: 8
     property real held: 1
     function hold() {
-        held = Popups.leaving ? Math.max(held, wanted) : wanted
+        held = popups.leaving ? Math.max(held, wanted) : wanted
     }
     onWantedChanged: hold()
     Connections {
-        target: Popups
+        target: root.popups
         function onLeavingChanged() { root.hold() }
     }
 
@@ -53,7 +56,7 @@ Window {
         width: parent.width - 24
 
         Repeater {
-            model: Popups
+            model: root.popups
 
             delegate: Item {
                 id: slot
@@ -85,7 +88,7 @@ Window {
                     property: "shown"
                     to: 0
                     duration: Theme.fast
-                    onFinished: Popups.release(slot.model.stackKey)
+                    onFinished: root.popups.release(slot.model.stackKey)
                 }
             }
         }

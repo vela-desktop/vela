@@ -58,9 +58,13 @@ QVariant NotificationStack::data(const QModelIndex& index, int role) const
 int NotificationStack::rowOf(int serverRow) const
 {
     for (int i = 0; i < count(); ++i) {
-        if (!m_rows[size_t(i)].gone && serverRow-- == 0) {
+        if (m_rows[size_t(i)].gone) {
+            continue;
+        }
+        if (serverRow == 0) {
             return i;
         }
+        --serverRow;
     }
     return count();
 }
