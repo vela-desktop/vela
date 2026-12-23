@@ -153,7 +153,7 @@ def print_plan(plan):
         if plan.get("execution_mode") == "exercise":
             print("P1 exercise: every phase slot runs fixed instrument controls only; no family measurements.")
         elif plan.get("execution_mode") == "measure":
-            print("P2 client and P4 pattern/resource measurements; full family coverage and performance comparisons remain unavailable.")
+            print("Fixed native measurements. Family coverage is partial and archive performance comparisons are pending.")
     else:
         print("Host-side checks only. No session takeover or settings changes.")
 
@@ -636,10 +636,13 @@ def main(argv=None):
             return status
         if args.command == "phases":
             from .workloads import PHASES as AVAILABLE
+            from .desktop import PHASES as DESKTOP
+            from .measurements import PHASES as CLIENT
+            from .platform_workloads import PHASES as PLATFORM
             data = {name: dict(info, implemented=name in ("check", "calibrate", "report") or name in AVAILABLE,
-                               client_measurements_available=name in ('responsiveness','motion','slow-apps'),
-                               desktop_observations_available=name in ('responsiveness','motion','slow-apps'),
-                               platform_measurements_available=name in ('scaling','overhead'),
+                               client_measurements_available=name in CLIENT,
+                               desktop_observations_available=name in DESKTOP,
+                               platform_measurements_available=name in PLATFORM,
                                exercise_available=name not in ("check", "calibrate", "report")) for name, info in PHASES.items()}
             if args.json:
                 print(json.dumps(data, indent=2))
@@ -647,9 +650,9 @@ def main(argv=None):
                 for name, info in data.items():
                     state = "available" if info["implemented"] else "planned"
                     if info["client_measurements_available"]:
-                        state = "client+UI"
-                    if info['platform_measurements_available']:
-                        state = 'available'
+                        state = "client+UI" if info["desktop_observations_available"] else "client-only"
+                    elif info["platform_measurements_available"]:
+                        state = "platform"
                     print(f"{name:16} {state:10} {info['description']}")
                     print(f"  requires: {', '.join(info['requirements']) or 'none'}; takeover: {info['takeover']}")
                     if info["exercise_available"]:

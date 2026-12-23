@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 
 """Production P4 scaling controller on a private headless Vela, fixture input only."""
+from contextlib import contextmanager
 import json
 import os
 from pathlib import Path
@@ -12,14 +13,17 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests/functional"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from harness import Session,tool
+from harness import PrivateBus, Session, hermetic_environment, tool
 from vela_bench.conditions import normalized_outputs,desired_profile
 from p4_fixture import run_fixture
 import private_renderer
+
+WLR_RANDR = os.environ.get('VELA_TEST_WLR_RANDR', 'wlr-randr')
 
 KEYBOARD='''import json,subprocess,sys,time
 device=subprocess.Popen([sys.argv[1],'-'],stdin=subprocess.PIPE,stdout=subprocess.PIPE,text=True)
@@ -35,6 +39,17 @@ try:
 finally:
     device.stdin.close();device.wait(timeout=3)
 '''
+
+
+@contextmanager
+def private_session():
+    with tempfile.TemporaryDirectory(prefix='vela-p4-') as home:
+        env = hermetic_environment(os.environ, home)
+        if os.environ.get('VELA_P4_EVIDENCE'):
+            env['VELA_P4_EVIDENCE'] = os.environ['VELA_P4_EVIDENCE']
+        with patch.dict(os.environ, env, clear=True), PrivateBus() as bus:
+            with Session(size='1920x1080@60', env={'DBUS_SESSION_BUS_ADDRESS': bus.address}) as session:
+                yield session
 
 
 def client_environment(session):
@@ -53,7 +68,7 @@ def corpus_environment(session):
 
 
 def current_profile(env):
-    initial = normalized_outputs(subprocess.check_output(['wlr-randr', '--json'], env=env, text=True), 'vela')
+    initial = normalized_outputs(subprocess.check_output([WLR_RANDR, '--json'], env=env, text=True), 'vela')
     current = next(m for m in initial[0]['modes'] if m['id'] == initial[0]['current_mode_id'])
     return desired_profile(initial, initial[0]['name'], {k: current[k] for k in ('width', 'height', 'refresh_mhz')})
 
@@ -79,7 +94,7 @@ def resource_check():
 class ScalingController(unittest.TestCase):
     def test_scaling_matrix_real_fractional_buffers_and_offline_pixel_audit(self):
         from types import SimpleNamespace
-        with Session(size='1920x1080@60') as session,tempfile.TemporaryDirectory() as temporary:
+        with private_session() as session, tempfile.TemporaryDirectory() as temporary:
             directory=Path(temporary)
             requested = os.environ.get('VELA_TEST_CORPUS')
             mode = 'corpus' if requested == '1' else 'full' if requested else 'pattern'
@@ -98,7 +113,7 @@ class ScalingController(unittest.TestCase):
                         return SimpleNamespace(stdout='inactive\n',returncode=0)
                     if 'wlr-randr' in command or '/usr/bin/wlr-randr' in command:
                         at=next(i for i,v in enumerate(command) if v.endswith('wlr-randr'))
-                        return subprocess.run(command[at:],env=env,capture_output=True,text=True,check=True,timeout=15)
+                        return subprocess.run([WLR_RANDR,*command[at+1:]],env=env,capture_output=True,text=True,check=True,timeout=15)
                     if '_capture' in command:
                         path=str(directory/'transient.png')
                         began=time.monotonic_ns()

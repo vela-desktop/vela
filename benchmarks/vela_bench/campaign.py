@@ -27,7 +27,7 @@ from .calibration import require_uinput
 from .discovery import campaign_targets, discover, file_hash
 from .host import Layout, campaign_lock, load_setup, qualification_lock, require_workers_stopped, trusted
 from .model import MEASUREMENTS, fingerprint, load_campaign, make_plan, vela_environment
-from .platform_workloads import CORPUS_VERSIONS
+from .platform_workloads import CORPUS_VERSIONS, SESSION_VERSIONS, VERSION as PLATFORM_VERSION
 from .qualification import P0_INSTRUMENTS, audit_pilot, evidence_name, qualification_summary
 
 
@@ -165,6 +165,28 @@ def planned_block_request(plan, block_id, target, *, verify_current=False):
                if measured and block.get("phase")=="scaling" and workload in CORPUS_VERSIONS else {})}
 
 
+def application_identity(description):
+    return {key: description[key] for key in ("toolkit_version", "font_sha256")}
+
+
+def verify_platform_identity(context, state, target, measurements):
+    pilot = state.get("plan", {})
+    # P5 attaches package metadata to the plan. The pilot records only
+    # the session files it re-resolves before launching the desktop.
+    launched = pilot.get("targets", {})
+    planned = context["targets"][target]
+    if "artifact" in planned or "packages" in planned:
+        launched = campaign_targets(launched, context)
+    if (not context.get("launcher_files") or state.get("launcher_files") != context["launcher_files"]
+            or launched != {target: planned}
+            or not context.get("input_policy") or pilot.get("input_policy") != context["input_policy"]):
+        raise BenchError("Platform pilot differs from the planned tools, desktop or input policy")
+    if measurements["phase"] == "overhead":
+        workload = measurements["scenarios"]["local-application"]["resources"]["workload"]
+        if application_identity(workload) != context.get("local_application"):
+            raise BenchError("Qt version or font differs from the planned local application")
+
+
 def audit_block(source, block, plan, state, *, evidence_files=None):
     instruments = not (plan.get("case") in ("measure", "suite") and block.get("phase") == "overhead")
     audit = dict(audit_pilot(source, block["target"], block["fault"], instruments=instruments, evidence_files=evidence_files))
@@ -211,8 +233,16 @@ def audit_block(source, block, plan, state, *, evidence_files=None):
             if "corpus_inventory" in expected:
                 checks['corpus_inventory_binding']=(audit['measurements'].get('corpus_inventory')==expected['corpus_inventory']
                     and audit['measurements'].get('corpus_uid')==plan['context']['uid'])
+            if block["phase"] == "overhead" or expected["workload"] == PLATFORM_VERSION:
+                # Bind the actual login even when the scaling corpus has no
+                # supported clients from which to obtain a process UID.
+                session = read_json(source / evidence_name(f"{block['target']}-session.json", evidence_files))
+                if session["session"]["User"] != str(context["uid"]):
+                    raise BenchError("Platform session differs from the planned benchmark account")
             checks['measurement_method_binding']=(audit['measurements'].get('method')==expected['workload']
                 and audit['measurements'].get('spec')==expected['block']['measurement_spec'])
+            if expected["workload"] == PLATFORM_VERSION and checks["measurement_method_binding"]:
+                verify_platform_identity(context, state, block["target"], audit["measurements"])
         if desktop_block(plan, block):
             from .desktop import EXTENDED_VERSIONS, audit_observation
             audit["desktop_observation"] = audit_observation(source, block["target"],
@@ -467,8 +497,10 @@ def inspect_campaign(directory):
     scheduled = plan["kind"] == "execution-campaign"
     measured = scheduled and plan["case"] == "measure"
     observed = scheduled and plan["case"] == "observe"
+    scope = ("fixed-native-workloads" if any(b.get("phase") in ("scaling", "overhead") for b in accepted)
+             else "neutral-client-measurements")
     qualification = ({"status": "not-requested", "checks": {},
-                      "scope": "coarse-desktop-observation" if observed else "neutral-client-measurements" if measured else "campaign-core-exercise"} if scheduled else
+                      "scope": "coarse-desktop-observation" if observed else scope if measured else "campaign-core-exercise"} if scheduled else
                      qualification_summary(accepted, list(plan["context"]["targets"])))
     conditions = resolved_conditions(directory, plan)
     if conditions is None and any(block["status"] == "complete" for block in accepted):
@@ -551,20 +583,38 @@ def exercise_coverage(plan, rows):
 
 
 def require_selection_instruments(host, layout, setup, current, selection):
-    """Shared non-takeover instrument checks for single and combined campaigns."""
+    """Check installed instruments before any session takeover."""
     from .measurements import PHASES as neutral_phases
-    neutral = selection["case"] in ("measure", "suite") and any(
-        phase in neutral_phases for phase in selection["execution"]["phases"]
-    )
-    needs_calibration = (selection["kind"] == "calibration-campaign" or selection["case"] in ("exercise", "observe")
-                         or neutral or (selection["case"] == "suite" and "scaling" in selection["execution"]["phases"]))
-    if needs_calibration:
+    phases = selection["execution"]["phases"] if selection["case"] in ("measure", "suite") else []
+    neutral = any(phase in neutral_phases for phase in phases)
+    if "scaling" in phases:
+        from .corpus import describe_inventory
+        pattern = layout.helper.parent / "vela-pattern"
+        if str(pattern) not in setup["files"]:
+            raise BenchError("Scaling requires installed vela-pattern. Run setup --tools-dir BUILD/tools")
+        trusted(pattern)
+        current["corpus_inventory"] = describe_inventory(host, layout, setup)
+    if "overhead" in phases:
+        from .platform_workloads import require_local_application
+        if str(layout.probe) not in setup["files"]:
+            raise BenchError("Resource animation requires installed vela-bench-probe before takeover")
+        trusted(layout.probe)
+        for name in ("vela-pattern", "vela-bench-input", "vela-bench-desktop"):
+            path = layout.helper.parent / name
+            if str(path) not in setup["files"]:
+                raise BenchError(f"Resource interactions require installed {name} before takeover")
+            trusted(path)
+        current["local_application"] = application_identity(require_local_application(host, layout, setup))
+    if phases != ["overhead"]:
         for name in P0_INSTRUMENTS:
             path = layout.helper.parent / name
             if str(path) not in setup["files"]:
                 raise BenchError("Install all P0 instruments first: setup --tools-dir BUILD/tools")
             trusted(path)
-        require_uinput()
+    require_uinput()
+    if "scaling" in phases or "overhead" in phases:
+        from .platform_workloads import require_window_instruments
+        require_window_instruments(host, layout, phases)
     if selection["case"] == "suite":
         adapter = layout.helper.parent / "vela-bench-desktop"
         if str(adapter) not in setup["files"]:
@@ -574,25 +624,6 @@ def require_selection_instruments(host, layout, setup, current, selection):
             raise BenchError("Installed adapter lacks temporary idle control. Rebuild and refresh setup before takeover")
     if selection["case"] == "observe" or (selection["case"] == "suite" and neutral):
         require_desktop_instruments(host, layout, setup)
-    if selection["case"] in ("measure", "suite") and "scaling" in selection["execution"]["phases"]:
-        pattern = layout.helper.parent / "vela-pattern"
-        if str(pattern) not in setup["files"]:
-            raise BenchError("Scaling requires installed vela-pattern; run setup --tools-dir BUILD/tools")
-        trusted(pattern)
-        from .corpus import describe_inventory
-        current['corpus_inventory']=describe_inventory(host,layout,setup)
-    if selection['case'] in ('measure', 'suite') and 'overhead' in selection['execution']['phases']:
-        if str(layout.probe) not in setup['files']:
-            raise BenchError('Resource animation requires installed vela-bench-probe before takeover')
-        trusted(layout.probe)
-        for name in ('vela-pattern', 'vela-bench-input', 'vela-bench-desktop'):
-            path=layout.helper.parent/name
-            if str(path) not in setup['files']:
-                raise BenchError(f'Resource interactions require installed {name} before takeover; run setup --tools-dir BUILD/tools')
-            trusted(path)
-        from .platform_workloads import require_local_application
-        require_local_application(host, layout, setup)
-        require_uinput()
     if selection["case"] in ("observe", "measure", "suite") and "slow-apps" in selection["execution"]["phases"]:
         require_load_instruments(host, layout, setup, selection["case"])
 
@@ -826,9 +857,10 @@ def execute(
             print(f"Durable campaign evidence: {directory}", flush=True)
         elif observed:
             print("P3 native launcher/window/desktop actions; coarse captures only, no frame-level motion ranking.", flush=True)
+        elif measured:
+            print(f"Fixed measurements for {', '.join(plan['execution']['phases'])}. Family coverage is partial.", flush=True)
         else:
-            print("Fixed native measurements; full application-corpus and family coverage remain incomplete." if measured else
-                  "These are instrument/feasibility checks, not the five performance benchmarks.", flush=True)
+            print("These are instrument/feasibility checks, not the five performance benchmarks.", flush=True)
         if exercise:
             print(
                 f"P1 exercise: {', '.join(plan['execution']['phases'])}; "
@@ -906,12 +938,17 @@ def execute(
             print(f"[{block['id']}] version {version}, attempt {attempts}, elapsed {elapsed:.0f} s, "
                   f"roughly {remaining / 60:.1f} min remaining. Preparing fresh session.", flush=True)
             remaining -= block.get("measurement_budget_seconds", 30) + block.get("preparation_budget_seconds", 60)
+            instruments = not block["fault"] and not (measured and phase == "overhead")
             source = layout.base / "pilots" / attempt["pilot_run_id"]
             try:
-                refreshed=context(host, layout, selected)
-                if 'corpus_inventory' in plan['context']:
+                refreshed = context(host, layout, selected)
+                if "corpus_inventory" in plan["context"]:
                     from .corpus import describe_inventory
-                    refreshed['corpus_inventory']=describe_inventory(host,layout,load_setup(host,layout))
+                    refreshed["corpus_inventory"] = describe_inventory(host, layout, load_setup(host, layout))
+                if "local_application" in plan["context"]:
+                    from .platform_workloads import require_local_application
+                    description = require_local_application(host, layout, load_setup(host, layout))
+                    refreshed["local_application"] = application_identity(description)
                 if refreshed != plan["context"]:
                     raise BenchError("Installed versions or environment changed during campaign")
                 options = {"campaign_block_id": block["id"]} if exercise or measured or observed else {}
@@ -924,9 +961,9 @@ def execute(
                     seconds=5,
                     assume_yes=True,
                     layout=layout,
-                    presentation_probe=not block["fault"] and not (measured and phase == "overhead"),
+                    presentation_probe=instruments,
                     controlled=True,
-                    calibrate=not block["fault"] and not (measured and phase == "overhead"),
+                    calibrate=instruments,
                     countdown=False,
                     run_id=attempt["pilot_run_id"],
                     fault=block["fault"],
@@ -1097,9 +1134,11 @@ body{font:16px/1.5 system-ui;max-width:75rem;margin:3rem auto;padding:0 1rem;bac
 table{border-collapse:collapse;width:100%}td,th{text-align:left;padding:.5rem;border-bottom:1px solid #ccd4dc}
 pre{white-space:pre-wrap;overflow-wrap:anywhere}img{max-width:100%}
 </style>"""
+    platform = measured and any(b["phase"] in ("scaling", "overhead") for b in data["blocks"])
     document += ("<h1>P3 desktop observation</h1><p>Native launcher, window and desktop actions verified through coarse output captures. No frame-level motion or optical latency claims.</p>" if observed else
-                 "<h1>Native benchmark measurements</h1><p>Fixed client, scaling-pattern and session-resource scenarios. Additional shell response, window movement, "
-                 "full application-corpus coverage are incomplete. Contention coverage is declared per workload version. Software timestamps are not optical latency.</p>" if measured else
+                 "<h1>Native benchmark measurements</h1><p>Scaling uses original captures. Resource measurements run without capture.</p>" if platform else
+                 "<h1>P2 native-client measurements</h1><p>Fixed input, animation and paired contention workloads. "
+                 "Presentation metrics use software timestamps.</p>" if measured else
                  "<h1>P1 campaign core exercise</h1><p>Scheduled phase slots ran fixed instrument controls only. "
                  "Zero measurement blocks executed. The named benchmark families were not measured.</p>" if exercise else
                  "<h1>Qualification and calibration</h1><p>Instrument acceptance evidence.</p>")
@@ -1157,6 +1196,7 @@ pre{white-space:pre-wrap;overflow-wrap:anywhere}img{max-width:100%}
                     (group["phase"], group["target"], group["scenario"], group["independent_blocks"], metric + ' (' + values['unit'] + ')',
                      f"{values['median']:.3f}", f"{values['min']:.3f}–{values['max']:.3f}")) + "</tr>"
         document += "</table><h2>Raw-derived scenario results and paired load effects</h2><pre>" + escape(json.dumps(data["measurements"], indent=2)) + "</pre>"
+    if measured and any(b["phase"] == "scaling" for b in data["blocks"]):
         document += '<h2>Original scaling captures</h2>'
         for block in data['blocks']:
             if block.get('status')=='complete' and block.get('phase')=='scaling':
@@ -1637,6 +1677,12 @@ def _read_export(directory):
     plan = _verify_export_plan(directory, files, data) if checkpoint else data["plan"]
     frozen_plan = (_read_export_evidence(directory, files, "campaign-plan.json")
                    if "campaign-plan.json" in files else {})
+    if not checkpoint:
+        # P4 v7 and later always exported a checkpoint. Do not let a
+        # stripped manifest route those blocks through the legacy reader.
+        for source in (data, plan, frozen_plan):
+            if any(row.get("workload") in SESSION_VERSIONS for row in source.get("blocks", [])):
+                raise BenchError("Exported platform measurement has no verified checkpoint")
     if plan.get("vela_sync_test") is not None or frozen_plan.get("vela_sync_test") is not None:
         flags = vela_environment(plan.get("vela_sync_test", False))
         if not flags or plan != frozen_plan or plan.get("execution", {}).get("vela_runtime_environment", flags) != flags:
@@ -1710,12 +1756,16 @@ def _read_export(directory):
                 if any(sample.get('producer',{}).get('device',{}).get('uid')!=plan['context']['uid']
                        for sample in actual['scenarios'].values() if 'producer' in sample):
                     raise BenchError('Exported producer UID differs from the planned benchmark account')
-            if block.get('phase') == 'scaling' and actual.get('method') in CORPUS_VERSIONS:
-                if 'campaign-plan.json' not in manifest['files']:
-                    raise BenchError('Exported corpus has no hashed immutable plan')
-                plan=read_json(directory/'campaign-plan.json')
-                if (actual.get('corpus_inventory')!=plan['context'].get('corpus_inventory')
-                        or actual.get('corpus_uid')!=plan['context']['uid']):
+            if not checkpoint and block.get("phase") in ("scaling", "overhead"):
+                if not frozen_plan or plan != frozen_plan:
+                    raise BenchError("Exported platform measurement differs from its frozen plan")
+                if block["phase"] == "overhead":
+                    session = _read_export_evidence(directory, files, f"{block['id']}/{block['target']}-session.json")
+                    if session["session"]["User"] != str(plan["context"]["uid"]):
+                        raise BenchError("Exported resource session differs from the planned benchmark account")
+                elif actual.get("method") in CORPUS_VERSIONS and (
+                        actual.get("corpus_inventory") != plan["context"].get("corpus_inventory")
+                        or actual.get("corpus_uid") != plan["context"]["uid"]):
                     raise BenchError('Exported corpus differs from frozen campaign tools/session')
             if actual != block.get("audit", {}).get("measurements"):
                 raise BenchError("Exported measurement audit differs from raw evidence")

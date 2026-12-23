@@ -26,12 +26,18 @@ durations were approximately 77–89 ms rather than the requested 150 ms,
 within the current declared tolerance. Full family coverage and comparative claims remain
 incomplete. There are no new published comparative results.
 
-P4 now implements native Wayland scaling-pattern captures and UID-wide
-CPU/PSS collection for idle, fixed client animation and synthetic local work.
-The corpus/resource-interaction coverage and physical P4 acceptance remain
-incomplete. Nonzero pixel differences are measured outcomes, not instrument
-failures; invalid identities, capture geometry or restoration still reject a
-block. See [P4 scope](benchmark-suite.md#p4-implementation-and-acceptance-scope).
+For installed Vela and Plasma sessions, the [P4 benchmark guide](../benchmarks/README.md#measure-scaling-and-session-resources-p4)
+describes two independent measurements. `scaling` preserves output pixels
+and checks client geometry across five scales. `overhead` measures CPU
+and proportional set size (PSS) across the reserved user session with
+capture disabled. See the [accounting boundaries](../benchmarks/resources.md#accounting-boundaries)
+before interpreting totals or attributing changes to the compositor.
+
+The [P5 operator guide](../benchmarks/suite.md) combines the five families
+in one campaign. The earlier physical runs described in the
+[acceptance record](benchmark-suite.md#p4-implementation-and-acceptance-scope)
+cover only the methods tested at the time. The integrated campaign still
+needs physical qualification.
 
 The 2026-11-01 benchmark-branch integration includes upstream `efdc9c6`.
 Deferred capture and cooperative GPU-producer dispatches require fresh

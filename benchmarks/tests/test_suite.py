@@ -435,9 +435,19 @@ class SuiteCampaign(unittest.TestCase):
         self.fail_plasma = False
         self.unsupported = None
         self.context = fixture()[0]["context"]
+        self.context["input_policy"] = "fixture"
+        self.host = SimpleNamespace(run=lambda *args, **kwargs: SimpleNamespace(stdout="--idle-inhibit"))
+        for descriptor in self.context["targets"].values():
+            descriptor.update(packages={"status": "observed"}, artifact={"source_revision": "a"*40},
+                              binary_source_revision="a"*40)
         self.sleep = patch("vela_bench.campaign.time.sleep").start()
         self.context["environment"]["literal"] = "<script>unsafe</script>"
-        patch("vela_bench.campaign.require_selection_instruments").start()
+        self.setup["files"][str(self.layout.helper.parent / "vela-pattern")] = "fixture"
+        patch("vela_bench.campaign.require_desktop_instruments").start()
+        patch("vela_bench.campaign.require_load_instruments").start()
+        patch("vela_bench.platform_workloads.require_window_instruments").start()
+        self.qt = patch("vela_bench.platform_workloads.require_local_application",
+                        return_value={"font_sha256": "f"*64, "toolkit_version": "6.9.2"}).start()
         patch("vela_bench.pilot.audit_suite_session").start()
         patch("vela_bench.corpus.describe_inventory", return_value={}).start()
         patch("vela_bench.campaign.audit_pilot", return_value={"status": "passed", "checks": {"restored": True}}).start()
@@ -453,19 +463,28 @@ class SuiteCampaign(unittest.TestCase):
         block = request["block"]
         self.assertEqual(options["calibrate"], block["phase"] != "overhead")
         state = read_json(path / "state.json")
-        descriptor = dict(self.context["targets"][target], binary_source_revision=None)
-        atomic_json(path / "state.json", dict(state, campaign_block=request, plan={"targets": {target: descriptor}},
+        descriptor = {"components": self.context["targets"][target]["components"], "binary_source_revision": None}
+        plan = {"targets": {target: descriptor}, "input_policy": "fixture"}
+        atomic_json(path / f"{target}-session.json", {"session": {"User": "1001"}})
+        atomic_json(path / "state.json", dict(state, campaign_block=request, plan=plan,
                                               launcher_files=self.context["launcher_files"]))
         atomic_json(path / "block-workload.json", dict(request, status="passed"))
         atomic_json(path / "fixture.json", fake_result(block["phase"], block["track"], unsupported=self.unsupported))
 
     def run_suite(self, **params):
         with contextlib.redirect_stdout(io.StringIO()):
-            return campaign.execute(SimpleNamespace(), case="suite", assume_yes=True, layout=self.layout,
+            return campaign.execute(self.host, case="suite", assume_yes=True, layout=self.layout,
                                     fast=params.pop("fast", True), **params)
 
     def export(self):
         return campaign.export_campaign(self.layout.path("exports"), campaign.latest(self.layout), self.layout)
+
+    def test_platform_block_must_use_the_planned_qt_application_even_without_scaling(self):
+        self.qt.return_value["font_sha256"] = "b" * 64
+        self.assertEqual(self.run_suite(phases=["overhead"]), 1)
+        saved = campaign.latest(self.layout)
+        self.assertEqual(saved["measurement_blocks_executed"], 0)
+        self.assertIn("planned local application", saved["blocks"][0]["error"])
 
     def test_complete_reopen_render_compare_and_reject_rehashed_coverage(self):
         self.assertEqual(self.run_suite(), 0)
@@ -660,7 +679,7 @@ class SuiteCampaign(unittest.TestCase):
         def local(*args, **options):
             return execute(*args, layout=self.layout, **options)
 
-        with (patch.object(pilot, "Host", return_value=SimpleNamespace()), patch.object(pilot, "require_root"),
+        with (patch.object(pilot, "Host", return_value=self.host), patch.object(pilot, "require_root"),
               patch.object(campaign, "execute", side_effect=local), contextlib.redirect_stdout(io.StringIO())):
             return pilot.launcher_main(["campaign", "--case", "suite", "--phase", "overhead", "--fast", "--yes"])
 

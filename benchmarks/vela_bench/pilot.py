@@ -10,6 +10,7 @@ The privileged launcher accepts only fixed operations, never shell commands.
 
 import argparse
 import array
+from contextlib import contextmanager
 import fcntl
 import hashlib
 import json
@@ -27,14 +28,14 @@ import uuid
 
 from . import BenchError
 from .desktop import EXTENDED_VERSIONS
-from .archive import append_event, atomic_json, durable_mkdir, read_json
+from .archive import append_event, atomic_json, durable_mkdir, read_json, resume_journal
 from .discovery import COMPONENTS, sessions, file_hash
 from .host import HostOperationError, require_current_home_isolation
 from .diagnostics import SCENARIOS, pilot_results, run_probe
 from .conditions import apply_conditions, restore_conditions, restore_non_output_conditions, snapshot_conditions, verify_conditions
 from .input_isolation import InputIsolation, POLICY as INPUT_POLICY, cursor_environment, prepare_cursor_profile
 from .session_profile import POLICY as PROFILE_POLICY, autostart_inventory, prepare_profile
-from .calibration import capture_worker, prepare_fault_input, require_uinput, run_input
+from .calibration import CAPTURES, capture_worker, prepare_fault_input, require_uinput, run_input
 from .host import (ACCOUNT, Host, Layout, PILOT_UNIT, SESSION_UNIT, check_account,
                    control_lock, isolation_properties, load_setup, require_root, reset_profile, stop_user, trusted,
                    PILOT_SECONDS, RECOVERY_SECONDS, FAULT_UNIT, require_workers_stopped)
@@ -198,10 +199,18 @@ def state_directory(layout=Layout()):
     return directory
 
 
+def _pilot_event(directory, stage, **fields):
+    journal = directory / "events.jsonl"
+    if stage in ("restoring", "cleanup-failed") and journal.exists() and not journal.read_bytes().endswith(b"\n"):
+        # A failed worker or recovery append may have left a partial line.
+        resume_journal(journal)
+    append_event(journal, {"event": stage, **fields})
+
+
 def update(directory, state, stage, **fields):
     state.update(stage=stage, **fields)
     atomic_json(directory / "state.json", state)
-    append_event(directory / "events.jsonl", {"event": stage, **fields})
+    _pilot_event(directory, stage, **fields)
 
 
 def fixture_path(state):
@@ -272,15 +281,20 @@ def begin(host, targets=None, seconds=30, assume_yes=False, layout=Layout(), pre
     plan = preview(targets, seconds, presentation_probe, controlled, calibrate, vela_sync_test=vela_sync_test)
     plan['autostart_inventory'] = autostart_inventory(layout)
     request = None
+    resource_only = False
     if campaign_block_id is not None:
         from .campaign import block_request
         if campaign_run_id is None or len(plan["targets"]) != 1 or fault:
-            raise BenchError("Campaign exercises require one target, fresh calibration and no fault")
+            raise BenchError("Campaign blocks require one target and no fault")
         request = block_request(layout, campaign_run_id, campaign_block_id, next(iter(plan["targets"])))
         if request.get('vela_runtime_environment', {}) != runtime_environment(plan, next(iter(plan['targets']))):
             raise BenchError('Pilot runtime flags differ from the immutable campaign')
-        if not calibrate and not (request["measurement_executed"] and request["block"]["phase"] == "overhead" and controlled and not presentation_probe):
-            raise BenchError("Only resource blocks may omit input/capture calibration")
+        resource_only = request["measurement_executed"] and request["block"]["phase"] == "overhead"
+        if resource_only:
+            if not controlled or presentation_probe or calibrate:
+                raise BenchError("Resource blocks require controlled conditions without capture or calibration")
+        elif not calibrate:
+            raise BenchError("Campaign blocks require fresh instrument calibration")
         if request["measurement_executed"] and request["block"]["phase"] == "slow-apps":
             for name in ("vela-slowgpu", "vela-bench-cpuload"):
                 tool_path = layout.helper.parent / name
@@ -310,15 +324,16 @@ def begin(host, targets=None, seconds=30, assume_yes=False, layout=Layout(), pre
             trusted(path)
         if str(layout.helper.parent / "vela-bench-desktop") not in record["files"]:
             raise BenchError("Install controlled-session instruments first: setup --tools-dir BUILD/tools")
-    resource_interaction = bool(request and request['measurement_executed'] and request['block']['phase'] == 'overhead')
-    if calibrate or fault or resource_interaction:
-        needed = list(("vela-bench-input", "vela-screen-dump") if calibrate else ("vela-bench-input",))
-        if resource_interaction:
-            needed += ['vela-pattern', 'vela-bench-probe']
+    if calibrate or fault or resource_only:
+        needed = ["vela-bench-input"]
+        if calibrate:
+            needed.append("vela-screen-dump")
+        if resource_only:
+            needed.extend(("vela-pattern", "vela-bench-probe"))
         for name in needed:
             path = layout.helper.parent / name
             if str(path) not in record["files"]:
-                raise BenchError("Install required input/resource instruments first: setup --tools-dir BUILD/tools")
+                raise BenchError("Install required benchmark instruments first: setup --tools-dir BUILD/tools")
             trusted(path)
         require_uinput()
     user = check_account(record, host, layout)
@@ -875,6 +890,14 @@ def observe_session(host, record, state, layout, *, check=None):
         time.sleep(1)
 
 
+def check_input_target(input_guard, target_vt, layout):
+    # The interaction thread runs concurrently with UID accounting. Avoid
+    # launching session probes which would be charged to that inventory.
+    input_guard.check()
+    if layout.path('sys/class/tty/tty0/active').read_text().strip() != f'tty{target_vt}':
+        raise BenchError("Measurement lost the active benchmark VT")
+
+
 def worker(host, layout=Layout()):
     record = load_setup(host, layout)
     with control_lock(layout, wait=True):
@@ -896,12 +919,15 @@ def worker(host, layout=Layout()):
             if request:
                 from .campaign import block_request
                 targets = list(state["plan"]["targets"])
-                resource_only = (request.get('measurement_executed') is True and request.get('block', {}).get('phase') == 'overhead'
-                                 and state['plan'].get('instrument_calibration') is False and state['plan'].get('presentation_probe') is False)
-                if (len(targets) != 1 or (not state["plan"].get("instrument_calibration") and not resource_only)
+                calibrate = not (request.get("measurement_executed") is True and request["block"]["phase"] == "overhead")
+                if (len(targets) != 1 or state["plan"].get("instrument_calibration") is not calibrate
+                        or state["plan"].get("presentation_probe") is not calibrate
                         or not state["plan"].get("controlled_conditions") or state.get("fault")
                         or request != block_request(layout, state["campaign_run_id"], request["block"]["id"], targets[0])):
-                    raise BenchError("Worker exercise request changed before takeover")
+                    raise BenchError("Worker campaign request changed before takeover")
+                if request["measurement_executed"] and request["block"]["phase"] == "scaling":
+                    from .pixels import require_capture_space
+                    require_capture_space(directory)
             require_no_graphical_sessions(logind_sessions(host), after_authorization=True)
             if autostart_inventory(layout) != state['plan'].get('autostart_inventory', []):
                 raise BenchError('System autostart entries changed after authorization')
@@ -1066,8 +1092,12 @@ def worker(host, layout=Layout()):
                         else:
                             from .workloads import implementation
                             run_workload = implementation(phase).run_workload
-                        workload_record = (dict(record, corpus_inventory=request['corpus_inventory'])
-                                           if 'corpus_inventory' in request else record)
+                        workload_record = (dict(record, corpus_inventory=request["corpus_inventory"])
+                                           if "corpus_inventory" in request else record)
+                        if phase in ("scaling", "overhead"):
+                            workload_record = dict(workload_record,
+                                before_input=lambda: check_input_target(input_guard, target_vt, layout),
+                                output_identities=state["conditions_snapshot"]["output_identities"])
                         if suite_block:
                             state["system_activity"]["before-workload"] = activity.snapshot(layout.root)
                             state["suite_workload_start_ns"] = time.monotonic_ns()
@@ -1309,6 +1339,19 @@ def quiesce_display_manager(host, directory, state, layout):
     update(directory, state, 'takeover')
 
 
+@contextmanager
+def _recovery_evidence(state, name):
+    """Report lost evidence without blocking independent restoration steps.
+
+    Only wrap writes. Ownership checks and intent recorded before stopping a
+    greeter or resetting a rate limit must still succeed before acting.
+    """
+    try:
+        yield
+    except (OSError, ValueError, BenchError) as exc:
+        state.setdefault("cleanup_errors", []).append(f"Cannot save {name}: {exc}")
+
+
 def release_display_manager_quiescence(host, directory, state, layout):
     guard = state.get('display_manager_quiescence')
     if not guard or guard.get('status') == 'released':
@@ -1345,7 +1388,8 @@ def release_display_manager_quiescence(host, directory, state, layout):
             override.parent.rmdir()
     host.run(['systemctl', 'daemon-reload'])
     guard['status'] = 'released'
-    update(directory, state, 'restoring')
+    with _recovery_evidence(state, "display-manager release"):
+        update(directory, state, 'restoring')
 
 
 def restore_display_manager(host, directory, state):
@@ -1361,7 +1405,8 @@ def restore_display_manager(host, directory, state):
     before = observe()
     evidence = {"schema": 1, "before": before, "rate_limit_reset": False, "status": "pending"}
     path = directory / "display-manager-recovery.json"
-    atomic_json(path, evidence)
+    with _recovery_evidence(state, path.name):
+        atomic_json(path, evidence)
     try:
         if before.get("ActiveState") != "active":
             try:
@@ -1382,16 +1427,19 @@ def restore_display_manager(host, directory, state):
                 # before reset-failed can still resume once, then mark complete.
                 update(directory, state, "restoring", display_manager_rate_limit_reset="pending")
                 evidence["rate_limit_reset"] = True
-                atomic_json(path, evidence)
+                with _recovery_evidence(state, path.name):
+                    atomic_json(path, evidence)
                 host.run(["systemctl", "reset-failed", "display-manager.service"], timeout=5)
-                update(directory, state, "restoring", display_manager_rate_limit_reset=True)
+                with _recovery_evidence(state, "display-manager rate limit reset"):
+                    update(directory, state, "restoring", display_manager_rate_limit_reset=True)
                 host.run(["systemctl", "start", "display-manager.service"], timeout=45)
         evidence["status"] = "passed"
-    except BenchError as exc:
+    except (BenchError, OSError) as exc:
         evidence.update(status="failed", error=str(exc))
         raise
     finally:
-        atomic_json(path, evidence)
+        with _recovery_evidence(state, path.name):
+            atomic_json(path, evidence)
 
 
 def restore_hardware_conditions(host, layout, directory, state, record):
@@ -1407,6 +1455,9 @@ def restore_hardware_conditions(host, layout, directory, state, record):
     path = directory / "conditions-recovery.json"
     evidence = read_json(path) if path.exists() else {"schema": 1, "attempts": [], "greeter_restart": False,
                                                     "attempt_count": 0}
+    if (not isinstance(evidence, dict) or not isinstance(evidence.get("attempts"), list)
+            or type(evidence.get("attempt_count")) is not int):
+        raise BenchError("Invalid hardware recovery evidence")
     def save_attempt(result):
         evidence["attempts"].append(result)
         evidence["attempt_count"] += 1
@@ -1456,7 +1507,8 @@ def restore_hardware_conditions(host, layout, directory, state, record):
                 first['errors'].append('Display manager fallback: ' + str(error))
         return first
     finally:
-        atomic_json(path, evidence)
+        with _recovery_evidence(state, path.name):
+            atomic_json(path, evidence)
 
 
 def preserve_input_release(directory, state):
@@ -1488,10 +1540,15 @@ def recover(host, layout=Layout(), *, expected_run_id=None):
         directory = state_directory(layout)
         if expected_run_id is not None and directory.name != expected_run_id:
             return
+        trusted(directory / "state.json")
         state = read_json(directory / "state.json")
+        if (not isinstance(state, dict) or state.get("schema") != 1 or state.get("run_id") != directory.name
+                or type(state.get("restore_required")) is not bool
+                or type(state.get("display_manager_was_active")) is not bool):
+            raise BenchError("Invalid or mismatched pilot state")
         if state.get("stage") in TERMINAL:
             return
-        errors = []
+        errors = state["cleanup_errors"] = []
         if os.environ.get("SERVICE_RESULT"):
             state["supervision"] = {key: os.environ.get(key) for key in ("SERVICE_RESULT", "EXIT_CODE", "EXIT_STATUS")}
             if (os.environ.get('SERVICE_RESULT') != 'timeout'
@@ -1506,7 +1563,8 @@ def recover(host, layout=Layout(), *, expected_run_id=None):
             state.pop('display_manager_quiescence', None)
             if state.pop('fault_uinput_sysfs', None):
                 state['fault_uinput_cleanup'] = 'not-applicable-reboot'
-        update(directory, state, "restoring")
+        with _recovery_evidence(state, "recovery state"):
+            update(directory, state, "restoring")
         # ExecStopPost runs after the worker and its children have exited.
         try:
             preserve_input_release(directory, state)
@@ -1515,9 +1573,18 @@ def recover(host, layout=Layout(), *, expected_run_id=None):
         stopped = False
         try:
             released = stop_user(host, record, layout)
-            preserve_session_stop(directory, state, released)
-            preserve_session_log(directory, state, record, layout)
-            reset_profile(host, record, layout)
+            try:
+                # Leave the profile for a retry if its evidence cannot be saved.
+                preserve_session_stop(directory, state, released)
+                preserve_session_log(directory, state, record, layout)
+                reset_profile(host, record, layout)
+            except OSError as exc:
+                errors.append(f"Reserved profile cleanup failed: {exc}")
+                # A full filesystem can prevent profile recreation even after
+                # a verified stop. Recheck the UID before allowing login.
+                user = check_account(record, host, layout)
+                if host.pids(user.pw_uid) or layout.path(f"run/user/{user.pw_uid}").exists():
+                    raise BenchError("Reserved UID regained processes/runtime state")
             stopped = True
         except (BenchError, OSError) as exc:
             errors.append(str(exc))
@@ -1639,9 +1706,16 @@ def recover(host, layout=Layout(), *, expected_run_id=None):
                             host.run(["systemctl", "unmask", "--runtime", unit], timeout=5)
                         except (BenchError, OSError) as exc:
                             errors.append(str(exc))
+        # The coordinator may observe a terminal state immediately. Publish
+        # it only after the final journal append has succeeded.
         stage = "cleanup-failed" if errors else "done" if state.get("result") == "passed" else "failed"
-        update(directory, state, stage, cleanup_errors=errors)
+        with _recovery_evidence(state, "recovery outcome"):
+            _pilot_event(directory, stage, cleanup_errors=errors)
+            if not errors:
+                atomic_json(directory / "state.json", dict(state, stage=stage))
         if errors:
+            with _recovery_evidence(state, "cleanup failure"):
+                atomic_json(directory / "state.json", dict(state, stage="cleanup-failed"))
             raise BenchError("Pilot restoration failed: " + "; ".join(errors))
 
 
@@ -1726,7 +1800,7 @@ def launcher_main(argv=None):
             if os.getuid() != user.pw_uid or os.geteuid() != user.pw_uid or user.pw_uid == 0:
                 raise BenchError("Capture may only run as the reserved unprivileged account")
             check_profile_environment(os.environ, user.pw_dir, f"/run/user/{user.pw_uid}")
-            capture_worker(args.target, args.primary, Layout(), count=1 if args.one else 12)
+            capture_worker(args.target, args.primary, Layout(), count=1 if args.one else CAPTURES)
             return 0
         if args.command == "_session":
             print("vela-benchmark-session: " + json.dumps({"stage": "entry", "pid": os.getpid(),

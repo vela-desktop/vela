@@ -11,9 +11,10 @@ import tempfile
 import time
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 from vela_bench import BenchError
-from vela_bench.calibration import Lines, collect_capture, parse_input
+from vela_bench.calibration import Lines, capture_worker, collect_capture, parse_input
 from vela_bench.host import Layout
 from test_diagnostics import stream
 
@@ -99,6 +100,14 @@ class CommonInputCalibration(unittest.TestCase):
             with self.subTest(case=case), self.assertRaises(BenchError):
                 parse_input(rows, injections, count=3)
 
+    def test_low_space_prevents_temporary_capture(self):
+        with tempfile.TemporaryDirectory() as temporary, patch('subprocess.run') as run, \
+                patch('shutil.disk_usage') as usage:
+            usage.return_value.free = 1024
+            with self.assertRaisesRegex(BenchError, 'space'):
+                capture_worker('vela', 'DP-1', Layout(Path(temporary)), count=1)
+            run.assert_not_called()
+
     def test_capture_rejects_lost_markers_wrong_backend_geometry_and_nonmonotonic_clocks(self):
         # The native decoder is covered by real headless PNG tests. This
         # fixture tests the coordinator's acceptance boundary, not PNG codecs.
@@ -108,7 +117,7 @@ class CommonInputCalibration(unittest.TestCase):
                      "end_monotonic_ns": str(index * 100 + 10), "png_base64": base64.b64encode(png).decode(),
                      "markers": [{"marker": "vela-frame-id-v2", "frame": index, "x": 16, "y": 16}]}
                     for index in range(12)]
-        for case in ("good", "missing", "backend", "geometry", "clock", "position", "boolean-id"):
+        for case in ("good", "space", "missing", "backend", "geometry", "clock", "position", "boolean-id"):
             rows = copy.deepcopy(original)
             if case == "missing":
                 rows[3]["markers"] = []
@@ -128,6 +137,11 @@ class CommonInputCalibration(unittest.TestCase):
                              {"primary": "DP-1", "mode": {"width": 800, "height": 600}}, Layout())
                 if case == "good":
                     self.assertEqual(len(collect_capture(*arguments)), 12)
+                elif case == "space":
+                    with patch("shutil.disk_usage") as usage, self.assertRaisesRegex(BenchError, "space"):
+                        usage.return_value.free = len(png)
+                        collect_capture(*arguments)
+                    self.assertFalse(list(Path(temporary).glob("*.png")))
                 else:
                     with self.assertRaises(BenchError):
                         collect_capture(*arguments)

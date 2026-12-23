@@ -1,9 +1,9 @@
-# Optional energy measurements in B5
+# Optional energy measurements (P4)
 
-The v7 resource controller takes one read-only sysfs sample immediately after
+The [resource controller](resources.md) takes a read-only sysfs sample after
 each process and cgroup snapshot, usually about once per second. It runs no
 power-management command and never changes permissions. Private compositor
-tests, including runs in a VM, skip these reads. Their counters cannot
+tests, including runs in a VM, skip these reads because their counters cannot
 establish the energy used by the desktop under test.
 
 Each condition has two independent results in `resources.energy`. A missing
@@ -15,10 +15,10 @@ metrics remain usable. Earlier v3–v6 archives keep their original coverage.
 * **Component energy** comes from each Linux powercap zone's `energy_uj`
   counter. Divide the sum of forward steps by 1,000,000 to obtain joules.
   Keep the zone ID and name together. A package and its subzones may cover
-  the same work, so the suite never adds zones or reports them as system power.
+  the same work, so the controller never adds zones or reports them as system power.
 * **System energy** requires one battery with `scope=System` continuously
-  discharging for at least 30 seconds. Peripherals are excluded. The other
-  supplies must remain offline, the backlight readings must remain stable,
+  discharging for at least 30 seconds. Peripherals are excluded. All
+  external supplies must stay offline, the backlight readings must stay stable,
   and the reported charge percentage must never increase. The result records
   the charge endpoints and backlight values. It cannot predict battery life.
 * With `energy_now` in µWh, the system result is the decrease multiplied by
@@ -39,14 +39,16 @@ wrap only if *a* is in the top quarter and *b* in the bottom quarter.
 The step then contributes *R − a + b*. Larger steps than half the range,
 changing ranges, missing samples and stationary counters are unsupported.
 When `max_power_range_uw` is available, a step must also fit that bound,
-and the bound must exclude a full wrap between reads. Without this field
+and the bound must exclude a full wrap between reads. This check uses the
+longest possible interval, from the start of the earlier read to the end of
+the later one. Mean power still uses read midpoints. Without this field
 the calculation assumes at most one rollover per interval. Counter resets
 near the boundary and hidden full wraps can be indistinguishable from normal
 progress. The raw series and observed wrap counts remain available for review.
 
 ## Reopening one condition
 
-Each `<target>-resources-<condition>.json` file holds `samples` and
+Each v10 `<target>-resources-<condition>.json` file holds `samples` and
 `energy_samples`. From the repository root, the following command checks
 their timing and recomputes both results using the file alone.
 

@@ -158,6 +158,10 @@ under "Unreleased" in the pull request that makes a user-visible change.
 - The benchmark CLI measures native Wayland input, animation and paired CPU/GPU
   workloads in isolated Vela and Plasma sessions.
 
+- By default, `vela-bench run` now also checks fractional scaling and
+  measures session CPU and memory use on Vela and Plasma. It records
+  energy use when supported counters are available.
+
 ## 0.2.0 — 1 December 2026
 
 - Brazilian Portuguese: the shell, Files, Settings, the lock screen and the

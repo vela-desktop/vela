@@ -6,10 +6,27 @@ from collections import Counter
 from functools import lru_cache
 import hashlib
 from pathlib import Path
+import shutil
 import struct
 import zlib
 
 from . import BenchError
+
+CAPTURE_LIMIT = 12 * 1024 * 1024
+
+
+def require_capture_space(directory, size=CAPTURE_LIMIT):
+    # Keep one capture's worth of headroom for state, logs and recovery.
+    # Check every write because crops vary in size and other writers can race.
+    if shutil.disk_usage(directory).free < size + CAPTURE_LIMIT:
+        raise BenchError('Insufficient space for capture evidence and recovery')
+
+
+def save_capture(path, data, *, crop=False):
+    if not crop and len(data) > CAPTURE_LIMIT:
+        raise BenchError('Scaling image exceeds evidence limit')
+    require_capture_space(path.parent, len(data))
+    path.write_bytes(data)
 
 
 def image_bytes(path):
@@ -155,10 +172,8 @@ def png_bytes(width,height,rgb):
             +chunk(b'IDAT',zlib.compress(rows,3))+chunk(b'IEND',b''))
 
 
-def pattern_metrics(path, metadata, output_size, scale):
-    width, height, rgb = png_rgb(path)
-    if [width,height] != list(output_size):
-        raise BenchError('Pattern capture is not physical output size')
+def pattern_size(metadata, output_size, scale):
+    width, height = output_size
     keys = ('logical_width','logical_height','buffer_width','buffer_height','scale120','sequence')
     if any(type(metadata.get(k)) is not int or metadata[k] <= 0 for k in keys):
         raise BenchError('Invalid native pattern geometry')
@@ -171,6 +186,14 @@ def pattern_metrics(path, metadata, output_size, scale):
             or bh != (metadata['logical_height']*metadata['scale120']+60)//120
             or bw > width+2 or bh > height+2):
         raise BenchError('Pattern buffer/viewport does not fit the physical output')
+    return bw, bh
+
+
+def pattern_metrics(path, metadata, output_size, scale):
+    width, height, rgb = png_rgb(path)
+    if [width,height] != list(output_size):
+        raise BenchError('Pattern capture is not physical output size')
+    bw, bh = pattern_size(metadata, output_size, scale)
     votes = Counter()
     # Voting only locates an unscaled coordinate field. The entire expected
     # buffer rectangle is checked below, never just its surviving good pixels.
@@ -191,6 +214,18 @@ def pattern_metrics(path, metadata, output_size, scale):
     bad, checked, offscreen = 0, 0, 0
     bounds=[bw,bh,-1,-1]
     ox,oy=origin
+    # Every smaller buffer is an exact prefix of a larger pattern. Check the
+    # first column and row beyond the claimed extent for the same coordinates.
+    # Repeated matches distinguish a stale frame from isolated background RGB.
+    for edge in (((bw, y) for y in range(bh)), ((x, bh) for x in range(bw))):
+        matches = 0
+        for x, y in edge:
+            if 0 <= ox+x < width and 0 <= oy+y < height:
+                i = ((oy+y)*width+ox+x)*3
+                if tuple(rgb[i:i+3]) == (x&255, y&255, ((x>>8)&15)*16+((y>>8)&15)):
+                    matches += 1
+                    if matches >= 8:
+                        raise BenchError('Coordinate pattern continues beyond the reported buffer')
     for y in range(bh):
         for x in range(bw):
             if (x < corner or x >= bw-corner) and (y < corner or y >= bh-corner):

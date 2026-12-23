@@ -119,10 +119,10 @@ def archive_methods(expected, recorded):
     archive. Each track must use one method across all targets and blocks.
     """
     from .desktop import SPEC_V4, SPEC_V5, SPEC_V6
-    from .platform_workloads import SPEC_V7, SPEC_V8
+    from .platform_workloads import SPEC_V7, SPEC_V8, SPEC_V9
     if not isinstance(recorded, list) or not all(isinstance(b, dict) for b in recorded):
         raise BenchError("Invalid archived measurement schedule")
-    for track, methods in (("desktop", (SPEC_V4, SPEC_V5, SPEC_V6)), ("platform", (SPEC_V7, SPEC_V8))):
+    for track, methods in (("desktop", (SPEC_V4, SPEC_V5, SPEC_V6)), ("platform", (SPEC_V7, SPEC_V8, SPEC_V9))):
         for spec in methods:
             if any(b.get("workload") == spec["version"] for b in recorded):
                 expected = [dict(b, workload=spec["version"], measurement_spec=spec)
@@ -150,6 +150,12 @@ def verify_schedule(plan):
     expected = make_plan(config, inventory, targets=list(context["targets"]), phases=phases,
                          fast=plan["fast"], vela_sync_test=plan.get("vela_sync_test", False))
     expected["blocks"] = archive_methods(expected["blocks"], plan["blocks"])
+    # Before P4 v10 even a resource-only plan listed calibration in its
+    # estimate. Preserve that exact fingerprint when reopening old suites.
+    if phases == ["overhead"]:
+        from .platform_workloads import VERSION as platform_version
+        if expected["blocks"][0]["workload"] != platform_version:
+            expected["estimate"]["includes"].insert(2, "calibration")
     expected.pop("fingerprint")
     expected["fingerprint"] = fingerprint(expected)
     if (fingerprint(schedule) != fingerprint(expected)

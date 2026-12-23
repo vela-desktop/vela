@@ -637,6 +637,10 @@ static const struct xdg_toplevel_listener toplevelListener = {
 
 int main(int argc, char** argv)
 {
+    if (argc == 2 && !strcmp(argv[1], "--describe")) {
+        puts("coordinate-pattern-v1");
+        return 0;
+    }
     int arg = 1;
     const char* appId = "vela.pattern";
     const char *title = "vela-pattern";

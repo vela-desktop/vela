@@ -2,6 +2,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 """CPU-only checks of resource boundaries and the local Qt workload."""
 import copy
+import hashlib
 import json
 from pathlib import Path
 import tempfile
@@ -65,7 +66,9 @@ class LocalApplication(unittest.TestCase):
 
     def test_all_ordered_contents_repaint_identity_and_work_boundaries_are_required(self):
         from test_platform_workloads import sample
-        rows = [workload_sample(sample(i * 1_000_000_000)) for i in range(11, 26)]
+        rows = [sample(i * 1_000_000_000) for i in range(11, 26)]
+        for row in rows[1:-1]:
+            workload_sample(row)
 
         def verify(events):
             raw = ''.join(json.dumps(row) + '\n' for row in events)
@@ -91,6 +94,51 @@ class LocalApplication(unittest.TestCase):
 
 
 class ResourceScopes(unittest.TestCase):
+    def test_cpu_gap_includes_time_spent_collecting_the_next_inventory(self):
+        from test_platform_workloads import sample
+        rows = [sample(), sample(6_000_000_000)]
+        rows[1]['begin_monotonic_ns'] = 2_000_000_000
+        self.assertEqual(resources.metrics(rows, 1001)['elapsed_seconds'], 5)
+        rows[1]['cpu_end_monotonic_ns'] += 1
+        with self.assertRaisesRegex(BenchError, 'sampling gap'):
+            resources.metrics(rows, 1001)
+
+    def test_reused_pid_is_valid_only_across_inventories(self):
+        from test_platform_workloads import sample
+        rows = [sample(), sample(2_000_000_000, start=43)]
+        self.assertEqual(resources.metrics(rows, 1001)['inventory_process_identities'], 2)
+        rows[1]['processes'].extend(rows[0]['processes'])
+        with self.assertRaisesRegex(BenchError, 'Duplicate process'):
+            resources.metrics(rows, 1001)
+
+    def test_active_work_requires_a_live_workload_during_the_native_interval(self):
+        from test_platform_workloads import sample
+        raw = json.dumps({'event': 'local-work-complete', 'method': 'fixed-sha256-corpus-v1',
+                          'chunks': resources.HASH_CHUNKS, 'bytes': len(resources.HASH_DATA) * resources.HASH_CHUNKS,
+                          'digest': hashlib.sha256(resources.HASH_DATA).hexdigest(),
+                          'begin_monotonic_ns': 1_500_000_000, 'end_monotonic_ns': 4_500_000_000})
+        rows = [sample(i * 1_000_000_000) for i in range(7)]
+        for row in rows[2:5]:
+            workload_sample(row)
+        self.assertEqual(resource_metrics(rows, 1001, 'local-hash', raw)['samples'], 7)
+        scene = copy.deepcopy(rows)
+        for row in scene[2:5]:
+            process = row['processes'][0]
+            process['cgroup'] = process['cgroup'].replace('measurement.service', 'scene.service')
+        with self.assertRaisesRegex(BenchError, 'workload service'):
+            resource_metrics(scene, 1001, 'local-hash', raw)
+        for observed in ([], [1, 5], [2, 4], [0, 2, 3, 4]):
+            changed = [sample(i * 1_000_000_000) for i in range(7)]
+            for index in observed:
+                workload_sample(changed[index])
+            with self.subTest(observed=observed), self.assertRaisesRegex(BenchError, 'workload'):
+                resource_metrics(changed, 1001, 'local-hash', raw)
+        with self.assertRaisesRegex(BenchError, 'workload'):
+            resource_metrics([rows[1], rows[5]], 1001, 'local-hash', raw)
+        rows[3]['processes'][0]['start_ticks'] += 1
+        with self.assertRaisesRegex(BenchError, 'workload'):
+            resource_metrics(rows, 1001, 'local-hash', raw)
+
     def test_private_controller_requires_explicit_no_new_privileges_in_procfs(self):
         from private_resources import require_no_new_privileges
         with tempfile.TemporaryDirectory() as tmp:

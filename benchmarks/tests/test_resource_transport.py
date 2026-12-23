@@ -7,7 +7,7 @@ from pathlib import Path
 import tempfile
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 from vela_bench import BenchError
 from vela_bench import resources
@@ -17,6 +17,8 @@ class ResourceTransport(unittest.TestCase):
     def setUp(self):
         self.temporary=tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
+        # Container PIDs can coincide with a synthetic client or worker PID.
+        self.enterContext(patch('os.getpid', return_value=101))
         self.root=Path(self.temporary.name)
         self.proc=self.root/'proc'
         self.proc.mkdir()
@@ -49,6 +51,15 @@ class ResourceTransport(unittest.TestCase):
     def identity(self):return resources.transport_identity(self.child,self.command,proc=self.proc)
 
     def snapshot(self,identity=None):return resources.snapshot(1001,proc=self.proc,cgroup=self.cg,transport=identity)
+
+    def test_workload_service_must_be_a_whole_cgroup_component(self):
+        prefix = '0::/user.slice/user-1001.slice/user@1001.service/app.slice/'
+        for unit in ('vela-benchmark-measurement.service', 'vela-benchmark-scene.service'):
+            for name in (unit, unit + '/helpers'):
+                self.assertEqual(resources.classification(prefix + name, None), 'benchmark-workload')
+            for name in ('other-' + unit, unit + '-old.service', unit + '.scope/helpers'):
+                with self.subTest(name=name):
+                    self.assertEqual(resources.classification(prefix + name, None), 'session')
 
     def test_only_owned_wait_client_is_separate_from_session_pss_and_cpu(self):
         identity=self.identity()
@@ -99,6 +110,65 @@ class ResourceTransport(unittest.TestCase):
         self.process(44,self.controller)
         with self.assertRaisesRegex(BenchError,'boundary: PID 44'):
             self.snapshot(identity)
+
+    def test_missing_pss_cannot_hide_a_cgroup_escape_or_a_changed_transport(self):
+        identity = self.identity()
+        self.process(44, self.controller)
+        path = self.proc / '44'
+        (path / 'smaps_rollup').rename(path / 'removed')
+        with self.assertRaisesRegex(BenchError, 'boundary: PID 44'):
+            self.snapshot(identity)
+        path = self.proc / '33'
+        (path / 'cgroup').write_text('0::/changed')
+        (path / 'smaps_rollup').rename(path / 'removed')
+        with self.assertRaisesRegex(BenchError, 'transport identity changed'):
+            self.snapshot(identity)
+
+    def test_missing_uid_process_files_require_a_verified_exit(self):
+        identity = self.identity()
+        self.process(44, '0::/user.slice/user-1001.slice/app.scope')
+        path = self.proc / '44'
+        for field in ('cgroup', 'stat', 'smaps_rollup'):
+            (path / field).rename(path / 'removed')
+            with self.subTest(field=field), self.assertRaisesRegex(BenchError, 'live or reused .*PID 44'):
+                self.snapshot(identity)
+            (path / 'removed').rename(path / field)
+        (path / 'smaps_rollup').rename(path / 'removed')
+        stat = path / 'stat'
+        stat.write_text(stat.read_text().replace(') S ', ') Z '))
+        self.assertEqual(self.snapshot(identity)['vanished_during_inventory'], [44])
+
+    def test_partial_inventory_distinguishes_exit_from_pid_reuse(self):
+        identity = self.identity()
+        self.process(44, '0::/user.slice/user-1001.slice/app.scope')
+        path = self.proc / '44'
+        original = Path.read_text
+
+        def exiting(file, *args, **kwargs):
+            if file == path / 'smaps_rollup':
+                if reused:
+                    stat = path / 'stat'
+                    stat.write_text(original(stat).replace(') S ', ') Z ').replace(' 44', ' 45'))
+                else:
+                    path.rename(self.root / 'exited')
+                raise ProcessLookupError
+            return original(file, *args, **kwargs)
+
+        with patch.object(Path, 'read_text', exiting):
+            reused = True
+            with self.assertRaisesRegex(BenchError, 'live or reused .*PID 44'):
+                self.snapshot(identity)
+            reused = False
+            self.assertEqual(self.snapshot(identity)['vanished_during_inventory'], [44])
+
+    def test_inventory_start_gap_includes_time_spent_reading_previous_processes(self):
+        from test_platform_workloads import sample
+        rows = [sample(1_000_000_000), sample(5_000_000_000)]
+        rows[0]['begin_monotonic_ns'] = 0
+        self.assertEqual(resources.metrics(rows, 1001)['elapsed_seconds'], 4)
+        rows[1]['begin_monotonic_ns'] += 1
+        with self.assertRaisesRegex(BenchError, 'sampling gap'):
+            resources.metrics(rows, 1001)
 
     def test_pid_reuse_reparenting_migration_and_command_changes_are_refused(self):
         for field,value in [('start_ticks',999),('parent_pid',999),('cgroup','0::/other'),('command',['/usr/bin/false'])]:

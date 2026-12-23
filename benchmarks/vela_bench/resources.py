@@ -136,7 +136,7 @@ def classification(membership, private_slice):
     else:
         if membership.endswith(('/vela-benchmark-idle.scope', '/vela-benchmark-idle.service')):
             return 'benchmark-guard'
-        workload = any(unit in membership for unit in ('vela-benchmark-measurement.service', 'vela-benchmark-scene.service'))
+        workload = re.search(r'/vela-benchmark-(?:measurement|scene)\.service(?:/|$)', membership)
     return 'benchmark-workload' if workload else 'session'
 
 
@@ -248,7 +248,7 @@ def _private_members(cgroup, group):
         return members
 
 
-def _private_exited(path, start, cgroup, group):
+def _process_exited(path, start, cgroup, group, *, private):
     """A missing exe or smaps_rollup alone does not establish an exit."""
     try:
         raw = (path / 'stat').read_text()
@@ -258,7 +258,7 @@ def _private_exited(path, start, cgroup, group):
         except (FileNotFoundError, ProcessLookupError):
             # Missing procfs visibility is not an exit if the slice still
             # reports this PID. Repeat discovery only on this exceptional path.
-            return path.name not in _private_members(cgroup, group)
+            return not private or path.name not in _private_members(cgroup, group)
         return False
     _, current = process_stat(raw)
     return current == start and raw[raw.rfind(')') + 2:].split()[0] in ('Z', 'X', 'x')
@@ -293,33 +293,38 @@ def snapshot(uid, *, proc=Path('/proc'), cgroup=Path('/sys/fs/cgroup'), transpor
             credentials = [int(v) for v in values.get('Uid','').split()]
             if not private and uid not in credentials:
                 continue
-            membership = path.joinpath('cgroup').read_text().strip()
-            if private and membership != members[path.name]:
-                raise BenchError(f'PID {path.name} changed private cgroup during discovery')
             selected = True
             if credentials != [uid]*4:
                 raise BenchError('Reserved UID process changed credentials')
+            if not private:
+                ticks,start = process_stat(path.joinpath('stat').read_text())
+            # A later exit or a missing PSS file cannot excuse an observed
+            # escape from the accounting boundary.
+            membership = path.joinpath('cgroup').read_text().strip()
+            if private and membership != members[path.name]:
+                raise BenchError(f'PID {path.name} changed private cgroup during discovery')
+            is_transport = transport is not None and int(path.name) == transport['pid']
+            if is_transport:
+                parent = int(values.get('PPid', '0'))
+                if (start != transport['start_ticks'] or membership != transport['cgroup']
+                        or parent != transport['parent_pid']):
+                    raise BenchError(f'Resource transport identity changed: PID {path.name}, cgroup {membership}')
+            elif len(membership) > 4096 or not membership.startswith(group + '/'):
+                raise BenchError(f'Reserved UID process escaped its session accounting boundary: '
+                                 f'PID {path.name} ({values.get("Name","")}), start {start}, cgroup {membership}')
             if private:
                 if (values.get('Pid') != path.name or values.get('Tgid') != path.name
                         or values.get('NoNewPrivs') not in ('0', '1')):
                     raise BenchError(f'Invalid private PID or NoNewPrivs for PID {path.name}')
                 executable = os.readlink(path / 'exe')
-            else:
-                ticks,start = process_stat(path.joinpath('stat').read_text())
             rollup = path.joinpath('smaps_rollup').read_text()
             pss = [line.split() for line in rollup.splitlines() if line.startswith('Pss:')]
             if len(pss) != 1 or pss[0][2:] != ['kB'] or not pss[0][1].isdigit():
                 raise BenchError('Process PSS accounting unavailable')
-            is_transport=transport is not None and int(path.name)==transport['pid']
             if is_transport:
                 command=path.joinpath('cmdline').read_bytes().removesuffix(b'\0').decode().split('\0')
-                parent=int(values.get('PPid','0'))
-                if (start!=transport['start_ticks'] or membership!=transport['cgroup']
-                        or parent!=transport['parent_pid'] or command!=transport['command']):
+                if command != transport['command']:
                     raise BenchError(f'Resource transport identity changed: PID {path.name}, cgroup {membership}')
-            elif len(membership) > 4096 or not membership.startswith(group + '/'):
-                raise BenchError(f'Reserved UID process escaped its session accounting boundary: '
-                                 f'PID {path.name} ({values.get("Name","")}), start {start}, cgroup {membership}')
             if private:
                 again = _process_status(path)
                 if (any(again.get(key) != values[key] for key in ('Pid', 'Tgid', 'Uid', 'NoNewPrivs'))
@@ -342,9 +347,10 @@ def snapshot(uid, *, proc=Path('/proc'), cgroup=Path('/sys/fs/cgroup'), transpor
         except (FileNotFoundError, ProcessLookupError) as exc:
             # Exits are visible gaps in the point-in-time PSS inventory; cgroup
             # CPU still includes their work, unlike summing surviving PIDs.
-            if private and not _private_exited(path, start, cgroup, group):
-                raise BenchError(f'Incomplete accounting for live or reused private PID {path.name}: {exc}') from exc
             if selected:
+                if not _process_exited(path, start, cgroup, group, private=private):
+                    scope = 'private' if private else 'reserved UID'
+                    raise BenchError(f'Incomplete accounting for live or reused {scope} PID {path.name}: {exc}') from exc
                 vanished.append(int(path.name))
         except PermissionError as exc:
             # A non-dumpable task may have root-owned procfs entries even
@@ -402,7 +408,7 @@ def metrics(rows, uid, transport=None, *, private_slice=None):
                 or any(type(pid) is not int or pid<=0 for pid in row['vanished_during_inventory'])
                 or type(row.get('clock_ticks_per_second')) is not int or row['clock_ticks_per_second']<=0):
             raise BenchError('Invalid collector or process accounting coverage')
-        identities = set()
+        pids = set()
         controls=row.get('controller_transports',[])
         if not isinstance(controls,list) or len(controls)>1:
             raise BenchError('Invalid controller transport inventory')
@@ -426,18 +432,19 @@ def metrics(rows, uid, transport=None, *, private_slice=None):
                 raise BenchError('Process classification differs from its cgroup')
             if transport and process['pid']==transport['pid']:
                 raise BenchError('Controller transport was counted as a session process')
-            key = (process['pid'],process['start_ticks'])
-            if key in identities:
+            if process['pid'] in pids:
                 raise BenchError('Duplicate process in resource inventory')
+            pids.add(process['pid'])
+            key = (process['pid'],process['start_ticks'])
             if process['cpu_ticks'] < process_counters.get(key,0):
                 raise BenchError('Live process CPU counter moved backwards')
             process_counters[key]=process['cpu_ticks']
-            identities.add(key)
         if previous and (row['begin_monotonic_ns'] < previous['end_monotonic_ns']
                          or row['cpu_usage_usec'] < previous['cpu_usage_usec']
                          or row['collector_cpu_seconds'] < previous['collector_cpu_seconds']
                          or row['clock_ticks_per_second'] != previous['clock_ticks_per_second']
-                         or row['begin_monotonic_ns']-previous['end_monotonic_ns'] > 5_000_000_000):
+                         or row['begin_monotonic_ns'] - previous['begin_monotonic_ns'] > 5_000_000_000
+                         or row['cpu_end_monotonic_ns'] - previous['cpu_end_monotonic_ns'] > 5_000_000_000):
             raise BenchError('Resource CPU counter reset or sampling gap')
         previous=row
     first,last=rows[0],rows[-1]

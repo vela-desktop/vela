@@ -86,6 +86,23 @@ class Energy(unittest.TestCase):
         self.samples[1]["powercap"]["devices"].clear()
         self.unsupported(self.result()["component-energy"])
 
+    def test_power_limit_excludes_a_full_wrap_even_at_the_edges_of_the_read_windows(self):
+        for value in (100, 300):
+            self.device("powercap/zone:0", name="package", max_energy_range_uj=1500,
+                        max_power_range_uw=1000, energy_uj=value)
+            self.capture()
+            self.samples[-1]["end_monotonic_ns"] = self.samples[-1]["begin_monotonic_ns"] + 400_000_000
+        # A 1.4 s worst-case separation excludes a wrap. Use the actual 1 s
+        # midpoint interval for mean power.
+        zone = self.result()["component-energy"]["domains"]["zone:0"]
+        self.assertEqual(zone["mean_power_w"], .0002)
+        # The midpoints are still just 1.05 s apart, but a full 1.5 s of
+        # counter progress can now fit between the two zone reads.
+        self.samples[1]["end_monotonic_ns"] += 100_000_000
+        zone = self.result()["component-energy"]["domains"]["zone:0"]
+        self.unsupported(zone)
+        self.assertIn("wrap", zone["reason"])
+
     def battery(self):
         self.device("power_supply/BAT0", type="Battery", scope="System", present=1, status="Discharging", capacity=60)
         self.device("power_supply/AC", type="Mains", online=0)

@@ -59,7 +59,8 @@ int main(int argc, char **argv)
              "Desktop (linux-uinput-fixed-desktop-v1) adds: launcher escape enter search close desktop "
              "snap-left snap-right maximize restore maximize-toggle alt-tab-begin alt-tab-end window-menu "
              "window-menu-plasma workspace-next workspace-previous workspace-first-plasma "
-             "workspace-second-plasma down up point X Y (0..65535)");
+             "workspace-second-plasma down up point X Y (0..65535)\n"
+             "Pointer capability: repeatable-parking at 0 32768");
         return 0;
     }
     int desktop = argc == 2 && !strcmp(argv[1], "--desktop");
@@ -189,7 +190,14 @@ int main(int argc, char **argv)
                 failed = 1;
                 break;
             }
-            result = libevdev_uinput_write_event(input, EV_ABS, ABS_X, coordinates[0]);
+            // Linux drops unchanged absolute axes. A scale change can move
+            // the cursor without changing the last coordinates on this device.
+            if (coordinates[0] == 0 && coordinates[1] == 32768) {
+                result = libevdev_uinput_write_event(input, EV_ABS, ABS_X, 0);
+                result |= libevdev_uinput_write_event(input, EV_ABS, ABS_Y, 32767);
+                result |= libevdev_uinput_write_event(input, EV_SYN, SYN_REPORT, 0);
+            }
+            result |= libevdev_uinput_write_event(input, EV_ABS, ABS_X, coordinates[0]);
             result |= libevdev_uinput_write_event(input, EV_ABS, ABS_Y, coordinates[1]);
             result |= libevdev_uinput_write_event(input, EV_SYN, SYN_REPORT, 0);
         } else {

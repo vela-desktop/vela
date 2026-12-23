@@ -74,7 +74,8 @@ scripts/vela-bench session-test --dry-run --target vela --target plasma
 scripts/vela-bench uninstall --dry-run
 ```
 
-Actual setup is an explicit administrator operation:
+Setup runs the checkout's Python code as root. Use a trusted checkout
+and build directory that other users cannot modify.
 
 ```sh
 sudo scripts/vela-bench setup
@@ -250,6 +251,10 @@ after the unit has stopped:
 ```sh
 sudo scripts/vela-bench recover
 ```
+
+If the evidence filesystem fills up, the runner still attempts independent
+restoration steps and reports incomplete recovery. Free space without
+removing the pilot directory and retry `recover` before starting another run.
 
 Root-only pilot state, event journal and per-target verification evidence live
 under `/var/lib/vela-benchmark/pilots/RUN_ID/`. `active.json` identifies the latest
@@ -781,9 +786,9 @@ installed benchmark instruments or replacements for the declared capture
 routes. See the [upstream integration review](../docs/benchmark-suite.md#upstream-integration-review-2026-11-03)
 for reuse decisions, timing limitations and the P4 implementation order.
 
-## P4 scaling pattern and session resources
+## Measure scaling and session resources (P4)
 
-The fixed `p4-pattern-resources-v9` workloads now run through `run` with
+The fixed `p4-pattern-resources-v10` workloads run through `run` with
 independent `scaling` and `overhead` selections. They use the same isolated
 sessions, immutable block receipts, three repetitions/default or one/`--fast`,
 checkpoint/resume, hardware restoration and raw-data re-audit. Initial fast
@@ -797,7 +802,9 @@ corpus described below. Version 6 fixes pointer parking. Version 7 adds
 at worker completion and records the delay to the final sample.
 Version 9 ends idle sampling on the first regular inventory that starts
 after the full 30-second window, avoiding a second reading at the boundary.
-Integrated physical qualification is pending.
+Version 10 binds the Qt version and font hash to the installed campaign
+plan and checks window transitions and process lifetimes. Integrated
+physical qualification is pending.
 
 Build and refresh the installed instruments from the same checkout:
 
@@ -813,10 +820,17 @@ From a real TTY after signing out of the personal desktop:
 sudo scripts/vela-bench run --phase scaling --phase overhead --target vela --target plasma --fast
 ```
 
-Omit either phase to run it alone. Omit `--fast` for three complete blocks per
-condition; it never reduces the scale/state/sample/work matrix. Changed source
-or binary hashes need a new campaign, not a resume of older P2/P3 results.
-The installed desktop is measured; building these tools does not install Vela.
+This schedules four independent blocks. Omit `--fast` for twelve blocks
+with the same work per block. Drop a phase to run the other alone. Resume
+with the original selection and `--resume RUN_ID`. Changing tools or the
+workload version requires a fresh campaign. The runner measures the installed
+desktop. Building these tools leaves that installation unchanged.
+The reader still recognizes v3 through v9 archives. It rechecks the original
+evidence and rejects summaries that rely on ambiguous energy readings,
+incomplete window transitions or inconsistent process records. Run a fresh
+campaign for the v10 checks that require new evidence.
+
+### Scaling
 
 `scaling` runs the native Wayland coordinate pattern at 100/125/150/175/200%,
 each opened, snapped left/right, maximized and restored: 25 captures per
@@ -826,26 +840,46 @@ with Meta+PageUp. Meta+Up in Plasma tiles to the top, and Meta+PageDown minimize
 neither substitutes for those actions. The exact per-target mapping is part of
 the versioned specification and receipts. The workload validates native
 configure/preferred-scale/buffer/viewport evidence, applies and reads back each
-output scale, and retains the original physical-output PNG. The pointer is
+output scale, and retains the original physical-output PNG. The controller
+checks monitor identities and mode availability before each display change,
+including the return to scale 1. It checks the active VT and input isolation
+before every shortcut and pointer movement. The pointer is
 parked halfway down the output's left edge before rendering, with its injection
 receipt retained. The previous bottom-right parking point hovered the show-desktop
 button: at 200% its tooltip shadow contaminated a corpus corner marker and correctly
 invalidated the block. The v6 policy avoids taskbars and hot corners; original v3–v5
-archives retain their original parking/specification checks. A dependency-free bounded
-PNG decoder rechecks pixels offline. The fixed eight-logical-pixel
-corner exclusion plus pixel-grid allowance is recorded; a maximum two-pixel
-edge overhang is located and counted as offscreen pixels, not silently cropped
-away. Expected buffer size is established by the client, not inferred by
-shrinking the rectangle to whichever pixels matched. Different pixels and
-offscreen pixels are measured outcomes: a completed instrument run can report
-nonzero errors. Wrong scale/backend/identity/state, truncated PNGs or failed
-restoration invalidate the run. Scale 1 is restored before normal teardown,
+archives retain their original parking/specification checks.
+
+A restored window must first acknowledge maximization between the two
+shortcuts. For toolkit clients the runner waits for the requested state
+and at least 500 ms after the last configuration before capturing the frame
+or sending another shortcut. A snapped window must span the work area on
+the requested side.
+The geometry check allows up to 72 logical pixels horizontally and 128
+vertically for panels and decorations, plus two physical pixels for rounding.
+The allowances never exceed 10% of output width or 40% of output height.
+
+A bounded PNG decoder with no external dependencies rechecks pixels offline.
+It records the eight-logical-pixel corner exclusion and pixel-grid allowance,
+then counts up to two pixels of edge overhang as offscreen pixels. The client
+establishes the expected buffer size. The audit rejects a larger pattern
+continuing beyond that buffer, which can indicate a capture from a previous
+window state. Different pixels and offscreen pixels are measured outcomes.
+An unexpected scale, backend, identity or state, a truncated PNG or failed
+restoration invalidates the run. Scale 1 is restored before normal teardown,
 including after a failed case; PID 1 retains the overall recovery responsibility.
 Version 2 corrected the former shared Vela shortcut mapping; version 3 separates
 the root controller's launch client from session resources; version 4 adds the
 fixed resource interaction sequence. Changed source,
 instrument and specification identities require a new campaign; older failed
 campaigns remain failed and are not resumed with the new workload.
+
+Allow space for 12 calibration PNGs, up to 125 scaling PNGs and 100 crops per
+block. Each original has a 12 MiB limit. The runner checks for 24 MiB free
+before takeover and checks the actual image size before each write, leaving
+12 MiB for logs and recovery. Other processes can still consume that space.
+
+### Session resources
 
 `overhead` does not run input, presentation or capture calibration. It waits
 ten seconds after session readiness, then records a 30-second idle window,
@@ -871,7 +905,7 @@ still refused; PID reuse, migration or command changes also invalidate data.
 Boundary errors now include the offending PID, start time, name and cgroup.
 Missing PSS/cgroup access fails explicitly. The report marks unavailable
 GPU and energy counters as `unsupported` and inventories shared services
-separately.
+separately. Missing energy readings leave CPU and memory results usable.
 
 The new `window-interaction` condition uses the target's default shortcuts on
 one native 401×301 pattern window, with a minimum 750 ms command interval.
@@ -887,12 +921,15 @@ The root uinput emitter's own cost is explicitly unmeasured/outside UID totals.
 Its device must disappear before the condition is accepted. `--fast` keeps all
 24 actions and changes only the number of independent blocks.
 
-Resource-only runs now require installed `vela-pattern` and `vela-bench-input`
-as well as the probe; missing tools and a missing kernel `/dev/uinput` device
-fail before Start/takeover. Refresh with the
-existing `setup --tools-dir BUILD/tools` command. Completed version 3 archives
-remain hash/raw auditable under their original three-condition specification.
-They cannot satisfy a version 4 block or be resumed/pooled as the new stimulus.
+Resource-only runs require installed `vela-pattern`, `vela-bench-input`,
+`vela-bench-probe` and `vela-bench-corpus-qt`. Missing tools, DejaVu Sans
+or the kernel `/dev/uinput` device stop the run before takeover. Refresh
+the instruments with `setup --tools-dir BUILD/tools`. The
+[resource guide](resources.md) describes the work, timing and accounting
+boundaries. Version 3 archives retain their original three conditions.
+They cannot satisfy later versions or resume under a different specification.
+
+### Earlier physical checks
 
 On 2026-11-02, physical fast campaign `8f918718608a4d20a4fa061b0bad99b1`
 passed both version 3 overhead blocks: idle, 1,800-frame animation and the
@@ -931,13 +968,20 @@ Qt Widgets Wayland, GTK4 Wayland, an inline HTML page in Qt WebEngine and Qt
 Widgets Xwayland. Each available case runs all 25 scale/state conditions in
 addition to the native pattern. Build `vela-bench-corpus`, refresh setup with
 `--tools-dir`, then use the same `run --phase scaling ... --fast` command above.
-Qt Widgets, Fontconfig and XCB, GTK4 ≥4.12, and Qt WebEngineWidgets are optional
-build dependencies for their respective fixtures. The runner installs no
-packages. Missing clients are reported as unsupported, never as tested.
 
-Original output PNGs and unscaled physical-pixel crops are linked in HTML.
-The v7 controller waits 600 ms after the opening state and 700 ms after
-each action, followed each time by 200 ms without a new client state.
+| Case | Build requirements in addition to the P0 tools |
+| --- | --- |
+| Qt Widgets on Wayland and Xwayland | Qt Widgets, Fontconfig and XCB |
+| GTK on Wayland | GTK 4.12 or newer and Fontconfig |
+| Inline HTML on Wayland | Qt WebEngineWidgets and the Qt Widgets case dependencies |
+
+All cases use DejaVu Sans. The runner installs no packages.
+It reports missing clients as unsupported. The HTML report links the
+original output PNGs and unscaled physical-pixel crops.
+Since v7 the controller waits 600 ms after the opening state and 700 ms
+after each action, followed each time by 200 ms without a new client
+state. Version 10 also requires the requested state and at least 500 ms
+since the last configuration before each shortcut or capture.
 The raw clock audit checks these intervals on both desktops. This separates
 opening from snap or maximize transitions. Every condition has a single
 final capture. A missing marker fails the condition and preserves the image.

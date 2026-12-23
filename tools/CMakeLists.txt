@@ -131,22 +131,24 @@ foreach(corpus_tool vela-bench-corpus-qt vela-bench-corpus-gtk vela-bench-corpus
 endforeach()
 if(TARGET KF6::Screen AND TARGET Qt6::Gui AND TARGET Qt6::DBus)
     find_program(BENCH_XWAYLAND NAMES Xwayland)
-    if(VELA_BUILD_COMPOSITOR)
+    find_program(BENCH_WLR_RANDR NAMES wlr-randr)
+    if(VELA_BUILD_COMPOSITOR AND BENCH_WLR_RANDR)
+        set(p4_environment "VELA_BUILD=${CMAKE_BINARY_DIR};VELA_TEST_WLR_RANDR=${BENCH_WLR_RANDR}")
         if(TARGET vela-bench-corpus-qt AND TARGET vela-bench-corpus-gtk AND TARGET vela-bench-corpus-web AND BENCH_XWAYLAND)
             add_test(NAME benchmark-corpus-integration COMMAND ${Python3_EXECUTABLE}
                 ${PROJECT_SOURCE_DIR}/benchmarks/tests/p4_integration.py)
             set_tests_properties(benchmark-corpus-integration PROPERTIES
                 TIMEOUT 550 LABELS "gpu" RUN_SERIAL TRUE
-                ENVIRONMENT "VELA_BUILD=${CMAKE_BINARY_DIR};VELA_TEST_CORPUS=full")
+                ENVIRONMENT "${p4_environment};VELA_TEST_CORPUS=full")
         endif()
         add_test(NAME benchmark-p4-integration COMMAND ${Python3_EXECUTABLE}
             ${PROJECT_SOURCE_DIR}/benchmarks/tests/p4_integration.py)
         set_tests_properties(benchmark-p4-integration PROPERTIES
-            TIMEOUT 180 LABELS "gpu" RUN_SERIAL TRUE ENVIRONMENT "VELA_BUILD=${CMAKE_BINARY_DIR}")
+            TIMEOUT 180 LABELS "gpu" RUN_SERIAL TRUE ENVIRONMENT "${p4_environment}")
         add_test(NAME benchmark-resource-interaction-integration COMMAND ${Python3_EXECUTABLE}
             ${PROJECT_SOURCE_DIR}/benchmarks/tests/interaction_integration.py)
         set_tests_properties(benchmark-resource-interaction-integration PROPERTIES
-            TIMEOUT 90 LABELS "gpu" RUN_SERIAL TRUE ENVIRONMENT "VELA_BUILD=${CMAKE_BINARY_DIR}")
+            TIMEOUT 90 LABELS "gpu" RUN_SERIAL TRUE ENVIRONMENT "${p4_environment}")
     endif()
     add_executable(vela-bench-scene vela-bench-scene.cpp)
     target_link_libraries(vela-bench-scene PRIVATE Qt6::Gui)

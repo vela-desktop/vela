@@ -126,7 +126,7 @@ def _validate_inventory(store):
             raise BenchError("Invalid sysfs energy device")
 
 
-def _domain(rows, times):
+def _domain(rows, elapsed_ns, max_intervals):
     if any(row is None for row in rows):
         return _unsupported("zone appeared or disappeared")
     for row in rows:
@@ -158,7 +158,7 @@ def _domain(rows, times):
         if delta * 2 > maximum:
             return _unsupported("ambiguous counter step")
         if limit is not None:
-            bound = limit * (times[i + 1] - times[i])
+            bound = limit * max_intervals[i]
             if bound >= maximum * 1_000_000_000 or delta * 1_000_000_000 > bound:
                 return _unsupported("counter step or wrap ambiguous at reported power range")
         total += delta
@@ -166,7 +166,7 @@ def _domain(rows, times):
         return _unsupported("counter did not advance")
     joules = total / 1_000_000
     return {"status": "valid", "name": name, "scope": "powercap-zone", "wraps": wraps,
-            "energy_j": joules, "mean_power_w": joules * 1_000_000_000 / (times[-1] - times[0])}
+            "energy_j": joules, "mean_power_w": joules * 1_000_000_000 / elapsed_ns}
 
 
 def _components(samples, times):
@@ -175,7 +175,11 @@ def _components(samples, times):
         if "error" in store:
             return _unsupported(store["error"], domains={})
     ids = sorted({key for store in stores for key in store["devices"]})
-    domains = {key: _domain([store["devices"].get(key) for store in stores], times) for key in ids}
+    # Each zone can be read anywhere in its inventory. The midpoints estimate
+    # mean power, but only the farthest endpoints can exclude a hidden wrap.
+    max_intervals = [b["end_monotonic_ns"] - a["begin_monotonic_ns"] for a, b in zip(samples, samples[1:])]
+    domains = {key: _domain([store["devices"].get(key) for store in stores], times[-1] - times[0], max_intervals)
+               for key in ids}
     if not any(domain["status"] == "valid" for domain in domains.values()):
         return _unsupported("no usable powercap zones", domains=domains)
     return {"status": "valid", "domains": domains}

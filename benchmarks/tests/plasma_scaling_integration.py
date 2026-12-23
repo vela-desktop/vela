@@ -2,7 +2,7 @@
 # SPDX-FileCopyrightText: 2026 Brando Giuffrida
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""Private KWin controller with fake-input scaling and D-Bus resource fixtures."""
+"""Private KWin controller for scaling, D-Bus window interactions and resource fixtures."""
 import argparse
 import json
 from importlib import import_module
@@ -10,13 +10,14 @@ import os
 from pathlib import Path
 import select
 import shlex
-import signal
 import subprocess
 import sys
 import time
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tests/functional"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from harness import stop_process_group
 from private_runtime import private_directory
 import private_renderer
 
@@ -214,20 +215,24 @@ def main(adapter, mode='pattern'):
                        XDG_CURRENT_DESKTOP='KDE', XDG_SESSION_TYPE='wayland', KDE_FULL_SESSION='true',
                        QT_FORCE_STDERR_LOGGING='1', QT_LOGGING_TO_CONSOLE='1', PIPEWIRE_REMOTE=str(base / 'no-pipewire'))
         command=['dbus-run-session','--','kwin_wayland','--virtual','--width','1920','--height','1080',
-            *(['--xwayland'] if corpus_mode else []),'--socket','wayland-vela-scaling-check','--no-lockscreen','--no-kactivities','--exit-with-session',
+            *(['--xwayland'] if corpus_mode else []),'--socket',private_renderer.KWIN_SCALING_SOCKET,
+            '--no-lockscreen','--no-kactivities','--exit-with-session',
             shlex.join([sys.executable, str(Path(__file__).resolve()), '--child',
                         str(Path(adapter).resolve()), str(base), mode])]
         # A portal may inherit stdout, survive KWin and flood the end of the
         # log when the private bus closes. Keep the whole diagnostic, including
-        # the controller traceback, and wait on the owned session process only.
+        # the controller traceback, and stop the private group before reading it.
         log_path = base / 'kwin.log'
         with log_path.open('wb') as log:
             process = subprocess.Popen(command, env=env, start_new_session=True, stdout=log, stderr=subprocess.STDOUT)
         passed = False
         try:
-            status = process.wait(timeout={'full': 550, 'corpus': 500, 'resources': 550}.get(mode, 160))
-            if status:
-                raise RuntimeError(f'Private KWin exited with {status} during {mode}')
+            try:
+                status = process.wait(timeout={'full': 550, 'corpus': 500, 'resources': 550, 'interactions': 65}.get(mode, 160))
+                if status:
+                    raise RuntimeError(f'Private KWin exited with {status} during {mode}')
+            finally:
+                stop_process_group(process)
             log = log_path.read_text(errors='replace')
             records=[line.removeprefix('PLASMA_SCALING_EVIDENCE ') for line in log.splitlines()
                      if line.startswith('PLASMA_SCALING_EVIDENCE ')]
@@ -236,15 +241,6 @@ def main(adapter, mode='pattern'):
             print(json.dumps(json.loads(records[0]),indent=2))
             passed = True
         finally:
-            try:
-                os.killpg(process.pid,signal.SIGTERM)
-            except ProcessLookupError:
-                pass
-            try:
-                process.wait(timeout=3)
-            except subprocess.TimeoutExpired:
-                os.killpg(process.pid,signal.SIGKILL)
-                process.wait(timeout=3)
             if not passed:
                 for path in (log_path, base / 'plasmashell.log'):
                     if path.is_file():
@@ -257,6 +253,12 @@ def main(adapter, mode='pattern'):
 
 
 def cli(argv):
+    if argv and argv[0] in ('--keyboard', '--scaling-input', '--child'):
+        # These entry points can send shortcuts and configure outputs.
+        # Refuse a direct invocation from the operator's login session.
+        runtime = Path(argv[2]) / 'runtime' if argv[0] == '--child' else Path(os.environ.get('XDG_RUNTIME_DIR', ''))
+        if not private_renderer.private_kwin_session(os.environ, runtime):
+            raise RuntimeError('Expected the private KWin socket and session bus')
     if argv == ['--keyboard']:
         return keyboard()
     if argv[:1] == ['--scaling-input']:

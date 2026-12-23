@@ -1133,7 +1133,7 @@ relative changes; relative changes from near-zero baselines need care.
 
 The [operator guide](../benchmarks/suite.md) is normative for current
 commands. The immutable plan expands each repetition into eight independent
-sessions per desktop using P2 v4, P3 v7 and P4 v9. Normal mode and fast
+sessions per desktop using P2 v4, P3 v7 and P4 v10. Normal mode and fast
 mode exercise the same cases. A single acknowledgement covers the entire
 selected schedule, restoration and offline export. The report distinguishes
 execution, primary coverage, replication, comparison eligibility and missing
@@ -1151,8 +1151,11 @@ at the end of fixed work with a completion signal and a final CPU and memory
 inventory. The [resource method](../benchmarks/resources.md#window-boundaries)
 records the remaining delay. P4 v9 ends the idle measurement with the first
 regular inventory that starts after the full window has elapsed, avoiding a
-duplicate final reading. The reader can reopen complete P4 v7 and v8 matrices.
-New comparisons require matching methods on both sides.
+duplicate final reading. P4 v10 binds the local Qt application and font to
+the installed plan and verifies window transitions and process continuity.
+The reader can reopen complete P4 v7, v8 and v9 matrices if the evidence
+passes the consistency and energy rollover checks. New comparisons require
+matching methods on both sides.
 
 The [private lab](../benchmarks/suite.md#private-wayland-lab) runs the same
 case matrix with an explicit virtual scope. Separate controls, fixture input,
@@ -1461,8 +1464,13 @@ historical v1 physical results above remain labelled with their original scope.
 
 ### P4 implementation and acceptance scope
 
-`run --phase scaling` and `run --phase overhead` implement the separate fixed
-`p4-pattern-resources-v6` workload. Mixed P2/P4 selections retain each block's
+See the [P4 operator guide](../benchmarks/README.md#measure-scaling-and-session-resources-p4)
+for the current `p4-pattern-resources-v10` workload and the
+[resource guide](../benchmarks/resources.md) for all five conditions,
+including local Qt work and optional energy readings.
+
+The following record covers the earlier P4 methods through
+`p4-pattern-resources-v6`. Mixed P2/P4 selections retain each block's
 own version/specification in the immutable schedule and receipt. Default
 repetitions remain three; `--fast` changes only their count. Offline exports
 recompute original pixel and process/counter evidence, never trust only the
@@ -1588,7 +1596,6 @@ remain open. The initial pattern/resource slices have fast physical acceptance;
 this does not complete the P4 stage or either full family.
 Coverage is `partial-pattern-and-corpus-evidence` (or `partial-pattern-only` when all corpus cases are unavailable) / `partial-session-resources`;
 `full_suite_complete` and `performance_comparison_available` stay false.
-See [P4 commands](../benchmarks/README.md#p4-scaling-pattern-and-session-resources).
 
 ### Controlled toolkit scaling corpus (version 5)
 

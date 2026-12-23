@@ -3,17 +3,16 @@
 
 """Fixed measurement implementations selected by phase, never by a file path."""
 
-PHASES = ('responsiveness', 'motion', 'slow-apps', 'scaling', 'overhead')
+from . import BenchError, measurements, platform_workloads
+
+PHASES = measurements.PHASES + platform_workloads.PHASES
 
 
 def implementation(phase):
-    if phase in ('scaling', 'overhead'):
-        from . import platform_workloads
+    if phase in platform_workloads.PHASES:
         return platform_workloads
-    if phase in PHASES:
-        from . import measurements
+    if phase in measurements.PHASES:
         return measurements
-    from . import BenchError
     raise BenchError('Unknown fixed measurement phase')
 
 

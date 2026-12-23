@@ -99,7 +99,12 @@ class TemporaryIdleGuard(unittest.TestCase):
 
     def test_preflight_even_for_capture_free_overhead(self):
         selection = {"case": "suite", "kind": "execution-campaign", "execution": {"phases": ["overhead"]}}
-        adapter = self.layout.helper.parent / "vela-bench-desktop"
-        with patch("vela_bench.campaign.trusted"), self.assertRaisesRegex(BenchError, "temporary idle"):
+        tools = ("vela-bench-desktop", "vela-bench-probe", "vela-bench-input", "vela-pattern")
+        installed = {str(self.layout.helper.parent / name): "fixture" for name in tools}
+        qt = {"toolkit_version": "6.9.2", "font_sha256": "f" * 64}
+        with (patch("vela_bench.campaign.trusted"), patch("vela_bench.campaign.require_uinput"),
+              patch("vela_bench.platform_workloads.require_window_instruments"),
+              patch("vela_bench.platform_workloads.require_local_application", return_value=qt),
+              self.assertRaisesRegex(BenchError, "temporary idle")):
             require_selection_instruments(SimpleNamespace(run=lambda *a, **k: SimpleNamespace(stdout="--outputs")),
-                                          self.layout, {"files": {str(adapter): ""}}, {}, selection)
+                                          self.layout, {"files": installed}, {}, selection)

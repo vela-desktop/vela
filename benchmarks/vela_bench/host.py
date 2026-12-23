@@ -35,10 +35,14 @@ PILOT_SECONDS = 600
 RECOVERY_SECONDS = 300
 SAFE_ENV = {"PATH": "/usr/sbin:/usr/bin:/sbin:/bin", "LC_ALL": "C", "LANG": "C"}
 BASE_MODULES = ("__init__.py", "archive.py", "discovery.py", "host.py", "pilot.py")
-MODULES = BASE_MODULES + ("model.py", "diagnostics.py", "conditions.py", "calibration.py", "qualification.py", "campaign.py", "measurements.py", "desktop.py", "workloads.py", "suite.py", "series.py", "platform_workloads.py", "pixels.py", "energy.py", "resources.py", "interactions.py", "corpus.py", "contention.py", "desktop_base.py", "desktop_pixels.py", "input_isolation.py", "idle.py", "session_profile.py", "activity.py")
-INSTRUMENTS = ("vela-bench-probe", "vela-bench-desktop", "vela-screen-dump", "vela-bench-input", "vela-slowgpu",
-               "vela-bench-scene", "vela-pattern", "vela-bench-corpus-qt", "vela-bench-corpus-gtk",
-               "vela-bench-corpus-web", "vela-bench-cpuload")
+MODULES = BASE_MODULES + ("model.py", "diagnostics.py", "conditions.py", "calibration.py", "qualification.py",
+                          "campaign.py", "measurements.py", "desktop.py", "desktop_base.py", "contention.py",
+                          "workloads.py", "pixels.py", "desktop_pixels.py", "input_isolation.py", "session_profile.py",
+                          "platform_workloads.py", "corpus.py", "energy.py", "interactions.py", "resources.py",
+                          "suite.py", "series.py", "idle.py", "activity.py")
+INSTRUMENTS = ("vela-bench-probe", "vela-bench-desktop", "vela-screen-dump", "vela-bench-input",
+               "vela-slowgpu", "vela-bench-scene", "vela-bench-cpuload", "vela-pattern",
+               "vela-bench-corpus-qt", "vela-bench-corpus-gtk", "vela-bench-corpus-web")
 
 
 @dataclass(frozen=True)
