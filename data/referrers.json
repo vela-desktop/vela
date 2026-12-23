@@ -1,26 +1,26 @@
 {
-  "collected_at": "2026-12-22T10:11:23+00:00",
+  "collected_at": "2026-12-23T09:57:23+00:00",
   "coverage": "top_10_only",
   "items": [
     {
-      "count": 42,
-      "referrer": "Google",
-      "uniques": 32
-    },
-    {
-      "count": 41,
+      "count": 43,
       "referrer": "velade.org",
-      "uniques": 25
+      "uniques": 27
     },
     {
-      "count": 36,
+      "count": 39,
+      "referrer": "Google",
+      "uniques": 30
+    },
+    {
+      "count": 35,
       "referrer": "github.com",
       "uniques": 20
     },
     {
-      "count": 15,
+      "count": 13,
       "referrer": "reddit.com",
-      "uniques": 9
+      "uniques": 7
     },
     {
       "count": 7,
@@ -38,13 +38,13 @@
       "uniques": 4
     },
     {
-      "count": 2,
-      "referrer": "Bing",
-      "uniques": 2
+      "count": 3,
+      "referrer": "chatgpt.com",
+      "uniques": 3
     },
     {
       "count": 2,
-      "referrer": "chatgpt.com",
+      "referrer": "Bing",
       "uniques": 2
     },
     {

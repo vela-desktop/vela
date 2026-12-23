@@ -1,12 +1,13 @@
 # Vela distribution metrics
 
-Updated 2026-12-22T10:11:23+00:00 · 163 stars · 12 forks · 0 watchers
+Updated 2026-12-23T09:57:23+00:00 · 164 stars · 13 forks · 0 watchers
 
 ## Package downloads
 
 | Release | Arch | Fedora | Ubuntu | Total | 24h | 7d | 14d | 30d |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| v0.2.0 | 76 | 33 | 19 | 128 | — | 62 (181.1h) | 83 (357.75h) | — |
+| v0.2.1 | 3 | 6 | 3 | 12 | — | — | — | — |
+| v0.2.0 | 79 | 39 | 22 | 140 | — | 62 (181.1h) | 83 (357.75h) | — |
 | v0.1.2 | 41 | 18 | 16 | 75 | 17 (37.89h) | 44 (183.87h) | 71 (359.2h) | 75 (731.98h) |
 | v0.1.1 | 44 | 12 | 18 | 74 | 15 (40.26h) | 40 (184.28h) | 67 (353.06h) | 74 (729.6h) |
 | v0.1.0 | 20 | 3 | 6 | 29 | 19 (39.91h) | 25 (183.19h) | 29 (351.7h) | — |
@@ -19,19 +20,19 @@ Counts exclude checksums and include repeat downloads and automation.
 
 | Metric | Last 30 full UTC days | Previous 30 |
 | --- | ---: | ---: |
-| Page views | 1533 | 3046 |
+| Page views | 1495 | 3069 |
 | Median daily visitors | 16.0 | 15.5 |
-| Clones | 30729 | 38971 |
+| Clones | 31734 | 39287 |
 | External issues opened | 18 | 7 |
-| External issues closed | 15 | 6 |
-| Median hours to close an issue | 59.46 | 40.91 |
+| External issues closed | 16 | 6 |
+| Median hours to close an issue | 47.89 | 40.91 |
 | External PRs opened | 0 | 0 |
 | External PRs merged | 0 | 0 |
 | New authors | 7 | 5 |
 | Returning authors | 1 | 0 |
 
 Authors opened issues or PRs. Counts exclude BrandoDev and bot accounts.
-GitHub recorded 2267 workflow runs in the last seven full UTC days.
+GitHub recorded 2572 workflow runs in the last seven full UTC days.
 Clones can include CI. No Vela runtime telemetry is collected.
 
 ## Archive
