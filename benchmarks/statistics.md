@@ -61,6 +61,83 @@ displayed unit and a nonnegative result on the right. Intervals, counts,
 fractions and signed load effects use absolute differences. Missing
 repetitions withhold the corresponding comparison.
 
+## Reading the visual reports
+
+The English findings follow fixed rules over the accepted series. Only
+eligible pairs can produce a comparison. The report describes ordering
+across repeated blocks only when their observed ranges are disjoint, and
+gives the relative change or the range of differences over all pairings.
+Overlap leaves that ordering inconclusive. Disjoint ranges are weak
+evidence with few blocks. For two equivalent series of `n` blocks each,
+full separation has a probability of at most `2 / C(2n, n)`, or 10% with
+three blocks. The report prints this limit below the findings. It assumes
+exchangeable blocks and applies to one metric at a time. The single-pass view cannot
+establish repeatability.
+
+Input latency without load, the launcher, session PSS at idle and CPU
+during animation give fixed reference points. A p95 near a refresh boundary
+can move by a whole period while typical inputs stay equal, so the input
+findings always show p50 next to it. The report also counts the inputs
+presented more than 1.5 refresh periods after injection, the threshold
+already used for long frame intervals. Each block gives a range from its
+two injection bounds. The finding is left out if the refresh rate or a
+planned block is missing. At high refresh rates the normal pipeline can
+exceed this threshold, so compare the share only between equal modes.
+The launcher finding uses the first stable image. Its bounds include the
+opening animation and the time between captures. To keep occasional stalls visible, the
+report selects the scenario with the highest per-block share of long
+intervals among the unloaded animation and the four loads. The lowest
+effective frame rate breaks ties and appears next to the share, which
+alone cannot show how long each interval lasted. The load section plots
+the load chosen by the same rule.
+
+The header covers every measured client animation. It includes the
+unloaded B2 animation and, for B3, the four loads and their four separate
+controls. Only selected families contribute. Each recording contributes its
+presented frame count minus one to the denominator, including each load
+and control within a B3 block. The B3 control counts
+are a subset of the displayed totals. The slowest block can be a control.
+
+For load sensitivity, the report selects the load with the largest
+positive minimum lower bound of the paired p95 change across the observed
+blocks. It then shows the change, with p50 and p95 for the control and the
+load, for every desktop or archive, including those that improve. Scaling
+highlights the largest offscreen fraction first, then visible pattern
+differences if no clipping is observed. These choices do not rank desktops.
+
+A count of different pixels cannot tell wrong content from a panel shadow
+drawn over the window. The report reopens the original captures, repeats
+the audited count and gives the greatest distance of a differing pixel from
+its nearest window edge. Differences no deeper than the corner already
+excluded by the pattern check count as border differences. Any deeper case
+takes precedence in the findings. The location does not identify the cause:
+a buffer of the wrong size also differs along its border. Comparisons
+between archives use saved statistics and cannot show this location.
+
+Release comparisons list every outcome with disjoint ranges, grouped by
+metric. Metrics that separate in most of their cases come first. The text
+gives an upper bound on the average number of separations under the same
+exchangeability assumption. With three blocks per side and 19 outcomes,
+the bound is 1.9. The count of repeated visual states during motion
+is an outcome. Interpret it alongside the gaps between captures, which
+describe sampling. Instrument readings, the generated load and the checked
+canvas are counted apart and stay in the full table. Pixel counts also
+stay there because their fractions carry the same result. Comparison tables
+show extra decimal places where rounding would hide a difference between
+values or interval endpoints.
+
+The percentile curve applies the within-block interpolation above for
+p1 through p95 and takes the median at each endpoint across blocks.
+The explorer shows one block of each desktop. Frame traces omit warm-up frames
+and follow the archived method's ordering. Both plots use listed streams
+and check their distributions against the accepted measurements.
+Findings, charts and release comparisons also derive `motion/effective_fps` from the reciprocal
+of each block's mean presentation interval in seconds. This equals the
+number of intervals divided by their total duration. It receives the
+same matching checks as other scalar series and has a relative change.
+The explorer, its CSV and the measurement tables include it.
+These calculations leave the recorded statistics and checkpoints intact.
+
 ## Family-specific conventions
 
 * **B1 responsiveness.** `injection_to_presentation_ms` binds both ends

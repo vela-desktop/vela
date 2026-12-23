@@ -268,6 +268,7 @@ def export_latest_campaign(helper, output, *, as_json=False, run_id=None, execut
             json.dumps({
                 "archive": str(directory),
                 "report": str(directory / "report.html"),
+                **({"explorer": str(directory / "explorer.html")} if data.get("execution_mode") == "suite" else {}),
                 "result": data["stage"],
                 "selection_complete": data["selection_complete"],
                 "execution_complete": data.get("execution_complete"),
@@ -277,6 +278,8 @@ def export_latest_campaign(helper, output, *, as_json=False, run_id=None, execut
         )
     else:
         print(f"Report: {directory / 'report.html'}")
+        if data.get("execution_mode") == "suite":
+            print(f"Explorer: {directory / 'explorer.html'}")
     return data
 
 
@@ -711,6 +714,8 @@ def main(argv=None):
                 print(json.dumps(result, indent=2))
             else:
                 print(result["reason"])
+                for change in result.get("condition_changes", []):
+                    print(f"  {change['condition']}: {change['change']}")
                 for side, coverage in result.get("coverage", {}).items():
                     print_comparison_gaps(f"{side} · other targets missing required cases", coverage["other_primary_gaps"])
                     print_comparison_gaps(f"{side} · other targets missing optional cases", coverage["other_optional_gaps"])
@@ -737,6 +742,9 @@ def main(argv=None):
                 result = read_export(args.archive)
                 if args.command == "report":
                     render_export(args.archive, result)
+                    if not args.json and result.get("execution_mode") == "suite":
+                        print(f"Report: {args.archive / 'report.html'}")
+                        print(f"Explorer: {args.archive / 'explorer.html'}")
                 print(json.dumps(result, indent=2) if args.json else
                       f"Stage: {result['stage']}; selection complete: {result['selection_complete']}; P0: {result['qualification']['status']}; full suite: {result['full_suite_complete']}")
                 return 0
