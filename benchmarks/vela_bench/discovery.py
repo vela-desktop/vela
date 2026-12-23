@@ -245,8 +245,10 @@ def discover(*, sysroot=Path("/sys"), procroot=Path("/proc"), session_dir=Path("
         "live_execution_available": False,
         "calibration_execution_available": True,
         "campaign_exercise_available": True,
+        "neutral_client_measurements_available": ["responsiveness", "motion", "slow-apps"],
+        "platform_measurements_available": ["scaling", "overhead"],
         "limitations": [
-            "P2 measures native-client input, animation and paired CPU/GPU loads. Full suite coverage is pending.",
+            "P2 measures native-client input, animation and paired CPU/GPU loads. P4 measures scaling and resource use. Family coverage is partial.",
             "No active display, brightness or power-profile changes are made by discovery.",
             "Planning budgets are provisional; they are not measured durations.",
         ],

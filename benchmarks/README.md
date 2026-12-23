@@ -5,7 +5,8 @@ and Plasma Wayland sessions, acquire input and presentation evidence, and
 restore the machine after normal exit, a worker crash or a hung benchmark
 session (P0). It supports deterministic campaign planning, preflight archives,
 checkpoint/resume execution and offline reports (P1), fixed native Wayland
-client measurements (P2), and coarse native desktop observations (P3).
+client measurements (P2), coarse native desktop observations (P3), and
+fractional scaling and session resource measurements (P4).
 
 ## Preview, planning and setup
 
@@ -127,9 +128,9 @@ PID 1 recovery and uinput cleanup.
 target by default, or one with `--fast`. Each block runs in a fresh isolated
 session after verifying immutable campaign bindings and frozen hardware
 conditions (`conditions.json`), and publishes a `block-workload.json` receipt
-only after all controls finish. Measurement scenarios are not executed by
-`--exercise`, and `run` without `--exercise` rejects unimplemented measurement
-phases before taking over the machine.
+only after all controls finish. Without `--exercise`, `run` measures the
+selected P2 and P4 phases. The default campaign selects all five.
+Use `observe` separately for P3.
 
 Completed blocks are hash-verified and retained byte-for-byte by `--resume`;
 incomplete or failed attempts restart with fresh sessions and profiles, while
@@ -242,12 +243,106 @@ Use the same tool build for every repetition. Earlier development archives
 with different P3 workload identities cannot resume as v7. P0–P2 workflows
 remain available independently.
 
+## Measure scaling and session resources (P4)
+
+Use the [P0 setup](#preview-planning-and-setup) and build the P4 instruments
+from the same checkout. The runner measures the installed desktop. Refresh
+the instruments before starting a new campaign.
+
+```sh
+cmake --build build --target vela-bench-probe vela-bench-input vela-bench-desktop vela-screen-dump vela-pattern vela-bench-corpus
+sudo scripts/vela-bench setup --tools-dir build/tools
+scripts/vela-bench plan --phase scaling --phase overhead --target vela --target plasma --fast
+```
+
+From an active local TTY after signing out of personal graphical sessions,
+run the same selection.
+
+```sh
+sudo scripts/vela-bench run --phase scaling --phase overhead --target vela --target plasma --fast
+```
+
+This schedules four independent blocks with `p4-pattern-resources-v10`.
+Omit `--fast` for twelve blocks with the same work per block. Select a
+single phase by dropping the other `--phase` argument, or add P2 phases to
+the same campaign. Changing tools or the workload version requires a fresh
+campaign. Use `--resume RUN_ID` with the original selection to resume.
+The reader still recognizes v3 through v9 archives. It rechecks the original
+evidence and rejects summaries that rely on ambiguous energy readings,
+incomplete window transitions or inconsistent process records. Run a fresh
+campaign for the v10 checks that require new evidence, including the planned
+Qt version and font hash.
+
+### Scaling
+
+The `scaling` phase captures a Wayland coordinate pattern at 100%, 125%,
+150%, 175% and 200%. Each scale has five window states (opened, snapped
+left, snapped right, maximized and restored), for 25 captures per block.
+The controller checks monitor identities and mode availability before each
+display change, including the return to scale 1. It checks the active VT
+and input isolation before every shortcut and pointer movement. The pointer
+parks halfway down the left edge even after repeated scale changes.
+
+A restored window must first acknowledge maximization between the two
+shortcuts. For toolkit clients the runner waits for the requested state
+and at least 500 ms after the last configuration before capturing the frame
+or sending another shortcut. A snapped window must span the work area on
+the requested side.
+The geometry check allows up to 72 logical pixels horizontally and 128
+vertically for panels and decorations, plus two physical pixels for rounding.
+The allowances never exceed 10% of output width or 40% of output height.
+
+The offline audit checks pixels across the expected client buffer, excluding
+rounded corners with a recorded allowance for the pixel grid. It counts
+offscreen pixels separately, allowing up to two pixels of edge overhang.
+It rejects a larger pattern continuing beyond the expected buffer, which
+can indicate a capture from a previous window state.
+Pixel differences are measured outcomes. Missing evidence, an unexpected
+scale or capture backend, or failed restoration invalidates the block.
+
+The `vela-bench-corpus` target builds the available applications below.
+Each supported case adds another 25 captures, for up to 125 per block.
+
+| Case | Build requirements in addition to the P0 tools |
+| --- | --- |
+| Qt Widgets on Wayland and Xwayland | Qt Widgets, Fontconfig and XCB |
+| GTK on Wayland | GTK 4.12 or newer and Fontconfig |
+| Inline HTML on Wayland | Qt WebEngineWidgets and the Qt Widgets case dependencies |
+
+All cases use DejaVu Sans. The browser uses a sandbox and a fresh
+memory-only profile. The Xwayland case records the desktop's default
+coordinate mapping. Check the report for unsupported cases and their
+reasons. The audit verifies the application, content and font identities,
+checks marker geometry and regenerates each crop from the original output
+PNG. The HTML report links the captures and unscaled crops for visual
+inspection. It assigns no text quality score.
+
+Allow space for 12 calibration PNGs, up to 125 scaling PNGs and 100 crops per block. Each
+original has a 12 MiB limit. The runner checks for 24 MiB free before
+takeover and checks the actual image size before each write, leaving
+12 MiB for logs and recovery. Other processes can still consume that space.
+
+### Session resources
+
+The `overhead` phase requires the Qt Widgets client and DejaVu Sans even
+when scaling is omitted. It also needs `/dev/uinput` for window actions.
+It skips capture and instrument calibration, then measures idle, animation,
+maximize/restore cycles, a fixed local hash workload and Qt table operations.
+The [resource guide](resources.md) describes the work, timing and accounting
+boundaries. Missing [energy readings](energy.md) leave CPU and memory
+results usable.
+
+## Recovery and removal
+
 After an interrupted or failed restoration, run
 `sudo scripts/vela-bench recover` from the local TTY before starting another
 pilot. Recovery verifies configuration and monitor identities, including when
 the greeter already has its original settings. An eligible native KScreen
 rejection can trigger one recorded greeter restart. Recovery preserves
-evidence of any unsuccessful attempt.
+evidence of any unsuccessful attempt. If the evidence filesystem fills up,
+the runner still attempts independent restoration steps and reports
+incomplete recovery. Free space without removing the pilot directory and
+retry `recover` before starting another run.
 
 ```sh
 sudo scripts/vela-bench uninstall

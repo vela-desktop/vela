@@ -15,7 +15,7 @@ from .archive import create_check_archive, decode_json, inspect_archive, read_js
 from .campaign import blocks_for, export_campaign, export_campaign_as_operator, identity, read_export, render_export
 from .diagnostics import export_report
 from .discovery import discover
-from .model import load_campaign, make_plan, MEASUREMENTS, PHASES, TARGETS, vela_environment
+from .model import load_campaign, make_plan, PHASES, TARGETS, vela_environment
 from .report import compare_archives, render_report
 from .host import Host, Layout, SAFE_ENV, campaign_lock, install, personal_homes, require_current_launcher, require_root, setup_preview, trusted, uninstall, update_launcher
 from .pilot import preview
@@ -84,7 +84,7 @@ def parser():
         command.add_argument("--json", action="store_true")
         if name == "run":
             command.add_argument("--output", type=Path, default=Path("benchmark-results"), help="Parent of a new private run directory")
-            command.add_argument("--resume", help="Resume a calibration, exercise or P2 campaign ID")
+            command.add_argument("--resume", help="Resume a calibration, exercise or measurement campaign ID")
             command.add_argument("--yes", action="store_true")
     for name in ("status", "report"):
         command = commands.add_parser(name)
@@ -112,9 +112,7 @@ def print_plan(plan):
         if plan.get("execution_mode") == "exercise":
             print("P1 exercise: every phase slot runs fixed instrument controls only; no family measurements.")
         elif plan.get("execution_mode") == "measure":
-            print("P2 native-client measurements. Full family coverage and archive performance comparisons are pending.")
-        elif any(phase in MEASUREMENTS for phase in plan["phases"]):
-            print("Select only responsiveness, motion or slow-apps to run P2. Other phases are available for --exercise.")
+            print("Fixed native measurements. Family coverage is partial and archive performance comparisons are pending.")
     else:
         print("Host-side checks only. No session takeover or settings changes.")
 
@@ -368,8 +366,11 @@ def main(argv=None):
             return status
         if args.command == "phases":
             from .workloads import PHASES as AVAILABLE
+            from .measurements import PHASES as CLIENT
+            from .platform_workloads import PHASES as PLATFORM
             data = {name: dict(info, implemented=name in ("check", "calibrate", "report") or name in AVAILABLE,
-                               client_measurements_available=name in AVAILABLE,
+                               client_measurements_available=name in CLIENT,
+                               platform_measurements_available=name in PLATFORM,
                                exercise_available=name not in ("check", "calibrate", "report")) for name, info in PHASES.items()}
             if args.json:
                 print(json.dumps(data, indent=2))
@@ -378,6 +379,8 @@ def main(argv=None):
                     state = "available" if info["implemented"] else "planned"
                     if info["client_measurements_available"]:
                         state = "client-only"
+                    elif info["platform_measurements_available"]:
+                        state = "platform"
                     print(f"{name:16} {state:10} {info['description']}")
                     print(f"  requires: {', '.join(info['requirements']) or 'none'}; takeover: {info['takeover']}")
                     if info["exercise_available"]:
@@ -405,8 +408,7 @@ def main(argv=None):
                 if args.resume:
                     raise BenchError("Requested phase cannot be resumed: its measurement scenarios are not implemented")
                 if plan["takeover"]:
-                    raise BenchError("Selected measurement scenarios are not implemented. No sessions or settings were changed. "
-                                     "Select responsiveness, motion or slow-apps for P2 client measurements, or use --exercise for schedule controls.")
+                    raise BenchError("Selected measurement scenarios are not implemented. No sessions or settings were changed.")
                 directory = create_check_archive(args.output, plan, discovery)
                 summary = render_report(directory)
                 if args.json:
