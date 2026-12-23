@@ -92,6 +92,35 @@ Item {
             tryCompare(slide, "x", 0, 5000)
         }
 
+        function test_toast_leaves_to_the_right() {
+            const t = toast()
+            const slide = t.transform[0]
+            const gone = createTemporaryObject(spy, root, { target: t, signalName: "gone" })
+            const invoked = createTemporaryObject(spy, root, { target: t, signalName: "invoked" })
+            const dismissed = createTemporaryObject(spy, root, { target: t, signalName: "dismissed" })
+            tryCompare(t, "opacity", 1, 5000)
+            tryCompare(slide, "x", 0, 5000)
+            t.leaving = true
+            compare(t.opacity, 1, "it doesn't vanish")
+            mouseClick(t, 200, 20)
+            mouseClick(t, 200, 20, Qt.RightButton)
+            mouseClick(findButton(t, "Reply"))
+            compare(gone.count, 0)
+            tryCompare(gone, "count", 1, 5000)
+            compare(t.opacity, 0)
+            compare(slide.x, 60 * Theme.motion)
+            compare(invoked.count + dismissed.count, 0, "on its way out it takes no input")
+        }
+
+        // Dismissed while it still comes in.
+        function test_toast_turns_back() {
+            const t = toast()
+            const gone = createTemporaryObject(spy, root, { target: t, signalName: "gone" })
+            t.leaving = true
+            tryCompare(gone, "count", 1, 5000)
+            compare(t.opacity, 0)
+        }
+
         function test_toast_click_invokes_or_dismisses() {
             const t = toast()
             const invoked = createTemporaryObject(spy, root, { target: t, signalName: "invoked" })

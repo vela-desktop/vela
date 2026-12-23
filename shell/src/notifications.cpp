@@ -17,7 +17,6 @@
 namespace {
 
 constexpr int defaultTimeoutMs = 6000; // like Windows (about six seconds)
-constexpr int maxVisible = 4; // the oldest expire early
 
 // "image-data" (and the old "image_data" and "icon_data"): (iiibiiay).
 QImage decodeImage(const QVariant& value)
@@ -158,6 +157,7 @@ void NotificationServer::collectPopups()
     for (uint id : ids) {
         close(id, Reason::Expired); // "expired": in the center, still alive
     }
+    Q_EMIT popupsVanish();
 }
 
 void NotificationServer::setHovered(bool hovered)
@@ -245,6 +245,7 @@ uint NotificationServer::Notify(const QString& app_name, uint replaces_id, const
             m_items.erase(m_items.begin() + existing);
             endRemoveRows();
             Q_EMIT countChanged();
+            Q_EMIT popupsVanish();
         }
         if (n.transient) {
             m_images.remove(id); // iconFor() stored it; nothing will show it
@@ -380,6 +381,7 @@ void NotificationServer::setAutomaticDoNotDisturb(bool on)
         for (uint id : ids) {
             close(id, Reason::Expired);
         }
+        Q_EMIT popupsVanish();
     }
     Q_EMIT silencedChanged();
 }

@@ -8,7 +8,9 @@ import Vela.Controls
 // A notification's tile (NotificationPopups.qml): the app's icon and name,
 // the summary, the body (links open), the app's actions, Close with the
 // mouse over it. A click invokes the default action, or dismisses one
-// without; a right click dismisses. It comes in from the right.
+// without; a right click dismisses. It comes in from the right and, once
+// `leaving`, goes back there: from then on it takes no input, and gone() says
+// it is out.
 // Expressive: on surface container high (Theme.popup) with large corners
 // and no outline, a critical one outlined in error, the summary in the
 // emphasis weight; it slides in on the default spatial curve.
@@ -30,6 +32,9 @@ Rectangle {
     signal dismissed()
     signal linkActivated(string link)
 
+    property bool leaving: false
+    signal gone()
+
     readonly property bool expressive: Theme.expressive
     objectName: "toast"
     height: content.implicitHeight + 28
@@ -47,12 +52,27 @@ Rectangle {
         Spatial { target: slide; property: "x"; to: 0; speed: "default"; rest: Theme.slow }
         Eased { target: toast; property: "opacity"; to: 1 }
     }
+    onLeavingChanged: {
+        if (leaving) {
+            appear.stop()
+            leave.start()
+        }
+    }
+    ParallelAnimation {
+        id: leave
+        Eased { target: slide; property: "x"; to: 60 * Theme.motion }
+        // Linear: on the curve it would be gone after a third of the time
+        // (docs/visual-coherence.md §6.4).
+        NumberAnimation { target: toast; property: "opacity"; to: 0; duration: Theme.normal }
+        onFinished: toast.gone()
+    }
 
     // A passive right-button handler on the entire tile also works
     // over nested action buttons and links, without stealing their
     // existing left clicks or hover handling.
     TapHandler {
         acceptedButtons: Qt.RightButton
+        enabled: !toast.leaving
         onTapped: toast.dismissed()
     }
 
@@ -162,5 +182,14 @@ Rectangle {
                 }
             }
         }
+    }
+
+    // Above everything: a click on its way out reaches nothing.
+    MouseArea {
+        anchors.fill: parent
+        visible: toast.leaving
+        hoverEnabled: true
+        acceptedButtons: Qt.AllButtons
+        onWheel: {}
     }
 }
