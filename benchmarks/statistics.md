@@ -61,6 +61,36 @@ displayed unit and a nonnegative result on the right. Intervals, counts,
 fractions and signed load effects use absolute differences. Missing
 repetitions withhold the corresponding comparison.
 
+## Reading the visual reports
+
+The English findings follow fixed rules over the accepted series. Only
+eligible pairs can produce a comparison. The report describes ordering
+across repeated blocks only when their observed ranges are disjoint.
+Overlap leaves that ordering inconclusive. The single-pass view cannot
+establish repeatability.
+
+Input p95 without load, session PSS at idle and CPU during animation
+give fixed reference points. To keep occasional stalls visible, the
+report selects the scenario with the highest per-block share of long
+intervals among the unloaded animation and the four loads. The header
+counts long intervals across all implicit-sync blocks. Its denominator
+is the sum of the presented frame counts minus one **per block**.
+For load sensitivity, the report selects the largest positive minimum
+lower bound of the paired p95 change across the observed blocks. Scaling
+highlights the largest offscreen fraction first, then visible pattern
+differences if no clipping is observed. These choices do not rank desktops.
+
+The percentile curve applies the within-block interpolation above for
+p1 through p95 and takes the median at each endpoint across blocks.
+The explorer shows one block at a time. Frame traces omit warm-up frames
+and follow the archived method's ordering. Both plots use listed streams
+and check their distributions against the accepted measurements.
+Release comparisons also derive `motion/effective_fps` from the reciprocal
+of each block's mean presentation interval in seconds. This equals the
+number of intervals divided by their total duration. It receives the
+same matching and absolute-difference checks as other scalar series.
+These calculations leave the recorded statistics and checkpoints intact.
+
 ## Family-specific conventions
 
 * **B1 responsiveness.** `injection_to_presentation_ms` binds both ends

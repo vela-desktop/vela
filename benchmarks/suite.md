@@ -16,6 +16,7 @@ between implementation, virtual tests and physical qualification.
 | Test controllers, instruments, timeouts and cleanup | `scripts/vela-bench-selftest --suite full --build build` | Unprivileged development guest with a running systemd user manager |
 | Repeat workloads on isolated virtual outputs | `scripts/vela-bench-lab --build build --output benchmark-results/virtual-01` | Same guest after a successful build, known limitations below |
 | Collect an installed-desktop campaign | `sudo scripts/vela-bench run-all` | Provisioned dedicated machine, logged out, local text console |
+| Rebuild the report and explorer | `scripts/vela-bench report FIRST` | An exported P5 campaign directory, offline |
 | Compare installed releases after an external update | `scripts/vela-bench compare FIRST SECOND --target vela --output releases.html` | Two exported campaign directories, offline |
 
 Do not run the physical procedure from a graphical terminal, SSH or an
@@ -146,7 +147,7 @@ seat recovery, outside the per-block time budget.
 
 Keep each complete export, including `manifest.json`, `summary.json`, the
 campaign plan, event journal, receipts, logs, original streams and captures.
-`report.html` is a derived, offline view. Checkpoint hashes identify local
+The two HTML files are derived, offline views. Checkpoint hashes identify local
 evidence changes. Keep an independently trusted copy when moving an archive.
 Reports can contain account names, executable paths and captured windows.
 Review before sharing them.
@@ -156,6 +157,35 @@ scripts/vela-bench status FIRST --json
 scripts/vela-bench report FIRST
 scripts/vela-bench compare FIRST SECOND --target vela --json --output releases.html
 ```
+
+Replace `FIRST` and `SECOND` with the directory paths. With the standalone
+package, use `vela-bench` in place of `scripts/vela-bench`.
+The export writes both files automatically. Running `report` on an existing
+directory checks the evidence again and replaces the two views there.
+It needs no session, root privileges or new measurements. Each replacement
+is atomic. If a write fails, retry the same command to refresh both views.
+Keep personal annotations under a different filename.
+
+- **report.html** opens without JavaScript. Start with the block count,
+  environment and key findings, then follow B1–B5 to the charts and tables.
+  Expand the coverage, measurement and audit sections for individual
+  results, missing readings and links to original captures. Keep the
+  archive together for these links. Print with large tables collapsed
+  to keep the overview short.
+- **explorer.html** runs locally in a browser with JavaScript enabled.
+  Select a recording, move the percentile slider or jump to the longest
+  presentation interval. Search by scenario, metric or unit and select
+  a measurement to see the individual blocks. The repetition selector
+  affects the table and CSV. CSV includes every matching row across pages
+  and preserves both endpoints of bounded measurements. Scalars occupy
+  both columns. Empty cells indicate missing or withheld values.
+  The exporter prefixes formula-like text with an apostrophe.
+
+The [statistics guide](statistics.md#reading-the-visual-reports) explains
+how findings are selected. An incomplete campaign still has tables and
+coverage diagnostics. Ineligible pairs have no difference values or
+joint plot. Fast mode labels its single pass. Preflight, calibration,
+exercise and historical single-track reports retain their separate scope.
 
 For release comparisons, collect FIRST, update the installed target outside
 the suite and collect SECOND with the same phase selection, repetitions, seed,
@@ -176,6 +206,10 @@ prevents comparison.
 The terminal groups missing cases and statistics by reason with an
 example. Use `--json` or `--output` to see individual gaps and inspect
 the other target’s coverage. Preflight archives support inventory differences only.
+When both individual campaigns are eligible but conditions differ,
+`compare` can display independent observations side by side. The report
+labels the mismatch and withholds changes. In JSON, these separate
+snapshots are under `observations`. Only `metrics` contains matched pairs.
 
 ### System activity
 

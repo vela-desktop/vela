@@ -10,6 +10,10 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- Vela's benchmark suite now generates a printable English report and an
+  offline explorer with interactive charts, repetition filters and CSV
+  export. Release comparisons explain which results can be compared.
+
 - The Ubuntu package now requires `libarchive-tools` so Compress and
   Extract All work even when APT skips recommended packages.
 

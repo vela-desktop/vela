@@ -184,6 +184,59 @@ def _packages_observed(data):
     return data.get("runtime_packages_observed", True) is True and runtime_packages_observed(environment)
 
 
+# A compact selection of absolute observations for the two archive summaries.
+# Only contrasts() may supply changes, including their sign and uncertainty.
+CARDS = {
+    ("responsiveness", "client", "neutral", "injection_to_presentation_ms/p95"): "Input to presentation · p95 bounds",
+    ("motion", "client", "neutral", "presentation_intervals_ms/p95"): "Animation interval · p95",
+    ("overhead", "platform", "idle", "session_pss_mib_median"): "Idle session PSS",
+}
+
+OVERVIEW = {
+    **CARDS,
+    ("motion", "client", "neutral", "motion/gaps_over_1_5_refresh_periods"): "Intervals over 1.5 refresh periods",
+    ("slow-apps", "client", "implicit", "motion/gaps_over_1_5_refresh_periods"): "Implicit sync · long intervals",
+    ("slow-apps", "client", "implicit", "presentation_intervals_ms/p95"): "Implicit sync · interval p95",
+    ("slow-apps", "client", "implicit", "motion/effective_fps"): "Implicit sync · effective rate",
+    ("slow-apps", "client", "explicit", "motion/gaps_over_1_5_refresh_periods"): "Explicit sync · long intervals",
+    ("slow-apps", "client", "cpu", "motion/discarded"): "CPU contention · discarded frames",
+    ("slow-apps", "client", "gpu", "injection_to_presentation_ms/p95"): "GPU contention · input p95 bounds",
+    ("scaling", "platform", "175-snap-left", "offscreen_fraction"): "175% · left snap offscreen share",
+    ("scaling", "platform", "175-snap-right", "offscreen_fraction"): "175% · right snap offscreen share",
+    ("overhead", "platform", "active-animation", "cpu_percent_one_logical_cpu"): "Animation CPU",
+}
+
+
+def overview_key(row):
+    return row["phase"], row["track"], row["scenario"], row["metric"]
+
+
+def _release_series(data):
+    """Derive effective frame rates from audited intervals without changing archived statistics."""
+    from .series import combine_series
+    rates = []
+    for block in data["blocks"]:
+        if (block["status"] != "complete" or block["track"] != "client"
+                or block["phase"] not in ("motion", "slow-apps")):
+            continue
+        for scenario, sample in block["audit"]["measurements"]["scenarios"].items():
+            intervals = sample["motion"]["presentation_intervals_ms"]
+            if intervals.get("mean", 0) > 0:
+                # The reciprocal of the mean interval is the interval count
+                # divided by the time between the first and last presentations.
+                value = dict(repetition=block["repetition"], value=1000 / intervals["mean"],
+                             samples=intervals["samples"])
+                rates.append(dict(phase=block["phase"], track="client", target=block["target"], scenario=scenario,
+                                  metric="motion/effective_fps", interval=False, unit="fps", blocks=[value]))
+    return data["series"] + combine_series([rates])
+
+
+def _snapshot(data, target):
+    rows = {overview_key(r): r for r in _release_series(data) if r["target"] == target
+            and r["independent_blocks"] == data["planned_repetitions"]}
+    return [rows[key] for key in OVERVIEW if key in rows]
+
+
 def compare_results(left, right, *, target=None):
     """Compare already reopened exports. Only the chosen artifact may vary."""
     from .series import contrasts
@@ -213,6 +266,9 @@ def compare_results(left, right, *, target=None):
         diagnostics.append("Missing runtime, hardware or instrument identity")
     if not all(_packages_observed(d) for d in (left, right)):
         diagnostics.append("Runtime package inventory was unavailable")
+    # Individually accepted campaigns can still illustrate their own observations
+    # if an update changed the environment. Never pair these as performance deltas.
+    show_context = bool(changed) and not diagnostics
     if changed:
         diagnostics.append("Environment, configuration, workload or instrument identity differs")
     if not shared:
@@ -229,13 +285,15 @@ def compare_results(left, right, *, target=None):
             blocked.append("Another installed desktop changed")
         rows, omitted = [], []
         if not blocked:
-            rows, omitted = contrasts(left["series"], right["series"], name, name, left["planned_repetitions"])
+            rows, omitted = contrasts(_release_series(left), _release_series(right), name, name, left["planned_repetitions"])
             if not rows:
                 blocked.append("No matched metrics with all required repetitions")
         gaps = {side: [r for r in values if r["target"] == name] for side, values in unavailable.items()}
         cases = {side: [r for r in values if r["target"] == name] for side, values in missing.items()}
         targets[name] = {"compatible": not blocked, "reasons": blocked, "metric_gaps": gaps, "case_gaps": cases,
                          "left": identity[0][name], "right": identity[1][name], "metrics": rows, "omitted": omitted}
+        if show_context and all(_target_identity(t[name]) for t in identity):
+            targets[name]["observations"] = {side: _snapshot(data, name) for side, data in sides.items()}
     comparable = any(item["compatible"] for item in targets.values())
     replicated = comparable and all(d.get("replicated_selection") for d in (left, right))
     coverage = {side: {"stage": data["stage"], "families": data.get("families", {}),

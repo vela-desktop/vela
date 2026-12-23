@@ -1181,9 +1181,11 @@ interrupted work. Truncated journals, changed evidence and inconsistent
 identities are rejected when opening an archive. These checks detect accidental
 changes; they are not signatures or authenticity guarantees.
 
-`summary.json` and `report.html` are derived offline. HTML has inline styles,
-escaped observed text and no scripts, network assets or server. Preflight
-success is separate from full-suite completion: every preflight report states
+`summary.json` and `report.html` are derived offline. The main HTML report
+uses inline styles, escaped observed text and no scripts, network assets
+or server. P5 also generates an [interactive companion](suite.md#read-and-compare-archives)
+with an embedded script for exploring individual blocks and exporting CSV.
+Preflight success is separate from full-suite completion. Every preflight report states
 that it contains no performance measurements. Calibration and exercise campaigns use their separate checkpoint/export
 schemas. Historical P2 client-only exports preserve their original independent
 block statistics. [Comparisons across releases](suite.md#read-and-compare-archives)
