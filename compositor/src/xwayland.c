@@ -1024,6 +1024,7 @@ static struct vela_view *view_create(struct vela_server *server, struct wlr_xway
     vela_listen(&x11->events.set_title, &view->set_title, handle_set_title);
     vela_listen(&x11->events.set_decorations, &view->set_decorations, handle_set_decorations);
     vela_listen(&x11->events.set_class, &view->set_app_id, handle_set_class);
+    vela_view_sync_metadata(view);
     vela_listen(&x11->events.set_parent, &view->set_parent, handle_set_parent);
     vela_listen(&x11->events.request_below, &view->request_below, handle_request_below);
     vela_listen(&x11->events.request_skip_taskbar, &view->request_skip_taskbar, handle_request_skip_taskbar);

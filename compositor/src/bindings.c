@@ -277,6 +277,9 @@ void vela_window_action(
     case VELA_WINDOW_ACTION_APP_UNSTICKY:
         vela_workspaces_set_app_sticky(server, vela_view_app_id(view), action->kind == VELA_WINDOW_ACTION_APP_STICKY);
         break;
+    case VELA_WINDOW_ACTION_END_TASK:
+        vela_view_end_task(server, view);
+        break;
     case VELA_WINDOW_ACTION_UNKNOWN: break;
     }
 }

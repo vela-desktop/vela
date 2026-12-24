@@ -401,6 +401,8 @@ bool vela_command_parse_window_action(const char *action, struct vela_window_act
         out->kind = VELA_WINDOW_ACTION_APP_STICKY;
     } else if (strcmp(action, "app-unsticky") == 0) {
         out->kind = VELA_WINDOW_ACTION_APP_UNSTICKY;
+    } else if (strcmp(action, "end-task") == 0) {
+        out->kind = VELA_WINDOW_ACTION_END_TASK;
     } else {
         return false;
     }

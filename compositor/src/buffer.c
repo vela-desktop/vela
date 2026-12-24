@@ -46,29 +46,101 @@ void vela_buffer_appendf(struct vela_buffer *buffer, const char *format, ...)
     buffer->length += (size_t)length;
 }
 
+static size_t utf8_valid_length(const unsigned char *s)
+{
+    unsigned char b0 = s[0];
+    if (b0 < 0x80) {
+        return 1;
+    }
+    if (b0 >= 0xC2 && b0 <= 0xDF) {
+        if ((s[1] & 0xC0) == 0x80) {
+            return 2;
+        }
+        return 0;
+    }
+    if (b0 >= 0xE0 && b0 <= 0xEF) {
+        if ((s[1] & 0xC0) != 0x80 || (s[2] & 0xC0) != 0x80) {
+            return 0;
+        }
+        if (b0 == 0xE0 && s[1] < 0xA0) {
+            return 0; // overlong
+        }
+        if (b0 == 0xED && s[1] >= 0xA0) {
+            return 0; // UTF-16 surrogate
+        }
+        return 3;
+    }
+    if (b0 >= 0xF0 && b0 <= 0xF4) {
+        if ((s[1] & 0xC0) != 0x80 || (s[2] & 0xC0) != 0x80 || (s[3] & 0xC0) != 0x80) {
+            return 0;
+        }
+        if (b0 == 0xF0 && s[1] < 0x90) {
+            return 0; // overlong
+        }
+        if (b0 == 0xF4 && s[1] > 0x8F) {
+            return 0; // above U+10FFFF
+        }
+        return 4;
+    }
+    return 0;
+}
+
 void vela_buffer_append_json(struct vela_buffer *buffer, const char *text)
 {
     vela_buffer_append(buffer, "\"");
-    for (const char *c = text ? text : ""; *c; ++c) {
-        switch (*c) {
+    const unsigned char *s = (const unsigned char *)(text ? text : "");
+    while (*s) {
+        switch (*s) {
         case '"':
             vela_buffer_append(buffer, "\\\"");
+            ++s;
             break;
         case '\\':
             vela_buffer_append(buffer, "\\\\");
+            ++s;
+            break;
+        case '\b':
+            vela_buffer_append(buffer, "\\b");
+            ++s;
+            break;
+        case '\f':
+            vela_buffer_append(buffer, "\\f");
+            ++s;
             break;
         case '\n':
             vela_buffer_append(buffer, "\\n");
+            ++s;
+            break;
+        case '\r':
+            vela_buffer_append(buffer, "\\r");
+            ++s;
             break;
         case '\t':
             vela_buffer_append(buffer, "\\t");
+            ++s;
             break;
         default:
-            if ((unsigned char)*c < 0x20) {
-                vela_buffer_appendf(buffer, "\\u%04x", *c);
-            } else {
-                char one[2] = { *c, '\0' };
+            if (*s < 0x20) {
+                vela_buffer_appendf(buffer, "\\u%04x", (unsigned)*s);
+                ++s;
+            } else if (*s < 0x80) {
+                char one[2] = { (char)*s, '\0' };
                 vela_buffer_append(buffer, one);
+                ++s;
+            } else {
+                size_t len = utf8_valid_length(s);
+                if (len > 0) {
+                    char seq[5];
+                    memcpy(seq, s, len);
+                    seq[len] = '\0';
+                    vela_buffer_append(buffer, seq);
+                    s += len;
+                } else {
+                    // Replace invalid UTF-8 byte with U+FFFD so JSON parsers
+                    // never reject the whole message.
+                    vela_buffer_append(buffer, "\xEF\xBF\xBD");
+                    ++s;
+                }
             }
         }
     }

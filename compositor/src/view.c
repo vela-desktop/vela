@@ -29,6 +29,8 @@
 #include <ctype.h>
 #include <limits.h>
 #include <math.h>
+#include <signal.h>
+#include <unistd.h>
 #include <stdlib.h>
 #include <string.h>
 #include <wlr/config.h>
@@ -101,27 +103,145 @@ bool vela_view_configurable(const struct vela_view *view)
 #endif
 }
 
-const char *vela_view_title(const struct vela_view *view)
+static size_t utf8_char_length(const unsigned char *s)
 {
-    const char *title = view->xdg ? view->xdg->title : NULL;
+    unsigned char b0 = s[0];
+    if (b0 < 0x80) {
+        return 1;
+    }
+    if (b0 >= 0xC2 && b0 <= 0xDF) {
+        return (s[1] & 0xC0) == 0x80 ? 2 : 0;
+    }
+    if (b0 >= 0xE0 && b0 <= 0xEF) {
+        if ((s[1] & 0xC0) != 0x80 || (s[2] & 0xC0) != 0x80) {
+            return 0;
+        }
+        if ((b0 == 0xE0 && s[1] < 0xA0) || (b0 == 0xED && s[1] >= 0xA0)) {
+            return 0;
+        }
+        return 3;
+    }
+    if (b0 >= 0xF0 && b0 <= 0xF4) {
+        if ((s[1] & 0xC0) != 0x80 || (s[2] & 0xC0) != 0x80 || (s[3] & 0xC0) != 0x80) {
+            return 0;
+        }
+        if ((b0 == 0xF0 && s[1] < 0x90) || (b0 == 0xF4 && s[1] > 0x8F)) {
+            return 0;
+        }
+        return 4;
+    }
+    return 0;
+}
+
+// Copies `raw` into `out` (at most `max_bytes` UTF-8 bytes + NUL), stripping
+// control characters and replacing invalid UTF-8 bytes with U+FFFD.
+static void sanitize_client_text(const char *raw, char *out, size_t max_bytes, bool space_whitespace)
+{
+    size_t used = 0;
+    const unsigned char *s = (const unsigned char *)(raw ? raw : "");
+    while (*s) {
+        if (*s < 0x20 || *s == 0x7F) {
+            if (space_whitespace && (*s == '\t' || *s == '\n' || *s == '\r')) {
+                if (used + 1 > max_bytes) {
+                    break;
+                }
+                out[used++] = ' ';
+            }
+            ++s;
+            continue;
+        }
+        if (*s < 0x80) {
+            if (used + 1 > max_bytes) {
+                break;
+            }
+            out[used++] = (char)*s++;
+            continue;
+        }
+        size_t len = utf8_char_length(s);
+        if (len > 0) {
+            if (used + len > max_bytes) {
+                break;
+            }
+            memcpy(out + used, s, len);
+            used += len;
+            s += len;
+        } else {
+            if (used + 3 > max_bytes) {
+                break;
+            }
+            memcpy(out + used, "\xEF\xBF\xBD", 3);
+            used += 3;
+            ++s;
+        }
+    }
+    out[used] = '\0';
+}
+
+void vela_view_sync_metadata(struct vela_view *view)
+{
+    const char *raw_title = view->xdg ? view->xdg->title : NULL;
+    const char *raw_id = view->xdg ? view->xdg->app_id : NULL;
 #if WLR_HAS_XWAYLAND
     if (view->x11) {
-        title = view->x11->title;
+        raw_title = view->x11->title;
+        raw_id = view->x11->class;
     }
 #endif
-    return title ? title : "";
+    sanitize_client_text(raw_title, view->title_clean, VELA_VIEW_TITLE_MAX, true);
+    sanitize_client_text(raw_id, view->app_id_clean, VELA_VIEW_APP_ID_MAX, false);
+}
+
+const char *vela_view_title(const struct vela_view *view)
+{
+    return view->title_clean;
 }
 
 const char *vela_view_app_id(const struct vela_view *view)
 {
-    // X11: the window class (WM_CLASS), which serves as app id.
-    const char *id = view->xdg ? view->xdg->app_id : NULL;
-#if WLR_HAS_XWAYLAND
-    if (view->x11) {
-        id = view->x11->class;
+    return view->app_id_clean;
+}
+
+void vela_view_end_task(struct vela_server *server, struct vela_view *target)
+{
+    if (!target) {
+        return;
     }
-#endif
-    return id ? id : "";
+    const char *app_id = vela_view_app_id(target);
+    int count = wl_list_length(&server->views);
+    pid_t *pids = VELA_NEW_N(pid_t, (size_t)count + 2);
+    int n = 0;
+    pid_t self = getpid();
+    pid_t target_pid = vela_view_pid(target);
+    if (target_pid > 1 && target_pid != self) {
+        pids[n++] = target_pid;
+    }
+    if (app_id[0]) {
+        struct vela_view *view;
+        wl_list_for_each (view, &server->views, link) {
+            if (strcmp(app_id, vela_view_app_id(view)) != 0) {
+                continue;
+            }
+            pid_t pid = vela_view_pid(view);
+            if (pid <= 1 || pid == self) {
+                continue;
+            }
+            bool known = false;
+            for (int i = 0; i < n; ++i) {
+                if (pids[i] == pid) {
+                    known = true;
+                    break;
+                }
+            }
+            if (!known) {
+                pids[n++] = pid;
+            }
+        }
+    }
+    for (int i = 0; i < n; ++i) {
+        wlr_log(WLR_INFO, "End task: %s (process %d)", app_id[0] ? app_id : "(unnamed)", (int)pids[i]);
+        kill(pids[i], SIGKILL);
+    }
+    free(pids);
 }
 
 bool vela_view_is_system_prompt(const struct vela_view *view)
@@ -725,6 +845,7 @@ static void update_handle_parent(struct vela_view *view)
 
 void vela_view_title_changed(struct vela_view *view)
 {
+    vela_view_sync_metadata(view);
     if (view->handle) {
         wlr_foreign_toplevel_handle_v1_set_title(view->handle, vela_view_title(view));
     }
@@ -734,6 +855,7 @@ void vela_view_title_changed(struct vela_view *view)
 
 void vela_view_app_id_changed(struct vela_view *view)
 {
+    vela_view_sync_metadata(view);
     if (view->handle) {
         wlr_foreign_toplevel_handle_v1_set_app_id(view->handle, vela_view_app_id(view));
     }
@@ -1434,6 +1556,7 @@ static void forget(struct vela_view *view)
 void vela_view_mapped(struct vela_view *view)
 {
     struct vela_server *server = view->server;
+    vela_view_sync_metadata(view);
     view->mapped = true;
     view->prompt_program = view_runs_prompt_program(view);
     if (view->xdg) {
