@@ -14,7 +14,7 @@ from vela_bench import BenchError
 from vela_bench.archive import atomic_json
 from vela_bench.campaign import execution_selection
 from vela_bench.input_isolation import PARK_COMMAND
-from vela_bench.pixels import png_bytes, png_rgb, pattern_metrics
+from vela_bench.pixels import PNGRowCache, png_bytes, png_rgb, pattern_metrics
 from vela_bench.platform_workloads import SPEC, VERSION, RESOURCE_CONDITIONS, scaling_metrics, audit_measurements
 from vela_bench.resources import metrics, snapshot, process_stat
 from vela_bench import resources, energy
@@ -183,6 +183,55 @@ class ScalingState(unittest.TestCase):
                     row = self.fixture(directory, state, size=size, origin=(offset, 32))
                     with self.subTest(state=state, size=size), self.assertRaises(BenchError):
                         scaling_metrics(row, directory, self.profile, 'plasma')
+
+    def test_shared_row_cache_changes_no_result_and_hides_no_altered_pixel(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = Path(tmp)
+            cache = PNGRowCache()
+
+            def check(row, rgb, filter_mode):
+                data = png(640, 480, bytes(rgb), filter_mode=filter_mode)
+                (directory/row['image_file']).write_bytes(data)
+                row['image_sha256'] = hashlib.sha256(data).hexdigest()
+                plain = scaling_metrics(row, directory, self.profile, 'plasma')
+                self.assertEqual(scaling_metrics(row, directory, self.profile, 'plasma', row_cache=cache), plain)
+                return plain
+
+            row = self.fixture(directory, 'maximized')
+            rgb = png_rgb(directory/row['image_file'])[2]
+            for filter_mode in (2, 4):
+                self.assertTrue(check(row, rgb, filter_mode)['pixel_equality'])
+                # Most rows now come from the cache. One changed channel inside
+                # the pattern must still count, even with a matching digest.
+                altered = bytearray(rgb)
+                altered[(200*640+300)*3] ^= 1
+                self.assertEqual(check(row, altered, filter_mode)['different_pixels'], 1)
+            self.assertGreater(cache.decode.cache_info().hits, 0)
+            # The digest check precedes decoding, whatever the cache holds.
+            (directory/row['image_file']).write_bytes(png(640, 480, bytes(rgb), filter_mode=2))
+            with self.assertRaisesRegex(BenchError, 'capture image changed'):
+                scaling_metrics(row, directory, self.profile, 'plasma', row_cache=cache)
+
+    def test_scaling_audit_shares_one_new_row_cache_between_pattern_and_corpus(self):
+        from vela_bench import platform_workloads as workloads
+        names = [(scale, state) for scale in workloads.SCALES for state in workloads.STATES]
+        saved = {'schema':1, 'method':VERSION, 'spec':SPEC, 'phase':'scaling', 'status':'passed', 'failures':[],
+                 'family_complete':False, 'scale1_restored':True,
+                 'scenarios':{f'{round(scale*100)}-{state}':{'scale':scale, 'state':state, 'metrics':{},
+                     'pattern_events':[{'monotonic_ns':i}], 'capture':{'end_monotonic_ns':i}}
+                     for i, (scale, state) in enumerate(names)}}
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.object(workloads.corpus, 'audit', return_value=[]) as corpus_audit, \
+                patch.object(workloads, 'scaling_metrics', return_value={}) as pattern_audit:
+            atomic_json(Path(tmp)/'vela-measurements.json', saved)
+            for _ in range(2):
+                audit_measurements(tmp, 'vela', self.profile, 'scaling')
+        self.assertEqual(pattern_audit.call_count, 2*len(names))
+        caches = [call.kwargs['row_cache'] for call in corpus_audit.call_args_list]
+        self.assertTrue(all(isinstance(cache, PNGRowCache) for cache in caches))
+        self.assertIsNot(caches[0], caches[1])
+        for i, call in enumerate(pattern_audit.call_args_list):
+            self.assertIs(call.kwargs['row_cache'], caches[i // len(names)])
 
     def test_restore_needs_maximized_geometry_between_ordered_actions(self):
         with tempfile.TemporaryDirectory() as tmp:
