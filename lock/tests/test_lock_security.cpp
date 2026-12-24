@@ -1,12 +1,14 @@
 // SPDX-FileCopyrightText: 2026 Brando Giuffrida
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Unit tests for vela-lock's secret wiping (secret.h), PAM conversation and
+// Unit tests for vela-lock's secret wiping (secret.h), the password's editing
+// and the key repeat (password_field.h), PAM conversation and
 // worker lifecycle (pam_auth.h), and double-buffered SHM swapchain (shm_pool.h).
 // Pure C++20: runs without Qt, a Wayland server, or system PAM.
 
 #include "../coredump.h"
 #include "../pam_auth.h"
+#include "../password_field.h"
 #include "../secret.h"
 #include "../shm_pool.h"
 
@@ -27,10 +29,12 @@ namespace {
 using vela::lock::Authenticator;
 using vela::lock::CoreDumpOps;
 using vela::lock::freePamResponses;
+using vela::lock::KeyRepeat;
 using vela::lock::limitCoreDumps;
 using vela::lock::makeUndumpable;
 using vela::lock::pamConversation;
 using vela::lock::pamConversationWithAllocator;
+using vela::lock::PasswordField;
 using vela::lock::SecretBuffer;
 using vela::lock::ShmOps;
 using vela::lock::ShmPool;
@@ -554,6 +558,78 @@ void testCoreDumps()
     gFakeDump = nullptr;
 }
 
+void testPasswordField()
+{
+    PasswordField field;
+    check(!field.selectAll() && !field.selected(), "nothing to select in an empty field");
+    check(!field.backspace(), "nothing to delete in an empty field");
+
+    check(field.type("a", 1) && field.type("\xc3\xa0", 2) && field.type("b", 1), "types");
+    check(field.backspace() && field.view() == "a\xc3\xa0", "Backspace deletes a character");
+    check(field.backspace() && field.view() == "a", "of any length");
+
+    // Backspace on the selection, wiped with what was past the first byte.
+    check(field.type("secret", 6) && field.selectAll() && field.selected(), "selects");
+    check(!field.selectAll() && field.selected(), "selecting again changes nothing");
+    const char* bytes = field.view().data();
+    check(field.backspace() && field.empty() && !field.selected(), "Backspace deletes the selection");
+    check(allZero(bytes, SecretBuffer::kMaxBytes + 1), "and wipes it");
+
+    // Typing over the selection.
+    check(field.type("secret", 6) && field.selectAll(), "selects");
+    check(field.type("n", 1) && field.view() == "n" && !field.selected(), "typing replaces the selection");
+    check(allZero(bytes + 1, SecretBuffer::kMaxBytes), "and wipes the rest of it");
+    check(field.type("o", 1) && field.view() == "no", "then goes on after it");
+
+    // A key that types nothing leaves the selection as it is.
+    check(field.selectAll() && !field.type("", 0) && !field.type(nullptr, 1), "nothing typed");
+    check(field.selected() && field.view() == "no", "the selection stays");
+    field.clear();
+    check(field.empty() && !field.selected(), "clearing ends the selection");
+
+    // A full field takes no more, but its selection is replaced.
+    const std::string full(SecretBuffer::kMaxBytes, 'x');
+    check(field.type(full.data(), full.size()) && !field.type("y", 1), "full");
+    check(field.view() == full, "a character too many changes nothing");
+    check(field.selectAll() && field.type("y", 1) && field.view() == "y", "a full field is replaced");
+
+    // Enter with everything selected.
+    check(field.selectAll(), "selects");
+    const SecretBuffer taken = field.take();
+    check(taken.view() == "y", "the selected password is taken whole");
+    check(field.empty() && !field.selected() && allZero(bytes, SecretBuffer::kMaxBytes + 1), "and leaves nothing");
+    check(field.type("z", 1) && field.type("z", 1) && field.view() == "zz", "nothing selected afterwards");
+}
+
+void testKeyRepeat()
+{
+    constexpr uint32_t backspace = 14;
+    KeyRepeat repeat;
+    check(!repeat.press(backspace) && !repeat.active(), "no repeat until the compositor gives a rate");
+
+    repeat.setInfo(30, 400);
+    check(!repeat.active(), "a rate alone starts nothing");
+    check(repeat.press(backspace) && repeat.active(), "a held key repeats");
+    check(repeat.delay() == 400 && repeat.interval() == 33, "at the compositor's delay and rate");
+    check(!repeat.release(30) && repeat.active(), "another key's release doesn't end it");
+    repeat.setInfo(10, 200);
+    check(repeat.active() && repeat.interval() == 100, "a new rate applies to the held key");
+    check(repeat.release(backspace) && !repeat.active(), "its own release does");
+    check(!repeat.release(backspace), "once");
+
+    check(repeat.press(backspace), "held again");
+    repeat.stop();
+    check(!repeat.active() && !repeat.release(backspace), "stopped before the release");
+
+    check(repeat.press(backspace), "held again");
+    repeat.setInfo(0, 400);
+    check(!repeat.active() && !repeat.press(backspace), "a rate of 0 ends it and turns it off");
+    repeat.setInfo(-1, -1);
+    check(!repeat.press(backspace) && repeat.delay() == 0, "invalid values are off");
+    repeat.setInfo(5000, 0);
+    check(repeat.press(backspace) && repeat.interval() == 1, "never a zero interval");
+}
+
 } // namespace
 
 int main()
@@ -561,6 +637,8 @@ int main()
     // An exception escaping a test case is a failure to report, not a crash.
     try {
         testSecretBuffer();
+        testPasswordField();
+        testKeyRepeat();
         testPamConversation();
         testAuthenticatorLifecycle();
         testShmPool();

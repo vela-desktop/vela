@@ -303,6 +303,18 @@ Rules:
 The changes apply at once through `reload-config`, to every keyboard, and
 the drawing and try field of §5.4 use them too.
 
+**On the lock screen** the password field is `vela-lock`'s own
+(`lock/password_field.h`), not a Qt control. It has no cursor.
+
+- A held Backspace repeats at Settings' delay and rate, which `vela-lock`
+  takes from `wl_keyboard.repeat_info`. It stops when the key is released,
+  another key is pressed, the password is empty, or the keyboard or its focus
+  goes away. Only Backspace repeats: a letter held too long would add
+  characters that the dots make hard to notice.
+- Ctrl+A selects the whole password, found as the shortcuts are (§9.2), so
+  with Caps Lock on and in Russian or Greek too. Backspace deletes the
+  selection and typing replaces it. Enter still sends the whole password.
+
 ## 7. Num Lock at startup
 
 `numlock=off|on|last` in `vela.conf`, Settings > Keyboard > Typing,
@@ -709,6 +721,8 @@ Proposed for 0.3 in the [roadmap](roadmap.md):
 - The Caps Lock display on each toggle, not with Caps Lock as Ctrl, not
   with `caps-lock-osd=no`.
 - Win alone with `super-opens-start=no`.
+- The lock screen's held Backspace, and Ctrl+A with and without Caps Lock
+  (`functional-lock-screen`). It never sends Enter, so nothing reaches PAM.
 - Win+Enter with a fake terminal desktop file and with a user choice.
 
 **Real session** (by the maintainer)

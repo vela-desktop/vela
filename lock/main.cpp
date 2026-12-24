@@ -27,10 +27,15 @@
 #include "drawing.h"
 #include "language.h"
 #include "pam_auth.h"
+#include "password_field.h"
 #include "secret.h"
 #include "shm_pool.h"
 #include "velaconf.h"
 #include "wallpaperblur.h"
+
+extern "C" {
+#include "shortcuts.h"
+}
 
 #include <QAbstractEventDispatcher>
 #include <QCoreApplication>
@@ -61,7 +66,9 @@
 namespace {
 
 using vela::lock::Authenticator;
+using vela::lock::KeyRepeat;
 using vela::lock::Mode;
+using vela::lock::PasswordField;
 using vela::lock::SecretBuffer;
 using vela::lock::ShmPool;
 using vela::lock::ShmSlot;
@@ -130,7 +137,10 @@ struct LockSession {
     xkb_state* xkbState = nullptr;
 
     Mode mode = Mode::Clock;
-    SecretBuffer password;
+    PasswordField password;
+    // A held Backspace: the timer runs while the repeat is active.
+    KeyRepeat repeat;
+    QTimer repeatTimer;
     Authenticator authenticator;
     QString message;
     qint64 lastInputMs = 0;
@@ -243,8 +253,40 @@ struct LockSession {
         }
     }
 
+    void startRepeat(uint32_t key)
+    {
+        if (repeat.press(key)) {
+            repeatTimer.start(repeat.delay());
+        }
+    }
+
+    void stopRepeat()
+    {
+        repeat.stop();
+        repeatTimer.stop();
+    }
+
+    // The timer: once more what the held Backspace does.
+    void repeatBackspace()
+    {
+        if (!repeat.active() || mode != Mode::Login || !password.backspace()) {
+            stopRepeat();
+            return;
+        }
+        activity();
+        redrawAll();
+        if (password.empty()) {
+            stopRepeat();
+        } else if (repeatTimer.interval() != repeat.interval()) {
+            // After the first delay, or at a rate changed meanwhile.
+            repeatTimer.start(repeat.interval());
+        }
+    }
+
     void releaseKeyboard()
     {
+        // Its keys' releases may never arrive.
+        stopRepeat();
         if (!keyboard) {
             return;
         }
@@ -369,6 +411,7 @@ void LockSession::draw(Screen& screen)
         scene.displayName = displayName;
         scene.passwordEmpty = password.empty();
         scene.passwordChars = vela::lock::passwordCharacters(password.view());
+        scene.passwordSelected = password.selected();
         scene.message = message;
         scene.capsLock = capsLock;
         scene.capsDisplay = capsDisplay;
@@ -445,6 +488,8 @@ void LockSession::submit()
 void onKeymap(void* data, wl_keyboard*, uint32_t format, int fd, uint32_t size)
 {
     auto* session = static_cast<LockSession*>(data);
+    // Another keyboard or other keys: the held one may mean something else.
+    session->stopRepeat();
     if (format != WL_KEYBOARD_KEYMAP_FORMAT_XKB_V1 || size == 0) {
         close(fd);
         return;
@@ -467,9 +512,28 @@ void onKeymap(void* data, wl_keyboard*, uint32_t format, int fd, uint32_t size)
     session->xkbState = xkb_state_new(session->keymap);
 }
 
+// Ctrl+A, and no other modifier: the A as Vela's shortcuts find it, with Caps
+// Lock on and in layouts without Latin letters too (docs/keyboard.md §9.2).
+bool isSelectAll(xkb_state* state, xkb_keycode_t code)
+{
+    if (vela_shortcut_mods(state) != VELA_MOD_CTRL) {
+        return false;
+    }
+    vela_press press;
+    vela_press_from_state(state, code, &press);
+    return press.sym == XKB_KEY_a;
+}
+
 void onKey(void* data, wl_keyboard*, uint32_t, uint32_t, uint32_t key, uint32_t state)
 {
     auto* session = static_cast<LockSession*>(data);
+    // As in the apps: another key pressed, or the held one released, ends
+    // the repeat.
+    if (state == WL_KEYBOARD_KEY_STATE_PRESSED) {
+        session->stopRepeat();
+    } else if (state == WL_KEYBOARD_KEY_STATE_RELEASED && session->repeat.release(key)) {
+        session->stopRepeat();
+    }
     if (state != WL_KEYBOARD_KEY_STATE_PRESSED || !session->xkbState) {
         return;
     }
@@ -495,17 +559,26 @@ void onKey(void* data, wl_keyboard*, uint32_t, uint32_t, uint32_t key, uint32_t 
         session->redrawAll();
         return;
     case XKB_KEY_BackSpace:
-        if (session->password.popUtf8Char()) {
+        if (session->password.backspace()) {
             session->redrawAll();
+            if (!session->password.empty() && xkb_keymap_key_repeats(session->keymap, code)) {
+                session->startRepeat(key);
+            }
         }
         return;
     default:
         break;
     }
+    if (isSelectAll(session->xkbState, code)) {
+        if (session->password.selectAll()) {
+            session->redrawAll();
+        }
+        return;
+    }
     char text[16] {};
     const int length = xkb_state_key_get_utf8(session->xkbState, code, text, sizeof(text));
     if (length > 0 && size_t(length) < sizeof(text) && static_cast<unsigned char>(text[0]) >= 0x20 && text[0] != 0x7f) {
-        if (session->password.append(text, size_t(length))) {
+        if (session->password.type(text, size_t(length))) {
             session->message.clear();
             session->redrawAll();
         }
@@ -537,8 +610,19 @@ void onModifiers(
 }
 
 void onEnter(void*, wl_keyboard*, uint32_t, wl_surface*, wl_array*) { }
-void onLeave(void*, wl_keyboard*, uint32_t, wl_surface*) { }
-void onRepeat(void*, wl_keyboard*, int32_t, int32_t) { }
+void onLeave(void* data, wl_keyboard*, uint32_t, wl_surface*)
+{
+    // The release goes to whoever has the keyboard next.
+    static_cast<LockSession*>(data)->stopRepeat();
+}
+void onRepeat(void* data, wl_keyboard*, int32_t rate, int32_t delay)
+{
+    auto* session = static_cast<LockSession*>(data);
+    session->repeat.setInfo(rate, delay);
+    if (!session->repeat.active()) {
+        session->stopRepeat();
+    }
+}
 const wl_keyboard_listener keyboardListener { onKeymap, onEnter, onLeave, onKey, onModifiers, onRepeat };
 
 void onPointerEnter(void*, wl_pointer*, uint32_t, wl_surface*, wl_fixed_t, wl_fixed_t) { }
@@ -782,6 +866,10 @@ int main(int argc, char* argv[])
             QGuiApplication::exit(1);
         }
     });
+
+    // The rate the user chose: a coarse timer is up to 5% off.
+    session.repeatTimer.setTimerType(Qt::PreciseTimer);
+    QObject::connect(&session.repeatTimer, &QTimer::timeout, &app, [&session] { session.repeatBackspace(); });
 
     // The clock changes every minute; the password disappears after 30 s of
     // nothing.

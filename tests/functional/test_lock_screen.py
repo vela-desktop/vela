@@ -1,0 +1,124 @@
+# SPDX-FileCopyrightText: 2026 Brando Giuffrida
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+"""vela-lock itself, not the stand-in locker: editing the password.
+
+No test may send Enter: the password would go to the real PAM. What is typed
+is read from the screen, a dot per character."""
+
+import os
+import time
+import unittest
+
+from harness import BUILD, Session
+
+VELA_LOCK = os.path.join(BUILD, "lock", "vela-lock")
+
+# lock/drawing.h at 1920x1080 in the default look: the first dot's center and
+# the step to the next one.
+DOT_X, DOT_Y, DOT_STEP = 827, 574, 12
+WHITE = (255, 255, 255)
+
+# The key repeat wlroots gives a virtual keyboard (vela.conf's goes to the
+# real ones), and a hold that deletes about half of PASSWORD.
+DELAY_MS, INTERVAL_MS = 600, 40
+PASSWORD = "abcdefghijklmnopqrst"
+HOLD_MS = DELAY_MS + 8 * INTERVAL_MS
+
+
+@unittest.skipUnless(os.path.exists(VELA_LOCK), "vela-lock is not built")
+class PasswordEditing(unittest.TestCase):
+    def setUp(self):
+        self.vela = Session(env={"VELA_LOCK": VELA_LOCK})
+        self.vela.start()
+        self.addCleanup(self.vela.stop)
+        # One keyboard for the whole test, there before the lock.
+        self.send = self.enterContext(self.vela.input_session())
+        self.vela.command("lock")
+        self.vela.wait_for(lambda s: s["locked"], timeout=10, what="locked")
+        self.vela.wait_for(lambda _: self.password_asked(), timeout=10, what="the password field",
+                           read_state=False, interval=0.2)
+
+    def password_asked(self):
+        """Any key shows the field; Backspace leaves it empty."""
+        self.send("key", "BackSpace", "sleep", 100)
+        image = self.vela.pixels()
+        avatar, field, line = image.at(960, 330), image.at(1100, DOT_Y), image.at(960, 592)
+        return avatar == line != field
+
+    def dots(self):
+        """How many characters the field shows."""
+        image = self.vela.pixels()
+        count = 0
+        while image.at(DOT_X + count * DOT_STEP, DOT_Y) == WHITE:
+            count += 1
+        return count
+
+    def type(self, text):
+        self.send("type", text)
+        self.wait_dots(len(text))
+
+    def wait_dots(self, count, timeout=3.0):
+        self.vela.wait_for(lambda _: self.dots() == count, timeout=timeout, read_state=False,
+                           what=f"{count} characters")
+
+    def assert_stopped(self):
+        """Nothing is deleted any more, for several repeats; returns what is left."""
+        time.sleep(0.2)
+        left = self.dots()
+        time.sleep((DELAY_MS + 5 * INTERVAL_MS) / 1000)
+        self.assertEqual(self.dots(), left, "Backspace still repeats")
+        return left
+
+    def assert_partly_deleted(self, left):
+        self.assertGreater(left, 0, "stopped before the password's end")
+        self.assertLess(left, len(PASSWORD) - 3, "Backspace didn't repeat")
+
+    def test_held_backspace_repeats_until_released(self):
+        self.type(PASSWORD)
+        self.send("key", "BackSpace")
+        self.assertEqual(self.assert_stopped(), len(PASSWORD) - 1, "a tap deletes one character")
+        self.send("keydown", "BackSpace", "sleep", HOLD_MS, "keyup", "BackSpace")
+        self.assert_partly_deleted(self.assert_stopped())
+        self.send("keydown", "BackSpace")
+        self.wait_dots(0, timeout=5)
+        # Held on an empty field, it doesn't touch what is typed next.
+        self.type("abc")
+        self.assertEqual(self.assert_stopped(), 3)
+        self.send("keyup", "BackSpace")
+
+    def test_another_key_ends_the_repeat(self):
+        self.type(PASSWORD)
+        self.send("keydown", "BackSpace", "sleep", HOLD_MS, "key", "x")
+        self.assert_partly_deleted(self.assert_stopped())
+        self.send("keyup", "BackSpace")
+
+    def test_unplugged_keyboard_ends_the_repeat(self):
+        self.type(PASSWORD)
+        with self.vela.input_session() as other:
+            other("keydown", "BackSpace", "sleep", HOLD_MS)
+        self.assert_partly_deleted(self.assert_stopped())
+
+    def test_select_all(self):
+        for name, prepare in (("plain", ()), ("Caps Lock", ("key", "Caps_Lock"))):
+            with self.subTest(name):
+                self.send("sleep", 0, *prepare)
+                self.type("abcdef")
+                plain = self.selection_color()
+                self.send("key", "ctrl+a")
+                self.vela.wait_for(lambda _, plain=plain: self.selection_color() != plain, read_state=False,
+                                   what="the selection drawn")
+                self.assertEqual(self.dots(), 6, "selecting changes nothing")
+                self.send("key", "z")
+                self.wait_dots(1)
+                self.assertEqual(self.selection_color(), plain, "typing ends the selection")
+                self.send("type", "bcd", "key", "ctrl+a", "key", "BackSpace")
+                self.wait_dots(0)
+
+    def selection_color(self):
+        """The field between the first two dots."""
+        return self.vela.pixels().at(DOT_X + DOT_STEP // 2, DOT_Y)
+
+
+if __name__ == "__main__":
+    unittest.main()

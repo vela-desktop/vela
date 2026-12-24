@@ -173,6 +173,30 @@ void testPasswordDots()
     check(vela::lock::passwordCharacters("p\xc3\xa0ss") == 4, "a multibyte character is one dot");
 }
 
+// Ctrl+A: the text fields' selection behind the dots, and nowhere else.
+void testSelection()
+{
+    Scene scene = loginScene(3);
+    const Look plain = defaultLook();
+    const QColor field = at(paint(plain, scene), 264 + 9.5, 430);
+    scene.passwordSelected = true;
+    QImage image = paint(plain, scene);
+    for (int i = 0; i < 3; ++i) {
+        check(near(at(image, 264 + 3.5 + i * 12, 430), Qt::white), "the selected dots stay white");
+        check(near(at(image, 264 + 8 + i * 12, 422), plain.accent), "on the accent");
+    }
+    check(near(at(image, 264 + 3 * 12 + 2, 430), field), "up to the last dot");
+    check(near(at(image, 260, 430), field) && near(at(image, 266, 417), field), "inside the field");
+
+    const Look look = expressiveLook();
+    image = paint(look, scene, { 800, 600 }, 240);
+    for (int i = 0; i < 3; ++i) {
+        check(near(at(image, 274 + 3.5 + i * 12, 434, 2), look.onPrimary), "the selected dots in on primary");
+        check(near(at(image, 274 + 8 + i * 12, 426, 2), look.primary), "on primary");
+    }
+    check(near(at(image, 274 + 3 * 12 + 2, 434, 2), look.surfaceContainerHighest), "up to the last dot");
+}
+
 void testMessage()
 {
     Scene scene = loginScene();
@@ -389,6 +413,7 @@ int main(int argc, char** argv)
     testDefaultLogin();
     testExpressiveLogin();
     testPasswordDots();
+    testSelection();
     testMessage();
     testCapsLock();
     testCapsDisplay();

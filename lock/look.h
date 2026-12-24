@@ -40,6 +40,7 @@ struct Look {
     // The dark scheme's roles (the lock draws light on a dimmed wallpaper
     // in both modes, Vela's choice), set when expressive.
     QColor primary;
+    QColor onPrimary;
     QColor primaryContainer;
     QColor onPrimaryContainer;
     QColor surfaceContainerHighest;
@@ -74,6 +75,7 @@ inline Look lookFrom(const QVariantMap& theme, bool light, vela::accent::Source 
         }
         const vela::color::Roles roles = vela::color::tonalSpot(schemeSource.rgb(), true);
         look.primary = fromArgb(roles.primary);
+        look.onPrimary = fromArgb(roles.onPrimary);
         look.primaryContainer = fromArgb(roles.primaryContainer);
         look.onPrimaryContainer = fromArgb(roles.onPrimaryContainer);
         look.surfaceContainerHighest = fromArgb(roles.surfaceContainerHighest);
