@@ -8,7 +8,9 @@
 #include <QDBusArgument>
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>
+#include <QDBusMessage>
 #include <QDBusMetaType>
+#include <QPointer>
 #include <QUrl>
 #include <QtDebug>
 
@@ -134,13 +136,37 @@ int NotificationServer::rowOf(uint id) const
 
 // ------------------------------------------------------------------ QML --
 
-void NotificationServer::invoke(uint id, const QString& action)
+void NotificationServer::invoke(uint id, const QString& action, QWindow* clicked)
 {
-    if (rowOf(id) < 0) {
+    if (const int row = rowOf(id); row >= 0) {
+        run(id, action, QString(m_items[size_t(row)].sender), clicked);
+    }
+}
+
+void NotificationServer::run(uint id, const QString& action, const QString& sender, QWindow* clicked)
+{
+    if (sender.isEmpty() || !m_activator) {
+        Q_EMIT ActionInvoked(id, action);
+        close(id, Reason::Dismissed);
         return;
     }
-    Q_EMIT ActionInvoked(id, action);
-    close(id, Reason::Dismissed);
+    // It leaves the screen now; the app hears of the action, then of the
+    // closing, once it can raise its window.
+    close(id, Reason::Dismissed, false);
+    m_activator(sender, clicked, [self = QPointer(this), id, action, sender](const QString& token) {
+        if (!self) {
+            return;
+        }
+        if (!token.isEmpty()) {
+            QDBusMessage signal =
+                QDBusMessage::createTargetedSignal(sender, QStringLiteral("/org/freedesktop/Notifications"),
+                    QStringLiteral("org.freedesktop.Notifications"), QStringLiteral("ActivationToken"));
+            signal << id << token;
+            QDBusConnection::sessionBus().send(signal);
+        }
+        Q_EMIT self->ActionInvoked(id, action);
+        Q_EMIT self->NotificationClosed(id, uint(Reason::Dismissed));
+    });
 }
 
 void NotificationServer::dismiss(uint id)
@@ -205,6 +231,7 @@ uint NotificationServer::Notify(const QString& app_name, uint replaces_id, const
     Notification n;
     n.id = id;
     n.appName = app_name;
+    n.sender = calledFromDBus() ? message().service() : QString();
     n.icon = iconFor(id, app_icon, hints);
     // Bounded before anything keeps them (popup, center, replacements).
     n.summary = summary.left(maxNotificationSummaryChars);
@@ -232,6 +259,7 @@ uint NotificationServer::Notify(const QString& app_name, uint replaces_id, const
         item.actions = n.actions;
         item.hasDefault = n.hasDefault;
         item.time = QDateTime::currentDateTime();
+        item.sender = n.sender;
         Q_EMIT m_history.dataChanged(m_history.index(old), m_history.index(old));
         return id;
     }
@@ -293,7 +321,7 @@ void NotificationServer::CloseNotification(uint id)
     close(id, Reason::Closed);
 }
 
-void NotificationServer::close(uint id, Reason reason)
+void NotificationServer::close(uint id, Reason reason, bool announce)
 {
     const int row = rowOf(id);
     if (row < 0) {
@@ -305,7 +333,9 @@ void NotificationServer::close(uint id, Reason reason)
             m_history.endRemoveRows();
             Q_EMIT m_history.countChanged();
             m_images.remove(id);
-            Q_EMIT NotificationClosed(id, uint(reason));
+            if (announce) {
+                Q_EMIT NotificationClosed(id, uint(reason));
+            }
         }
         return;
     }
@@ -321,7 +351,9 @@ void NotificationServer::close(uint id, Reason reason)
     Q_EMIT countChanged();
     if (!keep) {
         m_images.remove(id);
-        Q_EMIT NotificationClosed(id, uint(reason));
+        if (announce) {
+            Q_EMIT NotificationClosed(id, uint(reason));
+        }
     }
 }
 
@@ -329,7 +361,8 @@ void NotificationServer::toHistory(const Notification& n)
 {
     m_history.beginInsertRows({}, 0, 0);
     m_history.m_items.insert(m_history.m_items.begin(),
-        { n.id, n.appName, n.icon, n.summary, n.body, n.actions, n.hasDefault, QDateTime::currentDateTime() });
+        { n.id, n.appName, n.icon, n.summary, n.body, n.actions, n.hasDefault, QDateTime::currentDateTime(),
+            n.sender });
     m_history.endInsertRows();
     Q_EMIT m_history.countChanged();
     // A client that never stops would grow the center (and its images)
@@ -386,11 +419,10 @@ void NotificationServer::setAutomaticDoNotDisturb(bool on)
     Q_EMIT silencedChanged();
 }
 
-void NotificationServer::invokeFromHistory(uint id, const QString& action)
+void NotificationServer::invokeFromHistory(uint id, const QString& action, QWindow* clicked)
 {
-    if (historyRow(id) >= 0) {
-        Q_EMIT ActionInvoked(id, action);
-        close(id, Reason::Dismissed);
+    if (const int row = historyRow(id); row >= 0) {
+        run(id, action, QString(m_history.m_items[size_t(row)].sender), clicked);
     }
 }
 

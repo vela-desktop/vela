@@ -194,6 +194,10 @@ struct vela_server {
     struct wl_protocol_logger *activation_logger;
     struct wl_listener new_activation_token;
     struct wl_listener request_activation;
+    // vela_activation_grant_x11(): the process, 0 when there is none, and
+    // when it ends (vela_now_ns).
+    pid_t x11_grant_pid;
+    int64_t x11_grant_until;
     struct wlr_xwayland *xwayland; // NULL without Xwayland
     struct wl_listener xwayland_ready;
     struct wl_listener xwayland_new_surface;

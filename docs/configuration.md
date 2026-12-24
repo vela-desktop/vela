@@ -258,6 +258,33 @@ carry no such grant, so only the foreground window and its transients may
 request focus while another surface has the keyboard; minimized windows and
 windows on another desktop stay where they are.
 
+Clicking a notification or one of its buttons, in its popup or in the
+notification center, lets the app that sent it come to the front, also when its
+window is minimized, on another desktop or behind a fullscreen app. Whether it
+does is the app's choice: it must offer the action and raise its window. The
+click is the approval, and it is handed on in two ways, before the app hears of
+the click:
+
+- **Wayland.** The shell asks for a token and sends it to that app alone, with
+  the `ActivationToken` signal of the notification specification. The popups
+  never take the keyboard, so a token is also valid when it carries the serial
+  of the last button press and names the layer surface under the pointer.
+  Ordinary windows don't get this exception: an app could otherwise raise
+  itself because the pointer happens to be over it. An app or toolkit that
+  ignores the signal still only asks for attention.
+- **X11.** The shell names the sender's process to the compositor
+  (`allow-activation <pid>` on the command socket). The next activation request
+  from a window of that process, as the X server reports it, is approved, once
+  and within two seconds. A sender whose process on the bus isn't the window's,
+  such as an X11 app in a Flatpak behind its D-Bus proxy, still only asks for
+  attention.
+
+The app waits for the compositor's answers at most 300 ms, then hears of the
+click anyway. The shell doesn't look for the app's window itself: with several
+windows open it could raise the wrong one, while the app knows which
+conversation or page was clicked. Links in a notification's text and other
+programs the shell starts don't carry a token yet.
+
 Selecting a window by clicking it, the taskbar or Alt+Tab remains explicit
 activation. Initial window mapping keeps the existing new-window behavior.
 This policy does not depend on Do not disturb and has no configuration switch.

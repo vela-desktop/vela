@@ -280,6 +280,15 @@ if(TOOLS_XCB_PRESENT_FOUND)
     target_compile_options(vela-x11-present PRIVATE -Wall -Wextra -Wno-unused-parameter)
 endif()
 
+# An app that sends notifications and raises its window from their action,
+# on Wayland or X11 (tests/functional/test_shell_notification_activation.py).
+if(TARGET Qt6::Gui AND TARGET Qt6::DBus)
+    add_executable(vela-notifier vela-notifier.cpp)
+    set_target_properties(vela-notifier PROPERTIES AUTOMOC ON)
+    target_link_libraries(vela-notifier PRIVATE Qt6::Gui Qt6::DBus)
+    target_compile_options(vela-notifier PRIVATE -Wall -Wextra)
+endif()
+
 # An app with a slow GPU (tests/functional/test_ready.py): a Vulkan compute job
 # stands in for rendering and its fence comes late.
 if(VELA_BUILD_GPU_TEST_TOOLS)

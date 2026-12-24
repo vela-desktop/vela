@@ -38,6 +38,7 @@
 #include "mica.h"
 #include "themefile.h"
 #include "network.h"
+#include "notificationactivation.h"
 #include "notifications.h"
 #include "notificationstack.h"
 #include "searchresults.h"
@@ -652,6 +653,10 @@ int main(int argc, char* argv[])
     LauncherEntry launcherEntry;
     WindowCapture capture;
     NotificationServer notifications;
+    NotificationActivation notificationActivation;
+    notifications.setActivator([&notificationActivation](const QString& sender, QWindow* clicked, auto done) {
+        notificationActivation.prepare(sender, clicked, std::move(done));
+    });
     notifications.registerService();
     NotificationStack popups(&notifications);
     TransferMonitor transfers;

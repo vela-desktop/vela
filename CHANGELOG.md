@@ -10,6 +10,11 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- Clicking a notification lets the app that sent it come to the front, also when
+  its window is minimized, on another desktop or behind a fullscreen app.
+  Before, its taskbar button only flashed. Apps still can't come to the front on
+  their own (#449).
+
 - Text in Files is even again on systems with KDE's Plasma integration
   installed: some letters looked blurred or thicker than others, most of all
   at fractional scales.

@@ -66,20 +66,6 @@ class Notifications(test_shell.RealShell):
         return [(int(notification_id), action) for notification_id, action in re.findall(
             r"ActionInvoked[^\n]*?\(\s*(?:uint32\s+)?(\d+)\s*,\s*['\"]([^'\"]+)['\"]", signals)]
 
-    def open_notification_center(self, send):
-        """Open the center with the session's keyboard; return its layer and panel origin.
-
-        NotificationCenter.qml: the window is room + 360 + 12 wide, and while
-        it is not cut by the output's height the panels start room units from
-        its top and left edges."""
-        send("key", "super+n", "sleep", 900)
-        state = self.vela.wait_for(lambda s: self.layer(s, "vela-notification-center"),
-                                   timeout=8, what="notification center open")
-        center = self.layer(state, "vela-notification-center")
-        room = center["w"] - 372
-        self.assertGreaterEqual(room, 0)
-        return center, center["x"] + room, center["y"] + room
-
     def notification_center_after_removal(self, previous):
         """The bottom-anchored center gets shorter as cards go: its top moves down."""
         state = self.vela.wait_for(
