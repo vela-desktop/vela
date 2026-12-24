@@ -1075,7 +1075,8 @@ shadows, animations.
 (Vela offers the server-side bar to apps that don't ask for their own; Qt and KDE
 accept it, GTK4 doesn't). The bar is part of the geometry for them too, and apps
 get the part below. On the left, the app icon (from the `.desktop` file via
-`app_id` or `StartupWMClass`, from KDE's icon theme, an SVG drawn with librsvg at
+`app_id`, `StartupWMClass` or, for a Steam game, the id in its shortcut's `Exec`
+(`common/steamgame.h`, the rule the shell uses too), from KDE's icon theme, an SVG drawn with librsvg at
 the physical size; without librsvg, which is optional, no icon): a click opens
 the window menu, a double click closes the window. The background is the Mica
 tint: the shell computes the bar's two colors (`mica <active> <inactive>`, §9.4)

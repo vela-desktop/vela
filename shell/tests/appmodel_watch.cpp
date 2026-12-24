@@ -504,6 +504,48 @@ private slots:
         QCOMPARE(apps.findDesktopId(QStringLiteral("CustomEditor")), custom);
     }
 
+    // A Steam game's window has the app_id "steam_app_<id>", which only its
+    // shortcut's Exec= tells (common/steamgame.h, issue #446).
+    void steamGamesFindTheirShortcut()
+    {
+        const auto game = [](const QByteArray& name, const QByteArray& id, const QByteArray& extra = {}) {
+            return "[Desktop Entry]\nType=Application\nName=" + name + "\nExec=steam steam://rungameid/" + id
+                + "\nIcon=steam_icon_" + id + "\n" + extra;
+        };
+        const QString apps = userApplications();
+        // Steam itself, whose program is the shortcuts' too.
+        QVERIFY(writeDesktop(apps + QStringLiteral("/steam.desktop"),
+            "[Desktop Entry]\nType=Application\nName=Steam\nExec=/usr/bin/steam %U\nIcon=steam\n"));
+        QVERIFY(writeDesktop(apps + QStringLiteral("/A Game.desktop"), game("A Game", "250900")));
+        QVERIFY(writeDesktop(apps + QStringLiteral("/By Hand.desktop"), game("By Hand", "10132519641679921152")));
+        QVERIFY(writeDesktop(apps + QStringLiteral("/Implicit.desktop"), game("Implicit", "77")));
+        QVERIFY(writeDesktop(apps + QStringLiteral("/Zed.desktop"), entry("Zed", "StartupWMClass=steam_app_77\n")));
+        AppModel model;
+        model.reload();
+
+        QCOMPARE(model.findDesktopId(QStringLiteral("steam_app_250900")), QStringLiteral("A Game.desktop"));
+        QCOMPARE(model.iconForAppId(QStringLiteral("steam_app_250900")), QStringLiteral("steam_icon_250900"));
+        // Added to Steam by hand: the window has the upper half of the id.
+        QCOMPARE(model.findDesktopId(QStringLiteral("steam_app_2359161070")), QStringLiteral("By Hand.desktop"));
+        // An explicit StartupWMClass comes first.
+        QCOMPARE(model.findDesktopId(QStringLiteral("steam_app_77")), QStringLiteral("Zed.desktop"));
+        // Steam's own windows stay Steam's.
+        QCOMPARE(model.findDesktopId(QStringLiteral("steam")), QStringLiteral("steam.desktop"));
+        // No shortcut, or part of another game's id: no app.
+        for (const char* other : { "steam_app_2509", "steam_app_2509001", "steam_app_", "steam_app_0" }) {
+            QCOMPARE(model.findDesktopId(QString::fromLatin1(other)), QString());
+        }
+
+        // A game's shortcut dropped on the taskbar is found the same way.
+        QTemporaryDir drops;
+        QVERIFY(drops.isValid());
+        const QString path = drops.filePath(QStringLiteral("dropped.desktop"));
+        QVERIFY(writeDesktop(path, game("Dropped", "620")));
+        const QString dropped = model.importTaskbarLauncher(QUrl::fromLocalFile(path));
+        QVERIFY(AppModel::isImportedLauncher(dropped));
+        QCOMPARE(model.findDesktopId(QStringLiteral("steam_app_620")), dropped);
+    }
+
     // What a drop on the taskbar refuses, reuses or fails to keep
     // (docs/taskbar.md §9.2).
     void droppedLaunchersRefusedOrReused()
