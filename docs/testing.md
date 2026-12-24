@@ -334,8 +334,8 @@ ctest --test-dir build -R '^reporting' --output-on-failure
 
 Functional session tests, one ctest entry per module of `tests/functional`
 (`test_shell.py` is `functional-shell`; the real shell's other modules,
-`test_shell_notifications.py`, `test_shell_outputs.py`, `test_shell_taskbar.py`
-and `test_shell_look.py`, are `functional-shell-notifications` and so on):
+`test_shell_notifications.py`, `test_shell_outputs.py`, `test_shell_taskbar.py`,
+`test_shell_look.py` and `test_shell_open_with.py`, are `functional-shell-notifications` and so on):
 
 ```sh
 ctest --test-dir build -L '^functional$' --output-on-failure

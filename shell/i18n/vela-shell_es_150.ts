@@ -560,6 +560,14 @@
         <translation>Selecciona una aplicación para abrir este archivo</translation>
     </message>
     <message>
+        <source>Search apps</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>No apps match your search.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Suggested apps</source>
         <translation>Aplicaciones sugeridas</translation>
     </message>

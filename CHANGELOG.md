@@ -26,6 +26,9 @@ under "Unreleased" in the pull request that makes a user-visible change.
   expected distance. The lines per notch in Settings > Mouse now apply in full
   (#447).
 
+- "Choose another app" has a search field: type part of an app's name and
+  press Enter to open the file with the best match (#447).
+
 - Vela's benchmark suite now generates a printable English report and an
   offline explorer with interactive charts, repetition filters and CSV
   export. Release comparisons list what changed and explain which results
