@@ -165,6 +165,7 @@ set(VELA_QML_FILES
     qml/Styles.qml
     qml/ContextMenu.qml
     qml/MenuPanel.qml
+    qml/MenuStack.qml
     qml/MenuTextField.qml
     qml/MenuTextBox.qml
     qml/TextMenu.qml

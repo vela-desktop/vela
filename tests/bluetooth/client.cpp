@@ -15,6 +15,7 @@
 #include <QDir>
 #include <QFile>
 #include <QProcess>
+#include <QScopeGuard>
 #include <QSignalSpy>
 #include <QTemporaryDir>
 #include <QTest>
@@ -74,6 +75,46 @@ public:
         }
         QDBusConnection(bus).send(message.createErrorReply(
             QStringLiteral("org.freedesktop.DBus.Error.UnknownMethod"), QStringLiteral("delayed stub")));
+        return true;
+    }
+};
+
+// A daemon that answers SetPowered only when a case says so.
+class HeldBluetoothOwner : public QDBusVirtualObject {
+public:
+    QString bus;
+    QList<QDBusMessage> held;
+
+    static QVariantMap state(bool powered)
+    {
+        return { { QStringLiteral("Available"), true }, { QStringLiteral("Active"), true },
+            { QStringLiteral("Adapter"), QVariantMap { { QStringLiteral("powered"), powered } } } };
+    }
+    void refuse(int request)
+    {
+        QDBusConnection(bus).send(held.at(request).createErrorReply(
+            QStringLiteral("org.vela.Bluetooth.Error.Failed"), QStringLiteral("refused %1").arg(request)));
+    }
+    void report(bool powered)
+    {
+        QDBusMessage signal = QDBusMessage::createSignal(QStringLiteral("/org/vela/Bluetooth"),
+            QStringLiteral("org.freedesktop.DBus.Properties"), QStringLiteral("PropertiesChanged"));
+        signal << service << state(powered) << QStringList();
+        QDBusConnection(bus).send(signal);
+    }
+
+    QString introspect(const QString&) const override { return {}; }
+    bool handleMessage(const QDBusMessage& message, const QDBusConnection&) override
+    {
+        if (message.member() == QLatin1String("GetAll")) {
+            QDBusConnection(bus).send(message.createReply(QVariant::fromValue(state(false))));
+        } else if (message.member() == QLatin1String("SetPowered")) {
+            message.setDelayedReply(true);
+            held.append(message);
+        } else {
+            QDBusConnection(bus).send(message.createErrorReply(
+                QStringLiteral("org.freedesktop.DBus.Error.UnknownMethod"), QStringLiteral("held stub")));
+        }
         return true;
     }
 };
@@ -211,6 +252,76 @@ private slots:
         QVERIFY(bluetooth->powered());
         QTRY_VERIFY_WITH_TIMEOUT(!bluetooth->powered(), 5000);
         QVERIFY(!bluetooth->error().isEmpty());
+    }
+
+    // On, off, on again: the first request's late refusal says nothing, the
+    // last one's does. Nor does one that comes once the switch has moved.
+    void anOlderRequestsRefusalIsSilent()
+    {
+        stopDaemon();
+        HeldBluetoothOwner owner;
+        owner.bus = QStringLiteral("held-bluetooth-owner");
+        auto connection = QDBusConnection::connectToBus(sessionAddress, owner.bus);
+        // Off the bus before the owner goes, also when a check fails.
+        const auto leave = qScopeGuard([&] { QDBusConnection::disconnectFromBus(owner.bus); });
+        QVERIFY(connection.registerService(service));
+        QVERIFY(connection.registerVirtualObject(QStringLiteral("/org/vela/Bluetooth"), &owner));
+        {
+            Bluetooth bluetooth(bus(), true);
+            QTRY_VERIFY(bluetooth.available());
+            QSignalSpy errors(&bluetooth, &Bluetooth::errorChanged);
+            for (const bool on : { true, false, true }) {
+                bluetooth.setPowered(on);
+            }
+            QTRY_COMPARE(owner.held.size(), 3);
+            owner.refuse(0);
+            owner.refuse(1);
+            QTest::qWait(200);
+            QVERIFY(bluetooth.powered());
+            QCOMPARE(errors.count(), 0);
+            owner.refuse(2);
+            QTRY_VERIFY(!bluetooth.powered());
+            QCOMPARE(bluetooth.error(), QStringLiteral("refused 2"));
+
+            bluetooth.setPowered(true);
+            QTRY_COMPARE(owner.held.size(), 4);
+            owner.report(true);
+            QTRY_VERIFY(bluetooth.adapter().value(QStringLiteral("powered")).toBool());
+            owner.refuse(3);
+            QTest::qWait(200);
+            QVERIFY(bluetooth.powered());
+            QVERIFY2(bluetooth.error().isEmpty(), qPrintable(bluetooth.error()));
+        }
+    }
+
+    // What was asked of a daemon that left isn't asked of the next one: the
+    // switch shows what the new one reports, not the wait for the old.
+    void theDaemonLeavingDropsTheRequest()
+    {
+        stopDaemon();
+        HeldBluetoothOwner owner;
+        owner.bus = QStringLiteral("held-bluetooth-owner");
+        auto connection = QDBusConnection::connectToBus(sessionAddress, owner.bus);
+        // Off the bus before the owner goes, also when a check fails.
+        const auto leave = qScopeGuard([&] { QDBusConnection::disconnectFromBus(owner.bus); });
+        QVERIFY(connection.registerVirtualObject(QStringLiteral("/org/vela/Bluetooth"), &owner));
+        QVERIFY(connection.registerService(service));
+        {
+            Bluetooth bluetooth(bus(), true);
+            QTRY_VERIFY(bluetooth.available());
+            bluetooth.setPowered(true);
+            QVERIFY(bluetooth.powered());
+            QTRY_COMPARE(owner.held.size(), 1);
+            QVERIFY(connection.unregisterService(service));
+            QTRY_VERIFY(!bluetooth.available());
+            QVERIFY(!bluetooth.powered());
+            QVERIFY(connection.registerService(service));
+            QTRY_VERIFY(bluetooth.available());
+            QVERIFY(!bluetooth.powered());
+            owner.refuse(0);
+            QTest::qWait(200);
+            QVERIFY2(bluetooth.error().isEmpty(), qPrintable(bluetooth.error()));
+        }
     }
 
     // An Add draws its question here: the code, the device waiting, and

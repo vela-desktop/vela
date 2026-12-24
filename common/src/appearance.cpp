@@ -84,10 +84,7 @@ Appearance::Appearance(QObject* parent, Mode mode)
 {
     m_debounce.setSingleShot(true);
     m_debounce.setInterval(100);
-    connect(&m_debounce, &QTimer::timeout, this, [this] {
-        watch();
-        reload();
-    });
+    connect(&m_debounce, &QTimer::timeout, this, &Appearance::watchAndReload);
     reload();
 }
 
@@ -150,6 +147,13 @@ void Appearance::watch()
         connect(&m_watcher, &QFileSystemWatcher::fileChanged, &m_debounce, qOverload<>(&QTimer::start));
         connect(&m_watcher, &QFileSystemWatcher::directoryChanged, &m_debounce, qOverload<>(&QTimer::start));
     }
+}
+
+void Appearance::watchAndReload()
+{
+    // In this order: a change between the two is read or announced.
+    watch();
+    reload();
 }
 
 QStringList Appearance::chosenStyles() const
