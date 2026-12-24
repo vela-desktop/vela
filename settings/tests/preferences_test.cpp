@@ -221,6 +221,11 @@ private slots:
         QCOMPARE(systemLanguage(QLocale(QStringLiteral("pt_BR")), codes), QStringLiteral("pt"));
         QCOMPARE(systemLanguage(QLocale(QStringLiteral("pt_PT")), codes), QStringLiteral("en"));
         QCOMPARE(localeFor(QStringLiteral("es_ES")).territory(), QLocale::Spain);
+        QCOMPARE(inRegion(QLocale::English, QLocale::UnitedStates).name(), QStringLiteral("en_US"));
+        QCOMPARE(inRegion(QLocale::English, QLocale::Italy).name(), QStringLiteral("en_IT"));
+        QCOMPARE(inRegion(QLocale::English, QLocale::Russia).name(), QStringLiteral("en_001"));
+        QCOMPARE(inRegion(QLocale::English, QLocale::AnyTerritory).name(), QStringLiteral("en_US"));
+        QCOMPARE(inRegion(QLocale::Italian, QLocale::UnitedStates).name(), QStringLiteral("it_IT"));
 
         Preferences prefs;
         QStringList listed;
@@ -576,13 +581,21 @@ private slots:
         QCOMPARE(prefs.timeFormat(), QStringLiteral("h:mm AP"));
         prefs.setClock24(true);
         QCOMPARE(saved(QStringLiteral("clock/hours")).toInt(), 24);
+        QCOMPARE(prefs.dateOrder(), QString());
+        prefs.setDateOrder(QStringLiteral("ymd"));
+        QCOMPARE(saved(QStringLiteral("clock/date")).toString(), QStringLiteral("ymd"));
+        QCOMPARE(vela::dates::Dates::instance()->numeric(), QStringLiteral("yyyy-MM-dd"));
+        prefs.setDateOrder(QStringLiteral("nonsense"));
+        QCOMPARE(prefs.dateOrder(), QStringLiteral("ymd"));
+        prefs.setDateOrder(QString());
+        QVERIFY(vela::dates::Dates::instance()->numeric() != QStringLiteral("yyyy-MM-dd"));
         prefs.setClockSeconds(true);
         QCOMPARE(saved(QStringLiteral("taskbar/clockSeconds")).toBool(), true);
         prefs.setClockDate(false);
         QCOMPARE(saved(QStringLiteral("taskbar/showDate")).toBool(), false);
         prefs.setNotificationCount(false);
         QCOMPARE(saved(QStringLiteral("taskbar/notificationCount")).toBool(), false);
-        QCOMPARE(clock.count(), 5);
+        QCOMPARE(clock.count(), 7);
         prefs.setStartPinned(false);
         QCOMPARE(saved(QStringLiteral("start/showPinned")).toBool(), false);
         QCOMPARE(start.count(), 1);
@@ -603,7 +616,7 @@ private slots:
         prefs.setNotificationCount(false);
         prefs.setStartPinned(false);
         prefs.setDesktopIcons(false);
-        QCOMPARE(clock.count(), 5);
+        QCOMPARE(clock.count(), 7);
         QCOMPARE(start.count(), 1);
         QCOMPARE(desktop.count(), 1);
     }

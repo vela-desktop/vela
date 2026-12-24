@@ -49,7 +49,7 @@ Flickable {
             x: parent.width * 0.42
             width: 150
             anchors.verticalCenter: parent.verticalCenter
-            text: Qt.formatDateTime(row.modelData.modified, Qt.locale().dateTimeFormat(Locale.ShortFormat))
+            text: Qt.formatDateTime(row.modelData.modified, Dates.numericTime)
             color: Theme.textSecondary
             font.pixelSize: Theme.fontCaption + 1
         }
