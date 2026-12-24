@@ -717,6 +717,17 @@ if(VELA_BUILD_TOOLS)
     add_test(NAME compositor.activation COMMAND vela-activation-test)
     set_tests_properties(compositor.activation PROPERTIES TIMEOUT 10)
 
+    # Ready-commit subsurface traversal stays linear on deep committed chains.
+    add_executable(vela-ready-test tests/ready_test.c src/scene/ready.c)
+    target_include_directories(vela-ready-test PRIVATE src ${VELA_GENERATED_DIR})
+    target_compile_definitions(vela-ready-test PRIVATE WLR_USE_UNSTABLE _GNU_SOURCE)
+    target_compile_options(vela-ready-test PRIVATE -Wall -Wextra -Wno-unused-parameter)
+    target_link_libraries(vela-ready-test PRIVATE vela-pure PkgConfig::WLROOTS PkgConfig::LIBDRM
+        PkgConfig::WAYLAND_SERVER PkgConfig::WAYLAND_CLIENT)
+    set_target_properties(vela-ready-test PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+    add_test(NAME compositor.ready COMMAND vela-ready-test)
+    set_tests_properties(compositor.ready PROPERTIES TIMEOUT 10)
+
     # Who captures the screen (capture_watch.c, docs/screen-sharing.md): wlroots'
     # capture managers, a headless output drawn by pixman, clients in this
     # process and a clock the test moves; no GPU.
