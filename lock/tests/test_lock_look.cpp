@@ -35,6 +35,10 @@ void testContrast()
     check(std::abs(vela::lock::contrast(Qt::white, Qt::black) - 21.0) < 0.01, "white on black is 21:1");
     check(std::abs(vela::lock::contrast(QColor(90, 90, 90), QColor(90, 90, 90)) - 1.0) < 1e-9, "a color on itself is 1:1");
     check(vela::lock::contrast(Qt::white, Qt::black) == vela::lock::contrast(Qt::black, Qt::white), "contrast is symmetric");
+    // As Theme.readableOn() (common/tests/tst_readable.qml).
+    check(vela::lock::readableOn(QColor(0x5b, 0x8c, 0xff)) == QColor(Qt::white), "white on Vela's blue");
+    check(vela::lock::readableOn(Qt::white) == QColor(Qt::black), "black on white");
+    check(vela::lock::readableOn(QColor(0xff, 0xb9, 0x00)) == QColor(Qt::black), "black on yellow");
 }
 
 void testAccent()

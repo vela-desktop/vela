@@ -10,6 +10,12 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- On the lock screen, holding Backspace keeps deleting at the key repeat rate
+  chosen in Settings, and Ctrl+A selects the whole password so that Backspace
+  or typing replaces it. Ctrl with a digit or a punctuation mark no longer
+  types it into the password. With several displays, unplugging the one in use
+  while locked leaves the keyboard working on the others (#450).
+
 - A Windows game started from Steam shows its icon and name in the taskbar,
   Alt+Tab and the title bar when it has a shortcut in Start, and shares the
   button of its pinned shortcut. Games without a shortcut still show the

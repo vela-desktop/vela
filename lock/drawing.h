@@ -39,6 +39,7 @@ struct Scene {
     // The password typed so far: empty, or its characters (one dot each).
     bool passwordEmpty = true;
     qsizetype passwordChars = 0;
+    bool passwordSelected = false; // all of it (Ctrl+A)
     QString message;
     // Caps Lock is on (the keyboard's locked modifiers): said under the
     // field while the password is asked (docs/keyboard.md §8.2).
@@ -264,12 +265,25 @@ inline void paint(QImage& image, const QImage& background, const QImage& blurred
             p.setPen(look.expressive ? look.onSurfaceVariant : QColor(255, 255, 255, 140));
             p.drawText(textBox, Qt::AlignVCenter | Qt::AlignLeft, QCoreApplication::translate("Lock", "Password"));
         } else {
-            const QColor dots = look.expressive ? look.onSurface : QColor(Qt::white);
+            const double dot = 7;
+            const double gap = 5;
+            // As many as fit: the selection must not run past the field.
+            const qsizetype count = std::min(scene.passwordChars, qsizetype((textBox.width() + gap) / (dot + gap)));
+            QColor dots = look.expressive ? look.onSurface : QColor(Qt::white);
+            if (scene.passwordSelected) {
+                // The selection's colors in Vela's text fields (TextBox.qml),
+                // half a gap around the dots; black dots on an accent too
+                // light for white ones.
+                const double width = count * (dot + gap);
+                p.fillRect(QRectF(textBox.left() - gap / 2, textBox.center().y() - 10, width, 20),
+                    look.expressive ? look.primary : look.accent);
+                dots = look.expressive ? look.onPrimary : readableOn(look.accent);
+            }
             p.setPen(dots);
             p.setBrush(dots);
-            const double dot = 7;
-            for (qsizetype i = 0; i < std::min<qsizetype>(scene.passwordChars, 32); ++i) {
-                p.drawEllipse(QPointF(textBox.left() + dot / 2 + i * (dot + 5), textBox.center().y()), dot / 2, dot / 2);
+            for (qsizetype i = 0; i < count; ++i) {
+                p.drawEllipse(
+                    QPointF(textBox.left() + dot / 2 + i * (dot + gap), textBox.center().y()), dot / 2, dot / 2);
             }
         }
         loginBottom = field.bottom();
