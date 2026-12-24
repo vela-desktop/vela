@@ -486,9 +486,9 @@ Window {
     Connections {
         target: Tray
         enabled: root.primary
-        function onMenuReady(row, anchorX, entries) {
+        function onMenuReady(id, anchorX, entries) {
             const fromOverflow = !!Menus.trayOverflow
-            const icon = Tray.entries.find(item => item.row === row)
+            const icon = Tray.entries.find(entry => entry.item === id)
             const convert = list => list.map(e => e.separator ? { separator: true } : {
                 text: e.label,
                 icon: e.icon,
@@ -498,13 +498,13 @@ Window {
                 children: e.children.length > 0 ? convert(e.children) : undefined,
                 action: () => {
                     Menus.trayOverflow = null
-                    Tray.activateMenuEntry(row, e.id)
+                    Tray.activateMenuEntry(id, e.id)
                 }
             })
             const all = convert(entries)
             // The shell's own entry, after the app's (docs/taskbar.md §8.2).
             if (icon && icon.key !== "") {
-                const shown = root.trayIcons.shown.some(item => item.row === row)
+                const shown = root.trayIcons.shown.some(entry => entry.item === id)
                 if (all.length > 0) all.push({ separator: true })
                 all.push(shown
                     ? { key: "tray.drawer", text: qsTr("&Hide in the drawer"), icon: "go-up", action: () => { Menus.trayOverflow = null; root.placeTrayIcon(icon.key, false) } }
