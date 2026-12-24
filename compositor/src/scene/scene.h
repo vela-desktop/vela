@@ -79,10 +79,23 @@ struct vela_shape {
     bool active; // the active window has a stronger shadow
 };
 
+// A tree drawn stretched, for as long as an animation lasts: what lies in
+// `from` shows in `to` (both relative to the tree's parent). Surfaces stay
+// live, and only the drawing changes: positions, input and captures of the
+// tree alone don't. While stretched the shape is this one, not the tree's.
+struct vela_stretch {
+    bool enabled;
+    struct wlr_fbox from, to;
+    double radius; // of the corners of `to`; 0: not clipped
+    float shadow; // its opacity; 0: none
+    bool active; // the shadow's, as in vela_shape
+};
+
 struct vela_tree {
     struct vela_node node;
     struct wl_list children; // vela_node.link, bottom to top
     struct vela_shape shape;
+    struct vela_stretch stretch;
     // When nonempty, only this output draws the tree and accepts input
     // for it. In layout coordinates, independent of the native buffer size.
     struct wlr_box output_box;
@@ -248,6 +261,8 @@ void vela_node_reparent(struct vela_node *node, struct vela_tree *parent);
 int vela_node_order(const struct vela_node *node, const struct vela_node *other);
 
 void vela_tree_set_shape(struct vela_tree *tree, const struct vela_shape *shape);
+// NULL: as it is.
+void vela_tree_set_stretch(struct vela_tree *tree, const struct vela_stretch *stretch);
 void vela_tree_set_output_box(struct vela_tree *tree, struct wlr_box box);
 void vela_rect_node_set_size(struct vela_rect_node *rect, double width, double height);
 void vela_rect_node_set_color(struct vela_rect_node *rect, const struct wlr_render_color *color);

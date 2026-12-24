@@ -318,7 +318,7 @@ QtObject {
     // --- motion: four durations and one curve, the same as the compositor's
     // (compositor/src/motion.h), so windows and shell move the same way.
     // scripts/check-shared-values.py fails if the two copies disagree. ---
-    readonly property var scale: ({ fast: 120, normal: 200, slow: 250, long: 300 })
+    readonly property var scale: ({ fast: 100, normal: 150, slow: 200, long: 250 })
     // Animation effects off (Settings > Accessibility > Visual effects; the
     // compositor reads the same keys): nothing moves, and what fades takes at
     // most `fast`. Every movement is multiplied by `motion` (1 or 0): a

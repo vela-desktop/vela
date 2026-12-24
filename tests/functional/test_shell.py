@@ -792,7 +792,7 @@ class QtShell(RealShell):
 
     def test_dialogs_leave_animated_menus_and_task_view_at_once(self):
         """docs/visual-coherence.md D16 and K5: dialogs and panels leave with
-        an animation (`normal`, 600 ms at 300%), menus and Task View vanish
+        an animation (`normal`, 450 ms at 300%), menus and Task View vanish
         at once."""
         self.slow_animations()
         # A panel opened from the keyboard first: a new virtual keyboard's
@@ -819,7 +819,7 @@ class QtShell(RealShell):
         for name, _, _, animated in cases:
             with self.subTest(panel=name):
                 if animated:
-                    self.assertGreater(took[name], 0.45, f"{name} vanished at once: {took}")
+                    self.assertGreater(took[name], 0.35, f"{name} vanished at once: {took}")
                 else:
                     self.assertLess(took[name], 0.3, f"{name} left with an animation: {took}")
 

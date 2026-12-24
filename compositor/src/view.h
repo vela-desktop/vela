@@ -224,6 +224,10 @@ struct wlr_box vela_view_minimize_target(struct vela_view *view);
 void vela_view_save_restore(struct vela_view *view);
 struct wlr_fbox vela_view_restore_box(struct vela_view *view);
 void vela_view_restore_frame(struct vela_view *view, struct wlr_fbox frame);
+// Whether the window shows an image of its frame's size. An X11 window's frame
+// changes as soon as Vela asks, its image when the app redraws; a Wayland one's
+// both with the app's commit, but a large image may still be uploading.
+bool vela_view_image_fits(const struct vela_view *view);
 // Height of Vela's title bar (logical), 0 if the window has none or is
 // fullscreen.
 int vela_view_title_bar_height(const struct vela_view *view);
