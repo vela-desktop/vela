@@ -221,7 +221,7 @@ Window {
                         text: {
                             root.month
                             Qt.uiLanguage
-                            const s = Qt.locale().toString(Shell.now(), "dddd d MMMM")
+                            const s = Qt.locale().toString(Shell.now(), Dates.fullDayMonth)
                             return s.charAt(0).toUpperCase() + s.slice(1)
                         }
                         color: Theme.text
