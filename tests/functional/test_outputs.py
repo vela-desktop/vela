@@ -117,7 +117,7 @@ class Outputs(unittest.TestCase):
         self.assertTrue(configures, f"no transient configure logged:\n{client_log}")
         self.assertEqual(configures[0], (second["w"], second["h"]))
 
-    def test_initially_maximized_window_keeps_initial_output_when_cursor_moves(self):
+    def start_delayed_maximized_on_second(self):
         state = self.add_second()
         second = next(o for o in state["outputs"] if o["name"] == "HEADLESS-2")
         self.vela.input("move", second["x"] + 200, second["y"] + 200)
@@ -132,6 +132,10 @@ class Outputs(unittest.TestCase):
         self.vela.clients.append(proc)
         expected_configure = f"vela-pattern: initial configure {second['w']}x{second['h']}"
         self.vela.wait_for_client_log(log, lambda text: expected_configure in text, expected_configure)
+        return second, log
+
+    def test_initially_maximized_window_keeps_initial_output_when_cursor_moves(self):
+        second, log = self.start_delayed_maximized_on_second()
         # Move the cursor back to HEADLESS-1 before the first buffer commits.
         self.vela.input("move", 100, 100)
         state = self.vela.wait_for(lambda s: len(s.windows) == 1, what="initially maximized window mapped")
@@ -155,20 +159,7 @@ class Outputs(unittest.TestCase):
         self.assertNotIn("1920x1080 logical", client_log)
 
     def test_initially_maximized_window_falls_back_when_initial_output_unplugs(self):
-        state = self.add_second()
-        second = next(o for o in state["outputs"] if o["name"] == "HEADLESS-2")
-        self.vela.input("move", second["x"] + 200, second["y"] + 200)
-        log = self.vela.next_client_log()
-        with open(log, "w", encoding="utf-8") as handle:
-            proc = subprocess.Popen(
-                [tool("vela-pattern"), "--maximized", "--first-commit-delay", "400", "360", "260"],
-                env=self.vela.client_env,
-                stdout=handle,
-                stderr=subprocess.STDOUT,
-            )
-        self.vela.clients.append(proc)
-        expected_configure = f"vela-pattern: initial configure {second['w']}x{second['h']}"
-        self.vela.wait_for_client_log(log, lambda text: expected_configure in text, expected_configure)
+        self.start_delayed_maximized_on_second()
         self.vela.command("test-output remove HEADLESS-2")
         self.vela.wait_for(lambda s: len(s["outputs"]) == 1, what="HEADLESS-2 removed")
         state = self.vela.wait_for(
