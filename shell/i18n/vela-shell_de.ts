@@ -1623,6 +1623,14 @@
         <translation>uhr 24-stunden 12-stunden am pm zeitformat stunden</translation>
     </message>
     <message>
+        <source>Date format</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>calendar day month year order american european iso region</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Language</source>
         <translation>Sprache</translation>
     </message>

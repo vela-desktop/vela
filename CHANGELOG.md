@@ -15,6 +15,11 @@ under "Unreleased" in the pull request that makes a user-visible change.
   button of its pinned shortcut. Games without a shortcut still show the
   generic icon (#446).
 
+- Dates follow the interface language and its region everywhere in Vela, so
+  American English shows the month first. Settings > Date & time has a new
+  Date format to choose another order. `LC_TIME` is not consulted: with an
+  American system and European dates, choose them there (#451).
+
 - Closing and minimizing a window are visible again: it fades over the whole
   animation, and a minimized one stays opaque until it is near its taskbar
   button. Maximizing, snapping and restoring are one continuous motion, with no

@@ -21,6 +21,7 @@
 #include "viewporter-client-protocol.h"
 
 #include "clockformat.h"
+#include "dates.h"
 #include "coredump.h"
 #include "defaults.h"
 #include "drawing.h"
@@ -157,6 +158,8 @@ struct LockSession {
     QString displayName;
     // 24-hour or 12-hour, as the taskbar shows it (shell/src/clockformat.h).
     QString timeFormat = vela::clock::timeFormat(true);
+    // The date, as everywhere in Vela (common/src/dates.h).
+    QString dateFormat;
     // The theme's and the accent's (look.h): Vela's blue and the default
     // drawing until main() reads them, and if it can't.
     vela::lock::Look look;
@@ -362,6 +365,7 @@ void LockSession::draw(Screen& screen)
         scene.mode = mode;
         scene.now = QDateTime::currentDateTime();
         scene.timeFormat = timeFormat;
+        scene.dateFormat = dateFormat;
         scene.displayName = displayName;
         scene.passwordEmpty = password.empty();
         scene.passwordChars = vela::lock::passwordCharacters(password.view());
@@ -712,6 +716,7 @@ int main(int argc, char* argv[])
     session.app = &app;
     session.timeFormat =
         vela::clock::timeFormat(vela::clock::hour24(QSettings(QStringLiteral("Vela"), QStringLiteral("vela-shell"))));
+    session.dateFormat = vela::dates::Dates::instance()->fullDayMonth();
     // A theme or cache that can't be read leaves the default look: the
     // screen locks whatever happens here.
     try {

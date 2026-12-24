@@ -1623,6 +1623,14 @@
         <translation>relógio 24 horas 12 horas am pm formato de hora horas</translation>
     </message>
     <message>
+        <source>Date format</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>calendar day month year order american european iso region</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Language</source>
         <translation>Idioma</translation>
     </message>
