@@ -177,6 +177,25 @@ under "Unreleased" in the pull request that makes a user-visible change.
   measures session CPU and memory use on Vela and Plasma. It records
   energy use when supported counters are available.
 
+- Choosing an entry in a notification area menu no longer acts on another
+  app when the icon's own app quits while the menu is open.
+
+- In Files, "Open" and "Delete permanently" in the right-click menu act on the
+  files the menu was opened on, even if a copy that finishes in the meantime
+  changes the selection.
+
+- Turning Bluetooth or automatic update checks on and off quickly no longer
+  shows an error about a request you have already changed. If their service
+  restarts, the switch shows its actual state right away.
+
+- Files picks up a theme or a menu preference changed while it was starting.
+
+- Unpinning the last file in a jump list with no other visible entries closes
+  the menu. An invisible one used to take the next click.
+
+- Screen readers announce what each switch, drop-down and slider in Settings
+  is for.
+
 ## 0.2.0 — 1 December 2026
 
 - Brazilian Portuguese: the shell, Files, Settings, the lock screen and the
