@@ -7,6 +7,7 @@
 #include "alloc/alloc.h"
 
 #include <limits.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -182,7 +183,10 @@ bool vela_output_config_load(const char *key, struct vela_saved_output *out)
         }
     }
     if (section->has[SCALE] && section->values[SCALE][0]) {
-        out->scale = strtof(section->values[SCALE], NULL);
+        float scale = strtof(section->values[SCALE], NULL);
+        if (isfinite(scale) && scale >= 0.25f && scale <= 16.0f) {
+            out->scale = scale;
+        }
     }
     if (section->has[ROTATION]) {
         for (int t = 0; t < 8; ++t) {

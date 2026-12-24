@@ -147,12 +147,11 @@ static void protect(struct wl_client *client, struct wl_resource *resource, uint
     preview->resource = VELA_MUST(wl_resource_create(client, &vela_output_preview_v1_interface, 1, id));
     wl_resource_set_implementation(preview->resource, &preview_impl, preview, destroy_resource);
     wl_list_insert(owner->previews.prev, &preview->link);
-    preview->configuration = configuration;
-    preview->configuration_destroy.notify = configuration_destroyed;
-    wl_resource_add_destroy_listener(configuration, &preview->configuration_destroy);
     struct vela_output_preview *other;
     wl_list_for_each (other, &owner->previews, link) {
         if (other != preview && other->configuration == configuration) {
+            // Do not attach `configuration` to a rejected duplicate: the
+            // active preview must remain eligible to apply it.
             finish(preview, VELA_OUTPUT_PREVIEW_V1_RESULT_BUSY);
             return;
         }
@@ -161,6 +160,9 @@ static void protect(struct wl_client *client, struct wl_resource *resource, uint
         finish(preview, VELA_OUTPUT_PREVIEW_V1_RESULT_BUSY);
         return;
     }
+    preview->configuration = configuration;
+    preview->configuration_destroy.notify = configuration_destroyed;
+    wl_resource_add_destroy_listener(configuration, &preview->configuration_destroy);
     owner->active = preview;
     preview->timer = wl_event_loop_add_timer(owner->server->loop, timeout, preview);
     if (!preview->timer || wl_event_source_timer_update(preview->timer, VELA_OUTPUT_PREVIEW_TIMEOUT_MS) < 0) {

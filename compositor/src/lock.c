@@ -824,13 +824,17 @@ void vela_lock_note_activity(struct vela_lock *lock)
     if (!lock->idle_timer) {
         return;
     }
-    if (lock->screens_off) {
-        lock->screens_off = false;
-        struct vela_output *output;
-        wl_list_for_each (output, &server->outputs, link) {
+    bool any_off = false;
+    struct vela_output *output;
+    wl_list_for_each (output, &server->outputs, link) {
+        if (!output->powered) {
             vela_output_set_powered(output, true);
+            if (!output->powered) {
+                any_off = true;
+            }
         }
     }
+    lock->screens_off = any_off;
     lock->locking = false;
     if (lock->screen_off_ms > 0) {
         wl_event_source_timer_update(lock->idle_timer, lock->screen_off_ms);
