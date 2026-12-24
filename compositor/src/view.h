@@ -102,6 +102,9 @@ struct vela_view {
     char title_clean[VELA_VIEW_TITLE_MAX + 1];
     char app_id_clean[VELA_VIEW_APP_ID_MAX + 1];
 
+    // The output chosen for pre-map configures so moving the pointer before the
+    // first buffer commits does not relocate the window onto another output.
+    char initial_output_name[64];
     // The output it was moved away from because it was unplugged (empty: none)
     // and where it was there: when the output comes back, so does the window.
     char home_output[64];

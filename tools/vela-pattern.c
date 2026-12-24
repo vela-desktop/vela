@@ -141,6 +141,8 @@ static int transientDelayMs = -1;
 static int transientMaximized;
 static int transientSiblings;
 static int fullscreenParent;
+static int maximizedParent;
+static int firstCommitDelayMs;
 static int logPointer;
 static int dragWindow;
 static int logKeys;
@@ -541,6 +543,7 @@ static void onTransientConfigure(void* data, struct xdg_toplevel* t, int32_t wid
     struct wl_array* states)
 {
     struct transient_window* window = data;
+    fprintf(stderr, "vela-pattern: transient configure %dx%d\n", width, height);
     if (width > 0 && height > 0) {
         window->width = width;
         window->height = height;
@@ -605,6 +608,13 @@ static void onSurfaceConfigure(void* data, struct xdg_surface* xdg, uint32_t ser
     if (shadowMargins) {
         margin = pendingMargin;
         xdg_surface_set_window_geometry(xdg, margin, margin, logicalWidth, logicalHeight);
+    }
+    if (!configured) {
+        fprintf(stderr, "vela-pattern: initial configure %dx%d\n", pendingWidth, pendingHeight);
+        if (firstCommitDelayMs > 0) {
+            wl_display_flush(connection);
+            usleep((useconds_t)firstCommitDelayMs * 1000);
+        }
     }
     configured = 1;
     draw();
@@ -720,6 +730,14 @@ int main(int argc, char** argv)
             logPointer = lockPointer = 1;
         } else if (!strcmp(argv[arg], "--fullscreen-parent")) {
             fullscreenParent = 1;
+        } else if (!strcmp(argv[arg], "--maximized")) {
+            maximizedParent = 1;
+        } else if (!strcmp(argv[arg], "--first-commit-delay") && arg + 1 < argc) {
+            firstCommitDelayMs = atoi(argv[++arg]);
+            if (firstCommitDelayMs < 0 || firstCommitDelayMs > 15000) {
+                fprintf(stderr, "vela-pattern: first commit delay must be 0..15000 ms\n");
+                return 1;
+            }
         } else if (!strcmp(argv[arg], "--cycle-app-ids") && arg + 1 < argc) {
             cycleAppIds = atoi(argv[++arg]);
         } else if (!strcmp(argv[arg], "--app-id") && arg + 1 < argc) {
@@ -771,6 +789,8 @@ int main(int argc, char** argv)
     }
     if (fullscreenParent) {
         xdg_toplevel_set_fullscreen(toplevel, NULL);
+    } else if (maximizedParent) {
+        xdg_toplevel_set_maximized(toplevel);
     }
     if (decorated) {
         if (!decorationManager) {
