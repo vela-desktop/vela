@@ -10,6 +10,10 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- Text in Files is even again on systems with KDE's Plasma integration
+  installed: some letters looked blurred or thicker than others, most of all
+  at fractional scales.
+
 - A Windows game started from Steam shows its icon and name in the taskbar,
   Alt+Tab and the title bar when it has a shortcut in Start, and shares the
   button of its pinned shortcut. Games without a shortcut still show the

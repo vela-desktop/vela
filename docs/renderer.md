@@ -244,6 +244,19 @@ when motion starts or ends, and do not add a custom compositor text pipeline.
 The pixel regression test is described in
 [testing](testing.md#qt-quick-text-rendering).
 
+`setTextRenderType()` is process-wide, so a library can undo this choice. KDE's
+platform theme selects a Qt Quick Controls style of its own, which a generic
+`import QtQuick.Controls` loads. That style's Kirigami plugin then calls
+`setTextRenderType()` again: native text when the application's scale is a whole
+number, which on Wayland includes outputs at 125% and 150%. One such import in the
+shared `Dialog` left all of Files with native text. QML in Vela therefore imports
+`QtQuick.Controls.Basic` or `QtQuick.Templates`. `QtQuick.Dialogs` uses the generic
+import inside Qt, so only Settings has it: it selects the Basic style before loading
+any QML. The `qml-controls` lane ([static checks](static-checks.md#lanes)) and
+`DesktopStyle` in [`functional-apps`](../tests/functional/test_apps.py) keep it so.
+Selecting Basic in every process instead would link Files to Qt Quick Controls
+at startup only to guard against an import it doesn't need.
+
 Qt Quick text configuration must stay inside the Vela process. C++ external
 program launches use `vela::process::startDetached()` or an
 `ExternalProcess` (both in `common/src/processlaunch.h`), not raw
