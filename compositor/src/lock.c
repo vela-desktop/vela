@@ -464,7 +464,41 @@ static void handle_surface_map(struct wl_listener *listener, void *data)
     vela_scene_changed(server->scene);
 }
 
-/** Drop focus from a removed lock surface before destroying its scene nodes. */
+/**
+ * After the lock surface with the keyboard went away with its output, give
+ * the keyboard to another one of the same locker: under the mouse, or any
+ * that is left. Otherwise the password can't be typed until a click.
+ */
+static void refocus_keyboard(struct vela_server *server, const struct wlr_session_lock_surface_v1 *gone)
+{
+    struct vela_lock *lock = server->lock;
+    // Unlocked, or the locker itself is going away, or nothing it draws may
+    // be shown any more.
+    if (!server->locked || !lock->lock || lock->fatal_exit_pending) {
+        return;
+    }
+    const struct vela_output *under = vela_output_under_cursor(server);
+    struct wlr_surface *next = NULL;
+    struct wlr_session_lock_surface_v1 *surface;
+    wl_list_for_each(surface, &lock->lock->surfaces, link)
+    {
+        if (surface == gone || !surface->surface->mapped) {
+            continue;
+        }
+        if (under && under->wlr == surface->output) {
+            next = surface->surface;
+            break;
+        }
+        if (!next) {
+            next = surface->surface;
+        }
+    }
+    if (next) {
+        vela_input_keyboard_enter(server->input, next);
+    }
+}
+
+/** Move focus off a removed lock surface before destroying its scene nodes. */
 static void handle_surface_destroy(struct wl_listener *listener, void *data)
 {
     struct lock_surface *surface = wl_container_of(listener, surface, destroy);
@@ -472,6 +506,7 @@ static void handle_surface_destroy(struct wl_listener *listener, void *data)
     struct wlr_seat *seat = server->seat;
     if (seat->keyboard_state.focused_surface == surface->wlr->surface) {
         wlr_seat_keyboard_clear_focus(seat);
+        refocus_keyboard(server, surface->wlr);
     }
     if (seat->pointer_state.focused_surface == surface->wlr->surface) {
         wlr_seat_pointer_clear_focus(seat);

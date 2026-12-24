@@ -1,0 +1,202 @@
+# SPDX-FileCopyrightText: 2026 Brando Giuffrida
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+"""vela-lock itself, not the stand-in locker: editing the password.
+
+No test may send Enter: the password would go to the real PAM. What is typed
+is read from the screen, a dot per character."""
+
+import os
+import shlex
+import signal
+import tempfile
+import time
+import unittest
+
+from harness import BUILD, Session
+
+VELA_LOCK = os.path.join(BUILD, "lock", "vela-lock")
+
+# lock/drawing.h at 1920x1080 in the default look: the first dot's center and
+# the step to the next one.
+DOT_X, DOT_Y, DOT_STEP = 827, 574, 12
+WHITE = (255, 255, 255)
+
+# The key repeat wlroots gives a virtual keyboard (vela.conf's goes to the
+# real ones), and a hold that deletes about half of PASSWORD.
+DELAY_MS, INTERVAL_MS = 600, 40
+PASSWORD = "abcdefghijklmnopqrst"
+HOLD_MS = DELAY_MS + 8 * INTERVAL_MS
+
+
+@unittest.skipUnless(os.path.exists(VELA_LOCK), "vela-lock is not built")
+class PasswordEditing(unittest.TestCase):
+    def setUp(self):
+        directory = self.enterContext(tempfile.TemporaryDirectory(prefix="vela-lock-screen-"))
+        self.pid_file = os.path.join(directory, "pid")
+        launcher = f"echo $$ > {shlex.quote(self.pid_file)}; exec {shlex.quote(VELA_LOCK)}"
+        self.vela = Session(env={"VELA_LOCK": launcher})
+        self.vela.start()
+        self.addCleanup(self.vela.stop)
+        # One keyboard for the whole test, there before the lock.
+        self.send = self.enterContext(self.vela.input_session())
+        self.vela.command("lock")
+        self.vela.wait_for(lambda s: s["locked"], timeout=10, what="locked")
+        self.wait_password_asked()
+
+    def wait_password_asked(self):
+        self.vela.wait_for(lambda _: self.password_asked(), timeout=10, what="the password field",
+                           read_state=False, interval=0.2)
+
+    def add_output(self):
+        self.vela.command("test-output add 1920x1080")
+        self.vela.wait_for(lambda s: len(s["outputs"]) == 2, what="a second output")
+        # Outputs are numbered as they come: the first keeps the focus.
+        self.vela.wait_for(lambda _: self.vela.pixels(1).at(960, 330) == self.vela.pixels(0).at(960, 330),
+                           read_state=False, what="the second output locked")
+
+    def password_asked(self):
+        """Any key shows the field; Backspace leaves it empty."""
+        self.send("key", "BackSpace", "sleep", 100)
+        image = self.vela.pixels()
+        avatar, field, line = image.at(960, 330), image.at(1100, DOT_Y), image.at(960, 592)
+        return avatar == line != field
+
+    def dots(self):
+        """How many characters the field shows."""
+        image = self.vela.pixels()
+        count = 0
+        while image.at(DOT_X + count * DOT_STEP, DOT_Y) == WHITE:
+            count += 1
+        return count
+
+    def type(self, text):
+        self.send("type", text)
+        self.wait_dots(len(text))
+
+    def wait_dots(self, count, timeout=3.0):
+        self.vela.wait_for(lambda _: self.dots() == count, timeout=timeout, read_state=False,
+                           what=f"{count} characters")
+
+    def assert_stopped(self):
+        """Nothing is deleted any more, for several repeats; returns what is left."""
+        time.sleep(0.2)
+        left = self.dots()
+        time.sleep((DELAY_MS + 5 * INTERVAL_MS) / 1000)
+        self.assertEqual(self.dots(), left, "Backspace still repeats")
+        return left
+
+    def assert_partly_deleted(self, left):
+        self.assertGreater(left, 0, "stopped before the password's end")
+        self.assertLess(left, len(PASSWORD) - 3, "Backspace didn't repeat")
+
+    def test_held_backspace_repeats_until_released(self):
+        self.type(PASSWORD)
+        self.send("key", "BackSpace")
+        self.assertEqual(self.assert_stopped(), len(PASSWORD) - 1, "a tap deletes one character")
+        self.send("keydown", "BackSpace", "sleep", HOLD_MS, "keyup", "BackSpace")
+        self.assert_partly_deleted(self.assert_stopped())
+        self.send("keydown", "BackSpace")
+        self.wait_dots(0, timeout=5)
+        # Held on an empty field, it doesn't touch what is typed next.
+        self.type("abc")
+        self.assertEqual(self.assert_stopped(), 3)
+        self.send("keyup", "BackSpace")
+
+    def test_another_key_ends_the_repeat(self):
+        self.type(PASSWORD)
+        self.send("keydown", "BackSpace", "sleep", HOLD_MS, "key", "x")
+        self.assert_partly_deleted(self.assert_stopped())
+        self.send("keyup", "BackSpace")
+
+    def test_unplugged_keyboard_ends_the_repeat(self):
+        self.type(PASSWORD)
+        with self.vela.input_session() as other:
+            other("keydown", "BackSpace", "sleep", HOLD_MS)
+        self.assert_partly_deleted(self.assert_stopped())
+
+    def test_unplugged_output_moves_the_focus_and_ends_the_repeat(self):
+        """The output with the focus is unplugged while Backspace is held."""
+        self.add_output()
+        self.type(PASSWORD)
+        self.send("keydown", "BackSpace", "sleep", DELAY_MS + 3 * INTERVAL_MS)
+        self.vela.command("test-output remove HEADLESS-1")
+        self.vela.wait_for(lambda s: len(s["outputs"]) == 1, what="the first output gone")
+        left = self.assert_stopped()
+        self.assert_partly_deleted(left)
+        # The keyboard is on the output that stays, without a click.
+        self.send("keyup", "BackSpace", "key", "x")
+        self.wait_dots(left + 1)
+
+    def test_locker_crash_with_two_outputs(self):
+        """Its surfaces go away one by one; the next locker gets the keyboard."""
+        self.add_output()
+        self.type("abc")
+        with open(self.pid_file) as file:
+            crashed = file.read()
+        os.kill(int(crashed), signal.SIGKILL)
+
+        def relaunched(_):
+            with open(self.pid_file) as file:
+                return file.read() not in ("", crashed)
+        self.vela.wait_for(relaunched, timeout=10, read_state=False, what="another locker")
+        self.assertTrue(self.vela.state()["locked"])
+        self.wait_password_asked()
+        self.type("ab")
+
+    def test_ctrl_types_nothing(self):
+        self.type("abc")
+        for combination in ("ctrl+1", "ctrl+comma", "ctrl+b", "ctrl+shift+1"):
+            self.send("key", combination)
+        self.assertEqual(self.assert_stopped(), 3, "Ctrl with a key typed it")
+        plain = self.selection_color()
+        self.send("key", "ctrl+a", "key", "ctrl+1")
+        self.assertEqual(self.assert_stopped(), 3, "Ctrl with a key replaced the selection")
+        self.assertNotEqual(self.selection_color(), plain, "the selection stays")
+        self.send("key", "1")
+        self.wait_dots(1)
+
+    def test_text_the_layout_puts_on_ctrl(self):
+        """A custom layout with ä on Ctrl+A: it is typed; Ctrl+1 is still a shortcut."""
+        directory = self.enterContext(tempfile.TemporaryDirectory(prefix="vela-lock-xkb-"))
+        os.mkdir(os.path.join(directory, "symbols"))
+        with open(os.path.join(directory, "symbols", "velactrl"), "w") as file:
+            file.write('default xkb_symbols "basic" {\n'
+                       '    include "us(basic)"\n'
+                       '    key <AC01> { type = "PC_CONTROL_LEVEL2", symbols[Group1] = [ a, adiaeresis ] };\n'
+                       '};\n')
+        self.type("bcd")
+        plain = self.selection_color()
+        self.vela.client_env.update(XKB_CONFIG_EXTRA_PATH=directory, VELA_TEST_XKB_LAYOUT="velactrl")
+        with self.vela.input_session() as custom:
+            custom("key", "ctrl+a")
+            self.wait_dots(4)
+            self.assertEqual(self.selection_color(), plain, "nothing is selected")
+            custom("key", "ctrl+1")
+            self.assertEqual(self.assert_stopped(), 4, "Ctrl+1 typed something")
+            custom("key", "x")
+            self.wait_dots(5)
+
+    def test_select_all(self):
+        for name, prepare in (("plain", ()), ("Caps Lock", ("key", "Caps_Lock"))):
+            with self.subTest(name):
+                self.send("sleep", 0, *prepare)
+                self.type("abcdef")
+                plain = self.selection_color()
+                self.send("key", "ctrl+a")
+                self.vela.wait_for(lambda _, plain=plain: self.selection_color() != plain, read_state=False,
+                                   what="the selection drawn")
+                self.assertEqual(self.dots(), 6, "selecting changes nothing")
+                self.send("key", "z")
+                self.wait_dots(1)
+                self.assertEqual(self.selection_color(), plain, "typing ends the selection")
+                self.send("type", "bcd", "key", "ctrl+a", "key", "BackSpace")
+                self.wait_dots(0)
+
+    def selection_color(self):
+        """The field between the first two dots."""
+        return self.vela.pixels().at(DOT_X + DOT_STEP // 2, DOT_Y)
+
+
+if __name__ == "__main__":
+    unittest.main()
