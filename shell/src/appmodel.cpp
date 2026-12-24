@@ -1130,6 +1130,24 @@ QVariantList AppModel::allApps() const
     return out;
 }
 
+QStringList AppModel::search(const QString& text) const
+{
+    const AppSearch::Query query(text);
+    QList<std::pair<int, QString>> found;
+    for (const Entry& entry : m_all) {
+        const int tier = query.isEmpty() ? AppSearch::ExactName : AppSearch::tier(entry.search, query);
+        if (tier != AppSearch::NoMatch && tier <= AppSearch::TagPrefix) {
+            found.append({ tier, entry.id });
+        }
+    }
+    std::stable_sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    QStringList out;
+    for (const auto& [tier, id] : std::as_const(found)) {
+        out.append(id);
+    }
+    return out;
+}
+
 QVariantList AppModel::appsForFile(const QString& path) const
 {
     static const QMimeDatabase mimes;

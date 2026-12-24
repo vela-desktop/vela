@@ -156,6 +156,7 @@ Page {
                     objectName: "appList"
                     anchors { fill: parent; margins: 2 }
                     clip: true
+                    WheelScroll {}
                     model: editor.visible && editor.kind === "app" ? Shortcuts.apps(appSearch.text) : []
                     delegate: ListItem {
                         id: appRow

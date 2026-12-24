@@ -147,6 +147,10 @@ public:
     Q_INVOKABLE QVariantList appsForFile(const QString& path) const;
     // All apps, by name: [{id, name, icon}] ("Choose another app").
     Q_INVOKABLE QVariantList allApps() const;
+    // The ids of the apps `text` finds, the strongest match first, as in
+    // Start but without its guesses (a typo, letters in order); all of them,
+    // by name, for a blank text.
+    Q_INVOKABLE QStringList search(const QString& text) const;
     // A .desktop shortcut outside the menu (such as on the desktop): starts
     // it.
     Q_INVOKABLE bool launchDesktopFile(const QString& path) const;

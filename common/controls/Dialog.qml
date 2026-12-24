@@ -100,6 +100,7 @@ Item {
                 clip: contentHeight > height
                 interactive: contentHeight > height
                 boundsBehavior: Flickable.StopAtBounds
+                WheelScroll {}
                 C.ScrollBar.vertical: C.ScrollBar {
                     policy: scroller.interactive ? C.ScrollBar.AsNeeded : C.ScrollBar.AlwaysOff
                 }

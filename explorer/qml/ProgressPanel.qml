@@ -24,6 +24,7 @@ Item {
         anchors.fill: parent
         spacing: root.gap
         clip: true
+        WheelScroll {}
         model: Ops.jobModel
         interactive: contentHeight > height
         // Even if the user was scrolled down through old errors, new jobs

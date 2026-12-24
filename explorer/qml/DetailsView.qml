@@ -158,6 +158,12 @@ Item {
         rightMargin: 8
         bottomMargin: 24
         interactive: false // dragging selects; scrolling is by wheel and scroll bar
+        WheelScroll {
+            area: view
+            zooms: true
+            ownSideways: view.maxHorizontalOffset > 0
+            onSideways: distance => view.scrollHorizontalBy(distance)
+        }
 
         // Keep vertical scroll steady across bulk batch merges in the same folder/search.
         property real savedContentY: 0
@@ -466,25 +472,12 @@ Item {
             }
         }
     }
+    // Ctrl + wheel, over the header too.
     WheelHandler {
         target: null
         acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-        onWheel: event => {
-            if (event.modifiers & Qt.ControlModifier) {
-                view.tab.zoom(event.angleDelta.y > 0 ? 1 : -1)
-                return
-            }
-            const hx = event.pixelDelta.x !== 0 ? -event.pixelDelta.x : -event.angleDelta.x / 2
-            if (hx !== 0 && view.maxHorizontalOffset > 0) {
-                view.scrollHorizontalBy(hx)
-                if (event.pixelDelta.y === 0 && event.angleDelta.y === 0) return
-            }
-            if ((event.modifiers & Qt.ShiftModifier) && view.maxHorizontalOffset > 0) {
-                view.scrollHorizontalBy(event.pixelDelta.y !== 0 ? -event.pixelDelta.y : -event.angleDelta.y / 2)
-                return
-            }
-            scrollBar.scrollBy(event.pixelDelta.y !== 0 ? -event.pixelDelta.y : -event.angleDelta.y / 120 * view.rowHeight * 3)
-        }
+        acceptedModifiers: Qt.ControlModifier
+        onWheel: event => view.tab.zoom(event.angleDelta.y > 0 ? 1 : -1)
     }
 
     // With Ctrl: the previous selection plus the rubber band's.
