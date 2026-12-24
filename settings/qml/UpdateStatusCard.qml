@@ -16,6 +16,8 @@ Card {
     id: card
     objectName: "status"
 
+    readonly property bool managed: Updates.managedBySystem
+    readonly property bool available: Updates.available
     readonly property bool hasUpdate: Updates.status === "update-available"
     // Keep both actions usable without crowding out the version on narrow cards.
     readonly property bool compactActions: width < 560
@@ -27,12 +29,12 @@ Card {
         && !(Updates.lastCheck.getTime() > Updates.installFinished.getTime())
     // What goes below (a child's `visible` is false while the column is
     // hidden, so the column can't follow them).
-    readonly property bool showRelogin: Updates.available && Updates.needsRelogin
-    readonly property bool showCheckFailure: Updates.available && checked && checkFailed && !Updates.busy
-    readonly property bool showInstallFailure: Updates.available && installFailed && !Updates.busy
-    readonly property bool showNextCheck: Updates.available && Updates.autoCheck && !Updates.busy
+    readonly property bool showRelogin: card.available && Updates.needsRelogin
+    readonly property bool showCheckFailure: card.available && checked && checkFailed && !Updates.busy
+    readonly property bool showInstallFailure: card.available && installFailed && !Updates.busy
+    readonly property bool showNextCheck: card.available && Updates.autoCheck && !Updates.busy
         && !isNaN(Updates.nextCheck.getTime())
-    readonly property bool showNetworkWait: Updates.available && Updates.autoCheck && !Updates.busy
+    readonly property bool showNetworkWait: card.available && Updates.autoCheck && !Updates.busy
         && Updates.waitingForNetwork
 
     function phaseText(phase) {
@@ -60,14 +62,14 @@ Card {
         return qsTr("Last checked: %1, %2").arg(Qt.formatDate(date, Dates.numeric)).arg(time)
     }
 
-    icon: Updates.managedBySystem ? "system-software-update"
-        : !Updates.available || (!checked && checkFailed) ? "dialog-warning"
+    icon: card.managed ? "system-software-update"
+        : !card.available || (!checked && checkFailed) ? "dialog-warning"
         : Updates.busy ? "system-software-update"
         : hasUpdate ? "update-high"
         : Updates.status === "up-to-date" ? "update-none"
         : "system-software-update"
-    title: Updates.managedBySystem ? qsTr("Your system manages Vela's updates")
-        : !Updates.available ? qsTr("The update service isn't running")
+    title: card.managed ? qsTr("Your system manages Vela's updates")
+        : !card.available ? qsTr("The update service isn't running")
         : Updates.activity === "checking" ? qsTr("Checking for updates...")
         : Updates.activity === "starting" ? qsTr("Opening the terminal...")
         : Updates.activity === "installing" ? (phaseText(Updates.phase) !== ""
@@ -78,8 +80,8 @@ Card {
         : Updates.status === "not-installed" ? qsTr("Development build: not installed from a package")
         : checkFailed ? qsTr("Couldn't check for updates")
         : qsTr("Updates haven't been checked yet")
-    description: Updates.managedBySystem ? qsTr("Vela is updated together with the rest of the system.")
-        : !Updates.available ? qsTr("Vela can't check for updates or install them until it starts again.")
+    description: card.managed ? qsTr("Vela is updated together with the rest of the system.")
+        : !card.available ? qsTr("Vela can't check for updates or install them until it starts again.")
         : Updates.activity === "starting" || Updates.activity === "installing"
             ? qsTr("Follow the update in the terminal window. Your password is asked for there.")
         : !checked && checkFailed ? Updates.checkError.reason
@@ -95,7 +97,7 @@ Card {
         // without installing anything. The daemon schedules the next automatic check.
         Button {
             objectName: "recheck"
-            visible: Updates.available && card.hasUpdate
+            visible: card.available && card.hasUpdate
             icon.name: "view-refresh"
             text: card.compactActions ? "" : qsTr("Check again")
             subtle: card.compactActions
@@ -111,7 +113,7 @@ Card {
 
         Button {
             objectName: "action"
-            visible: Updates.available
+            visible: card.available
             text: card.hasUpdate ? qsTr("Install now") : qsTr("Check for updates")
             accent: card.hasUpdate
             usable: !Updates.busy
