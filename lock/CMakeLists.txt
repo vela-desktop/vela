@@ -29,7 +29,8 @@ foreach(xml
     list(APPEND LOCK_PROTOCOL_SOURCES ${header} ${code})
 endforeach()
 
-qt_add_executable(vela-lock main.cpp coredump.h drawing.h look.h secret.h pam_auth.h shm_pool.h ${LOCK_PROTOCOL_SOURCES})
+qt_add_executable(vela-lock main.cpp coredump.h drawing.h look.h secret.h pam_auth.h password_field.h
+    shm_pool.h ${LOCK_PROTOCOL_SOURCES})
 # The shell's default wallpaper.
 qt_add_resources(vela-lock "images"
     PREFIX "/vela"
@@ -37,9 +38,10 @@ qt_add_resources(vela-lock "images"
     FILES ${PROJECT_SOURCE_DIR}/images/vela_splash_169.svg)
 target_include_directories(vela-lock PRIVATE ${LOCK_GENERATED_DIR} ${PROJECT_SOURCE_DIR}/common/src ${PROJECT_SOURCE_DIR}/shell/src)
 target_compile_options(vela-lock PRIVATE -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers)
-# The theme, the accent and its tonal roles (look.h).
+# The theme, the accent and its tonal roles (look.h); Ctrl+A as the other
+# shortcuts find it (common/shortcuts).
 target_link_libraries(vela-lock PRIVATE vela-alloc Qt6::Gui Qt6::Svg PkgConfig::LOCK_DEPS ${PAM_LIBRARY}
-    vela-color vela-dates vela-theme-tokens)
+    vela-color vela-dates vela-shortcuts vela-theme-tokens)
 
 # Fast, display-independent pixel tests for the actual login blur implementation.
 # These run in regular non-GPU CTest jobs and do not require a Wayland session.
