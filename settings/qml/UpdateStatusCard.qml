@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import QtQuick
-import QtQuick.Controls as QQC
+import QtQuick.Controls.Basic as QQC
 import Vela.Controls
 import Vela.Updates
 

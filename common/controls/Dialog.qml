@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import QtQuick
-import QtQuick.Controls as C
+import QtQuick.Controls.Basic as C
 
 // The Windows 11 dialog inside a window (ContentDialog): above the content,
 // which darkens; title, text, any content (the default property) and up to
