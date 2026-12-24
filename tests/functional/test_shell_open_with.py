@@ -1,8 +1,9 @@
 # SPDX-FileCopyrightText: 2026 Brando Giuffrida
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""The real Qt shell's "Choose another app" (issue #447): the wheel, as fast as
-a hand turns it, and the search.
+"""The real Qt shell's "Choose another app": the wheel, as fast as a hand turns
+it, the search (issue #447), and an app that opens the file but is in no menu,
+as Wine's is (issue #448).
 
 One of the real shell's modules (RealShell in test_shell.py sets it up).
 """
@@ -29,6 +30,9 @@ class ChooseAnotherApp(test_shell.RealShell):
         for i in range(APPS):
             with open(os.path.join(applications, f"zz-app-{i:02}.desktop"), "w") as file:
                 file.write(f"[Desktop Entry]\nType=Application\nName=Zz App {i:02}\nExec={program} {i:02} %f\n")
+        with open(os.path.join(applications, "qx-loader.desktop"), "w") as file:
+            file.write("[Desktop Entry]\nType=Application\nName=Qx Loader\nNoDisplay=true\n"
+                       f"MimeType=text/plain;\nExec={program} loader %f\n")
         self.file = os.path.join(self.vela.directory, "Desktop", "thing.velatest")
         with open(self.file, "w") as file:
             file.write("x")
@@ -62,6 +66,18 @@ class ChooseAnotherApp(test_shell.RealShell):
             row = dialog["y"] + dialog["h"] - room - 24 - 32 - 8 - 20
             send("move", x, row, "sleep", 200, "click", "left", "sleep", 60, "click", "left")
             self.assertEqual(self.apps_opened(), [f"{APPS - 1}"])
+        self.check_desktop()
+
+    def test_an_app_of_no_menu_is_found_and_opens_its_file(self):
+        with self.vela.input_session() as send:
+            self.open_dialog()
+            if directory := os.environ.get("VELA_TEST_SHOTS"):
+                self.vela.screenshot(os.path.join(directory, "open-with-suggested.png"))
+            send("sleep", 250, "type", "qx load", "sleep", 400)
+            if directory:
+                self.vela.screenshot(os.path.join(directory, "open-with-no-menu.png"))
+            send("key", "Return")
+            self.assertEqual(self.apps_opened(), ["loader"])
         self.check_desktop()
 
     def test_typing_finds_an_app_and_enter_opens_it(self):

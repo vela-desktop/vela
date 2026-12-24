@@ -392,6 +392,15 @@ suite rejects empty service-menu commands and checks real launches preserve the
 selected paths and working directory.
 Packaging tests reject UI launch sites that bypass the environment policy.
 
+### Apps that open a file
+
+`shell-open-with` and `settings-defaultapps` check which apps "Open with" and
+Settings offer for a file type: by every name of the type and of its parents,
+with the `NoDisplay` apps that no menu shows (such as Wine's) after the others.
+They install file types of their own, so the result does not depend on the
+version of shared-mime-info. `functional-shell-open-with` searches for such an
+app in the real dialog and opens a file with it.
+
 ### Settings preferences
 
 `settings-preferences` covers missing and broken folder openers with private

@@ -265,6 +265,13 @@ if(VELA_BUILD_TOOLS)
     target_link_libraries(vela-systeminfo-test PRIVATE Qt6::Core Qt6::Test)
     vela_add_qt_test(NAME settings-systeminfo COMMAND vela-systeminfo-test)
 
+    # Default apps' candidates, on file types and apps of the test's own.
+    qt_add_executable(vela-defaultapps-test tests/defaultapps_test.cpp src/defaultapps.cpp src/defaultapps.h)
+    target_include_directories(vela-defaultapps-test PRIVATE src ${SHELL_SRC})
+    target_compile_options(vela-defaultapps-test PRIVATE -Wall -Wextra)
+    target_link_libraries(vela-defaultapps-test PRIVATE vela-apps vela-terminal-lookup Qt6::Test)
+    vela_add_qt_test(NAME settings-defaultapps COMMAND vela-defaultapps-test)
+
     # The keyboard layouts and where the layout in use comes from.
     qt_add_executable(vela-keyboardlayouts-test tests/keyboardlayouts_test.cpp)
     target_include_directories(vela-keyboardlayouts-test PRIVATE src)

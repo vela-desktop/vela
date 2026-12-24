@@ -343,6 +343,14 @@ if(VELA_BUILD_TOOLS)
     target_link_libraries(vela-appmodel-start-test PRIVATE vela-apps Qt6::Test)
     vela_add_qt_test(NAME shell-appmodel-start COMMAND vela-appmodel-start-test)
 
+    # "Open with", on file types and apps of the test's own.
+    qt_add_executable(vela-open-with-test tests/open_with.cpp
+        src/desktopexec.h src/listdiff.h src/mimeapps.h)
+    target_include_directories(vela-open-with-test PRIVATE src)
+    target_compile_options(vela-open-with-test PRIVATE -Wall -Wextra)
+    target_link_libraries(vela-open-with-test PRIVATE vela-apps Qt6::Test)
+    vela_add_qt_test(NAME shell-open-with COMMAND vela-open-with-test)
+
     qt_add_executable(vela-listdiff-test tests/listdiff.cpp src/listdiff.h)
     target_include_directories(vela-listdiff-test PRIVATE src)
     target_compile_options(vela-listdiff-test PRIVATE -Wall -Wextra)
