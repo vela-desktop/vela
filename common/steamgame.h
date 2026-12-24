@@ -30,9 +30,10 @@
 static inline bool vela_steam_app_id(const char* exec, char out[VELA_STEAM_APP_ID_SIZE])
 {
     static const char address[] = "steam://rungameid/";
+    const size_t address_length = sizeof(address) - 1;
     out[0] = '\0';
     for (const char* at = strstr(exec, address); at; at = strstr(at + 1, address)) {
-        const char* digits = at + strlen(address);
+        const char* digits = at + address_length;
         const size_t length = strspn(digits, "0123456789");
         if ((at != exec && !strchr(" \t\"", at[-1])) || length == 0 || !strchr(" \t\"", digits[length])) {
             continue; // strchr also finds the terminator: the end of `exec`
