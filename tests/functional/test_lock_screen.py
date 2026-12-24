@@ -156,6 +156,27 @@ class PasswordEditing(unittest.TestCase):
         self.send("key", "1")
         self.wait_dots(1)
 
+    def test_text_the_layout_puts_on_ctrl(self):
+        """A custom layout with ä on Ctrl+A: it is typed; Ctrl+1 is still a shortcut."""
+        directory = self.enterContext(tempfile.TemporaryDirectory(prefix="vela-lock-xkb-"))
+        os.mkdir(os.path.join(directory, "symbols"))
+        with open(os.path.join(directory, "symbols", "velactrl"), "w") as file:
+            file.write('default xkb_symbols "basic" {\n'
+                       '    include "us(basic)"\n'
+                       '    key <AC01> { type = "PC_CONTROL_LEVEL2", symbols[Group1] = [ a, adiaeresis ] };\n'
+                       '};\n')
+        self.type("bcd")
+        plain = self.selection_color()
+        self.vela.client_env.update(XKB_CONFIG_EXTRA_PATH=directory, VELA_TEST_XKB_LAYOUT="velactrl")
+        with self.vela.input_session() as custom:
+            custom("key", "ctrl+a")
+            self.wait_dots(4)
+            self.assertEqual(self.selection_color(), plain, "nothing is selected")
+            custom("key", "ctrl+1")
+            self.assertEqual(self.assert_stopped(), 4, "Ctrl+1 typed something")
+            custom("key", "x")
+            self.wait_dots(5)
+
     def test_select_all(self):
         for name, prepare in (("plain", ()), ("Caps Lock", ("key", "Caps_Lock"))):
             with self.subTest(name):

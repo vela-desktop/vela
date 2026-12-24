@@ -113,6 +113,13 @@ inline double contrast(const QColor& a, const QColor& b)
     return (std::max(la, lb) + 0.05) / (std::min(la, lb) + 0.05);
 }
 
+// Text over a color: white if it reads there (3:1), else black, as
+// Theme.readableOn() (common/controls/Theme.qml).
+inline QColor readableOn(const QColor& background)
+{
+    return contrast(background, Qt::white) >= 3.0 ? QColor(Qt::white) : QColor(Qt::black);
+}
+
 // The lightest color of `behind` in `box` (physical pixels) as the clock
 // sees it, under the clock's dimming (black at `dim` alpha): what text must
 // read against. Every pixel: the clock is over the sharp wallpaper, where a

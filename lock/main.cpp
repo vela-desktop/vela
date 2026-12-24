@@ -579,13 +579,10 @@ void onKey(void* data, wl_keyboard*, uint32_t, uint32_t, uint32_t key, uint32_t 
     default:
         break;
     }
-    if (isSelectAll(session->xkbState, code)) {
-        if (session->password.selectAll()) {
+    if (isCtrlShortcut(session->xkbState, code)) {
+        if (isSelectAll(session->xkbState, code) && session->password.selectAll()) {
             session->redrawAll();
         }
-        return;
-    }
-    if (isCtrlShortcut(session->xkbState, code)) {
         return;
     }
     char text[16] {};

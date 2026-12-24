@@ -188,6 +188,15 @@ void testSelection()
     check(near(at(image, 264 + 3 * 12 + 2, 430), field), "up to the last dot");
     check(near(at(image, 260, 430), field) && near(at(image, 266, 417), field), "inside the field");
 
+    // An accent too light for white dots: black ones, only on the selection.
+    const Look light = vela::lock::lookFrom({}, false, Source::Theme, QColor(Qt::white), QColor());
+    image = paint(light, scene);
+    for (int i = 0; i < 3; ++i) {
+        check(near(at(image, 264 + 3.5 + i * 12, 430), Qt::black), "the selected dots turn black on white");
+        check(near(at(image, 264 + 8 + i * 12, 422), Qt::white), "on the white accent");
+    }
+    check(near(at(paint(light, loginScene(3)), 264 + 3.5, 430), Qt::white), "white again without the selection");
+
     // A password longer than the field, at every scale and in both looks.
     Scene longer = loginScene(200);
     for (const uint32_t scale120 : { 120u, 150u, 180u, 240u }) {

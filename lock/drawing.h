@@ -272,11 +272,12 @@ inline void paint(QImage& image, const QImage& background, const QImage& blurred
             QColor dots = look.expressive ? look.onSurface : QColor(Qt::white);
             if (scene.passwordSelected) {
                 // The selection's colors in Vela's text fields (TextBox.qml),
-                // half a gap around the dots.
+                // half a gap around the dots; black dots on an accent too
+                // light for white ones.
                 const double width = count * (dot + gap);
                 p.fillRect(QRectF(textBox.left() - gap / 2, textBox.center().y() - 10, width, 20),
                     look.expressive ? look.primary : look.accent);
-                dots = look.expressive ? look.onPrimary : QColor(Qt::white);
+                dots = look.expressive ? look.onPrimary : readableOn(look.accent);
             }
             p.setPen(dots);
             p.setBrush(dots);
