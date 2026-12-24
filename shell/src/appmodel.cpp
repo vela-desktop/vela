@@ -10,6 +10,7 @@
 #include "listdiff.h"
 #include "mimeapps.h"
 #include "velatool.h"
+#include "../../common/steamgame.h"
 
 #include <QBuffer>
 #include <QCollator>
@@ -190,6 +191,10 @@ bool parseDesktopEntry(QIODevice& file, const QString& path, const QStringList& 
         }
     }
     entry.wmClass = values.value(QStringLiteral("StartupWMClass"));
+    char steamApp[VELA_STEAM_APP_ID_SIZE];
+    if (vela_steam_app_id(entry.rawExec.toUtf8().constData(), steamApp)) {
+        entry.steamApp = QString::fromLatin1(steamApp);
+    }
     entry.mimeTypes = values.value(QStringLiteral("MimeType")).split(u';', Qt::SkipEmptyParts);
     entry.terminal = isTrue("Terminal");
     entry.terminalEmulator =
@@ -1023,9 +1028,8 @@ QString AppModel::findDesktopId(const QString& appId) const
     const std::function<bool(const Entry&)> rules[] = {
         [&](const Entry& e) { return baseId(e).compare(appId, Qt::CaseInsensitive) == 0; },
         [&](const Entry& e) { return e.wmClass.compare(appId, Qt::CaseInsensitive) == 0; },
-        [&](const Entry& e) {
-            return baseId(e).section(u'.', -1).compare(appId, Qt::CaseInsensitive) == 0;
-        },
+        [&](const Entry& e) { return e.steamApp.compare(appId, Qt::CaseInsensitive) == 0; },
+        [&](const Entry& e) { return baseId(e).section(u'.', -1).compare(appId, Qt::CaseInsensitive) == 0; },
         [&](const Entry& e) { return program(e).compare(appId, Qt::CaseInsensitive) == 0; },
     };
     // Rule by rule over both sets: an imported launcher's exact rule wins over

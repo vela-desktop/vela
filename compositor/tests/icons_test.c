@@ -17,11 +17,15 @@
 // over VELA_ICON_FILE_MAX bytes and PNGs over VELA_ICON_PNG_SIDE_MAX pixels a
 // side are not drawn, and neither are empty, foreign or truncated PNGs.
 //
+// A Steam game's window finds the icon of the shortcut that starts it, by the
+// id in its Exec= (common/steamgame.h).
+//
 // Without librsvg nothing is ever drawn: the cases that need an icon found
 // are skipped, the others run on misses alone.
 
 #include "icon_cache.h"
 #include "icons.h"
+#include "../../common/steamgame.h"
 
 #include <fcntl.h>
 #include <ftw.h>
@@ -101,6 +105,42 @@ static bool filled(const struct vela_image *image, int size, uint32_t color)
         }
     }
     return true;
+}
+
+static void check_steam_exec(const char *exec, const char *expected)
+{
+    char app_id[VELA_STEAM_APP_ID_SIZE];
+    bool found = vela_steam_app_id(exec, app_id);
+    if (found != (expected[0] != '\0') || strcmp(app_id, expected) != 0) {
+        fprintf(stderr, "Exec=%s gave \"%s\", not \"%s\"\n", exec, app_id, expected);
+        exit(EXIT_FAILURE);
+    }
+}
+
+// Which game an Exec= starts, as its windows' app_id; "" for none.
+static void test_steam_exec(void)
+{
+    check_steam_exec("steam steam://rungameid/250900", "steam_app_250900");
+    check_steam_exec("steam \"steam://rungameid/250900\"", "steam_app_250900");
+    check_steam_exec("flatpak run com.valvesoftware.Steam steam://rungameid/250900 -x", "steam_app_250900");
+    check_steam_exec("steam://rungameid/250900", "steam_app_250900");
+    check_steam_exec("steam steam://rungameid/4294967295", "steam_app_4294967295");
+    // Added to Steam by hand: 2359161070 << 32 | 0x02000000. That lower half
+    // alone is an ordinary id, and another lower half is no such game.
+    check_steam_exec("steam steam://rungameid/10132519641679921152", "steam_app_2359161070");
+    check_steam_exec("steam steam://rungameid/33554432", "steam_app_33554432");
+    check_steam_exec("steam steam://rungameid/10132519641679921153", "");
+    // The first valid one, past what isn't.
+    check_steam_exec("steam steam://rungameid/x steam://rungameid/250900", "steam_app_250900");
+    check_steam_exec("", "");
+    check_steam_exec("steam %U", "");
+    check_steam_exec("steam steam://rungameid/", "");
+    check_steam_exec("steam steam://rungameid/0", "");
+    check_steam_exec("steam steam://rungameid/250900x", "");
+    check_steam_exec("steam steam://rungameid/-250900", "");
+    check_steam_exec("steam xsteam://rungameid/250900", "");
+    check_steam_exec("steam steam://store/250900", "");
+    check_steam_exec("steam steam://rungameid/99999999999999999999999", ""); // over 64 bits
 }
 
 // `count` requests for app_ids never asked before and without an icon: each
@@ -537,6 +577,53 @@ static void test_desktop_absolute_icon(void)
     vela_icons_destroy(icons);
 }
 
+// A shortcut in the applications directory with that Exec= and more keys.
+static void write_launcher(const char *id, const char *icon, const char *exec, const char *more)
+{
+    char path[PATH_MAX];
+    CHECK(snprintf(path, sizeof(path), "%s/data/applications/%s.desktop", root, id) < (int)sizeof(path));
+    char text[2048];
+    CHECK(snprintf(text, sizeof(text), "[Desktop Entry]\nType=Application\nName=%s\nIcon=%s\nExec=%s\n%s", id, icon,
+              exec, more)
+        < (int)sizeof(text));
+    write_text(path, text);
+}
+
+// A Steam game's window, "steam_app_<id>", has the icon of the shortcut that
+// starts that game and of no other; an explicit StartupWMClass comes first.
+static void test_steam_game(void)
+{
+    write_icon("steam_icon_250900", GREEN);
+    write_icon("steam_icon_2359161070", BLUE);
+    write_icon("vela-icons-test.explicit", RED);
+    write_launcher("A Steam Game", "steam_icon_250900", "steam steam://rungameid/250900", "");
+    write_launcher("Added By Hand", "steam_icon_2359161070", "steam steam://rungameid/10132519641679921152", "");
+    write_launcher("Implicit", "steam_icon_250900", "steam steam://rungameid/77", "");
+    write_launcher("Explicit", "vela-icons-test.explicit", "true", "StartupWMClass=steam_app_77\n");
+    // Read into a buffer of 256 bytes, this id would lose its last digits.
+    char cut[512];
+    memset(cut, 'x', sizeof(cut));
+    CHECK(snprintf(cut + 232, sizeof(cut) - 232, " steam://rungameid/991234") > 0);
+    write_launcher("Cut", "steam_icon_250900", cut, "");
+
+    struct vela_icons *icons = vela_icons_create();
+    struct vela_image image;
+    CHECK(vela_icons_app(icons, "steam_app_250900", 16, &image));
+    CHECK(filled(&image, 16, GREEN));
+    vela_image_finish(&image);
+    CHECK(vela_icons_app(icons, "steam_app_2359161070", 16, &image));
+    CHECK(filled(&image, 16, BLUE));
+    vela_image_finish(&image);
+    CHECK(vela_icons_app(icons, "steam_app_77", 16, &image));
+    CHECK(filled(&image, 16, RED));
+    vela_image_finish(&image);
+    CHECK(!vela_icons_app(icons, "steam_app_2509", 16, &image));
+    CHECK(!vela_icons_app(icons, "steam_app_2509001", 16, &image));
+    CHECK(!vela_icons_app(icons, "steam_app_9912", 16, &image));
+    CHECK(!vela_icons_app(icons, "steam_app_", 16, &image));
+    vela_icons_destroy(icons);
+}
+
 // A FIFO in the icon theme, where a real icon would be, is refused without
 // waiting on it; an SVG that refers to it is drawn without opening it.
 static void test_theme_icon_fifo(void)
@@ -652,6 +739,7 @@ int main(void)
     write_text(path, "[Icon Theme]\nName=Hicolor\nDirectories=scalable/apps\n\n"
                      "[scalable/apps]\nSize=48\nType=Scalable\n");
 
+    test_steam_exec();
     test_budget();
     test_miss_is_remembered();
     test_long_app_id();
@@ -664,6 +752,7 @@ int main(void)
     test_index_theme_fifo();
 #if VELA_HAVE_RSVG
     test_desktop_absolute_icon();
+    test_steam_game();
     test_theme_icon_fifo();
     test_limits();
 #endif

@@ -72,6 +72,7 @@ public:
         QString program; // the program name (such as "kate"), from Exec's first argument
         QString workDir; // Path=: the directory to start it in (empty: home)
         QString wmClass; // StartupWMClass: its windows' app_id, if different from the id
+        QString steamApp; // a Steam game's shortcut: its windows' app_id (steamgame.h)
         bool terminal = false; // runs inside a terminal
         bool terminalEmulator = false; // offers a terminal
         AppSearch::Fields search; // prepared for Start's search

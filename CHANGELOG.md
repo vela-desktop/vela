@@ -10,6 +10,11 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- A Windows game started from Steam shows its icon and name in the taskbar,
+  Alt+Tab and the title bar when it has a shortcut in Start, and shares the
+  button of its pinned shortcut. Games without a shortcut still show the
+  generic icon (#446).
+
 - Closing and minimizing a window are visible again: it fades over the whole
   animation, and a minimized one stays opaque until it is near its taskbar
   button. Maximizing, snapping and restoring are one continuous motion, with no

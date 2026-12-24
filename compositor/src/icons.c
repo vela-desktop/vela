@@ -9,6 +9,7 @@
 
 #include "util.h"
 #include "path_security.h"
+#include "../../common/steamgame.h"
 
 #include <ctype.h>
 #include <dirent.h>
@@ -116,6 +117,7 @@ struct vela_icons {
     bool desktop_loaded;
     struct icon_names by_id; // .desktop id (without extension) -> Icon
     struct icon_names by_class; // StartupWMClass -> Icon
+    struct icon_names by_steam; // a Steam game's app_id (steamgame.h) -> Icon
     // The icons already drawn (or looked up without success), per app and
     // size: at most VELA_ICON_CACHE_BUDGET entries, the least recently used
     // evicted first (icon_cache.h).
@@ -190,6 +192,7 @@ void vela_icons_destroy(struct vela_icons *icons)
     strings_free(&icons->icon_dirs);
     icon_names_free(&icons->by_id);
     icon_names_free(&icons->by_class);
+    icon_names_free(&icons->by_steam);
     vela_icon_cache_destroy(icons->cache);
     free(icons);
 }
@@ -226,9 +229,9 @@ static void scan_applications(struct vela_icons *icons, const char *apps, const 
             || strcmp(child + length - 8, ".desktop") != 0) {
             continue;
         }
-        static const char *const keys[] = { "Icon", "StartupWMClass" };
-        char values[2][256];
-        vela_ini_read(path, "Desktop Entry", keys, values, 2);
+        static const char *const keys[] = { "Icon", "StartupWMClass", "Exec" };
+        char values[3][256];
+        vela_ini_read(path, "Desktop Entry", keys, values, 3);
         if (!values[0][0]) {
             continue;
         }
@@ -244,6 +247,11 @@ static void scan_applications(struct vela_icons *icons, const char *apps, const 
         if (values[1][0]) {
             lowercase(values[1]);
             icon_names_add(&icons->by_class, values[1], values[0]);
+        }
+        // An Exec= that fills the buffer may have been cut inside the id.
+        char steam_app[VELA_STEAM_APP_ID_SIZE];
+        if (strlen(values[2]) < sizeof(values[2]) - 1 && vela_steam_app_id(values[2], steam_app)) {
+            icon_names_add(&icons->by_steam, steam_app, values[0]);
         }
     }
     closedir(dir);
@@ -263,9 +271,9 @@ static void load_desktop_entries(struct vela_icons *icons)
 }
 
 // The app's icon name. From the safest rule: the .desktop name is the app_id,
-// then the X11 class, then the last part of a reverse-domain id (the first in
-// alphabetical order); finally the app_id itself, because the theme often has
-// an icon named after the app.
+// then the X11 class, then the Steam game its shortcut starts, then the last
+// part of a reverse-domain id (the first in alphabetical order); finally the
+// app_id itself, because the theme often has an icon named after the app.
 //
 // The app_id comes from the client, which chooses it freely: it is only ever
 // an icon name, one file name component, never a path. An absolute path is
@@ -286,6 +294,9 @@ static const char *icon_name(struct vela_icons *icons, const char *app_id)
     const char *icon = icon_names_find(&icons->by_id, id);
     if (!icon) {
         icon = icon_names_find(&icons->by_class, id);
+    }
+    if (!icon) {
+        icon = icon_names_find(&icons->by_steam, id);
     }
     if (icon) {
         return icon;
