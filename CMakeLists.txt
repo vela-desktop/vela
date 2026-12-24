@@ -38,6 +38,12 @@ endif()
 
 include(GNUInstallDirs)
 
+# PAM and xdg-desktop-portal-wlr read /etc whatever the prefix is, so this
+# isn't CMAKE_INSTALL_SYSCONFDIR (/usr/local/etc by default). For packages
+# that can only write below their own prefix, whose system then links the
+# files into /etc. Not a PATH: CMake would make "etc" absolute.
+set(VELA_INSTALL_SYSCONFDIR "/etc" CACHE STRING "Where to install Vela's files for /etc")
+
 # Resolve dynamic symbols before starting an executable and make the complete
 # relocation table read-only. Distribution toolchains often add these flags,
 # but release artifacts built directly with CMake need the same protection.
