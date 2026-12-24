@@ -18,6 +18,7 @@ ListView {
 
     clip: true
     boundsBehavior: Flickable.StopAtBounds
+    WheelScroll {}
     spacing: 8
     currentIndex: -1
     // Up and Down belong to the panel, which moves `current`: from a card's

@@ -1,0 +1,84 @@
+# SPDX-FileCopyrightText: 2026 Brando Giuffrida
+# SPDX-License-Identifier: GPL-3.0-or-later
+
+"""The real Qt shell's "Choose another app" (issue #447): the wheel, as fast as
+a hand turns it, and the search.
+
+One of the real shell's modules (RealShell in test_shell.py sets it up).
+"""
+
+import json
+import os
+import time
+
+import test_shell
+
+APPS = 60
+
+
+class ChooseAnotherApp(test_shell.RealShell):
+    def prepare_shell(self):
+        applications = os.path.join(self.vela.env["XDG_DATA_HOME"], "applications")
+        os.makedirs(applications, exist_ok=True)
+        self.opened = os.path.join(self.vela.directory, "opened")
+        program = os.path.join(self.vela.directory, "record")
+        with open(program, "w") as file:
+            file.write(f'#!/bin/sh\necho "$1" >> "{self.opened}"\n')
+        os.chmod(program, 0o700)
+        # Last by name, whatever else the system view has installed.
+        for i in range(APPS):
+            with open(os.path.join(applications, f"zz-app-{i:02}.desktop"), "w") as file:
+                file.write(f"[Desktop Entry]\nType=Application\nName=Zz App {i:02}\nExec={program} {i:02} %f\n")
+        self.file = os.path.join(self.vela.directory, "Desktop", "thing.velatest")
+        with open(self.file, "w") as file:
+            file.write("x")
+
+    def open_dialog(self):
+        self.shell_command(f"open-with {json.dumps({'paths': [self.file]})}")
+        state = self.vela.wait_for(lambda s: self.mapped(s, "vela-file-dialogs") and s,
+                                   timeout=10, what="Choose another app")
+        time.sleep(0.4) # it grows in
+        return next(layer for layer in state["layers"] if layer["namespace"] == "vela-file-dialogs")
+
+    def apps_opened(self):
+        """The numbers of the apps started so far, at least one."""
+        self.vela.wait_for(lambda _: os.path.exists(self.opened) and os.path.getsize(self.opened) > 0,
+                           read_state=False, what="an app opened")
+        with open(self.opened) as file:
+            return file.read().split()
+
+    def test_the_wheel_reaches_the_last_app(self):
+        """Forty quick notches cross 60 apps; the bare Flickable lost most of them."""
+        with self.vela.input_session() as send:
+            dialog = self.open_dialog()
+            x, y = dialog["x"] + dialog["w"] // 2, dialog["y"] + dialog["h"] // 2
+            send("move", x, y, "sleep", 300)
+            send(*(["scroll", 1, "sleep", 10] * 40), "sleep", 600)
+            if directory := os.environ.get("VELA_TEST_SHOTS"):
+                self.vela.screenshot(os.path.join(directory, "open-with-end.png"))
+            # The last row ends where the list does: above the buttons (32),
+            # the gap (8) and the margin (24), inside the shadow's room.
+            room = (dialog["w"] - 440) // 2
+            row = dialog["y"] + dialog["h"] - room - 24 - 32 - 8 - 20
+            send("move", x, row, "sleep", 200, "click", "left", "sleep", 60, "click", "left")
+            self.assertEqual(self.apps_opened(), [f"{APPS - 1}"])
+        self.check_desktop()
+
+    def test_typing_finds_an_app_and_enter_opens_it(self):
+        with self.vela.input_session() as send:
+            self.open_dialog()
+            send("sleep", 250, "type", "app 37", "sleep", 400)
+            if directory := os.environ.get("VELA_TEST_SHOTS"):
+                self.vela.screenshot(os.path.join(directory, "open-with-search.png"))
+            send("key", "Return")
+            self.assertEqual(self.apps_opened(), ["37"])
+            self.vela.wait_for(lambda s: not self.mapped(s, "vela-file-dialogs"), what="the dialog closed")
+            # Nothing found: Enter opens nothing, and the search starts afresh.
+            self.open_dialog()
+            send("sleep", 250, "type", "qqqq", "sleep", 300)
+            if directory:
+                self.vela.screenshot(os.path.join(directory, "open-with-none.png"))
+            send("key", "Return", "sleep", 400)
+            self.assertTrue(self.mapped(self.vela.state(), "vela-file-dialogs"))
+            self.assertEqual(self.apps_opened(), ["37"])
+        self.check_desktop()

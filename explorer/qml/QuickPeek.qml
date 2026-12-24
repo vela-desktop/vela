@@ -155,6 +155,7 @@ Item {
                 contentHeight: textView.height
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
+                WheelScroll {}
                 Text {
                     id: textView
                     width: parent.width - 14 // room for the scroll bar
