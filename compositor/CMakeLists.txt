@@ -243,6 +243,7 @@ target_include_directories(vela-compositor-objects PRIVATE
     ${VELA_GENERATED_DIR} ${VELA_SHADER_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_compile_definitions(vela-compositor-objects PRIVATE WLR_USE_UNSTABLE
     VELA_LIBEXECDIR="${CMAKE_INSTALL_FULL_LIBEXECDIR}"
+    VELA_HAVE_UPDATER=$<BOOL:${VELA_BUILD_UPDATER}>
     VELA_VERSION_MAJOR=${PROJECT_VERSION_MAJOR}
     VELA_VERSION_MINOR=${PROJECT_VERSION_MINOR}
     VELA_VERSION_PATCH=${PROJECT_VERSION_PATCH})
@@ -824,14 +825,22 @@ with PrivateBus() as bus: subprocess.run([sys.argv[1], bus.address], check=True,
         set_tests_properties(compositor.bluetooth-hint PROPERTIES TIMEOUT 20)
     endif()
 
-    # Which vela-update-daemon the compositor starts, if any.
-    add_executable(vela-updates-start-test tests/updates_start_test.c src/updates.c)
-    target_include_directories(vela-updates-start-test PRIVATE src ${VELA_GENERATED_DIR})
-    target_compile_definitions(vela-updates-start-test PRIVATE WLR_USE_UNSTABLE _POSIX_C_SOURCE=200809L)
-    target_compile_options(vela-updates-start-test PRIVATE -Wall -Wextra -Wno-unused-parameter)
-    target_link_libraries(vela-updates-start-test PRIVATE PkgConfig::WLROOTS PkgConfig::WAYLAND_SERVER)
-    set_target_properties(vela-updates-start-test PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
-    add_test(NAME compositor.updates-start COMMAND vela-updates-start-test)
+    # Which vela-update-daemon the compositor starts, if any: with Vela's
+    # updater, and without it (VELA_BUILD_UPDATER=OFF).
+    foreach(updater IN ITEMS 1 0)
+        set(name updates-start)
+        if(NOT updater)
+            set(name updates-start-managed)
+        endif()
+        add_executable(vela-${name}-test tests/updates_start_test.c src/updates.c)
+        target_include_directories(vela-${name}-test PRIVATE src ${VELA_GENERATED_DIR})
+        target_compile_definitions(vela-${name}-test PRIVATE WLR_USE_UNSTABLE _POSIX_C_SOURCE=200809L
+            VELA_HAVE_UPDATER=${updater})
+        target_compile_options(vela-${name}-test PRIVATE -Wall -Wextra -Wno-unused-parameter)
+        target_link_libraries(vela-${name}-test PRIVATE PkgConfig::WLROOTS PkgConfig::WAYLAND_SERVER)
+        set_target_properties(vela-${name}-test PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+        add_test(NAME compositor.${name} COMMAND vela-${name}-test)
+    endforeach()
 
     find_package(GTest)
     if(GTest_FOUND)
