@@ -69,6 +69,8 @@ add_library(vela-dates STATIC src/dates.cpp src/dates.h)
 target_include_directories(vela-dates PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_compile_options(vela-dates PRIVATE -Wall -Wextra)
 target_link_libraries(vela-dates PUBLIC Qt6::Core)
+# Vela.Controls registers its class for QML: without this qmllint can't see it.
+qt_extract_metatypes(vela-dates)
 
 # The tokens a theme file may set (common/src/themefile.h), with their type:
 # every `readonly property <color|int|real|bool|string> <name>: ... themed("<token>"`

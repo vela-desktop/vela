@@ -10,6 +10,7 @@ import Vela.Controls
 // and dates (common/src/dates.h: everywhere).
 Page {
     id: page
+    readonly property var prefs: Prefs
     Component.onCompleted: DateTime.refresh()
     property date now: new Date()
     Timer {
@@ -26,7 +27,7 @@ Page {
         Column {
             anchors.verticalCenter: parent.verticalCenter
             Text {
-                text: Qt.formatTime(page.now, Prefs.timeFormat) // 24-hour or 12-hour, as chosen below
+                text: Qt.formatTime(page.now, page.prefs.timeFormat) // 24-hour or 12-hour, as chosen below
                 color: Theme.text
                 font.pixelSize: 40
                 font.weight: Font.DemiBold
@@ -74,8 +75,8 @@ Page {
                 objectName: "clockHours"
                 model: [qsTr("24-hour (%1)").arg(Qt.formatTime(hours.sample, "HH:mm")),
                     qsTr("12-hour (%1)").arg(Qt.formatTime(hours.sample, "h:mm AP"))]
-                currentIndex: Prefs.clock24 ? 0 : 1
-                onChosen: index => Prefs.clock24 = index === 0
+                currentIndex: page.prefs.clock24 ? 0 : 1
+                onChosen: index => page.prefs.clock24 = index === 0
             }
         }
         Card {
@@ -91,8 +92,8 @@ Page {
                     qsTr("Day, month, year (%1)").arg(dates.example("dmy")),
                     qsTr("Month, day, year (%1)").arg(dates.example("mdy")),
                     qsTr("Year, month, day (%1)").arg(dates.example("ymd"))]
-                currentIndex: dates.orders.indexOf(Prefs.dateOrder)
-                onChosen: index => Prefs.dateOrder = dates.orders[index]
+                currentIndex: dates.orders.indexOf(page.prefs.dateOrder)
+                onChosen: index => page.prefs.dateOrder = dates.orders[index]
             }
         }
     }
