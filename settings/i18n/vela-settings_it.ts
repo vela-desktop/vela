@@ -1288,6 +1288,30 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
         <translation>12 ore (%1)</translation>
     </message>
     <message>
+        <source>Date format</source>
+        <translation>Formato della data</translation>
+    </message>
+    <message>
+        <source>Everywhere in Vela</source>
+        <translation>Ovunque in Vela</translation>
+    </message>
+    <message>
+        <source>From the language (%1)</source>
+        <translation>Dalla lingua (%1)</translation>
+    </message>
+    <message>
+        <source>Day, month, year (%1)</source>
+        <translation>Giorno, mese, anno (%1)</translation>
+    </message>
+    <message>
+        <source>Month, day, year (%1)</source>
+        <translation>Mese, giorno, anno (%1)</translation>
+    </message>
+    <message>
+        <source>Year, month, day (%1)</source>
+        <translation>Anno, mese, giorno (%1)</translation>
+    </message>
+    <message>
         <source>Related settings</source>
         <translation>Impostazioni correlate</translation>
     </message>
@@ -3473,6 +3497,14 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
     <message>
         <source>clock 24-hour 12-hour am pm time format hours</source>
         <translation>orologio 24 ore 12 ore am pm formato ora ore</translation>
+    </message>
+    <message>
+        <source>Date format</source>
+        <translation>Formato della data</translation>
+    </message>
+    <message>
+        <source>calendar day month year order american european iso region</source>
+        <translation>calendario giorno mese anno ordine americano europeo iso regione</translation>
     </message>
     <message>
         <source>Language</source>

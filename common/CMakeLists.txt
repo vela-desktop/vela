@@ -63,6 +63,13 @@ find_program(WAYLAND_SCANNER NAMES wayland-scanner REQUIRED)
 
 qt_standard_project_setup(REQUIRES 6.5)
 
+# How every program writes dates (dates.h), Qt Core only: the lock screen
+# has no QML.
+add_library(vela-dates STATIC src/dates.cpp src/dates.h)
+target_include_directories(vela-dates PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
+target_compile_options(vela-dates PRIVATE -Wall -Wextra)
+target_link_libraries(vela-dates PUBLIC Qt6::Core)
+
 # The tokens a theme file may set (common/src/themefile.h), with their type:
 # every `readonly property <color|int|real|bool|string> <name>: ... themed("<token>"`
 # of Theme.qml (the shared colors, radii and variants), plus the shell surface
@@ -218,6 +225,7 @@ target_include_directories(vela-controls PUBLIC src PRIVATE ${CONTROLS_GENERATED
 target_compile_options(vela-controls PRIVATE -Wall -Wextra)
 target_link_libraries(vela-controls PUBLIC
     vela-color # Style.tonal (appearance.cpp)
+    vela-dates # Dates (controls.h)
     vela-rendering
     vela-process
     vela-kdeconfig # KDE's icon theme (appearance.cpp, iconprovider.h)
@@ -283,6 +291,13 @@ if(VELA_BUILD_TOOLS)
         SETTINGS_PAGES_DIR="${PROJECT_SOURCE_DIR}/settings/qml/pages")
     target_link_libraries(vela-settingscatalog-test PRIVATE vela-settings-catalog Qt6::Test)
     vela_add_qt_test(NAME settingscatalog COMMAND vela-settingscatalog-test TIMEOUT 30)
+
+    # The date formats, for every locale Qt knows.
+    qt_add_executable(vela-dates-test tests/dates_test.cpp)
+    target_compile_options(vela-dates-test PRIVATE -Wall -Wextra)
+    target_compile_definitions(vela-dates-test PRIVATE SOURCE_ROOT="${PROJECT_SOURCE_DIR}")
+    target_link_libraries(vela-dates-test PRIVATE vela-dates Qt6::Test)
+    vela_add_qt_test(NAME dates COMMAND vela-dates-test ISOLATE_XDG TIMEOUT 30)
 
     # KDE's configuration files without KDE; the D-Bus messages on a bus of
     # its own.

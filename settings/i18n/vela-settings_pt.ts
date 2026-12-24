@@ -1286,6 +1286,30 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
         <translation>12 horas (%1)</translation>
     </message>
     <message>
+        <source>Date format</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Everywhere in Vela</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>From the language (%1)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Day, month, year (%1)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Month, day, year (%1)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Year, month, day (%1)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Related settings</source>
         <translation>Configurações relacionadas</translation>
     </message>
@@ -3471,6 +3495,14 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
     <message>
         <source>clock 24-hour 12-hour am pm time format hours</source>
         <translation>relógio 24 horas 12 horas am pm formato de hora horas</translation>
+    </message>
+    <message>
+        <source>Date format</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>calendar day month year order american european iso region</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Language</source>

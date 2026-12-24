@@ -79,7 +79,9 @@ pixels, including Paeth tie breaking and byte wraparound.
 `shell-clock-formats` loads the production taskbar and notification center with
 the real shell `Config` and fixed times. It atomically replaces a private
 `vela-shell.conf` and checks the displayed 12/24-hour text, seconds and restored
-clock width, with and without the date. Notification timestamps cover midnight,
+clock width, with and without the date. It also checks the taskbar's date in
+several languages and with each `clock/date` order. The `dates` test checks the
+patterns themselves, for every locale Qt knows. Notification timestamps cover midnight,
 noon, afternoon and late evening, retain their delegate across format changes,
 and remain without seconds when taskbar seconds are enabled. These format checks
 run offscreen rather than requiring pixel equality across the tray or acrylic
