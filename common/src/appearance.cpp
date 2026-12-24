@@ -5,6 +5,7 @@
 
 #include "defaults.h"
 #include "iconprovider.h"
+#include "dates.h"
 #include "language.h"
 #include "mica.h"
 #include "scheme.h"
@@ -245,6 +246,8 @@ void Appearance::reload()
     applySystemFont();
     QSettings shell(QStringLiteral("Vela"), QStringLiteral("vela-shell"));
     shell.sync();
+    // Dates follow the same file and the language, in vela.conf.
+    vela::dates::Dates::instance()->refresh(shell);
     // Apart from the look: it changes nothing else.
     QStringList hidden = shell.value(QStringLiteral("menus/hidden")).toStringList();
     hidden.removeAll(QString());

@@ -1632,7 +1632,7 @@ Window {
                 objectName: "taskbarDate"
                 x: root.vertical ? Math.round((clockColumn.width - width) / 2) : clockColumn.width - width
                 visible: Config.clockDate
-                text: Qt.formatDate(clock.now, root.vertical ? "dd/MM" : "dd/MM/yyyy")
+                text: Qt.formatDate(clock.now, root.vertical ? Dates.numericDayMonth : Dates.numeric)
                 color: Theme.text
                 font.pixelSize: Theme.fontCaption
             }

@@ -738,6 +738,22 @@ Two habits keep translation working:
 - never compare a label to find a menu entry or a state: compare an identifier, or compare against the same `qsTr()` string;
 - when one English string needs two different Italian translations in the same file (Italian genders: "consigliato" for a scale, "consigliata" for a resolution), give each a disambiguation (`qsTr(" (recommended)", "scale")`).
 
+### Dates
+
+`common/src/dates.h` is the only place that decides how Vela writes a date.
+The shell, the lock screen, Settings and Files take their patterns from it:
+`Dates` in QML (`Vela.Controls`), `vela::dates::Dates` in C++. Do not write a
+date pattern anywhere else or ask `QLocale` for one.
+
+The reference is the interface language with the system's region, the same
+`QLocale` that names days and months. `LC_TIME` is not consulted: a second
+reference would give one order to the numbers and another to the words.
+Whoever wants another order chooses it in Settings > Date & time
+(`clock/date`). It applies to every numeric date. Dates in words follow it in
+English, which is written in both orders, and keep the language's grammar
+elsewhere. Where Qt has no English for the region, Vela uses international
+English (`en_001`), day first, instead of falling back to American.
+
 ## Architecture boundaries
 
 Vela deliberately uses wlroots for low-level Wayland, DRM/KMS, libinput and backend plumbing while keeping the parts that define the desktop's rendering behavior in Vela itself.

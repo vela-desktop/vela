@@ -34,6 +34,7 @@ struct Scene {
     Mode mode = Mode::Clock;
     QDateTime now;
     QString timeFormat;
+    QString dateFormat; // common/src/dates.h
     QString displayName;
     // The password typed so far: empty, or its characters (one dot each).
     bool passwordEmpty = true;
@@ -203,7 +204,7 @@ inline void paint(QImage& image, const QImage& background, const QImage& blurred
         font.setPixelSize(26);
         font.setWeight(QFont::Medium);
         p.setFont(font);
-        const QString date = QLocale().toString(now.date(), QStringLiteral("dddd d MMMM"));
+        const QString date = QLocale().toString(now.date(), scene.dateFormat);
         // The date too, on a narrow output: a long day and month in a wide
         // font ran past both edges.
         const qreal dateWide = QFontMetricsF(font).horizontalAdvance(date);

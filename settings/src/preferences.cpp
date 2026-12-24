@@ -19,6 +19,7 @@ extern "C" {
 
 #include "batterysettings.h"
 #include "clockformat.h"
+#include "dates.h"
 #include "iconprovider.h"
 #include "kdeconfig.h"
 #include "systemfont.h"
@@ -533,6 +534,7 @@ void Preferences::loadShell(const QSettings& settings)
     emit startChanged();
     m_clockDate = settings.value(QStringLiteral("taskbar/showDate"), true).toBool();
     m_clock24 = vela::clock::hour24(settings);
+    m_dateOrder = vela::dates::chosenOrder(settings);
     m_clockSeconds = settings.value(QStringLiteral("taskbar/clockSeconds"), false).toBool();
     m_notificationCount = settings.value(QStringLiteral("taskbar/notificationCount"), true).toBool();
     emit clockChanged();
@@ -1815,6 +1817,18 @@ void Preferences::setClock24(bool on)
     if (on != m_clock24) {
         if (setShell(QStringLiteral("clock/hours"), on ? 24 : 12)) {
             m_clock24 = on;
+        }
+        emit clockChanged();
+    }
+}
+
+void Preferences::setDateOrder(const QString& order)
+{
+    if (order != m_dateOrder && vela::dates::orders().contains(order)) {
+        if (setShell(QStringLiteral("clock/date"), order)) {
+            m_dateOrder = order;
+            // Here at once, the other programs when they see the file change.
+            vela::dates::Dates::instance()->refresh();
         }
         emit clockChanged();
     }
