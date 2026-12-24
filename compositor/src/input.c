@@ -716,8 +716,8 @@ static void handle_swipe_begin(struct wl_listener *listener, void *data)
     input->swipe.action = event->fingers == 3 ? input->three_fingers
         : event->fingers == 4                 ? input->four_fingers
                                               : VELA_SWIPE_NONE;
-    input->swipe.ours = input->swipe.action != VELA_SWIPE_NONE && !server->locked
-        && !vela_focus_modal_layer(server) && !vela_input_shortcuts_inhibited(input);
+    input->swipe.ours = input->swipe.action != VELA_SWIPE_NONE && !server->locked && !vela_focus_modal_layer(server)
+        && !vela_input_shortcuts_inhibited(input);
     if (!input->swipe.ours) {
         wlr_pointer_gestures_v1_send_swipe_begin(input->gestures, server->seat, event->time_msec, event->fingers);
     }
@@ -889,7 +889,8 @@ static struct wl_client *active_popup_grab_client(struct vela_server *server)
     }
     struct wlr_seat *seat = server->seat;
     struct wlr_xdg_popup_grab *grab;
-    wl_list_for_each (grab, &server->xdg_shell->popup_grabs, link) {
+    wl_list_for_each(grab, &server->xdg_shell->popup_grabs, link)
+    {
         if (grab->seat == seat
             && (seat->pointer_state.grab == &grab->pointer_grab || seat->keyboard_state.grab == &grab->keyboard_grab
                 || seat->touch_state.grab == &grab->touch_grab)) {
@@ -914,15 +915,9 @@ void vela_input_end_grabs(struct vela_input *input, bool include_drag)
         // focus themselves; suppress handle_drag_destroy's refocus callback.
         input->drag_refocus = false;
         switch (seat->drag->grab_type) {
-        case WLR_DRAG_GRAB_KEYBOARD_POINTER:
-            wlr_seat_pointer_end_grab(seat);
-            break;
-        case WLR_DRAG_GRAB_KEYBOARD_TOUCH:
-            wlr_seat_touch_end_grab(seat);
-            break;
-        case WLR_DRAG_GRAB_KEYBOARD:
-            wlr_seat_keyboard_end_grab(seat);
-            break;
+        case WLR_DRAG_GRAB_KEYBOARD_POINTER: wlr_seat_pointer_end_grab(seat); break;
+        case WLR_DRAG_GRAB_KEYBOARD_TOUCH: wlr_seat_touch_end_grab(seat); break;
+        case WLR_DRAG_GRAB_KEYBOARD: wlr_seat_keyboard_end_grab(seat); break;
         }
     }
     if (!seat->drag) {

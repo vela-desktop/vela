@@ -254,18 +254,14 @@ static void apply_exclusive_zone(const struct wlr_layer_surface_v1_state *state,
         h -= take;
         break;
     }
-    case WLR_EDGE_BOTTOM:
-        h -= zone + (int64_t)state->margin.bottom;
-        break;
+    case WLR_EDGE_BOTTOM: h -= zone + (int64_t)state->margin.bottom; break;
     case WLR_EDGE_LEFT: {
         int64_t take = zone + (int64_t)state->margin.left;
         x += take;
         w -= take;
         break;
     }
-    case WLR_EDGE_RIGHT:
-        w -= zone + (int64_t)state->margin.right;
-        break;
+    case WLR_EDGE_RIGHT: w -= zone + (int64_t)state->margin.right; break;
     }
     usable->x = clamp_i32(x);
     usable->y = clamp_i32(y);

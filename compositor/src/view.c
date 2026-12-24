@@ -217,7 +217,8 @@ void vela_view_end_task(struct vela_server *server, struct vela_view *target)
     }
     if (app_id[0]) {
         struct vela_view *view;
-        wl_list_for_each (view, &server->views, link) {
+        wl_list_for_each(view, &server->views, link)
+        {
             if (strcmp(app_id, vela_view_app_id(view)) != 0) {
                 continue;
             }
@@ -1219,7 +1220,8 @@ void vela_view_update_shape(struct vela_view *view)
 
 static void apply_maximized_on(struct vela_view *view, struct vela_output *target_output)
 {
-    struct vela_output *output = target_output ? target_output : (view->mapped ? vela_view_output(view) : initial_output(view));
+    struct vela_output *output =
+        target_output ? target_output : (view->mapped ? vela_view_output(view) : initial_output(view));
     if (!vela_view_configurable(view)) {
         return;
     }
@@ -2050,7 +2052,8 @@ static void handle_surface_committed(struct wlr_surface *surface, void *data)
     struct vela_server *server = data;
     struct wlr_surface *root = wlr_surface_get_root_surface(surface);
     struct vela_view *view;
-    wl_list_for_each (view, &server->views, link) {
+    wl_list_for_each(view, &server->views, link)
+    {
         if (view->capture && vela_view_surface(view) == root) {
             vela_window_capture_mark_dirty(view->capture);
             break;

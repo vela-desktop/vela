@@ -246,7 +246,8 @@ static void focus_view(struct vela_server *server, struct vela_view *view, bool 
     // Deactivate every other live window so no two windows ever remain
     // marked activated (e.g. after lock/unlock or an X11 OR popup).
     struct vela_view *other;
-    wl_list_for_each (other, &server->views, link) {
+    wl_list_for_each(other, &server->views, link)
+    {
         if (other != view && other->activated) {
             vela_view_set_activated(other, false);
         }
@@ -318,7 +319,8 @@ void vela_focus_layer(struct vela_server *server, struct vela_layer_surface *lay
     }
     // Like Windows: opening the Start menu "dims" the active window.
     struct vela_view *other;
-    wl_list_for_each (other, &server->views, link) {
+    wl_list_for_each(other, &server->views, link)
+    {
         if (other->activated) {
             vela_view_set_activated(other, false);
         }
@@ -391,7 +393,8 @@ void vela_focus_refocus(struct vela_server *server)
     vela_fullscreen_restack(server);
     // No window on this desktop: the keyboard goes to nobody.
     struct vela_view *other;
-    wl_list_for_each (other, &server->views, link) {
+    wl_list_for_each(other, &server->views, link)
+    {
         if (other->activated) {
             vela_view_set_activated(other, false);
         }

@@ -87,14 +87,14 @@ void vela_output_key(const struct wlr_output *output, char *out, size_t size)
     vela_output_key_format(out, size, output->make, output->model, output->serial, output->name);
 }
 
-void vela_output_unique_key(
-    struct vela_server *server, const struct wlr_output *output, char *out, size_t size)
+void vela_output_unique_key(struct vela_server *server, const struct wlr_output *output, char *out, size_t size)
 {
     char base[256];
     vela_output_key(output, base, sizeof(base));
     bool duplicate = false;
     struct vela_output *other;
-    wl_list_for_each (other, &server->outputs, link) {
+    wl_list_for_each(other, &server->outputs, link)
+    {
         if (other->wlr == output) {
             continue;
         }
@@ -128,7 +128,8 @@ static bool commit_fallback_mode(struct wlr_output *wlr, struct wlr_output_mode 
         }
     }
     struct wlr_output_mode *mode;
-    wl_list_for_each (mode, &wlr->modes, link) {
+    wl_list_for_each(mode, &wlr->modes, link)
+    {
         if (mode == skip || mode == preferred) {
             continue;
         }
@@ -278,10 +279,8 @@ void vela_output_create(struct vela_server *server, struct wlr_output *wlr)
     struct wlr_output_state state;
     wlr_output_state_init(&state);
     initial_state(output, saved, &state);
-    struct wlr_output_mode *tried_mode = (state.committed & WLR_OUTPUT_STATE_MODE)
-            && state.mode_type == WLR_OUTPUT_STATE_MODE_FIXED
-        ? state.mode
-        : NULL;
+    struct wlr_output_mode *tried_mode =
+        (state.committed & WLR_OUTPUT_STATE_MODE) && state.mode_type == WLR_OUTPUT_STATE_MODE_FIXED ? state.mode : NULL;
     // The frame cycle turns VRR on and off (vrr_state).
     if (vela_env_one("VELA_DEBUG_DMABUF")) {
         wlr_log(WLR_INFO, "DMABUF trace: before initial wlr_output_commit_state output=%s committed=0x%x enabled=%d",
@@ -305,7 +304,8 @@ void vela_output_create(struct vela_server *server, struct wlr_output *wlr)
             if (!output->has_last_position) {
                 int right = 0;
                 struct vela_output *existing;
-                wl_list_for_each (existing, &server->outputs, link) {
+                wl_list_for_each(existing, &server->outputs, link)
+                {
                     struct wlr_box ebox = vela_output_box(existing);
                     if (!wlr_box_empty(&ebox) && ebox.x + ebox.width > right) {
                         right = ebox.x + ebox.width;
@@ -529,8 +529,8 @@ bool vela_output_enable_fallback(struct vela_output *output)
     if (mode) {
         wlr_output_state_set_mode(&state, mode);
     } else if (output->custom_before_off[0] > 0) {
-        wlr_output_state_set_custom_mode(&state, output->custom_before_off[0], output->custom_before_off[1],
-            output->custom_before_off[2]);
+        wlr_output_state_set_custom_mode(
+            &state, output->custom_before_off[0], output->custom_before_off[1], output->custom_before_off[2]);
     }
     wlr_output_layout_add_auto(output->server->output_layout, wlr);
     bool ok = vela_output_commit_mode(output, &state);

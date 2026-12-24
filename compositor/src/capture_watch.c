@@ -215,7 +215,8 @@ static int64_t evaluate(struct vela_capture_watch *watch, int64_t now)
     struct capturer *capturer;
     wl_list_for_each (capturer, &watch->capturers, link) {
         struct session *session;
-        wl_list_for_each (session, &capturer->sessions, link) {
+        wl_list_for_each(session, &capturer->sessions, link)
+        {
             if (!session->counts) {
                 session->counts = now - session->opened_ns >= SESSION_COUNTS_NS;
                 if (!session->counts) {
@@ -305,8 +306,8 @@ static void handle_new_session(struct wl_listener *listener, void *data)
     session->opened_ns = now;
     // Reopening a session shortly after closing another counts immediately so
     // rapid short-lived capture sessions cannot evade the sharing indicator.
-    session->counts = capturer->last_session_closed_ns > 0
-        && now - capturer->last_session_closed_ns <= SCREENCOPY_GAP_NS;
+    session->counts =
+        capturer->last_session_closed_ns > 0 && now - capturer->last_session_closed_ns <= SCREENCOPY_GAP_NS;
     wl_list_insert(capturer->sessions.prev, &session->link);
     session->destroy.notify = handle_session_destroy;
     wl_signal_add(&wlr->events.destroy, &session->destroy);

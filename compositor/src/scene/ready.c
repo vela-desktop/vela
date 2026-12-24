@@ -102,12 +102,14 @@ static void held_detach(struct held *held, struct wl_list *notify)
         disarm(&held->files[i]);
     }
     struct child_wait *wait, *tmp;
-    wl_list_for_each_safe (wait, tmp, &held->deps, parent_link) {
+    wl_list_for_each_safe(wait, tmp, &held->deps, parent_link)
+    {
         wl_list_remove(&wait->parent_link);
         wl_list_remove(&wait->child_link);
         free(wait);
     }
-    wl_list_for_each_safe (wait, tmp, &held->dependents, child_link) {
+    wl_list_for_each_safe(wait, tmp, &held->dependents, child_link)
+    {
         wl_list_remove(&wait->child_link);
         wl_list_insert(notify->prev, &wait->child_link);
     }
@@ -288,7 +290,8 @@ static void release_oldest(struct gate *gate)
 static bool already_waits_on(const struct held *parent_held, const struct held *child_held)
 {
     const struct child_wait *wait;
-    wl_list_for_each (wait, &parent_held->deps, parent_link) {
+    wl_list_for_each(wait, &parent_held->deps, parent_link)
+    {
         if (wait->child == child_held) {
             return true;
         }
@@ -318,35 +321,39 @@ static void add_child_dependency(struct held *parent_held, struct wlr_surface *c
     ++parent_held->remaining;
 }
 
-static void wait_sync_subsurfaces_tree(struct held *parent_held, struct wlr_surface *surface, bool ancestor_synced,
-    int depth)
+static void wait_sync_subsurfaces_tree(
+    struct held *parent_held, struct wlr_surface *surface, bool ancestor_synced, int depth)
 {
     if (!surface || depth > 16) {
         return;
     }
     struct wlr_subsurface *sub;
-    wl_list_for_each (sub, &surface->current.subsurfaces_below, current.link) {
+    wl_list_for_each(sub, &surface->current.subsurfaces_below, current.link)
+    {
         if (!sub->surface || (!sub->synchronized && !ancestor_synced)) {
             continue;
         }
         add_child_dependency(parent_held, sub->surface);
         wait_sync_subsurfaces_tree(parent_held, sub->surface, true, depth + 1);
     }
-    wl_list_for_each (sub, &surface->current.subsurfaces_above, current.link) {
+    wl_list_for_each(sub, &surface->current.subsurfaces_above, current.link)
+    {
         if (!sub->surface || (!sub->synchronized && !ancestor_synced)) {
             continue;
         }
         add_child_dependency(parent_held, sub->surface);
         wait_sync_subsurfaces_tree(parent_held, sub->surface, true, depth + 1);
     }
-    wl_list_for_each (sub, &surface->pending.subsurfaces_below, pending.link) {
+    wl_list_for_each(sub, &surface->pending.subsurfaces_below, pending.link)
+    {
         if (!sub->surface || (!sub->synchronized && !ancestor_synced)) {
             continue;
         }
         add_child_dependency(parent_held, sub->surface);
         wait_sync_subsurfaces_tree(parent_held, sub->surface, true, depth + 1);
     }
-    wl_list_for_each (sub, &surface->pending.subsurfaces_above, pending.link) {
+    wl_list_for_each(sub, &surface->pending.subsurfaces_above, pending.link)
+    {
         if (!sub->surface || (!sub->synchronized && !ancestor_synced)) {
             continue;
         }
@@ -359,7 +366,8 @@ static int client_held_count(const struct vela_ready *ready, const struct wl_cli
 {
     int count = 0;
     const struct gate *g;
-    wl_list_for_each (g, &ready->gates, link) {
+    wl_list_for_each(g, &ready->gates, link)
+    {
         if (g->client == client) {
             count += g->held_count;
         }

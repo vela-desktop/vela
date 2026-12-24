@@ -137,8 +137,7 @@ void vela_output_create(struct vela_server *server, struct wlr_output *wlr);
 
 // Unique key for `outputs.conf`: disambiguates identical monitors without
 // serial numbers by appending the connector name when duplicates are connected.
-void vela_output_unique_key(
-    struct vela_server *server, const struct wlr_output *output, char *out, size_t size);
+void vela_output_unique_key(struct vela_server *server, const struct wlr_output *output, char *out, size_t size);
 // Re-enables a disabled output as a fallback when no other output is enabled
 // (without persisting to outputs.conf).
 bool vela_output_enable_fallback(struct vela_output *output);

@@ -678,20 +678,23 @@ static bool run_blur(struct vela_pass *pass, VkCommandBuffer cmd, const struct b
         used_height[level] = used_height[level] ? used_height[level] : 1;
     }
     // Down: from the output to level 0, then each level from the previous one.
-    if (!blur_step(pass, cmd, VELA_PIPELINE_BLUR_DOWN, target->view, &op->source,
-            target->width, target->height, 0, used_width[0], used_height[0], op->strength, false)) return false;
+    if (!blur_step(pass, cmd, VELA_PIPELINE_BLUR_DOWN, target->view, &op->source, target->width, target->height, 0,
+            used_width[0], used_height[0], op->strength, false))
+        return false;
     for (int level = 1; level < VELA_BLUR_LEVELS; ++level) {
         const struct vela_blur_image *from = &pass->renderer->blur[level - 1];
         const struct wlr_box zone = { 0, 0, (int)used_width[level - 1], (int)used_height[level - 1] };
-        if (!blur_step(pass, cmd, VELA_PIPELINE_BLUR_DOWN, from->view, &zone, from->width,
-                from->height, level, used_width[level], used_height[level], op->strength, false)) return false;
+        if (!blur_step(pass, cmd, VELA_PIPELINE_BLUR_DOWN, from->view, &zone, from->width, from->height, level,
+                used_width[level], used_height[level], op->strength, false))
+            return false;
     }
     // Up: back to level 0.
     for (int level = VELA_BLUR_LEVELS - 2; level >= 0; --level) {
         const struct vela_blur_image *from = &pass->renderer->blur[level + 1];
         const struct wlr_box zone = { 0, 0, (int)used_width[level + 1], (int)used_height[level + 1] };
-        if (!blur_step(pass, cmd, VELA_PIPELINE_BLUR_UP, from->view, &zone, from->width,
-                from->height, level, used_width[level], used_height[level], op->strength, level == 0)) return false;
+        if (!blur_step(pass, cmd, VELA_PIPELINE_BLUR_UP, from->view, &zone, from->width, from->height, level,
+                used_width[level], used_height[level], op->strength, level == 0))
+            return false;
     }
 
     // Back to drawing on the output.

@@ -67,18 +67,21 @@ void vela_interact_rebase(struct vela_server* server)
 void vela_node_set_position(struct vela_node *node, double x, double y) {}
 void vela_view_sync_x11(struct vela_view *view) {}
 void vela_scene_changed(struct vela_scene *scene) {}
-void vela_output_frame_disable(struct vela_output_frame *frame) {}
+void vela_output_frame_disable(struct vela_output_frame* frame)
+{
+}
 void vela_output_key(const struct wlr_output *output, char *out, size_t size)
 {
     vela_output_key_format(out, size, output->make, output->model, output->serial, output->name);
 }
-void vela_output_unique_key(struct vela_server *server, const struct wlr_output *output, char *out, size_t size)
+void vela_output_unique_key(struct vela_server* server, const struct wlr_output* output, char* out, size_t size)
 {
     char base[256];
     vela_output_key(output, base, sizeof(base));
     bool duplicate = false;
-    struct vela_output *other;
-    wl_list_for_each (other, &server->outputs, link) {
+    struct vela_output* other;
+    wl_list_for_each(other, &server->outputs, link)
+    {
         if (other->wlr == output) {
             continue;
         }
@@ -95,7 +98,7 @@ void vela_output_unique_key(struct vela_server *server, const struct wlr_output 
         snprintf(out, size, "%s", base);
     }
 }
-bool vela_output_enable_fallback(struct vela_output *output)
+bool vela_output_enable_fallback(struct vela_output* output)
 {
     struct wlr_output_state state;
     wlr_output_state_init(&state);

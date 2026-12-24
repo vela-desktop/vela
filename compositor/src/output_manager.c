@@ -342,7 +342,8 @@ static void arrange_after_hotplug(void *data)
         // Never leave the session with zero enabled outputs while at least one
         // monitor is connected: try internal panels first, then externals.
         for (int pass = 0; pass < 2 && n == 0; ++pass) {
-            wl_list_for_each (output, &server->outputs, link) {
+            wl_list_for_each(output, &server->outputs, link)
+            {
                 if ((pass == 0) != output->internal_panel) {
                     continue;
                 }
@@ -546,12 +547,13 @@ static bool commit_configuration(
         // apply enables without stopping at the first failure, and retry any
         // failed head once if another head freed or changed a mode afterward.
         int head_count = wl_list_length(&config->heads);
-        struct wlr_output_configuration_head_v1 **failed
-            = VELA_NEW_N(struct wlr_output_configuration_head_v1 *, (size_t)head_count + 1);
+        struct wlr_output_configuration_head_v1 **failed =
+            VELA_NEW_N(struct wlr_output_configuration_head_v1 *, (size_t)head_count + 1);
         int failed_count = 0;
         bool progressed_after_failure = false;
         for (int pass = 0; pass < 2; ++pass) {
-            wl_list_for_each (head, &config->heads, link) {
+            wl_list_for_each(head, &config->heads, link)
+            {
                 const struct wlr_output_head_v1_state *wanted = &head->state;
                 struct vela_output *output = wanted->output->data;
                 bool hide = hide_panels && output->internal_panel && wanted->enabled;
@@ -834,8 +836,8 @@ bool vela_output_manager_save(struct vela_server *server, const struct wlr_outpu
         return true; // Non-DRM sessions deliberately do not persist.
     }
     int count = wl_list_length(&config->heads);
-    char (*keys)[320] = vela_alloc((size_t)count + 1, sizeof(*keys));
-    char (*stale_keys)[320] = vela_alloc((size_t)count + 1, sizeof(*stale_keys));
+    char(*keys)[320] = vela_alloc((size_t)count + 1, sizeof(*keys));
+    char(*stale_keys)[320] = vela_alloc((size_t)count + 1, sizeof(*stale_keys));
     struct vela_output_config_entry *entries = VELA_NEW_N(struct vela_output_config_entry, (size_t)count + 1);
     int n = 0;
     wl_list_for_each (head, &config->heads, link) {

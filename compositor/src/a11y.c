@@ -580,7 +580,8 @@ static void apply_sticky_all(struct vela_a11y *a11y)
         return;
     }
     struct vela_keyboard *kb;
-    wl_list_for_each (kb, &a11y->server->input->keyboards, link) {
+    wl_list_for_each(kb, &a11y->server->input->keyboards, link)
+    {
         wlr_keyboard_notify_modifiers(kb->wlr, kb->wlr->modifiers.depressed, a11y->latched,
             (kb->wlr->modifiers.locked & ~STICKY_MASK) | a11y->locked, kb->wlr->modifiers.group);
     }

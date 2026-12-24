@@ -685,7 +685,10 @@ static void blur_growth_updates_earlier_draw_scale_and_survives_oom(void)
     const struct wlr_render_color tint = { 0.1f, 0.1f, 0.1f, 0.5f };
     // Small blur first (taskbar), then larger blur (Start menu) in the same pass.
     struct vela_texture_draw small_panel = {
-        .texture = &f.shm->base, .dst = { 0, 1032, 600, 48 }, .alpha = 0.9f, .blend = true,
+        .texture = &f.shm->base,
+        .dst = { 0, 1032, 600, 48 },
+        .alpha = 0.9f,
+        .blend = true,
     };
     struct vela_region r1;
     vela_region_init_rect(&r1, 0, 1032, 600, 48);
@@ -693,7 +696,10 @@ static void blur_growth_updates_earlier_draw_scale_and_survives_oom(void)
     vela_region_fini(&r1);
 
     struct vela_texture_draw big_panel = {
-        .texture = &f.shm->base, .dst = { 0, 200, 1200, 800 }, .alpha = 0.9f, .blend = true,
+        .texture = &f.shm->base,
+        .dst = { 0, 200, 1200, 800 },
+        .alpha = 0.9f,
+        .blend = true,
     };
     struct vela_region r2;
     vela_region_init_rect(&r2, 0, 200, 1200, 800);

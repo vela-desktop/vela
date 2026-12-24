@@ -663,14 +663,12 @@ void vela_interact_begin_xdg(
     }
 }
 
-bool vela_interact_validate_window_menu(
-    struct vela_view *view, struct wlr_seat_client *seat, uint32_t serial)
+bool vela_interact_validate_window_menu(struct vela_view *view, struct wlr_seat_client *seat, uint32_t serial)
 {
     struct vela_server *server = view->server;
     struct vela_interaction *interaction = server->interaction;
     if (!view->mapped || view->minimized || !vela_view_on_current_workspace(view) || server->locked
-        || vela_focus_modal_layer(server)
-        || (vela_views_system_prompt(server) && !vela_view_is_system_prompt(view))) {
+        || vela_focus_modal_layer(server) || (vela_views_system_prompt(server) && !vela_view_is_system_prompt(view))) {
         return false;
     }
     struct wlr_surface *view_surface = vela_view_surface(view);

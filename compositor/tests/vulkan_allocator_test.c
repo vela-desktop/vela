@@ -31,8 +31,8 @@ bool vela_vulkan_supports_dmabuf(const struct vela_vulkan *vk, VkFormat format, 
 
 static struct vela_extent max_export_extent = { 16384, 16384 };
 
-bool vela_vulkan_can_export_dmabuf_extent(const struct vela_vulkan *vk, VkFormat format, uint64_t modifier,
-    VkImageUsageFlags usage, struct vela_extent *max)
+bool vela_vulkan_can_export_dmabuf_extent(
+    const struct vela_vulkan *vk, VkFormat format, uint64_t modifier, VkImageUsageFlags usage, struct vela_extent *max)
 {
     bool ok = exportable && modifier == DRM_FORMAT_MOD_LINEAR
         && (!(usage & VK_IMAGE_USAGE_SAMPLED_BIT) || sampled_exportable);

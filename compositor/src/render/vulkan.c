@@ -527,8 +527,8 @@ bool vela_vulkan_supports_dmabuf(const struct vela_vulkan *vk, VkFormat format, 
     return probe_dmabuf(vk, format, modifier, usage, VK_EXTERNAL_MEMORY_FEATURE_IMPORTABLE_BIT, NULL);
 }
 
-bool vela_vulkan_can_export_dmabuf_extent(const struct vela_vulkan *vk, VkFormat format, uint64_t modifier,
-    VkImageUsageFlags usage, struct vela_extent *max)
+bool vela_vulkan_can_export_dmabuf_extent(
+    const struct vela_vulkan *vk, VkFormat format, uint64_t modifier, VkImageUsageFlags usage, struct vela_extent *max)
 {
     VkExtent3D format_max = { 0 };
     // The renderer imports the exported buffer through its usual target cache.
@@ -623,9 +623,9 @@ static void query_formats(struct vela_vulkan *vk)
                 wlr_drm_format_set_add(&vk->texture_formats, format->drm, modifiers[i].drmFormatModifier);
                 vk->texture_extents = vela_grow(vk->texture_extents, &vk->texture_extent_capacity,
                     vk->texture_extent_count + 1, sizeof(*vk->texture_extents));
-                vk->texture_extents[vk->texture_extent_count++] = (struct vela_dmabuf_extent) {
-                    format->drm, modifiers[i].drmFormatModifier, limit_extent(max, device_max),
-                    modifiers[i].drmFormatModifierPlaneCount };
+                vk->texture_extents[vk->texture_extent_count++] =
+                    (struct vela_dmabuf_extent) { format->drm, modifiers[i].drmFormatModifier,
+                        limit_extent(max, device_max), modifiers[i].drmFormatModifierPlaneCount };
             }
         }
         free(modifiers);
@@ -645,9 +645,8 @@ static void query_formats(struct vela_vulkan *vk)
                     wlr_drm_format_set_add(&vk->render_formats, format->drm, modifier);
                     vk->render_extents = vela_grow(vk->render_extents, &vk->render_extent_capacity,
                         vk->render_extent_count + 1, sizeof(*vk->render_extents));
-                    vk->render_extents[vk->render_extent_count++] = (struct vela_dmabuf_extent) {
-                        format->drm, modifier, { device_max, device_max },
-                        modifiers[i].drmFormatModifierPlaneCount };
+                    vk->render_extents[vk->render_extent_count++] = (struct vela_dmabuf_extent) { format->drm, modifier,
+                        { device_max, device_max }, modifiers[i].drmFormatModifierPlaneCount };
                 }
             }
             free(modifiers);

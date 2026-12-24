@@ -83,8 +83,8 @@ static void handle_commit(struct wl_listener *listener, void *data)
             shown = true;
         }
     }
-    const bool resized = state->surface->current.width != state->last_width
-        || state->surface->current.height != state->last_height;
+    const bool resized =
+        state->surface->current.width != state->last_width || state->surface->current.height != state->last_height;
     state->last_width = state->surface->current.width;
     state->last_height = state->surface->current.height;
     // A new, hidden, or resized surface may now cover another output.

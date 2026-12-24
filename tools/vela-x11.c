@@ -64,10 +64,9 @@ static xcb_window_t create(xcb_connection_t* connection, xcb_screen_t* screen, i
     uint32_t color, int overrideRedirect)
 {
     xcb_window_t window = xcb_generate_id(connection);
-    const uint32_t values[]
-        = { color, (uint32_t)overrideRedirect,
-              XCB_EVENT_MASK_EXPOSURE | XCB_EVENT_MASK_BUTTON_PRESS | XCB_EVENT_MASK_BUTTON_RELEASE
-                  | XCB_EVENT_MASK_KEY_PRESS };
+    const uint32_t values[] = { color, (uint32_t)overrideRedirect,
+        XCB_EVENT_MASK_EXPOSURE | XCB_EVENT_MASK_BUTTON_PRESS | XCB_EVENT_MASK_BUTTON_RELEASE
+            | XCB_EVENT_MASK_KEY_PRESS };
     xcb_create_window(connection, XCB_COPY_FROM_PARENT, window, screen->root, (int16_t)x, (int16_t)y,
         (uint16_t)width, (uint16_t)height, 0, XCB_WINDOW_CLASS_INPUT_OUTPUT, screen->root_visual,
         XCB_CW_BACK_PIXEL | XCB_CW_OVERRIDE_REDIRECT | XCB_CW_EVENT_MASK, values);
@@ -535,7 +534,7 @@ int main(int argc, char** argv)
     const char title[] = "vela-x11";
     const char wmClass[] = "vela-x11\0vela.x11"; // instance and class
     if (titleLen > 0) {
-        char* bigTitle = malloc((size_t)titleLen);
+        char *bigTitle = malloc((size_t)titleLen);
         if (!bigTitle) {
             xcb_disconnect(connection);
             return 1;
@@ -547,8 +546,8 @@ int main(int argc, char** argv)
             atom(connection, "UTF8_STRING"), 8, (uint32_t)titleLen, bigTitle);
         free(bigTitle);
     } else {
-        xcb_change_property(connection, XCB_PROP_MODE_REPLACE, window, XCB_ATOM_WM_NAME, XCB_ATOM_STRING, 8,
-            sizeof(title) - 1, title);
+        xcb_change_property(
+            connection, XCB_PROP_MODE_REPLACE, window, XCB_ATOM_WM_NAME, XCB_ATOM_STRING, 8, sizeof(title) - 1, title);
     }
     xcb_change_property(connection, XCB_PROP_MODE_REPLACE, window, XCB_ATOM_WM_CLASS, XCB_ATOM_STRING, 8,
         sizeof(wmClass), wmClass);
@@ -562,10 +561,10 @@ int main(int argc, char** argv)
     xcb_map_window(connection, window);
     for (int i = 0; i < transientChildren; ++i) {
         xcb_window_t child = create(connection, screen, 20 + i * 20, 20 + i * 20, 160, 120, 0x00c000, 0);
-        xcb_change_property(connection, XCB_PROP_MODE_REPLACE, child, XCB_ATOM_WM_TRANSIENT_FOR, XCB_ATOM_WINDOW, 32,
-            1, &window);
-        xcb_change_property(connection, XCB_PROP_MODE_REPLACE, child, XCB_ATOM_WM_CLASS, XCB_ATOM_STRING, 8,
-            sizeof(wmClass), wmClass);
+        xcb_change_property(
+            connection, XCB_PROP_MODE_REPLACE, child, XCB_ATOM_WM_TRANSIENT_FOR, XCB_ATOM_WINDOW, 32, 1, &window);
+        xcb_change_property(
+            connection, XCB_PROP_MODE_REPLACE, child, XCB_ATOM_WM_CLASS, XCB_ATOM_STRING, 8, sizeof(wmClass), wmClass);
         xcb_map_window(connection, child);
     }
     if (menu) {
@@ -617,7 +616,7 @@ int main(int argc, char** argv)
                 fflush(stderr);
             }
         } else if (type == XCB_KEY_PRESS && logKeys) {
-            const xcb_key_press_event_t* key = (const xcb_key_press_event_t*)event;
+            const xcb_key_press_event_t *key = (const xcb_key_press_event_t *)event;
             fprintf(stderr, "vela-x11: key %u\n", key->detail);
             fflush(stderr);
         } else if ((type == XCB_BUTTON_PRESS || type == XCB_BUTTON_RELEASE) && clicks) {

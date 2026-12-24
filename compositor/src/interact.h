@@ -87,8 +87,7 @@ void vela_interact_begin(struct vela_server *server, struct vela_view *view, int
     bool from_modifier);
 void vela_interact_begin_xdg(
     struct vela_view *view, int mode, uint32_t edges, struct wlr_seat_client *seat, uint32_t serial);
-bool vela_interact_validate_window_menu(
-    struct vela_view *view, struct wlr_seat_client *seat, uint32_t serial);
+bool vela_interact_validate_window_menu(struct vela_view *view, struct wlr_seat_client *seat, uint32_t serial);
 
 // Keyboard "Move"/"Size" (mode: enum vela_cursor_mode).
 void vela_interact_begin_keyboard(struct vela_server *server, struct vela_view *view, int mode);

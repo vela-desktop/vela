@@ -710,13 +710,11 @@ static bool same_look(const struct vela_element *a, const struct vela_element *b
 {
     bool same_texture = a->surface ? true : a->texture == b->texture;
     return a->surface == b->surface && same_texture && a->content == b->content && same_box(&a->box, &b->box)
-        && same_fbox(&a->src, &b->src)
-        && a->transform == b->transform && a->opacity == b->opacity && a->linear == b->linear
-        && same_color(&a->color, &b->color) && same_box(&a->shape_rect, &b->shape_rect)
+        && same_fbox(&a->src, &b->src) && a->transform == b->transform && a->opacity == b->opacity
+        && a->linear == b->linear && same_color(&a->color, &b->color) && same_box(&a->shape_rect, &b->shape_rect)
         && a->shape_radius == b->shape_radius && same_box(&a->shadow_window, &b->shadow_window)
         && a->shadow_sigma == b->shadow_sigma && same_box(&a->blur_box, &b->blur_box)
-        && a->blur_serial == b->blur_serial && a->acrylic == b->acrylic
-        && same_blur_look(&a->look, &b->look);
+        && a->blur_serial == b->blur_serial && a->acrylic == b->acrylic && same_blur_look(&a->look, &b->look);
 }
 
 // ---------------------------------------------------------------- drawing --
@@ -2026,8 +2024,8 @@ static void update_feedback(struct vela_output_frame *frame, const struct vela_e
     // minimized, closed, workspace switched), revert scanout feedback
     // immediately rather than waiting for 30 frames on a static desktop.
     const struct vela_element *shown = last_element(frame, frame->feedback_surface);
-    bool covers_output = shown && shown->box.x == 0 && shown->box.y == 0
-        && shown->box.width == frame->width && shown->box.height == frame->height;
+    bool covers_output = shown && shown->box.x == 0 && shown->box.y == 0 && shown->box.width == frame->width
+        && shown->box.height == frame->height;
     if (!covers_output || --frame->feedback_debounce <= 0) {
         send_feedback(frame, frame->feedback_surface, false);
         frame->feedback_surface = NULL;

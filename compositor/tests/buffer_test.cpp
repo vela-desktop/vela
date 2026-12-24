@@ -87,9 +87,18 @@ TEST(Buffer, JsonReplacesInvalidUtf8)
     vela_buffer buffer = {};
     // Lone invalid byte (0xFF), Latin-1 'é' (0xE9), overlong 2-byte (0xC0 0xAF),
     // and UTF-16 surrogate (0xED 0xA0 0x80) must become U+FFFD so JSON stays valid.
-    vela_buffer_append_json(&buffer, "a\xff" "b\xe9" "c\xc0\xaf" "d\xed\xa0\x80" "e");
+    vela_buffer_append_json(&buffer,
+        "a\xff"
+        "b\xe9"
+        "c\xc0\xaf"
+        "d\xed\xa0\x80"
+        "e");
     EXPECT_EQ(text(buffer),
-        "\"a\xef\xbf\xbd" "b\xef\xbf\xbd" "c\xef\xbf\xbd\xef\xbf\xbd" "d\xef\xbf\xbd\xef\xbf\xbd\xef\xbf\xbd" "e\"");
+        "\"a\xef\xbf\xbd"
+        "b\xef\xbf\xbd"
+        "c\xef\xbf\xbd\xef\xbf\xbd"
+        "d\xef\xbf\xbd\xef\xbf\xbd\xef\xbf\xbd"
+        "e\"");
     vela_buffer_finish(&buffer);
     // Valid 4-byte emoji (U+1F600) is preserved verbatim.
     vela_buffer_append_json(&buffer, "\xf0\x9f\x98\x80");

@@ -624,7 +624,8 @@ static void test_index_theme_cached_across_misses(void)
     CHECK(!vela_icons_app(icons, "vela-icons-test.cache-prime", 16, &image));
     char index_path[PATH_MAX];
     char backup_path[PATH_MAX];
-    CHECK(snprintf(index_path, sizeof(index_path), "%s/data/icons/hicolor/index.theme", root) < (int)sizeof(index_path));
+    CHECK(
+        snprintf(index_path, sizeof(index_path), "%s/data/icons/hicolor/index.theme", root) < (int)sizeof(index_path));
     CHECK(snprintf(backup_path, sizeof(backup_path), "%s/data/icons/hicolor/index.theme.bak", root)
         < (int)sizeof(backup_path));
     // Replace index.theme with a FIFO after priming: if a later miss tries to

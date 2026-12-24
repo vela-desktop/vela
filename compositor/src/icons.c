@@ -348,8 +348,8 @@ static void load_theme_dirs(struct vela_icons *icons)
                 free(dirs);
                 continue;
             }
-            icons->theme_roots = vela_grow(icons->theme_roots, &icons->theme_root_capacity,
-                icons->theme_root_count + 1, sizeof(*icons->theme_roots));
+            icons->theme_roots = vela_grow(icons->theme_roots, &icons->theme_root_capacity, icons->theme_root_count + 1,
+                sizeof(*icons->theme_roots));
             icons->theme_roots[icons->theme_root_count++] = (struct cached_theme_root) {
                 .theme_index = t,
                 .root = vela_strdup(root),

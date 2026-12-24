@@ -698,7 +698,8 @@ static bool idle_is_inhibited(const struct vela_lock *lock)
         return false;
     }
     struct wlr_idle_inhibitor_v1 *inhibitor;
-    wl_list_for_each (inhibitor, &lock->idle_inhibit->inhibitors, link) {
+    wl_list_for_each(inhibitor, &lock->idle_inhibit->inhibitors, link)
+    {
         if (inhibitor_is_active(inhibitor)) {
             return true;
         }
@@ -734,7 +735,8 @@ static void handle_inhibitor_destroy(struct wl_listener *listener, void *data)
     bool still = lock->caffeine;
     if (!still && lock->idle_inhibit) {
         struct wlr_idle_inhibitor_v1 *other;
-        wl_list_for_each (other, &lock->idle_inhibit->inhibitors, link) {
+        wl_list_for_each(other, &lock->idle_inhibit->inhibitors, link)
+        {
             if (other != data && inhibitor_is_active(other)) {
                 still = true;
                 break;
@@ -838,7 +840,8 @@ void vela_lock_note_activity(struct vela_lock *lock)
     }
     bool any_off = false;
     struct vela_output *output;
-    wl_list_for_each (output, &server->outputs, link) {
+    wl_list_for_each(output, &server->outputs, link)
+    {
         if (!output->powered) {
             vela_output_set_powered(output, true);
             if (!output->powered) {

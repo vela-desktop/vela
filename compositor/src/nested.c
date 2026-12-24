@@ -183,8 +183,8 @@ void vela_nested_resize(struct vela_nested *nested, int width, int height)
     // size again: that isn't a logical size. KWin sends a configure on every
     // state change (activation, focus): if the size doesn't change nothing is
     // touched, or the output mode would be redone every time.
-    bool buffer_size = nested->host_scale != 1.0
-        && width == nested->output->wlr->width && height == nested->output->wlr->height;
+    bool buffer_size =
+        nested->host_scale != 1.0 && width == nested->output->wlr->width && height == nested->output->wlr->height;
     if (width <= 0 || height <= 0 || buffer_size || (width == nested->width && height == nested->height)) {
         return;
     }
