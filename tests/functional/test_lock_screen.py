@@ -119,7 +119,7 @@ class PasswordEditing(unittest.TestCase):
         """The output with the focus is unplugged while Backspace is held."""
         self.add_output()
         self.type(PASSWORD)
-        self.send("keydown", "BackSpace", "sleep", HOLD_MS)
+        self.send("keydown", "BackSpace", "sleep", DELAY_MS + 3 * INTERVAL_MS)
         self.vela.command("test-output remove HEADLESS-1")
         self.vela.wait_for(lambda s: len(s["outputs"]) == 1, what="the first output gone")
         left = self.assert_stopped()

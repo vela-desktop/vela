@@ -315,9 +315,10 @@ the drawing and try field of §5.4 use them too.
   with Caps Lock on and in Russian or Greek too. Backspace deletes the
   selection and typing replaces it. Enter still sends the whole password.
 - Any other key with Ctrl types nothing, digits and punctuation included.
-- The keyboard belongs to the lock surface under the mouse. When its display
-  is unplugged, the compositor gives it to one that is left
-  (`compositor/src/lock.c`), so typing goes on without a click.
+- The keyboard goes to the lock surface under the mouse when it appears, then
+  to the one clicked. When its display is unplugged, the compositor gives it
+  to one that is left (`compositor/src/lock.c`), so typing goes on without a
+  click.
 
 ## 7. Num Lock at startup
 

@@ -466,8 +466,8 @@ static void handle_surface_map(struct wl_listener *listener, void *data)
 
 /**
  * After the lock surface with the keyboard went away with its output, give
- * the keyboard to another one of the same locker: under the mouse, or the
- * first. Otherwise the password can't be typed until a click.
+ * the keyboard to another one of the same locker: under the mouse, or any
+ * that is left. Otherwise the password can't be typed until a click.
  */
 static void refocus_keyboard(struct vela_server *server, const struct wlr_session_lock_surface_v1 *gone)
 {
