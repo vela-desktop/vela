@@ -36,13 +36,23 @@ bool vela_is_internal_panel(const char *name)
     return starts_with(name, "eDP") || starts_with(name, "LVDS") || starts_with(name, "DSI");
 }
 
+static float parse_scale(const char *text)
+{
+    char *end = NULL;
+    float scale = strtof(text, &end);
+    if (end == text || !isfinite(scale) || scale < 0.25f || scale > 16.0f) {
+        return 0.0f;
+    }
+    return scale;
+}
+
 float vela_requested_scale(const char *value, const char *name)
 {
     if (!value || !*value) {
         return 0.0f;
     }
     if (!strchr(value, '=')) {
-        return strtof(value, NULL);
+        return parse_scale(value);
     }
     size_t name_length = strlen(name);
     for (const char *item = value; *item;) {
@@ -52,7 +62,7 @@ float vela_requested_scale(const char *value, const char *name)
         }
         const char *eq = memchr(item, '=', (size_t)(end - item));
         if (eq && (size_t)(eq - item) == name_length && memcmp(item, name, name_length) == 0) {
-            return strtof(eq + 1, NULL);
+            return parse_scale(eq + 1);
         }
         item = *end ? end + 1 : end;
     }

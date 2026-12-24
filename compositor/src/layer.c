@@ -12,6 +12,8 @@
 #include "server.h"
 #include "util.h"
 
+#include <limits.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_layer_shell_v1.h>
@@ -223,30 +225,48 @@ void vela_layers_init(struct vela_server *server)
 
 // ------------------------------------------------------------------ layout --
 
+static int clamp_i32(int64_t value)
+{
+    if (value < INT_MIN) {
+        return INT_MIN;
+    }
+    if (value > INT_MAX) {
+        return INT_MAX;
+    }
+    return (int)value;
+}
+
 // The space an "exclusive" surface (the taskbar) takes from the usable area.
 static void apply_exclusive_zone(const struct wlr_layer_surface_v1_state *state, enum wlr_edges edge,
     struct wlr_box *usable)
 {
+    int64_t x = usable->x;
+    int64_t y = usable->y;
+    int64_t w = usable->width;
+    int64_t h = usable->height;
+    int64_t zone = state->exclusive_zone;
     switch (edge) {
     case WLR_EDGE_NONE:
         return;
-    case WLR_EDGE_TOP:
-        usable->y += state->exclusive_zone + state->margin.top;
-        usable->height -= state->exclusive_zone + state->margin.top;
-        break;
-    case WLR_EDGE_BOTTOM:
-        usable->height -= state->exclusive_zone + state->margin.bottom;
-        break;
-    case WLR_EDGE_LEFT:
-        usable->x += state->exclusive_zone + state->margin.left;
-        usable->width -= state->exclusive_zone + state->margin.left;
-        break;
-    case WLR_EDGE_RIGHT:
-        usable->width -= state->exclusive_zone + state->margin.right;
+    case WLR_EDGE_TOP: {
+        int64_t take = zone + (int64_t)state->margin.top;
+        y += take;
+        h -= take;
         break;
     }
-    usable->width = vela_max(usable->width, 0);
-    usable->height = vela_max(usable->height, 0);
+    case WLR_EDGE_BOTTOM: h -= zone + (int64_t)state->margin.bottom; break;
+    case WLR_EDGE_LEFT: {
+        int64_t take = zone + (int64_t)state->margin.left;
+        x += take;
+        w -= take;
+        break;
+    }
+    case WLR_EDGE_RIGHT: w -= zone + (int64_t)state->margin.right; break;
+    }
+    usable->x = clamp_i32(x);
+    usable->y = clamp_i32(y);
+    usable->width = clamp_i32(w < 0 ? 0 : w);
+    usable->height = clamp_i32(h < 0 ? 0 : h);
 }
 
 // Like wlroots' wlr_scene_layer_surface_v1_configure: size and position from
@@ -263,34 +283,44 @@ static void configure(struct vela_layer_surface *layer, const struct wlr_box *fu
     bool top = anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP;
     bool bottom = anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM;
 
-    struct wlr_box box = { 0, 0, (int)state->desired_width, (int)state->desired_height };
-    if (box.width == 0) {
-        box.x = bounds.x + state->margin.left;
-        box.width = bounds.width - (state->margin.left + state->margin.right);
+    int64_t bx = 0;
+    int64_t by = 0;
+    int64_t bw = state->desired_width > (uint32_t)INT_MAX ? INT_MAX : (int64_t)state->desired_width;
+    int64_t bh = state->desired_height > (uint32_t)INT_MAX ? INT_MAX : (int64_t)state->desired_height;
+    int64_t ml = state->margin.left;
+    int64_t mr = state->margin.right;
+    int64_t mt = state->margin.top;
+    int64_t mb = state->margin.bottom;
+
+    if (bw == 0) {
+        bx = (int64_t)bounds.x + ml;
+        bw = (int64_t)bounds.width - (ml + mr);
     } else if (left && right) {
-        box.x = bounds.x + bounds.width / 2 - box.width / 2;
+        bx = (int64_t)bounds.x + bounds.width / 2 - bw / 2;
     } else if (left) {
-        box.x = bounds.x + state->margin.left;
+        bx = (int64_t)bounds.x + ml;
     } else if (right) {
-        box.x = bounds.x + bounds.width - box.width - state->margin.right;
+        bx = (int64_t)bounds.x + bounds.width - bw - mr;
     } else {
-        box.x = bounds.x + bounds.width / 2 - box.width / 2;
+        bx = (int64_t)bounds.x + bounds.width / 2 - bw / 2;
     }
-    if (box.height == 0) {
-        box.y = bounds.y + state->margin.top;
-        box.height = bounds.height - (state->margin.top + state->margin.bottom);
+    if (bh == 0) {
+        by = (int64_t)bounds.y + mt;
+        bh = (int64_t)bounds.height - (mt + mb);
     } else if (top && bottom) {
-        box.y = bounds.y + bounds.height / 2 - box.height / 2;
+        by = (int64_t)bounds.y + bounds.height / 2 - bh / 2;
     } else if (top) {
-        box.y = bounds.y + state->margin.top;
+        by = (int64_t)bounds.y + mt;
     } else if (bottom) {
-        box.y = bounds.y + bounds.height - box.height - state->margin.bottom;
+        by = (int64_t)bounds.y + bounds.height - bh - mb;
     } else {
-        box.y = bounds.y + bounds.height / 2 - box.height / 2;
+        by = (int64_t)bounds.y + bounds.height / 2 - bh / 2;
     }
 
-    vela_node_set_position(&layer->tree->node, box.x, box.y);
-    wlr_layer_surface_v1_configure(wlr, (uint32_t)vela_max(box.width, 0), (uint32_t)vela_max(box.height, 0));
+    int64_t cfg_w = bw < 0 ? 0 : (bw > INT_MAX ? INT_MAX : bw);
+    int64_t cfg_h = bh < 0 ? 0 : (bh > INT_MAX ? INT_MAX : bh);
+    vela_node_set_position(&layer->tree->node, clamp_i32(bx), clamp_i32(by));
+    wlr_layer_surface_v1_configure(wlr, (uint32_t)cfg_w, (uint32_t)cfg_h);
     if (wlr->surface->mapped && state->exclusive_zone > 0) {
         apply_exclusive_zone(state, wlr_layer_surface_v1_get_exclusive_edge(wlr), usable);
     }

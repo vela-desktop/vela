@@ -350,7 +350,7 @@ void vela_snap_end_zone(struct vela_server *server, bool apply)
         return;
     }
     if (zone == VELA_SNAP_ZONE_MAXIMIZE) {
-        vela_view_set_maximized(grabbed, true, true);
+        vela_view_set_maximized_on(grabbed, true, output, true);
     } else {
         vela_view_set_snap(grabbed, tile, output, true);
         vela_snap_offer_assist(server, grabbed);

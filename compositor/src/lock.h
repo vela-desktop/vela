@@ -88,6 +88,7 @@ struct vela_lock {
     bool fatal_waiting_incomplete;
 
     struct wlr_idle_notifier_v1 *idle_notifier;
+    bool was_inhibited; // tracks active->inactive transition to rearm idle_timer
     struct wlr_idle_inhibit_manager_v1 *idle_inhibit;
     struct wl_event_source *idle_timer; // only in the real session
     int screen_off_ms; // 0: never
@@ -118,6 +119,8 @@ void vela_lock_json(struct vela_server *server, struct vela_buffer *json);
 // Hides everything but the lock layer (black until vela-lock shows up) and
 // tells the supervisor.
 void vela_lock_engage(struct vela_lock *lock);
+// Re-evaluates active idle inhibitors + caffeine and updates ext-idle-notify.
+void vela_lock_update_idle_inhibit(struct vela_lock *lock);
 // The user is here: turns the outputs back on and restarts the wait.
 void vela_lock_note_activity(struct vela_lock *lock);
 // Caffeine: no inactivity (no lock, outputs on, apps never told idle).

@@ -385,8 +385,12 @@ struct vela_scene *vela_scene_create(void)
 
 void vela_scene_destroy(struct vela_scene *scene)
 {
+    scene->rearranged = NULL;
+    scene->pacing_changed = NULL;
+    scene->surface_committed = NULL;
     if (scene->rearranged_idle) {
         wl_event_source_remove(scene->rearranged_idle);
+        scene->rearranged_idle = NULL;
     }
     wl_list_remove(&scene->new_surface.link);
     vela_node_destroy(&scene->root->node);

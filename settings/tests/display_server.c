@@ -67,9 +67,56 @@ void vela_interact_rebase(struct vela_server* server)
 void vela_node_set_position(struct vela_node *node, double x, double y) {}
 void vela_view_sync_x11(struct vela_view *view) {}
 void vela_scene_changed(struct vela_scene *scene) {}
+void vela_output_frame_disable(struct vela_output_frame* frame)
+{
+}
 void vela_output_key(const struct wlr_output *output, char *out, size_t size)
 {
     vela_output_key_format(out, size, output->make, output->model, output->serial, output->name);
+}
+void vela_output_unique_key(struct vela_server* server, const struct wlr_output* output, char* out, size_t size)
+{
+    char base[256];
+    vela_output_key(output, base, sizeof(base));
+    bool duplicate = false;
+    struct vela_output* other;
+    wl_list_for_each(other, &server->outputs, link)
+    {
+        if (other->wlr == output) {
+            continue;
+        }
+        char other_key[256];
+        vela_output_key(other->wlr, other_key, sizeof(other_key));
+        if (strcmp(base, other_key) == 0) {
+            duplicate = true;
+            break;
+        }
+    }
+    if (duplicate && output->name && output->name[0]) {
+        snprintf(out, size, "%s (%s)", base, output->name);
+    } else {
+        snprintf(out, size, "%s", base);
+    }
+}
+bool vela_output_enable_fallback(struct vela_output* output)
+{
+    struct wlr_output_state state;
+    wlr_output_state_init(&state);
+    wlr_output_state_set_enabled(&state, true);
+    if (output->startup_mode) {
+        wlr_output_state_set_mode(&state, output->startup_mode);
+    }
+    wlr_output_layout_add_auto(output->server->output_layout, output->wlr);
+    bool ok = vela_output_commit_mode(output, &state);
+    wlr_output_state_finish(&state);
+    if (!ok) {
+        wlr_output_layout_remove(output->server->output_layout, output->wlr);
+        return false;
+    }
+    output->powered = true;
+    output->lid_saved.enabled = false;
+    vela_output_manager_update(output->server);
+    return true;
 }
 struct vela_output *vela_output_named(const struct vela_server *server, const char *name)
 {
