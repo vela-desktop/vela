@@ -1289,27 +1289,27 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
     </message>
     <message>
         <source>Date format</source>
-        <translation type="unfinished"></translation>
+        <translation>Formato de fecha</translation>
     </message>
     <message>
         <source>Everywhere in Vela</source>
-        <translation type="unfinished"></translation>
+        <translation>En todo Vela</translation>
     </message>
     <message>
         <source>From the language (%1)</source>
-        <translation type="unfinished"></translation>
+        <translation>Según el idioma (%1)</translation>
     </message>
     <message>
         <source>Day, month, year (%1)</source>
-        <translation type="unfinished"></translation>
+        <translation>Día, mes, año (%1)</translation>
     </message>
     <message>
         <source>Month, day, year (%1)</source>
-        <translation type="unfinished"></translation>
+        <translation>Mes, día, año (%1)</translation>
     </message>
     <message>
         <source>Year, month, day (%1)</source>
-        <translation type="unfinished"></translation>
+        <translation>Año, mes, día (%1)</translation>
     </message>
     <message>
         <source>Related settings</source>
@@ -3500,11 +3500,11 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
     </message>
     <message>
         <source>Date format</source>
-        <translation type="unfinished"></translation>
+        <translation>Formato de fecha</translation>
     </message>
     <message>
         <source>calendar day month year order american european iso region</source>
-        <translation type="unfinished"></translation>
+        <translation>calendario día mes año orden estadounidense europeo iso región</translation>
     </message>
     <message>
         <source>Language</source>

@@ -561,11 +561,11 @@
     </message>
     <message>
         <source>Search apps</source>
-        <translation type="unfinished"></translation>
+        <translation>Buscar aplicaciones</translation>
     </message>
     <message>
         <source>No apps match your search.</source>
-        <translation type="unfinished"></translation>
+        <translation>Ninguna aplicación coincide con tu búsqueda.</translation>
     </message>
     <message>
         <source>Suggested apps</source>
@@ -1632,11 +1632,11 @@
     </message>
     <message>
         <source>Date format</source>
-        <translation type="unfinished"></translation>
+        <translation>Formato de fecha</translation>
     </message>
     <message>
         <source>calendar day month year order american european iso region</source>
-        <translation type="unfinished"></translation>
+        <translation>calendario día mes año orden estadounidense europeo iso región</translation>
     </message>
     <message>
         <source>Language</source>

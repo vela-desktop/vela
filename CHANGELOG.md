@@ -10,6 +10,9 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- European Spanish now covers the lock screen and authorization prompt,
+  as well as app search and date formatting in the shell and Settings.
+
 - Dates follow the interface language and its region everywhere in Vela, so
   American English shows the month first. Settings > Date & time has a new
   Date format to choose another order. `LC_TIME` is not consulted: with an
