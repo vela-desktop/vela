@@ -1,6 +1,8 @@
 // SPDX-FileCopyrightText: 2026 Brando Giuffrida
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import Vela.Controls
 
@@ -41,7 +43,7 @@ Window {
 
             delegate: NotificationToast {
                 width: stack.width
-                onInvoked: key => Notifications.invoke(notificationId, key)
+                onInvoked: key => Notifications.invoke(notificationId, key, root)
                 onDismissed: Notifications.dismiss(notificationId)
                 onLinkActivated: link => System.openUrl(link)
             }

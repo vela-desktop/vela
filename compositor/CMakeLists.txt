@@ -619,8 +619,20 @@ if(VELA_BUILD_TOOLS)
         COMMAND ${WAYLAND_SCANNER} client-header ${activation_xml} ${activation_client}
         COMMAND ${WAYLAND_SCANNER} private-code ${activation_xml} ${activation_code}
         DEPENDS ${activation_xml})
+    # A panel to click; its protocol names xdg-shell's popups.
+    set(activation_layer_xml ${PROJECT_SOURCE_DIR}/protocols/wlr-layer-shell-unstable-v1.xml)
+    set(activation_layer_client ${VELA_GENERATED_DIR}/wlr-layer-shell-unstable-v1-client-protocol.h)
+    set(activation_layer_code ${VELA_GENERATED_DIR}/activation-test-layer-shell.c)
+    set(activation_xdg_code ${VELA_GENERATED_DIR}/activation-test-xdg-shell.c)
+    add_custom_command(OUTPUT ${activation_layer_client} ${activation_layer_code} ${activation_xdg_code}
+        COMMAND ${WAYLAND_SCANNER} client-header ${activation_layer_xml} ${activation_layer_client}
+        COMMAND ${WAYLAND_SCANNER} private-code ${activation_layer_xml} ${activation_layer_code}
+        COMMAND ${WAYLAND_SCANNER} private-code ${WAYLAND_PROTOCOLS_DIR}/stable/xdg-shell/xdg-shell.xml
+            ${activation_xdg_code}
+        DEPENDS ${activation_layer_xml})
     add_executable(vela-activation-test tests/activation_test.c src/activation.c ${activation_client}
-        ${activation_code} ${VELA_PROTOCOL_HEADERS})
+        ${activation_code} ${activation_layer_client} ${activation_layer_code} ${activation_xdg_code}
+        ${VELA_PROTOCOL_HEADERS})
     target_include_directories(vela-activation-test PRIVATE src ${VELA_GENERATED_DIR})
     target_compile_definitions(vela-activation-test PRIVATE WLR_USE_UNSTABLE _GNU_SOURCE)
     target_compile_options(vela-activation-test PRIVATE -Wall -Wextra -Wno-unused-parameter)

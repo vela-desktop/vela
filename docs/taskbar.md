@@ -137,8 +137,8 @@ It is sent again when a window changes display.
 The compositor marks a view `attention` when:
 
 1. an xdg-activation request names it but is refused (no valid token, or a
-   token issued without the input serial and focused surface #264 asks
-   for). GNOME and KDE treat that refusal the same way;
+   token issued without the input serial and the focused or clicked surface
+   [the policy](configuration.md#window-activation) asks for). GNOME and KDE treat that refusal the same way;
 2. `vela_activation_request_x11()` refuses an X11 window;
 3. an X11 window sets the urgency hint (`WM_HINTS` `XUrgencyHint`), or
    `_NET_WM_STATE_DEMANDS_ATTENTION` where wlroots exposes it.

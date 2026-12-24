@@ -185,7 +185,7 @@ Window {
                     anchors { top: header.bottom; left: parent.left; right: parent.right; bottom: parent.bottom; margins: 8; topMargin: 4 }
                     model: root.history
                     onInvoked: (notificationId, key) => {
-                        Notifications.invokeFromHistory(notificationId, key)
+                        Notifications.invokeFromHistory(notificationId, key, root)
                         if (key === "default") {
                             root.close()
                         }

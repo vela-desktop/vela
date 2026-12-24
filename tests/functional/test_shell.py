@@ -181,6 +181,20 @@ class RealShell(unittest.TestCase):
         self.assertIsNotNone(match, f"Notify did not return an ID: {result.stdout!r}")
         return int(match.group(1))
 
+    def open_notification_center(self, send):
+        """Open the center with the session's keyboard; return its layer and panel origin.
+
+        NotificationCenter.qml: the window is room + 360 + 12 wide, and while
+        it is not cut by the output's height the panels start room units from
+        its top and left edges."""
+        send("key", "super+n", "sleep", 900)
+        state = self.vela.wait_for(lambda s: self.layer(s, "vela-notification-center"),
+                                   timeout=8, what="notification center open")
+        center = self.layer(state, "vela-notification-center")
+        room = center["w"] - 372
+        self.assertGreaterEqual(room, 0)
+        return center, center["x"] + room, center["y"] + room
+
     def use_checkout_themes(self):
         """This checkout's themes and styles in the session's own
         ~/.config/vela/themes/, which wins over the data directories: a build
