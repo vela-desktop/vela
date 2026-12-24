@@ -10,6 +10,18 @@ Vela is a beta Linux desktop environment with a C17 Wayland compositor, Vulkan r
 - Describe how the change affects AMD/RADV, NVIDIA, Intel, headless and nested sessions when relevant. A CPU-only CI pass does **not** prove a GPU/driver-specific fix.
 - Use English for code, comments, log messages, commit messages and UI text (UI text is translated through Qt Linguist; see `*/i18n/`). Follow the surrounding style.
 
+## Translations
+
+All translation contributions (including new languages, translated strings and
+corrections to existing translations) must be submitted through [Vela's Weblate
+instance](https://translate.velade.org/). Do not open pull requests that manually
+edit translated Qt Linguist (`.ts`) catalogs: they will not be accepted, to avoid
+synchronization conflicts and duplicate work. Weblate submits translations to
+GitHub automatically through its own pull requests.
+
+For developers adding or changing English source strings, see the
+[translation workflow](docs/development.md#translations).
+
 ## Build and test
 
 See [the source build instructions](docs/development.md#build) and the rest of the [development guide](docs/development.md).
