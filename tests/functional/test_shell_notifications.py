@@ -16,7 +16,7 @@ import subprocess
 import time
 import unittest
 
-from harness import TIME_SCALE
+from harness import Image, TIME_SCALE
 
 import test_shell
 
@@ -136,6 +136,61 @@ class Notifications(test_shell.RealShell):
         self.assertEqual(self.notification_closed_events(signals),
                          [(first, 2), (second, 2)], signals)
         self.assertEqual(self.notification_action_events(signals), [], signals)
+
+    def test_a_dismissed_toast_moves_out(self):
+        """It slides and fades out; the app hears at once that it closed, and
+        a click meanwhile does nothing (#452)."""
+        self.slow_animations()
+        with self.notification_signal_monitor() as capture, self.input_session() as send:
+            kept = self.send_notification("Kept toast")
+            alone = self.vela.wait_for(lambda s: self.layer(s, "vela-notifications"), timeout=8, what="a popup")
+            alone = self.layer(alone, "vela-notifications")["h"]
+            gone = []
+            for attempt in range(4):
+                gone.append(self.send_notification("Dismissed toast"))
+                state = self.vela.wait_for(
+                    lambda s: (p := self.layer(s, "vela-notifications")) and p["h"] > alone + 40,
+                    timeout=8, what="two notification popups")
+                time.sleep(1.2) # the entrance, slowed
+                popup = self.layer(state, "vela-notifications")
+                # The newest is the bottom one.
+                x, y = popup["x"] + 100, popup["y"] + popup["h"] - 40
+                region = (popup["x"], popup["y"] + popup["h"] // 2 + 8, popup["w"], popup["h"] // 2 - 8)
+                send("move", x, y, "sleep", 500)
+
+                def capture_region(name):
+                    path = os.path.join(self.vela.directory, name)
+                    self.vela.screenshot(path, region=region)
+                    return path
+                before = capture_region("toast-before.png")
+                # The left click finds it on its way out.
+                clicked = time.monotonic()
+                send("click", "right", "click", "left")
+                height = self.layer(self.vela.state(), "vela-notifications")["h"]
+                # The exit lasts 450 ms: what a busy machine captures later
+                # can't tell it from none.
+                shots = [before]
+                while len(shots) < 8:
+                    path = capture_region(f"toast-{len(shots)}.png")
+                    if time.monotonic() - clicked > 0.4:
+                        break
+                    shots.append(path)
+                self.vela.wait_for(
+                    lambda s: (p := self.layer(s, "vela-notifications")) and p["h"] < popup["h"] - 20,
+                    timeout=8, what="the window shrank once the toast was out")
+                if len(shots) > 3:
+                    break
+            self.assertGreater(len(shots), 2, "no two captures landed in the exit")
+            time.sleep(0.3)
+            self.check_desktop()
+            signals = capture()
+
+        self.assertEqual(self.notification_closed_events(signals), [(toast, 2) for toast in gone], signals)
+        self.assertEqual(self.notification_action_events(signals), [], signals)
+        self.assertNotIn(kept, gone)
+        self.assertEqual(height, popup["h"], "the window keeps its height while a toast leaves")
+        images = [Image.read(path) for path in shots]
+        self.assertGreater(len({b"".join(image.rows) for image in images}), 2, "the toast vanished at once")
 
     def test_right_click_notification_keeps_hovered_timeout_paused(self):
         """Hover prevents expiry; right-click then closes with reason 2, not reason 1."""

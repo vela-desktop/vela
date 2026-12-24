@@ -23,6 +23,7 @@ from .diagnostics import user_command, stop_instrument, parse_probe
 from .pixels import pattern_metrics, pattern_size, image_hash, save_capture
 from . import resources, interactions, corpus, energy
 from .input_isolation import PARK_COMMAND, POLICY as INPUT_POLICY
+from .targets import MEASURED, measured
 
 VERSION = 'p4-pattern-resources-v10'
 PHASES = ('scaling','overhead')
@@ -124,7 +125,7 @@ def apply_outputs(host,record,layout,target,outputs):
 
 
 def scaling_actions(target,state):
-    if target not in ('vela','plasma'):
+    if target not in MEASURED:
         raise BenchError('Unknown scaling desktop')
     maximize,restore=(interactions.command(target,'maximize'),interactions.command(target,'restore'))
     return {'opened':[],'snap-left':['snap-left'],'snap-right':['snap-right'],
@@ -194,7 +195,7 @@ def scaling_metrics(row,directory,profile,target,*,parking=PARK_COMMAND):
     path=directory/name
     if row.get('image_file') != name or image_hash(path) != row.get('image_sha256'):
         raise BenchError('Scaling capture image changed')
-    backend='ext-image-copy-capture-v1' if target=='vela' else 'kwin-screenshot2-v1'
+    backend=measured(target).capture
     capture=row['capture']
     if (capture.get('backend')!=backend or capture.get('event')!='capture' or capture.get('index')!=0
             or [capture.get('width'),capture.get('height')]!=[profile['mode']['width'],profile['mode']['height']]

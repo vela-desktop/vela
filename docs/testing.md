@@ -79,7 +79,9 @@ pixels, including Paeth tie breaking and byte wraparound.
 `shell-clock-formats` loads the production taskbar and notification center with
 the real shell `Config` and fixed times. It atomically replaces a private
 `vela-shell.conf` and checks the displayed 12/24-hour text, seconds and restored
-clock width, with and without the date. Notification timestamps cover midnight,
+clock width, with and without the date. It also checks the taskbar's date in
+several languages and with each `clock/date` order. The `dates` test checks the
+patterns themselves, for every locale Qt knows. Notification timestamps cover midnight,
 noon, afternoon and late evening, retain their delegate across format changes,
 and remain without seconds when taskbar seconds are enabled. These format checks
 run offscreen rather than requiring pixel equality across the tray or acrylic
@@ -937,7 +939,7 @@ repeat Start's toggles; all four turn back when reopened during their exit,
 with the window never unmapped, and close on a click in their shadow's room
 but not on their own background. Between pages Quick Settings resizes its
 window exactly twice while its panel animates (docs/visual-coherence.md §6.9,
-§6.10). Run, Properties and the clipboard leave in `normal` (600 ms at 300%),
+§6.10). Run, Properties and the clipboard leave in `normal` (450 ms at 300%),
 the desktop menu and Task View at once. `PanelBlur`, on a private striped
 wallpaper, finds blur behind every row of Quick Settings, Start and the
 clipboard in every captured frame of their entrance, also below where they

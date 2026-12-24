@@ -46,7 +46,7 @@ if(FILES_HAVE_MEDIA)
 endif()
 target_link_libraries(vela-files-core PUBLIC
     vela-apps vela-system-actions vela-service-menus vela-thumbnails
-    vela-process
+    vela-dates vela-process
     Qt6::DBus
     Qt6::Gui
     Qt6::Network

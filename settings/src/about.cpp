@@ -3,6 +3,7 @@
 
 #include "about.h"
 #include "asyncprocess.h"
+#include "dates.h"
 #include "systeminfo.h"
 
 #include <QCoreApplication>
@@ -203,8 +204,17 @@ void About::ensureDetails(bool notify)
     struct statx info {};
     if (statx(AT_FDCWD, "/", 0, STATX_BTIME, &info) == 0 && (info.stx_mask & STATX_BTIME)) {
         const QDateTime born = QDateTime::fromSecsSinceEpoch(info.stx_btime.tv_sec);
-        m_system << row(QCoreApplication::translate("About", "Installed on"),
-            QLocale().toString(born.date(), QStringLiteral("d MMMM yyyy")));
+        const auto installed = [day = born.date()] {
+            return row(QCoreApplication::translate("About", "Installed on"),
+                QLocale().toString(day, vela::dates::Dates::instance()->written()));
+        };
+        const qsizetype at = m_system.size();
+        m_system << installed();
+        // These rows are read once: this one follows the date format.
+        connect(vela::dates::Dates::instance(), &vela::dates::Dates::changed, this, [this, installed, at] {
+            m_system[at] = installed();
+            emit detailsChanged();
+        });
     }
     m_system << row(QStringLiteral("Qt"), QString::fromLatin1(qVersion()));
 

@@ -39,6 +39,7 @@
 #include "themefile.h"
 #include "network.h"
 #include "notifications.h"
+#include "notificationstack.h"
 #include "searchresults.h"
 #include "sleepguard.h"
 #include "servicemenus.h"
@@ -652,6 +653,7 @@ int main(int argc, char* argv[])
     WindowCapture capture;
     NotificationServer notifications;
     notifications.registerService();
+    NotificationStack popups(&notifications);
     TransferMonitor transfers;
     QObject::connect(&transfers, &TransferMonitor::completed, &notifications,
         [&notifications](const QString& title, const QString& error) {
@@ -890,6 +892,7 @@ int main(int argc, char* argv[])
     engine.rootContext()->setContextProperty(QStringLiteral("Transfers"), &transfers);
     engine.rootContext()->setContextProperty(QStringLiteral("Capture"), &capture);
     engine.rootContext()->setContextProperty(QStringLiteral("Notifications"), &notifications);
+    engine.rootContext()->setContextProperty(QStringLiteral("Popups"), &popups);
     engine.rootContext()->setContextProperty(QStringLiteral("Tray"), &tray);
     engine.rootContext()->setContextProperty(QStringLiteral("System"), &system);
     engine.rootContext()->setContextProperty(QStringLiteral("Jumps"), &jumps);
@@ -959,7 +962,7 @@ int main(int argc, char* argv[])
     // An existing layer-shell surface cannot change wl_output while mapped.
     // Recreate only the surface; keep notification models and timers intact.
     QPointer<QScreen> notificationScreen;
-    const auto refreshNotifications = [&config, &notifications, notificationPopups, &notificationScreen] {
+    const auto refreshNotifications = [&config, &popups, notificationPopups, &notificationScreen] {
         QScreen* target = vela::primaryOutputScreen(config.primaryOutput());
         if (!target) {
             notificationPopups->hide();
@@ -972,10 +975,12 @@ int main(int argc, char* argv[])
             LayerWindow::get(notificationPopups)->setScreen(target);
             notificationScreen = target;
         }
-        if (notifications.count() > 0) notificationPopups->show();
-        else notificationPopups->hide();
+        if (popups.count() > 0)
+            notificationPopups->show();
+        else
+            notificationPopups->hide();
     };
-    QObject::connect(&notifications, &NotificationServer::countChanged, notificationPopups, refreshNotifications);
+    QObject::connect(&popups, &NotificationStack::countChanged, notificationPopups, refreshNotifications);
     QObject::connect(&config, &Config::primaryOutputChanged, notificationPopups, refreshNotifications);
     const auto resyncNotifications = [notificationPopups, refreshNotifications] {
         QTimer::singleShot(0, notificationPopups, refreshNotifications);

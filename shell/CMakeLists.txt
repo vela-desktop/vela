@@ -62,6 +62,7 @@ vela_add_model(vela-bluetooth-prompts bluetoothprompts vela-notifications vela-b
 vela_add_model(vela-update-notices updatenotices vela-notifications vela-updates-client)
 target_include_directories(vela-shell-controller PRIVATE ${PROJECT_SOURCE_DIR}/common/src)
 target_sources(vela-taskbar-model PRIVATE src/workspaces.cpp src/workspaces.h)
+target_sources(vela-notifications PRIVATE src/notificationstack.cpp src/notificationstack.h)
 
 set(vela_shell_models
     vela-shell-controller vela-transfer-monitor vela-launcher-entry vela-taskbar-model
@@ -550,6 +551,13 @@ if(VELA_BUILD_TOOLS)
     target_compile_options(vela-notification-silence-test PRIVATE -Wall -Wextra)
     target_link_libraries(vela-notification-silence-test PRIVATE vela-notifications Qt6::Test)
     vela_add_qt_test(NAME shell-notification-silence COMMAND vela-notification-silence-test)
+
+    # Tiles on their way out (src/notificationstack.h).
+    qt_add_executable(vela-notification-stack-test tests/notification_stack.cpp)
+    target_include_directories(vela-notification-stack-test PRIVATE ${PROJECT_SOURCE_DIR}/common/tests src)
+    target_compile_options(vela-notification-stack-test PRIVATE -Wall -Wextra)
+    target_link_libraries(vela-notification-stack-test PRIVATE vela-notifications Qt6::Test)
+    vela_add_qt_test(NAME shell-notification-stack COMMAND vela-notification-stack-test)
 
     # What a client on the bus can make the shell show and keep.
     qt_add_executable(vela-notification-limits-test tests/notification_limits.cpp)

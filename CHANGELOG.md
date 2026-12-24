@@ -10,6 +10,26 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- Dates follow the interface language and its region everywhere in Vela, so
+  American English shows the month first. Settings > Date & time has a new
+  Date format to choose another order. `LC_TIME` is not consulted: with an
+  American system and European dates, choose them there (#451).
+
+- Closing and minimizing a window are visible again: it fades over the whole
+  animation, and a minimized one stays opaque until it is near its taskbar
+  button. Maximizing, snapping and restoring are one continuous motion, with no
+  second image of the window. Notifications slide and fade out when dismissed
+  or expired (#452).
+
+- Animations are a little shorter all over Vela: closing a window takes 150 ms
+  instead of 200, opening, minimizing and maximizing 200 instead of 250, and
+  switching desktops 250 instead of 300. The duration slider in Settings still
+  scales them (#452).
+- Vela's benchmark suite now generates a printable English report and an
+  offline explorer with interactive charts, repetition filters and CSV
+  export. Release comparisons list what changed and explain which results
+  can be compared.
+
 - The Ubuntu package now requires `libarchive-tools` so Compress and
   Extract All work even when APT skips recommended packages.
 

@@ -412,7 +412,7 @@ duration).
   the password, 48 from the bottom (no taskbar there): it takes the first
   `wl_keyboard.modifiers` as where Caps Lock starts and shows each change
   after it, whole for 1.5 seconds, then fading in the shell's exit
-  duration (200 ms), both times `animation-duration`; without animation
+  duration (150 ms), both times `animation-duration`; without animation
   effects it disappears at once after 1.5 seconds.
 - A switch, *Show Caps Lock on screen* in Keyboard > Typing
   (`caps-lock-osd=yes`), turns it off. The compositor reads it with the

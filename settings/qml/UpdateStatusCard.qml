@@ -56,7 +56,7 @@ Card {
         if (days === 1) {
             return qsTr("Last checked: yesterday, %1").arg(time)
         }
-        return qsTr("Last checked: %1, %2").arg(date.toLocaleDateString(Qt.locale(), Locale.ShortFormat)).arg(time)
+        return qsTr("Last checked: %1, %2").arg(Qt.formatDate(date, Dates.numeric)).arg(time)
     }
 
     icon: !Updates.available || (!checked && checkFailed) ? "dialog-warning"
@@ -128,7 +128,7 @@ Card {
             text: card.showNetworkWait
                 ? qsTr("Next check: waiting for a fully connected, unmetered network")
                 : card.showNextCheck ? qsTr("Next automatic check: %1").arg(
-                    Updates.nextCheck.toLocaleString(Qt.locale(), Locale.ShortFormat)) : ""
+                    Qt.formatDateTime(Updates.nextCheck, Dates.numericTime)) : ""
             textFormat: Text.PlainText
             color: Theme.textSecondary
             font.pixelSize: Theme.fontCaption

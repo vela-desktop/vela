@@ -12,8 +12,9 @@ from .archive import atomic_json
 from .calibration import Lines, stop_process
 from .diagnostics import user_prefix
 from .host import PILOT_SECONDS
+from .targets import MEASURED, measured
 
-BACKENDS = {"vela": "vela-caffeine", "plasma": "freedesktop-screensaver"}
+BACKENDS = {target: measured(target).idle for target in MEASURED}
 UNITS = {"inhibitor": "vela-benchmark-idle.service", "transport": "vela-benchmark-idle.scope"}
 POLICY = "desktop-inhibitor-until-worker-release-v1"
 

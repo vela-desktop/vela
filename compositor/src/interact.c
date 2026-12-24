@@ -16,6 +16,7 @@
 #include "scene/surface.h"
 #include "server.h"
 #include "snap.h"
+#include "snapshot.h"
 #include "util.h"
 #include "view.h"
 #include "workspace.h"
@@ -734,6 +735,7 @@ void vela_interact_begin(struct vela_server *server, struct vela_view *view, int
         interaction->client_button = interaction->presses[0].button;
     }
     vela_view_finish_open_animation(view);
+    vela_snapshot_cancel(server, view); // from now on it follows the user
 
     // Keep the requested frame even if we drop the tile before a redraw.
     struct wlr_fbox frame = vela_view_exact_frame(view);
@@ -794,6 +796,7 @@ void vela_interact_begin_keyboard(struct vela_server *server, struct vela_view *
     }
     vela_focus_view(server, view);
     vela_view_finish_open_animation(view);
+    vela_snapshot_cancel(server, view); // from now on it follows the user
     struct wlr_fbox frame = vela_view_exact_frame(view);
     interaction->keyboard.view = view;
     interaction->keyboard.mode = mode;

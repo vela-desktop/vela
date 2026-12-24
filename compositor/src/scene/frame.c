@@ -242,6 +242,33 @@ struct clip {
     int right; // right edge before snapping, shared with the title bar
 };
 
+// Where an ancestor's stretch (scene.h) shows a logical position: `x` +
+// `scale_x` times it. Without one, where it is.
+struct mapping {
+    double scale_x, scale_y;
+    double x, y;
+};
+
+static const struct mapping unstretched = { 1.0, 1.0, 0.0, 0.0 };
+
+static struct mapping stretch_mapping(const struct vela_stretch *stretch, double parent_x, double parent_y)
+{
+    double scale_x = stretch->to.width / stretch->from.width;
+    double scale_y = stretch->to.height / stretch->from.height;
+    return (struct mapping) {
+        scale_x,
+        scale_y,
+        parent_x + stretch->to.x - (parent_x + stretch->from.x) * scale_x,
+        parent_y + stretch->to.y - (parent_y + stretch->from.y) * scale_y,
+    };
+}
+
+static struct wlr_fbox map_box(const struct mapping *map, double x, double y, double width, double height)
+{
+    return (struct wlr_fbox) { map->x + x * map->scale_x, map->y + y * map->scale_y, width * map->scale_x,
+        height * map->scale_y };
+}
+
 static void apply_clip(struct vela_element *e, const struct clip *clip)
 {
     if (clip->radius > 0.0f) {
@@ -296,6 +323,7 @@ struct visit {
     double lx, ly;
     float opacity;
     struct clip clip;
+    struct mapping map;
     double density; // surface coordinates per logical unit (surface.h)
 };
 
@@ -380,10 +408,12 @@ static void add_surface(struct wlr_surface *surface, int sx, int sy, void *data)
     if (!texture || !vela_texture_shown(texture)) {
         return; // no buffer, or its first content is still being uploaded: nothing to show
     }
-    double lx = v->lx + sx / v->density;
-    double ly = v->ly + sy / v->density;
-    double width = surface->current.width / v->density;
-    double height = surface->current.height / v->density;
+    const struct wlr_fbox place = map_box(&v->map, v->lx + sx / v->density, v->ly + sy / v->density,
+        surface->current.width / v->density, surface->current.height / v->density);
+    double lx = place.x;
+    double ly = place.y;
+    double width = place.width;
+    double height = place.height;
     struct wlr_fbox src;
     wlr_surface_get_buffer_source_box(surface, &src);
     enum wl_output_transform transform = wlr_output_transform_invert(surface->current.transform);
@@ -442,12 +472,14 @@ static void add_surface(struct wlr_surface *surface, int sx, int sy, void *data)
 }
 
 static void visit(struct vela_scene *scene, struct vela_node *node, double lx, double ly, float opacity,
-    const struct vela_build_params *p, struct vela_elements *out, bool is_root, struct clip clip)
+    const struct vela_build_params *p, struct vela_elements *out, bool is_root, struct clip clip, struct mapping map)
 {
     bool captured = is_root && p->capture_root;
     if (!node->enabled && !captured) {
         return;
     }
+    const double parent_x = lx;
+    const double parent_y = ly;
     lx += node->x;
     ly += node->y;
     if (!captured) {
@@ -470,7 +502,16 @@ static void visit(struct vela_scene *scene, struct vela_node *node, double lx, d
             clip = (struct clip) { 0 };
         }
         const struct vela_shape *shape = &tree->shape;
-        if (shape->enabled && shape->width > 0.0 && shape->height > 0.0) {
+        const struct vela_stretch *stretch = &tree->stretch;
+        if (stretch->enabled && !captured && stretch->from.width > 0.0 && stretch->from.height > 0.0) {
+            map = stretch_mapping(stretch, parent_x, parent_y);
+            const struct wlr_box rect =
+                to_pixels(parent_x + stretch->to.x, parent_y + stretch->to.y, stretch->to.width, stretch->to.height, p);
+            clip = (struct clip) { rect, (float)(stretch->radius * p->scale), rect.x + rect.width };
+            if (stretch->shadow > 0.0f) {
+                add_shadows(tree, &rect, clip.radius, opacity * stretch->shadow, stretch->active, p, out);
+            }
+        } else if (shape->enabled && shape->width > 0.0 && shape->height > 0.0) {
             clip = window_clip(tree, lx, ly, p);
             // The shadow has no place in captures of a window.
             if (shape->shadow && !captured) {
@@ -479,7 +520,7 @@ static void visit(struct vela_scene *scene, struct vela_node *node, double lx, d
         }
         struct vela_node *child;
         wl_list_for_each (child, &tree->children, link) {
-            visit(scene, child, lx, ly, opacity, p, out, false, clip);
+            visit(scene, child, lx, ly, opacity, p, out, false, clip, map);
         }
         break;
     }
@@ -488,13 +529,14 @@ static void visit(struct vela_scene *scene, struct vela_node *node, double lx, d
         if (!root->mapped) {
             break;
         }
-        struct visit context = { scene, p, out, lx, ly, opacity, clip, vela_surface_density(root) };
+        struct visit context = { scene, p, out, lx, ly, opacity, clip, map, vela_surface_density(root) };
         vela_for_each_surface(root, add_surface, &context);
         break;
     }
     case VELA_NODE_RECT: {
         struct vela_rect_node *rect = (struct vela_rect_node *)node;
-        struct wlr_box box = to_pixels(lx, ly, rect->width, rect->height, p);
+        const struct wlr_fbox place = map_box(&map, lx, ly, rect->width, rect->height);
+        struct wlr_box box = to_pixels(place.x, place.y, place.width, place.height, p);
         // The bar background and rightmost button end at the frame edge.
         if (clip.radius > 0.0f && box.x + box.width == clip.right) {
             box.width = clip.rect.x + clip.rect.width - box.x;
@@ -516,12 +558,14 @@ static void visit(struct vela_scene *scene, struct vela_node *node, double lx, d
     }
     case VELA_NODE_BUFFER: {
         struct vela_buffer_node *buffer = (struct vela_buffer_node *)node;
-        struct wlr_box box = to_pixels(lx, ly, buffer->width, buffer->height, p);
-        snap_to_buffer(&box, &buffer->src, buffer->transform, buffer->width, buffer->height, p->scale);
+        const struct wlr_fbox place = map_box(&map, lx, ly, buffer->width, buffer->height);
+        struct wlr_box box = to_pixels(place.x, place.y, place.width, place.height, p);
+        snap_to_buffer(&box, &buffer->src, buffer->transform, place.width, place.height, p->scale);
         struct wlr_fbox src = buffer->src;
         if (buffer->cropped && buffer->transform == WL_OUTPUT_TRANSFORM_NORMAL) {
-            struct wlr_box clip =
-                to_pixels(lx + buffer->crop.x, ly + buffer->crop.y, buffer->crop.width, buffer->crop.height, p);
+            const struct wlr_fbox crop =
+                map_box(&map, lx + buffer->crop.x, ly + buffer->crop.y, buffer->crop.width, buffer->crop.height);
+            struct wlr_box clip = to_pixels(crop.x, crop.y, crop.width, crop.height, p);
             struct vela_pixel_box cut = { box.x, box.y, box.width, box.height };
             struct vela_fbox part = { src.x, src.y, src.width, src.height };
             if (!vela_crop_box(&cut, &part, &(struct vela_pixel_box) { clip.x, clip.y, clip.width, clip.height })) {
@@ -557,7 +601,7 @@ void vela_build_elements(struct vela_scene *scene, struct vela_node *root, const
     if (root->parent) {
         vela_node_coords(&root->parent->node, &lx, &ly);
     }
-    visit(scene, root, lx, ly, 1.0f, params, out, true, (struct clip) { 0 });
+    visit(scene, root, lx, ly, 1.0f, params, out, true, (struct clip) { 0 }, unstretched);
 }
 
 // ------------------------------------------------------------- occlusion --

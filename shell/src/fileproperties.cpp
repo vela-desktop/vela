@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "fileproperties.h"
+#include "dates.h"
 #include "mimeapps.h"
 
 #include <QCoreApplication>
@@ -62,7 +63,9 @@ void countInto(const QString& path, Count& count)
 
 QString dateText(const QDateTime& when)
 {
-    return when.isValid() ? QLocale().toString(when, QStringLiteral("d MMMM yyyy, HH:mm:ss")) : QString();
+    return when.isValid()
+        ? QLocale().toString(when, vela::dates::Dates::instance()->written() + QStringLiteral(", HH:mm:ss"))
+        : QString();
 }
 
 } // namespace
