@@ -314,6 +314,10 @@ the drawing and try field of §5.4 use them too.
 - Ctrl+A selects the whole password, found as the shortcuts are (§9.2), so
   with Caps Lock on and in Russian or Greek too. Backspace deletes the
   selection and typing replaces it. Enter still sends the whole password.
+- Any other key with Ctrl types nothing, digits and punctuation included.
+- The keyboard belongs to the lock surface under the mouse. When its display
+  is unplugged, the compositor gives it to one that is left
+  (`compositor/src/lock.c`), so typing goes on without a click.
 
 ## 7. Num Lock at startup
 
@@ -721,7 +725,8 @@ Proposed for 0.3 in the [roadmap](roadmap.md):
 - The Caps Lock display on each toggle, not with Caps Lock as Ctrl, not
   with `caps-lock-osd=no`.
 - Win alone with `super-opens-start=no`.
-- The lock screen's held Backspace, and Ctrl+A with and without Caps Lock
+- The lock screen's held Backspace, Ctrl+A with and without Caps Lock, Ctrl
+  with other keys, and unplugging the display that has the keyboard
   (`functional-lock-screen`). It never sends Enter, so nothing reaches PAM.
 - Win+Enter with a fake terminal desktop file and with a user choice.
 

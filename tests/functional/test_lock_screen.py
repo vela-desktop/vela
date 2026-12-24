@@ -7,6 +7,9 @@ No test may send Enter: the password would go to the real PAM. What is typed
 is read from the screen, a dot per character."""
 
 import os
+import shlex
+import signal
+import tempfile
 import time
 import unittest
 
@@ -29,15 +32,28 @@ HOLD_MS = DELAY_MS + 8 * INTERVAL_MS
 @unittest.skipUnless(os.path.exists(VELA_LOCK), "vela-lock is not built")
 class PasswordEditing(unittest.TestCase):
     def setUp(self):
-        self.vela = Session(env={"VELA_LOCK": VELA_LOCK})
+        directory = self.enterContext(tempfile.TemporaryDirectory(prefix="vela-lock-screen-"))
+        self.pid_file = os.path.join(directory, "pid")
+        launcher = f"echo $$ > {shlex.quote(self.pid_file)}; exec {shlex.quote(VELA_LOCK)}"
+        self.vela = Session(env={"VELA_LOCK": launcher})
         self.vela.start()
         self.addCleanup(self.vela.stop)
         # One keyboard for the whole test, there before the lock.
         self.send = self.enterContext(self.vela.input_session())
         self.vela.command("lock")
         self.vela.wait_for(lambda s: s["locked"], timeout=10, what="locked")
+        self.wait_password_asked()
+
+    def wait_password_asked(self):
         self.vela.wait_for(lambda _: self.password_asked(), timeout=10, what="the password field",
                            read_state=False, interval=0.2)
+
+    def add_output(self):
+        self.vela.command("test-output add 1920x1080")
+        self.vela.wait_for(lambda s: len(s["outputs"]) == 2, what="a second output")
+        # Outputs are numbered as they come: the first keeps the focus.
+        self.vela.wait_for(lambda _: self.vela.pixels(1).at(960, 330) == self.vela.pixels(0).at(960, 330),
+                           read_state=False, what="the second output locked")
 
     def password_asked(self):
         """Any key shows the field; Backspace leaves it empty."""
@@ -99,19 +115,46 @@ class PasswordEditing(unittest.TestCase):
             other("keydown", "BackSpace", "sleep", HOLD_MS)
         self.assert_partly_deleted(self.assert_stopped())
 
-    def test_losing_the_focus_ends_the_repeat(self):
-        """The release never arrives: the output with the focus is unplugged."""
-        self.vela.command("test-output add 1920x1080")
-        self.vela.wait_for(lambda s: len(s["outputs"]) == 2, what="a second output")
-        # Outputs are numbered as they come: the first keeps the focus.
-        self.vela.wait_for(lambda _: self.vela.pixels(1).at(960, 330) == self.vela.pixels(0).at(960, 330),
-                           read_state=False, what="the second output locked")
+    def test_unplugged_output_moves_the_focus_and_ends_the_repeat(self):
+        """The output with the focus is unplugged while Backspace is held."""
+        self.add_output()
         self.type(PASSWORD)
         self.send("keydown", "BackSpace", "sleep", HOLD_MS)
         self.vela.command("test-output remove HEADLESS-1")
         self.vela.wait_for(lambda s: len(s["outputs"]) == 1, what="the first output gone")
-        self.assert_partly_deleted(self.assert_stopped())
-        self.send("keyup", "BackSpace")
+        left = self.assert_stopped()
+        self.assert_partly_deleted(left)
+        # The keyboard is on the output that stays, without a click.
+        self.send("keyup", "BackSpace", "key", "x")
+        self.wait_dots(left + 1)
+
+    def test_locker_crash_with_two_outputs(self):
+        """Its surfaces go away one by one; the next locker gets the keyboard."""
+        self.add_output()
+        self.type("abc")
+        with open(self.pid_file) as file:
+            crashed = file.read()
+        os.kill(int(crashed), signal.SIGKILL)
+
+        def relaunched(_):
+            with open(self.pid_file) as file:
+                return file.read() not in ("", crashed)
+        self.vela.wait_for(relaunched, timeout=10, read_state=False, what="another locker")
+        self.assertTrue(self.vela.state()["locked"])
+        self.wait_password_asked()
+        self.type("ab")
+
+    def test_ctrl_types_nothing(self):
+        self.type("abc")
+        for combination in ("ctrl+1", "ctrl+comma", "ctrl+b", "ctrl+shift+1"):
+            self.send("key", combination)
+        self.assertEqual(self.assert_stopped(), 3, "Ctrl with a key typed it")
+        plain = self.selection_color()
+        self.send("key", "ctrl+a", "key", "ctrl+1")
+        self.assertEqual(self.assert_stopped(), 3, "Ctrl with a key replaced the selection")
+        self.assertNotEqual(self.selection_color(), plain, "the selection stays")
+        self.send("key", "1")
+        self.wait_dots(1)
 
     def test_select_all(self):
         for name, prepare in (("plain", ()), ("Caps Lock", ("key", "Caps_Lock"))):

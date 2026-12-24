@@ -524,6 +524,16 @@ bool isSelectAll(xkb_state* state, xkb_keycode_t code)
     return press.sym == XKB_KEY_a;
 }
 
+// Ctrl with a key is a shortcut, not text. xkb turns only some keys into
+// control characters, which onKey() drops: Ctrl+1 would still type "1". Text
+// that the layout itself puts on Ctrl (then consumed) stays.
+bool isCtrlShortcut(xkb_state* state, xkb_keycode_t code)
+{
+    const xkb_mod_index_t ctrl = xkb_keymap_mod_get_index(xkb_state_get_keymap(state), XKB_MOD_NAME_CTRL);
+    return ctrl != XKB_MOD_INVALID && xkb_state_mod_index_is_active(state, ctrl, XKB_STATE_MODS_EFFECTIVE) > 0
+        && xkb_state_mod_index_is_consumed(state, code, ctrl) <= 0;
+}
+
 void onKey(void* data, wl_keyboard*, uint32_t, uint32_t, uint32_t key, uint32_t state)
 {
     auto* session = static_cast<LockSession*>(data);
@@ -573,6 +583,9 @@ void onKey(void* data, wl_keyboard*, uint32_t, uint32_t, uint32_t key, uint32_t 
         if (session->password.selectAll()) {
             session->redrawAll();
         }
+        return;
+    }
+    if (isCtrlShortcut(session->xkbState, code)) {
         return;
     }
     char text[16] {};
