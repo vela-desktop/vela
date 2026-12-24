@@ -43,6 +43,31 @@ class ShortcutRecording(unittest.TestCase):
 
 
 @unittest.skipUnless(os.path.exists(FILES), "vela-files not built (VELA_BUILD_SHELL=OFF)")
+class DesktopStyle(unittest.TestCase):
+    def test_files_never_loads_the_desktops_controls_style(self):
+        # KDE's platform theme selects its own Qt Quick Controls style, and
+        # that style's Kirigami plugin switches the whole process to native
+        # text (docs/renderer.md, 3.7). A stand-in style, which says when one
+        # of its controls is created, shows the same path without KDE.
+        with tempfile.TemporaryDirectory(prefix="vela-style-") as root:
+            style = os.path.join(root, "VelaProbeStyle")
+            os.mkdir(style)
+            with open(os.path.join(style, "qmldir"), "w", encoding="utf-8") as qmldir:
+                qmldir.write("module VelaProbeStyle\nScrollBar 1.0 ScrollBar.qml\n")
+            with open(os.path.join(style, "ScrollBar.qml"), "w", encoding="utf-8") as control:
+                control.write("import QtQuick\nimport QtQuick.Templates as T\n"
+                              "T.ScrollBar { Component.onCompleted: console.warn(\"desktop style loaded\") }\n")
+            with PrivateBus() as bus, Session(env={"DBUS_SESSION_BUS_ADDRESS": bus.address}) as vela:
+                env = dict(vela.client_env, QT_QPA_PLATFORM="wayland", QT_FORCE_STDERR_LOGGING="1",
+                           QT_QUICK_CONTROLS_STYLE="VelaProbeStyle", QML_IMPORT_PATH=root)
+                log_path = vela.next_client_log()
+                # The main window holds its dialogs from the start.
+                vela.open_window(command=[FILES, root], env=env, timeout=15)
+                with open(log_path, encoding="utf-8", errors="replace") as log:
+                    self.assertNotIn("desktop style loaded", log.read())
+
+
+@unittest.skipUnless(os.path.exists(FILES), "vela-files not built (VELA_BUILD_SHELL=OFF)")
 class SideButtons(unittest.TestCase):
     def setUp(self):
         self.folders = tempfile.TemporaryDirectory(prefix="vela-sidebuttons-")
