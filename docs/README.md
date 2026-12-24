@@ -15,6 +15,7 @@ Every document in this directory, grouped by what it is for. The
 - [Keyboard shortcuts](shortcuts.md).
 - [Configuration](configuration.md): the files and environment variables behind Settings, and debug overrides.
 - [Hardware coverage and known limitations](hardware.md): CPU and GPU baseline, tested hardware, manual smoke tests.
+- [NixOS](nixos.md): the experimental flake, supported channels and limits.
 - [Virtual machines](virtual-machines.md): QEMU/KVM with virtio-gpu and Venus.
 - [Fedora 44 VM with Venus](vm-fedora44-venus.md): a step-by-step setup, from host packages to a Vela login.
 - [Vela Report](reporting.md): the diagnostic report users can share, and its privacy boundaries.

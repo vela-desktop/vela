@@ -281,6 +281,33 @@ class PrivateSessionTests(unittest.TestCase):
         self.assertEqual(json.loads(self.output.read_text())["args"], ["-s", str(shell)])
         self.assert_clean()
 
+    def test_installed_programs_must_share_their_bin_directory(self):
+        """An installed Vela (packaging/nix/nested.nix): both in one bin."""
+        programs = {}
+        for prefix in ("installed", "another"):
+            directory = self.root / prefix / "bin"
+            directory.mkdir(parents=True)
+            for name, text in (("vela-compositor", COMPOSITOR), ("vela-shell", "#!/bin/sh\nexit 0\n")):
+                programs[prefix, name] = directory / name
+                programs[prefix, name].write_text(text)
+                programs[prefix, name].chmod(0o755)
+        built = self.build / "shell" / "vela-shell"
+        built.parent.mkdir()
+        built.write_text("#!/bin/sh\nexit 0\n")
+        built.chmod(0o755)
+        compositor = programs["installed", "vela-compositor"]
+        for shell, code in ((programs["another", "vela-shell"], 2), (built, 2),
+                            (programs["installed", "vela-shell"], 0)):
+            with self.subTest(shell=shell):
+                result = subprocess.run(
+                    [sys.executable, str(SCRIPTS / "private-session.py"), str(compositor), "-s", str(shell)],
+                    env=self.env, capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, code, result.stderr)
+                self.assertEqual(self.output.exists(), code == 0)
+                self.assert_clean()
+        self.assertEqual(json.loads(self.output.read_text())["args"],
+                         ["-s", str(programs["installed", "vela-shell"])])
+
     def test_sigterm_is_forwarded_and_tempfiles_are_removed(self):
         """Forward SIGTERM and remove temporary files after shutdown."""
         marker = self.root / "terminated.txt"
