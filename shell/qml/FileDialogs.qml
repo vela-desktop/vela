@@ -341,6 +341,7 @@ Window {
                     contentHeight: appList.height
                     clip: true
                     boundsBehavior: Flickable.StopAtBounds
+                    WheelScroll {}
                     Column {
                         id: appList
                         width: parent.width

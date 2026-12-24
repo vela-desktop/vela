@@ -93,6 +93,7 @@ Item {
             contentHeight: textView.height
             clip: true
             boundsBehavior: Flickable.StopAtBounds
+            WheelScroll {}
             Text {
                 id: textView
                 width: parent.width
@@ -149,6 +150,7 @@ Item {
         contentHeight: details.height
         clip: true
         boundsBehavior: Flickable.StopAtBounds
+        WheelScroll {}
 
         Column {
             id: details

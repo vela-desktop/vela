@@ -20,6 +20,12 @@ under "Unreleased" in the pull request that makes a user-visible change.
   instead of 200, opening, minimizing and maximizing 200 instead of 250, and
   switching desktops 250 instead of 300. The duration slider in Settings still
   scales them (#452).
+
+- The mouse wheel scrolls every list in Vela by the same distance, and turning
+  it quickly no longer loses notches. Files moved only a fraction of the
+  expected distance. The lines per notch in Settings > Mouse now apply in full
+  (#447).
+
 - Vela's benchmark suite now generates a printable English report and an
   offline explorer with interactive charts, repetition filters and CSV
   export. Release comparisons list what changed and explain which results

@@ -276,6 +276,7 @@ Window {
             rightMargin: 8
             interactive: contentHeight > height
             boundsBehavior: Flickable.StopAtBounds
+            WheelScroll {}
             model: root.sections
             spacing: 2
             delegate: NavigationEntry {

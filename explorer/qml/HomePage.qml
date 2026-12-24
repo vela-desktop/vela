@@ -12,6 +12,7 @@ Flickable {
     contentHeight: column.height + 32
     clip: true
     boundsBehavior: Flickable.StopAtBounds
+    WheelScroll {}
     readonly property var recent: Places.recent
     property var favorites: Places.favorites
     Component.onCompleted: Places.refreshRecent()
