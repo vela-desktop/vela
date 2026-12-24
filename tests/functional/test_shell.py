@@ -7,8 +7,8 @@ the clipboard, keyboard displays and shortcuts, isolation from the host.
 Fake shell sockets and vela-panel cannot exercise Qt's layer-surface lifecycle.
 Run the real shell on a private session bus and isolated configuration.
 RealShell sets it up for this module and for test_shell_notifications.py,
-test_shell_outputs.py, test_shell_taskbar.py and test_shell_look.py, split so
-that each stays well within its CTest timeout.
+test_shell_outputs.py, test_shell_taskbar.py, test_shell_look.py and
+test_shell_open_with.py, split so that each stays well within its CTest timeout.
 """
 
 import json

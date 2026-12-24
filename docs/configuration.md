@@ -68,7 +68,7 @@ Vela Settings preserves unrelated lines when it updates a key and asks the compo
 | `mouse-speed` | `10` | Pointer speed, 1–20. |
 | `mouse-precision` | `yes` | Pointer acceleration / enhanced precision. |
 | `mouse-primary-button` | `left` | Primary mouse button: `left` or `right`. |
-| `mouse-scroll-lines` | `3` | Scroll lines per wheel notch. |
+| `mouse-scroll-lines` | `3` | Scroll lines per wheel notch. Vela's own lists move 24 pixels a line. |
 | `touchpad` | `yes` | Enable touchpad input. |
 | `touchpad-with-mouse` | `yes` | Keep the touchpad enabled when a mouse is connected. |
 | `touchpad-speed` | `10` | Touchpad pointer speed, 1–20. |

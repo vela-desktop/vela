@@ -706,6 +706,7 @@ Window {
                         contentHeight: networks.height
                         clip: true
                         boundsBehavior: Flickable.StopAtBounds
+                        WheelScroll {}
 
                         Column {
                             id: networks
@@ -936,6 +937,7 @@ Window {
                         contentHeight: soundColumn.height
                         clip: true
                         boundsBehavior: Flickable.StopAtBounds
+                        WheelScroll {}
 
                         Column {
                             id: soundColumn

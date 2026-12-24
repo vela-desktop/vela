@@ -10,7 +10,7 @@ import "../qml"
 // §5.3): only the letters it is given; hovering chooses nothing, a press
 // chooses the letter under it and a drag each letter it passes; a click on
 // the chosen one lets go only when asked; the wheel steps between letters
-// once one is chosen, else asks the list to scroll; the wave swells the
+// once one is chosen, else scrolls the list; the wave swells the
 // letters near the pointer, and stays still with reduced motion.
 Item {
     width: 200
@@ -32,7 +32,14 @@ Item {
         onChosen: letter => current = letter
     }
     SignalSpy { id: chosen; target: alphabet; signalName: "chosen" }
-    SignalSpy { id: scrolled; target: alphabet; signalName: "scrollRequested" }
+    // The list beside it, as in Start.
+    Flickable {
+        id: list
+        width: 150
+        height: 300
+        contentHeight: 3000
+        WheelScroll { area: alphabet }
+    }
 
     TestCase {
         name: "Alphabet"
@@ -70,7 +77,8 @@ Item {
             alphabet.clickAgain = true
             alphabet.wheelSteps = true
             chosen.clear()
-            scrolled.clear()
+            list.cancelFlick()
+            list.contentY = 0
         }
 
         function test_only_the_letters_given() {
@@ -134,8 +142,7 @@ Item {
         function test_the_wheel_steps_once_a_letter_is_chosen() {
             mouseWheel(alphabet, 12, at(1), 0, -120)
             compare(chosen.count, 0, "nothing chosen: the list scrolls")
-            compare(scrolled.count, 1)
-            verify(scrolled.signalArguments[0][0] < 0)
+            tryCompare(list, "contentY", 72)
             alphabet.current = "A"
             mouseWheel(alphabet, 12, at(1), 0, -120) // down: the next
             compare(alphabet.current, "K")
@@ -152,7 +159,7 @@ Item {
             alphabet.wheelSteps = false
             mouseWheel(alphabet, 12, at(1), 0, -120)
             compare(alphabet.current, "#")
-            compare(scrolled.count, 2)
+            tryCompare(list, "contentY", 144)
         }
 
         function test_stepping_from_none_and_at_the_ends() {

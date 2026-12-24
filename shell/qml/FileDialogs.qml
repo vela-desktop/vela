@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import QtQuick
+import QtQuick.Controls.Basic as C
 import Vela.Controls
 
 // Three file dialogs, for the desktop and for Explorer (which asks for
@@ -28,6 +29,8 @@ Window {
     property var suggested: []
     property var others: []
     property string chosen: ""
+    // What the search keeps of both, each with its group.
+    property var apps: []
     // New shortcut
     property string folder: ""
     property int step: 0
@@ -71,8 +74,33 @@ Window {
         const ids = suggested.map(a => a.id)
         others = Apps.allApps().filter(a => ids.indexOf(a.id) < 0)
         chosen = suggested.length > 0 ? suggested[0].id : ""
+        appSearch.text = ""
+        filterApps()
         mode = "openWith"
         show(screen)
+        appSearch.forceActiveFocus()
+    }
+    // The apps that match what is typed, the strongest first in each group
+    // and the strongest of all chosen: the buttons, and Enter, never open an
+    // app out of sight.
+    function filterApps() {
+        const searching = appSearch.text.trim() !== ""
+        const found = searching ? Apps.search(appSearch.text) : []
+        const rank = new Map(found.map((id, i) => [id, i]))
+        const kept = (list, group) => {
+            const rows = list.map(a => ({ id: a.id, name: a.name, icon: a.icon, group: group }))
+            return searching ? rows.filter(a => rank.has(a.id)).sort((a, b) => rank.get(a.id) - rank.get(b.id)) : rows
+        }
+        apps = kept(suggested, "suggested").concat(kept(others, "other"))
+        if (searching) {
+            const best = apps.reduce((a, b) => a && rank.get(a.id) <= rank.get(b.id) ? a : b, null)
+            chosen = best ? best.id : ""
+        } else if (chosen === "" && suggested.length > 0) {
+            chosen = suggested[0].id
+        }
+        appList.positionViewAtBeginning()
+        const row = apps.findIndex(a => a.id === chosen)
+        if (row > 0) appList.positionViewAtIndex(row, ListView.Contain)
     }
     function openShortcut(dir, screen) {
         folder = dir
@@ -335,40 +363,46 @@ Window {
                 }
                 Note { text: FileActions.typeName(root.path) }
 
-                Flickable {
+                MenuTextBox {
+                    id: appSearch
+                    objectName: "appSearch"
+                    width: parent.width
+                    placeholderText: qsTr("Search apps")
+                    mapToScreen: (x, y) => root.screenPoint(appSearch, x, y)
+                    onTextChanged: if (root.mode === "openWith") root.filterApps()
+                    onAccepted: if (text.trim() !== "") root.launchChosen(false)
+                }
+                ListView {
+                    id: appList
+                    objectName: "appList"
                     width: parent.width
                     height: 340
-                    contentHeight: appList.height
                     clip: true
                     boundsBehavior: Flickable.StopAtBounds
-                    Column {
-                        id: appList
-                        width: parent.width
-                        spacing: 2
-                        Section { visible: root.suggested.length > 0; text: qsTr("Suggested apps"); topPadding: 0; bottomPadding: 4 }
-                        Repeater {
-                            model: root.suggested
-                            delegate: Choice {
-                                required property var modelData
-                                icon.name: modelData.icon
-                                text: modelData.name
-                                checked: root.chosen === modelData.id
-                                onClicked: root.chosen = modelData.id
-                                onDoubleClicked: { root.chosen = modelData.id; root.launchChosen(false) }
-                            }
-                        }
-                        Section { text: qsTr("Other apps"); bottomPadding: 4 }
-                        Repeater {
-                            model: root.others
-                            delegate: Choice {
-                                required property var modelData
-                                icon.name: modelData.icon
-                                text: modelData.name
-                                checked: root.chosen === modelData.id
-                                onClicked: root.chosen = modelData.id
-                                onDoubleClicked: { root.chosen = modelData.id; root.launchChosen(false) }
-                            }
-                        }
+                    WheelScroll {}
+                    C.ScrollBar.vertical: C.ScrollBar { policy: C.ScrollBar.AsNeeded }
+                    spacing: 2
+                    model: root.apps
+                    section.property: "group"
+                    section.delegate: Section {
+                        required property string section
+                        text: section === "suggested" ? qsTr("Suggested apps") : qsTr("Other apps")
+                        bottomPadding: 6
+                    }
+                    delegate: Choice {
+                        required property var modelData
+                        objectName: "app:" + modelData.id
+                        width: ListView.view ? ListView.view.width : 0
+                        icon.name: modelData.icon
+                        text: modelData.name
+                        checked: root.chosen === modelData.id
+                        onClicked: root.chosen = modelData.id
+                        onDoubleClicked: { root.chosen = modelData.id; root.launchChosen(false) }
+                    }
+                    Note {
+                        visible: appList.count === 0
+                        y: 8
+                        text: qsTr("No apps match your search.")
                     }
                 }
                 Row {

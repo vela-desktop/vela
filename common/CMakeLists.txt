@@ -188,7 +188,8 @@ set(CONTROLS_QML_FILES
     controls/PanelMotion.qml
     controls/Dialog.qml
     controls/StartIcon.qml
-    controls/NavigationShortcuts.qml)
+    controls/NavigationShortcuts.qml
+    controls/WheelScroll.qml)
 foreach(file IN LISTS CONTROLS_QML_FILES)
     get_filename_component(name ${file} NAME)
     set_source_files_properties(${file} PROPERTIES QT_RESOURCE_ALIAS ${name})
@@ -220,6 +221,8 @@ qt_add_qml_module(vela-controls
         src/systemfont.h
         src/themefile.h
         src/velaconf.h
+        src/wheelscroller.cpp
+        src/wheelscroller.h
         ${CONTROLS_GENERATED_DIR}/ext-background-effect-v1-client-protocol.h
         ${CONTROLS_GENERATED_DIR}/ext-background-effect-v1-protocol.c)
 
@@ -279,6 +282,12 @@ if(VELA_BUILD_TOOLS)
     target_compile_options(vela-navigation-buttons-test PRIVATE -Wall -Wextra)
     target_link_libraries(vela-navigation-buttons-test PRIVATE Qt6::Gui Qt6::Test)
     vela_add_qt_test(NAME navigation-buttons COMMAND vela-navigation-buttons-test TIMEOUT 30)
+
+    # The wheel as Qt sends it on Wayland (wheelscroller.cpp).
+    qt_add_executable(vela-wheelscroller-test tests/wheelscroller_test.cpp)
+    target_compile_options(vela-wheelscroller-test PRIVATE -Wall -Wextra)
+    target_link_libraries(vela-wheelscroller-test PRIVATE vela-controls vela-controlsplugin Qt6::Test)
+    vela_add_qt_test(NAME wheelscroller COMMAND vela-wheelscroller-test TIMEOUT 30)
 
     # vela-color against Material Color Utilities' own results.
     qt_add_executable(vela-color-test tests/color_test.cpp)
