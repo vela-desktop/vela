@@ -73,13 +73,47 @@ TEST(BufferDeathTest, LengthOverflowAborts)
 TEST(Buffer, JsonStringsAreEscaped)
 {
     vela_buffer buffer = {};
-    vela_buffer_append_json(&buffer, "Desktop \"1\"\\ok\n\tend\x01");
-    EXPECT_EQ(text(buffer), "\"Desktop \\\"1\\\"\\\\ok\\n\\tend\\u0001\"");
+    vela_buffer_append_json(&buffer, "Desktop \"1\"\\ok\n\r\t\b\fend\x01");
+    EXPECT_EQ(text(buffer), "\"Desktop \\\"1\\\"\\\\ok\\n\\r\\t\\b\\fend\\u0001\"");
     vela_buffer_finish(&buffer);
     vela_buffer_append_json(&buffer, nullptr);
     vela_buffer_append_json(&buffer, "è");
     EXPECT_EQ(text(buffer), "\"\"\"è\"");
     vela_buffer_finish(&buffer);
+}
+
+TEST(Buffer, JsonReplacesInvalidUtf8)
+{
+    vela_buffer buffer = {};
+    // Lone invalid byte (0xFF), Latin-1 'é' (0xE9), overlong 2-byte (0xC0 0xAF),
+    // and UTF-16 surrogate (0xED 0xA0 0x80) must become U+FFFD so JSON stays valid.
+    vela_buffer_append_json(&buffer,
+        "a\xff"
+        "b\xe9"
+        "c\xc0\xaf"
+        "d\xed\xa0\x80"
+        "e");
+    EXPECT_EQ(text(buffer),
+        "\"a\xef\xbf\xbd"
+        "b\xef\xbf\xbd"
+        "c\xef\xbf\xbd\xef\xbf\xbd"
+        "d\xef\xbf\xbd\xef\xbf\xbd\xef\xbf\xbd"
+        "e\"");
+    vela_buffer_finish(&buffer);
+    // Valid 4-byte emoji (U+1F600) is preserved verbatim.
+    vela_buffer_append_json(&buffer, "\xf0\x9f\x98\x80");
+    EXPECT_EQ(text(buffer), "\"\xf0\x9f\x98\x80\"");
+    vela_buffer_finish(&buffer);
+}
+
+TEST(EnvOne, MatchesExactOne)
+{
+    setenv("VELA_TEST_ENV_ONE", "1", 1);
+    EXPECT_TRUE(vela_env_one("VELA_TEST_ENV_ONE"));
+    setenv("VELA_TEST_ENV_ONE", "10", 1);
+    EXPECT_FALSE(vela_env_one("VELA_TEST_ENV_ONE"));
+    unsetenv("VELA_TEST_ENV_ONE");
+    EXPECT_FALSE(vela_env_one("VELA_TEST_ENV_ONE"));
 }
 
 TEST(DesktopNames, SeparatedByColons)

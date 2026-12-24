@@ -520,9 +520,8 @@ static void start_pieces(struct vela_texture *texture, VkCommandBuffer cmd)
     };
     vkCmdCopyImage(cmd, texture->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, upload->image,
         VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &copy);
-    image_barrier(cmd, texture->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
-        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT,
-        SHOWN_STAGES, VK_ACCESS_2_NONE);
+    image_barrier(cmd, texture->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+        VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_READ_BIT, SHOWN_STAGES, SHOWN_ACCESS);
 }
 
 // The last piece is recorded: the texture shows the new image from the next
@@ -750,7 +749,8 @@ static VkCommandBuffer record_readback(struct vela_texture *texture, const struc
     uint32_t own_family = texture->foreign ? vk->queue_family : VK_QUEUE_FAMILY_IGNORED;
     const VkImageMemoryBarrier2 before = {
         .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
-        .srcStageMask = texture->foreign ? VK_PIPELINE_STAGE_2_NONE : VK_PIPELINE_STAGE_2_COPY_BIT,
+        .srcStageMask = texture->foreign ? VK_PIPELINE_STAGE_2_NONE
+                                         : (VK_PIPELINE_STAGE_2_COPY_BIT | VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT),
         .srcAccessMask = texture->foreign ? VK_ACCESS_2_NONE : VK_ACCESS_2_TRANSFER_WRITE_BIT,
         .dstStageMask = VK_PIPELINE_STAGE_2_COPY_BIT,
         .dstAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT,
@@ -778,8 +778,8 @@ static VkCommandBuffer record_readback(struct vela_texture *texture, const struc
         .sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2,
         .srcStageMask = VK_PIPELINE_STAGE_2_COPY_BIT,
         .srcAccessMask = VK_ACCESS_2_TRANSFER_READ_BIT,
-        .dstStageMask = texture->foreign ? VK_PIPELINE_STAGE_2_NONE : VK_PIPELINE_STAGE_2_FRAGMENT_SHADER_BIT,
-        .dstAccessMask = VK_ACCESS_2_NONE,
+        .dstStageMask = texture->foreign ? VK_PIPELINE_STAGE_2_NONE : SHOWN_STAGES,
+        .dstAccessMask = texture->foreign ? VK_ACCESS_2_NONE : SHOWN_ACCESS,
         .oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
         .newLayout = rest_layout,
         .srcQueueFamilyIndex = own_family,
@@ -1259,6 +1259,8 @@ struct vela_readback *vela_renderer_readback(struct vela_renderer *renderer, str
     renderer->readbacks[renderer->readback_count++] = readback;
     renderer->readback_bytes += bytes;
     if (!arm_readback_timer(renderer, READBACK_YIELD_NS)) {
+        readback->done = NULL;
+        ++renderer->readback_failed;
         vela_readback_cancel(readback);
         return NULL;
     }
@@ -1313,10 +1315,6 @@ void vela_texture_release(struct vela_texture *texture, bool gpu_done)
     }
     if (texture->buffer) {
         wlr_addon_finish(&texture->addon);
-        if (texture->refs <= 0) {
-            free(texture); // only the buffer cache used it
-            return;
-        }
     }
     texture->renderer = NULL;
     // Last: releasing the source can destroy this texture synchronously.

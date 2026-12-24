@@ -797,6 +797,59 @@ class X11(unittest.TestCase):
         state = self.vela.wait_for(lambda s: s.window(launcher)["minimized"], what="the launcher minimized")
         self.assertEqual([w["id"] for w in state.windows], [game, older, launcher])
 
+    def test_withdrawn_window_leaves_no_ghost_titlebar(self):
+        baseline = self.vela.pixels()
+        view_id, xid = self.open_x11_xid("ghost", 400, 300)
+        self.assertIsNotNone(self.vela.pixels().changed_bounds(baseline))
+        self.x11_control("--map", xid, "off")
+        self.vela.wait_for(lambda s: not s.has(view_id), what="withdrawn")
+        self.vela.wait_for(lambda _: self.vela.pixels().changed_bounds(baseline) is None, read_state=False,
+                           what="screen clear after X11 withdraw")
+
+    def test_long_title_does_not_disconnect_window_list(self):
+        view_id = self.open_x11("--title-len", "5000", "300", "200")
+        state = self.vela.wait_for(lambda s: s.has(view_id), what="long-titled X11 window")
+        self.assertLessEqual(len(state.window(view_id)["title"].encode("utf-8")), 1024)
+        listing = subprocess.run([tool("vela-windows"), "list"], env=self.vela.client_env,
+                                 capture_output=True, text=True, timeout=10)
+        self.assertEqual(listing.returncode, 0, listing.stderr)
+        self.assertIn("vela.x11", listing.stdout)
+        self.assertNotIn("too big", self.vela.log_text())
+
+    def test_destroying_parent_with_transients_is_clean(self):
+        before = {w["id"] for w in self.vela.state().windows}
+        proc = subprocess.Popen([tool("vela-x11"), "--transient-children", "2", "300", "200"], env=self.env)
+        self.vela.clients.append(proc)
+        self.vela.wait_for(lambda s: len({w["id"] for w in s.windows} - before) >= 3,
+                           timeout=15, what="parent and two transient children")
+        proc.terminate()
+        proc.wait(timeout=5)
+        self.vela.wait_for(lambda s: len({w["id"] for w in s.windows} - before) == 0,
+                           what="parent and transients gone")
+
+    def test_override_redirect_cannot_steal_keyboard_from_lock(self):
+        with Session(lock_hold_ms=4000, env={"VELA_TESTLOCK_LOG_KEYBOARD": "1"}) as locked_vela, \
+                locked_vela.input_session() as send:
+            if "Xwayland not available" in locked_vela.log_text():
+                self.skipTest("Xwayland not available")
+            display = locked_vela.wait_for_log("Xwayland on DISPLAY=",
+                                               lambda line: line.split("DISPLAY=")[1].split()[0])
+            locked_vela.command("lock")
+            locked_vela.wait_for_log("vela-testlock: locked")
+            locked_vela.wait_for_log("vela-testlock: keyboard-enter")
+            x11_log = os.path.join(locked_vela.directory, "or-keys.log")
+            with open(x11_log, "wb") as sink:
+                locked_vela.clients.append(subprocess.Popen(
+                    [tool("vela-x11"), "--override-redirect-only", "--log-keys", "160", "100"],
+                    env=dict(locked_vela.client_env, DISPLAY=display), stderr=sink))
+            locked_vela.wait_for_client_log(x11_log, lambda text: "vela-x11: mapped" in text,
+                                            "X11 override-redirect window mapped")
+            send("type", "pass", "sleep", "120")
+            locked_vela.wait_for(lambda _: "keyboard-key 31 1" in locked_vela.log_text(), read_state=False,
+                                 what="locker received keys despite X11 OR window")
+            with open(x11_log, encoding="utf-8", errors="replace") as log_file:
+                self.assertNotIn("vela-x11: key", log_file.read())
+
 
 if __name__ == "__main__":
     unittest.main()

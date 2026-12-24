@@ -140,6 +140,7 @@ enum vela_window_action_kind {
     VELA_WINDOW_ACTION_UNSTICKY,
     VELA_WINDOW_ACTION_APP_STICKY,
     VELA_WINDOW_ACTION_APP_UNSTICKY,
+    VELA_WINDOW_ACTION_END_TASK,
 };
 
 struct vela_window_action_args {

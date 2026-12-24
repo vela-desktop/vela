@@ -194,7 +194,24 @@ static void surface_region_to_pixels(
         map.y = floor(e->origin_y);
         bool exact = map.x == e->origin_x && map.y == e->origin_y && map.scale_x == floor(map.scale_x)
             && map.scale_y == floor(map.scale_y);
-        map.pad = exact ? 0 : 1;
+        if (e->linear) {
+            // Account for both surface-to-output scale and wp_viewport texel
+            // magnification (matching pass.c's Catmull-Rom bicubic trigger).
+            double src_w = (e->transform & 1) ? e->src.height : e->src.width;
+            double src_h = (e->transform & 1) ? e->src.width : e->src.height;
+            double mag_x = src_w > 0.0 ? (double)e->box.width / src_w : e->scale_x;
+            double mag_y = src_h > 0.0 ? (double)e->box.height / src_h : e->scale_y;
+            double max_mag = fmax(fmax(mag_x, mag_y), fmax(e->scale_x, e->scale_y));
+            if (max_mag > 1.01) {
+                // Catmull-Rom bicubic magnification samples a 4x4 texel
+                // neighborhood (up to 1.5 source texels on each side).
+                map.pad = (int)ceil(1.5 * max_mag);
+            } else {
+                map.pad = (int)ceil(0.5 * fmax(1.0, max_mag));
+            }
+        } else {
+            map.pad = exact ? 0 : 1;
+        }
     }
     vela_region_clear(out);
     int count;
@@ -435,6 +452,7 @@ static void add_surface(struct wlr_surface *surface, int sx, int sy, void *data)
             e->blur_box = vela_region_broken(&pixels)
                 ? e->box
                 : (struct wlr_box) { ext->x1, ext->y1, ext->x2 - ext->x1, ext->y2 - ext->y1 };
+            e->blur_serial = vela_blur_serial(surface);
             // Mechanism for clients, policy for ourselves: Vela's surfaces
             // are layer surfaces named vela-... (the shell's panels, the
             // polkit prompt) and windows whose app id is vela-... (Vela's
@@ -736,12 +754,11 @@ static bool same_look(const struct vela_element *a, const struct vela_element *b
 {
     bool same_texture = a->surface ? true : a->texture == b->texture;
     return a->surface == b->surface && same_texture && a->content == b->content && same_box(&a->box, &b->box)
-        && same_fbox(&a->src, &b->src)
-        && a->transform == b->transform && a->opacity == b->opacity && a->linear == b->linear
-        && same_color(&a->color, &b->color) && same_box(&a->shape_rect, &b->shape_rect)
+        && same_fbox(&a->src, &b->src) && a->transform == b->transform && a->opacity == b->opacity
+        && a->linear == b->linear && same_color(&a->color, &b->color) && same_box(&a->shape_rect, &b->shape_rect)
         && a->shape_radius == b->shape_radius && same_box(&a->shadow_window, &b->shadow_window)
-        && a->shadow_sigma == b->shadow_sigma && same_box(&a->blur_box, &b->blur_box) && a->acrylic == b->acrylic
-        && same_blur_look(&a->look, &b->look);
+        && a->shadow_sigma == b->shadow_sigma && same_box(&a->blur_box, &b->blur_box)
+        && a->blur_serial == b->blur_serial && a->acrylic == b->acrylic && same_blur_look(&a->look, &b->look);
 }
 
 // ---------------------------------------------------------------- drawing --
@@ -924,6 +941,24 @@ struct vela_output_frame *vela_output_frame_create(struct vela_scene *scene, str
 }
 
 static void send_feedback(struct vela_output_frame *frame, struct wlr_surface *surface, bool scanout);
+
+void vela_output_frame_disable(struct vela_output_frame *frame)
+{
+    for (int i = 0; i < frame->last.count; ++i) {
+        if (frame->last.items[i].surface) {
+            vela_surface_forget(frame->last.items[i].surface, frame->output);
+        }
+    }
+    frame->last.count = 0;
+    frame->visible_count = 0;
+    if (frame->feedback_surface) {
+        send_feedback(frame, frame->feedback_surface, false);
+        frame->feedback_surface = NULL;
+        frame->feedback_debounce = 0;
+    }
+    frame->commit_failed = false;
+    vela_output_frame_external_commit(frame);
+}
 
 void vela_output_frame_destroy(struct vela_output_frame *frame)
 {
@@ -1484,6 +1519,7 @@ bool vela_output_frame_render(struct vela_output_frame *frame, double lx, double
 {
     struct wlr_output *output = frame->output;
     struct vela_scene *scene = frame->scene;
+    frame->commit_failed = false;
     if (!output->enabled) {
         return false;
     }
@@ -1817,6 +1853,7 @@ bool vela_output_frame_render(struct vela_output_frame *frame, double lx, double
     if (!ok) {
         // The frame didn't reach the output: its damage must be redrawn.
         frame->delivered = previous_delivery;
+        frame->commit_failed = true;
         wlr_damage_ring_add(&frame->ring, &submitted.region);
     }
     if (color_commit_failed) {
@@ -1880,7 +1917,7 @@ static const struct vela_element *scanout_candidate(struct vela_output_frame *fr
             reason = "is translucent";
         } else if (!same_box(&e->box, &whole)) {
             reason = "doesn't cover the output exactly";
-        } else if (e->transform != transform) {
+        } else if (e->transform != wlr_output_transform_invert(transform)) {
             reason = "is rotated relative to the output";
         } else if (e->linear) {
             reason = "is scaled (buffer size differs from the output)";
@@ -2027,12 +2064,22 @@ static void update_feedback(struct vela_output_frame *frame, const struct vela_e
         frame->feedback_debounce = 0;
         return;
     }
-    if (--frame->feedback_debounce > 0) {
-        return;
+    // If the surface no longer covers the full output (un-fullscreened,
+    // minimized, closed, workspace switched), revert scanout feedback
+    // immediately rather than waiting for 30 frames on a static desktop.
+    const struct vela_element *shown = last_element(frame, frame->feedback_surface);
+    bool covers_output = shown && shown->box.x == 0 && shown->box.y == 0 && shown->box.width == frame->width
+        && shown->box.height == frame->height;
+    bool revert = !covers_output;
+    if (!revert) {
+        --frame->feedback_debounce;
+        revert = frame->feedback_debounce <= 0;
     }
-    send_feedback(frame, frame->feedback_surface, false);
-    frame->feedback_surface = NULL;
-    frame->feedback_debounce = 0;
+    if (revert) {
+        send_feedback(frame, frame->feedback_surface, false);
+        frame->feedback_surface = NULL;
+        frame->feedback_debounce = 0;
+    }
 }
 
 static void send_feedback(struct vela_output_frame *frame, struct wlr_surface *surface, bool scanout)

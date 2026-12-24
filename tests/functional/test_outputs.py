@@ -685,6 +685,35 @@ class Outputs(unittest.TestCase):
         self.assertGreaterEqual(rescued["y"], first["y"])
         self.assertLessEqual(rescued["y"] + rescued["h"], first["y"] + first["h"])
 
+    def test_all_disabled_configuration_is_rejected(self):
+        result = subprocess.run([tool("vela-randr"), "--output", "HEADLESS-1", "--off"],
+                                env=self.vela.client_env, capture_output=True, text=True, timeout=10)
+        self.assertNotEqual(result.returncode, 0)
+        state = self.vela.state()
+        self.assertEqual(len(state["outputs"]), 1)
+        self.assertEqual(state["outputs"][0]["name"], "HEADLESS-1")
+
+    def test_unplugging_last_enabled_output_reenables_disabled_output(self):
+        self.add_second()
+        self.vela.randr("--output", "HEADLESS-1", "--off")
+        self.vela.wait_for(lambda s: [o["name"] for o in s["outputs"] if o["enabled"]] == ["HEADLESS-2"],
+                           what="HEADLESS-1 disabled")
+        self.vela.command("test-output remove HEADLESS-2")
+        state = self.vela.wait_for(lambda s: [o["name"] for o in s["outputs"] if o["enabled"]] == ["HEADLESS-1"],
+                                   what="HEADLESS-1 automatically re-enabled")
+        self.assertEqual([o["name"] for o in state["outputs"] if o["enabled"]], ["HEADLESS-1"])
+
+    def test_vrr_not_marked_unsupported_while_screens_off(self):
+        self.vela.command("test-power off")
+        self.vela.wait_for(lambda s: all(not o["powered"] for o in s["outputs"]), what="screens off")
+        conf = os.path.join(self.vela.env["XDG_CONFIG_HOME"], "vela", "vela.conf")
+        os.makedirs(os.path.dirname(conf), exist_ok=True)
+        with open(conf, "a", encoding="utf-8") as cfg:
+            cfg.write("\nvariable-refresh = always\n")
+        self.vela.command("reload-config")
+        self.vela.wait_for_log("Settings: reloading vela.conf")
+        self.assertNotIn("VRR not supported", self.vela.log_text())
+
 
 if __name__ == "__main__":
     unittest.main()

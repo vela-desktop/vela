@@ -464,6 +464,9 @@ static void theme(struct vela_server *server, const struct vela_theme_args *args
 // <name>, workspace move <from> <to>: from Task View.
 static void workspace(struct vela_server *server, const struct vela_workspace_args *args)
 {
+    if (server->locked) {
+        return;
+    }
     switch (args->verb) {
     case VELA_WORKSPACE_SWITCH: vela_workspaces_switch(server, args->a, true); break;
     case VELA_WORKSPACE_NEW: {
