@@ -5,8 +5,19 @@
 
 #include <errno.h>
 #include <poll.h>
+#include <stdint.h>
 #include <string.h>
+#include <time.h>
 #include <unistd.h>
+
+#define SYNC_WAIT_TIMEOUT_MS 10000
+
+static int64_t monotonic_ms(void)
+{
+    struct timespec t;
+    clock_gettime(CLOCK_MONOTONIC, &t);
+    return (int64_t)t.tv_sec * 1000 + t.tv_nsec / 1000000;
+}
 
 bool vela_sync_file_enabled(bool supported, bool nvidia, unsigned driver_major, const char *override)
 {
@@ -29,10 +40,21 @@ bool vela_sync_wait_close(int fd)
         return false;
     }
     struct pollfd pfd = { .fd = fd, .events = POLLIN };
+    const int64_t deadline = monotonic_ms() + SYNC_WAIT_TIMEOUT_MS;
     int result;
-    do {
-        result = poll(&pfd, 1, -1);
-    } while (result < 0 && errno == EINTR);
+    for (;;) {
+        int64_t remaining = deadline - monotonic_ms();
+        int timeout = remaining > 0 ? (int)remaining : 0;
+        result = poll(&pfd, 1, timeout);
+        if (result < 0 && errno == EINTR) {
+            if (monotonic_ms() >= deadline) {
+                result = 0;
+                break;
+            }
+            continue;
+        }
+        break;
+    }
     bool ready = result > 0 && (pfd.revents & (POLLIN | POLLERR));
     close(fd);
     return ready;

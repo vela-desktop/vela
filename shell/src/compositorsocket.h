@@ -24,6 +24,11 @@ inline QString socketPath()
 // Connected and `command` written, or false within `timeoutMs` per step.
 inline bool send(QLocalSocket& socket, const QByteArray& command, int timeoutMs)
 {
+    // The compositor frames commands by newline and rejects NUL bytes: never
+    // allow a single call to inject additional command lines.
+    if (command.isEmpty() || command.contains('\n') || command.contains('\r') || command.contains('\0')) {
+        return false;
+    }
     socket.connectToServer(socketPath());
     if (!socket.waitForConnected(timeoutMs)) {
         return false;

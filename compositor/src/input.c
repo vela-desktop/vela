@@ -7,6 +7,8 @@
 #include "listen.h"
 #include "workspace.h"
 #include "view.h"
+#include "layer.h"
+#include "focus.h"
 #include "switcher.h"
 #include "lock.h"
 #include "interact.h"
@@ -43,6 +45,9 @@
 #include <wlr/types/wlr_primary_selection.h>
 #include <wlr/types/wlr_relative_pointer_v1.h>
 #include <wlr/types/wlr_seat.h>
+#include <wlr/types/wlr_session_lock_v1.h>
+#include <wlr/types/wlr_xdg_shell.h>
+#include <wlr/types/wlr_layer_shell_v1.h>
 #include <wlr/types/wlr_virtual_keyboard_v1.h>
 #include <wlr/types/wlr_virtual_pointer_v1.h>
 #include <wlr/types/wlr_xcursor_manager.h>
@@ -316,10 +321,6 @@ void vela_input_reload(struct vela_input *input)
     load_keyboard_choices(input, &settings);
     load_custom_shortcuts(input);
     vela_config_finish(&settings);
-    struct wlr_seat *seat = input->server->seat;
-    if (seat->keyboard_state.keyboard) {
-        wlr_seat_set_keyboard(seat, seat->keyboard_state.keyboard); // the new layout to the apps
-    }
     load_pointer_settings(input);
 }
 
@@ -484,10 +485,25 @@ static void handle_new_virtual_keyboard(struct wl_listener *listener, void *data
 
 // --------------------------------------------------- pointer constraints --
 
+static void apply_constraint_hint(struct vela_input *input, struct wlr_pointer_constraint_v1 *constraint)
+{
+    struct wlr_seat *seat = input->server->seat;
+    struct wlr_cursor *cursor = input->server->cursor;
+    if (constraint->type == WLR_POINTER_CONSTRAINT_V1_LOCKED && constraint->current.cursor_hint.enabled
+        && seat->pointer_state.focused_surface == constraint->surface) {
+        double density = vela_surface_density(constraint->surface);
+        double origin_x = cursor->x - seat->pointer_state.sx / density;
+        double origin_y = cursor->y - seat->pointer_state.sy / density;
+        wlr_cursor_warp(cursor, NULL, origin_x + constraint->current.cursor_hint.x / density,
+            origin_y + constraint->current.cursor_hint.y / density);
+    }
+}
+
 static void handle_constraint_destroy(struct wl_listener *listener, void *data)
 {
     struct vela_constraint *constraint = wl_container_of(listener, constraint, destroy);
     if (constraint->input->active_constraint == constraint->wlr) {
+        apply_constraint_hint(constraint->input, constraint->wlr);
         constraint->input->active_constraint = NULL;
         // The app let go of the pointer, maybe with a window opened over it
         // meanwhile: it goes to what is under it (vela_interact_rebase()).
@@ -518,7 +534,6 @@ static void handle_new_constraint(struct wl_listener *listener, void *data)
 void vela_input_constrain(struct vela_input *input, struct wlr_surface *surface)
 {
     struct wlr_seat *seat = input->server->seat;
-    struct wlr_cursor *cursor = input->server->cursor;
     struct wlr_pointer_constraint_v1 *constraint
         = surface ? wlr_pointer_constraints_v1_constraint_for_surface(input->pointer_constraints, surface, seat) : NULL;
     if (constraint == input->active_constraint) {
@@ -527,14 +542,7 @@ void vela_input_constrain(struct vela_input *input, struct wlr_surface *surface)
     struct wlr_pointer_constraint_v1 *previous = input->active_constraint;
     if (previous) {
         // Unlocked: the cursor shows again where the app says it left it.
-        if (previous->type == WLR_POINTER_CONSTRAINT_V1_LOCKED && previous->current.cursor_hint.enabled
-            && seat->pointer_state.focused_surface == previous->surface) {
-            double density = vela_surface_density(previous->surface);
-            double origin_x = cursor->x - seat->pointer_state.sx / density;
-            double origin_y = cursor->y - seat->pointer_state.sy / density;
-            wlr_cursor_warp(cursor, NULL, origin_x + previous->current.cursor_hint.x / density,
-                origin_y + previous->current.cursor_hint.y / density);
-        }
+        apply_constraint_hint(input, previous);
         input->active_constraint = NULL;
         wlr_pointer_constraint_v1_send_deactivated(previous); // can destroy it
     }
@@ -708,7 +716,7 @@ static void handle_swipe_begin(struct wl_listener *listener, void *data)
     input->swipe.action = event->fingers == 3 ? input->three_fingers
         : event->fingers == 4                 ? input->four_fingers
                                               : VELA_SWIPE_NONE;
-    input->swipe.ours = input->swipe.action != VELA_SWIPE_NONE && !server->locked
+    input->swipe.ours = input->swipe.action != VELA_SWIPE_NONE && !server->locked && !vela_focus_modal_layer(server)
         && !vela_input_shortcuts_inhibited(input);
     if (!input->swipe.ours) {
         wlr_pointer_gestures_v1_send_swipe_begin(input->gestures, server->seat, event->time_msec, event->fingers);
@@ -866,14 +874,226 @@ static void drag_icon_destroy(struct vela_drag_icon *icon)
     }
     wl_list_remove(&icon->commit.link);
     wl_list_remove(&icon->destroy.link);
+    if (icon->node) {
+        vela_node_destroy(&icon->node->node);
+    }
     vela_node_destroy(&icon->tree->node);
     icon->input->drag_icon = NULL;
     free(icon);
 }
 
-void vela_input_keyboard_enter(struct vela_input *input, struct wlr_surface *surface)
+static struct wl_client *active_popup_grab_client(struct vela_server *server)
+{
+    if (!server->xdg_shell) {
+        return NULL;
+    }
+    struct wlr_seat *seat = server->seat;
+    struct wlr_xdg_popup_grab *grab;
+    wl_list_for_each(grab, &server->xdg_shell->popup_grabs, link)
+    {
+        if (grab->seat == seat
+            && (seat->pointer_state.grab == &grab->pointer_grab || seat->keyboard_state.grab == &grab->keyboard_grab
+                || seat->touch_state.grab == &grab->touch_grab)) {
+            return grab->client;
+        }
+    }
+    return NULL;
+}
+
+void vela_input_end_grabs(struct vela_input *input, bool include_drag)
 {
     struct wlr_seat *seat = input->server->seat;
+    if (input->cancel_grab_idle) {
+        wl_event_source_remove(input->cancel_grab_idle);
+        input->cancel_grab_idle = NULL;
+    }
+    if (seat->drag) {
+        if (!include_drag) {
+            return;
+        }
+        // Callers passing include_drag=true (lock, privileged focus) manage
+        // focus themselves; suppress handle_drag_destroy's refocus callback.
+        input->drag_refocus = false;
+        switch (seat->drag->grab_type) {
+        case WLR_DRAG_GRAB_KEYBOARD_POINTER: wlr_seat_pointer_end_grab(seat); break;
+        case WLR_DRAG_GRAB_KEYBOARD_TOUCH: wlr_seat_touch_end_grab(seat); break;
+        case WLR_DRAG_GRAB_KEYBOARD: wlr_seat_keyboard_end_grab(seat); break;
+        }
+    }
+    if (!seat->drag) {
+        if (wlr_seat_pointer_has_grab(seat)) {
+            wlr_seat_pointer_end_grab(seat);
+        }
+        if (wlr_seat_keyboard_has_grab(seat)) {
+            wlr_seat_keyboard_end_grab(seat);
+        }
+        if (wlr_seat_touch_has_grab(seat)) {
+            wlr_seat_touch_end_grab(seat);
+        }
+    }
+}
+
+void vela_input_cancel_swipe(struct vela_input *input)
+{
+    memset(&input->swipe, 0, sizeof(input->swipe));
+}
+
+static bool popup_grab_authorized(struct vela_server *server, struct wl_client *grab_client)
+{
+    if (!grab_client || server->locked) {
+        return false;
+    }
+    struct vela_layer_surface *modal = vela_focus_modal_layer(server);
+    if (modal) {
+        return modal->wlr->surface->resource && wl_resource_get_client(modal->wlr->surface->resource) == grab_client;
+    }
+    struct vela_view *prompt = vela_views_system_prompt(server);
+    if (prompt) {
+        struct wlr_surface *ps = vela_view_surface(prompt);
+        return ps && ps->resource && wl_resource_get_client(ps->resource) == grab_client;
+    }
+    struct wlr_seat *seat = server->seat;
+    struct wlr_surface *kb = seat->keyboard_state.focused_surface;
+    struct wlr_surface *ptr = seat->pointer_state.focused_surface;
+    if (kb && kb->resource && wl_resource_get_client(kb->resource) == grab_client) {
+        return true;
+    }
+    if (ptr && ptr->resource && wl_resource_get_client(ptr->resource) == grab_client) {
+        return true;
+    }
+    return false;
+}
+
+static void cancel_unauthorized_grab(void *data)
+{
+    struct vela_input *input = data;
+    input->cancel_grab_idle = NULL;
+    struct vela_server *server = input->server;
+    if (server->seat->drag) {
+        return;
+    }
+    struct wl_client *grab_client = active_popup_grab_client(server);
+    if (grab_client && !popup_grab_authorized(server, grab_client)) {
+        vela_input_end_grabs(input, false);
+    }
+}
+
+static void check_grab_begin(struct vela_input *input)
+{
+    struct vela_server *server = input->server;
+    if (server->seat->drag) {
+        return;
+    }
+    struct wl_client *grab_client = active_popup_grab_client(server);
+    if (grab_client && !popup_grab_authorized(server, grab_client) && !input->cancel_grab_idle) {
+        // Defer until after xdg_popup_handle_grab finishes starting all three
+        // (pointer, keyboard, touch) grabs so no trailing touch grab survives.
+        input->cancel_grab_idle = wl_event_loop_add_idle(server->loop, cancel_unauthorized_grab, input);
+    }
+}
+
+static void handle_pointer_grab_begin(struct wl_listener *listener, void *data)
+{
+    struct vela_input *input = wl_container_of(listener, input, pointer_grab_begin);
+    check_grab_begin(input);
+}
+
+static void handle_keyboard_grab_begin(struct wl_listener *listener, void *data)
+{
+    struct vela_input *input = wl_container_of(listener, input, keyboard_grab_begin);
+    check_grab_begin(input);
+}
+
+static void handle_touch_grab_begin(struct wl_listener *listener, void *data)
+{
+    struct vela_input *input = wl_container_of(listener, input, touch_grab_begin);
+    struct vela_server *server = input->server;
+    if (server->seat->drag) {
+        return;
+    }
+    // wlroots xdg_popup_handle_grab starts pointer -> keyboard -> touch in
+    // order, so by touch_grab_begin all three grabs are in place and an
+    // unauthorized popup grab can be cancelled synchronously with zero window
+    // for input events in the same epoll batch.
+    struct wl_client *grab_client = active_popup_grab_client(server);
+    if (grab_client && !popup_grab_authorized(server, grab_client)) {
+        vela_input_end_grabs(input, false);
+        return;
+    }
+    check_grab_begin(input);
+}
+
+static bool surface_is_privileged_focus(struct vela_server *server, struct wlr_surface *surface)
+{
+    if (!surface) {
+        return false;
+    }
+    if (server->locked && wlr_session_lock_surface_v1_try_from_wlr_surface(surface)) {
+        return true;
+    }
+    struct vela_layer_surface *modal = vela_focus_modal_layer(server);
+    if (modal && modal->wlr->surface == surface) {
+        return true;
+    }
+    struct vela_view *prompt = vela_views_system_prompt(server);
+    if (prompt && vela_view_surface(prompt) == surface) {
+        return true;
+    }
+    return false;
+}
+
+void vela_input_release_constraint_if_other(struct vela_input *input, struct wlr_surface *target)
+{
+    if (!input || !input->active_constraint) {
+        return;
+    }
+    struct wlr_surface *constrained = input->active_constraint->surface;
+    if (target && wlr_surface_get_root_surface(constrained) == wlr_surface_get_root_surface(target)) {
+        return;
+    }
+    struct vela_server *server = input->server;
+    struct wlr_seat *seat = server->seat;
+    vela_input_constrain(input, NULL);
+    if (seat->pointer_state.focused_surface == constrained) {
+        wlr_seat_pointer_clear_focus(seat);
+        vela_scene_changed(server->scene);
+    }
+}
+
+void vela_input_keyboard_enter(struct vela_input *input, struct wlr_surface *surface)
+{
+    struct vela_server *server = input->server;
+    struct wlr_seat *seat = server->seat;
+    // Defense in depth: while locked, only a session-lock surface may hold
+    // keyboard focus.
+    if (server->locked) {
+        if (!surface || !wlr_session_lock_surface_v1_try_from_wlr_surface(surface)) {
+            return;
+        }
+    }
+
+    const bool privileged = surface_is_privileged_focus(server, surface);
+    struct wl_client *target_client = (surface && surface->resource) ? wl_resource_get_client(surface->resource) : NULL;
+    if (seat->drag) {
+        if (privileged) {
+            vela_input_end_grabs(input, true);
+        } else {
+            // Drag keyboard grabs ignore enter; re-apply focus once the drag ends.
+            input->drag_refocus = true;
+        }
+    } else if (wlr_seat_keyboard_has_grab(seat) || wlr_seat_pointer_has_grab(seat) || wlr_seat_touch_has_grab(seat)) {
+        struct wl_client *grab_client = active_popup_grab_client(server);
+        if (privileged || !grab_client || grab_client != target_client) {
+            vela_input_end_grabs(input, false);
+        }
+    }
+
+    // Privileged focus (lock screen, polkit, system prompt) always releases an
+    // active pointer constraint held by another client.
+    if (privileged) {
+        vela_input_release_constraint_if_other(input, surface);
+    }
+
     struct wlr_keyboard *keyboard = wlr_seat_get_keyboard(seat);
     if (keyboard) {
         // A shortcut's release stays with the compositor (keyboard.c).
@@ -921,12 +1141,31 @@ static void handle_drag_icon_destroy(struct wl_listener *listener, void *data)
     drag_icon_destroy(icon);
 }
 
+static void handle_drag_destroy(struct wl_listener *listener, void *data)
+{
+    struct vela_input *input = wl_container_of(listener, input, drag_destroy);
+    vela_unlisten(&input->drag_destroy);
+    if (input->drag_refocus) {
+        input->drag_refocus = false;
+        struct vela_server *server = input->server;
+        if (server->focused_layer && server->focused_layer->wlr->surface->mapped
+            && vela_layer_surface_wants_keyboard(server->focused_layer)) {
+            vela_focus_layer(server, server->focused_layer);
+        } else {
+            vela_focus_refocus(server);
+        }
+    }
+}
+
 static void handle_start_drag(struct wl_listener *listener, void *data)
 {
     struct vela_input *input = wl_container_of(listener, input, start_drag);
     struct wlr_drag *drag = data;
     // From here the drag drives the pointer.
     memset(&input->implicit_grab, 0, sizeof(input->implicit_grab));
+    input->drag_refocus = false;
+    vela_unlisten(&input->drag_destroy);
+    vela_listen(&drag->events.destroy, &input->drag_destroy, handle_drag_destroy);
     if (!drag->icon) {
         return;
     }
@@ -945,15 +1184,19 @@ static void handle_start_drag(struct wl_listener *listener, void *data)
 
 // --------------------------------------------------------------- pasting --
 
-// The key that types "v" in the current layout (0: none).
-static xkb_keycode_t key_for_v(struct xkb_keymap *keymap)
+// The key that types "v" in the active or any layout (0: none).
+static xkb_keycode_t key_for_v(struct xkb_keymap *keymap, xkb_layout_index_t active_layout)
 {
-    for (xkb_keycode_t code = xkb_keymap_min_keycode(keymap); code <= xkb_keymap_max_keycode(keymap); ++code) {
-        const xkb_keysym_t *syms = NULL;
-        int n = xkb_keymap_key_get_syms_by_level(keymap, code, 0, 0, &syms);
-        for (int i = 0; i < n; ++i) {
-            if (syms[i] == XKB_KEY_v) {
-                return code;
+    xkb_layout_index_t layouts = xkb_keymap_num_layouts(keymap);
+    for (xkb_layout_index_t pass = 0; pass < layouts; ++pass) {
+        xkb_layout_index_t layout = (active_layout + pass) % layouts;
+        for (xkb_keycode_t code = xkb_keymap_min_keycode(keymap); code <= xkb_keymap_max_keycode(keymap); ++code) {
+            const xkb_keysym_t *syms = NULL;
+            int n = xkb_keymap_key_get_syms_by_level(keymap, code, layout, 0, &syms);
+            for (int i = 0; i < n; ++i) {
+                if (syms[i] == XKB_KEY_v) {
+                    return code;
+                }
             }
         }
     }
@@ -990,7 +1233,8 @@ static int handle_paste_timer(void *data)
         return 0;
     }
     struct xkb_keymap *keymap = keyboard->keymap;
-    xkb_keycode_t v = key_for_v(keymap);
+    xkb_layout_index_t layout = keyboard->modifiers.group;
+    xkb_keycode_t v = key_for_v(keymap, layout);
     if (!v) {
         return 0;
     }
@@ -1076,6 +1320,10 @@ struct vela_input *vela_input_create(struct vela_server *server)
         handle_request_set_primary_selection);
     vela_listen(&seat->events.request_start_drag, &input->request_start_drag, handle_request_start_drag);
     vela_listen(&seat->events.start_drag, &input->start_drag, handle_start_drag);
+    wl_list_init(&input->drag_destroy.link);
+    vela_listen(&seat->events.pointer_grab_begin, &input->pointer_grab_begin, handle_pointer_grab_begin);
+    vela_listen(&seat->events.keyboard_grab_begin, &input->keyboard_grab_begin, handle_keyboard_grab_begin);
+    vela_listen(&seat->events.touch_grab_begin, &input->touch_grab_begin, handle_touch_grab_begin);
     struct wlr_cursor_shape_manager_v1 *shapes = VELA_MUST(wlr_cursor_shape_manager_v1_create(display, 1));
     vela_listen(&shapes->events.request_set_shape, &input->request_set_shape, handle_request_set_shape);
 
@@ -1125,6 +1373,15 @@ void vela_input_destroy(struct vela_input *input)
     }
 #endif
     drag_icon_destroy(input->drag_icon);
+    vela_unlisten(&input->drag_destroy);
+    if (input->cancel_grab_idle) {
+        wl_event_source_remove(input->cancel_grab_idle);
+        input->cancel_grab_idle = NULL;
+    }
+    if (input->keymap) {
+        xkb_keymap_unref(input->keymap);
+        input->keymap = NULL;
+    }
     if (input->super_timer) {
         wl_event_source_remove(input->super_timer);
     }
@@ -1149,6 +1406,9 @@ void vela_input_destroy(struct vela_input *input)
         &input->request_set_primary_selection,
         &input->request_start_drag,
         &input->start_drag,
+        &input->pointer_grab_begin,
+        &input->keyboard_grab_begin,
+        &input->touch_grab_begin,
         &input->motion,
         &input->motion_absolute,
         &input->button,

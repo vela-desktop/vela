@@ -8,6 +8,7 @@
 // connection to the private bus of dbus-run-session.
 
 #include "appmodel.h"
+#include "compositorsocket.h"
 #include "config.h"
 #include "foreigntoplevels.h"
 #include "launcherentry.h"
@@ -340,7 +341,7 @@ private slots:
         model.closeWindows(0);
         QCOMPARE(requests, QStringList({ QStringLiteral("close w-1"), QStringLiteral("close w-2") }));
         model.endTask(1);
-        QCOMPARE(commands.takeLast(), QByteArray("end-task player"));
+        QCOMPARE(commands.takeLast(), QByteArray("window w-3 end-task"));
         model.endTask(4);
         QVERIFY(commands.isEmpty());
         QCOMPARE(model.appIds(0), QStringList { QStringLiteral("editor") }); // once for both windows
@@ -458,10 +459,35 @@ private slots:
         model.activate(0);
         QCOMPARE(requests.takeLast(), QStringLiteral("activate w-mail"));
         model.endTask(0);
-        QCOMPARE(commands.takeLast(), QByteArray("end-task mail"));
+        QCOMPARE(commands.takeLast(), QByteArray("window w-mail end-task"));
         model.toggleDesktop();
         QVERIFY(requests.contains(QStringLiteral("minimize w-mail")));
         QDBusConnection::disconnectFromBus(name);
+    }
+
+    // Control characters in app_id cannot inject additional compositor socket commands.
+    void endTaskCannotInjectCommands()
+    {
+        AppModel apps;
+        apps.reload();
+        FakeWindows windows;
+        TaskbarModel model(&apps, &windows);
+        // With an opaque identifier, endTask addresses the window by id instead of appId.
+        windows.open(QStringLiteral("w-evil"), QStringLiteral("Evil"), QStringLiteral("evil\nlogout"));
+        model.endTask(0);
+        QCOMPARE(commands.takeLast(), QByteArray("window w-evil end-task"));
+
+        // Without an identifier, control characters in appId are refused.
+        windows.open(QString(), QStringLiteral("NoId"), QStringLiteral("bad\nlogout"));
+        commands.clear();
+        model.endTask(1);
+        QVERIFY(commands.isEmpty());
+
+        // Low-level socket helper also rejects newlines, carriage returns, and NUL.
+        QLocalSocket socket;
+        QVERIFY(!compositor::send(socket, QByteArray("end-task foo\nlogout"), 10));
+        QVERIFY(!compositor::send(socket, QByteArray("end-task foo\rlogout"), 10));
+        QVERIFY(!compositor::send(socket, QByteArray("end-task foo\0logout", 19), 10));
     }
 
     // A launcher dropped on the taskbar: pinned before the button it fell on.

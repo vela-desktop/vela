@@ -482,12 +482,18 @@ static void unmanaged_place(struct unmanaged *menu)
 static void handle_unmanaged_map(struct wl_listener *listener, void *data)
 {
     struct unmanaged *menu = wl_container_of(listener, menu, map);
+    struct vela_server *server = menu->server;
     unmanaged_place(menu);
     unmanaged_restack(menu);
     vela_node_set_enabled(&menu->tree->node, true);
-    // BELOW backdrops must not steal keyboard focus from the game.
-    if (!menu->x11->below && wlr_xwayland_surface_override_redirect_wants_focus(menu->x11)) {
-        vela_input_keyboard_enter(menu->server->input, menu->x11->surface);
+    // BELOW backdrops must not steal keyboard focus from the game, and an X11
+    // override-redirect window must never take focus while locked, over a
+    // modal layer or system prompt, or from a non-XWayland client.
+    struct wlr_surface *focused = server->seat->keyboard_state.focused_surface;
+    if (!menu->x11->below && !server->locked && !vela_focus_modal_layer(server) && !vela_views_system_prompt(server)
+        && focused && wlr_xwayland_surface_try_from_wlr_surface(focused)
+        && wlr_xwayland_surface_override_redirect_wants_focus(menu->x11)) {
+        vela_input_keyboard_enter(server->input, menu->x11->surface);
     }
 }
 
@@ -758,6 +764,9 @@ static void handle_dissociate(struct wl_listener *listener, void *data)
 static void handle_destroy(struct wl_listener *listener, void *data)
 {
     struct vela_view *view = wl_container_of(listener, view, destroy);
+    // Clear x11->data before freeing the view: wlroots emits destroy before
+    // detaching children one by one, and each child's set_parent walks views.
+    view->x11->data = NULL;
     cancel_wine_style(view);
     cancel_initial_state(view);
     vela_view_destroy(view);
@@ -813,6 +822,7 @@ static void handle_request_configure(struct wl_listener *listener, void *data)
         width = fitted.width;
         height = fitted.height - bar;
     }
+    vela_view_finish_open_animation(view);
     vela_node_set_position(&view->tree->node, lx, ly);
     view->x11_width = width;
     view->x11_height = height;
@@ -820,6 +830,9 @@ static void handle_request_configure(struct wl_listener *listener, void *data)
         view->x11_density = d;
         vela_surface_set_density(view->x11->surface, d);
     }
+    // Always reply to ConfigureRequest (ICCCM 4.1.5), even if geometry did not
+    // change after clamping.
+    view->x11_sent = (struct wlr_box) { 0 };
     vela_view_sync_x11(view);
     // Moved to another output at the same size: no commit tells the taskbar.
     vela_view_update_taskbar_output(view);
@@ -1018,6 +1031,7 @@ static struct vela_view *view_create(struct vela_server *server, struct wlr_xway
     vela_listen(&x11->events.set_title, &view->set_title, handle_set_title);
     vela_listen(&x11->events.set_decorations, &view->set_decorations, handle_set_decorations);
     vela_listen(&x11->events.set_class, &view->set_app_id, handle_set_class);
+    vela_view_sync_metadata(view);
     vela_listen(&x11->events.set_parent, &view->set_parent, handle_set_parent);
     vela_listen(&x11->events.request_below, &view->request_below, handle_request_below);
     vela_listen(&x11->events.request_skip_taskbar, &view->request_skip_taskbar, handle_request_skip_taskbar);

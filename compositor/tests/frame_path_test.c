@@ -24,6 +24,8 @@
 #include "../src/render/texture.c"
 #include "../src/render/pass.c"
 #include "alloc_count.h"
+#define VELA_TEST_CUSTOM_PUSH_CONSTANTS
+#define VELA_TEST_CUSTOM_QUERY_RESULTS
 #include "vulkan_stubs.h"
 
 // upload_test.c counts destructions; nothing here looks at them.
@@ -42,6 +44,11 @@ void _wlr_log(enum wlr_log_importance importance, const char *format, ...) {}
 static uint64_t completed_point; // what the "GPU" has finished
 static uintptr_t next_handle = 0x1000;
 static int open_handles; // created minus destroyed images, views and memory
+static bool fail_create_image;
+static struct vela_quad_push last_blur_mix_pushes[8];
+static int blur_mix_push_count;
+static uint32_t last_descriptor_count;
+static VkResult calibrated_timestamps_result = VK_SUCCESS;
 
 #define HANDLE(type) ((type)(next_handle++))
 
@@ -62,6 +69,10 @@ VkShaderModule vela_vulkan_shader(struct vela_vulkan *vk, const uint32_t *code, 
 VKAPI_ATTR VkResult VKAPI_CALL vkCreateImage(VkDevice device, const VkImageCreateInfo *info,
     const VkAllocationCallbacks *allocator, VkImage *image)
 {
+    if (fail_create_image) {
+        *image = VK_NULL_HANDLE;
+        return VK_ERROR_OUT_OF_DEVICE_MEMORY;
+    }
     *image = HANDLE(VkImage);
     ++open_handles;
     return VK_SUCCESS;
@@ -202,6 +213,26 @@ VKAPI_ATTR VkResult VKAPI_CALL vkMapMemory(VkDevice device, VkDeviceMemory memor
 VKAPI_ATTR void VKAPI_CALL vkCmdPushDescriptorSet(VkCommandBuffer cmd, VkPipelineBindPoint point,
     VkPipelineLayout layout, uint32_t set, uint32_t count, const VkWriteDescriptorSet *writes)
 {
+    last_descriptor_count = count;
+}
+
+VKAPI_ATTR void VKAPI_CALL vkCmdPushConstants(VkCommandBuffer cmd, VkPipelineLayout layout, VkShaderStageFlags stages,
+    uint32_t offset, uint32_t size, const void *values)
+{
+    if (last_descriptor_count == 2 && size == sizeof(struct vela_quad_push) && blur_mix_push_count < 8) {
+        memcpy(&last_blur_mix_pushes[blur_mix_push_count++], values, sizeof(struct vela_quad_push));
+    }
+    last_descriptor_count = 0;
+}
+
+VKAPI_ATTR VkResult VKAPI_CALL vkGetQueryPoolResults(VkDevice device, VkQueryPool pool, uint32_t first, uint32_t count,
+    size_t size, void *data, VkDeviceSize stride, VkQueryResultFlags flags)
+{
+    uint64_t *ticks = data;
+    assert(count == 2 && size >= 2 * sizeof(uint64_t));
+    ticks[0] = 100;
+    ticks[1] = 250;
+    return VK_SUCCESS;
 }
 
 // --------------------------------------------- explicit sync, faked --
@@ -630,6 +661,89 @@ static void destroy_frees_every_pass_once(void)
     fixture_finish(&f);
 }
 
+static VKAPI_ATTR VkResult VKAPI_CALL stub_get_calibrated_timestamps(VkDevice device, uint32_t count,
+    const VkCalibratedTimestampInfoKHR *infos, uint64_t *timestamps, uint64_t *max_deviation)
+{
+    (void)device;
+    (void)infos;
+    if (calibrated_timestamps_result != VK_SUCCESS) {
+        return calibrated_timestamps_result;
+    }
+    for (uint32_t i = 0; i < count; ++i) {
+        timestamps[i] = 1000;
+    }
+    *max_deviation = 0;
+    return VK_SUCCESS;
+}
+
+static void blur_growth_updates_earlier_draw_scale_and_survives_oom(void)
+{
+    struct fixture f;
+    fixture_init(&f);
+    struct vela_pass *pass = vela_renderer_begin_pass(f.renderer, f.output);
+    assert(pass);
+    const struct wlr_render_color tint = { 0.1f, 0.1f, 0.1f, 0.5f };
+    // Small blur first (taskbar), then larger blur (Start menu) in the same pass.
+    struct vela_texture_draw small_panel = {
+        .texture = &f.shm->base,
+        .dst = { 0, 1032, 600, 48 },
+        .alpha = 0.9f,
+        .blend = true,
+    };
+    struct vela_region r1;
+    vela_region_init_rect(&r1, 0, 1032, 600, 48);
+    vela_pass_add_blur(pass, &small_panel, &r1, 2.0f, &tint, 1.25f, false);
+    vela_region_fini(&r1);
+
+    struct vela_texture_draw big_panel = {
+        .texture = &f.shm->base,
+        .dst = { 0, 200, 1200, 800 },
+        .alpha = 0.9f,
+        .blend = true,
+    };
+    struct vela_region r2;
+    vela_region_init_rect(&r2, 0, 200, 1200, 800);
+    vela_pass_add_blur(pass, &big_panel, &r2, 2.0f, &tint, 1.25f, false);
+    vela_region_fini(&r2);
+
+    blur_mix_push_count = 0;
+    assert(vela_pass_submit(pass, NULL));
+    assert(blur_mix_push_count == 2);
+    const float expected_sx = 0.5f / (float)f.renderer->blur[0].width;
+    const float expected_sy = 0.5f / (float)f.renderer->blur[0].height;
+    assert(last_blur_mix_pushes[0].shape[2] == expected_sx);
+    assert(last_blur_mix_pushes[0].shape[3] == expected_sy);
+    assert(last_blur_mix_pushes[1].shape[2] == expected_sx);
+    assert(last_blur_mix_pushes[1].shape[3] == expected_sy);
+
+    // OOM while growing blur[0] must keep the previous image intact for earlier draws.
+    VkImage prev_img = f.renderer->blur[0].image;
+    assert(prev_img != VK_NULL_HANDLE);
+    fail_create_image = true;
+    assert(!vela_renderer_prepare_blur(f.renderer, 4000, 4000));
+    fail_create_image = false;
+    assert(f.renderer->blur[0].image == prev_img);
+    assert(f.renderer->blur[0].view != VK_NULL_HANDLE);
+    fixture_finish(&f);
+}
+
+static void uncalibrated_timestamps_report_relative_duration(void)
+{
+    struct fixture f;
+    fixture_init(&f);
+    f.vk.get_calibrated_timestamps = stub_get_calibrated_timestamps;
+    f.vk.timestamp_period = 10.0f;
+    f.vk.timestamp_mask = UINT64_MAX;
+    calibrated_timestamps_result = VK_ERROR_UNKNOWN;
+    f.renderer->timing[0] = 1;
+    completed_point = 1;
+    struct vela_gpu_timing timing = { .absolute = true };
+    assert(vela_renderer_read_timing(f.renderer, 0, 1, &timing));
+    assert(!timing.absolute && timing.start_ns == 0 && timing.end_ns == 1500);
+    calibrated_timestamps_result = VK_SUCCESS;
+    fixture_finish(&f);
+}
+
 int main(void)
 {
     steady_frames_allocate_nothing();
@@ -639,6 +753,8 @@ int main(void)
     free_list_is_capped();
     huge_drawing_is_not_kept();
     destroy_frees_every_pass_once();
+    blur_growth_updates_earlier_draw_scale_and_survives_oom();
+    uncalibrated_timestamps_report_relative_duration();
     printf("frame path: all passed\n");
     return 0;
 }
