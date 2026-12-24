@@ -571,8 +571,21 @@ void TaskbarModel::endTask(int row)
     if (!window && m_source && row >= 0 && row < m_items.size()) {
         window = m_source->recentWindow(m_source->rowForKey(m_items.at(row).key));
     }
-    if (window && !window->appId.isEmpty()) {
-        ShellController::sendToCompositor("end-task " + window->appId.toUtf8());
+    if (!window) {
+        return;
+    }
+    if (!window->identifier.isEmpty()) {
+        ShellController::sendToCompositor("window " + window->identifier.toUtf8() + " end-task");
+        return;
+    }
+    if (!window->appId.isEmpty()) {
+        const QByteArray appId = window->appId.toUtf8();
+        for (char c : appId) {
+            if (static_cast<unsigned char>(c) < 0x20 || c == 0x7F) {
+                return;
+            }
+        }
+        ShellController::sendToCompositor("end-task " + appId);
     }
 }
 

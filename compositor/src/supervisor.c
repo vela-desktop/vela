@@ -302,6 +302,7 @@ static void run_and_wait(const char *program, const char *argument, const sigset
         sigprocmask(SIG_SETMASK, child_mask, NULL);
         signal(SIGUSR1, SIG_DFL);
         signal(SIGCHLD, SIG_DFL);
+        signal(SIGPIPE, SIG_DFL);
         execl(program, program, argument, (char *)NULL);
         _exit(127);
     }
@@ -413,6 +414,7 @@ int vela_supervise(int argc, char **argv)
             sigprocmask(SIG_SETMASK, &saved_mask, NULL);
             signal(SIGUSR1, SIG_DFL);
             signal(SIGCHLD, SIG_DFL);
+            signal(SIGPIPE, SIG_DFL);
             if (!vela_supervisor_prepare_child(socket.fd, socket.name, runtime_fd, lock_state_fd, restarted)) {
                 _exit(127);
             }

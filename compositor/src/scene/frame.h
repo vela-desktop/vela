@@ -58,6 +58,7 @@ struct vela_element {
     // (empty: none), and whether it gets Vela's acrylic recipe (saturation and
     // gray tint): only Vela's own surfaces do (docs/visual-coherence.md §6.7).
     struct wlr_box blur_box;
+    uint64_t blur_serial;
     bool acrylic;
     struct vela_blur_look look; // an acrylic one's (vela_scene_blur_look)
     bool visible; // not entirely covered
@@ -143,6 +144,7 @@ struct vela_output_frame {
     int visible_count, visible_capacity;
 
     struct vela_frame_delivered delivered;
+    bool commit_failed; // last composed commit failed: output schedules bounded retry
     bool scanout; // the last frame was a direct scanout
     bool tearing; // the last scanout tore
     const char *scanout_reason; // why there is no scanout (VELA_DEBUG_SCANOUT)
@@ -192,6 +194,9 @@ void vela_output_frame_reset_damage(struct vela_output_frame *frame);
 // After a successful output commit outside the scene renderer (mode fallback,
 // DPMS off), clear previously delivered scanout/tearing state and damage history.
 void vela_output_frame_external_commit(struct vela_output_frame *frame);
+// Output disabled: forget every tracked surface and revert scanout feedback
+// so clients receive updated scales/pacing immediately.
+void vela_output_frame_disable(struct vela_output_frame *frame);
 // Immediately restore regular DMA-BUF feedback when scanout is disallowed.
 void vela_output_frame_scanout_policy_changed(struct vela_output_frame *frame);
 void vela_output_frame_damage_whole(struct vela_output_frame *frame);

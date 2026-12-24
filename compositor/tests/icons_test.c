@@ -702,6 +702,35 @@ static int remove_entry(const char *path, const struct stat *info, int type, str
     return type == FTW_DP ? rmdir(path) : unlink(path);
 }
 
+// index.theme is parsed once per vela_icons instance; subsequent misses do not
+// reopen it from disk.
+static void test_index_theme_cached_across_misses(void)
+{
+    struct vela_icons *icons = vela_icons_create();
+    struct vela_image image;
+    CHECK(!vela_icons_app(icons, "vela-icons-test.cache-prime", 16, &image));
+    char index_path[PATH_MAX];
+    char backup_path[PATH_MAX];
+    CHECK(
+        snprintf(index_path, sizeof(index_path), "%s/data/icons/hicolor/index.theme", root) < (int)sizeof(index_path));
+    CHECK(snprintf(backup_path, sizeof(backup_path), "%s/data/icons/hicolor/index.theme.bak", root)
+        < (int)sizeof(backup_path));
+    // Replace index.theme with a FIFO after priming: if a later miss tries to
+    // reopen index.theme, the FIFO would either fail or hang (caught by alarm).
+    CHECK(rename(index_path, backup_path) == 0);
+    CHECK(mkfifo(index_path, 0600) == 0);
+    misses(icons, 16);
+#if VELA_HAVE_RSVG
+    write_icon("vela-icons-test.after-cache", BLUE);
+    CHECK(vela_icons_app(icons, "vela-icons-test.after-cache", 16, &image));
+    CHECK(filled(&image, 16, BLUE));
+    vela_image_finish(&image);
+#endif
+    CHECK(unlink(index_path) == 0);
+    CHECK(rename(backup_path, index_path) == 0);
+    vela_icons_destroy(icons);
+}
+
 int main(void)
 {
     // Every request below returns in milliseconds; one that waits on a FIFO
@@ -742,6 +771,7 @@ int main(void)
     test_steam_exec();
     test_budget();
     test_miss_is_remembered();
+    test_index_theme_cached_across_misses();
     test_long_app_id();
 #if VELA_HAVE_RSVG
     test_theme_reload();

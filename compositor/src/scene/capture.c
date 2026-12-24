@@ -5,9 +5,11 @@
 #include "region_wlr.h"
 
 #include "alloc/alloc.h"
+#include "output.h"
 #include "render/renderer.h"
 #include "scene/frame.h"
 #include "scene/scene.h"
+#include "util.h"
 #include "view.h"
 
 #include <drm_fourcc.h>
@@ -28,14 +30,20 @@ struct vela_window_capture {
     struct wlr_allocator *allocator;
     struct wlr_swapchain *swapchain;
     struct vela_elements elements; // reused from one capture to the next
+    bool dirty;
+    bool frame_requested;
+    int64_t last_emit_ns;
+    struct wl_event_source *idle_emit;
+    struct wl_event_source *emit_timer;
 };
 
-// The "frame" event carries the buffer just drawn.
+// The "frame" event carries the buffer just drawn (or NULL on render failure).
 struct frame_event {
     struct wlr_ext_image_capture_source_v1_frame_event base;
     struct wlr_buffer *buffer;
     struct vela_renderer *renderer;
     struct timespec when;
+    bool failed;
 };
 
 // A deferred protocol frame owns its renderer request until ready/failure or
@@ -133,6 +141,10 @@ static void copy_frame(struct wlr_ext_image_capture_source_v1 *source, struct wl
 {
     struct vela_window_capture *capture = (struct vela_window_capture *)source;
     struct frame_event *event = (struct frame_event *)base_event;
+    if (event->failed) {
+        wlr_ext_image_copy_capture_frame_v1_fail(frame, EXT_IMAGE_COPY_CAPTURE_FRAME_V1_FAILURE_REASON_UNKNOWN);
+        return;
+    }
     vela_capture_copy_frame(source, frame, event->buffer, event->renderer, capture->scene->event_loop,
         WL_OUTPUT_TRANSFORM_NORMAL, &event->when);
 }
@@ -178,16 +190,32 @@ static bool update_constraints(struct vela_window_capture *capture)
     return true;
 }
 
-// Draws the window and offers it to whoever waits for a frame.
-static void request_frame(struct wlr_ext_image_capture_source_v1 *source, bool schedule_frame)
+static void fail_waiting_frames(struct vela_window_capture *capture)
 {
-    struct vela_window_capture *capture = (struct vela_window_capture *)source;
+    struct vela_wlr_damage damage;
+    vela_wlr_damage_init(&damage, NULL, 1, 1);
+    struct frame_event event = {
+        .base = { .damage = &damage.region },
+        .buffer = NULL,
+        .renderer = capture->renderer,
+        .failed = true,
+    };
+    wl_signal_emit_mutable(&capture->base.events.frame, &event.base);
+    vela_wlr_damage_finish(&damage);
+}
+
+static void render_and_emit(struct vela_window_capture *capture)
+{
+    capture->frame_requested = false;
+    capture->dirty = false;
     if (!update_constraints(capture)) {
+        fail_waiting_frames(capture);
         return;
     }
     struct wlr_box box = vela_view_frame_box(capture->view);
     struct wlr_buffer *buffer = wlr_swapchain_acquire(capture->swapchain);
     if (!buffer) {
+        fail_waiting_frames(capture);
         return;
     }
     bool ok = false;
@@ -216,6 +244,7 @@ static void request_frame(struct wlr_ext_image_capture_source_v1 *source, bool s
         }
     }
     if (ok) {
+        capture->last_emit_ns = vela_now_ns();
         struct vela_wlr_damage damage;
         vela_wlr_damage_init(&damage, NULL, buffer->width, buffer->height);
         struct frame_event event = {
@@ -224,8 +253,80 @@ static void request_frame(struct wlr_ext_image_capture_source_v1 *source, bool s
         clock_gettime(CLOCK_MONOTONIC, &event.when);
         wl_signal_emit_mutable(&capture->base.events.frame, &event.base);
         vela_wlr_damage_finish(&damage);
+    } else {
+        fail_waiting_frames(capture);
     }
     wlr_buffer_unlock(buffer);
+}
+
+static void emit_on_idle(void *data)
+{
+    struct vela_window_capture *capture = data;
+    capture->idle_emit = NULL;
+    if (capture->frame_requested) {
+        render_and_emit(capture);
+    }
+}
+
+static int emit_on_timer(void *data)
+{
+    struct vela_window_capture *capture = data;
+    if (capture->frame_requested) {
+        render_and_emit(capture);
+    }
+    return 0;
+}
+
+static int64_t capture_period_ns(const struct vela_window_capture *capture)
+{
+    struct vela_output *output = capture->view ? vela_view_output(capture->view) : NULL;
+    int refresh_mhz = (output && output->wlr) ? output->wlr->refresh : 0;
+    int64_t period_ns = refresh_mhz > 0 ? (1000000000LL * 1000LL) / refresh_mhz : 16666667LL;
+    if (period_ns < 4000000LL) {
+        period_ns = 4000000LL;
+    } else if (period_ns > 100000000LL) {
+        period_ns = 100000000LL;
+    }
+    return period_ns;
+}
+
+// Draws the window and offers it to whoever waits for a frame. When
+// `!schedule_frame` and nothing changed since the previous capture, wait for
+// damage instead of rendering continuously on static windows.
+static void request_frame(struct wlr_ext_image_capture_source_v1 *source, bool schedule_frame)
+{
+    struct vela_window_capture *capture = (struct vela_window_capture *)source;
+    if (!schedule_frame && !capture->dirty) {
+        capture->frame_requested = true;
+        return;
+    }
+    render_and_emit(capture);
+}
+
+void vela_window_capture_mark_dirty(struct vela_window_capture *capture)
+{
+    if (!capture) {
+        return;
+    }
+    capture->dirty = true;
+    if (!capture->frame_requested || capture->idle_emit || !capture->scene->event_loop) {
+        return;
+    }
+    int64_t period_ns = capture_period_ns(capture);
+    int64_t elapsed = capture->last_emit_ns > 0 ? vela_now_ns() - capture->last_emit_ns : period_ns;
+    if (elapsed >= period_ns) {
+        capture->idle_emit = wl_event_loop_add_idle(capture->scene->event_loop, emit_on_idle, capture);
+        return;
+    }
+    if (!capture->emit_timer) {
+        capture->emit_timer = wl_event_loop_add_timer(capture->scene->event_loop, emit_on_timer, capture);
+    }
+    if (capture->emit_timer) {
+        int delay_ms = (int)((period_ns - elapsed + 999999LL) / 1000000LL);
+        wl_event_source_timer_update(capture->emit_timer, delay_ms > 0 ? delay_ms : 1);
+    } else {
+        capture->idle_emit = wl_event_loop_add_idle(capture->scene->event_loop, emit_on_idle, capture);
+    }
 }
 
 static const struct wlr_ext_image_capture_source_v1_interface capture_impl = {
@@ -243,6 +344,7 @@ struct vela_window_capture *vela_window_capture_create(struct vela_scene *scene,
     capture->view = view;
     capture->renderer = renderer;
     capture->allocator = allocator;
+    capture->dirty = true;
     return capture;
 }
 
@@ -250,6 +352,14 @@ void vela_window_capture_destroy(struct vela_window_capture *capture)
 {
     if (!capture) {
         return;
+    }
+    if (capture->idle_emit) {
+        wl_event_source_remove(capture->idle_emit);
+        capture->idle_emit = NULL;
+    }
+    if (capture->emit_timer) {
+        wl_event_source_remove(capture->emit_timer);
+        capture->emit_timer = NULL;
     }
     wlr_ext_image_capture_source_v1_finish(&capture->base);
     wlr_swapchain_destroy(capture->swapchain);

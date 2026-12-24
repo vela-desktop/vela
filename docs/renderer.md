@@ -96,9 +96,9 @@ the output's left or top edge.
   falls on, and then copies it **without filtering** (nearest sampling, integer
   coordinates): the result is bit for bit the app's buffer.
 - Only when the sizes don't match (old apps with integer scale, scale
-  animations) is there resampling, with a quality filter: bicubic or 4-tap
-  Lanczos for upscaling, mipmaps for downscaling. Never the "default" bilinear
-  filter that softens everything.
+  animations) is there resampling: Catmull-Rom bicubic for upscaling, and
+  bilinear for downscaling (mipmaps deferred for future scale animations, see
+  S2 below).
 
 ### 3.4 Positions snapped to physical pixels
 
@@ -495,7 +495,7 @@ game's buffer) as soon as the game commits. It is turned off in Settings
 
 ### 4.5 Frame callbacks and feedback
 
-- `wl_surface.frame` is sent after the frame **has been presented**, only to the
+- `wl_surface.frame` is sent right after the frame commit, only to the
   surfaces visible on that output; a surface on two outputs follows the "main"
   output (the one with the larger part; on a tie, the faster one).
 - `wp_presentation` receives the real presentation times.

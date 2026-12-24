@@ -74,6 +74,7 @@ public:
         QString wmClass; // StartupWMClass: its windows' app_id, if different from the id
         QString steamApp; // a Steam game's shortcut: its windows' app_id (steamgame.h)
         bool terminal = false; // runs inside a terminal
+        bool noDisplay = false; // NoDisplay: opens files, in no menu
         bool terminalEmulator = false; // offers a terminal
         AppSearch::Fields search; // prepared for Start's search
         QString origin; // "Flatpak", "Snap", "AppImage", "Web app"; empty for a system package
@@ -141,15 +142,21 @@ public:
     // The program the app starts (such as "kate"), to recognize it elsewhere.
     QString program(const QString& id) const;
     const Entry* find(const QString& id) const;
+    // An app to open files with: one of the catalogue or a NoDisplay one that
+    // declares types (such as Wine's loader), which nothing else here lists.
+    const Entry* findOpener(const QString& id) const;
+    // All of them, by name, the catalogue's first.
+    QList<const Entry*> openers() const;
     // "Open with": the apps that can open that file type (and its parents,
-    // such as text/plain for C++), the default first: [{id, name, icon,
-    // isDefault}].
+    // such as text/plain for C++), the default first and the NoDisplay ones
+    // last: [{id, name, icon, isDefault}].
     Q_INVOKABLE QVariantList appsForFile(const QString& path) const;
     // All apps, by name: [{id, name, icon}] ("Choose another app").
     Q_INVOKABLE QVariantList allApps() const;
     // The ids of the apps `text` finds, the strongest match first, as in
     // Start but without its guesses (a typo, letters in order); all of them,
-    // by name, for a blank text.
+    // by name, for a blank text. The NoDisplay ones that open files are found
+    // too, after the others of equal strength: appsForFile() can suggest them.
     Q_INVOKABLE QStringList search(const QString& text) const;
     // A .desktop shortcut outside the menu (such as on the desktop): starts
     // it.
@@ -207,6 +214,7 @@ private:
     // By id: the same launcher wins on every run when two match a window.
     QMap<QString, Entry> m_taskbarLaunchers;
     QList<Entry> m_all; // sorted by name
+    QList<Entry> m_noDisplayOpeners; // sorted by name; see findOpener()
     QList<int> m_visible; // indexes in m_all matching the search
     QList<int> m_visibleTiers; // their tiers, row by row
     AppUsage* m_usage = nullptr;

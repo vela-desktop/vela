@@ -16,6 +16,7 @@
 
 #include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_layer_shell_v1.h>
+#include <wlr/types/wlr_pointer_constraints_v1.h>
 #include <wlr/types/wlr_seat.h>
 #include <wlr/util/box.h>
 
@@ -196,7 +197,7 @@ void vela_fullscreen_restack(struct vela_server *server)
     }
 }
 
-void vela_focus_view(struct vela_server *server, struct vela_view *view)
+static void focus_view(struct vela_server *server, struct vela_view *view, bool release_pointer_lock)
 {
     if (!view || !view->mapped || server->locked || vela_view_stays_below(view)) {
         return;
@@ -223,6 +224,7 @@ void vela_focus_view(struct vela_server *server, struct vela_view *view)
         struct vela_view *prompt = vela_views_system_prompt(server);
         if (prompt) {
             vela_node_raise_to_top(&prompt->tree->node);
+            vela_views_raise_transients(prompt);
         }
     }
 
@@ -241,29 +243,59 @@ void vela_focus_view(struct vela_server *server, struct vela_view *view)
         vela_fullscreen_restack(server);
     }
 
+    // Deactivate every other live window so no two windows ever remain
+    // marked activated (e.g. after lock/unlock or an X11 OR popup).
+    struct vela_view *other;
+    wl_list_for_each(other, &server->views, link)
+    {
+        if (other != view && other->activated) {
+            vela_view_set_activated(other, false);
+        }
+    }
+    vela_view_set_activated(view, true);
     struct wlr_surface *surface = vela_view_surface(view);
+    if (release_pointer_lock) {
+        vela_input_release_constraint_if_other(server->input, surface);
+    }
     if (server->seat->keyboard_state.focused_surface == surface) {
         return;
     }
-    // The active window is looked up among our live windows: one just closed
-    // is already out of the list, and nothing is sent to it.
-    struct vela_view *previous = vela_views_focused(server);
-    if (previous && previous != view) {
-        vela_view_set_activated(previous, false);
-    }
-    vela_view_set_activated(view, true);
     vela_input_keyboard_enter(server->input, surface);
+}
+
+void vela_focus_view(struct vela_server *server, struct vela_view *view)
+{
+    focus_view(server, view, true);
 }
 
 void vela_focus_new_view(struct vela_server *server, struct vela_view *view)
 {
-    vela_focus_view(server, view);
+    if (!view || !view->mapped || server->locked || vela_view_stays_below(view)) {
+        return;
+    }
+    // Never deliver wl_keyboard.enter (which carries currently held keys) or
+    // switch workspaces away from an active system prompt.
     if (!vela_view_is_system_prompt(view)) {
         struct vela_view *prompt = vela_views_system_prompt(server);
         if (prompt) {
-            vela_focus_view(server, prompt);
+            if (vela_view_on_current_workspace(view) && !view->minimized) {
+                vela_node_raise_to_top(&view->tree->node);
+                vela_views_raise_transients(view);
+                vela_node_raise_to_top(&prompt->tree->node);
+                vela_views_raise_transients(prompt);
+                // Keep the prompt at the head of server->views with the new
+                // window immediately behind it so closing the prompt focuses it.
+                wl_list_remove(&prompt->link);
+                wl_list_insert(&server->views, &prompt->link);
+                wl_list_remove(&view->link);
+                wl_list_insert(&prompt->link, &view->link);
+                vela_fullscreen_restack(server);
+            }
+            vela_view_set_attention(view, true);
+            return;
         }
     }
+    focus_view(server, view, vela_view_is_system_prompt(view));
 }
 
 void vela_focus_layer(struct vela_server *server, struct vela_layer_surface *layer)
@@ -279,15 +311,19 @@ void vela_focus_layer(struct vela_server *server, struct vela_layer_surface *lay
     if (modal && modal != layer && layer->wlr->current.layer != ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY) {
         return;
     }
-    // The dialog takes the keyboard: a keyboard Move/Size in progress would
-    // swallow its keys (the password, Esc).
+    // The dialog takes the keyboard: a keyboard Move/Size or swipe in progress
+    // would swallow its keys or switch desktops behind it.
     if (layer == modal) {
         vela_interact_cancel_keyboard(server);
+        vela_input_cancel_swipe(server->input);
     }
     // Like Windows: opening the Start menu "dims" the active window.
-    struct vela_view *active = vela_views_focused(server);
-    if (active) {
-        vela_view_set_activated(active, false);
+    struct vela_view *other;
+    wl_list_for_each(other, &server->views, link)
+    {
+        if (other->activated) {
+            vela_view_set_activated(other, false);
+        }
     }
     // A menu opened from a panel (such as the Start menu): once the menu
     // closes, the keyboard goes back to the panel.
@@ -299,6 +335,7 @@ void vela_focus_layer(struct vela_server *server, struct vela_layer_surface *lay
     // owns the taskbar, with no speculative deadline.
     server->start_preview = false;
     vela_fullscreen_restack(server);
+    vela_input_release_constraint_if_other(server->input, layer->wlr->surface);
     vela_input_keyboard_enter(server->input, layer->wlr->surface);
 }
 
@@ -355,9 +392,20 @@ void vela_focus_refocus(struct vela_server *server)
     }
     vela_fullscreen_restack(server);
     // No window on this desktop: the keyboard goes to nobody.
-    struct vela_view *focused = vela_views_focused(server);
-    if (focused) {
-        vela_view_set_activated(focused, false);
+    struct vela_view *other;
+    wl_list_for_each(other, &server->views, link)
+    {
+        if (other->activated) {
+            vela_view_set_activated(other, false);
+        }
+    }
+    vela_input_end_grabs(server->input, false);
+    if (server->input->active_constraint) {
+        struct wlr_surface *constrained = server->input->active_constraint->surface;
+        vela_input_constrain(server->input, NULL);
+        if (server->seat->pointer_state.focused_surface == constrained) {
+            wlr_seat_pointer_clear_focus(server->seat);
+        }
     }
     wlr_seat_keyboard_notify_clear_focus(server->seat);
 }

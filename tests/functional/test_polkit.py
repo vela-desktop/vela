@@ -24,7 +24,7 @@ import tempfile
 import time
 import unittest
 
-from harness import BUILD, TIME_SCALE, PrivateBus, Session, TimeoutError, stop_process_group
+from harness import BUILD, TIME_SCALE, PrivateBus, Session, TimeoutError, stop_process_group, tool
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROMPT = os.path.join(BUILD, "polkit", "vela-polkit-prompt")
@@ -291,6 +291,37 @@ class PromptTests(unittest.TestCase):
         type_and_enter(self.vela, PASSWORD)
         self.assertEqual(prompt.read_line(), "response " + PASSWORD)
         self.assertIsNone(self.vela.state()["keyboardInteraction"])
+
+    def test_popup_grab_and_x11_override_redirect_cannot_steal_keys(self):
+        app_log = self.vela.next_client_log()
+        self.vela.open_window(command=[tool("vela-pattern"), "--log-keys", "--popup", "50,50",
+                                       "--popup-grab", "400", "300"])
+        self.vela.wait_for_client_log(app_log, lambda text: "popup at" in text, "grabbing popup mapped")
+
+        prompt = Prompt(self.vela)
+        prompt.show()
+
+        x11_log = None
+        if os.path.exists(tool("vela-x11")) and "Xwayland not available" not in self.vela.log_text():
+            display = self.vela.wait_for_log("Xwayland on DISPLAY=", lambda line: line.split("DISPLAY=")[1].split()[0])
+            x11_log = os.path.join(self.vela.directory, "x11-or.log")
+            with open(x11_log, "wb") as sink:
+                self.vela.clients.append(subprocess.Popen(
+                    [tool("vela-x11"), "--override-redirect-only", "--log-keys", "120", "80"],
+                    env=dict(self.vela.client_env, DISPLAY=display), stderr=sink))
+            self.vela.wait_for_client_log(x11_log, lambda text: "vela-x11: mapped" in text,
+                                          "X11 override-redirect window mapped")
+
+        type_and_enter(self.vela, PASSWORD)
+        self.assertEqual(prompt.read_line(), "response " + PASSWORD)
+        prompt.send("done")
+        self.assertEqual(prompt.wait_exit(), 0)
+
+        with open(app_log, encoding="utf-8", errors="replace") as log_file:
+            self.assertEqual(re.findall(r"key \d+ 1$", log_file.read(), re.M), [])
+        if x11_log:
+            with open(x11_log, encoding="utf-8", errors="replace") as log_file:
+                self.assertNotIn("vela-x11: key", log_file.read())
 
 
 class PromptKeyboardReplugged(unittest.TestCase):
