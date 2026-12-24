@@ -27,6 +27,7 @@
 #define VELA_READY_MAX_PER_SURFACE 8
 #define VELA_READY_MAX_PER_CLIENT 32
 #define VELA_READY_MAX_TOTAL 256
+#define VELA_READY_MAX_SUBSURFACE_VISITS 512
 
 struct gate;
 struct held;
@@ -73,6 +74,7 @@ struct gate {
     struct wl_listener client_commit;
     struct wl_list held; // struct held.link
     int held_count;
+    uint64_t visited_gen;
 };
 
 static void disarm(struct held_file *file)
@@ -317,13 +319,8 @@ static bool already_waits_on(const struct held *parent_held, const struct held *
     return false;
 }
 
-static void add_child_dependency(struct held *parent_held, struct wlr_surface *child_surface)
+static void add_child_dependency_gate(struct held *parent_held, struct gate *child_gate)
 {
-    struct wlr_addon *addon = wlr_addon_find(&child_surface->addons, NULL, &gate_addon);
-    if (!addon) {
-        return;
-    }
-    struct gate *child_gate = wl_container_of(addon, child_gate, addon);
     if (wl_list_empty(&child_gate->held)) {
         return;
     }
@@ -339,8 +336,38 @@ static void add_child_dependency(struct held *parent_held, struct wlr_surface *c
     ++parent_held->remaining;
 }
 
-static void wait_sync_subsurfaces_tree(
-    struct held *parent_held, struct wlr_surface *surface, bool ancestor_synced, int depth)
+static void wait_sync_subsurfaces_tree(struct held *parent_held, struct wlr_surface *surface, bool ancestor_synced,
+    int depth, uint64_t visit_gen, int *budget);
+
+static void visit_subsurface(struct held *parent_held, struct wlr_subsurface *sub, bool ancestor_synced, int depth,
+    uint64_t visit_gen, int *budget)
+{
+    if (!sub->surface || (!sub->synchronized && !ancestor_synced)) {
+        return;
+    }
+    struct wlr_addon *addon = wlr_addon_find(&sub->surface->addons, NULL, &gate_addon);
+    if (addon) {
+        struct gate *child_gate = wl_container_of(addon, child_gate, addon);
+        // Every committed subsurface sits in both current and pending lists;
+        // deduplicate by generation so traversal stays linear in the tree size.
+        if (child_gate->visited_gen == visit_gen) {
+            return;
+        }
+        child_gate->visited_gen = visit_gen;
+        ++parent_held->gate->ready->subsurface_visits;
+        add_child_dependency_gate(parent_held, child_gate);
+    } else {
+        if (*budget <= 0) {
+            return;
+        }
+        --(*budget);
+        ++parent_held->gate->ready->subsurface_visits;
+    }
+    wait_sync_subsurfaces_tree(parent_held, sub->surface, true, depth + 1, visit_gen, budget);
+}
+
+static void wait_sync_subsurfaces_tree(struct held *parent_held, struct wlr_surface *surface, bool ancestor_synced,
+    int depth, uint64_t visit_gen, int *budget)
 {
     if (!surface || depth > 16) {
         return;
@@ -348,35 +375,19 @@ static void wait_sync_subsurfaces_tree(
     struct wlr_subsurface *sub;
     wl_list_for_each(sub, &surface->current.subsurfaces_below, current.link)
     {
-        if (!sub->surface || (!sub->synchronized && !ancestor_synced)) {
-            continue;
-        }
-        add_child_dependency(parent_held, sub->surface);
-        wait_sync_subsurfaces_tree(parent_held, sub->surface, true, depth + 1);
+        visit_subsurface(parent_held, sub, ancestor_synced, depth, visit_gen, budget);
     }
     wl_list_for_each(sub, &surface->current.subsurfaces_above, current.link)
     {
-        if (!sub->surface || (!sub->synchronized && !ancestor_synced)) {
-            continue;
-        }
-        add_child_dependency(parent_held, sub->surface);
-        wait_sync_subsurfaces_tree(parent_held, sub->surface, true, depth + 1);
+        visit_subsurface(parent_held, sub, ancestor_synced, depth, visit_gen, budget);
     }
     wl_list_for_each(sub, &surface->pending.subsurfaces_below, pending.link)
     {
-        if (!sub->surface || (!sub->synchronized && !ancestor_synced)) {
-            continue;
-        }
-        add_child_dependency(parent_held, sub->surface);
-        wait_sync_subsurfaces_tree(parent_held, sub->surface, true, depth + 1);
+        visit_subsurface(parent_held, sub, ancestor_synced, depth, visit_gen, budget);
     }
     wl_list_for_each(sub, &surface->pending.subsurfaces_above, pending.link)
     {
-        if (!sub->surface || (!sub->synchronized && !ancestor_synced)) {
-            continue;
-        }
-        add_child_dependency(parent_held, sub->surface);
-        wait_sync_subsurfaces_tree(parent_held, sub->surface, true, depth + 1);
+        visit_subsurface(parent_held, sub, ancestor_synced, depth, visit_gen, budget);
     }
 }
 
@@ -416,7 +427,18 @@ static void handle_client_commit(struct wl_listener *listener, void *data)
     }
     // Hold parent commit if any synchronized subsurface still has a held commit
     // so parent and child apply atomically without tearing.
-    wait_sync_subsurfaces_tree(held, surface, false, 0);
+    uint64_t visit_gen = ++gate->ready->visit_gen;
+    if (visit_gen == 0) {
+        struct gate *g;
+        wl_list_for_each(g, &gate->ready->gates, link)
+        {
+            g->visited_gen = 0;
+        }
+        visit_gen = ++gate->ready->visit_gen;
+    }
+    gate->visited_gen = visit_gen;
+    int budget = VELA_READY_MAX_SUBSURFACE_VISITS;
+    wait_sync_subsurfaces_tree(held, surface, false, 0, visit_gen, &budget);
 
     if (held->remaining == 0) {
         struct wl_list empty;
@@ -463,6 +485,8 @@ void vela_ready_init(struct vela_ready *ready, struct wlr_compositor *compositor
 {
     ready->held_total = 0;
     ready->held_now = 0;
+    ready->visit_gen = 0;
+    ready->subsurface_visits = 0;
     ready->enabled = !vela_env_off("VELA_READY_WAIT");
     wl_list_init(&ready->gates);
     wl_list_init(&ready->new_surface.link);

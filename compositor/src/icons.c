@@ -338,25 +338,65 @@ static void load_theme_dirs(struct vela_icons *icons)
     char path[PATH_MAX];
     for (int t = 0; t < icons->theme_chain.count; ++t) {
         const char *theme = icons->theme_chain.items[t];
+        // Per the Icon Theme Specification, a theme's index.theme need only
+        // exist in one base directory (e.g. /usr/share/icons/hicolor); its
+        // Directories= list applies to matching <base>/<theme> directories
+        // without an index.theme of their own (such as Steam's icons under
+        // ~/.local/share/icons/hicolor).
+        struct vela_icon_theme_dir *shared_dirs = NULL;
+        int shared_count = 0;
+        int shared_base = -1;
         for (int b = 0; b < icons->icon_dirs.count; ++b) {
-            if (!vela_format(root, sizeof(root), "%s/%s", icons->icon_dirs.items[b], theme)
-                || !vela_format(path, sizeof(path), "%s/index.theme", root) || !exists(path)) {
+            if (!vela_format(path, sizeof(path), "%s/%s/index.theme", icons->icon_dirs.items[b], theme)
+                || !exists(path)) {
                 continue;
             }
-            struct vela_icon_theme_dir *dirs = NULL;
-            int count = vela_icon_theme_dirs_read(path, &dirs);
+            shared_count = vela_icon_theme_dirs_read(path, &shared_dirs);
+            if (shared_count > 0) {
+                shared_base = b;
+                break;
+            }
+            free(shared_dirs);
+            shared_dirs = NULL;
+        }
+        if (shared_count == 0) {
+            continue;
+        }
+        for (int b = 0; b < icons->icon_dirs.count; ++b) {
+            struct stat info;
+            if (!vela_format(root, sizeof(root), "%s/%s", icons->icon_dirs.items[b], theme) || stat(root, &info) != 0
+                || !S_ISDIR(info.st_mode)) {
+                continue;
+            }
+            const struct vela_icon_theme_dir *source = shared_dirs;
+            int count = shared_count;
+            struct vela_icon_theme_dir *local_dirs = NULL;
+            if (b != shared_base && vela_format(path, sizeof(path), "%s/index.theme", root) && exists(path)) {
+                int local_count = vela_icon_theme_dirs_read(path, &local_dirs);
+                if (local_count > 0) {
+                    source = local_dirs;
+                    count = local_count;
+                } else {
+                    free(local_dirs);
+                    local_dirs = NULL;
+                }
+            }
+            struct vela_icon_theme_dir *kept_dirs = NULL;
             int kept = 0;
+            int kept_capacity = 0;
             for (int d = 0; d < count; ++d) {
                 // Keep only safe, existing subdirectories so misses avoid
                 // redundant access() checks on absent theme directories.
-                if (!vela_relative_path_safe(dirs[d].name)
-                    || !vela_format(path, sizeof(path), "%s/%s", root, dirs[d].name) || !exists(path)) {
+                if (!vela_relative_path_safe(source[d].name)
+                    || !vela_format(path, sizeof(path), "%s/%s", root, source[d].name) || !exists(path)) {
                     continue;
                 }
-                dirs[kept++] = dirs[d];
+                kept_dirs = vela_grow(kept_dirs, &kept_capacity, kept + 1, sizeof(*kept_dirs));
+                kept_dirs[kept++] = source[d];
             }
+            free(local_dirs);
             if (kept == 0) {
-                free(dirs);
+                free(kept_dirs);
                 continue;
             }
             icons->theme_roots = vela_grow(icons->theme_roots, &icons->theme_root_capacity, icons->theme_root_count + 1,
@@ -364,10 +404,11 @@ static void load_theme_dirs(struct vela_icons *icons)
             icons->theme_roots[icons->theme_root_count++] = (struct cached_theme_root) {
                 .theme_index = t,
                 .root = vela_strdup(root),
-                .dirs = dirs,
+                .dirs = kept_dirs,
                 .dir_count = kept,
             };
         }
+        free(shared_dirs);
     }
 }
 

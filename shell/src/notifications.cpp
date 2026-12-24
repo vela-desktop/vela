@@ -222,16 +222,25 @@ uint NotificationServer::Notify(const QString& app_name, uint replaces_id, const
     const QString& summary, const QString& body, const QStringList& actions, const QVariantMap& hints,
     int expire_timeout)
 {
-    const int existing = replaces_id ? rowOf(replaces_id) : -1;
-    // A replacement keeps its id, whether it is a popup or in the center:
-    // the app closes or replaces it again by that id.
-    const bool known = existing >= 0 || (replaces_id && historyRow(replaces_id) >= 0);
+    const QString caller = calledFromDBus() ? message().service() : QString();
+    int existing = replaces_id ? rowOf(replaces_id) : -1;
+    if (existing >= 0 && m_items[size_t(existing)].sender != caller) {
+        existing = -1;
+    }
+    int oldHistory = (replaces_id && existing < 0) ? historyRow(replaces_id) : -1;
+    if (oldHistory >= 0 && m_history.m_items[size_t(oldHistory)].sender != caller) {
+        oldHistory = -1;
+    }
+    // A replacement keeps its id only for the connection that owns it (or for
+    // the shell's own notifications when called in-process): another bus client
+    // cannot hijack a notification's sender or activation token.
+    const bool known = existing >= 0 || oldHistory >= 0;
     const uint id = known ? replaces_id : m_nextId++;
 
     Notification n;
     n.id = id;
     n.appName = app_name;
-    n.sender = calledFromDBus() ? message().service() : QString();
+    n.sender = caller;
     n.icon = iconFor(id, app_icon, hints);
     // Bounded before anything keeps them (popup, center, replacements).
     n.summary = summary.left(maxNotificationSummaryChars);
@@ -251,16 +260,16 @@ uint NotificationServer::Notify(const QString& app_name, uint replaces_id, const
     const bool expires = hints.value(QStringLiteral("x-vela-expires")).toBool();
 
     // Already in the notification center (replaced): updated there.
-    if (const int old = replaces_id ? historyRow(replaces_id) : -1; old >= 0 && existing < 0) {
-        NotificationHistory::Item& item = m_history.m_items[size_t(old)];
+    if (oldHistory >= 0) {
+        NotificationHistory::Item& item = m_history.m_items[size_t(oldHistory)];
+        item.appName = n.appName;
         item.icon = n.icon;
         item.summary = n.summary;
         item.body = n.body;
         item.actions = n.actions;
         item.hasDefault = n.hasDefault;
         item.time = QDateTime::currentDateTime();
-        item.sender = n.sender;
-        Q_EMIT m_history.dataChanged(m_history.index(old), m_history.index(old));
+        Q_EMIT m_history.dataChanged(m_history.index(oldHistory), m_history.index(oldHistory));
         return id;
     }
     // Do not disturb, the user's or a rule's: straight into the center, no
@@ -318,6 +327,18 @@ uint NotificationServer::Notify(const QString& app_name, uint replaces_id, const
 
 void NotificationServer::CloseNotification(uint id)
 {
+    const QString caller = calledFromDBus() ? message().service() : QString();
+    if (const int row = rowOf(id); row >= 0) {
+        if (m_items[size_t(row)].sender != caller) {
+            return;
+        }
+    } else if (const int old = historyRow(id); old >= 0) {
+        if (m_history.m_items[size_t(old)].sender != caller) {
+            return;
+        }
+    } else {
+        return;
+    }
     close(id, Reason::Closed);
 }
 

@@ -285,6 +285,19 @@ windows open it could raise the wrong one, while the app knows which
 conversation or page was clicked. Links in a notification's text and other
 programs the shell starts don't carry a token yet.
 
+Only the originating D-Bus connection may replace (`replaces_id`) or close
+(`CloseNotification`) a notification, and shell-owned notifications (emitted
+in-process with no bus sender) cannot be replaced or closed over D-Bus. A
+non-owning `replaces_id` receives a fresh notification ID instead of modifying
+the existing item. This prevents a local or sandboxed bus client from hijacking
+another app's or Vela's notification sender, `ActivationToken`, or X11
+`allow-activation` grant. Matching on the bus unique name avoids synchronous
+D-Bus lookups and PID-reuse ambiguity, at the cost that separate short-lived
+connections (such as `notify-send -p` followed by `notify-send -r`) receive a
+new ID instead of replacing in place. Enforced on `main` (0.3.0; flagged for
+backport alongside #473 on `release/0.2`) and covered by
+`shell-notification-activation` (`otherClientCannotHijackReplacement`).
+
 Selecting a window by clicking it, the taskbar or Alt+Tab remains explicit
 activation. Initial window mapping keeps the existing new-window behavior.
 This policy does not depend on Do not disturb and has no configuration switch.
