@@ -4508,6 +4508,10 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
         <translation>Aggiornamenti</translation>
     </message>
     <message>
+        <source>Managed by your system</source>
+        <translation>Gestiti dal sistema</translation>
+    </message>
+    <message>
         <source>Check for updates, what&apos;s new, update channel</source>
         <translation>Controlla aggiornamenti, novità, canale di aggiornamento</translation>
     </message>
@@ -5246,6 +5250,10 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
         <translation>Ultimo controllo: %1, %2</translation>
     </message>
     <message>
+        <source>Your system manages Vela&apos;s updates</source>
+        <translation>Il sistema gestisce gli aggiornamenti di Vela</translation>
+    </message>
+    <message>
         <source>The update service isn&apos;t running</source>
         <translation>Il servizio di aggiornamento non è attivo</translation>
     </message>
@@ -5288,6 +5296,10 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
     <message>
         <source>Updates haven&apos;t been checked yet</source>
         <translation>Gli aggiornamenti non sono ancora stati controllati</translation>
+    </message>
+    <message>
+        <source>Vela is updated together with the rest of the system.</source>
+        <translation>Vela si aggiorna insieme al resto del sistema.</translation>
     </message>
     <message>
         <source>Vela can&apos;t check for updates or install them until it starts again.</source>

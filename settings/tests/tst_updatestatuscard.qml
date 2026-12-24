@@ -223,6 +223,18 @@ Item {
             verify(!find("installFailure").visible)
         }
 
+        // Built without the updater: not a failure, and nothing to press.
+        function test_managed_by_system() {
+            Updates.managedBySystem = true
+            Updates.available = false
+            compare(card.title, "Your system manages Vela's updates")
+            compare(card.description, "Vela is updated together with the rest of the system.")
+            compare(card.icon, "system-software-update")
+            verify(!button().visible)
+            verify(!find("recheck").visible)
+            verify(!find("nextCheck").visible)
+        }
+
         // Texts from the repository and the daemon are never markup.
         function test_plain_text() {
             Updates.status = "update-available"

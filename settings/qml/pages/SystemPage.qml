@@ -3,6 +3,7 @@
 
 import QtQuick
 import Vela.Controls
+import Vela.Updates
 
 Page {
     CardGroup {
@@ -81,7 +82,8 @@ Page {
         LinkCard {
             icon: "system-software-update"
             title: qsTr("Updates")
-            description: qsTr("Check for updates, what's new, update channel")
+            description: Updates.managedBySystem ? qsTr("Managed by your system")
+                : qsTr("Check for updates, what's new, update channel")
             onClicked: root.navigate("updates")
         }
         LinkCard {

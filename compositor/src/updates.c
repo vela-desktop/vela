@@ -22,7 +22,9 @@ void vela_updates_start(struct vela_server *server)
         }
         snprintf(command, sizeof(command), "%s", custom);
     } else {
-        if (!server->session) {
+        // Without Vela's updater (VELA_BUILD_UPDATER=OFF) there is no daemon
+        // to look for, and its absence is no error.
+        if (!server->session || !VELA_HAVE_UPDATER) {
             return;
         }
         if (!vela_find_program("vela-update-daemon", "updates", command, sizeof(command))) {

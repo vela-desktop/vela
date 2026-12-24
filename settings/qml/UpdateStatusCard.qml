@@ -10,7 +10,8 @@ import Vela.Updates
 // when it was last checked and the button: "Check for updates", or "Install
 // now" alongside "Check again" when there is an update. Below: "Sign out to finish updating", the
 // last check's failure beside the last completed check, the last install's
-// failure while nothing happened since, and a refusal.
+// failure while nothing happened since, and a refusal. Without Vela's updater
+// (Updates.managedBySystem), only that the system updates Vela.
 Card {
     id: card
     objectName: "status"
@@ -59,12 +60,14 @@ Card {
         return qsTr("Last checked: %1, %2").arg(Qt.formatDate(date, Dates.numeric)).arg(time)
     }
 
-    icon: !Updates.available || (!checked && checkFailed) ? "dialog-warning"
+    icon: Updates.managedBySystem ? "system-software-update"
+        : !Updates.available || (!checked && checkFailed) ? "dialog-warning"
         : Updates.busy ? "system-software-update"
         : hasUpdate ? "update-high"
         : Updates.status === "up-to-date" ? "update-none"
         : "system-software-update"
-    title: !Updates.available ? qsTr("The update service isn't running")
+    title: Updates.managedBySystem ? qsTr("Your system manages Vela's updates")
+        : !Updates.available ? qsTr("The update service isn't running")
         : Updates.activity === "checking" ? qsTr("Checking for updates...")
         : Updates.activity === "starting" ? qsTr("Opening the terminal...")
         : Updates.activity === "installing" ? (phaseText(Updates.phase) !== ""
@@ -75,7 +78,8 @@ Card {
         : Updates.status === "not-installed" ? qsTr("Development build: not installed from a package")
         : checkFailed ? qsTr("Couldn't check for updates")
         : qsTr("Updates haven't been checked yet")
-    description: !Updates.available ? qsTr("Vela can't check for updates or install them until it starts again.")
+    description: Updates.managedBySystem ? qsTr("Vela is updated together with the rest of the system.")
+        : !Updates.available ? qsTr("Vela can't check for updates or install them until it starts again.")
         : Updates.activity === "starting" || Updates.activity === "installing"
             ? qsTr("Follow the update in the terminal window. Your password is asked for there.")
         : !checked && checkFailed ? Updates.checkError.reason

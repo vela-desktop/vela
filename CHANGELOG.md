@@ -10,6 +10,11 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- For packagers: `VELA_BUILD_UPDATER=OFF` builds Vela without its updater, for
+  distributions where only the system updates it, and Settings says so.
+  `VELA_INSTALL_SYSCONFDIR` chooses where the files for `/etc` are installed.
+  These prepare the experimental NixOS support (#475).
+
 - Clicking a notification lets the app that sent it come to the front, also when
   its window is minimized, on another desktop or behind a fullscreen app.
   Before, its taskbar button only flashed. Apps still can't come to the front on

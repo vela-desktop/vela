@@ -58,6 +58,7 @@ option(VELA_BUILD_GPU_TEST_TOOLS "Build GPU-intensive test clients (only relevan
 
 option(VELA_BUILD_TREE_PATHS "Allow daemons run from the build tree to use local commands and clients" ON)
 option(VELA_BUILD_COMPOSITOR "Build the compositor (needs wlroots)" ON)
+option(VELA_BUILD_UPDATER "Build Vela's updater; OFF where only the system's package manager updates Vela" ON)
 option(VELA_BUILD_FUZZERS "Build libFuzzer fuzz targets (needs Clang)" OFF)
 option(VELA_BUILD_SHELL "Build the shell, Files and Settings (needs Qt 6 and LayerShellQt)" ON)
 option(VELA_BUILD_TOOLS "Build the test tools (vela-screen-dump, vela-windows, vela-input...) and the tests (ctest)" ON)
@@ -118,7 +119,9 @@ if(VELA_BUILD_COMPOSITOR)
     add_subdirectory(compositor)
     add_subdirectory(brightness)
     add_subdirectory(bluetooth)
-    add_subdirectory(updates)
+    if(VELA_BUILD_UPDATER)
+        add_subdirectory(updates)
+    endif()
     add_subdirectory(session)
 endif()
 option(VELA_BUILD_POLKIT "Build the polkit agent (needs polkit-agent-1; the prompt also needs the shell's Qt)" ON)
@@ -387,14 +390,16 @@ if(VELA_PACKAGE_DEB)
     set(CPACK_DEBIAN_PACKAGE_RECOMMENDS
         "bluez, konsole | x-terminal-emulator, qml6-module-qtmultimedia, xdg-desktop-portal, xdg-desktop-portal-gtk")
     # Unlike the native Arch/Fedora specs, CPack installs these explicitly.
-    install(PROGRAMS "${PROJECT_SOURCE_DIR}/packaging/vela-update"
-        DESTINATION "${CMAKE_INSTALL_BINDIR}")
-    install(PROGRAMS "${PROJECT_SOURCE_DIR}/packaging/vela-update-beta"
-        DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}")
-    install(FILES "${PROJECT_SOURCE_DIR}/packaging/verify-attestation.py"
-        DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}")
-    install(PROGRAMS "${PROJECT_SOURCE_DIR}/packaging/vela-update-state"
-        DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}")
+    if(VELA_BUILD_UPDATER)
+        install(PROGRAMS "${PROJECT_SOURCE_DIR}/packaging/vela-update"
+            DESTINATION "${CMAKE_INSTALL_BINDIR}")
+        install(PROGRAMS "${PROJECT_SOURCE_DIR}/packaging/vela-update-beta"
+            DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}")
+        install(FILES "${PROJECT_SOURCE_DIR}/packaging/verify-attestation.py"
+            DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}")
+        install(PROGRAMS "${PROJECT_SOURCE_DIR}/packaging/vela-update-state"
+            DESTINATION "${CMAKE_INSTALL_LIBEXECDIR}")
+    endif()
     set(CPACK_PACKAGING_INSTALL_PREFIX "/usr")
     include(CPack)
 endif()
