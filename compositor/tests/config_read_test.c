@@ -462,6 +462,37 @@ static void test_read_line_out_of_memory(void)
     CHECK(strstr(text, "vela: out of memory (") && strstr(text, "config.c:"));
 }
 
+static void test_crlf_and_symlink(void)
+{
+    write_file("vela.conf", "touchpad-tap=yes\r\nlock-on-idle=no\r\nscreen-off=5\r\n");
+    struct vela_config config;
+    vela_config_read(&config);
+    CHECK(vela_config_flag(&config, "touchpad-tap", false));
+    CHECK(!vela_config_flag(&config, "lock-on-idle", true));
+    CHECK(strcmp(vela_config_get(&config, "screen-off", ""), "5") == 0);
+    vela_config_finish(&config);
+
+    // A symlinked vela.conf (dotfile manager) must stay a symlink after writes.
+    char target[640];
+    char link_path[640];
+    snprintf(target, sizeof(target), "%s/dotfiles-vela.conf", root);
+    path_of("vela.conf", link_path, sizeof(link_path));
+    remove_file("vela.conf");
+    int fd = open(target, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+    CHECK(fd >= 0);
+    CHECK(write(fd, "night-light=no\n", 15) == 15);
+    CHECK(close(fd) == 0);
+    CHECK(symlink(target, link_path) == 0);
+    CHECK(vela_config_write_checked("night-light", "yes"));
+    struct stat st;
+    CHECK(lstat(link_path, &st) == 0 && S_ISLNK(st.st_mode));
+    vela_config_read(&config);
+    CHECK(vela_config_flag(&config, "night-light", false));
+    vela_config_finish(&config);
+    unlink(link_path);
+    unlink(target);
+}
+
 static int remove_entry(const char *path, const struct stat *info, int type, struct FTW *walk)
 {
     (void)info;
@@ -508,6 +539,7 @@ int main(void)
 
     test_file_open_boundary();
     test_vela_conf(root_user);
+    test_crlf_and_symlink();
     test_outputs_conf(root_user);
     test_ini();
     test_desktop_conf();

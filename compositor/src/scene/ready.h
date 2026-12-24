@@ -25,6 +25,7 @@ struct vela_ready {
     bool enabled; // VELA_READY_WAIT=0: commits apply at once and the frame waits for the app's GPU
     uint64_t held_total; // commits held since startup
     uint64_t held_now; // and how many are held now
+    struct wl_list gates; // gate.link (for per-client held-commit accounting)
     struct wl_listener new_surface;
 };
 

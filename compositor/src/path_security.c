@@ -89,7 +89,7 @@ int vela_path_open_read(const char *path)
         // Nonblocking open prevents a FIFO from hanging startup before its
         // type can be checked. Symlinked configuration files remain supported.
         bool last = !end;
-        int flags = last ? O_RDONLY | O_NONBLOCK | O_CLOEXEC : O_PATH | O_DIRECTORY | O_CLOEXEC;
+        int flags = last ? O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOCTTY : O_PATH | O_DIRECTORY | O_CLOEXEC;
         int next = openat(directory, name, flags);
         int error = errno;
         close(directory);

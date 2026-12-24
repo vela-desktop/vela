@@ -64,9 +64,9 @@ static xcb_window_t create(xcb_connection_t* connection, xcb_screen_t* screen, i
     uint32_t color, int overrideRedirect)
 {
     xcb_window_t window = xcb_generate_id(connection);
-    const uint32_t values[]
-        = { color, (uint32_t)overrideRedirect,
-              XCB_EVENT_MASK_EXPOSURE | XCB_EVENT_MASK_BUTTON_PRESS | XCB_EVENT_MASK_BUTTON_RELEASE };
+    const uint32_t values[] = { color, (uint32_t)overrideRedirect,
+        XCB_EVENT_MASK_EXPOSURE | XCB_EVENT_MASK_BUTTON_PRESS | XCB_EVENT_MASK_BUTTON_RELEASE
+            | XCB_EVENT_MASK_KEY_PRESS };
     xcb_create_window(connection, XCB_COPY_FROM_PARENT, window, screen->root, (int16_t)x, (int16_t)y,
         (uint16_t)width, (uint16_t)height, 0, XCB_WINDOW_CLASS_INPUT_OUTPUT, screen->root_visual,
         XCB_CW_BACK_PIXEL | XCB_CW_OVERRIDE_REDIRECT | XCB_CW_EVENT_MASK, values);
@@ -194,6 +194,10 @@ int main(int argc, char** argv)
     int wineBackdrop = 0;
     int checker = 0;
     int askSize = 0;
+    int overrideRedirectOnly = 0;
+    int logKeys = 0;
+    int titleLen = 0;
+    int transientChildren = 0;
     const char* clicksFile = NULL;
     int control = (argc == 4
                       && (!strcmp(argv[1], "--fullscreen") || !strcmp(argv[1], "--set-wine-style")
@@ -230,12 +234,26 @@ int main(int argc, char** argv)
                 ++arg;
                 continue;
             }
+            if (!strcmp(argv[arg], "--override-redirect-only")) {
+                overrideRedirectOnly = 1;
+                ++arg;
+                continue;
+            }
+            if (!strcmp(argv[arg], "--log-keys")) {
+                logKeys = 1;
+                ++arg;
+                continue;
+            }
             if (arg + 1 >= argc) {
                 break;
             }
             if (!strcmp(argv[arg], "--menu")
                 && sscanf(argv[arg + 1], "%d,%d", &menuX, &menuY) == 2) {
                 menu = 1;
+            } else if (!strcmp(argv[arg], "--title-len")) {
+                titleLen = atoi(argv[arg + 1]);
+            } else if (!strcmp(argv[arg], "--transient-children")) {
+                transientChildren = atoi(argv[arg + 1]);
             } else if (!strcmp(argv[arg], "--id-file")) {
                 idFile = argv[arg + 1];
             } else if (!strcmp(argv[arg], "--backdrop-id-file")) {
@@ -484,7 +502,7 @@ int main(int argc, char** argv)
         xcb_disconnect(connection);
         return failed;
     }
-    xcb_window_t window = create(connection, screen, 0, 0, width, height, 0xff8000, 0);
+    xcb_window_t window = create(connection, screen, 0, 0, width, height, 0xff8000, overrideRedirectOnly);
     if (idFile && write_xid_file(idFile, window) != 0) {
         xcb_disconnect(connection);
         return 1;
@@ -515,8 +533,22 @@ int main(int argc, char** argv)
     }
     const char title[] = "vela-x11";
     const char wmClass[] = "vela-x11\0vela.x11"; // instance and class
-    xcb_change_property(connection, XCB_PROP_MODE_REPLACE, window, XCB_ATOM_WM_NAME, XCB_ATOM_STRING, 8,
-        sizeof(title) - 1, title);
+    if (titleLen > 0) {
+        char *bigTitle = malloc((size_t)titleLen);
+        if (!bigTitle) {
+            xcb_disconnect(connection);
+            return 1;
+        }
+        memset(bigTitle, 'A', (size_t)titleLen);
+        xcb_change_property(connection, XCB_PROP_MODE_REPLACE, window, XCB_ATOM_WM_NAME, XCB_ATOM_STRING, 8,
+            (uint32_t)titleLen, bigTitle);
+        xcb_change_property(connection, XCB_PROP_MODE_REPLACE, window, atom(connection, "_NET_WM_NAME"),
+            atom(connection, "UTF8_STRING"), 8, (uint32_t)titleLen, bigTitle);
+        free(bigTitle);
+    } else {
+        xcb_change_property(
+            connection, XCB_PROP_MODE_REPLACE, window, XCB_ATOM_WM_NAME, XCB_ATOM_STRING, 8, sizeof(title) - 1, title);
+    }
     xcb_change_property(connection, XCB_PROP_MODE_REPLACE, window, XCB_ATOM_WM_CLASS, XCB_ATOM_STRING, 8,
         sizeof(wmClass), wmClass);
     xcb_atom_t protocols = atom(connection, "WM_PROTOCOLS");
@@ -527,6 +559,14 @@ int main(int argc, char** argv)
         xcb_configure_window(connection, window, XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT, size);
     }
     xcb_map_window(connection, window);
+    for (int i = 0; i < transientChildren; ++i) {
+        xcb_window_t child = create(connection, screen, 20 + i * 20, 20 + i * 20, 160, 120, 0x00c000, 0);
+        xcb_change_property(
+            connection, XCB_PROP_MODE_REPLACE, child, XCB_ATOM_WM_TRANSIENT_FOR, XCB_ATOM_WINDOW, 32, 1, &window);
+        xcb_change_property(
+            connection, XCB_PROP_MODE_REPLACE, child, XCB_ATOM_WM_CLASS, XCB_ATOM_STRING, 8, sizeof(wmClass), wmClass);
+        xcb_map_window(connection, child);
+    }
     if (menu) {
         xcb_map_window(connection, create(connection, screen, menuX, menuY, 120, 80, 0x00c000, 1));
     }
@@ -571,6 +611,14 @@ int main(int argc, char** argv)
             const xcb_rectangle_t area = { (int16_t)expose->x, (int16_t)expose->y, expose->width, expose->height };
             xcb_poly_fill_rectangle(connection, expose->window, *gc, 1, &area);
             xcb_flush(connection);
+            if (overrideRedirectOnly && logKeys) {
+                fprintf(stderr, "vela-x11: mapped\n");
+                fflush(stderr);
+            }
+        } else if (type == XCB_KEY_PRESS && logKeys) {
+            const xcb_key_press_event_t *key = (const xcb_key_press_event_t *)event;
+            fprintf(stderr, "vela-x11: key %u\n", key->detail);
+            fflush(stderr);
         } else if ((type == XCB_BUTTON_PRESS || type == XCB_BUTTON_RELEASE) && clicks) {
             // A release has the same layout.
             const xcb_button_press_event_t* press = (const xcb_button_press_event_t*)event;

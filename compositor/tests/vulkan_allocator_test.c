@@ -29,11 +29,23 @@ bool vela_vulkan_supports_dmabuf(const struct vela_vulkan *vk, VkFormat format, 
     return true;
 }
 
+static struct vela_extent max_export_extent = { 16384, 16384 };
+
+bool vela_vulkan_can_export_dmabuf_extent(
+    const struct vela_vulkan *vk, VkFormat format, uint64_t modifier, VkImageUsageFlags usage, struct vela_extent *max)
+{
+    bool ok = exportable && modifier == DRM_FORMAT_MOD_LINEAR
+        && (!(usage & VK_IMAGE_USAGE_SAMPLED_BIT) || sampled_exportable);
+    if (ok && max) {
+        *max = max_export_extent;
+    }
+    return ok;
+}
+
 bool vela_vulkan_can_export_dmabuf(const struct vela_vulkan *vk, VkFormat format, uint64_t modifier,
     VkImageUsageFlags usage)
 {
-    return exportable && modifier == DRM_FORMAT_MOD_LINEAR
-        && (!(usage & VK_IMAGE_USAGE_SAMPLED_BIT) || sampled_exportable);
+    return vela_vulkan_can_export_dmabuf_extent(vk, format, modifier, usage, NULL);
 }
 
 uint32_t vela_vulkan_memory_type(const struct vela_vulkan *vk, uint32_t bits, VkMemoryPropertyFlags flags)
@@ -254,6 +266,15 @@ int main(void)
         assert(!allocate(&vk, &format));
         clean();
     }
+    // Sizes above the format's reported maxExtent are refused before vkCreateImage.
+    reset();
+    max_export_extent = (struct vela_extent) { 32, 32 };
+    {
+        struct vela_vulkan vk = { 0 };
+        assert(!allocate(&vk, &format) && images == 0);
+        clean();
+    }
+    max_export_extent = (struct vela_extent) { 16384, 16384 };
     reset();
     exportable = false;
     struct vela_vulkan vk = { 0 };

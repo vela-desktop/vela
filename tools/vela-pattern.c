@@ -121,6 +121,7 @@ static int maximized;
 #define POPUP_WIDTH 200
 #define POPUP_HEIGHT 150
 static int popupWanted;
+static int popupGrab;
 static int popupX;
 static int popupY;
 static struct wl_surface* popupSurface;
@@ -491,6 +492,9 @@ static void openPopup(void)
     xdg_surface_add_listener(xdg, &popupSurfaceListener, NULL);
     struct xdg_popup* popup = xdg_surface_get_popup(xdg, xdgSurface, positioner);
     xdg_popup_add_listener(popup, &popupListener, NULL);
+    if (popupGrab && seat) {
+        xdg_popup_grab(popup, seat, 0);
+    }
     xdg_positioner_destroy(positioner);
     wl_surface_commit(popupSurface);
 }
@@ -685,6 +689,8 @@ int main(int argc, char** argv)
             && sscanf(argv[arg + 1], "%d,%d", &popupX, &popupY) == 2) {
             popupWanted = 1;
             ++arg;
+        } else if (!strcmp(argv[arg], "--popup-grab")) {
+            popupGrab = 1;
         } else if (!strcmp(argv[arg], "--transient-delay") && arg + 1 < argc) {
             transientDelayMs = atoi(argv[++arg]);
             if (transientDelayMs < 0 || transientDelayMs > 15000) {

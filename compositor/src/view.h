@@ -52,6 +52,9 @@ struct vela_owner {
 // Taskbars that can show a window's button: one per output.
 #define VELA_TASKBAR_BUTTONS 8
 
+#define VELA_VIEW_TITLE_MAX 1024
+#define VELA_VIEW_APP_ID_MAX 512
+
 struct vela_view {
     struct vela_owner owner; // first field: the tree's vela_node.data
     struct vela_discovery_role discovery;
@@ -93,6 +96,12 @@ struct vela_view {
     uint32_t size_serial; // most recent XDG size request
     bool size_pending;
     int margin_x, margin_y; // client geometry origin at the last request or commit
+    // Sanitized, UTF-8-valid, length-bounded copies of title and app_id/class
+    // so oversized X11 strings cannot disconnect foreign-toplevel clients and
+    // control characters cannot inject IPC or config lines.
+    char title_clean[VELA_VIEW_TITLE_MAX + 1];
+    char app_id_clean[VELA_VIEW_APP_ID_MAX + 1];
+
     // The output it was moved away from because it was unplugged (empty: none)
     // and where it was there: when the output comes back, so does the window.
     char home_output[64];
@@ -237,6 +246,7 @@ int vela_view_title_bar_height(const struct vela_view *view);
 // animate: false when the window leaves maximized because it's being dragged
 // (it already follows the cursor).
 void vela_view_set_maximized(struct vela_view *view, bool on, bool animate);
+void vela_view_set_maximized_on(struct vela_view *view, bool on, struct vela_output *output, bool animate);
 // Like Windows 11: the window's current image morphs into the frame `to` it is
 // about to take (maximize, snap and back), with corners if that frame has
 // them. Call it before changing the window's state.
@@ -271,6 +281,10 @@ struct wlr_surface *vela_view_surface(const struct vela_view *view); // NULL unt
 bool vela_view_configurable(const struct vela_view *view); // can already receive sizes and states
 const char *vela_view_title(const struct vela_view *view); // never NULL
 const char *vela_view_app_id(const struct vela_view *view); // never NULL (X11: the class)
+void vela_view_sync_metadata(struct vela_view *view);
+// Kills the processes owning every view matching `view`'s app_id (or `view`'s
+// own process when its app_id is empty).
+void vela_view_end_task(struct vela_server *server, struct vela_view *view);
 // A system dialog waiting for an answer (keyring, administrator password,
 // GnuPG PIN): it stays above normal windows.
 bool vela_view_is_system_prompt(const struct vela_view *view);

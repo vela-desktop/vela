@@ -30,5 +30,5 @@ vec4 colorFilter(vec4 c)
         return c;
     }
     const vec3 f = vec3(dot(pc.colorMatrix[0].xyz, c.rgb), dot(pc.colorMatrix[1].xyz, c.rgb), dot(pc.colorMatrix[2].xyz, c.rgb));
-    return vec4(clamp(f, 0.0, c.a), c.a);
+    return vec4(c.a > 0.0 ? clamp(f, 0.0, c.a) : max(f, 0.0), c.a);
 }
