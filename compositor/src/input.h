@@ -38,6 +38,7 @@
 struct vela_server;
 struct vela_tree;
 struct vela_surface_node;
+struct xkb_keymap;
 struct wlr_pointer_constraint_v1;
 struct wlr_pointer_constraints_v1;
 struct wlr_pointer_gestures_v1;
@@ -101,8 +102,11 @@ struct vela_input {
     struct vela_keyboard *super_keyboard;
     bool super_hints_visible;
     // The layout written to the log last time (keyboard.c): only changes are
-    // logged.
+    // logged. Identical keyboards share the same compiled keymap so switching
+    // between them does not resend it to every client.
     char keymap_logged[1024];
+    char keymap_key[1280];
+    struct xkb_keymap *keymap;
 
     // Caps Lock and Num Lock, the seat's (keyboard.c, docs/keyboard.md §8.1):
     // every physical keyboard follows them. Known once the first physical
@@ -132,6 +136,9 @@ struct vela_input {
     } implicit_grab;
 
     struct vela_drag_icon *drag_icon;
+    struct wl_listener drag_destroy;
+    bool drag_refocus;
+    struct wl_event_source *cancel_grab_idle;
 
     struct wlr_pointer_gestures_v1 *gestures;
     struct wlr_relative_pointer_manager_v1 *relative_pointers;
@@ -153,6 +160,9 @@ struct vela_input {
     struct wl_listener request_set_primary_selection;
     struct wl_listener request_start_drag;
     struct wl_listener start_drag;
+    struct wl_listener pointer_grab_begin;
+    struct wl_listener keyboard_grab_begin;
+    struct wl_listener touch_grab_begin;
     struct wl_listener motion;
     struct wl_listener motion_absolute;
     struct wl_listener button;
@@ -203,6 +213,10 @@ void vela_input_release_constraint(struct vela_input *input, struct wlr_surface 
 // The keyboard to this surface (also to an X11 menu that asks), with the keys
 // and modifiers held now.
 void vela_input_keyboard_enter(struct vela_input *input, struct wlr_surface *surface);
+// Cancel active seat grabs (popup grabs, and optionally drag grabs).
+void vela_input_end_grabs(struct vela_input *input, bool include_drag);
+// Cancel any in-progress compositor swipe gesture.
+void vela_input_cancel_swipe(struct vela_input *input);
 
 // The drag icon where the cursor is.
 void vela_input_update_drag_icon(struct vela_input *input);

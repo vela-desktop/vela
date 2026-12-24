@@ -9,6 +9,7 @@
 #include "client_policy.h"
 #include "command.h"
 #include "interact.h"
+#include "input.h"
 #include "focus.h"
 #include "bindings.h"
 #include "decoration.h"
@@ -1519,6 +1520,16 @@ void vela_view_unmapped(struct vela_view *view)
     // (and evade the lock-time revocation loop).
     vela_window_capture_destroy(view->capture);
     view->capture = NULL;
+    // Release any pointer constraint owned by this surface before unmapping so
+    // an unmapped window cannot keep the pointer frozen.
+    struct wlr_surface *surface = vela_view_surface(view);
+    if (surface) {
+        vela_input_release_constraint(view->server->input, surface);
+        struct wlr_surface *ptr = view->server->seat->pointer_state.focused_surface;
+        if (ptr && wlr_surface_get_root_surface(ptr) == surface) {
+            wlr_seat_pointer_clear_focus(view->server->seat);
+        }
+    }
     forget(view);
     vela_views_sync_transient_layers(view->server);
     vela_workspaces_announce(view->server);
@@ -1545,6 +1556,16 @@ void vela_view_destroy(struct vela_view *view)
     vela_window_capture_destroy(view->capture);
     view->capture = NULL;
     view->mapped = false;
+    // Release any pointer constraint owned by this surface before unmapping so
+    // an unmapped window cannot keep the pointer frozen.
+    struct wlr_surface *surface = vela_view_surface(view);
+    if (surface) {
+        vela_input_release_constraint(view->server->input, surface);
+        struct wlr_surface *ptr = view->server->seat->pointer_state.focused_surface;
+        if (ptr && wlr_surface_get_root_surface(ptr) == surface) {
+            wlr_seat_pointer_clear_focus(view->server->seat);
+        }
+    }
     forget(view);
     vela_views_sync_transient_layers(view->server);
     struct wl_listener *all[VIEW_LISTENERS];
@@ -1690,6 +1711,9 @@ static void handle_request_window_menu(struct wl_listener *listener, void *data)
 {
     struct vela_view *view = wl_container_of(listener, view, request_window_menu);
     struct wlr_xdg_toplevel_show_window_menu_event *event = data;
+    if (!vela_interact_validate_window_menu(view, event->seat, event->serial)) {
+        return;
+    }
     vela_window_menu_show(view->server, view, view->tree->node.x + event->x, view->tree->node.y + event->y, false);
 }
 

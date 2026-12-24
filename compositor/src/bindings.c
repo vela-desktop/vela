@@ -167,9 +167,25 @@ bool vela_bindings_handle(struct vela_server *server, const struct vela_press *p
     return run(server, row, press);
 }
 
+bool vela_bindings_handle_priority(struct vela_server *server, const struct vela_press *press, bool *repeats)
+{
+    *repeats = false;
+    const struct vela_modes modes = current_modes(server);
+    const struct vela_binding *row = vela_binding_find(press, &modes, VELA_STAGE_ALWAYS);
+    if (!row && !vela_input_shortcuts_inhibited(server->input) && !server->locked) {
+        row = vela_binding_find(press, &modes, VELA_STAGE_BEFORE_DIALOG);
+    }
+    if (!row) {
+        return false;
+    }
+    *repeats = row->repeats;
+    return run(server, row, press);
+}
+
 void vela_window_menu_show(struct vela_server *server, struct vela_view *view, double lx, double ly, bool keyboard)
 {
-    if (!view || !view->ext_handle || server->locked) {
+    if (!view || !view->ext_handle || server->locked || vela_focus_modal_layer(server)
+        || (vela_views_system_prompt(server) && !vela_view_is_system_prompt(view))) {
         return;
     }
     struct vela_output *output = vela_output_at(server, lx, ly);

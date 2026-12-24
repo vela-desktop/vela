@@ -482,12 +482,18 @@ static void unmanaged_place(struct unmanaged *menu)
 static void handle_unmanaged_map(struct wl_listener *listener, void *data)
 {
     struct unmanaged *menu = wl_container_of(listener, menu, map);
+    struct vela_server *server = menu->server;
     unmanaged_place(menu);
     unmanaged_restack(menu);
     vela_node_set_enabled(&menu->tree->node, true);
-    // BELOW backdrops must not steal keyboard focus from the game.
-    if (!menu->x11->below && wlr_xwayland_surface_override_redirect_wants_focus(menu->x11)) {
-        vela_input_keyboard_enter(menu->server->input, menu->x11->surface);
+    // BELOW backdrops must not steal keyboard focus from the game, and an X11
+    // override-redirect window must never take focus while locked, over a
+    // modal layer or system prompt, or from a non-XWayland client.
+    struct wlr_surface *focused = server->seat->keyboard_state.focused_surface;
+    if (!menu->x11->below && !server->locked && !vela_focus_modal_layer(server) && !vela_views_system_prompt(server)
+        && focused && wlr_xwayland_surface_try_from_wlr_surface(focused)
+        && wlr_xwayland_surface_override_redirect_wants_focus(menu->x11)) {
+        vela_input_keyboard_enter(server->input, menu->x11->surface);
     }
 }
 

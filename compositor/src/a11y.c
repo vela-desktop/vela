@@ -7,6 +7,7 @@
 #include "color.h"
 #include "config.h"
 #include "input.h"
+#include "keyboard.h"
 #include "lock.h"
 #include "output.h"
 #include "scene/frame.h"
@@ -166,6 +167,7 @@ static bool sun_today(const struct vela_a11y *a11y, int *set, int *rise)
     if (!a11y->has_coordinates) {
         return false;
     }
+    tzset();
     time_t now = time(NULL);
     struct tm local;
     localtime_r(&now, &local);
@@ -181,6 +183,7 @@ static void check_night_schedule(struct vela_a11y *a11y)
         a11y->scheduled = -1;
         return;
     }
+    tzset();
     time_t now = time(NULL);
     struct tm local;
     localtime_r(&now, &local);
@@ -270,6 +273,8 @@ static void start_night_transition(struct vela_a11y *a11y)
     vela_server_schedule_frames(a11y->server);
 }
 
+static void apply_sticky_all(struct vela_a11y *a11y);
+
 /** Reload accessibility preferences, including the optional Night Light backend. */
 void vela_a11y_load(struct vela_a11y *a11y)
 {
@@ -306,9 +311,10 @@ void vela_a11y_load(struct vela_a11y *a11y)
     a11y->night_light = night;
     a11y->color_filter = filter;
     a11y->sticky_keys = sticky;
-    if (!sticky) {
+    if (!sticky && (a11y->latched || a11y->locked)) {
         a11y->latched = 0;
         a11y->locked = 0;
+        apply_sticky_all(a11y);
     }
     check_night_schedule(a11y);
     // No gradual change at startup: as it was.
@@ -375,11 +381,7 @@ void vela_a11y_set_sticky_keys(struct vela_a11y *a11y, bool on, bool save)
     if (!on && (a11y->latched || a11y->locked)) {
         a11y->latched = 0;
         a11y->locked = 0;
-        struct wlr_keyboard *keyboard = wlr_seat_get_keyboard(a11y->server->seat);
-        if (keyboard) {
-            wlr_keyboard_notify_modifiers(keyboard, keyboard->modifiers.depressed, 0,
-                keyboard->modifiers.locked & ~STICKY_MASK, keyboard->modifiers.group);
-        }
+        apply_sticky_all(a11y);
     }
     a11y->candidate = 0;
     announce(a11y);
@@ -464,7 +466,11 @@ static void update_magnifier(struct vela_a11y *a11y)
         }
     }
     if (!zoomed || !out) {
-        a11y->zoom_output = zoomed ? NULL : a11y->zoom_output;
+        if (!zoomed && !a11y->zoom_animating) {
+            a11y->zoom_output = NULL;
+        } else if (zoomed) {
+            a11y->zoom_output = NULL;
+        }
         return;
     }
     struct wlr_box box = vela_output_box(out);
@@ -491,7 +497,7 @@ static void update_magnifier(struct vela_a11y *a11y)
 void vela_a11y_update_magnifier(struct vela_a11y *a11y)
 {
     update_magnifier(a11y);
-    if (a11y->zoom_output) {
+    if (a11y->zoom_output && a11y->zoom > 1.0) {
         struct wlr_cursor *cursor = a11y->server->cursor;
         a11y->anchor_x = (cursor->x - a11y->view_x) * a11y->zoom;
         a11y->anchor_y = (cursor->y - a11y->view_y) * a11y->zoom;
@@ -568,15 +574,22 @@ static uint32_t sticky_bit(xkb_keysym_t sym)
     }
 }
 
-static void apply_sticky(struct vela_a11y *a11y, struct wlr_keyboard *k)
+static void apply_sticky_all(struct vela_a11y *a11y)
 {
-    wlr_keyboard_notify_modifiers(k, k->modifiers.depressed, a11y->latched,
-        (k->modifiers.locked & ~STICKY_MASK) | a11y->locked, k->modifiers.group);
+    if (!a11y->server || !a11y->server->input) {
+        return;
+    }
+    struct vela_keyboard *kb;
+    wl_list_for_each (kb, &a11y->server->input->keyboards, link) {
+        wlr_keyboard_notify_modifiers(kb->wlr, kb->wlr->modifiers.depressed, a11y->latched,
+            (kb->wlr->modifiers.locked & ~STICKY_MASK) | a11y->locked, kb->wlr->modifiers.group);
+    }
 }
 
 bool vela_a11y_sticky_key(struct vela_a11y *a11y, struct wlr_keyboard *keyboard, const xkb_keysym_t *syms,
     int count, bool pressed)
 {
+    (void)keyboard;
     if (!a11y->sticky_keys) {
         return false;
     }
@@ -589,7 +602,7 @@ bool vela_a11y_sticky_key(struct vela_a11y *a11y, struct wlr_keyboard *keyboard,
         // The next key used them: they are let go when it's released.
         if (!pressed && a11y->latched) {
             a11y->latched = 0;
-            apply_sticky(a11y, keyboard);
+            apply_sticky_all(a11y);
         }
         return false;
     }
@@ -619,7 +632,7 @@ bool vela_a11y_sticky_key(struct vela_a11y *a11y, struct wlr_keyboard *keyboard,
     } else {
         a11y->latched |= bit;
     }
-    apply_sticky(a11y, keyboard);
+    apply_sticky_all(a11y);
     return super_latched;
 }
 
