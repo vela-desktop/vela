@@ -400,5 +400,36 @@ python3 -c 'import json, os, sys; open(sys.argv[3], "w", encoding="utf-8").write
             self.assertNotEqual(fail.returncode, 0)
 
 
+class QmlControlsLaneTests(unittest.TestCase):
+    def run_lane(self, files: dict[str, str]) -> subprocess.CompletedProcess[str]:
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            _git(repo, "init", "-q")
+            for name, text in files.items():
+                path = repo / name
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(text, encoding="utf-8", newline="")
+            _git(repo, "add", ".")
+            return subprocess.run(["bash", str(LANE_DIR / "qml-controls.sh")], cwd=repo, env=_git_env(),
+                                  capture_output=True, text=True)
+
+    def test_every_form_of_the_generic_imports_is_reported(self):
+        for module in ("QtQuick.Controls", "QtQuick.Dialogs"):
+            for line in (f"import {module}\n", f"import {module}", f"import {module} as C\n", f"import\t{module}\n",
+                         f"import {module}\tas C\n", f"import {module} 2.15\n", f"import {module};\n",
+                         f"import {module}\r\n", f"import {module}// why\n", f"import QtQuick; import {module}\n"):
+                with self.subTest(line=line):
+                    result = self.run_lane({"explorer/qml/A.qml": line})
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertIn("explorer/qml/A.qml:1:", result.stdout)
+
+    def test_a_named_style_templates_and_settings_dialogs_pass(self):
+        result = self.run_lane({
+            "common/controls/A.qml": "import QtQuick.Controls.Basic as C\nimport QtQuick.Templates as T\n",
+            "settings/qml/B.qml": "import QtQuick.Dialogs\n",
+        })
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+
 if __name__ == "__main__":
     unittest.main()

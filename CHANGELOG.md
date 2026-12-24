@@ -13,7 +13,7 @@ under "Unreleased" in the pull request that makes a user-visible change.
 - Text in Files is even again on systems with KDE's Plasma integration
   installed: some letters looked blurred or thicker than others, most of all
   at fractional scales.
-  
+
 - On the lock screen, holding Backspace keeps deleting at the key repeat rate
   chosen in Settings, and Ctrl+A selects the whole password so that Backspace
   or typing replaces it. Ctrl with a digit or a punctuation mark no longer

@@ -21,7 +21,7 @@ report() {
 
 failed=0
 report "Import QtQuick.Controls.Basic or QtQuick.Templates, not the desktop's style" \
-    '\bimport +QtQuick\.Controls([ ;]|$)' -- '*.qml'
+    '\bimport[[:space:]]+QtQuick\.Controls([^.[:alnum:]_]|$)' -- '*.qml'
 report "QtQuick.Dialogs needs the Basic style, which only Settings selects" \
-    '\bimport +QtQuick\.Dialogs([ ;]|$)' -- '*.qml' ':!settings/'
+    '\bimport[[:space:]]+QtQuick\.Dialogs([^.[:alnum:]_]|$)' -- '*.qml' ':!settings/'
 exit "$failed"
