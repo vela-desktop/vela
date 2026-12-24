@@ -381,9 +381,11 @@ Window {
         onChosen: value => Ops.resolveConflict(value)
     }
 
-    MenuLayer {
+    // The right-click menus: the shell's, inside this window.
+    MenuStack {
         id: menuLayer
         anchors.fill: parent
+        fill: Theme.flyout
         z: 100
         onVisibleChanged: if (!visible && root.current) root.current.focusView()
     }

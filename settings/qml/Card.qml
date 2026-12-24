@@ -48,6 +48,19 @@ Fill {
     readonly property bool roundTop: first && groupFirst
     readonly property bool roundBottom: last && groupLast
     signal clicked()
+    // The controls on the right are called as the card, for screen readers,
+    // unless they have a name of their own. A drop-down without one gives its
+    // current value. Only these types: asking any item for its Accessible
+    // makes it a stop for the reader.
+    Component.onCompleted: {
+        for (const control of trailingRow.children) {
+            if (!(control instanceof T.Switch || control instanceof T.ComboBox || control instanceof T.Slider))
+                continue
+            const name = control.Accessible.name
+            if (name === "" || name === control.displayText)
+                control.Accessible.name = Qt.binding(() => card.title)
+        }
+    }
     // A clickable card takes the keyboard's focus (a page shows it, asked).
     function takeFocus() {
         button.forceActiveFocus()

@@ -101,15 +101,23 @@ public:
             m_connection.send(message.createReply(QVariantList { 1u, QVariant::fromValue(root) }));
             return true;
         }
+        if (message.member() == QLatin1String("Event")) {
+            m_chosen.append(message.arguments().value(0).toInt());
+            m_connection.send(message.createReply());
+            return true;
+        }
         m_connection.send(message.createErrorReply(QDBusError::UnknownMethod, message.member()));
         return true;
     }
+    // The menu entries clicked, by id.
+    QList<int> chosen() const { return m_chosen; }
 
 private:
     QString m_name;
     QDBusConnection m_connection;
     QVariantMap m_properties;
     QList<MenuNode> m_menu;
+    QList<int> m_chosen;
 };
 
 QVariantMap properties(const QString& id, const QString& title, const QString& status = QStringLiteral("Active"))
@@ -260,7 +268,7 @@ private slots:
         QCOMPARE(menus.count(), 0);
         tray.requestMenu(0, 40, true);
         QCOMPARE(menus.count(), 1);
-        QCOMPARE(menus.at(0).at(0).toInt(), 0);
+        QCOMPARE(menus.at(0).at(0), entryFor(tray, QStringLiteral("plain")).value(QStringLiteral("item")));
         QCOMPARE(menus.at(0).at(1).toInt(), 40);
         QCOMPARE(menus.at(0).at(2).toList(), QVariantList());
 
@@ -270,7 +278,7 @@ private slots:
         QCOMPARE(menus.count(), 1);
         tray.requestMenu(1, 80, true);
         QTRY_COMPARE_WITH_TIMEOUT(menus.count(), 2, 3000);
-        QCOMPARE(menus.at(1).at(0).toInt(), 1);
+        QCOMPARE(menus.at(1).at(0), entryFor(tray, QStringLiteral("broken")).value(QStringLiteral("item")));
         QCOMPARE(menus.at(1).at(2).toList(), QVariantList());
 
         // No such icon: nothing.
@@ -311,6 +319,60 @@ private slots:
             QVERIFY(status.at(0).toMap().value(QStringLiteral("radio")).toBool());
             QVERIFY(status.at(0).toMap().value(QStringLiteral("checked")).toBool());
         }
+    }
+
+    // An app that quits while its menu is open leaves its row to the next
+    // icon: the entry clicked in the old menu isn't that app's.
+    void aMenuNeverActsOnAnotherApp()
+    {
+        TrayModel& tray = *m_tray;
+        const QList<MenuNode> menu { { 7, { { QStringLiteral("label"), QStringLiteral("Quit") } }, {} } };
+        const auto id = [&](const QString& key) { return entryFor(tray, key).value(QStringLiteral("item")).toInt(); };
+        const QString firstName = QStringLiteral("first");
+        const QString secondName = QStringLiteral("second");
+        auto first = std::make_unique<FakeItem>(firstName, properties(firstName, firstName), menu);
+        FakeItem second(secondName, properties(secondName, secondName), menu);
+        first->registerWith(QStringLiteral("/StatusNotifierItem"));
+        QTRY_COMPARE_WITH_TIMEOUT(tray.entries().size(), 1, 3000);
+        second.registerWith(QStringLiteral("/StatusNotifierItem"));
+        QTRY_COMPARE_WITH_TIMEOUT(tray.entries().size(), 2, 3000);
+        QSignalSpy menus(&tray, &TrayModel::menuReady);
+        tray.requestMenu(0, 10);
+        QTRY_COMPARE_WITH_TIMEOUT(menus.count(), 1, 3000);
+        const int opened = menus.at(0).at(0).toInt();
+        QCOMPARE(opened, id(firstName));
+        tray.activateMenuEntry(opened, 7);
+        QTRY_COMPARE_WITH_TIMEOUT(first->chosen(), QList<int> { 7 }, 3000);
+
+        first.reset();
+        QTRY_COMPARE_WITH_TIMEOUT(tray.entries().size(), 1, 3000);
+        QCOMPARE(entryFor(tray, secondName).value(QStringLiteral("row")).toInt(), 0);
+        tray.activateMenuEntry(opened, 7);
+        QTest::qWait(200);
+        QCOMPARE(second.chosen(), QList<int>());
+
+        // Back again, it is another icon: the old menu isn't its menu.
+        first = std::make_unique<FakeItem>(firstName, properties(firstName, firstName), menu);
+        first->registerWith(QStringLiteral("/StatusNotifierItem"));
+        QTRY_COMPARE_WITH_TIMEOUT(tray.entries().size(), 2, 3000);
+        QVERIFY(id(firstName) != opened);
+        tray.activateMenuEntry(opened, 7);
+        QTest::qWait(200);
+        QCOMPARE(first->chosen(), QList<int>());
+        QCOMPARE(second.chosen(), QList<int>());
+
+        // Quitting while its menu loads, no menu opens as another icon's.
+        menus.clear();
+        const int leaving = entryFor(tray, firstName).value(QStringLiteral("row")).toInt();
+        tray.requestMenu(leaving, 10, true);
+        first.reset();
+        QTRY_COMPARE_WITH_TIMEOUT(tray.entries().size(), 1, 3000);
+        QTest::qWait(200);
+        for (const QList<QVariant>& ready : std::as_const(menus)) {
+            QVERIFY(ready.at(0).toInt() != id(secondName));
+        }
+        tray.activateMenuEntry(id(secondName), 7);
+        QTRY_COMPARE_WITH_TIMEOUT(second.chosen(), QList<int> { 7 }, 3000);
     }
 
     // Neither an Id nor a Title: the tooltip's title is the key.
