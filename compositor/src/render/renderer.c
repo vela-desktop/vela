@@ -531,9 +531,12 @@ bool vela_renderer_read_timing(struct vela_renderer *r, int slot, uint64_t point
     uint64_t mask = r->vk->timestamp_mask;
     int64_t start_ns = 0;
     int64_t end_ns = 0;
+    bool calibrated = false;
     if (r->vk->get_calibrated_timestamps && gpu_to_monotonic(r, ticks[0] & mask, &start_ns)
-        && !vela_vulkan_unusable(r->vk) && gpu_to_monotonic(r, ticks[1] & mask, &end_ns)
         && !vela_vulkan_unusable(r->vk)) {
+        calibrated = gpu_to_monotonic(r, ticks[1] & mask, &end_ns) && !vela_vulkan_unusable(r->vk);
+    }
+    if (calibrated) {
         out->start_ns = start_ns;
         out->end_ns = end_ns;
         out->absolute = true;

@@ -2070,7 +2070,12 @@ static void update_feedback(struct vela_output_frame *frame, const struct vela_e
     const struct vela_element *shown = last_element(frame, frame->feedback_surface);
     bool covers_output = shown && shown->box.x == 0 && shown->box.y == 0 && shown->box.width == frame->width
         && shown->box.height == frame->height;
-    if (!covers_output || --frame->feedback_debounce <= 0) {
+    bool revert = !covers_output;
+    if (!revert) {
+        --frame->feedback_debounce;
+        revert = frame->feedback_debounce <= 0;
+    }
+    if (revert) {
         send_feedback(frame, frame->feedback_surface, false);
         frame->feedback_surface = NULL;
         frame->feedback_debounce = 0;

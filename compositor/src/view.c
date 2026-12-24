@@ -104,17 +104,17 @@ bool vela_view_configurable(const struct vela_view *view)
 #endif
 }
 
-static size_t utf8_char_length(const unsigned char *s)
+static size_t utf8_char_length(const unsigned char *s, size_t remaining)
 {
     unsigned char b0 = s[0];
     if (b0 < 0x80) {
         return 1;
     }
     if (b0 >= 0xC2 && b0 <= 0xDF) {
-        return (s[1] & 0xC0) == 0x80 ? 2 : 0;
+        return remaining >= 2 && (s[1] & 0xC0) == 0x80 ? 2 : 0;
     }
     if (b0 >= 0xE0 && b0 <= 0xEF) {
-        if ((s[1] & 0xC0) != 0x80 || (s[2] & 0xC0) != 0x80) {
+        if (remaining < 3 || (s[1] & 0xC0) != 0x80 || (s[2] & 0xC0) != 0x80) {
             return 0;
         }
         if ((b0 == 0xE0 && s[1] < 0xA0) || (b0 == 0xED && s[1] >= 0xA0)) {
@@ -123,7 +123,7 @@ static size_t utf8_char_length(const unsigned char *s)
         return 3;
     }
     if (b0 >= 0xF0 && b0 <= 0xF4) {
-        if ((s[1] & 0xC0) != 0x80 || (s[2] & 0xC0) != 0x80 || (s[3] & 0xC0) != 0x80) {
+        if (remaining < 4 || (s[1] & 0xC0) != 0x80 || (s[2] & 0xC0) != 0x80 || (s[3] & 0xC0) != 0x80) {
             return 0;
         }
         if ((b0 == 0xF0 && s[1] < 0x90) || (b0 == 0xF4 && s[1] > 0x8F)) {
@@ -138,9 +138,14 @@ static size_t utf8_char_length(const unsigned char *s)
 // control characters and replacing invalid UTF-8 bytes with U+FFFD.
 static void sanitize_client_text(const char *raw, char *out, size_t max_bytes, bool space_whitespace)
 {
+    if (!raw) {
+        out[0] = '\0';
+        return;
+    }
     size_t used = 0;
-    const unsigned char *s = (const unsigned char *)(raw ? raw : "");
-    while (*s) {
+    const unsigned char *s = (const unsigned char *)raw;
+    size_t remaining = strlen(raw);
+    while (remaining > 0) {
         if (*s < 0x20 || *s == 0x7F) {
             if (space_whitespace && (*s == '\t' || *s == '\n' || *s == '\r')) {
                 if (used + 1 > max_bytes) {
@@ -149,6 +154,7 @@ static void sanitize_client_text(const char *raw, char *out, size_t max_bytes, b
                 out[used++] = ' ';
             }
             ++s;
+            --remaining;
             continue;
         }
         if (*s < 0x80) {
@@ -156,9 +162,10 @@ static void sanitize_client_text(const char *raw, char *out, size_t max_bytes, b
                 break;
             }
             out[used++] = (char)*s++;
+            --remaining;
             continue;
         }
-        size_t len = utf8_char_length(s);
+        size_t len = utf8_char_length(s, remaining);
         if (len > 0) {
             if (used + len > max_bytes) {
                 break;
@@ -166,6 +173,7 @@ static void sanitize_client_text(const char *raw, char *out, size_t max_bytes, b
             memcpy(out + used, s, len);
             used += len;
             s += len;
+            remaining -= len;
         } else {
             if (used + 3 > max_bytes) {
                 break;
@@ -173,6 +181,7 @@ static void sanitize_client_text(const char *raw, char *out, size_t max_bytes, b
             memcpy(out + used, "\xEF\xBF\xBD", 3);
             used += 3;
             ++s;
+            --remaining;
         }
     }
     out[used] = '\0';
@@ -287,7 +296,7 @@ static struct vela_view *view_parent(const struct vela_view *view)
         return view->xdg->parent ? view->xdg->parent->base->data : NULL;
     }
 #if WLR_HAS_XWAYLAND
-    return view->x11->parent ? view->x11->parent->data : NULL;
+    return (view->x11 && view->x11->parent) ? view->x11->parent->data : NULL;
 #else
     return NULL;
 #endif

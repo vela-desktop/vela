@@ -130,7 +130,7 @@ static bool commit_fallback_mode(struct wlr_output *wlr, struct wlr_output_mode 
     struct wlr_output_mode *mode;
     wl_list_for_each(mode, &wlr->modes, link)
     {
-        if (mode == skip || mode == preferred) {
+        if ((skip && mode == skip) || (preferred && mode == preferred)) {
             continue;
         }
         struct wlr_output_state state;

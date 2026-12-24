@@ -89,6 +89,22 @@ static void disarm(struct held_file *file)
 
 static void signaled(struct held *held);
 
+// Pops the first node from `head`, updating `head->next` directly and leaving
+// the popped link self-referential so wl_list_remove() on it is a safe no-op.
+static inline struct wl_list *list_pop_front(struct wl_list *head)
+{
+    struct wl_list *first = head->next;
+    if (first == head) {
+        return NULL;
+    }
+    struct wl_list *second = first->next;
+    head->next = second;
+    second->prev = head;
+    first->next = first;
+    first->prev = first;
+    return first;
+}
+
 // Detaches `held`, frees its own resources, and moves its dependents onto
 // `notify` WITHOUT unlinking `wait->parent_link`. Keeping `wait` linked in
 // `parent->deps` makes draining `notify` safe even if an earlier parent
@@ -123,11 +139,11 @@ static void held_detach(struct held *held, struct wl_list *notify)
 
 static void drain_notify(struct wl_list *notify)
 {
-    while (!wl_list_empty(notify)) {
-        struct child_wait *wait = wl_container_of(notify->next, wait, child_link);
+    struct wl_list *link;
+    while ((link = list_pop_front(notify)) != NULL) {
+        struct child_wait *wait = wl_container_of(link, wait, child_link);
         struct held *parent = wait->parent;
         wl_list_remove(&wait->parent_link);
-        wl_list_remove(&wait->child_link);
         free(wait);
         signaled(parent);
     }
@@ -138,8 +154,9 @@ static void drain_notify(struct wl_list *notify)
 static void handle_surface_destroy(struct wlr_addon *addon)
 {
     struct gate *gate = wl_container_of(addon, gate, addon);
-    while (!wl_list_empty(&gate->held)) {
-        struct held *held = wl_container_of(gate->held.next, held, link);
+    struct wl_list *link;
+    while ((link = list_pop_front(&gate->held)) != NULL) {
+        struct held *held = wl_container_of(link, held, link);
         struct wl_list notify;
         wl_list_init(&notify);
         held_detach(held, &notify);
@@ -274,10 +291,11 @@ static void wait_dmabuf(struct held *held, struct wlr_buffer *buffer, struct wl_
 
 static void release_oldest(struct gate *gate)
 {
-    if (wl_list_empty(&gate->held)) {
+    struct wl_list *link = list_pop_front(&gate->held);
+    if (!link) {
         return;
     }
-    struct held *oldest = wl_container_of(gate->held.next, oldest, link);
+    struct held *oldest = wl_container_of(link, oldest, link);
     struct wlr_surface *surface = gate->surface;
     uint32_t seq = oldest->seq;
     struct wl_list notify;
