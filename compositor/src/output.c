@@ -299,6 +299,22 @@ void vela_output_create(struct vela_server *server, struct wlr_output *wlr)
         if (!initial_ok) {
             output->initial_failed = true;
             enabled = false;
+            // Remember a non-overlapping default position so a subsequent
+            // enable without explicit coordinates (e.g. wlr-randr --on) lands
+            // beside existing outputs instead of overlapping at (0, 0).
+            if (!output->has_last_position) {
+                int right = 0;
+                struct vela_output *existing;
+                wl_list_for_each (existing, &server->outputs, link) {
+                    struct wlr_box ebox = vela_output_box(existing);
+                    if (!wlr_box_empty(&ebox) && ebox.x + ebox.width > right) {
+                        right = ebox.x + ebox.width;
+                    }
+                }
+                output->has_last_position = true;
+                output->last_x = right;
+                output->last_y = 0;
+            }
             wlr_log(WLR_ERROR, "Output %s: no fallback mode succeeded", wlr->name);
         }
     }
@@ -384,6 +400,11 @@ static void handle_output_commit(struct wl_listener *listener, void *data)
     if (!output->wlr->enabled && (event->state->committed & WLR_OUTPUT_STATE_ENABLED)) {
         // A blanked output counts as black for an in-flight screen lock.
         vela_server_output_rendered(output->server, output);
+        // Any non-DPMS disable (commit_head, request_state, backend) drops
+        // cached frame elements so disabled outputs never retain stale state.
+        if (output->powered && output->frame) {
+            vela_output_frame_disable(output->frame);
+        }
     }
     if (output->drm_connector) {
         vela_cursor_plane_committed(&output->cursor_plane, output->wlr, output->server->cursor_allocator,
@@ -516,6 +537,11 @@ bool vela_output_enable_fallback(struct vela_output *output)
     wlr_output_state_finish(&state);
     if (!ok) {
         ok = commit_fallback_mode(wlr, mode);
+        if (ok) {
+            vela_frame_clock_set_mode_refresh(&output->clock, wlr->refresh);
+            vela_output_frame_retry_night_light(output->frame);
+            vela_output_schedule_frame(output);
+        }
     }
     if (!ok) {
         wlr_output_layout_remove(output->server->output_layout, wlr);

@@ -22,10 +22,11 @@
 #include <wlr/util/log.h>
 #include <xf86drm.h>
 
-// Bound held commits to prevent a client with never-signaled fences from
-// exhausting file descriptors (RLIMIT_NOFILE).
+// Bound held commits per surface and per client so a client with never-signaled
+// fences cannot exhaust file descriptors or starve other clients.
 #define VELA_READY_MAX_PER_SURFACE 8
-#define VELA_READY_MAX_TOTAL 64
+#define VELA_READY_MAX_PER_CLIENT 32
+#define VELA_READY_MAX_TOTAL 256
 
 struct gate;
 struct held;
@@ -65,8 +66,10 @@ struct held {
 // The per-surface state, hung as an addon on the wlr_surface.
 struct gate {
     struct wlr_addon addon;
+    struct wl_list link; // ready->gates
     struct vela_ready *ready;
     struct wlr_surface *surface;
+    struct wl_client *client;
     struct wl_listener client_commit;
     struct wl_list held; // struct held.link
     int held_count;
@@ -86,8 +89,11 @@ static void disarm(struct held_file *file)
 
 static void signaled(struct held *held);
 
-// Stops waiting and frees; the commit, if held, stays with wlroots.
-static void held_destroy(struct held *held)
+// Detaches `held`, frees its own resources, and moves its dependents onto
+// `notify` WITHOUT unlinking `wait->parent_link`. Keeping `wait` linked in
+// `parent->deps` makes draining `notify` safe even if an earlier parent
+// notification destroys another pending parent.
+static void held_detach(struct held *held, struct wl_list *notify)
 {
     if (held->waiting) {
         wlr_drm_syncobj_timeline_waiter_finish(&held->waiter);
@@ -101,14 +107,9 @@ static void held_destroy(struct held *held)
         wl_list_remove(&wait->child_link);
         free(wait);
     }
-    // Detach dependents first into a local list so unlocking a parent cannot
-    // re-enter a half-destroyed child.
-    struct wl_list notify;
-    wl_list_init(&notify);
     wl_list_for_each_safe (wait, tmp, &held->dependents, child_link) {
-        wl_list_remove(&wait->parent_link);
         wl_list_remove(&wait->child_link);
-        wl_list_insert(notify.prev, &wait->child_link);
+        wl_list_insert(notify->prev, &wait->child_link);
     }
     if (held->locked) {
         --held->gate->ready->held_now;
@@ -116,8 +117,14 @@ static void held_destroy(struct held *held)
     }
     wl_list_remove(&held->link);
     free(held);
-    wl_list_for_each_safe (wait, tmp, &notify, child_link) {
+}
+
+static void drain_notify(struct wl_list *notify)
+{
+    while (!wl_list_empty(notify)) {
+        struct child_wait *wait = wl_container_of(notify->next, wait, child_link);
         struct held *parent = wait->parent;
+        wl_list_remove(&wait->parent_link);
         wl_list_remove(&wait->child_link);
         free(wait);
         signaled(parent);
@@ -125,14 +132,18 @@ static void held_destroy(struct held *held)
 }
 
 // The surface dies with its states queued: stop waiting without unlocking them
-// (wlroots throws them away).
+// (wlroots throws them away), then notify waiting parent commits.
 static void handle_surface_destroy(struct wlr_addon *addon)
 {
     struct gate *gate = wl_container_of(addon, gate, addon);
-    struct held *held, *tmp;
-    wl_list_for_each_safe (held, tmp, &gate->held, link) {
-        held_destroy(held);
+    while (!wl_list_empty(&gate->held)) {
+        struct held *held = wl_container_of(gate->held.next, held, link);
+        struct wl_list notify;
+        wl_list_init(&notify);
+        held_detach(held, &notify);
+        drain_notify(&notify);
     }
+    wl_list_remove(&gate->link);
     wl_list_remove(&gate->client_commit.link);
     wlr_addon_finish(addon);
     free(gate);
@@ -143,7 +154,10 @@ static const struct wlr_addon_interface gate_addon = {
     .destroy = handle_surface_destroy,
 };
 
-// One fence less; at the last one the commit applies.
+// One fence less; at the last one the commit applies. Unlock this surface
+// BEFORE notifying waiting parents so that when a parent's commit unlocks its
+// synchronized subsurface (subsurface_handle_parent_commit), the child's cached
+// lock count reaches 0 and applies atomically with the parent.
 static void signaled(struct held *held)
 {
     if (--held->remaining > 0) {
@@ -151,10 +165,11 @@ static void signaled(struct held *held)
     }
     struct wlr_surface *surface = held->gate->surface;
     uint32_t seq = held->seq;
-    // Removed first, then unlocked: applying the commit runs the other
-    // handlers (mapping, damage, frame), and this held must be gone by then.
-    held_destroy(held);
+    struct wl_list notify;
+    wl_list_init(&notify);
+    held_detach(held, &notify);
     wlr_surface_unlock_cached(surface, seq);
+    drain_notify(&notify);
 }
 
 static void handle_syncobj_ready(struct wlr_drm_syncobj_timeline_waiter *waiter)
@@ -263,33 +278,93 @@ static void release_oldest(struct gate *gate)
     struct held *oldest = wl_container_of(gate->held.next, oldest, link);
     struct wlr_surface *surface = gate->surface;
     uint32_t seq = oldest->seq;
-    held_destroy(oldest);
+    struct wl_list notify;
+    wl_list_init(&notify);
+    held_detach(oldest, &notify);
     wlr_surface_unlock_cached(surface, seq);
+    drain_notify(&notify);
 }
 
-static void wait_sync_subsurfaces(struct held *parent_held, const struct wl_list *list)
+static bool already_waits_on(const struct held *parent_held, const struct held *child_held)
 {
-    struct wlr_subsurface *sub;
-    wl_list_for_each (sub, list, current.link) {
-        if (!sub->synchronized || !sub->surface) {
-            continue;
+    const struct child_wait *wait;
+    wl_list_for_each (wait, &parent_held->deps, parent_link) {
+        if (wait->child == child_held) {
+            return true;
         }
-        struct wlr_addon *addon = wlr_addon_find(&sub->surface->addons, NULL, &gate_addon);
-        if (!addon) {
-            continue;
-        }
-        struct gate *child_gate = wl_container_of(addon, child_gate, addon);
-        if (wl_list_empty(&child_gate->held)) {
-            continue;
-        }
-        struct held *child_latest = wl_container_of(child_gate->held.prev, child_latest, link);
-        struct child_wait *wait = VELA_NEW(struct child_wait);
-        wait->parent = parent_held;
-        wait->child = child_latest;
-        wl_list_insert(parent_held->deps.prev, &wait->parent_link);
-        wl_list_insert(child_latest->dependents.prev, &wait->child_link);
-        ++parent_held->remaining;
     }
+    return false;
+}
+
+static void add_child_dependency(struct held *parent_held, struct wlr_surface *child_surface)
+{
+    struct wlr_addon *addon = wlr_addon_find(&child_surface->addons, NULL, &gate_addon);
+    if (!addon) {
+        return;
+    }
+    struct gate *child_gate = wl_container_of(addon, child_gate, addon);
+    if (wl_list_empty(&child_gate->held)) {
+        return;
+    }
+    struct held *child_latest = wl_container_of(child_gate->held.prev, child_latest, link);
+    if (already_waits_on(parent_held, child_latest)) {
+        return;
+    }
+    struct child_wait *wait = VELA_NEW(struct child_wait);
+    wait->parent = parent_held;
+    wait->child = child_latest;
+    wl_list_insert(parent_held->deps.prev, &wait->parent_link);
+    wl_list_insert(child_latest->dependents.prev, &wait->child_link);
+    ++parent_held->remaining;
+}
+
+static void wait_sync_subsurfaces_tree(struct held *parent_held, struct wlr_surface *surface, bool ancestor_synced,
+    int depth)
+{
+    if (!surface || depth > 16) {
+        return;
+    }
+    struct wlr_subsurface *sub;
+    wl_list_for_each (sub, &surface->current.subsurfaces_below, current.link) {
+        if (!sub->surface || (!sub->synchronized && !ancestor_synced)) {
+            continue;
+        }
+        add_child_dependency(parent_held, sub->surface);
+        wait_sync_subsurfaces_tree(parent_held, sub->surface, true, depth + 1);
+    }
+    wl_list_for_each (sub, &surface->current.subsurfaces_above, current.link) {
+        if (!sub->surface || (!sub->synchronized && !ancestor_synced)) {
+            continue;
+        }
+        add_child_dependency(parent_held, sub->surface);
+        wait_sync_subsurfaces_tree(parent_held, sub->surface, true, depth + 1);
+    }
+    wl_list_for_each (sub, &surface->pending.subsurfaces_below, pending.link) {
+        if (!sub->surface || (!sub->synchronized && !ancestor_synced)) {
+            continue;
+        }
+        add_child_dependency(parent_held, sub->surface);
+        wait_sync_subsurfaces_tree(parent_held, sub->surface, true, depth + 1);
+    }
+    wl_list_for_each (sub, &surface->pending.subsurfaces_above, pending.link) {
+        if (!sub->surface || (!sub->synchronized && !ancestor_synced)) {
+            continue;
+        }
+        add_child_dependency(parent_held, sub->surface);
+        wait_sync_subsurfaces_tree(parent_held, sub->surface, true, depth + 1);
+    }
+}
+
+static int client_held_count(const struct vela_ready *ready, const struct wl_client *client)
+{
+    int count = 0;
+    const struct gate *g;
+    wl_list_for_each (g, &ready->gates, link) {
+        if (g->client == client) {
+            count += g->held_count;
+        }
+    }
+    return count;
 }
 
 static void handle_client_commit(struct wl_listener *listener, void *data)
@@ -298,16 +373,7 @@ static void handle_client_commit(struct wl_listener *listener, void *data)
     struct wlr_surface *surface = gate->surface;
     const struct wlr_surface_state *pending = &surface->pending;
 
-    // Enforce per-surface and global held-commit caps so unsignaled fences
-    // cannot exhaust file descriptors.
-    while (gate->held_count >= VELA_READY_MAX_PER_SURFACE) {
-        release_oldest(gate);
-    }
-    if (gate->ready->held_now >= VELA_READY_MAX_TOTAL) {
-        return;
-    }
-
-    struct wl_event_loop *loop = wl_display_get_event_loop(wl_client_get_display(wl_resource_get_client(surface->resource)));
+    struct wl_event_loop *loop = wl_display_get_event_loop(wl_client_get_display(gate->client));
     struct held *held = VELA_NEW(struct held);
     held->gate = gate;
     wl_list_init(&held->link);
@@ -324,11 +390,24 @@ static void handle_client_commit(struct wl_listener *listener, void *data)
     }
     // Hold parent commit if any synchronized subsurface still has a held commit
     // so parent and child apply atomically without tearing.
-    wait_sync_subsurfaces(held, &surface->current.subsurfaces_below);
-    wait_sync_subsurfaces(held, &surface->current.subsurfaces_above);
+    wait_sync_subsurfaces_tree(held, surface, false, 0);
 
     if (held->remaining == 0) {
-        held_destroy(held);
+        struct wl_list empty;
+        wl_list_init(&empty);
+        held_detach(held, &empty);
+        return;
+    }
+
+    // Only enforce caps once we know this commit actually needs to wait.
+    while (gate->held_count >= VELA_READY_MAX_PER_SURFACE) {
+        release_oldest(gate);
+    }
+    if (client_held_count(gate->ready, gate->client) >= VELA_READY_MAX_PER_CLIENT
+        || gate->ready->held_now >= VELA_READY_MAX_TOTAL) {
+        struct wl_list empty;
+        wl_list_init(&empty);
+        held_detach(held, &empty);
         return;
     }
 
@@ -347,7 +426,9 @@ static void handle_new_surface(struct wl_listener *listener, void *data)
     struct gate *gate = VELA_NEW(struct gate);
     gate->ready = ready;
     gate->surface = surface;
+    gate->client = wl_resource_get_client(surface->resource);
     wl_list_init(&gate->held);
+    wl_list_insert(ready->gates.prev, &gate->link);
     wlr_addon_init(&gate->addon, &surface->addons, NULL, &gate_addon);
     vela_listen(&surface->events.client_commit, &gate->client_commit, handle_client_commit);
 }
@@ -357,6 +438,7 @@ void vela_ready_init(struct vela_ready *ready, struct wlr_compositor *compositor
     ready->held_total = 0;
     ready->held_now = 0;
     ready->enabled = !vela_env_off("VELA_READY_WAIT");
+    wl_list_init(&ready->gates);
     wl_list_init(&ready->new_surface.link);
     if (!ready->enabled) {
         wlr_log(WLR_INFO, "VELA_READY_WAIT=0: frames wait for the apps' GPU");

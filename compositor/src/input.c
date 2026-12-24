@@ -910,6 +910,9 @@ void vela_input_end_grabs(struct vela_input *input, bool include_drag)
         if (!include_drag) {
             return;
         }
+        // Callers passing include_drag=true (lock, privileged focus) manage
+        // focus themselves; suppress handle_drag_destroy's refocus callback.
+        input->drag_refocus = false;
         switch (seat->drag->grab_type) {
         case WLR_DRAG_GRAB_KEYBOARD_POINTER:
             wlr_seat_pointer_end_grab(seat);
@@ -1009,6 +1012,19 @@ static void handle_keyboard_grab_begin(struct wl_listener *listener, void *data)
 static void handle_touch_grab_begin(struct wl_listener *listener, void *data)
 {
     struct vela_input *input = wl_container_of(listener, input, touch_grab_begin);
+    struct vela_server *server = input->server;
+    if (server->seat->drag) {
+        return;
+    }
+    // wlroots xdg_popup_handle_grab starts pointer -> keyboard -> touch in
+    // order, so by touch_grab_begin all three grabs are in place and an
+    // unauthorized popup grab can be cancelled synchronously with zero window
+    // for input events in the same epoll batch.
+    struct wl_client *grab_client = active_popup_grab_client(server);
+    if (grab_client && !popup_grab_authorized(server, grab_client)) {
+        vela_input_end_grabs(input, false);
+        return;
+    }
     check_grab_begin(input);
 }
 
@@ -1029,6 +1045,24 @@ static bool surface_is_privileged_focus(struct vela_server *server, struct wlr_s
         return true;
     }
     return false;
+}
+
+void vela_input_release_constraint_if_other(struct vela_input *input, struct wlr_surface *target)
+{
+    if (!input || !input->active_constraint) {
+        return;
+    }
+    struct wlr_surface *constrained = input->active_constraint->surface;
+    if (target && wlr_surface_get_root_surface(constrained) == wlr_surface_get_root_surface(target)) {
+        return;
+    }
+    struct vela_server *server = input->server;
+    struct wlr_seat *seat = server->seat;
+    vela_input_constrain(input, NULL);
+    if (seat->pointer_state.focused_surface == constrained) {
+        wlr_seat_pointer_clear_focus(seat);
+        vela_scene_changed(server->scene);
+    }
 }
 
 void vela_input_keyboard_enter(struct vela_input *input, struct wlr_surface *surface)
@@ -1059,18 +1093,10 @@ void vela_input_keyboard_enter(struct vela_input *input, struct wlr_surface *sur
         }
     }
 
-    // Release an active pointer constraint when keyboard focus moves to another
-    // client (Alt+Tab, Start, polkit, lock screen) so the cursor is not trapped.
-    if (input->active_constraint) {
-        struct wlr_surface *constrained = input->active_constraint->surface;
-        struct wl_client *constrained_client = constrained->resource ? wl_resource_get_client(constrained->resource) : NULL;
-        if (constrained_client != target_client) {
-            vela_input_constrain(input, NULL);
-            if (seat->pointer_state.focused_surface == constrained) {
-                wlr_seat_pointer_clear_focus(seat);
-                vela_scene_changed(server->scene);
-            }
-        }
+    // Privileged focus (lock screen, polkit, system prompt) always releases an
+    // active pointer constraint held by another client.
+    if (privileged) {
+        vela_input_release_constraint_if_other(input, surface);
     }
 
     struct wlr_keyboard *keyboard = wlr_seat_get_keyboard(seat);
@@ -1126,7 +1152,13 @@ static void handle_drag_destroy(struct wl_listener *listener, void *data)
     vela_unlisten(&input->drag_destroy);
     if (input->drag_refocus) {
         input->drag_refocus = false;
-        vela_focus_refocus(input->server);
+        struct vela_server *server = input->server;
+        if (server->focused_layer && server->focused_layer->wlr->surface->mapped
+            && vela_layer_surface_wants_keyboard(server->focused_layer)) {
+            vela_focus_layer(server, server->focused_layer);
+        } else {
+            vela_focus_refocus(server);
+        }
     }
 }
 

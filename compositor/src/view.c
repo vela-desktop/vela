@@ -717,6 +717,9 @@ void vela_view_refresh_decoration(struct vela_view *view)
     if (view->decoration) {
         struct vela_decoration_state state = decoration_state(view);
         vela_decoration_update(view->decoration, &state);
+        if (view->capture) {
+            vela_window_capture_mark_dirty(view->capture);
+        }
     }
 }
 
@@ -2042,10 +2045,27 @@ static void bind_identifier(struct wl_client *client, void *data, uint32_t versi
     wl_resource_set_implementation(resource, &impl, data, NULL);
 }
 
+static void handle_surface_committed(struct wlr_surface *surface, void *data)
+{
+    struct vela_server *server = data;
+    struct wlr_surface *root = wlr_surface_get_root_surface(surface);
+    struct vela_view *view;
+    wl_list_for_each (view, &server->views, link) {
+        if (view->capture && vela_view_surface(view) == root) {
+            vela_window_capture_mark_dirty(view->capture);
+            break;
+        }
+    }
+}
+
 void vela_views_init(struct vela_server *server)
 {
     struct wl_display *display = server->display;
     wl_list_init(&server->views);
+    if (server->scene) {
+        server->scene->surface_committed = handle_surface_committed;
+        server->scene->surface_committed_data = server;
+    }
     server->xdg_shell = VELA_MUST(wlr_xdg_shell_create(display, 5));
     vela_listen(&server->xdg_shell->events.new_toplevel, &server->new_toplevel, handle_new_toplevel);
 
@@ -2072,6 +2092,10 @@ void vela_views_init(struct vela_server *server)
 
 void vela_views_finish(struct vela_server *server)
 {
+    if (server->scene) {
+        server->scene->surface_committed = NULL;
+        server->scene->surface_committed_data = NULL;
+    }
     vela_unlisten(&server->new_toplevel);
     vela_unlisten(&server->new_capture_request);
     vela_unlisten(&server->new_decoration);

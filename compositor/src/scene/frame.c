@@ -195,13 +195,19 @@ static void surface_region_to_pixels(
         bool exact = map.x == e->origin_x && map.y == e->origin_y && map.scale_x == floor(map.scale_x)
             && map.scale_y == floor(map.scale_y);
         if (e->linear) {
-            double max_scale = fmax(e->scale_x, e->scale_y);
-            if (max_scale > 1.0) {
+            // Account for both surface-to-output scale and wp_viewport texel
+            // magnification (matching pass.c's Catmull-Rom bicubic trigger).
+            double src_w = (e->transform & 1) ? e->src.height : e->src.width;
+            double src_h = (e->transform & 1) ? e->src.width : e->src.height;
+            double mag_x = src_w > 0.0 ? (double)e->box.width / src_w : e->scale_x;
+            double mag_y = src_h > 0.0 ? (double)e->box.height / src_h : e->scale_y;
+            double max_mag = fmax(fmax(mag_x, mag_y), fmax(e->scale_x, e->scale_y));
+            if (max_mag > 1.01) {
                 // Catmull-Rom bicubic magnification samples a 4x4 texel
                 // neighborhood (up to 1.5 source texels on each side).
-                map.pad = (int)ceil(1.5 * max_scale);
+                map.pad = (int)ceil(1.5 * max_mag);
             } else {
-                map.pad = (int)ceil(0.5 * fmax(1.0, max_scale));
+                map.pad = (int)ceil(0.5 * fmax(1.0, max_mag));
             }
         } else {
             map.pad = exact ? 0 : 1;
@@ -2016,10 +2022,13 @@ static void update_feedback(struct vela_output_frame *frame, const struct vela_e
         frame->feedback_debounce = 0;
         return;
     }
-    // If the surface is no longer even shown on this output (minimized,
-    // closed, workspace switched), revert scanout feedback immediately rather
-    // than waiting for 30 frames on a static desktop.
-    if (!vela_output_frame_shows(frame, frame->feedback_surface) || --frame->feedback_debounce <= 0) {
+    // If the surface no longer covers the full output (un-fullscreened,
+    // minimized, closed, workspace switched), revert scanout feedback
+    // immediately rather than waiting for 30 frames on a static desktop.
+    const struct vela_element *shown = last_element(frame, frame->feedback_surface);
+    bool covers_output = shown && shown->box.x == 0 && shown->box.y == 0
+        && shown->box.width == frame->width && shown->box.height == frame->height;
+    if (!covers_output || --frame->feedback_debounce <= 0) {
         send_feedback(frame, frame->feedback_surface, false);
         frame->feedback_surface = NULL;
         frame->feedback_debounce = 0;

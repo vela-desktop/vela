@@ -266,6 +266,15 @@ int main(void)
         assert(!allocate(&vk, &format));
         clean();
     }
+    // Sizes above the format's reported maxExtent are refused before vkCreateImage.
+    reset();
+    max_export_extent = (struct vela_extent) { 32, 32 };
+    {
+        struct vela_vulkan vk = { 0 };
+        assert(!allocate(&vk, &format) && images == 0);
+        clean();
+    }
+    max_export_extent = (struct vela_extent) { 16384, 16384 };
     reset();
     exportable = false;
     struct vela_vulkan vk = { 0 };

@@ -575,13 +575,13 @@ enum vela_decoration_part vela_decoration_part_at(const struct vela_decoration *
     if (y < 0 || y >= HEIGHT || x < 0 || x >= width) {
         return VELA_DECORATION_NONE;
     }
-    if (x >= width - BUTTON_WIDTH) {
+    if (x >= width - BUTTON_WIDTH && width - BUTTON_WIDTH >= 0) {
         return VELA_DECORATION_CLOSE;
     }
-    if (x >= width - 2 * BUTTON_WIDTH) {
+    if (x >= width - 2 * BUTTON_WIDTH && width - 2 * BUTTON_WIDTH >= 0) {
         return VELA_DECORATION_MAXIMIZE;
     }
-    if (x >= width - 3 * BUTTON_WIDTH) {
+    if (x >= width - 3 * BUTTON_WIDTH && width - 3 * BUTTON_WIDTH >= 0) {
         return VELA_DECORATION_MINIMIZE;
     }
     if (decoration->has_icon && x >= VELA_DECORATION_ICON_X - 6

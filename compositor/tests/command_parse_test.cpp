@@ -42,6 +42,10 @@ TEST(CommandParse, SharedPrefixes)
     EXPECT_EQ(parse("workspace new").kind, VELA_CMD_WORKSPACE);
     EXPECT_EQ(parse("window-rects").kind, VELA_CMD_QUERY_WINDOW_RECTS);
     EXPECT_EQ(parse("window active close").kind, VELA_CMD_WINDOW);
+    const vela_command_parsed end_task = parse("window top-1 end-task");
+    EXPECT_EQ(end_task.kind, VELA_CMD_WINDOW);
+    EXPECT_TRUE(end_task.valid);
+    EXPECT_EQ(end_task.data.window.parsed_action.kind, VELA_WINDOW_ACTION_END_TASK);
     EXPECT_EQ(parse("watch lock").kind, VELA_CMD_WATCH);
     EXPECT_STREQ(parse("watch lock").data.text, "lock");
     EXPECT_EQ(parse("").kind, VELA_CMD_EMPTY);

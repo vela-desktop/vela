@@ -91,6 +91,9 @@ static void handle_commit(struct wl_listener *listener, void *data)
     if (!shown || resized) {
         vela_scene_changed(state->scene);
     }
+    if (state->scene->surface_committed) {
+        state->scene->surface_committed(state->surface, state->scene->surface_committed_data);
+    }
     report_unpaced(state);
 }
 

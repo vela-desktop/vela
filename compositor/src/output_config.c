@@ -29,6 +29,7 @@ struct section {
     char *name;
     char values[KEY_COUNT][64];
     bool has[KEY_COUNT];
+    bool removed;
 };
 
 // The whole file, in order. It's read, changed, written back.
@@ -234,10 +235,17 @@ bool vela_output_config_save(const struct vela_output_config_entry *entries, int
     }
     for (int i = 0; i < count; ++i) {
         const struct vela_output_config_entry *entry = &entries[i];
+        if (entry->stale_key && strcmp(entry->stale_key, entry->key) != 0) {
+            struct section *stale = find_section(&file, entry->stale_key);
+            if (stale) {
+                stale->removed = true;
+            }
+        }
         struct section *section = find_section(&file, entry->key);
         if (!section) {
             section = add_section(&file, entry->key, strlen(entry->key));
         }
+        section->removed = false;
         set_value(section, ENABLED, entry->enabled ? "yes" : "no");
         if (!entry->enabled) {
             continue;
@@ -277,6 +285,9 @@ bool vela_output_config_save(const struct vela_output_config_entry *entries, int
                               out) >= 0;
                 for (int i = 0; i < file.count; ++i) {
                     const struct section *section = &file.sections[i];
+                    if (section->removed) {
+                        continue;
+                    }
                     ok = fprintf(out, "\n[%s]\n", section->name) >= 0 && ok;
                     for (int k = 0; k < KEY_COUNT; ++k) {
                         if (section->has[k]) {

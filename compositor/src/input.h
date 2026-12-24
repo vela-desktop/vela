@@ -210,6 +210,9 @@ void vela_input_constrain(struct vela_input *input, struct wlr_surface *surface)
 // Lets go of the active lock or confinement if it belongs to `surface` (a
 // root surface, or NULL: nothing), as when its window is minimized.
 void vela_input_release_constraint(struct vela_input *input, struct wlr_surface *surface);
+// Lets go of the active lock or confinement if it belongs to a different
+// client than `target` (e.g. explicit Alt+Tab, Start menu, polkit, prompt).
+void vela_input_release_constraint_if_other(struct vela_input *input, struct wlr_surface *target);
 // The keyboard to this surface (also to an X11 menu that asks), with the keys
 // and modifiers held now.
 void vela_input_keyboard_enter(struct vela_input *input, struct wlr_surface *surface);

@@ -88,10 +88,11 @@ static void set_desktop_enabled(struct vela_server *server, bool enabled)
 
 static __attribute__((noreturn)) void lock_unsafe_exit(struct vela_lock *lock)
 {
-    // Older supervisors do not understand exit 77 and would restart unlocked.
-    // Their existing SIGTERM handler ends the session instead. Only signal
-    // the supervisor after blackout, immediately before our terminal exit.
-    if (lock->server->runtime_dir_fd >= 0 && lock->server->supervised && getppid() > 1) {
+    // Older supervisors do not understand exit 77 (no lock_state page) and
+    // would restart unlocked. Their existing SIGTERM handler ends the session
+    // instead. Only signal an older supervisor, never a current supervisor or
+    // an unsupervised parent process.
+    if (!lock->server->lock_state && lock->server->supervised && lock->server->runtime_dir_fd >= 0 && getppid() > 1) {
         kill(getppid(), SIGTERM);
     }
     _exit(VELA_EXIT_LOCK_UNSAFE);
@@ -707,24 +708,31 @@ static bool idle_is_inhibited(const struct vela_lock *lock)
 
 void vela_lock_update_idle_inhibit(struct vela_lock *lock)
 {
-    if (!lock || !lock->idle_notifier) {
+    if (!lock) {
         return;
     }
-    wlr_idle_notifier_v1_set_inhibited(lock->idle_notifier, idle_is_inhibited(lock));
+    const bool inhibited = idle_is_inhibited(lock);
+    if (lock->idle_notifier) {
+        wlr_idle_notifier_v1_set_inhibited(lock->idle_notifier, inhibited);
+    }
+    // Rearm the idle timer only on an active -> inactive transition (e.g. a
+    // video player closing or unmapping its window) while unlocked and screens
+    // are on; never on unmapped inhibitor churn.
+    if (lock->was_inhibited && !inhibited && !lock->server->locked && !lock->screens_off && lock->idle_timer
+        && lock->screen_off_ms > 0) {
+        wl_event_source_timer_update(lock->idle_timer, lock->screen_off_ms);
+    }
+    lock->was_inhibited = inhibited;
 }
 
 static void handle_inhibitor_destroy(struct wl_listener *listener, void *data)
 {
     struct inhibitor_watch *watch = wl_container_of(listener, watch, destroy);
     struct vela_lock *lock = watch->lock;
-    const bool was_active = inhibitor_is_active(watch->inhibitor);
     wl_list_remove(&watch->destroy.link);
     free(watch);
-    // Update ext-idle-notify; rearm the idle timer only if this inhibitor was
-    // actually inhibiting while unlocked with screens on (never fake input
-    // activity or power screens back on).
-    if (lock->idle_notifier) {
-        bool still = lock->caffeine;
+    bool still = lock->caffeine;
+    if (!still && lock->idle_inhibit) {
         struct wlr_idle_inhibitor_v1 *other;
         wl_list_for_each (other, &lock->idle_inhibit->inhibitors, link) {
             if (other != data && inhibitor_is_active(other)) {
@@ -732,11 +740,15 @@ static void handle_inhibitor_destroy(struct wl_listener *listener, void *data)
                 break;
             }
         }
+    }
+    if (lock->idle_notifier) {
         wlr_idle_notifier_v1_set_inhibited(lock->idle_notifier, still);
     }
-    if (was_active && !lock->server->locked && !lock->screens_off && lock->idle_timer && lock->screen_off_ms > 0) {
+    if (lock->was_inhibited && !still && !lock->server->locked && !lock->screens_off && lock->idle_timer
+        && lock->screen_off_ms > 0) {
         wl_event_source_timer_update(lock->idle_timer, lock->screen_off_ms);
     }
+    lock->was_inhibited = still;
 }
 
 static void handle_new_inhibitor(struct wl_listener *listener, void *data)
@@ -1084,11 +1096,11 @@ void vela_lock_engage(struct vela_lock *lock)
     vela_snap_end_zone(server, false);
     vela_switcher_finish(server, false);
     server->focused_layer = NULL;
+    // Revoke constraints before clearing pointer focus so any cursor hint is
+    // applied cleanly, and the lock never survives into session locking.
+    vela_input_constrain(server->input, NULL);
     wlr_seat_keyboard_clear_focus(server->seat);
     wlr_seat_pointer_clear_focus(server->seat);
-    // Revoke constraints from the previously focused application as well.
-    // Its pointer lock must not remain active through session locking.
-    vela_input_constrain(server->input, NULL);
     vela_input_set_cursor_name(server, "default");
     vela_lock_update_layout(lock);
     lock_track_hidden(lock);

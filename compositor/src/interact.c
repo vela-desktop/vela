@@ -615,6 +615,10 @@ void vela_interact_button(struct vela_server *server, struct wlr_pointer_button_
         return;
     }
 
+    if (pointer_locked(server)) {
+        return;
+    }
+
     struct vela_owner *owner = hit.owner;
     if (!owner) {
         return;
@@ -641,6 +645,9 @@ void vela_interact_begin_xdg(
 {
     struct vela_server *server = view->server;
     struct vela_interaction *interaction = server->interaction;
+    if (server->seat->pointer_state.button_count == 0) {
+        interaction->press_count = 0;
+    }
     if (server->grabbed || interaction->keyboard.view || interaction->grab_button
         || seat != server->seat->pointer_state.focused_client) {
         return;
@@ -671,6 +678,9 @@ bool vela_interact_validate_window_menu(
         return false;
     }
     struct wlr_surface *ptr = server->seat->pointer_state.focused_surface;
+    if (server->seat->pointer_state.button_count == 0) {
+        interaction->press_count = 0;
+    }
     if (seat && seat == server->seat->pointer_state.focused_client && ptr
         && wlr_surface_get_root_surface(ptr) == view_surface) {
         if (serial == interaction->last_pointer_serial && interaction->last_pointer_client == seat) {
@@ -717,6 +727,9 @@ void vela_interact_begin(struct vela_server *server, struct vela_view *view, int
         // Xwayland provides no request serial. The seat's initial grab
         // button can already be up by the time the XWM gets the request.
         // Keep the first press if still held, otherwise use a live one.
+        if (server->seat->pointer_state.button_count == 0) {
+            interaction->press_count = 0;
+        }
         if (server->grabbed || interaction->keyboard.view || interaction->grab_button || !interaction->press_count) {
             return;
         }
@@ -768,7 +781,9 @@ void vela_interact_begin_keyboard(struct vela_server *server, struct vela_view *
 {
     struct vela_interaction *interaction = server->interaction;
     struct wlr_cursor *cursor = server->cursor;
-    if (view->minimized || view->maximized || view->fullscreen || server->cursor_mode != VELA_CURSOR_PASSTHROUGH) {
+    if (server->locked || !view->mapped || view->minimized || view->maximized || view->fullscreen
+        || (mode == VELA_CURSOR_RESIZE && !vela_view_resizable(view))
+        || server->cursor_mode != VELA_CURSOR_PASSTHROUGH) {
         return;
     }
     // Not under the polkit dialog: the keys are the dialog's (the window

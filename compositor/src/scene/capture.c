@@ -5,9 +5,11 @@
 #include "region_wlr.h"
 
 #include "alloc/alloc.h"
+#include "output.h"
 #include "render/renderer.h"
 #include "scene/frame.h"
 #include "scene/scene.h"
+#include "util.h"
 #include "view.h"
 
 #include <drm_fourcc.h>
@@ -30,7 +32,9 @@ struct vela_window_capture {
     struct vela_elements elements; // reused from one capture to the next
     bool dirty;
     bool frame_requested;
+    int64_t last_emit_ns;
     struct wl_event_source *idle_emit;
+    struct wl_event_source *emit_timer;
 };
 
 // The "frame" event carries the buffer just drawn (or NULL on render failure).
@@ -240,6 +244,7 @@ static void render_and_emit(struct vela_window_capture *capture)
         }
     }
     if (ok) {
+        capture->last_emit_ns = vela_now_ns();
         struct vela_wlr_damage damage;
         vela_wlr_damage_init(&damage, NULL, buffer->width, buffer->height);
         struct frame_event event = {
@@ -263,6 +268,28 @@ static void emit_on_idle(void *data)
     }
 }
 
+static int emit_on_timer(void *data)
+{
+    struct vela_window_capture *capture = data;
+    if (capture->frame_requested) {
+        render_and_emit(capture);
+    }
+    return 0;
+}
+
+static int64_t capture_period_ns(const struct vela_window_capture *capture)
+{
+    struct vela_output *output = capture->view ? vela_view_output(capture->view) : NULL;
+    int refresh_mhz = (output && output->wlr) ? output->wlr->refresh : 0;
+    int64_t period_ns = refresh_mhz > 0 ? (1000000000LL * 1000LL) / refresh_mhz : 16666667LL;
+    if (period_ns < 4000000LL) {
+        period_ns = 4000000LL;
+    } else if (period_ns > 100000000LL) {
+        period_ns = 100000000LL;
+    }
+    return period_ns;
+}
+
 // Draws the window and offers it to whoever waits for a frame. When
 // `!schedule_frame` and nothing changed since the previous capture, wait for
 // damage instead of rendering continuously on static windows.
@@ -282,7 +309,22 @@ void vela_window_capture_mark_dirty(struct vela_window_capture *capture)
         return;
     }
     capture->dirty = true;
-    if (capture->frame_requested && !capture->idle_emit && capture->scene->event_loop) {
+    if (!capture->frame_requested || capture->idle_emit || !capture->scene->event_loop) {
+        return;
+    }
+    int64_t period_ns = capture_period_ns(capture);
+    int64_t elapsed = capture->last_emit_ns > 0 ? vela_now_ns() - capture->last_emit_ns : period_ns;
+    if (elapsed >= period_ns) {
+        capture->idle_emit = wl_event_loop_add_idle(capture->scene->event_loop, emit_on_idle, capture);
+        return;
+    }
+    if (!capture->emit_timer) {
+        capture->emit_timer = wl_event_loop_add_timer(capture->scene->event_loop, emit_on_timer, capture);
+    }
+    if (capture->emit_timer) {
+        int delay_ms = (int)((period_ns - elapsed + 999999LL) / 1000000LL);
+        wl_event_source_timer_update(capture->emit_timer, delay_ms > 0 ? delay_ms : 1);
+    } else {
         capture->idle_emit = wl_event_loop_add_idle(capture->scene->event_loop, emit_on_idle, capture);
     }
 }
@@ -314,6 +356,10 @@ void vela_window_capture_destroy(struct vela_window_capture *capture)
     if (capture->idle_emit) {
         wl_event_source_remove(capture->idle_emit);
         capture->idle_emit = NULL;
+    }
+    if (capture->emit_timer) {
+        wl_event_source_remove(capture->emit_timer);
+        capture->emit_timer = NULL;
     }
     wlr_ext_image_capture_source_v1_finish(&capture->base);
     wlr_swapchain_destroy(capture->swapchain);

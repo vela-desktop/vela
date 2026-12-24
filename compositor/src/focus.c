@@ -197,7 +197,7 @@ void vela_fullscreen_restack(struct vela_server *server)
     }
 }
 
-void vela_focus_view(struct vela_server *server, struct vela_view *view)
+static void focus_view(struct vela_server *server, struct vela_view *view, bool release_pointer_lock)
 {
     if (!view || !view->mapped || server->locked || vela_view_stays_below(view)) {
         return;
@@ -253,10 +253,18 @@ void vela_focus_view(struct vela_server *server, struct vela_view *view)
     }
     vela_view_set_activated(view, true);
     struct wlr_surface *surface = vela_view_surface(view);
+    if (release_pointer_lock) {
+        vela_input_release_constraint_if_other(server->input, surface);
+    }
     if (server->seat->keyboard_state.focused_surface == surface) {
         return;
     }
     vela_input_keyboard_enter(server->input, surface);
+}
+
+void vela_focus_view(struct vela_server *server, struct vela_view *view)
+{
+    focus_view(server, view, true);
 }
 
 void vela_focus_new_view(struct vela_server *server, struct vela_view *view)
@@ -274,13 +282,19 @@ void vela_focus_new_view(struct vela_server *server, struct vela_view *view)
                 vela_views_raise_transients(view);
                 vela_node_raise_to_top(&prompt->tree->node);
                 vela_views_raise_transients(prompt);
+                // Keep the prompt at the head of server->views with the new
+                // window immediately behind it so closing the prompt focuses it.
+                wl_list_remove(&prompt->link);
+                wl_list_insert(&server->views, &prompt->link);
+                wl_list_remove(&view->link);
+                wl_list_insert(&prompt->link, &view->link);
                 vela_fullscreen_restack(server);
             }
             vela_view_set_attention(view, true);
             return;
         }
     }
-    vela_focus_view(server, view);
+    focus_view(server, view, vela_view_is_system_prompt(view));
 }
 
 void vela_focus_layer(struct vela_server *server, struct vela_layer_surface *layer)
@@ -296,10 +310,11 @@ void vela_focus_layer(struct vela_server *server, struct vela_layer_surface *lay
     if (modal && modal != layer && layer->wlr->current.layer != ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY) {
         return;
     }
-    // The dialog takes the keyboard: a keyboard Move/Size in progress would
-    // swallow its keys (the password, Esc).
+    // The dialog takes the keyboard: a keyboard Move/Size or swipe in progress
+    // would swallow its keys or switch desktops behind it.
     if (layer == modal) {
         vela_interact_cancel_keyboard(server);
+        vela_input_cancel_swipe(server->input);
     }
     // Like Windows: opening the Start menu "dims" the active window.
     struct vela_view *other;
@@ -318,6 +333,7 @@ void vela_focus_layer(struct vela_server *server, struct vela_layer_surface *lay
     // owns the taskbar, with no speculative deadline.
     server->start_preview = false;
     vela_fullscreen_restack(server);
+    vela_input_release_constraint_if_other(server->input, layer->wlr->surface);
     vela_input_keyboard_enter(server->input, layer->wlr->surface);
 }
 
