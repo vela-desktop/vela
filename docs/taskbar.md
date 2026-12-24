@@ -314,7 +314,8 @@ only with `apps`.
 - **The icon's menu.** After the app's own entries, the shell adds a
   separator and **Hide in the drawer** or **Show on the taskbar**. An app
   without a menu of its own gets a menu with only that entry on right
-  click.
+  click. The menu belongs to the icon it was opened on, not to its row: if
+  that app quits, its entries do nothing.
 - **Settings.** Settings > Personalization > Taskbar > Notification area
   lists the icons of the apps running now, with a switch each (on: on the
   taskbar). It reads them from the StatusNotifierWatcher the shell owns,

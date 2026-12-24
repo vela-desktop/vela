@@ -4,6 +4,7 @@
 import QtQuick
 import QtTest
 import Vela.Controls
+import Vela.Test
 import "../qml"
 
 // Card.qml: a clickable card (LinkCard: Personalization's Background,
@@ -25,7 +26,19 @@ Item {
         Card {
             id: plain
             title: "Task view"
-            trailing: Switch {}
+            trailing: Switch { id: taskView }
+        }
+        Card {
+            id: alignment
+            title: "Alignment"
+            trailing: Choice { id: position; model: ["Left", "Center"]; currentIndex: 1 }
+        }
+        Card {
+            title: "Update channel"
+            trailing: [
+                Button { id: details; text: "Details" },
+                Switch { id: beta; Accessible.name: "Beta updates" }
+            ]
         }
     }
     SignalSpy { id: clicks; target: link; signalName: "clicked" }
@@ -67,6 +80,30 @@ Item {
             compare(b.Accessible.name, "Colors")
             compare(b.Accessible.description, "Accent color, light or dark mode")
             verify(!b.Accessible.ignored)
+        }
+
+        // What a screen reader hears on the control: the card's title, or it
+        // says "On" without saying of what.
+        function test_controls_take_the_cards_title() {
+            compare(AccessibleProbe.state(taskView).name, "Task view")
+            compare(AccessibleProbe.state(taskView).role, Accessible.CheckBox)
+            compare(AccessibleProbe.state(position).name, "Alignment", "not its current value")
+            alignment.title = "Allineamento"
+            compare(AccessibleProbe.state(position).name, "Allineamento")
+            alignment.title = "Alignment"
+        }
+
+        function test_controls_with_a_name_keep_it() {
+            compare(AccessibleProbe.state(beta).name, "Beta updates")
+            compare(AccessibleProbe.state(details).name, "Details")
+        }
+
+        // The names are there too for a screen reader started later.
+        function test_the_title_survives_a_late_screen_reader() {
+            AccessibleProbe.restart()
+            compare(AccessibleProbe.state(taskView).name, "Task view")
+            compare(AccessibleProbe.state(position).name, "Alignment")
+            compare(AccessibleProbe.state(details).name, "Details")
         }
 
         function test_a_card_with_controls_is_no_button() {
