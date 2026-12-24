@@ -98,8 +98,8 @@ bool listContains(const QString& list, const QString& item)
     });
 }
 
-bool parseDesktopEntry(QIODevice& file, const QString& path, const QStringList& localeKeys, AppModel::Entry& entry,
-    bool taskbarOnly = false)
+// A NoDisplay entry is read too: whoever asks decides what it is good for.
+bool parseDesktopEntry(QIODevice& file, const QString& path, const QStringList& localeKeys, AppModel::Entry& entry)
 {
     // Each group ([Desktop Entry], [Desktop Action new-window], ...) with its
     // keys.
@@ -129,7 +129,7 @@ bool parseDesktopEntry(QIODevice& file, const QString& path, const QStringList& 
     const auto isTrue = [&](const char* key) {
         return values.value(QLatin1String(key)).compare(QLatin1String("true"), Qt::CaseInsensitive) == 0;
     };
-    if ((!taskbarOnly && isTrue("NoDisplay")) || isTrue("Hidden")) {
+    if (isTrue("Hidden")) {
         return false;
     }
     const QString onlyShowIn = values.value(QStringLiteral("OnlyShowIn"));
@@ -192,6 +192,7 @@ bool parseDesktopEntry(QIODevice& file, const QString& path, const QStringList& 
     entry.wmClass = values.value(QStringLiteral("StartupWMClass"));
     entry.mimeTypes = values.value(QStringLiteral("MimeType")).split(u';', Qt::SkipEmptyParts);
     entry.terminal = isTrue("Terminal");
+    entry.noDisplay = isTrue("NoDisplay");
     entry.terminalEmulator =
         listContains(values.value(QStringLiteral("Categories")), QStringLiteral("TerminalEmulator"));
     return !entry.name.isEmpty() && !entry.exec.isEmpty();
@@ -200,7 +201,8 @@ bool parseDesktopEntry(QIODevice& file, const QString& path, const QStringList& 
 bool parseDesktopFile(const QString& path, const QStringList& localeKeys, AppModel::Entry& entry)
 {
     QFile file(path);
-    return file.open(QIODevice::ReadOnly | QIODevice::Text) && parseDesktopEntry(file, path, localeKeys, entry);
+    return file.open(QIODevice::ReadOnly | QIODevice::Text) && parseDesktopEntry(file, path, localeKeys, entry)
+        && !entry.noDisplay;
 }
 
 QString taskbarLauncherDirectory()
@@ -211,8 +213,7 @@ QString taskbarLauncherDirectory()
 bool parseTaskbarLauncher(QIODevice& file, const QString& path, AppModel::Entry& entry)
 {
     const QString locale = QLocale().name();
-    return parseDesktopEntry(file, path, { locale, locale.section(u'_', 0, 0) }, entry, true)
-        && !entry.program.isEmpty();
+    return parseDesktopEntry(file, path, { locale, locale.section(u'_', 0, 0) }, entry) && !entry.program.isEmpty();
 }
 
 } // namespace
@@ -438,6 +439,7 @@ void AppModel::reload()
     // The directories are in priority order: the first occurrence of an id
     // wins (such as ~/.local/share/applications overriding /usr/share/...).
     QList<Entry> entries;
+    QList<Entry> noDisplayOpeners;
     QSet<QString> seen;
     WatchPaths desktopFiles;
     QStringList dirs;
@@ -484,7 +486,11 @@ void AppModel::reload()
             Entry entry;
             if (opened && parseDesktopEntry(file, path, localeKeys, entry)) {
                 entry.id = id;
-                entries.append(std::move(entry));
+                if (!entry.noDisplay) {
+                    entries.append(std::move(entry));
+                } else if (!entry.mimeTypes.isEmpty()) {
+                    noDisplayOpeners.append(std::move(entry));
+                }
             }
         }
     }
@@ -515,7 +521,7 @@ void AppModel::reload()
     const auto rank = [](const QString& letter) {
         return letter == QLatin1String("#") ? 0 : letter == QStringLiteral("…") ? 2 : 1;
     };
-    std::sort(entries.begin(), entries.end(), [&](const Entry& a, const Entry& b) {
+    const auto byName = [&](const Entry& a, const Entry& b) {
         if (a.letter != b.letter) {
             const int ra = rank(a.letter);
             const int rb = rank(b.letter);
@@ -527,11 +533,14 @@ void AppModel::reload()
             }
         }
         return collator.compare(a.name, b.name) < 0;
-    });
+    };
+    std::sort(entries.begin(), entries.end(), byName);
+    std::sort(noDisplayOpeners.begin(), noDisplayOpeners.end(), byName);
 
     const int previousCount = count();
     beginResetModel();
     m_all = std::move(entries);
+    m_noDisplayOpeners = std::move(noDisplayOpeners);
     loadTaskbarLaunchers();
     updateRanks();
     updateSecondLines();
@@ -1063,6 +1072,28 @@ const AppModel::Entry* AppModel::find(const QString& id) const
     return launcher == m_taskbarLaunchers.cend() ? nullptr : &launcher.value();
 }
 
+const AppModel::Entry* AppModel::findOpener(const QString& id) const
+{
+    if (const Entry* e = find(id)) {
+        return e;
+    }
+    const auto it = std::find_if(
+        m_noDisplayOpeners.cbegin(), m_noDisplayOpeners.cend(), [&id](const Entry& e) { return e.id == id; });
+    return it == m_noDisplayOpeners.cend() ? nullptr : &*it;
+}
+
+QList<const AppModel::Entry*> AppModel::openers() const
+{
+    QList<const Entry*> out;
+    out.reserve(m_all.size() + m_noDisplayOpeners.size());
+    for (const QList<Entry>* list : { &m_all, &m_noDisplayOpeners }) {
+        for (const Entry& e : *list) {
+            out.append(&e);
+        }
+    }
+    return out;
+}
+
 QVariantList AppModel::actions(const QString& id) const
 {
     QVariantList out;
@@ -1097,7 +1128,7 @@ bool AppModel::launchAction(const QString& id, const QString& actionId)
 
 bool AppModel::launchWithFile(const QString& id, const QString& url)
 {
-    const Entry* e = find(id);
+    const Entry* e = findOpener(id);
     if (!e) {
         return false;
     }
@@ -1130,10 +1161,11 @@ QStringList AppModel::search(const QString& text) const
 {
     const AppSearch::Query query(text);
     QList<std::pair<int, QString>> found;
-    for (const Entry& entry : m_all) {
-        const int tier = query.isEmpty() ? AppSearch::ExactName : AppSearch::tier(entry.search, query);
+    const QList<const Entry*> all = openers();
+    for (const Entry* entry : all) {
+        const int tier = query.isEmpty() ? AppSearch::ExactName : AppSearch::tier(entry->search, query);
         if (tier != AppSearch::NoMatch && tier <= AppSearch::TagPrefix) {
-            found.append({ tier, entry.id });
+            found.append({ tier, entry->id });
         }
     }
     std::stable_sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
@@ -1147,24 +1179,23 @@ QStringList AppModel::search(const QString& text) const
 QVariantList AppModel::appsForFile(const QString& path) const
 {
     static const QMimeDatabase mimes;
-    const QMimeType type = mimes.mimeTypeForFile(path);
-    QStringList accepted { type.name() };
-    accepted << type.allAncestors();
-    accepted << type.aliases();
-    const QString preferred = defaultAppFor(type.name());
+    const QString type = mimes.mimeTypeForFile(path).name();
+    const QStringList accepted = MimeApps::accepted(type);
+    const QString preferred = defaultAppFor(type);
 
     QVariantList out;
     QSet<QString> names;
-    for (const Entry& e : m_all) {
-        const bool opens = std::any_of(e.mimeTypes.cbegin(), e.mimeTypes.cend(),
-            [&](const QString& m) { return accepted.contains(m); });
-        if (!opens || names.contains(e.name)) {
+    const QList<const Entry*> all = openers();
+    for (const Entry* e : all) {
+        const bool opens = std::any_of(
+            e->mimeTypes.cbegin(), e->mimeTypes.cend(), [&](const QString& m) { return accepted.contains(m); });
+        if (!opens || (names.contains(e->name) && e->id != preferred)) {
             continue;
         }
-        names.insert(e.name);
-        const QVariantMap app { { QStringLiteral("id"), e.id }, { QStringLiteral("name"), e.name },
-            { QStringLiteral("icon"), e.icon }, { QStringLiteral("isDefault"), e.id == preferred } };
-        if (e.id == preferred) {
+        names.insert(e->name);
+        const QVariantMap app { { QStringLiteral("id"), e->id }, { QStringLiteral("name"), e->name },
+            { QStringLiteral("icon"), e->icon }, { QStringLiteral("isDefault"), e->id == preferred } };
+        if (e->id == preferred) {
             out.prepend(app);
         } else {
             out.append(app);
