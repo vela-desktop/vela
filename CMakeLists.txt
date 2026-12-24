@@ -101,7 +101,7 @@ endif()
 # and every C++ program installs their new handler (alloc/new_handler.h).
 add_subdirectory(common/alloc)
 # The shortcut table and matcher (needs xkbcommon), for the compositor, the
-# shell and Settings only: a reporter-only build must not need xkbcommon.
+# shell, Settings and the lock screen only: a reporter-only build must not need xkbcommon.
 if(VELA_BUILD_COMPOSITOR OR VELA_BUILD_SHELL)
     add_subdirectory(common/shortcuts)
     # The terminal lookup and vela-terminal (Win+Enter, the updater, Settings).

@@ -99,6 +99,20 @@ class PasswordEditing(unittest.TestCase):
             other("keydown", "BackSpace", "sleep", HOLD_MS)
         self.assert_partly_deleted(self.assert_stopped())
 
+    def test_losing_the_focus_ends_the_repeat(self):
+        """The release never arrives: the output with the focus is unplugged."""
+        self.vela.command("test-output add 1920x1080")
+        self.vela.wait_for(lambda s: len(s["outputs"]) == 2, what="a second output")
+        # Outputs are numbered as they come: the first keeps the focus.
+        self.vela.wait_for(lambda _: self.vela.pixels(1).at(960, 330) == self.vela.pixels(0).at(960, 330),
+                           read_state=False, what="the second output locked")
+        self.type(PASSWORD)
+        self.send("keydown", "BackSpace", "sleep", HOLD_MS)
+        self.vela.command("test-output remove HEADLESS-1")
+        self.vela.wait_for(lambda s: len(s["outputs"]) == 1, what="the first output gone")
+        self.assert_partly_deleted(self.assert_stopped())
+        self.send("keyup", "BackSpace")
+
     def test_select_all(self):
         for name, prepare in (("plain", ()), ("Caps Lock", ("key", "Caps_Lock"))):
             with self.subTest(name):

@@ -267,7 +267,8 @@ inline void paint(QImage& image, const QImage& background, const QImage& blurred
         } else {
             const double dot = 7;
             const double gap = 5;
-            const qsizetype count = std::min<qsizetype>(scene.passwordChars, 32);
+            // As many as fit: the selection must not run past the field.
+            const qsizetype count = std::min(scene.passwordChars, qsizetype((textBox.width() + gap) / (dot + gap)));
             QColor dots = look.expressive ? look.onSurface : QColor(Qt::white);
             if (scene.passwordSelected) {
                 // The selection's colors in Vela's text fields (TextBox.qml),

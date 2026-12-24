@@ -168,8 +168,8 @@ void testPasswordDots()
     }
     check(near(at(image, 274 + 3.5 + 3 * 12, 434), look.surfaceContainerHighest), "three dots, not four");
     image = paint(look, loginScene(40));
-    check(near(at(image, 274 + 3.5 + 31 * 12, 434), look.onSurface), "up to 32 dots");
-    check(!near(at(image, 274 + 3.5 + 32 * 12, 434), look.onSurface), "never more than 32");
+    check(near(at(image, 274 + 3.5 + 20 * 12, 434), look.onSurface), "as many dots as fit in the field");
+    check(near(at(image, 274 + 3.5 + 21 * 12, 434), look.surfaceContainerHighest), "and no more");
     check(vela::lock::passwordCharacters("p\xc3\xa0ss") == 4, "a multibyte character is one dot");
 }
 
@@ -187,6 +187,25 @@ void testSelection()
     }
     check(near(at(image, 264 + 3 * 12 + 2, 430), field), "up to the last dot");
     check(near(at(image, 260, 430), field) && near(at(image, 266, 417), field), "inside the field");
+
+    // A password longer than the field, at every scale and in both looks.
+    Scene longer = loginScene(200);
+    for (const uint32_t scale120 : { 120u, 150u, 180u, 240u }) {
+        const double scale = scale120 / 120.0;
+        for (const Look& any : { defaultLook(), expressiveLook() }) {
+            longer.passwordSelected = false;
+            const QImage before = paint(any, longer, { 800, 600 }, scale120);
+            longer.passwordSelected = true;
+            const QImage after = paint(any, longer, { 800, 600 }, scale120);
+            const auto same = [&](QRectF part) {
+                const QRect box(int(part.x() * scale), int(part.y() * scale), int(part.width() * scale),
+                    int(part.height() * scale));
+                return before.copy(box) == after.copy(box);
+            };
+            check(!same({ 256, 415, 288, 30 }), "a long password is selected");
+            check(same({ 0, 0, 256, 600 }) && same({ 545, 0, 255, 600 }), "inside the field's ends");
+        }
+    }
 
     const Look look = expressiveLook();
     image = paint(look, scene, { 800, 600 }, 240);
