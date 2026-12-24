@@ -143,6 +143,8 @@ To set an option when configuring a build, use `-DNAME=VALUE` (for example,
 | `VELA_BUILD_COMPOSITOR` | `ON` | Build the Wayland compositor and session integration. |
 | `VELA_BUILD_SHELL` | `ON` | Build the Qt Quick shell, Settings, Files and lock screen. |
 | `VELA_BUILD_TREE_PATHS` | `ON` | Allow the Bluetooth and update daemons to use sibling binaries and the source updater when run from the build tree. Arch packages disable this and map compiler paths to `/usr/src/debug` to keep temporary directories out of executables. |
+| `VELA_BUILD_UPDATER` | `ON` | Build `vela-update-daemon`. `OFF` is for distributions where only the system updates Vela, such as NixOS: the session doesn't look for the daemon and Settings says that the system manages updates. |
+| `VELA_INSTALL_SYSCONFDIR` | `/etc` | Where to install the PAM service and the screen sharing configuration. Vela and the portal still read them from `/etc`: a package that installs them below its own prefix must have the system link them there. |
 | `VELA_BUILD_TOOLS` | `ON` | Build development tools and enable the CTest suites. |
 | `VELA_BUILD_REPORT` | `ON` | Install the standalone diagnostic reporter; requires Python 3.13 or newer. |
 | `VELA_REPORT_GUI` | Same as `VELA_BUILD_SHELL` | Build the ordinary Qt Widgets reporting window, also usable in other desktops. |
