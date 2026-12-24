@@ -7,6 +7,7 @@
 #include "activation.h"
 #include "focus.h"
 #include "server.h"
+#include "util.h"
 #include "view.h"
 #include "workspace.h"
 
@@ -15,10 +16,13 @@
 #include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <linux/input-event-codes.h>
 #include <wayland-client.h>
 #include <wlr/types/wlr_compositor.h>
+#include <wlr/types/wlr_layer_shell_v1.h>
 #include <wlr/types/wlr_seat.h>
 
+#include "wlr-layer-shell-unstable-v1-client-protocol.h"
 #include "xdg-activation-v1-client-protocol.h"
 
 static struct vela_server server;
@@ -27,6 +31,18 @@ static struct wlr_surface *surfaces[2];
 static struct vela_view *focused;
 static struct vela_view *last_activated;
 static unsigned activations;
+static pid_t pids[3] = { 100, 101, 102 };
+static int64_t now;
+
+int64_t vela_now_ns(void)
+{
+    return now;
+}
+
+pid_t vela_view_pid(const struct vela_view *view)
+{
+    return pids[view - views];
+}
 
 void vela_focus_new_view(struct vela_server *s, struct vela_view *view)
 {
@@ -72,6 +88,7 @@ struct client {
     struct wl_seat *seat;
     struct wl_surface *surface;
     struct xdg_activation_v1 *activation;
+    struct zwlr_layer_shell_v1 *layer_shell;
     char token[128];
 };
 
@@ -89,6 +106,8 @@ static void global(void *data, struct wl_registry *registry, uint32_t name, cons
         wl_seat_add_listener(client->seat, &seat_listener, NULL);
     } else if (!strcmp(interface, xdg_activation_v1_interface.name)) {
         client->activation = wl_registry_bind(registry, name, &xdg_activation_v1_interface, 1);
+    } else if (!strcmp(interface, zwlr_layer_shell_v1_interface.name)) {
+        client->layer_shell = wl_registry_bind(registry, name, &zwlr_layer_shell_v1_interface, 1);
     }
 }
 
@@ -125,7 +144,7 @@ static void connect_client(struct client *client, int index)
     struct wl_registry *registry = wl_display_get_registry(client->display);
     wl_registry_add_listener(registry, &registry_listener, client);
     pump(client);
-    assert(client->compositor && client->seat && client->activation);
+    assert(client->compositor && client->seat && client->activation && client->layer_shell);
     client->surface = wl_compositor_create_surface(client->compositor);
     pump(client);
     surfaces[index] = wlr_surface_from_resource(wl_client_get_object(client->server_side,
@@ -223,6 +242,129 @@ static void legacy_activation(void)
     server.locked = false;
 }
 
+static void grants(void)
+{
+    // A click on a notification of view 1's process, view 0 being in front.
+    focused = &views[0];
+    unsigned before = activations;
+    vela_activation_grant_x11(&server, pids[1]);
+    vela_activation_request_x11(&views[2]); // a dialog of view 0: allowed anyway, not by the grant
+    assert(activations == ++before);
+    pids[2] = 200; // another app
+    views[2].workspace = 1;
+    vela_activation_request_x11(&views[2]);
+    assert(activations == before);
+    // Unmapped yet: the grant waits. Then minimized and on another desktop.
+    views[1].mapped = false;
+    vela_activation_request_x11(&views[1]);
+    views[1].mapped = true;
+    assert(activations == before);
+    views[1].minimized = true;
+    views[1].workspace = 1;
+    vela_activation_request_x11(&views[1]);
+    assert(activations == ++before && last_activated == &views[1]);
+    views[1].attention = false;
+    vela_activation_request_x11(&views[1]);
+    assert(activations == before && views[1].attention); // once
+    views[1].minimized = false;
+    views[1].workspace = 0;
+
+    // It ends.
+    vela_activation_grant_x11(&server, pids[1]);
+    now += VELA_ACTIVATION_GRANT_MS * VELA_NS_PER_MS;
+    vela_activation_request_x11(&views[1]);
+    assert(activations == before);
+    vela_activation_grant_x11(&server, pids[1]);
+    now += VELA_ACTIVATION_GRANT_MS * VELA_NS_PER_MS - 1;
+    vela_activation_request_x11(&views[1]);
+    assert(activations == ++before);
+
+    // The last click counts.
+    vela_activation_grant_x11(&server, pids[1]);
+    vela_activation_grant_x11(&server, pids[2]);
+    vela_activation_request_x11(&views[1]);
+    assert(activations == before);
+    vela_activation_request_x11(&views[2]);
+    assert(activations == ++before && last_activated == &views[2]);
+    views[2].workspace = 0;
+    pids[2] = 102;
+
+    // Not while locked, neither given nor used; nor for no process at all.
+    server.locked = true;
+    vela_activation_grant_x11(&server, pids[1]);
+    server.locked = false;
+    vela_activation_request_x11(&views[1]);
+    assert(activations == before);
+    vela_activation_grant_x11(&server, pids[1]);
+    server.locked = true;
+    vela_activation_request_x11(&views[1]);
+    server.locked = false;
+    assert(activations == before);
+    pids[1] = 0;
+    vela_activation_grant_x11(&server, 0);
+    vela_activation_request_x11(&views[1]);
+    assert(activations == before);
+    pids[1] = 101;
+    server.x11_grant_pid = 0;
+    focused = NULL;
+}
+
+// The pointer enters surface `index`, and clicks it when asked.
+static uint32_t point_at(int index, bool click)
+{
+    wlr_seat_pointer_notify_enter(server.seat, surfaces[index], 1, 1);
+    if (!click) {
+        struct wlr_seat_client *client = server.seat->pointer_state.focused_client;
+        assert(client);
+        return wlr_seat_client_next_serial(client);
+    }
+    uint32_t serial = wlr_seat_pointer_notify_button(server.seat, 0, BTN_LEFT, WL_POINTER_BUTTON_STATE_PRESSED);
+    wlr_seat_pointer_notify_button(server.seat, 0, BTN_LEFT, WL_POINTER_BUTTON_STATE_RELEASED);
+    return serial;
+}
+
+// The popups' click: client 0's surface never has the keyboard, client 1's
+// app wants to come to the front.
+static void panel_click(struct client *clients)
+{
+    focus_client(&clients[1], 1);
+    // A click on an ordinary window that didn't get the keyboard.
+    request_token(&clients[0], true, true, point_at(0, true));
+    activate(&clients[1], clients[0].token, false);
+
+    struct zwlr_layer_surface_v1 *panel = zwlr_layer_shell_v1_get_layer_surface(
+        clients[0].layer_shell, clients[0].surface, NULL, ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY, "panel");
+    pump(&clients[0]);
+    assert(wlr_layer_surface_v1_try_from_wlr_surface(surfaces[0]));
+    uint32_t clicked = point_at(0, true);
+    request_token(&clients[0], true, true, clicked);
+    activate(&clients[1], clients[0].token, true);
+    activate(&clients[1], clients[0].token, false); // once
+
+    // The pointer merely over it, a click without its serial, or a stale one.
+    request_token(&clients[0], true, true, point_at(0, false));
+    activate(&clients[1], clients[0].token, false);
+    request_token(&clients[0], true, false, 0);
+    activate(&clients[1], clients[0].token, false);
+    point_at(0, true);
+    request_token(&clients[0], true, true, clicked);
+    activate(&clients[1], clients[0].token, false);
+    // Locked.
+    clicked = point_at(0, true);
+    server.locked = true;
+    request_token(&clients[0], true, true, clicked);
+    server.locked = false;
+    activate(&clients[1], clients[0].token, false);
+    // The pointer has left.
+    clicked = point_at(0, true);
+    wlr_seat_pointer_notify_clear_focus(server.seat);
+    request_token(&clients[0], true, true, clicked);
+    activate(&clients[1], clients[0].token, false);
+
+    zwlr_layer_surface_v1_destroy(panel);
+    pump(&clients[0]);
+}
+
 int main(void)
 {
     server.display = wl_display_create();
@@ -231,6 +373,7 @@ int main(void)
     server.seat = wlr_seat_create(server.display, "seat0");
     assert(server.seat);
     assert(wlr_compositor_create(server.display, 6, NULL));
+    assert(wlr_layer_shell_v1_create(server.display, 4));
     wl_list_init(&server.views);
     for (int i = 0; i < 3; ++i) {
         views[i].server = &server;
@@ -283,6 +426,8 @@ int main(void)
     activate(&clients[1], "unknown-token", false);
 
     legacy_activation();
+    grants();
+    panel_click(clients);
 
     // Closing the initiating surface after a legitimate launch must not
     // invalidate its already-approved, single-use grant.
@@ -302,6 +447,7 @@ int main(void)
             wl_surface_destroy(clients[i].surface);
         }
         xdg_activation_v1_destroy(clients[i].activation);
+        zwlr_layer_shell_v1_destroy(clients[i].layer_shell);
         wl_seat_destroy(clients[i].seat);
         wl_compositor_destroy(clients[i].compositor);
         wl_display_disconnect(clients[i].display);

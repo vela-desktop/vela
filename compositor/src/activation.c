@@ -7,13 +7,27 @@
 #include "focus.h"
 #include "listen.h"
 #include "server.h"
+#include "util.h"
 #include "view.h"
 #include "workspace.h"
 
 #include <string.h>
 #include <wlr/types/wlr_compositor.h>
+#include <wlr/types/wlr_layer_shell_v1.h>
 #include <wlr/types/wlr_seat.h>
 #include <wlr/types/wlr_xdg_activation_v1.h>
+
+// A panel that never takes the keyboard (the notification popups) gets clicks
+// all the same: the click is the evidence, by the serial of the last press
+// while the pointer is still there. Only layer surfaces, which sandboxed apps
+// and X11 can't have: an app's window under the pointer proves nothing, and
+// wlroots takes the serial of the pointer merely entering it.
+static bool clicked_panel(const struct vela_server *server, const struct wlr_xdg_activation_token_v1 *token)
+{
+    const struct wlr_seat_pointer_state *pointer = &server->seat->pointer_state;
+    return token->surface == pointer->focused_surface && token->serial == pointer->grab_serial
+        && wlr_layer_surface_v1_try_from_wlr_surface(token->surface);
+}
 
 static void handle_new_token(struct wl_listener *listener, void *data)
 {
@@ -24,7 +38,7 @@ static void handle_new_token(struct wl_listener *listener, void *data)
     // not evidence of user interaction. Remember approval at issuance: a
     // launcher may close its surface before the launched app uses the token.
     if (!server->locked && token->seat == server->seat && token->surface
-        && token->surface == server->seat->keyboard_state.focused_surface) {
+        && (token->surface == server->seat->keyboard_state.focused_surface || clicked_panel(server, token))) {
         token->data = server;
     }
 }
@@ -72,9 +86,33 @@ static void observe_activation_request(
     }
 }
 
+void vela_activation_grant_x11(struct vela_server *server, pid_t pid)
+{
+    if (server->locked || pid <= 1) {
+        return;
+    }
+    server->x11_grant_pid = pid;
+    server->x11_grant_until = vela_now_ns() + VELA_ACTIVATION_GRANT_MS * VELA_NS_PER_MS;
+}
+
+// Whether the request uses up a grant. A window not mapped yet leaves it: it
+// gets the focus by mapping, or asks again once mapped.
+static bool take_x11_grant(struct vela_server *server, const struct vela_view *view)
+{
+    if (server->locked || !view->mapped || !server->x11_grant_pid || vela_view_pid(view) != server->x11_grant_pid) {
+        return false;
+    }
+    server->x11_grant_pid = 0;
+    return vela_now_ns() < server->x11_grant_until;
+}
+
 void vela_activation_request_x11(struct vela_view *view)
 {
     struct vela_server *server = view->server;
+    if (take_x11_grant(server, view)) {
+        vela_focus_new_view(server, view); // also minimized, or on another desktop
+        return;
+    }
     if (server->locked || !view->mapped || view->minimized || !vela_view_on_current_workspace(view)
         || server->focused_layer) {
         vela_view_set_attention(view, true);
