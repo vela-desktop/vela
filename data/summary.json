@@ -3,19 +3,19 @@
     "community": {
       "last_30_complete_days": {
         "authors": 8,
-        "end_date": "2026-12-22",
+        "end_date": "2026-12-23",
         "issues_closed": 16,
-        "issues_opened": 18,
+        "issues_opened": 25,
         "median_hours_to_close": 47.89,
         "new_authors": 7,
         "pull_requests_merged": 0,
         "pull_requests_opened": 0,
         "returning_authors": 1,
-        "start_date": "2026-11-23"
+        "start_date": "2026-11-24"
       },
       "previous_30_complete_days": {
         "authors": 5,
-        "end_date": "2026-11-22",
+        "end_date": "2026-11-23",
         "issues_closed": 6,
         "issues_opened": 7,
         "median_hours_to_close": 40.91,
@@ -23,34 +23,34 @@
         "pull_requests_merged": 0,
         "pull_requests_opened": 0,
         "returning_authors": 0,
-        "start_date": "2026-10-24"
+        "start_date": "2026-10-25"
       }
     },
     "last_7_days_workflow_runs": {
-      "2026-12-16": 74,
       "2026-12-17": 279,
       "2026-12-18": 449,
       "2026-12-19": 533,
       "2026-12-20": 537,
       "2026-12-21": 307,
-      "2026-12-22": 393
+      "2026-12-22": 393,
+      "2026-12-23": 636
     },
     "repository": {
       "forks": 13,
-      "stars": 164,
+      "stars": 165,
       "watchers": 0
     }
   },
-  "generated_at": "2026-12-23T09:57:23+00:00",
+  "generated_at": "2026-12-24T10:20:19+00:00",
   "popular_paths": [
     {
-      "count": 281,
+      "count": 272,
       "path": "/vela-desktop/vela",
       "title": "Overview",
-      "uniques": 131
+      "uniques": 126
     },
     {
-      "count": 41,
+      "count": 43,
       "path": "/vela-desktop/vela/issues",
       "title": "/issues",
       "uniques": 16
@@ -81,26 +81,26 @@
     },
     {
       "count": 6,
+      "path": "/vela-desktop/vela/blob/v0.2.0/scripts/private-session.py",
+      "title": "/blob/v0.2.0/scripts/private-session.py",
+      "uniques": 4
+    },
+    {
+      "count": 6,
       "path": "/vela-desktop/vela/commits",
       "title": "/commits",
       "uniques": 4
     },
     {
       "count": 5,
-      "path": "/vela-desktop/vela/releases",
-      "title": "/releases",
+      "path": "/vela-desktop/vela/discussions/314",
+      "title": "/discussions/314",
       "uniques": 4
     },
     {
-      "count": 5,
-      "path": "/vela-desktop/vela/blob/v0.2.0/scripts/private-session.py",
-      "title": "/blob/v0.2.0/scripts/private-session.py",
-      "uniques": 3
-    },
-    {
       "count": 4,
-      "path": "/vela-desktop/vela/commits/main",
-      "title": "/commits/main",
+      "path": "/vela-desktop/vela/discussions",
+      "title": "/discussions",
       "uniques": 4
     }
   ],
@@ -451,7 +451,7 @@
       {
         "assets": [
           {
-            "downloads": 3,
+            "downloads": 5,
             "id": "924808303",
             "name": "SHA256SUMS"
           },
@@ -471,7 +471,7 @@
             "name": "SHA256SUMS-ubuntu"
           },
           {
-            "downloads": 3,
+            "downloads": 5,
             "id": "924808307",
             "name": "vela-0.2.1-1-x86_64.pkg.tar.zst"
           },
@@ -491,78 +491,87 @@
             "name": "vela_0.2.1_amd64.deb"
           }
         ],
-        "downloads_current_assets": 24,
+        "downloads_current_assets": 28,
         "package_milestones": {
           "14d": null,
-          "1d": null,
+          "1d": {
+            "age_hours": 33.75,
+            "by_distribution": {
+              "arch": 5,
+              "fedora": 6,
+              "ubuntu": 3
+            },
+            "collected_at": "2026-12-24T10:20:19+00:00",
+            "total": 14
+          },
           "30d": null,
           "7d": null
         },
         "packages": {
           "by_distribution": {
-            "arch": 3,
+            "arch": 5,
             "fedora": 6,
             "ubuntu": 3
           },
-          "total": 12
+          "total": 14
         },
         "published_at": "2026-12-23T00:35:13Z",
         "tag": "v0.2.1"
       }
     ],
-    "downloads_current_assets": 608,
-    "downloads_observed_maxima": 787,
-    "downloads_since_previous_daily_snapshot": 48,
+    "downloads_current_assets": 612,
+    "downloads_observed_maxima": 791,
+    "downloads_since_previous_daily_snapshot": 4,
     "packages": {
       "by_distribution": {
-        "arch": 187,
+        "arch": 189,
         "fedora": 78,
         "ubuntu": 65
       },
-      "total": 330
+      "total": 332
     },
     "packages_observed_maxima": {
       "by_distribution": {
-        "arch": 262,
+        "arch": 264,
         "fedora": 95,
         "ubuntu": 65
       },
-      "total": 422
+      "total": 424
     },
-    "previous_snapshot_date": "2026-12-22",
+    "previous_snapshot_date": "2026-12-23",
     "release_count": 5
   },
   "repository": "vela-desktop/vela",
   "schema_version": 1,
   "sources": {
     "activity": {
-      "last_collected_at": "2026-12-23T09:57:23+00:00",
+      "last_collected_at": "2026-12-24T10:20:19+00:00",
       "status": "ok"
     },
     "releases": {
-      "last_collected_at": "2026-12-23T09:57:23+00:00",
+      "last_collected_at": "2026-12-24T10:20:19+00:00",
       "status": "ok"
     },
     "traffic": {
-      "last_collected_at": "2026-12-23T09:57:23+00:00",
+      "last_collected_at": "2026-12-24T10:20:19+00:00",
       "status": "ok"
     }
   },
   "top_referrers": [
     {
-      "count": 43,
+      "count": 41,
       "referrer": "velade.org",
       "uniques": 27
     },
     {
-      "count": 39,
+      "count": 40,
       "referrer": "Google",
-      "uniques": 30
+      "uniques": 31
     },
     {
-      "count": 35,
+      "count": 34,
       "referrer": "github.com",
-      "uniques": 20
+      "uniques": 19
     },
     {
       "count": 13,
@@ -575,18 +584,13 @@
       "uniques": 4
     },
     {
-      "count": 5,
-      "referrer": "DuckDuckGo",
-      "uniques": 3
-    },
-    {
       "count": 4,
-      "referrer": "com.reddit.frontpage",
+      "referrer": "chatgpt.com",
       "uniques": 4
     },
     {
       "count": 3,
-      "referrer": "chatgpt.com",
+      "referrer": "com.reddit.frontpage",
       "uniques": 3
     },
     {
@@ -596,89 +600,94 @@
     },
     {
       "count": 2,
-      "referrer": "yandex.ru",
+      "referrer": "DuckDuckGo",
+      "uniques": 2
+    },
+    {
+      "count": 2,
+      "referrer": "youtube.com",
       "uniques": 2
     }
   ],
   "traffic": {
     "clones": {
-      "growth_vs_previous_30_days_percent": -19.23,
-      "growth_vs_previous_7_days_percent": 114.78,
+      "growth_vs_previous_30_days_percent": -14.31,
+      "growth_vs_previous_7_days_percent": 198.04,
       "last_30_complete_days": {
         "complete": true,
-        "count": 31734,
-        "end_date": "2026-12-22",
-        "mean_daily_uniques": 76.17,
+        "count": 33323,
+        "end_date": "2026-12-23",
+        "mean_daily_uniques": 75.57,
         "median_daily_uniques": 78.0,
         "observed_days": 30,
-        "start_date": "2026-11-23"
+        "start_date": "2026-11-24"
       },
       "last_7_complete_days": {
         "complete": true,
-        "count": 12674,
-        "end_date": "2026-12-22",
-        "mean_daily_uniques": 92.86,
-        "median_daily_uniques": 107,
+        "count": 14729,
+        "end_date": "2026-12-23",
+        "mean_daily_uniques": 104,
+        "median_daily_uniques": 109,
         "observed_days": 7,
-        "start_date": "2026-12-16"
+        "start_date": "2026-12-17"
       },
       "previous_30_complete_days": {
         "complete": true,
-        "count": 39287,
-        "end_date": "2026-11-22",
-        "mean_daily_uniques": 147.9,
+        "count": 38886,
+        "end_date": "2026-11-23",
+        "mean_daily_uniques": 147.87,
         "median_daily_uniques": 128.0,
         "observed_days": 30,
-        "start_date": "2026-10-24"
+        "start_date": "2026-10-25"
       },
       "previous_7_complete_days": {
         "complete": true,
-        "count": 5901,
-        "end_date": "2026-12-15",
-        "mean_daily_uniques": 63.43,
-        "median_daily_uniques": 56,
+        "count": 4942,
+        "end_date": "2026-12-16",
+        "mean_daily_uniques": 60.71,
+        "median_daily_uniques": 48,
         "observed_days": 7,
-        "start_date": "2026-12-09"
+        "start_date": "2026-12-10"
       }
     },
     "views": {
-      "growth_vs_previous_30_days_percent": -51.29,
-      "growth_vs_previous_7_days_percent": -13.33,
+      "growth_vs_previous_30_days_percent": -47.98,
+      "growth_vs_previous_7_days_percent": -7.99,
       "last_30_complete_days": {
         "complete": true,
-        "count": 1495,
-        "end_date": "2026-12-22",
+        "count": 1479,
+        "end_date": "2026-12-23",
         "mean_daily_uniques": 18.03,
         "median_daily_uniques": 16.0,
         "observed_days": 30,
-        "start_date": "2026-11-23"
+        "start_date": "2026-11-24"
       },
       "last_7_complete_days": {
         "complete": true,
-        "count": 260,
-        "end_date": "2026-12-22",
-        "mean_daily_uniques": 12.86,
-        "median_daily_uniques": 12,
+        "count": 265,
+        "end_date": "2026-12-23",
+        "mean_daily_uniques": 13.57,
+        "median_daily_uniques": 13,
         "observed_days": 7,
-        "start_date": "2026-12-16"
+        "start_date": "2026-12-17"
       },
       "previous_30_complete_days": {
         "complete": true,
-        "count": 3069,
-        "end_date": "2026-11-22",
-        "mean_daily_uniques": 22.17,
-        "median_daily_uniques": 15.5,
+        "count": 2843,
+        "end_date": "2026-11-23",
+        "mean_daily_uniques": 22.33,
+        "median_daily_uniques": 16.0,
         "observed_days": 30,
-        "start_date": "2026-10-24"
+        "start_date": "2026-10-25"
       },
       "previous_7_complete_days": {
         "complete": true,
-        "count": 300,
-        "end_date": "2026-12-15",
-        "mean_daily_uniques": 20.57,
-        "median_daily_uniques": 21,
+        "count": 288,
+        "end_date": "2026-12-16",
+        "mean_daily_uniques": 19.29,
+        "median_daily_uniques": 13,
         "observed_days": 7,
-        "start_date": "2026-12-09"
+        "start_date": "2026-12-10"
       }
     }
   }

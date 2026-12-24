@@ -1,15 +1,15 @@
 {
-  "collected_at": "2026-12-23T09:57:23+00:00",
+  "collected_at": "2026-12-24T10:20:19+00:00",
   "coverage": "top_10_only",
   "items": [
     {
-      "count": 281,
+      "count": 272,
       "path": "/vela-desktop/vela",
       "title": "Overview",
-      "uniques": 131
+      "uniques": 126
     },
     {
-      "count": 41,
+      "count": 43,
       "path": "/vela-desktop/vela/issues",
       "title": "/issues",
       "uniques": 16
@@ -40,26 +40,26 @@
     },
     {
       "count": 6,
+      "path": "/vela-desktop/vela/blob/v0.2.0/scripts/private-session.py",
+      "title": "/blob/v0.2.0/scripts/private-session.py",
+      "uniques": 4
+    },
+    {
+      "count": 6,
       "path": "/vela-desktop/vela/commits",
       "title": "/commits",
       "uniques": 4
     },
     {
       "count": 5,
-      "path": "/vela-desktop/vela/releases",
-      "title": "/releases",
+      "path": "/vela-desktop/vela/discussions/314",
+      "title": "/discussions/314",
       "uniques": 4
     },
     {
-      "count": 5,
-      "path": "/vela-desktop/vela/blob/v0.2.0/scripts/private-session.py",
-      "title": "/blob/v0.2.0/scripts/private-session.py",
-      "uniques": 3
-    },
-    {
       "count": 4,
-      "path": "/vela-desktop/vela/commits/main",
-      "title": "/commits/main",
+      "path": "/vela-desktop/vela/discussions",
+      "title": "/discussions",
       "uniques": 4
     }
   ],
