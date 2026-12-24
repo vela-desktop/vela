@@ -541,6 +541,7 @@ static void onTransientConfigure(void* data, struct xdg_toplevel* t, int32_t wid
     struct wl_array* states)
 {
     struct transient_window* window = data;
+    fprintf(stderr, "vela-pattern: transient configure %dx%d\n", width, height);
     if (width > 0 && height > 0) {
         window->width = width;
         window->height = height;

@@ -1320,7 +1320,8 @@ void vela_view_set_maximized_on(struct vela_view *view, bool on, struct vela_out
     }
 
     if (on) {
-        struct vela_output *output = target_output ? target_output : vela_view_output(view);
+        struct vela_output *output =
+            target_output ? target_output : (view->mapped ? vela_view_output(view) : initial_output(view));
         if (animate && output) {
             struct vela_placement place = vela_output_place(output, vela_output_usable_area(output));
             vela_view_morph(

@@ -97,6 +97,7 @@ class Outputs(unittest.TestCase):
     def test_initially_maximized_transient_uses_parent_output_dimensions(self):
         state = self.add_second()
         second = next(o for o in state["outputs"] if o["name"] == "HEADLESS-2")
+        log = self.vela.next_client_log()
         parent = self.open_transient_pair(maximized=True)
         self.move_window_to_second(parent, second)
         self.vela.input("move", 100, 100)
@@ -106,6 +107,10 @@ class Outputs(unittest.TestCase):
         self.assertTrue(dialog["maximized"])
         self.assertEqual((dialog["x"], dialog["y"], dialog["w"], dialog["h"]),
                          (second["x"], second["y"], second["w"], second["h"]))
+        with open(log, encoding="utf-8") as handle:
+            client_log = handle.read()
+        self.assertIn(f"vela-pattern: transient configure {second['w']}x{second['h']}", client_log)
+        self.assertNotIn("vela-pattern: transient configure 1920x1080", client_log)
 
     def test_stationary_window_redraws_at_each_committed_scale(self):
         log = self.vela.next_client_log()
