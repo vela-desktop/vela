@@ -34,8 +34,6 @@ Item {
     property real pointer: -1
     // A letter to keep only its apps, "" to let go.
     signal chosen(string letter)
-    // The wheel over it, for the list, in pixels (positive: up).
-    signal scrollRequested(real delta)
 
     // The letter `by` places after the chosen one, the first or the last
     // when none is; none past the ends.
@@ -178,15 +176,14 @@ Item {
         // one every 30 pixels. Qt on Wayland gives both pixels: a notch is
         // 120 units for 15 pixels, a touchpad 12 units a pixel.
         onWheel: wheel => {
-            const angle = wheel.angleDelta.y
-            const pixels = wheel.pixelDelta.y
-            const touchpad = pixels === 0 ? Math.abs(angle) < 120 : Math.abs(angle) >= 10 * Math.abs(pixels)
             if (!alphabet.wheelSteps || alphabet.current === "") {
                 turned = 0
-                // A notch three rows, as the list's own wheel.
-                alphabet.scrollRequested(touchpad && pixels !== 0 ? pixels : angle / 120 * 48 * 3)
+                wheel.accepted = false // the list's (StartMenu's WheelScroll)
                 return
             }
+            const angle = wheel.angleDelta.y
+            const pixels = wheel.pixelDelta.y // scroll: the ratio tells which
+            const touchpad = pixels === 0 ? Math.abs(angle) < 120 : Math.abs(angle) >= 10 * Math.abs(pixels)
             const notch = touchpad ? 360 : 120
             turned += angle
             while (Math.abs(turned) >= notch) {

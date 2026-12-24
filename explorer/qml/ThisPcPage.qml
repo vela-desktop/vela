@@ -13,6 +13,7 @@ Flickable {
     contentHeight: column.height + 32
     clip: true
     boundsBehavior: Flickable.StopAtBounds
+    WheelScroll {}
     Component.onCompleted: Places.refreshDrives()
     Timer {
         interval: 5000

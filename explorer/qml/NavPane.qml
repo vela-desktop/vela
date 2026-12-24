@@ -21,6 +21,7 @@ Flickable {
     contentHeight: column.height + 16
     clip: true
     boundsBehavior: Flickable.StopAtBounds
+    WheelScroll {}
 
     // Expressive: M3's navigation drawer item at Vela's 32 rows: the place
     // in use a full pill of secondary container with its text in Medium, no

@@ -28,6 +28,8 @@ Item {
         property bool writable: false
         property bool isFolder: true
         property string location: TestFolder
+        property int zoomed: 0
+        function zoom(steps) { zoomed += steps }
         function focusView() {}
         function dragUrls(row) { return [] }
     }
@@ -195,6 +197,57 @@ Item {
             tryVerify(() => Math.abs(list.contentY - 400) <= 1, 2000, "contentY=" + list.contentY)
             folder.sortBy(0, false)
             tryVerify(() => Math.abs(list.contentY - 400) <= 1, 2000, "contentY=" + list.contentY)
+            list.contentY = 0
+            details.visible = false
+        }
+
+        // Over the files, and over the header: 72 pixels a notch.
+        function test_wheel_data() {
+            return [
+                { tag: "details", view: details, y: 200 },
+                { tag: "the header", view: details, y: 16 },
+                { tag: "icons", view: icons, y: 200 }
+            ]
+        }
+        function test_wheel(row) {
+            const view = row.view
+            view.visible = true
+            const list = flickable(view)
+            list.contentY = 0
+            for (let i = 0; i < 10; ++i)
+                mouseWheel(view, 50, row.y, 0, -120)
+            tryCompare(list, "contentY", 720)
+            tryCompare(list, "moving", false)
+            fakeTab.zoomed = 0
+            mouseWheel(view, 50, row.y, 0, 120, Qt.NoButton, Qt.ControlModifier)
+            compare(fakeTab.zoomed, 1)
+            mouseWheel(view, 50, row.y, 0, -120, Qt.NoButton, Qt.ControlModifier)
+            compare(fakeTab.zoomed, 0)
+            compare(list.contentY, 720)
+            for (let i = 0; i < 20; ++i)
+                mouseWheel(view, 50, row.y, 0, 120)
+            tryCompare(list, "contentY", 0)
+            tryCompare(list, "moving", false)
+            view.visible = false
+        }
+
+        function test_wheel_sideways() {
+            details.visible = true
+            const list = flickable(details)
+            const width = details.nameWidth
+            list.contentY = 0
+            details.setColumnWidth(0, 500)
+            mouseWheel(details, 50, 200, 0, -120, Qt.NoButton, Qt.ShiftModifier)
+            compare(details.horizontalOffset, 72)
+            mouseWheel(details, 50, 200, 120, 0)
+            compare(details.horizontalOffset, 0)
+            compare(list.contentY, 0)
+            details.setColumnWidth(0, width)
+            // Nothing beyond the edge: Shift scrolls down as without it.
+            compare(details.maxHorizontalOffset, 0)
+            mouseWheel(details, 50, 200, 0, -120, Qt.NoButton, Qt.ShiftModifier)
+            tryCompare(list, "contentY", 72)
+            tryCompare(list, "moving", false)
             list.contentY = 0
             details.visible = false
         }

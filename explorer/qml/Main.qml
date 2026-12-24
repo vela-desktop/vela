@@ -181,17 +181,7 @@ Window {
             interactive: contentWidth > width
             boundsBehavior: Flickable.StopAtBounds
 
-            WheelHandler {
-                target: null
-                acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
-                onWheel: event => {
-                    if (tabFlick.contentWidth <= tabFlick.width) return
-                    const delta = event.pixelDelta.x !== 0 ? -event.pixelDelta.x
-                        : event.pixelDelta.y !== 0 ? -event.pixelDelta.y
-                        : -(event.angleDelta.x !== 0 ? event.angleDelta.x : event.angleDelta.y) / 2
-                    tabFlick.contentX = Math.max(0, Math.min(tabFlick.contentWidth - tabFlick.width, tabFlick.contentX + delta))
-                }
-            }
+            WheelScroll { strip: true }
 
             Row {
                 id: tabRow

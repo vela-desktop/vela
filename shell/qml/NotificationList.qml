@@ -24,6 +24,7 @@ ListView {
     // segmented list, as Settings' card groups).
     spacing: style.expressive ? 2 : 6
     boundsBehavior: Flickable.StopAtBounds
+    WheelScroll {}
     section.property: "appName"
     section.delegate: Text {
         required property string section
