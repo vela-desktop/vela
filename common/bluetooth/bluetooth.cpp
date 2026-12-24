@@ -216,11 +216,17 @@ void Bluetooth::setPowered(bool on)
     }
     clearError();
     const Requested::Id id = m_power.ask(on);
-    call(QStringLiteral("SetPowered"), { on }, callTimeout, [this, id](const QDBusMessage& reply) {
-        if (reply.type() == QDBusMessage::ErrorMessage) {
-            m_power.refused(id);
-        }
-    });
+    call(
+        QStringLiteral("SetPowered"), { on }, callTimeout,
+        [this, id](const QDBusMessage& reply) {
+            // An older request's refusal stays in the log: the switch has
+            // moved on.
+            if (reply.type() == QDBusMessage::ErrorMessage && m_power.relevant(id)) {
+                refused(reply, false);
+                m_power.refused(id);
+            }
+        },
+        Refusal::Logged);
 }
 
 void Bluetooth::useAdapter(const QString& address)
@@ -518,7 +524,7 @@ void Bluetooth::vanished()
     if (m_lease != 0) {
         endSearch(true);
     }
-    m_power.reported(false);
+    m_power.cancel();
     clearError();
     emit changed();
 }
