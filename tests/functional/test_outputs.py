@@ -7,6 +7,7 @@ when the output comes back (vela_views_check_outputs); scale and position
 chosen as Settings > Display does (wlr-output-management)."""
 
 import os
+import re
 import signal
 import subprocess
 import unittest
@@ -109,8 +110,76 @@ class Outputs(unittest.TestCase):
                          (second["x"], second["y"], second["w"], second["h"]))
         with open(log, encoding="utf-8") as handle:
             client_log = handle.read()
-        self.assertIn(f"vela-pattern: transient configure {second['w']}x{second['h']}", client_log)
-        self.assertNotIn("vela-pattern: transient configure 1920x1080", client_log)
+        configures = [
+            (int(width), int(height))
+            for width, height in re.findall(r"^vela-pattern: transient configure (\d+)x(\d+)$", client_log, re.MULTILINE)
+        ]
+        self.assertTrue(configures, f"no transient configure logged:\n{client_log}")
+        self.assertEqual(configures[0], (second["w"], second["h"]))
+
+    def test_initially_maximized_window_keeps_initial_output_when_cursor_moves(self):
+        state = self.add_second()
+        second = next(o for o in state["outputs"] if o["name"] == "HEADLESS-2")
+        self.vela.input("move", second["x"] + 200, second["y"] + 200)
+        log = self.vela.next_client_log()
+        with open(log, "w", encoding="utf-8") as handle:
+            proc = subprocess.Popen(
+                [tool("vela-pattern"), "--maximized", "--first-commit-delay", "400", "360", "260"],
+                env=self.vela.client_env,
+                stdout=handle,
+                stderr=subprocess.STDOUT,
+            )
+        self.vela.clients.append(proc)
+        expected_configure = f"vela-pattern: initial configure {second['w']}x{second['h']}"
+        self.vela.wait_for_client_log(log, lambda text: expected_configure in text, expected_configure)
+        # Move the cursor back to HEADLESS-1 before the first buffer commits.
+        self.vela.input("move", 100, 100)
+        state = self.vela.wait_for(lambda s: len(s.windows) == 1, what="initially maximized window mapped")
+        window = state.windows[0]
+        self.assertEqual(window["output"], "HEADLESS-2")
+        self.assertTrue(window["maximized"])
+        self.assertEqual(
+            (window["x"], window["y"], window["w"], window["h"]),
+            (second["x"], second["y"], second["w"], second["h"]),
+        )
+        with open(log, encoding="utf-8") as handle:
+            client_log = handle.read()
+        configures = [
+            (int(width), int(height))
+            for width, height in re.findall(
+                r"^vela-pattern: initial configure (\d+)x(\d+)$", client_log, re.MULTILINE
+            )
+        ]
+        self.assertTrue(configures, f"no initial configure logged:\n{client_log}")
+        self.assertEqual(configures[0], (second["w"], second["h"]))
+        self.assertNotIn("1920x1080 logical", client_log)
+
+    def test_initially_maximized_window_falls_back_when_initial_output_unplugs(self):
+        state = self.add_second()
+        second = next(o for o in state["outputs"] if o["name"] == "HEADLESS-2")
+        self.vela.input("move", second["x"] + 200, second["y"] + 200)
+        log = self.vela.next_client_log()
+        with open(log, "w", encoding="utf-8") as handle:
+            proc = subprocess.Popen(
+                [tool("vela-pattern"), "--maximized", "--first-commit-delay", "400", "360", "260"],
+                env=self.vela.client_env,
+                stdout=handle,
+                stderr=subprocess.STDOUT,
+            )
+        self.vela.clients.append(proc)
+        expected_configure = f"vela-pattern: initial configure {second['w']}x{second['h']}"
+        self.vela.wait_for_client_log(log, lambda text: expected_configure in text, expected_configure)
+        self.vela.command("test-output remove HEADLESS-2")
+        self.vela.wait_for(lambda s: len(s["outputs"]) == 1, what="HEADLESS-2 removed")
+        state = self.vela.wait_for(
+            lambda s: len(s.windows) == 1
+            and s.windows[0]["output"] == "HEADLESS-1"
+            and (s.windows[0]["w"], s.windows[0]["h"]) == (1920, 1080),
+            what="initially maximized window fell back to HEADLESS-1",
+        )
+        window = state.windows[0]
+        self.assertTrue(window["maximized"])
+        self.assertEqual((window["x"], window["y"], window["w"], window["h"]), (0, 0, 1920, 1080))
 
     def test_stationary_window_redraws_at_each_committed_scale(self):
         log = self.vela.next_client_log()

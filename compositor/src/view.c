@@ -480,19 +480,32 @@ static struct vela_view *mapped_xdg_parent(struct vela_view *view)
 
 static struct vela_output *initial_output(struct vela_view *view)
 {
+    struct vela_server *server = view->server;
+    if (view->initial_output_name[0]) {
+        struct vela_output *saved = vela_output_named(server, view->initial_output_name);
+        if (saved && wlr_output_layout_get(server->output_layout, saved->wlr)) {
+            return saved;
+        }
+        view->initial_output_name[0] = '\0';
+    }
+    struct vela_output *output = NULL;
     struct vela_view *parent = mapped_xdg_parent(view);
     if (!parent) {
-        return vela_output_under_cursor(view->server);
+        output = vela_output_under_cursor(server);
+    } else {
+        // Layout changes defer window rescue to an idle callback. A transient
+        // can map first, so repair its parent synchronously.
+        if (server->output_check) {
+            wl_event_source_remove(server->output_check);
+            server->output_check = NULL;
+            vela_views_check_outputs(server);
+        }
+        output = vela_view_output(parent);
     }
-    // Layout changes defer window rescue to an idle callback. A transient
-    // can map first, so repair its parent synchronously.
-    struct vela_server *server = view->server;
-    if (server->output_check) {
-        wl_event_source_remove(server->output_check);
-        server->output_check = NULL;
-        vela_views_check_outputs(server);
+    if (!view->mapped && output && output->wlr && output->wlr->name) {
+        snprintf(view->initial_output_name, sizeof(view->initial_output_name), "%s", output->wlr->name);
     }
-    return vela_view_output(parent);
+    return output;
 }
 
 // A fixed frame or a pending resize already occupies the requested
@@ -1640,8 +1653,9 @@ void vela_view_mapped(struct vela_view *view)
     if (view->xdg) {
         vela_view_update_decoration(view); // the bar is part of the frame to place
     }
-    // Initial configure and map must agree on the selected parent output.
+    // Initial configure and map must agree on the selected output.
     struct vela_output *output = initial_output(view);
+    view->initial_output_name[0] = '\0';
     struct wlr_box geometry = vela_view_geometry(view);
     if (output && (view->fullscreen || view->maximized)) {
         struct vela_placement place = fixed_placement(view, output);
@@ -1706,6 +1720,7 @@ void vela_view_unmapped(struct vela_view *view)
         vela_snapshot_animate(view->server, view, VELA_SNAPSHOT_CLOSE);
     }
     view->close_animated = false;
+    view->initial_output_name[0] = '\0';
     view->attention = false;
     view->x11_urgent = false;
     view->mapped = false;
