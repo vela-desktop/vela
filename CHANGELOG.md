@@ -34,6 +34,9 @@ under "Unreleased" in the pull request that makes a user-visible change.
 - "Choose another app" has a search field: type part of an app's name and
   press Enter to open the file with the best match (#447).
 
+- "Open with" and Settings > Default apps also offer apps that open a file
+  type but are in no menu, such as Wine for Windows programs (#448).
+
 - Vela's benchmark suite now generates a printable English report and an
   offline explorer with interactive charts, repetition filters and CSV
   export. Release comparisons list what changed and explain which results
