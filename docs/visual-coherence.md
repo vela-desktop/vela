@@ -500,13 +500,19 @@ at rest.
 
 | Token | ms | Compositor (`compositor/src/motion.h`) | QML (`Theme.qml`) |
 |---|---|---|---|
-| fast | 120 | snap preview (was 150), magnifier (was 150), title bar fades | fades in, state fills |
-| normal | 200 | window close (was 180) | exits, popups, dialogs, page changes, panel height |
-| slow | 250 | window open, minimize, restore, maximize | flyouts entering |
-| long | 300 | desktop switch | Settings' page transition (literal today) |
+| fast | 100 | snap preview (was 150), magnifier (was 150), title bar fades | fades in, state fills |
+| normal | 150 | window close (was 180) | exits, popups, dialogs, page changes, panel height |
+| slow | 200 | window open, minimize, restore, maximize | flyouts entering |
+| long | 250 | desktop switch | Settings' page transition (literal today) |
 
 One curve, decelerate `(0, 0, 0.2, 1)`, for entrances and exits, exits shorter;
 `Theme.accelerate` goes.
+
+The scale was 120, 200, 250 and 300 ms until 0.3.0. Once exits could be seen for
+all of their time (below), they felt slow, so every step got shorter (#452). At
+60 Hz a close still has nine frames. *Rejected:* shortening only the windows'
+animations, which would no longer match the panels'; and going lower, because
+maximizing must leave apps time to redraw.
 
 **What goes out fades with time, not with the curve** (0.3.0, #452). A window's
 opacity used to follow `1.4 × progress`: decelerated and then hurried, it was at
@@ -514,7 +520,7 @@ opacity used to follow `1.4 × progress`: decelerated and then hurried, it was a
 minimized one was gone at 90 ms of 250, before reaching its button. People saw
 no animation. Now a close fades linearly over all of it, a minimize stays opaque
 for the first 40% (76% of the way) and then fades, and a notification's exit
-fades linearly as well. Movement keeps the curve, durations don't change, and
+fades linearly as well. Movement keeps the curve, and
 entrances keep their opacity ahead of the motion: what comes in must be readable
 at once. `ExitsAreSeen` (`test_animation.py`) checks every logged frame.
 Panels' exits (`PanelMotion`) still fade on the curve.
@@ -525,7 +531,7 @@ it isn't motion.
 The four numbers and the curve are written in `motion.h`
 (`VELA_MOTION_FAST_MS` and the others, `VELA_DECELERATE_CURVE`; each animation's
 duration is defined as one of them) and in `Theme.qml`
-(`readonly property var scale: ({ fast: 120, normal: 200, slow: 250, long: 300 })`,
+(`readonly property var scale: ({ fast: 100, normal: 150, slow: 200, long: 250 })`,
 from which `Theme.fast` and the others derive). A ctest script,
 `scripts/check-shared-values.py`, reads both, plus `fadeOutMs` in
 `polkit/prompt/main.cpp` (which must be at least `normal`) and, from PR 6, the

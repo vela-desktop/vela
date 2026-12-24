@@ -15,6 +15,11 @@ under "Unreleased" in the pull request that makes a user-visible change.
   button. Maximizing, snapping and restoring are one continuous motion, with no
   second image of the window. Notifications slide and fade out when dismissed
   or expired (#452).
+
+- Animations are a little shorter all over Vela: closing a window takes 150 ms
+  instead of 200, opening, minimizing and maximizing 200 instead of 250, and
+  switching desktops 250 instead of 300. The duration slider in Settings still
+  scales them (#452).
 - Vela's benchmark suite now generates a printable English report and an
   offline explorer with interactive charts, repetition filters and CSV
   export. Release comparisons list what changed and explain which results

@@ -167,12 +167,12 @@ class Notifications(test_shell.RealShell):
                 clicked = time.monotonic()
                 send("click", "right", "click", "left")
                 height = self.layer(self.vela.state(), "vela-notifications")["h"]
-                # The exit lasts 600 ms: what a busy machine captures later
+                # The exit lasts 450 ms: what a busy machine captures later
                 # can't tell it from none.
                 shots = [before]
                 while len(shots) < 8:
                     path = capture_region(f"toast-{len(shots)}.png")
-                    if time.monotonic() - clicked > 0.55:
+                    if time.monotonic() - clicked > 0.4:
                         break
                     shots.append(path)
                 self.vela.wait_for(

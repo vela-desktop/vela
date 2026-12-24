@@ -71,10 +71,10 @@ double vela_motion_ms(double duration_ms);
 // The duration scale. fast: changes of state, small things (the snap
 // preview, a magnifier step); normal: exits; slow: entrances; long: what moves
 // across the whole output.
-#define VELA_MOTION_FAST_MS 120.0
-#define VELA_MOTION_NORMAL_MS 200.0
-#define VELA_MOTION_SLOW_MS 250.0
-#define VELA_MOTION_LONG_MS 300.0
+#define VELA_MOTION_FAST_MS 100.0
+#define VELA_MOTION_NORMAL_MS 150.0
+#define VELA_MOTION_SLOW_MS 200.0
+#define VELA_MOTION_LONG_MS 250.0
 
 // Deceleration, for entrances and exits alike: starts decisively and settles
 // gently. This curve, more than the duration, is what feels "modern". An exit

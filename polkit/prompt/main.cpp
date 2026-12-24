@@ -41,7 +41,7 @@ namespace {
 
 // The fade-out duration (Theme.normal) plus a margin for the last frame, at
 // Vela's durations (times Style.animationDuration).
-constexpr int fadeOutMs = 200 + 60;
+constexpr int fadeOutMs = 150 + 60;
 
 void configure(QWindow* window, bool dialog, QScreen* screen)
 {
