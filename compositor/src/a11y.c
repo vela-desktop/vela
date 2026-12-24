@@ -69,7 +69,9 @@ enum timezone_lookup { TIMEZONE_RETRY, TIMEZONE_MISSING, TIMEZONE_FOUND };
 
 static enum timezone_lookup timezone_coordinates(const char *zone, double *latitude, double *longitude)
 {
-    const char *tables[] = { "/usr/share/zoneinfo/zone1970.tab", "/usr/share/zoneinfo/zone.tab" };
+    // The last two: NixOS, which has no /usr/share.
+    const char *tables[] = { "/usr/share/zoneinfo/zone1970.tab", "/usr/share/zoneinfo/zone.tab",
+        "/etc/zoneinfo/zone1970.tab", "/etc/zoneinfo/zone.tab" };
     bool searched = false;
     bool failed = false;
     for (size_t t = 0; t < sizeof(tables) / sizeof(tables[0]); ++t) {

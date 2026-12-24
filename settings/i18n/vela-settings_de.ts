@@ -4508,6 +4508,10 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
         <translation>Updates</translation>
     </message>
     <message>
+        <source>Managed by your system</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Check for updates, what&apos;s new, update channel</source>
         <translation>Nach Updates suchen, Neuerungen, Update-Kanal</translation>
     </message>
@@ -5246,6 +5250,10 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
         <translation>Zuletzt gesucht: %1, %2</translation>
     </message>
     <message>
+        <source>Your system manages Vela&apos;s updates</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>The update service isn&apos;t running</source>
         <translation>Der Update-Dienst wird nicht ausgeführt</translation>
     </message>
@@ -5288,6 +5296,10 @@ Die Größe gilt bei 100 % Skalierung. Auf einem Bildschirm mit anderer Skalieru
     <message>
         <source>Updates haven&apos;t been checked yet</source>
         <translation>Es wurde noch nicht nach Updates gesucht</translation>
+    </message>
+    <message>
+        <source>Vela is updated together with the rest of the system.</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Vela can&apos;t check for updates or install them until it starts again.</source>

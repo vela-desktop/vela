@@ -4508,6 +4508,10 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
         <translation>Actualizaciones</translation>
     </message>
     <message>
+        <source>Managed by your system</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Check for updates, what&apos;s new, update channel</source>
         <translation>Buscar actualizaciones, novedades, canal de actualizaciones</translation>
     </message>
@@ -5246,6 +5250,10 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
         <translation>Última comprobación: %1, %2</translation>
     </message>
     <message>
+        <source>Your system manages Vela&apos;s updates</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>The update service isn&apos;t running</source>
         <translation>El servicio de actualización no se está ejecutando</translation>
     </message>
@@ -5288,6 +5296,10 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
     <message>
         <source>Updates haven&apos;t been checked yet</source>
         <translation>Aún no se han comprobado las actualizaciones</translation>
+    </message>
+    <message>
+        <source>Vela is updated together with the rest of the system.</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Vela can&apos;t check for updates or install them until it starts again.</source>

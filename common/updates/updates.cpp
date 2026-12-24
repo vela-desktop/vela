@@ -70,6 +70,9 @@ Updates::Updates(const QDBusConnection& bus, QObject* parent)
     , m_autoCheckAsked([this] { emit changed(); })
 {
     forget();
+    if (managedBySystem()) {
+        return;
+    }
     auto* watcher = new QDBusServiceWatcher(service, m_bus, QDBusServiceWatcher::WatchForOwnerChange, this);
     connect(watcher, &QDBusServiceWatcher::serviceOwnerChanged, this, &Updates::onOwnerChanged);
     m_bus.connect(service, objectPath, QStringLiteral("org.freedesktop.DBus.Properties"), QStringLiteral("PropertiesChanged"),
@@ -77,6 +80,15 @@ Updates::Updates(const QDBusConnection& bus, QObject* parent)
     if (m_bus.interface() && m_bus.interface()->isServiceRegistered(service)) {
         appeared();
     }
+}
+
+bool Updates::managedBySystem() const
+{
+#ifdef VELA_UPDATES_MANAGED_BY_SYSTEM
+    return true;
+#else
+    return false;
+#endif
 }
 
 QString Updates::versionText() const

@@ -23,6 +23,7 @@
 
 static unsigned table_reads;
 static bool fail_table_open;
+static bool tables_in_etc; // as on NixOS, without /usr/share/zoneinfo
 static struct sockaddr_un address = { .sun_family = AF_UNIX };
 
 FILE *__real_fopen(const char *path, const char *mode);
@@ -30,14 +31,18 @@ FILE *__wrap_fopen(const char *path, const char *mode)
 {
     static char primary[] = "# zone fixture\nIT +4154+01229 Europe/Rome\n";
     static char fallback[] = "AU -3352+15113 Australia/Sydney\n";
-    char *table;
-    if (strcmp(path, "/usr/share/zoneinfo/zone1970.tab") == 0) {
-        table = primary;
-    } else if (strcmp(path, "/usr/share/zoneinfo/zone.tab") == 0) {
-        table = fallback;
-    } else {
+    const bool usr = strncmp(path, "/usr/share/zoneinfo/", 20) == 0;
+    const bool etc = strncmp(path, "/etc/zoneinfo/", 14) == 0;
+    if (!usr && !etc) {
         return __real_fopen(path, mode);
     }
+    if (etc != tables_in_etc) {
+        errno = ENOENT;
+        return NULL;
+    }
+    const char *file = strrchr(path, '/') + 1;
+    assert(strcmp(file, "zone1970.tab") == 0 || strcmp(file, "zone.tab") == 0);
+    char *table = strcmp(file, "zone1970.tab") == 0 ? primary : fallback;
     ++table_reads;
     if (fail_table_open) {
         errno = EMFILE;
@@ -229,6 +234,12 @@ static void timezone_changes(struct vela_server *server)
     fail_table_open = false;
     refresh_on_timer(server);
     assert(a11y->has_coordinates && table_reads == before + 9);
+
+    tables_in_etc = true;
+    assert(setenv("TZ", "Australia/Sydney", 1) == 0);
+    refresh_on_timer(server);
+    assert(a11y->has_coordinates && a11y->latitude < 0 && table_reads == before + 11);
+    tables_in_etc = false;
 }
 
 int main(void)

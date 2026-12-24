@@ -4506,6 +4506,10 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
         <translation>Atualizações</translation>
     </message>
     <message>
+        <source>Managed by your system</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>Check for updates, what&apos;s new, update channel</source>
         <translation>Verificar atualizações, novidades, canal de atualização</translation>
     </message>
@@ -5244,6 +5248,10 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
         <translation>Última verificação: %1, %2</translation>
     </message>
     <message>
+        <source>Your system manages Vela&apos;s updates</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
         <source>The update service isn&apos;t running</source>
         <translation>O serviço de atualização não está em execução</translation>
     </message>
@@ -5286,6 +5294,10 @@ The size is at 100% scale. On a display at another scale the theme is loaded at 
     <message>
         <source>Updates haven&apos;t been checked yet</source>
         <translation>As atualizações ainda não foram verificadas</translation>
+    </message>
+    <message>
+        <source>Vela is updated together with the rest of the system.</source>
+        <translation type="unfinished"></translation>
     </message>
     <message>
         <source>Vela can&apos;t check for updates or install them until it starts again.</source>

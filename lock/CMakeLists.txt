@@ -76,7 +76,7 @@ endif()
 
 install(TARGETS vela-lock RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
 # The PAM service: the same check as a console login.
-install(FILES vela-lock.pam DESTINATION /etc/pam.d RENAME vela-lock)
+install(FILES vela-lock.pam DESTINATION ${VELA_INSTALL_SYSCONFDIR}/pam.d RENAME vela-lock)
 
 vela_add_translations(vela-lock i18n
     SOURCE_TARGETS vela-lock)
