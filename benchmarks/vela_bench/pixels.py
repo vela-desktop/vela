@@ -189,8 +189,8 @@ def pattern_size(metadata, output_size, scale):
     return bw, bh
 
 
-def pattern_metrics(path, metadata, output_size, scale):
-    width, height, rgb = png_rgb(path)
+def pattern_metrics(path, metadata, output_size, scale, *, row_cache=None):
+    width, height, rgb = png_rgb(path, row_cache=row_cache)
     if [width,height] != list(output_size):
         raise BenchError('Pattern capture is not physical output size')
     bw, bh = pattern_size(metadata, output_size, scale)

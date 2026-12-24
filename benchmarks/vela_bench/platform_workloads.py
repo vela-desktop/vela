@@ -20,7 +20,7 @@ from .archive import atomic_json, decode_json, read_json
 from .calibration import Lines, stop_process
 from .conditions import compare_outputs, desired_profile, display_command, normalized_outputs, output_identities
 from .diagnostics import user_command, stop_instrument, parse_probe
-from .pixels import pattern_metrics, pattern_size, image_hash, save_capture
+from .pixels import PNGRowCache, pattern_metrics, pattern_size, image_hash, save_capture
 from . import resources, interactions, corpus, energy
 from .input_isolation import PARK_COMMAND, POLICY as INPUT_POLICY
 from .targets import MEASURED, measured
@@ -187,7 +187,7 @@ def scaling_geometry(state, mode, scale, size, origin=None):
             raise BenchError(f'Scaling {state} is not aligned with the expected output edges')
 
 
-def scaling_metrics(row,directory,profile,target,*,parking=PARK_COMMAND):
+def scaling_metrics(row,directory,profile,target,*,parking=PARK_COMMAND,row_cache=None):
     scale,state=row['scale'],row['state']
     if type(scale) is not float or scale not in SCALES or state not in STATES:
         raise BenchError('Unknown scaling condition')
@@ -235,7 +235,7 @@ def scaling_metrics(row,directory,profile,target,*,parking=PARK_COMMAND):
         raise BenchError('Pattern did not acknowledge maximization')
     if state.startswith('snap-') and meta.get('maximized') is not False:
         raise BenchError('Pattern did not establish half-output geometry')
-    result=pattern_metrics(path,meta,output_size,scale)
+    result=pattern_metrics(path,meta,output_size,scale,row_cache=row_cache)
     # Pixel differences are the measured outcome, not an instrument failure.
     # Invalid identity/scale/capture/state still rejects the measurement.
     scaling_geometry(state, mode, scale, result['buffer_size'], result['origin'])
@@ -662,16 +662,19 @@ def audit_measurements(directory,target,profile,phase,*,private_slice=None):
     if phase=='scaling':
         expected=[f'{round(scale*100)}-{state}' for scale in SCALES for state in STATES]
         parking=PARK_COMMAND if full_resources or saved['method']==SPEC_V6['version'] else 'point 65535 65535'
+        # Successive captures share most rows. Every image is still opened, hashed
+        # and fully checked. The live path decodes without this cache.
+        row_cache = PNGRowCache()
         corpus_cases = []
         if saved['method'] in CORPUS_VERSIONS:
             corpus_cases = corpus.audit(saved, directory, profile, target, parking=parking, settling=full_resources,
-                after_configure_ms=saved['spec'].get('after_configure_ms', corpus.SETTLE_MS['quiet']))
+                after_configure_ms=saved['spec'].get('after_configure_ms', corpus.SETTLE_MS['quiet']), row_cache=row_cache)
         if sorted(saved['scenarios'])!=sorted(expected+corpus_cases) or saved.get('scale1_restored') is not True:
             raise BenchError('Incomplete scaling matrix or scale restoration')
         previous_end=-1
         for name in expected:
             row=saved['scenarios'][name]
-            if name!=f"{round(row['scale']*100)}-{row['state']}" or row.get('metrics')!=scaling_metrics(row,directory,profile,target,parking=parking):
+            if name!=f"{round(row['scale']*100)}-{row['state']}" or row.get('metrics')!=scaling_metrics(row,directory,profile,target,parking=parking,row_cache=row_cache):
                 raise BenchError('Scaling summary differs from original pixels')
             if row['pattern_events'][0]['monotonic_ns']<previous_end:
                 raise BenchError('Scaling evidence order changed')

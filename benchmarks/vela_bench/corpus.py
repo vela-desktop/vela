@@ -167,8 +167,8 @@ def physical_scale(meta,case,mode,scale):
             meta['x11_height']/meta['canvas_height']*mode['height']/meta['x11_root_height'])
 
 
-def image_metrics(path,meta,case,mode,scale):
-    w,h,rgb=png_rgb(path)
+def image_metrics(path,meta,case,mode,scale,*,row_cache=None):
+    w,h,rgb=png_rgb(path,row_cache=row_cache)
     if [w,h]!=[mode['width'],mode['height']]:
         raise BenchError('Corpus capture is not physical output size')
     a,b,c,d=markers(rgb,w,case)
@@ -193,7 +193,7 @@ def image_metrics(path,meta,case,mode,scale):
     return metrics,(x2-x,y2-y,crop)
 
 
-def row_metrics(row,directory,profile,target,item,uid,*,parking=PARK_COMMAND):
+def row_metrics(row,directory,profile,target,item,uid,*,parking=PARK_COMMAND,row_cache=None):
     from .platform_workloads import SCALES,STATES,scaling_geometry,scaling_transition
     from .conditions import compare_outputs
     case,scale,state=row['case'],row['scale'],row['state']
@@ -236,7 +236,7 @@ def row_metrics(row,directory,profile,target,item,uid,*,parking=PARK_COMMAND):
         scaling_geometry('maximized', mode, scale, (prior['canvas_width']*sx, prior['canvas_height']*sy))
     sx, sy = physical_scale(meta, case, mode, scale)
     scaling_geometry(state, mode, scale, (meta['canvas_width']*sx, meta['canvas_height']*sy))
-    metrics,crop=image_metrics(paths['image'],meta,case,profile['mode'],scale)
+    metrics,crop=image_metrics(paths['image'],meta,case,profile['mode'],scale,row_cache=row_cache)
     if png_rgb(paths['crop'])!=(crop[0],crop[1],bytearray(crop[2])):
         raise BenchError('Corpus crop resampled or differs from original pixels')
     left, top, right, bottom = metrics['canvas_bounds']
@@ -381,7 +381,8 @@ def run(host,record,directory,target,layout,profile,health,progress,result,keybo
             availability[case]={'status':'supported','cases':len(SCALES)*len(STATES)}
 
 
-def audit(saved,directory,profile,target,*,parking=PARK_COMMAND,settling=False,after_configure_ms=AFTER_CONFIGURE_MS):
+def audit(saved,directory,profile,target,*,parking=PARK_COMMAND,settling=False,after_configure_ms=AFTER_CONFIGURE_MS,
+          row_cache=None):
     from .platform_workloads import SCALES,STATES
     inventory=validate_inventory(saved.get('corpus_inventory'))
     availability=saved.get('corpus_availability',{})
@@ -411,7 +412,7 @@ def audit(saved,directory,profile,target,*,parking=PARK_COMMAND,settling=False,a
                 row=saved['scenarios'][name]
                 if settling:
                     audit_settling(row, after_configure_ms=after_configure_ms)
-                if [row.get('case'),row.get('scale'),row.get('state')]!=[case,scale,state] or row.get('metrics')!=row_metrics(row,directory,profile,target,item,uid,parking=parking):
+                if [row.get('case'),row.get('scale'),row.get('state')]!=[case,scale,state] or row.get('metrics')!=row_metrics(row,directory,profile,target,item,uid,parking=parking,row_cache=row_cache):
                     raise BenchError('Corpus metrics differ from original evidence')
                 if row['source_events'][0]['monotonic_ns']<previous:
                     raise BenchError('Corpus capture/source order changed')
