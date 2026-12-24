@@ -12,6 +12,7 @@
 #include "scene/scene.h"
 #include "shell.h"
 #include "server.h"
+#include "snapshot.h"
 #include "view.h"
 #include "workspace.h"
 
@@ -69,6 +70,9 @@ void vela_view_set_snap(struct vela_view *view, struct vela_snap side, struct ve
         return;
     }
     vela_view_finish_open_animation(view);
+    if (!animate) {
+        vela_snapshot_cancel(view->server, view);
+    }
     if (!vela_snap_equal(side, view->snap)) {
         vela_view_leave_snap_group(view); // moved elsewhere: it's no longer with its group
     }

@@ -92,6 +92,60 @@ Item {
             tryCompare(slide, "x", 0, 5000)
         }
 
+        function test_toast_leaves_to_the_right() {
+            const t = toast()
+            const slide = t.transform[0]
+            const gone = createTemporaryObject(spy, root, { target: t, signalName: "gone" })
+            const invoked = createTemporaryObject(spy, root, { target: t, signalName: "invoked" })
+            const dismissed = createTemporaryObject(spy, root, { target: t, signalName: "dismissed" })
+            tryCompare(t, "opacity", 1, 5000)
+            tryCompare(slide, "x", 0, 5000)
+            t.leaving = true
+            compare(t.opacity, 1, "it doesn't vanish")
+            mouseClick(t, 200, 20)
+            mouseClick(t, 200, 20, Qt.RightButton)
+            mouseClick(findButton(t, "Reply"))
+            compare(gone.count, 0)
+            tryCompare(gone, "count", 1, 5000)
+            compare(t.opacity, 0)
+            compare(slide.x, 60 * Theme.motion)
+            compare(invoked.count + dismissed.count, 0, "on its way out it takes no input")
+        }
+
+        // Pressed when it starts to leave (a fifth one pushes it out), released
+        // on its way: the notification is already in the center.
+        function test_toast_leaves_under_a_press() {
+            const links = "Read <a href=\"https://example.org\">the engine's notes in full</a>"
+            for (const target of ["tile", "action", "close", "link"]) {
+                const t = toast({ body: target === "link" ? links : "The engine's notes" })
+                const spies = ["invoked", "dismissed", "linkActivated"].map(
+                    name => createTemporaryObject(spy, root, { target: t, signalName: name }))
+                const asked = () => spies.reduce((sum, s) => sum + s.count, 0)
+                tryCompare(t, "opacity", 1, 5000)
+                tryCompare(t.transform[0], "x", 0, 5000)
+                const text = textsOf(t).find(x => x.text === links)
+                const [item, x, y] = target === "tile" ? [t, 200, 20]
+                    : target === "action" ? [findButton(t, "Reply"), 30, 15]
+                    : target === "close" ? [findButton(t, "", "Close"), 12, 12] : [text, 70, 8]
+                mouseClick(item, x, y)
+                compare(asked(), 1, `${target}: a click counts`)
+                mousePress(item, x, y)
+                t.leaving = true
+                mouseRelease(item, x, y)
+                compare(asked(), 1, `${target}: released on its way out`)
+                t.destroy()
+            }
+        }
+
+        // Dismissed while it still comes in.
+        function test_toast_turns_back() {
+            const t = toast()
+            const gone = createTemporaryObject(spy, root, { target: t, signalName: "gone" })
+            t.leaving = true
+            tryCompare(gone, "count", 1, 5000)
+            compare(t.opacity, 0)
+        }
+
         function test_toast_click_invokes_or_dismisses() {
             const t = toast()
             const invoked = createTemporaryObject(spy, root, { target: t, signalName: "invoked" })

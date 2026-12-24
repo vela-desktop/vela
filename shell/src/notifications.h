@@ -88,6 +88,7 @@ public:
     // already (Plasma, when Vela runs nested or from a console).
     bool registerService();
 
+    static constexpr int maxVisible = 4; // the oldest expire early
     int count() const { return int(m_items.size()); }
     int rowCount(const QModelIndex& parent = {}) const override;
     QVariant data(const QModelIndex& index, int role) const override;
@@ -128,6 +129,10 @@ Q_SIGNALS:
     void countChanged();
     void doNotDisturbChanged();
     void silencedChanged();
+    // The popups closed so far must not take their time to move out
+    // (notificationstack.h): the center opens over them, the screen starts
+    // being shared, or Do not disturb sent a replacement to the center.
+    void popupsVanish();
     Q_SCRIPTABLE void NotificationClosed(uint id, uint reason);
     Q_SCRIPTABLE void ActionInvoked(uint id, const QString& action_key);
 
