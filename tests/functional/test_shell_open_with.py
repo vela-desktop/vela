@@ -24,7 +24,7 @@ class ChooseAnotherApp(test_shell.RealShell):
         program = os.path.join(self.vela.directory, "record")
         with open(program, "w") as file:
             file.write(f'#!/bin/sh\necho "$1" >> "{self.opened}"\n')
-        os.chmod(program, 0o755)
+        os.chmod(program, 0o700)
         # Last by name, whatever else the system view has installed.
         for i in range(APPS):
             with open(os.path.join(applications, f"zz-app-{i:02}.desktop"), "w") as file:
