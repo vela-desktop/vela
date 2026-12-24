@@ -117,6 +117,17 @@ inline QString effective()
     return chosen.isEmpty() ? systemLanguage(QLocale::system(), available()) : chosen;
 }
 
+// Qt has no English for some regions (Russia, Turkey, China) and would make it
+// American, with the month first: international English instead.
+inline QLocale inRegion(QLocale::Language language, QLocale::Territory territory)
+{
+    const QLocale locale(language, territory);
+    if (language == QLocale::English && territory != QLocale::AnyTerritory && locale.territory() != territory) {
+        return QLocale(QLocale::English, QLocale::World);
+    }
+    return locale;
+}
+
 inline QLocale localeFor(const QString& code)
 {
     if (code == QLatin1String("pt")) {
@@ -126,7 +137,7 @@ inline QLocale localeFor(const QString& code)
     if (code.contains(u'_') || code.contains(u'-')) {
         return locale;
     }
-    return QLocale(locale.language(), QLocale::system().territory());
+    return inRegion(locale.language(), QLocale::system().territory());
 }
 
 // Loads translation `name` (the :/i18n/<name>_<lang>.qm resource) and keeps
