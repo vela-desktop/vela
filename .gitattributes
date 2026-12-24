@@ -1,0 +1,24 @@
+# Exclude test and benchmark code from GitHub language statistics in every language.
+**/tests/** -linguist-detectable
+**/benchmarks/** -linguist-detectable
+fuzz/** -linguist-detectable
+
+# Standalone benchmarks and native benchmark clients.
+scripts/measure.sh -linguist-detectable
+scripts/vela-bench* -linguist-detectable
+tools/vela-bench-* -linguist-detectable
+
+# Functional test clients and GPU workloads outside the test directories.
+scripts/test-sharpness.sh -linguist-detectable
+scripts/sharpness-check.py -linguist-detectable
+tools/gpu-calibration* -linguist-detectable
+tools/shaders/*.comp -linguist-detectable
+tools/vela-bigbuffer.c -linguist-detectable
+tools/vela-capture-probe.c -linguist-detectable
+tools/vela-layer-remap.c -linguist-detectable
+tools/vela-panel.c -linguist-detectable
+tools/vela-pattern.c -linguist-detectable
+tools/vela-share.c -linguist-detectable
+tools/vela-slowgpu.c -linguist-detectable
+tools/vela-testlock.c -linguist-detectable
+tools/vela-x11*.c -linguist-detectable
