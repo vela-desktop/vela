@@ -764,6 +764,9 @@ static void handle_dissociate(struct wl_listener *listener, void *data)
 static void handle_destroy(struct wl_listener *listener, void *data)
 {
     struct vela_view *view = wl_container_of(listener, view, destroy);
+    // Clear x11->data before freeing the view: wlroots emits destroy before
+    // detaching children one by one, and each child's set_parent walks views.
+    view->x11->data = NULL;
     cancel_wine_style(view);
     cancel_initial_state(view);
     vela_view_destroy(view);
@@ -819,6 +822,7 @@ static void handle_request_configure(struct wl_listener *listener, void *data)
         width = fitted.width;
         height = fitted.height - bar;
     }
+    vela_view_finish_open_animation(view);
     vela_node_set_position(&view->tree->node, lx, ly);
     view->x11_width = width;
     view->x11_height = height;
@@ -826,6 +830,9 @@ static void handle_request_configure(struct wl_listener *listener, void *data)
         view->x11_density = d;
         vela_surface_set_density(view->x11->surface, d);
     }
+    // Always reply to ConfigureRequest (ICCCM 4.1.5), even if geometry did not
+    // change after clamping.
+    view->x11_sent = (struct wlr_box) { 0 };
     vela_view_sync_x11(view);
     // Moved to another output at the same size: no commit tells the taskbar.
     vela_view_update_taskbar_output(view);

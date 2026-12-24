@@ -758,14 +758,27 @@ void vela_view_update_decoration(struct vela_view *view)
             && !wlr_xwayland_surface_has_window_type(view->x11, WLR_XWAYLAND_NET_WM_WINDOW_TYPE_SPLASH);
     }
 #endif
+    bool changed = false;
     if (wanted && !view->decoration) {
         struct vela_decoration_state state = decoration_state(view); // still without the bar in the geometry
         view->decoration = vela_decoration_create(view->server, view->tree, &state);
+        changed = true;
     } else if (!wanted && view->decoration) {
         vela_decoration_destroy(view->decoration);
         view->decoration = NULL;
+        changed = true;
     } else {
         vela_view_refresh_decoration(view);
+    }
+    if (changed && view->mapped && !view->fullscreen) {
+        struct vela_output *output = vela_view_output(view);
+        if (view->maximized && output) {
+            struct vela_placement place = vela_output_place(output, vela_output_usable_area(output));
+            vela_view_configure_size(view, place.width, place.height);
+            vela_view_keep_in_place(view);
+        } else if (!vela_snap_is_none(view->snap) && output) {
+            vela_view_apply_snap(view, output);
+        }
     }
 }
 
@@ -1139,6 +1152,9 @@ void vela_view_finish_open_animation(struct vela_view *view)
     }
     view->animating = false;
     apply_open_frame(view, 1.0);
+    if (view->mapped) {
+        vela_view_keep_in_place(view);
+    }
 }
 
 bool vela_views_tick(struct vela_server *server, double now_ms, double wall_ms)
@@ -1198,22 +1214,37 @@ void vela_view_update_shape(struct vela_view *view)
 
 // ----------------------------------------------------- maximize/fullscreen --
 
-static void apply_maximized(struct vela_view *view)
+static void apply_maximized_on(struct vela_view *view, struct vela_output *target_output)
 {
-    struct vela_output *output = view->mapped ? vela_view_output(view) : initial_output(view);
-    if (!output || !vela_view_configurable(view)) {
+    struct vela_output *output = target_output ? target_output : (view->mapped ? vela_view_output(view) : initial_output(view));
+    if (!vela_view_configurable(view)) {
+        return;
+    }
+    if (!output) {
+        // Still answer the protocol request with a configure when no outputs
+        // are connected so clients do not stall waiting for initial configure.
+        vela_view_send_maximized(view, true);
+        if (view->handle) {
+            wlr_foreign_toplevel_handle_v1_set_maximized(view->handle, true);
+        }
         return;
     }
     vela_view_send_maximized(view, true);
     struct vela_placement place = vela_output_place(output, vela_output_usable_area(output));
-    // Set the scene position first. vela_view_configure_size() sends an X11
-    // ConfigureWindow request using the scene node's *current* coordinates.
-    // Sending the new size first leaves Xwayland at the old window position.
-    vela_view_keep_in_place(view);
+    // Set the scene position directly on `output` first (before
+    // vela_view_configure_size sends an X11 ConfigureWindow request), so
+    // pre-map maximize on a secondary output does not mix with output (0,0).
+    struct wlr_box geometry = vela_view_geometry(view);
+    vela_node_set_position(&view->tree->node, place.x - geometry.x, place.y - geometry.y);
     vela_view_configure_size(view, place.width, place.height);
     if (view->handle) {
         wlr_foreign_toplevel_handle_v1_set_maximized(view->handle, true);
     }
+}
+
+static void apply_maximized(struct vela_view *view)
+{
+    apply_maximized_on(view, NULL);
 }
 
 void vela_view_restore_frame(struct vela_view *view, struct wlr_fbox frame)
@@ -1234,7 +1265,7 @@ void vela_view_morph(struct vela_view *view, struct wlr_box to, bool corners)
     }
 }
 
-void vela_view_set_maximized(struct vela_view *view, bool on, bool animate)
+void vela_view_set_maximized_on(struct vela_view *view, bool on, struct vela_output *target_output, bool animate)
 {
     if (!vela_view_configurable(view)) {
         return;
@@ -1249,7 +1280,7 @@ void vela_view_set_maximized(struct vela_view *view, bool on, bool animate)
     vela_view_finish_open_animation(view);
 
     if (on) {
-        struct vela_output *output = vela_view_output(view);
+        struct vela_output *output = target_output ? target_output : vela_view_output(view);
         if (animate && output) {
             struct vela_placement place = vela_output_place(output, vela_output_usable_area(output));
             vela_view_morph(
@@ -1262,7 +1293,7 @@ void vela_view_set_maximized(struct vela_view *view, bool on, bool animate)
             vela_view_send_tiled(view, WLR_EDGE_NONE);
         }
         view->maximized = true;
-        apply_maximized(view);
+        apply_maximized_on(view, output);
         vela_view_refresh_decoration(view); // the button becomes "restore"
         return;
     }
@@ -1280,6 +1311,11 @@ void vela_view_set_maximized(struct vela_view *view, bool on, bool animate)
     }
     vela_view_restore_frame(view, back);
     vela_view_refresh_decoration(view);
+}
+
+void vela_view_set_maximized(struct vela_view *view, bool on, bool animate)
+{
+    vela_view_set_maximized_on(view, on, NULL, animate);
 }
 
 void vela_view_set_fullscreen(struct vela_view *view, bool on)
@@ -1631,11 +1667,20 @@ void vela_view_unmapped(struct vela_view *view)
     view->attention = false;
     view->x11_urgent = false;
     view->mapped = false;
+    view->minimized = false;
+    view->maximized = false;
+    view->fullscreen = false;
+    view->snap = vela_snap_none;
+    view->x11_width = 0.0;
+    view->x11_height = 0.0;
+    view->x11_sent = (struct wlr_box) { 0 };
     view->size_pending = false;
     view->animating = false;
-    if (view->minimized) {
-        view->minimized = false;
-        vela_node_set_enabled(&view->tree->node, true);
+    vela_tree_set_output_box(view->tree, (struct wlr_box) { 0 });
+    vela_view_update_shape(view);
+    vela_node_set_enabled(&view->tree->node, false);
+    if (view->tree->node.parent == view->server->layers.fullscreen) {
+        vela_node_reparent(&view->tree->node, view->server->layers.windows);
     }
     destroy_handles(view);
     // An unmapped view drops out of server->views; revoke its capture source
@@ -1661,13 +1706,13 @@ void vela_view_unmapped(struct vela_view *view)
 
 void vela_view_committed(struct vela_view *view)
 {
-    if (view->mapped) {
-        vela_view_keep_in_place(view);
-    }
     if (view->xdg) {
         vela_view_update_decoration(view); // the server-side bar starts (or ends) with this commit
     } else {
         vela_view_refresh_decoration(view); // size and scale may have changed
+    }
+    if (view->mapped) {
+        vela_view_keep_in_place(view);
     }
 }
 

@@ -353,16 +353,22 @@ static void layout_buttons(struct vela_decoration *decoration)
 {
     for (int i = 0; i < 3; ++i) {
         double x = decoration->width - (3 - i) * BUTTON_WIDTH;
+        bool visible = x >= 0.0;
         vela_node_set_position(&decoration->hover_rects[i]->node, x, 0);
+        vela_node_set_enabled(&decoration->hover_rects[i]->node, visible);
+        decoration->hover_rects[i]->node.hittable = visible;
         if (decoration->glyphs[i].node) {
             vela_node_set_position(&decoration->glyphs[i].node->node, x + (BUTTON_WIDTH - GLYPH_SIZE) / 2.0,
                 (HEIGHT - GLYPH_SIZE) / 2.0);
+            vela_node_set_enabled(&decoration->glyphs[i].node->node, visible);
         }
     }
     if (decoration->close_white.node) {
         double x = decoration->width - BUTTON_WIDTH;
+        bool visible = x >= 0.0;
         vela_node_set_position(&decoration->close_white.node->node, x + (BUTTON_WIDTH - GLYPH_SIZE) / 2.0,
             (HEIGHT - GLYPH_SIZE) / 2.0);
+        vela_node_set_enabled(&decoration->close_white.node->node, visible);
     }
 }
 

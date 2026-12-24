@@ -20,6 +20,7 @@
 #include "output.h"
 #include "process.h"
 #include "render/renderer.h"
+#include "scene/frame.h"
 #include "scene/scene.h"
 #include "scene/surface.h"
 #include "server.h"
@@ -90,7 +91,7 @@ static __attribute__((noreturn)) void lock_unsafe_exit(struct vela_lock *lock)
     // Older supervisors do not understand exit 77 and would restart unlocked.
     // Their existing SIGTERM handler ends the session instead. Only signal
     // the supervisor after blackout, immediately before our terminal exit.
-    if (lock->server->runtime_dir_fd >= 0 && getenv("VELA_WAYLAND_SOCKET_FD") && getppid() > 1) {
+    if (lock->server->runtime_dir_fd >= 0 && lock->server->supervised && getppid() > 1) {
         kill(getppid(), SIGTERM);
     }
     _exit(VELA_EXIT_LOCK_UNSAFE);
@@ -163,7 +164,8 @@ static void lock_track_hidden(struct vela_lock *lock)
 
 // An output enabled while locked (plugged in, turned on) is waited for too:
 // the desktop isn't hidden, even if it was, until it has drawn the black
-// backdrop. One turned off must draw it again when it comes back.
+// backdrop. One turned off must draw it again when it comes back, and must
+// not block pending `hidden` or `locked` notifications while disabled.
 static void lock_track_new_outputs(struct vela_lock *lock)
 {
     bool added = false;
@@ -182,8 +184,30 @@ static void lock_track_new_outputs(struct vela_lock *lock)
         vela_output_schedule_frame(output);
         added = true;
     }
+    int kept_hidden = 0;
+    for (int i = 0; i < lock->hidden_waiting_count; ++i) {
+        if (lock->hidden_waiting[i]->wlr->enabled) {
+            lock->hidden_waiting[kept_hidden++] = lock->hidden_waiting[i];
+        }
+    }
+    bool hidden_pruned = kept_hidden != lock->hidden_waiting_count;
+    lock->hidden_waiting_count = kept_hidden;
     if (added) {
         lock_set_hidden(lock, false);
+    } else if (hidden_pruned && lock->hidden_waiting_count == 0 && lock->server->locked) {
+        lock_set_hidden(lock, true);
+    }
+    if (lock->lock && lock->waiting_count > 0) {
+        int kept = 0;
+        for (int i = 0; i < lock->waiting_count; ++i) {
+            if (lock->waiting[i]->wlr->enabled && !lock->waiting[i]->lock_shown) {
+                lock->waiting[kept++] = lock->waiting[i];
+            }
+        }
+        lock->waiting_count = kept;
+        if (lock->waiting_count == 0) {
+            wlr_session_lock_v1_send_locked(lock->lock);
+        }
     }
 }
 
@@ -226,6 +250,9 @@ static void lock_fatal_shutdown(struct vela_lock *lock)
     wl_list_for_each (output, &server->outputs, link) {
         if (!output->wlr->enabled || !output->powered) {
             continue;
+        }
+        if (output->frame) {
+            vela_output_frame_damage_whole(output->frame);
         }
         vela_output_schedule_frame(output);
         if (lock->fatal_waiting_count < lock->fatal_waiting_capacity) {
@@ -608,14 +635,19 @@ static void handle_new_lock(struct wl_listener *listener, void *data)
         lock->lock = NULL;
         return;
     }
-    // The app is told "locked" once every output has shown black.
+    // The app is told "locked" once every enabled output has shown black.
+    // Outputs that already rendered the black backdrop (lock_shown) need not
+    // wait for another damaged frame.
     lock->waiting_count = 0;
     struct vela_output *output;
     wl_list_for_each (output, &server->outputs, link) {
-        if (output->wlr->enabled) {
+        if (output->wlr->enabled && !output->lock_shown) {
             lock->waiting = vela_grow(lock->waiting, &lock->waiting_capacity, lock->waiting_count + 1,
                 sizeof(*lock->waiting));
             lock->waiting[lock->waiting_count++] = output;
+            if (output->frame) {
+                vela_output_frame_damage_whole(output->frame);
+            }
             vela_output_schedule_frame(output);
         }
     }
@@ -640,20 +672,71 @@ static int handle_respawn(void *data)
 
 // ------------------------------------------------------------- inactivity --
 
-// An inactivity inhibitor (a video): when it ends the wait starts again.
+// An inactivity inhibitor (a video): only mapped, paced surfaces inhibit.
 struct inhibitor_watch {
     struct vela_lock *lock;
+    struct wlr_idle_inhibitor_v1 *inhibitor;
     struct wl_listener destroy;
 };
+
+static bool inhibitor_is_active(const struct wlr_idle_inhibitor_v1 *inhibitor)
+{
+    if (!inhibitor || !inhibitor->surface || !inhibitor->surface->mapped) {
+        return false;
+    }
+    const struct vela_surface_state *state = vela_surface_state_get(inhibitor->surface);
+    return state && state->pacing != NULL;
+}
+
+static bool idle_is_inhibited(const struct vela_lock *lock)
+{
+    if (lock->caffeine) {
+        return true;
+    }
+    if (!lock->idle_inhibit) {
+        return false;
+    }
+    struct wlr_idle_inhibitor_v1 *inhibitor;
+    wl_list_for_each (inhibitor, &lock->idle_inhibit->inhibitors, link) {
+        if (inhibitor_is_active(inhibitor)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void vela_lock_update_idle_inhibit(struct vela_lock *lock)
+{
+    if (!lock || !lock->idle_notifier) {
+        return;
+    }
+    wlr_idle_notifier_v1_set_inhibited(lock->idle_notifier, idle_is_inhibited(lock));
+}
 
 static void handle_inhibitor_destroy(struct wl_listener *listener, void *data)
 {
     struct inhibitor_watch *watch = wl_container_of(listener, watch, destroy);
     struct vela_lock *lock = watch->lock;
+    const bool was_active = inhibitor_is_active(watch->inhibitor);
     wl_list_remove(&watch->destroy.link);
     free(watch);
-    // When it ends, inactivity starts from zero.
-    vela_lock_note_activity(lock);
+    // Update ext-idle-notify; rearm the idle timer only if this inhibitor was
+    // actually inhibiting while unlocked with screens on (never fake input
+    // activity or power screens back on).
+    if (lock->idle_notifier) {
+        bool still = lock->caffeine;
+        struct wlr_idle_inhibitor_v1 *other;
+        wl_list_for_each (other, &lock->idle_inhibit->inhibitors, link) {
+            if (other != data && inhibitor_is_active(other)) {
+                still = true;
+                break;
+            }
+        }
+        wlr_idle_notifier_v1_set_inhibited(lock->idle_notifier, still);
+    }
+    if (was_active && !lock->server->locked && !lock->screens_off && lock->idle_timer && lock->screen_off_ms > 0) {
+        wl_event_source_timer_update(lock->idle_timer, lock->screen_off_ms);
+    }
 }
 
 static void handle_new_inhibitor(struct wl_listener *listener, void *data)
@@ -662,8 +745,9 @@ static void handle_new_inhibitor(struct wl_listener *listener, void *data)
     struct wlr_idle_inhibitor_v1 *inhibitor = data;
     struct inhibitor_watch *watch = VELA_NEW(struct inhibitor_watch);
     watch->lock = lock;
+    watch->inhibitor = inhibitor;
     vela_listen(&inhibitor->events.destroy, &watch->destroy, handle_inhibitor_destroy);
-    vela_lock_note_activity(lock);
+    vela_lock_update_idle_inhibit(lock);
 }
 
 static int handle_idle_timer(void *data)
@@ -676,12 +760,8 @@ static int handle_idle_timer(void *data)
         vela_a11y_announce(server->a11y);
     }
     // An app is showing something (a video), or caffeine: try again later.
-    bool inhibited = lock->caffeine;
-    struct wlr_idle_inhibitor_v1 *inhibitor;
-    wl_list_for_each (inhibitor, &lock->idle_inhibit->inhibitors, link) {
-        const struct vela_surface_state *state = vela_surface_state_get(inhibitor->surface);
-        inhibited = inhibited || (inhibitor->surface->mapped && state && state->pacing);
-    }
+    bool inhibited = idle_is_inhibited(lock);
+    vela_lock_update_idle_inhibit(lock);
     if (inhibited) {
         wl_event_source_timer_update(lock->idle_timer, lock->screen_off_ms);
         return 0;
@@ -784,7 +864,7 @@ void vela_lock_set_caffeine(struct vela_lock *lock, bool on)
         wl_event_source_timer_update(lock->caffeine_timer, 0);
     }
     if (lock->idle_notifier) {
-        wlr_idle_notifier_v1_set_inhibited(lock->idle_notifier, on);
+        vela_lock_update_idle_inhibit(lock);
     }
     // Turning it on wakes the outputs; turning it off starts the wait from zero.
     vela_lock_note_activity(lock);
@@ -813,9 +893,7 @@ bool vela_lock_set_caffeine_for(struct vela_lock *lock, double minutes)
     lock->caffeine_until_ns = deadline_ns;
     lock->caffeine_duration_s = (int)ceil(minutes * 60.0);
     lock->caffeine = true;
-    if (lock->idle_notifier) {
-        wlr_idle_notifier_v1_set_inhibited(lock->idle_notifier, true);
-    }
+    vela_lock_update_idle_inhibit(lock);
     vela_lock_note_activity(lock);
     wlr_log(WLR_INFO, "Caffeine on for %.2f minutes", minutes);
     return true;
