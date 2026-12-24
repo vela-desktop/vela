@@ -1714,6 +1714,7 @@ void vela_view_committed(struct vela_view *view)
     if (view->mapped) {
         vela_view_keep_in_place(view);
     }
+    vela_window_capture_mark_dirty(view->capture);
 }
 
 void vela_view_destroy(struct vela_view *view)
@@ -1973,8 +1974,10 @@ static void handle_capture_request(struct wl_listener *listener, void *data)
     struct wlr_ext_foreign_toplevel_image_capture_source_manager_v1_request *request = data;
     struct vela_view *view = request->toplevel_handle->data;
     if (!view || view->server->locked) {
-        // An isolated window source can bypass visible composition; refuse
-        // access to any window hidden behind the lock screen.
+        // An isolated window source can bypass visible composition; create an
+        // inert source resource on refusal so the client receives `stopped`
+        // instead of an "unknown object" protocol disconnect.
+        wlr_ext_foreign_toplevel_image_capture_source_manager_v1_request_accept(request, NULL);
         return;
     }
     // The current look, even if minimized or covered by other windows: the
@@ -1985,9 +1988,7 @@ static void handle_capture_request(struct wl_listener *listener, void *data)
             = vela_window_capture_create(server->scene, &view->tree->node, view, server->renderer, server->allocator);
     }
     struct wlr_ext_image_capture_source_v1 *source = vela_window_capture_source(view->capture);
-    if (source) {
-        wlr_ext_foreign_toplevel_image_capture_source_manager_v1_request_accept(request, source);
-    }
+    wlr_ext_foreign_toplevel_image_capture_source_manager_v1_request_accept(request, source);
 }
 
 /** Revoke active foreign-toplevel capture sources when locking the session. */

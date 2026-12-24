@@ -941,6 +941,11 @@ static int handle_caffeine_timer(void *data)
 
 // -------------------------------------------------------------- creation --
 
+static void handle_pacing_changed(void *data)
+{
+    vela_lock_update_idle_inhibit(data);
+}
+
 struct vela_lock *vela_lock_create(struct vela_server *server)
 {
     struct vela_lock *lock = VELA_NEW(struct vela_lock);
@@ -978,6 +983,8 @@ struct vela_lock *vela_lock_create(struct vela_server *server)
     lock->idle_notifier = VELA_MUST(wlr_idle_notifier_v1_create(server->display));
     lock->idle_inhibit = VELA_MUST(wlr_idle_inhibit_v1_create(server->display));
     vela_listen(&lock->idle_inhibit->events.new_inhibitor, &lock->new_inhibitor, handle_new_inhibitor);
+    server->scene->pacing_changed = handle_pacing_changed;
+    server->scene->pacing_changed_data = lock;
 
     // Only in the real session: nested or headless nothing turns off (tests
     // ask for it with VELA_SCREEN_OFF).
@@ -998,6 +1005,10 @@ void vela_lock_destroy(struct vela_lock *lock)
     lock_stop_launcher(lock);
     if (!lock) {
         return;
+    }
+    if (lock->server && lock->server->scene && lock->server->scene->pacing_changed_data == lock) {
+        lock->server->scene->pacing_changed = NULL;
+        lock->server->scene->pacing_changed_data = NULL;
     }
     struct exiting_launcher *launcher, *next;
     wl_list_for_each_safe(launcher, next, &lock->exiting_launchers, link)

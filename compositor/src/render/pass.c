@@ -580,10 +580,13 @@ static void barrier(VkCommandBuffer cmd, VkImage image, VkImageLayout from, VkIm
 #define DRAW_ACCESS (VK_ACCESS_2_SHADER_SAMPLED_READ_BIT | VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT)
 
 // One blur pass: from `source` (zone `src` in a texture of src_width x
-// src_height) to level `level`, used for used_width x used_height.
+// src_height) to level `level`, used for used_width x used_height. When
+// `pad_edge` is true (final up step to level 0), replicate one extra texel on
+// the right/bottom edges so blur_mix bilinear filtering never samples unwritten
+// DONT_CARE texels on even output edges.
 static bool blur_step(struct vela_pass *pass, VkCommandBuffer cmd, enum vela_pipeline_kind kind, VkImageView source,
     const struct wlr_box *src, uint32_t src_width, uint32_t src_height, int level, uint32_t used_width,
-    uint32_t used_height, float strength)
+    uint32_t used_height, float strength, bool pad_edge)
 {
     struct vela_renderer *renderer = pass->renderer;
     VkPipeline pipeline = vela_renderer_pipeline(renderer, VELA_BLUR_FORMAT, kind, false);
@@ -592,6 +595,8 @@ static bool blur_step(struct vela_pass *pass, VkCommandBuffer cmd, enum vela_pip
         return false;
     }
     const struct vela_blur_image *dst = &renderer->blur[level];
+    const uint32_t render_w = pad_edge && used_width < dst->width ? used_width + 1 : used_width;
+    const uint32_t render_h = pad_edge && used_height < dst->height ? used_height + 1 : used_height;
     VkPipelineLayout layout = renderer->layout;
     barrier(cmd, dst->image, VK_IMAGE_LAYOUT_UNDEFINED, VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, DRAW_STAGES,
         DRAW_ACCESS, VK_PIPELINE_STAGE_2_COLOR_ATTACHMENT_OUTPUT_BIT, VK_ACCESS_2_COLOR_ATTACHMENT_WRITE_BIT);
@@ -604,7 +609,7 @@ static bool blur_step(struct vela_pass *pass, VkCommandBuffer cmd, enum vela_pip
     };
     const VkRenderingInfo rendering = {
         .sType = VK_STRUCTURE_TYPE_RENDERING_INFO,
-        .renderArea = { { 0, 0 }, { used_width, used_height } },
+        .renderArea = { { 0, 0 }, { render_w, render_h } },
         .layerCount = 1,
         .colorAttachmentCount = 1,
         .pColorAttachments = &attachment,
@@ -612,7 +617,7 @@ static bool blur_step(struct vela_pass *pass, VkCommandBuffer cmd, enum vela_pip
     vkCmdBeginRendering(cmd, &rendering);
     const VkViewport viewport = { 0.0f, 0.0f, (float)dst->width, (float)dst->height, 0.0f, 1.0f };
     vkCmdSetViewport(cmd, 0, 1, &viewport);
-    const VkRect2D scissor = { { 0, 0 }, { used_width, used_height } };
+    const VkRect2D scissor = { { 0, 0 }, { render_w, render_h } };
     vkCmdSetScissor(cmd, 0, 1, &scissor);
     vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pipeline);
     const VkDescriptorImageInfo image = {
@@ -629,15 +634,15 @@ static bool blur_step(struct vela_pass *pass, VkCommandBuffer cmd, enum vela_pip
     };
     vkCmdPushDescriptorSet(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, 1, &write);
     struct vela_quad_push p = { 0 };
-    p.dst[2] = (float)used_width;
-    p.dst[3] = (float)used_height;
+    p.dst[2] = (float)render_w;
+    p.dst[3] = (float)render_h;
     p.target[0] = (float)dst->width;
     p.target[1] = (float)dst->height;
     p.alpha = 1.0f;
     p.uv_origin[0] = (float)src->x / (float)src_width;
     p.uv_origin[1] = (float)src->y / (float)src_height;
-    p.uv_x[0] = (float)src->width / (float)src_width;
-    p.uv_y[1] = (float)src->height / (float)src_height;
+    p.uv_x[0] = ((float)src->width / (float)src_width) * ((float)render_w / (float)used_width);
+    p.uv_y[1] = ((float)src->height / (float)src_height) * ((float)render_h / (float)used_height);
     // Half a source texel, for the reach; and where it can read.
     p.shape[0] = 0.5f / (float)src_width * strength;
     p.shape[1] = 0.5f / (float)src_height * strength;
@@ -674,19 +679,19 @@ static bool run_blur(struct vela_pass *pass, VkCommandBuffer cmd, const struct b
     }
     // Down: from the output to level 0, then each level from the previous one.
     if (!blur_step(pass, cmd, VELA_PIPELINE_BLUR_DOWN, target->view, &op->source,
-            target->width, target->height, 0, used_width[0], used_height[0], op->strength)) return false;
+            target->width, target->height, 0, used_width[0], used_height[0], op->strength, false)) return false;
     for (int level = 1; level < VELA_BLUR_LEVELS; ++level) {
         const struct vela_blur_image *from = &pass->renderer->blur[level - 1];
         const struct wlr_box zone = { 0, 0, (int)used_width[level - 1], (int)used_height[level - 1] };
         if (!blur_step(pass, cmd, VELA_PIPELINE_BLUR_DOWN, from->view, &zone, from->width,
-                from->height, level, used_width[level], used_height[level], op->strength)) return false;
+                from->height, level, used_width[level], used_height[level], op->strength, false)) return false;
     }
     // Up: back to level 0.
     for (int level = VELA_BLUR_LEVELS - 2; level >= 0; --level) {
         const struct vela_blur_image *from = &pass->renderer->blur[level + 1];
         const struct wlr_box zone = { 0, 0, (int)used_width[level + 1], (int)used_height[level + 1] };
         if (!blur_step(pass, cmd, VELA_PIPELINE_BLUR_UP, from->view, &zone, from->width,
-                from->height, level, used_width[level], used_height[level], op->strength)) return false;
+                from->height, level, used_width[level], used_height[level], op->strength, level == 0)) return false;
     }
 
     // Back to drawing on the output.
@@ -864,6 +869,12 @@ static bool record(struct vela_pass *pass, VkCommandBuffer cmd)
             vkCmdPushDescriptorSet(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, layout, 0, count, writes);
         }
         struct vela_quad_push push = draw->push;
+        // Fill blur[0] scale at record time: a later blur in the same pass may
+        // have grown renderer->blur[0] after this draw was queued.
+        if (draw->kind == VELA_PIPELINE_BLUR_MIX) {
+            push.shape[2] = 0.5f / (float)renderer->blur[0].width;
+            push.shape[3] = 0.5f / (float)renderer->blur[0].height;
+        }
         if (pass->filtered) {
             push.flags |= 4u;
             memcpy(push.filter, pass->filter, sizeof(push.filter));

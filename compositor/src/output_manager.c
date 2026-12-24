@@ -9,6 +9,7 @@
 #include "output_arrangement.h"
 #include "output_config.h"
 #include "output_preview.h"
+#include "scene/frame.h"
 #include "scene/scene.h"
 #include "server.h"
 #include "view.h"
@@ -463,6 +464,9 @@ static bool commit_head(struct vela_server *server, const struct wlr_output_head
             output->initial_failed = false;
         } else if (!was_in_layout) {
             wlr_output_layout_remove(server->output_layout, wanted->output);
+            if (output->frame) {
+                vela_output_frame_disable(output->frame);
+            }
         }
     } else {
         struct wlr_box previous = { 0 };
@@ -476,6 +480,9 @@ static bool commit_head(struct vela_server *server, const struct wlr_output_head
                 output->last_y = restoring ? wanted->y : previous.y;
             }
             wlr_output_layout_remove(server->output_layout, wanted->output);
+            if (output->frame) {
+                vela_output_frame_disable(output->frame);
+            }
         }
     }
     wlr_output_state_finish(&state);

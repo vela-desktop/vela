@@ -155,6 +155,10 @@ struct vela_scene {
     // Hidden surfaces get no callbacks; the owner may pace some anyway.
     void (*unpaced)(struct wlr_surface *surface, void *data);
     void *unpaced_data;
+    // Called when a surface starts or stops being paced by any output (so
+    // ext-idle-notify stays in sync with visible idle inhibitors).
+    void (*pacing_changed)(void *data);
+    void *pacing_changed_data;
     // The acrylic tint of blurs (premultiplied sRGB): Windows 11's dark theme
     // one, or the light one when the shell is light.
     struct wlr_render_color acrylic_tint;

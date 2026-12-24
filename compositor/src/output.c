@@ -746,6 +746,15 @@ static void log_stats(struct vela_output *output, int64_t now)
     output->breakdown_count = 0;
 }
 
+static int handle_commit_retry(void *data)
+{
+    struct vela_output *output = data;
+    if (output->wlr->enabled && output->powered) {
+        vela_output_schedule_frame(output);
+    }
+    return 0;
+}
+
 static void on_frame(struct vela_output *output)
 {
     // A page flip still in progress (such as after a mode change): its "frame"
@@ -780,8 +789,21 @@ static void on_frame(struct vela_output *output)
     output->empty_until = rendered ? 0 : plan.deadline;
     if (!rendered && (output->frame_requested || output->animation_requested)) {
         request_frame(output); // nothing delivered: no vblank will ask
+    } else if (!rendered && output->frame->commit_failed && output->wlr->enabled && output->powered
+        && output->commit_retries < 5) {
+        if (!output->retry_timer) {
+            output->retry_timer = wl_event_loop_add_timer(output->server->loop, handle_commit_retry, output);
+        }
+        if (output->retry_timer) {
+            ++output->commit_retries;
+            wl_event_source_timer_update(output->retry_timer, 100);
+        }
     }
     if (rendered) {
+        output->commit_retries = 0;
+        if (output->retry_timer) {
+            wl_event_source_timer_update(output->retry_timer, 0);
+        }
         // A frame that hit a failed region operation may show stale pixels:
         // the lock waits for the whole redraw that follows it.
         if (vela_output_frame_safe(output->frame)) {

@@ -477,13 +477,15 @@ void vela_renderer_timing_submitted(struct vela_renderer *r, int slot, uint64_t 
 }
 
 // From GPU ticks to CLOCK_MONOTONIC. The two clocks drift a little:
-// calibration is redone every second.
-static int64_t gpu_to_monotonic(struct vela_renderer *r, uint64_t ticks)
+// calibration is redone every second. Returns false if no calibration has
+// ever succeeded so callers fall back to duration-only timing.
+static bool gpu_to_monotonic(struct vela_renderer *r, uint64_t ticks, int64_t *out_ns)
 {
     struct vela_vulkan *vk = r->vk;
     uint64_t mask = vk->timestamp_mask;
     int64_t now = vela_now_ns();
-    if (r->calibrated_at == 0 || now - r->calibrated_at > VELA_NS_PER_SEC) {
+    if (r->calibration_tried_at == 0 || now - r->calibration_tried_at > VELA_NS_PER_SEC) {
+        r->calibration_tried_at = now;
         const VkCalibratedTimestampInfoKHR infos[2] = {
             { .sType = VK_STRUCTURE_TYPE_CALIBRATED_TIMESTAMP_INFO_KHR, .timeDomain = VK_TIME_DOMAIN_DEVICE_KHR },
             { .sType = VK_STRUCTURE_TYPE_CALIBRATED_TIMESTAMP_INFO_KHR,
@@ -499,13 +501,17 @@ static int64_t gpu_to_monotonic(struct vela_renderer *r, uint64_t ticks)
             r->calibrated_at = now;
         }
     }
+    if (r->calibrated_at == 0) {
+        return false;
+    }
     // Signed difference, even when the counter has fewer than 64 bits.
     uint64_t diff = (ticks - r->calibration_ticks) & mask;
     int64_t signed_diff = (int64_t)diff;
     if (mask != UINT64_MAX && diff > mask / 2) {
         signed_diff = (int64_t)diff - (int64_t)mask - 1;
     }
-    return r->calibration_ns + (int64_t)((double)signed_diff * vk->timestamp_period);
+    *out_ns = r->calibration_ns + (int64_t)((double)signed_diff * vk->timestamp_period);
+    return true;
 }
 
 bool vela_renderer_read_timing(struct vela_renderer *r, int slot, uint64_t point, struct vela_gpu_timing *out)
@@ -523,12 +529,18 @@ bool vela_renderer_read_timing(struct vela_renderer *r, int slot, uint64_t point
         return false;
     }
     uint64_t mask = r->vk->timestamp_mask;
-    if (r->vk->get_calibrated_timestamps) {
-        out->start_ns = gpu_to_monotonic(r, ticks[0] & mask);
-        if (vela_vulkan_unusable(r->vk)) return false;
-        out->end_ns = gpu_to_monotonic(r, ticks[1] & mask);
-        if (vela_vulkan_unusable(r->vk)) return false;
+    int64_t start_ns = 0;
+    int64_t end_ns = 0;
+    if (r->vk->get_calibrated_timestamps
+        && gpu_to_monotonic(r, ticks[0] & mask, &start_ns)
+        && !vela_vulkan_unusable(r->vk)
+        && gpu_to_monotonic(r, ticks[1] & mask, &end_ns)
+        && !vela_vulkan_unusable(r->vk)) {
+        out->start_ns = start_ns;
+        out->end_ns = end_ns;
         out->absolute = true;
+    } else if (vela_vulkan_unusable(r->vk)) {
+        return false;
     } else {
         out->start_ns = 0;
         out->end_ns = (int64_t)((double)((ticks[1] - ticks[0]) & mask) * r->vk->timestamp_period);
@@ -1883,14 +1895,10 @@ bool vela_renderer_prepare_blur(struct vela_renderer *r, uint32_t width, uint32_
             continue;
         }
         // Larger than needed, so it isn't redone for every slightly larger
-        // zone.
+        // zone. Allocate the replacement before retiring the existing image so
+        // an earlier queued blur never ends up with VK_NULL_HANDLE on OOM.
         uint32_t alloc_width = (need_width > current->width ? need_width : current->width) + 64;
         uint32_t alloc_height = (need_height > current->height ? need_height : current->height) + 64;
-        if (current->image) {
-            vela_renderer_retire_image(r, current->image, current->view, current->memory);
-            memset(current, 0, sizeof(*current));
-            if (vela_vulkan_unusable(r->vk)) return false;
-        }
         const VkImageCreateInfo image_info = {
             .sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
             .imageType = VK_IMAGE_TYPE_2D,
@@ -1937,6 +1945,14 @@ bool vela_renderer_prepare_blur(struct vela_renderer *r, uint32_t width, uint32_
             wlr_log(WLR_ERROR, "Renderer: blur image unavailable (%ux%u)", alloc_width, alloc_height);
             destroy_blur_image(device, &image);
             return false;
+        }
+        if (current->image) {
+            vela_renderer_retire_image(r, current->image, current->view, current->memory);
+            if (vela_vulkan_unusable(r->vk)) {
+                destroy_blur_image(device, &image);
+                memset(current, 0, sizeof(*current));
+                return false;
+            }
         }
         *current = image;
     }
