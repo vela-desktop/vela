@@ -187,6 +187,7 @@ enum vela_command_kind {
     VELA_CMD_QUERY_CAFFEINE_STATUS,
     VELA_CMD_QUERY_ACCESSIBILITY,
     VELA_CMD_CAFFEINE_SET,
+    VELA_CMD_ALLOW_ACTIVATION,
     VELA_CMD_LOGOUT,
     VELA_CMD_MICA,
     VELA_CMD_THEME,
@@ -227,6 +228,7 @@ struct vela_command_parsed {
         bool flag; // brightness-live, test-title-line-box, test-power
         enum vela_command_toggle toggle; // night-light, color-filter, magnifier, sticky-keys
         int index; // switcher-pick
+        int pid; // allow-activation
         struct vela_caffeine_request caffeine;
         struct vela_mica_args mica;
         struct vela_theme_args theme;
