@@ -267,7 +267,7 @@ if(VELA_BUILD_TOOLS)
 
     # Default apps' candidates, on file types and apps of the test's own.
     qt_add_executable(vela-defaultapps-test tests/defaultapps_test.cpp src/defaultapps.cpp src/defaultapps.h)
-    target_include_directories(vela-defaultapps-test PRIVATE src ${SHELL_SRC})
+    target_include_directories(vela-defaultapps-test PRIVATE src ${SHELL_SRC} ${SHELL_SRC}/../tests)
     target_compile_options(vela-defaultapps-test PRIVATE -Wall -Wextra)
     target_link_libraries(vela-defaultapps-test PRIVATE vela-apps vela-terminal-lookup Qt6::Test)
     vela_add_qt_test(NAME settings-defaultapps COMMAND vela-defaultapps-test)

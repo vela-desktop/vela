@@ -1161,7 +1161,8 @@ QStringList AppModel::search(const QString& text) const
 {
     const AppSearch::Query query(text);
     QList<std::pair<int, QString>> found;
-    for (const Entry* entry : openers()) {
+    const QList<const Entry*> all = openers();
+    for (const Entry* entry : all) {
         const int tier = query.isEmpty() ? AppSearch::ExactName : AppSearch::tier(entry->search, query);
         if (tier != AppSearch::NoMatch && tier <= AppSearch::TagPrefix) {
             found.append({ tier, entry->id });
@@ -1184,7 +1185,8 @@ QVariantList AppModel::appsForFile(const QString& path) const
 
     QVariantList out;
     QSet<QString> names;
-    for (const Entry* e : openers()) {
+    const QList<const Entry*> all = openers();
+    for (const Entry* e : all) {
         const bool opens = std::any_of(
             e->mimeTypes.cbegin(), e->mimeTypes.cend(), [&](const QString& m) { return accepted.contains(m); });
         if (!opens || (names.contains(e->name) && e->id != preferred)) {

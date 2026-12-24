@@ -6,22 +6,12 @@
 
 #include "appmodel.h"
 #include "defaultapps.h"
+#include "filetypes.h"
 
 #include <QCoreApplication>
-#include <QDir>
-#include <QFile>
-#include <QTemporaryDir>
 #include <QTest>
 
 namespace {
-
-bool write(const QString& path, const QByteArray& text)
-{
-    const QString full = qEnvironmentVariable("XDG_DATA_HOME") + u'/' + path;
-    QDir().mkpath(QFileInfo(full).absolutePath());
-    QFile file(full);
-    return file.open(QIODevice::WriteOnly | QIODevice::Truncate) && file.write(text) == text.size();
-}
 
 QStringList names(const QVariantList& apps)
 {
@@ -40,11 +30,9 @@ class DefaultAppsTest : public QObject {
 private slots:
     void aNoDisplayAppCanBeTheDefault()
     {
-        QVERIFY(write(QStringLiteral("applications/wine.desktop"),
-            "[Desktop Entry]\nType=Application\nName=Wine\nExec=true %f\nNoDisplay=true\n"
-            "MimeType=application/x-test-dos;\n"));
-        QVERIFY(write(QStringLiteral("applications/runner.desktop"),
-            "[Desktop Entry]\nType=Application\nName=Runner\nExec=true %f\nMimeType=application/x-test-pe;\n"));
+        QVERIFY(
+            FileTypes::install(QStringLiteral("wine.desktop"), "Wine", "application/x-test-dos;", "NoDisplay=true\n"));
+        QVERIFY(FileTypes::install(QStringLiteral("runner.desktop"), "Runner", "application/x-test-pe;"));
         AppModel apps;
         DefaultApps defaults(&apps);
         const QString type = QStringLiteral("application/x-test-pe");
@@ -66,23 +54,7 @@ private slots:
 int main(int argc, char* argv[])
 {
     QTemporaryDir sandbox;
-    if (!sandbox.isValid()) {
-        return 1;
-    }
-    qputenv("XDG_DATA_HOME", QFile::encodeName(sandbox.filePath(QStringLiteral("user"))));
-    qputenv("XDG_DATA_DIRS", QFile::encodeName(sandbox.filePath(QStringLiteral("system"))));
-    qputenv("XDG_CONFIG_HOME", QFile::encodeName(sandbox.filePath(QStringLiteral("config"))));
-    qputenv("XDG_CONFIG_DIRS", QFile::encodeName(sandbox.filePath(QStringLiteral("etc"))));
-    qputenv("FLATPAK_SYSTEM_DIR", QFile::encodeName(sandbox.filePath(QStringLiteral("flatpak"))));
-    qunsetenv("FLATPAK_USER_DIR");
-    qunsetenv("XDG_CURRENT_DESKTOP");
-    // Before the first MIME database reads them.
-    if (!write(QStringLiteral("mime/packages/vela-test.xml"),
-            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
-            "<mime-info xmlns=\"http://www.freedesktop.org/standards/shared-mime-info\">\n"
-            "<mime-type type=\"application/x-test-program\"><alias type=\"application/x-test-dos\"/></mime-type>\n"
-            "<mime-type type=\"application/x-test-pe\"><sub-class-of type=\"application/x-test-program\"/>"
-            "<glob pattern=\"*.tpe\"/></mime-type>\n</mime-info>\n")) {
+    if (!FileTypes::enter(sandbox)) {
         return 1;
     }
     QCoreApplication app(argc, argv);

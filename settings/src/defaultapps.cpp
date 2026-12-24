@@ -159,7 +159,8 @@ QVariantList DefaultApps::candidatesFor(const QStringList& mimes, const QString&
     QVariantList out;
     QSet<QString> seen;
     QSet<QString> names;
-    for (const AppModel::Entry* e : m_apps->openers()) {
+    const QList<const AppModel::Entry*> all = m_apps->openers();
+    for (const AppModel::Entry* e : all) {
         const bool opens = std::any_of(
             e->mimeTypes.cbegin(), e->mimeTypes.cend(), [&](const QString& m) { return accepted.contains(m); });
         if (!opens || e->id == current || names.contains(e->name)) {

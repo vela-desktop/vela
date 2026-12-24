@@ -3,62 +3,34 @@
 
 // "Open with" (AppModel::appsForFile): the apps offered for a file, NoDisplay
 // ones included, by every name of its type and of the types it descends from,
-// and opening the file with one. The file types are the test's own, shaped as
-// shared-mime-info's for an .exe, so that its version doesn't matter.
+// and opening the file with one. The file types are filetypes.h's.
 //
 //   ctest --test-dir build -R shell-open-with
 
 #include "appmodel.h"
+#include "filetypes.h"
 #include "mimeapps.h"
 
 #include <QCoreApplication>
-#include <QDir>
-#include <QFile>
-#include <QTemporaryDir>
 #include <QTest>
 
+using FileTypes::home;
+using FileTypes::install;
+using FileTypes::write;
+
 namespace {
-
-QString home(const QString& path)
-{
-    return qEnvironmentVariable("XDG_DATA_HOME") + u'/' + path;
-}
-
-bool write(const QString& path, const QByteArray& text)
-{
-    QDir().mkpath(QFileInfo(path).absolutePath());
-    QFile file(path);
-    return file.open(QIODevice::WriteOnly | QIODevice::Truncate) && file.write(text) == text.size();
-}
-
-bool install(const QString& id, const QByteArray& name, const QByteArray& mimes, const QByteArray& extra = {})
-{
-    return write(home(QStringLiteral("applications/") + id),
-        "[Desktop Entry]\nType=Application\nName=" + name + "\nMimeType=" + mimes + "\n" + extra
-            + (extra.contains("Exec=") ? "" : "Exec=true %f\n"));
-}
 
 QStringList offered(const AppModel& apps, const QString& file)
 {
     QStringList out;
-    for (const QVariant& app : apps.appsForFile(file)) {
+    const QVariantList found = apps.appsForFile(file);
+    for (const QVariant& app : found) {
         const QVariantMap map = app.toMap();
         out.append(map.value(QStringLiteral("name")).toString()
             + (map.value(QStringLiteral("isDefault")).toBool() ? QStringLiteral("*") : QString()));
     }
     return out;
 }
-
-// x-test-pe is a x-test-program, also known as x-test-dos: as
-// portable-executable, x-msdownload and x-ms-dos-executable.
-constexpr char types[] = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
-                         "<mime-info xmlns=\"http://www.freedesktop.org/standards/shared-mime-info\">\n"
-                         "<mime-type type=\"application/x-test-program\"><comment>program</comment>\n"
-                         "<alias type=\"application/x-test-dos\"/><glob pattern=\"*.tprogram\"/></mime-type>\n"
-                         "<mime-type type=\"application/x-test-pe\"><comment>new program</comment>\n"
-                         "<sub-class-of type=\"application/x-test-program\"/><glob pattern=\"*.tpe\"/></mime-type>\n"
-                         "<mime-type type=\"text/plain\"><comment>text</comment><glob pattern=\"*.txt\"/></mime-type>\n"
-                         "</mime-info>\n";
 
 } // namespace
 
@@ -178,18 +150,7 @@ private:
 int main(int argc, char* argv[])
 {
     QTemporaryDir sandbox;
-    if (!sandbox.isValid()) {
-        return 1;
-    }
-    qputenv("XDG_DATA_HOME", QFile::encodeName(sandbox.filePath(QStringLiteral("user"))));
-    qputenv("XDG_DATA_DIRS", QFile::encodeName(sandbox.filePath(QStringLiteral("system"))));
-    qputenv("XDG_CONFIG_HOME", QFile::encodeName(sandbox.filePath(QStringLiteral("config"))));
-    qputenv("XDG_CONFIG_DIRS", QFile::encodeName(sandbox.filePath(QStringLiteral("etc"))));
-    qputenv("FLATPAK_SYSTEM_DIR", QFile::encodeName(sandbox.filePath(QStringLiteral("flatpak"))));
-    qunsetenv("FLATPAK_USER_DIR");
-    qunsetenv("XDG_CURRENT_DESKTOP");
-    // Before the first MIME database reads them.
-    if (!write(home(QStringLiteral("mime/packages/vela-test.xml")), types)) {
+    if (!FileTypes::enter(sandbox)) {
         return 1;
     }
     QLocale::setDefault(QLocale(QLocale::English, QLocale::UnitedStates));

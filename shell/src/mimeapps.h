@@ -111,7 +111,8 @@ inline QStringList accepted(const QString& mime)
     static const QMimeDatabase database;
     const QMimeType type = database.mimeTypeForName(mime);
     if (type.isValid()) {
-        for (const QString& ancestor : type.allAncestors()) {
+        const QStringList ancestors = type.allAncestors();
+        for (const QString& ancestor : ancestors) {
             out << names(ancestor);
         }
     }
