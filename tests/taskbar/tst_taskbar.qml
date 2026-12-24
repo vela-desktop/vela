@@ -568,17 +568,33 @@ Item {
             mouseClick(child(b, "trayIcon-0"), 5, 5, Qt.RightButton)
             compare(Tray.menuRequest.row, 0)
             verify(Tray.menuRequest.always)
-            Tray.menuReady(0, 100, [])
+            Tray.menuReady(100, 100, [])
             tryVerify(() => Menus.entries.length > 0)
             const entry = Menus.entries.find(e => e.key === "tray.drawer")
             verify(entry)
             entry.action()
             compare(Config.taskbarTrayShown, [])
-            Tray.menuReady(1, 100, [])
+            Tray.menuReady(101, 100, [])
             const show = Menus.entries.find(e => e.key === "tray.drawer")
             verify(show)
             show.action()
             compare(Config.taskbarTrayShown, ["tray-1"])
+        }
+
+        // The app's entries act on the icon the menu came from, whatever row
+        // it has by then.
+        function test_tray_menu_entries_name_their_icon() {
+            addTray(2)
+            showTray(2)
+            bar(1000)
+            Tray.activatedEntries = []
+            Tray.menuReady(101, 100, [{ id: 7, label: "Quit", icon: "", enabled: true, separator: false,
+                checkable: false, checked: false, radio: false, children: [] }])
+            tryVerify(() => Menus.entries.some(e => e.text === "Quit"))
+            const quit = Menus.entries.find(e => e.text === "Quit")
+            Tray.remove(0)
+            quit.action()
+            compare(Tray.activatedEntries, [[101, 7]])
         }
 
         function test_removing_apps_clamps_scroll_and_restores_the_unclipped_row() {

@@ -98,8 +98,11 @@ public:
     Q_INVOKABLE QVariantMap taskbarLayout(
         const QVariantMap& tokens, bool light, const QString& alignment = QString()) const;
 
-    // Starts watching the files (after the first frame: startup stays fast).
+    // Starts watching the files.
     void watch();
+    // The same after the first frame, so that startup stays fast: what
+    // changed since the constructor read them is read now.
+    void watchAndReload();
 
 signals:
     void changed();

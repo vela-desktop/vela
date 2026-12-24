@@ -180,8 +180,10 @@ void Updates::setAutoCheck(bool on)
     }
     clearError();
     const Requested::Id id = m_autoCheckAsked.ask(on);
-    call(QStringLiteral("SetAutoCheck"), { on }, true, [this, id](const QDBusMessage& reply) {
-        if (reply.type() == QDBusMessage::ErrorMessage) {
+    call(QStringLiteral("SetAutoCheck"), { on }, false, [this, id](const QDBusMessage& reply) {
+        // An older request's refusal stays in the log: the switch has moved on.
+        if (reply.type() == QDBusMessage::ErrorMessage && m_autoCheckAsked.relevant(id)) {
+            refused(reply, QStringLiteral("SetAutoCheck"));
             m_autoCheckAsked.refused(id);
         }
     });
@@ -352,7 +354,7 @@ void Updates::forget()
     m_nextCheck = 0;
     m_waitingForNetwork = false;
     m_announce.clear();
-    m_autoCheckAsked.reported(m_autoCheck);
+    m_autoCheckAsked.cancel();
 }
 
 void Updates::onPropertiesChanged(const QString& interface, const QVariantMap& changed, const QStringList&)
