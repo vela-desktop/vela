@@ -12,7 +12,7 @@ import "viewkeys.js" as ViewKeys
 // same as the desktop's).
 Item {
     id: page
-    property var menus // the window's MenuLayer
+    property var menus // the window's MenuStack
     property var win // the window: tabs, dialogs, view preferences
     property string location: "home:"
 
@@ -165,8 +165,12 @@ Item {
             Ops.open([path])
         }
     }
-    function openSelection() {
-        const paths = folder.selectedPaths()
+    // The selection, or the items a menu was opened on: the selection may
+    // change under an open menu (a file created or pasted is selected). What
+    // is gone in the meantime is left out.
+    function openSelection() { openItems(folder.selectedPaths()) }
+    function openItems(items) {
+        const paths = items.filter(p => folder.indexOf(p) >= 0)
         if (paths.length === 0) return
         const first = folder.indexOf(paths[0])
         if (paths.length === 1 && folder.isDirAt(first)) {
@@ -222,8 +226,8 @@ Item {
         retryRenameText = ""
         focusView()
     }
-    function deleteSelection(permanent) {
-        const paths = folder.selectedPaths()
+    function deleteSelection(permanent) { deleteItems(folder.selectedPaths(), permanent) }
+    function deleteItems(paths, permanent) {
         if (paths.length === 0 || (!writable && !isTrash)) return
         if (permanent || isTrash) {
             const title = paths.length === 1
@@ -325,7 +329,7 @@ Item {
                 { text: qsTr("&Restore"), icon: "edit-undo", action: () => Ops.restoreFromTrash(paths) },
                 { separator: true },
                 { text: qsTr("Cu&t"), icon: "edit-cut", enabled: false },
-                { text: qsTr("&Delete permanently"), icon: "edit-delete", shortcut: qsTr("Del"), action: () => page.deleteSelection(true) },
+                { text: qsTr("&Delete permanently"), icon: "edit-delete", shortcut: qsTr("Del"), action: () => page.deleteItems(paths, true) },
                 { separator: true },
                 { key: "file.properties", text: qsTr("P&roperties"), icon: "document-properties", action: () => Ops.showProperties(paths) }
             ]
@@ -340,7 +344,7 @@ Item {
             { key: "file.share", icon: "document-share", text: qsTr("Share"), enabled: files.length > 0, action: () => Ops.share(files) },
             { key: "file.delete", icon: "edit-delete", text: qsTr("Delete"), action: () => Ops.trash(paths) }
         ] }]
-        entries.push({ key: "file.open", text: qsTr("&Open"), icon: "document-open", shortcut: qsTr("Enter"), action: () => page.openSelection() })
+        entries.push({ key: "file.open", text: qsTr("&Open"), icon: "document-open", shortcut: qsTr("Enter"), action: () => page.openItems(paths) })
         if (singleDir) {
             entries.push({ key: "file.newTab", text: qsTr("Open in new &tab"), icon: "page-new", action: () => page.openInNewTab(single) })
             entries.push({ key: "file.newWindow", text: qsTr("Open in new &window"), icon: "window-new", action: () => Ops.newWindow(single) })

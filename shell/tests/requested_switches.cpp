@@ -276,6 +276,42 @@ private slots:
         QVERIFY(!request.wanted());
     }
 
+    // Whose refusal is still worth telling: the last request's, until the
+    // service does it, even once its time ran out.
+    void requestedRelevantRefusals()
+    {
+        int changes = 0;
+        Requested request([&] { ++changes; }, 50);
+        QVERIFY(!request.relevant(0));
+        const Requested::Id first = request.ask(true);
+        QVERIFY(request.relevant(first));
+        const Requested::Id last = request.ask(false);
+        QVERIFY(!request.relevant(first));
+        QTRY_VERIFY(!request.wanted());
+        QVERIFY(request.relevant(last));
+        const Requested::Id done = request.ask(true);
+        request.reported(true);
+        QVERIFY(!request.relevant(done));
+    }
+
+    // The service left: neither direction stays asked, and the old deadline
+    // doesn't go off.
+    void requestedCanceled()
+    {
+        int changes = 0;
+        Requested request([&] { ++changes; }, 50);
+        for (const bool wanted : { true, false }) {
+            const Requested::Id id = request.ask(wanted);
+            const int asked = changes;
+            request.cancel();
+            QVERIFY(!request.wanted());
+            QVERIFY(!request.relevant(id));
+            QCOMPARE(request.value(!wanted), !wanted);
+            QTest::qWait(100);
+            QCOMPARE(changes, asked);
+        }
+    }
+
     // Without Bluetooth, airplane mode is Wi-Fi alone.
     void airplaneModeShowsAtOnce()
     {

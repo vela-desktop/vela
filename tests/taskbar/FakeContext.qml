@@ -42,14 +42,16 @@ QtObject {
         readonly property var entries: {
             revision
             const rows = []
-            for (let i = 0; i < count; ++i) rows.push(Object.assign({ row: i }, get(i)))
+            for (let i = 0; i < count; ++i) rows.push(Object.assign({ row: i, item: 100 + i }, get(i)))
             return rows
         }
         property int activatedRow: -1
         property var menuRequest: null
         function activate(row, point) { activatedRow = row }
         function requestMenu(row, anchorX, always) { menuRequest = { row: row, always: !!always } }
-        signal menuReady(int row, real anchorX, var entries)
+        signal menuReady(int item, real anchorX, var entries)
+        property var activatedEntries: []
+        function activateMenuEntry(item, entry) { activatedEntries = activatedEntries.concat([[item, entry]]) }
     }
     property QtObject shell: QtObject {
         property string primaryScreen: ""

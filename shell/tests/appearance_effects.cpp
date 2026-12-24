@@ -500,6 +500,36 @@ private slots:
         QTRY_COMPARE(appearance.animationDuration(), 2.0);
     }
 
+    // Files watches only after its first frame: what changed since the
+    // constructor read the files shows without another write.
+    void readsWhatChangedBeforeTheWatch()
+    {
+        QVERIFY(writeConf("animation-effects=no\n"));
+        QSettings shell(QStringLiteral("Vela"), QStringLiteral("vela-shell"));
+        shell.setValue(QStringLiteral("menus/hidden"), QStringList { QStringLiteral("file.copy") });
+        shell.sync();
+        Appearance appearance;
+        QVERIFY(!appearance.animationEffects());
+        QVERIFY(writeConf("animation-effects=yes\n"));
+        shell.setValue(QStringLiteral("menus/hidden"), QStringList { QStringLiteral("file.cut") });
+        shell.sync();
+        QSignalSpy changed(&appearance, &Appearance::changed);
+        QSignalSpy hidden(&appearance, &Appearance::hiddenMenuEntriesChanged);
+        appearance.watchAndReload();
+        QVERIFY(appearance.animationEffects());
+        QCOMPARE(appearance.hiddenMenuEntries(), QStringList { QStringLiteral("file.cut") });
+        QCOMPARE(changed.count(), 1);
+        QCOMPARE(hidden.count(), 1);
+        // And it goes on from there; the same files again change nothing.
+        appearance.watchAndReload();
+        QCOMPARE(changed.count(), 1);
+        QCOMPARE(hidden.count(), 1);
+        QVERIFY(writeConf("animation-effects=no\n"));
+        QTRY_VERIFY(!appearance.animationEffects());
+        shell.remove(QStringLiteral("menus/hidden"));
+        shell.sync();
+    }
+
     // The user's themes directory created only after the watch began: its
     // theme shows once the file is there.
     void followsAThemesDirectoryCreatedLater()

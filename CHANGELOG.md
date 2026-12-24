@@ -25,6 +25,18 @@ under "Unreleased" in the pull request that makes a user-visible change.
   instead of 200, opening, minimizing and maximizing 200 instead of 250, and
   switching desktops 250 instead of 300. The duration slider in Settings still
   scales them (#452).
+
+- The mouse wheel scrolls every list in Vela by the same distance, and turning
+  it quickly no longer loses notches. Files moved only a fraction of the
+  expected distance. The lines per notch in Settings > Mouse now apply in full
+  (#447).
+
+- "Choose another app" has a search field: type part of an app's name and
+  press Enter to open the file with the best match (#447).
+
+- "Open with" and Settings > Default apps also offer apps that open a file
+  type but are in no menu, such as Wine for Windows programs (#448).
+
 - Vela's benchmark suite now generates a printable English report and an
   offline explorer with interactive charts, repetition filters and CSV
   export. Release comparisons list what changed and explain which results
@@ -181,6 +193,25 @@ under "Unreleased" in the pull request that makes a user-visible change.
 - By default, `vela-bench run` now also checks fractional scaling and
   measures session CPU and memory use on Vela and Plasma. It records
   energy use when supported counters are available.
+
+- Choosing an entry in a notification area menu no longer acts on another
+  app when the icon's own app quits while the menu is open.
+
+- In Files, "Open" and "Delete permanently" in the right-click menu act on the
+  files the menu was opened on, even if a copy that finishes in the meantime
+  changes the selection.
+
+- Turning Bluetooth or automatic update checks on and off quickly no longer
+  shows an error about a request you have already changed. If their service
+  restarts, the switch shows its actual state right away.
+
+- Files picks up a theme or a menu preference changed while it was starting.
+
+- Unpinning the last file in a jump list with no other visible entries closes
+  the menu. An invisible one used to take the next click.
+
+- Screen readers announce what each switch, drop-down and slider in Settings
+  is for.
 
 ## 0.2.0 — 1 December 2026
 

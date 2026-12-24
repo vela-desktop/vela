@@ -87,19 +87,6 @@ const QMimeDatabase& mimeDatabase()
     return database;
 }
 
-// The type and those it descends from (an app for text/plain also opens
-// text/x-python), with aliases.
-QStringList withAncestors(const QString& mime)
-{
-    QStringList out { mime };
-    const QMimeType type = mimeDatabase().mimeTypeForName(mime);
-    if (type.isValid()) {
-        out << type.name() << type.aliases() << type.allAncestors();
-    }
-    out.removeDuplicates();
-    return out;
-}
-
 // A type's description and extensions, to show it.
 QVariantMap describe(const QString& mime)
 {
@@ -150,7 +137,7 @@ DefaultApps::DefaultApps(AppModel* apps, QObject* parent)
 QVariantMap DefaultApps::appInfo(const QString& appId) const
 {
     m_apps->ensureLoaded();
-    const AppModel::Entry* entry = m_apps->find(appId);
+    const AppModel::Entry* entry = m_apps->findOpener(appId);
     if (!entry) {
         return {};
     }
@@ -165,22 +152,23 @@ QVariantList DefaultApps::candidatesFor(const QStringList& mimes, const QString&
     m_apps->ensureLoaded();
     QSet<QString> accepted;
     for (const QString& mime : mimes) {
-        for (const QString& m : withAncestors(mime)) {
+        for (const QString& m : MimeApps::accepted(mime)) {
             accepted.insert(m);
         }
     }
     QVariantList out;
     QSet<QString> seen;
     QSet<QString> names;
-    for (const AppModel::Entry& e : m_apps->all()) {
+    const QList<const AppModel::Entry*> all = m_apps->openers();
+    for (const AppModel::Entry* e : all) {
         const bool opens = std::any_of(
-            e.mimeTypes.cbegin(), e.mimeTypes.cend(), [&](const QString& m) { return accepted.contains(m); });
-        if (!opens || e.id == current || names.contains(e.name)) {
+            e->mimeTypes.cbegin(), e->mimeTypes.cend(), [&](const QString& m) { return accepted.contains(m); });
+        if (!opens || e->id == current || names.contains(e->name)) {
             continue;
         }
-        seen.insert(e.id);
-        names.insert(e.name);
-        out.append(appInfo(e.id));
+        seen.insert(e->id);
+        names.insert(e->name);
+        out.append(appInfo(e->id));
     }
     for (const QString& mime : mimes) {
         for (const QString& id : MimeApps::addedFor(mime)) {

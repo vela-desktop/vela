@@ -82,6 +82,7 @@ Item {
         }
 
         // Breadcrumbs, right-aligned when the path is wider than the bar.
+        // scroll: it only shows the path's end
         Flickable {
             visible: !bar.editing
             anchors { fill: parent; leftMargin: 4; rightMargin: 4 }

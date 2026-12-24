@@ -1186,6 +1186,58 @@ second, every shown item with corners, where it is and its radii
 lists each shape that sits in the corner of a rounder one without following
 it. `tst_corners.qml` tests the rule and the pieces that apply it.
 
+### 6.13 One distance a notch
+
+On `main` for Vela 0.3.0 ([#447](https://github.com/vela-desktop/vela/issues/447)),
+every scrolling view of the shell, Settings, Files, the polkit prompt and
+`Vela.Controls` moves by the same distance for a notch of the mouse wheel: 72
+pixels at the default three lines, 24 for each line of Settings > Mouse (the
+compositor multiplies the event). It gets there in `Theme.normal`, or at once
+without animation effects, and no notch is lost however fast the wheel turns.
+
+**What was wrong.** Two defects, on Qt 6.12.1:
+
+- A `Flickable` starts its movement again from where it is at each notch and
+  drops what was left of the one before. Thirty notches 10 ms apart moved a
+  list by about 510 pixels instead of 2160, whatever the number of lines.
+- Files' views and tab strip took a non-zero `pixelDelta` for a touchpad. On Wayland
+  the wheel has one too, 15 pixels a notch, and Qt gives its events the
+  touchpad's device: they moved 15 pixels instead of three rows.
+
+**`WheelScroll`**, in `Vela.Controls`, is one line in the view, `WheelScroll {}`.
+It adds each notch to where the view is already going and moves the view with
+its own `flick()`, through public API: the view knows it is moving, so its
+scroll bar shows. The other way starts at once from where the view is. At an
+end the event goes on to what is around the view.
+
+| Property | For |
+|---|---|
+| `area` | an item beside or around the view where the wheel scrolls it too: Start's alphabet, Files' header |
+| `strip` | a horizontal strip an ordinary wheel moves sideways: Files' tabs |
+| `zooms` | Ctrl + wheel is left to the view |
+| `ownSideways`, `sideways(distance)` | a view that moves sideways by itself: Files' columns, also with Shift |
+
+Nothing may move the view while the wheel does: a row that passes under a
+still pointer becomes the current one of a menu or a drop-down, and bringing it
+into view stopped the wheel there. Settings' `Choice` ignores the hover while
+its rows move, and a menu brings only the keyboard's row into view.
+
+It tells the devices apart by the event's source, which QML's `WheelEvent`
+doesn't have: that is why it is C++ (`common/src/wheelscroller.cpp`). A
+touchpad on a view that can be dragged stays with Qt. On the others, and for a
+trackpoint's button held, the view follows the event's pixels.
+
+**Rejected.** `QT_QUICK_FLICKABLE_WHEEL_DECELERATION` changes the curve, not
+the loss, and every app the shell starts would inherit it. An animation on
+`contentY` keeps every notch, but the view doesn't know it is moving and its
+scroll bar stays hidden. A handler in each view is how Files came to differ.
+
+**Keeping it so.** The `qml-scroll` lane
+([`check-qml-scroll.py`](../scripts/check-qml-scroll.py)) fails on a
+`Flickable`, `ListView` or `GridView` without a `WheelScroll` and on any use of
+`pixelDelta`. An exception says why in a comment: `// scroll: the wheel over an
+app is its volume`.
+
 ## 7. Verification
 
 Three kinds, kept apart:

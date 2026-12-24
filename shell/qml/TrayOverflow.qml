@@ -127,6 +127,7 @@ Window {
                 contentHeight: grid.height
                 interactive: contentHeight > height
                 boundsBehavior: Flickable.StopAtBounds
+                WheelScroll {}
                 clip: true
 
                 Grid {

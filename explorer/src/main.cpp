@@ -218,7 +218,7 @@ int main(int argc, char* argv[])
             // What the first frame doesn't need.
             QTimer::singleShot(0, &app, [&apps, style] {
                 apps.reload();
-                style->watch();
+                style->watchAndReload();
             });
         }, Qt::QueuedConnection);
     }
