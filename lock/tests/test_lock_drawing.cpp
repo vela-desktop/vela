@@ -111,6 +111,7 @@ Scene loginScene(int characters = 0)
     scene.mode = Mode::Login;
     scene.now = QDateTime(QDate(2026, 11, 12), QTime(12, 45));
     scene.timeFormat = QStringLiteral("HH:mm");
+    scene.dateFormat = QStringLiteral("dddd d MMMM");
     scene.displayName = QStringLiteral("Ada");
     scene.passwordEmpty = characters == 0;
     scene.passwordChars = characters;

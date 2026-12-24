@@ -58,7 +58,7 @@ vela_add_model(vela-preferences preferences vela-keyboard-options vela-controls 
 vela_add_model(vela-custom-shortcuts customshortcuts vela-shortcuts vela-settings-inhibit Qt6::Gui)
 vela_add_model(vela-keyboard-layouts keyboardlayouts vela-keyboard-options PkgConfig::XKBREGISTRY)
 vela_add_model(vela-keyboard-preview keyboardpreview Qt6::Gui PkgConfig::XKBCOMMON)
-vela_add_model(vela-startup-backends about vela-process Qt6::DBus Qt6::Gui)
+vela_add_model(vela-startup-backends about vela-dates vela-process Qt6::DBus Qt6::Gui)
 
 # Use the compositor's night light and legacy name handling in Settings and its tests.
 target_sources(vela-preferences PRIVATE

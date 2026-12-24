@@ -1631,6 +1631,14 @@
         <translation>orologio 24 ore 12 ore am pm formato ora ore</translation>
     </message>
     <message>
+        <source>Date format</source>
+        <translation>Formato della data</translation>
+    </message>
+    <message>
+        <source>calendar day month year order american european iso region</source>
+        <translation>calendario giorno mese anno ordine americano europeo iso regione</translation>
+    </message>
+    <message>
         <source>Language</source>
         <translation>Lingua</translation>
     </message>

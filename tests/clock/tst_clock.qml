@@ -3,6 +3,7 @@
 
 import QtQuick
 import QtTest
+import Vela.Controls
 import Vela.Taskbar.Test
 
 Item {
@@ -20,6 +21,39 @@ Item {
                 + "\n[taskbar]\nclockSeconds=" + seconds + "\nshowDate=" + date + "\n"))
         }
 
+        // The date follows the language's region, or the order chosen.
+        function test_date_order_data() {
+            return [
+                { tag: "american", locale: "en_US", order: "", date: "11/15/2026", narrow: "11/15" },
+                { tag: "british", locale: "en_GB", order: "", date: "15/11/2026", narrow: "15/11" },
+                { tag: "italian", locale: "it_IT", order: "", date: "15/11/2026", narrow: "15/11" },
+                { tag: "german", locale: "de_DE", order: "", date: "15.11.2026", narrow: "15.11" },
+                { tag: "american-day-first", locale: "en_US", order: "dmy", date: "15/11/2026", narrow: "15/11" },
+                { tag: "italian-month-first", locale: "it_IT", order: "mdy", date: "11/15/2026", narrow: "11/15" },
+                { tag: "italian-iso", locale: "it_IT", order: "ymd", date: "2026-11-15", narrow: "11-15" }
+            ]
+        }
+
+        function test_date_order(data) {
+            SettingsFile.setLocale(data.locale)
+            verify(SettingsFile.writeShellConfig("[clock]\ndate=" + data.order + "\n"))
+            const bar = createTemporaryObject(barComponent, null, { width: 1280 })
+            verify(bar)
+            tryCompare(child(bar, "taskbarDate"), "text", data.date)
+            // The same bar follows a new choice, and forgets it.
+            verify(SettingsFile.writeShellConfig("[clock]\ndate=" + (data.order === "ymd" ? "dmy" : "ymd") + "\n"))
+            tryCompare(child(bar, "taskbarDate"), "text", data.order === "ymd" ? "15/11/2026" : "2026-11-15")
+            verify(SettingsFile.writeShellConfig("[clock]\ndate=" + data.order + "\n"))
+            tryCompare(child(bar, "taskbarDate"), "text", data.date)
+            compare(Qt.formatDate(new Date(2026, 10, 15), Dates.numericDayMonth), data.narrow)
+        }
+
+        function cleanup() {
+            SettingsFile.setLocale("en_US")
+            verify(SettingsFile.writeShellConfig(""))
+            tryCompare(Dates, "numeric", "M/d/yyyy")
+        }
+
         function child(bar, name) {
             const item = findChild(bar.contentItem, name)
             verify(item !== null, name)
@@ -34,7 +68,7 @@ Item {
             // cannot pass just because a neighbouring icon changed pixels.
             tryCompare(time, "text", expected)
             tryCompare(day, "visible", date)
-            compare(day.text, "15/11/2026")
+            tryCompare(day, "text", "11/15/2026")
             tryCompare(clock, "width", Math.max(time.width, date ? day.width : 0) + 16)
             tryVerify(() => time.mapToItem(clock, 0, 0).x >= 0)
             tryVerify(() => time.mapToItem(clock, time.width, time.height).x <= clock.width)

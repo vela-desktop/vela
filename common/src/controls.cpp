@@ -185,3 +185,10 @@ vela::navigation::Buttons* NavigationForeign::create(QQmlEngine*, QJSEngine* eng
     engine->setObjectOwnership(buttons, QJSEngine::CppOwnership);
     return buttons;
 }
+
+vela::dates::Dates* DatesForeign::create(QQmlEngine*, QJSEngine* engine)
+{
+    auto* dates = vela::dates::Dates::instance();
+    engine->setObjectOwnership(dates, QJSEngine::CppOwnership);
+    return dates;
+}
