@@ -16,7 +16,9 @@
 #include <QStringList>
 #include <QTimer>
 #include <QVariantMap>
+#include <QWindow> // complete, so that QML can pass one to invoke()
 
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -67,6 +69,7 @@ private:
         QVariantList actions;
         bool hasDefault = false;
         QDateTime time;
+        QString sender; // see Notification
     };
     std::vector<Item> m_items; // most recent at the top
 };
@@ -105,13 +108,22 @@ public:
     // already (Plasma, when Vela runs nested or from a console).
     bool registerService();
 
+    // Prepares the app `sender` (its unique name on the bus) for its window to
+    // come to the front, `clicked` being the shell's window with the
+    // notification. Calls `done` once, at once or later, with the activation
+    // token for the app, if there is one: only then does the app hear of the
+    // click. Without an activator it hears at once, with no token.
+    using Activator =
+        std::function<void(const QString& sender, QWindow* clicked, std::function<void(const QString& token)> done)>;
+    void setActivator(Activator activator) { m_activator = std::move(activator); }
+
     int count() const { return int(m_items.size()); }
     int rowCount(const QModelIndex& parent = {}) const override;
     QVariant data(const QModelIndex& index, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
 
-    // From QML.
-    Q_INVOKABLE void invoke(uint id, const QString& action); // "default" for the click
+    // From QML, with the window the notification is in.
+    Q_INVOKABLE void invoke(uint id, const QString& action, QWindow* clicked = nullptr); // "default" for the click
     Q_INVOKABLE void dismiss(uint id);
     // The mouse is over the notifications: they don't expire until it leaves.
     Q_INVOKABLE void setHovered(bool hovered);
@@ -126,7 +138,7 @@ public:
     bool automaticDoNotDisturb() const { return m_automaticDoNotDisturb; }
     void setAutomaticDoNotDisturb(bool on);
     bool silenced() const { return m_doNotDisturb || m_automaticDoNotDisturb; }
-    Q_INVOKABLE void invokeFromHistory(uint id, const QString& action);
+    Q_INVOKABLE void invokeFromHistory(uint id, const QString& action, QWindow* clicked = nullptr);
     Q_INVOKABLE void dismissFromHistory(uint id);
     Q_INVOKABLE void clearHistory();
 
@@ -147,6 +159,9 @@ Q_SIGNALS:
     void silencedChanged();
     Q_SCRIPTABLE void NotificationClosed(uint id, uint reason);
     Q_SCRIPTABLE void ActionInvoked(uint id, const QString& action_key);
+    // Declared for the interface's description. Never emitted, which would
+    // give every app on the bus the token: sent to the notification's alone.
+    Q_SCRIPTABLE void ActivationToken(uint id, const QString& activation_token);
 
 private:
     struct Notification {
@@ -159,13 +174,16 @@ private:
         bool hasDefault = false;
         bool critical = false;
         bool transient = false; // doesn't go to the notification center
+        QString sender; // the app's unique name on the bus; empty: the shell's own
         std::unique_ptr<QTimer> timer; // expiry; null: stays until dismissed
     };
     void toHistory(const Notification& n);
     int historyRow(uint id) const;
     enum class Reason : uint { Expired = 1, Dismissed = 2, Closed = 3 };
 
-    void close(uint id, Reason reason);
+    // announce: false when the app hears of it later (run).
+    void close(uint id, Reason reason, bool announce = true);
+    void run(uint id, const QString& action, const QString& sender, QWindow* clicked);
     int rowOf(uint id) const;
     QString iconFor(uint id, const QString& appIcon, const QVariantMap& hints);
 
@@ -176,6 +194,7 @@ private:
     bool m_doNotDisturb = false;
     bool m_automaticDoNotDisturb = false;
     NotificationHistory m_history;
+    Activator m_activator;
 };
 
 // "image://notification/<id>": the image attached to a notification.

@@ -117,6 +117,14 @@ qt_generate_wayland_protocol_client_sources(vela-toplevels ${protocol_visibility
 find_package(PkgConfig REQUIRED)
 pkg_check_modules(SHELL_WAYLAND_PROTOCOLS REQUIRED wayland-protocols>=1.37)
 pkg_get_variable(SHELL_WAYLAND_PROTOCOLS_DIR wayland-protocols pkgdatadir)
+
+# A clicked notification's app comes to the front (src/notificationactivation.h).
+vela_add_model(vela-notification-activation notificationactivation
+    Qt6::WaylandClient PRIVATE Qt6::DBus Qt6::GuiPrivate Qt6::Network)
+target_include_directories(vela-notification-activation PUBLIC ${CMAKE_CURRENT_BINARY_DIR})
+qt_generate_wayland_protocol_client_sources(vela-notification-activation ${protocol_visibility}
+    FILES ${SHELL_WAYLAND_PROTOCOLS_DIR}/staging/xdg-activation/xdg-activation-v1.xml)
+
 pkg_check_modules(SHELL_WAYLAND_CLIENT REQUIRED IMPORTED_TARGET wayland-client)
 find_program(WAYLAND_SCANNER NAMES wayland-scanner REQUIRED)
 vela_add_model(vela-clipboard clipboard Qt6::Quick PRIVATE Qt6::DBus PkgConfig::SHELL_WAYLAND_CLIENT)
@@ -210,7 +218,7 @@ target_link_libraries(vela-shell PRIVATE
     vela-apps vela-notifications vela-system-actions vela-service-menus
     vela-network vela-system-status vela-brightness-model vela-thumbnails
     vela-battery vela-shell-config vela-calculator vela-toplevels vela-clipboard
-    vela-alloc
+    vela-notification-activation vela-alloc
     vela-settings-catalog # Settings' pages (common/src/settingscatalog.h)
     vela-shortcuts # custom shortcuts' file (common/shortcuts/custom.h)
     Qt6::DBus
@@ -534,6 +542,15 @@ if(VELA_BUILD_TOOLS)
     target_link_libraries(vela-notification-silence-test PRIVATE vela-notifications Qt6::Test)
     vela_add_qt_test(NAME shell-notification-silence COMMAND vela-notification-silence-test)
 
+    # What a clicked notification's app hears, and in which order.
+    qt_add_executable(vela-notification-activation-test tests/notification_activation.cpp)
+    target_include_directories(vela-notification-activation-test PRIVATE src)
+    target_compile_options(vela-notification-activation-test PRIVATE -Wall -Wextra)
+    target_link_libraries(vela-notification-activation-test PRIVATE
+        vela-notifications vela-notification-activation Qt6::Network Qt6::Test)
+    vela_add_qt_test(NAME shell-notification-activation COMMAND vela-notification-activation-test PRIVATE_DBUS
+        ENVIRONMENT "QT_NO_XDG_DESKTOP_PORTAL=1") # a portal started on the private bus would outlive the test
+
     # What a client on the bus can make the shell show and keep.
     qt_add_executable(vela-notification-limits-test tests/notification_limits.cpp)
     target_include_directories(vela-notification-limits-test PRIVATE ${PROJECT_SOURCE_DIR}/common/tests src)
@@ -607,7 +624,7 @@ qt_add_translations(TARGETS vela-shell SOURCE_TARGETS vela-settings-catalog vela
     vela-apps vela-notifications vela-system-actions vela-service-menus
     vela-network vela-system-status vela-brightness-model vela-thumbnails
     vela-battery vela-shell-config vela-calculator vela-toplevels vela-clipboard
-    ${vela_shell_models}
+    vela-notification-activation ${vela_shell_models}
     TS_FILES i18n/vela-shell_it.ts i18n/vela-shell_pt.ts
     RESOURCE_PREFIX /i18n
     LUPDATE_TARGET vela-shell_lupdate

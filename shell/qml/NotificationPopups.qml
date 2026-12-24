@@ -41,7 +41,7 @@ Window {
 
             delegate: NotificationToast {
                 width: stack.width
-                onInvoked: key => Notifications.invoke(notificationId, key)
+                onInvoked: key => Notifications.invoke(notificationId, key, root)
                 onDismissed: Notifications.dismiss(notificationId)
                 onLinkActivated: link => System.openUrl(link)
             }

@@ -5,6 +5,7 @@
 
 #include "alloc/alloc.h"
 #include "a11y.h"
+#include "activation.h"
 #include "bindings.h"
 #include "capture_watch.h"
 #include "brightness.h"
@@ -31,6 +32,7 @@
 #include "workspace.h"
 
 #include <errno.h>
+#include <limits.h>
 #include <math.h>
 #include <signal.h>
 #include <stdio.h>
@@ -299,6 +301,15 @@ static void window_rects_json(struct vela_server *server, struct vela_buffer *js
     vela_buffer_append(json, "]");
 }
 
+// The whole text as a process id, 0 if it isn't one.
+static pid_t parse_pid(const char *text)
+{
+    char *end = NULL;
+    errno = 0;
+    const long value = strtol(text, &end, 10);
+    return end == text || *end || errno == ERANGE || value < 0 || value > INT_MAX ? 0 : (pid_t)value;
+}
+
 // Questions with an answer: false if the line isn't one of them.
 static bool answer(struct client *client, const char *line)
 {
@@ -341,6 +352,14 @@ static bool answer(struct client *client, const char *line)
             return true;
         }
         vela_buffer_appendf(&reply, "{\"ok\":%s,\"state\":%s}", ok ? "true" : "false", json);
+    } else if (starts_with(line, "allow-activation ")) {
+        // The user clicked a notification of this process. Answered, because
+        // the shell tells the app only once its request would be approved.
+        const pid_t pid = parse_pid(line + 17);
+        if (pid > 1) {
+            vela_activation_grant_x11(server, pid);
+        }
+        vela_buffer_append(&reply, pid > 1 ? "ok" : "invalid");
     } else if (strcmp(line, "accessibility") == 0) {
         char json[512];
         if (!vela_a11y_json(server->a11y, json, sizeof(json))) {
