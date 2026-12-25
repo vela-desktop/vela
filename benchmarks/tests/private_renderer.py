@@ -18,6 +18,7 @@ PARSE_ERRORS = {'renderer-unavailable', 'ambiguous-renderer', 'invalid-renderer-
 GL_FIELDS = {'Compositing Type': 'compositing_type', 'OpenGL vendor string': 'gl_vendor',
              'OpenGL renderer string': 'renderer', 'OpenGL version string': 'gl_version'}
 ZINK = 'Venus: OpenGL clients use Zink on Vulkan'
+ZINK_LINES = (ZINK, 'AMD native context: OpenGL clients use Zink on Vulkan')
 KWIN_SCALING_SOCKET = 'wayland-vela-scaling-check'
 KWIN_SOCKETS = ('wayland-session-selftest', 'wayland-private-p3', KWIN_SCALING_SOCKET)
 
@@ -40,11 +41,17 @@ def _field(value):
 def _parse(target, text):
     """Keep only the selected lines. Never persist supportInformation or the session log."""
     data = {}
+    zink_line = None
     for line in text.splitlines():
         if target == 'vela':
             line = re.sub(r'\x1b\[[0-9;]*m', '', line).strip()
-            if line.endswith((ZINK, ZINK + ' (MESA_LOADER_DRIVER_OVERRIDE=zink)')):
-                data['client_gl_override'] = 'zink'
+            for zink in ZINK_LINES:
+                if line.endswith((zink, zink + ' (MESA_LOADER_DRIVER_OVERRIDE=zink)')):
+                    if zink_line is not None and zink_line != zink:
+                        return _unsupported(target, 'ambiguous-renderer'), {}
+                    zink_line = zink
+                    data['client_gl_override'] = 'zink'
+                    break
             if 'Vela renderer: ' not in line:
                 continue
             match = re.fullmatch(r'(.+) \((/dev/dri/renderD[0-9]{1,6})\)', line.partition('Vela renderer: ')[2])
@@ -67,8 +74,8 @@ def _parse(target, text):
         return _unsupported(target, 'renderer-unavailable'), {}
     if target == 'vela':
         lines = [f"Vela renderer: {data['renderer']} ({data['render_node']})"]
-        if 'client_gl_override' in data:
-            lines.append(ZINK)
+        if zink_line is not None:
+            lines.append(zink_line)
     else:
         lines = [f'{label}: {data[key]}' for label, key in GL_FIELDS.items() if key in data]
     return dict(_base(target), status='observed', lines=lines), data

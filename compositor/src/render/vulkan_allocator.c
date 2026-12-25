@@ -1,10 +1,11 @@
 // SPDX-FileCopyrightText: 2026 Brando Giuffrida
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Venus cannot necessarily import resources created by virgl's GBM backend.
-// Allocate on our Vulkan device and export a DMA-BUF instead. The renderer
-// imports that same resource through its normal target cache: no CPU copies,
-// no second rendering device, and unchanged output synchronization.
+// Venus cannot necessarily import resources created by virgl's GBM backend,
+// and Mesa <= 26.3.x radeonsi disables modifiers on virtio_gpu (Mesa issue
+// 16922). Allocate on our Vulkan device and export a DMA-BUF instead. The
+// renderer imports that same resource through its normal target cache: no CPU
+// copies, no second rendering device, and unchanged output synchronization.
 #include "render/render.h"
 #include "util.h"
 #include "alloc/alloc.h"

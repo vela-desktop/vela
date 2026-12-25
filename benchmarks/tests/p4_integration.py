@@ -55,8 +55,9 @@ def private_session():
 def client_environment(session):
     env = dict(session.client_env)
     # These clients are children of the test, so they miss the compositor's
-    # Venus-specific OpenGL driver selection.
-    if 'Venus: OpenGL clients use Zink' in session.log_text():
+    # VM-specific OpenGL driver selection (Venus or AMD DRM native context).
+    log = session.log_text()
+    if any(line in log for line in private_renderer.ZINK_LINES):
         env.setdefault('MESA_LOADER_DRIVER_OVERRIDE', 'zink')
     return env
 
