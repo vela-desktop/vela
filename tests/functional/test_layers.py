@@ -8,11 +8,12 @@ only where something changed must be identical to one redrawn in full
 (VELA_DEBUG_DAMAGE=1)."""
 
 from contextlib import nullcontext
+import select
 import subprocess
 import time
 import unittest
 
-from harness import Session, build_option, tool
+from harness import TIME_SCALE, Session, build_option, tool
 
 BAR = 48
 
@@ -41,6 +42,53 @@ def drag_over_the_taskbar(vela):
 
 
 class Layers(unittest.TestCase):
+    def test_the_panel_shown_last_is_in_front(self):
+        # Two in the same place: whether one takes the keyboard (Start) or not
+        # (a tooltip, a preview) doesn't matter.
+        for first, last in ((True, False), (False, True), (False, False), (True, True)):
+            with self.subTest(keyboard=(first, last)), Session() as vela:
+                for name, color, keyboard in (("first", (255, 0, 0), first), ("last", (0, 0, 255), last)):
+                    vela.clients.append(subprocess.Popen(
+                        [tool("vela-panel"), "menu", "--namespace", name, "--color", "{:02x}{:02x}{:02x}".format(*color),
+                         *([] if keyboard else ["--no-keyboard"])], env=vela.client_env))
+                    state = vela.wait_for(lambda s: any(layer["namespace"] == name and layer["mapped"]
+                                                        for layer in s["layers"]), what=f"the {name} panel")
+                    box = next(layer for layer in state["layers"] if layer["namespace"] == name)
+                    x, y = box["x"] + box["w"] // 2, box["y"] + box["h"] // 2
+                    vela.wait_for(lambda _: vela.pixels().at(x, y) == color, read_state=False,
+                                  what=f"the {name} panel in front")
+
+    def test_the_prompt_in_front_has_the_keyboard(self):
+        # Two that want all of it: the one created first and shown last is in
+        # front, and gets it back when a third one closes.
+        with Session() as vela:
+            def prompt(name, color, *args):
+                process = subprocess.Popen([tool("vela-panel"), "menu", "--modal", "--namespace", name, "--color", color,
+                                            *args], env=vela.client_env, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+                self.addCleanup(process.stdout.close)
+                self.addCleanup(process.stdin.close)
+                vela.clients.append(process)
+                return process
+
+            def shown(name):
+                return vela.wait_for(lambda s: s["focusedLayer"] == name, what=f"the keyboard on {name}")
+            first = prompt("first", "ff0000", "--wait")
+            self.assertTrue(select.select([first.stdout], [], [], 5 * TIME_SCALE)[0], "the first prompt never configured")
+            self.assertEqual(first.stdout.readline(), b"waiting\n")
+            prompt("second", "0000ff")
+            shown("second")
+            first.stdin.write(b"\n")
+            first.stdin.flush()
+            box = next(layer for layer in shown("first")["layers"] if layer["namespace"] == "first")
+            third = prompt("third", "00ff00")
+            shown("third")
+            third.terminate()
+            third.wait(timeout=3)
+            vela.wait_for(lambda s: s["focusedLayer"] not in (None, "third"), what="the keyboard given back")
+            self.assertEqual(vela.state()["focusedLayer"], "first")
+            at = box["x"] + box["w"] // 2, box["y"] + box["h"] // 2
+            self.assertEqual(vela.pixels().at(*at), (255, 0, 0))
+
     def test_taskbar_reserves_its_space(self):
         with Session() as vela:
             shell(vela)

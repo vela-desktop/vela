@@ -83,6 +83,11 @@ Window {
         }
     }
 
+    Connections {
+        target: Menus
+        function onWindowChosen() { if (root.visible) root.close() }
+    }
+
     function close() {
         visible = false
         zones = []

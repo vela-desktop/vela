@@ -12,6 +12,8 @@ Item {
     // Its middle along the taskbar on the output, for the tooltip: the
     // window's owner knows where it is (a function; unset, its x).
     property var centerOnScreen: null
+    // In a panel beside the taskbar, where that ends (Menus.tooltip's beyond).
+    property real tooltipBeyond: 0
     property bool highlighted: false
     // Dragged 8 pixels or more, it follows the mouse; where it is let go
     // decides between the taskbar and the drawer (docs/taskbar.md §8.2).
@@ -120,7 +122,8 @@ Item {
             const window = root.Window.window
             const center = root.centerOnScreen ? root.centerOnScreen()
                 : window.x - window.screen.virtualX + root.mapToItem(null, root.width / 2, 0).x
-            Menus.tooltip = { owner: root, text: root.entry.title, center: center, screen: window.screen.name }
+            Menus.tooltip = { owner: root, text: root.entry.title, center: center, screen: window.screen.name,
+                beyond: root.tooltipBeyond }
         }
     }
     function clearTooltip() {

@@ -272,6 +272,7 @@ Window {
         } else {
             Menus.preview = null
             root.taskModel.activate(task.index)
+            Menus.windowChosen()
         }
     }
 
@@ -296,6 +297,7 @@ Window {
         if (action === "new") {
             Menus.preview = null
             root.taskModel.launchNew(index)
+            Menus.windowChosen()
         } else if (action === "jump") {
             Menus.preview = null
             const targetKey = root.taskModel.keyAt(index)
@@ -314,6 +316,7 @@ Window {
             // second press hides what the first brought.
             Menus.preview = null
             root.taskModel.activate(index)
+            Menus.windowChosen()
         }
     }
 
@@ -395,7 +398,12 @@ Window {
     }
     function windowActionByKey(targetKey, action) {
         const row = root.taskModel.rowForKey(targetKey)
-        if (row >= 0) root.taskModel.windowAction(row, action)
+        if (row < 0) return
+        // The others leave the window where it is.
+        const forward = action === "move" || action === "resize"
+            || (action === "restore" && root.taskModel.windowState(row).minimized)
+        root.taskModel.windowAction(row, action)
+        if (forward) Menus.windowChosen()
     }
 
     // A button's jump list: pinned and recent files, the app's tasks, then the
@@ -408,15 +416,19 @@ Window {
         const hasWindows = task.hasWindows
         const windowCount = task.windowCount
         const entries = []
+        const opens = launch => () => {
+            launch()
+            Menus.windowChosen()
+        }
         if (id !== "") {
             const fileEntry = (file, pinned) => ({
                 key: pinned ? "taskbar.pinned" : "taskbar.recent",
                 text: file.name.replace(/&/g, "&&"),
                 icon: file.icon,
-                action: () => Apps.launchWithFile(id, file.url),
+                action: opens(() => Apps.launchWithFile(id, file.url)),
                 pin: { pinned: pinned, toggle: () => Jumps.setPinned(id, file.url, !pinned) },
                 context: [
-                    { text: qsTr("&Open"), icon: iconName, action: () => Apps.launchWithFile(id, file.url) },
+                    { text: qsTr("&Open"), icon: iconName, action: opens(() => Apps.launchWithFile(id, file.url)) },
                     pinned
                         ? { text: qsTr("&Remove from this list"), icon: "window-unpin", action: () => Jumps.setPinned(id, file.url, false) }
                         : { text: qsTr("&Pin to this list"), icon: "window-pin", action: () => Jumps.setPinned(id, file.url, true) },
@@ -436,12 +448,12 @@ Window {
             const actions = Apps.actions(id)
             if (actions.length > 0) {
                 entries.push({ key: "taskbar.tasks", header: qsTr("Tasks") })
-                actions.forEach(a => entries.push({ key: "taskbar.tasks", text: a.name.replace(/&/g, "&&"), icon: a.icon, action: () => Apps.launchAction(id, a.id) }))
+                actions.forEach(a => entries.push({ key: "taskbar.tasks", text: a.name.replace(/&/g, "&&"), icon: a.icon, action: opens(() => Apps.launchAction(id, a.id)) }))
             }
             if (entries.length > 0) {
                 entries.push({ separator: true })
             }
-            entries.push({ key: "taskbar.launch", text: label.replace(/&/g, "&&"), icon: iconName, action: () => Apps.launchId(id) })
+            entries.push({ key: "taskbar.launch", text: label.replace(/&/g, "&&"), icon: iconName, action: opens(() => Apps.launchId(id)) })
             entries.push(Tasks.isPinned(id)
                 ? { key: "taskbar.pin", text: qsTr("Unpin from taskbar"), icon: "window-unpin", action: () => Tasks.unpin(id) }
                 : { key: "taskbar.pin", text: qsTr("Pin to taskbar"), icon: "window-pin", action: () => Tasks.pin(id) })
@@ -812,7 +824,10 @@ Window {
                         running: windowCount > 0
                         active: windowActive
                         onClicked: root.activateButton(task)
-                        onMiddleClicked: root.taskModel.launchNew(index)
+                        onMiddleClicked: {
+                            root.taskModel.launchNew(index)
+                            Menus.windowChosen()
+                        }
                         // The wheel: the volume of this app only, if it's playing
                         // sound, with the indicator. A step every notch (120),
                         // touchpads add up their small ones.
@@ -1103,8 +1118,10 @@ Window {
             onTriggered: {
                 const task = appDrop.hoveredButton
                 if (!task || !appDrop.containsDrag) return
-                if (task.windowCount === 1) root.taskModel.raiseWindow(task.index)
-                else if (task.windowCount > 1) {
+                if (task.windowCount === 1) {
+                    root.taskModel.raiseWindow(task.index)
+                    Menus.windowChosen()
+                } else if (task.windowCount > 1) {
                     Menus.previewButtonHovered = true
                     root.openPreviews(task, false, false, true)
                 }
@@ -1239,9 +1256,11 @@ Window {
             }
         }
         function show(user) {
-            if (!(user.desktopId && Tasks.showApp(user.desktopId)) && user.window) {
+            if (!(user.desktopId && Tasks.showApp(user.desktopId))) {
+                if (!user.window) return
                 Shell.windowAction(user.window, "activate")
             }
+            Menus.windowChosen()
         }
         function openMenu() {
             const entries = [{ header: qsTr("Screen sharing") }]

@@ -21,9 +21,12 @@
 #include <wlr/types/wlr_xdg_shell.h>
 #include <wlr/version.h>
 
-// The scene layer for a surface: the "top" layer with the keyboard goes above
-// fullscreen.
-static struct vela_tree *layer_tree(struct vela_server *server, uint32_t layer, bool wants_keyboard)
+// The scene layer for a surface: the one it asks for. Whether it takes the
+// keyboard says nothing of what it goes over: a tooltip or a preview, which
+// never do, would always end up behind the panel it belongs to. Over a
+// fullscreen window a panel shows because the window steps back
+// (vela_fullscreen_restack).
+static struct vela_tree *layer_tree(struct vela_server *server, uint32_t layer)
 {
     struct vela_layers *layers = &server->layers;
     switch (layer) {
@@ -31,8 +34,7 @@ static struct vela_tree *layer_tree(struct vela_server *server, uint32_t layer, 
         return layers->background;
     case ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM:
         return layers->bottom;
-    case ZWLR_LAYER_SHELL_V1_LAYER_TOP:
-        return wants_keyboard ? layers->top_above_fullscreen : layers->top;
+    case ZWLR_LAYER_SHELL_V1_LAYER_TOP: return layers->top;
     case ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY:
         return layers->overlay;
     }
@@ -49,6 +51,18 @@ bool vela_layer_surface_wants_keyboard(const struct vela_layer_surface *layer)
     return layer->wlr->current.keyboard_interactive != ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE;
 }
 
+// Panels go one over the other in the order they appear, the last in front. A
+// client may keep its surface and only unmap and map it: its place is that of
+// when it shows, not of when it was created. Wallpapers and the like
+// ("background", "bottom") keep the order they were created in.
+static void show_in_front(struct vela_layer_surface *layer)
+{
+    uint32_t which = layer->wlr->current.layer;
+    if (which == ZWLR_LAYER_SHELL_V1_LAYER_TOP || which == ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY) {
+        vela_node_raise_to_top(&layer->tree->node);
+    }
+}
+
 static void handle_map(struct wl_listener *listener, void *data)
 {
     struct vela_layer_surface *layer = wl_container_of(listener, layer, map);
@@ -57,6 +71,7 @@ static void handle_map(struct wl_listener *listener, void *data)
     if (layer->wlr->initial_commit) {
         return;
     }
+    show_in_front(layer);
     // Start menu, launcher and the like get the keyboard at once.
     uint32_t which = layer->wlr->current.layer;
     if (vela_layer_surface_wants_keyboard(layer)
@@ -118,15 +133,18 @@ static void handle_commit(struct wl_listener *listener, void *data)
     }
 
     // The client can change layer (such as from "bottom" to "top"), or ask for
-    // the keyboard (and rise above fullscreen).
+    // the keyboard (and make a fullscreen window step back).
     bool stacking_changed = wlr->initialized
         && (held_released
             || (committed & (WLR_LAYER_SURFACE_V1_STATE_LAYER | WLR_LAYER_SURFACE_V1_STATE_KEYBOARD_INTERACTIVITY)));
     if (stacking_changed) {
         layer->layer = wlr->current.layer;
-        struct vela_tree *target = layer_tree(layer->server, layer->layer, vela_layer_surface_wants_keyboard(layer));
+        struct vela_tree *target = layer_tree(layer->server, layer->layer);
         if (layer->tree->node.parent != target) {
-            vela_node_reparent(&layer->tree->node, target);
+            vela_node_reparent(&layer->tree->node, target); // in front there
+        }
+        if (held_released && wlr->surface->mapped) {
+            show_in_front(layer); // its map was skipped (handle_map)
         }
     }
 
@@ -202,9 +220,7 @@ static void handle_new_surface(struct wl_listener *listener, void *data)
     layer->wlr = wlr;
     vela_discovery_add(&server->discovery, &layer->discovery, wlr->surface->resource, wlr->namespace, requested);
     layer->layer = wlr->pending.layer;
-    struct vela_tree *parent = layer_tree(server, wlr->pending.layer,
-        wlr->pending.keyboard_interactive != ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE);
-    layer->tree = vela_tree_create(parent);
+    layer->tree = vela_tree_create(layer_tree(server, wlr->pending.layer));
     layer->surface_node = vela_surface_node_create(layer->tree, wlr->surface);
     layer->tree->node.data = &layer->owner;
 

@@ -410,8 +410,9 @@ class QmlControlsLaneTests(unittest.TestCase):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(text, encoding="utf-8", newline="")
             _git(repo, "add", ".")
-            return subprocess.run(["bash", str(LANE_DIR / "qml-controls.sh")], cwd=repo, env=_git_env(),
-                                  capture_output=True, text=True)
+            # timeout(1) also ends the Python that the lane starts.
+            return subprocess.run(["timeout", "10", "bash", str(LANE_DIR / "qml-controls.sh")], cwd=repo,
+                                  env=_git_env(), capture_output=True, text=True)
 
     def test_every_form_of_the_generic_imports_is_reported(self):
         for module in ("QtQuick.Controls", "QtQuick.Dialogs"):
@@ -427,6 +428,44 @@ class QmlControlsLaneTests(unittest.TestCase):
         result = self.run_lane({
             "common/controls/A.qml": "import QtQuick.Controls.Basic as C\nimport QtQuick.Templates as T\n",
             "settings/qml/B.qml": "import QtQuick.Dialogs\n",
+        })
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_a_private_tooltip_or_popup_is_reported(self):
+        for line in ("    QQC.ToolTip.visible: hovered\n", "    ToolTip { text: name }\n", "    C.Popup {\n",
+                     "    popup: T.Popup{\n", "    C.Menu {\n", "    C.Popup\n    {\n", "    C.Popup // why\n    {\n",
+                     "    C.ToolTip /* why */ { text: name }\n", "    C.Menu /* two\n lines */ {\n"):
+            with self.subTest(line=line):
+                result = self.run_lane({"settings/qml/A.qml": line})
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("settings/qml/A.qml:1:", result.stdout)
+
+    def test_no_text_before_it_hides_one(self):
+        popup = 'C.Popup { property string text: "Details"; width: e / 2 }'
+        for before in ('property var a: /"/;', "property var a: /[/'\"]/g;", 'property var a: /\\/"/;',
+                       'property bool a: b ? /"/.test(c) : /\'/.test(c);', 'function a() { return /"/ }',
+                       'property var a: /* why */ /"/;', "property string a: `it's`;", 'property string a: `"`;',
+                       "property real a: (b) / 2; property real c: d[0] / 2;", "/* it's */",
+                       'property string a: `${"`"}`;', "function a() { return b++ / 2 }", "function a() { return b-- / 2 }",
+                       'property string a: "image/*";', 'property string a: "https://vela.example";'):
+            for declaration in (popup, popup.replace("Popup", "Menu"), popup.replace("Popup", "ToolTip")):
+                with self.subTest(before=before, declaration=declaration):
+                    result = self.run_lane({"settings/qml/A.qml": f"Item {{ {before} {declaration} }}\n"})
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertIn("settings/qml/A.qml:1:", result.stdout)
+
+    def test_many_comments_after_a_name_take_no_time(self):
+        for gap in ("/*x*/", "/* * **/", "// x\n", " \n"):
+            for name in ("Popup", "Menu", "ToolTip", "ToolTip."):
+                with self.subTest(gap=gap, name=name):
+                    result = self.run_lane({"settings/qml/A.qml": f"// {name} {gap * 2000}\nItem {{ }}\n"})
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
+    def test_the_shared_ones_pass(self):
+        result = self.run_lane({
+            "settings/qml/Flyout.qml": "T.Popup {\n",
+            "settings/qml/B.qml": "Flyout {\n    HoverTip { }\n    MoreMenu { }\n    TextMenu { }\n}\n",
+            "settings/qml/C.qml": "// Not a Popup, a ToolTip. Nor a Menu\nItem { property string a: \"Menu\" }\n",
         })
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 

@@ -10,6 +10,22 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- Tooltips, menus and window previews are no longer hidden. The tooltips of the
+  icons in the taskbar's hidden icons panel appeared behind it and now rest
+  beside it, and the taskbar's tooltips and previews show above open panels such
+  as Start. The tooltips and menus of Wayland apps that reached the taskbar went
+  behind it and now stay clear of it. In File Explorer the status bar's tooltips,
+  and in Settings the "..." menus near the bottom, were cut by the window's edge
+  and now open upwards.
+
+- Choosing a window on the taskbar, or its preview, while Task View or Snap
+  Assist is open closes them and goes to that window. Before, they stayed open
+  over it (#488).
+
+- The dialogs of a fullscreen app stay in front of it, and of the dialog each was
+  opened from, also with several monitors and when another window or Start comes
+  to the front (#488).
+
 - Experimental: on NixOS, `nix run github:vela-desktop/vela` builds Vela and opens
   it in a window, without installing it. The flake's module installs Vela as a
   session of the login screen ([NixOS](docs/nixos.md), #475).

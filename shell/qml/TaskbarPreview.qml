@@ -380,6 +380,7 @@ Window {
                                 if (Menus.preview && Menus.preview.cycling)
                                     Menus.preview.button.recordCycleChoice(modelData.id, sent)
                                 Menus.preview = null
+                                Menus.windowChosen()
                             }
                             onCloseRequested: Shell.windowAction(modelData.id, "close")
 
@@ -444,6 +445,7 @@ Window {
                                 const mine = groupCard.modelData.windows.find(m => ids.indexOf(m.id) >= 0)
                                 Shell.windowAction((mine || groupCard.modelData.windows[0]).id, "activate-group")
                                 Menus.preview = null
+                                Menus.windowChosen()
                             }
 
                             Item {

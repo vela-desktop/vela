@@ -36,6 +36,10 @@ Item {
             Capture.windowClosed("second")
             compare(assist.visible, false)
         }
+        function test_a_window_chosen_on_the_taskbar_dismisses_it() {
+            Menus.windowChosen()
+            compare(assist.visible, false)
+        }
         function test_unrelated_window_closing_keeps_panel() {
             Capture.windowClosed("unrelated")
             compare(assist.visible, true)

@@ -536,6 +536,75 @@ class Windows(unittest.TestCase):
             self.vela.keys("alt+F4")
             self.vela.wait_for(lambda s: not s.has(window), what="window closed")
 
+    def test_popup_stays_off_the_taskbar(self):
+        # A window's tooltip or menu is drawn below the taskbar: one that
+        # would reach it stops above it. A fullscreen window covers the
+        # taskbar, and its menus use the whole output.
+        magenta = (255, 0, 255)
+        bar = 48
+        # vela-pattern opens its menu with the window, which must not be
+        # rising into place meanwhile.
+        os.makedirs(os.path.dirname(self.vela.config_path()), exist_ok=True)
+        with open(self.vela.config_path(), "w") as conf:
+            conf.write("animation-effects=no\n")
+        self.vela.command("reload-config")
+        self.vela.clients.append(subprocess.Popen([tool("vela-panel"), "taskbar"], env=self.vela.client_env))
+        self.vela.wait_for(lambda s: any(layer["mapped"] for layer in s["layers"]), what="the taskbar")
+        for options, reserved in (([], bar), (["--fullscreen-parent"], 0)):
+            with self.subTest(options=options):
+                window = self.vela.open_window(300, 200, command=[
+                    tool("vela-pattern"), *options, "--popup", "40,2000", "300", "200"])
+                self.vela.wait_for(lambda s: s.window(window)["fullscreen"] == bool(options), what="the window")
+                self.vela.wait_still(window)
+                state = self.vela.state()
+                x = state.window(window)["x"] + 40
+                bottom = state.output["y"] + state.output["h"] - reserved
+
+                def at(lx, ly):
+                    return self.vela.pixels().at(round(lx * self.scale), round(ly * self.scale))
+                self.vela.wait_for(lambda _: at(x + 100, bottom - 3) == at(x + 100, bottom - 147) == magenta,
+                                   what="the whole menu at the bottom", read_state=False)
+                self.assertNotEqual(at(x + 100, bottom - 154), magenta)
+                self.vela.keys("alt+F4")
+                self.vela.wait_for(lambda s: not s.has(window), what="window closed")
+
+    def test_popup_of_a_window_above_or_below_the_taskbar(self):
+        # What counts is where the window is drawn, not that it is fullscreen:
+        # one that stepped back for another window has the taskbar over it,
+        # and a dialog of one in the foreground covers the taskbar too.
+        magenta = (255, 0, 255)
+        self.vela.clients.append(subprocess.Popen([tool("vela-panel"), "taskbar"], env=self.vela.client_env))
+        self.vela.wait_for(lambda s: any(layer["mapped"] for layer in s["layers"]), what="the taskbar")
+        for case, reserved in (("stepped back", 48), ("dialog", 0)):
+            with self.subTest(case=case):
+                dialog = ["--transient-delay", "0"] if case == "dialog" else []
+                self.vela.open_window(command=[tool("vela-pattern"), "--fullscreen-parent", *dialog,
+                                               "--popup-on-hover", "--popup", "40,2000", "300", "200"])
+                state = self.vela.wait_for(lambda s: any(w["fullscreen"] for w in s.windows), what="the window")
+                full = next(w["id"] for w in state.windows if w["fullscreen"])
+                if dialog:
+                    state = self.vela.wait_for(lambda s: len(s.windows) == 2, what="its dialog")
+                    other = next(w["id"] for w in state.windows if not w["fullscreen"])
+                else:
+                    other = self.vela.open_window(300, 200)
+                self.vela.wait_for(lambda s: s["focused"] == other, what="the other window in front")
+                self.vela.wait_still(other)
+                state = self.vela.state()
+                over = state.window(other) if dialog else {"x": 0, "y": 0}
+                self.vela.input("move", over["x"] + 30, over["y"] + 60, "sleep", 100,
+                                "move", over["x"] + 32, over["y"] + 61, "sleep", 100)
+                x = over["x"] + 40 + 100
+                bottom = state.output["y"] + state.output["h"] - reserved
+
+                def at(lx, ly):
+                    return self.vela.pixels().at(round(lx * self.scale), round(ly * self.scale))
+                self.vela.wait_for(lambda _: at(x, bottom - 3) == at(x, bottom - 147) == magenta,
+                                   what="the whole menu at the bottom", read_state=False)
+                self.assertNotEqual(at(x, bottom - 154), magenta)
+                for window in (other, full):
+                    self.vela.close_window(window)
+
+
 class WindowsAt125(Windows):
     """Le stesse prove a scala frazionaria."""
     scale = 1.25

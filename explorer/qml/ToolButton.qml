@@ -44,15 +44,7 @@ T.ToolButton {
 
     Keys.onReturnPressed: clicked()
     Keys.onEnterPressed: clicked()
-    onClicked: { tipTimer.stop(); tip.visible = false }
-    onHoveredChanged: {
-        if (hovered && tooltip !== "") {
-            tipTimer.restart()
-        } else {
-            tipTimer.stop()
-            tip.visible = false
-        }
-    }
+    onClicked: tip.dismiss()
 
     background: Fill {
         radius: !button.expressive ? Theme.nested(button.outerRadius, button.outerGap, Theme.radius)
@@ -100,37 +92,11 @@ T.ToolButton {
         }
     }
 
-    // Tooltip shown below the button after hovering briefly.
-    Timer {
-        id: tipTimer
-        interval: 600
-        onTriggered: {
-            const host = button.Window.window ? button.Window.window.contentItem : null
-            if (!host) return
-            tip.parent = host
-            const p = button.mapToItem(host, button.width / 2, button.height + 6)
-            tip.x = Math.max(4, Math.min(host.width - tip.width - 4, p.x - tip.width / 2))
-            tip.y = p.y
-            tip.visible = true
-        }
-    }
-    Rectangle {
+    HoverTip {
         id: tip
-        objectName: "tooltip"
-        visible: false
-        z: 1000
-        width: tipText.implicitWidth + 16
-        height: tipText.implicitHeight + 10
-        radius: button.expressive ? Theme.shapeExtraSmall : Theme.radius
-        color: button.expressive ? Theme.inverseSurface : Theme.flyout
-        border.width: button.expressive ? 0 : 1
-        border.color: Theme.stroke
-        Text {
-            id: tipText
-            anchors.centerIn: parent
-            text: button.tooltip
-            color: button.expressive ? Theme.inverseSurfaceText : Theme.text
-            font.pixelSize: Theme.fontCaption
-        }
+        target: button
+        text: button.tooltip
+        hovered: button.hovered
+        expressive: button.expressive
     }
 }

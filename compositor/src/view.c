@@ -940,14 +940,49 @@ bool vela_view_is_transient_of(struct vela_view *view, struct vela_view *ancesto
     return false;
 }
 
+bool vela_view_covers_panels(const struct vela_view *view)
+{
+    return view->tree->node.parent == view->server->layers.fullscreen;
+}
+
+bool vela_view_dialog_reaches(struct vela_view *view, struct vela_view *ancestor)
+{
+    enum { MAX_DEPTH = 64 };
+    struct vela_output *output = vela_view_output(ancestor);
+    if (!output) {
+        return true;
+    }
+    struct wlr_box area = vela_output_box(output);
+    // From `view` up: what of the chain is on screen.
+    struct wlr_box frames[MAX_DEPTH];
+    int count = 0;
+    struct vela_view *each = view;
+    for (int depth = 0; each && each != ancestor && depth < MAX_DEPTH; ++depth) {
+        if (each == view || (each->mapped && !each->minimized && vela_view_on_current_workspace(each))) {
+            frames[count++] = vela_view_frame_box(each);
+        }
+        each = view_parent(each);
+    }
+    bool reaches[MAX_DEPTH];
+    for (int i = count - 1; i >= 0; --i) {
+        struct wlr_box overlap;
+        reaches[i] = wlr_box_intersection(&overlap, &area, &frames[i]);
+        for (int above = i + 1; above < count && !reaches[i]; ++above) {
+            reaches[i] = reaches[above] && wlr_box_intersection(&overlap, &frames[above], &frames[i]);
+        }
+    }
+    return count > 0 && reaches[0];
+}
+
+// On another output than the fullscreen window a dialog is a window like the
+// others there: above the panels it would hide Start and the taskbar of an
+// output nothing is fullscreen on.
 static bool transient_has_visible_fullscreen_ancestor(struct vela_view *view)
 {
     struct vela_view *parent = view_parent(view);
     for (int depth = 0; parent && depth < 64; ++depth) {
-        if (!parent->mapped) {
-            return false;
-        }
-        if (parent->fullscreen && parent->tree->node.parent == view->server->layers.fullscreen) {
+        if (parent->mapped && parent->fullscreen && vela_view_covers_panels(parent)
+            && vela_view_dialog_reaches(view, parent)) {
             return true;
         }
         parent = view_parent(parent);
@@ -955,55 +990,120 @@ static bool transient_has_visible_fullscreen_ancestor(struct vela_view *view)
     return false;
 }
 
-static void update_transient_layer(struct vela_view *view)
+// The layer a dialog belongs in now, or the one it is in if that is not
+// decided here.
+static struct vela_tree *transient_layer(struct vela_view *view)
 {
     // Outgoing views are owned by the workspace slide until finish_switch.
     if (!view->mapped || view->fullscreen
         || view->tree->node.parent == view->server->layers.windows_out) {
-        return;
+        return view->tree->node.parent;
     }
     // A formerly fullscreen child must return to the normal window layer
     // when its parent is destroyed or its XDG parent relationship is cleared.
-    if (!view_parent(view) && view->tree->node.parent != view->server->layers.fullscreen) {
-        return;
+    if (!view_parent(view) && !vela_view_covers_panels(view)) {
+        return view->tree->node.parent;
     }
-    struct vela_tree *target = transient_has_visible_fullscreen_ancestor(view)
-        ? view->server->layers.fullscreen : view->server->layers.windows;
+    return transient_has_visible_fullscreen_ancestor(view) ? view->server->layers.fullscreen
+                                                           : view->server->layers.windows;
+}
+
+static void update_transient_layer(struct vela_view *view)
+{
+    struct vela_tree *target = transient_layer(view);
     if (view->tree->node.parent != target) {
         vela_node_reparent(&view->tree->node, target);
     }
 }
 
-void vela_views_sync_transient_layers(struct vela_server *server)
+bool vela_views_transients_misplaced(struct vela_server *server)
 {
     struct vela_view *view;
-    wl_list_for_each (view, &server->views, link) {
-        update_transient_layer(view);
+    wl_list_for_each(view, &server->views, link)
+    {
+        if (view->tree->node.parent != transient_layer(view)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool node_is_below(const struct vela_node *node, const struct vela_node *other)
+{
+    for (const struct wl_list *at = node->link.next; at != &node->parent->children; at = at->next) {
+        if (at == &other->link) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void vela_views_keep_transients_above(struct vela_server *server)
+{
+    // One that moves can leave its own dialogs below it, for the next pass.
+    bool moved = true;
+    for (int pass = 0; moved && pass < 32; ++pass) {
+        moved = false;
+        struct vela_view *view;
+        wl_list_for_each(view, &server->views, link)
+        {
+            struct vela_tree *layer = view->tree->node.parent;
+            if (!view->mapped || !layer || vela_view_stays_below(view)) {
+                continue;
+            }
+            struct vela_view *parent = view_parent(view);
+            for (int depth = 0; parent && depth < 64 && (!parent->mapped || parent->tree->node.parent != layer);
+                 ++depth) {
+                parent = view_parent(parent);
+            }
+            // A fullscreen window in the background goes below the others of its
+            // output (focus.c), also the one it was opened from. And X11 windows
+            // can name each other: neither goes first.
+            if (parent && (!view->fullscreen || parent->fullscreen) && parent != view && parent->mapped
+                && parent->tree->node.parent == layer && node_is_below(&view->tree->node, &parent->tree->node)
+                && !vela_view_is_transient_of(parent, view)) {
+                vela_node_place_above(&view->tree->node, &parent->tree->node);
+                moved = true;
+            }
+        }
     }
 }
 
+void vela_views_sync_transient_layers(struct vela_server *server)
+{
+    // Each lands on top of its new layer: the last used last.
+    struct vela_view *view;
+    wl_list_for_each_reverse(view, &server->views, link)
+    {
+        update_transient_layer(view);
+    }
+    vela_views_keep_transients_above(server);
+}
+
 // Focusing a fullscreen parent must not raise it over an existing dialog.
-// Keep each mapped child above the immediate parent, recursively, including
-// when a modal dialog has its own transient descendants.
-static void raise_transient_descendants(struct vela_view *parent, unsigned depth)
+// Keep each mapped child in `layer` above the immediate parent, recursively,
+// including when a modal dialog has its own transient descendants. One in between
+// can be in another layer.
+static void raise_transient_descendants(struct vela_view *parent, const struct vela_tree *layer, unsigned depth)
 {
     if (depth >= 32) {
         return;
     }
     struct vela_view *child;
     wl_list_for_each_reverse (child, &parent->server->views, link) {
-        if (!child->mapped || child == parent || view_parent(child) != parent
-            || child->tree->node.parent != parent->tree->node.parent) {
+        if (child == parent || view_parent(child) != parent) {
             continue;
         }
-        vela_node_raise_to_top(&child->tree->node);
-        raise_transient_descendants(child, depth + 1);
+        if (child->mapped && child->tree->node.parent == layer) {
+            vela_node_raise_to_top(&child->tree->node);
+        }
+        raise_transient_descendants(child, layer, depth + 1);
     }
 }
 
 void vela_views_raise_transients(struct vela_view *view)
 {
-    raise_transient_descendants(view, 0);
+    raise_transient_descendants(view, view->tree->node.parent, 0);
 }
 
 void vela_view_parent_changed(struct vela_view *view)
@@ -1743,7 +1843,7 @@ void vela_view_unmapped(struct vela_view *view)
     vela_tree_set_output_box(view->tree, (struct wlr_box) { 0 });
     vela_view_update_shape(view);
     vela_node_set_enabled(&view->tree->node, false);
-    if (view->tree->node.parent == view->server->layers.fullscreen) {
+    if (vela_view_covers_panels(view)) {
         vela_node_reparent(&view->tree->node, view->server->layers.windows);
     }
     destroy_handles(view);
@@ -2192,7 +2292,7 @@ bool vela_views_fullscreen_on(struct vela_server *server, struct vela_output *ou
     struct vela_view *view;
     wl_list_for_each (view, &server->views, link) {
         if (view->mapped && view->fullscreen && !view->minimized && vela_view_on_current_workspace(view)
-            && view->tree->node.parent == server->layers.fullscreen && vela_view_output(view) == output) {
+            && vela_view_covers_panels(view) && vela_view_output(view) == output) {
             return true;
         }
     }

@@ -71,8 +71,15 @@ static void set_desktop_enabled(struct vela_server *server, bool enabled)
 {
     struct vela_layers *l = &server->layers;
     struct vela_tree *layers[] = {
-        l->background, l->bottom, l->windows, l->windows_out, l->top, l->top_above_fullscreen,
-        l->fullscreen, l->x11_popups, l->overlay, l->drag,
+        l->background,
+        l->bottom,
+        l->windows,
+        l->windows_out,
+        l->top,
+        l->fullscreen,
+        l->x11_popups,
+        l->overlay,
+        l->drag,
     };
     for (size_t i = 0; i < sizeof(layers) / sizeof(layers[0]); ++i) {
         vela_node_set_enabled(&layers[i]->node, enabled);

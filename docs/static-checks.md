@@ -20,7 +20,7 @@ Every executable `scripts/ci/static/<lane>.sh` is a lane. It runs from the repos
 |---|---|
 | `clang-format` | `.clang-format` on the C and C++ lines changed since the base, with clang-format 18 through [`format-changed.sh`](../scripts/format-changed.sh) |
 | `docs` | [`check-docs.py`](../scripts/check-docs.py): local links, anchors and build dependency lists |
-| `qml-controls` | [`qml-controls.sh`](../scripts/ci/static/qml-controls.sh): no generic `QtQuick.Controls` import, and `QtQuick.Dialogs` only in Settings. Either can load the desktop's style, which replaces the text renderer ([renderer](renderer.md)) |
+| `qml-controls` | [`qml-controls.sh`](../scripts/ci/static/qml-controls.sh): no generic `QtQuick.Controls` import, and `QtQuick.Dialogs` only in Settings. Either can load the desktop's style, which replaces the text renderer ([renderer](renderer.md)). No `ToolTip`, `Popup` or `Menu` besides Settings' `Flyout`: `HoverTip` is the apps' tooltip. It matches these types' names, in comments and strings too, not one drawn with other items or a window such as the taskbar's ([visual coherence](visual-coherence.md#614-what-shows-in-front-and-where-it-fits)) |
 | `qml-scroll` | [`check-qml-scroll.py`](../scripts/check-qml-scroll.py): every scrolling view has a `WheelScroll` ([visual coherence](visual-coherence.md#613-one-distance-a-notch)) |
 | `qt-private` | Private Qt GUI headers, native interfaces and CMake links outside the RHI glyph test. See [Qt import checks](qt-private-api.md) for the linked binaries. |
 | `ruff` | Ruff with the rules and version of [`ruff.toml`](../ruff.toml) |

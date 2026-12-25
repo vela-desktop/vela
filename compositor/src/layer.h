@@ -5,9 +5,10 @@
 #define VELA_LAYER_H
 
 // Shell pieces (wlr-layer-shell): taskbar, Start menu, wallpaper,
-// notifications. Each sits in the scene layer it asks for; those that want the
-// keyboard and sit in the "top" layer rise above fullscreen (like Windows: the
-// Start menu opens above a game too, which instead covers the taskbar).
+// notifications. Each sits in the scene layer it asks for, the last shown in
+// front (docs/visual-coherence.md §6.14). A fullscreen window covers the "top" layer
+// until one of its panels takes the keyboard, such as the Start menu, which
+// opens above a game too, like on Windows (vela_fullscreen_restack).
 
 #include <stdbool.h>
 #include <stdint.h>

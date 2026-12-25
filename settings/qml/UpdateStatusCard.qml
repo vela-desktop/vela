@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 import QtQuick
-import QtQuick.Controls.Basic as QQC
 import Vela.Controls
 import Vela.Updates
 
@@ -96,6 +95,7 @@ Card {
         // Checking again refreshes the proposed commit and release notes
         // without installing anything. The daemon schedules the next automatic check.
         Button {
+            id: recheck
             objectName: "recheck"
             visible: card.available && card.hasUpdate
             icon.name: "view-refresh"
@@ -104,11 +104,14 @@ Card {
             // Keep the compact hit target stable, independent of content sizing.
             width: card.compactActions ? 44 : implicitWidth
             Accessible.name: qsTr("Check again")
-            QQC.ToolTip.visible: card.compactActions && hovered
-            QQC.ToolTip.text: qsTr("Check again")
-            QQC.ToolTip.delay: 600
             usable: !Updates.busy
-            onClicked: Updates.check()
+            onClicked: { recheckTip.dismiss(); Updates.check() }
+            HoverTip {
+                id: recheckTip
+                target: recheck
+                text: qsTr("Check again")
+                hovered: card.compactActions && recheck.hovered
+            }
         }
 
         Button {

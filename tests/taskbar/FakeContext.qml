@@ -30,6 +30,11 @@ QtObject {
         property var launchedRows: []
         property var geometries: ({})
         function activate(row) { activatedRows = activatedRows.concat([row]) }
+        property bool minimized: false
+        property var windowActions: []
+        function rowForKey(key) { return Number(key.split("-")[1]) }
+        function windowState(row) { return { maximized: false, minimized: minimized } }
+        function windowAction(row, action) { windowActions = windowActions.concat([action]) }
         function launchNew(row) { launchedRows = launchedRows.concat([row]) }
         function setButtonGeometry(row, window, rect) { geometries[row] = rect }
         function appIds(row) { return ["app-" + row] }
@@ -106,6 +111,8 @@ QtObject {
     }
     property QtObject effects: QtObject { function setBlur(window, rects, radius) {} }
     property QtObject apps: QtObject {
+        property var launchedIds: []
+        function launchId(id) { launchedIds = launchedIds.concat([id]) }
         function actions(id) { return [] }
         function iconForAppId(id) { return "" }
     }
