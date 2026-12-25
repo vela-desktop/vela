@@ -10,10 +10,13 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
-- Tooltips are no longer hidden. Those of the icons in the taskbar's hidden
-  icons panel appeared behind it and now rest beside it, and taskbar tooltips
-  show above open panels such as Quick Settings. The tooltips and menus of
-  Wayland apps that reached the taskbar went behind it and now stay clear of it.
+- Tooltips, menus and window previews are no longer hidden. The tooltips of the
+  icons in the taskbar's hidden icons panel appeared behind it and now rest
+  beside it, and the taskbar's tooltips and previews show above open panels such
+  as Start. The tooltips and menus of Wayland apps that reached the taskbar went
+  behind it and now stay clear of it. In File Explorer the status bar's tooltips,
+  and in Settings the "..." menus near the bottom, were cut by the window's edge
+  and now open upwards.
 
 - Experimental: on NixOS, `nix run github:vela-desktop/vela` builds Vela and opens
   it in a window, without installing it. The flake's module installs Vela as a

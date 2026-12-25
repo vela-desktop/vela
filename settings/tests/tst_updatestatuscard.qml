@@ -91,6 +91,12 @@ Item {
             verify(recheck.subtle)
             compare(recheck.Accessible.name, "Check again")
             tryCompare(recheck, "width", 44)
+            // Without its text the button says what it does in a tooltip.
+            const tip = findChild(recheck, "tooltip")
+            mouseMove(recheck, 5, 5)
+            tryVerify(() => tip.visible, 2000)
+            mouseMove(card, 5, card.height - 5)
+            tryVerify(() => !tip.visible)
             card.width = 700
             compare(recheck.text, "Check again")
             tryVerify(() => recheck.width > 44)

@@ -430,6 +430,21 @@ class QmlControlsLaneTests(unittest.TestCase):
         })
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
+    def test_a_private_tooltip_or_popup_is_reported(self):
+        for line in ("    QQC.ToolTip.visible: hovered\n", "    ToolTip { text: name }\n", "    C.Popup {\n",
+                     "    popup: T.Popup{\n", "    C.Menu {\n"):
+            with self.subTest(line=line):
+                result = self.run_lane({"settings/qml/A.qml": line})
+                self.assertEqual(result.returncode, 1, result.stderr)
+                self.assertIn("settings/qml/A.qml:1:", result.stdout)
+
+    def test_the_shared_ones_pass(self):
+        result = self.run_lane({
+            "settings/qml/Flyout.qml": "T.Popup {\n",
+            "settings/qml/B.qml": "Flyout {\n    HoverTip { }\n    MoreMenu { }\n    TextMenu { }\n}\n",
+        })
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+
 
 if __name__ == "__main__":
     unittest.main()

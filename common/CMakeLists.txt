@@ -190,6 +190,7 @@ set(CONTROLS_QML_FILES
     controls/Shadow.qml
     controls/PanelMotion.qml
     controls/Dialog.qml
+    controls/HoverTip.qml
     controls/StartIcon.qml
     controls/NavigationShortcuts.qml
     controls/WheelScroll.qml)

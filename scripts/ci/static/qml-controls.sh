@@ -24,4 +24,10 @@ report "Import QtQuick.Controls.Basic or QtQuick.Templates, not the desktop's st
     '\bimport[[:space:]]+QtQuick\.Controls([^.[:alnum:]_]|$)' -- '*.qml'
 report "QtQuick.Dialogs needs the Basic style, which only Settings selects" \
     '\bimport[[:space:]]+QtQuick\.Dialogs([^.[:alnum:]_]|$)' -- '*.qml' ':!settings/'
+# One tooltip and one flyout: each picks a side with room and stays inside the
+# window (docs/visual-coherence.md §6.14). A private one forgets to.
+report "Use Vela.Controls' HoverTip for a tooltip" \
+    '\bToolTip[[:space:]]*[.{]' -- '*.qml'
+report "Use Settings' Flyout for what opens over the page" \
+    '\b(Popup|Menu)[[:space:]]*\{' -- '*.qml' ':!settings/qml/Flyout.qml'
 exit "$failed"

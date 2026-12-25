@@ -1238,6 +1238,46 @@ scroll bar stays hidden. A handler in each view is how Files came to differ.
 `pixelDelta`. An exception says why in a comment: `// scroll: the wheel over an
 app is its volume`.
 
+### 6.14 What shows in front, and where it fits
+
+A tooltip, a menu or a preview must be seen whole. Each used to decide alone
+what it goes over and where it has room, and some got it wrong: behind the
+panel they belong to, behind the taskbar, past the window's edge. Now three
+rules decide, each in one place (0.3.0, #488).
+
+1. **Between panels, the last shown is in front** (`layer.c`). A shell piece
+   sits in the layer it asks for, over what was there when it appears. Taking
+   the keyboard doesn't matter: until 0.2 it put a `top` panel in a tree of its
+   own above fullscreen windows, so tooltips and previews, which never take it,
+   always ended up behind Start, Quick Settings and the tray's drawer. That
+   tree was from before `vela_fullscreen_restack` (#158), which already makes
+   the fullscreen window step back while a panel has the keyboard. A panel its
+   client leaves open goes behind a fullscreen window the user goes back to,
+   like the taskbar.
+2. **A window's popups fit where the window is seen** (`popup.c`). They are
+   drawn with their window, which its animations, snapshots, captures and
+   desktop switches rely on, so what covers it covers them: they keep to the
+   area free of panels, or have the whole output if the window is drawn above
+   the panels. `vela_view_covers_panels()` answers that, not `fullscreen`,
+   which is the state the app asked for: a fullscreen window that stepped back
+   has the taskbar over it, and a dialog of one in the foreground covers it
+   (on that output: on another one the dialog is a window like the others).
+3. **What an app draws in its window stays inside it.** `HoverTip`
+   (`Vela.Controls`) is the tooltip of Vela's apps and `Flyout`
+   (`settings/qml`) what a control of Settings opens over the page: under the
+   control, above it where there is no room below, never past an edge. The
+   `qml-controls` lane ([static checks](static-checks.md#lanes)) reports a
+   private one.
+
+Which layer a new shell panel asks for: `top`, unless it must show over
+notifications and the volume (`overlay`). An `overlay` panel that takes the
+keyboard takes it from the password prompt too, so the previews, which can,
+stay on `top`.
+
+Limits: an app whose popup allows no flip, slide or resize can still have it
+behind the taskbar, and one already open doesn't move when the taskbar comes
+back over its window.
+
 ## 7. Verification
 
 Three kinds, kept apart:

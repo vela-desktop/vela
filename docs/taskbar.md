@@ -332,9 +332,8 @@ the taskbar: click, middle click, right click for the app's menu, tooltip.
 Choosing an entry or activating an icon closes it, as do a click outside
 and Esc. Arrows and Enter work in it, and the selected icon stays in view.
 An icon's tooltip rests 8 units past the drawer, not above the taskbar as
-the others do: there it would cover the icons nearest to the bar. The
-tooltip's window is on the "overlay" layer, since the compositor raises the
-"top" panels that take the keyboard, such as the drawer, over the others.
+the others do: there it would cover the icons nearest to the bar. What it
+shows in front of: [visual coherence](visual-coherence.md#614-what-shows-in-front-and-where-it-fits).
 
 ## 9. Drag and drop onto the taskbar
 
@@ -464,8 +463,8 @@ They slide in from the bar's side. The desktop icons and Task View keep out
 of the bar's space as now; the compositor already reserves an exclusive
 zone on any edge, so maximized and snapped windows follow, and the menus and
 tooltips of Wayland windows (`popup.c`) stay out of it too: they are drawn
-with their window, below the bar. Only a fullscreen window's use the whole
-output. A tray icon is dragged off the bar towards the middle of the screen to
+with their window, below the bar. Only those of a window drawn above the bar
+(fullscreen in the foreground, and its dialogs) use the whole output. A tray icon is dragged off the bar towards the middle of the screen to
 go in the drawer, whichever edge that is.
 
 What opens from the **keyboard** (Start with Win, quick settings with
