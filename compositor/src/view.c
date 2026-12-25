@@ -945,12 +945,31 @@ bool vela_view_covers_panels(const struct vela_view *view)
     return view->tree->node.parent == view->server->layers.fullscreen;
 }
 
+// Whether `view`, a dialog of the fullscreen window `ancestor`, is on its output
+// (`area`), or over another of its dialogs that is, which it must stay above.
+static bool dialog_reaches(struct vela_view *view, const struct vela_view *ancestor, const struct wlr_box *area)
+{
+    for (int depth = 0; view && view != ancestor && depth < 64; ++depth) {
+        struct wlr_box frame = vela_view_frame_box(view);
+        struct wlr_box overlap;
+        if (wlr_box_intersection(&overlap, area, &frame)) {
+            return true;
+        }
+        struct vela_view *parent = view_parent(view);
+        struct wlr_box below = parent ? vela_view_frame_box(parent) : (struct wlr_box) { 0 };
+        if (!wlr_box_intersection(&overlap, &below, &frame)) {
+            return false;
+        }
+        view = parent;
+    }
+    return false;
+}
+
 // On another output than the fullscreen window a dialog is a window like the
 // others there: above the panels it would hide Start and the taskbar of an
 // output nothing is fullscreen on.
 static bool transient_has_visible_fullscreen_ancestor(struct vela_view *view)
 {
-    struct wlr_box frame = vela_view_frame_box(view);
     struct vela_view *parent = view_parent(view);
     for (int depth = 0; parent && depth < 64; ++depth) {
         if (!parent->mapped) {
@@ -959,8 +978,7 @@ static bool transient_has_visible_fullscreen_ancestor(struct vela_view *view)
         if (parent->fullscreen && vela_view_covers_panels(parent)) {
             struct vela_output *output = vela_view_output(parent);
             struct wlr_box area = output ? vela_output_box(output) : (struct wlr_box) { 0 };
-            struct wlr_box overlap;
-            return !output || wlr_box_intersection(&overlap, &area, &frame);
+            return !output || dialog_reaches(view, parent, &area);
         }
         parent = view_parent(parent);
     }
