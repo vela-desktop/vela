@@ -25,9 +25,33 @@ report "Import QtQuick.Controls.Basic or QtQuick.Templates, not the desktop's st
 report "QtQuick.Dialogs needs the Basic style, which only Settings selects" \
     '\bimport[[:space:]]+QtQuick\.Dialogs([^.[:alnum:]_]|$)' -- '*.qml' ':!settings/'
 # One tooltip and one flyout: each picks a side with room and stays inside the
-# window (docs/visual-coherence.md §6.14). A private one forgets to.
-report "Use Vela.Controls' HoverTip for a tooltip" \
-    '\bToolTip[[:space:]]*[.{]' -- '*.qml'
-report "Use Settings' Flyout for what opens over the page" \
-    '\b(Popup|Menu)[[:space:]]*\{' -- '*.qml' ':!settings/qml/Flyout.qml'
+# window (docs/visual-coherence.md §6.14). A private one forgets to. A type and
+# its brace can be on different lines, or have a comment in between.
+python3 - <<'PYTHON' || failed=1
+import re
+import subprocess
+import sys
+from pathlib import Path
+
+SKIPPED = re.compile(r"""/\*.*?\*/|//[^\n]*|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'""", re.DOTALL)
+PRIVATE = {
+    r"\bToolTip\s*[.{]": "Use Vela.Controls' HoverTip for a tooltip",
+    r"\b(?:Popup|Menu)\s*\{": "Use Settings' Flyout for what opens over the page",
+}
+found = False
+for name in subprocess.check_output(["git", "ls-files", "-z", "*.qml"], text=True).split("\0"):
+    path = Path(name)
+    if not path.is_file() or name == "settings/qml/Flyout.qml":
+        continue
+    source = path.read_text(encoding="utf-8")
+    # Comments and strings become blanks, on as many lines.
+    code = SKIPPED.sub(lambda match: re.sub(r"[^\n]", " ", match[0]), source)
+    for pattern, message in PRIVATE.items():
+        for match in re.finditer(pattern, code):
+            line = code.count("\n", 0, match.start()) + 1
+            print(f"{name}:{line}:{source.splitlines()[line - 1]}")
+            print(message, file=sys.stderr)
+            found = True
+sys.exit(found)
+PYTHON
 exit "$failed"

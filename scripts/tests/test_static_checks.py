@@ -432,7 +432,8 @@ class QmlControlsLaneTests(unittest.TestCase):
 
     def test_a_private_tooltip_or_popup_is_reported(self):
         for line in ("    QQC.ToolTip.visible: hovered\n", "    ToolTip { text: name }\n", "    C.Popup {\n",
-                     "    popup: T.Popup{\n", "    C.Menu {\n"):
+                     "    popup: T.Popup{\n", "    C.Menu {\n", "    C.Popup\n    {\n", "    C.Popup // why\n    {\n",
+                     "    C.ToolTip /* why */ { text: name }\n", "    C.Menu /* two\n lines */ {\n"):
             with self.subTest(line=line):
                 result = self.run_lane({"settings/qml/A.qml": line})
                 self.assertEqual(result.returncode, 1, result.stderr)
@@ -442,6 +443,7 @@ class QmlControlsLaneTests(unittest.TestCase):
         result = self.run_lane({
             "settings/qml/Flyout.qml": "T.Popup {\n",
             "settings/qml/B.qml": "Flyout {\n    HoverTip { }\n    MoreMenu { }\n    TextMenu { }\n}\n",
+            "settings/qml/C.qml": "// Not a Popup {\nItem { /* ToolTip.text\n */ property string a: \"Menu {\" }\n",
         })
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
