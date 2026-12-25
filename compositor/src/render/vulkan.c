@@ -255,18 +255,30 @@ static bool supports_calibrated_timestamps(struct vela_vulkan *vk)
     return device && monotonic;
 }
 
-static bool select_buffer_allocator(struct vela_vulkan *vk, const VkPhysicalDeviceDriverProperties *driver)
+static bool is_virtio_gpu_driver(const char *kernel_driver)
+{
+    return kernel_driver && strcmp(kernel_driver, "virtio_gpu") == 0;
+}
+
+static bool select_buffer_allocator(
+    struct vela_vulkan *vk, const VkPhysicalDeviceDriverProperties *driver, const char *kernel_driver)
 {
     vk->venus = driver->driverID == VK_DRIVER_ID_MESA_VENUS;
+    // Mesa <= 26.3.x radeonsi disables modifier support on virtio_gpu (Mesa
+    // issue 16922, fixed on Mesa main by MR !46503), so GBM modifier allocation
+    // and explicit-modifier EGL fail while RADV still advertises modifiers.
+    // Remove this workaround once affected Mesa releases are no longer in use.
+    vk->amd_native_context = driver->driverID == VK_DRIVER_ID_MESA_RADV && is_virtio_gpu_driver(kernel_driver);
     const char *allocator = getenv("VELA_ALLOCATOR");
     if (allocator && strcmp(allocator, "auto") && strcmp(allocator, "gbm") && strcmp(allocator, "vulkan")) {
         wlr_log(WLR_ERROR, "Invalid VELA_ALLOCATOR=%s (expected auto, gbm or vulkan)", allocator);
         return false;
     }
-    vk->export_buffers = allocator && strcmp(allocator, "auto")
-        ? strcmp(allocator, "vulkan") == 0 : vk->venus;
-    wlr_log(WLR_INFO, "Output buffer allocator: %s (Vulkan driver %s)",
-        vk->export_buffers ? "Vulkan DMA-BUF export" : "GBM", driver->driverName);
+    vk->export_buffers = allocator && strcmp(allocator, "auto") ? strcmp(allocator, "vulkan") == 0
+                                                                : (vk->venus || vk->amd_native_context);
+    wlr_log(WLR_INFO, "Output buffer allocator: %s (Vulkan driver %s%s)",
+        vk->export_buffers ? "Vulkan DMA-BUF export" : "GBM", driver->driverName,
+        vk->amd_native_context ? ", virtio_gpu native context" : "");
     return true;
 }
 
@@ -284,7 +296,7 @@ static bool supports_release_fences(const struct vela_vulkan *vk, const VkExtens
     return (props.externalFenceFeatures & VK_EXTERNAL_FENCE_FEATURE_EXPORTABLE_BIT) != 0;
 }
 
-static bool create_device(struct vela_vulkan *vk)
+static bool create_device(struct vela_vulkan *vk, VkPhysicalDeviceDriverProperties *driver_out)
 {
     uint32_t family_count = 0;
     vkGetPhysicalDeviceQueueFamilyProperties(vk->physical, &family_count, NULL);
@@ -350,7 +362,8 @@ static bool create_device(struct vela_vulkan *vk)
         .pNext = &driver,
     };
     vkGetPhysicalDeviceProperties2(vk->physical, &properties);
-    if (!select_buffer_allocator(vk, &driver)) return false;
+    vk->venus = driver.driverID == VK_DRIVER_ID_MESA_VENUS;
+    if (driver_out) *driver_out = driver;
     bool nvidia = driver.driverID == VK_DRIVER_ID_NVIDIA_PROPRIETARY;
     unsigned driver_major = properties.properties.driverVersion >> 22;
     const char *override = getenv("VELA_SYNC_FILE");
@@ -561,15 +574,19 @@ bool vela_vulkan_exports_buffers(const struct vela_vulkan *vk)
 bool vela_vulkan_configure_clients(const struct vela_vulkan *vk)
 {
     // VirGL GBM resources are not necessarily registered in the host's Venus
-    // context. Importing one can abort *inside* vkGetMemoryFdPropertiesKHR.
-    // Zink uses Venus for OpenGL allocation as well as drawing. Keep explicit
-    // overrides (even empty ones) available for controlled driver comparisons.
-    if (!vk->venus || getenv("MESA_LOADER_DRIVER_OVERRIDE")) return true;
+    // context (importing one can abort *inside* vkGetMemoryFdPropertiesKHR),
+    // and Mesa <= 26.3.x radeonsi disables modifiers on virtio_gpu (Mesa
+    // issue 16922, fixed on Mesa main by MR !46503), so explicit-modifier EGL
+    // fails on AMD DRM native context. Zink uses Vulkan for OpenGL allocation
+    // as well as drawing. Keep explicit overrides (even empty ones) available
+    // for controlled driver comparisons.
+    if ((!vk->venus && !vk->amd_native_context) || getenv("MESA_LOADER_DRIVER_OVERRIDE")) return true;
+    const char *context = vk->venus ? "Venus" : "AMD native context";
     if (setenv("MESA_LOADER_DRIVER_OVERRIDE", "zink", 0) != 0) {
-        wlr_log_errno(WLR_ERROR, "Venus: cannot configure the OpenGL client driver");
+        wlr_log_errno(WLR_ERROR, "%s: cannot configure the OpenGL client driver", context);
         return false;
     }
-    wlr_log(WLR_INFO, "Venus: OpenGL clients use Zink on Vulkan (MESA_LOADER_DRIVER_OVERRIDE=zink)");
+    wlr_log(WLR_INFO, "%s: OpenGL clients use Zink on Vulkan (MESA_LOADER_DRIVER_OVERRIDE=zink)", context);
     return true;
 }
 
@@ -677,11 +694,23 @@ struct vela_vulkan *vela_vulkan_create(int backend_drm_fd, bool *device_lost)
     if (device_lost) *device_lost = false;
     struct vela_vulkan *vk = VELA_NEW(struct vela_vulkan);
     vk->render_fd = -1;
-    if (!create_instance(vk) || !pick_physical_device(vk, backend_drm_fd) || !create_device(vk)
+    VkPhysicalDeviceDriverProperties driver = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES };
+    if (!create_instance(vk) || !pick_physical_device(vk, backend_drm_fd) || !create_device(vk, &driver)
         || !open_render_node(vk)) {
         // The Vulkan context is destroyed before returning NULL; preserve the
         // reason so the caller does not mistake device loss for missing features.
         if (device_lost) *device_lost = vk->loss.lost;
+        vela_vulkan_destroy(vk);
+        return NULL;
+    }
+    drmVersionPtr version = drmGetVersion(vk->render_fd);
+    if (!version) {
+        wlr_log(WLR_INFO, "%s: cannot query DRM driver name on render node", vk->name);
+    }
+    // Must run before query_formats(), which checks vk->export_buffers.
+    bool allocator_ok = select_buffer_allocator(vk, &driver, version ? version->name : NULL);
+    if (version) drmFreeVersion(version);
+    if (!allocator_ok) {
         vela_vulkan_destroy(vk);
         return NULL;
     }
