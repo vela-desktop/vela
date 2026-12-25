@@ -62,9 +62,10 @@ none, enable one, such as `services.displayManager.sddm` with
 `wayland.enable = true`. Other desktops can stay installed. To make Vela the
 default, set `services.displayManager.defaultSession = "vela"`.
 
-**Update:** `nix flake update vela`, then `nixos-rebuild switch` again, and log
-out and back in. Until then the session is still the old version while newly
-opened Vela apps are the new one, and some controls may not work.
+**Update:** run `nix flake update vela`, then
+`sudo nixos-rebuild switch --flake .#HOSTNAME` again, and log out and back in.
+Until then the session is still the old version while newly opened Vela apps are
+the new one, and some controls may not work.
 
 **Go back:** `sudo nixos-rebuild switch --rollback`, or choose an earlier
 generation in the boot menu. To stay on one commit, use

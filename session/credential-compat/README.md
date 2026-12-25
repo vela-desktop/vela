@@ -135,7 +135,10 @@ Logout also stops `graphical-session.target` when nobody else uses it.
 few seconds later would take it for another desktop's. Nobody else uses it when
 logind lists no other graphical login **and** no unit but Vela's requires, binds
 or wants it. The second check is for a Plasma started from a text console, which
-logind keeps calling `tty`. If either answer is missing, the target stays.
+logind keeps calling `tty`. If either answer is missing, the target stays. A
+desktop that starts later cancels the stop. Only one that starts in the
+milliseconds between the checks and the request could lose its target: systemd
+has no conditional stop.
 
 A new login normally leaves alone an active `graphical-session.target`,
 which belongs to another desktop. When the same two checks find nobody else,

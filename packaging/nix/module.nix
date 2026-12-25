@@ -130,7 +130,9 @@ in
       lib.concatMapStrings (package: "${lib.getBin package}\n")
         (
           lib.optional config.services.gnome.gnome-keyring.enable pkgs.gcr_3
-          ++ lib.optional config.security.pam.services.login.kwallet.enable pkgs.kdePackages.kwallet
+          ++ lib.optional (
+            config.services.desktopManager.plasma6.enable || config.security.pam.services.login.kwallet.enable
+          ) pkgs.kdePackages.kwallet
           ++ lib.optional (
             config.programs.gnupg.agent.enable && config.programs.gnupg.agent.pinentryPackage != null
           ) config.programs.gnupg.agent.pinentryPackage

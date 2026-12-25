@@ -57,7 +57,8 @@ vela: {
             becomes vela-session.target inactive
             if [ "$2" = shared ]; then
               sleep 2
-              systemctl --user is-active graphical-session.target console-desktop.target
+              systemctl --user is-active graphical-session.target
+              systemctl --user is-active console-desktop.target
             fi
           '';
         };
