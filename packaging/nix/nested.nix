@@ -9,6 +9,8 @@
   writeShellApplication,
   python3,
   dbus,
+  libarchive,
+  xdg-utils,
   kdePackages,
   hicolor-icon-theme,
   vela,
@@ -33,7 +35,9 @@ writeShellApplication {
   name = "vela-nested";
   runtimeInputs = [
     dbus
+    libarchive
     python3
+    xdg-utils
   ];
   text = ''
     # Without a session around it the compositor would take the console.
@@ -41,11 +45,16 @@ writeShellApplication {
       echo "vela-nested: start it from a terminal of a Wayland session" >&2
       exit 1
     fi
+    # Host Qt paths take precedence over qt.conf and can pull ABI-incompatible
+    # plugins or QML modules from a host desktop (e.g. Plasma 6 / Konsole).
+    unset QT_PLUGIN_PATH QML2_IMPORT_PATH QML_IMPORT_PATH \
+      QT_QPA_PLATFORMTHEME QT_QPA_PLATFORM QT_STYLE_OVERRIDE
     export WLR_BACKENDS=wayland
     export XDG_DATA_DIRS="${data}:''${XDG_DATA_DIRS:-/run/current-system/sw/share:/usr/local/share:/usr/share}"
-    # Its own bus: Vela would answer on the session's for whatever that lacks,
-    # such as notifications.
-    exec dbus-run-session --config-file=${dbus}/share/dbus-1/session.conf -- \
-      python3 ${scripts}/private-session.py ${vela}/bin/vela-compositor -s ${vela}/bin/vela-shell
+    # Start the private session bus inside private-session.py so D-Bus-activated
+    # services inherit the temporary home, stay off the host display, and are
+    # reaped on exit.
+    export VELA_PRIVATE_DBUS_CONFIG="${dbus}/share/dbus-1/session.conf"
+    exec python3 ${scripts}/private-session.py ${vela}/bin/vela-compositor -s ${vela}/bin/vela-shell
   '';
 }

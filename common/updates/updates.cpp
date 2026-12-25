@@ -192,11 +192,14 @@ void Updates::setAutoCheck(bool on)
     }
     clearError();
     const Requested::Id id = m_autoCheckAsked.ask(on);
-    call(QStringLiteral("SetAutoCheck"), { on }, false, [this, id](const QDBusMessage& reply) {
+    call(QStringLiteral("SetAutoCheck"), { on }, false, [this, id, on](const QDBusMessage& reply) {
         // An older request's refusal stays in the log: the switch has moved on.
         if (reply.type() == QDBusMessage::ErrorMessage && m_autoCheckAsked.relevant(id)) {
             refused(reply, QStringLiteral("SetAutoCheck"));
             m_autoCheckAsked.refused(id);
+        } else if (reply.type() == QDBusMessage::ReplyMessage && m_autoCheckAsked.pending(id) && m_autoCheck == on) {
+            m_autoCheckAsked.reported(m_autoCheck);
+            emit changed();
         }
     });
 }
@@ -416,12 +419,15 @@ void Updates::setProperties(const QVariantMap& values)
         } else if (it.key() == QLatin1String("NeedsRelogin")) {
             m_needsRelogin = it->toBool();
         } else if (it.key() == QLatin1String("AutoCheck")) {
-            m_autoCheck = it->toBool();
+            const bool next = it->toBool();
+            if (next != m_autoCheck) {
+                m_autoCheck = next;
+                m_autoCheckAsked.reported(m_autoCheck);
+            }
         } else if (it.key() == QLatin1String("WaitingForNetwork")) {
             m_waitingForNetwork = it->toBool();
         }
     }
-    m_autoCheckAsked.reported(m_autoCheck);
     emit changed();
 }
 

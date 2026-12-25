@@ -218,12 +218,20 @@ void Bluetooth::setPowered(bool on)
     const Requested::Id id = m_power.ask(on);
     call(
         QStringLiteral("SetPowered"), { on }, callTimeout,
-        [this, id](const QDBusMessage& reply) {
+        [this, id, on](const QDBusMessage& reply) {
             // An older request's refusal stays in the log: the switch has
             // moved on.
             if (reply.type() == QDBusMessage::ErrorMessage && m_power.relevant(id)) {
                 refused(reply, false);
                 m_power.refused(id);
+            } else if (reply.type() == QDBusMessage::ReplyMessage && m_power.pending(id)) {
+                // Reversal or no-op: the daemon accepted without changing the
+                // reported powered value, so finish the request here.
+                const bool actual = available() && m_adapter.value(QStringLiteral("powered")).toBool();
+                if (actual == on) {
+                    m_power.reported(actual);
+                    emit changed();
+                }
             }
         },
         Refusal::Logged);
@@ -538,9 +546,12 @@ void Bluetooth::onPropertiesChanged(const QString& interface, const QVariantMap&
 
 void Bluetooth::setProperties(const QVariantMap& values)
 {
+    const bool wasPowered = available() && m_adapter.value(QStringLiteral("powered")).toBool();
+    bool powerTouched = false;
     for (auto it = values.cbegin(); it != values.cend(); ++it) {
         if (it.key() == QLatin1String("Available")) {
             m_available = it->toBool();
+            powerTouched = true;
         } else if (it.key() == QLatin1String("PlatformBlocked")) {
             m_platformBlocked = it->toBool();
         } else if (it.key() == QLatin1String("Active")) {
@@ -549,13 +560,17 @@ void Bluetooth::setProperties(const QVariantMap& values)
             m_adapters = mapsOf(*it);
         } else if (it.key() == QLatin1String("Adapter")) {
             m_adapter = plain(mapOf(*it));
+            powerTouched = true;
         } else if (it.key() == QLatin1String("Search")) {
             m_search = it->toString();
         } else if (it.key() == QLatin1String("StillVisible")) {
             m_stillVisible = it->toBool();
         }
     }
-    m_power.reported(available() && m_adapter.value(QStringLiteral("powered")).toBool());
+    const bool nowPowered = available() && m_adapter.value(QStringLiteral("powered")).toBool();
+    if (powerTouched && nowPowered != wasPowered) {
+        m_power.reported(nowPowered);
+    }
     emit changed();
 }
 

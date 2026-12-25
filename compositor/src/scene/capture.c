@@ -208,6 +208,13 @@ static void render_and_emit(struct vela_window_capture *capture)
 {
     capture->frame_requested = false;
     capture->dirty = false;
+    if (capture->emit_timer) {
+        wl_event_source_timer_update(capture->emit_timer, 0);
+    }
+    if (capture->idle_emit) {
+        wl_event_source_remove(capture->idle_emit);
+        capture->idle_emit = NULL;
+    }
     if (!update_constraints(capture)) {
         fail_waiting_frames(capture);
         return;
@@ -263,7 +270,7 @@ static void emit_on_idle(void *data)
 {
     struct vela_window_capture *capture = data;
     capture->idle_emit = NULL;
-    if (capture->frame_requested) {
+    if (capture->frame_requested && capture->dirty) {
         render_and_emit(capture);
     }
 }
@@ -271,7 +278,7 @@ static void emit_on_idle(void *data)
 static int emit_on_timer(void *data)
 {
     struct vela_window_capture *capture = data;
-    if (capture->frame_requested) {
+    if (capture->frame_requested && capture->dirty) {
         render_and_emit(capture);
     }
     return 0;

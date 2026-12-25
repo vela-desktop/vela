@@ -15,6 +15,7 @@
 #include "appmodel.h"
 #include "../../common/filetransferrequest.h"
 #include "controls.h"
+#include "dates.h"
 #include "fileops.h"
 #include "language.h"
 #include "filethumbnails.h"
@@ -79,6 +80,7 @@ int main(int argc, char* argv[])
     QQmlApplicationEngine* qmlEngine = nullptr;
     vela::language::install(QStringLiteral("vela-files"), [&qmlEngine] {
         QGuiApplication::setApplicationDisplayName(QCoreApplication::translate("Files", "File Explorer"));
+        vela::dates::Dates::instance()->refresh();
         if (qmlEngine) {
             qmlEngine->retranslate();
         }
