@@ -72,6 +72,10 @@ Window {
         function onTaskViewRequested() { root.open() }
     }
     Connections {
+        target: Menus
+        function onWindowChosen() { if (root.visible) root.close() }
+    }
+    Connections {
         target: Desktops
         function onChanged() {
             if (root.visible) {

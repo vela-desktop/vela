@@ -313,6 +313,53 @@ class TaskbarPreview(test_shell.RealShell):
 
 
 @unittest.skipUnless(os.path.exists(SHELL), "vela-shell not built (VELA_BUILD_SHELL=OFF)")
+class TaskbarOverExclusivePanels(test_shell.RealShell):
+    """Task View and Snap Assist keep the keyboard until they close, and leave
+    the taskbar in reach."""
+    shell_settings = "[taskbar]\npinned=\n"
+
+    def chooses(self, panel, key, how):
+        """`panel`, opened by `key`, gives way to a window, not the one last
+        used, chosen on the taskbar: its app's button, its picture above the
+        button, or Super+1."""
+        window = self.vela.open_window(app_id="taskbar-over-panels")
+        self.vela.open_window(app_id="zz-last-used")
+        with self.input_session() as send:
+            self.open_panel(send, key, panel)
+            self.vela.wait_for(lambda s: s["focusedLayer"] == panel, what=f"{panel} with the keyboard")
+            if how == "number":
+                send("key", "super+1")
+            else:
+                # In the middle of the bar, 48 each: Start, Task View, the app.
+                x, y = 984, self.layer(self.vela.state(), "vela-taskbar")["y"] + 24
+                send("move", 960, 20, "sleep", 50, "move", x, y, "sleep", 50, "move", x + 1, y)
+                if how == "preview":
+                    state = self.vela.wait_for(lambda s: self.mapped(s, "vela-taskbar-preview"), what="the previews")
+                    self.assertEqual(state["focusedLayer"], panel)
+                    time.sleep(0.5 * TIME_SCALE) # its entrance
+                    box = self.layer(self.vela.state(), "vela-taskbar-preview")
+                    send("move", box["x"] + box["w"] // 2, box["y"] + box["h"] - 60, "sleep", 100)
+                send("down", "up")
+            self.vela.wait_for(lambda s: not self.mapped(s, panel) and s["focused"] == window,
+                               what=f"the window in place of {panel}")
+
+    def test_a_button_over_task_view(self):
+        self.chooses("vela-task-view", "super+Tab", "button")
+
+    def test_a_preview_over_task_view(self):
+        self.chooses("vela-task-view", "super+Tab", "preview")
+
+    def test_a_number_over_task_view(self):
+        self.chooses("vela-task-view", "super+Tab", "number")
+
+    def test_a_button_over_snap_assist(self):
+        self.chooses("vela-snap-assist", "super+Left", "button")
+
+    def test_a_preview_over_snap_assist(self):
+        self.chooses("vela-snap-assist", "super+Left", "preview")
+
+
+@unittest.skipUnless(os.path.exists(SHELL), "vela-shell not built (VELA_BUILD_SHELL=OFF)")
 class TrayDrawer(test_shell.RealShell):
     shell_settings = "[taskbar]\npinned=\ntrayShown=vela-fake\n"
 

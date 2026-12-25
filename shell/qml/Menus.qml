@@ -36,6 +36,10 @@ QtObject {
     property string startOutput: ""
     // Task View is open.
     property bool taskViewOpen: false
+    // The taskbar or its previews bring a window forward, or open an app. Task
+    // View and Snap Assist, which keep the keyboard until they close, leave it
+    // to the window.
+    signal windowChosen()
     // The snap layout just chosen ({window, zones: [[x0,y0,x1,y1]...]}): Snap
     // Assist offers the windows for its other zones.
     property var snapLayout: null

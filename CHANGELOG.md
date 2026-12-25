@@ -18,6 +18,10 @@ under "Unreleased" in the pull request that makes a user-visible change.
   and in Settings the "..." menus near the bottom, were cut by the window's edge
   and now open upwards.
 
+- Choosing a window on the taskbar, or its preview, while Task View or Snap
+  Assist is open closes them and goes to that window. Before, they stayed open
+  over it (#488).
+
 - Experimental: on NixOS, `nix run github:vela-desktop/vela` builds Vela and opens
   it in a window, without installing it. The flake's module installs Vela as a
   session of the login screen ([NixOS](docs/nixos.md), #475).

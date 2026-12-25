@@ -1248,12 +1248,18 @@ rules decide, each in one place (0.3.0, #488).
 1. **Between panels, the last shown is in front** (`layer.c`). A shell piece
    sits in the layer it asks for, over what was there when it appears. Taking
    the keyboard doesn't matter: until 0.2 it put a `top` panel in a tree of its
-   own above fullscreen windows, so tooltips and previews, which never take it,
-   always ended up behind Start, Quick Settings and the tray's drawer. That
-   tree was from before `vela_fullscreen_restack` (#158), which already makes
-   the fullscreen window step back while a panel has the keyboard. A panel its
-   client leaves open goes behind a fullscreen window the user goes back to,
-   like the taskbar.
+   own above fullscreen windows, so tooltips and the previews of a hovered
+   button, which don't take it, always ended up behind Start, Quick Settings
+   and the tray's drawer. That tree was from before `vela_fullscreen_restack`
+   (#158), which already makes the fullscreen window step back while a panel has
+   the keyboard. A panel its client leaves open goes behind a fullscreen window
+   the user goes back to, like the taskbar.
+
+   The window steps back for a panel on another output too, if one of its
+   dialogs lies across the two. The dialog is in one place of the scene: it
+   can't be above its window on one output and below the panel on the other, and
+   stepping back alone would put it behind its window. The taskbar shows over the
+   window until the panel closes.
 2. **A window's popups fit where the window is seen** (`popup.c`). They are
    drawn with their window, which its animations, snapshots, captures and
    desktop switches rely on, so what covers it covers them: they keep to the
@@ -1262,6 +1268,8 @@ rules decide, each in one place (0.3.0, #488).
    which is the state the app asked for: a fullscreen window that stepped back
    has the taskbar over it, and a dialog of one in the foreground covers it
    (on that output: on another one the dialog is a window like the others).
+   Whatever moves or resizes the dialog, its place is checked again once per
+   dispatch (`vela_fullscreen_restack_if_stale`).
 3. **What an app draws in its window stays inside it.** `HoverTip`
    (`Vela.Controls`) is the tooltip of Vela's apps and `Flyout`
    (`settings/qml`) what a control of Settings opens over the page: under the
@@ -1271,10 +1279,18 @@ rules decide, each in one place (0.3.0, #488).
 
 Which layer a new shell panel asks for: `top`, unless it must show over
 notifications and the volume (`overlay`). An `overlay` panel that takes the
-keyboard takes it from the password prompt too, so the previews, which can,
-stay on `top`.
+keyboard takes it from the password prompt too, so the previews, which can when
+opened with a click or Super+number, stay on `top`. Between two prompts the
+keyboard goes to the one in front (`vela_focus_modal_layer`).
 
-Limits: an app whose popup allows no flip, slide or resize can still have it
+Task View and Snap Assist keep the keyboard until they close and leave the
+taskbar, and its previews, in reach. A window chosen there, or an app opened
+there, closes them (`Menus.windowChosen`): otherwise it would come forward behind
+them without the keyboard.
+
+Limits: a window brought forward in other ways while Task View or Snap Assist is
+open (Alt+Tab, a notification, an app on its own) stays behind it until it
+closes. An app whose popup allows no flip, slide or resize can still have it
 behind the taskbar, and one already open doesn't move when the taskbar comes
 back over its window.
 
