@@ -411,7 +411,7 @@ static int show_super_hints(void *data)
     struct vela_server *server = input->server;
     struct vela_view *active = vela_views_focused(server);
     if (input->super_tap && !server->locked && !vela_focus_modal_layer(server) && !vela_input_shortcuts_inhibited(input)
-        && (!active || !active->fullscreen || active->tree->node.parent != server->layers.fullscreen)) {
+        && (!active || !active->fullscreen || !vela_view_covers_panels(active))) {
         input->super_hints_visible = vela_shell_send(server, "super-held");
     }
     return 0;

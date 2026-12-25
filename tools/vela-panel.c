@@ -10,7 +10,10 @@
 //                                     gradient (something to blur), or one
 //                                     flat color
 //        vela-panel taskbar [--blur] [--clear] [--namespace NAME]
-//        vela-panel menu          TOP/ON_DEMAND layer surface simulating Start
+//        vela-panel menu [--no-keyboard] [--color RRGGBB]
+//                                     TOP/ON_DEMAND layer surface simulating
+//                                     Start, or without the keyboard a
+//                                     tooltip or a preview; one flat color
 //                                     48-high translucent bottom bar,
 //                                     reserving 48 units; --blur asks to
 //                                     blur what lies behind; --clear: black
@@ -41,7 +44,7 @@ static struct wl_surface* surface;
 static struct zwlr_layer_surface_v1* layerSurface;
 static struct ext_background_effect_surface_v1* effect; // with --blur
 static int wallpaper;
-static int flat = -1; // the wallpaper's one color (--color), or -1
+static int flat = -1; // the one color of a wallpaper or a menu (--color), or -1
 static int clear;
 static int running = 1;
 
@@ -82,7 +85,7 @@ static void draw(uint32_t width, uint32_t height)
     for (uint32_t y = 0; y < height; ++y) {
         for (uint32_t x = 0; x < width; ++x) {
             uint32_t color;
-            if (wallpaper && flat >= 0) {
+            if (flat >= 0) {
                 color = 0xff000000u | (uint32_t)flat;
             } else if (wallpaper) {
                 // Colored bands changing along x and y: the blur shows.
@@ -135,17 +138,21 @@ static const struct zwlr_layer_surface_v1_listener layerListener = { onConfigure
 int main(int argc, char** argv)
 {
     if (argc < 2 || (strcmp(argv[1], "wallpaper") && strcmp(argv[1], "taskbar") && strcmp(argv[1], "menu"))) {
-        fprintf(stderr, "usage: vela-panel wallpaper [--color RRGGBB] | taskbar [--blur] [--clear] "
-                        "[--namespace NAME] | menu\n");
+        fprintf(stderr,
+            "usage: vela-panel wallpaper [--color RRGGBB] | taskbar [--blur] [--clear] "
+            "[--namespace NAME] | menu [--no-keyboard] [--color RRGGBB]\n");
         return 2;
     }
     wallpaper = !strcmp(argv[1], "wallpaper");
     const int menu = !strcmp(argv[1], "menu");
     int blur = 0;
+    int keyboard = 1;
     const char* name = "vela-panel";
     for (int i = 2; i < argc; ++i) {
         if (!strcmp(argv[i], "--blur")) {
             blur = 1;
+        } else if (menu && !strcmp(argv[i], "--no-keyboard")) {
+            keyboard = 0;
         } else if (!strcmp(argv[i], "--clear")) {
             clear = 1;
         } else if (!strcmp(argv[i], "--namespace") && i + 1 < argc) {
@@ -183,7 +190,8 @@ int main(int argc, char** argv)
         zwlr_layer_surface_v1_set_size(layerSurface, 360, 280);
         zwlr_layer_surface_v1_set_exclusive_zone(layerSurface, 0);
         zwlr_layer_surface_v1_set_keyboard_interactivity(layerSurface,
-            ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_ON_DEMAND);
+            keyboard ? ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_ON_DEMAND
+                     : ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE);
     } else {
         zwlr_layer_surface_v1_set_anchor(layerSurface, ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM
                 | ZWLR_LAYER_SURFACE_V1_ANCHOR_LEFT | ZWLR_LAYER_SURFACE_V1_ANCHOR_RIGHT);

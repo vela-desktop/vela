@@ -30,9 +30,10 @@ struct vela_popup {
 
 // Where the popup has to stay, relative to the origin of its owner's root
 // surface (as wlroots wants, popups of popups included). A window's popups are
-// drawn with the window, below the taskbar: they keep to the area free of
-// panels. Those of a fullscreen window, which covers the taskbar, and of the
-// shell's own pieces have the whole output.
+// drawn with the window, so what covers the window covers them: they keep to
+// the area free of panels. Those of a window above the panels (fullscreen in
+// the foreground, and its dialogs) and of the shell's own pieces have the
+// whole output.
 static struct wlr_box constraint_box(const struct vela_popup *popup)
 {
     struct vela_output *output = NULL;
@@ -43,7 +44,7 @@ static struct wlr_box constraint_box(const struct vela_popup *popup)
         struct vela_view *view = (struct vela_view *)popup->owner;
         output = vela_view_output(view);
         tree = view->tree;
-        whole_output = view->fullscreen;
+        whole_output = vela_view_covers_panels(view);
         break;
     }
     case VELA_OWNER_LAYER: {

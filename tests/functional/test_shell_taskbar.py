@@ -244,8 +244,7 @@ def text_pixels(image, region, least=200):
 class TaskbarTooltip(test_shell.RealShell):
     def test_it_shows_above_an_open_panel(self):
         # Quick settings, 12 from the bar, reaches where the tooltip of the
-        # show-desktop strip is, 8 from it. The panel has the keyboard, and
-        # the compositor raises it over the "top" layer.
+        # show-desktop strip is, 8 from it, and has the keyboard.
         region = (1920 - 120, 1080 - 48 - 32, 1920, 1080 - 48 - 8)
 
         def tooltip(send, least):
@@ -264,6 +263,53 @@ class TaskbarTooltip(test_shell.RealShell):
             # what is behind it.
             self.assertLessEqual(alone, tooltip(send, 200))
             self.assertTrue(self.mapped(self.vela.state(), "vela-quick-settings"))
+
+    def test_it_shows_above_a_notification(self):
+        # On the "overlay" layer too, in the same corner. Without the keyboard
+        # neither has any other reason to be in front than showing last.
+        region = (1920 - 120, 1080 - 48 - 32, 1920, 1080 - 48 - 8)
+        with self.input_session() as send:
+            send("move", 960, 500)
+            self.send_notification("Above")
+            self.vela.wait_for(lambda s: self.mapped(s, "vela-notifications"), what="the notification")
+            time.sleep(0.5 * TIME_SCALE)
+            before = text_pixels(self.vela.pixels(), region)
+            send("move", 1916, 1060, "sleep", 100, "move", 1917, 1060)
+            self.vela.wait_for(lambda s: self.mapped(s, "vela-taskbar-tooltip"), what="the tooltip")
+            self.vela.wait_for(lambda _: text_pixels(self.vela.pixels(), region) - before, read_state=False,
+                               what="the tooltip's text over the notification")
+            self.assertTrue(self.mapped(self.vela.state(), "vela-notifications"))
+
+
+@unittest.skipUnless(os.path.exists(SHELL), "vela-shell not built (VELA_BUILD_SHELL=OFF)")
+class TaskbarPreview(test_shell.RealShell):
+    def test_it_shows_above_start(self):
+        # Start has the keyboard, the previews of a hovered button don't.
+        self.vela.open_window(app_id="taskbar-preview-front")
+        preview = "vela-taskbar-preview"
+
+        def picture(send):
+            state = self.vela.state()
+            bar = self.layer(state, "vela-taskbar")
+            # Start, Task View, then the app: the middle of the three + 48.
+            send("move", 1000, 300, "sleep", 50, "move", 1008, bar["y"] + 24, "sleep", 50, "move", 1009, bar["y"] + 24)
+            state = self.vela.wait_for(lambda s: self.mapped(s, preview), what="the previews")
+            box = self.layer(state, preview)
+            # The window's picture: vela-pattern's reds and greens, not blurred.
+            region = (box["x"] + box["w"] // 2 - 60, box["y"] + box["h"] - 80, 120, 40)
+
+            def vivid(_):
+                image = self.vela.pixels()
+                x0, y0, w, h = region
+                return sum(max(image.at(x, y)) > 150 for x in range(x0, x0 + w, 4) for y in range(y0, y0 + h, 4)) >= 100
+            self.vela.wait_for(vivid, read_state=False, what="the picture of the window in front")
+        with self.input_session() as send:
+            picture(send)
+            send("move", 960, 300)
+            self.vela.wait_for(lambda s: not self.mapped(s, preview), what="the previews gone")
+            self.open_panel(send, "super", "vela-start-menu")
+            picture(send)
+            self.assertTrue(self.mapped(self.vela.state(), "vela-start-menu"))
 
 
 @unittest.skipUnless(os.path.exists(SHELL), "vela-shell not built (VELA_BUILD_SHELL=OFF)")

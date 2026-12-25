@@ -375,9 +375,9 @@ const Panel panels[] = {
     // (ShellController::placeAtLeft).
     { "TrayOverflow", "vela-tray-overflow", layerTop, bottomLeft, 0, keysOnDemand },
     { "TaskbarPreview", "vela-taskbar-preview", layerTop, bottomLeft, 0, keysNone },
-    // Placed the same way; the mouse goes through. Above the panels too: the
-    // compositor raises a "top" panel that takes the keyboard (the tray's
-    // drawer, quick settings) over the others of that layer.
+    // Placed the same way; the mouse goes through. "overlay" for the
+    // notifications and the volume, which are there too: over the panels it
+    // would be in front anyway, shown last (docs/visual-coherence.md §6.14).
     { "TaskbarTooltip", "vela-taskbar-tooltip", layerOverlay, bottomLeft, 0, keysNone, {}, true },
     { "FileDialogs", "vela-file-dialogs", layerTop, centered, 0, keysOnDemand },
     { "ClipboardPanel", "vela-clipboard", layerTop, bottomRight, 0, keysOnDemand },

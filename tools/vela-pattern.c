@@ -38,6 +38,8 @@
 // at the new one MS later, like apps that lay out in another thread.
 // --popup X,Y: also opens a 200x150 magenta menu (xdg-popup), anchored at
 // point (X, Y) of the window; it may slide to stay on screen.
+// --popup-on-hover: opens that menu when the pointer first moves over the
+// window or its transient instead, on the one it is over, like a tooltip.
 // --transient-delay MS: after the parent maps, opens another xdg_toplevel
 // with xdg_toplevel.set_parent; used by multi-output functional tests.
 // --transient-maximized: initially maximizes that child.
@@ -122,6 +124,9 @@ static int maximized;
 #define POPUP_HEIGHT 150
 static int popupWanted;
 static int popupGrab;
+static int popupOnHover;
+static struct xdg_surface *popupParent;
+static void openPopup(void);
 static int popupX;
 static int popupY;
 static struct wl_surface* popupSurface;
@@ -129,6 +134,7 @@ static struct wl_surface* popupSurface;
 static struct wl_display* connection;
 struct transient_window {
     struct wl_surface* surface;
+    struct xdg_surface *xdg;
     int width, height;
     uint32_t color;
 };
@@ -234,7 +240,14 @@ static void onPointerLeave(void* data, struct wl_pointer* pointer, uint32_t seri
 {
     pointerSurface = NULL;
 }
-static void onPointerMotion(void* data, struct wl_pointer* pointer, uint32_t time, wl_fixed_t x, wl_fixed_t y) { }
+static void onPointerMotion(void *data, struct wl_pointer *pointer, uint32_t time, wl_fixed_t x, wl_fixed_t y)
+{
+    if (!popupOnHover || !popupWanted || popupSurface || !pointerSurface) {
+        return;
+    }
+    popupParent = pointerSurface == transientWindows[0].surface ? transientWindows[0].xdg : xdgSurface;
+    openPopup();
+}
 static void onPointerButton(void* data, struct wl_pointer* pointer, uint32_t serial, uint32_t time, uint32_t button,
     uint32_t state)
 {
@@ -492,7 +505,7 @@ static void openPopup(void)
     popupSurface = wl_compositor_create_surface(compositor);
     struct xdg_surface* xdg = xdg_wm_base_get_xdg_surface(wmBase, popupSurface);
     xdg_surface_add_listener(xdg, &popupSurfaceListener, NULL);
-    struct xdg_popup* popup = xdg_surface_get_popup(xdg, xdgSurface, positioner);
+    struct xdg_popup *popup = xdg_surface_get_popup(xdg, popupParent ? popupParent : xdgSurface, positioner);
     xdg_popup_add_listener(popup, &popupListener, NULL);
     if (popupGrab && seat) {
         xdg_popup_grab(popup, seat, 0);
@@ -560,6 +573,7 @@ static void openTransient(int index)
     struct transient_window* window = &transientWindows[index];
     window->surface = wl_compositor_create_surface(compositor);
     struct xdg_surface* xdg = xdg_wm_base_get_xdg_surface(wmBase, window->surface);
+    window->xdg = xdg;
     xdg_surface_add_listener(xdg, &transientSurfaceListener, window);
     struct xdg_toplevel* child = xdg_surface_get_toplevel(xdg);
     xdg_toplevel_add_listener(child, &transientToplevelListener, window);
@@ -618,7 +632,7 @@ static void onSurfaceConfigure(void* data, struct xdg_surface* xdg, uint32_t ser
     }
     configured = 1;
     draw();
-    if (popupWanted && !popupSurface) {
+    if (popupWanted && !popupOnHover && !popupSurface) {
         openPopup();
     }
     if (transientDelayMs >= 0 && !transientWindows[0].surface) {
@@ -699,6 +713,8 @@ int main(int argc, char** argv)
             && sscanf(argv[arg + 1], "%d,%d", &popupX, &popupY) == 2) {
             popupWanted = 1;
             ++arg;
+        } else if (!strcmp(argv[arg], "--popup-on-hover")) {
+            logPointer = popupOnHover = 1;
         } else if (!strcmp(argv[arg], "--popup-grab")) {
             popupGrab = 1;
         } else if (!strcmp(argv[arg], "--transient-delay") && arg + 1 < argc) {

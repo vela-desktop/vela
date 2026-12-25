@@ -940,15 +940,27 @@ bool vela_view_is_transient_of(struct vela_view *view, struct vela_view *ancesto
     return false;
 }
 
+bool vela_view_covers_panels(const struct vela_view *view)
+{
+    return view->tree->node.parent == view->server->layers.fullscreen;
+}
+
+// On another output than the fullscreen window a dialog is a window like the
+// others there: above the panels it would hide Start and the taskbar of an
+// output nothing is fullscreen on.
 static bool transient_has_visible_fullscreen_ancestor(struct vela_view *view)
 {
+    struct wlr_box frame = vela_view_frame_box(view);
     struct vela_view *parent = view_parent(view);
     for (int depth = 0; parent && depth < 64; ++depth) {
         if (!parent->mapped) {
             return false;
         }
-        if (parent->fullscreen && parent->tree->node.parent == view->server->layers.fullscreen) {
-            return true;
+        if (parent->fullscreen && vela_view_covers_panels(parent)) {
+            struct vela_output *output = vela_view_output(parent);
+            struct wlr_box area = output ? vela_output_box(output) : (struct wlr_box) { 0 };
+            struct wlr_box overlap;
+            return !output || wlr_box_intersection(&overlap, &area, &frame);
         }
         parent = view_parent(parent);
     }
@@ -964,7 +976,7 @@ static void update_transient_layer(struct vela_view *view)
     }
     // A formerly fullscreen child must return to the normal window layer
     // when its parent is destroyed or its XDG parent relationship is cleared.
-    if (!view_parent(view) && view->tree->node.parent != view->server->layers.fullscreen) {
+    if (!view_parent(view) && !vela_view_covers_panels(view)) {
         return;
     }
     struct vela_tree *target = transient_has_visible_fullscreen_ancestor(view)
@@ -1743,7 +1755,7 @@ void vela_view_unmapped(struct vela_view *view)
     vela_tree_set_output_box(view->tree, (struct wlr_box) { 0 });
     vela_view_update_shape(view);
     vela_node_set_enabled(&view->tree->node, false);
-    if (view->tree->node.parent == view->server->layers.fullscreen) {
+    if (vela_view_covers_panels(view)) {
         vela_node_reparent(&view->tree->node, view->server->layers.windows);
     }
     destroy_handles(view);
@@ -2192,7 +2204,7 @@ bool vela_views_fullscreen_on(struct vela_server *server, struct vela_output *ou
     struct vela_view *view;
     wl_list_for_each (view, &server->views, link) {
         if (view->mapped && view->fullscreen && !view->minimized && vela_view_on_current_workspace(view)
-            && view->tree->node.parent == server->layers.fullscreen && vela_view_output(view) == output) {
+            && vela_view_covers_panels(view) && vela_view_output(view) == output) {
             return true;
         }
     }

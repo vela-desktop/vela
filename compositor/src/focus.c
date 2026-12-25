@@ -44,7 +44,7 @@ void vela_fullscreen_preview_start(struct vela_server *server)
     if (!active || !active->fullscreen) {
         return;
     }
-    if (active->tree->node.parent != server->layers.fullscreen) {
+    if (!vela_view_covers_panels(active)) {
         // A second Super tap closes Start before it maps: cancel the preview
         // immediately rather than exposing the taskbar until the timeout.
         if (server->start_preview) {
@@ -120,9 +120,12 @@ void vela_fullscreen_restack(struct vela_server *server)
     if (server->locked) {
         return;
     }
+    // A dialog dragged to another output leaves its fullscreen window's layer,
+    // or comes back to it. Nothing changes in the scene otherwise.
+    vela_views_sync_transient_layers(server);
     struct vela_output *output;
-    bool layers_changed = false;
     wl_list_for_each (output, &server->outputs, link) {
+        bool layers_changed = false;
         struct vela_view *front = NULL;
         struct vela_view *view;
         wl_list_for_each (view, &server->views, link) {
@@ -171,11 +174,9 @@ void vela_fullscreen_restack(struct vela_server *server)
             }
         }
 
-        // Only synchronize all transient parents when a fullscreen view
-        // actually switches scene layer, not on every drag motion.
+        // When a fullscreen view switches scene layer, its dialogs follow.
         if (layers_changed) {
             vela_views_sync_transient_layers(server);
-            layers_changed = false;
         }
         if (front && !front->fullscreen) {
             wl_list_for_each (view, &server->views, link) {
@@ -190,7 +191,7 @@ void vela_fullscreen_restack(struct vela_server *server)
         if (front && front->tree->node.parent == server->layers.windows) {
             vela_node_raise_to_top(&front->tree->node);
             vela_views_raise_transients(front);
-        } else if (front && front->tree->node.parent == server->layers.fullscreen) {
+        } else if (front && vela_view_covers_panels(front)) {
             vela_node_raise_to_top(&front->tree->node);
             vela_views_raise_transients(front);
         }

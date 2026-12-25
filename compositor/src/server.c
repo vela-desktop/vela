@@ -282,7 +282,6 @@ static bool init(struct vela_server *server)
     layers->windows = vela_tree_create(root);
     layers->top = vela_tree_create(root);
     layers->fullscreen = vela_tree_create(root);
-    layers->top_above_fullscreen = vela_tree_create(root);
     layers->x11_popups = vela_tree_create(root);
     layers->overlay = vela_tree_create(root);
     // Above the windows and below the panels: the desktop being left.
@@ -591,8 +590,16 @@ void vela_server_destroy(struct vela_server *server)
     server->lock = NULL;
     struct vela_layers *l = &server->layers;
     struct vela_tree *trees[] = {
-        l->background, l->bottom, l->windows, l->windows_out, l->top, l->fullscreen, l->top_above_fullscreen,
-        l->x11_popups, l->overlay, l->drag, l->lock,
+        l->background,
+        l->bottom,
+        l->windows,
+        l->windows_out,
+        l->top,
+        l->fullscreen,
+        l->x11_popups,
+        l->overlay,
+        l->drag,
+        l->lock,
     };
     for (size_t i = 0; i < sizeof(trees) / sizeof(trees[0]); ++i) {
         vela_node_destroy(&trees[i]->node);
