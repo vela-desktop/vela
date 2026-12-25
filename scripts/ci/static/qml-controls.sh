@@ -33,19 +33,42 @@ import subprocess
 import sys
 from pathlib import Path
 
-SKIPPED = re.compile(r"""/\*.*?\*/|//[^\n]*|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'""", re.DOTALL)
+TOKEN = re.compile(r"""(?P<gap>\s+|/\*.*?\*/|//[^\n]*)
+    |(?P<text>"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|`(?:[^`\\]|\\.)*`)
+    |[\w$]+|.""", re.DOTALL | re.VERBOSE)
+REGEXP = re.compile(r"(?P<text>/(?:[^/\\\[\n]|\\.|\[(?:[^\]\\\n]|\\.)*\])+/)")
+# After these a "/" starts a regular expression. After anything else it divides.
+BEFORE_VALUE = re.compile(r"[(\[{,;:=!&|?+\-*%~^<>]|return|typeof|case|in|of|void|throw|")
 PRIVATE = {
     r"\bToolTip\s*[.{]": "Use Vela.Controls' HoverTip for a tooltip",
     r"\b(?:Popup|Menu)\s*\{": "Use Settings' Flyout for what opens over the page",
 }
+
+
+def without_text(source):
+    """`source` with blanks for comments, strings and regular expressions, on as
+    many lines. In order: a quote in one of them doesn't open a string."""
+    code = []
+    before = ""
+    at = 0
+    while at < len(source):
+        token = TOKEN.match(source, at)
+        if token[0] == "/" and BEFORE_VALUE.fullmatch(before):
+            token = REGEXP.match(source, at) or token
+        at = token.end()
+        code.append(re.sub(r"[^\n]", " ", token[0]) if token.lastgroup else token[0])
+        if token.lastgroup != "gap":
+            before = token[0]
+    return "".join(code)
+
+
 found = False
 for name in subprocess.check_output(["git", "ls-files", "-z", "*.qml"], text=True).split("\0"):
     path = Path(name)
     if not path.is_file() or name == "settings/qml/Flyout.qml":
         continue
     source = path.read_text(encoding="utf-8")
-    # Comments and strings become blanks, on as many lines.
-    code = SKIPPED.sub(lambda match: re.sub(r"[^\n]", " ", match[0]), source)
+    code = without_text(source)
     for pattern, message in PRIVATE.items():
         for match in re.finditer(pattern, code):
             line = code.count("\n", 0, match.start()) + 1

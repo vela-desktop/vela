@@ -439,11 +439,24 @@ class QmlControlsLaneTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 1, result.stderr)
                 self.assertIn("settings/qml/A.qml:1:", result.stdout)
 
+    def test_a_quote_that_opens_no_string_hides_nothing(self):
+        popup = 'C.Popup { property string text: "Details"; width: e / 2 }'
+        for before in ('property var a: /"/;', "property var a: /[/'\"]/g;", 'property var a: /\\/"/;',
+                       'property bool a: b ? /"/.test(c) : /\'/.test(c);', 'function a() { return /"/ }',
+                       'property var a: /* why */ /"/;', "property string a: `it's`;", 'property string a: `"`;',
+                       "property real a: (b) / 2; property real c: d[0] / 2;", "/* it's */"):
+            for declaration in (popup, popup.replace("Popup", "Menu"), popup.replace("Popup", "ToolTip")):
+                with self.subTest(before=before, declaration=declaration):
+                    result = self.run_lane({"settings/qml/A.qml": f"Item {{ {before} {declaration} }}\n"})
+                    self.assertEqual(result.returncode, 1, result.stderr)
+                    self.assertIn("settings/qml/A.qml:1:", result.stdout)
+
     def test_the_shared_ones_pass(self):
         result = self.run_lane({
             "settings/qml/Flyout.qml": "T.Popup {\n",
             "settings/qml/B.qml": "Flyout {\n    HoverTip { }\n    MoreMenu { }\n    TextMenu { }\n}\n",
             "settings/qml/C.qml": "// Not a Popup {\nItem { /* ToolTip.text\n */ property string a: \"Menu {\" }\n",
+            "settings/qml/D.qml": "Item { property var a: /Popup {/; property string b: `Menu {\n Popup {` }\n",
         })
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
