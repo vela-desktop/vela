@@ -1256,10 +1256,13 @@ rules decide, each in one place (0.3.0, #488).
    the user goes back to, like the taskbar.
 
    The window steps back for a panel on another output too, if one of its
-   dialogs lies across the two. The dialog is in one place of the scene: it
-   can't be above its window on one output and below the panel on the other, and
-   stepping back alone would put it behind its window. The taskbar shows over the
-   window until the panel closes.
+   dialogs lies across the two, or is over there and over one that reaches back
+   to the window. The dialog is in one place of the scene: it can't be above its
+   window on one output and below the panel on the other, and stepping back alone
+   would put it behind its window. The taskbar shows over the window until the
+   panel closes. `vela_view_dialog_reaches` answers for both this and the
+   dialog's layer. Within a layer `vela_views_keep_transients_above` keeps every
+   dialog above the windows it belongs to, whichever moved last.
 2. **A window's popups fit where the window is seen** (`popup.c`). They are
    drawn with their window, which its animations, snapshots, captures and
    desktop switches rely on, so what covers it covers them: they keep to the

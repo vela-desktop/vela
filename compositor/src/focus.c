@@ -129,9 +129,9 @@ static struct vela_output *active_panel_output(struct vela_server *server)
 }
 
 // Whether a fullscreen window makes room for the panel on `panel_output`,
-// another output, as it does for one on its own. A dialog of its across the two
-// is drawn once: above the panels of both or of neither, and never behind its
-// fullscreen window. One wholly over there doesn't need it.
+// another output, as it does for one on its own. A dialog in its layer that is
+// also over there is drawn once: above the panels of both or of neither, and
+// never behind its fullscreen window. One wholly over there doesn't need it.
 static bool steps_back_for_dialog(struct vela_view *view, struct vela_output *panel_output)
 {
     if (!panel_output || !view->mapped || !view->fullscreen) {
@@ -145,7 +145,7 @@ static bool steps_back_for_dialog(struct vela_view *view, struct vela_output *pa
     wl_list_for_each(dialog, &view->server->views, link)
     {
         if (dialog->mapped && !dialog->fullscreen && !dialog->minimized && vela_view_on_current_workspace(dialog)
-            && vela_view_is_transient_of(dialog, view) && view_overlaps_output(dialog, output)
+            && vela_view_is_transient_of(dialog, view) && vela_view_dialog_reaches(dialog, view)
             && view_overlaps_output(dialog, panel_output)) {
             return true;
         }
@@ -255,6 +255,8 @@ void vela_fullscreen_restack(struct vela_server *server)
             vela_views_raise_transients(front);
         }
     }
+    // A window that isn't in front can have changed layer after its dialogs.
+    vela_views_keep_transients_above(server);
 }
 
 static void focus_view(struct vela_server *server, struct vela_view *view, bool release_pointer_lock)

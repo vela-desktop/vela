@@ -307,12 +307,19 @@ void vela_view_keep_below(struct vela_view *view);
 void vela_views_raise_transients(struct vela_view *view);
 // Whether a mapped XDG/X11 transient belongs to an ancestor, even across layers.
 bool vela_view_is_transient_of(struct vela_view *view, struct vela_view *ancestor);
+// Whether `view`, a dialog of the fullscreen window `ancestor`, is on its output,
+// or over one it belongs to that is, which it must stay above. Such a dialog is
+// in the layer of that window.
+bool vela_view_dialog_reaches(struct vela_view *view, struct vela_view *ancestor);
 // Whether it is drawn above the "top" panels, the taskbar among them. Not the
 // same as `fullscreen`: such a window steps back when another one or a panel
 // comes forward, and a dialog of one in the foreground is above them too.
 bool vela_view_covers_panels(const struct vela_view *view);
 // Reconcile transient scene layers after fullscreen visual stacking changes.
 void vela_views_sync_transient_layers(struct vela_server *server);
+// Each dialog above the windows it belongs to that are in its layer. Not a
+// fullscreen one of a window that isn't: in the background it goes below.
+void vela_views_keep_transients_above(struct vela_server *server);
 // Whether a dialog is in the wrong layer for where it is now.
 bool vela_views_transients_misplaced(struct vela_server *server);
 bool vela_view_resizable(const struct vela_view *view); // not if min = max

@@ -44,9 +44,11 @@
 // with xdg_toplevel.set_parent; used by multi-output functional tests.
 // --transient-maximized: initially maximizes that child.
 // --transient-sizes PATH: for each line "WIDTH HEIGHT" in this FIFO, that child
-// takes the size on its own, as when an app unfolds a dialog.
+// takes the size on its own, as when an app unfolds a dialog. "fullscreen": it
+// asks for that.
 // --transient-siblings: create two overlapping siblings to test Z-order.
-// --transient-nested: the second is a dialog of the first instead.
+// --transient-nested: the second is a dialog of the first instead. Twice: a
+// third one, blue, is a dialog of the second.
 // --fullscreen-parent: request fullscreen for the parent before mapping.
 // --cursor surface|hidden: on entering the window, the pointer is its own
 // 16x16 green surface (wl_pointer.set_cursor), or none at all (hidden), as
@@ -145,15 +147,16 @@ struct transient_window {
     uint32_t color;
 };
 
-static struct transient_window transientWindows[2] = {
+static struct transient_window transientWindows[3] = {
     { .width = 320, .height = 240, .color = 0xffaa33ccu },
     { .width = 320, .height = 240, .color = 0xff33cc66u },
+    { .width = 320, .height = 240, .color = 0xff3366ccu },
 };
 static int transientDelayMs = -1;
 static int transientMaximized;
 static int transientSizes = -1; // the FIFO of --transient-sizes
 static int transientSiblings;
-static int transientNested;
+static int transientNested; // how many, each a dialog of the one before
 static int fullscreenParent;
 static int maximizedParent;
 static int firstCommitDelayMs;
@@ -254,7 +257,7 @@ static void onPointerMotion(void *data, struct wl_pointer *pointer, uint32_t tim
         return;
     }
     popupParent = xdgSurface;
-    for (int i = 0; i < 2; ++i) {
+    for (int i = 0; i < 3; ++i) {
         if (pointerSurface == transientWindows[i].surface) {
             popupParent = transientWindows[i].xdg;
         }
@@ -565,8 +568,9 @@ static void onTransientSurfaceConfigure(void* data, struct xdg_surface* xdg, uin
     xdg_surface_ack_configure(xdg, serial);
     drawTransient(data);
     // Only a mapped window can be a parent.
-    if (transientNested && !transientWindows[1].surface) {
-        openTransient(1);
+    const int next = (int)((struct transient_window *)data - transientWindows) + 1;
+    if (next <= transientNested && !transientWindows[next].surface) {
+        openTransient(next);
     }
 }
 static const struct xdg_surface_listener transientSurfaceListener = { onTransientSurfaceConfigure };
@@ -613,7 +617,9 @@ static int dispatchOrResize(struct wl_display *display)
         } else {
             line[length] = '\0';
             length = 0;
-            if (window->surface && sscanf(line, "%d %d", &window->width, &window->height) == 2) {
+            if (window->toplevel && !strcmp(line, "fullscreen")) {
+                xdg_toplevel_set_fullscreen(window->toplevel, NULL);
+            } else if (window->surface && sscanf(line, "%d %d", &window->width, &window->height) == 2) {
                 drawTransient(window);
             }
         }
@@ -631,8 +637,10 @@ static void openTransient(int index)
     struct xdg_toplevel* child = xdg_surface_get_toplevel(xdg);
     xdg_toplevel_add_listener(child, &transientToplevelListener, window);
     window->toplevel = child;
-    xdg_toplevel_set_parent(child, index && transientNested ? transientWindows[0].toplevel : toplevel);
-    xdg_toplevel_set_title(child, index ? "vela-pattern-transient-2" : "vela-pattern-transient");
+    xdg_toplevel_set_parent(child, index && transientNested ? transientWindows[index - 1].toplevel : toplevel);
+    static const char *const titles[] = { "vela-pattern-transient", "vela-pattern-transient-2",
+        "vela-pattern-transient-3" };
+    xdg_toplevel_set_title(child, titles[index]);
     xdg_toplevel_set_app_id(child, index ? "vela.pattern.transient.2" : "vela.pattern.transient");
     if (transientMaximized) {
         xdg_toplevel_set_maximized(child);
@@ -789,7 +797,7 @@ int main(int argc, char** argv)
         } else if (!strcmp(argv[arg], "--transient-siblings")) {
             transientSiblings = 1;
         } else if (!strcmp(argv[arg], "--transient-nested")) {
-            transientNested = 1;
+            transientNested += transientNested < 2;
         } else if (!strcmp(argv[arg], "--cursor")) {
             // A missing value is an error too, never an option skipped.
             ++arg;

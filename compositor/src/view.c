@@ -945,24 +945,33 @@ bool vela_view_covers_panels(const struct vela_view *view)
     return view->tree->node.parent == view->server->layers.fullscreen;
 }
 
-// Whether `view`, a dialog of the fullscreen window `ancestor`, is on its output
-// (`area`), or over another of its dialogs that is, which it must stay above.
-static bool dialog_reaches(struct vela_view *view, const struct vela_view *ancestor, const struct wlr_box *area)
+bool vela_view_dialog_reaches(struct vela_view *view, struct vela_view *ancestor)
 {
-    for (int depth = 0; view && view != ancestor && depth < 64; ++depth) {
-        struct wlr_box frame = vela_view_frame_box(view);
-        struct wlr_box overlap;
-        if (wlr_box_intersection(&overlap, area, &frame)) {
-            return true;
-        }
-        struct vela_view *parent = view_parent(view);
-        struct wlr_box below = parent ? vela_view_frame_box(parent) : (struct wlr_box) { 0 };
-        if (!wlr_box_intersection(&overlap, &below, &frame)) {
-            return false;
-        }
-        view = parent;
+    enum { MAX_DEPTH = 64 };
+    struct vela_output *output = vela_view_output(ancestor);
+    if (!output) {
+        return true;
     }
-    return false;
+    struct wlr_box area = vela_output_box(output);
+    // From `view` up: what of the chain is on screen.
+    struct wlr_box frames[MAX_DEPTH];
+    int count = 0;
+    struct vela_view *each = view;
+    for (int depth = 0; each && each != ancestor && depth < MAX_DEPTH; ++depth) {
+        if (each == view || (each->mapped && !each->minimized && vela_view_on_current_workspace(each))) {
+            frames[count++] = vela_view_frame_box(each);
+        }
+        each = view_parent(each);
+    }
+    bool reaches[MAX_DEPTH];
+    for (int i = count - 1; i >= 0; --i) {
+        struct wlr_box overlap;
+        reaches[i] = wlr_box_intersection(&overlap, &area, &frames[i]);
+        for (int above = i + 1; above < count && !reaches[i]; ++above) {
+            reaches[i] = reaches[above] && wlr_box_intersection(&overlap, &frames[above], &frames[i]);
+        }
+    }
+    return count > 0 && reaches[0];
 }
 
 // On another output than the fullscreen window a dialog is a window like the
@@ -972,13 +981,9 @@ static bool transient_has_visible_fullscreen_ancestor(struct vela_view *view)
 {
     struct vela_view *parent = view_parent(view);
     for (int depth = 0; parent && depth < 64; ++depth) {
-        if (!parent->mapped) {
-            return false;
-        }
-        if (parent->fullscreen && vela_view_covers_panels(parent)) {
-            struct vela_output *output = vela_view_output(parent);
-            struct wlr_box area = output ? vela_output_box(output) : (struct wlr_box) { 0 };
-            return !output || dialog_reaches(view, parent, &area);
+        if (parent->mapped && parent->fullscreen && vela_view_covers_panels(parent)
+            && vela_view_dialog_reaches(view, parent)) {
+            return true;
         }
         parent = view_parent(parent);
     }
@@ -1023,36 +1028,82 @@ bool vela_views_transients_misplaced(struct vela_server *server)
     return false;
 }
 
-void vela_views_sync_transient_layers(struct vela_server *server)
+static bool node_is_below(const struct vela_node *node, const struct vela_node *other)
 {
-    struct vela_view *view;
-    wl_list_for_each (view, &server->views, link) {
-        update_transient_layer(view);
+    for (const struct wl_list *at = node->link.next; at != &node->parent->children; at = at->next) {
+        if (at == &other->link) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void vela_views_keep_transients_above(struct vela_server *server)
+{
+    // One that moves can leave its own dialogs below it, for the next pass.
+    bool moved = true;
+    for (int pass = 0; moved && pass < 32; ++pass) {
+        moved = false;
+        struct vela_view *view;
+        wl_list_for_each(view, &server->views, link)
+        {
+            struct vela_tree *layer = view->tree->node.parent;
+            if (!view->mapped || !layer || vela_view_stays_below(view)) {
+                continue;
+            }
+            struct vela_view *parent = view_parent(view);
+            for (int depth = 0; parent && depth < 64 && (!parent->mapped || parent->tree->node.parent != layer);
+                 ++depth) {
+                parent = view_parent(parent);
+            }
+            // A fullscreen window in the background goes below the others of its
+            // output (focus.c), also the one it was opened from. And X11 windows
+            // can name each other: neither goes first.
+            if (parent && (!view->fullscreen || parent->fullscreen) && parent != view && parent->mapped
+                && parent->tree->node.parent == layer && node_is_below(&view->tree->node, &parent->tree->node)
+                && !vela_view_is_transient_of(parent, view)) {
+                vela_node_place_above(&view->tree->node, &parent->tree->node);
+                moved = true;
+            }
+        }
     }
 }
 
+void vela_views_sync_transient_layers(struct vela_server *server)
+{
+    // Each lands on top of its new layer: the last used last.
+    struct vela_view *view;
+    wl_list_for_each_reverse(view, &server->views, link)
+    {
+        update_transient_layer(view);
+    }
+    vela_views_keep_transients_above(server);
+}
+
 // Focusing a fullscreen parent must not raise it over an existing dialog.
-// Keep each mapped child above the immediate parent, recursively, including
-// when a modal dialog has its own transient descendants.
-static void raise_transient_descendants(struct vela_view *parent, unsigned depth)
+// Keep each mapped child in `layer` above the immediate parent, recursively,
+// including when a modal dialog has its own transient descendants. One in between
+// can be in another layer.
+static void raise_transient_descendants(struct vela_view *parent, const struct vela_tree *layer, unsigned depth)
 {
     if (depth >= 32) {
         return;
     }
     struct vela_view *child;
     wl_list_for_each_reverse (child, &parent->server->views, link) {
-        if (!child->mapped || child == parent || view_parent(child) != parent
-            || child->tree->node.parent != parent->tree->node.parent) {
+        if (child == parent || view_parent(child) != parent) {
             continue;
         }
-        vela_node_raise_to_top(&child->tree->node);
-        raise_transient_descendants(child, depth + 1);
+        if (child->mapped && child->tree->node.parent == layer) {
+            vela_node_raise_to_top(&child->tree->node);
+        }
+        raise_transient_descendants(child, layer, depth + 1);
     }
 }
 
 void vela_views_raise_transients(struct vela_view *view)
 {
-    raise_transient_descendants(view, 0);
+    raise_transient_descendants(view, view->tree->node.parent, 0);
 }
 
 void vela_view_parent_changed(struct vela_view *view)

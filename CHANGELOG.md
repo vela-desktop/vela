@@ -22,6 +22,10 @@ under "Unreleased" in the pull request that makes a user-visible change.
   Assist is open closes them and goes to that window. Before, they stayed open
   over it (#488).
 
+- The dialogs of a fullscreen app stay in front of it, and of the dialog each was
+  opened from, also with several monitors and when another window or Start comes
+  to the front (#488).
+
 - Experimental: on NixOS, `nix run github:vela-desktop/vela` builds Vela and opens
   it in a window, without installing it. The flake's module installs Vela as a
   session of the login screen ([NixOS](docs/nixos.md), #475).
