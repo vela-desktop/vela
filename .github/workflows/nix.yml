@@ -7,7 +7,15 @@ on:
   pull_request:
   push:
     branches: [main, 'release/**']
+  # With the newest nixpkgs, to find out early when a change there breaks Vela.
+  schedule:
+    - cron: '23 5 * * 1'
   workflow_dispatch:
+    inputs:
+      newest:
+        description: Use the newest nixpkgs of each channel instead of the pinned one
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -20,7 +28,7 @@ jobs:
   nix:
     name: Package (${{ matrix.channel }})
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 75
     strategy:
       fail-fast: false
       matrix:
@@ -40,12 +48,13 @@ jobs:
         shell: bash
         run: bash scripts/ci/source-changes.sh
       # Nix's own image (2.36.1): checkout can't run inside it. Privileged for
-      # Nix's build sandbox, which keeps the network and the host's files out.
-      - name: Build the package and check the flake
+      # Nix's build sandbox, which keeps the network and the host's files out, and
+      # for /dev/kvm, which the module's virtual machines need.
+      - name: Build the package and check the flake and the module
         if: steps.sources.outputs.heavy == 'true'
         env:
           IMAGE: docker.io/nixos/nix@sha256:c6d705b3a31501522d4492c4c136d785618a593ea0f30a6be1cbf3e5d8e0fc90
-          NIXPKGS: ${{ matrix.nixpkgs }}
+          NIXPKGS: ${{ (github.event_name == 'schedule' || inputs.newest) && format('github:NixOS/nixpkgs/{0}', matrix.channel) || matrix.nixpkgs }}
         run: |
           docker run --rm --privileged -v "$PWD:/src:ro" -e NIXPKGS "$IMAGE" \
             sh /src/scripts/ci/nix-check.sh /src

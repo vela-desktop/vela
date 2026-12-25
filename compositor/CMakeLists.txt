@@ -796,7 +796,7 @@ if(VELA_BUILD_TOOLS)
     target_compile_definitions(vela-cursor-allocator-test PRIVATE WLR_USE_UNSTABLE)
     target_compile_options(vela-cursor-allocator-test PRIVATE -Wall -Wextra -Wno-unused-parameter -Werror)
     target_link_libraries(vela-cursor-allocator-test PRIVATE vela-compositor-test-core vela-pure
-        PkgConfig::WLROOTS PkgConfig::WAYLAND_SERVER)
+        PkgConfig::WLROOTS PkgConfig::WAYLAND_SERVER PkgConfig::LIBDRM)
     add_test(NAME compositor.cursor-allocator COMMAND vela-cursor-allocator-test)
     set_tests_properties(compositor.cursor-allocator PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 77 LABELS gpu)
 

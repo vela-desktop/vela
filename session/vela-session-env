@@ -311,7 +311,9 @@ start)
                 gnome)
                     # shellcheck disable=SC2046
                     set -- gnome $(vela_credential_gnome_provider) ;;
-                *) set -- kwallet /usr/bin/ksecretd vela-kwallet-compat.service ;;
+                *)
+                    # shellcheck disable=SC2046
+                    set -- kwallet $(vela_credential_kwallet_provider) ;;
             esac
             # Only the user's saved choice stops the other provider. A
             # provisional backend (both installed, no choice yet) leaves
