@@ -675,10 +675,13 @@ void vela_keyboard_destroy(struct vela_keyboard *keyboard)
         wl_event_source_remove(keyboard->repeat);
     }
     struct wlr_seat *seat = input->server->seat;
-    if (seat && (seat->keyboard_state.keyboard == keyboard->wlr || !seat->keyboard_state.keyboard)
-        && !wl_list_empty(&input->keyboards)) {
-        struct vela_keyboard *next = wl_container_of(input->keyboards.next, next, link);
-        wlr_seat_set_keyboard(seat, next->wlr);
+    if (seat) {
+        if (wl_list_empty(&input->keyboards)) {
+            wlr_seat_set_capabilities(seat, WL_SEAT_CAPABILITY_POINTER);
+        } else if (seat->keyboard_state.keyboard == keyboard->wlr || !seat->keyboard_state.keyboard) {
+            struct vela_keyboard *next = wl_container_of(input->keyboards.next, next, link);
+            wlr_seat_set_keyboard(seat, next->wlr);
+        }
     }
     free(keyboard->handled);
     free(keyboard);

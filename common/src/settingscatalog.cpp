@@ -132,10 +132,12 @@ constexpr std::array entryList {
     Entry { "updates", "", QT_TRANSLATE_NOOP("SettingsCatalog", "Updates"),
         QT_TRANSLATE_NOOP(
             "SettingsCatalog", "update upgrade new version install check release channel beta experimental") },
+#ifndef VELA_UPDATES_MANAGED_BY_SYSTEM
     Entry { "updates", "", QT_TRANSLATE_NOOP("SettingsCatalog", "Check for updates"),
         QT_TRANSLATE_NOOP("SettingsCatalog", "update check new version") },
     Entry { "updates", "", QT_TRANSLATE_NOOP("SettingsCatalog", "Update channel"),
         QT_TRANSLATE_NOOP("SettingsCatalog", "beta experimental channel branch commit development") },
+#endif
     Entry { "bluetooth", "", QT_TRANSLATE_NOOP("SettingsCatalog", "Bluetooth"),
         QT_TRANSLATE_NOOP("SettingsCatalog", "devices headphones mouse keyboard pair add") },
     Entry { "bluetooth", "", QT_TRANSLATE_NOOP("SettingsCatalog", "Add device"),

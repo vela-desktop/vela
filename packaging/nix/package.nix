@@ -70,7 +70,11 @@ in
 stdenv.mkDerivation {
   pname = "vela";
   version =
-    release + lib.optionalString (velaCommit != null) "-g${builtins.substring 0 7 velaCommit}";
+    release
+    + lib.optionalString (velaCommit != null) (
+      "-g${builtins.substring 0 7 velaCommit}"
+      + lib.optionalString (lib.hasSuffix "-dirty" velaCommit) "-dirty"
+    );
 
   # Without what the build doesn't read, so that changing it doesn't rebuild.
   src = lib.fileset.toSource {
@@ -171,7 +175,8 @@ stdenv.mkDerivation {
 
     export HOME=$(mktemp -d) XDG_RUNTIME_DIR=$(mktemp -d)
     for app in vela-settings vela-files; do
-      env -u QT_PLUGIN_PATH QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
+      env -u QT_PLUGIN_PATH -u QML2_IMPORT_PATH -u QML_IMPORT_PATH \
+        QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software \
         "$out/bin/$app" 2> "$app.log" &
       pid=$!
       sleep 5

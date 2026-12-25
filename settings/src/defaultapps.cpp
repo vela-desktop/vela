@@ -156,33 +156,42 @@ QVariantList DefaultApps::candidatesFor(const QStringList& mimes, const QString&
             accepted.insert(m);
         }
     }
-    QVariantList out;
+    QVariantList menuOut;
+    QVariantList hiddenOut;
     QSet<QString> seen;
     QSet<QString> names;
+    const QVariantMap currentInfo = appInfo(current);
+    if (!currentInfo.isEmpty()) {
+        seen.insert(current);
+        names.insert(currentInfo.value(QStringLiteral("name")).toString());
+    }
     const QList<const AppModel::Entry*> all = m_apps->openers();
     for (const AppModel::Entry* e : all) {
         const bool opens = std::any_of(
             e->mimeTypes.cbegin(), e->mimeTypes.cend(), [&](const QString& m) { return accepted.contains(m); });
-        if (!opens || e->id == current || names.contains(e->name)) {
+        if (!opens || seen.contains(e->id) || names.contains(e->name)) {
             continue;
         }
         seen.insert(e->id);
         names.insert(e->name);
-        out.append(appInfo(e->id));
+        (e->noDisplay ? hiddenOut : menuOut).append(appInfo(e->id));
     }
     for (const QString& mime : mimes) {
         for (const QString& id : MimeApps::addedFor(mime)) {
             const QVariantMap info = appInfo(id);
-            if (!info.isEmpty() && id != current && !seen.contains(id) && !names.contains(info.value(QStringLiteral("name")).toString())) {
+            if (!info.isEmpty() && !seen.contains(id)
+                && !names.contains(info.value(QStringLiteral("name")).toString())) {
                 seen.insert(id);
                 names.insert(info.value(QStringLiteral("name")).toString());
-                out.append(info);
+                const AppModel::Entry* entry = m_apps->findOpener(id);
+                (entry && entry->noDisplay ? hiddenOut : menuOut).append(info);
             }
         }
     }
-    out = sortedByName(out);
-    if (const QVariantMap info = appInfo(current); !info.isEmpty()) {
-        out.prepend(info);
+    QVariantList out = sortedByName(menuOut);
+    out.append(sortedByName(hiddenOut));
+    if (!currentInfo.isEmpty()) {
+        out.prepend(currentInfo);
     }
     return out;
 }

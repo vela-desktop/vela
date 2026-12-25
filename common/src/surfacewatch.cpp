@@ -76,6 +76,7 @@ void SurfaceWatch::start()
         [](void* data, vela_surface_watch_v1*, wl_surface* surface) {
             auto* self = static_cast<SurfaceWatch*>(data);
             self->m_pending = false;
+            self->m_surface = surface;
             self->m_available = surface != nullptr;
             if (surface) {
                 emit self->ready(surface);
@@ -94,6 +95,7 @@ void SurfaceWatch::stop()
         // reach a replacement, even if Qt reuses its underlying wl_surface.
         vela_surface_watch_v1_destroy(m_watch);
         m_watch = nullptr;
+        m_surface = nullptr;
         m_pending = false;
         m_available = false;
         emit lost();

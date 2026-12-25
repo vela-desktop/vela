@@ -415,6 +415,14 @@ pid_t vela_view_pid(const struct vela_view *view)
 {
 #if WLR_HAS_XWAYLAND
     if (view->x11) {
+        if (view->x11_client_pid > 0) {
+            return view->x11_client_pid;
+        }
+        // When Xwayland exposes X-Resource, never fall back to client-writable
+        // _NET_WM_PID.
+        if (view->server && view->server->xwayland_xres_opcode != 0) {
+            return 0;
+        }
         return view->x11->pid;
     }
 #endif

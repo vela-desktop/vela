@@ -252,8 +252,10 @@ static void focus_view(struct vela_server *server, struct vela_view *view, bool 
             vela_view_set_activated(other, false);
         }
     }
-    vela_view_set_activated(view, true);
     struct wlr_surface *surface = vela_view_surface(view);
+    if (!view->activated || view->attention || server->seat->keyboard_state.focused_surface != surface) {
+        vela_view_set_activated(view, true);
+    }
     if (release_pointer_lock) {
         vela_input_release_constraint_if_other(server->input, surface);
     }

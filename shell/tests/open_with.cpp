@@ -100,6 +100,9 @@ private slots:
         QCOMPARE(offered(apps, m_program), (QStringList { "Z runner", "A helper" }));
         QVERIFY(MimeApps::setDefault({ QStringLiteral("application/x-test-pe") }, QStringLiteral("a.desktop")));
         QCOMPARE(offered(apps, m_program), (QStringList { "A helper*", "Z runner" }));
+        // A NoDisplay default sharing Name= with a menu app must not produce a duplicate.
+        QVERIFY(MimeApps::setDefault({ QStringLiteral("application/x-test-pe") }, QStringLiteral("twin.desktop")));
+        QCOMPARE(offered(apps, m_program), (QStringList { "Z runner*", "A helper" }));
     }
 
     void hiddenOnesStayOut()
