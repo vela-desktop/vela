@@ -398,6 +398,21 @@ class QtShell(RealShell):
                            what="next window receives the snap shortcut")
         self.check_desktop()
 
+    def test_panels_outlive_the_only_keyboard(self):
+        """A panel stays open when the only keyboard is unplugged, and the
+        first key of the next one reaches it."""
+        self.vela.open_window()
+        for shortcut, panel in (("super+Tab", "vela-task-view"), ("super+a", "vela-quick-settings")):
+            with self.subTest(panel=panel):
+                with self.vela.input_session() as send:
+                    send("key", shortcut)
+                    self.vela.wait_for(lambda s, panel=panel: self.mapped(s, panel), what=panel)
+                    time.sleep(0.5 * TIME_SCALE) # opened, and with the keyboard
+                time.sleep(0.5 * TIME_SCALE)
+                self.assertTrue(self.mapped(self.vela.state(), panel), "closed with the keyboard")
+                self.vela.input("key", "Escape")
+                self.vela.wait_for(lambda s, panel=panel: not self.mapped(s, panel), what=f"{panel} closed")
+
     def test_a_qt_app_animates_with_its_own_images(self):
         """Settings (Qt, drawn on the GPU) through Vela's title bar and its taskbar
         button: every animation starts, and its snapshots hold the app's images."""
