@@ -102,6 +102,9 @@ struct vela_view {
     char title_clean[VELA_VIEW_TITLE_MAX + 1];
     char app_id_clean[VELA_VIEW_APP_ID_MAX + 1];
 
+    // The output chosen for pre-map configures so moving the pointer before the
+    // first buffer commits does not relocate the window onto another output.
+    char initial_output_name[64];
     // The output it was moved away from because it was unplugged (empty: none)
     // and where it was there: when the output comes back, so does the window.
     char home_output[64];
@@ -160,6 +163,12 @@ struct vela_view {
     bool x11_initial_state_pending;
     bool x11_start_fullscreen;
     bool x11_start_maximized;
+    // Kernel-verified PID from X-Resource (XResQueryClientIds), immune to
+    // client-spoofed _NET_WM_PID.
+    pid_t x11_client_pid;
+    unsigned int x11_client_pid_cookie;
+    bool x11_client_pid_pending;
+    bool x11_pending_activate;
 
     struct wl_listener map_request; // X11
     struct wl_listener map;

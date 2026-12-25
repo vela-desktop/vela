@@ -584,8 +584,13 @@ static void apply_sticky_all(struct vela_a11y *a11y)
     struct vela_keyboard *kb;
     wl_list_for_each(kb, &a11y->server->input->keyboards, link)
     {
+        xkb_layout_index_t group = kb->wlr->xkb_state
+            ? xkb_state_serialize_layout(kb->wlr->xkb_state, XKB_STATE_LAYOUT_LOCKED)
+            : kb->wlr->modifiers.group;
+        kb->syncing = true;
         wlr_keyboard_notify_modifiers(kb->wlr, kb->wlr->modifiers.depressed, a11y->latched,
-            (kb->wlr->modifiers.locked & ~STICKY_MASK) | a11y->locked, kb->wlr->modifiers.group);
+            (kb->wlr->modifiers.locked & ~STICKY_MASK) | a11y->locked, group);
+        kb->syncing = false;
     }
 }
 

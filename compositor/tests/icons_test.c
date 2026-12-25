@@ -624,6 +624,113 @@ static void test_steam_game(void)
     vela_icons_destroy(icons);
 }
 
+// Steam writes steam_icon_<id>.png under ~/.local/share/icons/hicolor/ without
+// creating a user index.theme: the directories from /usr/share/icons/hicolor's
+// index.theme must still apply to the user base directory and prefer it.
+static void test_steam_icon_without_user_index_theme(void)
+{
+    make_dir("system/icons");
+    make_dir("system/icons/hicolor");
+    make_dir("system/icons/hicolor/256x256");
+    make_dir("system/icons/hicolor/256x256/apps");
+    char path[PATH_MAX];
+    CHECK(snprintf(path, sizeof(path), "%s/system/icons/hicolor/index.theme", root) < (int)sizeof(path));
+    write_text(path,
+        "[Icon Theme]\nName=Hicolor\nDirectories=256x256/apps\n\n"
+        "[256x256/apps]\nSize=256\nType=Fixed\n");
+    CHECK(snprintf(path, sizeof(path), "%s/system/icons/hicolor/256x256/apps/steam_icon_424242.png", root)
+        < (int)sizeof(path));
+    write_png(path, 32, 32, RED);
+
+    make_dir("steam-user-data");
+    make_dir("steam-user-data/applications");
+    make_dir("steam-user-data/icons");
+    make_dir("steam-user-data/icons/hicolor");
+    make_dir("steam-user-data/icons/hicolor/256x256");
+    make_dir("steam-user-data/icons/hicolor/256x256/apps");
+    CHECK(snprintf(path, sizeof(path), "%s/steam-user-data/icons/hicolor/256x256/apps/steam_icon_424242.png", root)
+        < (int)sizeof(path));
+    write_png(path, 32, 32, GREEN);
+    CHECK(snprintf(path, sizeof(path), "%s/steam-user-data/icons/hicolor/256x256/apps/steam_icon_424243.png", root)
+        < (int)sizeof(path));
+    write_png(path, 32, 32, BLUE);
+    CHECK(snprintf(path, sizeof(path), "%s/steam-user-data/applications/Steam No Index.desktop", root)
+        < (int)sizeof(path));
+    write_text(path,
+        "[Desktop Entry]\nType=Application\nName=Steam No Index\n"
+        "Icon=steam_icon_424242\nExec=steam steam://rungameid/424242\n");
+    CHECK(snprintf(path, sizeof(path), "%s/steam-user-data/applications/Steam User Only.desktop", root)
+        < (int)sizeof(path));
+    write_text(path,
+        "[Desktop Entry]\nType=Application\nName=Steam User Only\n"
+        "Icon=steam_icon_424243\nExec=steam steam://rungameid/424243\n");
+
+    char saved_data_home[PATH_MAX];
+    CHECK(snprintf(saved_data_home, sizeof(saved_data_home), "%s/data", root) < (int)sizeof(saved_data_home));
+    CHECK(snprintf(path, sizeof(path), "%s/steam-user-data", root) < (int)sizeof(path));
+    CHECK(setenv("XDG_DATA_HOME", path, 1) == 0);
+
+    struct vela_icons *icons = vela_icons_create();
+    struct vela_image image;
+    // User icon overrides system icon even without a user index.theme.
+    CHECK(vela_icons_app(icons, "steam_app_424242", 16, &image));
+    CHECK(centered(&image, 16, GREEN));
+    vela_image_finish(&image);
+    // Icon present only in the user dir (no system copy) is also found.
+    CHECK(vela_icons_app(icons, "steam_app_424243", 16, &image));
+    CHECK(centered(&image, 16, BLUE));
+    vela_image_finish(&image);
+    vela_icons_destroy(icons);
+
+    // A narrow user index.theme in ~/.icons/hicolor must not mask system-defined
+    // size directories for ~/.local/share/icons/hicolor (which has no index.theme).
+    make_dir(".icons/hicolor");
+    CHECK(snprintf(path, sizeof(path), "%s/.icons/hicolor/index.theme", root) < (int)sizeof(path));
+    write_text(path,
+        "[Icon Theme]\nName=Hicolor\nDirectories=scalable/apps\n\n"
+        "[scalable/apps]\nSize=48\nType=Scalable\n");
+    icons = vela_icons_create();
+    CHECK(vela_icons_app(icons, "steam_app_424242", 16, &image));
+    CHECK(centered(&image, 16, GREEN));
+    vela_image_finish(&image);
+    CHECK(vela_icons_app(icons, "steam_app_424243", 16, &image));
+    CHECK(centered(&image, 16, BLUE));
+    vela_image_finish(&image);
+    vela_icons_destroy(icons);
+    CHECK(unlink(path) == 0);
+
+    // Long Steam Exec= lines (>= 255 bytes) must still resolve the app id.
+    CHECK(snprintf(path, sizeof(path), "%s/steam-user-data/applications/Steam Long Exec.desktop", root)
+        < (int)sizeof(path));
+    write_text(path,
+        "[Desktop Entry]\nType=Application\nName=Steam Long Exec\n"
+        "Icon=steam_icon_424243\n"
+        "Exec=env MANGOHUD=1 PROTON_ENABLE_NVAPI=1 VKD3D_CONFIG=dxr11 "
+        "DXVK_HUD=fps,frametimes,gpuload,memory,version,api "
+        "LD_PRELOAD=/usr/lib/libgamemodeauto.so.0:/usr/lib/libmangohud.so "
+        "SDL_VIDEODRIVER=wayland SDL_AUDIODRIVER=pipewire "
+        "/usr/bin/steam steam://rungameid/424244\n");
+    icons = vela_icons_create();
+    CHECK(vela_icons_app(icons, "steam_app_424244", 16, &image));
+    CHECK(centered(&image, 16, BLUE));
+    vela_image_finish(&image);
+    vela_icons_destroy(icons);
+
+    // A system base dir with its own index.theme still contributes directories
+    // not listed in a narrower user index.theme.
+    CHECK(snprintf(path, sizeof(path), "%s/steam-user-data/icons/hicolor/index.theme", root) < (int)sizeof(path));
+    write_text(path,
+        "[Icon Theme]\nName=Hicolor\nDirectories=scalable/apps\n\n"
+        "[scalable/apps]\nSize=48\nType=Scalable\n");
+    icons = vela_icons_create();
+    CHECK(vela_icons_app(icons, "steam_app_424242", 16, &image));
+    CHECK(centered(&image, 16, RED));
+    vela_image_finish(&image);
+    vela_icons_destroy(icons);
+
+    CHECK(setenv("XDG_DATA_HOME", saved_data_home, 1) == 0);
+}
+
 // A FIFO in the icon theme, where a real icon would be, is refused without
 // waiting on it; an SVG that refers to it is drawn without opening it.
 static void test_theme_icon_fifo(void)
@@ -783,6 +890,7 @@ int main(void)
 #if VELA_HAVE_RSVG
     test_desktop_absolute_icon();
     test_steam_game();
+    test_steam_icon_without_user_index_theme();
     test_theme_icon_fifo();
     test_limits();
 #endif

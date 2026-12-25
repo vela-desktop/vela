@@ -177,15 +177,68 @@ private slots:
             QStringList({ QStringLiteral("action %1 default").arg(id), QStringLiteral("closed %1 2").arg(id) }));
     }
 
-    // Replaced by another connection of the app: the one that sent it last.
-    void theLastSender()
+    // Only the connection that owns a notification may replace or close it:
+    // another bus client cannot hijack its sender, activation token, or shell
+    // action.
+    void otherClientCannotHijackReplacement()
     {
+        // Popup replacement by another client allocates a new id and leaves
+        // the original notification and its sender untouched.
         const uint id = m_app->notify(QStringLiteral("hello"));
-        QCOMPARE(m_other->notify(QStringLiteral("again"), id), id);
+        QVERIFY(id != 0);
+        const uint otherPopup = m_other->notify(QStringLiteral("hijack"), id);
+        QVERIFY(otherPopup != 0);
+        QVERIFY(otherPopup != id);
+        QCOMPARE(m_server->count(), 2);
+        QCOMPARE(
+            m_server->data(m_server->index(0), NotificationServer::SummaryRole).toString(), QStringLiteral("hello"));
+
+        // The owner can still replace its own popup in place.
+        QCOMPARE(m_app->notify(QStringLiteral("updated"), id), id);
+        QCOMPARE(m_server->count(), 2);
+        QCOMPARE(
+            m_server->data(m_server->index(0), NotificationServer::SummaryRole).toString(), QStringLiteral("updated"));
+
+        // Another client cannot close the owner's popup.
+        m_other->close(id);
+        QCOMPARE(m_server->count(), 2);
+
+        // Move both into the notification center and check history ownership.
         m_server->collectPopups();
+        const uint otherHistory = m_other->notify(QStringLiteral("hijack center"), id);
+        QVERIFY(otherHistory != 0);
+        QVERIFY(otherHistory != id);
         QCOMPARE(m_app->notify(QStringLiteral("in the center"), id), id);
+        m_other->close(id);
         m_server->invokeFromHistory(id, QStringLiteral("default"));
         QCOMPARE(m_sender, m_app->bus.baseService());
+        QVERIFY(m_done);
+        m_done({});
+        m_sender.clear();
+        m_done = nullptr;
+
+        // The owner can close its own popup and history notifications over D-Bus.
+        const uint ownedPopup = m_app->notify(QStringLiteral("close popup"));
+        m_app->heard.clear();
+        m_app->close(ownedPopup);
+        QTRY_COMPARE(m_app->heard, QStringList { QStringLiteral("closed %1 3").arg(ownedPopup) });
+        const uint ownedHistory = m_app->notify(QStringLiteral("close history"));
+        m_server->collectPopups();
+        m_app->heard.clear();
+        m_app->close(ownedHistory);
+        QTRY_COMPARE(m_app->heard, QStringList { QStringLiteral("closed %1 3").arg(ownedHistory) });
+
+        // A bus client cannot replace or close the shell's own notification.
+        const uint ownId = m_server->Notify(QStringLiteral("Vela"), 0, QString(), QStringLiteral("own"), QString(),
+            { QStringLiteral("default"), QStringLiteral("Open") }, {}, 0);
+        const uint spoofedOwn = m_other->notify(QStringLiteral("hijack own"), ownId);
+        QVERIFY(spoofedOwn != 0);
+        QVERIFY(spoofedOwn != ownId);
+        m_other->close(ownId);
+        QSignalSpy action(m_server.get(), &NotificationServer::ActionInvoked);
+        m_server->invoke(ownId, QStringLiteral("default"));
+        QVERIFY(!m_done);
+        QCOMPARE(action.count(), 1);
     }
 
     // The shell's own notifications have nobody to wait for.

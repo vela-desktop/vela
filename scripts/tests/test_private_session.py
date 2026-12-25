@@ -24,6 +24,7 @@ keys = ("HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME",
         "XDG_STATE_HOME", "XDG_RUNTIME_DIR", "XDG_DATA_DIRS", "DBUS_SESSION_BUS_ADDRESS",
         "FLATPAK_USER_DIR", "FLATPAK_SYSTEM_DIR",
         "WAYLAND_DISPLAY", "DISPLAY", "QT_WAYLAND_RECONNECT",
+        "VELA_PRIVATE_HOST_WAYLAND_DISPLAY", "VELA_PRIVATE_HOST_DISPLAY",
         "WLR_BACKENDS", "WLR_LIBINPUT_NO_DEVICES", "VELA_DEBUG_INPUT")
 if os.environ.get("VELA_TEST_IGNORE_TERM") == "1":
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
@@ -281,6 +282,33 @@ class PrivateSessionTests(unittest.TestCase):
         self.assertEqual(json.loads(self.output.read_text())["args"], ["-s", str(shell)])
         self.assert_clean()
 
+    def test_installed_programs_must_share_their_bin_directory(self):
+        """An installed Vela (packaging/nix/nested.nix): both in one bin."""
+        programs = {}
+        for prefix in ("installed", "another"):
+            directory = self.root / prefix / "bin"
+            directory.mkdir(parents=True)
+            for name, text in (("vela-compositor", COMPOSITOR), ("vela-shell", "#!/bin/sh\nexit 0\n")):
+                programs[prefix, name] = directory / name
+                programs[prefix, name].write_text(text)
+                programs[prefix, name].chmod(0o755)
+        built = self.build / "shell" / "vela-shell"
+        built.parent.mkdir()
+        built.write_text("#!/bin/sh\nexit 0\n")
+        built.chmod(0o755)
+        compositor = programs["installed", "vela-compositor"]
+        for shell, code in ((programs["another", "vela-shell"], 2), (built, 2),
+                            (programs["installed", "vela-shell"], 0)):
+            with self.subTest(shell=shell):
+                result = subprocess.run(
+                    [sys.executable, str(SCRIPTS / "private-session.py"), str(compositor), "-s", str(shell)],
+                    env=self.env, capture_output=True, text=True, timeout=10)
+                self.assertEqual(result.returncode, code, result.stderr)
+                self.assertEqual(self.output.exists(), code == 0)
+                self.assert_clean()
+        self.assertEqual(json.loads(self.output.read_text())["args"],
+                         ["-s", str(programs["installed", "vela-shell"])])
+
     def test_sigterm_is_forwarded_and_tempfiles_are_removed(self):
         """Forward SIGTERM and remove temporary files after shutdown."""
         marker = self.root / "terminated.txt"
@@ -434,6 +462,49 @@ class PrivateSessionTests(unittest.TestCase):
                 process.stderr.close()
         self.assertEqual([p.returncode for p in processes], [143, 143])
         self.assertTrue(all(marker.exists() for marker in markers))
+        self.assert_clean()
+
+    def test_private_dbus_runs_inside_disposable_home_without_host_display(self):
+        """VELA_PRIVATE_DBUS_CONFIG isolates dbus-daemon from host HOME and WAYLAND_DISPLAY."""
+        fake_bin = self.root / "fake-dbus-bin"
+        fake_bin.mkdir()
+        dbus_record = self.root / "dbus-env.json"
+        dbus_config = self.root / "session.conf"
+        dbus_config.write_text("<busconfig/>\n")
+        fake_dbus = fake_bin / "dbus-run-session"
+        fake_dbus.write_text(
+            "#!/usr/bin/env python3\n"
+            "import json, os, subprocess, sys\n"
+            "args = sys.argv[1:]\n"
+            "sep = args.index('--')\n"
+            f"with open({str(dbus_record)!r}, 'w') as fh:\n"
+            "    json.dump({'args': args[:sep], 'env': dict(os.environ)}, fh)\n"
+            "env = dict(os.environ, DBUS_SESSION_BUS_ADDRESS='unix:path=/tmp/fake-bus')\n"
+            "sys.exit(subprocess.call(args[sep + 1:], env=env))\n"
+        )
+        fake_dbus.chmod(0o755)
+        env = dict(
+            self.env,
+            PATH=f"{fake_bin}:{self.env.get('PATH', '')}",
+            WAYLAND_DISPLAY="wayland-host-99",
+            VELA_PRIVATE_DBUS_CONFIG=str(dbus_config),
+        )
+        result = subprocess.run(
+            [sys.executable, str(SCRIPTS / "private-session.py"), str(self.build / "compositor" / "vela-compositor")],
+            env=env, capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        bus_data = json.loads(dbus_record.read_text())
+        comp_data = json.loads(self.output.read_text())
+        # dbus-daemon received the disposable HOME and no host WAYLAND_DISPLAY.
+        self.assertEqual(bus_data["args"], [f"--config-file={dbus_config.resolve()}"])
+        self.assertEqual(bus_data["env"]["HOME"], comp_data["env"]["HOME"])
+        self.assertNotEqual(bus_data["env"]["HOME"], self.env["HOME"])
+        self.assertNotIn("WAYLAND_DISPLAY", bus_data["env"])
+        # The compositor still received the host WAYLAND_DISPLAY and the private bus.
+        self.assertEqual(comp_data["env"]["WAYLAND_DISPLAY"], "wayland-host-99")
+        self.assertEqual(comp_data["env"]["DBUS_SESSION_BUS_ADDRESS"], "unix:path=/tmp/fake-bus")
+        self.assertIsNone(comp_data["env"]["VELA_PRIVATE_HOST_WAYLAND_DISPLAY"])
+        self.assertIsNone(comp_data["env"]["VELA_PRIVATE_HOST_DISPLAY"])
         self.assert_clean()
 
 

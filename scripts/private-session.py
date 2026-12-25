@@ -26,22 +26,26 @@ class InvalidSessionArguments(Exception):
 
 
 def _validated_command(argv):
-    """The only accepted operation is our compositor, optionally with -s."""
+    """The only accepted operation is our compositor, optionally with -s.
+
+    From a build tree (build/compositor, build/shell) or as installed, both
+    in one bin directory.
+    """
     if len(argv) not in (1, 3):
         raise InvalidSessionArguments("Expected vela-compositor [-s vela-shell]")
     compositor = Path(argv[0]).resolve(strict=True)
-    if (compositor.name != "vela-compositor" or compositor.parent.name != "compositor"
+    if (compositor.name != "vela-compositor" or compositor.parent.name not in ("compositor", "bin")
             or not os.access(compositor, os.X_OK)):
-        raise InvalidSessionArguments("Expected an executable build/compositor/vela-compositor")
+        raise InvalidSessionArguments("Expected an executable build/compositor/vela-compositor or bin/vela-compositor")
+    installed = compositor.parent.name == "bin"
     shell = None
     if len(argv) == 3:
         if argv[1] != "-s":
             raise InvalidSessionArguments("Only -s is supported")
         shell = Path(argv[2]).resolve(strict=True)
-        if (shell.name != "vela-shell" or shell.parent.name != "shell"
-                or shell.parent.parent != compositor.parent.parent
-                or not os.access(shell, os.X_OK)):
-            raise InvalidSessionArguments("Expected an executable sibling build/shell/vela-shell")
+        expected = compositor.parent if installed else compositor.parent.parent / "shell"
+        if shell.name != "vela-shell" or shell.parent != expected or not os.access(shell, os.X_OK):
+            raise InvalidSessionArguments(f"Expected an executable {expected}/vela-shell")
     return compositor, shell
 
 GRACE_SECONDS = 2.0
@@ -242,6 +246,15 @@ def main(argv):
     compositor, shell = _validated_command(argv)
     if os.environ.get("VELA_TEST_COPY_CONFIG", "0") not in ("0", "1"):
         raise InvalidSessionArguments("VELA_TEST_COPY_CONFIG must be 0 or 1")
+    dbus_config = os.environ.get("VELA_PRIVATE_DBUS_CONFIG", "")
+    if dbus_config:
+        try:
+            resolved_dbus = Path(dbus_config).resolve(strict=True)
+        except OSError as error:
+            raise InvalidSessionArguments(f"VELA_PRIVATE_DBUS_CONFIG is not readable: {error}") from error
+        if not resolved_dbus.is_file():
+            raise InvalidSessionArguments("VELA_PRIVATE_DBUS_CONFIG must be a regular file")
+        dbus_config = str(resolved_dbus)
     real_config = os.environ.get("XDG_CONFIG_HOME")
     if not real_config:
         if not os.environ.get("HOME"):
@@ -278,6 +291,12 @@ def main(argv):
             env["VELA_PRIVATE_SHELL"] = str(shell)
         else:
             env.pop("VELA_PRIVATE_SHELL", None)
+        env.pop("VELA_PRIVATE_HOST_WAYLAND_DISPLAY", None)
+        env.pop("VELA_PRIVATE_HOST_DISPLAY", None)
+        if dbus_config:
+            env["VELA_PRIVATE_DBUS_CONFIG"] = dbus_config
+        else:
+            env.pop("VELA_PRIVATE_DBUS_CONFIG", None)
         process = subprocess.Popen(
             ["/bin/sh", str(Path(__file__).with_name("private-session-exec.sh"))],
             env=env)

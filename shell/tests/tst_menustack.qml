@@ -178,5 +178,14 @@ Item {
             compare(stack.panels.length, 1)
             verify(stack.isOpen)
         }
+
+        function test_empty_submenu_closes_itself() {
+            open([{ text: "New", children: [entry("Folder")] }, entry("Refresh")])
+            stack.openSubmenu(stack.panels[0], 0, 0, false)
+            compare(stack.panels.length, 2)
+            stack.panels[1].entries = []
+            compare(stack.panels.length, 1)
+            verify(stack.isOpen)
+        }
     }
 }

@@ -10,6 +10,14 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- Experimental: on NixOS, `nix run github:vela-desktop/vela` builds Vela and opens
+  it in a window, without installing it. The flake's module installs Vela as a
+  session of the login screen ([NixOS](docs/nixos.md), #475).
+
+- Logging out of Vela and back in within a few seconds starts a complete session
+  again. On Fedora 44 and 45, autostart apps, file dialogs and screen sharing
+  could be missing until the next login.
+
 - For packagers: `VELA_BUILD_UPDATER=OFF` builds Vela without its updater, for
   distributions where only the system updates it, and Settings says so.
   `VELA_INSTALL_SYSCONFDIR` chooses where the files for `/etc` are installed.

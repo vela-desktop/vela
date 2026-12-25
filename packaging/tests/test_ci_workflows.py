@@ -29,6 +29,7 @@ class CIUpdaterTestOwnership(unittest.TestCase):
             "fedora.yml": ("fedora",),
             "static-analysis.yml": ("native-part", "qt-part"),
             "sanitizers.yml": ("asan-ubsan",),
+            "nix.yml": ("nix",),
         }.items():
             workflow = (workflows / filename).read_text()
             for name in jobs:
@@ -43,7 +44,7 @@ class CIUpdaterTestOwnership(unittest.TestCase):
                         continue
                     dependencies = next(i for i, step in enumerate(steps)
                                         if "$DEPENDENCIES" in step or "cmake ninja" in step
-                                        or "packaging tools" in step.lower())
+                                        or "packaging tools" in step.lower() or "docker run" in step)
                     self.assertGreater(dependencies, source)
                     self.assertIn("if: steps.sources.outputs.heavy == 'true'", steps[dependencies])
 

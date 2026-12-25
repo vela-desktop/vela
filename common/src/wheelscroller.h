@@ -40,6 +40,7 @@ class WheelScroller : public QObject, public QQmlParserStatus {
 
 public:
     explicit WheelScroller(QObject* parent = nullptr);
+    ~WheelScroller() override;
 
     QQuickItem* flickable() const { return m_flickable; }
     void setFlickable(QQuickItem* flickable);
@@ -69,9 +70,15 @@ private:
     // would cancel).
     enum class Motion { Animated, Short, Set };
 
-    bool handle(const QWheelEvent& event);
-    bool scroll(Qt::Orientation orientation, qreal distance, Motion motion);
-    void glide(Qt::Orientation orientation, qreal distance, int duration);
+    struct Step {
+        bool handled = false;
+        qreal delta = 0; // non-zero only when gliding
+    };
+
+    bool handle(const QWheelEvent& event, bool fromArea);
+    bool canScroll(Qt::Orientation orientation) const;
+    Step plan(Qt::Orientation orientation, qreal distance, Motion motion, bool wheel);
+    void glide(qreal dx, qreal dy, int duration);
 
     QPointer<QQuickItem> m_flickable;
     QPointer<QQuickItem> m_area;
@@ -82,6 +89,9 @@ private:
     // Where the wheel is taking the view, until it gets there.
     std::optional<qreal> m_goalX;
     std::optional<qreal> m_goalY;
+    // Sub-threshold hi-res wheel remainders accumulated between ticks.
+    qreal m_remainderX = 0;
+    qreal m_remainderY = 0;
     // The view's own flick, for the touchpad and touch, while the wheel's
     // replaces it.
     struct Flick {
