@@ -23,8 +23,11 @@ Window {
     readonly property real beyond: Menus.tooltip && Menus.tooltip.beyond ? Menus.tooltip.beyond : 0
     readonly property real gap: 8 + Math.max(0, Math.min(beyond, bar.vertical
         ? Screen.width - bar.thickness - panel.width - 16 : Screen.height - bar.thickness - panel.height - 16))
-    width: bar.pad("left", 0, gap, room) + panel.width + bar.pad("right", 0, gap, room)
-    height: bar.pad("top", 0, gap, room) + panel.height + bar.pad("bottom", 0, gap, room)
+    function pad(side) {
+        return bar.pad(side, 0, gap, room)
+    }
+    width: pad("left") + panel.width + pad("right")
+    height: pad("top") + panel.height + pad("bottom")
     color: "transparent"
 
     readonly property string text: Menus.tooltip ? Menus.tooltip.text : ""
@@ -54,8 +57,8 @@ Window {
 
     PanelMotion {
         id: motion
-        x: root.bar.pad("left", 0, root.gap, root.room)
-        y: root.bar.pad("top", 0, root.gap, root.room)
+        x: root.pad("left")
+        y: root.pad("top")
         width: label.width + 2 * label.x
         height: label.height + 2 * label.y
         instantExit: true
