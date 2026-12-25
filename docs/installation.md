@@ -343,7 +343,8 @@ first installation.
 
 ## Other distributions
 
-On NixOS, the experimental flake runs Vela in a window ([NixOS](nixos.md)).
+On NixOS, the experimental flake runs Vela in a window or installs it as a
+session ([NixOS](nixos.md)).
 
 Manual source installations do **not** resolve runtime package dependencies.
 Install `xdg-desktop-portal` and `xdg-desktop-portal-wlr` before launching

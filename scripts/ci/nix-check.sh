@@ -2,12 +2,20 @@
 # SPDX-FileCopyrightText: 2026 Brando Giuffrida
 # SPDX-License-Identifier: GPL-3.0-or-later
 #
-# Builds the Nix package and checks the flake of the commit checked out in $1
-# (.github/workflows/nix.yml), with the nixpkgs of flake.lock or NIXPKGS.
+# Builds the Nix package, checks the flake of the commit checked out in $1 and
+# tries the NixOS module in virtual machines (.github/workflows/nix.yml), with
+# the nixpkgs of flake.lock or NIXPKGS. It runs as root in Nix's container.
 set -eu
 export NIX_CONFIG="experimental-features = nix-command flakes
 sandbox = true
-sandbox-fallback = false"
+sandbox-fallback = false
+system-features = kvm nixos-test benchmark big-parallel"
+# Nix's build users open it. The container has its own /dev: the host's stays as
+# it is.
+case $(stat -c %a /dev/kvm) in
+    *[67]) ;;
+    *) chmod 666 /dev/kvm ;;
+esac
 git config --global --add safe.directory "$1"
 git config --global --add safe.directory "$1/.git"
 if [ -n "${NIXPKGS:-}" ]; then
