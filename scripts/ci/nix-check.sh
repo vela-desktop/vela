@@ -10,11 +10,11 @@ export NIX_CONFIG="experimental-features = nix-command flakes
 sandbox = true
 sandbox-fallback = false
 system-features = kvm nixos-test benchmark big-parallel"
-# Nix's build users open it. The container has its own /dev: the host's stays as
-# it is.
+# Give the virtual machines' device to Nix's build users, unless everyone can
+# open it. The container has its own /dev: the host's stays as it is.
 case $(stat -c %a /dev/kvm) in
     *[67]) ;;
-    *) chmod 666 /dev/kvm ;;
+    *) chgrp nixbld /dev/kvm ;;
 esac
 git config --global --add safe.directory "$1"
 git config --global --add safe.directory "$1/.git"

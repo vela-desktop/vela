@@ -198,7 +198,10 @@ bool vela_system_prompt_listed(const char *exe, const char *list, uid_t owner)
         && (info.st_mode & (S_IWGRP | S_IWOTH)) == 0) {
         char line[PATH_MAX];
         while (!listed && fgets(line, sizeof(line), file)) {
-            line[strcspn(line, "\n")] = '\0';
+            char *end = strchr(line, '\n');
+            if (end) {
+                *end = '\0';
+            }
             listed = vela_system_prompt_program(exe, line);
         }
     }
