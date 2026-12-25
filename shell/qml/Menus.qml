@@ -44,7 +44,8 @@ QtObject {
     property var trayOverflow: null
     signal advancePreview()
     // A tooltip above the taskbar (TaskbarTooltip.qml): {text, center (x on
-    // the output), screen}, or null.
+    // the output), screen, beyond (how far from the taskbar the panel holding
+    // the item ends, to rest past it; none: on the taskbar)}, or null.
     property var tooltip: null
     // The output of the taskbar a panel was opened from (Start, quick
     // settings, notification center, Task View): the panel goes there. Empty:

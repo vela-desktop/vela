@@ -536,6 +536,39 @@ class Windows(unittest.TestCase):
             self.vela.keys("alt+F4")
             self.vela.wait_for(lambda s: not s.has(window), what="window closed")
 
+    def test_popup_stays_off_the_taskbar(self):
+        # A window's tooltip or menu is drawn below the taskbar: one that
+        # would reach it stops above it. A fullscreen window covers the
+        # taskbar, and its menus use the whole output.
+        magenta = (255, 0, 255)
+        bar = 48
+        # vela-pattern opens its menu with the window, which must not be
+        # rising into place meanwhile.
+        os.makedirs(os.path.dirname(self.vela.config_path()), exist_ok=True)
+        with open(self.vela.config_path(), "w") as conf:
+            conf.write("animation-effects=no\n")
+        self.vela.command("reload-config")
+        self.vela.clients.append(subprocess.Popen([tool("vela-panel"), "taskbar"], env=self.vela.client_env))
+        self.vela.wait_for(lambda s: any(layer["mapped"] for layer in s["layers"]), what="the taskbar")
+        for options, reserved in (([], bar), (["--fullscreen-parent"], 0)):
+            with self.subTest(options=options):
+                window = self.vela.open_window(300, 200, command=[
+                    tool("vela-pattern"), *options, "--popup", "40,2000", "300", "200"])
+                self.vela.wait_for(lambda s: s.window(window)["fullscreen"] == bool(options), what="the window")
+                self.vela.wait_still(window)
+                state = self.vela.state()
+                x = state.window(window)["x"] + 40
+                bottom = state.output["y"] + state.output["h"] - reserved
+
+                def at(lx, ly):
+                    return self.vela.pixels().at(round(lx * self.scale), round(ly * self.scale))
+                self.vela.wait_for(lambda _: at(x + 100, bottom - 3) == at(x + 100, bottom - 147) == magenta,
+                                   what="the whole menu at the bottom", read_state=False)
+                self.assertNotEqual(at(x + 100, bottom - 154), magenta)
+                self.vela.keys("alt+F4")
+                self.vela.wait_for(lambda s: not s.has(window), what="window closed")
+
+
 class WindowsAt125(Windows):
     """Le stesse prove a scala frazionaria."""
     scale = 1.25

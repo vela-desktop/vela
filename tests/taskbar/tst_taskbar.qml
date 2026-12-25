@@ -13,6 +13,7 @@ Item {
 
     Component { id: barComponent; Taskbar { visible: true; primary: true } }
     Component { id: overflowComponent; TrayOverflow {} }
+    Component { id: tooltipComponent; TaskbarTooltip {} }
     Component { id: buttonComponent; TaskbarButton {} }
 
     TestCase {
@@ -49,6 +50,7 @@ Item {
             Menus.entries = []
             Menus.preview = null
             Menus.trayOverflow = null
+            Menus.tooltip = null
             Config.taskbarTrayShown = []
             Tray.menuRequest = null
             Config.taskbarClickActive = "previews"
@@ -491,6 +493,52 @@ Item {
             tryVerify(() => overflow.visible)
             mouseClick(child(overflow, "trayOverflowIcon-0"))
             compare(Tray.activatedRow, 0)
+            tryCompare(overflow, "visible", false)
+        }
+
+        // On every edge: 8 from the taskbar for its own items, 8 past the
+        // drawer for the drawer's, and on the screen past a drawer as tall.
+        function test_tooltip_rests_past_the_drawer_data() {
+            return ["bottom", "top", "left", "right"].map(edge => ({ tag: edge }))
+        }
+        function test_tooltip_rests_past_the_drawer(data) {
+            Styles.taskbar.position = data.tag
+            const vertical = Styles.taskbar.vertical
+            addTray(6)
+            showTray(1)
+            const b = createTemporaryObject(barComponent, null,
+                vertical ? { width: 56, height: 700 } : { width: 1000 })
+            verify(b)
+            tryVerify(() => b.visible && b.hiddenTrayIcons.length === 5)
+            const overflow = createTemporaryObject(overflowComponent, null)
+            const tooltip = createTemporaryObject(tooltipComponent, null)
+            Menus.trayOverflow = { bar: b, center: 300, screen: b.screen.name }
+            tryVerify(() => overflow.visible)
+            const icon = child(overflow, "trayOverflowIcon-0")
+            const panel = findChild(tooltip, "tooltip")
+            verify(panel)
+            // From the window's edge at the bar to the tooltip; the window has
+            // a whole size, a line of text need not.
+            const gap = () => {
+                const p = panel.mapToItem(null, 0, 0)
+                return data.tag === "bottom" ? tooltip.height - p.y - panel.height : data.tag === "top" ? p.y
+                    : data.tag === "left" ? p.x : tooltip.width - p.x - panel.width
+            }
+            Menus.tooltip = { owner: b, text: "Task view", center: 300, screen: b.screen.name }
+            tryVerify(() => tooltip.visible)
+            fuzzyCompare(gap(), 8, 1)
+            Menus.tooltip = null
+            tryCompare(tooltip, "visible", false)
+            // Five icons, two rows: 172x84, 12 from the bar.
+            compare(icon.tooltipBeyond, 12 + (vertical ? 172 : 84))
+            Menus.tooltip = { owner: icon, text: "Tray", center: 300, screen: b.screen.name, beyond: icon.tooltipBeyond }
+            tryVerify(() => tooltip.visible)
+            fuzzyCompare(gap(), icon.tooltipBeyond + 8, 1)
+            Menus.tooltip = { owner: b, text: "Far", center: 300, screen: b.screen.name, beyond: 100000 }
+            const room = vertical ? tooltip.screen.width : tooltip.screen.height
+            verify(gap() + (vertical ? panel.width : panel.height) + Styles.taskbar.thickness <= room)
+            Menus.tooltip = null
+            Menus.trayOverflow = null
             tryCompare(overflow, "visible", false)
         }
 

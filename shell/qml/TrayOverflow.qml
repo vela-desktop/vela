@@ -143,6 +143,9 @@ Window {
                             objectName: "trayOverflowIcon-" + index
                             entry: modelData
                             centerOnScreen: () => root.centerOnScreen(icon)
+                            // Past the drawer: at the bar it would cover the
+                            // icons nearest to it.
+                            tooltipBeyond: 12 + (root.bar.vertical ? panel.width : panel.height)
                             width: 40
                             height: 36
                             highlighted: root.active && index === root.selected
