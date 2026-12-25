@@ -53,6 +53,20 @@ Item {
             compare(p.y, row.above ? row.y - 6 - tip.height : row.y + 24 + 6)
         }
 
+        function test_text_wider_than_the_window_wraps() {
+            const line = tip.height
+            tip.text = "A tooltip in a language that takes many more words to say the same thing, " +
+                "and more again, past what a window of this width has room for"
+            control.x = 180
+            control.y = 60
+            mouseMove(control, 5, 5)
+            tryCompare(tip, "visible", true, 2000)
+            verify(tip.height > line)
+            compare(tip.x, 4)
+            verify(tip.x + tip.width <= root.Window.window.contentItem.width - 4, "width " + tip.width)
+            tip.text = "A tooltip"
+        }
+
         function test_dismissed_until_hovered_again() {
             control.x = 180
             control.y = 60

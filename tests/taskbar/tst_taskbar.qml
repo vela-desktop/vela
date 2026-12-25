@@ -16,6 +16,8 @@ Item {
     Component { id: tooltipComponent; TaskbarTooltip {} }
     Component { id: buttonComponent; TaskbarButton {} }
 
+    SignalSpy { id: chosen; target: Menus; signalName: "windowChosen" }
+
     TestCase {
         name: "TaskbarOverflow"
         when: windowShown
@@ -247,6 +249,30 @@ Item {
                 mouseClick(previous)
             compare(apps.contentX, 0)
             separated(b)
+        }
+
+        // Task View and Snap Assist close for it.
+        function test_says_when_a_window_or_an_app_is_chosen() {
+            addApps(2)
+            const b = bar(1280)
+            chosen.clear()
+            const task = child(b, "taskButton-0")
+            mouseClick(task)
+            compare(chosen.count, 1)
+            mouseClick(task, task.width / 2, task.height / 2, Qt.RightButton)
+            const launch = Menus.entries.find(e => e.key === "taskbar.launch")
+            compare(chosen.count, 1)
+            launch.action()
+            compare(Apps.launchedIds, ["app-0.desktop"])
+            compare(chosen.count, 2)
+            for (const [action, minimized, count] of [["minimize", false, 2], ["maximize", false, 2], ["close", false, 2],
+                    ["restore", false, 2], ["restore", true, 3], ["move", false, 4], ["resize", false, 5]]) {
+                Tasks.minimized = minimized
+                b.windowActionByKey("app-0", action)
+                compare(chosen.count, count, action)
+            }
+            Tasks.minimized = false
+            compare(Tasks.windowActions.length, 7)
         }
 
         function test_changes_in_clock_tray_and_indicators_data() { return layouts() }

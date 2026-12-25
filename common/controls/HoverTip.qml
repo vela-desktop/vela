@@ -21,6 +21,7 @@ Rectangle {
     property bool expressive: Theme.expressive
     readonly property int gap: 6 // from the control
     readonly property int margin: 4 // from the window's edges
+    property real widest: Infinity // longer text takes more lines
 
     function dismiss() {
         delay.stop()
@@ -30,11 +31,14 @@ Rectangle {
         const host = target.Window.window ? target.Window.window.contentItem : null
         if (!host) return false
         parent = host
+        widest = host.width - 2 * margin
         const p = target.mapToItem(host, 0, 0)
         const below = p.y + target.height + gap
         const above = p.y - gap - height
         x = Math.max(margin, Math.min(host.width - width - margin, p.x + (target.width - width) / 2))
-        y = below + height + margin <= host.height || above < margin ? below : above
+        // Over the control only in a window too short for both.
+        y = Math.max(margin, Math.min(host.height - height - margin,
+            below + height + margin <= host.height || above < margin ? below : above))
         return true
     }
     onHoveredChanged: {
@@ -46,8 +50,8 @@ Rectangle {
     Accessible.role: Accessible.ToolTip
     Accessible.name: text
     z: 1000
-    width: label.implicitWidth + 16
-    height: label.implicitHeight + 10
+    width: label.width + 16
+    height: label.height + 10
     radius: expressive ? Theme.shapeExtraSmall : Theme.radius
     color: expressive ? Theme.inverseSurface : Theme.flyout
     border.width: expressive ? 0 : 1
@@ -56,7 +60,9 @@ Rectangle {
     Text {
         id: label
         anchors.centerIn: parent
+        width: Math.min(Math.ceil(implicitWidth), tip.widest - 16)
         text: tip.text
+        wrapMode: Text.Wrap
         color: tip.expressive ? Theme.inverseSurfaceText : Theme.text
         font.pixelSize: Theme.fontCaption
     }
