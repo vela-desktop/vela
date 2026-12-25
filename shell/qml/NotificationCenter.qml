@@ -236,7 +236,7 @@ Window {
                             anchors.verticalCenter: parent.verticalCenter
                             text: {
                                 Qt.uiLanguage
-                                const s = Qt.locale().toString(root.month, "MMMM yyyy")
+                                const s = Qt.locale().toString(root.month, Dates.monthYear)
                                 return s.charAt(0).toUpperCase() + s.slice(1)
                             }
                             color: Theme.text

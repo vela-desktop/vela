@@ -28,6 +28,7 @@ struct Formats {
     QString full; // Wednesday, January 14, 2026
     QString fullDayMonth; // Wednesday, January 14
     QString written; // January 14, 2026
+    QString monthYear; // January 2026
     bool operator==(const Formats&) const = default;
 };
 
@@ -47,6 +48,7 @@ class Dates : public QObject {
     Q_PROPERTY(QString numericTime READ numericTime NOTIFY changed)
     Q_PROPERTY(QString full READ full NOTIFY changed)
     Q_PROPERTY(QString fullDayMonth READ fullDayMonth NOTIFY changed)
+    Q_PROPERTY(QString monthYear READ monthYear NOTIFY changed)
 
 public:
     // Belongs to the application, which must exist.
@@ -58,6 +60,7 @@ public:
     QString full() const { return m_formats.full; }
     QString fullDayMonth() const { return m_formats.fullDayMonth; }
     QString written() const { return m_formats.written; }
+    QString monthYear() const { return m_formats.monthYear; }
 
     // The numeric pattern an order would give, for Settings' choices.
     Q_INVOKABLE static QString numericFor(const QString& order);
@@ -72,6 +75,7 @@ private:
     explicit Dates(QObject* parent);
 
     Formats m_formats;
+    QString m_localeName;
 };
 
 } // namespace vela::dates

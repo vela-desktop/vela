@@ -40,6 +40,8 @@ inline QString desktopExecutable(const QString& program, const QString& appDir)
         siblingDir = QStringLiteral("explorer");
     else if (program == QLatin1String("vela-settings"))
         siblingDir = QStringLiteral("settings");
+    else if (program == QLatin1String("vela-report"))
+        siblingDir = QStringLiteral("report");
     else
         return program;
 

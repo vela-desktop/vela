@@ -205,9 +205,9 @@ static void surface_region_to_pixels(
             if (max_mag > 1.01) {
                 // Catmull-Rom bicubic magnification samples a 4x4 texel
                 // neighborhood (up to 1.5 source texels on each side).
-                map.pad = (int)ceil(1.5 * max_mag);
+                map.pad = ceil(1.5 * max_mag);
             } else {
-                map.pad = (int)ceil(0.5 * fmax(1.0, max_mag));
+                map.pad = ceil(0.5 * fmax(1.0, max_mag));
             }
         } else {
             map.pad = exact ? 0 : 1;
