@@ -38,10 +38,17 @@
 // at the new one MS later, like apps that lay out in another thread.
 // --popup X,Y: also opens a 200x150 magenta menu (xdg-popup), anchored at
 // point (X, Y) of the window; it may slide to stay on screen.
+// --popup-on-hover: opens that menu when the pointer first moves over the
+// window or its transient instead, on the one it is over, like a tooltip.
 // --transient-delay MS: after the parent maps, opens another xdg_toplevel
 // with xdg_toplevel.set_parent; used by multi-output functional tests.
 // --transient-maximized: initially maximizes that child.
+// --transient-sizes PATH: for each line "WIDTH HEIGHT" in this FIFO, that child
+// takes the size on its own, as when an app unfolds a dialog. "fullscreen": it
+// asks for that.
 // --transient-siblings: create two overlapping siblings to test Z-order.
+// --transient-nested: the second is a dialog of the first instead. Twice: a
+// third one, blue, is a dialog of the second.
 // --fullscreen-parent: request fullscreen for the parent before mapping.
 // --cursor surface|hidden: on entering the window, the pointer is its own
 // 16x16 green surface (wl_pointer.set_cursor), or none at all (hidden), as
@@ -66,8 +73,10 @@
 // compositor keeps (Super's numbers).
 
 #define _GNU_SOURCE
+#include <fcntl.h>
 #include <linux/input-event-codes.h>
 #include <math.h>
+#include <poll.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -122,6 +131,9 @@ static int maximized;
 #define POPUP_HEIGHT 150
 static int popupWanted;
 static int popupGrab;
+static int popupOnHover;
+static struct xdg_surface *popupParent;
+static void openPopup(void);
 static int popupX;
 static int popupY;
 static struct wl_surface* popupSurface;
@@ -129,17 +141,22 @@ static struct wl_surface* popupSurface;
 static struct wl_display* connection;
 struct transient_window {
     struct wl_surface* surface;
+    struct xdg_surface *xdg;
+    struct xdg_toplevel *toplevel;
     int width, height;
     uint32_t color;
 };
 
-static struct transient_window transientWindows[2] = {
+static struct transient_window transientWindows[3] = {
     { .width = 320, .height = 240, .color = 0xffaa33ccu },
     { .width = 320, .height = 240, .color = 0xff33cc66u },
+    { .width = 320, .height = 240, .color = 0xff3366ccu },
 };
 static int transientDelayMs = -1;
 static int transientMaximized;
+static int transientSizes = -1; // the FIFO of --transient-sizes
 static int transientSiblings;
+static int transientNested; // how many, each a dialog of the one before
 static int fullscreenParent;
 static int maximizedParent;
 static int firstCommitDelayMs;
@@ -234,7 +251,19 @@ static void onPointerLeave(void* data, struct wl_pointer* pointer, uint32_t seri
 {
     pointerSurface = NULL;
 }
-static void onPointerMotion(void* data, struct wl_pointer* pointer, uint32_t time, wl_fixed_t x, wl_fixed_t y) { }
+static void onPointerMotion(void *data, struct wl_pointer *pointer, uint32_t time, wl_fixed_t x, wl_fixed_t y)
+{
+    if (!popupOnHover || !popupWanted || popupSurface || !pointerSurface) {
+        return;
+    }
+    popupParent = xdgSurface;
+    for (int i = 0; i < 3; ++i) {
+        if (pointerSurface == transientWindows[i].surface) {
+            popupParent = transientWindows[i].xdg;
+        }
+    }
+    openPopup();
+}
 static void onPointerButton(void* data, struct wl_pointer* pointer, uint32_t serial, uint32_t time, uint32_t button,
     uint32_t state)
 {
@@ -492,7 +521,7 @@ static void openPopup(void)
     popupSurface = wl_compositor_create_surface(compositor);
     struct xdg_surface* xdg = xdg_wm_base_get_xdg_surface(wmBase, popupSurface);
     xdg_surface_add_listener(xdg, &popupSurfaceListener, NULL);
-    struct xdg_popup* popup = xdg_surface_get_popup(xdg, xdgSurface, positioner);
+    struct xdg_popup *popup = xdg_surface_get_popup(xdg, popupParent ? popupParent : xdgSurface, positioner);
     xdg_popup_add_listener(popup, &popupListener, NULL);
     if (popupGrab && seat) {
         xdg_popup_grab(popup, seat, 0);
@@ -532,10 +561,17 @@ static void drawTransient(struct transient_window* window)
     wl_surface_commit(window->surface);
 }
 
+static void openTransient(int index);
+
 static void onTransientSurfaceConfigure(void* data, struct xdg_surface* xdg, uint32_t serial)
 {
     xdg_surface_ack_configure(xdg, serial);
     drawTransient(data);
+    // Only a mapped window can be a parent.
+    const int next = (int)((struct transient_window *)data - transientWindows) + 1;
+    if (next <= transientNested && !transientWindows[next].surface) {
+        openTransient(next);
+    }
 }
 static const struct xdg_surface_listener transientSurfaceListener = { onTransientSurfaceConfigure };
 
@@ -555,16 +591,56 @@ static const struct xdg_toplevel_listener transientToplevelListener = {
     .close = onTransientClose,
 };
 
+// Waits for the compositor or a line of --transient-sizes, whichever is first.
+static int dispatchOrResize(struct wl_display *display)
+{
+    while (wl_display_prepare_read(display) != 0) {
+        if (wl_display_dispatch_pending(display) == -1) {
+            return -1;
+        }
+    }
+    wl_display_flush(display);
+    struct pollfd ready[] = { { wl_display_get_fd(display), POLLIN, 0 }, { transientSizes, POLLIN, 0 } };
+    if (poll(ready, 2, -1) < 0 || !ready[0].revents) {
+        wl_display_cancel_read(display);
+    } else if (wl_display_read_events(display) == -1) {
+        return -1;
+    }
+    static char line[32];
+    static size_t length;
+    struct transient_window *window = &transientWindows[0];
+    char c;
+    if (ready[1].revents && read(transientSizes, &c, 1) == 1) {
+        if (c != '\n') {
+            line[length] = c;
+            length += length < sizeof(line) - 1;
+        } else {
+            line[length] = '\0';
+            length = 0;
+            if (window->toplevel && !strcmp(line, "fullscreen")) {
+                xdg_toplevel_set_fullscreen(window->toplevel, NULL);
+            } else if (window->surface && sscanf(line, "%d %d", &window->width, &window->height) == 2) {
+                drawTransient(window);
+            }
+        }
+    }
+    return wl_display_dispatch_pending(display);
+}
+
 static void openTransient(int index)
 {
     struct transient_window* window = &transientWindows[index];
     window->surface = wl_compositor_create_surface(compositor);
     struct xdg_surface* xdg = xdg_wm_base_get_xdg_surface(wmBase, window->surface);
+    window->xdg = xdg;
     xdg_surface_add_listener(xdg, &transientSurfaceListener, window);
     struct xdg_toplevel* child = xdg_surface_get_toplevel(xdg);
     xdg_toplevel_add_listener(child, &transientToplevelListener, window);
-    xdg_toplevel_set_parent(child, toplevel);
-    xdg_toplevel_set_title(child, index ? "vela-pattern-transient-2" : "vela-pattern-transient");
+    window->toplevel = child;
+    xdg_toplevel_set_parent(child, index && transientNested ? transientWindows[index - 1].toplevel : toplevel);
+    static const char *const titles[] = { "vela-pattern-transient", "vela-pattern-transient-2",
+        "vela-pattern-transient-3" };
+    xdg_toplevel_set_title(child, titles[index]);
     xdg_toplevel_set_app_id(child, index ? "vela.pattern.transient.2" : "vela.pattern.transient");
     if (transientMaximized) {
         xdg_toplevel_set_maximized(child);
@@ -618,7 +694,7 @@ static void onSurfaceConfigure(void* data, struct xdg_surface* xdg, uint32_t ser
     }
     configured = 1;
     draw();
-    if (popupWanted && !popupSurface) {
+    if (popupWanted && !popupOnHover && !popupSurface) {
         openPopup();
     }
     if (transientDelayMs >= 0 && !transientWindows[0].surface) {
@@ -699,6 +775,8 @@ int main(int argc, char** argv)
             && sscanf(argv[arg + 1], "%d,%d", &popupX, &popupY) == 2) {
             popupWanted = 1;
             ++arg;
+        } else if (!strcmp(argv[arg], "--popup-on-hover")) {
+            logPointer = popupOnHover = 1;
         } else if (!strcmp(argv[arg], "--popup-grab")) {
             popupGrab = 1;
         } else if (!strcmp(argv[arg], "--transient-delay") && arg + 1 < argc) {
@@ -709,8 +787,17 @@ int main(int argc, char** argv)
             }
         } else if (!strcmp(argv[arg], "--transient-maximized")) {
             transientMaximized = 1;
+        } else if (!strcmp(argv[arg], "--transient-sizes") && arg + 1 < argc) {
+            // For writing too: no end of file when a writer closes it.
+            transientSizes = open(argv[++arg], O_RDWR | O_CLOEXEC);
+            if (transientSizes < 0) {
+                perror("vela-pattern: transient sizes");
+                return 1;
+            }
         } else if (!strcmp(argv[arg], "--transient-siblings")) {
             transientSiblings = 1;
+        } else if (!strcmp(argv[arg], "--transient-nested")) {
+            transientNested += transientNested < 2;
         } else if (!strcmp(argv[arg], "--cursor")) {
             // A missing value is an error too, never an option skipped.
             ++arg;
@@ -803,7 +890,7 @@ int main(int argc, char** argv)
     }
     wl_surface_commit(surface);
 
-    while (running && wl_display_dispatch(display) != -1) {
+    while (running && (transientSizes >= 0 ? dispatchOrResize(display) : wl_display_dispatch(display)) != -1) {
         if (cycleAppIds > 0 && configured) {
             for (int i = 0; i < cycleAppIds; ++i) {
                 char cycled[64];

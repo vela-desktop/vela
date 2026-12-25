@@ -72,11 +72,10 @@ struct vela_layers {
     // windows and below the panels.
     struct vela_tree *windows_out;
     struct vela_tree *top;
+    // The fullscreen windows in the foreground of their output, and their
+    // dialogs. One steps back to `windows` when another window or a panel with
+    // the keyboard comes forward there (vela_fullscreen_restack).
     struct vela_tree *fullscreen;
-    // The "top" layer panels that are summoned (Start menu, quick settings,
-    // Run...): like Windows, they appear above a fullscreen game too, which
-    // instead covers the taskbar.
-    struct vela_tree *top_above_fullscreen;
     struct vela_tree *x11_popups; // menus and tooltips of X11 apps
     struct vela_tree *overlay;
     struct vela_tree *drag; // the icon of what's being dragged between apps

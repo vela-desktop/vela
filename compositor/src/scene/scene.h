@@ -158,7 +158,8 @@ struct vela_scene {
     struct wl_event_loop *event_loop;
     // Called once the dispatch in progress is over, after a change: what is
     // under the cursor may be something else (a window opened, closed, went
-    // fullscreen, a menu appeared). Once for all the changes of a dispatch.
+    // fullscreen, a menu appeared), a dialog may be on another output. Once
+    // for all the changes of a dispatch.
     void (*rearranged)(void *data);
     void *rearranged_data;
     struct wl_event_source *rearranged_idle;

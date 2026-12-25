@@ -119,11 +119,11 @@ C.ComboBox {
             elide: Text.ElideRight
         }
     }
-    popup: C.Popup {
-        y: combo.height + 2
+    popup: Flyout {
+        id: list
+        expressive: combo.expressive
         width: Math.max(combo.width, 160)
-        implicitHeight: Math.min(contentItem.implicitHeight + 8, 360)
-        padding: 4
+        implicitHeight: Math.min(contentItem.implicitHeight + 8, 360, list.room)
         contentItem: ListView {
             id: rows
             objectName: "choiceRows"
@@ -135,13 +135,5 @@ C.ComboBox {
             WheelScroll {}
             C.ScrollBar.vertical: C.ScrollBar { policy: C.ScrollBar.AsNeeded }
         }
-        background: Rectangle {
-            objectName: "choicePopup"
-            color: Theme.flyout
-            radius: Theme.radiusOverlay
-            border.width: combo.expressive ? 0 : 1
-            border.color: Qt.rgba(0, 0, 0, 0.4)
-        }
-        enter: Transition { NumberAnimation { property: "opacity"; from: 0; to: 1; duration: Theme.fast } }
     }
 }
