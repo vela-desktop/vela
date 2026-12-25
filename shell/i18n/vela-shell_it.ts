@@ -431,7 +431,7 @@
     </message>
     <message>
         <source>Vela Files did not confirm that the transfer window opened.</source>
-        <translation type="unfinished"></translation>
+        <translation>Vela Files non ha confermato l&apos;apertura della finestra di trasferimento.</translation>
     </message>
     <message>
         <source>Recycle Bin</source>
@@ -2431,51 +2431,51 @@
     </message>
     <message>
         <source>File transfers</source>
-        <translation type="unfinished"></translation>
+        <translation>Trasferimenti File</translation>
     </message>
     <message>
         <source>Transfer removed</source>
-        <translation type="unfinished"></translation>
+        <translation>Trasferimento annullato</translation>
     </message>
     <message>
         <source>Finished</source>
-        <translation type="unfinished"></translation>
+        <translation>Finito</translation>
     </message>
     <message>
         <source>Preparing</source>
-        <translation type="unfinished"></translation>
+        <translation>Preparando</translation>
     </message>
     <message>
         <source>Bytes transferred</source>
-        <translation type="unfinished"></translation>
+        <translation>Byte trasferiti</translation>
     </message>
     <message>
         <source>calculating</source>
-        <translation type="unfinished"></translation>
+        <translation>calcolando</translation>
     </message>
     <message>
         <source>Calculating speed</source>
-        <translation type="unfinished"></translation>
+        <translation>Velocità di calcolo</translation>
     </message>
     <message>
         <source>Transfer finished</source>
-        <translation type="unfinished"></translation>
+        <translation>Trasferimento terminato</translation>
     </message>
     <message>
         <source>Calculating transfer speed…</source>
-        <translation type="unfinished"></translation>
+        <translation>Calcolando velocità di trasferimento…</translation>
     </message>
     <message>
         <source>time unknown</source>
-        <translation type="unfinished"></translation>
+        <translation>tempo sconosciuto</translation>
     </message>
     <message>
         <source>%1 seconds remaining</source>
-        <translation type="unfinished"></translation>
+        <translation>%1 secondi rimanenti</translation>
     </message>
     <message>
         <source>Cancel transfer</source>
-        <translation type="unfinished"></translation>
+        <translation>Annulla trasferimento</translation>
     </message>
     <message>
         <source>Screen sharing</source>
@@ -2515,7 +2515,7 @@
     </message>
     <message>
         <source>Show desktop</source>
-        <translation type="unfinished"></translation>
+        <translation>Mostra Desktop</translation>
     </message>
 </context>
 <context>
