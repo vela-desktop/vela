@@ -6,6 +6,7 @@
 No test may send Enter: the password would go to the real PAM. What is typed
 is read from the screen, a dot per character."""
 
+import contextlib
 import os
 import shlex
 import signal
@@ -39,7 +40,8 @@ class PasswordEditing(unittest.TestCase):
         self.vela.start()
         self.addCleanup(self.vela.stop)
         # One keyboard for the whole test, there before the lock.
-        self.send = self.enterContext(self.vela.input_session())
+        self.keyboard = self.enterContext(contextlib.ExitStack())
+        self.send = self.keyboard.enter_context(self.vela.input_session())
         self.vela.command("lock")
         self.vela.wait_for(lambda s: s["locked"], timeout=10, what="locked")
         self.wait_password_asked()
@@ -113,6 +115,12 @@ class PasswordEditing(unittest.TestCase):
         self.type(PASSWORD)
         with self.vela.input_session() as other:
             other("keydown", "BackSpace", "sleep", HOLD_MS)
+        self.assert_partly_deleted(self.assert_stopped())
+
+    def test_unplugging_the_only_keyboard_ends_the_repeat(self):
+        self.type(PASSWORD)
+        self.send("keydown", "BackSpace", "sleep", HOLD_MS)
+        self.keyboard.close()
         self.assert_partly_deleted(self.assert_stopped())
 
     def test_unplugged_output_moves_the_focus_and_ends_the_repeat(self):
