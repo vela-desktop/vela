@@ -130,8 +130,19 @@ of these hold (`security_policy.c`):
 
 - its app id names one of those prompts; this is what the window claims to be;
 - at map, its process is unsandboxed and runs one of those programs from
-  under `/usr`, read from `/proc/<pid>/exe` with the pid tied to the connection
-  as above; this is what the window is.
+  a trusted directory, read from `/proc/<pid>/exe` with the pid tied to the
+  connection as above; this is what the window is.
+
+The trusted directory is `/usr`, where only an administrator installs programs.
+On NixOS programs are in `/nix/store`, where any user can add one with any name.
+There the system's configuration lists the trusted packages, one directory per
+line, in `/etc/vela/system-prompts`. Vela ignores the file unless it is a regular
+file that belongs to root and that no one else can write.
+
+This stops sandboxed apps and apps that only claim a prompt's name. It doesn't
+stop an unsandboxed program of the same user that sets out to deceive: it can
+start a real prompt with its own code preloaded, or mount its own files over a
+trusted directory in a private namespace.
 
 An app that only calls itself `pinentry` is an ordinary window. X11 windows
 never get the place: their client is Xwayland, and `_NET_WM_PID` is whatever

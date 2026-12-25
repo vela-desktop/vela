@@ -34,8 +34,10 @@
   pipewire,
   wireplumber,
   python3,
-  # The Git commit, for the version and Vela Report.
-  commit ? null,
+  xkeyboard_config,
+  # The Git commit, for the version and Vela Report. Not `commit`: callPackage
+  # would fill it with the nixpkgs package of that name.
+  velaCommit ? null,
 }:
 
 let
@@ -67,9 +69,11 @@ let
 in
 stdenv.mkDerivation {
   pname = "vela";
-  version = release
-    + lib.optionalString (commit != null) (
-      "-g${builtins.substring 0 7 commit}" + lib.optionalString (lib.hasSuffix "-dirty" commit) "-dirty"
+  version =
+    release
+    + lib.optionalString (velaCommit != null) (
+      "-g${builtins.substring 0 7 velaCommit}"
+      + lib.optionalString (lib.hasSuffix "-dirty" velaCommit) "-dirty"
     );
 
   # Without what the build doesn't read, so that changing it doesn't rebuild.
@@ -87,6 +91,17 @@ stdenv.mkDerivation {
       ]
     );
   };
+
+  # NixOS has neither /usr/bin nor /usr/share. The scripts look for the password
+  # managers' programs by themselves, but a unit needs one path.
+  postPatch = ''
+    substituteInPlace session/vela-kwallet-compat.service \
+      --replace-fail /usr/bin/ksecretd /run/current-system/sw/bin/ksecretd
+    substituteInPlace session/vela-gnome-keyring-compat.service \
+      --replace-fail /usr/bin/gnome-keyring-daemon /run/wrappers/bin/gnome-keyring-daemon
+    substituteInPlace settings/src/keyboardlayouts.cpp \
+      --replace-fail /usr/share/locale ${xkeyboard_config}/share/locale
+  '';
 
   strictDeps = true;
 
@@ -139,7 +154,7 @@ stdenv.mkDerivation {
     # The store is read-only: the system's configuration updates Vela.
     (lib.cmakeBool "VELA_BUILD_UPDATER" false)
     (lib.cmakeFeature "VELA_INSTALL_SYSCONFDIR" "${placeholder "out"}/etc")
-    (lib.cmakeFeature "VELA_PACKAGE_COMMIT" (if commit == null then "unknown" else commit))
+    (lib.cmakeFeature "VELA_PACKAGE_COMMIT" (if velaCommit == null then "unknown" else velaCommit))
   ];
 
   postInstall = ''
