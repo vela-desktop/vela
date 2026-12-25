@@ -675,13 +675,14 @@ void vela_keyboard_destroy(struct vela_keyboard *keyboard)
         wl_event_source_remove(keyboard->repeat);
     }
     struct wlr_seat *seat = input->server->seat;
-    if (seat) {
-        if (wl_list_empty(&input->keyboards)) {
-            wlr_seat_set_capabilities(seat, WL_SEAT_CAPABILITY_POINTER);
-        } else if (seat->keyboard_state.keyboard == keyboard->wlr || !seat->keyboard_state.keyboard) {
-            struct vela_keyboard *next = wl_container_of(input->keyboards.next, next, link);
-            wlr_seat_set_keyboard(seat, next->wlr);
-        }
+    // After the last keyboard the seat keeps its capability. Dropping it here
+    // would make the focused window inactive: panels would close, and the next
+    // keyboard's first key could be lost. No key repeats meanwhile, because
+    // wlroots releases the held ones first (wlr_keyboard_finish).
+    if (seat && (seat->keyboard_state.keyboard == keyboard->wlr || !seat->keyboard_state.keyboard)
+        && !wl_list_empty(&input->keyboards)) {
+        struct vela_keyboard *next = wl_container_of(input->keyboards.next, next, link);
+        wlr_seat_set_keyboard(seat, next->wlr);
     }
     free(keyboard->handled);
     free(keyboard);
