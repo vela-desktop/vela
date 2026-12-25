@@ -282,12 +282,11 @@ static bool view_runs_prompt_program(struct vela_view *view)
     }
     // The functional tests install their stand-in prompt in a private
     // directory; only a headless compositor started for tests honours it.
-    const char *trusted = "/usr";
     const char *test_dir = vela_commands_test_mode(view->server) ? getenv("VELA_TEST_PROMPT_DIR") : NULL;
     if (test_dir && test_dir[0] == '/') {
-        trusted = test_dir;
+        return vela_system_prompt_program(exe, test_dir);
     }
-    return vela_system_prompt_program(exe, trusted);
+    return vela_system_prompt_program(exe, "/usr") || vela_system_prompt_listed(exe, VELA_SYSTEM_PROMPTS_FILE, 0);
 }
 
 static struct vela_view *view_parent(const struct vela_view *view)

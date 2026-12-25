@@ -113,7 +113,11 @@ vela_credential_owner_pid()
 # both GNOME's Secret Service), kwallet, or other.
 vela_credential_family()
 {
+    # nixpkgs renames programs with a wrapper to .NAME-wrapped.
     case "$1" in
+        */.gnome-keyring-daemon-wrapped|*/.gnome-keyring-daemon-wrapped\ \(deleted\)) printf '%s\n' gnome ;;
+        */.kwalletd6-wrapped|*/.kwalletd6-wrapped\ \(deleted\)|*/.ksecretd-wrapped|*/.ksecretd-wrapped\ \(deleted\))
+            printf '%s\n' kwallet ;;
         */gnome-keyring-daemon|*/gnome-keyring-daemon\ \(deleted\)) printf '%s\n' gnome ;;
         */oo7-daemon|*/oo7-daemon\ \(deleted\)) printf '%s\n' gnome ;;
         */kwalletd6|*/kwalletd6\ \(deleted\)|*/ksecretd|*/ksecretd\ \(deleted\))
@@ -175,7 +179,8 @@ vela_credential_kwallet_pending()
         if ! { IFS= read -r name < "$process/comm"; } 2>/dev/null; then
             continue
         fi
-        [ "$name" = ksecretd ] || continue
+        # The kernel cuts nixpkgs' .ksecretd-wrapped to 15 characters.
+        case "$name" in ksecretd|.ksecretd-wrapp) ;; *) continue ;; esac
         effective_uid=
         state=
         if ! {
@@ -204,7 +209,7 @@ vela_credential_kwallet_pending()
             exit
         }
         case "$executable" in
-            */ksecretd|*/ksecretd\ \(deleted\))
+            */ksecretd|*/ksecretd\ \(deleted\)|*/.ksecretd-wrapped|*/.ksecretd-wrapped\ \(deleted\))
                 printf '%s\n' pending
                 exit ;;
         esac
@@ -212,34 +217,56 @@ vela_credential_kwallet_pending()
     printf '%s\n' none
 )
 
+# Prints where a provider's daemon is installed. The last path of each is
+# NixOS's: the system's programs, or the wrappers that give GNOME's daemons
+# their capability. Keep in sync with Settings (isSecretBackendInstalled).
+# The test root is only for the regression tests.
+vela_credential_program()
+(
+    case "$1" in
+        ksecretd) set -- /usr/bin/ksecretd /run/current-system/sw/bin/ksecretd ;;
+        gnome-keyring-daemon) set -- /usr/bin/gnome-keyring-daemon /run/wrappers/bin/gnome-keyring-daemon ;;
+        oo7-daemon) set -- /usr/libexec/oo7-daemon /usr/lib/oo7-daemon /run/wrappers/bin/oo7-daemon ;;
+        *) exit 1 ;;
+    esac
+    for program in "$@"; do
+        if [ -x "${VELA_CREDENTIAL_TEST_ROOT:-}$program" ]; then
+            printf '%s\n' "$program"
+            exit 0
+        fi
+    done
+    exit 1
+)
+
 # Whether a provider family's Secret Service daemon is installed. GNOME's
-# family is GNOME Keyring or oo7 (Fedora 45's default). The test root is only
-# for the regression tests.
+# family is GNOME Keyring or oo7 (Fedora 45's default).
 vela_credential_installed()
 {
-    root=${VELA_CREDENTIAL_TEST_ROOT:-}
     case "$1" in
-        kwallet) [ -x "$root/usr/bin/ksecretd" ] ;;
-        gnome)
-            [ -x "$root/usr/bin/gnome-keyring-daemon" ] ||
-                [ -x "$root/usr/libexec/oo7-daemon" ] ||
-                [ -x "$root/usr/lib/oo7-daemon" ] ;;
+        kwallet) vela_credential_program ksecretd > /dev/null ;;
+        gnome) vela_credential_program gnome-keyring-daemon > /dev/null || vela_credential_program oo7-daemon > /dev/null ;;
         *) return 1 ;;
     esac
+}
+
+# The KWallet provider Vela starts when none is running: "binary unit".
+# Without one, the path that the error names.
+vela_credential_kwallet_provider()
+{
+    printf '%s %s\n' "$(vela_credential_program ksecretd || echo /usr/bin/ksecretd)" vela-kwallet-compat.service
 }
 
 # The GNOME provider Vela starts when none is running: "binary unit".
 # GNOME Keyring through Vela's own unit, else oo7 through its packaged unit.
 vela_credential_gnome_provider()
 {
-    root=${VELA_CREDENTIAL_TEST_ROOT:-}
-    for binary in /usr/libexec/oo7-daemon /usr/lib/oo7-daemon; do
-        if [ ! -x "$root/usr/bin/gnome-keyring-daemon" ] && [ -x "$root$binary" ]; then
-            printf '%s %s\n' "$binary" oo7-daemon.service
-            return
-        fi
-    done
-    printf '%s %s\n' /usr/bin/gnome-keyring-daemon vela-gnome-keyring-compat.service
+    if program=$(vela_credential_program gnome-keyring-daemon); then
+        printf '%s %s\n' "$program" vela-gnome-keyring-compat.service
+    elif program=$(vela_credential_program oo7-daemon); then
+        printf '%s %s\n' "$program" oo7-daemon.service
+    else
+        printf '%s %s\n' /usr/bin/gnome-keyring-daemon vela-gnome-keyring-compat.service
+    fi
 }
 
 # Appends "action unit" to the session's record, which vela-session-env's
@@ -477,7 +504,7 @@ vela_credential_kwallet_init()
     [ "$(vela_credential_kwallet_pending)" = pending ] || return 0
     root=${VELA_CREDENTIAL_TEST_ROOT:-}
     for init in "$root"/usr/libexec/pam_kwallet_init "$root"/usr/lib/pam_kwallet_init \
-        "$root"/usr/lib/*/libexec/pam_kwallet_init; do
+        "$root"/usr/lib/*/libexec/pam_kwallet_init "$root"/run/current-system/sw/libexec/pam_kwallet_init; do
         [ -x "$init" ] || continue
         vela_credential_session_current || return 0
         timeout 10 "$init" < /dev/null > /dev/null 2>&1 ||

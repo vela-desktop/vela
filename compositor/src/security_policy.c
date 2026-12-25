@@ -3,10 +3,14 @@
 
 #include "security_policy.h"
 
+#include "program_name.h"
+
 #include <ctype.h>
+#include <limits.h>
 #include <stdio.h>
 #include <string.h>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #ifndef SO_PEERPIDFD
@@ -138,6 +142,28 @@ bool vela_system_prompt_name(const char *app_id)
     return false;
 }
 
+// Whether the executable `exe` has the file name of one of those programs.
+static bool prompt_program_name(const char *exe)
+{
+    const char *slash = strrchr(exe, '/');
+    if (!slash) {
+        return false;
+    }
+    const char *base = slash + 1;
+    size_t length = strcspn(base, " ");
+    if (length == 0 || (base[length] != '\0' && strcmp(base + length, " (deleted)") != 0)) {
+        return false;
+    }
+    base = vela_program_name(base, &length);
+    for (size_t i = 0; i < sizeof(prompt_programs) / sizeof(prompt_programs[0]); ++i) {
+        size_t prefix = strlen(prompt_programs[i]);
+        if (prefix <= length && strncmp(base, prompt_programs[i], prefix) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool vela_system_prompt_program(const char *exe, const char *trusted_dir)
 {
     if (!exe || !trusted_dir || exe[0] != '/' || trusted_dir[0] != '/') {
@@ -152,18 +178,32 @@ bool vela_system_prompt_program(const char *exe, const char *trusted_dir)
     if (strncmp(exe, trusted_dir, dir) != 0 || exe[dir] != '/' || strstr(exe, "/../")) {
         return false;
     }
-    const char *base = strrchr(exe, '/') + 1;
-    size_t length = strcspn(base, " ");
-    if (length == 0 || (base[length] != '\0' && strcmp(base + length, " (deleted)") != 0)) {
+    return prompt_program_name(exe);
+}
+
+bool vela_system_prompt_listed(const char *exe, const char *list, uid_t owner)
+{
+    // The file is read only for a program with the right name: not for every
+    // window that opens.
+    if (!exe || !list || !prompt_program_name(exe)) {
         return false;
     }
-    for (size_t i = 0; i < sizeof(prompt_programs) / sizeof(prompt_programs[0]); ++i) {
-        size_t prefix = strlen(prompt_programs[i]);
-        if (prefix <= length && strncmp(base, prompt_programs[i], prefix) == 0) {
-            return true;
+    FILE *file = fopen(list, "re");
+    if (!file) {
+        return false;
+    }
+    bool listed = false;
+    struct stat info;
+    if (fstat(fileno(file), &info) == 0 && S_ISREG(info.st_mode) && info.st_uid == owner
+        && (info.st_mode & (S_IWGRP | S_IWOTH)) == 0) {
+        char line[PATH_MAX];
+        while (!listed && fgets(line, sizeof(line), file)) {
+            line[strcspn(line, "\n")] = '\0';
+            listed = vela_system_prompt_program(exe, line);
         }
     }
-    return false;
+    fclose(file);
+    return listed;
 }
 
 bool vela_peer_program(int socket_fd, pid_t pid, char *exe, size_t size)

@@ -218,6 +218,54 @@ TEST(SecurityPolicy, SystemPromptProgram)
     EXPECT_TRUE(vela_system_prompt_program("/home/test/prompts/pinentry-test", "/home/test/prompts/"));
     EXPECT_TRUE(vela_system_prompt_program("/home/test/prompts/pinentry-test", "/home/test/prompts"));
     EXPECT_FALSE(vela_system_prompt_program("/home/test/prompts2/pinentry-test", "/home/test/prompts"));
+    // nixpkgs' wrapped programs, and names that only look like them.
+    for (const char *exe : { "/usr/bin/.ksecretd-wrapped", "/usr/libexec/.gcr-prompter-wrapped",
+             "/usr/libexec/.gcr-prompter-wrapped (deleted)" }) {
+        EXPECT_TRUE(vela_system_prompt_program(exe, "/usr")) << exe;
+    }
+    for (const char *exe : { "/usr/bin/.firefox-wrapped", "/usr/bin/.ksecretd", "/usr/bin/.-wrapped",
+             "/usr/bin/-wrapped", "/usr/bin/.wrapped" }) {
+        EXPECT_FALSE(vela_system_prompt_program(exe, "/usr")) << exe;
+    }
+}
+
+TEST(SecurityPolicy, SystemPromptListed)
+{
+    const std::string directory = vela::test::privateTempDirectory("vela-prompts");
+    const std::string file = directory + "/system-prompts";
+    const char *path = file.c_str();
+    int fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0644);
+    ASSERT_GE(fd, 0);
+    const char list[] = "/nix/store/aaa-kwallet-6.33.0\n\nrelative\n/\n/nix/store/bbb-gcr-3.41.2";
+    ASSERT_EQ(write(fd, list, sizeof(list) - 1), ssize_t(sizeof(list) - 1));
+    close(fd);
+    const uid_t me = getuid();
+    ASSERT_EQ(chmod(path, 0644), 0);
+    for (const char *exe : { "/nix/store/aaa-kwallet-6.33.0/bin/.ksecretd-wrapped",
+             "/nix/store/aaa-kwallet-6.33.0/bin/ksecretd", "/nix/store/bbb-gcr-3.41.2/libexec/.gcr-prompter-wrapped",
+             "/nix/store/bbb-gcr-3.41.2/libexec/.gcr-prompter-wrapped (deleted)" }) {
+        EXPECT_TRUE(vela_system_prompt_listed(exe, path, me)) << exe;
+    }
+    // Another package of the store, which any user can add, the right package
+    // with another program, or a directory that only starts the same.
+    for (const char *exe : { "/nix/store/ccc-kwallet-6.33.0/bin/ksecretd", "/nix/store/ksecretd",
+             "/nix/store/aaa-kwallet-6.33.0/bin/kwallet-query", "/nix/store/aaa-kwallet-6.33.0-evil/bin/ksecretd",
+             "/nix/store/aaa-kwallet-6.33.0/../ccc/bin/ksecretd", "/home/user/ksecretd", "ksecretd", "" }) {
+        EXPECT_FALSE(vela_system_prompt_listed(exe, path, me)) << exe;
+    }
+    // A list that someone else owns or can write, or none at all.
+    const char *listed = "/nix/store/aaa-kwallet-6.33.0/bin/ksecretd";
+    EXPECT_FALSE(vela_system_prompt_listed(listed, path, me + 1));
+    for (mode_t mode : { 0664, 0646 }) {
+        ASSERT_EQ(chmod(path, mode), 0);
+        EXPECT_FALSE(vela_system_prompt_listed(listed, path, me)) << mode;
+    }
+    unlink(path);
+    EXPECT_FALSE(vela_system_prompt_listed(listed, path, me));
+    EXPECT_FALSE(vela_system_prompt_listed(listed, directory.c_str(), me));
+    EXPECT_FALSE(vela_system_prompt_listed(listed, nullptr, me));
+    EXPECT_FALSE(vela_system_prompt_listed(nullptr, path, me));
+    rmdir(directory.c_str());
 }
 
 TEST(SecurityPolicy, PeerProgram)
