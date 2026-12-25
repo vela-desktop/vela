@@ -14,6 +14,10 @@ under "Unreleased" in the pull request that makes a user-visible change.
   it in a window, without installing it. A full session isn't available yet
   ([NixOS](docs/nixos.md), #475).
 
+- Logging out of Vela and back in within a few seconds starts a complete session
+  again. On Fedora 44 and 45, autostart apps, file dialogs and screen sharing
+  could be missing until the next login.
+
 - For packagers: `VELA_BUILD_UPDATER=OFF` builds Vela without its updater, for
   distributions where only the system updates it, and Settings says so.
   `VELA_INSTALL_SYSCONFDIR` chooses where the files for `/etc` are installed.
