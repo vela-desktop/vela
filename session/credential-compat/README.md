@@ -129,15 +129,26 @@ after the upgrade imported and recorded; without such a record the
 environment stays. A launcher that sets `VELA_LOGIN_ID` treats such a file
 as stale.
 
+Logout also stops `graphical-session.target` when nobody else uses it.
+`xdg-desktop-portal` 1.22.0 to 1.22.2 has `Requisite=graphical-session.target`
+(Arch removes it), which keeps the target active after Vela's is gone: a login a
+few seconds later would take it for another desktop's. Nobody else uses it when
+logind lists no other graphical login **and** no unit but Vela's requires, binds
+or wants it. The second check is for a Plasma started from a text console, which
+logind keeps calling `tty`. If either answer is missing, the target stays.
+
 A new login normally leaves alone an active `graphical-session.target`,
-which belongs to another desktop. When `vela-session.target` is active too
-and logind lists no other graphical login, an earlier Vela login missed its
-stop: the new login starts normally, and its credential worker first stops
-that target and the compatibility units before it checks the password
-manager. It submits the stop under the session lock, only while its login
+which belongs to another desktop. When the same two checks find nobody else,
+an earlier login missed its stop or is still stopping: the new login starts
+normally, and its credential worker first stops both targets and the
+compatibility units before it checks the password manager. It repeats the
+checks and submits the stop under the session lock, only while its login
 is still current, so a later login's units are never stopped, and waits
-outside the lock until the units are down (at most 90 seconds). If logind
-cannot answer, the target stays.
+outside the lock until the units are down (about 90 seconds at most, longer if logind doesn't
+answer). A D-Bus call that starts the
+portal in the meantime cancels the stop of the shared target, at logout too, so
+the worker repeats the request every two seconds. If logind cannot answer, the
+target stays.
 
 An environment cleanup that fails keeps its record: when the user manager
 refuses the request, or cannot report its environment to attribute the

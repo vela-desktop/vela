@@ -941,6 +941,11 @@ case "$*" in
         echo "${MOCK_INVOCATION:-one}" ;;
     *'show -p LoadState --value '*)
         [ -z "${MOCK_LOADED:-}" ] || echo loaded ;;
+    # Another desktop's unit holds the active target.
+    *'show -p RequiredBy '*)
+        [ "${MOCK_GRAPHICAL_ACTIVE:-0}" = 0 ] || echo gnome-session.target ;;
+    *'show -p ActiveState -p Job gnome-session.target')
+        printf 'ActiveState=active\nJob=\n' ;;
     *) exit 0 ;;
 esac
 EOF
