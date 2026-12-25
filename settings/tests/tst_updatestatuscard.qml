@@ -93,6 +93,7 @@ Item {
             tryCompare(recheck, "width", 44)
             // Without its text the button says what it does in a tooltip.
             const tip = findChild(recheck, "tooltip")
+            waitForRendering(card) // the row has moved the narrower button
             mouseMove(recheck, 5, 5)
             tryVerify(() => tip.visible, 2000)
             mouseMove(card, 5, card.height - 5)
