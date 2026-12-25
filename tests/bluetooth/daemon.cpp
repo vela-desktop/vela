@@ -1887,6 +1887,8 @@ private slots:
         QCOMPARE(stopDaemon(), 0);
         restartWindowMs = 3000;
         QVERIFY(startDaemon());
+        QTRY_VERIFY(property(QStringLiteral("Available")).toBool());
+        QTRY_VERIFY(property(QStringLiteral("Active")).toBool());
         const auto starts = [this] { return fakeCalls().count(QStringLiteral("StartDiscovery /org/bluez/hci0")); };
         const qulonglong lease = startSearch(false);
         for (int i = 1; i <= 3; ++i) {
