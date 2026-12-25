@@ -24,6 +24,7 @@ Read the [Vela philosophy](docs/philosophy.md) before proposing features, settin
 ## Build and verify
 
 - Follow [development](docs/development.md) and [testing](docs/testing.md). Use a separate build directory per worktree. Rebuild all consumers after changing Vela.Controls. Check [CI lanes](docs/ci-lanes.md) for the affected subsystem.
+- Write all new native compositor tests in C17, including new cases for modules already covered by GoogleTest. Register them with CTest as in [the region test](compositor/tests/region_test.c) and [its CMake target](compositor/CMakeLists.txt).
 - Before every push run `bash scripts/ci-local.sh` and fix what it reports. It runs the static CI lanes in the CI image and never changes files. Add a new static check as a lane in `scripts/ci/static`, not as a workflow step. See [static checks](docs/static-checks.md).
 - A worktree shares the host desktop. For headless tests use `scripts/run-headless.sh` as documented. Verify the test WAYLAND_DISPLAY for every tool invocation. Isolate XDG_CONFIG_HOME, XDG_CACHE_HOME, XDG_DATA_HOME and XDG_STATE_HOME and use a private D-Bus session. If isolation is uncertain, skip the host-affecting step and report it.
 - Keep automated tests away from live audio, real login credentials and the user's desktop settings. Never send failed authentication attempts to real PAM accounts or kill processes by name. Obtain permission before adjusting physical monitors.
