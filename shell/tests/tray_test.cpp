@@ -98,7 +98,15 @@ public:
         }
         if (message.member() == QLatin1String("GetLayout") && !m_menu.isEmpty()) {
             const MenuNode root { 0, {}, m_menu };
+            if (m_delayLayout) {
+                m_pendingLayout.append(message);
+                return true;
+            }
             m_connection.send(message.createReply(QVariantList { 1u, QVariant::fromValue(root) }));
+            return true;
+        }
+        if (message.member() == QLatin1String("AboutToShow")) {
+            m_connection.send(message.createReply(false));
             return true;
         }
         if (message.member() == QLatin1String("Event")) {
@@ -111,6 +119,16 @@ public:
     }
     // The menu entries clicked, by id.
     QList<int> chosen() const { return m_chosen; }
+    void setDelayLayout(bool delay) { m_delayLayout = delay; }
+    int pendingLayoutCount() const { return m_pendingLayout.size(); }
+    void flushLayouts()
+    {
+        const MenuNode root { 0, {}, m_menu };
+        const auto queued = std::exchange(m_pendingLayout, {});
+        for (const QDBusMessage& message : queued) {
+            m_connection.send(message.createReply(QVariantList { 1u, QVariant::fromValue(root) }));
+        }
+    }
 
 private:
     QString m_name;
@@ -118,6 +136,8 @@ private:
     QVariantMap m_properties;
     QList<MenuNode> m_menu;
     QList<int> m_chosen;
+    bool m_delayLayout = false;
+    QList<QDBusMessage> m_pendingLayout;
 };
 
 QVariantMap properties(const QString& id, const QString& title, const QString& status = QStringLiteral("Active"))
@@ -407,6 +427,34 @@ private slots:
 
         inbox.set(QStringLiteral("Id"), QStringLiteral("mail"));
         QTRY_VERIFY_WITH_TIMEOUT(!entryFor(tray, QStringLiteral("mail")).isEmpty(), 3000);
+    }
+
+    // A slow GetLayout reply for icon A must not replace a newer menu opened for icon B.
+    void staleMenuReplyDoesNotReplaceNewerMenu()
+    {
+        TrayModel& tray = *m_tray;
+        const QList<MenuNode> menuA { { 1, { { QStringLiteral("label"), QStringLiteral("From A") } }, {} } };
+        const QList<MenuNode> menuB { { 2, { { QStringLiteral("label"), QStringLiteral("From B") } }, {} } };
+        FakeItem slow(QStringLiteral("slowA"), properties(QStringLiteral("slowA"), QStringLiteral("Slow A")), menuA);
+        FakeItem fast(QStringLiteral("fastB"), properties(QStringLiteral("fastB"), QStringLiteral("Fast B")), menuB);
+        slow.setDelayLayout(true);
+        slow.registerWith(QStringLiteral("/StatusNotifierItem"));
+        fast.registerWith(QStringLiteral("/StatusNotifierItem"));
+        QTRY_COMPARE_WITH_TIMEOUT(tray.entries().size(), 2, 3000);
+
+        const QVariantMap a = entryFor(tray, QStringLiteral("slowA"));
+        const QVariantMap b = entryFor(tray, QStringLiteral("fastB"));
+        QSignalSpy menus(&tray, &TrayModel::menuReady);
+        tray.requestMenu(a.value(QStringLiteral("row")).toInt(), 10, true);
+        tray.requestMenu(b.value(QStringLiteral("row")).toInt(), 20, true);
+        QTRY_COMPARE_WITH_TIMEOUT(menus.count(), 1, 3000);
+        QCOMPARE(menus.at(0).at(0).toInt(), b.value(QStringLiteral("item")).toInt());
+
+        // Ensure slow's GetLayout actually arrived before flushing the stale reply.
+        QTRY_COMPARE_WITH_TIMEOUT(slow.pendingLayoutCount(), 1, 3000);
+        slow.flushLayouts();
+        QTest::qWait(150);
+        QCOMPARE(menus.count(), 1);
     }
 };
 

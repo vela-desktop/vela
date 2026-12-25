@@ -293,7 +293,15 @@ Window {
                 root.taskModel.launchNew(index)
             } else if (action === "jump") {
                 Menus.preview = null
-                root.openAbove(root.jumpList(task), task, true, { keyboard: true, minWidth: 256, rebuild: () => root.jumpList(task) })
+                const key = task.key
+                root.openAbove(root.jumpList(task), task, true, {
+                    keyboard: true,
+                    minWidth: 256,
+                    rebuild: () => {
+                        const live = root.taskByKey(key)
+                        return live ? root.jumpList(live) : []
+                    }
+                })
             } else if (Menus.preview && Menus.preview.cycling && Menus.preview.button === task) {
                 Menus.advancePreview()
             } else if ((task.windowActive || task.pendingCycleWindow !== "") && task.windowCount > 1 && !task.attention &&
@@ -371,10 +379,23 @@ Window {
     onScreenNameChanged: Menus.setTrayAnchors(root.screenName, trayAnchors)
     Component.onDestruction: Menus.setTrayAnchors(root.screenName, null)
 
+    function taskByKey(key) {
+        for (let i = 0; i < taskRepeater.count; ++i) {
+            const item = taskRepeater.itemAt(i)
+            if (item && item.key === key) return item
+        }
+        return null
+    }
+
     // A button's jump list: pinned and recent files, the app's tasks, then the
     // app, pin/unpin, close.
     function jumpList(task) {
+        const key = task.key
         const id = task.desktopId
+        const name = task.name
+        const iconName = task.iconName
+        const hasWindows = task.hasWindows
+        const windowCount = task.windowCount
         const entries = []
         if (id !== "") {
             const fileEntry = (file, pinned) => ({
@@ -384,7 +405,7 @@ Window {
                 action: () => Apps.launchWithFile(id, file.url),
                 pin: { pinned: pinned, toggle: () => Jumps.setPinned(id, file.url, !pinned) },
                 context: [
-                    { text: qsTr("&Open"), icon: task.iconName, action: () => Apps.launchWithFile(id, file.url) },
+                    { text: qsTr("&Open"), icon: iconName, action: () => Apps.launchWithFile(id, file.url) },
                     pinned
                         ? { text: qsTr("&Remove from this list"), icon: "window-unpin", action: () => Jumps.setPinned(id, file.url, false) }
                         : { text: qsTr("&Pin to this list"), icon: "window-pin", action: () => Jumps.setPinned(id, file.url, true) },
@@ -409,20 +430,30 @@ Window {
             if (entries.length > 0) {
                 entries.push({ separator: true })
             }
-            entries.push({ key: "taskbar.launch", text: task.name.replace(/&/g, "&&"), icon: task.iconName, action: () => Apps.launchId(id) })
+            entries.push({ key: "taskbar.launch", text: name.replace(/&/g, "&&"), icon: iconName, action: () => Apps.launchId(id) })
             entries.push(Tasks.isPinned(id)
                 ? { key: "taskbar.pin", text: qsTr("Unpin from taskbar"), icon: "window-unpin", action: () => Tasks.unpin(id) }
                 : { key: "taskbar.pin", text: qsTr("Pin to taskbar"), icon: "window-pin", action: () => Tasks.pin(id) })
         }
-        if (task.hasWindows && Config.endTask) {
-            entries.push({ text: qsTr("End task"), icon: "process-stop", action: () => root.taskModel.endTask(task.index) })
+        if (hasWindows && Config.endTask) {
+            entries.push({
+                text: qsTr("End task"),
+                icon: "process-stop",
+                action: () => {
+                    const live = root.taskByKey(key)
+                    if (live) root.taskModel.endTask(live.index)
+                }
+            })
         }
-        if (task.windowCount > 0) {
+        if (windowCount > 0) {
             entries.push({
                 key: "taskbar.close",
-                text: task.windowCount > 1 ? qsTr("Close all windows") : qsTr("Close window"),
+                text: windowCount > 1 ? qsTr("Close all windows") : qsTr("Close window"),
                 icon: "window-close",
-                action: () => root.taskModel.closeWindows(task.index)
+                action: () => {
+                    const live = root.taskByKey(key)
+                    if (live) root.taskModel.closeWindows(live.index)
+                }
             })
         }
         return entries
@@ -819,12 +850,22 @@ Window {
                         }
                         onRightClicked: shift => {
                             Menus.preview = null
+                            const key = task.key
                             if ((shift || Shell.shiftHeld()) && windowCount > 0) {
                                 const state = root.taskModel.windowState(index)
                                 root.openAbove(Menus.windowEntries(state.maximized, state.minimized, true,
-                                    action => root.taskModel.windowAction(task.index, action)), task, true)
+                                    action => {
+                                        const live = root.taskByKey(key)
+                                        if (live) root.taskModel.windowAction(live.index, action)
+                                    }), task, true)
                             } else {
-                                root.openAbove(root.jumpList(task), task, true, { minWidth: 256, rebuild: () => root.jumpList(task) })
+                                root.openAbove(root.jumpList(task), task, true, {
+                                    minWidth: 256,
+                                    rebuild: () => {
+                                        const live = root.taskByKey(key)
+                                        return live ? root.jumpList(live) : []
+                                    }
+                                })
                             }
                         }
 
