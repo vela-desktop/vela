@@ -410,8 +410,9 @@ class QmlControlsLaneTests(unittest.TestCase):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_text(text, encoding="utf-8", newline="")
             _git(repo, "add", ".")
-            return subprocess.run(["bash", str(LANE_DIR / "qml-controls.sh")], cwd=repo, env=_git_env(),
-                                  capture_output=True, text=True)
+            # timeout(1) also ends the Python that the lane starts.
+            return subprocess.run(["timeout", "10", "bash", str(LANE_DIR / "qml-controls.sh")], cwd=repo,
+                                  env=_git_env(), capture_output=True, text=True)
 
     def test_every_form_of_the_generic_imports_is_reported(self):
         for module in ("QtQuick.Controls", "QtQuick.Dialogs"):
@@ -452,6 +453,13 @@ class QmlControlsLaneTests(unittest.TestCase):
                     result = self.run_lane({"settings/qml/A.qml": f"Item {{ {before} {declaration} }}\n"})
                     self.assertEqual(result.returncode, 1, result.stderr)
                     self.assertIn("settings/qml/A.qml:1:", result.stdout)
+
+    def test_many_comments_after_a_name_take_no_time(self):
+        for gap in ("/*x*/", "/* * **/", "// x\n", " \n"):
+            for name in ("Popup", "Menu", "ToolTip", "ToolTip."):
+                with self.subTest(gap=gap, name=name):
+                    result = self.run_lane({"settings/qml/A.qml": f"// {name} {gap * 2000}\nItem {{ }}\n"})
+                    self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_the_shared_ones_pass(self):
         result = self.run_lane({

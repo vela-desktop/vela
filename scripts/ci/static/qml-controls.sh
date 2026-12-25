@@ -36,7 +36,8 @@ from pathlib import Path
 
 # What can be between a type and its brace. Nothing is skipped elsewhere: telling
 # text from code takes a JavaScript parser, and a wrong guess hides a real one.
-GAP = r"(?:\s|//[^\n]*\n|/\*.*?\*/)*"
+# A comment ends at its first "*/", or many in a row take exponential time.
+GAP = r"(?:\s|//[^\n]*\n|/\*(?:[^*]|\*(?!/))*\*/)*"
 PRIVATE = {
     rf"\bToolTip{GAP}(?:\{{|\.{GAP}[a-z])": "Use Vela.Controls' HoverTip for a tooltip",
     rf"\b(?:Popup|Menu){GAP}\{{": "Use Settings' Flyout for what opens over the page",
@@ -48,7 +49,7 @@ for name in subprocess.check_output(["git", "ls-files", "-z", "*.qml"], text=Tru
         continue
     source = path.read_text(encoding="utf-8")
     for pattern, message in PRIVATE.items():
-        for match in re.finditer(pattern, source, re.DOTALL):
+        for match in re.finditer(pattern, source):
             line = source.count("\n", 0, match.start()) + 1
             print(f"{name}:{line}:{source.splitlines()[line - 1]}")
             print(message, file=sys.stderr)
