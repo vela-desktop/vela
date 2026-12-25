@@ -370,7 +370,23 @@ Window {
                     placeholderText: qsTr("Search apps")
                     mapToScreen: (x, y) => root.screenPoint(appSearch, x, y)
                     onTextChanged: if (root.mode === "openWith") root.filterApps()
-                    onAccepted: if (text.trim() !== "") root.launchChosen(false)
+                    onAccepted: if (root.chosen !== "") root.launchChosen(false)
+                    Keys.onUpPressed: event => {
+                        if (root.apps.length === 0) return
+                        const cur = root.apps.findIndex(a => a.id === root.chosen)
+                        const next = cur <= 0 ? root.apps.length - 1 : cur - 1
+                        root.chosen = root.apps[next].id
+                        appList.positionViewAtIndex(next, ListView.Contain)
+                        event.accepted = true
+                    }
+                    Keys.onDownPressed: event => {
+                        if (root.apps.length === 0) return
+                        const cur = root.apps.findIndex(a => a.id === root.chosen)
+                        const next = cur < 0 || cur >= root.apps.length - 1 ? 0 : cur + 1
+                        root.chosen = root.apps[next].id
+                        appList.positionViewAtIndex(next, ListView.Contain)
+                        event.accepted = true
+                    }
                 }
                 ListView {
                     id: appList

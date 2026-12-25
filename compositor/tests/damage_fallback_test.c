@@ -460,6 +460,20 @@ static void test_mapping(void)
     surface_region_to_pixels(&e, &src, DAMAGED_PIXELS, &dst);
     CHECK(is_rect(&dst, 2, 2, 8, 8));
 
+    // Extreme wp_viewport magnification must not overflow map.pad to a
+    // negative int and invert/drop damage bounds.
+    struct vela_element huge_mag = {
+        .box = { 0, 0, 10000000, 10000000 },
+        .src = { 0.0, 0.0, 1.0 / 256.0, 1.0 / 256.0 },
+        .scale_x = 1.0,
+        .scale_y = 1.0,
+        .linear = true,
+    };
+    vela_region_clear(&src);
+    CHECK(vela_region_union_rect(&src, &src, 0, 0, 1, 1));
+    surface_region_to_pixels(&huge_mag, &src, DAMAGED_PIXELS, &dst);
+    CHECK(is_rect(&dst, 0, 0, 10000000, 10000000));
+
     // Large, disconnected regions must keep their holes through rotations.
     vela_region_clear(&src);
     for (int i = 0; i < 128; ++i) {

@@ -24,7 +24,7 @@ const char scene[] = R"(
 import QtQuick
 import Vela.Controls
 Item {
-    width: 400; height: 200
+    width: 800; height: 200
     Flickable {
         objectName: "drags"; width: 100; height: 200; contentHeight: 9000
         boundsBehavior: Flickable.StopAtBounds
@@ -40,7 +40,40 @@ Item {
     }
     Flickable {
         objectName: "strip"; x: 300; width: 100; height: 200; contentWidth: 9000; contentHeight: height
+        flickableDirection: Flickable.HorizontalFlick
         WheelScroller { duration: 120; strip: true }
+    }
+    ListView {
+        id: margined
+        objectName: "margined"; x: 400; width: 80; height: 200
+        leftMargin: 12; rightMargin: 8
+        model: 50
+        boundsBehavior: Flickable.StopAtBounds
+        delegate: Item { width: 60; height: 40 }
+        WheelScroller { duration: 120; area: sideArea }
+    }
+    Item {
+        id: sideArea
+        objectName: "sideArea"; x: 480; width: 20; height: 200
+    }
+    Flickable {
+        objectName: "both"; x: 500; width: 100; height: 200; contentWidth: 9000; contentHeight: 9000
+        boundsBehavior: Flickable.StopAtBounds
+        WheelScroller { duration: 120 }
+    }
+    Flickable {
+        objectName: "marginOnly"; x: 600; width: 100; height: 200; contentHeight: 200; bottomMargin: 24
+        boundsBehavior: Flickable.StopAtBounds
+        WheelScroller { duration: 120 }
+    }
+    ListView {
+        objectName: "twoAxisList"; x: 700; width: 100; height: 200
+        contentWidth: 400
+        flickableDirection: Flickable.HorizontalAndVerticalFlick
+        model: 50
+        boundsBehavior: Flickable.StopAtBounds
+        delegate: Item { width: 400; height: 40 }
+        WheelScroller { duration: 120 }
     }
 })";
 
@@ -131,12 +164,97 @@ private slots:
         }
     }
 
+    // Touchpad over a sibling area (e.g. Start's Alphabet strip) still scrolls
+    // the associated Flickable instead of falling through to the background.
+    void touchpadOverSiblingAreaScrollsList()
+    {
+        QQuickItem* list = item(QStringLiteral("margined"));
+        QQuickItem* area = item(QStringLiteral("sideArea"));
+        send(area, {}, {}, Qt::ScrollBegin, Qt::MouseEventNotSynthesized);
+        for (int i = 0; i < 10; ++i) {
+            send(area, { 0, -8 }, { 0, -96 }, Qt::ScrollUpdate, Qt::MouseEventSynthesizedBySystem);
+        }
+        send(area, {}, {}, Qt::ScrollEnd, Qt::MouseEventSynthesizedBySystem);
+        QTRY_COMPARE(list->property("contentY").toReal(), 80);
+    }
+
+    // Horizontal drift on a vertical ListView with left/right margins must not
+    // shift contentX or strand flickDeceleration.
+    void verticalListMarginsIgnoreHorizontalScroll()
+    {
+        QQuickItem* list = item(QStringLiteral("margined"));
+        const QVariant initialDecel = list->property("flickDeceleration");
+        const qreal initialX = list->property("contentX").toReal();
+        send(list, { -10, -10 }, { -120, -120 }, Qt::NoScrollPhase, Qt::MouseEventNotSynthesized);
+        QTRY_COMPARE(list->property("contentY").toReal(), 72);
+        QCOMPARE(list->property("contentX").toReal(), initialX);
+        QCOMPARE(list->property("flickDeceleration"), initialDecel);
+        send(list, { -10, 0 }, { -120, 0 }, Qt::NoScrollPhase, Qt::MouseEventNotSynthesized);
+        QCOMPARE(list->property("contentX").toReal(), initialX);
+        QCOMPARE(list->property("flickDeceleration"), initialDecel);
+    }
+
+    // Touchpad interrupting an in-flight wheel glide must not teleport by the
+    // remaining wheel goal or strand WheelScroller's high deceleration.
+    void touchpadInterruptingWheelGlideDoesNotTeleport()
+    {
+        QQuickItem* still = item(QStringLiteral("still"));
+        for (int i = 0; i < 10; ++i) {
+            send(still, { 0, -15 }, { 0, -120 }, Qt::NoScrollPhase, Qt::MouseEventNotSynthesized);
+        }
+        const qreal before = still->property("contentY").toReal();
+        QVERIFY(before < 720);
+        send(still, { 0, -5 }, { 0, -60 }, Qt::ScrollUpdate, Qt::MouseEventSynthesizedBySystem);
+        const qreal after = still->property("contentY").toReal();
+        QVERIFY2(after < before + 20, qPrintable(QStringLiteral("teleported from %1 to %2").arg(before).arg(after)));
+        QTest::qWait(150);
+        QCOMPARE(still->property("contentY").toReal(), after);
+
+        QQuickItem* drags = item(QStringLiteral("drags"));
+        const QVariant ownDecel = drags->property("flickDeceleration");
+        send(drags, { 0, -15 }, { 0, -120 }, Qt::NoScrollPhase, Qt::MouseEventNotSynthesized);
+        send(drags, { 0, -5 }, { 0, -60 }, Qt::ScrollUpdate, Qt::MouseEventSynthesizedBySystem);
+        QCOMPARE(drags->property("flickDeceleration"), ownDecel);
+    }
+
+    // Tiny hi-res wheel ticks advance reliably across repeated events.
+    void hiResWheelTicksAccumulate()
+    {
+        QQuickItem* drags = item(QStringLiteral("drags"));
+        for (int i = 0; i < 20; ++i) {
+            send(drags, {}, { 0, -1 }, Qt::NoScrollPhase, Qt::MouseEventNotSynthesized);
+        }
+        QTRY_VERIFY(qAbs(drags->property("contentY").toReal() - 12.0) < 1.5);
+    }
+
+    // Automatic-direction Flickables include margins in their scrollable range,
+    // and explicit HorizontalAndVerticalFlick on a ListView permits horizontal scroll.
+    void marginsAndExplicitTwoAxisListScroll()
+    {
+        QQuickItem* marginOnly = item(QStringLiteral("marginOnly"));
+        send(marginOnly, { 0, -15 }, { 0, -120 }, Qt::NoScrollPhase, Qt::MouseEventNotSynthesized);
+        QTRY_COMPARE(marginOnly->property("contentY").toReal(), 24);
+
+        QQuickItem* twoAxis = item(QStringLiteral("twoAxisList"));
+        send(twoAxis, { -15, 0 }, { -120, 0 }, Qt::NoScrollPhase, Qt::MouseEventNotSynthesized);
+        QTRY_COMPARE(twoAxis->property("contentX").toReal(), 72);
+    }
+
+    // Simultaneous X+Y wheel deltas glide along both axes instead of cancelling X.
+    void diagonalWheelGlidesBothAxes()
+    {
+        QQuickItem* both = item(QStringLiteral("both"));
+        send(both, { -15, -15 }, { -120, -120 }, Qt::NoScrollPhase, Qt::MouseEventNotSynthesized);
+        QTRY_VERIFY(qAbs(both->property("contentX").toReal() - 72.0) < 1.5);
+        QTRY_VERIFY(qAbs(both->property("contentY").toReal() - 72.0) < 1.5);
+    }
+
 private:
     QQuickItem* item(const QString& name) const { return m_view->rootObject()->findChild<QQuickItem*>(name); }
 
     void send(QQuickItem* view, QPoint pixels, QPoint angle, Qt::ScrollPhase phase, Qt::MouseEventSource source)
     {
-        const QPointF at = view->mapToScene({ 50, 50 });
+        const QPointF at = view->mapToScene({ view->width() / 2, view->height() / 2 });
         QWheelEvent event(at, m_view->mapToGlobal(at), pixels, angle, Qt::NoButton, Qt::NoModifier, phase, false,
             source, &m_touchpad);
         event.setTimestamp(m_time += 8);

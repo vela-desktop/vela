@@ -119,6 +119,7 @@ void SystemStatus::refreshNetwork()
         m_networkReady = true;
         const auto deferred = std::exchange(m_deferredWifi, std::nullopt);
         if (!props) {
+            m_wifiRequest.cancel();
             m_networkConnected = false;
             m_wifiEnabled = false;
             m_wifiAvailable = false;

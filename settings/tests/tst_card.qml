@@ -40,6 +40,15 @@ Item {
                 Switch { id: beta; Accessible.name: "Beta updates" }
             ]
         }
+        Card {
+            id: volume
+            title: "Volume"
+            trailing: Row {
+                spacing: 8
+                Slider { id: wrappedSlider; width: 120; value: 0.5 }
+                Text { text: "50" }
+            }
+        }
     }
     SignalSpy { id: clicks; target: link; signalName: "clicked" }
 
@@ -91,6 +100,10 @@ Item {
             alignment.title = "Allineamento"
             compare(AccessibleProbe.state(position).name, "Allineamento")
             alignment.title = "Alignment"
+            compare(AccessibleProbe.state(wrappedSlider).name, "Volume")
+            volume.title = "Output volume"
+            compare(AccessibleProbe.state(wrappedSlider).name, "Output volume")
+            volume.title = "Volume"
         }
 
         function test_controls_with_a_name_keep_it() {

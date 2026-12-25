@@ -463,6 +463,10 @@ static void notify_button(struct vela_server *server, struct wlr_pointer_button_
     if (serial) {
         interaction->last_pointer_serial = serial;
         interaction->last_pointer_client = seat->pointer_state.focused_client;
+        if (event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
+            interaction->last_pointer_press_serial = serial;
+            interaction->last_pointer_press_client = seat->pointer_state.focused_client;
+        }
     }
     // Keep only presses the seat actually delivered to a client.
     if (seat->pointer_state.button_count > before && serial && interaction->press_count < WLR_POINTER_BUTTONS_CAP) {
@@ -682,7 +686,8 @@ bool vela_interact_validate_window_menu(struct vela_view *view, struct wlr_seat_
     }
     if (seat && seat == server->seat->pointer_state.focused_client && ptr
         && wlr_surface_get_root_surface(ptr) == view_surface) {
-        if (serial == interaction->last_pointer_serial && interaction->last_pointer_client == seat) {
+        if ((serial == interaction->last_pointer_serial && interaction->last_pointer_client == seat)
+            || (serial == interaction->last_pointer_press_serial && interaction->last_pointer_press_client == seat)) {
             return true;
         }
         for (size_t i = 0; i < interaction->press_count; ++i) {
@@ -960,6 +965,8 @@ void vela_interact_cancel_for_lock(struct vela_server *server)
     interaction->press_count = 0;
     interaction->last_pointer_serial = 0;
     interaction->last_pointer_client = NULL;
+    interaction->last_pointer_press_serial = 0;
+    interaction->last_pointer_press_client = NULL;
     interaction->last_key_serial = 0;
     interaction->last_key_client = NULL;
     server->cursor_mode = VELA_CURSOR_PASSTHROUGH;

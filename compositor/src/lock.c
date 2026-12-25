@@ -763,8 +763,10 @@ void vela_lock_update_idle_inhibit(struct vela_lock *lock)
 
 static void handle_inhibitor_destroy(struct wl_listener *listener, void *data)
 {
+    (void)data;
     struct inhibitor_watch *watch = wl_container_of(listener, watch, destroy);
     struct vela_lock *lock = watch->lock;
+    struct wlr_idle_inhibitor_v1 *dying = watch->inhibitor;
     wl_list_remove(&watch->destroy.link);
     free(watch);
     bool still = lock->caffeine;
@@ -772,7 +774,7 @@ static void handle_inhibitor_destroy(struct wl_listener *listener, void *data)
         struct wlr_idle_inhibitor_v1 *other;
         wl_list_for_each(other, &lock->idle_inhibit->inhibitors, link)
         {
-            if (other != data && inhibitor_is_active(other)) {
+            if (other != dying && inhibitor_is_active(other)) {
                 still = true;
                 break;
             }
@@ -1129,6 +1131,8 @@ void vela_lock_engage(struct vela_lock *lock)
     vela_node_set_enabled(&server->layers.lock->node, true);
     // Drop every pre-lock interaction, including keyboard Move/Size and
     // suppressed mouse releases, before handing input to the locker.
+    server->x11_grant_pid = 0;
+    server->x11_grant_until = 0;
     vela_interact_cancel_for_lock(server);
     // No drags, Alt+Tab or panels with the keyboard.
     vela_snap_end_zone(server, false);

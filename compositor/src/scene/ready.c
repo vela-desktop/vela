@@ -321,19 +321,19 @@ static bool already_waits_on(const struct held *parent_held, const struct held *
 
 static void add_child_dependency_gate(struct held *parent_held, struct gate *child_gate)
 {
-    if (wl_list_empty(&child_gate->held)) {
-        return;
+    struct held *child_held;
+    wl_list_for_each(child_held, &child_gate->held, link)
+    {
+        if (already_waits_on(parent_held, child_held)) {
+            continue;
+        }
+        struct child_wait *wait = VELA_NEW(struct child_wait);
+        wait->parent = parent_held;
+        wait->child = child_held;
+        wl_list_insert(parent_held->deps.prev, &wait->parent_link);
+        wl_list_insert(child_held->dependents.prev, &wait->child_link);
+        ++parent_held->remaining;
     }
-    struct held *child_latest = wl_container_of(child_gate->held.prev, child_latest, link);
-    if (already_waits_on(parent_held, child_latest)) {
-        return;
-    }
-    struct child_wait *wait = VELA_NEW(struct child_wait);
-    wait->parent = parent_held;
-    wait->child = child_latest;
-    wl_list_insert(parent_held->deps.prev, &wait->parent_link);
-    wl_list_insert(child_latest->dependents.prev, &wait->child_link);
-    ++parent_held->remaining;
 }
 
 static void wait_sync_subsurfaces_tree(struct held *parent_held, struct wlr_surface *surface, bool ancestor_synced,

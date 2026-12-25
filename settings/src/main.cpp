@@ -20,6 +20,7 @@
 #include "brightness.h"
 #include "controls.h"
 #include "customshortcuts.h"
+#include "dates.h"
 #include "datetime.h"
 #include "defaultapps.h"
 #include "displays.h"
@@ -137,6 +138,7 @@ int main(int argc, char* argv[])
         if (keyboardLayouts) {
             keyboardLayouts->setLanguage(vela::language::effective());
         }
+        vela::dates::Dates::instance()->refresh();
         if (qmlEngine) {
             qmlEngine->retranslate();
         }

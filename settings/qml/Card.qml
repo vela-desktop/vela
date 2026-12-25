@@ -52,15 +52,18 @@ Fill {
     // unless they have a name of their own. A drop-down without one gives its
     // current value. Only these types: asking any item for its Accessible
     // makes it a stop for the reader.
-    Component.onCompleted: {
-        for (const control of trailingRow.children) {
-            if (!(control instanceof T.Switch || control instanceof T.ComboBox || control instanceof T.Slider))
-                continue
-            const name = control.Accessible.name
-            if (name === "" || name === control.displayText)
-                control.Accessible.name = Qt.binding(() => card.title)
+    function nameTrailingControls(container) {
+        for (const control of container.children) {
+            if (control instanceof T.Switch || control instanceof T.ComboBox || control instanceof T.Slider) {
+                const name = control.Accessible.name
+                if (name === "" || name === control.displayText)
+                    control.Accessible.name = Qt.binding(() => card.title)
+            } else if (control.children && control.children.length > 0) {
+                nameTrailingControls(control)
+            }
         }
     }
+    Component.onCompleted: nameTrailingControls(trailingRow)
     // A clickable card takes the keyboard's focus (a page shows it, asked).
     function takeFocus() {
         button.forceActiveFocus()

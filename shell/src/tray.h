@@ -113,6 +113,7 @@ private:
 
     std::vector<std::unique_ptr<Item>> m_items;
     StatusNotifierWatcher* m_watcher = nullptr; // if the registry is ours
+    int m_menuRequest = 0;
     uint m_serial = 0;
     int m_lastItem = 0; // ids are never reused
 

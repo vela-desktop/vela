@@ -87,6 +87,10 @@ private slots:
             }
             QVERIFY2(!fields(f.written).contains(QLatin1String("ddd")), name);
             QVERIFY2(fields(f.written).contains(u'd') && fields(f.written).contains(u'y'), name);
+            QVERIFY2(!fields(f.monthYear).contains(u'd') && fields(f.monthYear).contains(u'M')
+                    && fields(f.monthYear).contains(u'y'),
+                name);
+            QVERIFY2(f.monthYear.count(u'\'') % 2 == 0, name);
             QVERIFY2(f.numericTime.startsWith(f.numeric) || f.numericTime.contains(f.numeric), name);
         }
     }
@@ -150,6 +154,21 @@ private slots:
         dates->refresh(settings);
         QCOMPARE(dates->numeric(), QStringLiteral("dd/MM/yyyy"));
         QCOMPARE(changed.count(), 2);
+        // Switching between two locales with identical pattern strings still
+        // notifies listeners so localized month/weekday names rebuild.
+        QLocale::setDefault(QLocale(QStringLiteral("fr_FR")));
+        dates->refresh(settings);
+        QCOMPARE(dates->numeric(), QStringLiteral("dd/MM/yyyy"));
+        QCOMPARE(changed.count(), 3);
+        // Year-first and day-first locales preserve their monthYear order.
+        const QLocale en(QStringLiteral("en_US"));
+        QCOMPARE(en.toString(QDate(2026, 3, 5), formats(QString(), en).monthYear), QStringLiteral("March 2026"));
+        const QLocale it(QStringLiteral("it_IT"));
+        QCOMPARE(it.toString(QDate(2026, 3, 5), formats(QString(), it).monthYear), QStringLiteral("marzo 2026"));
+        const QLocale ja(QStringLiteral("ja_JP"));
+        QCOMPARE(ja.toString(QDate(2026, 3, 5), formats(QString(), ja).monthYear), QStringLiteral("2026年3月"));
+        const QLocale hu(QStringLiteral("hu_HU"));
+        QCOMPARE(hu.toString(QDate(2026, 3, 5), formats(QString(), hu).monthYear), QStringLiteral("2026. március"));
         QLocale::setDefault(before);
     }
 };

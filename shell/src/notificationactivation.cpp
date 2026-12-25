@@ -56,8 +56,26 @@ public:
         const uint serial = wayland->lastInputSerial();
         wl_seat* seat = wayland->lastInputSeat();
         SurfaceWatch* watch = SurfaceWatch::get(clicked);
+        if (wl_surface* surface = watch->surface()) {
+            // Queue the token synchronously while the pointer is still on the
+            // clicked popup, avoiding an extra round-trip race.
+            init(m_activation->get_activation_token());
+            set_serial(serial, seat);
+            set_surface(surface);
+            commit();
+            return;
+        }
+        if (!watch->isWatching()) {
+            tokenDone({});
+            return;
+        }
         connect(watch, &SurfaceWatch::ready, this, [this, watch, serial, seat](wl_surface* surface) {
             disconnect(watch, nullptr, this, nullptr);
+            auto* current = qGuiApp->nativeInterface<QNativeInterface::QWaylandApplication>();
+            if (!m_activation || !m_activation->isActive() || !current || current->seat() != seat) {
+                tokenDone({});
+                return;
+            }
             init(m_activation->get_activation_token());
             set_serial(serial, seat);
             set_surface(surface);

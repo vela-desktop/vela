@@ -246,6 +246,15 @@ def main(argv):
     compositor, shell = _validated_command(argv)
     if os.environ.get("VELA_TEST_COPY_CONFIG", "0") not in ("0", "1"):
         raise InvalidSessionArguments("VELA_TEST_COPY_CONFIG must be 0 or 1")
+    dbus_config = os.environ.get("VELA_PRIVATE_DBUS_CONFIG", "")
+    if dbus_config:
+        try:
+            resolved_dbus = Path(dbus_config).resolve(strict=True)
+        except OSError as error:
+            raise InvalidSessionArguments(f"VELA_PRIVATE_DBUS_CONFIG is not readable: {error}") from error
+        if not resolved_dbus.is_file():
+            raise InvalidSessionArguments("VELA_PRIVATE_DBUS_CONFIG must be a regular file")
+        dbus_config = str(resolved_dbus)
     real_config = os.environ.get("XDG_CONFIG_HOME")
     if not real_config:
         if not os.environ.get("HOME"):
@@ -282,6 +291,12 @@ def main(argv):
             env["VELA_PRIVATE_SHELL"] = str(shell)
         else:
             env.pop("VELA_PRIVATE_SHELL", None)
+        env.pop("VELA_PRIVATE_HOST_WAYLAND_DISPLAY", None)
+        env.pop("VELA_PRIVATE_HOST_DISPLAY", None)
+        if dbus_config:
+            env["VELA_PRIVATE_DBUS_CONFIG"] = dbus_config
+        else:
+            env.pop("VELA_PRIVATE_DBUS_CONFIG", None)
         process = subprocess.Popen(
             ["/bin/sh", str(Path(__file__).with_name("private-session-exec.sh"))],
             env=env)

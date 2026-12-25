@@ -88,6 +88,22 @@ QString withoutWeekday(const QString& pattern)
     return at == pieces.size() ? join(pieces).remove(separators) : join(pieces);
 }
 
+QString withoutDay(const QString& pattern)
+{
+    QList<Piece> pieces = split(pattern);
+    const auto day =
+        std::ranges::find_if(pieces, [](const Piece& piece) { return piece.field == u'd' && piece.text.size() <= 2; });
+    if (day == pieces.end()) {
+        return pattern;
+    }
+    const qsizetype at = day - pieces.begin();
+    pieces.removeAt(at);
+    if (at < pieces.size() && pieces.at(at).field.isNull()) {
+        pieces.removeAt(at);
+    }
+    return join(pieces);
+}
+
 // Two digits of the year read as a day or a month in a short date.
 QString withWholeYear(const QString& pattern)
 {
@@ -147,6 +163,7 @@ Formats formats(const QString& order, const QLocale& locale)
     result.full = words.dateFormat(QLocale::LongFormat);
     result.fullDayMonth = withoutYear(result.full);
     result.written = withoutWeekday(result.full);
+    result.monthYear = withoutDay(result.written);
     return result;
 }
 
@@ -177,9 +194,12 @@ void Dates::refresh()
 
 void Dates::refresh(const QSettings& settings)
 {
-    const Formats now = formats(chosenOrder(settings), QLocale());
-    if (now != m_formats) {
+    const QLocale locale;
+    const Formats now = formats(chosenOrder(settings), locale);
+    const QString localeName = locale.name();
+    if (now != m_formats || localeName != m_localeName) {
         m_formats = now;
+        m_localeName = localeName;
         emit changed();
     }
 }

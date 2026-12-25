@@ -307,6 +307,7 @@ Item {
         ]
     }
     function moreEntries() {
+        const propertyTargets = folder.selectionCount > 0 ? folder.selectedPaths() : [page.location]
         return [
             { text: qsTr("Select &all"), icon: "edit-select-all", shortcut: "Ctrl+A", action: () => folder.selectAll() },
             { text: qsTr("Select &none"), icon: "edit-select-none", action: () => folder.clearSelection() },
@@ -314,7 +315,7 @@ Item {
             { separator: true },
             { text: qsTr("Open in &Terminal"), icon: "utilities-terminal-symbolic", enabled: page.isFolder, action: () => System.openTerminal(page.location) },
             { text: qsTr("P&roperties"), icon: "document-properties", shortcut: qsTr("Alt+Enter"),
-              action: () => Ops.showProperties(folder.selectionCount > 0 ? folder.selectedPaths() : [page.location]) }
+              action: () => Ops.showProperties(propertyTargets) }
         ]
     }
 

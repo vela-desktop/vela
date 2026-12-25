@@ -359,7 +359,7 @@ Window {
                 boundsBehavior: Flickable.StopAtBounds
                 flickableDirection: Flickable.HorizontalFlick
                 interactive: contentWidth > width
-                WheelScroll {}
+                WheelScroll { strip: true }
 
                 Row {
                     id: cards

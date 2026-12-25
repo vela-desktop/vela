@@ -24,6 +24,7 @@
 #include "brightness.h"
 #include "clipboard.h"
 #include "config.h"
+#include "dates.h"
 #include "controls.h"
 #include "desktopmodel.h"
 #include "fileactions.h"
@@ -536,6 +537,9 @@ int main(int argc, char* argv[])
             if (desktopModel) {
                 desktopModel->refresh(); // the Recycle Bin
             }
+            // Refresh date patterns synchronously before QML re-evaluates
+            // bindings on Qt.uiLanguage, avoiding a stale-pattern flash.
+            vela::dates::Dates::instance()->refresh();
             if (qmlEngine) {
                 // Dates follow too: bindings that read Qt.uiLanguage (the
                 // calendar's day and month names) are evaluated again.

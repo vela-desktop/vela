@@ -204,6 +204,7 @@ struct vela_server {
     struct wl_listener xwayland_shell_surface;
     uint32_t xwayland_wake_atom; // the root property that wakes the X window manager (xwayland.c)
     uint32_t xwayland_wine_style_atom; // _WINE_HWND_STYLE, interned on Xwayland ready
+    uint8_t xwayland_xres_opcode; // X-Resource major opcode for kernel-verified X11 client PIDs
     // _NET_WM_STATE and its FULLSCREEN, MAXIMIZED_VERT and MAXIMIZED_HORZ, for
     // the state an app sets before mapping (xwayland.c)
     uint32_t xwayland_state_atoms[4];

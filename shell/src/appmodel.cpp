@@ -1190,20 +1190,27 @@ QVariantList AppModel::appsForFile(const QString& path) const
     QVariantList out;
     QSet<QString> names;
     const QList<const Entry*> all = openers();
-    for (const Entry* e : all) {
-        const bool opens = std::any_of(
+    auto opensFile = [&](const Entry* e) {
+        return std::any_of(
             e->mimeTypes.cbegin(), e->mimeTypes.cend(), [&](const QString& m) { return accepted.contains(m); });
-        if (!opens || (names.contains(e->name) && e->id != preferred)) {
+    };
+    if (!preferred.isEmpty()) {
+        for (const Entry* e : all) {
+            if (e->id == preferred && opensFile(e)) {
+                names.insert(e->name);
+                out.append(QVariantMap { { QStringLiteral("id"), e->id }, { QStringLiteral("name"), e->name },
+                    { QStringLiteral("icon"), e->icon }, { QStringLiteral("isDefault"), true } });
+                break;
+            }
+        }
+    }
+    for (const Entry* e : all) {
+        if (e->id == preferred || !opensFile(e) || names.contains(e->name)) {
             continue;
         }
         names.insert(e->name);
-        const QVariantMap app { { QStringLiteral("id"), e->id }, { QStringLiteral("name"), e->name },
-            { QStringLiteral("icon"), e->icon }, { QStringLiteral("isDefault"), e->id == preferred } };
-        if (e->id == preferred) {
-            out.prepend(app);
-        } else {
-            out.append(app);
-        }
+        out.append(QVariantMap { { QStringLiteral("id"), e->id }, { QStringLiteral("name"), e->name },
+            { QStringLiteral("icon"), e->icon }, { QStringLiteral("isDefault"), false } });
     }
     return out;
 }

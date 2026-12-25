@@ -215,6 +215,57 @@ void vela_icons_destroy(struct vela_icons *icons)
     free(icons);
 }
 
+// Read Icon, StartupWMClass, and any Steam app id from [Desktop Entry].
+// Reading line by line avoids truncating long Exec= lines before the app id.
+static bool read_desktop_entry(
+    const char *path, char icon[256], char wm_class[256], char steam_app[VELA_STEAM_APP_ID_SIZE])
+{
+    icon[0] = '\0';
+    wm_class[0] = '\0';
+    steam_app[0] = '\0';
+    bool missing = false;
+    FILE *file = vela_config_open(path, &missing);
+    if (!file) {
+        return false;
+    }
+    bool inside = false;
+    char *line = NULL;
+    size_t capacity = 0;
+    ssize_t n = 0;
+    int status;
+    while ((status = vela_read_line(file, &line, &capacity, &n)) > 0) {
+        while (n > 0 && (line[n - 1] == '\n' || line[n - 1] == '\r')) {
+            line[--n] = '\0';
+        }
+        if (line[0] == '[') {
+            inside = strcmp(line, "[Desktop Entry]") == 0;
+            continue;
+        }
+        char *eq = inside ? strchr(line, '=') : NULL;
+        if (!eq) {
+            continue;
+        }
+        *eq = '\0';
+        if (strcmp(line, "Icon") == 0) {
+            snprintf(icon, 256, "%s", eq + 1);
+        } else if (strcmp(line, "StartupWMClass") == 0) {
+            snprintf(wm_class, 256, "%s", eq + 1);
+        } else if (strcmp(line, "Exec") == 0) {
+            steam_app[0] = '\0';
+            vela_steam_app_id(eq + 1, steam_app);
+        }
+    }
+    free(line);
+    fclose(file);
+    if (status < 0) {
+        icon[0] = '\0';
+        wm_class[0] = '\0';
+        steam_app[0] = '\0';
+        return false;
+    }
+    return true;
+}
+
 // The .desktop files under `dir` (relative: the part of the id after `apps`),
 // recursively. Linked directories aren't followed.
 static void scan_applications(struct vela_icons *icons, const char *apps, const char *relative)
@@ -247,10 +298,10 @@ static void scan_applications(struct vela_icons *icons, const char *apps, const 
             || strcmp(child + length - 8, ".desktop") != 0) {
             continue;
         }
-        static const char *const keys[] = { "Icon", "StartupWMClass", "Exec" };
-        char values[3][256];
-        vela_ini_read(path, "Desktop Entry", keys, values, 3);
-        if (!values[0][0]) {
+        char icon[256];
+        char wm_class[256];
+        char steam_app[VELA_STEAM_APP_ID_SIZE];
+        if (!read_desktop_entry(path, icon, wm_class, steam_app) || !icon[0]) {
             continue;
         }
         // The id with subdirectories joined by '-' (Desktop Entry spec).
@@ -261,15 +312,13 @@ static void scan_applications(struct vela_icons *icons, const char *apps, const 
             }
         }
         lowercase(child);
-        icon_names_add(&icons->by_id, child, values[0]);
-        if (values[1][0]) {
-            lowercase(values[1]);
-            icon_names_add(&icons->by_class, values[1], values[0]);
+        icon_names_add(&icons->by_id, child, icon);
+        if (wm_class[0]) {
+            lowercase(wm_class);
+            icon_names_add(&icons->by_class, wm_class, icon);
         }
-        // An Exec= that fills the buffer may have been cut inside the id.
-        char steam_app[VELA_STEAM_APP_ID_SIZE];
-        if (strlen(values[2]) < sizeof(values[2]) - 1 && vela_steam_app_id(values[2], steam_app)) {
-            icon_names_add(&icons->by_steam, steam_app, values[0]);
+        if (steam_app[0]) {
+            icon_names_add(&icons->by_steam, steam_app, icon);
         }
     }
     closedir(dir);
@@ -339,27 +388,39 @@ static void load_theme_dirs(struct vela_icons *icons)
     for (int t = 0; t < icons->theme_chain.count; ++t) {
         const char *theme = icons->theme_chain.items[t];
         // Per the Icon Theme Specification, a theme's index.theme need only
-        // exist in one base directory (e.g. /usr/share/icons/hicolor); its
-        // Directories= list applies to matching <base>/<theme> directories
-        // without an index.theme of their own (such as Steam's icons under
+        // exist in one base directory (e.g. /usr/share/icons/hicolor); merge
+        // index.theme definitions across every base directory so a narrow user
+        // index.theme (e.g. ~/.icons/hicolor with only scalable) cannot hide
+        // system-defined size directories from another base dir without an
+        // index.theme of its own (such as Steam's icons under
         // ~/.local/share/icons/hicolor).
         struct vela_icon_theme_dir *shared_dirs = NULL;
         int shared_count = 0;
-        int shared_base = -1;
+        int shared_capacity = 0;
         for (int b = 0; b < icons->icon_dirs.count; ++b) {
             if (!vela_format(path, sizeof(path), "%s/%s/index.theme", icons->icon_dirs.items[b], theme)
                 || !exists(path)) {
                 continue;
             }
-            shared_count = vela_icon_theme_dirs_read(path, &shared_dirs);
-            if (shared_count > 0) {
-                shared_base = b;
-                break;
+            struct vela_icon_theme_dir *part = NULL;
+            int part_count = vela_icon_theme_dirs_read(path, &part);
+            for (int d = 0; d < part_count; ++d) {
+                bool duplicate = false;
+                for (int s = 0; s < shared_count; ++s) {
+                    if (strcmp(shared_dirs[s].name, part[d].name) == 0) {
+                        duplicate = true;
+                        break;
+                    }
+                }
+                if (!duplicate) {
+                    shared_dirs = vela_grow(shared_dirs, &shared_capacity, shared_count + 1, sizeof(*shared_dirs));
+                    shared_dirs[shared_count++] = part[d];
+                }
             }
-            free(shared_dirs);
-            shared_dirs = NULL;
+            free(part);
         }
         if (shared_count == 0) {
+            free(shared_dirs);
             continue;
         }
         for (int b = 0; b < icons->icon_dirs.count; ++b) {
@@ -371,7 +432,7 @@ static void load_theme_dirs(struct vela_icons *icons)
             const struct vela_icon_theme_dir *source = shared_dirs;
             int count = shared_count;
             struct vela_icon_theme_dir *local_dirs = NULL;
-            if (b != shared_base && vela_format(path, sizeof(path), "%s/index.theme", root) && exists(path)) {
+            if (vela_format(path, sizeof(path), "%s/index.theme", root) && exists(path)) {
                 int local_count = vela_icon_theme_dirs_read(path, &local_dirs);
                 if (local_count > 0) {
                     source = local_dirs;

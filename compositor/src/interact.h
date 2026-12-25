@@ -41,6 +41,8 @@ struct vela_interaction {
     uint32_t client_button;
     uint32_t last_pointer_serial;
     struct wlr_seat_client *last_pointer_client;
+    uint32_t last_pointer_press_serial;
+    struct wlr_seat_client *last_pointer_press_client;
     uint32_t last_key_serial;
     struct wlr_seat_client *last_key_client;
     // Vela's title bar under the mouse, and the last clicks on title and icon

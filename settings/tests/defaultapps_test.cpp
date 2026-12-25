@@ -30,24 +30,31 @@ class DefaultAppsTest : public QObject {
 private slots:
     void aNoDisplayAppCanBeTheDefault()
     {
-        QVERIFY(
-            FileTypes::install(QStringLiteral("wine.desktop"), "Wine", "application/x-test-dos;", "NoDisplay=true\n"));
-        QVERIFY(FileTypes::install(QStringLiteral("runner.desktop"), "Runner", "application/x-test-pe;"));
+        QVERIFY(FileTypes::install(
+            QStringLiteral("wine.desktop"), "A helper", "application/x-test-dos;", "NoDisplay=true\n"));
+        QVERIFY(FileTypes::install(QStringLiteral("runner.desktop"), "Z runner", "application/x-test-pe;"));
+        QVERIFY(FileTypes::install(
+            QStringLiteral("twin.desktop"), "Z runner", "application/x-test-pe;", "NoDisplay=true\n"));
         AppModel apps;
         DefaultApps defaults(&apps);
         const QString type = QStringLiteral("application/x-test-pe");
         QVariantMap found = defaults.lookup(QStringLiteral(".tpe"));
         QCOMPARE(found.value(QStringLiteral("mime")).toString(), type);
-        QCOMPARE(names(found.value(QStringLiteral("candidates")).toList()), (QStringList { "Runner", "Wine" }));
+        // NoDisplay helpers stay after menu apps even when sorted alphabetically earlier.
+        QCOMPARE(names(found.value(QStringLiteral("candidates")).toList()), (QStringList { "Z runner", "A helper" }));
         QVERIFY(found.value(QStringLiteral("current")).toMap().isEmpty());
 
         defaults.setDefaultForType(type, QStringLiteral("wine.desktop"));
         found = defaults.lookup(QStringLiteral(".tpe"));
         QCOMPARE(found.value(QStringLiteral("current")).toMap().value(QStringLiteral("name")).toString(),
-            QStringLiteral("Wine"));
-        QCOMPARE(names(found.value(QStringLiteral("candidates")).toList()), (QStringList { "Wine", "Runner" }));
+            QStringLiteral("A helper"));
+        QCOMPARE(names(found.value(QStringLiteral("candidates")).toList()), (QStringList { "A helper", "Z runner" }));
+        // Setting a NoDisplay app that shares Name= with a menu app must not duplicate the name.
+        defaults.setDefaultForType(type, QStringLiteral("twin.desktop"));
+        found = defaults.lookup(QStringLiteral(".tpe"));
+        QCOMPARE(names(found.value(QStringLiteral("candidates")).toList()), (QStringList { "Z runner", "A helper" }));
         // The list of apps stays the menu's.
-        QCOMPARE(names(defaults.apps({})), QStringList { "Runner" });
+        QCOMPARE(names(defaults.apps({})), QStringList { "Z runner" });
     }
 };
 
