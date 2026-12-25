@@ -572,10 +572,15 @@ void vela_output_set_powered(struct vela_output *output, bool on)
         output->custom_before_off[0] = wlr->width;
         output->custom_before_off[1] = wlr->height;
         output->custom_before_off[2] = wlr->refresh;
+        // Mark powered=false before committing so handle_output_commit
+        // recognizes this as a DPMS power-off instead of an external disable.
+        output->powered = false;
         wlr_output_state_set_enabled(&state, false);
         ok = wlr_output_commit_state(wlr, &state);
         if (ok) {
             vela_output_frame_external_commit(output->frame);
+        } else {
+            output->powered = true;
         }
     } else {
         wlr_output_state_set_enabled(&state, true);
