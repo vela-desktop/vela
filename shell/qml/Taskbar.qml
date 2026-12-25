@@ -286,33 +286,34 @@ Window {
             if (root.screenName !== target) return
             const task = taskRepeater.itemAt(index)
             if (!task) return
-            previewDelay.stop()
-            appStrip.reveal(task)
-            if (action === "new") {
-                Menus.preview = null
-                root.taskModel.launchNew(index)
-            } else if (action === "jump") {
-                Menus.preview = null
-                const key = task.key
-                root.openAbove(root.jumpList(task), task, true, {
-                    keyboard: true,
-                    minWidth: 256,
-                    rebuild: () => {
-                        const live = root.taskByKey(key)
-                        return live ? root.jumpList(live) : []
-                    }
-                })
-            } else if (Menus.preview && Menus.preview.cycling && Menus.preview.button === task) {
-                Menus.advancePreview()
-            } else if ((task.windowActive || task.pendingCycleWindow !== "") && task.windowCount > 1 && !task.attention &&
-                       Config.taskbarClickActive !== "next") {
-                root.openPreviews(task, true, true)
-            } else {
-                // As a click: in front with one window, it minimizes, so a
-                // second press hides what the first brought.
-                Menus.preview = null
-                root.taskModel.activate(index)
-            }
+            root.handleTaskbarApp(index, action, task)
+        }
+    }
+
+    function handleTaskbarApp(index, action, task) {
+        previewDelay.stop()
+        appStrip.reveal(task)
+        if (action === "new") {
+            Menus.preview = null
+            root.taskModel.launchNew(index)
+        } else if (action === "jump") {
+            Menus.preview = null
+            const targetKey = root.taskModel.keyAt(index)
+            root.openAbove(root.jumpList(task), task, true, {
+                keyboard: true,
+                minWidth: 256,
+                rebuild: () => root.rebuildJumpList(targetKey)
+            })
+        } else if (Menus.preview && Menus.preview.cycling && Menus.preview.button === task) {
+            Menus.advancePreview()
+        } else if ((task.windowActive || task.pendingCycleWindow !== "") && task.windowCount > 1 && !task.attention &&
+                   Config.taskbarClickActive !== "next") {
+            root.openPreviews(task, true, true)
+        } else {
+            // As a click: in front with one window, it minimizes, so a
+            // second press hides what the first brought.
+            Menus.preview = null
+            root.taskModel.activate(index)
         }
     }
 
@@ -379,20 +380,30 @@ Window {
     onScreenNameChanged: Menus.setTrayAnchors(root.screenName, trayAnchors)
     Component.onDestruction: Menus.setTrayAnchors(root.screenName, null)
 
-    function taskByKey(key) {
-        for (let i = 0; i < taskRepeater.count; ++i) {
-            const item = taskRepeater.itemAt(i)
-            if (item && item.key === key) return item
-        }
-        return null
+    function rebuildJumpList(targetKey) {
+        const row = root.taskModel.rowForKey(targetKey)
+        const live = row >= 0 ? taskRepeater.itemAt(row) : null
+        return live ? jumpList(live) : []
+    }
+    function endTaskByKey(targetKey) {
+        const row = root.taskModel.rowForKey(targetKey)
+        if (row >= 0) root.taskModel.endTask(row)
+    }
+    function closeWindowsByKey(targetKey) {
+        const row = root.taskModel.rowForKey(targetKey)
+        if (row >= 0) root.taskModel.closeWindows(row)
+    }
+    function windowActionByKey(targetKey, action) {
+        const row = root.taskModel.rowForKey(targetKey)
+        if (row >= 0) root.taskModel.windowAction(row, action)
     }
 
     // A button's jump list: pinned and recent files, the app's tasks, then the
     // app, pin/unpin, close.
     function jumpList(task) {
-        const key = task.key
+        const targetKey = task.key
         const id = task.desktopId
-        const name = task.name
+        const label = task.name
         const iconName = task.iconName
         const hasWindows = task.hasWindows
         const windowCount = task.windowCount
@@ -430,30 +441,20 @@ Window {
             if (entries.length > 0) {
                 entries.push({ separator: true })
             }
-            entries.push({ key: "taskbar.launch", text: name.replace(/&/g, "&&"), icon: iconName, action: () => Apps.launchId(id) })
+            entries.push({ key: "taskbar.launch", text: label.replace(/&/g, "&&"), icon: iconName, action: () => Apps.launchId(id) })
             entries.push(Tasks.isPinned(id)
                 ? { key: "taskbar.pin", text: qsTr("Unpin from taskbar"), icon: "window-unpin", action: () => Tasks.unpin(id) }
                 : { key: "taskbar.pin", text: qsTr("Pin to taskbar"), icon: "window-pin", action: () => Tasks.pin(id) })
         }
         if (hasWindows && Config.endTask) {
-            entries.push({
-                text: qsTr("End task"),
-                icon: "process-stop",
-                action: () => {
-                    const live = root.taskByKey(key)
-                    if (live) root.taskModel.endTask(live.index)
-                }
-            })
+            entries.push({ text: qsTr("End task"), icon: "process-stop", action: () => root.endTaskByKey(targetKey) })
         }
         if (windowCount > 0) {
             entries.push({
                 key: "taskbar.close",
                 text: windowCount > 1 ? qsTr("Close all windows") : qsTr("Close window"),
                 icon: "window-close",
-                action: () => {
-                    const live = root.taskByKey(key)
-                    if (live) root.taskModel.closeWindows(live.index)
-                }
+                action: () => root.closeWindowsByKey(targetKey)
             })
         }
         return entries
@@ -850,21 +851,15 @@ Window {
                         }
                         onRightClicked: shift => {
                             Menus.preview = null
-                            const key = task.key
+                            const targetKey = key
                             if ((shift || Shell.shiftHeld()) && windowCount > 0) {
                                 const state = root.taskModel.windowState(index)
                                 root.openAbove(Menus.windowEntries(state.maximized, state.minimized, true,
-                                    action => {
-                                        const live = root.taskByKey(key)
-                                        if (live) root.taskModel.windowAction(live.index, action)
-                                    }), task, true)
+                                    action => root.windowActionByKey(targetKey, action)), task, true)
                             } else {
                                 root.openAbove(root.jumpList(task), task, true, {
                                     minWidth: 256,
-                                    rebuild: () => {
-                                        const live = root.taskByKey(key)
-                                        return live ? root.jumpList(live) : []
-                                    }
+                                    rebuild: () => root.rebuildJumpList(targetKey)
                                 })
                             }
                         }
