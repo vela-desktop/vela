@@ -97,8 +97,9 @@ cmake --build build --parallel 4
 VELA_DEBUG_DMABUF=1 sh scripts/run-nested.sh
 ```
 
-Vela detects `VK_DRIVER_ID_MESA_VENUS` and selects the Vulkan DMA-BUF export
-allocator automatically. The startup log should say:
+Vela detects `VK_DRIVER_ID_MESA_VENUS`, as well as `VK_DRIVER_ID_MESA_RADV` on
+a `virtio_gpu` render node (AMD DRM native context), and selects the Vulkan
+DMA-BUF export allocator automatically. The startup log should say:
 
 ```text
 Output buffer allocator: Vulkan DMA-BUF export
@@ -141,14 +142,25 @@ but a VirGL/EGL shell buffer aborts in Venus's `vn_GetMemoryFdPropertiesKHR`
 (`vn_call_vkGetMemoryResourcePropertiesMESA`). Qt's Vulkan backend, which the
 shell always uses, avoids that abort; OpenGL through **Zink on Venus** also
 works for Files and the other OpenGL clients.
+On AMD DRM native context (`virtio-gpu-gl` with `drm_native_context=on` and
+Mesa `amdgpu-virtio`), Mesa 26.3.x `radeonsi` disables modifiers on
+`virtio_gpu` (Mesa issue 16922, fixed on Mesa `main` by MR !46503), so GBM
+modifier allocation and explicit-modifier EGL fail while RADV still advertises
+modifiers.
 Vela therefore defaults `MESA_LOADER_DRIVER_OVERRIDE=zink` for processes it
-launches on Venus, preserving explicit overrides, including empty values.
+launches on Venus and on AMD DRM native context, preserving explicit overrides,
+including empty values (for example `MESA_LOADER_DRIVER_OVERRIDE=radeonsi` or
+an empty value once running a fixed Mesa). When `virtio_gpu` drives the
+compositor while a separate GPU is used for offload, the session-wide Zink
+default still applies to Mesa OpenGL clients unless overridden.
 The full-session environment hook passes this selection to systemd --user,
 including systemd-activated D-Bus services, and unsets it on exit. Direct
 dbus-daemon activation does not receive the override: D-Bus cannot unset
 variables, and leaving Zink there could break subsequent sessions on older
 Mesa. The existing guard leaves another running graphical session alone.
 Physical GPU driver selection is unchanged.
+AMD DRM native context selection is based on reporter evidence (#481) and CPU
+unit tests; it has not been verified locally on a native-context VM.
 
 `VELA_DEBUG_DMABUF=1` enables the trace, and `VELA_VULKAN_VALIDATION=1` enables
 validation layers when installed. An unmatched `before` without `after`

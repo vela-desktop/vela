@@ -90,8 +90,10 @@ struct vela_vulkan {
     // The GPU can export and import semaphores as sync_files (implicit sync
     // with the kernel, §7.3).
     bool sync_file;
-    bool export_buffers; // Venus: allocate with Vulkan, then export to the output
+    // Venus or AMD DRM native context: allocate with Vulkan, then export to the output.
+    bool export_buffers;
     bool venus;
+    bool amd_native_context;
 
     PFN_vkGetMemoryFdPropertiesKHR get_memory_fd_properties;
     PFN_vkGetSemaphoreFdKHR get_semaphore_fd;

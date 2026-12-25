@@ -58,6 +58,13 @@ class Renderer(unittest.TestCase):
         self.assertEqual(data, {'schema': 1, 'source': 'vela-session-log', 'target': 'vela',
             'status': 'observed', 'renderer': 'Virtio-GPU Venus (RADV Example)',
             'render_node': '/dev/dri/renderD129', 'client_gl_override': 'zink'})
+        self.session.log_text.return_value = (
+            '[INFO] Vela renderer: AMD Radeon RX 560 Series (RADV POLARIS11) (/dev/dri/renderD128)\n'
+            '[INFO] AMD native context: OpenGL clients use Zink on Vulkan (MESA_LOADER_DRIVER_OVERRIDE=zink)\n')
+        data = self.reopen('vela', renderer.vela(self.session))
+        self.assertEqual(data, {'schema': 1, 'source': 'vela-session-log', 'target': 'vela',
+            'status': 'observed', 'renderer': 'AMD Radeon RX 560 Series (RADV POLARIS11)',
+            'render_node': '/dev/dri/renderD128', 'client_gl_override': 'zink'})
         self.session.log_text.return_value = '\x1b[34m[INFO] Vela renderer: GPU (/dev/dri/renderD128)\x1b[0m'
         data = self.reopen('vela', renderer.vela(self.session))
         self.assertEqual(data['renderer'], 'GPU')
@@ -67,6 +74,8 @@ class Renderer(unittest.TestCase):
     def test_vela_unavailable_or_ambiguous_evidence_is_never_guessed(self):
         for text, reason in ((renderer.ZINK, 'renderer-unavailable'),
                              (VELA + 'Vela renderer: Other (/dev/dri/renderD128)', 'ambiguous-renderer'),
+                             (VELA + '[INFO] AMD native context: OpenGL clients use Zink on Vulkan\n',
+                              'ambiguous-renderer'),
                              ('Vela renderer: GPU (/home/other/data)', 'invalid-renderer-field')):
             self.session.log_text.return_value = text
             data = self.reopen('vela', renderer.vela(self.session))
