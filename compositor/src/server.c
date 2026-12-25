@@ -225,7 +225,8 @@ static bool init(struct vela_server *server)
     // Optional optimization: keep the normal allocator even if cursor-only
     // GBM allocations are unavailable. One allocator for all DRM outputs;
     // swapchains themselves are per-output and hotplug-safe.
-    // Venus must not fall back to importing virgl GBM cursor buffers either.
+    // Venus and AMD DRM native context must not fall back to GBM cursor buffers
+    // either.
     if (!vulkan_buffers) {
         server->cursor_allocator = vela_gbm_cursor_allocator_create(vela_vulkan_render_fd(server->vulkan),
             server->renderer);
