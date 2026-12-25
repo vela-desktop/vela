@@ -7,6 +7,7 @@
 #include "buffer.h"
 #include "command.h"
 #include "output.h"
+#include "program_name.h"
 #include "scene/capture.h"
 #include "server.h"
 #include "util.h"
@@ -119,7 +120,9 @@ static void read_binary(pid_t pid, char *binary, size_t size)
     }
     const char *slash = strrchr(target, '/');
     const char *name = slash ? slash + 1 : target;
-    size_t length_name = strnlen(name, size - 1);
+    size_t length_name = strlen(name);
+    name = vela_program_name(name, &length_name);
+    length_name = length_name < size - 1 ? length_name : size - 1;
     memcpy(binary, name, length_name);
     binary[length_name] = '\0';
 }

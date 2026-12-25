@@ -43,6 +43,12 @@ bool vela_system_prompt_name(const char *app_id);
 //   (/usr outside the tests): what it is. `exe` is the target of
 //   /proc/<pid>/exe, " (deleted)" included after a package upgrade.
 bool vela_system_prompt_program(const char *exe, const char *trusted_dir);
+// NixOS has no /usr, and any user can add files to /nix/store: there the
+// system's configuration lists the directories of those packages, one per
+// line, in this file. It counts only if it belongs to `owner` (root, outside
+// the tests) and nobody else can write it.
+#define VELA_SYSTEM_PROMPTS_FILE "/etc/vela/system-prompts"
+bool vela_system_prompt_listed(const char *exe, const char *list, uid_t owner);
 
 // The executable of the process at the other end of a Unix socket, with the
 // peer's identity tied to the connection as in vela_peer_sandbox(). False

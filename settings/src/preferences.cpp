@@ -2141,12 +2141,14 @@ bool Preferences::isSecretBackendInstalled(const QString& backend) const
     if (backend != QLatin1String("gnome") && backend != QLatin1String("kwallet")) {
         return false;
     }
-    // As vela_credential_installed in session/credential-compat/ensure-backend:
-    // GNOME's Secret Service is GNOME Keyring or oo7 (Fedora 45's default).
+    // As vela_credential_program in session/credential-compat/ensure-backend:
+    // GNOME's Secret Service is GNOME Keyring or oo7 (Fedora 45's default),
+    // and the paths in /run are NixOS's.
     const QStringList binaries = backend == QLatin1String("gnome")
         ? QStringList { QStringLiteral("/usr/bin/gnome-keyring-daemon"), QStringLiteral("/usr/libexec/oo7-daemon"),
-              QStringLiteral("/usr/lib/oo7-daemon") }
-        : QStringList { QStringLiteral("/usr/bin/ksecretd") };
+              QStringLiteral("/usr/lib/oo7-daemon"), QStringLiteral("/run/wrappers/bin/gnome-keyring-daemon"),
+              QStringLiteral("/run/wrappers/bin/oo7-daemon") }
+        : QStringList { QStringLiteral("/usr/bin/ksecretd"), QStringLiteral("/run/current-system/sw/bin/ksecretd") };
     for (const QString& binary : binaries) {
         if (QFileInfo(binary).isExecutable()) {
             return true;
