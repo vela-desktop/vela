@@ -121,18 +121,28 @@ vela_session_recover_other_displays()
     done
 }
 
-# Whether graphical-session.target can stop with this login: logind lists no
+# The units with Requisite=graphical-session.target. The portal of some
+# releases has it and keeps the target active after its desktop, with the old
+# display. Stop these, never the target: systemd releases it by itself
+# (StopWhenUnneeded=yes), and only if no desktop needs it at that moment, even
+# one that has just started.
+vela_session_pinning_units()
+{
+    systemctl --user show -p RequisiteOf --value graphical-session.target 2> /dev/null
+}
+
+# Whether graphical-session.target is this login's alone: logind lists no
 # other desktop and no other unit holds the target. logind alone isn't enough:
-# a Plasma started from a text console stays a "tty" session there. A unit with
-# Requisite=graphical-session.target doesn't count. The portal of some releases
-# has it and keeps the target active after its desktop, with the old display.
+# a Plasma started from a text console stays a "tty" session there. A unit
+# that will be stopped, such as xwayland-satellite.service, isn't a desktop.
 vela_session_graphical_unshared()
 {
     ! vela_credential_other_graphical || return 1
     holders=$(systemctl --user show -p RequiredBy -p BoundBy -p WantedBy --value graphical-session.target \
         2> /dev/null) || return 1
+    pinning=$(vela_session_pinning_units | tr '\n' ' ')
     for holder in $holders; do
-        [ "$holder" != vela-session.target ] || continue
+        case " vela-session.target $pinning" in *" $holder "*) continue ;; esac
         # A target that waits for its dependencies is inactive with a job.
         holder_state=$(systemctl --user show -p ActiveState -p Job "$holder" 2> /dev/null) || return 1
         case "$holder_state" in
@@ -150,12 +160,12 @@ STALE_UNITS="vela-gnome-keyring-compat.service vela-kwallet-compat.service vela-
 # Submitted by the credential worker under the session lock, after its
 # token check (vela_credential_action): a later login cannot have started
 # these units in between. Fails if another desktop has appeared since the
-# hook's check: the shared target is then left to it.
+# hook's check: it then keeps its portal, and its target isn't waited for.
 vela_session_stop_stale()
 {
     if vela_session_graphical_unshared; then
-        # shellcheck disable=SC2086
-        systemctl --user --no-block stop $STALE_UNITS graphical-session.target
+        # shellcheck disable=SC2046,SC2086
+        systemctl --user --no-block stop $STALE_UNITS $(vela_session_pinning_units)
     else
         # shellcheck disable=SC2086
         systemctl --user --no-block stop $STALE_UNITS
@@ -166,8 +176,8 @@ vela_session_stop_stale()
 # Stops what an earlier login left and waits, outside the lock, until it is
 # down, so the owner check does not find the earlier login's provider about to
 # exit. Gives up when this login is replaced, or after about 90 seconds like a
-# unit's stop. A D-Bus call that starts the portal while the target is stopping makes
-# systemd cancel that stop: ask again every two seconds.
+# unit's stop. A D-Bus call can start the portal again before systemd releases
+# the target: ask again every two seconds.
 vela_session_replace_stale()
 {
     waited=0
@@ -373,9 +383,9 @@ stop)
     systemctl --user --no-block stop vela-gnome-keyring-compat.service vela-kwallet-compat.service 2> /dev/null
     vela_credential_release_units "$STATE.units"
     if systemctl --user cat vela-session.target > /dev/null 2>&1; then
-        # Left active, the shared target would keep this login's portal.
         if vela_session_graphical_unshared; then
-            systemctl --user --no-block stop vela-session.target graphical-session.target
+            # shellcheck disable=SC2046
+            systemctl --user --no-block stop vela-session.target $(vela_session_pinning_units)
         else
             systemctl --user --no-block stop vela-session.target
         fi

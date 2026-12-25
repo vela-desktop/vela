@@ -23,6 +23,7 @@ manager="$tmp/manager-environment"
 cat > "$mockbin/systemctl" <<'EOF'
 #!/bin/sh
 printf '%s\n' "$*" >> "$MOCK_CALLS"
+printf '%s\n' "$*" >> "${0%/*}/../all-calls"
 [ "$1" = --user ] && shift
 [ "$1" = -q ] && shift
 command=$1
@@ -53,11 +54,12 @@ show-environment)
     sort "$MOCK_MANAGER" | sed "s/^XCURSOR_THEME=Fancy Cursor$/XCURSOR_THEME=\$'Fancy Cursor'/" ;;
 show)
     case "$*" in
+        *RequisiteOf*) printf '%s\n' "${MOCK_PINNING-}"; exit ;;
         *RequiredBy*)
             [ "${MOCK_HOLDERS_FAIL:-0}" = 0 ] || exit 1
             printf '%s\n' 'plasma-workspace.target' 'plasma-workspace.target vela-session.target' ''
             exit ;;
-        *plasma-workspace.target)
+        *'-p Job '*plasma-workspace.target)
             printf 'ActiveState=%s\nJob=%s\n' "${MOCK_HOLDER_STATE:-inactive}" "${MOCK_HOLDER_JOB-}"
             exit ;;
     esac
@@ -133,6 +135,7 @@ vela_env()
     env -i PATH="$PATH" HOME="$tmp" MOCK_MANAGER="$MOCK_MANAGER" MOCK_CALLS="$MOCK_CALLS" \
         VELA_LOGIN_ID="${VELA_LOGIN_ID-}" XDG_SESSION_ID="${XDG_SESSION_ID-}" \
         MOCK_VELA_TARGET_ACTIVE="${MOCK_VELA_TARGET_ACTIVE:-0}" MOCK_UNSET_FAIL="${MOCK_UNSET_FAIL:-0}" \
+        MOCK_PINNING="${MOCK_PINNING-xdg-desktop-portal.service}" \
         MOCK_HOLDER_STATE="${MOCK_HOLDER_STATE-}" MOCK_HOLDER_JOB="${MOCK_HOLDER_JOB-}" MOCK_HOLDERS_FAIL="${MOCK_HOLDERS_FAIL:-0}" \
         MOCK_OTHER_LATER="${MOCK_OTHER_LATER-}" MOCK_OTHER_SESSION="${MOCK_OTHER_SESSION-}" MOCK_SHOW_FAIL="${MOCK_SHOW_FAIL:-0}" \
         MOCK_STOPPING="${MOCK_STOPPING-}" MOCK_REPLACE_AFTER_READ="${MOCK_REPLACE_AFTER_READ-}" \
@@ -309,7 +312,7 @@ MOCK_STOPPING="$tmp/stopping" MOCK_GRAPHICAL_ACTIVE=1 MOCK_VELA_TARGET_ACTIVE=1 
 # The worker submits the stop of the earlier login's target and
 # compatibility units, and waits until they are down before it asks who
 # owns Secret Service.
-stale_stop='--user --no-block stop vela-gnome-keyring-compat.service vela-kwallet-compat.service vela-session.target graphical-session.target'
+stale_stop='--user --no-block stop vela-gnome-keyring-compat.service vela-kwallet-compat.service vela-session.target xdg-desktop-portal.service'
 stale_state='--user show -p ActiveState --value vela-gnome-keyring-compat.service vela-kwallet-compat.service vela-session.target graphical-session.target'
 stop_line=$(grep -nFx -e "$stale_stop" "$MOCK_CALLS" | cut -d: -f1)
 waited=$(grep -cFx -e "$stale_state" "$MOCK_CALLS" || :)
@@ -398,19 +401,23 @@ MOCK_WAYLAND=wayland-8 VELA_LOGIN_ID=second hook_stop
 VELA_LOGIN_ID=first hook_stop
 
 # 12. The portal of some releases has Requisite=graphical-session.target and
-# keeps it active once Vela's target is gone. Logout stops it too, unless
-# another desktop uses it: one that logind lists, or one started from a text
-# console, which logind calls "tty" but whose units hold the target.
+# keeps it active once Vela's target is gone. Logout stops the portal too, and
+# never the target, unless another desktop uses it: one that logind lists, or
+# one started from a text console, which logind calls "tty" but whose units hold
+# the target.
 own_stop='--user --no-block stop vela-session.target'
 : > "$manager"
 export XDG_SESSION_ID=c2
-for case in alone closing console-over wayland x11 console starting unreadable; do
-    other='' holder='' job='' fails=0 expected=$own_stop
+for case in alone unpinned satellite closing console-over wayland x11 console starting unreadable; do
+    other='' holder='' job='' pinning=xdg-desktop-portal.service fails=0 expected=$own_stop
     case "$case" in
-        alone) expected="$own_stop graphical-session.target" ;;
+        alone) expected="$own_stop xdg-desktop-portal.service" ;;
+        unpinned) pinning='' ;;
+        # A unit that both binds and pins the target, like xwayland-satellite.
+        satellite) holder=active pinning='a.service plasma-workspace.target' expected="$own_stop $pinning" ;;
         # A desktop that is logging out no longer needs the target.
-        closing) other='wayland closing' expected="$own_stop graphical-session.target" ;;
-        console-over) other='tty active' holder=inactive expected="$own_stop graphical-session.target" ;;
+        closing) other='wayland closing' expected="$own_stop xdg-desktop-portal.service" ;;
+        console-over) other='tty active' holder=inactive expected="$own_stop xdg-desktop-portal.service" ;;
         wayland) other='wayland online' ;;
         x11) other='x11 active' ;;
         console) other='tty active' holder=active ;;
@@ -420,7 +427,7 @@ for case in alone closing console-over wayland x11 console starting unreadable; 
     esac
     VELA_LOGIN_ID=first hook_start
     : > "$MOCK_CALLS"
-    MOCK_OTHER_SESSION=$other MOCK_HOLDER_STATE=$holder MOCK_HOLDER_JOB=$job MOCK_HOLDERS_FAIL=$fails VELA_LOGIN_ID=first hook_stop
+    MOCK_PINNING=$pinning MOCK_OTHER_SESSION=$other MOCK_HOLDER_STATE=$holder MOCK_HOLDER_JOB=$job MOCK_HOLDERS_FAIL=$fails VELA_LOGIN_ID=first hook_stop
     grep -qFx -e "$expected" "$MOCK_CALLS" || fail "logout ($case): wrong units stopped"
 done
 (unset XDG_SESSION_ID; VELA_LOGIN_ID=first hook_start; : > "$MOCK_CALLS"; VELA_LOGIN_ID=first hook_stop)
@@ -439,21 +446,24 @@ MOCK_OTHER_SESSION='tty active' MOCK_HOLDER_STATE=active MOCK_GRAPHICAL_ACTIVE=1
     VELA_LOGIN_ID=third hook_start
 grep -q ' stop ' "$MOCK_CALLS" && fail "stopped the target of a console desktop"
 [ ! -e "$state" ] || fail "console desktop: state written"
-# Something keeps the target up and cancels its stop: ask again.
+# Something starts the portal again before the target stops: ask again.
 : > "$MOCK_CALLS"
 seq 12 > "$tmp/stopping"
 MOCK_STOPPING="$tmp/stopping" MOCK_GRAPHICAL_ACTIVE=1 VELA_LOGIN_ID=second hook_start
-[ "$(grep -cFx -e "$stale_stop" "$MOCK_CALLS")" -eq 2 ] || fail "leftover target: a cancelled stop not repeated"
+[ "$(grep -cFx -e "$stale_stop" "$MOCK_CALLS")" -eq 2 ] || fail "leftover target: the stop not repeated"
 VELA_LOGIN_ID=second hook_stop
 # A desktop that appears between the hook's check and the worker's stop keeps
-# the shared target, and the worker doesn't wait for it.
+# its portal, and the worker doesn't wait for its target.
 : > "$MOCK_CALLS"
 MOCK_OTHER_LATER="$tmp/later" MOCK_OTHER_SESSION='wayland online' MOCK_GRAPHICAL_ACTIVE=1 \
     MOCK_VELA_TARGET_ACTIVE=1 VELA_LOGIN_ID=third hook_start
 [ -e "$tmp/later" ] || fail "late desktop: not simulated"
-grep -q 'stop .*graphical-session.target' "$MOCK_CALLS" && fail "late desktop: its target stopped"
-grep -qFx -e "${stale_stop% graphical-session.target}" "$MOCK_CALLS" || fail "late desktop: Vela's old units left"
+grep -q 'stop .*xdg-desktop-portal' "$MOCK_CALLS" && fail "late desktop: its portal stopped"
+grep -qFx -e "${stale_stop% xdg-desktop-portal.service}" "$MOCK_CALLS" || fail "late desktop: Vela's old units left"
 grep -qFx -e "$stale_state" "$MOCK_CALLS" && fail "late desktop: waited for its target"
 VELA_LOGIN_ID=third hook_stop
+
+# Never the shared target itself, in any case above.
+! grep -q ' stop .*graphical-session.target' "$tmp/all-calls" || fail "stopped the shared target"
 
 echo "session-env: ok"
