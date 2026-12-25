@@ -32,6 +32,9 @@ add_library(vela-settings-catalog STATIC src/settingscatalog.cpp src/settingscat
 target_include_directories(vela-settings-catalog PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
 target_compile_options(vela-settings-catalog PRIVATE -Wall -Wextra)
 target_link_libraries(vela-settings-catalog PUBLIC Qt6::Core)
+if(NOT VELA_BUILD_UPDATER)
+    target_compile_definitions(vela-settings-catalog PRIVATE VELA_UPDATES_MANAGED_BY_SYSTEM)
+endif()
 
 # Explicit Qt Quick text policy, independent from the Vela.Controls module.
 add_library(vela-rendering STATIC src/renderingpolicy.cpp)

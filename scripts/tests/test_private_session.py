@@ -463,6 +463,48 @@ class PrivateSessionTests(unittest.TestCase):
         self.assertTrue(all(marker.exists() for marker in markers))
         self.assert_clean()
 
+    def test_private_dbus_runs_inside_disposable_home_without_host_display(self):
+        """VELA_PRIVATE_DBUS_CONFIG isolates dbus-daemon from host HOME and WAYLAND_DISPLAY."""
+        fake_bin = self.root / "fake-dbus-bin"
+        fake_bin.mkdir()
+        dbus_record = self.root / "dbus-env.json"
+        dbus_config = self.root / "session.conf"
+        dbus_config.write_text("<busconfig/>\n")
+        fake_dbus = fake_bin / "dbus-run-session"
+        fake_dbus.write_text(
+            "#!/usr/bin/env python3\n"
+            "import json, os, subprocess, sys\n"
+            "args = sys.argv[1:]\n"
+            "sep = args.index('--')\n"
+            f"with open({str(dbus_record)!r}, 'w') as fh:\n"
+            "    json.dump({'args': args[:sep], 'env': dict(os.environ)}, fh)\n"
+            "env = dict(os.environ, DBUS_SESSION_BUS_ADDRESS='unix:path=/tmp/fake-bus')\n"
+            "sys.exit(subprocess.call(args[sep + 1:], env=env))\n"
+        )
+        fake_dbus.chmod(0o755)
+        env = dict(
+            self.env,
+            PATH=f"{fake_bin}:{self.env.get('PATH', '')}",
+            WAYLAND_DISPLAY="wayland-host-99",
+            VELA_PRIVATE_DBUS_CONFIG=str(dbus_config),
+        )
+        result = subprocess.run(
+            [sys.executable, str(SCRIPTS / "private-session.py"), str(self.build / "compositor" / "vela-compositor")],
+            env=env, capture_output=True, text=True, timeout=10)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        bus_data = json.loads(dbus_record.read_text())
+        comp_data = json.loads(self.output.read_text())
+        # dbus-daemon received the disposable HOME and no host WAYLAND_DISPLAY.
+        self.assertEqual(bus_data["args"], [f"--config-file={dbus_config.resolve()}"])
+        self.assertEqual(bus_data["env"]["HOME"], comp_data["env"]["HOME"])
+        self.assertNotEqual(bus_data["env"]["HOME"], self.env["HOME"])
+        self.assertNotIn("WAYLAND_DISPLAY", bus_data["env"])
+        # The compositor still received the host WAYLAND_DISPLAY and the private bus.
+        self.assertEqual(comp_data["env"]["WAYLAND_DISPLAY"], "wayland-host-99")
+        self.assertEqual(comp_data["env"]["DBUS_SESSION_BUS_ADDRESS"], "unix:path=/tmp/fake-bus")
+        self.assertNotIn("VELA_PRIVATE_HOST_WAYLAND_DISPLAY", comp_data["env"])
+        self.assert_clean()
+
 
 if __name__ == "__main__":
     unittest.main()
