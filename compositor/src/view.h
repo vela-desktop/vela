@@ -77,6 +77,7 @@ struct vela_view {
     bool activated; // the active window (keyboard)
     bool maximized;
     bool fullscreen;
+    bool stepped_back; // fullscreen, below a panel of another output (focus.c)
     bool minimized;
     // When Vela last restored it in fullscreen (CLOCK_MONOTONIC ns, 0: not
     // since its last restore): an X11 client's minimize request just after
@@ -312,6 +313,8 @@ bool vela_view_is_transient_of(struct vela_view *view, struct vela_view *ancesto
 bool vela_view_covers_panels(const struct vela_view *view);
 // Reconcile transient scene layers after fullscreen visual stacking changes.
 void vela_views_sync_transient_layers(struct vela_server *server);
+// Whether a dialog is in the wrong layer for where it is now.
+bool vela_views_transients_misplaced(struct vela_server *server);
 bool vela_view_resizable(const struct vela_view *view); // not if min = max
 pid_t vela_view_pid(const struct vela_view *view); // the process (for "End task")
 // Size of the whole frame (bar included); 0x0: the app chooses.

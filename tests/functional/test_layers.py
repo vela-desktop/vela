@@ -8,11 +8,12 @@ only where something changed must be identical to one redrawn in full
 (VELA_DEBUG_DAMAGE=1)."""
 
 from contextlib import nullcontext
+import select
 import subprocess
 import time
 import unittest
 
-from harness import Session, build_option, tool
+from harness import TIME_SCALE, Session, build_option, tool
 
 BAR = 48
 
@@ -56,6 +57,37 @@ class Layers(unittest.TestCase):
                     x, y = box["x"] + box["w"] // 2, box["y"] + box["h"] // 2
                     vela.wait_for(lambda _: vela.pixels().at(x, y) == color, read_state=False,
                                   what=f"the {name} panel in front")
+
+    def test_the_prompt_in_front_has_the_keyboard(self):
+        # Two that want all of it: the one created first and shown last is in
+        # front, and gets it back when a third one closes.
+        with Session() as vela:
+            def prompt(name, color, *args):
+                process = subprocess.Popen([tool("vela-panel"), "menu", "--modal", "--namespace", name, "--color", color,
+                                            *args], env=vela.client_env, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+                self.addCleanup(process.stdout.close)
+                self.addCleanup(process.stdin.close)
+                vela.clients.append(process)
+                return process
+
+            def shown(name):
+                return vela.wait_for(lambda s: s["focusedLayer"] == name, what=f"the keyboard on {name}")
+            first = prompt("first", "ff0000", "--wait")
+            self.assertTrue(select.select([first.stdout], [], [], 5 * TIME_SCALE)[0], "the first prompt never configured")
+            self.assertEqual(first.stdout.readline(), b"waiting\n")
+            prompt("second", "0000ff")
+            shown("second")
+            first.stdin.write(b"\n")
+            first.stdin.flush()
+            box = next(layer for layer in shown("first")["layers"] if layer["namespace"] == "first")
+            third = prompt("third", "00ff00")
+            shown("third")
+            third.terminate()
+            third.wait(timeout=3)
+            vela.wait_for(lambda s: s["focusedLayer"] not in (None, "third"), what="the keyboard given back")
+            self.assertEqual(vela.state()["focusedLayer"], "first")
+            at = box["x"] + box["w"] // 2, box["y"] + box["h"] // 2
+            self.assertEqual(vela.pixels().at(*at), (255, 0, 0))
 
     def test_taskbar_reserves_its_space(self):
         with Session() as vela:

@@ -43,6 +43,8 @@
 // --transient-delay MS: after the parent maps, opens another xdg_toplevel
 // with xdg_toplevel.set_parent; used by multi-output functional tests.
 // --transient-maximized: initially maximizes that child.
+// --transient-sizes PATH: for each line "WIDTH HEIGHT" in this FIFO, that child
+// takes the size on its own, as when an app unfolds a dialog.
 // --transient-siblings: create two overlapping siblings to test Z-order.
 // --fullscreen-parent: request fullscreen for the parent before mapping.
 // --cursor surface|hidden: on entering the window, the pointer is its own
@@ -68,8 +70,10 @@
 // compositor keeps (Super's numbers).
 
 #define _GNU_SOURCE
+#include <fcntl.h>
 #include <linux/input-event-codes.h>
 #include <math.h>
+#include <poll.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -145,6 +149,7 @@ static struct transient_window transientWindows[2] = {
 };
 static int transientDelayMs = -1;
 static int transientMaximized;
+static int transientSizes = -1; // the FIFO of --transient-sizes
 static int transientSiblings;
 static int fullscreenParent;
 static int maximizedParent;
@@ -568,6 +573,30 @@ static const struct xdg_toplevel_listener transientToplevelListener = {
     .close = onTransientClose,
 };
 
+// Waits for the compositor or a line of --transient-sizes, whichever is first.
+static int dispatchOrResize(struct wl_display *display)
+{
+    while (wl_display_prepare_read(display) != 0) {
+        if (wl_display_dispatch_pending(display) == -1) {
+            return -1;
+        }
+    }
+    wl_display_flush(display);
+    struct pollfd ready[] = { { wl_display_get_fd(display), POLLIN, 0 }, { transientSizes, POLLIN, 0 } };
+    if (poll(ready, 2, -1) < 0 || !ready[0].revents) {
+        wl_display_cancel_read(display);
+    } else if (wl_display_read_events(display) == -1) {
+        return -1;
+    }
+    char line[32] = "";
+    struct transient_window *window = &transientWindows[0];
+    if (ready[1].revents && read(transientSizes, line, sizeof(line) - 1) > 0 && window->surface
+        && sscanf(line, "%d %d", &window->width, &window->height) == 2) {
+        drawTransient(window);
+    }
+    return wl_display_dispatch_pending(display);
+}
+
 static void openTransient(int index)
 {
     struct transient_window* window = &transientWindows[index];
@@ -725,6 +754,13 @@ int main(int argc, char** argv)
             }
         } else if (!strcmp(argv[arg], "--transient-maximized")) {
             transientMaximized = 1;
+        } else if (!strcmp(argv[arg], "--transient-sizes") && arg + 1 < argc) {
+            // For writing too: no end of file when a writer closes it.
+            transientSizes = open(argv[++arg], O_RDWR | O_CLOEXEC);
+            if (transientSizes < 0) {
+                perror("vela-pattern: transient sizes");
+                return 1;
+            }
         } else if (!strcmp(argv[arg], "--transient-siblings")) {
             transientSiblings = 1;
         } else if (!strcmp(argv[arg], "--cursor")) {
@@ -819,7 +855,7 @@ int main(int argc, char** argv)
     }
     wl_surface_commit(surface);
 
-    while (running && wl_display_dispatch(display) != -1) {
+    while (running && (transientSizes >= 0 ? dispatchOrResize(display) : wl_display_dispatch(display)) != -1) {
         if (cycleAppIds > 0 && configured) {
             for (int i = 0; i < cycleAppIds; ++i) {
                 char cycled[64];

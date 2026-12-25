@@ -8,6 +8,7 @@
 #include "capture_watch.h"
 #include "client_policy.h"
 #include "bluetooth.h"
+#include "focus.h"
 #include "updates.h"
 #include "brightness.h"
 #include "command.h"
@@ -116,9 +117,12 @@ static void handle_new_output(struct wl_listener *listener, void *data)
     vela_output_create(server, data);
 }
 
-static void rebase_pointer(void *data)
+static void handle_rearranged(void *data)
 {
-    vela_interact_rebase(data);
+    struct vela_server *server = data;
+    // Whatever moved or resized a dialog: the pointer, its app, the outputs.
+    vela_fullscreen_restack_if_stale(server);
+    vela_interact_rebase(server);
 }
 
 // Every change (output plugged, moved, new mode) is reported to configuration
@@ -271,7 +275,7 @@ static bool init(struct vela_server *server)
     server->scene->linux_dmabuf = dmabuf;
     server->scene->event_loop = server->loop;
     // From the first dispatch on: the input is ready by then.
-    server->scene->rearranged = rebase_pointer;
+    server->scene->rearranged = handle_rearranged;
     server->scene->rearranged_data = server;
 
     // Creation order is stacking order (from the bottom).

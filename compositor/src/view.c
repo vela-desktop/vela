@@ -967,23 +967,42 @@ static bool transient_has_visible_fullscreen_ancestor(struct vela_view *view)
     return false;
 }
 
-static void update_transient_layer(struct vela_view *view)
+// The layer a dialog belongs in now, or the one it is in if that is not
+// decided here.
+static struct vela_tree *transient_layer(struct vela_view *view)
 {
     // Outgoing views are owned by the workspace slide until finish_switch.
     if (!view->mapped || view->fullscreen
         || view->tree->node.parent == view->server->layers.windows_out) {
-        return;
+        return view->tree->node.parent;
     }
     // A formerly fullscreen child must return to the normal window layer
     // when its parent is destroyed or its XDG parent relationship is cleared.
     if (!view_parent(view) && !vela_view_covers_panels(view)) {
-        return;
+        return view->tree->node.parent;
     }
-    struct vela_tree *target = transient_has_visible_fullscreen_ancestor(view)
-        ? view->server->layers.fullscreen : view->server->layers.windows;
+    return transient_has_visible_fullscreen_ancestor(view) ? view->server->layers.fullscreen
+                                                           : view->server->layers.windows;
+}
+
+static void update_transient_layer(struct vela_view *view)
+{
+    struct vela_tree *target = transient_layer(view);
     if (view->tree->node.parent != target) {
         vela_node_reparent(&view->tree->node, target);
     }
+}
+
+bool vela_views_transients_misplaced(struct vela_server *server)
+{
+    struct vela_view *view;
+    wl_list_for_each(view, &server->views, link)
+    {
+        if (view->tree->node.parent != transient_layer(view)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 void vela_views_sync_transient_layers(struct vela_server *server)
