@@ -24,6 +24,7 @@ keys = ("HOME", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME",
         "XDG_STATE_HOME", "XDG_RUNTIME_DIR", "XDG_DATA_DIRS", "DBUS_SESSION_BUS_ADDRESS",
         "FLATPAK_USER_DIR", "FLATPAK_SYSTEM_DIR",
         "WAYLAND_DISPLAY", "DISPLAY", "QT_WAYLAND_RECONNECT",
+        "VELA_PRIVATE_HOST_WAYLAND_DISPLAY", "VELA_PRIVATE_HOST_DISPLAY",
         "WLR_BACKENDS", "WLR_LIBINPUT_NO_DEVICES", "VELA_DEBUG_INPUT")
 if os.environ.get("VELA_TEST_IGNORE_TERM") == "1":
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
@@ -502,7 +503,8 @@ class PrivateSessionTests(unittest.TestCase):
         # The compositor still received the host WAYLAND_DISPLAY and the private bus.
         self.assertEqual(comp_data["env"]["WAYLAND_DISPLAY"], "wayland-host-99")
         self.assertEqual(comp_data["env"]["DBUS_SESSION_BUS_ADDRESS"], "unix:path=/tmp/fake-bus")
-        self.assertNotIn("VELA_PRIVATE_HOST_WAYLAND_DISPLAY", comp_data["env"])
+        self.assertIsNone(comp_data["env"]["VELA_PRIVATE_HOST_WAYLAND_DISPLAY"])
+        self.assertIsNone(comp_data["env"]["VELA_PRIVATE_HOST_DISPLAY"])
         self.assert_clean()
 
 

@@ -24,7 +24,7 @@ const char scene[] = R"(
 import QtQuick
 import Vela.Controls
 Item {
-    width: 600; height: 200
+    width: 800; height: 200
     Flickable {
         objectName: "drags"; width: 100; height: 200; contentHeight: 9000
         boundsBehavior: Flickable.StopAtBounds
@@ -59,6 +59,20 @@ Item {
     Flickable {
         objectName: "both"; x: 500; width: 100; height: 200; contentWidth: 9000; contentHeight: 9000
         boundsBehavior: Flickable.StopAtBounds
+        WheelScroller { duration: 120 }
+    }
+    Flickable {
+        objectName: "marginOnly"; x: 600; width: 100; height: 200; contentHeight: 200; bottomMargin: 24
+        boundsBehavior: Flickable.StopAtBounds
+        WheelScroller { duration: 120 }
+    }
+    ListView {
+        objectName: "twoAxisList"; x: 700; width: 100; height: 200
+        contentWidth: 400
+        flickableDirection: Flickable.HorizontalAndVerticalFlick
+        model: 50
+        boundsBehavior: Flickable.StopAtBounds
+        delegate: Item { width: 400; height: 40 }
         WheelScroller { duration: 120 }
     }
 })";
@@ -203,16 +217,27 @@ private slots:
         QCOMPARE(drags->property("flickDeceleration"), ownDecel);
     }
 
-    // Sub-threshold hi-res wheel deltas accumulate instead of being dropped.
-    void hiResSubThresholdWheelAccumulates()
+    // Tiny hi-res wheel ticks advance reliably across repeated events.
+    void hiResWheelTicksAccumulate()
     {
         QQuickItem* drags = item(QStringLiteral("drags"));
-        // angleDelta=-1 yields 0.6px at 3 lines/notch; test a sequence of 20
-        // tiny ticks (12px total) so accumulation reaches the expected offset.
         for (int i = 0; i < 20; ++i) {
             send(drags, {}, { 0, -1 }, Qt::NoScrollPhase, Qt::MouseEventNotSynthesized);
         }
         QTRY_VERIFY(qAbs(drags->property("contentY").toReal() - 12.0) < 1.5);
+    }
+
+    // Automatic-direction Flickables include margins in their scrollable range,
+    // and explicit HorizontalAndVerticalFlick on a ListView permits horizontal scroll.
+    void marginsAndExplicitTwoAxisListScroll()
+    {
+        QQuickItem* marginOnly = item(QStringLiteral("marginOnly"));
+        send(marginOnly, { 0, -15 }, { 0, -120 }, Qt::NoScrollPhase, Qt::MouseEventNotSynthesized);
+        QTRY_COMPARE(marginOnly->property("contentY").toReal(), 24);
+
+        QQuickItem* twoAxis = item(QStringLiteral("twoAxisList"));
+        send(twoAxis, { -15, 0 }, { -120, 0 }, Qt::NoScrollPhase, Qt::MouseEventNotSynthesized);
+        QTRY_COMPARE(twoAxis->property("contentX").toReal(), 72);
     }
 
     // Simultaneous X+Y wheel deltas glide along both axes instead of cancelling X.

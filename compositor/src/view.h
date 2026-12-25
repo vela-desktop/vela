@@ -168,6 +168,7 @@ struct vela_view {
     pid_t x11_client_pid;
     unsigned int x11_client_pid_cookie;
     bool x11_client_pid_pending;
+    bool x11_pending_activate;
 
     struct wl_listener map_request; // X11
     struct wl_listener map;

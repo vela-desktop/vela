@@ -158,6 +158,7 @@ bool WheelScroller::canScroll(Qt::Orientation orientation) const
     const int dir = m_flickable->property("flickableDirection").toInt();
     const int horizontalFlick = enumValue("FlickableDirection", "HorizontalFlick", 1);
     const int verticalFlick = enumValue("FlickableDirection", "VerticalFlick", 2);
+    const int bothFlick = enumValue("FlickableDirection", "HorizontalAndVerticalFlick", 3);
     const int autoFlick = enumValue("FlickableDirection", "AutoFlickDirection", 0);
     const int autoFlickIfNeeded = enumValue("FlickableDirection", "AutoFlickIfNeeded", 0xc);
     if (vertical && dir == horizontalFlick) {
@@ -165,6 +166,9 @@ bool WheelScroller::canScroll(Qt::Orientation orientation) const
     }
     if (!vertical && dir == verticalFlick) {
         return false;
+    }
+    if (dir == bothFlick) {
+        return true;
     }
     if (m_flickable->inherits("QQuickListView")) {
         const int listOrientation = m_flickable->property("orientation").toInt();
@@ -177,7 +181,9 @@ bool WheelScroller::canScroll(Qt::Orientation orientation) const
         return vertical ? (flow == leftToRight) : (flow == topToBottom);
     }
     if (dir == autoFlick || dir == autoFlickIfNeeded) {
-        const qreal content = m_flickable->property(vertical ? "contentHeight" : "contentWidth").toReal();
+        const qreal content = m_flickable->property(vertical ? "contentHeight" : "contentWidth").toReal()
+            + m_flickable->property(vertical ? "topMargin" : "leftMargin").toReal()
+            + m_flickable->property(vertical ? "bottomMargin" : "rightMargin").toReal();
         const qreal extent = vertical ? m_flickable->height() : m_flickable->width();
         return content - extent >= still;
     }

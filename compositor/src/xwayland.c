@@ -209,6 +209,7 @@ static void cancel_client_pid(struct vela_view *view)
         }
     }
     view->x11_client_pid_pending = false;
+    view->x11_pending_activate = false;
 }
 
 static bool poll_client_pid(struct vela_view *view, xcb_connection_t *connection)
@@ -251,6 +252,12 @@ static bool poll_client_pid(struct vela_view *view, xcb_connection_t *connection
     }
     free(reply);
     free(error);
+    if (view->x11_pending_activate) {
+        view->x11_pending_activate = false;
+        if (view->mapped) {
+            vela_activation_request_x11(view);
+        }
+    }
     return false;
 }
 
@@ -1049,10 +1056,13 @@ static void handle_request_activate(struct wl_listener *listener, void *data)
     if (view->x11_client_pid_pending && view->server->xwayland) {
         xcb_connection_t *connection = wlr_xwayland_get_xwm_connection(view->server->xwayland);
         if (connection && !xcb_connection_has_error(connection)) {
-            if (poll_client_pid(view, connection)) {
-                wl_event_source_timer_update(view->server->xwayland_property_timer, 1);
-            }
+            bool still_pending = poll_client_pid(view, connection);
             wake_window_manager(view->server);
+            if (still_pending && view->x11_client_pid == 0) {
+                view->x11_pending_activate = true;
+                wl_event_source_timer_update(view->server->xwayland_property_timer, 1);
+                return;
+            }
         }
     }
     vela_activation_request_x11(view);

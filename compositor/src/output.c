@@ -860,9 +860,11 @@ static void on_frame(struct vela_output *output)
         }
     }
 
-    struct timespec when;
-    clock_gettime(CLOCK_MONOTONIC, &when);
-    vela_output_frame_send_frame_done(output->frame, &when);
+    if (output->wlr->enabled) {
+        struct timespec when;
+        clock_gettime(CLOCK_MONOTONIC, &when);
+        vela_output_frame_send_frame_done(output->frame, &when);
+    }
     log_stats(output, now);
 }
 

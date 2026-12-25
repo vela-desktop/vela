@@ -109,6 +109,14 @@ public:
             m_connection.send(message.createReply(false));
             return true;
         }
+        if (message.member() == QLatin1String("Activate")) {
+            if (m_delayActivateError) {
+                m_pendingActivate.append(message);
+                return true;
+            }
+            m_connection.send(message.createErrorReply(QDBusError::UnknownMethod, message.member()));
+            return true;
+        }
         if (message.member() == QLatin1String("Event")) {
             m_chosen.append(message.arguments().value(0).toInt());
             m_connection.send(message.createReply());
@@ -121,6 +129,15 @@ public:
     QList<int> chosen() const { return m_chosen; }
     void setDelayLayout(bool delay) { m_delayLayout = delay; }
     int pendingLayoutCount() const { return m_pendingLayout.size(); }
+    void setDelayActivateError(bool delay) { m_delayActivateError = delay; }
+    int pendingActivateCount() const { return m_pendingActivate.size(); }
+    void flushActivateErrors()
+    {
+        const auto queued = std::exchange(m_pendingActivate, {});
+        for (const QDBusMessage& message : queued) {
+            m_connection.send(message.createErrorReply(QDBusError::UnknownMethod, message.member()));
+        }
+    }
     void flushLayouts()
     {
         const MenuNode root { 0, {}, m_menu };
@@ -138,6 +155,8 @@ private:
     QList<int> m_chosen;
     bool m_delayLayout = false;
     QList<QDBusMessage> m_pendingLayout;
+    bool m_delayActivateError = false;
+    QList<QDBusMessage> m_pendingActivate;
 };
 
 QVariantMap properties(const QString& id, const QString& title, const QString& status = QStringLiteral("Active"))
@@ -455,6 +474,37 @@ private slots:
         slow.flushLayouts();
         QTest::qWait(150);
         QCOMPARE(menus.count(), 1);
+    }
+
+    // A stale Activate error fallback on icon A must not cancel a newer menu request on icon B.
+    void staleActivateFallbackDoesNotCancelNewerMenu()
+    {
+        TrayModel& tray = *m_tray;
+        const QList<MenuNode> menuB { { 2, { { QStringLiteral("label"), QStringLiteral("From B") } }, {} } };
+        QVariantMap noMenuA = properties(QStringLiteral("actA"), QStringLiteral("Act A"));
+        noMenuA.remove(QStringLiteral("Menu"));
+        FakeItem appA(QStringLiteral("actA"), noMenuA);
+        FakeItem appB(QStringLiteral("menuB"), properties(QStringLiteral("menuB"), QStringLiteral("Menu B")), menuB);
+        appA.setDelayActivateError(true);
+        appB.setDelayLayout(true);
+        appA.registerWith(QStringLiteral("/StatusNotifierItem"));
+        appB.registerWith(QStringLiteral("/StatusNotifierItem"));
+        QTRY_COMPARE_WITH_TIMEOUT(tray.entries().size(), 2, 3000);
+
+        const QVariantMap a = entryFor(tray, QStringLiteral("actA"));
+        const QVariantMap b = entryFor(tray, QStringLiteral("menuB"));
+        QSignalSpy menus(&tray, &TrayModel::menuReady);
+        tray.activate(a.value(QStringLiteral("row")).toInt(), 10);
+        tray.requestMenu(b.value(QStringLiteral("row")).toInt(), 20, true);
+        QTRY_COMPARE_WITH_TIMEOUT(appA.pendingActivateCount(), 1, 3000);
+        QTRY_COMPARE_WITH_TIMEOUT(appB.pendingLayoutCount(), 1, 3000);
+
+        // Deliver A's late Activate error before B's GetLayout reply arrives.
+        appA.flushActivateErrors();
+        QTest::qWait(50);
+        appB.flushLayouts();
+        QTRY_COMPARE_WITH_TIMEOUT(menus.count(), 1, 3000);
+        QCOMPARE(menus.at(0).at(0).toInt(), b.value(QStringLiteral("item")).toInt());
     }
 };
 

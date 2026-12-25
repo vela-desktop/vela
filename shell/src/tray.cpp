@@ -471,23 +471,29 @@ void TrayModel::activate(int row, int anchorX)
         requestMenu(row, anchorX);
         return;
     }
+    const int req = ++m_menuRequest;
     QDBusMessage call = QDBusMessage::createMethodCall(item->service, item->path, itemInterface,
         QStringLiteral("Activate"));
     call << 0 << 0;
     auto* pending = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(call), this);
     const QString address = item->address;
-    connect(pending, &QDBusPendingCallWatcher::finished, this, [this, address, anchorX](QDBusPendingCallWatcher* p) {
-        p->deleteLater();
-        // Many apps (libappindicator, Electron) can't Activate: on click they
-        // show the menu.
-        if (p->isError()) {
-            for (size_t i = 0; i < m_items.size(); ++i) {
-                if (m_items[i]->address == address) {
-                    requestMenu(int(i), anchorX);
+    connect(
+        pending, &QDBusPendingCallWatcher::finished, this, [this, address, anchorX, req](QDBusPendingCallWatcher* p) {
+            p->deleteLater();
+            if (req != m_menuRequest) {
+                return; // a newer menu or activation superseded this click
+            }
+            // Many apps (libappindicator, Electron) can't Activate: on click they
+            // show the menu.
+            if (p->isError()) {
+                for (size_t i = 0; i < m_items.size(); ++i) {
+                    if (m_items[i]->address == address) {
+                        requestMenu(int(i), anchorX);
+                        return;
+                    }
                 }
             }
-        }
-    });
+        });
 }
 
 void TrayModel::secondaryActivate(int row)
