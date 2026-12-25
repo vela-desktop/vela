@@ -25,7 +25,7 @@ class CIUpdaterTestOwnership(unittest.TestCase):
     def test_build_dependencies_wait_for_the_source_filter(self):
         workflows = ROOT / ".github/workflows"
         for filename, jobs in {
-            "build.yml": ("build", "package", "fedora-package"),
+            "build.yml": ("build", "package", "bench-package", "fedora-package"),
             "fedora.yml": ("fedora",),
             "static-analysis.yml": ("native-part", "qt-part"),
             "sanitizers.yml": ("asan-ubsan",),
@@ -419,7 +419,7 @@ class PackageJobsUseThePackagingMetadata(unittest.TestCase):
         self.assertIn("steps: *rpm-build", job_steps("build.yml", "fedora-package-45"))
 
     def test_arch_package_job_takes_dependencies_from_the_pkgbuild(self):
-        # Ninja is CI's choice of generator (CMAKE_GENERATOR); the PKGBUILD uses make.
+        # CI overrides the desktop's generator. The benchmark recipe declares Ninja itself.
         tools = {"base-devel", "git", "ccache", "ninja"}
         recipe = set()
         for name in ("PKGBUILD", "PKGBUILD.beta"):
@@ -432,15 +432,35 @@ class PackageJobsUseThePackagingMetadata(unittest.TestCase):
                     recipe.add(re.split(r"[<>=]", "".join(entry))[0])
         # Checkout needs Git before makepkg could install it.
         self.assertEqual(sorted(tools & recipe), ["git"])
-        for workflow, job in (("build.yml", "package"), ("package-smoke.yml", "package-build")):
+        for workflow, job in (("build.yml", "package"), ("build.yml", "bench-package"),
+                              ("package-smoke.yml", "package-build")):
             with self.subTest(workflow=workflow, job=job):
                 steps = job_steps(workflow, job)
                 makepkg = "makepkg --syncdeps --noconfirm"
                 self.assertIn(makepkg, steps, "makepkg must install the PKGBUILD's dependencies")
                 self.assertNotIn("makepkg --noconfirm", steps)
                 self.assertIn("NOPASSWD: /usr/bin/pacman", steps[:steps.index(makepkg)])
-                self.assertLessEqual(installed_before(steps, makepkg), tools)
+                allowed = {"git", "base-devel"} if job == "bench-package" else tools
+                self.assertLessEqual(installed_before(steps, makepkg), allowed)
                 self.assertIn("base-devel", installed_before(steps, makepkg))
+
+    def test_bench_artifact_is_installed_without_a_checkout_or_desktop_release(self):
+        build = job_steps("build.yml", "bench-package")
+        smoke = job_steps("build.yml", "bench-package-smoke")
+        self.assertIn("if: github.ref_type != 'tag'", build)
+        self.assertIn("needs: bench-package\n", smoke)
+        self.assertIn("packaging/arch/vela-bench/PKGBUILD", build)
+        self.assertIn("file://$GITHUB_WORKSPACE#commit=$GITHUB_SHA", build)
+        self.assertIn("name: vela-bench\n", build)
+        self.assertIn("name: vela-bench\n", smoke)
+        self.assertNotIn("actions/checkout", smoke)
+        self.assertLess(smoke.index("pacman -U"), smoke.index("runuser -u tester"))
+        self.assertIn('bench("phases", "--json")', smoke)
+        self.assertIn('bench("run-all", "--dry-run", "--target", "vela", "--fast")', smoke)
+        self.assertIn('bench("setup", "--dry-run")', smoke)
+        self.assertIn('bench("setup", "--update", "--dry-run")', smoke)
+        for job in ("package", "beta-upgrade", "publish-beta"):
+            self.assertNotIn("vela-bench", job_steps("build.yml", job))
 
     def test_ubuntu_deb_is_built_from_build_depends_alone(self):
         steps = job_steps("ubuntu.yml", "ubuntu-build")

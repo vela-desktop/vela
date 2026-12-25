@@ -1,8 +1,8 @@
-#!/usr/bin/python3 -I
+#!/usr/bin/python3 -IB
 # SPDX-FileCopyrightText: 2026 Brando Giuffrida
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""Source-tree CLI; read-only commands need no installation or elevated access."""
+"""Benchmark CLI for checkouts and packages. Leave the module tree untouched."""
 
 from pathlib import Path
 import sys

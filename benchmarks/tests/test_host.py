@@ -140,6 +140,52 @@ class HostOperations(unittest.TestCase):
     def setup_account(self):
         return install(self.host, self.layout, pam_dir=self.pam, private_homes=["/home/operator", "/srv/person"])
 
+    def test_only_the_packaged_cli_selects_the_system_tools(self):
+        from vela_bench.host import packaged_tools
+        self.assertIsNone(packaged_tools())
+        with patch("vela_bench.host.__file__", str(self.layout.helper.parent / "vela_bench/host.py")):
+            self.assertIsNone(packaged_tools())
+        with patch("vela_bench.host.__file__", "/usr/lib/vela-bench/benchmarks/vela_bench/host.py"):
+            for operation in (["setup"], ["setup", "--update"]):
+                output = io.StringIO()
+                with contextlib.redirect_stdout(output):
+                    self.assertEqual(main([*operation, "--dry-run"]), 0)
+                self.assertEqual(json.loads(output.getvalue())["native_tools_source"], "/usr/lib/vela-bench/tools")
+            for option in ("--tools-dir", "--probe"):
+                with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as error:
+                    main(["setup", "--dry-run", option, "other-build"])
+                self.assertEqual(error.exception.code, 2)
+
+    def test_package_setup_and_refresh_require_the_complete_matching_toolset(self):
+        from vela_bench.host import INSTRUMENTS
+        tools = self.layout.path("tools")
+        tools.mkdir()
+        for name in INSTRUMENTS:
+            (tools / name).write_bytes(b"\x7fELF" + name.encode())
+        with patch("vela_bench.host.packaged_tools", return_value=tools):
+            last = tools / INSTRUMENTS[-1]
+            last.unlink()
+            with self.assertRaises(BenchError):
+                self.setup_account()
+            self.assertFalse(self.layout.record.exists())
+            last.write_bytes(b"\x7fELFfirst")
+            record = self.setup_account()
+            require_current_launcher(self.layout)
+            for name in INSTRUMENTS:
+                self.assertEqual((self.layout.helper.parent / name).read_bytes(), (tools / name).read_bytes())
+            last.write_bytes(b"\x7fELFupdated")
+            with self.assertRaisesRegex(BenchError, "sudo vela-bench setup --update"):
+                require_current_launcher(self.layout)
+            current = update_launcher(self.host, self.layout)
+            self.assertEqual(record["uid"], current["uid"])
+            self.assertEqual((self.layout.helper.parent / last.name).read_bytes(), last.read_bytes())
+            require_current_launcher(self.layout)
+            uninstall(self.host, self.layout)
+            self.assertTrue(last.exists())
+            self.assertFalse((self.layout.helper.parent / last.name).exists())
+            with self.assertRaisesRegex(BenchError, "sudo vela-bench setup"):
+                require_current_launcher(self.layout)
+
     def test_missing_setup_command_is_rejected_before_any_host_mutation(self):
         with patch.object(self.host, "which", side_effect=lambda name: None if name == "chvt" else "/usr/bin/" + name):
             with self.assertRaisesRegex(BenchError, "Missing setup prerequisite: chvt"):

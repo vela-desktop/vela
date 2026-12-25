@@ -1,5 +1,11 @@
 # Desktop benchmark implementation
 
+On Arch Linux and CachyOS with the optional `vela-bench` package, run
+`vela-bench` in place of `scripts/vela-bench` from any directory. Preview
+the plan with `vela-bench run-all --dry-run`. Skip the build steps and
+use `sudo vela-bench setup` without `--tools-dir` or `--probe`. The package
+includes all native instruments. The lab and self-test require a checkout.
+
 See the [P5 operator guide](suite.md) for a complete campaign, private VM
 runs, resume, cancellation, offline reporting and release comparisons.
 The [suite design](../docs/benchmark-suite.md) records the qualification
@@ -603,8 +609,9 @@ raw-derived metrics, instrument controls and restoration checks were verified.
 Achieved producer GPU-duration medians were about 77–89 ms, within the declared
 75–225 ms gate; they must not be presented as achieved 150 ms loads.
 The operator deferred the normal three-repetition acceptance run and chose to
-continue with P3. The archived fast acceptance remains the available physical
-evidence for the historical client-only selection.
+continue with P3. This physical evidence covers only the historical
+`p2-neutral-client-v1` selection. Physical qualification of
+`p2-neutral-client-v4` remains open.
 
 ## P3 native desktop observation
 

@@ -217,6 +217,9 @@ under "Unreleased" in the pull request that makes a user-visible change.
   the panel a configure that it then forgot, and closed the shell for
   acknowledging it. Thanks to @cyberdarius for the report.
 
+- On Arch Linux and CachyOS, the optional [`vela-bench` package](docs/installation.md#optional-benchmark-suite)
+  lets you benchmark installed desktops without keeping a Vela checkout.
+
 - The benchmark CLI adds campaign planning, resumable instrument checks and
   offline reports with verified evidence and preserved export checkpoints.
 

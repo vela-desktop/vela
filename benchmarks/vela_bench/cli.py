@@ -33,8 +33,14 @@ def parser():
     setup.add_argument("--dry-run", action="store_true", help="Show persistent resources without changing the host")
     setup.add_argument("--update", action="store_true", help="Refresh owned code, supervision units and personal-home isolation while preserving the account and PAM configuration")
     setup.add_argument("--json", action="store_true", help="Print the complete installation record")
-    setup.add_argument("--probe", type=Path, help="Install the built native vela-bench-probe executable")
-    setup.add_argument("--tools-dir", type=Path, help="Install fixed input, presentation, display and capture instruments from a build tools directory")
+    from .host import packaged_tools
+    tools = packaged_tools()
+    setup.set_defaults(packaged=tools is not None)
+    if tools is None:
+        setup.add_argument("--probe", type=Path, help="Install the built native vela-bench-probe executable")
+        setup.add_argument("--tools-dir", type=Path, help="Install fixed input, presentation, display and capture instruments from a build tools directory")
+    else:
+        setup.set_defaults(probe=None, tools_dir=tools)
     pilot = commands.add_parser("session-test", help="P0 lifecycle diagnostic; no performance measurements")
     pilot.add_argument("--dry-run", action="store_true")
     pilot.add_argument("--target", action="append", choices=MEASURED)
@@ -586,7 +592,8 @@ def main(argv=None):
             else:
                 print(f"Setup ready: {result['account']} (UID {result['uid']})")
                 print(f"Home: {result['home']}")
-                print("Launcher code: up to date with this checkout")
+                print("Launcher code: up to date with this package" if args.packaged else
+                      "Launcher code: up to date with this checkout")
                 if args.probe or args.tools_dir:
                     print(f"Native probe installed: {Layout().probe}")
                 print("Session test has not started.")

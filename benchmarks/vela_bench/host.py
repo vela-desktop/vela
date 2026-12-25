@@ -702,7 +702,24 @@ def probe_bytes(path):
     return data
 
 
+def packaged_tools():
+    """Only the distro CLI owns this payload. Checkouts and managed workers stay independent."""
+    root = Path("/usr/lib/vela-bench")
+    if Path(__file__).parent == root / "benchmarks/vela_bench":
+        return root / "tools"
+    return None
+
+
 def instrument_payload(layout, directory):
+    packaged = packaged_tools()
+    if packaged is not None:
+        # Setup, refresh and preflight must agree on every packaged instrument.
+        payload = {}
+        for name in INSTRUMENTS:
+            path = packaged / name
+            trusted(path)
+            payload[str(layout.helper.parent / name)] = probe_bytes(path)
+        return payload
     if directory is None:
         return {}
     payload = {str(layout.helper.parent / name): probe_bytes(Path(directory) / name)
@@ -727,9 +744,14 @@ def launcher_payload(layout=Layout(), source=None, probe=None, tools_dir=None):
 
 
 def require_current_launcher(layout=Layout(), source=None):
+    packaged = packaged_tools() is not None
     for name, data in launcher_payload(layout, source).items():
+        if packaged and not Path(name).exists():
+            raise BenchError("Incomplete benchmark setup. Run sudo vela-bench setup before running benchmarks.")
         trusted(name)
         if file_hash(name) != hashlib.sha256(data).hexdigest():
+            if packaged:
+                raise BenchError("Installed launcher differs from the package. Run sudo vela-bench setup --update.")
             raise BenchError("Installed launcher code differs from this checkout. "
                              "Run sudo ./scripts/vela-bench setup before running benchmarks.")
 
