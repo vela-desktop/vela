@@ -72,6 +72,7 @@ Page {
             // Each choice shows a time as it would read: 13:45 or 1:45 PM.
             readonly property date sample: new Date(2026, 0, 14, 13, 45)
             trailing: Choice {
+                id: clockHoursChoice
                 objectName: "clockHours"
                 model: [qsTr("24-hour (%1)").arg(Qt.formatTime(hours.sample, "HH:mm")),
                     qsTr("12-hour (%1)").arg(Qt.formatTime(hours.sample, "h:mm AP"))]
@@ -87,6 +88,7 @@ Page {
             readonly property var orders: ["", "dmy", "mdy", "ymd"]
             function example(order) { return Qt.formatDate(hours.sample, Dates.numericFor(order)) }
             trailing: Choice {
+                id: dateOrderChoice
                 objectName: "dateOrder"
                 model: [qsTr("From the language (%1)").arg(dates.example("")),
                     qsTr("Day, month, year (%1)").arg(dates.example("dmy")),
@@ -94,6 +96,13 @@ Page {
                     qsTr("Year, month, day (%1)").arg(dates.example("ymd"))]
                 currentIndex: dates.orders.indexOf(page.prefs.dateOrder)
                 onChosen: index => page.prefs.dateOrder = dates.orders[index]
+            }
+            Connections {
+                target: page.prefs
+                function onClockChanged() {
+                    clockHoursChoice.currentIndex = page.prefs.clock24 ? 0 : 1
+                    dateOrderChoice.currentIndex = dates.orders.indexOf(page.prefs.dateOrder)
+                }
             }
         }
     }

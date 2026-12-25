@@ -524,14 +524,22 @@ bool isSelectAll(xkb_state* state, xkb_keycode_t code)
     return press.sym == XKB_KEY_a;
 }
 
-// Ctrl with a key is a shortcut, not text. xkb turns only some keys into
-// control characters, which onKey() drops: Ctrl+1 would still type "1". Text
-// that the layout itself puts on Ctrl (then consumed) stays.
-bool isCtrlShortcut(xkb_state* state, xkb_keycode_t code)
+// Ctrl, Alt or Super with a key is a shortcut, not text. xkb turns only some
+// keys into control characters, which onKey() drops: Ctrl+1 or Super+D would
+// still type "1"/"d" or wipe a Ctrl+A selection. Text that the layout itself
+// puts on the modifier (then consumed) stays.
+bool isModifierShortcut(xkb_state* state, xkb_keycode_t code)
 {
-    const xkb_mod_index_t ctrl = xkb_keymap_mod_get_index(xkb_state_get_keymap(state), XKB_MOD_NAME_CTRL);
-    return ctrl != XKB_MOD_INVALID && xkb_state_mod_index_is_active(state, ctrl, XKB_STATE_MODS_EFFECTIVE) > 0
-        && xkb_state_mod_index_is_consumed(state, code, ctrl) <= 0;
+    xkb_keymap* keymap = xkb_state_get_keymap(state);
+    static constexpr const char* kMods[] = { XKB_MOD_NAME_CTRL, XKB_MOD_NAME_ALT, XKB_MOD_NAME_LOGO };
+    for (const char* name : kMods) {
+        const xkb_mod_index_t mod = xkb_keymap_mod_get_index(keymap, name);
+        if (mod != XKB_MOD_INVALID && xkb_state_mod_index_is_active(state, mod, XKB_STATE_MODS_EFFECTIVE) > 0
+            && xkb_state_mod_index_is_consumed(state, code, mod) <= 0) {
+            return true;
+        }
+    }
+    return false;
 }
 
 void onKey(void* data, wl_keyboard*, uint32_t, uint32_t, uint32_t key, uint32_t state)
@@ -579,7 +587,7 @@ void onKey(void* data, wl_keyboard*, uint32_t, uint32_t, uint32_t key, uint32_t 
     default:
         break;
     }
-    if (isCtrlShortcut(session->xkbState, code)) {
+    if (isModifierShortcut(session->xkbState, code)) {
         if (isSelectAll(session->xkbState, code) && session->password.selectAll()) {
             session->redrawAll();
         }

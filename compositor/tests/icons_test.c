@@ -682,8 +682,42 @@ static void test_steam_icon_without_user_index_theme(void)
     vela_image_finish(&image);
     vela_icons_destroy(icons);
 
+    // A narrow user index.theme in ~/.icons/hicolor must not mask system-defined
+    // size directories for ~/.local/share/icons/hicolor (which has no index.theme).
+    make_dir(".icons/hicolor");
+    CHECK(snprintf(path, sizeof(path), "%s/.icons/hicolor/index.theme", root) < (int)sizeof(path));
+    write_text(path,
+        "[Icon Theme]\nName=Hicolor\nDirectories=scalable/apps\n\n"
+        "[scalable/apps]\nSize=48\nType=Scalable\n");
+    icons = vela_icons_create();
+    CHECK(vela_icons_app(icons, "steam_app_424242", 16, &image));
+    CHECK(centered(&image, 16, GREEN));
+    vela_image_finish(&image);
+    CHECK(vela_icons_app(icons, "steam_app_424243", 16, &image));
+    CHECK(centered(&image, 16, BLUE));
+    vela_image_finish(&image);
+    vela_icons_destroy(icons);
+    CHECK(unlink(path) == 0);
+
+    // Long Steam Exec= lines (>= 255 bytes) must still resolve the app id.
+    CHECK(snprintf(path, sizeof(path), "%s/steam-user-data/applications/Steam Long Exec.desktop", root)
+        < (int)sizeof(path));
+    write_text(path,
+        "[Desktop Entry]\nType=Application\nName=Steam Long Exec\n"
+        "Icon=steam_icon_424243\n"
+        "Exec=env MANGOHUD=1 PROTON_ENABLE_NVAPI=1 VKD3D_CONFIG=dxr11 "
+        "DXVK_HUD=fps,frametimes,gpuload,memory,version,api "
+        "LD_PRELOAD=/usr/lib/libgamemodeauto.so.0:/usr/lib/libmangohud.so "
+        "SDL_VIDEODRIVER=wayland SDL_AUDIODRIVER=pipewire "
+        "/usr/bin/steam steam://rungameid/424244\n");
+    icons = vela_icons_create();
+    CHECK(vela_icons_app(icons, "steam_app_424244", 16, &image));
+    CHECK(centered(&image, 16, BLUE));
+    vela_image_finish(&image);
+    vela_icons_destroy(icons);
+
     // A system base dir with its own index.theme still contributes directories
-    // not listed in a narrower user index.theme (b != shared_base).
+    // not listed in a narrower user index.theme.
     CHECK(snprintf(path, sizeof(path), "%s/steam-user-data/icons/hicolor/index.theme", root) < (int)sizeof(path));
     write_text(path,
         "[Icon Theme]\nName=Hicolor\nDirectories=scalable/apps\n\n"

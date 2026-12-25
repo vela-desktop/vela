@@ -70,6 +70,9 @@ Item {
         panel.hovered.connect((index, rowY) => root.onHovered(panel, index, rowY))
         panel.submenuRequested.connect((index, rowY, keyboard) => root.openSubmenu(panel, index, rowY, keyboard))
         panel.contextRequested.connect((entry, px, py) => {
+            if (MenuFilter.visible(entry.context, Style.hiddenMenuEntries).length === 0) {
+                return
+            }
             root.openLevel(panel.level + 1, entry.context, {
                 anchorX: px, anchorY: py, keyboardMode: panel.keyboardMode
             }, false)
@@ -107,8 +110,13 @@ Item {
         if (panels[panel.level] !== panel) {
             return // closed already, not deleted yet
         }
-        if (panel.level === 0 && panel.visibleEntries.length === 0) {
-            closeAll(true)
+        if (panel.visibleEntries.length === 0) {
+            if (panel.level === 0) {
+                closeAll(true)
+            } else {
+                closeFrom(panel.level)
+                panels[panel.level - 1].forceActiveFocus()
+            }
             return
         }
         if (pending && pending.panel === panel) {
