@@ -118,6 +118,14 @@ private slots:
         QVERIFY(!model.matchesDirectory(path, key));
         QVERIFY(QDir().mkdir(path));
         QVERIFY(!model.matchesDirectory(path, key));
+        writeFile(path + "/new");
+        model.reload();
+        QTRY_VERIFY(!model.loading());
+        QCOMPARE(model.count(), 1);
+        QVERIFY(model.directoryId() != key);
+        QVERIFY(model.matchesDirectory(path, model.directoryId()));
+        writeFile(path + "/another");
+        QTRY_COMPARE(model.count(), 2);
     }
 
     void cleanup()

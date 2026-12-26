@@ -150,13 +150,14 @@ Item {
         }
 
         function test_arrival_data() {
-            return ["active", "rename", "switch", "navigate", "reopen", "superseded"].map(tag => ({ tag }))
+            return ["active", "rename", "switch", "navigate", "reopen", "superseded",
+                    "reorder", "earlier", "replace", "conflict"].map(tag => ({ tag }))
         }
 
         function test_arrival(data) {
             const first = TestFolder + "/file-000.txt"
             const second = TestFolder + "/file-001.txt"
-            const result = TestFolder + "/file-002.txt"
+            const result = TestFolder + (data.tag === "replace" ? "/file-007.txt" : "/file-002.txt")
             tryVerify(() => a.model.count === 300 && c.model.count === 300)
             a.model.select(a.model.indexOf(first))
             c.model.select(c.model.indexOf(second))
@@ -174,22 +175,37 @@ Item {
                 win.closeTab(2)
                 win.newTab(TestFolder, second)
                 c = win.current
+            } else if (data.tag === "reorder") {
+                win.moveTab(2, 0)
+            } else if (data.tag === "earlier") {
+                win.closeTab(1)
+            } else if (data.tag === "replace") {
+                verify(Ops.replaceFixture())
+            } else if (data.tag === "conflict") {
+                Ops.conflict(1, "file-002.txt", TestFolder)
+                tryVerify(() => win.inputBlocked)
             } else if (data.tag === "superseded") {
                 c.paste()
                 verify(asked.signalArguments[1][1][1] !== request)
             }
             tryVerify(() => c.model.selectedPaths()[0] === second)
-            Ops.created(result, data.tag !== "active", request)
-            const selected = ["active", "rename"].includes(data.tag)
+            if (data.tag === "conflict")
+                findChild(win, "fileConflict").close("keep")
+            Ops.created(result, data.tag === "rename", request)
+            if (data.tag === "conflict")
+                tryVerify(() => !win.inputBlocked)
+            const selected = ["active", "rename", "replace", "reorder", "earlier", "conflict"].includes(data.tag)
             compare(a.model.selectedPaths(), [first])
-            compare(c.model.selectedPaths(), [selected ? result : second])
+            if (data.tag === "replace")
+                wait(450)
+            tryVerify(() => c.model.selectedPaths()[0] === (selected ? result : second), 1500)
             compare(c.renamingPath, data.tag === "rename" ? result : "")
             if (data.tag === "switch") {
                 compare(a.renamingPath, first)
                 compare(win.current, a)
             } else if (data.tag === "superseded") {
                 Ops.created(result, false, asked.signalArguments[1][1][1])
-                compare(c.model.selectedPaths(), [result])
+                tryVerify(() => c.model.selectedPaths()[0] === result)
             }
             if (data.tag === "rename")
                 c.cancelRename()

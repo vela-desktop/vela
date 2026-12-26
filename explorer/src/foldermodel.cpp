@@ -217,18 +217,30 @@ QVariant FolderModel::data(const QModelIndex& index, int role) const
 
 // -------------------------------------------------------------- folder --
 
-static QString directoryIdentity(const QString& path)
+static QString directoryIdentity(const vela::files::removal::Object& id)
 {
-    struct stat status = {};
-    if (path.isEmpty() || ::stat(QFile::encodeName(path).constData(), &status) != 0 || !S_ISDIR(status.st_mode)) {
+    if (!id.inode) {
         return {};
     }
-    return QString::number(status.st_dev) + u':' + QString::number(status.st_ino);
+    return QString::number(id.device) + u':' + QString::number(id.inode) + u':' + QString::number(id.birth);
+}
+
+void FolderModel::watchDirectory(const QString& id)
+{
+    if (!m_watcher.directories().isEmpty()) {
+        m_watcher.removePaths(m_watcher.directories());
+    }
+    m_directoryId = id;
+    m_exists = !id.isEmpty();
+    if (m_exists) {
+        m_watcher.addPath(m_path);
+    }
+    emit pathChanged();
 }
 
 bool FolderModel::matchesDirectory(const QString& path, const QString& id) const
 {
-    return !id.isEmpty() && directoryIdentity(path) == id;
+    return !id.isEmpty() && directoryIdentity(vela::files::removal::directoryObject(path)) == id;
 }
 
 void FolderModel::setPath(const QString& path)
@@ -240,20 +252,12 @@ void FolderModel::setPath(const QString& path)
     if (clean == m_path && m_search.isEmpty()) {
         return;
     }
-    if (!m_watcher.directories().isEmpty()) {
-        m_watcher.removePaths(m_watcher.directories());
-    }
     cancelArrival();
     m_pendingSelect.clear();
     m_path = clean;
     const bool hadSearch = !m_search.isEmpty();
     m_search.clear();
-    m_directoryId = directoryIdentity(m_path);
-    m_exists = !m_directoryId.isEmpty();
-    if (m_exists) {
-        m_watcher.addPath(m_path);
-    }
-    emit pathChanged();
+    watchDirectory(directoryIdentity(vela::files::removal::directoryObject(m_path)));
     if (hadSearch) {
         emit searchChanged();
     }
@@ -309,6 +313,8 @@ void FolderModel::start(bool refresh)
     auto counter = m_generation;
     QPointer<FolderModel> self(this);
     QThreadPool::globalInstance()->start([=] {
+        const auto directory = vela::files::removal::directoryObject(path);
+        const auto directoryId = directoryIdentity(directory);
         QList<Entry> batch;
         QElapsedTimer sinceFlush;
         sinceFlush.start();
@@ -316,9 +322,9 @@ void FolderModel::start(bool refresh)
         auto flush = [&](bool finished) {
             QMetaObject::invokeMethod(
                 qApp,
-                [self, generation, entries = std::move(batch), finished]() mutable {
+                [self, generation, directoryId, entries = std::move(batch), finished]() mutable {
                     if (self) {
-                        self->receive(generation, std::move(entries), finished);
+                        self->receive(generation, directoryId, std::move(entries), finished);
                     }
                 },
                 Qt::QueuedConnection);
@@ -328,7 +334,6 @@ void FolderModel::start(bool refresh)
         };
         const QDir::Filters filters = QDir::AllEntries | QDir::NoDotAndDotDot | QDir::System | QDir::Hidden;
         if (search.isEmpty()) {
-            const auto directory = vela::files::removal::directoryObject(path);
             QDirIterator it(path, filters);
             while (it.hasNext()) {
                 if (counter->load() != generation) {
@@ -378,10 +383,17 @@ void FolderModel::start(bool refresh)
     });
 }
 
-void FolderModel::receive(quint64 generation, QList<Entry> entries, bool finished)
+void FolderModel::receive(quint64 generation, const QString& directory, QList<Entry> entries, bool finished)
 {
     if (generation != m_generation->load()) {
         return;
+    }
+    if (directory != m_directoryId) {
+        // The path now names another folder. Leave captures tied to the
+        // old one, but let a fresh command use the new listing and watcher.
+        cancelArrival();
+        m_pendingSelect.clear();
+        watchDirectory(directory);
     }
     if (m_refreshing) {
         m_incoming.append(std::move(entries));
@@ -394,6 +406,7 @@ void FolderModel::receive(quint64 generation, QList<Entry> entries, bool finishe
     }
     if (finished) {
         m_loading = false;
+        finishArrival();
         emit loadingChanged();
     }
 }
@@ -911,11 +924,39 @@ QString FolderModel::expectArrival()
 void FolderModel::cancelArrival()
 {
     m_arrival.clear();
-    if (m_selectingArrival) {
-        m_pendingSelect.clear();
-        m_selectingArrival = false;
-        m_renameArrival = false;
+    m_arrived.clear();
+    m_arrivalGeneration = 0;
+    m_arrivalEntry = {};
+    m_renameArrival = false;
+}
+
+void FolderModel::setArrivalsBlocked(bool blocked)
+{
+    if (blocked == m_arrivalsBlocked) {
+        return;
     }
+    m_arrivalsBlocked = blocked;
+    emit arrivalsBlockedChanged();
+    finishArrival();
+}
+
+void FolderModel::finishArrival()
+{
+    if (m_loading || m_arrived.isEmpty() || m_generation->load() < m_arrivalGeneration) {
+        return;
+    }
+    const int row = indexOf(m_arrived);
+    if (row < 0 || (m_arrivalEntry.valid() && !m_arrivalEntry.sameEntry(m_items.at(row).identity))) {
+        cancelArrival();
+        return;
+    }
+    if (m_arrivalsBlocked) {
+        m_arrivalEntry = m_items.at(row).identity;
+        return;
+    }
+    const bool rename = m_renameArrival;
+    select(row);
+    emit pathAppeared(row, rename);
 }
 
 void FolderModel::receiveArrival(const QString& path, bool rename, const QString& request, bool active)
@@ -931,13 +972,11 @@ void FolderModel::receiveArrival(const QString& path, bool rename, const QString
     if (!mine || !active) {
         return;
     }
-    m_pendingSelect = path;
-    m_selectingArrival = true;
+    // The existing row may be the item we just replaced. Only select
+    // after a fresh listing and after the conflict dialog has closed.
+    m_arrived = path;
+    m_arrivalGeneration = m_generation->load() + 1;
     m_renameArrival = rename;
-    const int row = indexOf(path);
-    if (row >= 0) {
-        checkPending(row);
-    }
 }
 
 void FolderModel::selectPath(const QString& path)
@@ -953,10 +992,9 @@ void FolderModel::selectPath(const QString& path)
 void FolderModel::checkPending(int row)
 {
     if (!m_pendingSelect.isEmpty() && m_items.at(row).path == m_pendingSelect) {
-        const bool rename = m_renameArrival;
         m_pendingSelect.clear();
         select(row);
-        emit pathAppeared(row, rename);
+        emit pathAppeared(row, false);
     }
 }
 

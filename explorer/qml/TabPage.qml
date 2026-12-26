@@ -111,6 +111,7 @@ Item {
 
     FolderModel {
         id: folder
+        arrivalsBlocked: !!page.win?.inputBlocked
         showHidden: page.showHidden
         onPathAppeared: (row, rename) => {
             contentLoader.item?.ensureVisible?.(row)
@@ -122,7 +123,7 @@ Item {
         target: Ops
         function onCreated(path, rename, request) {
             if (page.isFolder)
-                folder.receiveArrival(path, rename, request, page.currentView && !page.renamingPath && !win.inputBlocked)
+                folder.receiveArrival(path, rename, request, page.currentView && !page.renamingPath)
         }
     }
 

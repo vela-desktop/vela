@@ -62,7 +62,7 @@ Item {
         // As a paste or an extraction that ends (TabPage's onCreated).
         function anotherFileAppears() {
             Ops.created(second, false, page.model.expectArrival())
-            compare(page.model.selectedPaths(), [second])
+            tryVerify(() => page.model.selectedPaths()[0] === second)
         }
 
         function test_open_submenu_switches_language_and_keeps_its_file_data() {

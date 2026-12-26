@@ -80,7 +80,17 @@ AppWindow {
     // --- tabs ---
     property var tabs: []
     property int currentIndex: 0
-    readonly property var current: tabs[currentIndex] || null
+    // Publishing the list and repairing the index is one operation.
+    // Avoid a transient switch that would cancel the active view's request.
+    property var retainedTab: null
+    readonly property var current: retainedTab || tabs[currentIndex] || null
+
+    function replaceTabs(next, active) {
+        retainedTab = active
+        tabs = next
+        currentIndex = Math.max(0, next.indexOf(active))
+        retainedTab = null
+    }
 
     function newTab(location, select) {
         const tab = tabComponent.createObject(pages, { location: location })
@@ -98,13 +108,10 @@ AppWindow {
         const tab = tabs[index]
         const rest = tabs.slice()
         rest.splice(index, 1)
-        tabs = rest
+        replaceTabs(rest, activeTab !== tab ? activeTab : rest[Math.min(index, rest.length - 1)] || null)
         tab.destroy()
-        if (tabs.length === 0) {
+        if (tabs.length === 0)
             Qt.quit()
-            return
-        }
-        currentIndex = activeTab !== tab ? rest.indexOf(activeTab) : Math.min(index, rest.length - 1)
     }
     function moveTab(from, to) {
         if (from === to || from < 0 || to < 0 || from >= tabs.length || to >= tabs.length) return
@@ -112,8 +119,7 @@ AppWindow {
         const next = tabs.slice()
         const moved = next.splice(from, 1)[0]
         next.splice(to, 0, moved)
-        tabs = next
-        currentIndex = next.indexOf(activeTab)
+        replaceTabs(next, activeTab)
     }
     // A delegate belongs to a position for only one layout. Keep both
     // endpoints until the queued move and resolve them in the live order.

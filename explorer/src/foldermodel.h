@@ -23,6 +23,7 @@
 class FolderModel : public QAbstractListModel {
     Q_OBJECT
     Q_PROPERTY(QString path READ path WRITE setPath NOTIFY pathChanged)
+    Q_PROPERTY(bool arrivalsBlocked READ arrivalsBlocked WRITE setArrivalsBlocked NOTIFY arrivalsBlockedChanged)
     Q_PROPERTY(QString directoryId READ directoryId NOTIFY pathChanged)
     Q_PROPERTY(QString search READ search WRITE setSearch NOTIFY searchChanged)
     Q_PROPERTY(bool loading READ loading NOTIFY loadingChanged)
@@ -98,6 +99,8 @@ public:
     QString directoryId() const { return m_directoryId; }
     Q_INVOKABLE bool matchesDirectory(const QString& path, const QString& id) const;
     Q_INVOKABLE QVariant deletionPlan(const QStringList& paths) const;
+    bool arrivalsBlocked() const { return m_arrivalsBlocked; }
+    void setArrivalsBlocked(bool blocked);
     Q_INVOKABLE QString expectArrival();
     Q_INVOKABLE void cancelArrival();
     Q_INVOKABLE void receiveArrival(const QString& path, bool rename, const QString& request, bool active);
@@ -130,6 +133,7 @@ public:
 
 signals:
     void pathChanged();
+    void arrivalsBlockedChanged();
     void searchChanged();
     void loadingChanged();
     void countChanged();
@@ -142,7 +146,9 @@ signals:
 
 private:
     void start(bool refresh);
-    void receive(quint64 generation, QList<Entry> entries, bool finished);
+    void receive(quint64 generation, const QString& directory, QList<Entry> entries, bool finished);
+    void finishArrival();
+    void watchDirectory(const QString& id);
     void merge(QList<Entry> fresh); // update: compares and changes only what's needed
     void insertSorted(const Entry& entry);
     void insertBatch(QList<Entry> entries);
@@ -173,7 +179,10 @@ private:
     QString m_pendingSelect;
     QString m_directoryId;
     QString m_arrival;
-    bool m_selectingArrival = false;
+    bool m_arrivalsBlocked = false;
+    QString m_arrived;
+    quint64 m_arrivalGeneration = 0;
+    vela::files::removal::Identity m_arrivalEntry;
     bool m_renameArrival = false;
 
     QCollator m_collator;
