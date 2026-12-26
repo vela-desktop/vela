@@ -196,9 +196,12 @@ bool PowerPolicy::edit(const QString& key, int value, PowerPolicy* written) cons
         set(lines, "power-defaults", "legacy");
         // A missing marker may be a damaged configuration. Never revive
         // old unversioned automation as a side effect of another edit.
-        for (const auto* k : { "suspend", "suspend-battery", "suspend-ac", "automatic-saver" }) {
-            if (values.contains(k)) set(lines, k, !strcmp(k, "automatic-saver") ? "no" : "0");
-        }
+        // Missing means off, and a zero here would read as the user's answer
+        // to the offer.
+        lines.removeIf([](const QByteArray& line) {
+            return line.startsWith("suspend=") || line.startsWith("suspend-battery=") || line.startsWith("suspend-ac=");
+        });
+        if (values.contains("automatic-saver")) set(lines, "automatic-saver", "no");
     }
     const QByteArray name = key.toLatin1();
     if (name == "adopt") {

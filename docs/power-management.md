@@ -101,7 +101,8 @@ store both suspend durations explicitly with the defaults version in
 one atomic `vela.conf` update. Accepting the offer sets only what it names:
 automatic saving needs its own choice when P1 adds it, not a value stored
 ahead of the feature. Missing or
-invalid automation keys mean off, including on 0.3. Never infer a new
+invalid automation keys mean off, including on 0.3. The first edit of an
+unversioned file drops its suspend times, which were never in effect. Never infer a new
 opt-in from the loss of `vela-shell.conf`.
 
 Explicit values win. Use legacy `screen-off` for both columns until

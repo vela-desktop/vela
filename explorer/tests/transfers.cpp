@@ -3043,14 +3043,19 @@ private slots:
         QSignalSpy failed(m_ops, &FileOps::failed);
         write(path("one"), "1");
         write(path("two"), "2");
+        QElapsedTimer first;
+        first.start();
         m_ops->compress({ path("one") }, QStringLiteral("tar"));
         QTRY_VERIFY(QFileInfo::exists(path("one.tar")));
         QTRY_COMPARE(m_ops->activeJobCount(), 0);
+        const qint64 waited = first.elapsed();
+        QVERIFY(waited >= 1000);
         QElapsedTimer second;
         second.start();
         m_ops->compress({ path("two") }, QStringLiteral("tar"));
         QTRY_VERIFY(QFileInfo::exists(path("two.tar")));
-        QVERIFY2(second.elapsed() < 900, qPrintable(QString::number(second.elapsed())));
+        // Less the guard's second, with room for a busy machine.
+        QVERIFY2(second.elapsed() < waited - 500, qPrintable(QString::number(second.elapsed())));
         QCOMPARE(failed.count(), 0);
     }
 

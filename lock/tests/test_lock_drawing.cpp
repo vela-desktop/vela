@@ -281,7 +281,8 @@ void testRecoveryHasNoField()
             for (int x = 0; x < image.width(); ++x) {
                 const QColor c = image.pixelColor(x, y);
                 const QColor a = defaultLook().accent;
-                run += std::abs(c.red() - a.red()) + std::abs(c.green() - a.green()) + std::abs(c.blue() - a.blue()) < 12;
+                run +=
+                    std::abs(c.red() - a.red()) + std::abs(c.green() - a.green()) + std::abs(c.blue() - a.blue()) < 12;
             }
             most = std::max(most, run);
         }

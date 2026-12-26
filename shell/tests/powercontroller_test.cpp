@@ -18,6 +18,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QJsonDocument>
+#include <QSignalSpy>
 #include <QTest>
 
 #include <algorithm>
@@ -172,6 +173,7 @@ public:
             + QByteArray::number(lock);
     }
 
+    QString reason;
     void send(const QString& phase, int idle, int lock = 2, bool covered = false)
     {
         const QJsonObject state {
@@ -191,6 +193,7 @@ public:
             { "portal", true },
             { "blocked", false },
             { "idleBlocked", false },
+            { "reason", reason },
         };
         peer->write(QJsonDocument(state).toJson(QJsonDocument::Compact) + '\n');
     }
@@ -248,6 +251,20 @@ private slots:
         QCOMPARE(desktop.count("watch lock"), 1);
         desktop.send("idle", 1);
         QTRY_COMPARE(batteries.powerState().machine, MachineType::Desktop);
+
+        // One message for a failure: logind's words, or that time ran out.
+        QSignalSpy failure(&controller, &PowerController::failure);
+        desktop.reason = QStringLiteral("Refused");
+        desktop.send("failed", 1);
+        desktop.send("failed", 1);
+        QTRY_COMPARE(failure.count(), 1);
+        QCOMPARE(failure.constLast().constFirst().toString(), QStringLiteral("Refused"));
+        desktop.reason.clear();
+        desktop.send("idle", 1);
+        desktop.send("failed", 1);
+        QTRY_COMPARE(failure.count(), 2);
+        QVERIFY(failure.constLast().constFirst().toString().contains(QStringLiteral("in time")));
+        desktop.send("idle", 1);
         QTRY_VERIFY(desktop.ready(false));
         QVERIFY(guard.handedOver());
         QTRY_COMPARE(services.probeClosed, 1);

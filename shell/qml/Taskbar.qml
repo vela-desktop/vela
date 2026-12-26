@@ -1591,7 +1591,9 @@ Window {
                 Menus.tooltip = null
             }
         }
-        onTooltipTextChanged: if (Menus.tooltip && Menus.tooltip.owner === "battery") showTooltip()
+        // Each display's taskbar has one: only the one pointed at answers.
+        onTooltipTextChanged: if (Menus.tooltip && Menus.tooltip.owner === "battery"
+                                  && Menus.tooltip.screen === root.screenName) showTooltip()
         onVisibleChanged: if (!visible) hideTooltip()
 
         function openMenu() {
@@ -1897,11 +1899,10 @@ Window {
                 anchors { right: parent.right; top: undefined; bottom: clock.top; left: parent.left }
             }
             PropertyChanges {
-                target: battery
-                height: battery.visible ? 32 : 0
-                anchors.leftMargin: root.inset
-                anchors.rightMargin: root.inset
-                anchors.bottomMargin: 2
+                battery.height: battery.visible ? 32 : 0
+                battery.anchors.leftMargin: root.inset
+                battery.anchors.rightMargin: root.inset
+                battery.anchors.bottomMargin: 2
             }
             AnchorChanges {
                 target: caffeine

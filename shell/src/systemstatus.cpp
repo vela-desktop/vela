@@ -297,9 +297,8 @@ QString SystemStatus::powerSourceLabel() const
     switch (m_power.shown) {
     case PowerSource::Battery: return QString::fromLatin1(QT_TR_NOOP("On battery"));
     case PowerSource::PluggedIn:
-        return state == State::Charging || state == State::FullyCharged
-            ? QString()
-            : QString::fromLatin1(QT_TR_NOOP("Plugged in"));
+        return state == State::Charging || state == State::FullyCharged ? QString()
+                                                                        : QString::fromLatin1(QT_TR_NOOP("Plugged in"));
     case PowerSource::Unknown: return {};
     }
     Q_UNREACHABLE();

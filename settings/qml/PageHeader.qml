@@ -1,6 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Brando Giuffrida
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+pragma ComponentBehavior: Bound
 import QtQuick
 import Vela.Controls
 
@@ -37,24 +38,24 @@ Row {
             spacing: 12
             Text {
                 id: crumb
-                text: modelData.title
+                text: piece.modelData.title
                 width: piece.current ? Math.max(0, Math.min(implicitWidth, header.maximumWidth - piece.x)) : implicitWidth
                 elide: Text.ElideRight
-                color: parent.current ? Theme.text : crumbMouse.containsMouse ? Theme.textSecondary : Theme.textTertiary
+                color: piece.current ? Theme.text : crumbMouse.containsMouse ? Theme.textSecondary : Theme.textTertiary
                 font.pixelSize: header.fontSize
                 // Expressive: M3's emphasized headline (Bold).
                 font.weight: Theme.weightEmphasis
                 MouseArea {
                     id: crumbMouse
                     anchors.fill: parent
-                    enabled: !parent.parent.current
+                    enabled: !piece.current
                     hoverEnabled: true
                     cursorShape: Qt.PointingHandCursor
-                    onClicked: header.navigate(modelData.name)
+                    onClicked: header.navigate(piece.modelData.name)
                 }
             }
             Text {
-                visible: !parent.current
+                visible: !piece.current
                 anchors.verticalCenter: crumb.verticalCenter
                 text: "›"
                 color: Theme.textTertiary

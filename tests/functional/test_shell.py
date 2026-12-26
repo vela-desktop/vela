@@ -1237,7 +1237,10 @@ class BatteryMenu(FakePower):
             seen, battery = [], None
             for x in range(output["x"] + output["w"] - 40, output["x"] + output["w"] - 280, -16):
                 send("move", x, y, "click")
-                self.vela.wait_for(lambda _: self.opened(), what=f"a panel from the click at {x}")
+                try:
+                    self.vela.wait_for(lambda _: self.opened(), timeout=1.5, what="a panel")
+                except harness.TimeoutError:
+                    continue # the gap beside the clock
                 seen.append(self.opened())
                 if seen[-1] == "vela-context-menu":
                     battery = x

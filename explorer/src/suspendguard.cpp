@@ -35,6 +35,7 @@ SuspendGuard::SuspendGuard(QObject* parent)
         const QByteArray reply = m_socket.readLine();
         if (reply == "busy\n") {
             m_committed = true;
+            m_unsupported = false; // it answers
             m_retry.start(500);
         } else if (reply == "ok\n") {
             m_held = true;

@@ -66,7 +66,10 @@ Window {
             }
             if (!reveal && (root.brightnessOutput !== name || !motion.opened)) return
             // Its slider already shows that display's level.
-            if (reveal && Menus.quickSettingsOpen && Menus.quickSettingsOutput === name) return
+            if (reveal && value >= 0 && Menus.quickSettingsOpen && Menus.brightnessSliderOutput === name) {
+                if (root.brightness && motion.opened) motion.close()
+                return
+            }
             // placeOnScreen has a fallback for menus. A removed monitor's
             // brightness change should never appear on that fallback.
             const screen = Application.screens.find(s => s.name === name)

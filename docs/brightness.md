@@ -578,7 +578,8 @@ carries the most recent key serial, provisional or confirmed value and
 pending flag. Only a new serial opens the shared volume indicator. Later
 updates correct it in place. A null value means unavailable. A lock
 suppresses the indicator without stopping hardware adjustments. So does
-Quick Settings open on the same display: its slider already moves.
+Quick Settings while it shows that display's slider, which already moves.
+Its other pages and a display that doesn't answer keep the indicator.
 
 ## 10. Later
 

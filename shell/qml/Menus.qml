@@ -32,8 +32,8 @@ QtObject {
     // The panels on the right of the taskbar: one opens at a time.
     property bool quickSettingsOpen: false
     property bool notificationCenterOpen: false
-    // The output Quick Settings is on.
-    property string quickSettingsOutput: ""
+    // The display whose brightness Quick Settings shows on its page, or "".
+    property string brightnessSliderOutput: ""
     // The output showing Start, including when its exit reverses.
     property string startOutput: ""
     // Task View is open.
@@ -56,9 +56,10 @@ QtObject {
     // The battery in a line, for the taskbar and Quick Settings: "On battery ·
     // 80%", "80% · Charging", "Plugged in · 80% · Charging paused".
     function batteryText() {
-        return [Status.powerSourceLabel ? qsTranslate("SystemStatus", Status.powerSourceLabel) : "",
-                Status.batteryPercent >= 0 ? Status.batteryPercent + "%" : "",
-                Status.batteryStateLabel ? qsTranslate("SystemStatus", Status.batteryStateLabel) : ""]
+        const status = Status
+        return [status.powerSourceLabel ? qsTranslate("SystemStatus", status.powerSourceLabel) : "",
+                status.batteryPercent >= 0 ? status.batteryPercent + "%" : "",
+                status.batteryStateLabel ? qsTranslate("SystemStatus", status.batteryStateLabel) : ""]
             .filter(text => text !== "").join(" · ")
     }
     // The output of the taskbar a panel was opened from (Start, quick

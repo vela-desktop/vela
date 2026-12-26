@@ -79,6 +79,12 @@ private slots:
         QVERIFY(PowerPolicy::load().offered);
         QVERIFY(PowerPolicy::load().edit(QStringLiteral("suspend-ac"), 0));
         QVERIFY(!PowerPolicy::load().offered);
+        // A time with no version is off, and wasn't an answer.
+        put("suspend-ac=25\nsuspend-battery=15\n");
+        QVERIFY(PowerPolicy::load().edit(QStringLiteral("lock-on-idle"), 0));
+        QVERIFY(PowerPolicy::load().offered);
+        QCOMPARE(PowerPolicy::load().external.suspend, 0.);
+        QCOMPARE(PowerPolicy::load().battery.suspend, 0.);
     }
 
     // The compositor skips these lines: they can't disarm automatic suspend.
@@ -227,7 +233,8 @@ private slots:
                 ? QJsonDocument::fromJson(client->readLine()).object()
                 : QJsonObject();
         };
-        client->write("{\"revision\":\"v1\",\"valid\":true,\"online\":true,\"suspend-ac\":30,\"suspend-battery\":15}\n");
+        client->write(
+            "{\"revision\":\"v1\",\"valid\":true,\"online\":true,\"suspend-ac\":30,\"suspend-battery\":15}\n");
         QTRY_COMPARE(value("suspend-ac"), 30);
 
         // Three quick choices: the first goes, then only the last of the rest.
@@ -253,10 +260,12 @@ private slots:
         QCOMPARE(value("suspend-ac"), 45);
         QCOMPARE(value("suspend-battery"), 15);
         // The same policy again leaves the error, a newer one clears it.
-        client->write("{\"revision\":\"v2\",\"valid\":true,\"online\":true,\"suspend-ac\":45,\"suspend-battery\":16}\n");
+        client->write(
+            "{\"revision\":\"v2\",\"valid\":true,\"online\":true,\"suspend-ac\":45,\"suspend-battery\":16}\n");
         QTRY_COMPARE(value("suspend-battery"), 16);
         QVERIFY(panel.error());
-        client->write("{\"revision\":\"v3\",\"valid\":true,\"online\":true,\"suspend-ac\":25,\"suspend-battery\":15}\n");
+        client->write(
+            "{\"revision\":\"v3\",\"valid\":true,\"online\":true,\"suspend-ac\":25,\"suspend-battery\":15}\n");
         QTRY_COMPARE(value("suspend-ac"), 25);
         QVERIFY(!panel.error());
 

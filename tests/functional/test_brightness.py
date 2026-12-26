@@ -686,8 +686,12 @@ class QuickSettings(test_shell.RealShell):
                 state = self.vela.state()
                 self.assertFalse(self.mapped(state, "vela-volume-osd"), "the panel's slider already shows it")
                 self.assertTrue(self.mapped(state, self.QS))
-            # Closed, the display comes back.
-            send("key", "Escape")
+            # On a page without that slider the key still answers.
+            send("key", "super+ctrl+v", "sleep", 300, "key", "XF86MonBrightnessDown")
+            self.vela.wait_for(lambda s: self.mapped(s, "vela-volume-osd"), what="the brightness display over the sound page")
+            self.vela.wait_for(lambda s: not self.mapped(s, "vela-volume-osd"), what="the brightness display gone")
+            # And so it does with the panel closed.
+            send("key", "Escape", "sleep", 200, "key", "Escape") # back, then closed
             self.vela.wait_for(lambda s: not self.mapped(s, self.QS), what="Quick Settings closed")
             send("key", "XF86MonBrightnessDown")
             self.vela.wait_for(lambda s: self.mapped(s, "vela-volume-osd"), what="the brightness display")

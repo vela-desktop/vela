@@ -208,6 +208,30 @@ int main(void)
     vela_power_activity(&server, true);
     vela_power_activity(&server, true);
     assert(p->retry == 1);
+    // logind's words belong to its refusal, not to a later deadline that
+    // expires without asking it.
+    status.pending = true;
+    vela_power_sleep_changed(&server);
+    status.pending = status.succeeded = false;
+    status.failed = true;
+    snprintf(status.reason, sizeof(status.reason), "Refused");
+    vela_power_sleep_changed(&server);
+    assert(p->phase == FAILED);
+    struct vela_buffer json = { 0 };
+    vela_power_json(&server, &json);
+    assert(strstr(json.data, "\"reason\":\"Refused\""));
+    vela_buffer_finish(&json);
+    vela_power_activity(&server, true);
+    due();
+    now += 10 * VELA_NS_PER_SEC;
+    deadline(p);
+    assert(p->phase == FAILED && status.failed);
+    json = (struct vela_buffer) { 0 };
+    vela_power_json(&server, &json);
+    assert(strstr(json.data, "\"reason\":\"\""));
+    vela_buffer_finish(&json);
+    status.failed = false;
+    vela_power_activity(&server, true);
     due();
     struct vela_power_peer replacement = { 0 };
     vela_power_command(&server, &replacement, true, "power-control 1");

@@ -49,8 +49,9 @@ Window {
     }
     Binding {
         target: Menus
-        property: "quickSettingsOutput"
-        value: root.screen ? root.screen.name : ""
+        property: "brightnessSliderOutput"
+        value: (root.page === "" || root.page === "brightness") && root.brightnessHere !== undefined
+            && root.brightnessHere.available ? root.brightnessHere.name : ""
     }
 
     function open() {

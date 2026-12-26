@@ -116,6 +116,39 @@ class SettingsText(unittest.TestCase):
             publish(state)
             publish({"id": edit, "ok": True})
 
+    def test_the_laptop_defaults_can_be_declined(self):
+        server = self.enterContext(socket.socket(socket.AF_UNIX))
+        server.bind(self.vela.socket_path + ".power")
+        server.listen()
+        server.settimeout(5 * TIME_SCALE)
+        env = dict(self.vela.client_env, QT_QPA_PLATFORM="wayland", QT_WAYLAND_RECONNECT="0")
+        window = self.vela.open_window(command=[SETTINGS, "--page", "power"], env=env, timeout=15)
+        w = self.vela.state().window(window)
+        right, top = round(w["x"] + w["w"]), round(w["y"])
+        peer = self.enterContext(server.accept()[0])
+        peer.settimeout(5 * TIME_SCALE)
+        requests = self.enterContext(peer.makefile("rb"))
+        state = {
+            "revision": "start", "valid": True, "online": True, "desktop": False, "laptop": True, "source": 1,
+            "adopted": False, "offered": True, "guard": True, "eligible": True, "inhibition": True, "canSuspend": True,
+            "screen-off-battery": 10, "screen-off-ac": 10, "suspend-battery": 0, "suspend-ac": 0, "lock-on-idle": True,
+            "newBatteryScreen": 5, "newAcScreen": 10, "newBatterySleep": 15, "newAcSleep": 30,
+        }
+
+        def rows():
+            path = os.path.join(self.vela.directory, "offer.png")
+            self.vela.screenshot(path, region=(right - 400, top + 150, 360, 80))
+            return Image.read(path).rows
+
+        before = rows()
+        peer.sendall(json.dumps(state).encode() + b"\n")
+        self.vela.wait_for(lambda _: rows() != before, what="the offer")
+        offer = self.vela.wait_for(lambda _: (first := rows()) == rows() and first, what="the offer to settle")
+        # "No thanks" is left of "Use laptop defaults".
+        self.vela.input("move", right - 230, top + 197, "sleep", 50, "click", "move", 20, 20)
+        self.assertEqual(json.loads(requests.readline()), {"key": "decline", "value": 1, "revision": "start", "id": 1})
+        self.vela.wait_for(lambda _: rows() != offer, what="the offer gone")
+
     def labels(self, w, scale):
         # Inside the first four navigation rows, excluding the icons,
         # account and title bar. Round the window origin as Vela does,

@@ -185,12 +185,14 @@ private slots:
             { QStringLiteral("keys"), QStringLiteral("sleep") }, { QStringLiteral("page"), QStringLiteral("power") },
             { QStringLiteral("reveal"), QString() } };
         const auto titled = [](const char* title) {
-            return QVariantMap { { QStringLiteral("power"), QVariantMap { { QStringLiteral("title"), QLatin1String(title) } } } };
+            return QVariantMap { { QStringLiteral("power"),
+                QVariantMap { { QStringLiteral("title"), QLatin1String(title) } } } };
         };
         const QVariantMap catalog { { QStringLiteral("entries"), QVariantList { entry } },
             { QStringLiteral("pages"), titled("Power") } };
-        std::unique_ptr<QObject> search(component.createWithInitialProperties({ { QStringLiteral("catalog"), catalog },
-            { QStringLiteral("pages"), titled("Power & battery") }, { QStringLiteral("query"), QStringLiteral("battery") } }));
+        std::unique_ptr<QObject> search(component.createWithInitialProperties(
+            { { QStringLiteral("catalog"), catalog }, { QStringLiteral("pages"), titled("Power & battery") },
+                { QStringLiteral("query"), QStringLiteral("battery") } }));
         QVERIFY2(search, qPrintable(component.errorString()));
         QCOMPARE(search->property("results").value<QJSValue>().property(0).property(QStringLiteral("text")).toString(),
             QStringLiteral("Power & battery"));

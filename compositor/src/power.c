@@ -34,6 +34,7 @@ struct vela_power {
     unsigned jobs, portals, idle_holds, suspend_holds;
     int source, suspend_ms;
     bool handed, shell_blocked, held, retry_on_input, known_source;
+    bool refused; // FAILED by the Suspend call of this deadline
 };
 
 static const char *boolean(bool value)
@@ -69,7 +70,7 @@ void vela_power_json(struct vela_server *server, struct vela_buffer *line)
         boolean(s.covered), boolean(s.pending), boolean(s.preparing), boolean(s.shutdown), boolean(server->lid_closed),
         boolean(external), boolean(s.failed), boolean(s.succeeded), p->retry);
     // An expired deadline has no reply. Never show an earlier refusal for it.
-    vela_buffer_append_json(line, p->phase == FAILED && s.failed ? s.reason : "");
+    vela_buffer_append_json(line, p->phase == FAILED && p->refused ? s.reason : "");
     vela_buffer_append(line, "}");
 }
 
@@ -113,6 +114,7 @@ static int deadline(void *data)
     struct vela_power *p = data;
     if (p->phase == DUE || p->phase == COVERING) {
         p->phase = FAILED;
+        p->refused = false;
         publish(p);
     } else if (p->phase == IDLE && p->source && !blocked(p) && !p->sleep.dirty && p->suspend_ms > 0) {
         if (vela_now_ns() - p->origin >= p->suspend_ms * VELA_NS_PER_MS) {
@@ -180,6 +182,7 @@ void vela_power_sleep_changed(struct vela_server *server)
         p->phase = COMMITTED;
     } else if (p->phase == COMMITTED && (old.pending || p->sleep.failed || p->sleep.succeeded)) {
         p->phase = p->sleep.failed ? FAILED : IDLE;
+        p->refused = p->sleep.failed;
     }
     // A pending refresh revokes authorization. Only a confirmed blocker
     // gives the user a new interval when it clears.
@@ -275,7 +278,10 @@ static void authorize(struct vela_power *p, const char *line, bool commit)
         p->phase = COMMITTED;
         ++p->generation;
         schedule(p);
-        if (!vela_sleep_suspend(p->server) && !p->sleep.pending) p->phase = FAILED;
+        if (!vela_sleep_suspend(p->server) && !p->sleep.pending) {
+            p->phase = FAILED;
+            p->refused = false;
+        }
         publish(p);
     }
 }
