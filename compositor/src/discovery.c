@@ -12,12 +12,24 @@
 
 struct watch {
     struct wl_list link;
+    struct wl_list peers; // circular list, one node per watch with this key
     struct vela_discovery *discovery;
     struct wl_resource *resource;
     char *scope;
     char *output;
     struct vela_discovery_role *current;
 };
+
+static bool same_key(const struct watch *a, const struct watch *b)
+{
+    if (wl_resource_get_client(a->resource) != wl_resource_get_client(b->resource)) {
+        return false;
+    }
+    if (!a->scope || !b->scope) {
+        return !a->scope && !b->scope;
+    }
+    return strcmp(a->scope, b->scope) == 0 && strcmp(a->output, b->output) == 0;
+}
 
 static bool matches(const struct watch *watch, const struct vela_discovery_role *role)
 {
@@ -32,6 +44,15 @@ static bool matches(const struct watch *watch, const struct vela_discovery_role 
 
 static void publish(struct watch *watch, bool force)
 {
+    // A watch can predate the role it is meant to find. With a second
+    // owner even the sole matching role cannot be assigned safely.
+    if (!wl_list_empty(&watch->peers)) {
+        if (force || watch->current) {
+            watch->current = NULL;
+            vela_surface_watch_v1_send_surface(watch->resource, NULL);
+        }
+        return;
+    }
     struct vela_discovery_role *role, *unique = NULL;
     wl_list_for_each(role, &watch->discovery->roles, link)
     {
@@ -86,6 +107,13 @@ static void destroy_watch(struct wl_resource *resource)
 {
     struct watch *watch = wl_resource_get_user_data(resource);
     wl_list_remove(&watch->link);
+    if (!wl_list_empty(&watch->peers)) {
+        struct watch *other = wl_container_of(watch->peers.next, other, peers);
+        wl_list_remove(&watch->peers);
+        if (wl_list_empty(&other->peers)) {
+            publish(other, false);
+        }
+    }
     free(watch->scope);
     free(watch->output);
     free(watch);
@@ -109,6 +137,16 @@ static void watch_role(
     watch->scope = scope ? vela_strdup(scope) : NULL;
     watch->output = output ? vela_strdup(output) : NULL;
     wl_resource_set_implementation(watch->resource, &impl, watch, destroy_watch);
+    wl_list_init(&watch->peers);
+    struct watch *other;
+    wl_list_for_each(other, &watch->discovery->watches, link)
+    {
+        if (same_key(other, watch)) {
+            wl_list_insert(&other->peers, &watch->peers);
+            publish(other, false);
+            break;
+        }
+    }
     wl_list_insert(&watch->discovery->watches, &watch->link);
     publish(watch, true);
 }

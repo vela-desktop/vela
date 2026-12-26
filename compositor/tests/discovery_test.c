@@ -135,6 +135,48 @@ int main(void)
     vela_discovery_remove(&discovery, &two);
     vela_discovery_remove(&discovery, &other);
 
+    // A second watch can arrive before its window has a role. Never
+    // grant both watches the one surface, even on a forced refresh.
+    struct result early = { 0 }, later = { 0 }, layer = { 0 };
+    vela_discovery_add(&discovery, &one, resource(&a, first), NULL, NULL);
+    struct vela_surface_watch_v1 *wa = vela_surface_discovery_v1_watch_toplevel(a.manager);
+    vela_surface_watch_v1_add_listener(wa, &listener, &early);
+    pump(&a);
+    assert(early.count == 1 && early.surface == first);
+    struct vela_surface_watch_v1 *wb = vela_surface_discovery_v1_watch_toplevel(a.manager);
+    vela_surface_watch_v1_add_listener(wb, &listener, &later);
+    pump(&a);
+    assert(early.count == 2 && !early.surface && later.count == 1 && !later.surface);
+    vela_surface_watch_v1_refresh(wb);
+    pump(&a);
+    assert(later.count == 2 && !later.surface);
+    vela_discovery_add(&discovery, &two, resource(&a, second), "panel", "");
+    struct vela_surface_watch_v1 *wl = vela_surface_discovery_v1_watch_layer(a.manager, "panel", "");
+    vela_surface_watch_v1_add_listener(wl, &listener, &layer);
+    pump(&a);
+    assert(layer.surface == second);
+    vela_surface_watch_v1_destroy(wb);
+    pump(&a);
+    assert(early.count == 3 && early.surface == first && layer.count == 1);
+    vela_surface_watch_v1_destroy(wl);
+    vela_discovery_remove(&discovery, &two);
+    vela_discovery_add(&discovery, &two, resource(&a, second), NULL, NULL);
+    pump(&a);
+    assert(early.count == 4 && !early.surface);
+    wb = vela_surface_discovery_v1_watch_toplevel(a.manager);
+    vela_surface_watch_v1_add_listener(wb, &listener, &later);
+    pump(&a);
+    assert(later.count == 3 && !later.surface);
+    vela_discovery_remove(&discovery, &one);
+    pump(&a);
+    assert(!early.surface && !later.surface);
+    vela_surface_watch_v1_destroy(wa);
+    pump(&a);
+    assert(later.count == 4 && later.surface == second);
+    vela_surface_watch_v1_destroy(wb);
+    vela_discovery_remove(&discovery, &two);
+    pump(&a);
+
     // Late subscription, ambiguity, recovery and a deleted proxy.
     vela_discovery_add(&discovery, &one, resource(&a, first), NULL, NULL);
     watch = vela_surface_discovery_v1_watch_toplevel(a.manager);
