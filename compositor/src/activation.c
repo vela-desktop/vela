@@ -63,10 +63,9 @@ static void handle_request_activation(struct wl_listener *listener, void *data)
 
 void vela_activation_revoke_touch(struct vela_server *server)
 {
-    if (server->touch_grant_serial) {
+    if (server->touch_grant_count) {
         vela_unlisten(&server->touch_grant_destroy);
-        server->touch_grant_serial = 0;
-        server->touch_grant_until = 0;
+        server->touch_grant_count = 0;
     }
 }
 
@@ -76,17 +75,47 @@ static void touch_client_gone(struct wl_listener *listener, void *data)
     vela_activation_revoke_touch(server);
 }
 
-void vela_activation_grant_touch(struct vela_server *server, struct wlr_surface *surface, uint32_t serial)
+static void discard_touch_grants(struct vela_server *server, int64_t through_ns, uint32_t used)
+{
+    int keep = 0;
+    for (int i = 0; i < server->touch_grant_count; ++i) {
+        struct vela_touch_grant grant = server->touch_grants[i];
+        if (grant.released_ns > through_ns && grant.serial != used) {
+            server->touch_grants[keep++] = grant;
+        }
+    }
+    if (!keep) {
+        vela_activation_revoke_touch(server);
+    } else {
+        server->touch_grant_count = keep;
+    }
+}
+
+void vela_activation_grant_touch(
+    struct vela_server *server, struct wlr_surface *surface, uint32_t serial, int64_t down_ns)
 {
     struct wlr_surface *root = wlr_surface_get_root_surface(surface);
     if (server->locked || !serial || !root || !wlr_layer_surface_v1_try_from_wlr_surface(root)) {
         return;
     }
-    vela_activation_revoke_touch(server);
-    server->touch_grant_serial = serial;
-    server->touch_grant_until = vela_now_ns() + VELA_ACTIVATION_GRANT_MS * VELA_NS_PER_MS;
-    server->touch_grant_destroy.notify = touch_client_gone;
-    wl_client_add_destroy_listener(wl_resource_get_client(surface->resource), &server->touch_grant_destroy);
+    // A later tap replaces an earlier one, but two fingers can lift in
+    // either order before the panel processes even the first release.
+    struct wl_client *client = wl_resource_get_client(surface->resource);
+    if (server->touch_grant_count
+        && wl_client_get_destroy_listener(client, touch_client_gone) != &server->touch_grant_destroy) {
+        vela_activation_revoke_touch(server);
+    }
+    discard_touch_grants(server, down_ns, serial);
+    if (!server->touch_grant_count) {
+        server->touch_grant_destroy.notify = touch_client_gone;
+        wl_client_add_destroy_listener(client, &server->touch_grant_destroy);
+    } else if (server->touch_grant_count == VELA_MAX_TOUCH_GRANTS) {
+        --server->touch_grant_count;
+        memmove(
+            server->touch_grants, server->touch_grants + 1, sizeof(*server->touch_grants) * server->touch_grant_count);
+    }
+    server->touch_grants[server->touch_grant_count++] =
+        (struct vela_touch_grant) { .serial = serial, .released_ns = vela_now_ns() };
 }
 
 // A token without set_surface has no source client in new_token. Check the
@@ -94,19 +123,27 @@ void vela_activation_grant_touch(struct vela_server *server, struct wlr_surface 
 // the app can use the result. A serial alone never identifies the panel.
 static void panel_token_done(struct vela_server *server, const struct wl_protocol_logger_message *message)
 {
-    if (server->locked || vela_now_ns() >= server->touch_grant_until) {
+    if (server->locked) {
         vela_activation_revoke_touch(server);
         return;
     }
+    int64_t expired = vela_now_ns() - VELA_ACTIVATION_GRANT_MS * VELA_NS_PER_MS;
+    discard_touch_grants(server, expired, 0);
     struct wl_client *client = wl_resource_get_client(message->resource);
-    if (wl_client_get_destroy_listener(client, touch_client_gone) != &server->touch_grant_destroy) {
+    if (!server->touch_grant_count
+        || wl_client_get_destroy_listener(client, touch_client_gone) != &server->touch_grant_destroy) {
         return;
     }
     struct wlr_xdg_activation_token_v1 *token =
         wlr_xdg_activation_v1_find_token(server->activation, message->arguments[0].s);
-    if (token && !token->surface && token->seat == server->seat && token->serial == server->touch_grant_serial) {
-        token->data = server;
-        vela_activation_revoke_touch(server);
+    if (token && !token->surface && token->seat == server->seat) {
+        for (int i = 0; i < server->touch_grant_count; ++i) {
+            if (server->touch_grants[i].serial == token->serial) {
+                token->data = server;
+                discard_touch_grants(server, expired, token->serial);
+                break;
+            }
+        }
     }
 }
 
@@ -116,7 +153,7 @@ static void observe_activation_request(
     void *data, enum wl_protocol_logger_type direction, const struct wl_protocol_logger_message *message)
 {
     struct vela_server *server = data;
-    if (server->touch_grant_serial && direction == WL_PROTOCOL_LOGGER_EVENT && message->arguments_count == 1
+    if (server->touch_grant_count && direction == WL_PROTOCOL_LOGGER_EVENT && message->arguments_count == 1
         && strcmp(message->message->name, "done") == 0
         && strcmp(wl_resource_get_class(message->resource), "xdg_activation_token_v1") == 0) {
         panel_token_done(server, message);

@@ -663,9 +663,12 @@ int main(int argc, char* argv[])
     WindowCapture capture;
     NotificationServer notifications;
     NotificationActivation notificationActivation;
-    notifications.setActivator([&notificationActivation](const QString& sender, QWindow* clicked, auto done) {
-        notificationActivation.prepare(sender, clicked, std::move(done));
-    });
+    QObject::connect(
+        &touchscreen, &TouchscreenWatch::touchDown, &notificationActivation, &NotificationActivation::touchDown);
+    notifications.setActivator(
+        [&notificationActivation](const QString& sender, QWindow* clicked, int contactId, auto done) {
+            notificationActivation.prepare(sender, clicked, contactId, std::move(done));
+        });
     notifications.registerService();
     NotificationStack popups(&notifications);
     TransferMonitor transfers;

@@ -82,7 +82,7 @@ Window {
                     hasDefaultAction: slot.model.hasDefaultAction
                     critical: slot.model.critical
                     leaving: slot.model.leaving
-                    onInvoked: key => Notifications.invoke(notificationId, key, root)
+                    onInvoked: (key, contactId) => Notifications.invoke(notificationId, key, root, contactId)
                     onDismissed: Notifications.dismiss(notificationId)
                     onLinkActivated: link => System.openUrl(link)
                     onGone: close.start()

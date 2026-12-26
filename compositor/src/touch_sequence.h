@@ -31,6 +31,7 @@ struct vela_touch_finger {
     // layout and its density, updated for later motion.
     bool native;
     uint32_t tap_serial; // native panel down, until the finger leaves the tap tolerance
+    int64_t tap_start_ns; // for overlapping panel taps
     double down_x, down_y;
     double origin_x, origin_y, density;
     // Reaches nobody any more: cancelled, or its sequence taken back. It is

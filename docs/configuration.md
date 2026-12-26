@@ -291,8 +291,10 @@ the click:
   of the last button press and names the layer surface under the pointer.
   A native tap leaves the pointer in place. In that case the panel's client
   can request one token with the seat and the touch-down serial alone, within
-  two seconds of lifting the finger. A later panel touch replaces this grant.
-  Cancellation gives none, and locking the screen clears it. Ordinary windows
+  two seconds of lifting the finger. A later tap replaces this grant. If two
+  fingers were down together on the same panel client, each keeps its own
+  serial and deadline regardless of release order. Cancellation gives no
+  grant, and locking the screen clears all grants. Ordinary windows
   get neither exception. An app or toolkit that ignores the signal still
   only asks for attention.
 - **X11.** The shell names the sender's process to the compositor

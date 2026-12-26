@@ -26,7 +26,9 @@ void vela_activation_request_x11(struct vela_view *view);
 void vela_activation_grant_x11(struct vela_server *server, pid_t pid);
 // A native touch can activate from a panel without moving the pointer or
 // giving the panel the keyboard. Its client can use the down serial once.
-void vela_activation_grant_touch(struct vela_server *server, struct wlr_surface *surface, uint32_t serial);
+// Only overlapping taps can be redeemable at the same time.
+void vela_activation_grant_touch(
+    struct vela_server *server, struct wlr_surface *surface, uint32_t serial, int64_t down_ns);
 void vela_activation_revoke_touch(struct vela_server *server);
 
 #endif

@@ -12,7 +12,6 @@
 #include <QDBusPendingReply>
 #include <QGuiApplication>
 #include <QLocalSocket>
-#include <QMouseEvent>
 #include <QTimer>
 #include <QTouchEvent>
 #include <QWindow>
@@ -185,8 +184,21 @@ void NotificationActivation::watch(QWindow* window, bool popups)
 {
     if (popups) {
         m_popups = window;
+    } else {
+        m_center = window;
     }
     window->installEventFilter(this);
+}
+
+// lastInputSerial() already names the last press in the batch when
+// Qt dispatches the first. Keep the actual serial for each contact.
+void NotificationActivation::touchDown(wl_surface* surface, int id, uint serial)
+{
+    if (surface && m_popups && SurfaceWatch::get(m_popups)->surface() == surface) {
+        m_popupInput.pending.insert(id, serial);
+    } else if (surface && m_center && SurfaceWatch::get(m_center)->surface() == surface) {
+        m_centerInput.pending.insert(id, serial);
+    }
 }
 
 // Observe the window before Quick turns a touch into a click, including
@@ -198,30 +210,25 @@ bool NotificationActivation::eventFilter(QObject* window, QEvent* event)
     case QEvent::TouchBegin:
     case QEvent::TouchUpdate:
     case QEvent::TouchEnd: {
-        // A second finger can press a different button and lift first.
-        // Remember each down across intervening mouse clicks and use the
-        // serial of the contact that is actually releasing the button.
+        // Several fingers may lift in this event. Quick tells us which
+        // one triggered the button when it invokes the action.
         const auto* touch = static_cast<QTouchEvent*>(event);
-        input.touchSerial = 0;
+        input.released.clear();
         for (const auto& point : touch->points()) {
             if (point.state() == QEventPoint::State::Pressed) {
-                auto* wayland = qGuiApp->nativeInterface<QNativeInterface::QWaylandApplication>();
-                input.contacts.insert(point.id(), wayland ? wayland->lastInputSerial() : 0);
+                input.contacts.insert(point.id(), input.pending.take(point.id()));
             } else if (point.state() == QEventPoint::State::Released) {
-                input.touchSerial = input.contacts.take(point.id());
+                input.released.insert(point.id(), input.contacts.take(point.id()));
             }
         }
-        input.fromTouch = true;
         break;
     }
-    case QEvent::MouseButtonPress:
-    case QEvent::MouseButtonDblClick:
-    case QEvent::MouseButtonRelease:
-        input.fromTouch =
-            static_cast<QMouseEvent*>(event)->pointingDevice()->type() == QInputDevice::DeviceType::TouchScreen;
-        break;
-    case QEvent::KeyPress: input.fromTouch = false; break;
     case QEvent::TouchCancel:
+        // The Wayland listener may already have the next sequence.
+        // Cancel only the contacts that Qt has started delivering.
+        input.contacts.clear();
+        input.released.clear();
+        break;
     case QEvent::Hide: input = {}; break;
     default: break;
     }
@@ -236,11 +243,11 @@ bool NotificationActivation::eventFilter(QObject* window, QEvent* event)
 }
 
 void NotificationActivation::prepare(
-    const QString& sender, QWindow* clicked, std::function<void(const QString& token)> done)
+    const QString& sender, QWindow* clicked, int contactId, std::function<void(const QString& token)> done)
 {
     auto* click = new Click(this, std::move(done));
-    const Input& input = clicked == m_popups ? m_popupInput : m_centerInput;
-    click->requestToken(clicked, input.fromTouch ? input.touchSerial : 0);
+    Input& input = clicked == m_popups ? m_popupInput : m_centerInput;
+    click->requestToken(clicked, input.released.take(contactId));
     click->requestX11(sender);
 }
 

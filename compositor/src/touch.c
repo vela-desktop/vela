@@ -580,6 +580,7 @@ static void op_native_down(void *data, struct vela_touch_finger *finger, uint32_
         const struct vela_owner *owner = hit->owner;
         if (owner && owner->kind == VELA_OWNER_LAYER) {
             finger->tap_serial = serial;
+            finger->tap_start_ns = vela_now_ns();
         }
         focus_touched(touch, hit);
     } else {
@@ -627,7 +628,7 @@ static void op_native_up(void *data, struct vela_touch_finger *finger, uint32_t 
     struct wlr_seat *seat = touch->server->seat;
     struct wlr_touch_point *point = wlr_seat_touch_get_point(seat, finger->seat_id);
     if (finger->tap_serial && !seat->drag && point && point->surface && point->surface->mapped) {
-        vela_activation_grant_touch(touch->server, point->surface, finger->tap_serial);
+        vela_activation_grant_touch(touch->server, point->surface, finger->tap_serial, finger->tap_start_ns);
     }
     // An app-local drag can have no data source. Finish its grab here:
     // wlroots' touch drop path expects a transfer to finish.

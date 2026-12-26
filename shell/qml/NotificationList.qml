@@ -17,7 +17,7 @@ ListView {
     property string timeFormat: Config.timeFormat
     // What the cards ask for: an action of a notification ("default" for a
     // click on it), its dismissal.
-    signal invoked(int notificationId, string key)
+    signal invoked(int notificationId, string key, int contactId)
     signal dismissed(int notificationId)
     clip: true
     // Expressive: an app's notifications 2 apart, one container (M3's
@@ -70,7 +70,7 @@ ListView {
         Accessible.description: body
 
         function dismiss() { list.dismissed(item.notificationId) }
-        function invoke(key) { list.invoked(item.notificationId, key) }
+        function invoke(key, contactId) { list.invoked(item.notificationId, key, contactId) }
 
         HoverHandler {
             id: itemHover
@@ -92,15 +92,10 @@ ListView {
                 if (bodyTouch.held())
                     item.dismiss()
                 else if (item.hasDefaultAction)
-                    item.invoke("default")
+                    item.invoke("default", bodyTouch.contactId)
             }
         }
-        // A handler inside MouseArea would also grab right clicks meant
-        // for the card. Observe just above it, below the action buttons.
-        Item {
-            anchors.fill: parent
-            TouchPress { id: bodyTouch }
-        }
+        TouchPress { id: bodyTouch; inFlickable: true }
         Row {
             id: itemContent
             x: 12
@@ -159,8 +154,8 @@ ListView {
                         delegate: SmallButton {
                             required property var modelData
                             text: modelData.label
-                            TouchPress { id: actionTouch }
-                            onClicked: actionTouch.choose(() => item.invoke(modelData.key), item.dismiss)
+                            TouchPress { id: actionTouch; inFlickable: true }
+                            onClicked: actionTouch.choose(() => item.invoke(modelData.key, actionTouch.contactId), item.dismiss)
                         }
                     }
                 }

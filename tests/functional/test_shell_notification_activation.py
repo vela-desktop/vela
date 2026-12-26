@@ -84,13 +84,14 @@ class NotificationActivation(test_shell.RealShell):
         self.vela.touch("add", "screen")
         self.vela.wait_for_log(".get_touch(")
 
-    def assert_touch_serial(self, offset):
+    def assert_touch_serial(self, offset, contact=0):
         # A pointer click would open the app too. Require the actual
         # wl_touch down and its own serial, even if a mouse intervened.
         trace = self.vela.log_text()[offset:]
-        down = re.search(r"wl_touch[#@]\d+\.down\((\d+),", trace)
-        self.assertIsNotNone(down)
-        token = re.search(rf"(xdg_activation_token_v1[#@]\d+)\.set_serial\({down[1]},", trace)
+        # Qt and the serial observer see the same down on separate proxies.
+        downs = list(dict.fromkeys(re.findall(r"wl_touch[#@]\d+\.down\((\d+),", trace)))
+        self.assertGreater(len(downs), contact)
+        token = re.search(rf"(xdg_activation_token_v1[#@]\d+)\.set_serial\({downs[contact]},", trace)
         self.assertIsNotNone(token)
         self.assertNotIn(f"{token[1]}.set_surface(", trace)
 
@@ -305,6 +306,69 @@ class NotificationActivation(test_shell.RealShell):
         self.assert_opened(app, notification, "reply")
         self.vela.touch("screen", "up", 0)
 
+    def test_touch_after_cancel_uses_the_new_serial(self):
+        app = self.start_app("wayland", "--button")
+        self.cover()
+        self.add_touch()
+        notification = self.notify("Try again")
+        x, y = self.popup_point(65)
+        offset = len(self.vela.log_text())
+        # Qt can still have the cancel queued when Wayland dispatches
+        # the next down. Only the second press should count.
+        self.vela.touch("screen", "down", 0, x, y)
+        self.vela.touch("screen", "cancel")
+        self.vela.touch("screen", "down", 0, x, y)
+        self.vela.touch("screen", "up", 0)
+        self.assert_opened(app, notification, "reply")
+        self.assert_touch_serial(offset, contact=1)
+
+    def test_tap_on_the_body_while_holding_an_action(self):
+        app = self.start_app("wayland", "--button")
+        self.cover()
+        self.add_touch()
+        notification = self.notify("Tap above the button")
+        x, y = self.popup_point(65)
+        offset = len(self.vela.log_text())
+        self.vela.touch("screen", "down", 0, x, y)
+        self.vela.touch("screen", "down", 1, x, y - 44 / self.vela.state().output["h"])
+        self.vela.touch("screen", "up", 1)
+        self.assert_opened(app, notification)
+        self.assert_touch_serial(offset, contact=1)
+        self.vela.touch("screen", "up", 0)
+
+    def test_first_contact_on_action_in_the_same_frame(self):
+        app = self.start_app("wayland", "--button")
+        self.cover()
+        self.add_touch()
+        notification = self.notify("First contact")
+        x, y = self.popup_point(6)
+        offset = len(self.vela.log_text())
+        self.vela.touch("screen", "down", 0, x + 59 / self.vela.state().output["w"], y, "defer")
+        self.vela.touch("screen", "down", 1, x, y)
+        self.vela.touch("screen", "up", 0)
+        self.assert_opened(app, notification, "reply")
+        self.assert_touch_serial(offset)
+        self.vela.touch("screen", "up", 1)
+
+    def test_margin_released_with_the_action(self):
+        app = self.start_app("wayland", "--button")
+        self.add_touch()
+        for action in (0, 1):
+            with self.subTest(action=action):
+                self.cover()
+                notification = self.notify("Both fingers lifted")
+                x, y = self.popup_point(6)
+                reply = x + 59 / self.vela.state().output["w"]
+                offset = len(self.vela.log_text())
+                for finger in (0, 1):
+                    self.vela.touch("screen", "down", finger, reply if finger == action else x, y)
+                self.vela.touch("screen", "up", action, "defer")
+                self.vela.touch("screen", "up", 1 - action)
+                self.assert_opened(app, notification, "reply")
+                self.assert_touch_serial(offset, contact=action)
+                self.vela.wait_for(lambda s: not self.mapped(s, "vela-notifications"), what="the popup gone")
+        self.check_desktop()
+
     def test_motion_past_tolerance(self):
         os.makedirs(os.path.dirname(self.vela.config_path()), exist_ok=True)
         with open(self.vela.config_path(), "a", encoding="utf-8") as file:
@@ -387,6 +451,23 @@ class NotificationActivation(test_shell.RealShell):
 
     def test_tapping_the_center_opens_a_wayland_app(self):
         self.check_center_opens("wayland", touch=True)
+
+    def test_simultaneous_contacts_in_the_center(self):
+        app = self.start_app("wayland")
+        self.cover()
+        notification = self.notify("In the center")
+        with self.input_session() as send:
+            _, left, top = self.open_notification_center(send)
+            self.add_touch()
+            output = self.vela.state().output
+            offset = len(self.vela.log_text())
+            self.vela.touch("screen", "down", 0, (left + 145) / output["w"], (top + 100) / output["h"], "defer")
+            self.vela.touch("screen", "down", 1, (left + 75) / output["w"], (top + 30) / output["h"])
+            self.vela.touch("screen", "up", 0)
+            self.assert_opened(app, notification)
+            self.assert_touch_serial(offset)
+            self.vela.touch("screen", "up", 1)
+        self.check_desktop()
 
     def test_a_click_opens_an_x11_app_once(self):
         """Neither a notification nor an old click lets it take the focus."""

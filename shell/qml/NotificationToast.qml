@@ -28,7 +28,7 @@ Rectangle {
 
     // A notification's own actions: the app's ("default" for a click on
     // it, or one of its buttons), its dismissal, a link in its body.
-    signal invoked(string key)
+    signal invoked(string key, int contactId)
     signal dismissed()
     signal linkActivated(string link)
 
@@ -36,9 +36,9 @@ Rectangle {
     signal gone()
 
     // A press can come before it leaves and its release after.
-    function invoke(key) {
+    function invoke(key, contactId) {
         if (!leaving)
-            invoked(key)
+            invoked(key, contactId)
     }
     function dismiss() {
         if (!leaving)
@@ -137,16 +137,12 @@ Rectangle {
         // otherwise dismiss as before.
         onClicked: {
             if (bodyTouch.touching && bodyTouch.moved) return
-            if (toast.hasDefaultAction) toast.invoke("default")
+            if (toast.hasDefaultAction) toast.invoke("default", bodyTouch.contactId)
             else toast.dismiss()
         }
     }
 
-    // Keep the right click on the toast, as in NotificationList.
-    Item {
-        anchors.fill: parent
-        TouchPress { id: bodyTouch }
-    }
+    TouchPress { id: bodyTouch }
 
     Column {
         id: content
@@ -211,7 +207,10 @@ Rectangle {
                     text: modelData.label
                     font.pixelSize: Theme.fontCaption
                     TouchPress { id: actionTouch }
-                    onClicked: if (!actionTouch.touching || !actionTouch.moved) toast.invoke(modelData.key)
+                    onClicked: {
+                        if (!actionTouch.touching || !actionTouch.moved)
+                            toast.invoke(modelData.key, actionTouch.contactId)
+                    }
                 }
             }
         }
