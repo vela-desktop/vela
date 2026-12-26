@@ -8,7 +8,14 @@
 
 uint TouchEvents::observe(QQuickItem* item)
 {
-    if (item && item->window()) item->window()->installEventFilter(this);
+    auto* window = item ? item->window() : nullptr;
+    if (window && m_lastWindow != window) {
+        // The first press in a window arrives before its filter is
+        // installed. Switching windows always breaks a double tap.
+        ++m_sequence;
+        m_lastWindow = window;
+        window->installEventFilter(this);
+    }
     return m_sequence;
 }
 

@@ -76,12 +76,15 @@ class TouchShell(test_shell.RealShell):
         self.vela.wait_for_log(".get_touch(")
         time.sleep(0.5 * TIME_SCALE)
         # Second icon in the first column, below the Recycle Bin.
-        self.touch_at(48, 134)
-        self.touch_at(48, 40)
-        self.touch_at(48, 134)
-        self.touch_at(520, 360)
-        time.sleep(0.25)
-        self.assertFalse(os.path.exists(marker), "the taps must be consecutive")
+        # Another icon, then the very first touch in another window
+        # (an empty spot on the taskbar). Both must interrupt the pair.
+        for between in ((48, 40), (460, 1052)):
+            self.touch_at(48, 134)
+            self.touch_at(*between)
+            self.touch_at(48, 134)
+            self.touch_at(520, 360)
+            time.sleep(0.25)
+            self.assertFalse(os.path.exists(marker), "the taps must be consecutive")
         self.touch_at(48, 134)
         time.sleep(0.07)
         self.vela.touch("screen", "down", 0, 48 / 1920, 134 / 1080)
