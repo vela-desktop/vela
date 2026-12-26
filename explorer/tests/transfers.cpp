@@ -4003,6 +4003,143 @@ private slots:
         QCOMPARE(created.takeFirst().at(2).toString(), QStringLiteral("drop"));
     }
 
+    void newFolderUndo_data()
+    {
+        QTest::addColumn<QString>("what");
+        for (auto what : { "empty-again", "new-child", "replaced-folder" }) {
+            QTest::newRow(what) << QString::fromLatin1(what);
+        }
+    }
+
+    void newFolderUndo()
+    {
+        QFETCH(QString, what);
+        const auto folder = m_ops->createFolder(m_dir->path());
+        QVERIFY(!folder.isEmpty());
+        QTest::qWait(12);
+        const auto child = m_ops->createFile(folder, {});
+        QVERIFY(QFileInfo::exists(child));
+        m_ops->undo();
+        QTRY_COMPARE(m_ops->activeJobCount(), 0);
+        QVERIFY(!QFileInfo::exists(child));
+        if (what == "new-child") {
+            write(folder + "/.new", "outside");
+        } else if (what == "replaced-folder") {
+            QVERIFY(QDir().rename(folder, path("previous")));
+            QVERIFY(QDir().mkdir(folder));
+        }
+        m_ops->undo();
+        QTRY_COMPARE(m_ops->activeJobCount(), 0);
+        QCOMPARE(QFileInfo::exists(folder), what != "empty-again");
+        if (what == "new-child") {
+            QCOMPARE(read(folder + "/.new"), "outside");
+        }
+    }
+
+    void templateJob_data()
+    {
+        QTest::addColumn<QString>("what");
+        for (auto what : { "source", "directory", "destination", "normal" }) {
+            QTest::newRow(what) << QString::fromLatin1(what);
+        }
+    }
+
+    void templateJob()
+    {
+        QFETCH(QString, what);
+        const auto folder = path("destination");
+        const auto source = path("source/example");
+        const auto result = folder + "/example";
+        QVERIFY(QDir().mkdir(folder));
+        write(source, "source");
+        const auto key = vela::files::removal::entryKey(source);
+        auto paused = std::make_shared<QSemaphore>();
+        const auto release = qScopeGuard([&] { paused->release(); });
+        m_ops->m_metadataPool.start([paused] { paused->acquire(); });
+        QSignalSpy created(m_ops, &FileOps::created);
+        QSignalSpy failed(m_ops, &FileOps::failed);
+        m_ops->createFile(folder, source, "edit", {}, key);
+        QCOMPARE(m_ops->activeJobCount(), 1);
+        QVERIFY(!QFileInfo::exists(result));
+        if (what == "source") {
+            QVERIFY(QFile::rename(source, path("previous")));
+            write(source, "changed");
+        } else if (what == "directory") {
+            QVERIFY(QDir().rename(folder, path("previous")));
+            QVERIFY(QDir().mkdir(folder));
+        } else if (what == "destination") {
+            write(result, "other");
+        }
+        paused->release();
+        QTRY_COMPARE(m_ops->activeJobCount(), 0);
+        if (what == "normal") {
+            QCOMPARE(created.size(), 1);
+            QCOMPARE(created.first().at(2).toString(), "edit");
+            QCOMPARE(read(result), "source");
+            QCOMPARE(failed.size(), 0);
+        } else {
+            QCOMPARE(created.size(), 0);
+            QCOMPARE(failed.size(), 1);
+            QVERIFY(m_ops->undoText().isEmpty());
+            if (what == "destination") {
+                QCOMPARE(read(result), "other");
+            } else {
+                QVERIFY(!QFileInfo::exists(result));
+            }
+        }
+        QCOMPARE(QDir(folder).entryList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::Hidden).size(),
+            what == "normal" || what == "destination" ? 1 : 0);
+    }
+
+    void creationBindsOneEntry_data()
+    {
+        QTest::addColumn<QString>("kind");
+        for (auto kind : { "document", "folder", "template" }) {
+            QTest::newRow(kind) << QString::fromLatin1(kind);
+        }
+    }
+
+    void creationBindsOneEntry()
+    {
+        QFETCH(QString, kind);
+        using namespace vela::files::removal;
+        QSignalSpy created(m_ops, &FileOps::created);
+        QString original;
+        const auto old = path("original");
+        const auto source = path("source/example.txt");
+        write(source, "from template");
+        connect(
+            m_ops, &FileOps::undoChanged, this,
+            [&] {
+                if (m_ops->m_undo.isEmpty()) {
+                    return;
+                }
+                original = m_ops->m_undo.last().created.constFirst();
+                QVERIFY(QDir().rename(original, old));
+                write(original, "new owner");
+            },
+            Qt::SingleShotConnection);
+        if (kind == "folder") {
+            m_ops->createFolder(m_dir->path());
+        } else {
+            m_ops->createFile(m_dir->path(), kind == "template" ? source : QString());
+        }
+        QTRY_COMPARE(created.size(), 1);
+        QVERIFY(!original.isEmpty());
+        QCOMPARE(created.first().at(0).toString(), original);
+        QVERIFY(created.first().at(1).toBool());
+        const auto key = created.first().at(3).toString();
+        QVERIFY(!key.isEmpty());
+        QVERIFY(key != entryKey(original));
+        if (kind == "template") {
+            QCOMPARE(read(old), "from template");
+        }
+        m_ops->undo();
+        QTRY_COMPARE(m_ops->activeJobCount(), 0);
+        QCOMPARE(read(original), "new owner");
+        QVERIFY(QFileInfo::exists(old));
+    }
+
     void consecutiveUndo_data()
     {
         QTest::addColumn<QString>("what");

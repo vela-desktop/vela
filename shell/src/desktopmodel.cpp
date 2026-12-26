@@ -3,6 +3,7 @@
 
 #include "processlaunch.h"
 #include "desktopmodel.h"
+#include "newitem.h"
 #include "permanentremoval.h"
 
 #include "appmodel.h"
@@ -34,7 +35,10 @@
 #include <QThreadPool>
 #include <QSet>
 #include <QSettings>
+#include <QScopeGuard>
 #include <QStandardPaths>
+#include <fcntl.h>
+#include <unistd.h>
 #include <QTextStream>
 #include <QUrl>
 #include <QVariantMap>
@@ -465,9 +469,12 @@ void DesktopModel::reload()
         endResetModel();
     }
 
-    if (!m_pendingSelect.isEmpty() && QFileInfo::exists(m_pendingSelect)) {
+    if (!m_pendingSelect.isEmpty() && (m_pendingRename || QFileInfo::exists(m_pendingSelect))) {
         const QString path = std::exchange(m_pendingSelect, QString());
-        emit created(path, m_pendingRename);
+        const auto key = std::exchange(m_pendingKey, QString());
+        if (!m_pendingRename || (!key.isEmpty() && key == vela::files::removal::entryKey(path))) {
+            emit created(path, m_pendingRename);
+        }
     }
 }
 
@@ -836,7 +843,7 @@ void DesktopModel::undo()
         }
     }
     for (const QString& path : step.created) {
-        if (currentEntry(path)) {
+        if (step.newFolder.valid() ? vela::files::stillEmpty(path, step.newFolder) : currentEntry(path)) {
             QFile::moveToTrash(path);
         }
     }
@@ -856,46 +863,48 @@ void DesktopModel::undo()
 
 QString DesktopModel::createFolder()
 {
-    const QString name = uniqueName(QCoreApplication::translate("Desktop", "New folder"));
-    const QString path = QDir(m_dir).filePath(name);
-    if (!QDir(m_dir).mkdir(name)) {
-        return {};
-    }
-    UndoStep step;
-    step.label = QCoreApplication::translate("Desktop", "New");
-    step.created.append(path);
-    pushUndo(step);
-    m_pendingSelect = path;
-    m_pendingRename = true;
-    reload();
-    return path;
+    return createItem(uniqueName(QCoreApplication::translate("Desktop", "New folder")), true);
 }
 
-QString DesktopModel::createFile(const QString& templatePath)
+QString DesktopModel::createFile(const QString& templatePath, const QString& templateKey)
 {
-    QString name;
-    if (templatePath.isEmpty()) {
-        name = uniqueName(QCoreApplication::translate("Desktop", "New Text Document.txt"));
-    } else {
-        name = uniqueName(QFileInfo(templatePath).fileName());
-    }
-    const QString path = QDir(m_dir).filePath(name);
-    bool ok = false;
-    if (templatePath.isEmpty()) {
-        QFile file(path);
-        ok = file.open(QIODevice::WriteOnly | QIODevice::NewOnly);
-    } else {
-        ok = QFile::copy(templatePath, path);
-    }
-    if (!ok) {
+    const auto name = templatePath.isEmpty() ? QCoreApplication::translate("Desktop", "New Text Document.txt")
+                                             : QFileInfo(templatePath).fileName();
+    return createItem(uniqueName(name), false, templatePath, templateKey);
+}
+
+QString DesktopModel::createItem(const QString& name, bool folder, const QString& source, const QString& key)
+{
+    const int fd = ::open(QFile::encodeName(m_dir).constData(), O_DIRECTORY | O_PATH | O_CLOEXEC);
+    if (fd < 0) {
         return {};
     }
+    const auto closeParent = qScopeGuard([fd] { ::close(fd); });
+    if (!source.isEmpty()) {
+        vela::files::copyTemplate(QThreadPool::globalInstance(), this, fd, name, source, key,
+            [this, name](const auto& item) { itemCreated(name, false, item); });
+        return {};
+    }
+    return itemCreated(name, folder, folder ? vela::files::newFolder(fd, name) : vela::files::newDocument(fd, name));
+}
+
+QString DesktopModel::itemCreated(const QString& name, bool folder, const vela::files::removal::Publication& item)
+{
+    if (!item.identity.valid() || item.identity.parent != vela::files::removal::directoryObject(m_dir)) {
+        return {};
+    }
+    const QString path = QDir(m_dir).filePath(name);
     UndoStep step;
     step.label = QCoreApplication::translate("Desktop", "New");
     step.created.append(path);
+    step.entries.insert(path, item.undo);
+    if (folder) {
+        step.newFolder = item.identity;
+    }
     pushUndo(step);
     m_pendingSelect = path;
     m_pendingRename = true;
+    m_pendingKey = vela::files::removal::entryKey(item.identity);
     reload();
     return path;
 }
@@ -909,7 +918,11 @@ QVariantList DesktopModel::templates() const
     }
     static const QMimeDatabase mimes;
     for (const QFileInfo& info : QDir(dir).entryInfoList(QDir::Files, QDir::Name)) {
-        out.append(QVariantMap { { QStringLiteral("name"), info.completeBaseName() },
+        const auto key = vela::files::removal::entryKey(info.absoluteFilePath());
+        if (key.isEmpty()) {
+            continue;
+        }
+        out.append(QVariantMap { { QStringLiteral("name"), info.completeBaseName() }, { QStringLiteral("key"), key },
             { QStringLiteral("icon"), mimes.mimeTypeForFile(info).iconName() },
             { QStringLiteral("path"), info.absoluteFilePath() } });
     }

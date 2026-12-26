@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include "permanentremoval.h"
+
 #include <QAbstractListModel>
 #include <QByteArray>
 #include <QDateTime>
@@ -108,7 +110,8 @@ public:
     void acknowledgeTransferStart(qint64 pid);
     // New: they return the path, to rename it right away.
     Q_INVOKABLE QString createFolder();
-    Q_INVOKABLE QString createFile(const QString& templatePath); // empty: text document
+    Q_INVOKABLE QString createFile(
+        const QString& templatePath, const QString& templateKey = {}); // empty: text document
     // Document templates (XDG_TEMPLATES_DIR): [{name, icon, path}].
     Q_INVOKABLE QVariantList templates() const;
     Q_INVOKABLE void copy(const QStringList& paths);
@@ -155,6 +158,7 @@ private:
         QStringList trashed; // paths in the bin, to put back in place
         QStringList originals;
         QHash<QString, QString> entries;
+        vela::files::removal::Identity newFolder;
     };
 
     void reload();
@@ -165,6 +169,8 @@ private:
     QString uniqueName(const QString& name) const;
     static QString uniqueNameIn(const QString& dir, const QString& name);
     void pushUndo(UndoStep step);
+    QString createItem(const QString& name, bool folder, const QString& source = {}, const QString& key = {});
+    QString itemCreated(const QString& name, bool folder, const vela::files::removal::Publication& item);
     bool startTrackedTransfer(const QStringList& sources, const QString& directory, int action);
 
     AppModel* m_apps;
@@ -186,4 +192,5 @@ private:
     QSet<qint64> m_pendingTransferStarts;
     QString m_pendingSelect; // file just created, to announce when it appears
     bool m_pendingRename = false;
+    QString m_pendingKey;
 };

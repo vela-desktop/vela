@@ -82,7 +82,7 @@ Window {
             { separator: true },
             { get text() { return qsTr("&Text Document") }, icon: "text-plain", action: () => Desktop.createFile("") }
         ]
-        Desktop.templates().forEach(t => newEntries.push({ text: t.name.replace(/&/g, "&&"), icon: t.icon, action: () => Desktop.createFile(t.path) }))
+        Desktop.templates().forEach(t => newEntries.push({ text: t.name.replace(/&/g, "&&"), icon: t.icon, action: () => Desktop.createFile(t.path, t.key) }))
         const entries = [
             { key: "desktop.view", get text() { return qsTr("&View") }, icon: "view-list-icons", children: [
                 size(() => qsTr("&Large icons"), 0, () => qsTr("Ctrl+Shift+2")),

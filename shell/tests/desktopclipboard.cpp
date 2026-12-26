@@ -41,6 +41,29 @@ private slots:
         QVERIFY(late.exists());
     }
 
+    void doNotEditAReplacement()
+    {
+        DesktopModel desktop(nullptr);
+        QDir folder(QStandardPaths::writableLocation(QStandardPaths::DesktopLocation));
+        QSignalSpy created(&desktop, &DesktopModel::created);
+        connect(
+            &desktop, &DesktopModel::undoChanged, this,
+            [&] {
+                const auto paths = folder.entryList(QDir::Dirs | QDir::NoDotAndDotDot);
+                QCOMPARE(paths.size(), 1);
+                QVERIFY(folder.rename(paths.constFirst(), QStringLiteral("previous")));
+                QVERIFY(folder.mkdir(paths.constFirst()));
+            },
+            Qt::SingleShotConnection);
+        const auto path = desktop.createFolder();
+        QVERIFY(!path.isEmpty());
+        QCOMPARE(created.size(), 0);
+        desktop.undo();
+        QVERIFY(QFileInfo::exists(path));
+        QVERIFY(folder.rmdir(QFileInfo(path).fileName()));
+        QVERIFY(folder.rmdir(QStringLiteral("previous")));
+    }
+
     void undoRenameThenCreation()
     {
         DesktopModel desktop(nullptr);

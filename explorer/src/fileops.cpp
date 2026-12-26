@@ -3,6 +3,7 @@
 
 #include "processlaunch.h"
 #include "fileops.h"
+#include "newitem.h"
 #include "permanentremoval.h"
 #include "../../common/executablefile.h"
 
@@ -48,15 +49,11 @@
 #include <QTimer>
 #include <QTemporaryDir>
 #include <QUrl>
-#include <QUuid>
 #include <QVariantMap>
 
 #include <fcntl.h>
 #include <limits.h>
-#include <sys/inotify.h>
 #include <sys/stat.h>
-#include <sys/sysmacros.h>
-#include <sys/xattr.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -95,18 +92,7 @@ QString copyName(const QFileInfo& source)
                      : source.fileName() + QCoreApplication::translate("Files", " - Copy");
 }
 
-// A candidate name only. The creator must claim it exclusively. In
-// particular, never close a placeholder and reopen its path for truncation.
-QString temporaryName(const QString& destination)
-{
-    const QFileInfo info(destination);
-    QString name = info.fileName();
-    while (QFile::encodeName(name).size() > 200) {
-        name.chop(name.back().isLowSurrogate() ? 2 : 1);
-    }
-    return info.dir().filePath(
-        u'.' + name + QStringLiteral(".vela-copy-") + QUuid::createUuid().toString(QUuid::Id128));
-}
+using vela::files::temporaryName;
 
 // QDir::entryInfoList also returns an empty list on a read error. An
 // incomplete enumeration must never authorize replacing an old item.
@@ -396,171 +382,16 @@ struct CleanupFolders {
     using Identity = QPair<quint64, quint64>;
     QHash<QByteArray, Identity> folders;
 
-    static bool matches(const QByteArray& path, const Identity& identity, bool allowMount = false)
-    {
-        struct statx info { };
-        // A bind mount can have the same device as its parent.
-        return ::statx(AT_FDCWD, path.constData(), AT_SYMLINK_NOFOLLOW | AT_NO_AUTOMOUNT, STATX_TYPE | STATX_INO, &info)
-            == 0
-            && S_ISDIR(info.stx_mode) && (allowMount || !(info.stx_attributes & STATX_ATTR_MOUNT_ROOT))
-            && makedev(info.stx_dev_major, info.stx_dev_minor) == identity.first && info.stx_ino == identity.second;
-    }
-
     bool parentsMatch(const QByteArray& root, const QByteArray& path, bool allowMount = false) const
     {
         for (auto end = path.indexOf('/', root.size()); end >= 0; end = path.indexOf('/', end + 1)) {
             const auto parent = path.left(end);
             const auto expected = folders.constFind(parent);
-            if (expected == folders.cend() || !matches(parent, *expected, allowMount)) {
+            if (expected == folders.cend() || !vela::files::matchesDirectory(parent, *expected, allowMount)) {
                 return false;
             }
         }
         return true;
-    }
-};
-
-// mkdir does not return the inode it created. Observe the parent from
-// before mkdir through the first lookup. Reject any intervening change
-// to this name, including an exchange with another empty directory.
-class DirectoryCreator {
-    int events = -1;
-    QString unverified;
-
-    bool createdOnce(int watch, const QByteArray& name) const
-    {
-        if (::inotify_rm_watch(events, watch) != 0) {
-            return false;
-        }
-        bool created = false;
-        alignas(inotify_event) char buffer[4096];
-        for (;;) {
-            const auto count = ::read(events, buffer, sizeof(buffer));
-            if (count < 0 && errno == EINTR) {
-                continue;
-            }
-            if (count <= 0) {
-                return false;
-            }
-            for (ssize_t pos = 0; pos < count;) {
-                const auto* event = reinterpret_cast<const inotify_event*>(buffer + pos);
-                pos += sizeof(inotify_event) + event->len;
-                if (event->wd != watch) {
-                    return false; // Includes queue overflow.
-                }
-                if (event->mask & IN_IGNORED) {
-                    return created;
-                }
-                if (!event->len) {
-                    return false;
-                }
-                if (name == event->name) {
-                    if (created || event->mask != (IN_CREATE | IN_ISDIR)) {
-                        return false;
-                    }
-                    created = true;
-                }
-            }
-        }
-    }
-
-    // A rename would bypass the drop folder's group and ACL inheritance.
-    // Use this fallback only for directories with ordinary inheritance.
-    static bool plainInheritance(const QByteArray& path, const struct stat& folder)
-    {
-        return !(folder.st_mode & S_ISGID) && ::getxattr(path.constData(), "system.posix_acl_default", nullptr, 0) < 0
-            && (errno == ENODATA || errno == EOPNOTSUPP);
-    }
-
-    // Write-only folders cannot be watched. Move only an empty, verified
-    // directory into place. TMPDIR may be on a different mount.
-    std::optional<ino_t> createInDrop(int fd, const QByteArray& name, const QDir& sibling, dev_t device)
-    {
-        for (const auto& parent : { QDir::temp(), sibling }) {
-            const auto temp = temporaryName(parent.filePath(QStringLiteral("folder")));
-            const auto inode = create(temp, device, 0700, false);
-            if (!inode) {
-                if (!unverified.isEmpty()) {
-                    return {};
-                }
-                continue;
-            }
-            const auto bytes = QFile::encodeName(temp);
-            const auto owned = [&] { return CleanupFolders::matches(bytes, { device, *inode }); };
-            unverified = temp;
-            if (!owned()) {
-                return {};
-            }
-            if (::renameat2(AT_FDCWD, bytes.constData(), fd, name.constData(), RENAME_NOREPLACE) == 0) {
-                unverified.clear();
-                return inode;
-            }
-            const int failure = errno;
-            if (!owned() || ::rmdir(bytes.constData()) != 0) {
-                return {};
-            }
-            unverified.clear();
-            if (failure != EXDEV) {
-                return {};
-            }
-        }
-        return {};
-    }
-
-public:
-    DirectoryCreator() = default;
-    Q_DISABLE_COPY_MOVE(DirectoryCreator)
-    const QString& unverifiedPath() const { return unverified; }
-    ~DirectoryCreator()
-    {
-        if (events >= 0) {
-            ::close(events);
-        }
-    }
-
-    std::optional<ino_t> create(const QString& path, dev_t device, mode_t mode, bool allowDrop = true)
-    {
-        const QFileInfo target(path);
-        const auto parent = QFile::encodeName(target.absolutePath());
-        const auto name = QFile::encodeName(target.fileName());
-        const int fd = ::open(parent.constData(), O_PATH | O_DIRECTORY | O_CLOEXEC);
-        if (fd < 0) {
-            return {};
-        }
-        const auto closeParent = qScopeGuard([fd] { ::close(fd); });
-        struct stat folder { };
-        if (::fstat(fd, &folder) != 0 || folder.st_dev != device) {
-            return {};
-        }
-        if (events < 0) {
-            events = ::inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
-            if (events < 0) {
-                return {};
-            }
-        }
-        const auto pinned = QByteArray("/proc/self/fd/") + QByteArray::number(fd);
-        if (!allowDrop && !plainInheritance(pinned, folder)) {
-            return {};
-        }
-        const int watch = ::inotify_add_watch(
-            events, pinned.constData(), IN_ONLYDIR | IN_CREATE | IN_DELETE | IN_MOVE | IN_DELETE_SELF | IN_MOVE_SELF);
-        if (watch < 0) {
-            if (!allowDrop || errno != EACCES || !plainInheritance(pinned, folder)) {
-                return {};
-            }
-            return createInDrop(fd, name, QFileInfo(target.absolutePath()).dir(), device);
-        }
-        const auto child = pinned + '/' + name;
-        struct stat item { };
-        const bool made = ::mkdirat(fd, name.constData(), mode) == 0;
-        const bool inspected = made && ::lstat(child.constData(), &item) == 0;
-        if (!createdOnce(watch, name) || !inspected || !S_ISDIR(item.st_mode) || item.st_dev != device
-            || !CleanupFolders::matches(child, { device, item.st_ino })) {
-            if (made) {
-                unverified = path;
-            }
-            return {};
-        }
-        return item.st_ino;
     }
 };
 
@@ -1240,7 +1071,7 @@ struct FileOps::ReplacementTree {
             const auto entry = Conflict::read(path);
             // Never descend into a filesystem outside the exchange's sync.
             if (!entry || entry->identity.first != tree->rootIdentity.first
-                || (entry->directory && !CleanupFolders::matches(path, entry->identity))) {
+                || (entry->directory && !vela::files::matchesDirectory(path, entry->identity))) {
                 return {};
             }
             tree->entries.insert(path.mid(root.size()), *entry);
@@ -1771,7 +1602,7 @@ void FileOps::startTransfer(Transfer transfer, const QString& policy)
         };
         std::optional<Staging> staging;
         std::optional<LinkedMove> linkedMove;
-        DirectoryCreator directories;
+        vela::files::DirectoryCreator directories;
         QString visibleRoot;
         ino_t visibleInode = 0;
         const auto recordPublishedCopy = [&](const QString& path, ino_t inode) {
@@ -2785,8 +2616,9 @@ QString FileOps::createFolder(const QString& directory, const QString& request, 
 {
     const Destination target(directory);
     const QString name = uniqueNameIn(directory, QCoreApplication::translate("Files", "New folder"));
-    if (!target.accepts(directoryId) || ::mkdirat(target.fd, QFile::encodeName(name).constData(), 0777) != 0
-        || !target.matches()) {
+    const auto item =
+        target.accepts(directoryId) ? vela::files::newFolder(target.fd, name) : vela::files::removal::Publication {};
+    if (!item.identity.valid() || !target.matches()) {
         emit failed(QCoreApplication::translate("Files", "Couldn't create a folder here."));
         return {};
     }
@@ -2794,37 +2626,52 @@ QString FileOps::createFolder(const QString& directory, const QString& request, 
     UndoStep step;
     step.label = QCoreApplication::translate("Files", "New");
     step.created.append(path);
+    step.entries.insert(path, item.undo);
+    step.newFolder = item.identity;
     pushUndo(step);
-    emit created(path, true, request, vela::files::removal::entryKey(path));
+    emit created(path, true, request, vela::files::removal::entryKey(item.identity));
     return path;
 }
 
-QString FileOps::createFile(
-    const QString& directory, const QString& templatePath, const QString& request, const QString& directoryId)
+QString FileOps::createFile(const QString& directory, const QString& templatePath, const QString& request,
+    const QString& directoryId, const QString& templateKey)
 {
     const Destination target(directory);
     const QString name = uniqueNameIn(directory,
         templatePath.isEmpty() ? QCoreApplication::translate("Files", "New Text Document.txt") : QFileInfo(templatePath).fileName());
     const QString path = QDir(directory).filePath(name);
-    bool ok = false;
-    if (target.accepts(directoryId)) {
-        const QString output = QDir(target.anchored()).filePath(name);
-        if (templatePath.isEmpty()) {
-            QFile file(output);
-            ok = file.open(QIODevice::WriteOnly | QIODevice::NewOnly);
-        } else {
-            ok = QFile::copy(templatePath, output);
-        }
+    if (!target.accepts(directoryId)) {
+        emit failed(QCoreApplication::translate("Files", "Couldn't create a file here."));
+        return {};
     }
-    if (!ok || !target.matches()) {
+    if (templatePath.isEmpty()) {
+        return documentCreated(path, request, vela::files::newDocument(target.fd, name));
+    }
+    ++m_pendingCommands;
+    vela::files::copyTemplate(
+        &m_metadataPool, this, target.fd, name, templatePath, templateKey, [this, path, request](const auto& item) {
+            --m_pendingCommands;
+            documentCreated(path, request, item);
+            emit jobsChanged();
+        });
+    emit jobsChanged();
+    return {};
+}
+
+QString FileOps::documentCreated(
+    const QString& path, const QString& request, const vela::files::removal::Publication& item)
+{
+    if (!item.identity.valid()
+        || item.identity.parent != vela::files::removal::directoryObject(QFileInfo(path).absolutePath())) {
         emit failed(QCoreApplication::translate("Files", "Couldn't create a file here."));
         return {};
     }
     UndoStep step;
     step.label = QCoreApplication::translate("Files", "New");
     step.created.append(path);
+    step.entries.insert(path, item.undo);
     pushUndo(step);
-    emit created(path, true, request, vela::files::removal::entryKey(path));
+    emit created(path, true, request, vela::files::removal::entryKey(item.identity));
     return path;
 }
 
@@ -2837,7 +2684,11 @@ QVariantList FileOps::templates() const
     }
     static const QMimeDatabase mimes;
     for (const QFileInfo& info : QDir(dir).entryInfoList(QDir::Files, QDir::Name)) {
-        out.append(QVariantMap { { QStringLiteral("name"), info.completeBaseName() },
+        const auto key = vela::files::removal::entryKey(info.absoluteFilePath());
+        if (key.isEmpty()) {
+            continue;
+        }
+        out.append(QVariantMap { { QStringLiteral("name"), info.completeBaseName() }, { QStringLiteral("key"), key },
             { QStringLiteral("icon"), mimes.mimeTypeForFile(info).iconName() },
             { QStringLiteral("path"), info.absoluteFilePath() } });
     }
@@ -3446,7 +3297,9 @@ void FileOps::applyUndo(std::shared_ptr<const UndoStep> result)
             }
         }
         for (const QString& path : step.created) {
-            if (entryExists(path) && (!currentEntry(path) || !QFile::moveToTrash(path))) {
+            const bool owned =
+                step.newFolder.valid() ? vela::files::stillEmpty(path, step.newFolder) : currentEntry(path);
+            if (entryExists(path) && (!owned || !QFile::moveToTrash(path))) {
                 ++failedCount;
             }
         }

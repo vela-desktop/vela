@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include "permanentremoval.h"
+
 #include <QAbstractItemModel>
 #include <QHash>
 #include <QObject>
@@ -74,11 +76,12 @@ public:
     // Only shell-initiated transfers report their committed Undo step to DesktopModel.
     void dropFromDesktop(const QStringList& urls, const QString& directory, int action);
 
-    // New: they return the path, to rename it right away.
+    // New emits created with an editor key. Empty files and folders
+    // also return their path. A template finishes on a worker.
     Q_INVOKABLE QString createFolder(
         const QString& directory, const QString& request = {}, const QString& directoryId = {});
     Q_INVOKABLE QString createFile(const QString& directory, const QString& templatePath, const QString& request = {},
-        const QString& directoryId = {});
+        const QString& directoryId = {}, const QString& templateKey = {});
     Q_INVOKABLE QVariantList templates() const; // [{name, icon, path}]
     // The new name, or an error message starting with "!".
     Q_INVOKABLE QString rename(const QString& path, const QString& newName);
@@ -166,6 +169,7 @@ private:
         QStringList trashed; // where they are in the Recycle Bin
         QStringList originals; // and where they came from
         QHash<QString, QString> entries;
+        vela::files::removal::Identity newFolder;
     };
     struct Job;
     struct ReplacementTree;
@@ -211,6 +215,7 @@ private:
     void publishJob(int id, bool snapshot = false) const;
     void publishRemoved(int id) const;
     void pushUndo(UndoStep step);
+    QString documentCreated(const QString& path, const QString& request, const vela::files::removal::Publication& item);
     void startTransfer(Transfer transfer, const QString& policy);
     void requestTransfer(Transfer transfer);
     void promptNextConflict();

@@ -24,8 +24,8 @@ target_link_libraries(vela-kdeconfig PUBLIC Qt6::Core PRIVATE Qt6::DBus)
 set_target_properties(vela-kdeconfig PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 if(NOT VELA_TOOLKIT_ONLY)
-    # Files and the desktop share the same Recycle Bin selection and removal.
-    add_library(vela-removal STATIC src/permanentremoval.cpp src/permanentremoval.h)
+    # Files and the desktop share item creation, Recycle Bin selection and removal.
+    add_library(vela-removal STATIC src/permanentremoval.cpp src/permanentremoval.h src/newitem.cpp src/newitem.h)
     set_target_properties(vela-removal PROPERTIES AUTOMOC ON)
     target_include_directories(vela-removal PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/src)
     target_compile_options(vela-removal PRIVATE -Wall -Wextra)

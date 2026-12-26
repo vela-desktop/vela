@@ -341,7 +341,7 @@ PageLayout {
             { separator: true },
             { get text() { return qsTr("&Text Document") }, icon: "text-plain", action: atDestination((dir, request, id) => Ops.createFile(dir, "", request, id)) }
         ]
-        Ops.templates().forEach(t => entries.push({ text: t.name.replace(/&/g, "&&"), icon: t.icon, action: atDestination((dir, request, id) => Ops.createFile(dir, t.path, request, id)) }))
+        Ops.templates().forEach(t => entries.push({ text: t.name.replace(/&/g, "&&"), icon: t.icon, action: atDestination((dir, request, id) => Ops.createFile(dir, t.path, request, id, t.key)) }))
         return entries
     }
     function sortEntries() {
