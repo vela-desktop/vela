@@ -123,7 +123,8 @@ Item {
         onToggled: checked = Qt.binding(() => mainButton.checkable && tile.checked)
         Accessible.role: Accessible.Button
         Accessible.name: tile.label
-        onClicked: tile.menu ? tile.details() : tile.toggled()
+        TouchPress { id: mainTouch }
+        onClicked: mainTouch.choose(tile.menu ? tile.details : tile.toggled, tile.contextMenu)
         // The ring around the whole tile, with its corners.
         background: Item {
             readonly property real radius: tile.radius
@@ -152,7 +153,8 @@ Item {
         Keys.onReturnPressed: clicked()
         Keys.onEnterPressed: clicked()
         Accessible.name: qsTr("%1 settings").arg(tile.label)
-        onClicked: tile.details()
+        TouchPress { id: detailsTouch }
+        onClicked: detailsTouch.choose(tile.details, tile.contextMenu)
         background: Item {
             readonly property real radius: Math.min(tile.radius, height / 2)
             FocusRing { visible: detailsButton.visualFocus; expressive: true }
@@ -189,6 +191,7 @@ Item {
         Behavior on color { ColorFade {} }
     }
     TapHandler {
+        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
         acceptedButtons: Qt.RightButton
         enabled: tile.usable
         onTapped: tile.contextMenu()

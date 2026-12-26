@@ -7,7 +7,6 @@
 #include "util.h"
 
 #include <math.h>
-#include <stdlib.h>
 #include <string.h>
 
 // ------------------------------------------------------------- settings --
@@ -47,20 +46,6 @@ static enum vela_edge_action edge_action(const char *name, enum vela_edge_action
     return fallback;
 }
 
-// A whole number brought into [min, max]; `fallback` if it isn't one.
-static int number(const struct vela_config *config, const char *key, int fallback, int min, int max)
-{
-    const char *text = vela_config_get(config, key, "");
-    char *end = NULL;
-    // On overflow strtol returns LONG_MIN or LONG_MAX, which clamp to the
-    // same endpoints as any other whole number outside the setting's range.
-    long value = strtol(text, &end, 10);
-    if (text == end || *end) {
-        return fallback;
-    }
-    return value < min ? min : value > max ? max : (int)value;
-}
-
 void vela_touch_settings_read(struct vela_touch_settings *settings, const struct vela_config *config)
 {
     vela_touch_settings_default(settings);
@@ -70,12 +55,10 @@ void vela_touch_settings_read(struct vela_touch_settings *settings, const struct
         strcpy(settings->output, output);
     }
     settings->hold = vela_config_flag(config, "touch-hold", true);
-    settings->hold_ms =
-        (uint32_t)number(config, "touch-hold-time", VELA_TOUCH_HOLD_MS, VELA_TOUCH_HOLD_MS_MIN, VELA_TOUCH_HOLD_MS_MAX);
-    settings->double_tap_ms = (uint32_t)number(config, "touch-double-tap-time", VELA_TOUCH_DOUBLE_TAP_MS,
-        VELA_TOUCH_DOUBLE_TAP_MS_MIN, VELA_TOUCH_DOUBLE_TAP_MS_MAX);
-    settings->tolerance =
-        number(config, "touch-tolerance", VELA_TOUCH_TOLERANCE, VELA_TOUCH_TOLERANCE_MIN, VELA_TOUCH_TOLERANCE_MAX);
+    settings->hold_ms = (uint32_t)vela_touch_hold_time(vela_config_get(config, "touch-hold-time", ""));
+    settings->double_tap_ms =
+        (uint32_t)vela_touch_double_tap_time(vela_config_get(config, "touch-double-tap-time", ""));
+    settings->tolerance = vela_touch_tolerance(vela_config_get(config, "touch-tolerance", ""));
     settings->indicator = vela_config_flag(config, "touch-indicator", false);
     static const char *const keys[VELA_EDGE_COUNT] = {
         [VELA_EDGE_RIGHT] = "touchscreen-edge-right",

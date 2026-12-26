@@ -89,6 +89,7 @@ Item {
         checked: true
     }
 
+    SignalSpy { id: context; signalName: "contextMenu" }
     TestCase {
         name: "QuickSettingsTileAccessibility"
         when: windowShown
@@ -108,6 +109,33 @@ Item {
 
         function looks() {
             return [["default", plain, split, menu], ["expressive", expressive, expressiveSplit, expressiveMenu]]
+        }
+
+        function test_touch_context_and_toggle_are_exclusive() {
+            for (const [look, tile, wifi] of looks()) {
+                context.target = tile
+                context.clear()
+                const before = root.nightLight
+                const f = touchEvent(root)
+                f.press(0, tile, 30, 20).commit()
+                f.release(0, tile, 30, 20).commit()
+                compare(root.nightLight, !before, look)
+                compare(context.count, 0, look)
+                wait(30)
+                f.press(0, tile, 30, 20).commit()
+                wait(600)
+                compare(context.count, 0, look)
+                f.release(0, tile, 30, 20).commit()
+                compare(root.nightLight, !before, look)
+                compare(context.count, 1, look)
+                context.target = wifi
+                context.clear()
+                const button = findChild(wifi, "detailsButton")
+                f.press(0, button, 20, 20).commit()
+                wait(600)
+                f.release(0, button, 20, 20).commit()
+                compare(context.count, 1, look)
+            }
         }
 
         function test_a_tile_is_a_toggle_button_with_its_state() {

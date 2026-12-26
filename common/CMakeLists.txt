@@ -193,6 +193,7 @@ set(CONTROLS_QML_FILES
     controls/HoverTip.qml
     controls/StartIcon.qml
     controls/NavigationShortcuts.qml
+    controls/TouchPress.qml
     controls/WheelScroll.qml)
 foreach(file IN LISTS CONTROLS_QML_FILES)
     get_filename_component(name ${file} NAME)
@@ -230,7 +231,7 @@ qt_add_qml_module(vela-controls
         ${CONTROLS_GENERATED_DIR}/ext-background-effect-v1-client-protocol.h
         ${CONTROLS_GENERATED_DIR}/ext-background-effect-v1-protocol.c)
 
-target_include_directories(vela-controls PUBLIC src PRIVATE ${CONTROLS_GENERATED_DIR})
+target_include_directories(vela-controls PUBLIC src PRIVATE ${CONTROLS_GENERATED_DIR} ${PROJECT_SOURCE_DIR}/compositor/src)
 target_compile_options(vela-controls PRIVATE -Wall -Wextra)
 target_link_libraries(vela-controls PUBLIC
     vela-color # Style.tonal (appearance.cpp)

@@ -484,6 +484,25 @@ private slots:
         QCOMPARE(Appearance().animationDuration(), 1.0);
     }
 
+    void touchSettingsFollowTheFile()
+    {
+        QVERIFY(writeConf("touch-hold-time=invalid\ntouch-tolerance=8\n"));
+        Appearance style;
+        QCOMPARE(style.touchHoldTime(), 500);
+        QCOMPARE(style.touchTolerance(), 8);
+        QCOMPARE(style.touchDoubleTapTime(), 500);
+        style.watch();
+        QSignalSpy look(&style, &Appearance::changed);
+        QVERIFY(writeConf("touch-hold-time=1750\ntouch-tolerance=64\ntouch-double-tap-time=20\n"));
+        QTRY_COMPARE(style.touchHoldTime(), 1750);
+        QCOMPARE(style.touchTolerance(), 32);
+        QCOMPARE(style.touchDoubleTapTime(), 200);
+        QVERIFY(writeConf("touch-hold=no\ntouch-hold-time=600\ntouch-tolerance=2\n"));
+        QTRY_COMPARE(style.touchHoldTime(), 0);
+        QCOMPARE(style.touchTolerance(), 4);
+        QCOMPARE(look.count(), 0);
+    }
+
     void followsTheFile()
     {
         QVERIFY(writeConf("color-filters=no\nanimation-effects=no\n"));

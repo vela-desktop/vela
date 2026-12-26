@@ -880,7 +880,7 @@ Window {
                     letterClickable: root.letterByListLetter && (Apps.letter === "" || root.letterClickAgain)
                     onLetterClicked: root.chooseLetter(Apps.letter === "" ? appRow.letter : "")
                     onLauncherDropped: root.launcherCopied()
-                    onClicked: root.launch(index)
+                    onActivated: root.launch(index)
                     onContextRequested: (x, y) => root.openAppMenu(appRow, x, y, appRow.appId, false)
                 }
 
@@ -1136,7 +1136,7 @@ Window {
                     styleVariant: root.expressive ? "expressive" : ""
                     current: root.part === "results" && ListView.isCurrentItem
                     launcherUrl: kind === "app" ? Apps.desktopUrl(resultId) : ""
-                    onClicked: root.activateResult(index)
+                    onActivated: root.activateResult(index)
                     onLauncherDropped: root.close()
                     onContextRequested: (x, y) => {
                         if (kind === "app") {

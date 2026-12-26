@@ -37,6 +37,7 @@ Item {
 
     DragHandler {
         id: launcherDrag
+        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
         enabled: root.launcherUrl.toString() !== ""
         acceptedButtons: Qt.LeftButton
         target: null
@@ -115,6 +116,12 @@ Item {
         anchors.fill: parent
         hoverEnabled: true
         acceptedButtons: Qt.LeftButton | Qt.RightButton
-        onClicked: mouse => mouse.button === Qt.RightButton ? root.contextRequested(mouse.x, mouse.y) : root.activated()
+        TouchPress { id: touch }
+        onClicked: mouse => {
+            if (mouse.button === Qt.RightButton)
+                root.contextRequested(mouse.x, mouse.y)
+            else
+                touch.choose(root.activated, () => root.contextRequested(mouse.x, mouse.y))
+        }
     }
 }
