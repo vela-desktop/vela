@@ -4,7 +4,6 @@
 import QtQuick
 import QtQuick.Effects
 import QtQuick.Shapes
-import Vela.Controls
 import "menufilter.js" as MenuFilter
 
 // One level of a menu (the menu or one of its submenus), like Windows 11

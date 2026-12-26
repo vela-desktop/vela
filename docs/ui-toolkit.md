@@ -605,12 +605,10 @@ can run together before removing compatibility code.
 
 ### Move the shared menus
 
-Move [MenuStack.qml](../shell/qml/MenuStack.qml),
-[MenuPanel.qml](../shell/qml/MenuPanel.qml) and
-[menufilter.js](../shell/qml/menufilter.js) to `common/controls/` together.
-The shell and Files already import `Vela.Controls`. Expose the stack to
-them and keep the panel and filter internal. Preserve the existing
-`open(entries, x, y, options)` call, opening and closing signals, fill and
+[MenuStack.qml](../common/controls/MenuStack.qml) belongs to `Vela.Controls`.
+[MenuPanel.qml](../common/controls/MenuPanel.qml) and the
+[filter](../common/controls/menufilter.js) are private. The stack exposes
+`open(entries, x, y, options)`, opening and closing signals, fill and
 panel areas. The coordinates and blur regions are local to the host item.
 
 | Owner | Responsibility |
@@ -630,39 +628,21 @@ close callback. The shell can recreate its surface on a different output.
 An empty root releases input and clears the blur regions.
 An action may open another menu after dismissal.
 
-#### One buildable change
+#### Checking the module boundary
 
-1. Register all three files in `CONTROLS_QML_FILES`. Mark `MenuPanel.qml`
-   with `QT_QML_INTERNAL_TYPE`. Keep the resource aliases together so
-   both relative JavaScript imports resolve. Remove the three entries
-   from [Files](../explorer/CMakeLists.txt) and the
-   [shell](../shell/CMakeLists.txt) in the same commit. Build both hosts
-   against the compiled module without local copies.
-2. Move the [stack](../shell/tests/tst_menustack.qml),
-   [panel](../shell/tests/tst_menupanel.qml) and
-   [filter](../shell/tests/tst_menufilter.qml) tests and the menu cases
-   from the [Expressive suite](../shell/tests/expressive/tst_controls.qml)
-   into the shared tests. Exercise panels through `MenuStack` and load
-   the filter from the module's resources. Remove shell source imports.
-   Verify that an external QML file importing `Vela.Controls` can create
-   a stack and cannot instantiate `MenuPanel` directly. Keep each host's
-   window, targeting and focus tests in that host.
-3. Check motion, scrolling, menu keys, private imports and translation
-   extraction. Keep the action strings with their owners. If any strings
-   move, preserve their translation contexts and verify every consuming
-   catalog. Update the [renderer guide](renderer.md#14-context-menus),
-   the [module description in the polkit guide](polkit-agent.md#8-velacontrols)
-   and the source links here with the move.
-
-**Done when** Files has zero `shell/qml` source paths, both hosts use one
-stack, the shared tests run without the shell process and the real hosts
-pass the [interaction and cost checks](#verification). Revert the move
-as a unit if either host breaks.
+[Files](../explorer/CMakeLists.txt) and the [shell](../shell/CMakeLists.txt)
+consume a single [module](../common/CMakeLists.txt). Files has no
+`shell/qml` source paths. The [stack](../common/tests/tst_menustack.qml)
+tests check the public import. The [panel](../common/tests/tst_menupanel.qml)
+and [Expressive](../common/tests/expressive/tst_menu.qml) tests exercise it
+through the stack. The [filter tests](../common/tests/tst_menufilter.qml)
+load the JavaScript from the module's resources. Keep window, target,
+focus and translation tests with the hosts.
 
 #### Keep behavior changes separate
 
 Give each actionable entry a stable identity within its parent, separate
-from the visibility key and translated label. [MenuPanel](../shell/qml/MenuPanel.qml)
+from the visibility key and translated label. [MenuPanel](../common/controls/MenuPanel.qml)
 currently restores the first match by text and key. Pin `A/report.pdf`
 and `B/report.pdf` in one [jump list](../shell/qml/Taskbar.qml). Both
 display `report.pdf` and use `taskbar.pinned`. Select B and hide an
@@ -675,7 +655,7 @@ accessible names in every open level using the original targets. Check
 the new text and access keys without reopening the menu. Change the
 underlying view's selection and activate the original target once.
 
-Today [icon rows](../shell/qml/menufilter.js) expand only when a menu
+Today [icon rows](../common/controls/menufilter.js) expand only when a menu
 opens from the keyboard. Open a file's menu with the mouse, hover over
 **Open with** and use the arrow keys to reach Copy before the hover timer
 fires. Wait past 400 ms and verify that the submenu stays closed and

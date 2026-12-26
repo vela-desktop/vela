@@ -4,7 +4,6 @@
 import QtQuick
 import QtTest
 import Vela.Controls
-import "../qml"
 
 // A menu with its submenus (MenuStack.qml), as the shell's window and Files
 // host it: what opens and closes, when the host hears of it, and that nothing
@@ -56,6 +55,16 @@ Item {
             const y = panel.rowY(index) + panel.rowHeight / 2
             mouseMove(panel, 60, y)
             mouseMove(panel, 62, y)
+        }
+
+        function test_only_the_stack_is_public() {
+            let error = ""
+            try {
+                Qt.createQmlObject("import Vela.Controls; MenuPanel {}", root)
+            } catch (e) {
+                error = e.toString()
+            }
+            verify(error.includes("MenuPanel is not a type"), error)
         }
 
         function test_an_entry_runs_once_with_the_menu_closed() {

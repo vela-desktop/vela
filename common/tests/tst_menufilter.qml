@@ -3,7 +3,7 @@
 
 import QtQuick
 import QtTest
-import "../qml/menufilter.js" as MenuFilter
+import "qrc:/qt/qml/Vela/Controls/menufilter.js" as MenuFilter
 
 // The entries a menu shows once the user hid some (menufilter.js): hidden
 // keys go with their submenus, and nothing is left dangling.

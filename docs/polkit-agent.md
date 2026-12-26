@@ -329,10 +329,9 @@ of the dialog is still to do (§12).
 
 One theme and one set of controls for every Qt Quick interface of Vela.
 It replaced three copies of `Theme.qml` in the shell, Settings and Files
-that had drifted apart. Files still compiles `MenuPanel.qml`, `MenuStack.qml`
-and `menufilter.js` from `shell/qml`. The stack already uses `Shadow` from
-`Vela.Controls`. The [proposed 0.3 migration](ui-toolkit.md#move-the-shared-menus)
-moves all three menu sources into the shared module.
+that had drifted apart. The [menu stack](ui-toolkit.md#move-the-shared-menus)
+also lives here. The shell and Files share its panel, filter and input
+handling while each manages its own window.
 
 - **The module.** A static QML module, `Vela.Controls`, in `common/`:
   - `Theme` (singleton): Windows 11's Fluent colors and sizes, named after

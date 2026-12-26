@@ -3,7 +3,6 @@
 
 pragma ComponentBehavior: Bound
 import QtQuick
-import Vela.Controls
 import "menufilter.js" as MenuFilter
 
 // A right-click menu and its submenus (docs/renderer.md §14), one MenuPanel

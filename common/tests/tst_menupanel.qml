@@ -4,7 +4,6 @@
 import QtQuick
 import QtTest
 import Vela.Controls
-import "../qml"
 
 // One level of a menu (MenuPanel.qml) as the entries change under it: the
 // icon row reachable from the keyboard, as wide as its buttons, no taller
@@ -24,8 +23,8 @@ Item {
     ] })
 
     Component {
-        id: panelComponent
-        MenuPanel { anchorX: 10; anchorY: 10 }
+        id: stackComponent
+        MenuStack { anchors.fill: parent }
     }
 
     TestCase {
@@ -33,7 +32,11 @@ Item {
         when: windowShown
 
         function make(properties) {
-            return createTemporaryObject(panelComponent, root, properties)
+            const stack = createTemporaryObject(stackComponent, root)
+            stack.open(properties.entries, 10, 10, { keyboard: !!properties.keyboardMode })
+            const panel = stack.panels[0]
+            panel.currentIndex = -1
+            return panel
         }
         function texts(panel) {
             return panel.visibleEntries.map(e => e.separator ? "|" : e.iconRow ? "[icons]" : e.text)

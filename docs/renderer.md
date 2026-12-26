@@ -1388,14 +1388,12 @@ Two details that Wayland makes necessary:
   belongs to another app, and the shell doesn't see modifiers: for Shift+right
   click it asks the compositor (`modifiers` on its socket, with a reply).
 
-In Vela 0.3.0 the levels of a menu, their hover delay, the keyboard and
-closing are one component, `shell/qml/MenuStack.qml`, which fills the item it
-is in. The shell hosts it in `ContextMenu.qml`, the window above, which picks
-the output and blurs the panels. Files puts it in its own window and compiles
-it from `shell/qml` with `MenuPanel.qml`. Until then each had its own copy of
-this logic, and a change to one had to be repeated in the other. The two hosts
-stay apart because a client can't draw over other clients without a layer
-surface, and Files' menus belong to its window.
+In Vela 0.3.0 the levels, hover delay, keyboard navigation and dismissal
+belong to [MenuStack](../common/controls/MenuStack.qml) in `Vela.Controls`.
+It fills its host item. The shell's `ContextMenu.qml` selects the output
+and blurs the panels in a layer window. Files embeds the same component
+inside the app window. The [panel](../common/controls/MenuPanel.qml)
+and the filter are internal to the module.
 
 An entry acts on **what the menu was opened on**. Its `action` keeps the paths,
 the window or the tray icon it was made for and doesn't ask for the current
@@ -1666,7 +1664,7 @@ left when everything else fails, and the tray's belong to each app.
   writes; `Style.hiddenMenuEntries` (Vela.Controls' `Appearance`) rereads it
   when the file changes, so the shell and Files follow at once.
 - `MenuPanel` shows `visibleEntries`, its entries without the hidden ones
-  (`shell/qml/menufilter.js`): a submenu or icon row left empty goes, and so do
+  (`common/controls/menufilter.js`): a submenu or icon row left empty goes, and so do
   separators and group titles left with nothing to separate or title. A menu
   left with nothing doesn't open, and an open one left with nothing closes
   (the last pinned file removed from a jump list whose other entries are

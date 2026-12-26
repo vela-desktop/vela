@@ -169,11 +169,8 @@ set(VELA_QML_FILES
     qml/NotificationPopups.qml
     qml/NotificationToast.qml
     qml/Menus.qml
-    qml/menufilter.js
     qml/Styles.qml
     qml/ContextMenu.qml
-    qml/MenuPanel.qml
-    qml/MenuStack.qml
     qml/MenuTextField.qml
     qml/MenuTextBox.qml
     qml/TextMenu.qml

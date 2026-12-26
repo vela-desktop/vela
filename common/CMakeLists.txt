@@ -191,6 +191,9 @@ set(CONTROLS_QML_FILES
     controls/PanelMotion.qml
     controls/Dialog.qml
     controls/HoverTip.qml
+    controls/MenuStack.qml
+    controls/MenuPanel.qml
+    controls/menufilter.js
     controls/StartIcon.qml
     controls/NavigationShortcuts.qml
     controls/WheelScroll.qml)
@@ -199,6 +202,7 @@ foreach(file IN LISTS CONTROLS_QML_FILES)
     set_source_files_properties(${file} PROPERTIES QT_RESOURCE_ALIAS ${name})
 endforeach()
 set_source_files_properties(controls/Theme.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+set_source_files_properties(controls/MenuPanel.qml PROPERTIES QT_QML_INTERNAL_TYPE TRUE)
 
 qt_add_qml_module(vela-controls
     URI Vela.Controls
