@@ -113,7 +113,7 @@ uncover local implementations.
 | Switches, sliders and choices | Shared `Switch` and `Slider`. The shell owns `CheckBox`. Settings owns `RadioButton` and the Qt combo box adaptation in `Choice`. | Quick Settings and Settings. Check disabled states, radio exclusivity, refusal, continuous drag and release. |
 | Editing, search and validation | Shared `TextBox` and Qt text editing. Hosts supply validation, search results and protected prompts. | Start, Settings, Files rename and the mock polkit prompt. Try composition, invalid input and cancellation. |
 | Lists, grids and multiple selection | Qt views, shared `ListItem` and `WheelScroll`. Hosts own selection models and custom delegates. | Shell lists and Files [icons](../explorer/qml/IconView.qml) and [details](../explorer/qml/DetailsView.qml). Recycle rows, reorder and switch views with several items selected. |
-| Tables and trees | Use Qt's table and tree views with the same delegate rules. Keep Files' column and sort behavior local. | Use synthetic models to sort a column and collapse a branch containing the current row. Verify selection by key and a visible focus destination. |
+| Tables and trees | Use Qt's `TableView` and `TreeView` with the same delegate rules and [shared scrolling](#scrolling-in-tables-and-trees). Keep Files' column and sort behavior local. | Use synthetic models to sort a column and collapse a branch containing the current row. Verify selection by key and a visible focus destination. |
 | Tabs, sidebars and breadcrumbs | Files owns tabs. Share navigation rows, history controls, page slots and adaptive layout. | Files and Settings. Resize across the collapse point, go Back and close a tab without changing another tab's history. |
 | Menus, flyouts, tooltips and dialogs | Shared menu stack, `HoverTip` and `Dialog`. Settings owns `Flyout`. The shell owns layer positioning. | Files, Settings and shell. Check edge placement, mixed input, focus return and dismissal. |
 | Progress, transient messages and page states | Reuse feedback and loading, empty, error and retry layouts. Keep job lifetimes, undo and notification policy with their owners. | Files [transfers](../explorer/qml/ProgressPanel.qml), Settings [undo](../settings/qml/UndoBar.qml) and shell [notifications](../shell/qml/NotificationToast.qml). Cancel a job and expire a message while another is active. |
@@ -121,8 +121,8 @@ uncover local implementations.
 
 For each entry record **shared**, **provided by Qt**, **local** or
 **deferred**, with the reason for an exception. At stage 3, link the
-production callers and passing tests for shared behavior. A Qt example
-can establish how to use a tree before a Vela window needs one. Apply
+production callers and passing tests for shared behavior. Use the gallery
+to verify table and tree support before a Vela window needs it. Apply
 the two-program rule before adding a Vela wrapper. Keep deferred work
 explicit in the release review.
 
@@ -152,8 +152,9 @@ Keep packages declarative and let accessibility policy take precedence.
 | Motion and effects | State changes, spatial transitions, durations, curves, reduced motion, shadow, opacity and blur fallback. | Reverse a panel mid-entry, toggle effects and remove blur support. Check completion count, focus, hit regions and final pixels. |
 
 Record the foreground, resolved background and required contrast for
-each tested state. Preserve the [accent text check](../common/tests/tst_readable.qml)
-of at least 3:1 on its fill. Test translucent surfaces over light and
+each tested state. Keep at least 3:1 for [accent text on its fill](../common/tests/tst_readable.qml)
+and 4.5:1 for [content on its tonal role](../common/tests/tst_expressive.qml),
+including theme overrides. Test translucent surfaces over light and
 dark content and repeat with the opaque fallback.
 
 Expand the [generated token registry](../common/CMakeLists.txt) only for
@@ -161,7 +162,30 @@ new theme inputs. Check the [surface keys](../common/controls/surface-tokens.txt
 against [Styles.qml](../shell/qml/Styles.qml) in both directions. Keep
 control, motion and shell variants independently selectable. A live
 change must reach open menus and recycled delegates, including a delegate
-first shown after the change. A preview must leave the session untouched.
+first shown after the change. Gallery previews leave the session untouched.
+
+### Live theme changes in 0.3
+
+Give each process a consistent set of resolved roles. Have
+[Appearance](../common/src/appearance.cpp) validate a candidate using
+the current inheritance, diagnostics and per-key fallback rules. Publish
+the complete set as one immutable generation to its QML engines. On a
+failed load keep the last usable generation, or use built-in defaults
+on first launch. A delayed icon or preview update from an older
+generation must never replace a newer result.
+
+With a menu and dialog open, switch themes twice, edit the inherited
+style and use Undo in Settings. Delay the first icon refresh and inject
+a rejected candidate. Verify that each process shows coherent values,
+that the shell, decorations and apps converge on the latest valid look
+in their respective modes and that focus and edits survive. Retry after
+correcting the file without restarting the session.
+
+The 0.3 proposal keeps one-click selection and Undo. The
+[longer-term plan](theme-system.md#runtime-architecture-planned-final-form)
+covers a common generation across processes, coordinated rollback and
+a timed desktop preview that can revert even if Settings stops responding.
+Track their integration and failure tests separately from the toolkit.
 
 ### Text, icons and final pixels
 
@@ -200,6 +224,20 @@ window and its opaque title bar. The shell still sends resolved `theme`,
 `mica` and scoped `blur-look` values. Keep title text, hit testing, window
 animation and presentation in the compositor.
 
+The [compositor](../compositor/src/decoration.c) selects title and button
+glyph colors by app mode and activation. With `dark.background=#ffffff`,
+an active window can get white text on white. Record a minimum contrast
+for each mode and activation state using the lower measured contrast
+of the two built-in looks as the baseline. Before sending `mica`, have
+the shell check each bar color against its foreground and use
+[standard Mica](../common/src/mica.h) if contrast falls short.
+Leave the app's background override intact. Test both activation states
+with that theme and with `light.background=#000000`. Repeat with
+`surfaceBase` overrides in Expressive. Check the title and
+button glyphs at rest and over their hover fills, including Close.
+Verify that a readable override survives and keep the
+[test that changing Mica alone leaves glyphs unchanged](../tests/functional/test_decorations.py).
+
 Keep [shared-value checks](../scripts/check-shared-values.py) for the
 duration scale, curve, title button hover and prompt fade. For each new
 value shared with C, specify units and fallback. Generate C constants
@@ -222,6 +260,7 @@ and an accessible action. Start with the following examples.
 | Text, icons and focus | Change font size, accent, direction and scale while navigating. | Text wraps or elides as specified. Icons stay aligned. Focus remains visible. |
 | Control states | Exercise buttons, fields, switches, sliders and list items by pointer and keyboard. | Show rest, hover, pressed, disabled, checked and focused states where applicable. Activate discrete commands once. Preserve continuous slider updates and a single final commit for callers that save on release. |
 | Navigation and commands | Narrow a page until its commands overflow, then go Back. | The focused command stays reachable. Selection and history survive the layout change. |
+| Table and tree | [Scroll on both axes](#scrolling-in-tables-and-trees), sort and collapse a branch. | Wheel travel is consistent. The view preserves selection by key and keeps focus visible. |
 | Long, nested menu | Cross rows diagonally, switch to the keyboard, filter a list with duplicate labels, hide a parent, unpin the last visible item. | The child stays reachable. Selection follows the target. Invalid levels close. The next click after dismissal reaches the underlying view. |
 | Dialog over a scrolling view | Increase text size, switch language and tab through the controls. | Focus stays visible and returns to a surviving opener on dismissal. |
 | Settings row with a fake service | Toggle twice, refuse a request, then remove the service. | Only the relevant request affects feedback. The view reflects the client state after cancellation. |
@@ -342,13 +381,28 @@ request glass when its theme calls for it.
    local owner and a fresh, unique match for its current showing. If
    ownership is uncertain, stay opaque. Keep at most one
    [effect per surface](../compositor/src/scene/effects.c).
-   Use the [borrowed surface](../common/src/surfacewatch.h)
-   only during dispatch. Apply the latest region, including an explicit clear.
-   Enable translucency when the effect is ready for that commit.
-3. On ambiguity, loss, capability removal or hide, revoke readiness and
-   release the effect. Discard replies from the old association even if
-   the window stayed visible. Renew the surviving owner's watch after
-   the transition and replay its latest request once the match is certain.
+   Bind the effect to the [borrowed surface](../common/src/surfacewatch.h)
+   only during `ready` dispatch. Apply the latest region, including an
+   explicit clear. Enable translucency when the effect is ready for that
+   commit.
+3. On ambiguity, loss, hide or removal of blur support, revoke effect
+   readiness and release the effect. A change in blur support alone leaves
+   the shared surface watch active. On loss of the association, invalidate
+   the match for every consumer and discard stale replies even if the
+   window stayed visible. Renew the surviving owner's watch after loss.
+   Replay the latest region once the match and blur support are available.
+
+Exercise the other consumers with blur disabled. When a match is valid,
+[notification activation](../shell/src/notificationactivation.cpp) must
+still request a token synchronously during the click. Dismiss the popup
+immediately and verify that the application comes forward. With discovery
+pending, retain the original click's seat and serial. Deliver a late
+match, then repeat with the popup hidden or the seat changed before
+delivery. Never use a later click or a replacement surface for that request.
+
+Lose the match for one of two taskbars, move a button and restore the
+match. Verify that [minimize targets](../shell/src/foreigntoplevels.cpp) use the latest
+rectangle on that output and remain correct on the other.
 
 With an early watch and a unique match, verify that
 [blur precedes the first buffer](../tests/functional/test_shell.py).
@@ -395,6 +449,20 @@ modal and activation rules to keys and mouse buttons. Test activation
 by the press, destruction before queued delivery and an unregistered
 window. Keep legacy behavior for existing callers until each migrates.
 
+#### Scrolling in tables and trees
+
+The [scroll check](../scripts/check-qml-scroll.py) currently rejects
+`TableView` and `TreeView`. For 0.3, add [`WheelScroll`](../common/controls/WheelScroll.qml)
+support for both and prove it with [large model tests](../common/tests/tst_wheelscroll.qml).
+On each axis, compare a burst of wheel notches with the same count
+spaced apart. Verify equal travel away from the edges, immediate reversal,
+touchpad flicks and propagation to the enclosing view at a boundary.
+
+Once both views pass, update the static check to require `WheelScroll`
+in each before adopting them in applications. Include the gallery and
+reference application directories. Test that CI rejects either view
+without `WheelScroll` in both directories.
+
 #### Who receives an input event
 
 Track the window that received the press and its topmost input scope.
@@ -408,13 +476,24 @@ one level. A press that dismisses an overlay ends there.
 Recheck the window, scope, command owner, enabled state and target on
 queued delivery. Cancel pending navigation if its tab or scope has
 changed. A menu action accepted before dismissal keeps its captured
-target under the [command rules](#keep-behavior-changes-separate).
+target under the [command rules](#commands-whose-targets-can-change).
 With [Files shortcuts](../explorer/qml/Main.qml), try mouse Back,
 Alt+Left, Ctrl+Tab and Ctrl+W during a modal and its exit animation.
 The [dialog](../common/controls/Dialog.qml) can emit `chosen` before
-it finishes closing. Keep input blocked until the exit completes.
-If the opener disappeared, return focus to the nearest surviving
-owner unless a newer overlay already holds it.
+it finishes closing. Block input to the underlying view until the last
+modal finishes closing. If the opener disappeared, return focus to the
+nearest surviving owner unless a newer overlay already holds it.
+
+Queue two [Files transfers](../explorer/src/fileops.cpp) with one file
+conflict each, using fake operations. Have `resolveConflict` emit the
+second conflict synchronously inside [`chosen`](../explorer/qml/Main.qml).
+Reopening the same dialog makes [PanelMotion](../common/controls/PanelMotion.qml)
+reverse the exit without emitting `closed`. Hold Enter on **Replace**. Verify
+one replacement. The second prompt must show the next file's name and
+hold focus. Key repeats and release must leave it unanswered. Cancel with
+a fresh press of Escape and verify that focus and navigation return once
+the dialog closes. Repeat with an assistive action. Each activation
+must answer only the prompt that received it.
 
 Share overflow layout and command identity across two focus models.
 In Files, [tool buttons](../explorer/qml/ToolButton.qml) take Tab focus.
@@ -571,7 +650,8 @@ An action may open another menu after dismissal.
 3. Check motion, scrolling, menu keys, private imports and translation
    extraction. Keep the action strings with their owners. If any strings
    move, preserve their translation contexts and verify every consuming
-   catalog. Update [the renderer guide](renderer.md#14-context-menus)
+   catalog. Update the [renderer guide](renderer.md#14-context-menus),
+   the [module description in the polkit guide](polkit-agent.md#8-velacontrols)
    and the source links here with the move.
 
 **Done when** Files has zero `shell/qml` source paths, both hosts use one
@@ -602,6 +682,18 @@ fires. Wait past 400 ms and verify that the submenu stays closed and
 focus stays on Copy. Activate it once. Repeat the keyboard path after
 opening by touch.
 
+#### Commands whose targets can change
+
+The shared stack delivers a command to its owner. The owner checks
+the captured target again where it applies the command. Test changes
+both while the menu is open and after the click, during queued delivery.
+
+| Action | Change during the test | Required outcome |
+|---|---|---|
+| Close, rename or reorder a desktop in [Task View](../shell/qml/TaskView.qml), or move a window from [Alt+Space](../shell/qml/Menus.qml) | Target B in A, B, C. Remove A or reorder the desktops, including two with the same name. | Act on B or cancel. [Workspace commands](../shell/src/workspaces.cpp) currently send an index. Validate a stable ID or list revision at the compositor before acting. Never use B's old index to act on C. |
+| Undo in the [Files menu](../explorer/qml/TabPage.qml) | Open on operation A. Let transfer B complete, even with the same label, or change the pending trash queue. | Bind the command to the offered undo step. If it is no longer the next step, cancel without popping either one. A fresh Ctrl+Z in the file view still follows the current [undo order](../explorer/src/fileops.cpp). |
+| Duplicate, move or close a [Files tab](../explorer/qml/Main.qml) | Rebuild the tab delegates, reorder the tabs or close the target. | Resolve the original tab by identity or cancel. A replacement delegate at the same index cannot receive the action. For Close other tabs, preserve the original tab or cancel if it is gone. |
+
 Capture the destination directory when opening New, Paste or Paste
 shortcut. [TabPage](../explorer/qml/TabPage.qml) currently reads the
 location when the action runs. Extend the [Files menu tests](../explorer/tests/tst_tabmenus.qml)
@@ -611,13 +703,36 @@ delivery. An accepted command must run once in A if the owner and
 destination remain valid. Destroy the tab or remove A and verify
 cancellation. Require zero operations in B.
 
-A path captured at opening survives a change of selection. It cannot
-prove that the file at that path is still the same file.
-[Files currently passes paths through confirmation](../explorer/qml/TabPage.qml).
-Test replacement of the original file before confirmation with fake
-operations. Require zero destructive operations on the replacement.
-Keep the identity check in Files, where the model can reject an uncertain
-target. Track this separately from moving QML.
+Open the **same directory in two tabs** with different selections.
+The [created signal](../explorer/src/fileops.h) currently carries a path
+and a rename flag. Both tabs can react. Refresh the directory in both,
+but route selection, inline rename and focus by the originating view and
+request. Complete a paste or creation after switching tabs, navigating
+away or closing and reopening the original tab. Preserve the other
+tab's selection and editor. With the original view still active, select
+the new item once and start renaming only when requested.
+
+#### Confirming a permanent deletion
+
+Keep the identity of each item from the original selection through
+[confirmation](../explorer/qml/TabPage.qml) and into the
+[Files worker](../explorer/src/fileops.cpp). A matching path at the
+time of the click cannot establish what the worker will remove. Files
+owns this check. Revalidate each item at confirmation and again in the
+worker at removal. Reject a changed or uncertain target and report the
+outcome per item, including partial completion and cancellation.
+
+First use fake operations to replace an item before confirmation and
+verify that Files queues no deletion for the replacement.
+Then extend the [Files operation tests](../explorer/tests/transfers.cpp)
+in a private temporary directory. Pause the worker after confirmation
+and again between two items of a batch. Replace the next item at the
+same path, resume and verify the replacement and its contents survive.
+Repeat with an unchanged item to verify a single deletion, then cancel
+mid-batch and check that remaining items stay untouched. Keep this
+behavior change separate from the QML move.
+
+#### Copy from the active view
 
 Use Copy in Files to verify the command model. The toolbar follows the
 active selection while the menu keeps its opening target. Share metadata
@@ -709,10 +824,11 @@ update clients in particular, since their registration is conditional.
 ```sh
 cmake --build build --target all_qmllint
 views='^(controls|shell-controls|shell-taskbar|settings-controls|files-views)(-|$)'
-menus='^(shell-taskbarmodel|shell-tray|shell-appearance-effects|context-menu-keys|qml-motion|shared-values)$'
+menus='^(shell-taskbarmodel|shell-tray|shell-appearance-effects|shell-notification-activation|context-menu-keys|qml-motion|shared-values)$'
+files='^(files-copies|files-foldermodel)$'
 clients='^(bluetooth-client|updates-client|shell-requested-switches|settings-preferences)$'
 platform='^(compositor[.]discovery|navigation-buttons|wheelscroller|dates|shell-themefile|shell-icon-provider|text-rendering-rhi)$'
-suites="$views|$menus|$clients|$platform|-qt-imports$"
+suites="$views|$menus|$files|$clients|$platform|-qt-imports$"
 ctest --test-dir build -N -R "$suites"
 ctest --test-dir build --no-tests=error --output-on-failure -R "$suites"
 ```
@@ -722,11 +838,16 @@ a private bus and isolated configuration, cache, data and state. Verify
 the test Wayland display on each invocation. Use the mock polkit harness.
 Extend `functional-apps` for real menus and navigation. Exercise
 `functional-shell` and `functional-shell-taskbar` for input ownership.
+Run [`functional-shell-notification-activation`](../tests/functional/test_shell_notification_activation.py)
+for activation from popups and the notification center with Wayland
+and X11 clients. Repeat after changing outputs and with blur unavailable.
 Check the [shell look](../tests/functional/test_shell_look.py),
 [decoration](../tests/functional/test_decorations.py), [layer](../tests/functional/test_layers.py)
 and [animation](../tests/functional/test_animation.py) suites for the
 final result. The [RHI text test](testing.md#qt-quick-text-rendering)
-cannot establish Vulkan display behavior.
+requires Qt 6.6 or newer. Report an unavailable OpenGL context (exit 77)
+as a skip in CTest. A pass under Xvfb with Mesa software OpenGL cannot
+establish Vulkan display behavior.
 
 - Open from Start, the taskbar, the desktop, a window and two Files tabs.
   Try mouse, keyboard, touch and mixed input. Check edge placement, scroll,

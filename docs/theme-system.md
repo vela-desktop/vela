@@ -165,6 +165,12 @@ component already has an independent implementation.
 The current header-only resolver and scattered `Theme.themed()` lookups are
 migration-compatible foundations, **not yet** the final shared snapshot API.
 
+The [0.3 toolkit proposal](ui-toolkit.md#live-theme-changes-in-03) stages
+this work. Each process publishes a complete set of roles to its own
+consumers and keeps the last usable set on a failed load. Verify that
+the processes converge after a change. Coordinated rollback across
+processes and the timed desktop preview remain separate follow-up work.
+
 ## Preview and user interaction
 
 Required UX (PR #212):
