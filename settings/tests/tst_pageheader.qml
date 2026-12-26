@@ -21,7 +21,8 @@ Item {
 
         // In a narrow window the path shrinks to fit, then its end is cut.
         function test_fits() {
-            header.maximumWidth = 800
+            // Relative to the width it has here: fonts differ.
+            header.maximumWidth = Infinity
             compare(header.fontSize, Theme.fontTitle)
             const natural = header.width
             header.maximumWidth = natural - 20
