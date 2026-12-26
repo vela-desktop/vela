@@ -14,6 +14,7 @@
 #include <QLocalSocket>
 #include <QMouseEvent>
 #include <QTimer>
+#include <QTouchEvent>
 #include <QWindow>
 #include <QtDebug>
 #include <QtGui/qguiapplication_platform.h>
@@ -194,16 +195,25 @@ bool NotificationActivation::eventFilter(QObject* window, QEvent* event)
 {
     Input& input = window == m_popups ? m_popupInput : m_centerInput;
     switch (event->type()) {
-    case QEvent::TouchBegin: {
-        // A click in another shell window changes lastInputSerial even
-        // when this finger has not lifted. Keep the original down serial.
-        auto* wayland = qGuiApp->nativeInterface<QNativeInterface::QWaylandApplication>();
-        input.touchSerial = wayland ? wayland->lastInputSerial() : 0;
+    case QEvent::TouchBegin:
+    case QEvent::TouchUpdate:
+    case QEvent::TouchEnd: {
+        // A second finger can press a different button and lift first.
+        // Remember each down across intervening mouse clicks and use the
+        // serial of the contact that is actually releasing the button.
+        const auto* touch = static_cast<QTouchEvent*>(event);
+        input.touchSerial = 0;
+        for (const auto& point : touch->points()) {
+            if (point.state() == QEventPoint::State::Pressed) {
+                auto* wayland = qGuiApp->nativeInterface<QNativeInterface::QWaylandApplication>();
+                input.contacts.insert(point.id(), wayland ? wayland->lastInputSerial() : 0);
+            } else if (point.state() == QEventPoint::State::Released) {
+                input.touchSerial = input.contacts.take(point.id());
+            }
+        }
         input.fromTouch = true;
         break;
     }
-    case QEvent::TouchUpdate:
-    case QEvent::TouchEnd: input.fromTouch = true; break;
     case QEvent::MouseButtonPress:
     case QEvent::MouseButtonDblClick:
     case QEvent::MouseButtonRelease:

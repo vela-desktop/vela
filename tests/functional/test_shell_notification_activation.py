@@ -287,6 +287,61 @@ class NotificationActivation(test_shell.RealShell):
         self.assertNotIn("action ", self.app_events())
         self.assertNotIn("token ", self.app_events())
 
+    def test_second_contact_on_action(self):
+        app = self.start_app("wayland", "--button")
+        self.cover()
+        self.add_touch()
+        notification = self.notify("Second contact")
+        x, y = self.popup_point(6)
+        first = len(self.vela.log_text())
+        self.vela.touch("screen", "down", 0, x, y)
+        self.vela.wait_for(lambda _: ".down(" in self.vela.log_text()[first:], read_state=False,
+                           what="a contact in the margin")
+        second = len(self.vela.log_text())
+        self.vela.touch("screen", "down", 1, x + 59 / self.vela.state().output["w"], y)
+        self.vela.touch("screen", "up", 1)
+        self.vela.wait_for(lambda _: "action " in self.app_events(), read_state=False, what="the second tap")
+        self.assert_touch_serial(second)
+        self.assert_opened(app, notification, "reply")
+        self.vela.touch("screen", "up", 0)
+
+    def test_motion_past_tolerance(self):
+        os.makedirs(os.path.dirname(self.vela.config_path()), exist_ok=True)
+        with open(self.vela.config_path(), "a", encoding="utf-8") as file:
+            file.write("touch-tolerance=4\n")
+        self.vela.command("reload-config")
+        self.start_app("wayland", "--button")
+        other = self.cover()
+        self.add_touch()
+        self.notify("Move")
+        for left in (210, 65):
+            x, y = self.popup_point(left)
+            self.vela.touch("screen", "down", 0, x, y)
+            self.vela.touch("screen", "move", 0, x + 6 / self.vela.state().output["w"], y)
+            self.vela.touch("screen", "up", 0)
+            time.sleep(0.35)
+            self.assertNotIn("action ", self.app_events())
+            self.assertNotIn("token ", self.app_events())
+            self.assertTrue(self.mapped(self.vela.state(), "vela-notifications"))
+        self.assertEqual(self.vela.state()["focused"], other)
+
+    def test_hold_in_center(self):
+        self.start_app("wayland")
+        self.cover()
+        notification = self.notify("Dismiss")
+        with self.input_session() as send:
+            _, left, top = self.open_notification_center(send)
+            self.add_touch()
+            output = self.vela.state().output
+            self.vela.touch("screen", "down", 0, (left + 145) / output["w"], (top + 100) / output["h"])
+            time.sleep(0.65)
+            self.assertNotIn("closed ", self.app_events())
+            self.vela.touch("screen", "up", 0)
+            self.vela.wait_for(lambda _: f"closed {notification} 2" in self.app_events(), read_state=False,
+                               what="a held notification dismissed on release")
+            self.assertNotIn("token ", self.app_events())
+            self.assertNotIn("action ", self.app_events())
+
     def test_expiry_waits_for_the_last_finger(self):
         self.start_app("wayland", "--brief")
         self.add_touch()

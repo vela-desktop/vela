@@ -11,6 +11,7 @@
 
 #include "qwayland-xdg-activation-v1.h"
 
+#include <QHash>
 #include <QObject>
 #include <QPointer>
 #include <QString>
@@ -41,6 +42,7 @@ public:
 private:
     bool eventFilter(QObject* window, QEvent* event) override;
     struct Input {
+        QHash<int, uint> contacts;
         uint touchSerial = 0;
         bool fromTouch = false;
     };

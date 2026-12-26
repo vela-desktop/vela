@@ -186,6 +186,17 @@ Item {
             compare(invoked.count, 2, "Close invokes nothing")
         }
 
+        function test_right_click_over_a_button_only_dismisses() {
+            const t = toast()
+            const invoked = createTemporaryObject(spy, root, { target: t, signalName: "invoked" })
+            const dismissed = createTemporaryObject(spy, root, { target: t, signalName: "dismissed" })
+            tryCompare(t, "opacity", 1, 5000)
+            const reply = findButton(t, "Reply")
+            mouseClick(reply, reply.width / 2, reply.height / 2, Qt.RightButton)
+            compare(dismissed.count, 1)
+            compare(invoked.count, 0)
+        }
+
         function test_toast_swipe() {
             const t = toast()
             const invoked = createTemporaryObject(spy, root, { target: t, signalName: "invoked" })
@@ -274,6 +285,39 @@ Item {
             mouseClick(close)
             compare(listDismissed.count, 2)
             compare(listDismissed.signalArguments[1][0], 3)
+        }
+
+        function test_hold_a_card_without_an_action() {
+            const card = Data.cards(list)[2]
+            const f = touchEvent(card)
+            f.press(0, card, 100, 12).commit()
+            wait(600)
+            compare(listDismissed.count, 0)
+            f.release(0, card, 100, 12).commit()
+            compare(listDismissed.count, 1)
+            compare(listDismissed.signalArguments[0][0], 2)
+            compare(listInvoked.count, 0)
+        }
+
+        function test_flick_history() {
+            list.height = 210
+            try {
+                waitForRendering(list)
+                const f = touchEvent(list)
+                f.press(0, list, 110, 150).commit()
+                for (const y of [134, 116, 94, 70, 45]) {
+                    wait(18)
+                    f.move(0, list, 110, y).commit()
+                }
+                f.release(0, list, 110, 40).commit()
+                tryVerify(() => list.contentY > list.originY + 45)
+                compare(listDismissed.count, 0)
+                compare(listInvoked.count, 0)
+            } finally {
+                list.cancelFlick()
+                list.height = 700
+                list.positionViewAtBeginning()
+            }
         }
 
         function test_card_texts_and_accessibility() {

@@ -89,6 +89,7 @@ Rectangle {
         target: null
         enabled: !toast.leaving
         acceptedDevices: PointerDevice.TouchScreen
+        dragThreshold: Style.touchTolerance
         onActiveChanged: {
             if (active) {
                 appear.stop()
@@ -134,7 +135,17 @@ Rectangle {
         anchors.fill: parent
         // Left click: invoke the app's default action, if any;
         // otherwise dismiss as before.
-        onClicked: toast.hasDefaultAction ? toast.invoke("default") : toast.dismiss()
+        onClicked: {
+            if (bodyTouch.touching && bodyTouch.moved) return
+            if (toast.hasDefaultAction) toast.invoke("default")
+            else toast.dismiss()
+        }
+    }
+
+    // Keep the right click on the toast, as in NotificationList.
+    Item {
+        anchors.fill: parent
+        TouchPress { id: bodyTouch }
     }
 
     Column {
@@ -199,7 +210,8 @@ Rectangle {
                     implicitHeight: 30
                     text: modelData.label
                     font.pixelSize: Theme.fontCaption
-                    onClicked: toast.invoke(modelData.key)
+                    TouchPress { id: actionTouch }
+                    onClicked: if (!actionTouch.touching || !actionTouch.moved) toast.invoke(modelData.key)
                 }
             }
         }
