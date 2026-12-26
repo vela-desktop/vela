@@ -153,10 +153,12 @@ Window {
         }
         const files = items.filter(i => !i.isTrash).map(i => i.path)
         const single = files.length === 1 ? items.find(i => !i.isTrash) : null
+        const originalPath = single?.path ?? ""
+        const originalKey = originalPath ? Desktop.listedKey(originalPath) : ""
         const entries = [{ iconRow: [
             { key: "file.cut", icon: "edit-cut", get text() { return qsTr("Cut") }, action: () => Desktop.cut(files) },
             { key: "file.copy", icon: "edit-copy", get text() { return qsTr("Copy") }, action: () => Desktop.copy(files) },
-            { key: "file.rename", icon: "edit-rename", get text() { return qsTr("Rename") }, enabled: !!single, action: () => icons.startRename(single.path) },
+            { key: "file.rename", icon: "edit-rename", get text() { return qsTr("Rename") }, enabled: !!originalKey, action: () => icons.startRename(originalPath, originalKey) },
             { key: "file.share", icon: "document-share", get text() { return qsTr("Share") }, enabled: items.some(i => !i.isDir && !i.isTrash), action: () => Menus.share(items.filter(i => !i.isDir && !i.isTrash).map(i => i.path), root.screen ? root.screen.name : Shell.primaryScreen) },
             { key: "file.delete", icon: "edit-delete", get text() { return qsTr("Delete") }, action: () => Desktop.trash(files) }
         ] }]
@@ -223,6 +225,7 @@ Window {
         property var selection: ({}) // path -> true
         property string anchorPath: "" // for Shift+click
         property string renamingPath: ""
+        property string renameKey: ""
         property point dragPress // where the drag of desktop icons started
         property var dragUrls: []
 
@@ -299,11 +302,16 @@ Window {
             const i = indexOf(path)
             return i >= 0 ? repeater.itemAt(i) : null
         }
-        function startRename(path) {
-            if (path && path !== "trash:/") {
-                selectOnly(path)
-                renamingPath = path
-            }
+        function startRename(path, key = Desktop.listedKey(path)) {
+            if (!key || key !== Desktop.listedKey(path))
+                return
+            selectOnly(path)
+            renameKey = key
+            renamingPath = path
+        }
+        function checkRename() {
+            if (renamingPath && renameKey !== Desktop.listedKey(renamingPath))
+                renamingPath = ""
         }
         property string emptyRequest: ""
         function askEmptyTrash() {
@@ -369,11 +377,13 @@ Window {
                     qsTr("Review"), () => Desktop.openOnScreen(["trash:/"], screen), screen)
             }
             function onCreated(path, rename) {
-                icons.selectOnly(path)
-                if (rename) {
-                    icons.renamingPath = path
-                }
+                if (rename)
+                    icons.startRename(path)
+                else
+                    icons.selectOnly(path)
             }
+            function onDataChanged() { icons.checkRename() }
+            function onModelReset() { icons.checkRename() }
         }
 
         Keys.onPressed: event => {
@@ -681,7 +691,7 @@ Window {
                                     }
                                     done = true
                                     if (save && text !== icon.name) {
-                                        Desktop.rename(icon.path, text)
+                                        Desktop.rename(icon.path, text, icons.renameKey)
                                     }
                                     icons.renamingPath = ""
                                     icons.forceActiveFocus()

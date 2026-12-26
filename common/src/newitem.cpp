@@ -322,4 +322,40 @@ bool stillEmpty(const QString& path, const removal::Identity& created)
         && removal::identify(path) == current;
 }
 
+Rename renameItem(const QString& path, const QString& name, const QString& key)
+{
+    if (key.isEmpty() || name.isEmpty() || name == "." || name == ".." || name.contains(u'/')
+        || name.contains(QChar::Null) || QFile::decodeName(QFile::encodeName(name)) != name) {
+        return { Rename::Failed };
+    }
+    const QFileInfo original(path);
+    const auto from = QFile::encodeName(original.fileName());
+    const int parent = ::open(QFile::encodeName(original.absolutePath()).constData(), O_DIRECTORY | O_PATH | O_CLOEXEC);
+    if (parent < 0) {
+        return { Rename::Changed };
+    }
+    const auto closeParent = qScopeGuard([parent] { ::close(parent); });
+    const auto folder = removal::directoryObject(parent);
+    const int pin = ::openat(parent, from.constData(), O_PATH | O_NOFOLLOW | O_CLOEXEC);
+    if (pin < 0) {
+        return { Rename::Changed };
+    }
+    const auto closePin = qScopeGuard([pin] { ::close(pin); });
+    const auto expected = removal::identify(pin, folder);
+    if (removal::entryKey(expected) != key || expected != removal::identify(path)) {
+        return { Rename::Changed };
+    }
+    if (::renameat2(parent, from.constData(), parent, QFile::encodeName(name).constData(), RENAME_NOREPLACE) != 0) {
+        return { errno == EEXIST ? Rename::Taken : Rename::Failed };
+    }
+    // A rename changes ctime. The open descriptor pins the old inode
+    // through publication. If the source changed at the syscall, never
+    // offer Undo, start another rename or select the unexpected object.
+    const auto result = removal::publication(original.absoluteDir().filePath(name));
+    if (!result.identity.valid() || result.identity != removal::identify(pin, folder)) {
+        return { Rename::Uncertain };
+    }
+    return { Rename::Renamed, result };
+}
+
 } // namespace vela::files

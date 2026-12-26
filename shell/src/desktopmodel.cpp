@@ -388,11 +388,13 @@ void DesktopModel::reload()
     trash.type = QCoreApplication::translate("Desktop", "Recycle Bin");
 
     QList<Item> files;
+    const auto parentId = vela::files::removal::directoryObject(m_dir);
     const QFileInfoList entries = QDir(m_dir).entryInfoList(QDir::AllEntries | QDir::NoDotAndDotDot | QDir::System);
     for (const QFileInfo& info : entries) {
         Item item;
         item.name = info.fileName();
         item.path = info.absoluteFilePath();
+        item.identity = vela::files::removal::identify(item.path, parentId);
         item.isDir = info.isDir();
         item.size = info.size();
         item.modified = info.lastModified();
@@ -657,7 +659,17 @@ QString DesktopModel::uniqueNameIn(const QString& directory, const QString& name
     }
 }
 
-bool DesktopModel::rename(const QString& path, const QString& newName)
+QString DesktopModel::listedKey(const QString& path) const
+{
+    for (const auto& item : m_items) {
+        if (item.path == path) {
+            return vela::files::removal::entryKey(item.identity);
+        }
+    }
+    return {};
+}
+
+bool DesktopModel::rename(const QString& path, const QString& newName, const QString& key)
 {
     const QString name = newName.trimmed();
     const QFileInfo info(path);
@@ -666,7 +678,8 @@ bool DesktopModel::rename(const QString& path, const QString& newName)
         return false;
     }
     const QString target = info.absoluteDir().filePath(name);
-    if (QFileInfo::exists(target) || !QFile::rename(path, target)) {
+    const auto result = vela::files::renameItem(path, name, key);
+    if (result.status != vela::files::Rename::Renamed) {
         return false;
     }
     // The position follows the file.
@@ -679,6 +692,7 @@ bool DesktopModel::rename(const QString& path, const QString& newName)
     UndoStep step;
     step.label = QCoreApplication::translate("Desktop", "Rename");
     step.moves.append({ target, path });
+    step.entries.insert(target, result.item.undo);
     pushUndo(step);
     reload();
     return true;

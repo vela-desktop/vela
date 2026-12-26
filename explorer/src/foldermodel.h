@@ -114,6 +114,7 @@ public:
     Q_INVOKABLE QString pathAt(int row) const;
     Q_INVOKABLE bool isDirAt(int row) const;
     Q_INVOKABLE int indexOf(const QString& path) const;
+    Q_INVOKABLE QString listedKey(const QString& path) const;
     // The first entry after `from` whose name starts with `prefix` (typing in
     // the view).
     Q_INVOKABLE int find(const QString& prefix, int from) const;
@@ -150,6 +151,7 @@ signals:
     // The awaited entry (selectPath) appeared: the view goes there and, if
     // asked, has it renamed.
     void pathAppeared(int row, bool rename);
+    void entryRetiring(const QString& path);
 
 private:
     void start(bool refresh);

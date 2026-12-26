@@ -98,7 +98,8 @@ public:
 
     Q_INVOKABLE void open(const QStringList& paths);
     Q_INVOKABLE void openOnScreen(const QStringList& paths, const QString& screen);
-    Q_INVOKABLE bool rename(const QString& path, const QString& newName);
+    Q_INVOKABLE QString listedKey(const QString& path) const;
+    Q_INVOKABLE bool rename(const QString& path, const QString& newName, const QString& key);
     Q_INVOKABLE void trash(const QStringList& paths);
     Q_INVOKABLE void emptyTrash(const QVariant& plan);
     Q_INVOKABLE bool trashEmpty() const;
@@ -141,6 +142,7 @@ private:
     struct Item {
         QString name;
         QString path;
+        vela::files::removal::Identity identity;
         QString icon;
         QString type; // type description, for sorting
         bool isDir = false;

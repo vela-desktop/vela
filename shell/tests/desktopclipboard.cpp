@@ -64,13 +64,29 @@ private slots:
         QVERIFY(folder.rmdir(QStringLiteral("previous")));
     }
 
+    void doNotRenameAReplacement()
+    {
+        DesktopModel desktop(nullptr);
+        const auto first = desktop.createFile({});
+        const auto key = desktop.listedKey(first);
+        QVERIFY(!key.isEmpty());
+        QVERIFY(QFile::rename(first, first + ".old"));
+        QFile next(first);
+        QVERIFY(next.open(QIODevice::NewOnly | QIODevice::WriteOnly));
+        next.close();
+        QVERIFY(!desktop.rename(first, QStringLiteral("renamed"), key));
+        QVERIFY(next.exists());
+        QVERIFY(QFile::remove(first));
+        QVERIFY(QFile::remove(first + ".old"));
+    }
+
     void undoRenameThenCreation()
     {
         DesktopModel desktop(nullptr);
         const auto first = desktop.createFile({});
         QVERIFY(QFileInfo::exists(first));
         QTest::qWait(12);
-        QVERIFY(desktop.rename(first, QStringLiteral("renamed")));
+        QVERIFY(desktop.rename(first, QStringLiteral("renamed"), desktop.listedKey(first)));
         QTest::qWait(12);
         desktop.undo();
         QVERIFY(QFileInfo::exists(first));

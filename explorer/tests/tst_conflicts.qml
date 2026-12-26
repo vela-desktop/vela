@@ -93,6 +93,44 @@ Item {
             compare(answers.signalArguments[0][0], "cancel")
         }
 
+        function test_replaced_while_renaming_data() {
+            return ["menu", "editor", "retry"].map(tag => ({ tag }))
+        }
+
+        function test_replaced_while_renaming(row) {
+            const path = TestFolder + "/file-007.txt"
+            const page = win.current
+            page.navigate(TestFolder, path)
+            tryCompare(page.model, "selectionCount", 1)
+            const key = page.model.listedKey(path)
+            verify(key)
+            const rename = page.itemEntries([path])[0].iconRow.find(entry => entry.key === "file.rename")
+            if (row.tag !== "menu") {
+                keyClick(Qt.Key_F2)
+                tryCompare(page, "renamingPath", path)
+                tryVerify(() => win.activeFocusItem?.selectAll !== undefined)
+                keyClick(Qt.Key_X)
+                if (row.tag === "retry") {
+                    keyClick(Qt.Key_Return)
+                    tryVerify(() => win.inputBlocked)
+                }
+            }
+            renames.clear()
+            verify(Ops.replaceFixture())
+            page.model.reload()
+            tryVerify(() => !page.model.loading && !!page.model.listedKey(path)
+                && page.model.listedKey(path) !== key)
+            if (row.tag === "retry") {
+                keyClick(Qt.Key_Return)
+                tryVerify(() => !win.inputBlocked)
+            } else if (row.tag === "menu") {
+                rename.action()
+            }
+            wait(0)
+            compare(page.renamingPath, "")
+            compare(renames.count, 0)
+        }
+
         function test_rename_error_keeps_focus() {
             win.current.navigate(TestFolder, TestFolder + "/file-001.txt")
             tryCompare(win.current.model, "selectionCount", 1)

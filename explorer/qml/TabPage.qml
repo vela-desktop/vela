@@ -49,6 +49,7 @@ PageLayout {
         forgetArrival()
         if (!fromHistory) history.visit(loc)
         renamingPath = ""
+        renameKey = ""
         retryRenamePath = ""
         retryRenameText = ""
         location = loc
@@ -110,10 +111,14 @@ PageLayout {
         id: folder
         arrivalsBlocked: !!page.win?.inputBlocked
         showHidden: page.showHidden
+        onEntryRetiring: path => {
+            if (page.renamingPath === path || page.retryRenamePath === path)
+                page.cancelRename()
+        }
         onPathAppeared: (row, rename) => {
             contentLoader.item?.ensureVisible?.(row)
             if (rename && page.currentView && !win.inputBlocked && !page.renamingPath)
-                page.renamingPath = folder.pathAt(row)
+                page.beginRename(folder.pathAt(row))
         }
     }
     Connections {
@@ -186,6 +191,7 @@ PageLayout {
 
     // --- operations ---
     property string renamingPath: ""
+    property string renameKey: ""
     property string retryRenamePath: ""
     property string retryRenameText: ""
     readonly property alias copyAction: copyCommand
@@ -237,38 +243,59 @@ PageLayout {
         if (writable)
             atDestination((directory, request, id) => Ops.drop(urls, directory, action, request, id))()
     }
+    function beginRename(path, key = folder.listedKey(path)) {
+        if (!writable || !currentView || !key || key !== folder.listedKey(path))
+            return
+        retryRenamePath = ""
+        retryRenameText = ""
+        renameKey = key
+        renamingPath = path
+    }
     function renameSelection() {
-        if (writable && folder.selectionCount === 1) {
-            retryRenamePath = ""
-            retryRenameText = ""
-            renamingPath = folder.selectedPaths()[0]
-        }
+        if (writable && folder.selectionCount === 1)
+            beginRename(folder.selectedPaths()[0])
     }
     function finishRename(path, newName) {
         if (renamingPath !== path) return
         renamingPath = ""
-        const result = Ops.rename(path, newName)
-        if (result.startsWith("!")) {
-            retryRenamePath = path
-            retryRenameText = newName
-            win.showError(result.substring(1), page)
-        } else {
-            retryRenamePath = ""
-            retryRenameText = ""
-            folder.selectPath(path.substring(0, path.lastIndexOf("/") + 1) + result)
-            focusView()
-        }
-    }
-    function afterError() {
-        if (retryRenamePath !== "") {
-            const p = retryRenamePath
-            renamingPath = p
+        const key = renameKey
+        if (!key || key !== folder.listedKey(path)) {
+            cancelRename()
             return
+        }
+        const result = Ops.rename(path, newName, key)
+        retryRenamePath = ""
+        retryRenameText = ""
+        if (result.error) {
+            if (result.retry) {
+                retryRenamePath = path
+                retryRenameText = newName
+            } else {
+                renameKey = ""
+                folder.reload()
+            }
+            win.showError(result.error, page)
+            return
+        }
+        renameKey = ""
+        if (result.path) {
+            if (folder.search)
+                folder.reload()
+            else
+                folder.receiveArrival(result.path, false, folder.expectArrival(), currentView, result.key)
         }
         focusView()
     }
+    function afterError() {
+        if (retryRenamePath && renameKey && folder.listedKey(retryRenamePath) === renameKey) {
+            renamingPath = retryRenamePath
+            return
+        }
+        cancelRename()
+    }
     function cancelRename() {
         renamingPath = ""
+        renameKey = ""
         retryRenamePath = ""
         retryRenameText = ""
         focusView()
@@ -402,12 +429,13 @@ PageLayout {
             ]
         }
         const single = paths.length === 1 ? paths[0] : ""
+        const listed = single ? folder.listedKey(single) : ""
         const singleDir = single !== "" && folder.isDirAt(folder.indexOf(single))
         const files = paths.filter(p => !folder.isDirAt(folder.indexOf(p)))
         const entries = [{ iconRow: [
             { key: "file.cut", icon: "edit-cut", get text() { return qsTr("Cut") }, action: () => Ops.cut(paths) },
             Object.assign(copyEntry(paths), { key: "file.copy" }),
-            { key: "file.rename", icon: "edit-rename", get text() { return qsTr("Rename") }, enabled: single !== "", action: () => page.renamingPath = single },
+            { key: "file.rename", icon: "edit-rename", get text() { return qsTr("Rename") }, enabled: !!listed, action: () => page.beginRename(single, listed) },
             { key: "file.share", icon: "document-share", get text() { return qsTr("Share") }, enabled: files.length > 0, action: () => Ops.share(files) },
             { key: "file.delete", icon: "edit-delete", get text() { return qsTr("Delete") }, action: () => Ops.trash(paths) }
         ] }]

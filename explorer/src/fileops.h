@@ -83,8 +83,8 @@ public:
     Q_INVOKABLE QString createFile(const QString& directory, const QString& templatePath, const QString& request = {},
         const QString& directoryId = {}, const QString& templateKey = {});
     Q_INVOKABLE QVariantList templates() const; // [{name, icon, path}]
-    // The new name, or an error message starting with "!".
-    Q_INVOKABLE QString rename(const QString& path, const QString& newName);
+    // Distinguish real names beginning with ! from localized errors.
+    Q_INVOKABLE QVariantMap rename(const QString& path, const QString& newName, const QString& key);
 
     Q_INVOKABLE void trash(const QStringList& paths);
     Q_INVOKABLE void deletePermanently(const QVariant& plan);

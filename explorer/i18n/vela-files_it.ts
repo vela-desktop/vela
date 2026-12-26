@@ -529,6 +529,14 @@
         <source>Check the recovery folder at %1.</source>
         <translation>Controlla la cartella di recupero in %1.</translation>
     </message>
+    <message>
+        <source>“%1” changed. Select it again to rename it.</source>
+        <translation>«%1» è cambiato. Selezionalo di nuovo per rinominarlo.</translation>
+    </message>
+    <message>
+        <source>The item changed during the rename. Check both “%1” and “%2”.</source>
+        <translation>L’elemento è cambiato durante la rinomina. Controlla sia «%1» sia «%2».</translation>
+    </message>
 </context>
 <context>
     <name>HomePage</name>

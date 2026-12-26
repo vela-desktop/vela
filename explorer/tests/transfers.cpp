@@ -4003,6 +4003,70 @@ private slots:
         QCOMPARE(created.takeFirst().at(2).toString(), QStringLiteral("drop"));
     }
 
+    void inlineRename_data()
+    {
+        QTest::addColumn<QString>("what");
+        for (auto what : { "changed", "same-inode-in-new-parent", "link", "ordinary", "race" }) {
+            QTest::newRow(what) << QString::fromLatin1(what);
+        }
+    }
+
+    void inlineRename()
+    {
+        QFETCH(QString, what);
+        using namespace vela::files::removal;
+        const auto source = path("dir/file");
+        const auto target = path("dir/!important");
+        write(path("dir/other"), "content");
+        if (what == "link") {
+            QVERIFY(QFile::link(path("dir/other"), source));
+        } else {
+            write(source, "original");
+        }
+        const auto key = entryKey(source);
+        if (what == "changed") {
+            QVERIFY(QFile::rename(source, path("saved")));
+            write(source, "changed");
+        } else if (what == "same-inode-in-new-parent") {
+            QVERIFY(QDir().rename(path("dir"), path("saved")));
+            QVERIFY(QDir().mkdir(path("dir")));
+            QVERIFY(
+                ::link(QFile::encodeName(path("saved/file")).constData(), QFile::encodeName(source).constData()) == 0);
+        } else if (what == "race") {
+            fault.afterRename = [&](const char*, const char*, unsigned) {
+                if (!fault.inserted) {
+                    fault.inserted = __real_rename(QFile::encodeName(target).constData(),
+                                         QFile::encodeName(path("saved")).constData())
+                        == 0;
+                    write(target, "new owner");
+                }
+            };
+        }
+        const auto result = m_ops->rename(source, "!important", key);
+        if (what == "changed" || what == "same-inode-in-new-parent" || what == "race") {
+            QVERIFY(!result.value("error").toString().isEmpty());
+            QVERIFY(!result.value("retry").toBool());
+            QVERIFY(m_ops->undoText().isEmpty());
+            if (what == "race") {
+                QVERIFY(fault.inserted);
+                QCOMPARE(read(target), "new owner");
+                QCOMPARE(read(path("saved")), "original");
+            } else {
+                QVERIFY(QFileInfo::exists(source));
+                QVERIFY(!QFileInfo::exists(target));
+            }
+            return;
+        }
+        QCOMPARE(result.value("path").toString(), target);
+        QCOMPARE(result.value("key").toString(), entryKey(target));
+        QCOMPARE(QFileInfo(target).isSymLink(), what == "link");
+        QVERIFY(!QFileInfo::exists(source));
+        m_ops->undo();
+        QTRY_COMPARE(m_ops->activeJobCount(), 0);
+        QVERIFY(QFileInfo::exists(source));
+        QCOMPARE(read(path("dir/other")), "content");
+    }
+
     void newFolderUndo_data()
     {
         QTest::addColumn<QString>("what");
@@ -4184,7 +4248,8 @@ private slots:
             QCOMPARE(read(first), "edit");
             return;
         } else {
-            QCOMPARE(m_ops->rename(first, "renamed"), "renamed");
+            QCOMPARE(m_ops->rename(first, "renamed", vela::files::removal::entryKey(first)).value("path").toString(),
+                path("renamed"));
         }
         QTest::qWait(12);
         m_ops->undo();
@@ -4241,7 +4306,10 @@ private slots:
     void failedTrashConsumesImmediateUndo()
     {
         write(path("a.txt"), "a");
-        QCOMPARE(m_ops->rename(path("a.txt"), QStringLiteral("b.txt")), QStringLiteral("b.txt"));
+        QCOMPARE(m_ops->rename(path("a.txt"), "b.txt", vela::files::removal::entryKey(path("a.txt")))
+                     .value("path")
+                     .toString(),
+            path("b.txt"));
         m_ops->trash({ path("missing.txt") });
         m_ops->undo();
         QTRY_COMPARE(m_ops->activeJobCount(), 0);
@@ -4390,7 +4458,10 @@ private slots:
         qputenv("XDG_DATA_HOME", xdg.path().toUtf8());
 
         write(path("ordered/a.txt"), "a");
-        QCOMPARE(m_ops->rename(path("ordered/a.txt"), QStringLiteral("b.txt")), QStringLiteral("b.txt"));
+        QCOMPARE(m_ops->rename(path("ordered/a.txt"), "b.txt", vela::files::removal::entryKey(path("ordered/a.txt")))
+                     .value("path")
+                     .toString(),
+            path("ordered/b.txt"));
         const QString older = xdg.filePath(QStringLiteral("Trash/files/older"));
         write(older, "old");
         write(xdg.filePath(QStringLiteral("Trash/info/older.trashinfo")),
@@ -4470,13 +4541,13 @@ private slots:
         QVERIFY(QFileInfo(createdFile).isFile());
 
         // Rename rejects slash and broken-symlink collisions.
-        QVERIFY(m_ops->rename(createdFile, QStringLiteral("a/b")).startsWith(u'!'));
+        const auto key = vela::files::removal::entryKey(createdFile);
+        QVERIFY(m_ops->rename(createdFile, QStringLiteral("a/b"), key).value("retry").toBool());
         QVERIFY(QFile::link(path("missing"), dir + QStringLiteral("/taken.txt")));
-        QVERIFY(m_ops->rename(createdFile, QStringLiteral("taken.txt")).startsWith(u'!'));
+        QVERIFY(m_ops->rename(createdFile, QStringLiteral("taken.txt"), key).value("retry").toBool());
 
-        const QString renamed = m_ops->rename(createdFile, QStringLiteral("renamed.txt"));
-        QCOMPARE(renamed, QStringLiteral("renamed.txt"));
         const QString renamedPath = dir + QStringLiteral("/renamed.txt");
+        QCOMPARE(m_ops->rename(createdFile, "renamed.txt", key).value("path").toString(), renamedPath);
         QVERIFY(QFileInfo::exists(renamedPath));
 
         // Async undo of rename restores original name.

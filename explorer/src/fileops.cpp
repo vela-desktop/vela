@@ -2695,28 +2695,51 @@ QVariantList FileOps::templates() const
     return out;
 }
 
-QString FileOps::rename(const QString& path, const QString& newName)
+QVariantMap FileOps::rename(const QString& path, const QString& newName, const QString& key)
 {
+    using vela::files::Rename;
+    const auto error = [](const QString& message, bool retry) {
+        // Keep the existing translations which used a leading ! to
+        // distinguish errors from names. Never parse a file name.
+        return QVariantMap { { QStringLiteral("error"), message.startsWith(u'!') ? message.mid(1) : message },
+            { QStringLiteral("retry"), retry } };
+    };
     const QString clean = newName.trimmed();
     const QFileInfo info(path);
     if (clean.isEmpty() || clean == info.fileName()) {
-        return info.fileName();
+        return {};
     }
-    if (clean.contains(u'/') || clean == QLatin1String(".") || clean == QLatin1String("..")) {
-        return QCoreApplication::translate("Files", "!A name can't contain the / character");
+    if (clean.contains(u'/') || clean.contains(QChar::Null) || clean == QLatin1String(".")
+        || clean == QLatin1String("..")) {
+        return error(QCoreApplication::translate("Files", "!A name can't contain the / character"), true);
     }
     const QString target = info.absoluteDir().filePath(clean);
-    if (entryExists(target)) {
-        return QCoreApplication::translate("Files", "!This folder already contains an item named \"%1\".").arg(clean);
-    }
-    if (!QFile::rename(path, target)) {
-        return QCoreApplication::translate("Files", "!Couldn't rename \"%1\".").arg(info.fileName());
+    const auto result = vela::files::renameItem(path, clean, key);
+    switch (result.status) {
+    case Rename::Changed:
+        return error(
+            QCoreApplication::translate("Files", "“%1” changed. Select it again to rename it.").arg(info.fileName()),
+            false);
+    case Rename::Uncertain:
+        return error(
+            QCoreApplication::translate("Files", "The item changed during the rename. Check both “%1” and “%2”.")
+                .arg(path, target),
+            false);
+    case Rename::Taken:
+        return error(
+            QCoreApplication::translate("Files", "!This folder already contains an item named \"%1\".").arg(clean),
+            true);
+    case Rename::Failed:
+        return error(QCoreApplication::translate("Files", "!Couldn't rename \"%1\".").arg(info.fileName()), true);
+    case Rename::Renamed: break;
     }
     UndoStep step;
     step.label = QCoreApplication::translate("Files", "Rename");
     step.moves.append({ target, path });
+    step.entries.insert(target, result.item.undo);
     pushUndo(step);
-    return clean;
+    return { { QStringLiteral("path"), target },
+        { QStringLiteral("key"), vela::files::removal::entryKey(result.item.identity) } };
 }
 
 // --------------------------------------------------------- Recycle Bin --

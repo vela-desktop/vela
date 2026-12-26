@@ -40,4 +40,11 @@ void copyTemplate(QThreadPool* pool, QObject* owner, int parent, const QString& 
     const QString& key, std::function<void(const removal::Publication&)> done);
 bool stillEmpty(const QString& path, const removal::Identity& created);
 
+struct Rename {
+    enum Status { Failed, Changed, Taken, Renamed, Uncertain };
+    Status status;
+    removal::Publication item {};
+};
+Rename renameItem(const QString& path, const QString& name, const QString& key);
+
 } // namespace vela::files

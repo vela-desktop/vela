@@ -138,10 +138,10 @@ public:
         emit asked(QStringLiteral("drop"), paths);
     }
 
-    Q_INVOKABLE QString rename(const QString& path, const QString& name)
+    Q_INVOKABLE QVariantMap rename(const QString& path, const QString& name, const QString& key)
     {
-        emit asked(QStringLiteral("rename"), { path, name });
-        return QStringLiteral("!Try another name");
+        emit asked(QStringLiteral("rename"), { path, name, key });
+        return { { QStringLiteral("error"), QStringLiteral("Try another name") }, { QStringLiteral("retry"), true } };
     }
 
     Q_INVOKABLE void resolveConflict(const QString& answer)

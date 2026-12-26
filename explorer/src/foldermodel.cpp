@@ -614,6 +614,7 @@ void FolderModel::insertSorted(const Entry& entry)
 
 void FolderModel::removeAt(int row)
 {
+    emit entryRetiring(m_items.at(row).path);
     beginRemoveRows({}, row, row);
     m_items.removeAt(row);
     QSet<int> shifted;
@@ -671,6 +672,9 @@ void FolderModel::merge(QList<Entry> fresh)
                 || (m_sortColumn == 3 && it->size != old.size) || it->isDir != old.isDir) {
                 removeAt(row);
                 continue; // it stays in byPath: put back in the right place
+            }
+            if (it->identity != old.identity) {
+                emit entryRetiring(old.path);
             }
             m_items[row] = *it;
             emit dataChanged(index(row), index(row));
@@ -771,6 +775,12 @@ int FolderModel::indexOf(const QString& path) const
         }
     }
     return -1;
+}
+
+QString FolderModel::listedKey(const QString& path) const
+{
+    const auto row = indexOf(path);
+    return row < 0 ? QString() : vela::files::removal::entryKey(m_items.at(row).identity);
 }
 
 int FolderModel::find(const QString& prefix, int from) const
