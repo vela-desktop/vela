@@ -424,6 +424,45 @@ Item {
             wait(530)
             compare(Menus.preview, null)
             compare(Menus.tooltip, null)
+            Menus.entries = []
+            mouseMove(task, 18, 18)
+            tryVerify(() => Menus.preview && Menus.preview.button === task)
+            verify(!Menus.preview.latched)
+            mouseMove(task, -10, 18)
+            tryCompare(task, "hovered", false)
+        }
+
+        function test_mouse_returns_to_an_indicator_after_touch() {
+            Sharing.active = true
+            const b = bar(1000)
+            const sharing = child(b, "screenSharing")
+            tap(sharing)
+            Menus.entries = []
+            wait(550)
+            compare(Menus.tooltip, null)
+            mouseMove(sharing, sharing.width / 2, sharing.height / 2)
+            tryVerify(() => Menus.tooltip && Menus.tooltip.owner === "screenSharing")
+            mouseMove(sharing, -10, 10)
+            tryCompare(Menus, "tooltip", null)
+        }
+
+        function test_dragging_away_suppresses_previews_and_tooltips() {
+            addApps(1)
+            Sharing.active = true
+            const b = bar(1000)
+            for (const name of ["taskButton-0", "screenSharing"]) {
+                const item = child(b, name)
+                mouseMove(item, 10, 10)
+                mousePress(item, 10, 10)
+                mouseMove(item, 10, -40, -1, Qt.LeftButton)
+                wait(600)
+                compare(Menus.preview, null)
+                compare(Menus.tooltip, null)
+                mouseRelease(item, 10, -40)
+                wait(600)
+                compare(Menus.preview, null)
+                compare(Menus.tooltip, null)
+            }
         }
 
         function test_holding_an_empty_part_and_the_clock() {
@@ -720,8 +759,11 @@ Item {
             compare(Tray.activatedRow, -1)
             wait(550)
             compare(Menus.tooltip, null)
+            // Return directly to the point where the finger lifted.
             mouseMove(icon, 8, 10)
             tryVerify(() => Menus.tooltip && Menus.tooltip.owner === icon)
+            mouseMove(icon, -10, 10)
+            tryCompare(Menus, "tooltip", null)
         }
 
         function test_tray_menu_moves_an_icon() {

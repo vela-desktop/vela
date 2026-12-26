@@ -155,6 +155,7 @@ target_include_directories(vela-clipboard PRIVATE ${SHELL_GENERATED_DIR})
 
 set(VELA_QML_FILES
     qml/Taskbar.qml
+    qml/TaskbarArea.qml
     qml/TaskbarButton.qml
     qml/TaskbarApps.qml
     qml/StartMenu.qml
@@ -456,7 +457,8 @@ if(VELA_BUILD_TOOLS)
     endforeach()
     qt_add_qml_module(vela-taskbar-test URI Vela.Taskbar.Test VERSION 1.0
         IMPORT_PATH ${PROJECT_BINARY_DIR}/common
-        QML_FILES qml/Taskbar.qml qml/TaskbarApps.qml qml/TaskbarButton.qml qml/TrayIcon.qml qml/TrayOverflow.qml
+        QML_FILES qml/Taskbar.qml qml/TaskbarArea.qml qml/TaskbarApps.qml qml/TaskbarButton.qml
+        qml/TrayIcon.qml qml/TrayOverflow.qml
         qml/TaskbarTooltip.qml qml/NotificationCenter.qml qml/NotificationList.qml qml/SmallButton.qml qml/ShadowRoom.qml
         qml/SnapAssist.qml ${taskbar_fakes})
     vela_add_qt_test(NAME shell-taskbar COMMAND vela-taskbar-test TIMEOUT 60)

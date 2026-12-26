@@ -534,6 +534,33 @@ class TaskbarEdges(test_shell.RealShell):
                                    what="an action on the task group")
         self.assertEqual(state["focusedLayer"], "vela-context-menu")
 
+    def test_cancelling_a_touch_leaves_hover_to_the_mouse(self):
+        self.vela.touch("add", "screen")
+        self.vela.wait_for_log(".get_touch(")
+        app = self.vela.open_window(app_id="taskbar-touch")
+        self.move_to("bottom")
+        preview = "vela-taskbar-preview"
+        tooltip = "vela-taskbar-tooltip"
+        with self.input_session() as send:
+            send("move", 400, 450)
+            # The app button, Show desktop and the same app at the edge,
+            # after the timeout for a possible swipe.
+            for x, y, hover in ((1008, 1056, preview), (1916, 1056, tooltip), (1008, 1070, preview)):
+                self.vela.touch("screen", "down", 0, x / 1920, y / 1080)
+                time.sleep(0.28 * TIME_SCALE)
+                self.vela.touch("screen", "move", 0, (x + 2) / 1920, y / 1080)
+                self.vela.touch("screen", "cancel")
+                time.sleep(0.72 * TIME_SCALE)
+                state = self.vela.state()
+                for layer in (preview, tooltip, "vela-context-menu"):
+                    self.assertFalse(self.mapped(state, layer), layer)
+                self.assertEqual(state["focused"], app)
+                send("move", x, y)
+                self.vela.wait_for(lambda s: self.mapped(s, hover), what=f"{hover} under the mouse")
+                send("move", 400, 450)
+                self.vela.wait_for(lambda s: not self.mapped(s, hover), what=f"{hover} gone")
+        self.check_desktop()
+
     def test_tapping_a_task_group_toggles_previews_on_each_edge(self):
         self.vela.touch("add", "screen")
         self.vela.wait_for_log(".get_touch(")

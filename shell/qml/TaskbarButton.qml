@@ -13,8 +13,8 @@ Item {
     id: root
 
     property string tooltip: ""
-    readonly property bool touching: touch.touching
-    readonly property bool hovered: mouse.containsMouse && !touching
+    readonly property bool touching: mouse.touch.touching
+    readonly property bool hovered: mouse.pointing
     property bool active: false
     property string shortcutNumber: ""
     property string countBadge: ""
@@ -68,7 +68,7 @@ Item {
     Fill {
         anchors.fill: parent
         radius: root.style.buttonRadius
-        color: root.needsAttention && root.attentionLit ? Theme.attention : mouse.pressed ? Theme.subtlePressed : mouse.containsMouse || root.active || root.dropHighlighted ? Theme.subtleHover : Theme.subtleRest
+        color: root.needsAttention && root.attentionLit ? Theme.attention : mouse.pressed ? Theme.subtlePressed : root.hovered || root.active || root.dropHighlighted ? Theme.subtleHover : Theme.subtleRest
     }
 
     Item {
@@ -179,11 +179,8 @@ Item {
         }
     }
 
-    MouseArea {
+    TaskbarArea {
         id: mouse
-        TouchPress { id: touch }
-        anchors.fill: parent
-        hoverEnabled: true
         acceptedButtons: Qt.LeftButton | Qt.MiddleButton | Qt.RightButton
         property real pressX: 0 // along the bar
         property real dragX: 0
