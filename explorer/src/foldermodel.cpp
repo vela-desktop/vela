@@ -786,8 +786,12 @@ QString FolderModel::listedKey(const QString& path) const
 int FolderModel::find(const QString& prefix, int from) const
 {
     const int n = int(m_items.size());
-    for (int i = 1; i <= n; ++i) {
-        const int row = (from + i) % n;
+    // No match yet, or a stale cursor after a refresh: start at row zero.
+    int row = from >= 0 && from < n ? from : -1;
+    for (int i = 0; i < n; ++i) {
+        if (++row == n) {
+            row = 0;
+        }
         if (m_items.at(row).name.startsWith(prefix, Qt::CaseInsensitive)) {
             return row;
         }

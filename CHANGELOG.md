@@ -10,6 +10,9 @@ under "Unreleased" in the pull request that makes a user-visible change.
 
 ## Unreleased
 
+- File Explorer no longer crashes when you type a name with no matching
+  first letter before selecting a file.
+
 - Menus in File Explorer and the shell keep the chosen item when labels
   change or entries move. Dialogs keep keyboard focus as text wraps.
   File Explorer and Settings share navigation, breadcrumbs and preference
