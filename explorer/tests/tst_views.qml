@@ -427,10 +427,13 @@ Item {
             f.move(0, view, x - 24, y).stationary(1).commit()
             for (let d = 20; d <= 100; d += 20)
                 f.stationary(0).move(1, view, 180, 320 - d).commit()
+            // Only the finger on the list scrolls. Its release can start
+            // a flick, so measure the drag while that finger is down.
+            tryCompare(list, "contentY", 100)
             f.stationary(0).release(1, view, 180, 220).commit()
             f.release(0, view, x - 24, y).commit()
+            list.cancelFlick()
             view.visible = false
-            compare(list.contentY, 100)
         }
         function test_touch_scroll_bars_data() {
             return [{ tag: "icons", item: icons }, { tag: "details", item: details },
