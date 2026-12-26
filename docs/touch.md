@@ -6,11 +6,11 @@ comes before the code. It lists where Vela is today, the decisions already
 taken, the invariants the code must keep, and the changes in the order they are
 made, with how each is verified.
 
-> **Status:** Step 1 implemented in this pull request, with its tests.
-> **Checked:** 3 December 2026, `8a35b577`.
+> **Status:** Step 1 is in PR #94 for Vela 0.3.0.
+> **Checked:** 26 December 2026 against `main` at `669e380f`.
 >
 > **Remaining:** step 1's checks on real hardware (the Android tablet and the
-> 2-in-1 of §10) and its timings on real apps; steps 2 and 3
+> 2-in-1 of §10), physical latency measurements, and steps 2 and 3
 > ([§11](#11-steps)). The open questions are in [§12](#12-open-questions).
 
 There is no reference machine with a touchscreen. Every behavior that can be
@@ -158,7 +158,9 @@ Every change in §5–§7 follows from these.
 
 ## 5. Touch, the pen as a mouse, gestures
 
-§5.1–§5.6 are step 1; §5.7–§5.10 are step 2.
+Step 1 covers §5.1–§5.6, the cursor in §5.7, the lock in §5.9 and the
+corresponding keys in §5.10. Step 2 adds gestures, the shell interactions
+in §5.8 and the Settings pages.
 
 ### 5.1 Devices and the seat
 
@@ -168,7 +170,10 @@ arrive through `wlr_cursor` with the transform applied. The seat advertises
 `WL_SEAT_CAPABILITY_TOUCH` while at least one touch device exists. Tablets do
 not change the capabilities until step 3: the pen is a pointer.
 
-`touchscreen=no` in `vela.conf` turns the touchscreen off (§5.10).
+`touchscreen=no` in `vela.conf` disables input from touchscreens and pens
+while keeping the devices detected (§5.10). A disabled or unmapped device
+cannot wake an idle screen. A mapped device can wake its display, which
+remains in the layout while asleep.
 
 ### 5.2 Which output a device belongs to
 
@@ -176,7 +181,7 @@ A touchscreen or pen is mapped to one output with
 `wlr_cursor_map_input_to_output`, which also gives rotation (§3). The first
 rule that applies wins:
 
-1. A device that udev marks as built in maps to the built-in panel, the output
+1. A device that udev marks as built in maps to the enabled built-in panel, the output
    that `vela_is_internal_panel` recognizes by its connector (eDP, LVDS, DSI).
    The mark is `ID_INTEGRATION=internal`, which systemd sets for I²C, SPI and
    platform devices and for USB devices on a fixed port. The bus alone is not
@@ -188,6 +193,12 @@ rule that applies wins:
    if that output is enabled.
 4. Otherwise the device is left unmapped and its touches are ignored
    (invariant 2), with a line in the log naming the device and the setting.
+   This includes a built-in device when the panel is disabled and more
+   than one external monitor is enabled.
+
+Without `libudev` CMake warns that the built-in mark is unavailable.
+Physical devices then follow rules 2–4 as external devices. This keeps
+single-output builds usable without guessing from the bus type.
 
 The mapping is recomputed when outputs appear, disappear or are reconfigured,
 and when `vela.conf` is reloaded. A device whose output changes, or goes away,
@@ -231,8 +242,11 @@ first finger lifts, it stays ignored until it lifts too. The next sequence
 starts with the device's next first finger. With `touch-hold=no` the press
 still waits a moment (40 ms as a starting point), so that fingers put down
 together are seen as two or three fingers, not as a click followed by a
-gesture. A cancel from the device itself (palm rejection, §5.4) after the
-button is down can only release it.
+gesture. Before sending a delayed button press or starting a scroll, Vela
+checks the original surface, title button or border again. If it disappeared
+or another window covered it, the touch cannot click or scroll that window.
+A device cancel (palm rejection, §5.4) releases an ordinary button. An
+active drag and drop is cancelled first so there is no drop.
 
 **Who owns the pointer** (invariant 3). The mouse, the emulated pointer and the
 pen as a mouse share one cursor on one seat. One place in the input code
@@ -259,6 +273,10 @@ themselves: `wlr_seat` gives a touch point's focus to no other client. Every
 toolkit binds it when the seat has touch (Qt, GTK, Chromium, Firefox and
 Xwayland), so in practice this rules out only test clients. A drag from an
 app on the emulated pointer is a pointer drag and reaches every app.
+A window hidden before its drag request arrives keeps its original touch
+until release but cannot start a drag. Cancelling an active drag ends the
+offer and tells the source it can start another one. Ending only the seat
+grab would leave some apps waiting for the first transfer to finish.
 
 **Moving and resizing by an app's own title bar.** Apps that draw their own
 bar (Firefox, Chromium and Electron apps, GTK) answer a finger on it with
@@ -271,6 +289,8 @@ drives the move or the resize exactly as a finger on Vela's bar does (§5.5),
 snapping included. The app never sees a pointer press, so it sees no release
 either. Other fingers of the device reach nobody until the last one lifts. A
 request with a pointer serial goes through the mouse's checks as before.
+An app can also ask for the window menu with the serial of its own live
+touch on that window. Lifting the finger ends that permission.
 Only Vela can do this part: holding a finger on such a bar, or on its
 Maximize button, means whatever the app does with a long touch, and Vela's
 window menu and snap layouts (§5.5) are not offered there.
@@ -283,6 +303,12 @@ The pen drives the emulated pointer, never `tablet-v2` (that is step 3):
 - tip down: left button; the eraser end behaves like the tip;
 - barrel button: right button; a second barrel button: middle button;
 - pressure, tilt and distance are ignored.
+
+A stroke interrupted by a lock, a mapping change or disabling touch stays
+ignored through tip up or proximity out. While disabled Vela tracks the
+pen's position without moving the pointer or waking the screen. A barrel
+click after re-enabling uses that position. Changing the mapped output or
+rotation requires fresh coordinates first.
 
 **Palm rejection** is libinput's. It pairs a pen with a touchscreen: the one on
 the same physical device if there is one, otherwise the first it finds. While
@@ -368,15 +394,22 @@ The emulated press goes through these states, and only these:
 |---|---|---|
 | **Pending** | nothing | the finger moves past the tolerance, the wait of §5.3 ends with `touch-hold=no`, or a pointer constraint holds: **Pressed**; the hold time passes: **Held**; touch up: **Tap**; a gesture, the lock, a mapping change or a cancel takes it back: **Cancelled** |
 | **Held** | nothing (the ring is complete) | touch up: **Right click**; the lock, a mapping change or a cancel: **Cancelled** |
-| **Pressed** | the left button down | touch up or a device cancel: **Released**; the lock or a mapping change: left without a release (invariant 4) |
+| **Pressed** | the left button down | touch up or an ordinary device cancel leads to **Released**. Locking, changing the mapping or cancelling a drag and drop leaves the surface without a release (invariant 4) |
 | **Tap** | press, then release in another frame | done |
 | **Right click** | a right click where the finger lifted | done |
 | **Released** | the left button up | done |
 | **Cancelled** | nothing | done |
 
-The 40 ms wait, the 16 ms gap and the hold time are starting points. Step 1
-measures them with real apps (Qt, GTK, Firefox, Xwayland, a Wine game) before
-they become defaults.
+**Timing checks for step 1.** On a 1280×800 headless output at 120 Hz
+(Ryzen 9 9950X, Radeon RX 9070 XT, RADV), Qt's KDialog and GTK's Zenity
+both responded to an 85 ms native touch. Firefox reported three touch
+clicks on a local page for three contacts lasting 45, 90 and 135 ms.
+With KDialog on Xwayland, twelve 65 ms taps produced one press and release
+each, 16–17 ms apart by the Wayland event timestamps. A 470 ms contact
+produced a left click and a 530 ms one a right click. With hold disabled,
+the button went down about 40 ms into each of ten 150 ms contacts. WineMine
+on Xwayland revealed a square with the 16 ms gap. These checks cover
+software delivery. Measuring panel and digitizer latency still needs hardware.
 
 ### 5.7 Gestures
 
@@ -473,7 +506,7 @@ time or have less steady hands.
 | Press and hold for a right click | `touch-hold=yes` | on |
 | Press and hold time | `touch-hold-time=500` | 500 ms (300–2000) |
 | Double tap time | `touch-double-tap-time=500` | 500 ms (200–1500) |
-| How far a finger may move and still tap, hold or double tap | `touch-tolerance=8` | 8 logical px (4–32) |
+| How far a finger may move and still tap or hold | `touch-tolerance=8` | 8 logical px (4–32). Two title-bar taps can be up to twice that distance apart. |
 | Show where the screen is touched | `touch-indicator=no` | off |
 
 The tolerance also sets how far a drag must go before it starts (§5.5). The
@@ -487,7 +520,7 @@ gestures do.
 
 | Setting | `vela.conf` | Values | Default |
 |---|---|---|---|
-| Touchscreen | `touchscreen=yes` | yes, no | yes |
+| Touchscreen and pen input | `touchscreen=yes` | yes, no | yes |
 | Output for touchscreens and pens that are not built in | `touchscreen-output=` | a connector name, or empty | empty (§5.2) |
 | Right edge | `touchscreen-edge-right=notifications` | `notifications`, `quick-settings`, `task-view`, `start`, `desktop`, `keyboard`, `no` | `notifications` |
 | Left edge | `touchscreen-edge-left=task-view` | same | `task-view` |
@@ -574,9 +607,10 @@ the keyboard comes second, with its tests.
 
 **Unit tests (GoogleTest).** The decisions are pure functions without
 wlroots, so they run on CPU-only CI: the routing table of §5.3, the
-pointer-owner table, the emulated press's states (§5.6), the edge-zone and
-multi-finger recognizers, the device-to-output rules of §5.2, and the settings
-of §5.10 (ranges, unknown values, every edge action). A device's whole
+pointer-owner table, the emulated press's states (§5.6), the device-to-output
+rules of §5.2, and the ranges and defaults of the step 1 settings in §5.10.
+Tests for edge recognition, multi-finger gestures and every edge action
+are planned for step 2. A device's whole
 sequence is pure too (`touch_sequence.c`): which finger drives the pointer,
 pairs and ignored fingers, the tap's release after its gap, taking back,
 adopting a finger from an app's own title bar, the pen's buttons. It reaches
@@ -607,8 +641,9 @@ takes degrees, -90 to 90. NAME is letters, digits, `-` and `_`, and not `add`
 itself (`test-touch add remove` would otherwise name a device `remove`). Each command replies once it has been
 handled, so a test's events arrive in the order it sends them. Test devices
 have no udev device, so `add` says whether each is built in, and
-`test-output add` gains a name (`eDP-1`, through `wlr_output_set_name`) for an
-output standing for the built-in panel. Pressure, tilt, distance, rotation
+`test-output add` accepts a unique name (`eDP-1`, through `wlr_output_set_name`)
+for an output standing for the built-in panel. The backend reserves the
+`HEADLESS-` prefix for unnamed outputs. Pressure, tilt, distance, rotation
 and the tool type are ignored until step 3, but the commands carry them from
 step 1, so that step 3 does not have to change them. A device lives until its
 `remove` or the end of the session; removing one with fingers down is how the
@@ -665,16 +700,20 @@ only then, since the capability reaches the app on its own socket.
   after a reload, and `touch-hold=no`;
 - the pen as a mouse: hover, tip, eraser, barrel buttons; its output changing
   with the tip down leaving no release;
-- drag and drop by touch: the drop where the finger lifts, a second drag
-  from the same app, the icon under the finger whatever the mouse does, and
-  the touchscreen removed over the target dropping nothing;
+- drag and drop by touch, including a second drag from the same app and
+  the icon staying under the finger whatever the mouse does. Cancelling or
+  unplugging over the target drops nothing. The keyboard works afterwards;
 - nothing reaching the apps while locked; a tap on the lock screen showing the
   password;
-- locking with a finger down on a native and on an emulated app: the first
-  cancelled, the second left without a click, nothing more reaching either;
-  locking during a press, a drag, an open popup and a drag and drop, and after
-  unlocking no stray button reaching the app; press and hold off while locked;
-- no touch device: no change in idle cost;
+- locking with a finger down on a native or emulated app, a grabbed popup
+  or a native drag and drop. The client gets a cancellation or loses the
+  pointer without a click or drop. Press and hold is off while locked.
+  A finger or pen held across unlock leaves the desktop pointer free;
+- with no touch device, compare an idle headless session with one still
+  480×360 client on `main` and the candidate. Five alternating three-second
+  samples per build at 1920×1080, 60 Hz with RelWithDebInfo on the hardware
+  in §5.6 recorded zero additional main-thread scheduling slices and zero
+  process CPU ticks in every sample;
 - in step 2: each edge swipe opening its panel; an edge set to another action
   or to `no`; a held-back touch replayed to the app with its original
   timestamps; the three fullscreen choices; three- and four-finger gestures

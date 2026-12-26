@@ -256,12 +256,13 @@ target_compile_definitions(vela-compositor-objects PRIVATE WLR_USE_UNSTABLE
 target_compile_options(vela-compositor-objects PRIVATE -Wall -Wextra -Wno-unused-parameter
     -Wno-missing-field-initializers)
 set_target_properties(vela-compositor-objects PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
-# Whether a touchscreen or pen is built in comes from udev (docs/touch.md
-# §5.2); libinput needs libudev anyway.
+# Whether a touchscreen or pen is built in comes from udev (docs/touch.md §5.2).
 pkg_check_modules(VELA_COMPOSITOR_UDEV IMPORTED_TARGET libudev)
 if(VELA_COMPOSITOR_UDEV_FOUND)
     target_compile_definitions(vela-compositor-objects PRIVATE VELA_HAVE_UDEV=1)
     target_link_libraries(vela-compositor-objects PUBLIC PkgConfig::VELA_COMPOSITOR_UDEV)
+else()
+    message(WARNING "libudev development files missing. Built-in touchscreens and pens will use external device mapping (docs/touch.md).")
 endif()
 # Logind lock hints and initial lid state are best-effort.
 pkg_check_modules(VELA_COMPOSITOR_SYSTEMD IMPORTED_TARGET libsystemd)
