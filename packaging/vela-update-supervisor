@@ -67,14 +67,24 @@ def line(channel):
         return stream.readline(32)
 
 
-def run_worker(control, command):
-    # This process stays in the scope until *all* descendants have exited.
-    # sudo, the verifier and the native package managers run synchronously.
-    # Even if elevation changes a cgroup, orphaned descendants are reparented
-    # here. ECHILD acknowledges completion independently of scope membership.
+def follow_orphans():
+    # Enable adoption only after the preview. Detached helpers from Git
+    # preflight may live for the rest of the session.
     if ctypes.CDLL(None).prctl(36, 1, 0, 0, 0) != 0:  # PR_SET_CHILD_SUBREAPER
         warn("cannot follow orphaned update processes")
-        return 1
+        return False
+    return True
+
+
+def register_worker():
+    try:
+        return hold_worker_lock()
+    except OSError:
+        warn("could not register the update worker with the shell")
+        return None
+
+
+def run_worker(control, command):
     startup, peer = socket.socketpair()
     script = os.fork()
     if not script:
@@ -89,18 +99,18 @@ def run_worker(control, command):
     # Acquire only after preflight and after forking the script. Neither
     # this lock nor the observer's lease can reach an elevated process.
     lock = None
-    with control, startup:
+    with control, startup, os.fdopen(os.pidfd_open(script), "rb", buffering=0) as script_fd:
         try:
-            if line(startup) == b"ready\n":
-                try:
-                    lock = hold_worker_lock()
-                except OSError:
-                    warn("could not register the update worker with the shell")
+            # A detached preflight helper may still have the script's end
+            # of the startup socket. Its lifetime must not delay cancellation.
+            readable, _, _ = select.select([startup, script_fd], [], [])
+            if script_fd not in readable and line(startup) == b"ready\n" and follow_orphans():
+                lock = register_worker()
                 control.sendall(f"{script}\nready\n".encode())
                 # Cancellation while waiting for permission must still
                 # let us reap the script, even if the observer is busy.
-                readable, _, _ = select.select([control, startup], [], [])
-                if control in readable and line(control) == b"start\n":
+                readable, _, _ = select.select([control, script_fd], [], [])
+                if script_fd not in readable and line(control) == b"start\n":
                     startup.sendall(b"start\n")
         except OSError:
             pass  # Lost either endpoint before start. Closing cancels it.
@@ -174,6 +184,17 @@ def acquire(connection):
     return reply == b"ok\n"
 
 
+def adopted_children_live():
+    # Once the worker has been reaped, only adopted descendants can remain.
+    # ECHILD also covers installers that changed cgroup during elevation.
+    while True:
+        try:
+            if os.waitpid(-1, os.WNOHANG)[0] == 0:
+                return True
+        except ChildProcessError:
+            return False
+
+
 def observe(worker, control):
     # No lease or scope for --check, fetching the recipe, or reading it.
     # Only the unprivileged script knows when it has finished preflight.
@@ -182,14 +203,24 @@ def observe(worker, control):
         if requests.readline(32) != b"ready\n":
             return
     script = int(identity)
+    if not follow_orphans():
+        return  # Closing control cancels the worker before it can start.
     display = os.environ["WAYLAND_DISPLAY"]
     path = os.path.join(os.environ["XDG_RUNTIME_DIR"], f"vela-{display}.sock")
     events = scope_events(worker, script)
     started = committed = warned = held = False
     connection = None
+    # Either supervisor can disappear. Keep an independent registration
+    # even with no scope and while reconnecting to the compositor.
+    lock = register_worker()
+    result = None
     with os.fdopen(os.pidfd_open(worker), "rb", buffering=0) as pidfd:
         while True:
-            if select.select([pidfd], [], [], 0)[0] and not populated(events):
+            if result is None and select.select([pidfd], [], [], 0)[0]:
+                for signum in SIGNALS:
+                    signal.signal(signum, signal.SIG_IGN)
+                _, result = os.waitpid(worker, 0)
+            if result is not None and not adopted_children_live() and not populated(events):
                 break
             try:
                 if connection is None:
@@ -218,19 +249,22 @@ def observe(worker, control):
             if held:
                 # The connection carries no other messages. A readable socket
                 # means the compositor disappeared or lost synchronization.
-                ready, _, _ = select.select([pidfd, connection], [], [])
+                if result is None:
+                    ready, _, _ = select.select([pidfd, connection], [], [])
+                else:
+                    # The worker may have died before the script or installer.
+                    ready, _, _ = select.select([connection], [], [], 0.25)
                 if connection in ready:
                     connection.close()
                     connection = None
                     held = False
-                elif populated(events):
-                    # The subreaper itself may have been killed. Check for
-                    # remaining scope members without interrupting the lease.
-                    time.sleep(0.25)
             else:
                 time.sleep(0.5)
     if connection is not None:
         connection.close()  # Disconnect is the release, including SIGKILL.
+    if lock is not None:
+        os.close(lock)
+    return result
 
 
 def main(command):
@@ -242,8 +276,9 @@ def main(command):
     peer.close()
     forward_signals(worker)
     with control:
-        observe(worker, control)
-    _, result = os.waitpid(worker, 0)
+        result = observe(worker, control)
+    if result is None:
+        _, result = os.waitpid(worker, 0)
     code = os.waitstatus_to_exitcode(result)
     return code if code >= 0 else 128 - code
 

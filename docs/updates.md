@@ -183,9 +183,12 @@ available memory above 2 GiB. `nproc` counts CPU affinity and, in coreutils
 `MemAvailable`, or the headroom under the tightest cgroup v2 `memory.max` if
 that is smaller, counting inactive file cache as free. That limit applies in
 containers and with systemd's `MemoryMax`, and `/proc/meminfo` does not show
-it. If the available memory is unknown, the updater uses at most two jobs. The
-build output states the number, and after a failed build the updater suggests
-half of it.
+it. If the available memory is unknown, the updater uses at most two jobs.
+Since 0.3 a supervised run takes the smaller of the automatic job counts
+calculated before entering the update scope and just before building.
+The scope can have more CPU time or memory than the launching terminal,
+or less. An explicit `--jobs` still wins. The build output states the
+number, and after a failed build the updater suggests half of it.
 
 The number reaches the build tool directly:
 
@@ -364,17 +367,20 @@ delays the start. A failure to acquire protection is reported in the
 terminal. Checks and the preview itself hold no request.
 
 The supervisor stays outside the scope and owns the only connection.
-The subreaper waits for the script and any orphaned descendants, including
-an elevated installer that changes cgroup. After the subreaper exits the
-supervisor also checks the scope for remaining processes. Watching only
-the terminal or the final install command would miss the build and its
-dependencies.
+Both it and the worker become subreapers after the recipe preview, before
+the script can start the transaction. This excludes persistent helpers
+that detached during the initial Git fetch. The worker waits for the
+script and any orphaned descendants, including an elevated installer
+that changes cgroup. If the worker dies, the supervisor adopts those
+processes and waits for them even when scope creation failed. It also
+checks the scope for remaining processes. Watching only the terminal or
+the final install command would miss the build and its dependencies.
 
 The user manager can reject a scope while still returning an empty
-inventory. Before requesting permission to start, the subreaper takes a
-shared record lock on a per-display file in the user's runtime directory.
-It opens the file after forking the script and closes it after reaping
-the last child. The [shell](../shell/src/updatescope.cpp) checks both
+inventory. Before requesting permission to start, the worker and supervisor
+each take a shared record lock on a per-display file in the user's runtime
+directory. They open it after forking the script and keep their locks
+through cleanup. The [shell](../shell/src/updatescope.cpp) checks both
 the session's scopes and the live locks before authorizing idle suspend,
 including after a restart. It watches for acquisition and the last
 writer closing the file, so even if the supervisor dies the final
@@ -384,7 +390,8 @@ suspend.
 
 The [offline tests](../packaging/tests/test_update_supervisor.py) simulate
 scope creation and the three package managers. They exercise cancellation,
-a surviving descendant and observer loss after scope rejection. The
+changes to build limits, a detached Git helper, a surviving descendant
+and loss of either supervisor or worker after scope rejection. The
 [shell test](../tests/updates/scope.cpp) covers a restart and overlapping
 workers with an empty inventory. Real elevation
 and cgroup membership still need verification on disposable systems.

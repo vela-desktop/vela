@@ -6,6 +6,7 @@
 
 import fcntl
 import hashlib
+import os
 import select
 import signal
 import socket
@@ -30,8 +31,11 @@ index = args.index("PIDs")
 worker, script = args[index+3:index+5]
 assert os.getppid() not in (int(worker), int(script))
 (root / "script").write_text(script)
+(root / "worker").write_text(worker)
 if os.environ.get("TEST_NO_SCOPE"):
     sys.exit(1)
+if os.environ.get("TEST_SCOPE_GROUP"):
+    (root.parent / "proc-cgroup").write_text("0::/" + os.environ["TEST_SCOPE_GROUP"] + "\n")
 for pid in (worker, script):
     (root / pid).write_text("0::/" + name)
 (root / name).mkdir()
@@ -48,7 +52,8 @@ def worker_live(path):
         return False
 
 
-def transaction(case, root, script, args, *, terminal=True, orphan=False, cancel=False, lingering=False, no_scope=False):
+def transaction(case, root, script, args, *, terminal=True, orphan=False, cancel=False, lingering=False,
+                no_scope=False, lose_worker=False):
     runtime = root / "runtime"
     runtime.mkdir(mode=0o700)
     env = case.env.copy()
@@ -146,12 +151,21 @@ exec "$XDG_RUNTIME_DIR/sudo" "$@"
                     while not (runtime / "installing").exists() and time.monotonic() < deadline:
                         time.sleep(0.01)
                     case.assertTrue((runtime / "installing").exists())
-                    proc.kill()
-                    case.assertEqual(peer.recv(64), b"")
+                    if lose_worker:
+                        # The installer must also outlive both of its parents.
+                        for name in ("worker", "script"):
+                            with os.fdopen(os.pidfd_open(int((runtime / name).read_text())), "rb", buffering=0) as pid:
+                                signal.pidfd_send_signal(pid.fileno(), signal.SIGKILL)
+                                case.assertTrue(select.select([pid], [], [], 2)[0])
+                            case.assertFalse(select.select([peer], [], [], 0.4)[0])
+                            case.assertIsNone(proc.poll())
+                    else:
+                        proc.kill()
+                        case.assertEqual(peer.recv(64), b"")
                     case.assertTrue(worker_live(lock))
                     (runtime / "finish").touch()
                     out, err = proc.communicate(timeout=10)
-                    case.assertEqual(proc.returncode, -signal.SIGKILL, out + err)
+                    case.assertEqual(proc.returncode, 128 + signal.SIGKILL if lose_worker else -signal.SIGKILL, out + err)
                     case.assertIn("could not verify", err)
                     case.assertTrue((runtime / "cleaned").exists())
                     case.assertFalse(worker_live(lock))
@@ -190,6 +204,68 @@ exec "$XDG_RUNTIME_DIR/sudo" "$@"
 
 
 class Arch(test_update.UpdateFixture):
+    def test_worker_loss_without_scope_keeps_orphaned_installation_protected(self):
+        transaction(self, self.directory, self.update_script, ["--source", str(self.source), "--build"],
+                    no_scope=True, lose_worker=True)
+
+    def test_detached_preflight_helper_does_not_extend_installation(self):
+        self.detached_preflight_helper(cancel=False)
+
+    def test_detached_preflight_helper_cannot_delay_cancellation(self):
+        self.detached_preflight_helper(cancel=True)
+
+    def detached_preflight_helper(self, *, cancel):
+        git = self.directory / "bin/git"
+        # Model a persistent Git transport that detached before the preview
+        # ended. It can inherit the startup socket but never uses it.
+        git.write_text(git.read_text().replace("url = None", r'''
+if command[:1] == ["show"] and command[-1].endswith(":packaging/arch/PKGBUILD"):
+    root = pathlib.Path(os.environ["XDG_RUNTIME_DIR"])
+    if not (root / "preflight").exists():
+        os.fstat(7)
+        subprocess.Popen(["sh", "-c", """
+            for attempt in $(seq 200); do
+                [ -f release ] && break
+                sleep .05
+            done
+            touch helper_done
+        """], cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL, start_new_session=True, pass_fds=(7,))
+        (root / "preflight").touch()
+url = None'''))
+        runtime = self.directory / "runtime"
+        try:
+            transaction(self, self.directory, self.update_script, ["--source", str(self.source), "--build"],
+                        cancel=cancel)
+            self.assertTrue((runtime / "preflight").exists())
+            self.assertFalse((runtime / "helper_done").exists())
+        finally:
+            (runtime / "release").touch()
+            if (runtime / "preflight").exists():
+                deadline = time.monotonic() + 2
+                while not (runtime / "helper_done").exists() and time.monotonic() < deadline:
+                    time.sleep(0.01)
+                self.assertTrue((runtime / "helper_done").exists())
+
+    def test_scope_keeps_launching_memory_limit(self):
+        self.proc_cgroup.write_text("0::/launcher\n")
+        group = self.cgroup_root / "launcher"
+        group.mkdir()
+        (group / "memory.max").write_text(f"{4 * 1024**3}\n")
+        (group / "memory.current").write_text("0\n")
+        self.env["TEST_SCOPE_GROUP"] = "unlimited"
+        transaction(self, self.directory, self.update_script, ["--source", str(self.source), "--build"])
+        self.assertEqual(self.calls("makepkg")[0]["cmake_jobs"], "2")
+
+    def test_scope_can_lower_job_limit(self):
+        self.env["TEST_SCOPE_GROUP"] = "small"
+        group = self.cgroup_root / "small"
+        group.mkdir()
+        (group / "memory.max").write_text(f"{3 * 1024**3}\n")
+        (group / "memory.current").write_text("0\n")
+        transaction(self, self.directory, self.update_script, ["--source", str(self.source), "--build"])
+        self.assertEqual(self.calls("makepkg")[0]["cmake_jobs"], "1")
+
     def test_worker_outlives_observer_without_scope(self):
         transaction(self, self.directory, self.update_script, ["--source", str(self.source), "--build"], no_scope=True)
 

@@ -1134,7 +1134,11 @@ showRecipe() {
 }
 
 showRecipe
+launch_jobs=
 if [ "$supervised" = 1 ]; then
+    # Moving into a sibling scope may remove a terminal's CPU or memory
+    # limit. Keep its automatic parallelism ceiling across the handoff.
+    launch_jobs=$(buildJobs)
     # FD 7 is only the private startup handshake. The compositor socket
     # never enters this shell, a build environment, or privilege elevation.
     printf 'ready\n' >&7
@@ -1218,6 +1222,9 @@ fi
 phase building
 WORK=$(mktemp -d "$CACHE/build.XXXXXXXX")
 build_jobs=$(buildJobs)
+if [ -n "$launch_jobs" ] && [ "$launch_jobs" -lt "$build_jobs" ]; then
+    build_jobs=$launch_jobs
+fi
 if [ "$backend" = arch ]; then
     if ! git -C "$MIRROR" show "$latestFull:packaging/arch/PKGBUILD" > "$WORK/PKGBUILD"; then
         fail build-failed "cannot read PKGBUILD from selected revision $latestFull."
