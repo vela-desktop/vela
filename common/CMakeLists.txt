@@ -197,6 +197,7 @@ set(CONTROLS_QML_FILES
     controls/PreferenceSwitch.qml
     controls/Slider.qml
     controls/TextBox.qml
+    controls/ReplyField.qml
     controls/ListItem.qml
     controls/RoundClip.qml
     controls/Shadow.qml

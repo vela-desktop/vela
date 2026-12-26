@@ -147,6 +147,19 @@ class PromptTests(unittest.TestCase):
         self.assertEqual(prompt.wait_exit(), 0)
         self.vela.wait_for(no_prompt, what="the prompt gone")
 
+    def test_plain_question_starts_with_new_edit_history(self):
+        prompt = Prompt(self.vela)
+        prompt.show()
+        with self.vela.input_session() as send:
+            send("sleep", KEYMAP_PAUSE, "type", "sample", "key", "ctrl+a", "key", "BackSpace", "sleep", "80")
+            prompt.send("request 1 Visible answer")
+            send("sleep", KEYMAP_PAUSE, "key", "ctrl+z", "type", "plain", "key", "Return", "key", "Return")
+            self.assertEqual(prompt.read_line(), "response plain")
+            self.assertFalse(prompt.pending)
+            prompt.assert_silent(seconds=0.2)
+            prompt.send("done")
+            self.assertEqual(prompt.wait_exit(), 0)
+
     def test_wrong_answer_then_retry(self):
         prompt = Prompt(self.vela)
         prompt.show()

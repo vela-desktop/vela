@@ -18,7 +18,8 @@ Window {
     title: qsTr("User Account Control")
 
     readonly property bool canAnswer: Request.asking && !Request.checking && !Request.unavailable
-                                      && (field.text !== "" || Request.echo)
+                                      && !Request.closing && !!field.item && !field.composing
+                                      && (field.length > 0 || Request.echo)
     readonly property var selectedIdentity: {
         for (const identity of Request.identities) {
             if (identity.uid === Request.selectedUid)
@@ -31,8 +32,15 @@ Window {
     function answer() {
         if (!canAnswer)
             return
-        Request.respond(field.text)
-        field.text = ""
+        Request.respond(field.item.text)
+    }
+
+    function beginQuestion() {
+        // Retire the previous editor state before a new question can
+        // change a concealed reply into a visible field.
+        field.reset(!Request.echo)
+        field.takeFocus()
+        Qt.callLater(window.reveal, fieldRow)
     }
 
     // Scrolls the dialog's content so that `item` is in view.
@@ -49,17 +57,22 @@ Window {
     }
     onWidthChanged: updateBlur()
     onHeightChanged: updateBlur()
-    Component.onCompleted: updateBlur()
+    Component.onCompleted: {
+        updateBlur()
+        if (Request.asking)
+            beginQuestion()
+    }
 
     Connections {
         target: Request
-        function onAsked() {
-            field.text = ""
-            field.forceActiveFocus()
-            Qt.callLater(window.reveal, fieldRow)
+        function onAsked() { window.beginQuestion() }
+        function onSelectedUidChanged() { field.reset() }
+        function onClosingChanged() { if (Request.closing) field.reset() }
+        function onConversationChanged() {
+            if (Request.checking || Request.unavailable || !Request.asking)
+                field.reset()
         }
         function onRetried() {
-            field.text = ""
             shake.restart()
         }
     }
@@ -318,6 +331,7 @@ Window {
                                             Accessible.role: Request.chooseIdentity ? Accessible.RadioButton : Accessible.StaticText
                                             Accessible.name: modelData.name
                                             Accessible.checked: selected
+                                            Accessible.onPressAction: if (Request.chooseIdentity) Request.selectIdentity(modelData.uid)
                                             Keys.onSpacePressed: Request.selectIdentity(modelData.uid)
 
                                             Row {
@@ -406,18 +420,18 @@ Window {
                                 id: fieldRow
                                 width: parent.width
                                 height: field.height
-                                TextBox {
+                                ReplyField {
                                     id: field
-                                    objectName: "password"
+                                    objectName: "reply"
+                                    editorName: "password"
                                     width: parent.width
-                                    password: !Request.echo
                                     enabled: !Request.unavailable && !Request.closing
-                                    readOnly: Request.checking
+                                    readOnly: !Request.asking || Request.checking
                                     placeholderText: Request.echo ? "" : qsTr("Password")
+                                    question: Request.promptText !== "" ? Request.promptText : qsTr("Password")
                                     focus: true
-                                    Accessible.name: Request.promptText !== "" ? Request.promptText : qsTr("Password")
                                     onAccepted: window.answer()
-                                onActiveFocusChanged: if (activeFocus) Qt.callLater(window.reveal, fieldRow)
+                                    onActiveFocusChanged: if (activeFocus) Qt.callLater(window.reveal, fieldRow)
                                 }
                                 // Its beats in twelfths of `fast`: 270 ms at Vela's
                                 // speed, scaled with every other duration.

@@ -31,6 +31,18 @@ C.TextField {
     hoverEnabled: true // not dependent on platform style hints (also works offscreen)
     verticalAlignment: TextInput.AlignVCenter
     echoMode: password ? TextInput.Password : TextInput.Normal
+    // Never reveal the last typed character, even on platforms with
+    // a nonzero style hint. Reset the active input context only when
+    // this field owns it. For a fresh edit history, retire the field
+    // afterwards (ReplyField), even if it is already empty.
+    passwordMaskDelay: 0
+    function discardInput() {
+        if (activeFocus && inputMethodComposing)
+            Qt.inputMethod.reset()
+        text = ""
+        if (inputMethodComposing)
+            clear()
+    }
     passwordCharacter: "●"
     inputMethodHints: password ? (Qt.ImhHiddenText | Qt.ImhSensitiveData | Qt.ImhNoPredictiveText) : Qt.ImhNone
     background: Fill {

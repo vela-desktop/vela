@@ -41,6 +41,7 @@ public:
             { QStringLiteral("description"), iface->text(QAccessible::Description) },
             { QStringLiteral("checkable"), bool(st.checkable) },
             { QStringLiteral("checked"), bool(st.checked) },
+            { QStringLiteral("protectedText"), bool(st.passwordEdit) },
             { QStringLiteral("pressed"), bool(st.pressed) },
             { QStringLiteral("focusable"), bool(st.focusable) },
             { QStringLiteral("focused"), bool(st.focused) },
@@ -49,6 +50,17 @@ public:
             { QStringLiteral("disabled"), bool(st.disabled) },
             { QStringLiteral("invisible"), bool(st.invisible) },
         };
+    }
+
+    /** Check the public value and text ranges without echoing either in the test log. */
+    Q_INVOKABLE bool conceals(QObject* item, const QString& sample) const
+    {
+        auto* iface = item ? QAccessible::queryAccessibleInterface(item) : nullptr;
+        if (!iface || !iface->isValid() || sample.isEmpty() || iface->text(QAccessible::Value).contains(sample)) {
+            return false;
+        }
+        auto* range = iface->textInterface();
+        return !range || !range->text(0, range->characterCount()).contains(sample);
     }
 
     /** Invoke the same action that a screen reader requests. */

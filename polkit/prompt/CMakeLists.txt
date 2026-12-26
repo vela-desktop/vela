@@ -42,3 +42,17 @@ install(TARGETS vela-polkit-prompt RUNTIME DESTINATION ${CMAKE_INSTALL_LIBEXECDI
 
 vela_add_translations(vela-polkit-prompt ../i18n
     SOURCE_TARGETS vela-polkit-prompt vela-controls)
+
+if(VELA_BUILD_TOOLS)
+    find_package(Qt6 6.7 REQUIRED COMPONENTS QuickTest)
+    qt_add_executable(vela-polkit-prompt-test ../tests/prompt/runner.cpp
+        ${PROJECT_SOURCE_DIR}/common/tests/accessibleprobe.h)
+    target_compile_definitions(vela-polkit-prompt-test PRIVATE
+        QUICK_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/../tests/prompt")
+    target_include_directories(vela-polkit-prompt-test PRIVATE ${PROJECT_SOURCE_DIR}/common/tests)
+    target_link_libraries(vela-polkit-prompt-test PRIVATE Vela::Controls Qt6::QuickTest)
+    target_compile_options(vela-polkit-prompt-test PRIVATE -Wall -Wextra)
+    vela_add_qt_test(NAME prompt-fields COMMAND vela-polkit-prompt-test PRIVATE_DBUS ISOLATE_XDG)
+    vela_add_qt_test(NAME prompt-fields-expressive COMMAND vela-polkit-prompt-test PRIVATE_DBUS ISOLATE_XDG
+        ENVIRONMENT "VELA_TEST_THEME=expressive" "VELA_TEST_ANIMATION_EFFECTS=no")
+endif()

@@ -269,6 +269,12 @@ Behavior:
   indeterminate bar runs.
 - A `retry` clears the field, shakes it and says "The password is incorrect.
   Try again."
+- In 0.3 each question gets a fresh [reply field](../common/controls/ReplyField.qml).
+  A retry, change of identity, response or dismissal drops the editor,
+  its input method composition and its undo history. An echoed question
+  never switches the previous password editor to normal text. This
+  isolates the UI state. Qt does not guarantee erasure of string copies
+  from process memory.
 - A `request` with no password field on screen (e.g. after a fingerprint
   timeout) shows one.
 - The dialog never grows past its output. The band with Yes and No stays in
