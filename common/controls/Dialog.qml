@@ -150,7 +150,9 @@ Item {
         Rectangle {
             id: panel
             objectName: "dialogPanel"
-            enabled: dialog.current
+            // A flyout owns the route through its opener. Disabling that
+            // opener would dismiss the flyout on the very same press.
+            enabled: dialog.current || inputScope.contains(inputScope.route?.overlay, panel)
             width: parent.width
             height: scroller.height + footer.height
             radius: dialog.expressive ? Theme.shapeExtraLarge : Theme.radiusOverlay

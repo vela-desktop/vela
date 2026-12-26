@@ -27,7 +27,7 @@ T.Popup {
     // The most it can be tall without covering the control, for a list that
     // scrolls. What can't be shorter covers it rather than leave the window.
     readonly property real room: Math.max(roomAbove, roomBelow)
-    property OverlayScope input: OverlayScope { owner: flyout.parent }
+    property OverlayScope input: OverlayScope { owner: flyout.parent; fallback: flyout.parent }
     onAboutToShow: {
         if (parent && T.Overlay.overlay)
             controlTop = parent.mapToItem(T.Overlay.overlay, 0, 0).y
