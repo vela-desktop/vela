@@ -731,7 +731,11 @@ void vela_touch_check_tabs(struct vela_touch *touch)
     struct vela_touch_device *device;
     wl_list_for_each(device, &touch->devices, link)
     {
-        if (device->feedback.fullscreen && device->feedback.fullscreen != fullscreen_window(device)) {
+        uint64_t tab = device->feedback.fullscreen;
+        if (!tab && device->sequence.edge.count) {
+            tab = device->feedback.pressed;
+        }
+        if (tab && tab != fullscreen_window(device)) {
             vela_touch_hide_tab(&device->feedback);
         }
     }
@@ -748,7 +752,7 @@ static bool gestures_allowed(struct vela_server *server)
 static enum vela_touch_edge op_edge_at(void *data, struct vela_touch_sequence *sequence, double lx, double ly)
 {
     struct vela_touch *touch = data;
-    const struct vela_touch_device *device = wl_container_of(sequence, device, sequence);
+    struct vela_touch_device *device = wl_container_of(sequence, device, sequence);
     const struct wlr_box *box = &device->output_box;
     // Most downs are not on an edge. Don't walk the window stack for them.
     enum vela_touch_edge edge =
@@ -758,6 +762,7 @@ static enum vela_touch_edge op_edge_at(void *data, struct vela_touch_sequence *s
         || (sequence->settings.fullscreen == VELA_FULLSCREEN_OFF && fullscreen_window(device))) {
         return VELA_EDGE_COUNT;
     }
+    vela_touch_press_edge(&device->feedback, edge, lx, ly);
     return edge;
 }
 

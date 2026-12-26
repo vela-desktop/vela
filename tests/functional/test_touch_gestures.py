@@ -156,6 +156,34 @@ class Gestures(TouchSession):
         self.swipe((0, 0.5), (0.2, 0.5))
         self.assertEqual(self.commands("task-view"), ["task-view"])
 
+    def test_swipe_starts_on_the_tab_before_it_expires(self):
+        log = self.fullscreen("--log-touch")
+        add_screen(self.vela, log)
+        # Bound the time the tab appeared by the synchronous commands.
+        # Retry the setup only if scheduling missed the 200 ms edge wait.
+        for _ in range(3):
+            start = time.monotonic()
+            self.swipe((0, 0.5), (0.2, 0.5))
+            shown = time.monotonic()
+            self.assertFalse(self.commands("task-view"))
+            time.sleep(max(0, start + 1.920 - time.monotonic()))
+            # A previous attempt that timed out can have replayed a
+            # down and cancel to the app. Check only this attempt.
+            offset = len(self.log(log))
+            down = time.monotonic()
+            self.vela.touch("screen", "down", 0, 8 / 1920, 0.5)
+            on_tab = time.monotonic() < start + 2
+            time.sleep(max(0, shown + 2.030 - time.monotonic()))
+            if on_tab and time.monotonic() - down < 0.160:
+                break
+            self.vela.touch("screen", "cancel")
+        else:
+            self.fail("could not straddle the tab timeout inside the edge wait")
+        self.vela.touch("screen", "move", 0, 0.055, 0.5)
+        self.vela.touch("screen", "up", 0)
+        self.assertEqual(self.commands("task-view"), ["task-view"])
+        self.assertNotIn("touch-down", self.log(log)[offset:])
+
     def test_fullscreen_direct_and_disabled(self):
         self.write_config("touchscreen-edge-fullscreen=yes")
         log = self.fullscreen("--log-touch")

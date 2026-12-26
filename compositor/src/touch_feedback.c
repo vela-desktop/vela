@@ -70,6 +70,7 @@ static void destroy_mark(struct vela_touch_mark *mark)
 
 void vela_touch_hide_tab(struct vela_touch_feedback *feedback)
 {
+    feedback->pressed = 0;
     if (feedback->fullscreen) {
         feedback->fullscreen = 0;
         vela_touch_mark_hide(&feedback->tab);
@@ -79,19 +80,28 @@ void vela_touch_hide_tab(struct vela_touch_feedback *feedback)
 
 static int expire_tab(void *data)
 {
-    vela_touch_hide_tab(data);
+    // The tab disappears on time, but the swipe that started on it
+    // still has its ordinary edge wait to travel the required distance.
+    struct vela_touch_feedback *feedback = data;
+    feedback->fullscreen = 0;
+    vela_touch_mark_hide(&feedback->tab);
     return 0;
+}
+
+void vela_touch_press_edge(struct vela_touch_feedback *feedback, enum vela_touch_edge edge, double lx, double ly)
+{
+    bool hit = feedback->fullscreen && feedback->edge == edge && wlr_box_contains_point(&feedback->target, lx, ly);
+    feedback->pressed = hit ? feedback->fullscreen : 0;
 }
 
 bool vela_touch_confirm_edge(struct vela_touch_feedback *feedback, struct vela_server *server,
     const struct wlr_box *output, const struct vela_held_edge *held, uint64_t fullscreen)
 {
-    const struct vela_touch_sample down = held->samples[0];
-    if (feedback->fullscreen == fullscreen && feedback->edge == held->edge
-        && wlr_box_contains_point(&feedback->target, down.x, down.y)) {
+    if (feedback->pressed == fullscreen) {
         vela_touch_hide_tab(feedback);
         return true;
     }
+    const struct vela_touch_sample down = held->samples[0];
     if (!feedback->timer) {
         feedback->timer = wl_event_loop_add_timer(server->loop, expire_tab, feedback);
     }
