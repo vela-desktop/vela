@@ -648,7 +648,7 @@ if(VELA_BUILD_TOOLS)
 endif()
 
 vela_add_translations(vela-shell i18n
-    SOURCE_TARGETS vela-settings-catalog vela-shell vela-bluetooth-client vela-bluetooth-ui
+    SOURCE_TARGETS vela-settings-catalog vela-shell vela-controls vela-bluetooth-client vela-bluetooth-ui
     vela-apps vela-notifications vela-system-actions vela-service-menus
     vela-network vela-system-status vela-brightness-model vela-thumbnails
     vela-battery vela-shell-config vela-calculator vela-toplevels vela-clipboard

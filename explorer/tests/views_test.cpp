@@ -17,6 +17,7 @@
 #include <QCoreApplication>
 #include <QQuickWindow>
 #include <QTest>
+#include <QTranslator>
 #include <QDir>
 #include <QEvent>
 #include <QVariantList>
@@ -124,6 +125,7 @@ public:
         return true;
     }
 
+    Q_INVOKABLE void chooseApp(const QString& path) { emit asked(QStringLiteral("choose"), { path }); }
     Q_INVOKABLE QVariantList appsFor(const QString&) const { return {}; }
     Q_INVOKABLE bool isLink(const QString&) const { return false; }
     Q_INVOKABLE bool isArchive(const QString&) const { return false; }
@@ -216,6 +218,8 @@ class Setup : public QObject {
 public slots:
     void qmlEngineAvailable(QQmlEngine* engine)
     {
+        m_engine = engine;
+        engine->rootContext()->setContextProperty(QStringLiteral("Languages"), this);
         QCoreApplication::setOrganizationName(QStringLiteral("VelaTest"));
         vela::controls::install(*engine, Appearance::Mode::Apps);
         engine->addImageProvider(QStringLiteral("fileicon"), new IconProvider(32));
@@ -235,6 +239,20 @@ public slots:
         fake->setParent(engine);
         engine->rootContext()->setContextProperty(QStringLiteral("Places"), fake);
     }
+    bool italian(bool enable)
+    {
+        if (enable) {
+            if (!m_italian.load(QStringLiteral(VELA_TEST_FILES_IT))
+                || !QCoreApplication::installTranslator(&m_italian)) {
+                return false;
+            }
+        } else {
+            QCoreApplication::removeTranslator(&m_italian);
+        }
+        m_engine->retranslate();
+        return true;
+    }
+
     // Every test file's view is gone, the application is still here. Since Qt
     // 6.12.1 the delegates a destroyed view kept for reuse (reuseItems) are
     // left to a deferred delete; no event loop runs after the last file, so
@@ -244,6 +262,8 @@ public slots:
     void cleanupTestCase() { QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete); }
 
 private:
+    QQmlEngine* m_engine = nullptr;
+    QTranslator m_italian;
     TestTransferOps m_ops;
     TestServiceMenus m_serviceMenus;
 };

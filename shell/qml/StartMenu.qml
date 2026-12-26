@@ -265,12 +265,12 @@ Window {
         const entries = []
         const recent = Jumps.recent(id, 5)
         if (recent.length > 0) {
-            entries.push({ key: "start.recent", header: qsTr("Recent") })
+            entries.push({ key: "start.recent", get header() { return qsTr("Recent") } })
             recent.forEach(f => entries.push({ key: "start.recent", text: f.name.replace(/&/g, "&&"), icon: f.icon, action: () => { Apps.launchWithFile(id, f.url); root.close() } }))
         }
         const actions = Apps.actions(id)
         if (actions.length > 0) {
-            entries.push({ key: "start.tasks", header: qsTr("Tasks") })
+            entries.push({ key: "start.tasks", get header() { return qsTr("Tasks") } })
             actions.forEach(a => entries.push({ key: "start.tasks", text: a.name.replace(/&/g, "&&"), icon: a.icon, action: () => { Apps.launchAction(id, a.id); root.close() } }))
         }
         if (entries.length > 0) {
@@ -278,23 +278,23 @@ Window {
         }
         const inStart = Shell.startPins.indexOf(id) >= 0
         const taskbar = Tasks.isPinned(id)
-            ? { key: "start.taskbar", text: qsTr("Unpin from &taskbar"), icon: "window-unpin", action: () => Tasks.unpin(id) }
-            : { key: "start.taskbar", text: qsTr("Pin to &taskbar"), icon: "window-pin", action: () => Tasks.pin(id) }
-        const desktop = { key: "start.desktop", text: qsTr("Add to &desktop"), icon: "user-desktop-symbolic", action: () => root.addToDesktop(id) }
+            ? { key: "start.taskbar", get text() { return qsTr("Unpin from &taskbar") }, icon: "window-unpin", action: () => Tasks.unpin(id) }
+            : { key: "start.taskbar", get text() { return qsTr("Pin to &taskbar") }, icon: "window-pin", action: () => Tasks.pin(id) }
+        const desktop = { key: "start.desktop", get text() { return qsTr("Add to &desktop") }, icon: "user-desktop-symbolic", action: () => root.addToDesktop(id) }
         const launcher = Apps.desktopFile(id)
-        const folder = { key: "start.location", text: qsTr("Open file &location"), icon: "document-open-folder", action: () => { System.showInFolder(launcher); root.close() } }
-        const uninstall = { key: "start.uninstall", text: qsTr("&Uninstall"), icon: "edit-delete", enabled: System.canUninstall(launcher), action: () => { System.uninstall(launcher); root.close() } }
+        const folder = { key: "start.location", get text() { return qsTr("Open file &location") }, icon: "document-open-folder", action: () => { System.showInFolder(launcher); root.close() } }
+        const uninstall = { key: "start.uninstall", get text() { return qsTr("&Uninstall") }, icon: "edit-delete", enabled: System.canUninstall(launcher), action: () => { System.uninstall(launcher); root.close() } }
         // The same flat menu for a pinned tile and for all apps; a pinned
         // tile can also move to the front.
         entries.push(inStart
-            ? { key: "start.pin", text: qsTr("&Unpin from Start"), icon: "window-unpin", action: () => Shell.unpinFromStart(id) }
-            : { key: "start.pin", text: qsTr("&Pin to Start"), icon: "window-pin", action: () => Shell.pinToStart(id) })
+            ? { key: "start.pin", get text() { return qsTr("&Unpin from Start") }, icon: "window-unpin", action: () => Shell.unpinFromStart(id) }
+            : { key: "start.pin", get text() { return qsTr("&Pin to Start") }, icon: "window-pin", action: () => Shell.pinToStart(id) })
         if (pinnedTile) {
-            entries.push({ key: "start.front", text: qsTr("Move to &front"), icon: "go-top", enabled: Shell.startPins.indexOf(id) > 0, action: () => Shell.moveStartPinToFront(id) })
+            entries.push({ key: "start.front", get text() { return qsTr("Move to &front") }, icon: "go-top", enabled: Shell.startPins.indexOf(id) > 0, action: () => Shell.moveStartPinToFront(id) })
         }
         // Out of Start altogether, search included (§5.4); Settings > Start
         // brings it back.
-        const hide = { key: "start.hide", text: qsTr("&Hide from Start"), icon: "view-hidden", action: () => Config.setStartHidden(id, true) }
+        const hide = { key: "start.hide", get text() { return qsTr("&Hide from Start") }, icon: "view-hidden", action: () => Config.setStartHidden(id, true) }
         entries.push(taskbar, desktop, hide, { separator: true }, folder, uninstall)
         return entries
     }
@@ -309,8 +309,8 @@ Window {
     function openCalculatorMenu(item, x, y, row) {
         const p = screenPoint(item, x, y)
         Menus.open([
-            { text: qsTr("&Copy"), icon: "edit-copy", action: () => root.activateResult(row) },
-            { text: qsTr("Copy &expression"), icon: "edit-copy", action: () => { if (Results.copyExpression(row)) root.close() } }
+            { get text() { return qsTr("&Copy") }, icon: "edit-copy", action: () => root.activateResult(row) },
+            { get text() { return qsTr("Copy &expression") }, icon: "edit-copy", action: () => { if (Results.copyExpression(row)) root.close() } }
         ], p.x, p.y, { screen: root.screen ? root.screen.name : Shell.primaryScreen })
     }
 

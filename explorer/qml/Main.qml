@@ -272,11 +272,11 @@ AppWindow {
                                 } else if (mouse.button === Qt.RightButton) {
                                     const p = mapToItem(null, mouse.x, mouse.y)
                                     menuLayer.open([
-                                        { text: qsTr("&Duplicate tab"), icon: "tab-duplicate", action: () => root.newTab(tabButton.modelData.location, "") },
-                                        { text: qsTr("Move to new &window"), icon: "window-new", action: () => { Ops.newWindow(tabButton.modelData.location); root.closeTab(tabButton.index) } },
+                                        { get text() { return qsTr("&Duplicate tab") }, icon: "tab-duplicate", action: () => root.newTab(tabButton.modelData.location, "") },
+                                        { get text() { return qsTr("Move to new &window") }, icon: "window-new", action: () => { Ops.newWindow(tabButton.modelData.location); root.closeTab(tabButton.index) } },
                                         { separator: true },
-                                        { text: qsTr("&Close tab"), icon: "tab-close", shortcut: "Ctrl+W", action: () => root.closeTab(tabButton.index) },
-                                        { text: qsTr("Close &other tabs"), enabled: root.tabs.length > 1, action: () => {
+                                        { get text() { return qsTr("&Close tab") }, icon: "tab-close", shortcut: "Ctrl+W", action: () => root.closeTab(tabButton.index) },
+                                        { get text() { return qsTr("Close &other tabs") }, enabled: root.tabs.length > 1, action: () => {
                                             const keep = tabButton.modelData
                                             for (let i = root.tabs.length - 1; i >= 0; --i) if (root.tabs[i] !== keep) root.closeTab(i)
                                         } }

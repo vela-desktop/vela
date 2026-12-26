@@ -115,28 +115,28 @@ Flickable {
     function entryMenu(entry) {
         const loc = entry.location
         if (entry.volume !== "") {
-            return [{ text: qsTr("&Open"), icon: "document-open", action: () => pane.openVolume(entry.volume) }]
+            return [{ get text() { return qsTr("&Open") }, icon: "document-open", action: () => pane.openVolume(entry.volume) }]
         }
         const entries = [
-            { text: qsTr("&Open"), icon: "document-open", action: () => pane.navigate(loc) },
-            { text: qsTr("Open in new &tab"), icon: "tab-new", action: () => pane.openInNewTab(loc) },
-            { text: qsTr("Open in new &window"), icon: "window-new", action: () => Ops.newWindow(loc) }
+            { get text() { return qsTr("&Open") }, icon: "document-open", action: () => pane.navigate(loc) },
+            { get text() { return qsTr("Open in new &tab") }, icon: "tab-new", action: () => pane.openInNewTab(loc) },
+            { get text() { return qsTr("Open in new &window") }, icon: "window-new", action: () => Ops.newWindow(loc) }
         ]
         if (loc.startsWith("/") && loc !== Places.trash) {
             entries.push({ separator: true })
             entries.push(Places.isPinned(loc)
-                ? { text: qsTr("&Unpin from Quick access"), icon: "window-unpin", action: () => Places.unpin(loc) }
-                : { text: qsTr("Pin to &Quick access"), icon: "window-pin", action: () => Places.pin(loc) })
-            entries.push({ text: qsTr("Open in &Terminal"), icon: "utilities-terminal-symbolic", action: () => System.openTerminal(loc) })
+                ? { get text() { return qsTr("&Unpin from Quick access") }, icon: "window-unpin", action: () => Places.unpin(loc) }
+                : { get text() { return qsTr("Pin to &Quick access") }, icon: "window-pin", action: () => Places.pin(loc) })
+            entries.push({ get text() { return qsTr("Open in &Terminal") }, icon: "utilities-terminal-symbolic", action: () => System.openTerminal(loc) })
             if (entry.device !== "") {
-                entries.push({ text: qsTr("E&ject"), icon: "media-eject", action: () => Places.eject(entry.device) })
+                entries.push({ get text() { return qsTr("E&ject") }, icon: "media-eject", action: () => Places.eject(entry.device) })
             }
             entries.push({ separator: true })
-            entries.push({ text: qsTr("P&roperties"), icon: "document-properties", action: () => Ops.showProperties([loc]) })
+            entries.push({ get text() { return qsTr("P&roperties") }, icon: "document-properties", action: () => Ops.showProperties([loc]) })
         }
         if (loc === Places.trash) {
             entries.push({ separator: true })
-            entries.push({ text: qsTr("&Empty Recycle Bin"), icon: "trash-empty", action: () => Ops.emptyTrash() })
+            entries.push({ get text() { return qsTr("&Empty Recycle Bin") }, icon: "trash-empty", action: () => Ops.emptyTrash() })
         }
         return entries
     }

@@ -195,8 +195,8 @@ Window {
                         const id = entry.id
                         const p = root.screenPoint(button, 0, button.height)
                         Menus.open([
-                            { text: entry.pinned ? qsTr("&Unpin") : qsTr("&Pin"), icon: entry.pinned ? "window-unpin" : "window-pin", action: () => Clip.togglePin(id) },
-                            { text: qsTr("&Delete"), icon: "edit-delete", shortcut: qsTr("Del"), action: () => Clip.remove(id) }
+                            { get text() { return entry.pinned ? qsTr("&Unpin") : qsTr("&Pin") }, icon: entry.pinned ? "window-unpin" : "window-pin", action: () => Clip.togglePin(id) },
+                            { get text() { return qsTr("&Delete") }, icon: "edit-delete", get shortcut() { return qsTr("Del") }, action: () => Clip.remove(id) }
                         ], p.x, p.y, { screen: root.screen ? root.screen.name : "" })
                     }
                 }

@@ -4,6 +4,7 @@
 import QtQuick
 import QtTest
 import "../qml"
+import Vela.Controls
 
 // A file's menu (TabPage.qml) acts on the files it was opened on: a copy that
 // ends, or a new file, takes the selection while the menu is open.
@@ -17,6 +18,10 @@ Item {
         property bool showHidden: false
         property int navWidth: 200
         property int paneWidth: 280
+        property int colDateWidth: 160
+        property int colTypeWidth: 170
+        property int colSizeWidth: 100
+        property int colPathWidth: 260
         property string pane: ""
         property var confirmed: null
         property string question: ""
@@ -24,6 +29,10 @@ Item {
         function confirm(title, text, yes, action) { question = title; confirmed = action }
     }
     TabPage { id: page; anchors.fill: parent; win: win }
+    // Also cross the signal boundary used by the shell and NavPane.
+    signal openRequested(var entries)
+    onOpenRequested: entries => stack.open(entries, 10, 10, { keyboard: true })
+    MenuStack { id: stack; anchors.fill: parent }
     SignalSpy { id: asked; target: Ops; signalName: "asked" }
 
     TestCase {
@@ -41,7 +50,11 @@ Item {
             win.confirmed = null
             asked.clear()
         }
-        function cleanup() { Places.trash = "trash:" }
+        function cleanup() {
+            stack.closeAll(false)
+            Languages.italian(false)
+            Places.trash = "trash:"
+        }
 
         function entry(text) {
             return page.itemEntries(page.model.selectedPaths()).find(e => e.text === text)
@@ -50,6 +63,42 @@ Item {
         function anotherFileAppears() {
             Ops.created(second, false)
             compare(page.model.selectedPaths(), [second])
+        }
+
+        function test_open_submenu_switches_language_and_keeps_its_file_data() {
+            return [{ tag: "direct" }, { tag: "viaSignal" }]
+        }
+
+        function test_open_submenu_switches_language_and_keeps_its_file(data) {
+            const entries = page.itemEntries(page.model.selectedPaths())
+            if (data.tag === "direct")
+                stack.open(entries, 10, 10, { keyboard: true })
+            else
+                root.openRequested(entries)
+            const menu = stack.panels[0]
+            const index = menu.visibleEntries.findIndex(e => e.key === "file.openWith")
+            verify(index >= 0)
+            menu.currentIndex = index
+            keyClick(Qt.Key_Right)
+            compare(stack.panels.length, 2)
+            const submenu = stack.panels[1]
+            const parent = findChild(menu, "menuRow:" + index)
+            const item = findChild(submenu, "menuRow:0")
+            compare(parent.Accessible.name, "Open with")
+            compare(item.Accessible.name, "Choose another app")
+            compare(menu.accessKey(menu.visibleEntries[index]), "w")
+            page.model.select(page.model.indexOf(second))
+            verify(Languages.italian(true))
+            compare(parent.Accessible.name, "Apri con")
+            compare(item.Accessible.name, "Scegli un'altra app")
+            compare(menu.accessKey(menu.visibleEntries[index]), "c")
+            compare(submenu.accessKey(submenu.visibleEntries[0]), "s")
+            keyClick(Qt.Key_C)
+            verify(stack.isOpen)
+            keyClick(Qt.Key_S)
+            tryCompare(asked, "count", 1)
+            compare(asked.signalArguments[0][0], "choose")
+            compare(asked.signalArguments[0][1], [first])
         }
 
         function test_open_keeps_its_file() {

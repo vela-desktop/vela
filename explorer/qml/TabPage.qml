@@ -274,48 +274,48 @@ Item {
     }
     function newEntries() {
         const entries = [
-            { text: qsTr("&Folder"), icon: "folder-new", shortcut: qsTr("Ctrl+Shift+N"), action: () => Ops.createFolder(page.location) },
-            { text: qsTr("&Shortcut"), icon: "insert-link", action: () => Ops.newShortcut(page.location) },
+            { get text() { return qsTr("&Folder") }, icon: "folder-new", get shortcut() { return qsTr("Ctrl+Shift+N") }, action: () => Ops.createFolder(page.location) },
+            { get text() { return qsTr("&Shortcut") }, icon: "insert-link", action: () => Ops.newShortcut(page.location) },
             { separator: true },
-            { text: qsTr("&Text Document"), icon: "text-plain", action: () => Ops.createFile(page.location, "") }
+            { get text() { return qsTr("&Text Document") }, icon: "text-plain", action: () => Ops.createFile(page.location, "") }
         ]
         Ops.templates().forEach(t => entries.push({ text: t.name.replace(/&/g, "&&"), icon: t.icon, action: () => Ops.createFile(page.location, t.path) }))
         return entries
     }
     function sortEntries() {
-        const sort = (text, column) => ({ text: text, radio: true, checked: folder.sortColumn === column, action: () => folder.sortBy(column, folder.sortDescending) })
+        const sort = (text, column) => ({ get text() { return text() }, radio: true, checked: folder.sortColumn === column, action: () => folder.sortBy(column, folder.sortDescending) })
         return [
-            sort(qsTr("&Name"), 0), sort(qsTr("&Date modified"), 1), sort(qsTr("&Type"), 2), sort(qsTr("Si&ze"), 3),
+            sort(() => qsTr("&Name"), 0), sort(() => qsTr("&Date modified"), 1), sort(() => qsTr("&Type"), 2), sort(() => qsTr("Si&ze"), 3),
             { separator: true },
-            { text: qsTr("&Ascending"), radio: true, checked: !folder.sortDescending, action: () => folder.sortBy(folder.sortColumn, false) },
-            { text: qsTr("D&escending"), radio: true, checked: folder.sortDescending, action: () => folder.sortBy(folder.sortColumn, true) }
+            { get text() { return qsTr("&Ascending") }, radio: true, checked: !folder.sortDescending, action: () => folder.sortBy(folder.sortColumn, false) },
+            { get text() { return qsTr("D&escending") }, radio: true, checked: folder.sortDescending, action: () => folder.sortBy(folder.sortColumn, true) }
         ]
     }
     function viewEntries() {
-        const mode = (text, value, shortcut, icon) => ({ text: text, icon: icon, radio: true, checked: viewMode === value, shortcut: shortcut, action: () => win.setViewMode(page.location, value) })
+        const mode = (text, value, shortcut, icon) => ({ get text() { return text() }, icon: icon, radio: true, checked: viewMode === value, get shortcut() { return shortcut() }, action: () => win.setViewMode(page.location, value) })
         return [
-            mode(qsTr("&Large icons"), "large", qsTr("Ctrl+Shift+2"), "view-list-icons"),
-            mode(qsTr("&Medium icons"), "medium", qsTr("Ctrl+Shift+3"), "view-list-icons"),
-            mode(qsTr("&Small icons"), "small", qsTr("Ctrl+Shift+4"), "view-list-text"),
-            mode(qsTr("&Details"), "details", qsTr("Ctrl+Shift+6"), "view-list-details"),
+            mode(() => qsTr("&Large icons"), "large", () => qsTr("Ctrl+Shift+2"), "view-list-icons"),
+            mode(() => qsTr("&Medium icons"), "medium", () => qsTr("Ctrl+Shift+3"), "view-list-icons"),
+            mode(() => qsTr("&Small icons"), "small", () => qsTr("Ctrl+Shift+4"), "view-list-text"),
+            mode(() => qsTr("&Details"), "details", () => qsTr("Ctrl+Shift+6"), "view-list-details"),
             { separator: true },
-            { text: qsTr("S&how"), icon: "view-visible", children: [
-                { text: qsTr("&Preview pane"), checked: win.pane === "preview", shortcut: "Alt+P", action: () => win.togglePane("preview") },
-                { text: qsTr("&Details pane"), checked: win.pane === "details", shortcut: qsTr("Alt+Shift+P"), action: () => win.togglePane("details") },
+            { get text() { return qsTr("S&how") }, icon: "view-visible", children: [
+                { get text() { return qsTr("&Preview pane") }, checked: win.pane === "preview", shortcut: "Alt+P", action: () => win.togglePane("preview") },
+                { get text() { return qsTr("&Details pane") }, checked: win.pane === "details", get shortcut() { return qsTr("Alt+Shift+P") }, action: () => win.togglePane("details") },
                 { separator: true },
-                { text: qsTr("&Hidden items"), checked: page.showHidden, shortcut: "Ctrl+H", action: () => win.showHidden = !win.showHidden }
+                { get text() { return qsTr("&Hidden items") }, checked: page.showHidden, shortcut: "Ctrl+H", action: () => win.showHidden = !win.showHidden }
             ] }
         ]
     }
     function moreEntries() {
         const propertyTargets = folder.selectionCount > 0 ? folder.selectedPaths() : [page.location]
         return [
-            { text: qsTr("Select &all"), icon: "edit-select-all", shortcut: "Ctrl+A", action: () => folder.selectAll() },
-            { text: qsTr("Select &none"), icon: "edit-select-none", action: () => folder.clearSelection() },
-            { text: qsTr("&Invert selection"), icon: "edit-select-invert", action: () => folder.invertSelection() },
+            { get text() { return qsTr("Select &all") }, icon: "edit-select-all", shortcut: "Ctrl+A", action: () => folder.selectAll() },
+            { get text() { return qsTr("Select &none") }, icon: "edit-select-none", action: () => folder.clearSelection() },
+            { get text() { return qsTr("&Invert selection") }, icon: "edit-select-invert", action: () => folder.invertSelection() },
             { separator: true },
-            { text: qsTr("Open in &Terminal"), icon: "utilities-terminal-symbolic", enabled: page.isFolder, action: () => System.openTerminal(page.location) },
-            { text: qsTr("P&roperties"), icon: "document-properties", shortcut: qsTr("Alt+Enter"),
+            { get text() { return qsTr("Open in &Terminal") }, icon: "utilities-terminal-symbolic", enabled: page.isFolder, action: () => System.openTerminal(page.location) },
+            { get text() { return qsTr("P&roperties") }, icon: "document-properties", get shortcut() { return qsTr("Alt+Enter") },
               action: () => Ops.showProperties(propertyTargets) }
         ]
     }
@@ -328,70 +328,70 @@ Item {
     function itemEntries(paths) {
         if (isTrash) {
             return [
-                { text: qsTr("&Restore"), icon: "edit-undo", action: () => Ops.restoreFromTrash(paths) },
+                { get text() { return qsTr("&Restore") }, icon: "edit-undo", action: () => Ops.restoreFromTrash(paths) },
                 { separator: true },
-                { text: qsTr("Cu&t"), icon: "edit-cut", enabled: false },
-                { text: qsTr("&Delete permanently"), icon: "edit-delete", shortcut: qsTr("Del"), action: () => page.deleteItems(paths, true) },
+                { get text() { return qsTr("Cu&t") }, icon: "edit-cut", enabled: false },
+                { get text() { return qsTr("&Delete permanently") }, icon: "edit-delete", get shortcut() { return qsTr("Del") }, action: () => page.deleteItems(paths, true) },
                 { separator: true },
-                { key: "file.properties", text: qsTr("P&roperties"), icon: "document-properties", action: () => Ops.showProperties(paths) }
+                { key: "file.properties", get text() { return qsTr("P&roperties") }, icon: "document-properties", action: () => Ops.showProperties(paths) }
             ]
         }
         const single = paths.length === 1 ? paths[0] : ""
         const singleDir = single !== "" && folder.isDirAt(folder.indexOf(single))
         const files = paths.filter(p => !folder.isDirAt(folder.indexOf(p)))
         const entries = [{ iconRow: [
-            { key: "file.cut", icon: "edit-cut", text: qsTr("Cut"), action: () => Ops.cut(paths) },
-            { key: "file.copy", icon: "edit-copy", text: qsTr("Copy"), action: () => Ops.copy(paths) },
-            { key: "file.rename", icon: "edit-rename", text: qsTr("Rename"), enabled: single !== "", action: () => page.renamingPath = single },
-            { key: "file.share", icon: "document-share", text: qsTr("Share"), enabled: files.length > 0, action: () => Ops.share(files) },
-            { key: "file.delete", icon: "edit-delete", text: qsTr("Delete"), action: () => Ops.trash(paths) }
+            { key: "file.cut", icon: "edit-cut", get text() { return qsTr("Cut") }, action: () => Ops.cut(paths) },
+            { key: "file.copy", icon: "edit-copy", get text() { return qsTr("Copy") }, action: () => Ops.copy(paths) },
+            { key: "file.rename", icon: "edit-rename", get text() { return qsTr("Rename") }, enabled: single !== "", action: () => page.renamingPath = single },
+            { key: "file.share", icon: "document-share", get text() { return qsTr("Share") }, enabled: files.length > 0, action: () => Ops.share(files) },
+            { key: "file.delete", icon: "edit-delete", get text() { return qsTr("Delete") }, action: () => Ops.trash(paths) }
         ] }]
-        entries.push({ key: "file.open", text: qsTr("&Open"), icon: "document-open", shortcut: qsTr("Enter"), action: () => page.openItems(paths) })
+        entries.push({ key: "file.open", get text() { return qsTr("&Open") }, icon: "document-open", get shortcut() { return qsTr("Enter") }, action: () => page.openItems(paths) })
         if (singleDir) {
-            entries.push({ key: "file.newTab", text: qsTr("Open in new &tab"), icon: "page-new", action: () => page.openInNewTab(single) })
-            entries.push({ key: "file.newWindow", text: qsTr("Open in new &window"), icon: "window-new", action: () => Ops.newWindow(single) })
+            entries.push({ key: "file.newTab", get text() { return qsTr("Open in new &tab") }, icon: "page-new", action: () => page.openInNewTab(single) })
+            entries.push({ key: "file.newWindow", get text() { return qsTr("Open in new &window") }, icon: "window-new", action: () => Ops.newWindow(single) })
         }
         if (single !== "" && !singleDir) {
             const apps = Ops.appsFor(single)
             const openWith = apps.map(a => ({ text: a.name.replace(/&/g, "&&"), icon: a.icon, action: () => Ops.openWith(a.id, single) }))
             if (openWith.length > 0) openWith.push({ separator: true })
-            openWith.push({ text: qsTr("Choose another app"), action: () => Ops.chooseApp(single) })
-            entries.push({ key: "file.openWith", text: qsTr("Open &with"), icon: "document-open", children: openWith })
+            openWith.push({ get text() { return qsTr("Choose another app") }, action: () => Ops.chooseApp(single) })
+            entries.push({ key: "file.openWith", get text() { return qsTr("Open &with") }, icon: "document-open", children: openWith })
         }
         // A shortcut: where the original is.
         if (single !== "" && Ops.isLink(single)) {
             const target = Ops.linkTarget(single)
-            entries.push({ key: "file.location", text: qsTr("Open file &location"), icon: "folder-open-symbolic",
+            entries.push({ key: "file.location", get text() { return qsTr("Open file &location") }, icon: "folder-open-symbolic",
                 action: () => page.navigate(target.substring(0, target.lastIndexOf("/")) || "/", target) })
         }
         if (files.length > 0 && files.length === paths.length) {
             const favorite = Places.allFavorites(files)
             entries.push(favorite
-                ? { key: "file.favorite", text: qsTr("Remove from &Favorites"), icon: "starred-symbolic", action: () => files.forEach(p => Places.setFavorite(p, false)) }
-                : { key: "file.favorite", text: qsTr("Add to &Favorites"), icon: "starred-symbolic", action: () => files.forEach(p => Places.setFavorite(p, true)) })
+                ? { key: "file.favorite", get text() { return qsTr("Remove from &Favorites") }, icon: "starred-symbolic", action: () => files.forEach(p => Places.setFavorite(p, false)) }
+                : { key: "file.favorite", get text() { return qsTr("Add to &Favorites") }, icon: "starred-symbolic", action: () => files.forEach(p => Places.setFavorite(p, true)) })
         }
         if (singleDir) {
             entries.push(Places.isPinned(single)
-                ? { key: "file.quickAccess", text: qsTr("Unpin from &Quick access"), icon: "window-unpin", action: () => Places.unpin(single) }
-                : { key: "file.quickAccess", text: qsTr("Pin to &Quick access"), icon: "window-pin", action: () => Places.pin(single) })
-            entries.push({ key: "file.terminal", text: qsTr("Open in &Terminal"), icon: "utilities-terminal-symbolic", action: () => System.openTerminal(single) })
+                ? { key: "file.quickAccess", get text() { return qsTr("Unpin from &Quick access") }, icon: "window-unpin", action: () => Places.unpin(single) }
+                : { key: "file.quickAccess", get text() { return qsTr("Pin to &Quick access") }, icon: "window-pin", action: () => Places.pin(single) })
+            entries.push({ key: "file.terminal", get text() { return qsTr("Open in &Terminal") }, icon: "utilities-terminal-symbolic", action: () => System.openTerminal(single) })
         }
         if (single !== "" && Ops.isArchive(single)) {
-            entries.push({ key: "file.extract", text: qsTr("Extract &all..."), icon: "archive-extract", action: () => Ops.extractAll(single) })
+            entries.push({ key: "file.extract", get text() { return qsTr("Extract &all...") }, icon: "archive-extract", action: () => Ops.extractAll(single) })
         }
         entries.push(
-            { key: "file.compress", text: qsTr("Co&mpress to"), icon: "archive-insert", children: [
-                { text: qsTr("&ZIP file"), icon: "application-zip", action: () => Ops.compress(paths, "zip") },
-                { text: qsTr("&7z file"), icon: "application-x-7z-compressed", action: () => Ops.compress(paths, "7z") },
-                { text: qsTr("&TAR file"), icon: "application-x-tar", action: () => Ops.compress(paths, "tar") }
+            { key: "file.compress", get text() { return qsTr("Co&mpress to") }, icon: "archive-insert", children: [
+                { get text() { return qsTr("&ZIP file") }, icon: "application-zip", action: () => Ops.compress(paths, "zip") },
+                { get text() { return qsTr("&7z file") }, icon: "application-x-7z-compressed", action: () => Ops.compress(paths, "7z") },
+                { get text() { return qsTr("&TAR file") }, icon: "application-x-tar", action: () => Ops.compress(paths, "tar") }
             ] },
-            { key: "file.copyPath", text: qsTr("Copy as &path"), icon: "edit-copy-path", shortcut: qsTr("Ctrl+Shift+C"), action: () => Ops.copyAsPath(paths) },
-            { key: "file.createShortcut", text: qsTr("Create &shortcut"), icon: "insert-link", enabled: writable, action: () => Ops.createLinks(paths) })
+            { key: "file.copyPath", get text() { return qsTr("Copy as &path") }, icon: "edit-copy-path", get shortcut() { return qsTr("Ctrl+Shift+C") }, action: () => Ops.copyAsPath(paths) },
+            { key: "file.createShortcut", get text() { return qsTr("Create &shortcut") }, icon: "insert-link", enabled: writable, action: () => Ops.createLinks(paths) })
         const services = serviceEntries(paths)
         if (services.length > 0) entries.push({ separator: true }, ...services)
         entries.push(
             { separator: true },
-            { key: "file.properties", text: qsTr("P&roperties"), icon: "document-properties", shortcut: qsTr("Alt+Enter"), action: () => Ops.showProperties(paths) })
+            { key: "file.properties", get text() { return qsTr("P&roperties") }, icon: "document-properties", get shortcut() { return qsTr("Alt+Enter") }, action: () => Ops.showProperties(paths) })
         return entries
     }
     // The menu of the folder's empty space.
@@ -402,37 +402,37 @@ Item {
     function backgroundEntries() {
         if (isTrash) {
             return [
-                { key: "folder.view", text: qsTr("&View"), icon: "view-list-icons", children: viewEntries() },
-                { key: "folder.sort", text: qsTr("S&ort by"), icon: "view-sort", children: sortEntries() },
-                { key: "folder.refresh", text: qsTr("R&efresh"), icon: "view-refresh", action: () => page.refresh() },
+                { key: "folder.view", get text() { return qsTr("&View") }, icon: "view-list-icons", children: viewEntries() },
+                { key: "folder.sort", get text() { return qsTr("S&ort by") }, icon: "view-sort", children: sortEntries() },
+                { key: "folder.refresh", get text() { return qsTr("R&efresh") }, icon: "view-refresh", action: () => page.refresh() },
                 { separator: true },
-                { text: qsTr("&Empty Recycle Bin"), icon: "trash-empty", enabled: folder.count > 0, action: () => page.askEmptyTrash() }
+                { get text() { return qsTr("&Empty Recycle Bin") }, icon: "trash-empty", enabled: folder.count > 0, action: () => page.askEmptyTrash() }
             ]
         }
         const entries = [
-            { key: "folder.view", text: qsTr("&View"), icon: "view-list-icons", children: viewEntries() },
-            { key: "folder.sort", text: qsTr("S&ort by"), icon: "view-sort", children: sortEntries() },
-            { key: "folder.refresh", text: qsTr("R&efresh"), icon: "view-refresh", action: () => page.refresh() },
+            { key: "folder.view", get text() { return qsTr("&View") }, icon: "view-list-icons", children: viewEntries() },
+            { key: "folder.sort", get text() { return qsTr("S&ort by") }, icon: "view-sort", children: sortEntries() },
+            { key: "folder.refresh", get text() { return qsTr("R&efresh") }, icon: "view-refresh", action: () => page.refresh() },
             { separator: true }
         ]
         if (Ops.undoText !== "") {
-            entries.push({ key: "folder.undo", text: qsTr("&Undo ") + Ops.undoText, icon: "edit-undo", shortcut: "Ctrl+Z", action: () => Ops.undo() })
+            entries.push({ key: "folder.undo", get text() { return qsTr("&Undo ") + Ops.undoText }, icon: "edit-undo", shortcut: "Ctrl+Z", action: () => Ops.undo() })
         }
         entries.push(
-            { key: "folder.paste", text: qsTr("&Paste"), icon: "edit-paste", shortcut: "Ctrl+V", enabled: Ops.canPaste, action: () => page.paste() })
+            { key: "folder.paste", get text() { return qsTr("&Paste") }, icon: "edit-paste", shortcut: "Ctrl+V", enabled: Ops.canPaste, action: () => page.paste() })
         if (Ops.canPaste) {
-            entries.push({ key: "folder.pasteShortcut", text: qsTr("Paste &shortcut"), icon: "insert-link", action: () => Ops.pasteLinks(page.location) })
+            entries.push({ key: "folder.pasteShortcut", get text() { return qsTr("Paste &shortcut") }, icon: "insert-link", action: () => Ops.pasteLinks(page.location) })
         }
         entries.push(
             { separator: true },
-            { key: "folder.new", text: qsTr("&New"), icon: "list-add", children: newEntries() },
+            { key: "folder.new", get text() { return qsTr("&New") }, icon: "list-add", children: newEntries() },
             { separator: true },
-            { key: "folder.terminal", text: qsTr("Open in &Terminal"), icon: "utilities-terminal-symbolic", action: () => System.openTerminal(page.location) })
+            { key: "folder.terminal", get text() { return qsTr("Open in &Terminal") }, icon: "utilities-terminal-symbolic", action: () => System.openTerminal(page.location) })
         const services = serviceEntries([page.location])
         if (services.length > 0) entries.push({ separator: true }, ...services)
         entries.push(
             { separator: true },
-            { key: "folder.properties", text: qsTr("P&roperties"), icon: "document-properties", action: () => Ops.showProperties([page.location]) })
+            { key: "folder.properties", get text() { return qsTr("P&roperties") }, icon: "document-properties", action: () => Ops.showProperties([page.location]) })
         return entries
     }
 

@@ -134,7 +134,9 @@ if(VELA_BUILD_TOOLS)
     # recycled delegates take their state without a fade.
     find_package(Qt6 6.5 REQUIRED COMPONENTS QuickTest)
     qt_add_executable(vela-files-views-test tests/views_test.cpp)
-    target_compile_definitions(vela-files-views-test PRIVATE QUICK_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests")
+    target_compile_definitions(vela-files-views-test PRIVATE
+        QUICK_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/tests"
+        VELA_TEST_FILES_IT="${CMAKE_CURRENT_BINARY_DIR}/vela-files_it.qm")
     target_compile_options(vela-files-views-test PRIVATE -Wall -Wextra)
     target_include_directories(vela-files-views-test PRIVATE ${PROJECT_SOURCE_DIR}/common/tests)
     target_link_libraries(vela-files-views-test PRIVATE vela-files-core vela-controls vela-controlsplugin Qt6::QuickTest)
@@ -160,3 +162,7 @@ vela_add_translations(vela-files i18n
     SOURCE_TARGETS vela-files vela-files-core vela-controls
     vela-apps vela-system-actions vela-service-menus vela-thumbnails
     PLURALS_TS_FILE i18n/vela-files_en.ts)
+
+if(TARGET vela-files-views-test)
+    add_dependencies(vela-files-views-test vela-files_lrelease)
+endif()

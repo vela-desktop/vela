@@ -125,29 +125,29 @@ Window {
             }
         }
         moveTo.push({ separator: true })
-        moveTo.push({ text: qsTr("&New desktop"), icon: "list-add", action: () => Desktops.moveWindowToNew(w.id) })
+        moveTo.push({ get text() { return qsTr("&New desktop") }, icon: "list-add", action: () => Desktops.moveWindowToNew(w.id) })
         const appSticky = Desktops.stickyApps.indexOf(w.appId) >= 0
         return [
-            { text: qsTr("Snap &left"), icon: "window-snap-left", action: () => { Shell.windowAction(w.id, "snap-left"); root.close() } },
-            { text: qsTr("Snap &right"), icon: "window-snap-right", action: () => { Shell.windowAction(w.id, "snap-right"); root.close() } },
+            { get text() { return qsTr("Snap &left") }, icon: "window-snap-left", action: () => { Shell.windowAction(w.id, "snap-left"); root.close() } },
+            { get text() { return qsTr("Snap &right") }, icon: "window-snap-right", action: () => { Shell.windowAction(w.id, "snap-right"); root.close() } },
             { separator: true },
-            { text: qsTr("&Move to"), enabled: w.workspace !== -1, children: moveTo },
-            { text: qsTr("&Show this window on all desktops"), checked: w.workspace === -1, action: () => Desktops.setWindowSticky(w.id, w.workspace !== -1) },
-            { text: qsTr("Show windows from this &app on all desktops"), checked: appSticky, enabled: w.appId !== "", action: () => Desktops.setAppSticky(w.id, !appSticky) },
+            { get text() { return qsTr("&Move to") }, enabled: w.workspace !== -1, children: moveTo },
+            { get text() { return qsTr("&Show this window on all desktops") }, checked: w.workspace === -1, action: () => Desktops.setWindowSticky(w.id, w.workspace !== -1) },
+            { get text() { return qsTr("Show windows from this &app on all desktops") }, checked: appSticky, enabled: w.appId !== "", action: () => Desktops.setAppSticky(w.id, !appSticky) },
             { separator: true },
-            { text: qsTr("&Close"), icon: "window-close", action: () => Shell.windowAction(w.id, "close") }
+            { get text() { return qsTr("&Close") }, icon: "window-close", action: () => Shell.windowAction(w.id, "close") }
         ]
     }
     property int renaming: -1
     function desktopMenu(index) {
         return [
-            { text: qsTr("&Rename"), icon: "edit-rename", action: () => root.renaming = index },
-            { text: qsTr("Choose &background"), icon: "draw-brush-symbolic", action: () => { System.trigger("personalize"); root.close() } },
+            { get text() { return qsTr("&Rename") }, icon: "edit-rename", action: () => root.renaming = index },
+            { get text() { return qsTr("Choose &background") }, icon: "draw-brush-symbolic", action: () => { System.trigger("personalize"); root.close() } },
             { separator: true },
-            { text: qsTr("Move &left"), icon: "go-previous", enabled: index > 0, action: () => Desktops.move(index, index - 1) },
-            { text: qsTr("Move r&ight"), icon: "go-next", enabled: index < Desktops.count - 1, action: () => Desktops.move(index, index + 1) },
+            { get text() { return qsTr("Move &left") }, icon: "go-previous", enabled: index > 0, action: () => Desktops.move(index, index - 1) },
+            { get text() { return qsTr("Move r&ight") }, icon: "go-next", enabled: index < Desktops.count - 1, action: () => Desktops.move(index, index + 1) },
             { separator: true },
-            { text: qsTr("&Close"), icon: "window-close", enabled: Desktops.count > 1, action: () => Desktops.remove(index) }
+            { get text() { return qsTr("&Close") }, icon: "window-close", enabled: Desktops.count > 1, action: () => Desktops.remove(index) }
         ]
     }
 

@@ -10,8 +10,11 @@ import Vela.Controls
 // whoever wants a menu calls Menus.open(entries, x, y, options) and the
 // ContextMenu window shows it. x and y are in output coordinates.
 //
-// An entry is a JS object:
-//   { text: "&Open", icon: "document-open", shortcut: "Ctrl+O",
+// An entry is a JS object. Capture targets now and use getters for
+// translatable labels, shortcuts and headers so an open menu can change
+// language without retargeting its actions. Give commands rebuilt while
+// open a commandId including the target, independent of the visibility key.
+//   { get text() { return qsTr("&Open") }, icon: "document-open", shortcut: "Ctrl+O",
 //     enabled: true, checked: true/false (only if checkable), radio: true,
 //     action: function() {...}, children: [entries], context: [entries] }
 //   { separator: true }       a separator line
@@ -163,14 +166,14 @@ QtObject {
         const selected = input.selectedText.length > 0
         const editable = !input.readOnly
         return [
-            { text: qsTr("&Undo"), icon: "edit-undo", shortcut: "Ctrl+Z", enabled: editable && input.canUndo, action: () => input.undo() },
+            { get text() { return qsTr("&Undo") }, icon: "edit-undo", shortcut: "Ctrl+Z", enabled: editable && input.canUndo, action: () => input.undo() },
             { separator: true },
-            { text: qsTr("Cu&t"), icon: "edit-cut", shortcut: "Ctrl+X", enabled: editable && selected, action: () => input.cut() },
-            { text: qsTr("&Copy"), icon: "edit-copy", shortcut: "Ctrl+C", enabled: selected, action: () => input.copy() },
-            { text: qsTr("&Paste"), icon: "edit-paste", shortcut: "Ctrl+V", enabled: editable && input.canPaste, action: () => input.paste() },
-            { text: qsTr("&Delete"), icon: "edit-delete", shortcut: qsTr("Del"), enabled: editable && selected, action: () => input.remove(input.selectionStart, input.selectionEnd) },
+            { get text() { return qsTr("Cu&t") }, icon: "edit-cut", shortcut: "Ctrl+X", enabled: editable && selected, action: () => input.cut() },
+            { get text() { return qsTr("&Copy") }, icon: "edit-copy", shortcut: "Ctrl+C", enabled: selected, action: () => input.copy() },
+            { get text() { return qsTr("&Paste") }, icon: "edit-paste", shortcut: "Ctrl+V", enabled: editable && input.canPaste, action: () => input.paste() },
+            { get text() { return qsTr("&Delete") }, icon: "edit-delete", get shortcut() { return qsTr("Del") }, enabled: editable && selected, action: () => input.remove(input.selectionStart, input.selectionEnd) },
             { separator: true },
-            { text: qsTr("Select &all"), icon: "edit-select-all", shortcut: "Ctrl+A", enabled: input.text.length > 0, action: () => input.selectAll() }
+            { get text() { return qsTr("Select &all") }, icon: "edit-select-all", shortcut: "Ctrl+A", enabled: input.text.length > 0, action: () => input.selectAll() }
         ]
     }
 
@@ -179,11 +182,11 @@ QtObject {
     // desktops: where to move it, and whether it shows on all of them.
     function windowEntries(maximized, minimized, resizable, act, window) {
         const entries = [
-            { text: qsTr("&Restore"), icon: "window-restore", enabled: maximized || minimized, action: () => act("restore") },
-            { text: qsTr("&Move"), icon: "transform-move", enabled: !maximized && !minimized, action: () => act("move") },
-            { text: qsTr("&Size"), icon: "transform-scale", enabled: !maximized && !minimized && resizable, action: () => act("resize") },
-            { text: qsTr("Mi&nimize"), icon: "window-minimize", enabled: !minimized, action: () => act("minimize") },
-            { text: qsTr("Ma&ximize"), icon: "window-maximize", enabled: !maximized && resizable, action: () => act("maximize") }
+            { get text() { return qsTr("&Restore") }, icon: "window-restore", enabled: maximized || minimized, action: () => act("restore") },
+            { get text() { return qsTr("&Move") }, icon: "transform-move", enabled: !maximized && !minimized, action: () => act("move") },
+            { get text() { return qsTr("&Size") }, icon: "transform-scale", enabled: !maximized && !minimized && resizable, action: () => act("resize") },
+            { get text() { return qsTr("Mi&nimize") }, icon: "window-minimize", enabled: !minimized, action: () => act("minimize") },
+            { get text() { return qsTr("Ma&ximize") }, icon: "window-maximize", enabled: !maximized && resizable, action: () => act("maximize") }
         ]
         const desktop = window ? Desktops.workspaceOf(window) : -2 // -1: on all of them; -2: unknown
         if (desktop !== -2) {
@@ -197,15 +200,15 @@ QtObject {
             if (moveTo.length > 0) {
                 moveTo.push({ separator: true })
             }
-            moveTo.push({ text: qsTr("&New desktop"), icon: "list-add", action: () => Desktops.moveWindowToNew(window) })
+            moveTo.push({ get text() { return qsTr("&New desktop") }, icon: "list-add", action: () => Desktops.moveWindowToNew(window) })
             entries.push(
                 { separator: true },
-                { text: qsTr("Move to &desktop"), icon: "virtual-desktops", enabled: desktop !== -1, children: moveTo },
-                { text: qsTr("Show on &all desktops"), checked: desktop === -1, action: () => Desktops.setWindowSticky(window, desktop !== -1) })
+                { get text() { return qsTr("Move to &desktop") }, icon: "virtual-desktops", enabled: desktop !== -1, children: moveTo },
+                { get text() { return qsTr("Show on &all desktops") }, checked: desktop === -1, action: () => Desktops.setWindowSticky(window, desktop !== -1) })
         }
         entries.push(
             { separator: true },
-            { text: qsTr("&Close"), icon: "window-close", shortcut: "Alt+F4", action: () => act("close") })
+            { get text() { return qsTr("&Close") }, icon: "window-close", shortcut: "Alt+F4", action: () => act("close") })
         return entries
     }
 }

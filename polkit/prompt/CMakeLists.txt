@@ -41,4 +41,4 @@ target_link_libraries(vela-polkit-prompt PRIVATE vela-alloc
 install(TARGETS vela-polkit-prompt RUNTIME DESTINATION ${CMAKE_INSTALL_LIBEXECDIR})
 
 vela_add_translations(vela-polkit-prompt ../i18n
-    SOURCE_TARGETS vela-polkit-prompt)
+    SOURCE_TARGETS vela-polkit-prompt vela-controls)
