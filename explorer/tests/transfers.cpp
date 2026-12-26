@@ -476,7 +476,8 @@ class Transfers : public QObject {
         for (const QString& path : paths) {
             using namespace vela::files::removal;
             Target item { path, identify(path) };
-            if (QFileInfo(path).absolutePath() == QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/Trash/files") {
+            if (QFileInfo(path).absolutePath()
+                == QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation) + "/Trash/files") {
                 item.record = trashRecord(path);
             }
             plan.targets.append(item);

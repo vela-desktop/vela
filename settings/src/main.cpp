@@ -49,7 +49,6 @@
 #include <QTimer>
 #include <QtQml/QQmlExtensionPlugin>
 
-
 Q_IMPORT_QML_PLUGIN(Vela_ControlsPlugin)
 Q_IMPORT_QML_PLUGIN(Vela_Bluetooth_UiPlugin)
 
