@@ -65,6 +65,11 @@ the old display still exists, which retires the swapchain through the normal
 platform surface event. Once Qt has a working connection it binds the effects
 again and shows the window. The process, its QML state and models survive.
 
+The authentication prompt draws with Vulkan too and crashed the same way, but
+it has nothing to recover: the agent it answers to ends with the compositor.
+It removes `QT_WAYLAND_RECONNECT` from its own environment, so Qt exits as soon
+as the connection breaks ([polkit agent](polkit-agent.md#43-queue-and-cancellation)).
+
 A Qt file dialog drawn in process owns a second Vulkan surface. It is closed
 through its normal path first, since restoring only its platform window leaves
 a dialog that cannot be dismissed. Reopen it after the restart.
@@ -77,7 +82,9 @@ about being minimized, so a minimized window can reappear.
 `Recovery` in [test_apps.py](../tests/functional/test_apps.py) kills only the
 disposable supervised child, with and without outputs, maximized and under a
 file dialog. It requires the same process, new buffers on the new connection
-and a new frame after input. It does not reset the GPU.
+and a new frame after input. It does not reset the GPU. `PromptAcrossARestart`
+and `AgentTests` in [test_polkit.py](../tests/functional/test_polkit.py) do the
+same under an open prompt.
 
 ## Resource and synchronization ownership
 

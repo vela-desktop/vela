@@ -506,7 +506,7 @@ On Venus, Vela automatically selects:
 
 - the **Vulkan DMA-BUF export** allocator for compositor outputs;
 - `MESA_LOADER_DRIVER_OVERRIDE=zink` for OpenGL clients (since 0.3 the shell,
-  Files and Settings all render with Vulkan), and propagates it to systemd --user (also used
+  Files, Settings and the authentication dialog all render with Vulkan), and propagates it to systemd --user (also used
   by systemd-activated D-Bus services). Direct dbus-daemon activation does not inherit this
   override, because its environment cannot unset it at logout; keeping Zink
   there could break a later desktop on older Mesa.

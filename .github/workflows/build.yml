@@ -150,7 +150,7 @@ jobs:
       - *sources
       - name: Dependencies
         if: steps.sources.outputs.heavy == 'true'
-        run: pacman -S --noconfirm --needed $DEPENDENCIES openssh xorg-server-xvfb xorg-xauth ttf-dejavu
+        run: pacman -S --noconfirm --needed $DEPENDENCIES openssh xorg-server-xvfb xorg-xauth ttf-dejavu vulkan-swrast
 
       - name: ccache cache
         if: steps.sources.outputs.heavy == 'true'
@@ -187,10 +187,10 @@ jobs:
 
       # Run the actual glyph shaders on CPU-only runners. Direct invocation
       # makes unavailable graphics (exit 77) fail here instead of silently skip.
-      - name: Text rendering through Mesa RHI
+      - name: Text rendering through Vulkan (lavapipe)
         if: steps.sources.outputs.heavy == 'true'
         env:
-          LIBGL_ALWAYS_SOFTWARE: '1'
+          QT_QPA_PLATFORM: xcb
           QT_QPA_PLATFORMTHEME: generic
         run: |
           xvfb-run -a build/common/vela-text-rendering-test --capture-dir build/text-rendering-frames
