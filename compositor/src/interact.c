@@ -11,27 +11,37 @@
 #include "input.h"
 #include "layer.h"
 #include "lock.h"
+#include "output.h"
 #include "scene/scene.h"
 #include "scene/surface.h"
 #include "server.h"
 #include "snap.h"
-#include "touch_policy.h"
+#include "snapshot.h"
+#include "touch.h"
 #include "util.h"
 #include "view.h"
+#include "workspace.h"
 
 #include <linux/input-event-codes.h>
 #include <math.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <wlr/config.h>
 #include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_cursor.h>
 #include <wlr/types/wlr_data_device.h>
 #include <wlr/types/wlr_keyboard.h>
 #include <wlr/types/wlr_layer_shell_v1.h>
+#include <wlr/types/wlr_output.h>
 #include <wlr/types/wlr_pointer.h>
 #include <wlr/types/wlr_pointer_constraints_v1.h>
 #include <wlr/types/wlr_seat.h>
 #include <wlr/types/wlr_xcursor_manager.h>
+#include <wlr/types/wlr_xdg_shell.h>
+#if WLR_HAS_XWAYLAND
+#include <wlr/xwayland.h>
+#endif
 #include <wlr/util/edges.h>
 #include <xkbcommon/xkbcommon.h>
 
@@ -252,21 +262,41 @@ void vela_interact_motion(struct vela_server *server, uint32_t time_msec)
     if (server->cursor_mode == VELA_CURSOR_RESIZE && grabbed) {
         double border_x = cursor->x - interaction->grab_x;
         double border_y = cursor->y - interaction->grab_y;
-        const struct wlr_box *box = &interaction->grab_box;
-        int left = box->x;
-        int right = box->x + box->width;
-        int top = box->y;
-        int bottom = box->y + box->height;
+        const struct wlr_fbox *box = &interaction->grab_box;
+        double left = box->x;
+        double right = box->x + box->width;
+        double top = box->y;
+        double bottom = box->y + box->height;
+        if (grabbed->xdg) {
+            // XDG sizes are whole logical units, even if the frame starts
+            // between units. Round the change, not the global coordinates.
+            border_x = left + round(border_x - left);
+            border_y = top + round(border_y - top);
+        }
         uint32_t edges = interaction->resize_edges;
+        double min_w = 1.0;
+        double min_h = 1.0;
+        if (grabbed->xdg) {
+            min_w = fmax(min_w, (double)grabbed->xdg->current.min_width);
+            min_h = fmax(min_h, (double)grabbed->xdg->current.min_height + vela_view_title_bar_height(grabbed));
+        }
+#if WLR_HAS_XWAYLAND
+        else if (grabbed->x11 && grabbed->x11->size_hints
+            && (grabbed->x11->size_hints->flags & XCB_ICCCM_SIZE_HINT_P_MIN_SIZE)) {
+            double d = grabbed->x11_density > 0.0 ? grabbed->x11_density : 1.0;
+            min_w = fmax(min_w, grabbed->x11->size_hints->min_width / d);
+            min_h = fmax(min_h, grabbed->x11->size_hints->min_height / d + vela_view_title_bar_height(grabbed));
+        }
+#endif
         if (edges & WLR_EDGE_TOP) {
-            top = vela_min((int)border_y, bottom - 1);
+            top = fmin(border_y, bottom - min_h);
         } else if (edges & WLR_EDGE_BOTTOM) {
-            bottom = vela_max((int)border_y, top + 1);
+            bottom = fmax(border_y, top + min_h);
         }
         if (edges & WLR_EDGE_LEFT) {
-            left = vela_min((int)border_x, right - 1);
+            left = fmin(border_x, right - min_w);
         } else if (edges & WLR_EDGE_RIGHT) {
-            right = vela_max((int)border_x, left + 1);
+            right = fmax(border_x, left + min_w);
         }
         struct wlr_box geometry = vela_view_geometry(grabbed);
         vela_node_set_position(&grabbed->tree->node, left - geometry.x, top - geometry.y);
@@ -293,8 +323,8 @@ void vela_interact_motion(struct vela_server *server, uint32_t time_msec)
         if (resize_border_at(server, cursor->x, cursor->y, &edges)) {
             unhover_decoration(interaction);
             interaction->hovered_decoration = NULL;
-            wlr_seat_pointer_clear_focus(seat);
             vela_input_constrain(input, NULL);
+            wlr_seat_pointer_clear_focus(seat);
             set_cursor(server, resize_cursor(edges));
             return;
         }
@@ -319,8 +349,8 @@ void vela_interact_motion(struct vela_server *server, uint32_t time_msec)
     }
     if (!hit.surface) {
         set_cursor(server, "default");
-        wlr_seat_pointer_clear_focus(seat);
         vela_input_constrain(input, NULL);
+        wlr_seat_pointer_clear_focus(seat);
         return;
     }
     interaction->cursor = NULL;
@@ -348,8 +378,8 @@ void vela_interact_rebase(struct vela_server *server)
     // Only a pointer at rest: a press, a drag, a Move/Size and a pointer an app
     // locked keep their target; the lock screen retargets its own (lock.c).
     if (server->locked || server->cursor_mode != VELA_CURSOR_PASSTHROUGH || interaction->keyboard.view
-        || seat->pointer_state.button_count > 0 || seat->drag || wlr_seat_pointer_has_grab(seat)
-        || server->input->implicit_grab.surface || pointer_locked(server)) {
+        || interaction->grab_button || seat->pointer_state.button_count > 0 || seat->drag
+        || wlr_seat_pointer_has_grab(seat) || server->input->implicit_grab.surface || pointer_locked(server)) {
         return;
     }
     // What vela_interact_motion() would choose here, without telling the apps
@@ -454,11 +484,42 @@ static void decoration_press(struct vela_server *server, struct vela_view *view,
         interaction->pending_title_drag.view = view;
         interaction->pending_title_drag.x = cursor->x;
         interaction->pending_title_drag.y = cursor->y;
-        interaction->modifier_grab = true; // the release doesn't go to the app
         return;
     }
     case VELA_DECORATION_NONE:
         return;
+    }
+}
+
+static void notify_button(struct vela_server *server, struct wlr_pointer_button_event *event)
+{
+    struct vela_interaction *interaction = server->interaction;
+    struct wlr_seat *seat = server->seat;
+    size_t before = seat->pointer_state.button_count;
+    if (before == 0) {
+        interaction->press_count = 0;
+    }
+    uint32_t serial = wlr_seat_pointer_notify_button(seat, event->time_msec, event->button, event->state);
+    if (serial) {
+        interaction->last_pointer_serial = serial;
+        interaction->last_pointer_client = seat->pointer_state.focused_client;
+        if (event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
+            interaction->last_pointer_press_serial = serial;
+            interaction->last_pointer_press_client = seat->pointer_state.focused_client;
+        }
+    }
+    // Keep only presses the seat actually delivered to a client.
+    if (seat->pointer_state.button_count > before && serial && interaction->press_count < WLR_POINTER_BUTTONS_CAP) {
+        size_t i = interaction->press_count++;
+        interaction->presses[i].serial = serial;
+        interaction->presses[i].button = event->button;
+    } else if (seat->pointer_state.button_count < before) {
+        for (size_t i = 0; i < interaction->press_count; ++i) {
+            if (interaction->presses[i].button == event->button) {
+                interaction->presses[i] = interaction->presses[--interaction->press_count];
+                break;
+            }
+        }
     }
 }
 
@@ -485,10 +546,27 @@ void vela_interact_button(struct vela_server *server, struct wlr_pointer_button_
         return;
     }
 
+    // For client-initiated moves and resizes, the seat owns the press.
+    // Leave grab_button unset so the matching release still goes to
+    // the client below.
+    uint32_t drag_button = interaction->grab_button;
+    if (!drag_button && server->grabbed && !interaction->keyboard.view) {
+        drag_button = interaction->client_button;
+    }
+    // A second button cannot take over a drag or end it on release.
+    // Only finish presses the seat already saw. wlroots ignores unmatched
+    // releases, including any that arrive after our own button is up.
+    if (drag_button && event->button != drag_button) {
+        if (!pressed) {
+            notify_button(server, event);
+        }
+        return;
+    }
+
     // Keyboard "Move" or "Size" in progress: a click confirms.
     if (interaction->keyboard.view && pressed) {
         finish_keyboard(server, true);
-        interaction->modifier_grab = true; // not even the release reaches the app
+        interaction->grab_button = event->button;
         return;
     }
 
@@ -501,39 +579,53 @@ void vela_interact_button(struct vela_server *server, struct wlr_pointer_button_
             vela_focus_view(server, view);
             vela_interact_begin(server, view, VELA_CURSOR_RESIZE, edges, true);
             if (server->cursor_mode != VELA_CURSOR_PASSTHROUGH) {
-                interaction->modifier_grab = true; // not even the release reaches the app
+                interaction->grab_button = event->button;
                 return;
             }
         }
     }
 
+    struct vela_hit hit = { 0 };
+    if (pressed) {
+        hit = vela_scene_at(server->scene, cursor->x, cursor->y);
+    }
+    struct vela_view *view = view_of(hit.owner);
     // Super + drag moves the window, Super + right button resizes it (from the
     // nearest corner), like KDE. X11 windows without a title bar of their own
     // need it too. The click doesn't reach the app.
     struct wlr_keyboard *keyboard = wlr_seat_get_keyboard(seat);
     bool super = keyboard && (wlr_keyboard_get_modifiers(keyboard) & WLR_MODIFIER_LOGO);
-    if (pressed && super && server->cursor_mode == VELA_CURSOR_PASSTHROUGH
+    if (view && super && server->cursor_mode == VELA_CURSOR_PASSTHROUGH
         && (event->button == BTN_LEFT || event->button == BTN_RIGHT)) {
-        struct vela_view *view = view_of(vela_scene_at(server->scene, cursor->x, cursor->y).owner);
-        if (view) {
-            vela_focus_view(server, view);
-            uint32_t edges = 0;
-            if (event->button == BTN_RIGHT) {
-                struct wlr_box frame = vela_view_frame_box(view);
-                edges |= cursor->x < frame.x + frame.width / 2.0 ? WLR_EDGE_LEFT : WLR_EDGE_RIGHT;
-                edges |= cursor->y < frame.y + frame.height / 2.0 ? WLR_EDGE_TOP : WLR_EDGE_BOTTOM;
-            }
-            vela_interact_begin(server, view, event->button == BTN_LEFT ? VELA_CURSOR_MOVE : VELA_CURSOR_RESIZE,
-                edges, true);
-            if (server->cursor_mode != VELA_CURSOR_PASSTHROUGH) {
-                interaction->modifier_grab = true;
-                return;
-            }
+        vela_focus_view(server, view);
+        uint32_t edges = 0;
+        if (event->button == BTN_RIGHT) {
+            struct wlr_fbox frame = vela_view_exact_frame(view);
+            edges |= cursor->x < frame.x + frame.width / 2.0 ? WLR_EDGE_LEFT : WLR_EDGE_RIGHT;
+            edges |= cursor->y < frame.y + frame.height / 2.0 ? WLR_EDGE_TOP : WLR_EDGE_BOTTOM;
+        }
+        vela_interact_begin(
+            server, view, event->button == BTN_LEFT ? VELA_CURSOR_MOVE : VELA_CURSOR_RESIZE, edges, true);
+        if (server->cursor_mode != VELA_CURSOR_PASSTHROUGH) {
+            interaction->grab_button = event->button;
+            return;
         }
     }
-    if (interaction->modifier_grab && !pressed) {
-        interaction->modifier_grab = false; // the press hadn't reached the app
+    // Keep both halves of a title-bar click. Even with no pointer focus,
+    // wlroots counts a notified press until it gets the matching release.
+    if (view && !hit.surface && view->decoration && event->button == BTN_LEFT && seat->pointer_state.button_count == 0
+        && !wlr_seat_pointer_has_grab(seat)) {
+        interaction->grab_button = event->button;
+        decoration_press(server, view, event->time_msec);
+        return;
+    }
+    if (interaction->grab_button && !pressed) {
+        interaction->grab_button = 0;
         memset(&interaction->pending_title_drag, 0, sizeof(interaction->pending_title_drag));
+        // The window may have disappeared while this button held off
+        // rebasing. A live drag or the app's implicit grab still takes
+        // precedence and updates the pointer when it ends below.
+        vela_interact_rebase(server);
     } else {
         // The first button pressed on a surface "grabs" it (see
         // vela_input.implicit_grab).
@@ -543,18 +635,21 @@ void vela_interact_button(struct vela_server *server, struct wlr_pointer_button_
             input->implicit_grab.origin_x = cursor->x - seat->pointer_state.sx / density;
             input->implicit_grab.origin_y = cursor->y - seat->pointer_state.sy / density;
         }
-        wlr_seat_pointer_notify_button(seat, event->time_msec, event->button, event->state);
+        notify_button(server, event);
     }
 
     if (!pressed) {
         // All buttons released: the pointer goes back to what's under it.
         if (input->implicit_grab.surface && seat->pointer_state.button_count == 0) {
             memset(&input->implicit_grab, 0, sizeof(input->implicit_grab));
-            if (server->cursor_mode == VELA_CURSOR_PASSTHROUGH && !pointer_locked(server)) {
+            if (interaction->keyboard.view) {
+                wlr_seat_pointer_clear_focus(seat);
+            } else if (server->cursor_mode == VELA_CURSOR_PASSTHROUGH && !pointer_locked(server)) {
                 vela_interact_motion(server, event->time_msec);
             }
         }
-        if (server->cursor_mode != VELA_CURSOR_PASSTHROUGH) {
+        // A release from before keyboard Move or Size cannot finish it.
+        if (!interaction->keyboard.view && server->cursor_mode != VELA_CURSOR_PASSTHROUGH) {
             if (server->cursor_mode == VELA_CURSOR_MOVE) {
                 vela_snap_end_zone(server, true); // released on an edge: it snaps
             }
@@ -565,28 +660,23 @@ void vela_interact_button(struct vela_server *server, struct wlr_pointer_button_
         return;
     }
 
-    struct vela_hit hit = vela_scene_at(server->scene, cursor->x, cursor->y);
+    if (pointer_locked(server)) {
+        return;
+    }
+
     struct vela_owner *owner = hit.owner;
     if (!owner) {
         return;
     }
-    // Vela's title bar: buttons, drag, double click; with the right button the
-    // window menu.
-    struct vela_view *view = view_of(owner);
-    if (view && !hit.surface && view->decoration) {
-        if (event->button == BTN_LEFT) {
-            decoration_press(server, view, event->time_msec);
-            return;
-        }
+    // A long touch also reaches the icon menu and the snap layouts.
+    if (view && !hit.surface && view->decoration && event->button == BTN_RIGHT) {
         enum vela_decoration_part part = vela_decoration_part_at(view->decoration, cursor->x, cursor->y);
-        if (event->button == BTN_RIGHT && (part == VELA_DECORATION_TITLE || part == VELA_DECORATION_ICON)) {
+        if (part == VELA_DECORATION_TITLE || (interaction->touch && part == VELA_DECORATION_ICON)) {
             vela_focus_view(server, view);
             vela_window_menu_show(server, view, cursor->x, cursor->y, false);
             return;
         }
-        // Press and hold on Maximize (a right click by touch): the snap
-        // layouts the mouse gets by hovering (docs/touch.md §5.5).
-        if (event->button == BTN_RIGHT && part == VELA_DECORATION_MAXIMIZE && interaction->touch) {
+        if (interaction->touch && part == VELA_DECORATION_MAXIMIZE) {
             vela_focus_view(server, view);
             vela_snap_show_layouts(server, view, false);
             return;
@@ -602,28 +692,119 @@ void vela_interact_button(struct vela_server *server, struct wlr_pointer_button_
     }
 }
 
+void vela_interact_begin_xdg(
+    struct vela_view *view, int mode, uint32_t edges, struct wlr_seat_client *seat, uint32_t serial)
+{
+    struct vela_server *server = view->server;
+    struct vela_interaction *interaction = server->interaction;
+    if (server->seat->pointer_state.button_count == 0) {
+        interaction->press_count = 0;
+    }
+    if (server->grabbed || interaction->keyboard.view || interaction->grab_button) {
+        return;
+    }
+    // A native touch serial belongs to a surface independently of pointer
+    // focus. Vela takes the finger's release, just as on its own title bar.
+    if (vela_touch_begin_app_grab(server, view, seat, serial, mode, edges)) {
+        interaction->grab_button = BTN_LEFT;
+        return;
+    }
+    if (seat != server->seat->pointer_state.focused_client) {
+        return;
+    }
+    for (size_t i = 0; i < interaction->press_count; ++i) {
+        if (interaction->presses[i].serial == serial) {
+            vela_interact_begin(server, view, mode, edges, false);
+            if (server->grabbed == view) {
+                interaction->client_button = interaction->presses[i].button;
+            }
+            return;
+        }
+    }
+}
+
+bool vela_interact_validate_window_menu(struct vela_view *view, struct wlr_seat_client *seat, uint32_t serial)
+{
+    struct vela_server *server = view->server;
+    struct vela_interaction *interaction = server->interaction;
+    if (!view->mapped || view->minimized || !vela_view_on_current_workspace(view) || server->locked
+        || vela_focus_modal_layer(server) || (vela_views_system_prompt(server) && !vela_view_is_system_prompt(view))) {
+        return false;
+    }
+    struct wlr_surface *view_surface = vela_view_surface(view);
+    if (!view_surface) {
+        return false;
+    }
+    struct wlr_surface *ptr = server->seat->pointer_state.focused_surface;
+    if (server->seat->pointer_state.button_count == 0) {
+        interaction->press_count = 0;
+    }
+    if (seat && seat == server->seat->pointer_state.focused_client && ptr
+        && wlr_surface_get_root_surface(ptr) == view_surface) {
+        if ((serial == interaction->last_pointer_serial && interaction->last_pointer_client == seat)
+            || (serial == interaction->last_pointer_press_serial && interaction->last_pointer_press_client == seat)) {
+            return true;
+        }
+        for (size_t i = 0; i < interaction->press_count; ++i) {
+            if (interaction->presses[i].serial == serial) {
+                return true;
+            }
+        }
+    }
+    struct wlr_surface *kb = server->seat->keyboard_state.focused_surface;
+    if (seat && seat == server->seat->keyboard_state.focused_client && kb
+        && wlr_surface_get_root_surface(kb) == view_surface && serial == interaction->last_key_serial
+        && interaction->last_key_client == seat) {
+        return true;
+    }
+    return false;
+}
+
 void vela_interact_begin(struct vela_server *server, struct vela_view *view, int mode, uint32_t edges,
     bool from_modifier)
 {
     struct vela_interaction *interaction = server->interaction;
     struct wlr_cursor *cursor = server->cursor;
-    // An app's request is accepted only from the window the pointer is on.
+    if (server->locked || !view->mapped) {
+        return;
+    }
+    // An implicit grab can keep the pointer focused on a hidden window.
+    // It still gets the release, but cannot start a new move or resize.
     struct wlr_surface *focused = server->seat->pointer_state.focused_surface;
-    if (!from_modifier && (!focused || wlr_surface_get_root_surface(focused) != vela_view_surface(view))) {
+    if (!from_modifier
+        && (view->minimized || !vela_view_on_current_workspace(view) || !focused
+            || wlr_surface_get_root_surface(focused) != vela_view_surface(view))) {
         return;
     }
     if (view->fullscreen) {
         return;
     }
+    if (mode == VELA_CURSOR_RESIZE && (view->maximized || !vela_view_resizable(view))) {
+        return;
+    }
+    if (!from_modifier && view->x11) {
+        // Xwayland provides no request serial. The seat's initial grab
+        // button can already be up by the time the XWM gets the request.
+        // Keep the first press if still held, otherwise use a live one.
+        if (server->seat->pointer_state.button_count == 0) {
+            interaction->press_count = 0;
+        }
+        if (server->grabbed || interaction->keyboard.view || interaction->grab_button || !interaction->press_count) {
+            return;
+        }
+        interaction->client_button = interaction->presses[0].button;
+    }
     vela_view_finish_open_animation(view);
+    vela_snapshot_cancel(server, view); // from now on it follows the user
 
+    // Keep the requested frame even if we drop the tile before a redraw.
+    struct wlr_fbox frame = vela_view_exact_frame(view);
     // Dragging a maximized or snapped window restores it under the cursor,
     // keeping the grabbed point at the same proportion and the title bar under
     // the cursor (like Windows).
     if ((view->maximized || !vela_snap_is_none(view->snap)) && mode == VELA_CURSOR_MOVE) {
-        struct wlr_box frame = vela_view_frame_box(view);
         double fraction = frame.width > 0 ? (cursor->x - frame.x) / frame.width : 0.5;
-        int restored_width = vela_view_restore_box(view).width;
+        double restored_width = vela_view_restore_box(view).width;
         if (view->maximized) {
             vela_view_set_maximized(view, false, false);
         } else {
@@ -646,7 +827,6 @@ void vela_interact_begin(struct vela_server *server, struct vela_view *view, int
         interaction->grab_y = cursor->y - view->tree->node.y;
         return;
     }
-    struct wlr_box frame = vela_view_frame_box(view);
     double border_x = frame.x + ((edges & WLR_EDGE_RIGHT) ? frame.width : 0);
     double border_y = frame.y + ((edges & WLR_EDGE_BOTTOM) ? frame.height : 0);
     interaction->grab_x = cursor->x - border_x;
@@ -661,7 +841,9 @@ void vela_interact_begin_keyboard(struct vela_server *server, struct vela_view *
 {
     struct vela_interaction *interaction = server->interaction;
     struct wlr_cursor *cursor = server->cursor;
-    if (view->minimized || view->maximized || view->fullscreen || server->cursor_mode != VELA_CURSOR_PASSTHROUGH) {
+    if (server->locked || !view->mapped || view->minimized || view->maximized || view->fullscreen
+        || (mode == VELA_CURSOR_RESIZE && !vela_view_resizable(view))
+        || server->cursor_mode != VELA_CURSOR_PASSTHROUGH) {
         return;
     }
     // Not under the polkit dialog: the keys are the dialog's (the window
@@ -674,22 +856,30 @@ void vela_interact_begin_keyboard(struct vela_server *server, struct vela_view *
     }
     vela_focus_view(server, view);
     vela_view_finish_open_animation(view);
-    struct wlr_box frame = vela_view_frame_box(view);
+    vela_snapshot_cancel(server, view); // from now on it follows the user
+    struct wlr_fbox frame = vela_view_exact_frame(view);
     interaction->keyboard.view = view;
     interaction->keyboard.mode = mode;
     interaction->keyboard.edge_chosen = false;
-    interaction->keyboard.tree_x = view->tree->node.x;
-    interaction->keyboard.tree_y = view->tree->node.y;
-    interaction->keyboard.geometry = vela_view_geometry(view);
+    interaction->keyboard.frame = frame;
+    struct vela_output *output = vela_view_output(view);
+    if (output) {
+        snprintf(interaction->keyboard.output, sizeof(interaction->keyboard.output), "%s", output->wlr->name);
+        interaction->keyboard.output_box = vela_output_box(output);
+    }
     // Like Windows: the pointer goes to the title bar (move) or the center of
     // the window (size), and follows it from there.
     if (mode == VELA_CURSOR_MOVE) {
-        wlr_cursor_warp(cursor, NULL, frame.x + frame.width / 2.0, frame.y + vela_min(16, frame.height / 2));
+        wlr_cursor_warp(cursor, NULL, frame.x + frame.width / 2.0, frame.y + fmin(16, frame.height / 2));
         vela_interact_begin(server, view, VELA_CURSOR_MOVE, 0, true);
     } else {
         wlr_cursor_warp(cursor, NULL, frame.x + frame.width / 2.0, frame.y + frame.height / 2.0);
     }
-    wlr_seat_pointer_clear_focus(server->seat);
+    // A client still holding the pointer must receive its release. Clear
+    // focus when the implicit grab ends if the keyboard still owns Move/Size.
+    if (!server->input->implicit_grab.surface) {
+        wlr_seat_pointer_clear_focus(server->seat);
+    }
     set_cursor(server, mode == VELA_CURSOR_MOVE ? "move" : "all-scroll");
 }
 
@@ -730,7 +920,7 @@ static void keyboard_key(struct vela_server *server, xkb_keysym_t sym, uint32_t 
     }
     if (interaction->keyboard.mode == VELA_CURSOR_RESIZE && !interaction->keyboard.edge_chosen) {
         // The first arrow key chooses the edge to move.
-        struct wlr_box frame = vela_view_frame_box(view);
+        struct wlr_fbox frame = vela_view_exact_frame(view);
         double x = edge == WLR_EDGE_LEFT ? frame.x
             : edge == WLR_EDGE_RIGHT     ? frame.x + frame.width
                                          : frame.x + frame.width / 2.0;
@@ -758,6 +948,38 @@ bool vela_interact_keyboard(struct vela_server *server, const uint32_t *syms, in
     return true;
 }
 
+static void restore_keyboard_frame(struct vela_view *view)
+{
+    struct vela_server *server = view->server;
+    struct vela_interaction *interaction = server->interaction;
+    struct wlr_fbox frame = interaction->keyboard.frame;
+    bool resize = interaction->keyboard.mode == VELA_CURSOR_RESIZE && interaction->keyboard.edge_chosen;
+    // The operation may have crossed outputs. Resolve its starting point
+    // only on cancellation so a temporary display preview can roll back.
+    struct wlr_box old = interaction->keyboard.output_box;
+    struct vela_output *output = vela_output_named(server, interaction->keyboard.output);
+    struct wlr_box box = output ? vela_output_box(output) : (struct wlr_box) { 0 };
+    bool removed = wlr_box_empty(&box);
+    if (removed) {
+        output = vela_view_output(view);
+        box = output ? vela_output_box(output) : (struct wlr_box) { 0 };
+    }
+    if (output && !wlr_box_empty(&box) && !wlr_box_empty(&old)) {
+        frame.x += box.x - old.x;
+        frame.y += box.y - old.y;
+        if (removed || box.width != old.width || box.height != old.height) {
+            struct wlr_fbox fitted = vela_view_fit_frame(view, output, frame);
+            resize |= fitted.width != frame.width || fitted.height != frame.height;
+            frame = fitted;
+        }
+    }
+    struct wlr_box geometry = vela_view_geometry(view);
+    vela_node_set_position(&view->tree->node, frame.x - geometry.x, frame.y - geometry.y);
+    if (resize) {
+        vela_view_configure_size(view, frame.width, frame.height);
+    }
+}
+
 static void finish_keyboard(struct vela_server *server, bool confirm)
 {
     struct vela_interaction *interaction = server->interaction;
@@ -766,12 +988,7 @@ static void finish_keyboard(struct vela_server *server, bool confirm)
         return;
     }
     if (!confirm) {
-        // Esc: back to how it was.
-        vela_node_set_position(&view->tree->node, interaction->keyboard.tree_x, interaction->keyboard.tree_y);
-        if (interaction->keyboard.mode == VELA_CURSOR_RESIZE && interaction->keyboard.edge_chosen) {
-            vela_view_configure_size(view, interaction->keyboard.geometry.width,
-                interaction->keyboard.geometry.height);
-        }
+        restore_keyboard_frame(view);
     }
     vela_snap_end_zone(server, false);
     vela_view_update_taskbar_output(view);
@@ -787,6 +1004,20 @@ void vela_interact_cancel_keyboard(struct vela_server *server)
     finish_keyboard(server, false);
 }
 
+static void forget_pointer_presses(struct vela_interaction *interaction)
+{
+    memset(&interaction->pending_title_drag, 0, sizeof(interaction->pending_title_drag));
+    memset(&interaction->last_title_click, 0, sizeof(interaction->last_title_click));
+    memset(&interaction->last_icon_click, 0, sizeof(interaction->last_icon_click));
+    interaction->grab_button = 0;
+    interaction->client_button = 0;
+    interaction->press_count = 0;
+    interaction->last_pointer_serial = 0;
+    interaction->last_pointer_client = NULL;
+    interaction->last_pointer_press_serial = 0;
+    interaction->last_pointer_press_client = NULL;
+}
+
 /** Cancel every compositor interaction that must not outlive a screen lock. */
 void vela_interact_cancel_for_lock(struct vela_server *server)
 {
@@ -796,10 +1027,9 @@ void vela_interact_cancel_for_lock(struct vela_server *server)
     finish_keyboard(server, false);
     unhover_decoration(interaction);
     interaction->hovered_decoration = NULL;
-    memset(&interaction->pending_title_drag, 0, sizeof(interaction->pending_title_drag));
-    memset(&interaction->last_title_click, 0, sizeof(interaction->last_title_click));
-    memset(&interaction->last_icon_click, 0, sizeof(interaction->last_icon_click));
-    interaction->modifier_grab = false;
+    forget_pointer_presses(interaction);
+    interaction->last_key_serial = 0;
+    interaction->last_key_client = NULL;
     server->cursor_mode = VELA_CURSOR_PASSTHROUGH;
     server->grabbed = NULL;
     server->input->super_tap = false;
@@ -850,8 +1080,33 @@ void vela_interact_abandon_press(struct vela_server *server, uint32_t time_msec)
     }
     server->cursor_mode = VELA_CURSOR_PASSTHROUGH;
     server->grabbed = NULL;
-    interaction->modifier_grab = false;
-    memset(&interaction->pending_title_drag, 0, sizeof(interaction->pending_title_drag));
+    forget_pointer_presses(interaction);
+}
+
+void vela_interact_cancel_drag(struct vela_view *view)
+{
+    struct vela_server *server = view->server;
+    if (server->interaction->pending_title_drag.view == view) {
+        server->interaction->pending_title_drag.view = NULL;
+    }
+    if (server->grabbed == view) {
+        vela_snap_end_zone(server, false);
+        server->grabbed = NULL;
+        server->cursor_mode = VELA_CURSOR_PASSTHROUGH;
+    }
+}
+
+void vela_interact_hide_view(struct vela_view *view)
+{
+    struct vela_server *server = view->server;
+    if (server->interaction->keyboard.view == view) {
+        vela_interact_cancel_keyboard(server);
+    }
+    vela_interact_cancel_drag(view);
+    // A locked pointer skips the usual hit test, even when its window is
+    // sliding out in the input-transparent layer. Release only this window's
+    // constraint, leaving games pinned to all desktops alone.
+    vela_input_release_constraint(server->input, vela_view_surface(view));
 }
 
 void vela_interact_forget(struct vela_server *server, struct vela_view *view)

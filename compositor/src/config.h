@@ -49,7 +49,7 @@
 //   touch-hold-time=500      300-2000 ms
 //   touch-double-tap-time=500  200-1500 ms
 //   touch-tolerance=8        4-32 logical px a tap or hold may move
-//   language=                it, en, or empty (like the system)
+//   language=                catalog code or empty (like the system)
 //   polkit-agent=yes         start Vela's polkit agent (docs/polkit-agent.md)
 //   brightness=yes           drive the monitors' brightness (docs/brightness.md)
 //   update-check=yes         check for updates in the background (docs/updates.md)

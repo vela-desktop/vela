@@ -12,15 +12,21 @@
 #include "server.h"
 #include "util.h"
 
+#include <limits.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_layer_shell_v1.h>
 #include <wlr/types/wlr_output.h>
 #include <wlr/types/wlr_xdg_shell.h>
+#include <wlr/version.h>
 
-// The scene layer for a surface: the "top" layer with the keyboard goes above
-// fullscreen.
-static struct vela_tree *layer_tree(struct vela_server *server, uint32_t layer, bool wants_keyboard)
+// The scene layer for a surface: the one it asks for. Whether it takes the
+// keyboard says nothing of what it goes over: a tooltip or a preview, which
+// never do, would always end up behind the panel it belongs to. Over a
+// fullscreen window a panel shows because the window steps back
+// (vela_fullscreen_restack).
+static struct vela_tree *layer_tree(struct vela_server *server, uint32_t layer)
 {
     struct vela_layers *layers = &server->layers;
     switch (layer) {
@@ -28,8 +34,7 @@ static struct vela_tree *layer_tree(struct vela_server *server, uint32_t layer, 
         return layers->background;
     case ZWLR_LAYER_SHELL_V1_LAYER_BOTTOM:
         return layers->bottom;
-    case ZWLR_LAYER_SHELL_V1_LAYER_TOP:
-        return wants_keyboard ? layers->top_above_fullscreen : layers->top;
+    case ZWLR_LAYER_SHELL_V1_LAYER_TOP: return layers->top;
     case ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY:
         return layers->overlay;
     }
@@ -46,9 +51,27 @@ bool vela_layer_surface_wants_keyboard(const struct vela_layer_surface *layer)
     return layer->wlr->current.keyboard_interactive != ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE;
 }
 
+// Panels go one over the other in the order they appear, the last in front. A
+// client may keep its surface and only unmap and map it: its place is that of
+// when it shows, not of when it was created. Wallpapers and the like
+// ("background", "bottom") keep the order they were created in.
+static void show_in_front(struct vela_layer_surface *layer)
+{
+    uint32_t which = layer->wlr->current.layer;
+    if (which == ZWLR_LAYER_SHELL_V1_LAYER_TOP || which == ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY) {
+        vela_node_raise_to_top(&layer->tree->node);
+    }
+}
+
 static void handle_map(struct wl_listener *listener, void *data)
 {
     struct vela_layer_surface *layer = wl_container_of(listener, layer, map);
+    // Mapped by its initial commit: a held commit of an earlier role (see
+    // handle_commit), not the surface the client means to show.
+    if (layer->wlr->initial_commit) {
+        return;
+    }
+    show_in_front(layer);
     // Start menu, launcher and the like get the keyboard at once.
     uint32_t which = layer->wlr->current.layer;
     if (vela_layer_surface_wants_keyboard(layer)
@@ -64,27 +87,70 @@ static void handle_unmap(struct wl_listener *listener, void *data)
     vela_fullscreen_restack(layer->server);
 }
 
+// Whether commits the client already sent are still held behind this one
+// (wlr_surface_lock_pending: linux-drm-syncobj-v1 waiting for an acquire
+// point). wlroots applies a held commit while it is still the first of
+// surface->cached, and applies a commit directly only when nothing is held.
+// That is wlroots' internal order, not its API: check it again (and run
+// test_layers.HeldCommits) before moving to another wlroots release.
+_Static_assert(WLR_VERSION_MAJOR == 0 && WLR_VERSION_MINOR == 20,
+    "commits_held_behind() reads wlr_surface.cached as wlroots 0.20 orders it: check it for this release");
+static bool commits_held_behind(const struct wlr_surface *surface)
+{
+    return !wl_list_empty(&surface->cached) && surface->cached.next->next != &surface->cached;
+}
+
 static void handle_commit(struct wl_listener *listener, void *data)
 {
     struct vela_layer_surface *layer = wl_container_of(listener, layer, commit);
     struct wlr_layer_surface_v1 *wlr = layer->wlr;
     uint32_t committed = wlr->current.committed;
 
+    // Qt hides a panel by destroying its role and committing a NULL buffer,
+    // and shows it again with a new role on the same wl_surface. If a frame
+    // was still held, wlroots applies it as the new role's initial commit,
+    // with a buffer; the NULL commit held behind it then resets the role and
+    // forgets every configure sent in between, and the client's ack of the
+    // one it received is a protocol error ("wrong configure serial", issue
+    // #361). Such a surface is laid out only once none of its commits are
+    // held: by then it was reset (configured again on its real initial
+    // commit) or it stays as it is. The commits skipped meanwhile may have
+    // changed its layer or keyboard interactivity, and the last one need not
+    // say so again: its stacking and layout are then taken from the state
+    // they left.
+    if (wlr->initial_commit && wlr->surface->mapped) {
+        layer->held_initial = true;
+    }
+    bool held_released = false;
+    if (layer->held_initial) {
+        if (commits_held_behind(wlr->surface)) {
+            vela_node_set_enabled(&layer->tree->node, false);
+            return;
+        }
+        layer->held_initial = false;
+        held_released = true;
+        vela_node_set_enabled(&layer->tree->node, true);
+    }
+
     // The client can change layer (such as from "bottom" to "top"), or ask for
-    // the keyboard (and rise above fullscreen).
+    // the keyboard (and make a fullscreen window step back).
     bool stacking_changed = wlr->initialized
-        && (committed & (WLR_LAYER_SURFACE_V1_STATE_LAYER | WLR_LAYER_SURFACE_V1_STATE_KEYBOARD_INTERACTIVITY));
+        && (held_released
+            || (committed & (WLR_LAYER_SURFACE_V1_STATE_LAYER | WLR_LAYER_SURFACE_V1_STATE_KEYBOARD_INTERACTIVITY)));
     if (stacking_changed) {
         layer->layer = wlr->current.layer;
-        struct vela_tree *target = layer_tree(layer->server, layer->layer, vela_layer_surface_wants_keyboard(layer));
+        struct vela_tree *target = layer_tree(layer->server, layer->layer);
         if (layer->tree->node.parent != target) {
-            vela_node_reparent(&layer->tree->node, target);
+            vela_node_reparent(&layer->tree->node, target); // in front there
+        }
+        if (held_released && wlr->surface->mapped) {
+            show_in_front(layer); // its map was skipped (handle_map)
         }
     }
 
     // Rearrange only when something that matters changes: every configure
     // forces the client to redraw.
-    if (wlr->initial_commit || committed || wlr->surface->mapped != layer->mapped) {
+    if (held_released || wlr->initial_commit || committed || wlr->surface->mapped != layer->mapped) {
         layer->mapped = wlr->surface->mapped;
         struct vela_output *output = vela_layer_surface_output(layer);
         if (output) {
@@ -96,7 +162,9 @@ static void handle_commit(struct wl_listener *listener, void *data)
             && (wlr->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_TOP
                 || wlr->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY);
         // A mapped layer-shell client may promote/demote itself without an
-        // unmap/map pair. Keep both keyboard focus and visual stacking in sync.
+        // unmap/map pair, and a surface left mapped by held commits had its
+        // map skipped (handle_map). Keep both keyboard focus and visual
+        // stacking in sync.
         if (layer->server->focused_layer == layer && !can_take_focus) {
             vela_focus_refocus(layer->server);
         } else if (can_take_focus && layer->server->focused_layer != layer) {
@@ -115,6 +183,7 @@ static void handle_new_popup(struct wl_listener *listener, void *data)
 static void handle_destroy(struct wl_listener *listener, void *data)
 {
     struct vela_layer_surface *layer = wl_container_of(listener, layer, destroy);
+    vela_discovery_remove(&layer->server->discovery, &layer->discovery);
     wl_list_remove(&layer->link);
     vela_focus_forget_layer(layer->server, layer);
     struct vela_output *output = vela_layer_surface_output(layer);
@@ -135,6 +204,7 @@ static void handle_new_surface(struct wl_listener *listener, void *data)
 {
     struct vela_server *server = wl_container_of(listener, server, new_layer_surface);
     struct wlr_layer_surface_v1 *wlr = data;
+    const char *requested = wlr->output ? wlr->output->name : "";
     // If the client didn't choose an output, the one under the cursor.
     if (!wlr->output) {
         struct vela_output *output = vela_output_under_cursor(server);
@@ -148,10 +218,9 @@ static void handle_new_surface(struct wl_listener *listener, void *data)
     layer->owner.kind = VELA_OWNER_LAYER;
     layer->server = server;
     layer->wlr = wlr;
+    vela_discovery_add(&server->discovery, &layer->discovery, wlr->surface->resource, wlr->namespace, requested);
     layer->layer = wlr->pending.layer;
-    struct vela_tree *parent = layer_tree(server, wlr->pending.layer,
-        wlr->pending.keyboard_interactive != ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_NONE);
-    layer->tree = vela_tree_create(parent);
+    layer->tree = vela_tree_create(layer_tree(server, wlr->pending.layer));
     layer->surface_node = vela_surface_node_create(layer->tree, wlr->surface);
     layer->tree->node.data = &layer->owner;
 
@@ -172,30 +241,48 @@ void vela_layers_init(struct vela_server *server)
 
 // ------------------------------------------------------------------ layout --
 
+static int clamp_i32(int64_t value)
+{
+    if (value < INT_MIN) {
+        return INT_MIN;
+    }
+    if (value > INT_MAX) {
+        return INT_MAX;
+    }
+    return (int)value;
+}
+
 // The space an "exclusive" surface (the taskbar) takes from the usable area.
 static void apply_exclusive_zone(const struct wlr_layer_surface_v1_state *state, enum wlr_edges edge,
     struct wlr_box *usable)
 {
+    int64_t x = usable->x;
+    int64_t y = usable->y;
+    int64_t w = usable->width;
+    int64_t h = usable->height;
+    int64_t zone = state->exclusive_zone;
     switch (edge) {
     case WLR_EDGE_NONE:
         return;
-    case WLR_EDGE_TOP:
-        usable->y += state->exclusive_zone + state->margin.top;
-        usable->height -= state->exclusive_zone + state->margin.top;
-        break;
-    case WLR_EDGE_BOTTOM:
-        usable->height -= state->exclusive_zone + state->margin.bottom;
-        break;
-    case WLR_EDGE_LEFT:
-        usable->x += state->exclusive_zone + state->margin.left;
-        usable->width -= state->exclusive_zone + state->margin.left;
-        break;
-    case WLR_EDGE_RIGHT:
-        usable->width -= state->exclusive_zone + state->margin.right;
+    case WLR_EDGE_TOP: {
+        int64_t take = zone + (int64_t)state->margin.top;
+        y += take;
+        h -= take;
         break;
     }
-    usable->width = vela_max(usable->width, 0);
-    usable->height = vela_max(usable->height, 0);
+    case WLR_EDGE_BOTTOM: h -= zone + (int64_t)state->margin.bottom; break;
+    case WLR_EDGE_LEFT: {
+        int64_t take = zone + (int64_t)state->margin.left;
+        x += take;
+        w -= take;
+        break;
+    }
+    case WLR_EDGE_RIGHT: w -= zone + (int64_t)state->margin.right; break;
+    }
+    usable->x = clamp_i32(x);
+    usable->y = clamp_i32(y);
+    usable->width = clamp_i32(w < 0 ? 0 : w);
+    usable->height = clamp_i32(h < 0 ? 0 : h);
 }
 
 // Like wlroots' wlr_scene_layer_surface_v1_configure: size and position from
@@ -212,34 +299,44 @@ static void configure(struct vela_layer_surface *layer, const struct wlr_box *fu
     bool top = anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_TOP;
     bool bottom = anchor & ZWLR_LAYER_SURFACE_V1_ANCHOR_BOTTOM;
 
-    struct wlr_box box = { 0, 0, (int)state->desired_width, (int)state->desired_height };
-    if (box.width == 0) {
-        box.x = bounds.x + state->margin.left;
-        box.width = bounds.width - (state->margin.left + state->margin.right);
+    int64_t bx = 0;
+    int64_t by = 0;
+    int64_t bw = state->desired_width > (uint32_t)INT_MAX ? INT_MAX : (int64_t)state->desired_width;
+    int64_t bh = state->desired_height > (uint32_t)INT_MAX ? INT_MAX : (int64_t)state->desired_height;
+    int64_t ml = state->margin.left;
+    int64_t mr = state->margin.right;
+    int64_t mt = state->margin.top;
+    int64_t mb = state->margin.bottom;
+
+    if (bw == 0) {
+        bx = (int64_t)bounds.x + ml;
+        bw = (int64_t)bounds.width - (ml + mr);
     } else if (left && right) {
-        box.x = bounds.x + bounds.width / 2 - box.width / 2;
+        bx = (int64_t)bounds.x + bounds.width / 2 - bw / 2;
     } else if (left) {
-        box.x = bounds.x + state->margin.left;
+        bx = (int64_t)bounds.x + ml;
     } else if (right) {
-        box.x = bounds.x + bounds.width - box.width - state->margin.right;
+        bx = (int64_t)bounds.x + bounds.width - bw - mr;
     } else {
-        box.x = bounds.x + bounds.width / 2 - box.width / 2;
+        bx = (int64_t)bounds.x + bounds.width / 2 - bw / 2;
     }
-    if (box.height == 0) {
-        box.y = bounds.y + state->margin.top;
-        box.height = bounds.height - (state->margin.top + state->margin.bottom);
+    if (bh == 0) {
+        by = (int64_t)bounds.y + mt;
+        bh = (int64_t)bounds.height - (mt + mb);
     } else if (top && bottom) {
-        box.y = bounds.y + bounds.height / 2 - box.height / 2;
+        by = (int64_t)bounds.y + bounds.height / 2 - bh / 2;
     } else if (top) {
-        box.y = bounds.y + state->margin.top;
+        by = (int64_t)bounds.y + mt;
     } else if (bottom) {
-        box.y = bounds.y + bounds.height - box.height - state->margin.bottom;
+        by = (int64_t)bounds.y + bounds.height - bh - mb;
     } else {
-        box.y = bounds.y + bounds.height / 2 - box.height / 2;
+        by = (int64_t)bounds.y + bounds.height / 2 - bh / 2;
     }
 
-    vela_node_set_position(&layer->tree->node, box.x, box.y);
-    wlr_layer_surface_v1_configure(wlr, (uint32_t)vela_max(box.width, 0), (uint32_t)vela_max(box.height, 0));
+    int64_t cfg_w = bw < 0 ? 0 : (bw > INT_MAX ? INT_MAX : bw);
+    int64_t cfg_h = bh < 0 ? 0 : (bh > INT_MAX ? INT_MAX : bh);
+    vela_node_set_position(&layer->tree->node, clamp_i32(bx), clamp_i32(by));
+    wlr_layer_surface_v1_configure(wlr, (uint32_t)cfg_w, (uint32_t)cfg_h);
     if (wlr->surface->mapped && state->exclusive_zone > 0) {
         apply_exclusive_zone(state, wlr_layer_surface_v1_get_exclusive_edge(wlr), usable);
     }
@@ -258,7 +355,8 @@ void vela_layers_configure(struct vela_server *server, struct vela_output *outpu
         for (size_t i = 0; i < sizeof(order) / sizeof(order[0]); ++i) {
             struct vela_layer_surface *layer;
             wl_list_for_each (layer, &server->layer_surfaces, link) {
-                if (layer->wlr->output != output->wlr || layer->layer != order[i] || !layer->wlr->initialized) {
+                if (layer->wlr->output != output->wlr || layer->layer != order[i] || !layer->wlr->initialized
+                    || layer->held_initial) {
                     continue;
                 }
                 if ((layer->wlr->current.exclusive_zone > 0) != (bool)exclusive) {

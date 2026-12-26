@@ -62,10 +62,12 @@ VKAPI_ATTR void VKAPI_CALL vkCmdSetScissor(
 VKAPI_ATTR void VKAPI_CALL vkCmdBindPipeline(VkCommandBuffer cmd, VkPipelineBindPoint point, VkPipeline pipeline)
 {
 }
+#ifndef VELA_TEST_CUSTOM_PUSH_CONSTANTS
 VKAPI_ATTR void VKAPI_CALL vkCmdPushConstants(VkCommandBuffer cmd, VkPipelineLayout layout, VkShaderStageFlags stages,
     uint32_t offset, uint32_t size, const void *values)
 {
 }
+#endif
 VKAPI_ATTR void VKAPI_CALL vkCmdDraw(
     VkCommandBuffer cmd, uint32_t vertices, uint32_t instances, uint32_t first_vertex, uint32_t first_instance)
 {
@@ -74,10 +76,6 @@ VKAPI_ATTR void VKAPI_CALL vkCmdDraw(
 // Objects with nothing to free.
 VKAPI_ATTR void VKAPI_CALL vkDestroyPipeline(
     VkDevice device, VkPipeline pipeline, const VkAllocationCallbacks *allocator)
-{
-}
-VKAPI_ATTR void VKAPI_CALL vkDestroySemaphore(
-    VkDevice device, VkSemaphore semaphore, const VkAllocationCallbacks *allocator)
 {
 }
 VKAPI_ATTR void VKAPI_CALL vkDestroyCommandPool(
@@ -138,8 +136,10 @@ VKAPI_ATTR VkResult VKAPI_CALL vkCreateSampler(
 {
     abort();
 }
+#ifndef VELA_TEST_CUSTOM_QUERY_RESULTS
 VKAPI_ATTR VkResult VKAPI_CALL vkGetQueryPoolResults(VkDevice device, VkQueryPool pool, uint32_t first, uint32_t count,
     size_t size, void *data, VkDeviceSize stride, VkQueryResultFlags flags)
 {
     abort();
 }
+#endif

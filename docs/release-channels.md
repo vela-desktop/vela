@@ -18,8 +18,13 @@ Drafts and tags outside that format are ignored.
 
 ## Maintainer release process
 
+For a patch, run `python3 scripts/release.py backports` from `main` first.
+Review the [maintenance queue](release-automation.md#maintenance-backports)
+and merge the backports chosen for this patch before preparing the version.
+
 1. Prepare: `scripts/release.py prepare 0.x.y` opens the pull request
-   that sets `project(VERSION 0.x.y)` on the release branch (`main` for a
+   that sets `VELA_VERSION=0.x.y` in `packaging/versions.conf` (and its
+   `project(VERSION)` copy) on the release branch (`main` for a
    `.0`, whose version is already set) and moves the CHANGELOG's
    "Unreleased" entries under `0.x.y`. Review and merge it.
 2. Rehearse: `scripts/release.py rehearse 0.x.y` pushes
@@ -85,14 +90,19 @@ receives fixes only. Both `main` and the current maintenance branch are
 protected the same way: changes go through pull requests and the same
 required checks, and CI runs on pushes to either.
 
-- **Fixes go to `main` first,** then to the current release branch: label the
-  pull request `backport-0.<minor>` and, once it is merged, open a pull
-  request against `release/0.<minor>` with `git cherry-pick -x <commit>`,
-  which records the original commit. A fix that only applies to the
-  release branch, because `main` has changed that code, goes straight to
-  it.
+- **Fixes go to `main` first.** During review, check the published Beta.
+  Label the source PR `backport-0.<minor>` only for important fixes affecting
+  that series. Examples include data loss, crashes, security fixes after
+  coordinated disclosure, serious regressions and broken installation or
+  updates. Keep features, refactoring and routine improvements for the next
+  minor. A fix specific to the maintenance branch goes straight to it.
+- **The label requests a backport.** The [Backports workflow](release-automation.md#maintenance-backports)
+  collects the merged fixes in a draft against `release/0.<minor>`. This
+  replaces manually opening a PR for every cherry-pick. Review and test
+  the resulting batch on that branch. A complex adaptation can still use
+  a dedicated PR with `git cherry-pick -x -s <squash-sha>`.
 - **A patch release** (`v0.<minor>.<patch>`) is tagged on the release
-  branch, after a pull request there sets `project(VERSION ...)` to that
+  branch, after a pull request there sets `VELA_VERSION` to that
   version. The rehearsal and the GPU suites run on that commit.
 - **A minor release** (`v0.<minor>.0`) is tagged on `main`; its
   `release/0.<minor>` branch is then created from the tag, and `main`
@@ -112,10 +122,10 @@ sees prereleases, so 0.1.x installations reach `v0.2.0` through the
 ## Updater behavior
 
 Install **Cosign** before installing Beta: it verifies GitHub-hosted Sigstore
-attestations for the exact package, release tag and commit. Arch Beta packages
-declare Cosign as a runtime dependency; on Fedora and Ubuntu, install a trusted
-Cosign executable separately before starting the updater. `curl`, Git and
-Python 3 are also required and are native package dependencies.
+attestations for the exact package, release tag and commit. Arch and Ubuntu
+Beta packages declare Cosign as a runtime dependency; on Fedora, install a
+trusted Cosign executable separately before starting the updater. `curl`, Git
+and Python 3 are also required and are native package dependencies.
 
 Use `vela-update --channel beta --check --json` for versioned machine-readable
 Beta status and `vela-update --channel beta` to install the signed native
@@ -156,7 +166,7 @@ scripts/release.py rehearse 0.x.y   # --commit <sha> for another commit on the b
 ```
 
 The candidate is the tip of `release/0.<minor>`, or of `main` for a `.0`
-release. The script refuses unless its `project(VERSION ...)` is `0.x.y`
+release. The script refuses unless its `VELA_VERSION` is `0.x.y`
 and `v0.x.y` does not exist yet, then pushes `rehearsal/v0.x.y`. That tag
 runs every Beta job of `build.yml`, and `publish-beta` creates a **draft**
 release with the same packages and manifests. The updater ignores drafts

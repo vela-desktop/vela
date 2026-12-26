@@ -5,13 +5,13 @@ few commands instead of a checklist. The release rules themselves do not
 change: numbered `v0.<minor>.<patch>` tags, the release branches and the
 validation in [release channels](release-channels.md).
 
-> **Status:** R1–R4 implemented, merged into `main` together with
-> [#306](https://github.com/vela-desktop/vela/pull/306) on 21 November 2026
-> (§8).
+> **Status:** Implemented (R1–R4, [§8](#8-stages)). **Checked:** 11 December 2026, `784ba80`.
 >
-> **Remaining:** the first real release made this way, which is also the
-> first run of `release.py finish` creating `release/0.2` and of the
-> `beta-update-check.yml` dispatch from `main`.
+> **Remaining:** the first patch release on `release/0.2`. The minor-release
+> path (rehearsal, tag, `release.py finish` creating `release/0.2` in
+> [#346](https://github.com/vela-desktop/vela/pull/346) and moving `main` to
+> `0.3.0` in [#347](https://github.com/vela-desktop/vela/pull/347)) ran for
+> `v0.2.0` on 1 December 2026.
 
 ## 1. The problem
 
@@ -64,6 +64,107 @@ what a hotfix is for; what has to shrink is the work around it.
   unmodified, against the real release right after it is published (§5).
 - **Version numbers stay `v0.<minor>.<patch>`.** A hotfix is a patch
   release.
+- **One file holds the branch's version.** `packaging/versions.conf` sets
+  only `VELA_VERSION`, the version of the code on that branch: `0.3.0` on
+  `main` while 0.3 is developed, `0.2.x` on `release/0.2`. CMake, the
+  Experimental packages (`vela-update`, `PKGBUILD`), CI and these scripts
+  read it; `prepare` moves it on the release branch and `finish` moves
+  `main` after a `.0`. `project(VERSION ...)` keeps a copy because updaters
+  from before the file parse it, and CMake stops when the two differ. What
+  was last published (the `PKGBUILD.beta` fallback, the roadmap's current
+  Beta) is release state, moved by `finish`; the `v0.x.y` series the Beta
+  updaters accept is channel policy, spelled out where it is enforced.
+  Neither lives in the file, so publishing a patch release never edits
+  `main`'s `versions.conf`.
+
+## Maintenance backports
+
+A patch should require reviewing the selected fixes once, while each change
+is still fresh. During review, apply the [maintenance policy](release-channels.md#release-branches).
+Use the series label on the original PR, for example `backport-0.2` for
+0.2.x. Create the label on GitHub if this is the first fix in a new series.
+Keep the label after the backport merges. Unlabelled PRs stay out of the
+queue. An agent should flag a doubtful choice in the source PR.
+
+Run these from an up-to-date `main` with Git, a Git identity and authenticated
+GitHub CLI. The older 0.2 branch predates these commands.
+
+```sh
+python3 scripts/release.py backports          # preview, no publication
+python3 scripts/release.py backports --sync   # update or open a draft
+```
+
+[Backports](../.github/workflows/backports.yml) runs the second command
+after pushes to `main` and maintenance branches carrying the workflow.
+It also runs every six hours to pick up late labels and missed events.
+Use Actions → Backports → Run workflow on `main` to reconcile sooner.
+The job summary and warnings identify fixes needing manual work. A green
+sync means the queue was processed. Check the outstanding items separately.
+
+### What gets published
+
+The highest numeric published Beta selects the only supported branch.
+The script matches the labelled squash SHAs on `main` against the original
+commits of open and merged maintenance PRs. Their `-x` markers survive in
+the PR even after squash merging. This also covers existing manual ports.
+Keep one marker per source, on its own line, when adapting a fix by hand.
+
+```text
+(cherry picked from commit <full original SHA>)
+```
+
+The script uses a temporary worktree. It merges the release tip into
+the draft and tries outstanding picks in mainline order. Only complete
+picks reach the remote, in one ordinary push. Reserve
+`backport/0.<minor>-queue-<first PR number>` for this automation. Manual
+commits on an open draft stay in its history. Marking it ready freezes
+the batch. An open version preparation PR or a version ahead of the
+published Beta pauses new work until publication. State is rechecked
+before pushing. Check the final head SHA when reviewing, since changing
+draft status and pushing are separate GitHub operations.
+
+The workflow can open drafts with the repository token when Actions is
+allowed to create PRs. GitHub then requires a maintainer to [start the
+resulting CI runs](https://docs.github.com/en/actions/concepts/security/github_token).
+For automatic CI, install a dedicated GitHub App on this repository only.
+Give it read and write access to Contents and Pull requests. Set the
+Actions secret `BACKPORT_APP_PRIVATE_KEY` to its PEM key and the Actions
+variable `BACKPORT_APP_ID` to its application ID. The workflow never
+approves, merges, tags or runs code from a PR.
+
+### Conflicts and recovery
+
+- A conflict in `CHANGELOG.md` is resolved only for whole new entries
+  under Unreleased. Import just the delta of the selected fix. Published
+  notes must remain unchanged, even after a clean Git pick. Independent
+  additions to `CONTRIBUTORS.md` use the contributor's login as the key.
+  A blanket union could import unrelated features or the wrong credits.
+- For a guide in `docs/`, both sides must append distinct prose sections
+  to the same unchanged text. For a Qt catalog, the script can rebuild
+  the conflicted file from the Beta copy and complete new messages in
+  existing contexts. It preserves the language and existing translations.
+- A source merge commit needs a maintainer to choose the mainline parent.
+  The queue defers it along with ambiguous fixes, workflow changes and
+  version bumps. Other independent fixes can proceed. For remaining conflicts,
+  adapt the fix in a separate PR. Regenerate affected Qt catalogs on
+  the maintenance branch as needed and verify existing translations.
+  If the base merge conflicts, update the draft manually before asking
+  the workflow to append more fixes.
+- Inspect the final diff, original author sign-offs, tests and release
+  notes before merging. Review any dependencies omitted from the Beta.
+  Follow the [usual GPU policy](ci-quality.md#gpu-ci-policy) for the batch.
+  Run the report again before preparing the version.
+- After an interrupted first push, a retry verifies the unpublished
+  branch by replaying the picks. Unexpected commits need inspection.
+  Removing a label after a pick pauses the draft and preserves its
+  commits. Restore the label to resume, or review the draft manually
+  and revert the unwanted change before merging. Closing a queue without
+  merging holds its picks. Reopen it to resume or prepare a manual port.
+
+In an isolated replay of twelve 0.2.1 candidates from `main` at `b99a0d6d`
+onto `f74b2270`, six applied automatically. No changelog conflict blocked
+a pick. Six needed review of other files, including workflow changes
+and the Files adaptation. This checks Git integration only.
 
 ## 4. The rehearsal tag
 
@@ -74,7 +175,7 @@ matching `refs/tags/v0.*` itself, so the two tags cannot take different
 paths through the jobs:
 
 - the Arch, Fedora and Ubuntu packages are built as the `vela` Beta
-  package, with the version checked against `project(VERSION ...)`;
+  package, with the version checked against `VELA_VERSION`;
 - the clean-install and channel-replacement smoke tests are the Beta ones;
 - the packages are attested and `publish-beta` verifies the attestations
   against the rehearsal tag and commit.
@@ -100,9 +201,9 @@ it.
 `scripts/release.py rehearse 0.2.1` checks the candidate and pushes the
 tag; `scripts/release.py clean 0.2.1` deletes the draft and the tag. The
 candidate is the tip of `origin/release/0.2`, or `origin/main` for a
-`.0` release, unless `--commit` names another; its `project(VERSION ...)`
-must be the version being rehearsed, and the real `v0.2.1` tag must not
-exist yet.
+`.0` release, unless `--commit` names another; its `VELA_VERSION` and
+`project(VERSION ...)` must be the version being rehearsed, and the real
+`v0.2.1` tag must not exist yet.
 
 ## 5. Upgrade tests
 
@@ -151,7 +252,7 @@ four commands; between them, everything runs by itself:
 
 | Command | What it does | Refuses when |
 |---|---|---|
-| `prepare 0.2.1` | From a temporary worktree of the branch tip, commits (signed off) `project(VERSION 0.2.1)` and a `## 0.2.1 — <date>` CHANGELOG section holding the "Unreleased" entries, pushes `prepare/v0.2.1` and opens the pull request against the branch. A `.0` only gets the CHANGELOG section: `main` is already at that version. | `v0.2.1` exists; the branch is already at or past 0.2.1; nothing is under "Unreleased"; the section exists |
+| `prepare 0.2.1` | From a temporary worktree of the branch tip, commits (signed off) `VELA_VERSION=0.2.1`, its `project(VERSION 0.2.1)` copy and a `## 0.2.1 — <date>` CHANGELOG section holding the "Unreleased" entries, pushes `prepare/v0.2.1` and opens the pull request against the branch. A `.0` only gets the CHANGELOG section: `main` is already at that version. | `v0.2.1` exists; the branch is already at or past 0.2.1; nothing is under "Unreleased"; the section exists |
 | `rehearse 0.2.1` | §4, then starts `gpu-amd.yml` and `gpu-nvidia.yml` on the rehearsal tag (`--no-gpu` to skip them). | as in §4 |
 | `status 0.2.1` | Prints each check for the rehearsed commit, and exits 0 only when all pass: still on the branch with the right version and no `v0.2.1`; the `build.yml` run of the rehearsal tag succeeded on it; the draft exists; a full AMD and a full NVIDIA suite succeeded on it. | — |
 | `tag 0.2.1` | Runs `status`, asks you to type `v0.2.1`, creates the tag with `git tag -s` on the rehearsed commit, checks its signature with `git verify-tag`, pushes it and deletes the rehearsal. | any check fails; a different answer; a tag whose signature fails verification; a local `v0.2.1` on another commit |
@@ -183,9 +284,10 @@ before tagging. Editing a published release's text later
 **`release.py finish 0.2.1`**, once `v0.2.1` is published with its four
 manifests, opens a pull request on `release/0.2` and one on `main` that
 move the `PKGBUILD.beta` fallback (what manual builds fetch without
-`VELA_RELEASE_VERSION`) to the new tag when the fallback is older. After a `.0` it first creates
+`VELA_RELEASE_VERSION`) and the roadmap's current Beta to the new tag when
+they are older. After a `.0` it first creates
 `release/0.<minor>` from the tag, and the `main` pull request also moves
-`project(VERSION)` to the next minor version. If the release branch rules
+`VELA_VERSION` and `project(VERSION)` to the next minor version. If the release branch rules
 refuse the push, it says so; create the branch from the tag on GitHub and
 run it again. A retry reuses a previously pushed head that contains the
 intended change and reports its pull request if it is already open.
@@ -212,6 +314,11 @@ patch release whose branch does not exist.
 
 ## 10. Tests
 
+- `python3 -m unittest discover -s scripts/tests -p 'test_backport*.py'`
+  exercises real Git histories, a bare remote and an offline GitHub CLI
+  fixture, including conflicts, duplicate runs, concurrent changes, recovery
+  and the workflow's bot identity.
+
 - `packaging/tests/test_beta_publication.py` runs the real publication
   script with a fake `gh`: a real tag creates a normal release, a
   rehearsal creates a draft with the rehearsal title, reruns keep either
@@ -219,6 +326,13 @@ patch release whose branch does not exist.
   is refused.
 - `packaging/tests/test_ci_workflows.py` checks that both tags start the
   pipeline and that no job matches `refs/tags/v0.*` on its own.
+- `packaging/tests/test_consistency.py` checks that `packaging/versions.conf`
+  holds only `VELA_VERSION`, that the package versions are read from it and
+  `project(VERSION ...)` matches it, that the roadmap names the Beta of the
+  `PKGBUILD.beta` fallback, and that every copy of the Beta series agrees.
+  The CHANGELOG section of a patch release lives on its release branch, so
+  it is checked there: `build.yml` reads it from the tagged tree before
+  building anything.
 - `scripts/tests/test_ci_beta_upgrade.py` checks the choice of the
   previous Beta (numeric order; drafts, rehearsals and other tags skipped;
   a missing manifest), the supported systems, the candidate package names,

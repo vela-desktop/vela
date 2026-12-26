@@ -24,6 +24,7 @@ Item {
         anchors.fill: parent
         spacing: root.gap
         clip: true
+        WheelScroll {}
         model: Ops.jobModel
         interactive: contentHeight > height
         // Even if the user was scrolled down through old errors, new jobs
@@ -38,6 +39,7 @@ Item {
             readonly property bool expressive: Theme.expressive
             required property var modelData
             objectName: "transferJob:" + modelData.id
+            readonly property bool indeterminate: !modelData.finished && modelData.total <= 0
             readonly property real fraction: modelData.total > 0
                 ? Math.max(0, Math.min(1, modelData.done / modelData.total)) : 0
             width: ListView.view.width
@@ -46,6 +48,8 @@ Item {
             color: Theme.dialog
             border.width: expressive ? 0 : 1
             border.color: Theme.dialogStroke
+            Accessible.role: Accessible.Pane
+            Accessible.name: card.modelData.title
 
             Text {
                 x: 16
@@ -77,8 +81,8 @@ Item {
                 width: parent.width - 32
                 text: card.modelData.finished
                     ? (card.modelData.error !== "" ? qsTr("Transfer incomplete") : qsTr("Completed"))
-                    : card.modelData.total <= 0 ? qsTr("Preparing transfer…")
-                    : Math.round(card.fraction * 100) + qsTr("% complete")
+                    : card.indeterminate ? (card.modelData.current || qsTr("Preparing transfer…"))
+                    : qsTr("%1% complete").arg(Math.round(card.fraction * 100))
                         + (card.modelData.current !== "" ? " · " + card.modelData.current : "")
                 color: Theme.textSecondary
                 font.pixelSize: Theme.fontCaption
@@ -94,7 +98,16 @@ Item {
                 color: card.expressive ? Theme.secondaryContainer : Theme.control
                 clip: true
                 Rectangle {
-                    width: parent.width * card.fraction
+                    width: parent.width * (card.indeterminate ? 0.32 : card.fraction)
+                    property real phase: 0
+                    x: card.indeterminate && Theme.animationEffects ? phase * (parent.width + width) - width : 0
+                    NumberAnimation on phase {
+                        running: card.indeterminate && card.visible && Theme.animationEffects
+                        from: 0
+                        to: 1
+                        duration: Theme.long * 4
+                        loops: Animation.Infinite
+                    }
                     height: parent.height
                     radius: height / 2
                     color: card.modelData.error !== "" ? Theme.critical : Theme.accentFill

@@ -1,7 +1,7 @@
 // SPDX-FileCopyrightText: 2026 Brando Giuffrida
 // SPDX-License-Identifier: GPL-3.0-or-later
 
-// Theme and surface-style configuration parser (shell/src/themefile.h):
+// Theme and surface-style configuration parser (common/src/themefile.h):
 // arbitrary key=value files across all layers, taskbar layout computation,
 // blur-look serialization, and name/color validation.
 

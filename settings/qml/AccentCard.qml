@@ -9,7 +9,7 @@ import Vela.Controls
 // the theme in use does to it. A theme may bring its own accent, for both
 // modes (accent=) or for one (dark.accent=, light.accent=), and it wins in
 // that mode (Theme.qml's themed()). Else the source chosen at the top decides
-// (appearance/accentSource, shell/src/accentsource.h): the theme's wish
+// (appearance/accentSource, common/src/accentsource.h): the theme's wish
 // (color-source=wallpaper takes the wallpaper's color), the wallpaper's
 // color, or the one chosen here; a wallpaper without a usable color gives
 // the one chosen here. Nothing is silently ignored: the palette is enabled

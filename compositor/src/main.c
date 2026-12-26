@@ -108,6 +108,13 @@ int main(int argc, char *argv[])
         perror("vela-compositor: cannot block signals");
         return 1;
     }
+    // A Wayland client closing a paste pipe while XWayland writes selection
+    // data must yield EPIPE, never terminate the compositor. Reset to SIG_DFL
+    // before every exec (process.c, session.c).
+    if (signal(SIGPIPE, SIG_IGN) == SIG_ERR) {
+        perror("vela-compositor: cannot ignore SIGPIPE");
+        return 1;
+    }
 
     // The shared lock state comes first, before anything can be shown or any
     // child started. A supervised compositor that cannot keep it could not

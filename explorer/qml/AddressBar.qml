@@ -1,13 +1,14 @@
 // SPDX-FileCopyrightText: 2026 Brando Giuffrida
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+pragma ComponentBehavior: Bound
+
 import QtQuick
 import Vela.Controls
 
-// The Windows 11 address bar: Back, Forward, Up, Refresh; the path in pieces
-// (each piece goes there, the arrow between pieces opens the subfolders); a
-// click on the empty part (or Ctrl+L) makes it editable; the search box on the
-// right.
+// Address bar: Back, Forward, Up, Refresh; clickable breadcrumbs (with
+// subfolder menus on the chevrons); clicking the empty space or Ctrl+L edits
+// the path directly; recursive search field on the right.
 Item {
     id: bar
     property var tab
@@ -80,7 +81,8 @@ Item {
             onClicked: bar.focusAddress()
         }
 
-        // The path in pieces, right-aligned when too long (like Windows).
+        // Breadcrumbs, right-aligned when the path is wider than the bar.
+        // scroll: it only shows the path's end
         Flickable {
             visible: !bar.editing
             anchors { fill: parent; leftMargin: 4; rightMargin: 4 }
@@ -104,17 +106,17 @@ Item {
                             width: crumbContent.width + 12
                             radius: Theme.nested(address.radius, 3, Theme.radius) // 3 inside the bar
                             color: crumbMouse.containsMouse || crumbDrop.containsDrag ? Theme.hoverLayer : Theme.restLayer
+                            Accessible.role: Accessible.Button
+                            Accessible.name: crumb.modelData.label
                             Row {
                                 id: crumbContent
                                 anchors.centerIn: parent
                                 spacing: 6
-                                Image {
+                                Icon {
                                     visible: !!crumb.modelData.icon
                                     anchors.verticalCenter: parent.verticalCenter
-                                    width: 16
-                                    height: 16
+                                    size: 16
                                     source: crumb.modelData.icon ? Theme.fileIcons + crumb.modelData.icon : ""
-                                    sourceSize: Qt.size(width, height)
                                 }
                                 Text {
                                     anchors.verticalCenter: parent.verticalCenter
@@ -137,8 +139,9 @@ Item {
                                 enabled: crumb.modelData.location.startsWith("/")
                                 onEntered: drag => { if (!drag.hasUrls) drag.accepted = false }
                                 onDropped: drop => {
-                                    Ops.drop(drop.urls.map(u => u.toString()), crumb.modelData.location, 0)
-                                    drop.accept(Qt.MoveAction)
+                                    const act = Ops.dropActionFromModifiers()
+                                    Ops.drop(drop.urls.map(u => u.toString()), crumb.modelData.location, act)
+                                    drop.accept(act === 1 ? Qt.CopyAction : Qt.MoveAction)
                                 }
                             }
                         }
@@ -196,7 +199,7 @@ Item {
                     bar.tab.navigate(path)
                     bar.tab.focusView()
                 } else {
-                    bar.tab.showError(qsTr("Can't find \"") + text + qsTr("\". Check the spelling and try again."))
+                    bar.tab.showError(qsTr("Can't find \"%1\". Check the spelling and try again.").arg(text))
                 }
             }
             onActiveFocusChanged: if (!activeFocus) bar.editing = false
@@ -224,7 +227,7 @@ Item {
         Text {
             visible: search.text === ""
             anchors { left: parent.left; leftMargin: 10; verticalCenter: parent.verticalCenter; right: parent.right; rightMargin: 32 }
-            text: qsTr("Search ") + bar.tab.title
+            text: qsTr("Search %1").arg(bar.tab.title)
             color: Theme.textSecondary
             font.pixelSize: Theme.fontBody
             elide: Text.ElideRight

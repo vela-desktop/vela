@@ -96,9 +96,9 @@ the output's left or top edge.
   falls on, and then copies it **without filtering** (nearest sampling, integer
   coordinates): the result is bit for bit the app's buffer.
 - Only when the sizes don't match (old apps with integer scale, scale
-  animations) is there resampling, with a quality filter: bicubic or 4-tap
-  Lanczos for upscaling, mipmaps for downscaling. Never the "default" bilinear
-  filter that softens everything.
+  animations) is there resampling: Catmull-Rom bicubic for upscaling, and
+  bilinear for downscaling (mipmaps deferred for future scale animations, see
+  S2 below).
 
 ### 3.4 Positions snapped to physical pixels
 
@@ -137,6 +137,14 @@ exactly on the edges of the area: start from physical pixels and go back to
 logical, not the other way around. A half-screen snap on a 2560 px monitor at
 125% is 1280 physical pixels per side, not "1024 logical and then we'll see".
 
+Snapped halves and quarters share a single divider per axis of the usable
+area. If the rounded midpoint cannot fit both buffers exactly, Vela gives
+the first half one more pixel when that makes **both** sizes exact. At
+175% on a 1920 px output, 549 and 548 logical units produce 961 and 959
+pixels. This keeps both outer columns visible and the two windows adjacent.
+If neither split fits, the original midpoint and the edge policy above
+still apply.
+
 ### 3.6 Multiple outputs with different scales
 
 - Each output has its own scale; a window straddling two outputs gets as its
@@ -144,6 +152,52 @@ logical, not the other way around. A half-screen snap on a 2560 px monitor at
   resampled with the quality filter on the others.
 - The cursor has the right size on every output (cursor theme loaded for every
   scale in use).
+
+When committing a new scale (0.3.0, #370), the first frame uses the pending
+scale while wlroots still reports the old one. The [surface report](../compositor/src/scene/surface.c)
+therefore caches the committed scale alongside coverage. On the next frame,
+unchanged overlap and visibility alone cannot suppress a scale update.
+Otherwise a stationary client can keep the previous buffer until the next
+mode change. The [live scale tests](testing.md#sharpness-testing) exercise
+both client notification and [icon placement](visual-coherence.md) inside Qt.
+
+On the 0.3 branch Vela resizes fullscreen Wayland windows after the
+entire display layout has settled. It compares the new dimensions with
+the last size requested from the client. This lets a preview rollback
+supersede a resize even while the old buffer is still visible.
+When an output disappears, Vela moves the normal
+frame along with a maximized, snapped or fullscreen window. It remembers
+the normal position relative to the original output so Restore works on
+the remaining display. It fits the saved size only on Restore, so a
+temporary move to a smaller output preserves the original dimensions.
+If the usable area shrinks, Restore fits the entire frame, including
+Vela's title bar. On an unchanged layout it preserves a window that
+straddles two monitors. A preview can give two different monitors the
+same coordinates in succession, so rollback tracks the original output
+by name. Keyboard Move and Size also remember where they started.
+Escape uses that output's current origin or fits the frame on a remaining
+output. Removing the display under a drag ends the drag. Moving the
+display keeps the drag attached to the same point. The hotplug tests in
+[`test_outputs.py`](../tests/functional/test_outputs.py) check actual frame
+coordinates because a window outside the layout can still report the
+output under the pointer.
+
+A restore or resize can change the scene before the Wayland client
+has drawn the requested size. Until the client commits that configure
+or a later one, Vela uses the requested size to choose the output, save
+the next restore frame and pick a resize corner. Reading the old tile's
+size could put the window center on a neighboring display. After the
+commit, the client's actual size takes precedence. If the client adds
+its shadow margins back, Vela moves the surface origin to keep the
+visible frame in place, including during a drag.
+
+The saved frame keeps fractional positions and native X11 dimensions.
+For example, at 125% both 402 and 403 physical pixels round to 322
+logical units. A restore or cancelled resize must keep the original
+pixel count. When the usable area shrinks, Vela fits the precise frame
+before rounding. The [window tests](../tests/functional/test_windows.py)
+pause a client between shortcuts and the
+[X11 tests](../tests/functional/test_x11_native.py) check native pixels.
 
 ### 3.7 The shell
 
@@ -189,6 +243,19 @@ not the default for desktop labels. Do not dynamically switch renderers
 when motion starts or ends, and do not add a custom compositor text pipeline.
 The pixel regression test is described in
 [testing](testing.md#qt-quick-text-rendering).
+
+`setTextRenderType()` is process-wide, so a library can undo this choice. KDE's
+platform theme selects a Qt Quick Controls style of its own, which a generic
+`import QtQuick.Controls` loads. That style's Kirigami plugin then calls
+`setTextRenderType()` again: native text when the application's scale is a whole
+number, which on Wayland includes outputs at 125% and 150%. One such import in the
+shared `Dialog` left all of Files with native text. QML in Vela therefore imports
+`QtQuick.Controls.Basic` or `QtQuick.Templates`. `QtQuick.Dialogs` uses the generic
+import inside Qt, so only Settings has it: it selects the Basic style before loading
+any QML. The `qml-controls` lane ([static checks](static-checks.md#lanes)) and
+`DesktopStyle` in [`functional-apps`](../tests/functional/test_apps.py) keep it so.
+Selecting Basic in every process instead would link Files to Qt Quick Controls
+at startup only to guard against an import it doesn't need.
 
 Qt Quick text configuration must stay inside the Vela process. C++ external
 program launches use `vela::process::startDetached()` or an
@@ -253,14 +320,24 @@ scaling themselves".
   pixel density. Outputs never overlap; next to one with a smaller scale there
   can be a gap, which nothing can be put in. With 1080p at 100% above 1440p at
   125% the root is 2560×2790, with the 1440p at (0, 1350).
-- **Each X11 window is in pixels of its output** (the one holding the center of
-  its frame, or of its rectangle in the root for menus): one X11 pixel is
+- **Each X11 window is in pixels of its output** (normally the one holding the
+  center of its frame, or of its rectangle in the root for menus): one X11 pixel is
   1/scale logical units. The surface has that *density* (`scene/surface.h`),
   which the drawing (§3.3: a fullscreen game is a 1:1 copy, and goes to direct
   scanout), hit testing, the implicit grab, pointer constraints and relative
-  motion all apply. Sizes Vela chooses (maximized, snapped, fullscreen) are
-  logical and become pixels; a window moved onto an output with another scale
-  keeps its logical size and gets as many pixels as it takes there.
+  motion all apply. Maximized and snapped sizes are logical and become pixels.
+  A window moved onto an output with another scale keeps its logical size.
+  For fullscreen X11 windows, 0.3 uses the frame origin to select the output
+  while the client is still resizing. It sends the exact RandR dimensions
+  directly. Rounding through logical units could turn 2560 pixels at 150%
+  into 2561 and shift the game left by one pixel. The next monitor can
+  start at logical x = 1706. Vela selects the fullscreen output before
+  converting surfaces to pixels. This preserves the last native column
+  and prevents the adjacent game from drawing over it. Stacking and
+  pointer input follow the same output boundary. The
+  [native X11 tests](../tests/functional/test_x11_native.py) check RandR
+  geometry. The [fullscreen tests](../tests/functional/test_fullscreen_stack.py)
+  also check pixels and clicks on both axes.
 - **Xft.dpi** = 96 × the largest scale, appended on a line of its own to the
   root's resources (`RESOURCE_MANAGER`) when the window manager starts, before
   Xwayland accepts other clients, and when that scale changes. A client that
@@ -431,12 +508,33 @@ game's buffer) as soon as the game commits. It is turned off in Settings
 
 ### 4.5 Frame callbacks and feedback
 
-- `wl_surface.frame` is sent after the frame **has been presented**, only to the
+- `wl_surface.frame` is sent right after the frame commit, only to the
   surfaces visible on that output; a surface on two outputs follows the "main"
   output (the one with the larger part; on a tie, the faster one).
 - `wp_presentation` receives the real presentation times.
 - Hidden surfaces (covered, minimized, on another workspace) don't receive
   callbacks: apps stop drawing and consuming.
+- Except X11 windows that no output paces: minimized, fully covered, on
+  another workspace or flying back from the taskbar. Xwayland doesn't stop an
+  X11 app when callbacks stop: it waits up to a second for each frame. A game
+  that keeps running while hidden (a splash video, for example) stalled a
+  second at a time, its music repeating. Such a window gets a callback 33 ms
+  after each commit that asks for one (`xwayland.c`, through the scene's
+  `unpaced` hook), so about 30 Hz while it draws and nothing while it doesn't.
+  Partly covered windows keep following their output.
+- Measured headless on an AMD RX 9070 XT (RADV, Mesa 26.3.2), Xwayland
+  24.1.15 and wlroots 0.20.2, with `vela-x11-present` flipping (December
+  2026). The wait per frame went from 1000 ms to 33 ms for a minimized window,
+  a window fully covered by a fullscreen one, and a window on another
+  workspace. Right after a restore it is 33 ms. A visible window stays at
+  16 ms on a 60 Hz output.
+- Cost. A hidden X11 window that draws nothing costs nothing: 0 voluntary
+  context switches a second in the compositor. A fixed 30 Hz timer, tried
+  first in PR #387, measured 30.2 a second for as long as any X11 window was
+  minimized. A hidden app that keeps drawing now does so at up to 30 frames a
+  second instead of 1, and the compositor wakes once per frame. This replaces
+  the earlier note that covered windows were already paced by Xwayland at
+  17 ms: measured, they waited 1000 ms like minimized ones.
 
 ## 5. The scene
 
@@ -447,7 +545,11 @@ game's buffer) as soon as the game commits. It is turned off in Settings
   snap previews.
 - Each node has a position relative to its parent, an opacity (multiplied by
   the ancestors') and visibility; no transform: a snapshot that scales resizes
-  its pieces. A **tree** can have a shape: its children clipped to a **rounded
+  its pieces. The one exception is a tree's **stretch** (`struct vela_stretch`),
+  while a window morphs into another frame: what lies in one rectangle is drawn
+  in another, surfaces included, still live, with their blur and their frame
+  callbacks. Only drawing changes: input, positions and captures of the window
+  don't. A **tree** can have a shape: its children clipped to a **rounded
   rectangle**, with a shadow below. Background blur belongs to app surfaces
   (the protocol, §8.3).
 
@@ -478,6 +580,41 @@ signaled (§7.3). Reading the current state never means waiting for an app.
 | dmabuf feedback | per surface: the scanout tranche when the window is fullscreen (after 30 consecutive frames as a candidate, like `wlr_scene`), the default one again when it stops | ✔ S3 |
 | Direct scanout | a single visible, opaque surface (format without alpha, or an opaque region covering everything) covering the output 1:1 with its transform, with no cursor drawn by us and no capture in progress → its buffer goes straight to the primary plane; with explicit sync the backend waits for the acquire point and signals the release when it stops showing it | ✔ S3 |
 | YUV formats (video) | NV12 and similar, with conversion in the shader | S7 |
+
+### 5.4 Region ownership
+
+Starting with 0.3.0, Vela computes damage, opaque coverage, blur, upload
+areas and capture updates in C17. `region.c` stores half-open rectangles in
+horizontal bands. The rectangles never overlap, so a pixel under a
+translucent surface is blended once. The Vulkan pass clips each quad directly
+to those rectangles and joins identical adjacent bands after clipping.
+Projection merges small groups pairwise to avoid reprocessing the entire
+region for each transformed rectangle.
+
+Occlusion needs the visible pixel count for each element. Subtracting the
+area of each disjoint overlap with the opaque coverage gives that count
+without building a temporary region, even when the element has many holes.
+If coverage breaks, the compositor keeps the remaining elements visible
+and retries the frame. A full redraw alone cannot recover a dropped element.
+
+The two strips between the corner squares of a rounded window are opaque
+where the content is opaque. Damage wholly inside either strip needs no
+shadow. In buffer coordinates the compositor can also skip decorations
+outside the damage bounds. Client surfaces still reach the render pass
+so it can collect acquire waits even when clipping removes every pixel.
+
+wlroots 0.20 exposes Pixman regions for surface state, buffer age, cursor
+drawing, capture events and render callbacks. `region_wlr.c` converts those
+at the interface, copying the coordinates into owned storage. Pixman remains
+a build and runtime dependency there. The CPU-only cursor and capture-watch
+fixtures use wlroots' software renderer. Desktop rendering always uses Vela's
+Vulkan renderer. The [allocation policy](memory-allocation-policy.md)
+describes the full redraw and lock guarantees when a region fails.
+
+`compositor.region` checks the geometry against an independent pixel grid.
+The frame-path and damage-fallback tests exercise fragmented clips, output
+transforms, memory failures and recovery. Verify partial redraws against
+whole frames on a GPU with the functional layer and output rotation tests.
 
 ## 6. The frame, step by step
 
@@ -538,11 +675,12 @@ own `wlr_allocator` (`wlr_allocator_init` is public): GBM buffers with an
 explicit modifier accepted by the primary plane
 (`wlr_output_get_primary_formats`).
 
-On Venus, the experimental [VM path](virtual-machines.md) allocates output
-images and dedicated DMA-BUF memory on our Vulkan device instead of GBM, then
-exports their actual modifier/plane layout to wlroots. The renderer imports
-that resource through its normal target cache. `VELA_ALLOCATOR` selects the
-allocator for controlled comparisons; physical GPUs keep GBM by default.
+On Venus and AMD DRM native context (`virtio_gpu` + RADV), the experimental
+[VM path](virtual-machines.md) allocates output images and dedicated DMA-BUF
+memory on our Vulkan device instead of GBM, then exports their actual
+modifier/plane layout to wlroots. The renderer imports that resource through
+its normal target cache. `VELA_ALLOCATOR` selects the allocator for controlled
+comparisons; physical GPUs keep GBM by default.
 
 **Our renderer also speaks wlroots' language** (chosen in S1). wlroots draws by
 itself in a few places: it prepares the hardware cursor buffer, copies the
@@ -570,14 +708,30 @@ buffers: primary output and window-capture allocations always use the
 normal GBM SCANOUT/RENDERING path. Instead, each DRM output with exactly one
 advertised cursor size (at most 256x256), ARGB8888 LINEAR cursor plane support,
 and Vulkan ARGB8888 LINEAR rendering support gets a dedicated cursor
-swapchain. Its allocator uses `GBM_BO_USE_CURSOR | GBM_BO_USE_WRITE`.
+swapchain. Its allocator asks GBM for `GBM_BO_USE_CURSOR`, and for
+`GBM_BO_USE_CURSOR | GBM_BO_USE_WRITE` only if that is refused. Vulkan draws
+the cursor, never `gbm_bo_write()`, and Mesa serves `WRITE` with a dumb
+buffer, which the render node the allocator opens can't create (`EACCES`):
+asked first, it left the cursor in software on every Mesa GPU.
+wlroots drops the cursor swapchain when an output is turned off, and a cursor
+update while it is off makes a new one with the ordinary allocator; when the
+output is on again, Vela replaces it with the dedicated one.
+A cursor buffer Vulkan can't import moves on to the next flags too, like one
+GBM refuses.
+
+To see which cursor an output uses: the log has a line at every change
+between `hardware` and `software` cursor, with the reason when Vela knows it
+(its own software lock for the color filter or a capture, no cursor plane, no
+hardware cursor buffer), and the allocator logs each attempt's reason, errno
+included, when cursor buffers stop or start being available. The state
+socket (and so Vela Report) gives each output's `cursor` (`hardware`,
+`software`, `none`) and `cursorBuffers` (`dedicated`, `ordinary`, `none`).
 
 Each cursor buffer is validated against the actual Vulkan DMA-BUF
-color-attachment import *before* it reaches a wlroots render pass. If GBM
-or Vulkan refuses the buffer, wlroots falls back to software for that update;
-a later cursor image update can retry the allocation. A single INFO message
-is logged for an allocator failure, but **future attempts are not globally
-disabled**. The swapchain belongs to its output,
+color-attachment import *before* it reaches a wlroots render pass. If every
+attempt is refused, wlroots falls back to software for that update; a later
+cursor image update can retry the allocation: **future attempts are never
+globally disabled**. The swapchain belongs to its output,
 so unplugging a monitor releases it independently from other displays.
 On drivers advertising multiple cursor sizes or unsupported formats, Vela
 conservatively uses wlroots' original path rather than guessing a size.
@@ -586,7 +740,17 @@ A successful allocation/import is **not** proof that the DRM cursor plane
 was used: verify the cursor plane on a real DRM/KMS NVIDIA session, then
 test a monitor hotplug, scale change, a small LINEAR window capture, and
 `VELA_DEBUG_LINEAR=1`. The GPU-free `compositor.cursor-policy` CTest covers
-the allocation policy; it cannot assert actual scanout.
+the allocation policy, `compositor.gbm-allocator` the attempts and the
+cursor log with GBM and the Vulkan probe replaced, and
+`compositor.cursor-plane` takes a fake DRM output with a cursor plane through
+on, off, a cursor update while off and on again on the real wlroots with its
+pixman renderer, and the cases that keep wlroots' own swapchain or the
+software cursor. `compositor.cursor-allocator` (label `gpu`) draws into real
+cursor buffers at 64, 128 and 256 px on the GPU's render node, then runs the
+same output life with them. Where Vulkan can't draw into ARGB8888 LINEAR (the
+NVIDIA proprietary driver on the GPU CI), it checks the fallback instead: the
+allocator refuses every cursor buffer, and the output keeps wlroots' own
+cursor. None can assert actual scanout.
 
 
 An output's time (vblank grid, learned latency, late-latching cost and
@@ -617,6 +781,27 @@ wlroots (captures) can also ask for wait and end-of-work points. Towards the
 output, implicit sync remains, and it is enough. `WLR_RENDER_NO_EXPLICIT_SYNC=1`
 turns the protocol off. Tested with vkcube and mpv (Vulkan, Mesa 26): the apps
 run without stalling, so the releases arrive.
+
+**Venus release fences.** On Mesa Venus, exporting a binary semaphore
+can stall the compositor thread under GPU contention
+([#412](https://github.com/vela-desktop/vela/issues/412)). With sync_files
+enabled and `VK_KHR_external_fence_fd` support for exporting `SYNC_FD`, the
+renderer exports the submission fence instead. The caller still receives
+a sync_file for the output and client releases. Input semaphores, the GPU
+timeline and the wait for buffers to become ready are unchanged.
+
+A successful [fence export](https://docs.vulkan.org/refpages/latest/refpages/source/vkGetFenceFdKHR.html)
+uses [copy transference](https://docs.vulkan.org/spec/latest/chapters/synchronization.html#synchronization-fences-importing)
+and resets the fence payload. The renderer retains a duplicate descriptor
+to check completion before reusing the handle. At most eight are retained.
+If all slots are pending, the submission uses a binary semaphore. If
+export fails after submission, the renderer waits on the original timeline
+point before releasing buffers. Other drivers keep their existing paths.
+If exporting a binary semaphore fails, its signal has not been consumed.
+The binary signal and timeline signal in a batch can complete in either
+order. A fence submitted behind the batch proves when the renderer can
+discard that semaphore. If no such fence can be queued, the renderer holds
+it until shutdown. It never signals it a second time.
 
 **NVIDIA 580 compatibility.** The proprietary 580 branch defaults to CPU
 synchronization (`VELA_SYNC_FILE=0` behavior). This disables Vulkan sync_file
@@ -688,6 +873,45 @@ released, it isn't on screen) therefore blocked every frame until the app's GPU
 finished. So a client dmabuf's import is freed as soon as wlroots stops using it
 (when the GPU is done reading it) and redone if the app sends it again: 9 µs per
 import (median; 40 µs at most), against whole frames lost.
+
+The buffer lock also lasts until the imported Vulkan memory is actually freed,
+including deferred retirement after GPU completion. Releasing the buffer as
+soon as the texture is destroyed lets its producer attach a new write fence
+while that import is still resident, stalling unrelated submissions again.
+Vela 0.3 watches one completion sync_file in the Wayland event loop so
+a client can receive its release even if there is no next frame. On Venus
+the watch duplicates a covering submission fence. Without one it uses
+the 1 ms timer, since exporting another binary semaphore may block the
+compositor. Other drivers can reuse a cached submission sync_file or
+queue an empty batch that waits for the timeline and exports a semaphore.
+That batch has its own completion fence and does not advance the timeline.
+A failed watch or an early notification falls back to the timer. The
+timeline counter still decides when the image can be freed. If even the
+timer cannot be armed, the renderer uses its bounded GPU wait.
+
+Collection removes finished images from the shared list before releasing
+buffer locks. Release callbacks can retire and collect further images.
+Shutdown detaches each texture before releasing its pending upload and
+preserves the locks of live references. If the device idle wait fails
+without device loss, the compositor closes descriptors and releases host
+state while leaving Vulkan resources to process exit.
+
+Only shared-memory textures can be referenced by a pending upload. An
+imported DMA-BUF can therefore retire at the last submitted timeline point
+even when a separate upload has been recorded but has yet to be submitted.
+Waiting for that upload could put the wait ahead of its own signal. If
+image view creation fails, destroy the image and free its memory immediately.
+No GPU work references it and the producer is free to reuse the buffer.
+
+The regression in [#438](https://github.com/vela-desktop/vela/issues/438)
+needs a continuously repainting SHM client alongside the slow producer.
+On an RX 9070 XT with RADV 26.3.2 at 1920×1080 and 74.973 Hz, the physical
+output on `04114e25` showed 899 intervals longer than 1.5 refresh periods
+out of 1,797. In three matched headless runs on the same GPU, keeping the
+lock through retirement reduced that count from 897 to zero and the median
+of the three p95 frame intervals from 146.93 to 13.59 ms. Explicit sync
+had zero long intervals in both builds. The headless comparison measures
+GPU interference independently of physical scanout.
 
 Measured (headless at 60 Hz, `tools/vela-slowgpu`: an app whose GPU work, on a
 compute queue so as not to compete for the graphics one, ends ~150 ms after the
@@ -777,7 +1001,12 @@ radius, shadow); the elements of its children inherit the clip (popups don't:
 (`vela_view_update_shape`): radius 8, none when maximized, fullscreen or snapped,
 nor for apps with their own shadow margins (GTK). Corners don't count as opaque;
 with corners there is no direct scanout. Animation snapshots carry the shape
-with them. The sharpness test stays bit for bit outside the corner squares.
+with them. At fractional scales, a floating window's clip, shadow and
+title bar follow the snapped extent of its main 1:1 image. This keeps
+the last row and column intact at every position while adjacent tiles
+still round their shared edge together. The sharpness test checks the
+client's full buffer outside the corner squares and checks the capture
+dimensions against the configured output, so a truncated screenshot fails.
 
 ### 8.2 Shadows
 
@@ -860,13 +1089,14 @@ shadows, animations.
 (Vela offers the server-side bar to apps that don't ask for their own; Qt and KDE
 accept it, GTK4 doesn't). The bar is part of the geometry for them too, and apps
 get the part below. On the left, the app icon (from the `.desktop` file via
-`app_id` or `StartupWMClass`, from KDE's icon theme, an SVG drawn with librsvg at
+`app_id`, `StartupWMClass` or, for a Steam game, the id in its shortcut's `Exec`
+(`common/steamgame.h`, the rule the shell uses too), from KDE's icon theme, an SVG drawn with librsvg at
 the physical size; without librsvg, which is optional, no icon): a click opens
 the window menu, a double click closes the window. The background is the Mica
 tint: the shell computes the bar's two colors (`mica <active> <inactive>`, §9.4)
 from the desktop wallpaper's average color, made safe for text and mixed with
 Windows 11's gray (more so when inactive), with the same formula Vela's apps use
-for their content (`shell/src/mica.h`), so bar and content meet without a seam.
+for their content (`common/src/mica.h`), so bar and content meet without a seam.
 The live blur behind the bar (§9.4, last point) is postponed: the solid tint is
 already close to Mica, which on Windows doesn't show the windows behind it.
 
@@ -959,7 +1189,7 @@ so every window blends with the desktop without any settings:
 
 **Today** the tint is the wallpaper's average color, and the shell, which owns
 the theme, computes the bar's colors itself: `mica #active #inactive` in the
-apps' mode, with `micaFromTint()` (`shell/src/mica.h`), the function Settings
+apps' mode, with `micaFromTint()` (`common/src/mica.h`), the function Settings
 and Files use for their content. The compositor draws what it receives; without
 a shell the bar keeps Windows 11's grays. `theme <shell> <apps> <accent>` also
 brings the accent, which the snap preview uses (a rectangle with radius 8
@@ -1158,6 +1388,21 @@ Two details that Wayland makes necessary:
   belongs to another app, and the shell doesn't see modifiers: for Shift+right
   click it asks the compositor (`modifiers` on its socket, with a reply).
 
+In Vela 0.3.0 the levels of a menu, their hover delay, the keyboard and
+closing are one component, `shell/qml/MenuStack.qml`, which fills the item it
+is in. The shell hosts it in `ContextMenu.qml`, the window above, which picks
+the output and blurs the panels. Files puts it in its own window and compiles
+it from `shell/qml` with `MenuPanel.qml`. Until then each had its own copy of
+this logic, and a change to one had to be repeated in the other. The two hosts
+stay apart because a client can't draw over other clients without a layer
+surface, and Files' menus belong to its window.
+
+An entry acts on **what the menu was opened on**. Its `action` keeps the paths,
+the window or the tray icon it was made for and doesn't ask for the current
+selection or row, which can change while the menu is open: a finished copy
+selects the new file, and an app that quits leaves its tray row to the next
+icon.
+
 ### 14.2 Appearance
 
 Like Windows 11's menus (WinUI), in the dark theme:
@@ -1307,6 +1552,20 @@ grab**: while a button is held, the pointer stays with the surface it was presse
 on, even on another output (without it, a selection rectangle leaving the output
 never received the release).
 
+Vela keeps both the press and the release of a title-bar click or a
+compositor drag. Forwarding just the press to the seat left its button
+count elevated and blocked the next border resize. Only the initiating
+button ends a move or resize. When a client starts the operation, as
+Qt does with `QWindow::startSystemMove()` or `startSystemResize()`, the
+seat already owns the press. Vela matches the XDG request serial to a
+held button and sends its release back to the client. XWayland supplies
+no such serial, so Vela uses the first press if still held or another
+held button if it has already been released. When two pointers hold
+the same button, only the last release ends the drag. Releasing a button
+held before keyboard Move or Size leaves the keyboard operation active. The
+[interaction tests](../tests/functional/test_interaction.py) check both
+release orders for extra buttons and the next click after a drag.
+
 - **Background**: "View" › ("Large icons", "Medium icons", "Small icons", "Auto
   arrange icons", "Align icons to grid", "Show desktop icons"); "Sort by" ›
   ("Name", "Size", "Item type", "Date modified"); "Refresh"; "Undo …" (the last
@@ -1331,6 +1590,19 @@ new window", "Open file location" (shortcuts), "Pin to Quick access" and
 Refresh, Undo, Paste, Paste shortcut, New, Open in Terminal, the entries apps
 add, and Properties.
 
+In Vela 0.3.0, **Copy as path** (Ctrl+Shift+C) in Files and on the desktop
+formats the selection for pasting after a command in a POSIX shell. The old
+format used double quotes, which still allow variable and command expansion,
+and newlines between paths, which can start separate commands. The
+[shared helper](../common/shellquote.h) now single-quotes each path, escapes
+embedded apostrophes and separates arguments with spaces. The desktop skips
+the virtual Trash icon.
+
+The `files-copies` test passed the clipboard text through `/bin/sh` and
+recovered each original path as one argument, including a path with a newline.
+The `shell-desktop-clipboard` test confirmed that filtering out Trash preserves
+selection order and duplicate paths.
+
 ### 14.10 Task View and notifications
 
 With virtual desktops (milestone 3, done: `shell/qml/TaskView.qml`,
@@ -1341,6 +1613,18 @@ With virtual desktops (milestone 3, done: `shell/qml/TaskView.qml`,
   on all desktops", "Close".
 - **A desktop preview**: "Rename", "Choose background", "Move left", "Move
   right", "Close".
+
+On 0.3 a window leaving the current desktop gives up its pointer constraint
+and any Move or Size operation. Switching desktops dismisses Alt+Tab and
+cancels snapshots of hidden windows so a restore animation cannot make a
+window reappear on the wrong desktop. Pinning a window during the slide
+moves it back to the interactive layer immediately. A window withdrawn
+during that slide can reuse its tree on a later map, so Vela detaches it
+from the outgoing layer when it leaves the animation. An implicit grab
+can still deliver a release to a hidden client. A delayed request from
+that client cannot move the hidden window or lock the pointer. The
+[window tests](../tests/functional/test_windows.py) and
+[X11 tests](../tests/functional/test_x11.py) check pixels and focus.
 
 Notifications (the "…" menu of the popup and of the notification center): "Turn
 off all notifications for <app>", "Go to notification settings".
@@ -1384,9 +1668,10 @@ left when everything else fails, and the tray's belong to each app.
 - `MenuPanel` shows `visibleEntries`, its entries without the hidden ones
   (`shell/qml/menufilter.js`): a submenu or icon row left empty goes, and so do
   separators and group titles left with nothing to separate or title. A menu
-  left with nothing doesn't open. When the entries change while a menu is
-  open, its submenus close and the keyboard selection stays on its entry or
-  goes.
+  left with nothing doesn't open, and an open one left with nothing closes
+  (the last pinned file removed from a jump list whose other entries are
+  hidden). When the entries change while a menu is open, its submenus close
+  and the keyboard selection stays on its entry or goes.
 - Opened from the keyboard (Menu key, Shift+F10), the icon row's buttons are
   ordinary rows, so the arrows and letters reach Cut, Copy, Rename, Share and
   Delete.

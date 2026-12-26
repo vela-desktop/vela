@@ -16,6 +16,7 @@
 
 #include <wlr/types/wlr_compositor.h>
 #include <wlr/types/wlr_layer_shell_v1.h>
+#include <wlr/types/wlr_pointer_constraints_v1.h>
 #include <wlr/types/wlr_seat.h>
 #include <wlr/util/box.h>
 
@@ -43,7 +44,7 @@ void vela_fullscreen_preview_start(struct vela_server *server)
     if (!active || !active->fullscreen) {
         return;
     }
-    if (active->tree->node.parent != server->layers.fullscreen) {
+    if (!vela_view_covers_panels(active)) {
         // A second Super tap closes Start before it maps: cancel the preview
         // immediately rather than exposing the taskbar until the timeout.
         if (server->start_preview) {
@@ -70,6 +71,11 @@ void vela_fullscreen_preview_start(struct vela_server *server)
 // unexpectedly expose the taskbar over a game on monitor A.
 static bool view_overlaps_output(struct vela_view *view, struct vela_output *output)
 {
+    // A client may still be drawing at its previous size. Match the
+    // output used to promote this fullscreen window below.
+    if (view->fullscreen) {
+        return vela_view_output(view) == output;
+    }
     struct wlr_box area = vela_output_box(output);
     struct wlr_box frame = vela_view_frame_box(view);
     struct wlr_box overlap;
@@ -109,14 +115,80 @@ static void background_game_below_windows(struct vela_server *server, struct vel
     }
 }
 
+// The output of the panel with the keyboard, if it is one that shows over the
+// windows. NULL: none.
+static struct vela_output *active_panel_output(struct vela_server *server)
+{
+    struct vela_layer_surface *panel = server->focused_layer;
+    if (!panel || !panel->wlr->surface->mapped
+        || (panel->wlr->current.layer != ZWLR_LAYER_SHELL_V1_LAYER_TOP
+            && panel->wlr->current.layer != ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY)) {
+        return NULL;
+    }
+    return vela_layer_surface_output(panel);
+}
+
+// Whether a fullscreen window makes room for the panel on `panel_output`,
+// another output, as it does for one on its own. A dialog in its layer that is
+// also over there is drawn once: above the panels of both or of neither, and
+// never behind its fullscreen window. One wholly over there doesn't need it.
+static bool steps_back_for_dialog(struct vela_view *view, struct vela_output *panel_output)
+{
+    if (!panel_output || !view->mapped || !view->fullscreen) {
+        return false;
+    }
+    struct vela_output *output = vela_view_output(view);
+    if (!output || output == panel_output) {
+        return false;
+    }
+    struct vela_view *dialog;
+    wl_list_for_each(dialog, &view->server->views, link)
+    {
+        if (dialog->mapped && !dialog->fullscreen && !dialog->minimized && vela_view_on_current_workspace(dialog)
+            && vela_view_is_transient_of(dialog, view) && vela_view_dialog_reaches(dialog, view)
+            && view_overlaps_output(dialog, panel_output)) {
+            return true;
+        }
+    }
+    return false;
+}
+
+void vela_fullscreen_restack_if_stale(struct vela_server *server)
+{
+    if (server->locked) {
+        return;
+    }
+    // Neither answer depends on the order a restack leaves: after one, both are
+    // up to date. Otherwise its own changes would call for another, forever.
+    bool stale = vela_views_transients_misplaced(server);
+    struct vela_output *panel_output = active_panel_output(server);
+    struct vela_view *view;
+    wl_list_for_each(view, &server->views, link)
+    {
+        stale = stale || view->stepped_back != steps_back_for_dialog(view, panel_output);
+    }
+    if (stale) {
+        vela_fullscreen_restack(server);
+    }
+}
+
 void vela_fullscreen_restack(struct vela_server *server)
 {
     if (server->locked) {
         return;
     }
+    // A dialog dragged to another output leaves its fullscreen window's layer,
+    // or comes back to it. Nothing changes in the scene otherwise.
+    vela_views_sync_transient_layers(server);
+    struct vela_output *panel_output = active_panel_output(server);
+    struct vela_view *each;
+    wl_list_for_each(each, &server->views, link)
+    {
+        each->stepped_back = steps_back_for_dialog(each, panel_output);
+    }
     struct vela_output *output;
-    bool layers_changed = false;
     wl_list_for_each (output, &server->outputs, link) {
+        bool layers_changed = false;
         struct vela_view *front = NULL;
         struct vela_view *view;
         wl_list_for_each (view, &server->views, link) {
@@ -138,13 +210,9 @@ void vela_fullscreen_restack(struct vela_server *server)
         // Start, Run, Quick Settings, etc. are TOP keyboard-interactive
         // surfaces. While one is mapped on this output, the passive TOP
         // taskbar should become visible as well.
-        struct vela_layer_surface *panel = server->focused_layer;
-        bool shell_above = (panel && panel->wlr->surface->mapped
-            && vela_layer_surface_output(panel) == output
-            && (panel->wlr->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_TOP
-                || panel->wlr->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY))
-            || (server->start_preview && front && front->fullscreen
-                && vela_views_focused(server) == front && vela_view_output(front) == output);
+        bool shell_above = panel_output == output
+            || (server->start_preview && front && front->fullscreen && vela_views_focused(server) == front
+                && vela_view_output(front) == output);
 
         wl_list_for_each (view, &server->views, link) {
             if (!view->mapped || !view->fullscreen
@@ -153,7 +221,7 @@ void vela_fullscreen_restack(struct vela_server *server)
                 continue;
             }
             // Wine's BELOW fullscreen backdrops must never be promoted.
-            bool foreground = !shell_above && !vela_view_stays_below(view)
+            bool foreground = !shell_above && !view->stepped_back && !vela_view_stays_below(view)
                 && (front == view || (front && vela_view_is_transient_of(front, view)));
             struct vela_tree *target = foreground ? server->layers.fullscreen : server->layers.windows;
             if (view->tree->node.parent != target) {
@@ -165,11 +233,9 @@ void vela_fullscreen_restack(struct vela_server *server)
             }
         }
 
-        // Only synchronize all transient parents when a fullscreen view
-        // actually switches scene layer, not on every drag motion.
+        // When a fullscreen view switches scene layer, its dialogs follow.
         if (layers_changed) {
             vela_views_sync_transient_layers(server);
-            layers_changed = false;
         }
         if (front && !front->fullscreen) {
             wl_list_for_each (view, &server->views, link) {
@@ -184,14 +250,16 @@ void vela_fullscreen_restack(struct vela_server *server)
         if (front && front->tree->node.parent == server->layers.windows) {
             vela_node_raise_to_top(&front->tree->node);
             vela_views_raise_transients(front);
-        } else if (front && front->tree->node.parent == server->layers.fullscreen) {
+        } else if (front && vela_view_covers_panels(front)) {
             vela_node_raise_to_top(&front->tree->node);
             vela_views_raise_transients(front);
         }
     }
+    // A window that isn't in front can have changed layer after its dialogs.
+    vela_views_keep_transients_above(server);
 }
 
-void vela_focus_view(struct vela_server *server, struct vela_view *view)
+static void focus_view(struct vela_server *server, struct vela_view *view, bool release_pointer_lock)
 {
     if (!view || !view->mapped || server->locked || vela_view_stays_below(view)) {
         return;
@@ -218,6 +286,7 @@ void vela_focus_view(struct vela_server *server, struct vela_view *view)
         struct vela_view *prompt = vela_views_system_prompt(server);
         if (prompt) {
             vela_node_raise_to_top(&prompt->tree->node);
+            vela_views_raise_transients(prompt);
         }
     }
 
@@ -236,29 +305,61 @@ void vela_focus_view(struct vela_server *server, struct vela_view *view)
         vela_fullscreen_restack(server);
     }
 
+    // Deactivate every other live window so no two windows ever remain
+    // marked activated (e.g. after lock/unlock or an X11 OR popup).
+    struct vela_view *other;
+    wl_list_for_each(other, &server->views, link)
+    {
+        if (other != view && other->activated) {
+            vela_view_set_activated(other, false);
+        }
+    }
     struct wlr_surface *surface = vela_view_surface(view);
+    if (!view->activated || view->attention || server->seat->keyboard_state.focused_surface != surface) {
+        vela_view_set_activated(view, true);
+    }
+    if (release_pointer_lock) {
+        vela_input_release_constraint_if_other(server->input, surface);
+    }
     if (server->seat->keyboard_state.focused_surface == surface) {
         return;
     }
-    // The active window is looked up among our live windows: one just closed
-    // is already out of the list, and nothing is sent to it.
-    struct vela_view *previous = vela_views_focused(server);
-    if (previous && previous != view) {
-        vela_view_set_activated(previous, false);
-    }
-    vela_view_set_activated(view, true);
     vela_input_keyboard_enter(server->input, surface);
+}
+
+void vela_focus_view(struct vela_server *server, struct vela_view *view)
+{
+    focus_view(server, view, true);
 }
 
 void vela_focus_new_view(struct vela_server *server, struct vela_view *view)
 {
-    vela_focus_view(server, view);
+    if (!view || !view->mapped || server->locked || vela_view_stays_below(view)) {
+        return;
+    }
+    // Never deliver wl_keyboard.enter (which carries currently held keys) or
+    // switch workspaces away from an active system prompt.
     if (!vela_view_is_system_prompt(view)) {
         struct vela_view *prompt = vela_views_system_prompt(server);
         if (prompt) {
-            vela_focus_view(server, prompt);
+            if (vela_view_on_current_workspace(view) && !view->minimized) {
+                vela_node_raise_to_top(&view->tree->node);
+                vela_views_raise_transients(view);
+                vela_node_raise_to_top(&prompt->tree->node);
+                vela_views_raise_transients(prompt);
+                // Keep the prompt at the head of server->views with the new
+                // window immediately behind it so closing the prompt focuses it.
+                wl_list_remove(&prompt->link);
+                wl_list_insert(&server->views, &prompt->link);
+                wl_list_remove(&view->link);
+                wl_list_insert(&prompt->link, &view->link);
+                vela_fullscreen_restack(server);
+            }
+            vela_view_set_attention(view, true);
+            return;
         }
     }
+    focus_view(server, view, vela_view_is_system_prompt(view));
 }
 
 void vela_focus_layer(struct vela_server *server, struct vela_layer_surface *layer)
@@ -269,20 +370,24 @@ void vela_focus_layer(struct vela_server *server, struct vela_layer_surface *lay
         return;
     }
     // A panel opening while the polkit dialog waits doesn't take its
-    // keyboard (another "overlay" surface does: it is newer and on top).
+    // keyboard (another "overlay" surface does: shown last, it is on top).
     struct vela_layer_surface *modal = vela_focus_modal_layer(server);
     if (modal && modal != layer && layer->wlr->current.layer != ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY) {
         return;
     }
-    // The dialog takes the keyboard: a keyboard Move/Size in progress would
-    // swallow its keys (the password, Esc).
+    // The dialog takes the keyboard: a keyboard Move/Size or swipe in progress
+    // would swallow its keys or switch desktops behind it.
     if (layer == modal) {
         vela_interact_cancel_keyboard(server);
+        vela_input_cancel_swipe(server->input);
     }
     // Like Windows: opening the Start menu "dims" the active window.
-    struct vela_view *active = vela_views_focused(server);
-    if (active) {
-        vela_view_set_activated(active, false);
+    struct vela_view *other;
+    wl_list_for_each(other, &server->views, link)
+    {
+        if (other->activated) {
+            vela_view_set_activated(other, false);
+        }
     }
     // A menu opened from a panel (such as the Start menu): once the menu
     // closes, the keyboard goes back to the panel.
@@ -294,15 +399,24 @@ void vela_focus_layer(struct vela_server *server, struct vela_layer_surface *lay
     // owns the taskbar, with no speculative deadline.
     server->start_preview = false;
     vela_fullscreen_restack(server);
+    vela_input_release_constraint_if_other(server->input, layer->wlr->surface);
     vela_input_keyboard_enter(server->input, layer->wlr->surface);
 }
 
 struct vela_layer_surface *vela_focus_modal_layer(struct vela_server *server)
 {
-    struct vela_layer_surface *layer;
-    wl_list_for_each_reverse (layer, &server->layer_surfaces, link) {
+    // In the order they are drawn, not that of creation: a surface shown again
+    // is in front of those created after it (show_in_front, layer.c).
+    struct vela_node *node;
+    wl_list_for_each_reverse(node, &server->layers.overlay->children, link)
+    {
+        struct vela_owner *owner = node->data;
+        if (!owner || owner->kind != VELA_OWNER_LAYER) {
+            continue;
+        }
+        struct vela_layer_surface *layer = (struct vela_layer_surface *)owner;
         const struct wlr_layer_surface_v1 *wlr = layer->wlr;
-        if (wlr->surface->mapped && wlr->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY
+        if (wlr->surface->mapped && !layer->held_initial && wlr->current.layer == ZWLR_LAYER_SHELL_V1_LAYER_OVERLAY
             && wlr->current.keyboard_interactive == ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE) {
             return layer;
         }
@@ -350,9 +464,20 @@ void vela_focus_refocus(struct vela_server *server)
     }
     vela_fullscreen_restack(server);
     // No window on this desktop: the keyboard goes to nobody.
-    struct vela_view *focused = vela_views_focused(server);
-    if (focused) {
-        vela_view_set_activated(focused, false);
+    struct vela_view *other;
+    wl_list_for_each(other, &server->views, link)
+    {
+        if (other->activated) {
+            vela_view_set_activated(other, false);
+        }
+    }
+    vela_input_end_grabs(server->input, false);
+    if (server->input->active_constraint) {
+        struct wlr_surface *constrained = server->input->active_constraint->surface;
+        vela_input_constrain(server->input, NULL);
+        if (server->seat->pointer_state.focused_surface == constrained) {
+            wlr_seat_pointer_clear_focus(server->seat);
+        }
     }
     wlr_seat_keyboard_notify_clear_focus(server->seat);
 }

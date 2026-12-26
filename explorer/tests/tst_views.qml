@@ -20,19 +20,30 @@ Item {
     FolderModel { id: folder; path: TestFolder }
 
     QtObject {
-        id: tab
+        id: fakeTab
         property var model: folder
         property bool viewFocused: false
         property string renamingPath: ""
         property bool isTrash: false
         property bool writable: false
+        property bool isFolder: true
         property string location: TestFolder
+        property int zoomed: 0
+        function zoom(steps) { zoomed += steps }
         function focusView() {}
         function dragUrls(row) { return [] }
     }
 
-    DetailsView { id: details; width: 600; height: 400; tab: tab; visible: false }
-    IconView { id: icons; width: 300; height: 400; tab: tab; mode: "small"; visible: false } // one column
+    DetailsView { id: details; width: 600; height: 400; tab: fakeTab; visible: false }
+    IconView { id: icons; width: 300; height: 400; tab: fakeTab; mode: "small"; visible: false } // one column
+    Loader {
+        id: sidePane
+        active: false
+        visible: active
+        width: 240
+        height: 400
+        sourceComponent: PreviewPane { tab: fakeTab; mode: "preview" }
+    }
 
     TestCase {
         name: "FilesViews"
@@ -40,9 +51,6 @@ Item {
 
         function initTestCase() {
             tryCompare(folder, "count", 300, 5000)
-            const even = []
-            for (let i = 0; i < 300; i += 2) even.push(i)
-            folder.selectRows(even, false)
             // Away from every row: no hover.
             mouseMove(root, 690, 490)
         }
@@ -75,9 +83,13 @@ Item {
         }
 
         function scrollAndCheck(view, flickable, name, step, perScreen) {
+            const even = []
+            for (let i = 0; i < folder.count; i += 2) even.push(i)
+            folder.selectRows(even, false)
             view.visible = true
             const firstIndex = new Map() // delegate -> the file it was made for
-            let reused = 0
+            let reusedSelected = false
+            let reusedUnselected = false
             for (let pass = 0; pass < 6; ++pass) {
                 tryVerify(() => shown(view, flickable, name).every(d => Colors.same(d.fill.color, expected(d.item))), 5000,
                           "settled before scrolling")
@@ -90,10 +102,14 @@ Item {
                 for (const d of now) {
                     verify(Colors.same(d.fill.color, expected(d.item)),
                            "row " + d.item.index + " (" + (d.item.selected ? "selected" : "not selected") + ") is " + d.fill.color)
-                    if (firstIndex.has(d.item) && firstIndex.get(d.item) !== d.item.index) ++reused
+                    if (firstIndex.has(d.item) && firstIndex.get(d.item) !== d.item.index) {
+                        if (d.item.selected) reusedSelected = true
+                        else reusedUnselected = true
+                    }
                 }
             }
-            verify(reused > 0, "the view recycled its delegates")
+            verify(reusedSelected, "the view recycled a delegate for a selected item")
+            verify(reusedUnselected, "the view recycled a delegate for an unselected item")
             view.visible = false
         }
 
@@ -130,6 +146,109 @@ Item {
             mouseRelease(details, back - 600, 16)
             compare(details.nameWidth, 60)
             compare(folder.sortColumn, 0)
+            details.visible = false
+        }
+
+        // Regression: closed side pane must do zero preview I/O while selection changes;
+        // once opened it loads asynchronously via Ops.loadPreview().
+        function test_closed_preview_pane_does_no_io() {
+            Ops.resetPreviewRequests()
+            sidePane.active = false
+            folder.select(0)
+            folder.select(1)
+            folder.select(2)
+            compare(Ops.previewRequests, 0)
+
+            sidePane.active = true
+            tryVerify(() => Ops.previewRequests === 1 && sidePane.item && sidePane.item.info !== null)
+            compare(sidePane.item.text, "preview content")
+
+            // The same item chosen again is read again (it may have changed),
+            // once; another item too, once for the selection and path change.
+            folder.select(2)
+            tryCompare(Ops, "previewRequests", 2)
+            folder.select(0)
+            compare(sidePane.item.info, null)
+            tryCompare(Ops, "previewRequests", 3)
+            wait(50)
+            compare(Ops.previewRequests, 3)
+            sidePane.active = false
+        }
+
+        function test_details_horizontal_scroll_and_reset_keeps_scroll() {
+            details.visible = true
+            const list = flickable(details)
+            const origName = details.nameWidth
+            details.setColumnWidth(0, 500)
+            verify(details.maxHorizontalOffset > 0, "wide columns should enable horizontal scroll")
+            const hBar = findChild(details, "horizontalScrollBar")
+            verify(hBar && hBar.visible)
+            const x0 = details.columnX(0)
+            details.scrollHorizontalBy(80)
+            compare(details.horizontalOffset, 80)
+            compare(details.columnX(0), x0 - 80)
+            details.scrollHorizontalBy(-200)
+            compare(details.horizontalOffset, 0)
+            details.setColumnWidth(0, origName)
+
+            // Sorting resets the model within the same folder; contentY must stay steady.
+            list.contentY = 400
+            folder.sortBy(0, true)
+            tryVerify(() => Math.abs(list.contentY - 400) <= 1, 2000, "contentY=" + list.contentY)
+            folder.sortBy(0, false)
+            tryVerify(() => Math.abs(list.contentY - 400) <= 1, 2000, "contentY=" + list.contentY)
+            list.contentY = 0
+            details.visible = false
+        }
+
+        // Over the files, and over the header: 72 pixels a notch.
+        function test_wheel_data() {
+            return [
+                { tag: "details", view: details, y: 200 },
+                { tag: "the header", view: details, y: 16 },
+                { tag: "icons", view: icons, y: 200 }
+            ]
+        }
+        function test_wheel(row) {
+            const view = row.view
+            view.visible = true
+            const list = flickable(view)
+            list.contentY = 0
+            for (let i = 0; i < 10; ++i)
+                mouseWheel(view, 50, row.y, 0, -120)
+            tryCompare(list, "contentY", 720)
+            tryCompare(list, "moving", false)
+            fakeTab.zoomed = 0
+            mouseWheel(view, 50, row.y, 0, 120, Qt.NoButton, Qt.ControlModifier)
+            compare(fakeTab.zoomed, 1)
+            mouseWheel(view, 50, row.y, 0, -120, Qt.NoButton, Qt.ControlModifier)
+            compare(fakeTab.zoomed, 0)
+            compare(list.contentY, 720)
+            for (let i = 0; i < 20; ++i)
+                mouseWheel(view, 50, row.y, 0, 120)
+            tryCompare(list, "contentY", 0)
+            tryCompare(list, "moving", false)
+            view.visible = false
+        }
+
+        function test_wheel_sideways() {
+            details.visible = true
+            const list = flickable(details)
+            const width = details.nameWidth
+            list.contentY = 0
+            details.setColumnWidth(0, 500)
+            mouseWheel(details, 50, 200, 0, -120, Qt.NoButton, Qt.ShiftModifier)
+            compare(details.horizontalOffset, 72)
+            mouseWheel(details, 50, 200, 120, 0)
+            compare(details.horizontalOffset, 0)
+            compare(list.contentY, 0)
+            details.setColumnWidth(0, width)
+            // Nothing beyond the edge: Shift scrolls down as without it.
+            compare(details.maxHorizontalOffset, 0)
+            mouseWheel(details, 50, 200, 0, -120, Qt.NoButton, Qt.ShiftModifier)
+            tryCompare(list, "contentY", 72)
+            tryCompare(list, "moving", false)
+            list.contentY = 0
             details.visible = false
         }
     }

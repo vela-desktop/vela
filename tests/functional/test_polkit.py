@@ -14,6 +14,7 @@ a test session instead of PAM (VELA_POLKIT_TEST_PASSWORD).
 """
 
 import os
+import re
 import select
 import shutil
 import signal
@@ -23,7 +24,7 @@ import tempfile
 import time
 import unittest
 
-from harness import BUILD, TIME_SCALE, PrivateBus, Session, TimeoutError, stop_process_group
+from harness import BUILD, TIME_SCALE, PrivateBus, Session, TimeoutError, stop_process_group, tool
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 PROMPT = os.path.join(BUILD, "polkit", "vela-polkit-prompt")
@@ -291,6 +292,37 @@ class PromptTests(unittest.TestCase):
         self.assertEqual(prompt.read_line(), "response " + PASSWORD)
         self.assertIsNone(self.vela.state()["keyboardInteraction"])
 
+    def test_popup_grab_and_x11_override_redirect_cannot_steal_keys(self):
+        app_log = self.vela.next_client_log()
+        self.vela.open_window(command=[tool("vela-pattern"), "--log-keys", "--popup", "50,50",
+                                       "--popup-grab", "400", "300"])
+        self.vela.wait_for_client_log(app_log, lambda text: "popup at" in text, "grabbing popup mapped")
+
+        prompt = Prompt(self.vela)
+        prompt.show()
+
+        x11_log = None
+        if os.path.exists(tool("vela-x11")) and "Xwayland not available" not in self.vela.log_text():
+            display = self.vela.wait_for_log("Xwayland on DISPLAY=", lambda line: line.split("DISPLAY=")[1].split()[0])
+            x11_log = os.path.join(self.vela.directory, "x11-or.log")
+            with open(x11_log, "wb") as sink:
+                self.vela.clients.append(subprocess.Popen(
+                    [tool("vela-x11"), "--override-redirect-only", "--log-keys", "120", "80"],
+                    env=dict(self.vela.client_env, DISPLAY=display), stderr=sink))
+            self.vela.wait_for_client_log(x11_log, lambda text: "vela-x11: mapped" in text,
+                                          "X11 override-redirect window mapped")
+
+        type_and_enter(self.vela, PASSWORD)
+        self.assertEqual(prompt.read_line(), "response " + PASSWORD)
+        prompt.send("done")
+        self.assertEqual(prompt.wait_exit(), 0)
+
+        with open(app_log, encoding="utf-8", errors="replace") as log_file:
+            self.assertEqual(re.findall(r"key \d+ 1$", log_file.read(), re.M), [])
+        if x11_log:
+            with open(x11_log, encoding="utf-8", errors="replace") as log_file:
+                self.assertNotIn("vela-x11: key", log_file.read())
+
 
 class PromptKeyboardReplugged(unittest.TestCase):
     """The Caps Lock warning after the last keyboard went and a mouse came
@@ -323,7 +355,9 @@ class PromptKeyboardReplugged(unittest.TestCase):
 
 class PromptOnTwoOutputs(unittest.TestCase):
     def test_dialog_under_the_pointer_and_veils_elsewhere(self):
-        with Session(scale="HEADLESS-1=1,HEADLESS-2=1") as vela:
+        with PrivateBus() as bus, Session(scale="HEADLESS-1=1,HEADLESS-2=1",
+                                         env={"DBUS_SESSION_BUS_ADDRESS": bus.address}) as vela:
+            vela.client_env["WAYLAND_DEBUG"] = "client"
             vela.command("test-output add 1920x1080")
             state = vela.wait_for(lambda s: len(s["outputs"]) == 2, what="two outputs")
             second = next(o for o in state["outputs"] if o["name"] == "HEADLESS-2")
@@ -337,6 +371,19 @@ class PromptOnTwoOutputs(unittest.TestCase):
                 return sorted(item["output"] for item in s["layers"]
                               if item["namespace"] == "vela-polkit-veil" and item["mapped"])
             vela.wait_for(lambda s: veils(s) == ["HEADLESS-1"], what="a veil only on the other output")
+            for scope, output in (("vela-polkit", ""), ("vela-polkit-veil", "HEADLESS-1")):
+                trace = vela.log_text()
+                self.assertRegex(trace, rf'watch_layer\(new id vela_surface_watch_v1[@#]\d+, "{scope}", "{output}"\)')
+                role = re.search(r'get_layer_surface\(new id zwlr_layer_surface_v1[@#]\d+, '
+                                 rf'wl_surface([@#]\d+).*?"{scope}"', trace)
+                self.assertIsNotNone(role)
+                surface = re.escape(role[1])
+                self.assertRegex(trace, rf'vela_surface_watch_v1[@#]\d+\.surface\(wl_surface{surface}\)')
+                effect = re.search(r'get_background_effect\(new id ext_background_effect_surface_v1'
+                                   rf'([@#]\d+), wl_surface{surface}\)', trace)
+                self.assertIsNotNone(effect)
+                self.assertRegex(trace, rf'ext_background_effect_surface_v1{re.escape(effect[1])}'
+                                        r'\.set_blur_region\(wl_region')
             prompt.send("done")
             prompt.wait_exit()
             vela.wait_for(no_prompt, what="dialog and veils gone")
@@ -352,13 +399,7 @@ class AgentTests(unittest.TestCase):
         self.address = self.bus.start()
         # Cleanups, unlike tearDown, run all, also when one of them fails.
         self.addCleanup(self.bus.stop)
-        self.fake = subprocess.Popen([sys.executable, os.path.join(HERE, "fake_polkitd.py"), self.address]
-                                     + (["--reject"] if reject else [])
-                                     + (["--backend", backend] if backend else []), stdout=subprocess.PIPE,
-                                     start_new_session=True)
-        self.addCleanup(self.fake.stdout.close)
-        self.addCleanup(stop_process_group, self.fake)
-        self.assertEqual(self.fake.stdout.readline().strip(), b"ready")
+        self.start_polkitd(reject, backend)
         self.config = tempfile.mkdtemp(prefix="vela-polkit-test-")
         self.addCleanup(shutil.rmtree, self.config, ignore_errors=True)
         if language:
@@ -374,6 +415,19 @@ class AgentTests(unittest.TestCase):
         })
         self.vela.start()
         self.addCleanup(self.vela.stop)
+        self.connect_control()
+
+    def start_polkitd(self, reject=False, backend=None):
+        self.fake = subprocess.Popen([sys.executable, os.path.join(HERE, "fake_polkitd.py"), self.address]
+                                     + (["--reject"] if reject else [])
+                                     + (["--backend", backend] if backend else []), stdout=subprocess.PIPE,
+                                     start_new_session=True)
+        self.addCleanup(self.fake.stdout.close)
+        self.addCleanup(stop_process_group, self.fake)
+        self.assertEqual(self.fake.stdout.readline().strip(), b"ready")
+
+    def connect_control(self):
+        # A proxy follows the owner it found: a new fake polkitd needs a new one.
         connection = dbus.bus.BusConnection(self.address)
         self.control = dbus.Interface(connection.get_object("org.vela.Test", "/org/vela/Test"), "org.vela.Test")
 
@@ -509,6 +563,30 @@ class AgentTests(unittest.TestCase):
         os.kill(pid, signal.SIGSEGV)
         self.registrations(count=2)
         self.assertIn("restarting it", self.vela.log_text())
+
+    def test_registers_again_when_polkitd_restarts(self):
+        # libpolkit-agent-1 registers again when polkitd's name comes back
+        # (§4.1): the same process, not one restarted by the compositor.
+        self.start(language="it")
+        self.registrations()
+        agent = self.agent_pid()
+        self.assertIsNotNone(agent)
+        stop_process_group(self.fake)
+        self.start_polkitd()
+        self.connect_control()
+        registrations = self.registrations()
+        self.assertEqual(len(registrations), 1, registrations)
+        kind, _, locale, path = registrations[0]
+        self.assertEqual((kind, locale, path), ("unix-session", "it_IT.UTF-8", "/org/vela/PolkitAgent"))
+        self.assertEqual(self.agent_pid(), agent)
+        # And the new polkitd's requests get answered.
+        self.begin("c1")
+        self.vela.wait_for(dialog_shown, timeout=8, what="the dialog")
+        type_and_enter(self.vela, PASSWORD)
+        self.assertEqual(self.result("c1"), "ok")
+        # A second registration may come late: still only the one.
+        registrations = self.control.Registrations()
+        self.assertEqual(len(registrations), 1, registrations)
 
     def test_not_restarted_when_another_agent_is_registered(self):
         self.start(reject=True)

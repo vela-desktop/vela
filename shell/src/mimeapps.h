@@ -3,6 +3,8 @@
 
 #pragma once
 
+#include "applicationpaths.h"
+
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -99,10 +101,39 @@ inline QStringList names(const QString& mime)
     return out;
 }
 
+// The types an app for `mime` may declare: its names and those of the types it
+// descends from (an app for text/plain also opens text/x-python). The parents'
+// aliases count too: an .exe is a portable-executable, a child of
+// x-msdownload, which Wine calls by its other name, x-ms-dos-executable.
+inline QStringList accepted(const QString& mime)
+{
+    QStringList out = names(mime);
+    static const QMimeDatabase database;
+    const QMimeType type = database.mimeTypeForName(mime);
+    if (type.isValid()) {
+        const QStringList ancestors = type.allAncestors();
+        for (const QString& ancestor : ancestors) {
+            out << names(ancestor);
+        }
+    }
+    out.removeDuplicates();
+    return out;
+}
+
 inline bool installed(const QString& desktopId)
 {
-    return !desktopId.isEmpty()
-        && !QStandardPaths::locate(QStandardPaths::ApplicationsLocation, desktopId).isEmpty();
+    // Settings offers the same catalogue as Start. A newly discovered
+    // Flatpak must still be found when reading back a saved default.
+    if (desktopId.isEmpty() || desktopId.contains(u'/')) {
+        return false;
+    }
+    const QStringList locations = vela::applicationDataLocations();
+    for (const QString& data : locations) {
+        if (QFileInfo(data + QStringLiteral("/applications/") + desktopId).isFile()) {
+            return true;
+        }
+    }
+    return false;
 }
 
 // The default app for a type (.desktop id), or empty.

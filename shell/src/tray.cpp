@@ -217,6 +217,7 @@ void StatusNotifierWatcher::RegisterStatusNotifierHost(const QString&)
 // ---------------------------------------------------------------- icons --
 
 struct TrayModel::Item {
+    int id = 0; // this registration's: an app that comes back gets another
     QString address;
     QString service;
     QString path;
@@ -247,6 +248,7 @@ QVariantList TrayModel::entries() const
         if (item->loaded && !item->icon.isEmpty()) {
             result.append(QVariantMap {
                 { QStringLiteral("row"), row },
+                { QStringLiteral("item"), item->id },
                 { QStringLiteral("icon"), item->icon },
                 { QStringLiteral("title"), item->title },
                 { QStringLiteral("key"), item->key },
@@ -304,6 +306,7 @@ void TrayModel::addItem(const QString& address)
         }
     }
     auto item = std::make_unique<Item>();
+    item->id = ++m_lastItem;
     item->address = address;
     const qsizetype slash = address.indexOf(QLatin1Char('/'));
     item->service = slash < 0 ? address : address.left(slash);
@@ -419,6 +422,16 @@ TrayModel::Item* TrayModel::itemAt(int row) const
     return row >= 0 && row < int(m_items.size()) ? m_items[size_t(row)].get() : nullptr;
 }
 
+TrayModel::Item* TrayModel::itemById(int id) const
+{
+    for (const auto& item : m_items) {
+        if (item->id == id) {
+            return item.get();
+        }
+    }
+    return nullptr;
+}
+
 int TrayModel::rowCount(const QModelIndex& parent) const
 {
     return parent.isValid() ? 0 : int(m_items.size());
@@ -458,23 +471,29 @@ void TrayModel::activate(int row, int anchorX)
         requestMenu(row, anchorX);
         return;
     }
+    const int req = ++m_menuRequest;
     QDBusMessage call = QDBusMessage::createMethodCall(item->service, item->path, itemInterface,
         QStringLiteral("Activate"));
     call << 0 << 0;
     auto* pending = new QDBusPendingCallWatcher(QDBusConnection::sessionBus().asyncCall(call), this);
     const QString address = item->address;
-    connect(pending, &QDBusPendingCallWatcher::finished, this, [this, address, anchorX](QDBusPendingCallWatcher* p) {
-        p->deleteLater();
-        // Many apps (libappindicator, Electron) can't Activate: on click they
-        // show the menu.
-        if (p->isError()) {
-            for (size_t i = 0; i < m_items.size(); ++i) {
-                if (m_items[i]->address == address) {
-                    requestMenu(int(i), anchorX);
+    connect(
+        pending, &QDBusPendingCallWatcher::finished, this, [this, address, anchorX, req](QDBusPendingCallWatcher* p) {
+            p->deleteLater();
+            if (req != m_menuRequest) {
+                return; // a newer menu or activation superseded this click
+            }
+            // Many apps (libappindicator, Electron) can't Activate: on click they
+            // show the menu.
+            if (p->isError()) {
+                for (size_t i = 0; i < m_items.size(); ++i) {
+                    if (m_items[i]->address == address) {
+                        requestMenu(int(i), anchorX);
+                        return;
+                    }
                 }
             }
-        }
-    });
+        });
 }
 
 void TrayModel::secondaryActivate(int row)
@@ -503,10 +522,11 @@ void TrayModel::requestMenu(int row, int anchorX, bool always)
     if (!item) {
         return;
     }
+    const int req = ++m_menuRequest;
     if (item->menuPath.isEmpty() || item->menuPath == QLatin1String("/")) {
         // No menu of the app's: a right click still gets the shell's entries.
         if (always) {
-            Q_EMIT menuReady(row, anchorX, {});
+            Q_EMIT menuReady(item->id, anchorX, {});
         }
         return;
     }
@@ -520,10 +540,14 @@ void TrayModel::requestMenu(int row, int anchorX, bool always)
     QDBusMessage layout = QDBusMessage::createMethodCall(item->service, item->menuPath, menuInterface,
         QStringLiteral("GetLayout"));
     layout << 0 << -1 << QStringList();
+    const int id = item->id;
     auto* pending = new QDBusPendingCallWatcher(bus.asyncCall(layout), this);
-    connect(
-        pending, &QDBusPendingCallWatcher::finished, this, [this, row, anchorX, always](QDBusPendingCallWatcher* p) {
+    connect(pending, &QDBusPendingCallWatcher::finished, this,
+        [this, id, req, anchorX, always](QDBusPendingCallWatcher* p) {
             p->deleteLater();
+            if (req != m_menuRequest || !itemById(id)) {
+                return; // a newer menu was requested, or the app left while its menu loaded
+            }
             const QDBusMessage reply = p->reply();
             QVariantList entries;
             if (reply.type() == QDBusMessage::ReplyMessage && reply.arguments().size() >= 2) {
@@ -531,14 +555,14 @@ void TrayModel::requestMenu(int row, int anchorX, bool always)
                 entries = root.value(QStringLiteral("children")).toList();
             }
             if (!entries.isEmpty() || always) {
-                Q_EMIT menuReady(row, anchorX, entries);
+                Q_EMIT menuReady(id, anchorX, entries);
             }
         });
 }
 
-void TrayModel::activateMenuEntry(int row, int entryId)
+void TrayModel::activateMenuEntry(int id, int entryId)
 {
-    Item* item = itemAt(row);
+    Item* item = itemById(id);
     if (!item || item->menuPath.isEmpty()) {
         return;
     }
@@ -564,3 +588,5 @@ QImage TrayImageProvider::requestImage(const QString& id, QSize* size, const QSi
 }
 
 #include "tray.moc"
+
+#include "moc_tray.cpp"

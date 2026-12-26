@@ -376,6 +376,7 @@ static void start_helper(struct vela_brightness_output *output)
     }
     if (!ok) {
         // Not started, or started and not watched: without our end it exits.
+        vela_child_stop(&helper->child);
         helper_free(helper);
         output->held = true;
         fail(output);
@@ -632,10 +633,8 @@ void vela_brightness_load_settings(struct vela_server *server)
         vela_config_finish(&settings);
         if (!on) {
             wlr_log(WLR_INFO, "Brightness disabled in vela.conf");
-        } else if (!vela_find_program("vela-brightness", "brightness", brightness->command,
-                       sizeof(brightness->command))) {
-            wlr_log(WLR_ERROR, "Brightness: vela-brightness not found");
-        } else {
+        } else if (vela_find_program(
+                       "vela-brightness", "brightness", brightness->command, sizeof(brightness->command))) {
             brightness->enabled = true;
         }
     }

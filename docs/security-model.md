@@ -67,6 +67,7 @@ These globals are withheld from sandboxed clients and from Xwayland
 | Purpose | Globals |
 |---|---|
 | Reading the screen or other windows | `zwlr_screencopy_manager_v1`, `ext_image_copy_capture_manager_v1`, `ext_output_image_capture_source_manager_v1`, `ext_foreign_toplevel_image_capture_source_manager_v1` |
+| Discovering surfaces on the same connection | `vela_surface_discovery_v1` |
 | Listing and driving other windows | `ext_foreign_toplevel_list_v1`, `zwlr_foreign_toplevel_manager_v1`, `vela_toplevel_identifier_v1` |
 | The clipboard without focus | `zwlr_data_control_manager_v1`, `ext_data_control_manager_v1` |
 | Synthetic input (only with `VELA_DEBUG_INPUT`) | `zwlr_virtual_pointer_manager_v1`, `zwp_virtual_keyboard_manager_v1` |
@@ -78,17 +79,29 @@ A client is sandboxed when it connected through a `wp_security_context_v1`
 socket (Flatpak 1.15 and later create one per app), when its process has
 `/.flatpak-info` in its root, or when it is a strict or devmode Snap. A Snap is
 recognized by its AppArmor label (`snap.<snap>.<app>`) or, where AppArmor is
-not active, by its root: snap-confine makes the base snap the app's root, a
-read-only filesystem with the base's `/meta/snap.yaml`, which counts only when
-that root is not the compositor's own (Ubuntu Core boots from a base snap
-too). The `snap.*` systemd scope is not used: classic snaps, which are not
-sandboxed, run in one too, and so does every program they start, such as
-`grim` or `wl-copy` in the terminal of a classic-snap editor. Only a client
-positively verified to be outside a sandbox counts as unsandboxed. These
-cases count as sandboxed:
+not active, by its root: snap-confine makes the base snap the app's root. A
+classic snap keeps the host's root, so only a root other than the inspecting
+process's own counts (Ubuntu Core boots from a base snap too). On such a root,
+any of three signs makes a Snap, because the app can hide one but not all of
+them:
+
+- the root is a squashfs, as base snaps are, which no layout changes;
+- the root has the base's `/meta/snap.yaml` (a base mounted with squashfuse
+  is a FUSE filesystem), which a layout can cover;
+- the process is in a snap's systemd scope (`snap.<snap>.<app>-<id>.scope`),
+  which an app could leave only where no AppArmor profile keeps it from
+  writing to the cgroup tree.
+
+The scope alone is no sign: classic snaps, which are not sandboxed, run in one
+too, and so does every program they start, such as `grim` or `wl-copy` in the
+terminal of a classic-snap editor. Another root without any of these signs,
+such as a toolbox or distrobox container sharing the host's pid namespace, is
+not a sandbox. Only a client positively verified to be outside a sandbox
+counts as unsandboxed. These cases count as sandboxed:
 
 - the peer's process can't be inspected, for example a non-dumpable process
-  whose `/proc/<pid>/root` is unreadable;
+  whose `/proc/<pid>/root` is unreadable, or its root is another one and its
+  cgroup can't be read;
 - the peer is in another pid namespace;
 - the peer has already exited, or its pid can't be tied to the connection.
   `SO_PEERPIDFD` (Linux 6.5 and later) provides that tie: the inspected pid
@@ -101,6 +114,13 @@ The same rule applies to the command socket. The global filter hides the
 globals from the registry and libwayland refuses to bind them, so a client
 cannot reach them by guessing names.
 
+The session daemons apply the same detection (`common/caller/sandbox.c`,
+shared with the compositor) to the D-Bus calls that act, refusing them to a
+Flatpak or a strict or devmode Snap and to a caller they can't inspect, but
+not to a classic snap. Reading needs only the same user: `vela-bluetooth`'s
+properties and `Devices` (docs/bluetooth.md §7.3), and `vela-update-daemon`'s
+properties (docs/updates.md §7).
+
 ## System prompts
 
 Credential prompts (KWallet and ksecretd, KDE's polkit agent, pinentry,
@@ -110,8 +130,19 @@ of these hold (`security_policy.c`):
 
 - its app id names one of those prompts; this is what the window claims to be;
 - at map, its process is unsandboxed and runs one of those programs from
-  under `/usr`, read from `/proc/<pid>/exe` with the pid tied to the connection
-  as above; this is what the window is.
+  a trusted directory, read from `/proc/<pid>/exe` with the pid tied to the
+  connection as above; this is what the window is.
+
+The trusted directory is `/usr`, where only an administrator installs programs.
+On NixOS programs are in `/nix/store`, where any user can add one with any name.
+There the system's configuration lists the trusted packages, one directory per
+line, in `/etc/vela/system-prompts`. Vela ignores the file unless it is a regular
+file that belongs to root and that no one else can write.
+
+This stops sandboxed apps and apps that only claim a prompt's name. It doesn't
+stop an unsandboxed program of the same user that sets out to deceive: it can
+start a real prompt with its own code preloaded, or mount its own files over a
+trusted directory in a private namespace.
 
 An app that only calls itself `pinentry` is an ordinary window. X11 windows
 never get the place: their client is Xwayland, and `_NET_WM_PID` is whatever

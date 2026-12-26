@@ -15,3 +15,9 @@ compile_commands.json
 /packaging/arch/*.pkg.tar.*
 __pycache__/
 /benchmark-results/
+
+# Local Orca notes, including worktree symlinks
+/.vela-local
+
+# Personal Claude Code settings; the shared project settings stay tracked
+/.claude/settings.local.json

@@ -255,22 +255,48 @@ static bool supports_calibrated_timestamps(struct vela_vulkan *vk)
     return device && monotonic;
 }
 
-static bool select_buffer_allocator(struct vela_vulkan *vk, const VkPhysicalDeviceDriverProperties *driver)
+static bool is_virtio_gpu_driver(const char *kernel_driver)
+{
+    return kernel_driver && strcmp(kernel_driver, "virtio_gpu") == 0;
+}
+
+static bool select_buffer_allocator(
+    struct vela_vulkan *vk, const VkPhysicalDeviceDriverProperties *driver, const char *kernel_driver)
 {
     vk->venus = driver->driverID == VK_DRIVER_ID_MESA_VENUS;
+    // Mesa <= 26.3.x radeonsi disables modifier support on virtio_gpu (Mesa
+    // issue 16922, fixed on Mesa main by MR !46503), so GBM modifier allocation
+    // and explicit-modifier EGL fail while RADV still advertises modifiers.
+    // Remove this workaround once affected Mesa releases are no longer in use.
+    vk->amd_native_context = driver->driverID == VK_DRIVER_ID_MESA_RADV && is_virtio_gpu_driver(kernel_driver);
     const char *allocator = getenv("VELA_ALLOCATOR");
     if (allocator && strcmp(allocator, "auto") && strcmp(allocator, "gbm") && strcmp(allocator, "vulkan")) {
         wlr_log(WLR_ERROR, "Invalid VELA_ALLOCATOR=%s (expected auto, gbm or vulkan)", allocator);
         return false;
     }
-    vk->export_buffers = allocator && strcmp(allocator, "auto")
-        ? strcmp(allocator, "vulkan") == 0 : vk->venus;
-    wlr_log(WLR_INFO, "Output buffer allocator: %s (Vulkan driver %s)",
-        vk->export_buffers ? "Vulkan DMA-BUF export" : "GBM", driver->driverName);
+    vk->export_buffers = allocator && strcmp(allocator, "auto") ? strcmp(allocator, "vulkan") == 0
+                                                                : (vk->venus || vk->amd_native_context);
+    wlr_log(WLR_INFO, "Output buffer allocator: %s (Vulkan driver %s%s)",
+        vk->export_buffers ? "Vulkan DMA-BUF export" : "GBM", driver->driverName,
+        vk->amd_native_context ? ", virtio_gpu native context" : "");
     return true;
 }
 
-static bool create_device(struct vela_vulkan *vk)
+static bool supports_release_fences(const struct vela_vulkan *vk, const VkExtensionProperties *exts, uint32_t count)
+{
+    if (!vk->venus || !vk->sync_file || !has_extension(exts, count, VK_KHR_EXTERNAL_FENCE_FD_EXTENSION_NAME)) {
+        return false;
+    }
+    const VkPhysicalDeviceExternalFenceInfo info = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_FENCE_INFO,
+        .handleType = VK_EXTERNAL_FENCE_HANDLE_TYPE_SYNC_FD_BIT,
+    };
+    VkExternalFenceProperties props = { .sType = VK_STRUCTURE_TYPE_EXTERNAL_FENCE_PROPERTIES };
+    vkGetPhysicalDeviceExternalFenceProperties(vk->physical, &info, &props);
+    return (props.externalFenceFeatures & VK_EXTERNAL_FENCE_FEATURE_EXPORTABLE_BIT) != 0;
+}
+
+static bool create_device(struct vela_vulkan *vk, VkPhysicalDeviceDriverProperties *driver_out)
 {
     uint32_t family_count = 0;
     vkGetPhysicalDeviceQueueFamilyProperties(vk->physical, &family_count, NULL);
@@ -321,6 +347,28 @@ static bool create_device(struct vela_vulkan *vk)
         .timelineSemaphore = VK_TRUE,
     };
 
+    const VkPhysicalDeviceExternalSemaphoreInfo semaphore_info = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_SEMAPHORE_INFO,
+        .handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT,
+    };
+    VkExternalSemaphoreProperties semaphore_props = { .sType = VK_STRUCTURE_TYPE_EXTERNAL_SEMAPHORE_PROPERTIES };
+    vkGetPhysicalDeviceExternalSemaphoreProperties(vk->physical, &semaphore_info, &semaphore_props);
+    const VkExternalSemaphoreFeatureFlags both =
+        VK_EXTERNAL_SEMAPHORE_FEATURE_EXPORTABLE_BIT | VK_EXTERNAL_SEMAPHORE_FEATURE_IMPORTABLE_BIT;
+    bool sync_supported = (semaphore_props.externalSemaphoreFeatures & both) == both;
+    VkPhysicalDeviceDriverProperties driver = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES };
+    VkPhysicalDeviceProperties2 properties = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2,
+        .pNext = &driver,
+    };
+    vkGetPhysicalDeviceProperties2(vk->physical, &properties);
+    vk->venus = driver.driverID == VK_DRIVER_ID_MESA_VENUS;
+    if (driver_out) *driver_out = driver;
+    bool nvidia = driver.driverID == VK_DRIVER_ID_NVIDIA_PROPRIETARY;
+    unsigned driver_major = properties.properties.driverVersion >> 22;
+    const char *override = getenv("VELA_SYNC_FILE");
+    vk->sync_file = vela_sync_file_enabled(sync_supported, nvidia, driver_major, override);
+
     // The extensions: the required ones, calibrated timestamps (optional:
     // when, on our clock, the GPU finishes a frame) and the high-priority
     // queue (§4.3: the compositor's frames go ahead of the apps' work, even a
@@ -328,7 +376,7 @@ static bool create_device(struct vela_vulkan *vk)
     // CAP_SYS_NICE, like kwin_wayland).
     uint32_t ext_count = 0;
     VkExtensionProperties *exts = device_extensions(vk->physical, &ext_count);
-    const char *extensions[REQUIRED_COUNT + 2];
+    const char *extensions[REQUIRED_COUNT + 3];
     uint32_t extension_count = 0;
     for (size_t i = 0; i < REQUIRED_COUNT; ++i) {
         extensions[extension_count++] = required_extensions[i];
@@ -342,6 +390,10 @@ static bool create_device(struct vela_vulkan *vk)
     bool global_priority = may_raise && has_extension(exts, ext_count, VK_KHR_GLOBAL_PRIORITY_EXTENSION_NAME);
     if (global_priority) {
         extensions[extension_count++] = VK_KHR_GLOBAL_PRIORITY_EXTENSION_NAME;
+    }
+    bool release_fences = supports_release_fences(vk, exts, ext_count);
+    if (release_fences) {
+        extensions[extension_count++] = VK_KHR_EXTERNAL_FENCE_FD_EXTENSION_NAME;
     }
     free(exts);
 
@@ -402,27 +454,11 @@ static bool create_device(struct vela_vulkan *vk)
         = (PFN_vkGetMemoryFdPropertiesKHR)vkGetDeviceProcAddr(vk->device, "vkGetMemoryFdPropertiesKHR");
     vk->get_semaphore_fd = (PFN_vkGetSemaphoreFdKHR)vkGetDeviceProcAddr(vk->device, "vkGetSemaphoreFdKHR");
     vk->import_semaphore_fd = (PFN_vkImportSemaphoreFdKHR)vkGetDeviceProcAddr(vk->device, "vkImportSemaphoreFdKHR");
+    if (release_fences) {
+        vk->get_fence_fd = (PFN_vkGetFenceFdKHR)vkGetDeviceProcAddr(vk->device, "vkGetFenceFdKHR");
+        if (vk->get_fence_fd) wlr_log(WLR_INFO, "Venus: using submission fences for release sync_files");
+    }
 
-    const VkPhysicalDeviceExternalSemaphoreInfo semaphore_info = {
-        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_EXTERNAL_SEMAPHORE_INFO,
-        .handleType = VK_EXTERNAL_SEMAPHORE_HANDLE_TYPE_SYNC_FD_BIT,
-    };
-    VkExternalSemaphoreProperties semaphore_props = { .sType = VK_STRUCTURE_TYPE_EXTERNAL_SEMAPHORE_PROPERTIES };
-    vkGetPhysicalDeviceExternalSemaphoreProperties(vk->physical, &semaphore_info, &semaphore_props);
-    const VkExternalSemaphoreFeatureFlags both
-        = VK_EXTERNAL_SEMAPHORE_FEATURE_EXPORTABLE_BIT | VK_EXTERNAL_SEMAPHORE_FEATURE_IMPORTABLE_BIT;
-    bool sync_supported = (semaphore_props.externalSemaphoreFeatures & both) == both;
-    VkPhysicalDeviceDriverProperties driver = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES };
-    VkPhysicalDeviceProperties2 properties = {
-        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_PROPERTIES_2,
-        .pNext = &driver,
-    };
-    vkGetPhysicalDeviceProperties2(vk->physical, &properties);
-    if (!select_buffer_allocator(vk, &driver)) return false;
-    bool nvidia = driver.driverID == VK_DRIVER_ID_NVIDIA_PROPRIETARY;
-    unsigned driver_major = properties.properties.driverVersion >> 22;
-    const char *override = getenv("VELA_SYNC_FILE");
-    vk->sync_file = vela_sync_file_enabled(sync_supported, nvidia, driver_major, override);
     if (!vk->sync_file) {
         wlr_log(WLR_INFO, "%s: CPU synchronization (driver %s; sync_file support=%d; VELA_SYNC_FILE=%s)",
             vk->name, driver.driverInfo, sync_supported, override ? override : "auto");
@@ -504,12 +540,30 @@ bool vela_vulkan_supports_dmabuf(const struct vela_vulkan *vk, VkFormat format, 
     return probe_dmabuf(vk, format, modifier, usage, VK_EXTERNAL_MEMORY_FEATURE_IMPORTABLE_BIT, NULL);
 }
 
+bool vela_vulkan_can_export_dmabuf_extent(
+    const struct vela_vulkan *vk, VkFormat format, uint64_t modifier, VkImageUsageFlags usage, struct vela_extent *max)
+{
+    VkExtent3D format_max = { 0 };
+    // The renderer imports the exported buffer through its usual target cache.
+    if (!probe_dmabuf(vk, format, modifier, usage,
+            VK_EXTERNAL_MEMORY_FEATURE_EXPORTABLE_BIT | VK_EXTERNAL_MEMORY_FEATURE_IMPORTABLE_BIT,
+            max ? &format_max : NULL)) {
+        return false;
+    }
+    if (max) {
+        VkPhysicalDeviceProperties device;
+        vkGetPhysicalDeviceProperties(vk->physical, &device);
+        uint32_t limit = device.limits.maxImageDimension2D;
+        max->width = format_max.width < limit ? format_max.width : limit;
+        max->height = format_max.height < limit ? format_max.height : limit;
+    }
+    return true;
+}
+
 bool vela_vulkan_can_export_dmabuf(const struct vela_vulkan *vk, VkFormat format, uint64_t modifier,
     VkImageUsageFlags usage)
 {
-    // The renderer imports the exported buffer through its usual target cache.
-    return probe_dmabuf(vk, format, modifier, usage,
-        VK_EXTERNAL_MEMORY_FEATURE_EXPORTABLE_BIT | VK_EXTERNAL_MEMORY_FEATURE_IMPORTABLE_BIT, NULL);
+    return vela_vulkan_can_export_dmabuf_extent(vk, format, modifier, usage, NULL);
 }
 
 bool vela_vulkan_exports_buffers(const struct vela_vulkan *vk)
@@ -520,15 +574,19 @@ bool vela_vulkan_exports_buffers(const struct vela_vulkan *vk)
 bool vela_vulkan_configure_clients(const struct vela_vulkan *vk)
 {
     // VirGL GBM resources are not necessarily registered in the host's Venus
-    // context. Importing one can abort *inside* vkGetMemoryFdPropertiesKHR.
-    // Zink uses Venus for OpenGL allocation as well as drawing. Keep explicit
-    // overrides (even empty ones) available for controlled driver comparisons.
-    if (!vk->venus || getenv("MESA_LOADER_DRIVER_OVERRIDE")) return true;
+    // context (importing one can abort *inside* vkGetMemoryFdPropertiesKHR),
+    // and Mesa <= 26.3.x radeonsi disables modifiers on virtio_gpu (Mesa
+    // issue 16922, fixed on Mesa main by MR !46503), so explicit-modifier EGL
+    // fails on AMD DRM native context. Zink uses Vulkan for OpenGL allocation
+    // as well as drawing. Keep explicit overrides (even empty ones) available
+    // for controlled driver comparisons.
+    if ((!vk->venus && !vk->amd_native_context) || getenv("MESA_LOADER_DRIVER_OVERRIDE")) return true;
+    const char *context = vk->venus ? "Venus" : "AMD native context";
     if (setenv("MESA_LOADER_DRIVER_OVERRIDE", "zink", 0) != 0) {
-        wlr_log_errno(WLR_ERROR, "Venus: cannot configure the OpenGL client driver");
+        wlr_log_errno(WLR_ERROR, "%s: cannot configure the OpenGL client driver", context);
         return false;
     }
-    wlr_log(WLR_INFO, "Venus: OpenGL clients use Zink on Vulkan (MESA_LOADER_DRIVER_OVERRIDE=zink)");
+    wlr_log(WLR_INFO, "%s: OpenGL clients use Zink on Vulkan (MESA_LOADER_DRIVER_OVERRIDE=zink)", context);
     return true;
 }
 
@@ -582,8 +640,9 @@ static void query_formats(struct vela_vulkan *vk)
                 wlr_drm_format_set_add(&vk->texture_formats, format->drm, modifiers[i].drmFormatModifier);
                 vk->texture_extents = vela_grow(vk->texture_extents, &vk->texture_extent_capacity,
                     vk->texture_extent_count + 1, sizeof(*vk->texture_extents));
-                vk->texture_extents[vk->texture_extent_count++] = (struct vela_dmabuf_extent) {
-                    format->drm, modifiers[i].drmFormatModifier, limit_extent(max, device_max) };
+                vk->texture_extents[vk->texture_extent_count++] =
+                    (struct vela_dmabuf_extent) { format->drm, modifiers[i].drmFormatModifier,
+                        limit_extent(max, device_max), modifiers[i].drmFormatModifierPlaneCount };
             }
         }
         free(modifiers);
@@ -601,6 +660,10 @@ static void query_formats(struct vela_vulkan *vk)
                     && (vk->export_buffers ? vela_vulkan_can_export_dmabuf(vk, format->srgb, modifier, usage)
                         : vela_vulkan_supports_dmabuf(vk, format->srgb, modifier, usage))) {
                     wlr_drm_format_set_add(&vk->render_formats, format->drm, modifier);
+                    vk->render_extents = vela_grow(vk->render_extents, &vk->render_extent_capacity,
+                        vk->render_extent_count + 1, sizeof(*vk->render_extents));
+                    vk->render_extents[vk->render_extent_count++] = (struct vela_dmabuf_extent) { format->drm, modifier,
+                        { device_max, device_max }, modifiers[i].drmFormatModifierPlaneCount };
                 }
             }
             free(modifiers);
@@ -631,11 +694,23 @@ struct vela_vulkan *vela_vulkan_create(int backend_drm_fd, bool *device_lost)
     if (device_lost) *device_lost = false;
     struct vela_vulkan *vk = VELA_NEW(struct vela_vulkan);
     vk->render_fd = -1;
-    if (!create_instance(vk) || !pick_physical_device(vk, backend_drm_fd) || !create_device(vk)
+    VkPhysicalDeviceDriverProperties driver = { .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DRIVER_PROPERTIES };
+    if (!create_instance(vk) || !pick_physical_device(vk, backend_drm_fd) || !create_device(vk, &driver)
         || !open_render_node(vk)) {
         // The Vulkan context is destroyed before returning NULL; preserve the
         // reason so the caller does not mistake device loss for missing features.
         if (device_lost) *device_lost = vk->loss.lost;
+        vela_vulkan_destroy(vk);
+        return NULL;
+    }
+    drmVersionPtr version = drmGetVersion(vk->render_fd);
+    if (!version) {
+        wlr_log(WLR_INFO, "%s: cannot query DRM driver name on render node", vk->name);
+    }
+    // Must run before query_formats(), which checks vk->export_buffers.
+    bool allocator_ok = select_buffer_allocator(vk, &driver, version ? version->name : NULL);
+    if (version) drmFreeVersion(version);
+    if (!allocator_ok) {
         vela_vulkan_destroy(vk);
         return NULL;
     }
@@ -695,6 +770,7 @@ void vela_vulkan_destroy(struct vela_vulkan *vk)
     wlr_drm_format_set_finish(&vk->render_formats);
     wlr_drm_format_set_finish(&vk->texture_formats);
     free(vk->texture_extents);
+    free(vk->render_extents);
     if (vk->render_fd >= 0) {
         close(vk->render_fd);
     }
@@ -729,6 +805,34 @@ uint32_t vela_vulkan_memory_type(const struct vela_vulkan *vk, uint32_t type_bit
     return UINT32_MAX;
 }
 
+static uint32_t expected_dmabuf_planes(
+    const struct vela_vulkan *vk, VkFormat vk_format, uint32_t drm_format, uint64_t modifier)
+{
+    for (int i = 0; i < vk->texture_extent_count; ++i) {
+        if (vk->texture_extents[i].format == drm_format && vk->texture_extents[i].modifier == modifier
+            && vk->texture_extents[i].planes > 0) {
+            return vk->texture_extents[i].planes;
+        }
+    }
+    for (int i = 0; i < vk->render_extent_count; ++i) {
+        if (vk->render_extents[i].format == drm_format && vk->render_extents[i].modifier == modifier
+            && vk->render_extents[i].planes > 0) {
+            return vk->render_extents[i].planes;
+        }
+    }
+    uint32_t count = 0;
+    VkDrmFormatModifierPropertiesEXT *modifiers = format_modifiers(vk, vk_format, &count, NULL);
+    uint32_t planes = 0;
+    for (uint32_t i = 0; i < count; ++i) {
+        if (modifiers[i].drmFormatModifier == modifier) {
+            planes = modifiers[i].drmFormatModifierPlaneCount;
+            break;
+        }
+    }
+    free(modifiers);
+    return planes;
+}
+
 bool vela_vulkan_import_dmabuf(struct vela_vulkan *vk, const struct wlr_dmabuf_attributes *dmabuf,
     VkFormat format, VkImageUsageFlags usage, VkImage *image, VkDeviceMemory *memory)
 {
@@ -737,6 +841,12 @@ bool vela_vulkan_import_dmabuf(struct vela_vulkan *vk, const struct wlr_dmabuf_a
     const bool trace = vela_env_one("VELA_DEBUG_DMABUF");
     if (dmabuf->n_planes < 1 || dmabuf->n_planes > WLR_DMABUF_MAX_PLANES) {
         wlr_log(WLR_ERROR, "DMABUF import: invalid plane count %d", dmabuf->n_planes);
+        return false;
+    }
+    uint32_t required_planes = expected_dmabuf_planes(vk, format, dmabuf->format, dmabuf->modifier);
+    if (required_planes == 0 || (uint32_t)dmabuf->n_planes != required_planes) {
+        wlr_log(WLR_ERROR, "DMABUF import: plane count %d does not match modifier 0x%llx requirement %u",
+            dmabuf->n_planes, (unsigned long long)dmabuf->modifier, required_planes);
         return false;
     }
     // No "disjoint" images: RGB formats don't need them.

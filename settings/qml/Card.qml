@@ -48,6 +48,22 @@ Fill {
     readonly property bool roundTop: first && groupFirst
     readonly property bool roundBottom: last && groupLast
     signal clicked()
+    // The controls on the right are called as the card, for screen readers,
+    // unless they have a name of their own. A drop-down without one gives its
+    // current value. Only these types: asking any item for its Accessible
+    // makes it a stop for the reader.
+    function nameTrailingControls(container) {
+        for (const control of container.children) {
+            if (control instanceof T.Switch || control instanceof T.ComboBox || control instanceof T.Slider) {
+                const name = control.Accessible.name
+                if (name === "" || name === control.displayText)
+                    control.Accessible.name = Qt.binding(() => card.title)
+            } else if (control.children && control.children.length > 0) {
+                nameTrailingControls(control)
+            }
+        }
+    }
+    Component.onCompleted: nameTrailingControls(trailingRow)
     // A clickable card takes the keyboard's focus (a page shows it, asked).
     function takeFocus() {
         button.forceActiveFocus()
@@ -98,14 +114,12 @@ Fill {
         width: parent.width - 32
         height: card.title !== "" || card.icon !== "" ? Math.max(textColumn.height, trailingRow.height, 20) : 0
 
-        Image {
+        Icon {
             id: iconImage
             visible: card.icon !== ""
             anchors.verticalCenter: parent.verticalCenter
-            width: 20
-            height: 20
+            size: 20
             source: card.icon !== "" ? (card.icon.indexOf("://") >= 0 ? card.icon : Theme.icons + encodeURIComponent(card.icon)) : ""
-            sourceSize: Qt.size(width, height)
         }
         Column {
             id: textColumn

@@ -7,6 +7,7 @@
 
 #include "alloc/alloc.h"
 #include "a11y.h"
+#include "activation.h"
 #include "bindings.h"
 #include "capture_watch.h"
 #include "brightness.h"
@@ -197,7 +198,8 @@ static void state_json(struct vela_server *server, struct vela_buffer *json)
             "\"frames\":%llu,"
             "\"missed\":%llu,\"scanout\":%s,\"tearing\":%s,\"deliveredScanout\":%s,\"deliveredTearing\":%s,"
             "\"scanoutFeedback\":%s,"
-            "\"modeWidth\":%d,\"modeHeight\":%d,\"refreshMhz\":%d,\"adaptiveSync\":%s}",
+            "\"modeWidth\":%d,\"modeHeight\":%d,\"refreshMhz\":%d,\"adaptiveSync\":%s,"
+            "\"cursor\":\"%s\",\"cursorBuffers\":\"%s\"}",
             box.x, box.y, box.width, box.height, (double)output->wlr->scale, (int)output->wlr->transform,
             output->wlr->enabled ? t : f, output->powered ? t : f, (unsigned long long)output->clock.frames_total,
             (unsigned long long)output->clock.missed_total, output->frame && output->frame->scanout ? t : f,
@@ -206,7 +208,11 @@ static void state_json(struct vela_server *server, struct vela_buffer *json)
             output->frame && output->frame->feedback_surface ? t : f,
             // The mode in pixels and its refresh, for Vela Report (docs/reporting.md §5).
             output->wlr->width, output->wlr->height, output->wlr->refresh,
-            output->wlr->adaptive_sync_status == WLR_OUTPUT_ADAPTIVE_SYNC_ENABLED ? t : f);
+            output->wlr->adaptive_sync_status == WLR_OUTPUT_ADAPTIVE_SYNC_ENABLED ? t : f,
+            // Which cursor the output shows and where its buffers come from
+            // (docs/renderer.md, "Hardware cursor").
+            vela_cursor_shown_name(vela_cursor_shown(output->wlr)),
+            vela_cursor_buffers_name(output->wlr, server->cursor_allocator));
         first = false;
     }
     vela_buffer_append(json, "],\"windows\":[");
@@ -354,6 +360,14 @@ static bool answer(struct client *client, const char *line, const struct vela_co
         vela_buffer_appendf(&reply, "{\"ok\":%s,\"state\":%s}", ok ? "true" : "false", json);
         break;
     }
+    case VELA_CMD_ALLOW_ACTIVATION:
+        // The user clicked a notification of this process. Answered, because
+        // the shell tells the app only once its request would be approved.
+        if (command->valid) {
+            vela_activation_grant_x11(server, command->data.pid);
+        }
+        vela_buffer_append(&reply, command->valid ? "ok" : "invalid");
+        break;
     case VELA_CMD_QUERY_ACCESSIBILITY: {
         char json[512];
         if (!vela_a11y_json(server->a11y, json, sizeof(json))) {
@@ -402,7 +416,7 @@ static bool same_color(const struct wlr_render_color *a, const struct wlr_render
 }
 
 // mica #active #inactive: the title bars' colors, computed by the shell
-// (shell/src/mica.h, micaFromTint) in the apps' mode.
+// (common/src/mica.h, micaFromTint) in the apps' mode.
 static void mica(struct vela_server *server, const struct vela_mica_args *args)
 {
     const struct wlr_render_color active = to_wlr_color(args->active);
@@ -477,6 +491,9 @@ static void theme(struct vela_server *server, const struct vela_theme_args *args
 // <name>, workspace move <from> <to>: from Task View.
 static void workspace(struct vela_server *server, const struct vela_workspace_args *args)
 {
+    if (server->locked) {
+        return;
+    }
     switch (args->verb) {
     case VELA_WORKSPACE_SWITCH: vela_workspaces_switch(server, args->a, true); break;
     case VELA_WORKSPACE_NEW: {

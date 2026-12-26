@@ -9,6 +9,14 @@
 //                 [--clicks PATH] [--ask-size] [WIDTH HEIGHT]
 //        vela-x11 --fullscreen XID on|off
 //        vela-x11 --activate XID
+//        vela-x11 --iconify XID (WM_CHANGE_STATE IconicState, as Wine sends;
+//                                fails unless a WM_STATE write answers it)
+//        vela-x11 --map XID on|off (map or withdraw it from another client)
+//        vela-x11 --initial-fullscreen XID (_NET_WM_STATE_FULLSCREEN in the
+//                                           property, as a client sets it
+//                                           while the window is withdrawn)
+//        vela-x11 --wm-state XID (WM_STATE normal|iconic|withdrawn|none, then
+//                                 "hidden" if _NET_WM_STATE has it)
 //        vela-x11 --urgency XID on|off
 //        vela-x11 --state XID below|skip-taskbar on|off
 //        vela-x11 --override-redirect XID on|off
@@ -34,11 +42,13 @@
 // asks the window manager for the size before mapping, as Wine does.
 
 #include <fcntl.h>
+#include <poll.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <unistd.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <xcb/xcb.h>
 
 static xcb_atom_t atom(xcb_connection_t* connection, const char* name)
@@ -54,9 +64,9 @@ static xcb_window_t create(xcb_connection_t* connection, xcb_screen_t* screen, i
     uint32_t color, int overrideRedirect)
 {
     xcb_window_t window = xcb_generate_id(connection);
-    const uint32_t values[]
-        = { color, (uint32_t)overrideRedirect,
-              XCB_EVENT_MASK_EXPOSURE | XCB_EVENT_MASK_BUTTON_PRESS | XCB_EVENT_MASK_BUTTON_RELEASE };
+    const uint32_t values[] = { color, (uint32_t)overrideRedirect,
+        XCB_EVENT_MASK_EXPOSURE | XCB_EVENT_MASK_BUTTON_PRESS | XCB_EVENT_MASK_BUTTON_RELEASE
+            | XCB_EVENT_MASK_KEY_PRESS };
     xcb_create_window(connection, XCB_COPY_FROM_PARENT, window, screen->root, (int16_t)x, (int16_t)y,
         (uint16_t)width, (uint16_t)height, 0, XCB_WINDOW_CLASS_INPUT_OUTPUT, screen->root_visual,
         XCB_CW_BACK_PIXEL | XCB_CW_OVERRIDE_REDIRECT | XCB_CW_EVENT_MASK, values);
@@ -100,6 +110,41 @@ static int write_xid_file(const char* path, xcb_window_t window)
     }
     close(fd);
     return ok ? 0 : -1;
+}
+
+static long long monotonic_ms(void)
+{
+    struct timespec now;
+    clock_gettime(CLOCK_MONOTONIC, &now);
+    return now.tv_sec * 1000LL + now.tv_nsec / 1000000;
+}
+
+// Like Wine after a WM_CHANGE_STATE: wait for the window manager to write
+// WM_STATE (any value), for at most `ms` milliseconds however many other
+// events arrive meanwhile.
+static int wait_for_wm_state(xcb_connection_t *connection, xcb_window_t window, xcb_atom_t wmState, int ms)
+{
+    const long long deadline = monotonic_ms() + ms;
+    struct pollfd fd = { xcb_get_file_descriptor(connection), POLLIN, 0 };
+    for (;;) {
+        xcb_generic_event_t *event;
+        while ((event = xcb_poll_for_event(connection))) {
+            const xcb_property_notify_event_t *property = (const xcb_property_notify_event_t *)event;
+            int answered = (event->response_type & 0x7f) == XCB_PROPERTY_NOTIFY && property->window == window
+                && property->atom == wmState;
+            free(event);
+            if (answered) {
+                return 1;
+            }
+            if (monotonic_ms() >= deadline) { // a steady stream of other events
+                return 0;
+            }
+        }
+        const long long left = deadline - monotonic_ms();
+        if (xcb_connection_has_error(connection) || left <= 0 || poll(&fd, 1, (int)left) < 0) {
+            return 0;
+        }
+    }
 }
 
 static void send_state(xcb_connection_t* connection, xcb_screen_t* screen, xcb_window_t window, const char* first,
@@ -149,14 +194,22 @@ int main(int argc, char** argv)
     int wineBackdrop = 0;
     int checker = 0;
     int askSize = 0;
+    int overrideRedirectOnly = 0;
+    int logKeys = 0;
+    int titleLen = 0;
+    int transientChildren = 0;
     const char* clicksFile = NULL;
     int control = (argc == 4
                       && (!strcmp(argv[1], "--fullscreen") || !strcmp(argv[1], "--set-wine-style")
-                          || !strcmp(argv[1], "--override-redirect") || !strcmp(argv[1], "--urgency")))
-        || (argc == 5 && (!strcmp(argv[1], "--state") || !strcmp(argv[1], "--move")))
+                          || !strcmp(argv[1], "--override-redirect") || !strcmp(argv[1], "--urgency")
+                          || !strcmp(argv[1], "--map")))
+        || (argc == 5
+            && (!strcmp(argv[1], "--state") || !strcmp(argv[1], "--move") || !strcmp(argv[1], "--drag-move")
+                || !strcmp(argv[1], "--drag-resize")))
         || (argc == 3
             && (!strcmp(argv[1], "--delete-wine-style") || !strcmp(argv[1], "--geometry")
-                || !strcmp(argv[1], "--activate")))
+                || !strcmp(argv[1], "--activate") || !strcmp(argv[1], "--iconify") || !strcmp(argv[1], "--wm-state")
+                || !strcmp(argv[1], "--initial-fullscreen")))
         || (argc == 2 && !strcmp(argv[1], "--root-size"));
     int arg = 1;
     if (!control) {
@@ -181,12 +234,26 @@ int main(int argc, char** argv)
                 ++arg;
                 continue;
             }
+            if (!strcmp(argv[arg], "--override-redirect-only")) {
+                overrideRedirectOnly = 1;
+                ++arg;
+                continue;
+            }
+            if (!strcmp(argv[arg], "--log-keys")) {
+                logKeys = 1;
+                ++arg;
+                continue;
+            }
             if (arg + 1 >= argc) {
                 break;
             }
             if (!strcmp(argv[arg], "--menu")
                 && sscanf(argv[arg + 1], "%d,%d", &menuX, &menuY) == 2) {
                 menu = 1;
+            } else if (!strcmp(argv[arg], "--title-len")) {
+                titleLen = atoi(argv[arg + 1]);
+            } else if (!strcmp(argv[arg], "--transient-children")) {
+                transientChildren = atoi(argv[arg + 1]);
             } else if (!strcmp(argv[arg], "--id-file")) {
                 idFile = argv[arg + 1];
             } else if (!strcmp(argv[arg], "--backdrop-id-file")) {
@@ -246,6 +313,31 @@ int main(int argc, char** argv)
             xcb_disconnect(connection);
             return 0;
         }
+        if (!strcmp(argv[1], "--wm-state")) {
+            xcb_get_property_reply_t *wmState = xcb_get_property_reply(connection,
+                xcb_get_property(connection, 0, target, atom(connection, "WM_STATE"), XCB_GET_PROPERTY_TYPE_ANY, 0, 2),
+                NULL);
+            const char *name = "none";
+            if (wmState && wmState->format == 32 && xcb_get_property_value_length(wmState) >= 4) {
+                const uint32_t value = *(const uint32_t *)xcb_get_property_value(wmState);
+                name = value == 0 ? "withdrawn" : value == 1 ? "normal" : value == 3 ? "iconic" : "other";
+            }
+            free(wmState);
+            xcb_get_property_reply_t *netState = xcb_get_property_reply(connection,
+                xcb_get_property(connection, 0, target, atom(connection, "_NET_WM_STATE"), XCB_ATOM_ATOM, 0, 32), NULL);
+            int hidden = 0;
+            if (netState && netState->format == 32) {
+                const xcb_atom_t hiddenAtom = atom(connection, "_NET_WM_STATE_HIDDEN");
+                const xcb_atom_t *atoms = xcb_get_property_value(netState);
+                for (int i = 0; i < xcb_get_property_value_length(netState) / 4; ++i) {
+                    hidden = hidden || atoms[i] == hiddenAtom;
+                }
+            }
+            free(netState);
+            printf(hidden ? "%s hidden\n" : "%s\n", name);
+            xcb_disconnect(connection);
+            return 0;
+        }
         // Checked, and waited for: the server must have handled the request
         // before we disconnect (Xwayland can drop the last request of a client
         // that closes right after sending it), and a rejected one is a failure.
@@ -266,6 +358,44 @@ int main(int argc, char** argv)
             cookie = xcb_send_event_checked(connection, 0, screen->root,
                 XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT | XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY,
                 (const char*)&event);
+        } else if (!strcmp(argv[1], "--drag-move") || !strcmp(argv[1], "--drag-resize")) {
+            xcb_client_message_event_t event = { 0 };
+            event.response_type = XCB_CLIENT_MESSAGE;
+            event.window = target;
+            event.type = atom(connection, "_NET_WM_MOVERESIZE");
+            event.format = 32;
+            event.data.data32[0] = (uint32_t)atoi(argv[3]);
+            event.data.data32[1] = (uint32_t)atoi(argv[4]);
+            event.data.data32[2] = !strcmp(argv[1], "--drag-move") ? 8 : 3; // move or resize right
+            event.data.data32[3] = 1; // left button
+            event.data.data32[4] = 1; // application source
+            cookie = xcb_send_event_checked(connection, 0, screen->root,
+                XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT | XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY, (const char *)&event);
+        } else if (!strcmp(argv[1], "--iconify")) {
+            // What XIconifyWindow sends (ICCCM 4.1.4). Watching the
+            // window's properties first, so the answer cannot be missed.
+            const uint32_t watch = XCB_EVENT_MASK_PROPERTY_CHANGE;
+            xcb_change_window_attributes(connection, target, XCB_CW_EVENT_MASK, &watch);
+            xcb_client_message_event_t event = { 0 };
+            event.response_type = XCB_CLIENT_MESSAGE;
+            event.window = target;
+            event.type = atom(connection, "WM_CHANGE_STATE");
+            event.format = 32;
+            event.data.data32[0] = 3; // IconicState
+            cookie = xcb_send_event_checked(connection, 0, screen->root,
+                XCB_EVENT_MASK_SUBSTRUCTURE_REDIRECT | XCB_EVENT_MASK_SUBSTRUCTURE_NOTIFY, (const char *)&event);
+        } else if (!strcmp(argv[1], "--initial-fullscreen")) {
+            const xcb_atom_t fullscreen = atom(connection, "_NET_WM_STATE_FULLSCREEN");
+            cookie = xcb_change_property_checked(connection, XCB_PROP_MODE_REPLACE, target,
+                atom(connection, "_NET_WM_STATE"), XCB_ATOM_ATOM, 32, 1, &fullscreen);
+        } else if (!strcmp(argv[1], "--map")) {
+            if (strcmp(argv[3], "on") && strcmp(argv[3], "off")) {
+                fprintf(stderr, "vela-x11: expected on or off\n");
+                xcb_disconnect(connection);
+                return 2;
+            }
+            cookie = !strcmp(argv[3], "on") ? xcb_map_window_checked(connection, target)
+                                            : xcb_unmap_window_checked(connection, target);
         } else if (!strcmp(argv[1], "--urgency")) {
             if (strcmp(argv[3], "on") && strcmp(argv[3], "off")) {
                 fprintf(stderr, "vela-x11: expected on or off\n");
@@ -336,6 +466,11 @@ int main(int argc, char** argv)
             free(error);
             failed = 1;
         }
+        if (!failed && !strcmp(argv[1], "--iconify")
+            && !wait_for_wm_state(connection, target, atom(connection, "WM_STATE"), 2000)) {
+            fprintf(stderr, "vela-x11: no WM_STATE answer to the iconify request\n");
+            failed = 1;
+        }
         if (!failed && !strcmp(argv[1], "--override-redirect")) {
             // ChangeWindowAttributes doesn't itself send an X11 notification
             // to the window manager. wlroots learns the new override-redirect
@@ -367,7 +502,7 @@ int main(int argc, char** argv)
         xcb_disconnect(connection);
         return failed;
     }
-    xcb_window_t window = create(connection, screen, 0, 0, width, height, 0xff8000, 0);
+    xcb_window_t window = create(connection, screen, 0, 0, width, height, 0xff8000, overrideRedirectOnly);
     if (idFile && write_xid_file(idFile, window) != 0) {
         xcb_disconnect(connection);
         return 1;
@@ -398,8 +533,22 @@ int main(int argc, char** argv)
     }
     const char title[] = "vela-x11";
     const char wmClass[] = "vela-x11\0vela.x11"; // instance and class
-    xcb_change_property(connection, XCB_PROP_MODE_REPLACE, window, XCB_ATOM_WM_NAME, XCB_ATOM_STRING, 8,
-        sizeof(title) - 1, title);
+    if (titleLen > 0) {
+        char *bigTitle = malloc((size_t)titleLen);
+        if (!bigTitle) {
+            xcb_disconnect(connection);
+            return 1;
+        }
+        memset(bigTitle, 'A', (size_t)titleLen);
+        xcb_change_property(connection, XCB_PROP_MODE_REPLACE, window, XCB_ATOM_WM_NAME, XCB_ATOM_STRING, 8,
+            (uint32_t)titleLen, bigTitle);
+        xcb_change_property(connection, XCB_PROP_MODE_REPLACE, window, atom(connection, "_NET_WM_NAME"),
+            atom(connection, "UTF8_STRING"), 8, (uint32_t)titleLen, bigTitle);
+        free(bigTitle);
+    } else {
+        xcb_change_property(
+            connection, XCB_PROP_MODE_REPLACE, window, XCB_ATOM_WM_NAME, XCB_ATOM_STRING, 8, sizeof(title) - 1, title);
+    }
     xcb_change_property(connection, XCB_PROP_MODE_REPLACE, window, XCB_ATOM_WM_CLASS, XCB_ATOM_STRING, 8,
         sizeof(wmClass), wmClass);
     xcb_atom_t protocols = atom(connection, "WM_PROTOCOLS");
@@ -410,6 +559,14 @@ int main(int argc, char** argv)
         xcb_configure_window(connection, window, XCB_CONFIG_WINDOW_WIDTH | XCB_CONFIG_WINDOW_HEIGHT, size);
     }
     xcb_map_window(connection, window);
+    for (int i = 0; i < transientChildren; ++i) {
+        xcb_window_t child = create(connection, screen, 20 + i * 20, 20 + i * 20, 160, 120, 0x00c000, 0);
+        xcb_change_property(
+            connection, XCB_PROP_MODE_REPLACE, child, XCB_ATOM_WM_TRANSIENT_FOR, XCB_ATOM_WINDOW, 32, 1, &window);
+        xcb_change_property(
+            connection, XCB_PROP_MODE_REPLACE, child, XCB_ATOM_WM_CLASS, XCB_ATOM_STRING, 8, sizeof(wmClass), wmClass);
+        xcb_map_window(connection, child);
+    }
     if (menu) {
         xcb_map_window(connection, create(connection, screen, menuX, menuY, 120, 80, 0x00c000, 1));
     }
@@ -454,6 +611,14 @@ int main(int argc, char** argv)
             const xcb_rectangle_t area = { (int16_t)expose->x, (int16_t)expose->y, expose->width, expose->height };
             xcb_poly_fill_rectangle(connection, expose->window, *gc, 1, &area);
             xcb_flush(connection);
+            if (overrideRedirectOnly && logKeys) {
+                fprintf(stderr, "vela-x11: mapped\n");
+                fflush(stderr);
+            }
+        } else if (type == XCB_KEY_PRESS && logKeys) {
+            const xcb_key_press_event_t *key = (const xcb_key_press_event_t *)event;
+            fprintf(stderr, "vela-x11: key %u\n", key->detail);
+            fflush(stderr);
         } else if ((type == XCB_BUTTON_PRESS || type == XCB_BUTTON_RELEASE) && clicks) {
             // A release has the same layout.
             const xcb_button_press_event_t* press = (const xcb_button_press_event_t*)event;

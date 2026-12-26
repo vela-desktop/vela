@@ -5,8 +5,7 @@
 # LayerShellQt, Vela.Controls). Built into the agent's directory.
 
 # Also the modules Vela.Controls uses: they are needed here to link them.
-set(QT_NO_PRIVATE_MODULE_WARNING ON)
-find_package(Qt6 6.5 REQUIRED COMPONENTS DBus Gui GuiPrivate Qml Quick QuickControls2 Svg)
+find_package(Qt6 6.5 REQUIRED COMPONENTS DBus Gui Qml Quick QuickControls2 Svg)
 find_package(LayerShellQt REQUIRED)
 
 qt_standard_project_setup(REQUIRES 6.5)
@@ -41,14 +40,5 @@ target_link_libraries(vela-polkit-prompt PRIVATE vela-alloc
 
 install(TARGETS vela-polkit-prompt RUNTIME DESTINATION ${CMAKE_INSTALL_LIBEXECDIR})
 
-# Italian translation: strings in the code are in English, Italian lives in
-# i18n/vela-polkit-prompt_it.ts and ends up in the executable (see
-# shell/src/language.h). After changing texts:
-#   cmake --build build --target update_translations
-find_package(Qt6 6.7 REQUIRED COMPONENTS LinguistTools)
-qt_add_translations(TARGETS vela-polkit-prompt SOURCE_TARGETS vela-polkit-prompt
-    TS_FILES ../i18n/vela-polkit-prompt_it.ts ../i18n/vela-polkit-prompt_pt.ts
-    RESOURCE_PREFIX /i18n
-    LUPDATE_TARGET vela-polkit-prompt_lupdate
-    LRELEASE_TARGET vela-polkit-prompt_lrelease
-    LUPDATE_OPTIONS -source-language en -target-language it -no-obsolete -locations none)
+vela_add_translations(vela-polkit-prompt ../i18n
+    SOURCE_TARGETS vela-polkit-prompt)

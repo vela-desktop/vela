@@ -132,10 +132,12 @@ constexpr std::array entryList {
     Entry { "updates", "", QT_TRANSLATE_NOOP("SettingsCatalog", "Updates"),
         QT_TRANSLATE_NOOP(
             "SettingsCatalog", "update upgrade new version install check release channel beta experimental") },
+#ifndef VELA_UPDATES_MANAGED_BY_SYSTEM
     Entry { "updates", "", QT_TRANSLATE_NOOP("SettingsCatalog", "Check for updates"),
         QT_TRANSLATE_NOOP("SettingsCatalog", "update check new version") },
     Entry { "updates", "", QT_TRANSLATE_NOOP("SettingsCatalog", "Update channel"),
         QT_TRANSLATE_NOOP("SettingsCatalog", "beta experimental channel branch commit development") },
+#endif
     Entry { "bluetooth", "", QT_TRANSLATE_NOOP("SettingsCatalog", "Bluetooth"),
         QT_TRANSLATE_NOOP("SettingsCatalog", "devices headphones mouse keyboard pair add") },
     Entry { "bluetooth", "", QT_TRANSLATE_NOOP("SettingsCatalog", "Add device"),
@@ -200,6 +202,8 @@ constexpr std::array entryList {
         QT_TRANSLATE_NOOP("SettingsCatalog", "clock time zone sync ntp") },
     Entry { "datetime", "", QT_TRANSLATE_NOOP("SettingsCatalog", "Time format"),
         QT_TRANSLATE_NOOP("SettingsCatalog", "clock 24-hour 12-hour am pm time format hours") },
+    Entry { "datetime", "", QT_TRANSLATE_NOOP("SettingsCatalog", "Date format"),
+        QT_TRANSLATE_NOOP("SettingsCatalog", "calendar day month year order american european iso region") },
     Entry { "time-language", "", QT_TRANSLATE_NOOP("SettingsCatalog", "Language"),
         QT_TRANSLATE_NOOP("SettingsCatalog", "language english italian italiano inglese translation") },
     Entry { "keyboard", "", QT_TRANSLATE_NOOP("SettingsCatalog", "Keyboard"),

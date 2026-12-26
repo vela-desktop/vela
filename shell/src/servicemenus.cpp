@@ -4,6 +4,7 @@
 #include "processlaunch.h"
 #include "servicemenus.h"
 #include "desktopexec.h"
+#include "../../common/shellquote.h"
 
 #include <QDir>
 #include <QFile>
@@ -55,12 +56,6 @@ QString localized(const Group& group, const QString& key)
         }
     }
     return {};
-}
-
-QString quote(QString text)
-{
-    text.replace(u'\'', QStringLiteral("'\\''"));
-    return u'\'' + text + u'\'';
 }
 
 // A file is of a type (or its parents), with KDE's wildcards.
@@ -252,8 +247,8 @@ void ServiceMenus::run(int id, const QStringList& paths) const
     QStringList quotedFiles;
     QStringList quotedUrls;
     for (const QString& path : paths) {
-        quotedFiles << quote(path);
-        quotedUrls << quote(QUrl::fromLocalFile(path).toString());
+        quotedFiles << vela::shellQuote(path);
+        quotedUrls << vela::shellQuote(QUrl::fromLocalFile(path).toString());
     }
     QString command;
     for (qsizetype i = 0; i < a.exec.size(); ++i) {
@@ -267,8 +262,8 @@ void ServiceMenus::run(int id, const QStringList& paths) const
         case 'F': command += quotedFiles.join(u' '); break;
         case 'u': command += quotedUrls.first(); break;
         case 'U': command += quotedUrls.join(u' '); break;
-        case 'i': command += a.icon.isEmpty() ? QString() : QStringLiteral("--icon ") + quote(a.icon); break;
-        case 'c': command += quote(a.name); break;
+        case 'i': command += a.icon.isEmpty() ? QString() : QStringLiteral("--icon ") + vela::shellQuote(a.icon); break;
+        case 'c': command += vela::shellQuote(a.name); break;
         case '%': command += u'%'; break;
         default: break; // %k, %d...: deprecated or meaningless here
         }
@@ -276,3 +271,5 @@ void ServiceMenus::run(int id, const QStringList& paths) const
     qInfo("vela-shell: service menu (shell): %s", qPrintable(command));
     vela::process::startDetached(QStringLiteral("/bin/sh"), { QStringLiteral("-c"), command }, directory);
 }
+
+#include "moc_servicemenus.cpp"

@@ -18,6 +18,12 @@ Item {
         y: 20
         model: ["Center", "Left"]
     }
+    Choice {
+        id: many
+        x: 200
+        y: 20
+        model: Array.from({ length: 60 }, (_, i) => "Entry " + i)
+    }
 
     TestCase {
         name: "Choice"
@@ -37,6 +43,34 @@ Item {
             compare(choice.opacity, 0.45)
             mouseClick(choice)
             verify(!choice.popup.visible, "a disabled drop-down opened")
+        }
+
+        // The rows pass under a still pointer.
+        function test_the_wheel_over_the_rows_data() {
+            return [{ tag: "top", at: 0.05 }, { tag: "middle", at: 0.5 }, { tag: "bottom", at: 0.95 }]
+        }
+        function test_the_wheel_over_the_rows(row) {
+            mouseClick(many)
+            tryCompare(many.popup, "opened", true)
+            const rows = many.popup.contentItem
+            compare(rows.objectName, "choiceRows")
+            const y = rows.height * row.at
+            mouseMove(rows, 40, y - 3)
+            mouseMove(rows, 40, y)
+            tryVerify(() => rows.itemAt(40, y + rows.contentY).hovered)
+            const from = rows.contentY
+            for (let i = 0; i < 10; ++i) {
+                mouseWheel(rows, 40, y, 0, -120)
+                wait(10)
+            }
+            tryCompare(rows, "moving", false)
+            // The row the pointer is on, once they stop, comes wholly into
+            // view: less than a row.
+            verify(Math.abs(rows.contentY - from - 720) < 36, "contentY " + from + " -> " + rows.contentY)
+            mouseMove(rows, 40, y - 1)
+            tryVerify(() => rows.itemAt(40, y - 1 + rows.contentY).hovered)
+            many.popup.close()
+            tryCompare(many.popup, "visible", false)
         }
 
         function test_enabled_opens() {

@@ -12,6 +12,7 @@ import Vela.Controls
 // (docs/audio.md §6.2).
 Page {
     id: page
+    Component.onCompleted: Apps.ensureLoaded()
 
     readonly property bool shown: page.visible && root.visibility !== Window.Minimized && root.visibility !== Window.Hidden
     readonly property var defaultOutput: Audio.outputs.find(d => d.isDefault)
@@ -54,6 +55,7 @@ Page {
             Slider {
                 anchors.verticalCenter: parent.verticalCenter
                 width: system.width - 32 - 32 - 8 - 40 - 16
+                Accessible.name: system.title
                 to: 1
                 stepSize: system.device ? 1 / Math.min(50, system.device.intervals) : 0.02
                 value: system.device ? system.device.volume : 0
@@ -166,6 +168,7 @@ Page {
                             font.pixelSize: Theme.fontCaption
                         }
                         Choice {
+                            Accessible.name: qsTr("Output device")
                             model: app.outputs
                             currentIndex: app.outputs.findIndex(o => o.name === app.modelData.output)
                             onChosen: index => Audio.setAppOutput(app.modelData.key, app.outputs[index].name)
@@ -181,6 +184,7 @@ Page {
                             font.pixelSize: Theme.fontCaption
                         }
                         Choice {
+                            Accessible.name: qsTr("Input device")
                             model: app.inputs
                             currentIndex: app.inputs.findIndex(o => o.name === app.modelData.input)
                             onChosen: index => Audio.setAppInput(app.modelData.key, app.inputs[index].name)

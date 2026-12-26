@@ -289,6 +289,7 @@
     <name>Calculator</name>
     <message>
         <source>in|to</source>
+        <extracomment>The words that may join two units in Start&apos;s search (&quot;5 km in mi&quot;), separated by |. English&apos;s &quot;in&quot; and &quot;to&quot; always work too.</extracomment>
         <translation>in|a</translation>
     </message>
 </context>
@@ -430,7 +431,7 @@
     </message>
     <message>
         <source>Vela Files did not confirm that the transfer window opened.</source>
-        <translation type="unfinished"></translation>
+        <translation>Vela Files non ha confermato l&apos;apertura della finestra di trasferimento.</translation>
     </message>
     <message>
         <source>Recycle Bin</source>
@@ -557,6 +558,14 @@
     <message>
         <source>Select an app to open this file</source>
         <translation>Seleziona un&apos;app per aprire questo file</translation>
+    </message>
+    <message>
+        <source>Search apps</source>
+        <translation>Cerca app</translation>
+    </message>
+    <message>
+        <source>No apps match your search.</source>
+        <translation>Nessuna app corrisponde alla ricerca.</translation>
     </message>
     <message>
         <source>Suggested apps</source>
@@ -1622,6 +1631,14 @@
         <translation>orologio 24 ore 12 ore am pm formato ora ore</translation>
     </message>
     <message>
+        <source>Date format</source>
+        <translation>Formato della data</translation>
+    </message>
+    <message>
+        <source>calendar day month year order american european iso region</source>
+        <translation>calendario giorno mese anno ordine americano europeo iso regione</translation>
+    </message>
+    <message>
         <source>Language</source>
         <translation>Lingua</translation>
     </message>
@@ -2414,51 +2431,51 @@
     </message>
     <message>
         <source>File transfers</source>
-        <translation type="unfinished"></translation>
+        <translation>Trasferimenti File</translation>
     </message>
     <message>
         <source>Transfer removed</source>
-        <translation type="unfinished"></translation>
+        <translation>Trasferimento annullato</translation>
     </message>
     <message>
         <source>Finished</source>
-        <translation type="unfinished"></translation>
+        <translation>Finito</translation>
     </message>
     <message>
         <source>Preparing</source>
-        <translation type="unfinished"></translation>
+        <translation>Preparando</translation>
     </message>
     <message>
         <source>Bytes transferred</source>
-        <translation type="unfinished"></translation>
+        <translation>Byte trasferiti</translation>
     </message>
     <message>
         <source>calculating</source>
-        <translation type="unfinished"></translation>
+        <translation>calcolando</translation>
     </message>
     <message>
         <source>Calculating speed</source>
-        <translation type="unfinished"></translation>
+        <translation>Velocità di calcolo</translation>
     </message>
     <message>
         <source>Transfer finished</source>
-        <translation type="unfinished"></translation>
+        <translation>Trasferimento terminato</translation>
     </message>
     <message>
         <source>Calculating transfer speed…</source>
-        <translation type="unfinished"></translation>
+        <translation>Calcolando velocità di trasferimento…</translation>
     </message>
     <message>
         <source>time unknown</source>
-        <translation type="unfinished"></translation>
+        <translation>tempo sconosciuto</translation>
     </message>
     <message>
         <source>%1 seconds remaining</source>
-        <translation type="unfinished"></translation>
+        <translation>%1 secondi rimanenti</translation>
     </message>
     <message>
         <source>Cancel transfer</source>
-        <translation type="unfinished"></translation>
+        <translation>Annulla trasferimento</translation>
     </message>
     <message>
         <source>Screen sharing</source>
@@ -2498,7 +2515,7 @@
     </message>
     <message>
         <source>Show desktop</source>
-        <translation type="unfinished"></translation>
+        <translation>Mostra Desktop</translation>
     </message>
 </context>
 <context>

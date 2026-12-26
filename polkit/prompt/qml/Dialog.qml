@@ -126,6 +126,7 @@ Window {
                 clip: true
                 boundsBehavior: Flickable.StopAtBounds
                 interactive: contentHeight > height
+                WheelScroll {}
                 // Sizes arrive after the first layout: keep the password in view.
                 onHeightChanged: if (field.activeFocus) Qt.callLater(window.reveal, fieldRow)
                 onContentHeightChanged: if (field.activeFocus) Qt.callLater(window.reveal, fieldRow)
@@ -171,10 +172,8 @@ Window {
                             x: 24
                             width: parent.width - 48
                             spacing: 16
-                            Image {
-                                width: 40
-                                height: 40
-                                sourceSize: Qt.size(width, height)
+                            Icon {
+                                size: 40
                                 source: {
                                     const icon = Request.appIcon !== "" ? Request.appIcon
                                                : Request.iconName !== "" ? Request.iconName : "application-x-executable"
@@ -233,6 +232,7 @@ Window {
                                     contentHeight: detailsColumn.height
                                     clip: true
                                     boundsBehavior: Flickable.StopAtBounds
+                                    WheelScroll {}
                                     Column {
                                         id: detailsColumn
                                         width: details.width
@@ -293,6 +293,7 @@ Window {
                                 contentHeight: identityColumn.height
                                 clip: true
                                 boundsBehavior: Flickable.StopAtBounds
+                                WheelScroll {}
                                 Column {
                                     id: identityColumn
                                     width: identityList.width

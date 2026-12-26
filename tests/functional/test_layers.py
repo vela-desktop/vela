@@ -7,11 +7,13 @@ the wallpaper, the taskbar reserving its space and blurring what's behind it
 only where something changed must be identical to one redrawn in full
 (VELA_DEBUG_DAMAGE=1)."""
 
+from contextlib import nullcontext
+import select
 import subprocess
 import time
 import unittest
 
-from harness import Session, tool
+from harness import TIME_SCALE, Session, build_option, tool
 
 BAR = 48
 
@@ -40,6 +42,53 @@ def drag_over_the_taskbar(vela):
 
 
 class Layers(unittest.TestCase):
+    def test_the_panel_shown_last_is_in_front(self):
+        # Two in the same place: whether one takes the keyboard (Start) or not
+        # (a tooltip, a preview) doesn't matter.
+        for first, last in ((True, False), (False, True), (False, False), (True, True)):
+            with self.subTest(keyboard=(first, last)), Session() as vela:
+                for name, color, keyboard in (("first", (255, 0, 0), first), ("last", (0, 0, 255), last)):
+                    vela.clients.append(subprocess.Popen(
+                        [tool("vela-panel"), "menu", "--namespace", name, "--color", "{:02x}{:02x}{:02x}".format(*color),
+                         *([] if keyboard else ["--no-keyboard"])], env=vela.client_env))
+                    state = vela.wait_for(lambda s: any(layer["namespace"] == name and layer["mapped"]
+                                                        for layer in s["layers"]), what=f"the {name} panel")
+                    box = next(layer for layer in state["layers"] if layer["namespace"] == name)
+                    x, y = box["x"] + box["w"] // 2, box["y"] + box["h"] // 2
+                    vela.wait_for(lambda _: vela.pixels().at(x, y) == color, read_state=False,
+                                  what=f"the {name} panel in front")
+
+    def test_the_prompt_in_front_has_the_keyboard(self):
+        # Two that want all of it: the one created first and shown last is in
+        # front, and gets it back when a third one closes.
+        with Session() as vela:
+            def prompt(name, color, *args):
+                process = subprocess.Popen([tool("vela-panel"), "menu", "--modal", "--namespace", name, "--color", color,
+                                            *args], env=vela.client_env, stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+                self.addCleanup(process.stdout.close)
+                self.addCleanup(process.stdin.close)
+                vela.clients.append(process)
+                return process
+
+            def shown(name):
+                return vela.wait_for(lambda s: s["focusedLayer"] == name, what=f"the keyboard on {name}")
+            first = prompt("first", "ff0000", "--wait")
+            self.assertTrue(select.select([first.stdout], [], [], 5 * TIME_SCALE)[0], "the first prompt never configured")
+            self.assertEqual(first.stdout.readline(), b"waiting\n")
+            prompt("second", "0000ff")
+            shown("second")
+            first.stdin.write(b"\n")
+            first.stdin.flush()
+            box = next(layer for layer in shown("first")["layers"] if layer["namespace"] == "first")
+            third = prompt("third", "00ff00")
+            shown("third")
+            third.terminate()
+            third.wait(timeout=3)
+            vela.wait_for(lambda s: s["focusedLayer"] not in (None, "third"), what="the keyboard given back")
+            self.assertEqual(vela.state()["focusedLayer"], "first")
+            at = box["x"] + box["w"] // 2, box["y"] + box["h"] // 2
+            self.assertEqual(vela.pixels().at(*at), (255, 0, 0))
+
     def test_taskbar_reserves_its_space(self):
         with Session() as vela:
             shell(vela)
@@ -82,6 +131,55 @@ class Damage(unittest.TestCase):
 
     def test_partial_redraw_equals_full_redraw_at_125(self):
         self.check(1.25)
+
+
+class HeldCommits(unittest.TestCase):
+    """Issue #361: Qt hides a panel by destroying its layer role and committing
+    a NULL buffer, and shows it again with a new role on the same wl_surface.
+    A frame still held by its acquire point (linux-drm-syncobj-v1) is applied
+    as the new role's initial commit; a configure sent then is forgotten when
+    the NULL commit behind it resets the role, and the client's ack of it
+    used to disconnect the shell ("wrong configure serial")."""
+
+    def setUp(self):
+        # vela-layer-remap is one of the GPU test tools; without them the
+        # other layer tests still run, but with them a missing client fails.
+        if not build_option("VELA_BUILD_GPU_TEST_TOOLS"):
+            self.skipTest("vela-layer-remap not built (VELA_BUILD_GPU_TEST_TOOLS=OFF)")
+
+    def remap(self, *args):
+        with Session() as vela:
+            shell(vela, blur=False)
+            # --keyboard needs a keyboard on the seat: one virtual keyboard
+            # for the whole run.
+            with vela.input_session() if "--keyboard" in args else nullcontext():
+                run = subprocess.run([tool("vela-layer-remap"), *args], env=vela.client_env, timeout=20,
+                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
+            if run.returncode == 77:
+                self.skipTest(run.stdout.strip())
+            self.assertEqual(run.returncode, 0, run.stdout)
+            self.assertNotIn("wrong configure serial", vela.log_text())
+            # The other layer surfaces stay laid out: the bar keeps its space.
+            window = vela.open_window()
+            vela.keys("super+Up")
+            state = vela.wait_for(lambda s: s.window(window)["maximized"], what="maximized")
+            self.assertEqual(state.window(window)["h"], state.output["h"] - BAR)
+
+    def test_shown_again_over_a_held_frame(self):
+        self.remap()
+
+    def test_shown_again_over_two_held_frames(self):
+        self.remap("--frames", "2")
+
+    def test_raised_by_a_commit_released_by_another(self):
+        # Moved to the overlay by its initial commit while an empty commit
+        # was held behind it: its frame is visible above the top layer.
+        self.remap("--raise")
+
+    def test_keyboard_asked_for_by_a_commit_released_by_another(self):
+        # Asks for the keyboard in its initial commit while an empty commit
+        # was held behind it: it gets the keyboard once it is shown.
+        self.remap("--keyboard")
 
 
 if __name__ == "__main__":

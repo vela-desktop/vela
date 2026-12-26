@@ -5,9 +5,10 @@
 #define VELA_LAYER_H
 
 // Shell pieces (wlr-layer-shell): taskbar, Start menu, wallpaper,
-// notifications. Each sits in the scene layer it asks for; those that want the
-// keyboard and sit in the "top" layer rise above fullscreen (like Windows: the
-// Start menu opens above a game too, which instead covers the taskbar).
+// notifications. Each sits in the scene layer it asks for, the last shown in
+// front (docs/visual-coherence.md §6.14). A fullscreen window covers the "top" layer
+// until one of its panels takes the keyboard, such as the Start menu, which
+// opens above a game too, like on Windows (vela_fullscreen_restack).
 
 #include <stdbool.h>
 #include <stdint.h>
@@ -24,6 +25,7 @@ struct wlr_layer_surface_v1;
 
 struct vela_layer_surface {
     struct vela_owner owner; // first field: the tree's vela_node.data
+    struct vela_discovery_role discovery;
     struct wl_list link; // vela_server.layer_surfaces
     struct vela_server *server;
     struct wlr_layer_surface_v1 *wlr;
@@ -31,6 +33,10 @@ struct vela_layer_surface {
     struct vela_surface_node *surface_node;
     uint32_t layer; // zwlr_layer_shell_v1_layer: the layer the tree is in
     bool mapped;
+    // Mapped by its initial commit: a commit the client made for an earlier
+    // role, held back and applied after this one was created. Not configured
+    // until the client's queued commits are applied (layer.c).
+    bool held_initial;
 
     struct wl_listener map;
     struct wl_listener unmap;

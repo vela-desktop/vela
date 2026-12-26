@@ -1172,6 +1172,45 @@ Specifiche sistema
     </message>
 </context>
 <context>
+    <name>CursorSizeField</name>
+    <message>
+        <source>Smaller cursor</source>
+        <translation>Cursore più piccolo</translation>
+    </message>
+    <message>
+        <source>Cursor size in pixels</source>
+        <translation>Dimensione del cursore in pixel</translation>
+    </message>
+    <message>
+        <source>Larger cursor</source>
+        <translation>Cursore più grande</translation>
+    </message>
+    <message>
+        <source>Default</source>
+        <translation>Predefinita</translation>
+    </message>
+    <message>
+        <source>Use the system&apos;s cursor size</source>
+        <translation>Usa la dimensione del cursore del sistema</translation>
+    </message>
+    <message>
+        <source>Why these sizes</source>
+        <translation>Perché queste dimensioni</translation>
+    </message>
+    <message>
+        <source>This cursor theme&apos;s sizes can&apos;t be read, so any size from 8 to 256 is accepted. The pointer still shows the theme&apos;s drawing nearest to it.</source>
+        <translation>Le dimensioni di questo tema del cursore non si possono leggere, quindi va bene qualsiasi dimensione da 8 a 256. Il puntatore mostra comunque il disegno del tema più vicino.</translation>
+    </message>
+    <message>
+        <source>A cursor theme is drawn at a few sizes only, %1 px for this one. Other sizes would be the nearest drawing, unchanged, so the size always snaps to one of them: − and + go to the previous or next one, and a typed size goes to the nearest.
+
+The size is at 100% scale. On a display at another scale the theme is loaded at the size times the scale, and the drawing nearest to that is shown: at 125%, 24 asks for 30, and a theme without 30 shows its nearest, which can be smaller or larger than you expect.</source>
+        <translation>Un tema del cursore è disegnato solo in poche dimensioni, per questo %1 px. Con un&apos;altra dimensione si vedrebbe comunque il disegno più vicino, tale e quale, quindi la dimensione si aggancia sempre a una di queste: − e + passano alla precedente o alla successiva, e una dimensione scritta a mano va alla più vicina.
+
+La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tema viene caricato alla dimensione per la scala e si vede il disegno più vicino a quel valore: al 125%, 24 chiede 30, e un tema senza 30 mostra il più vicino, che può essere più piccolo o più grande di quanto ti aspetti.</translation>
+    </message>
+</context>
+<context>
     <name>CustomShortcuts</name>
     <message>
         <source>This key can&apos;t be used for a shortcut.</source>
@@ -1247,6 +1286,30 @@ Specifiche sistema
     <message>
         <source>12-hour (%1)</source>
         <translation>12 ore (%1)</translation>
+    </message>
+    <message>
+        <source>Date format</source>
+        <translation>Formato della data</translation>
+    </message>
+    <message>
+        <source>Everywhere in Vela</source>
+        <translation>Ovunque in Vela</translation>
+    </message>
+    <message>
+        <source>From the language (%1)</source>
+        <translation>Dalla lingua (%1)</translation>
+    </message>
+    <message>
+        <source>Day, month, year (%1)</source>
+        <translation>Giorno, mese, anno (%1)</translation>
+    </message>
+    <message>
+        <source>Month, day, year (%1)</source>
+        <translation>Mese, giorno, anno (%1)</translation>
+    </message>
+    <message>
+        <source>Year, month, day (%1)</source>
+        <translation>Anno, mese, giorno (%1)</translation>
     </message>
     <message>
         <source>Related settings</source>
@@ -1994,6 +2057,61 @@ Specifiche sistema
     </message>
 </context>
 <context>
+    <name>KeyboardPreview</name>
+    <message>
+        <source>Shift</source>
+        <translation>Maiusc</translation>
+    </message>
+    <message>
+        <source>Ctrl</source>
+        <translation>Ctrl</translation>
+    </message>
+    <message>
+        <source>Alt</source>
+        <translation>Alt</translation>
+    </message>
+    <message>
+        <source>Win</source>
+        <translation>Win</translation>
+    </message>
+    <message>
+        <source>AltGr</source>
+        <translation>Alt Gr</translation>
+    </message>
+    <message>
+        <source>Caps Lock</source>
+        <translation>Bloc Maiusc</translation>
+    </message>
+    <message>
+        <source>Compose</source>
+        <translation>Compose</translation>
+    </message>
+    <message>
+        <source>Esc</source>
+        <translation>Esc</translation>
+    </message>
+    <message>
+        <source>Backspace</source>
+        <translation>Backspace</translation>
+    </message>
+    <message>
+        <source>Tab</source>
+        <translation>Tab</translation>
+    </message>
+    <message>
+        <source>Enter</source>
+        <translation>Invio</translation>
+    </message>
+    <message>
+        <source>Menu</source>
+        <translation>Menu</translation>
+    </message>
+    <message>
+        <source>Num Lock</source>
+        <translation>Bloc Num</translation>
+    </message>
+</context>
+<context>
     <name>KeyboardShortcutsPage</name>
     <message>
         <source>Your shortcuts</source>
@@ -2130,61 +2248,6 @@ Specifiche sistema
     <message>
         <source>Close</source>
         <translation>Chiudi</translation>
-    </message>
-</context>
-<context>
-    <name>KeyboardPreview</name>
-    <message>
-        <source>Shift</source>
-        <translation>Maiusc</translation>
-    </message>
-    <message>
-        <source>Ctrl</source>
-        <translation>Ctrl</translation>
-    </message>
-    <message>
-        <source>Alt</source>
-        <translation>Alt</translation>
-    </message>
-    <message>
-        <source>Win</source>
-        <translation>Win</translation>
-    </message>
-    <message>
-        <source>AltGr</source>
-        <translation>Alt Gr</translation>
-    </message>
-    <message>
-        <source>Caps Lock</source>
-        <translation>Bloc Maiusc</translation>
-    </message>
-    <message>
-        <source>Compose</source>
-        <translation>Compose</translation>
-    </message>
-    <message>
-        <source>Esc</source>
-        <translation>Esc</translation>
-    </message>
-    <message>
-        <source>Backspace</source>
-        <translation>Backspace</translation>
-    </message>
-    <message>
-        <source>Tab</source>
-        <translation>Tab</translation>
-    </message>
-    <message>
-        <source>Enter</source>
-        <translation>Invio</translation>
-    </message>
-    <message>
-        <source>Menu</source>
-        <translation>Menu</translation>
-    </message>
-    <message>
-        <source>Num Lock</source>
-        <translation>Bloc Num</translation>
     </message>
 </context>
 <context>
@@ -2381,27 +2444,31 @@ Specifiche sistema
     </message>
     <message>
         <source>Choose your password manager</source>
-        <translation type="unfinished"></translation>
+        <translation>Scegli il gestore delle password</translation>
     </message>
     <message>
-        <source>Vela needs to know which existing password store your apps should use. KWallet is only a temporary fallback until you choose. No passwords will be transferred. Your choice will take effect after signing out and back in.</source>
-        <translation type="unfinished"></translation>
+        <source>Both KWallet and GNOME&apos;s password manager are installed, and Vela should use only one of them. Until you choose, this session uses %1 provisionally and leaves the other one running, so apps may save passwords in different places. Choose the one that holds your passwords. Vela remembers your choice for your next login. To use just this manager, sign out of all other graphical sessions. No passwords are transferred.</source>
+        <translation>Sono installati sia KWallet sia il gestore delle password di GNOME, e Vela dovrebbe usarne uno solo. Finché non scegli, questa sessione usa provvisoriamente %1 e lascia attivo l&apos;altro, quindi le app potrebbero salvare le password in posti diversi. Scegli quello che contiene le tue password. Vela ricorda la tua scelta per il prossimo accesso. Per usare solo questo gestore, chiudi tutte le altre sessioni grafiche. Nessuna password viene trasferita.</translation>
     </message>
     <message>
-        <source> Unavailable providers are disabled; install the desired provider first.</source>
-        <translation type="unfinished"></translation>
+        <source>GNOME Keyring or oo7</source>
+        <translation>GNOME Keyring o oo7</translation>
+    </message>
+    <message>
+        <source>KWallet</source>
+        <translation>KWallet</translation>
     </message>
     <message>
         <source>KWallet (KDE)</source>
-        <translation type="unfinished"></translation>
+        <translation>KWallet (KDE)</translation>
     </message>
     <message>
-        <source>GNOME Keyring</source>
-        <translation type="unfinished"></translation>
+        <source>GNOME (Keyring/oo7)</source>
+        <translation>GNOME (Keyring/oo7)</translation>
     </message>
     <message>
         <source>Decide later</source>
-        <translation type="unfinished"></translation>
+        <translation>Decidi più tardi</translation>
     </message>
     <message>
         <source>Local account</source>
@@ -2757,45 +2824,6 @@ Specifiche sistema
     <message>
         <source>Next to the taskbar&apos;s clock. With Do not disturb on, its bell shows anyway</source>
         <translation>Accanto all&apos;orologio della barra delle applicazioni. Con Non disturbare attivo, la sua campanella si vede comunque</translation>
-    </message>
-</context>
-<context>
-    <name>CursorSizeField</name>
-    <message>
-        <source>Smaller cursor</source>
-        <translation>Cursore più piccolo</translation>
-    </message>
-    <message>
-        <source>Cursor size in pixels</source>
-        <translation>Dimensione del cursore in pixel</translation>
-    </message>
-    <message>
-        <source>Larger cursor</source>
-        <translation>Cursore più grande</translation>
-    </message>
-    <message>
-        <source>Default</source>
-        <translation>Predefinita</translation>
-    </message>
-    <message>
-        <source>Use the system&apos;s cursor size</source>
-        <translation>Usa la dimensione del cursore del sistema</translation>
-    </message>
-    <message>
-        <source>Why these sizes</source>
-        <translation>Perché queste dimensioni</translation>
-    </message>
-    <message>
-        <source>This cursor theme&apos;s sizes can&apos;t be read, so any size from 8 to 256 is accepted. The pointer still shows the theme&apos;s drawing nearest to it.</source>
-        <translation>Le dimensioni di questo tema del cursore non si possono leggere, quindi va bene qualsiasi dimensione da 8 a 256. Il puntatore mostra comunque il disegno del tema più vicino.</translation>
-    </message>
-    <message>
-        <source>A cursor theme is drawn at a few sizes only, %1 px for this one. Other sizes would be the nearest drawing, unchanged, so the size always snaps to one of them: − and + go to the previous or next one, and a typed size goes to the nearest.
-
-The size is at 100% scale. On a display at another scale the theme is loaded at the size times the scale, and the drawing nearest to that is shown: at 125%, 24 asks for 30, and a theme without 30 shows its nearest, which can be smaller or larger than you expect.</source>
-        <translation>Un tema del cursore è disegnato solo in poche dimensioni, per questo %1 px. Con un&apos;altra dimensione si vedrebbe comunque il disegno più vicino, tale e quale, quindi la dimensione si aggancia sempre a una di queste: − e + passano alla precedente o alla successiva, e una dimensione scritta a mano va alla più vicina.
-
-La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tema viene caricato alla dimensione per la scala e si vede il disegno più vicino a quel valore: al 125%, 24 chiede 30, e un tema senza 30 mostra il più vicino, che può essere più piccolo o più grande di quanto ti aspetti.</translation>
     </message>
 </context>
 <context>
@@ -3469,6 +3497,14 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
     <message>
         <source>clock 24-hour 12-hour am pm time format hours</source>
         <translation>orologio 24 ore 12 ore am pm formato ora ore</translation>
+    </message>
+    <message>
+        <source>Date format</source>
+        <translation>Formato della data</translation>
+    </message>
+    <message>
+        <source>calendar day month year order american european iso region</source>
+        <translation>calendario giorno mese anno ordine americano europeo iso regione</translation>
     </message>
     <message>
         <source>Language</source>
@@ -4417,55 +4453,63 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
     </message>
     <message>
         <source>Password manager (temporary)</source>
-        <translation type="unfinished"></translation>
+        <translation>Gestore delle password (temporaneo)</translation>
     </message>
     <message>
-        <source>Choose your password manager. The temporary KWallet fallback is not installed on this computer. No passwords are transferred; sign out and back in after choosing.</source>
-        <translation type="unfinished"></translation>
+        <source>No supported password manager is installed. Install KWallet, GNOME Keyring or oo7, then sign out and back in.</source>
+        <translation>Non è installato nessun gestore delle password supportato. Installa KWallet, GNOME Keyring o oo7, poi esci e accedi di nuovo.</translation>
     </message>
     <message>
-        <source>Choose your existing password manager. KWallet is used only as a fallback until you choose. No passwords are transferred; sign out and back in to apply.</source>
-        <translation type="unfinished"></translation>
+        <source>Both KWallet and GNOME&apos;s password manager are installed. Until you choose, Vela uses one provisionally and leaves the other running, so apps may save passwords in different places. No passwords are transferred; the choice applies from the next login.</source>
+        <translation>Sono installati sia KWallet sia il gestore delle password di GNOME. Finché non scegli, Vela ne usa uno provvisoriamente e lascia attivo l&apos;altro, quindi le app potrebbero salvare le password in posti diversi. Nessuna password viene trasferita; la scelta vale dal prossimo accesso.</translation>
     </message>
     <message>
         <source>The selected password manager is not installed. Install it or choose the other provider, then sign out and back in.</source>
-        <translation type="unfinished"></translation>
+        <translation>Il gestore delle password scelto non è installato. Installalo o scegli l&apos;altro, poi esci e accedi di nuovo.</translation>
     </message>
     <message>
         <source>This password manager will be used after signing out and back in. The running session still uses the previous choice.</source>
-        <translation type="unfinished"></translation>
+        <translation>Questo gestore delle password verrà usato dopo che sarai uscito e avrai effettuato di nuovo l&apos;accesso. La sessione in corso usa ancora la scelta precedente.</translation>
     </message>
     <message>
         <source>Another password manager owns Secret Service. Your choice is not active; check the Vela session log. No passwords were migrated.</source>
-        <translation type="unfinished"></translation>
+        <translation>Un altro gestore delle password controlla Secret Service. La tua scelta non è attiva; controlla il log della sessione di Vela. Nessuna password è stata trasferita.</translation>
     </message>
     <message>
         <source>KWallet&apos;s native API is available, but Secret Service is not. Some KDE/Chromium apps may work, but libsecret clients may fail. Enable KWallet&apos;s Secret Service support and sign in again.</source>
-        <translation type="unfinished"></translation>
+        <translation>L&apos;API nativa di KWallet è disponibile, ma Secret Service no. Alcune app KDE/Chromium potrebbero funzionare, ma i client libsecret potrebbero non riuscirci. Attiva il supporto Secret Service di KWallet e accedi di nuovo.</translation>
     </message>
     <message>
         <source>The selected password manager could not be verified or started. Check the session log. Changing the choice requires a new login.</source>
-        <translation type="unfinished"></translation>
+        <translation>Impossibile verificare o avviare il gestore delle password scelto. Controlla il log della sessione. Per cambiare la scelta serve un nuovo accesso.</translation>
+    </message>
+    <message>
+        <source>Vela uses the only password manager installed. No passwords are transferred.</source>
+        <translation>Vela usa l&apos;unico gestore delle password installato. Nessuna password viene trasferita.</translation>
     </message>
     <message>
         <source>Use this existing password store for apps. No passwords are transferred. Changes take effect after signing out and back in.</source>
-        <translation type="unfinished"></translation>
+        <translation>Le app usano questo archivio delle password esistente. Nessuna password viene trasferita. Le modifiche hanno effetto dopo essere usciti e aver effettuato di nuovo l&apos;accesso.</translation>
     </message>
     <message>
         <source>KWallet (KDE)</source>
-        <translation type="unfinished"></translation>
+        <translation>KWallet (KDE)</translation>
     </message>
     <message>
-        <source>GNOME Keyring</source>
-        <translation type="unfinished"></translation>
+        <source>GNOME (Keyring/oo7)</source>
+        <translation>GNOME (Keyring/oo7)</translation>
     </message>
     <message>
         <source>Select password manager</source>
-        <translation type="unfinished"></translation>
+        <translation>Seleziona il gestore delle password</translation>
     </message>
     <message>
         <source>Updates</source>
         <translation>Aggiornamenti</translation>
+    </message>
+    <message>
+        <source>Managed by your system</source>
+        <translation>Gestiti dal sistema</translation>
     </message>
     <message>
         <source>Check for updates, what&apos;s new, update channel</source>
@@ -5206,6 +5250,10 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
         <translation>Ultimo controllo: %1, %2</translation>
     </message>
     <message>
+        <source>Your system manages Vela&apos;s updates</source>
+        <translation>Il sistema gestisce gli aggiornamenti di Vela</translation>
+    </message>
+    <message>
         <source>The update service isn&apos;t running</source>
         <translation>Il servizio di aggiornamento non è attivo</translation>
     </message>
@@ -5248,6 +5296,10 @@ La dimensione è al 100% di scala. Su uno schermo con un&apos;altra scala il tem
     <message>
         <source>Updates haven&apos;t been checked yet</source>
         <translation>Gli aggiornamenti non sono ancora stati controllati</translation>
+    </message>
+    <message>
+        <source>Vela is updated together with the rest of the system.</source>
+        <translation>Vela si aggiorna insieme al resto del sistema.</translation>
     </message>
     <message>
         <source>Vela can&apos;t check for updates or install them until it starts again.</source>

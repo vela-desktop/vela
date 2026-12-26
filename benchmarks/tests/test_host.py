@@ -9,6 +9,7 @@ They are not evidence that PAM/logind works on a real seat.
 
 import contextlib
 import copy
+import errno
 import io
 import json
 import os
@@ -23,7 +24,7 @@ import unittest
 from unittest.mock import patch
 
 from vela_bench import BenchError
-from vela_bench.archive import atomic_json, read_json
+from vela_bench.archive import append_event, atomic_json, read_events, read_json
 from vela_bench.cli import main
 from vela_bench.host import (ACCOUNT, Layout, PILOT_UNIT, SESSION_UNIT, check_account, control_lock,
                             install, isolation_properties, pam_policy, reset_profile, stop_user, trusted,
@@ -431,6 +432,140 @@ class HostOperations(unittest.TestCase):
         self.assertTrue((self.layout.helper.parent / "vela_bench/diagnostics.py").is_file())
         self.assertIn(str(self.layout.probe), current["files"])
         self.assertFalse(any(command[0] in ("useradd", "userdel", "usermod") for command in self.host.calls))
+
+    def test_p4_refresh_installs_only_present_tools_and_keeps_account(self):
+        from vela_bench.discovery import file_hash
+        old = self.setup_account()
+        modules = ("platform_workloads.py", "corpus.py", "energy.py", "interactions.py", "resources.py")
+        for name in modules:
+            path = self.layout.helper.parent / "vela_bench" / name
+            path.unlink()
+            del old["files"][str(path)]
+        atomic_json(self.layout.record, old)
+        tools = self.layout.path("p4-tools")
+        tools.mkdir()
+        required = ("vela-bench-probe", "vela-bench-desktop", "vela-screen-dump", "vela-bench-input")
+        for name in (*required, "vela-pattern", "vela-bench-corpus-qt"):
+            (tools / name).write_bytes(b"\x7fELFsynthetic fixture " + name.encode())
+        current = install(self.host, self.layout, pam_dir=self.pam, tools_dir=tools)
+        require_current_launcher(self.layout)
+        self.assertEqual(current["uid"], old["uid"])
+        for name in ("vela-pattern", "vela-bench-corpus-qt"):
+            path = self.layout.helper.parent / name
+            self.assertEqual(current["files"][str(path)], file_hash(tools / name))
+        for name in ("vela-bench-corpus-gtk", "vela-bench-corpus-web"):
+            self.assertNotIn(str(self.layout.helper.parent / name), current["files"])
+        self.assertEqual(install(self.host, self.layout, pam_dir=self.pam, tools_dir=tools), current)
+        uninstall(self.host, self.layout)
+        self.assertFalse(any(Path(name).exists() for name in current["files"]))
+
+    def legacy_desktop_layout(self):
+        from vela_bench.discovery import file_hash
+        record = self.setup_account()
+        current = self.layout.helper.parent / "vela_bench/desktop_base.py"
+        legacy = current.with_name("desktop_legacy.py")
+        current.unlink()
+        del record["files"][str(current)]
+        legacy.write_text("# Owned by the previous benchmark suite\n")
+        self.layout.helper.write_text(self.layout.helper.read_text().replace(current.name, legacy.name))
+        for path in (legacy, self.layout.helper):
+            record["files"][str(path)] = file_hash(path)
+        atomic_json(self.layout.record, record)
+        self.host.calls.clear()
+        return record, legacy, current
+
+    def test_legacy_desktop_module_stays_owned_but_inactive_after_update(self):
+        record, legacy, current = self.legacy_desktop_layout()
+        updated = update_launcher(self.host, self.layout)
+        self.assertEqual(updated["uid"], record["uid"])
+        self.assertEqual(updated["files"][str(legacy)], record["files"][str(legacy)])
+        self.assertIn(str(current), updated["files"])
+        self.assertNotIn(legacy.name, MODULES)
+        self.assertNotIn(legacy.name, self.layout.helper.read_text())
+        require_current_launcher(self.layout)
+        self.assertEqual(update_launcher(self.host, self.layout), updated)
+        uninstall(self.host, self.layout)
+        self.assertFalse(legacy.exists())
+        self.assertFalse(current.exists())
+
+    def test_legacy_desktop_module_can_be_uninstalled_without_update(self):
+        _, legacy, _ = self.legacy_desktop_layout()
+        uninstall(self.host, self.layout)
+        self.assertFalse(legacy.exists())
+        self.assertIsNone(self.host.user())
+
+    def test_changed_legacy_desktop_module_blocks_update_and_uninstall(self):
+        record, legacy, current = self.legacy_desktop_layout()
+        legacy.write_text("# Changed after setup\n")
+        for operation in (update_launcher, uninstall):
+            with self.subTest(operation=operation.__name__), self.assertRaisesRegex(BenchError, "resource changed"):
+                operation(self.host, self.layout)
+            self.assertEqual(read_json(self.layout.record), record)
+            self.assertFalse(current.exists())
+            self.assertEqual(legacy.read_text(), "# Changed after setup\n")
+            self.assertIsNotNone(self.host.user())
+
+    def p2_code_layout(self):
+        from vela_bench.discovery import file_hash
+        record = self.setup_account()
+        desktop = self.layout.helper.parent / "vela_bench/desktop.py"
+        desktop.unlink()
+        del record["files"][str(desktop)]
+        # Ownership hashes describe the older installed code, rather than
+        # merely removing a module from an otherwise current installation.
+        installed = self.layout.helper.parent / "vela_bench/host.py"
+        installed.write_text("# Synthetic owned P2 launcher implementation\n")
+        record["files"][str(installed)] = file_hash(installed)
+        atomic_json(self.layout.record, record)
+        self.host.calls.clear()
+        return record, desktop
+
+    def test_setup_migrates_p2_to_p3_with_scene_tool_and_preserves_account_policies_and_evidence(self):
+        from vela_bench.discovery import file_hash
+        old, desktop = self.p2_code_layout()
+        account = self.host.user()
+        directory = self.pilot_state()
+        state = read_json(directory / "state.json")
+        state["stage"] = "done"
+        atomic_json(directory / "state.json", state)
+        evidence = directory / "sample.jsonl"
+        evidence.write_bytes(b'{"event":"prior-P2-evidence"}\n')
+        evidence_before = {path.name: path.read_bytes() for path in directory.iterdir()}
+        tools = self.layout.path("built-tools")
+        tools.mkdir()
+        for name in ("vela-bench-probe", "vela-bench-desktop", "vela-screen-dump", "vela-bench-input", "vela-slowgpu", "vela-bench-scene"):
+            (tools / name).write_bytes(b"\x7fELFsynthetic unexecuted fixture " + name.encode())
+        current = install(self.host, self.layout, pam_dir=self.pam, tools_dir=tools)
+        require_current_launcher(self.layout)
+        self.assertEqual(current["status"], "ready")
+        self.assertIs(self.host.user(), account)
+        for name in ("uid", "gid", "account_tag", "home", "private_homes"):
+            self.assertEqual(current[name], old[name])
+        self.assertEqual(current["files"][str(desktop)], file_hash(desktop))
+        self.assertEqual(desktop.stat().st_mode & 0o777, 0o644)
+        scene = self.layout.helper.parent / "vela-bench-scene"
+        self.assertEqual(scene.read_bytes(), (tools / scene.name).read_bytes())
+        self.assertEqual(scene.stat().st_mode & 0o777, 0o755)
+        self.assertEqual(current["files"][str(scene)], file_hash(scene))
+        for name, digest in old["files"].items():
+            if not Path(name).is_relative_to(self.layout.helper.parent):
+                self.assertEqual(file_hash(name), digest)
+                self.assertEqual(current["files"][name], digest)
+        self.assertEqual({path.name: path.read_bytes() for path in directory.iterdir()}, evidence_before)
+        self.assertFalse(any(command[0] in ("useradd", "userdel", "usermod", "chvt") for command in self.host.calls))
+        self.assertEqual(install(self.host, self.layout, pam_dir=self.pam, tools_dir=tools), current)
+
+    def test_p2_module_migration_also_works_without_tools_and_does_not_adopt_an_unowned_desktop_module(self):
+        old, desktop = self.p2_code_layout()
+        desktop.write_text("# Unowned file: do not overwrite\n")
+        with self.assertRaisesRegex(BenchError, "Unowned installed code path"):
+            install(self.host, self.layout, pam_dir=self.pam)
+        self.assertEqual(desktop.read_text(), "# Unowned file: do not overwrite\n")
+        self.assertEqual(read_json(self.layout.record), old)
+        desktop.unlink()
+        current = install(self.host, self.layout, pam_dir=self.pam)
+        self.assertIn(str(desktop), current["files"])
+        require_current_launcher(self.layout)
 
     def test_migration_does_not_adopt_a_missing_original_core_module(self):
         old = self.setup_account()
@@ -857,6 +992,132 @@ class HostOperations(unittest.TestCase):
         before = list(self.host.calls)
         self.recover_without_fixture_io()
         self.assertEqual(self.host.calls, before)
+
+    def test_full_evidence_disk_still_restores_host_and_keeps_profile_for_retry(self):
+        self.setup_account()
+        directory = self.pilot_state(result="pending")
+        path = directory / "state.json"
+        mask = self.layout.path("run/systemd/system/sddm.service")
+        mask.parent.mkdir(parents=True)
+        mask.symlink_to("/dev/null")
+        state = dict(read_json(path), stage="measure", target="vela", masked_units=["getty@tty8.service"],
+                     display_manager_quiescence={"unit": mask.name, "mask_requested": True, "status": "stopped"},
+                     conditions_snapshot={"fixture": "original"})
+        atomic_json(path, state)
+        marker = self.layout.home / "diagnostic"
+        marker.write_text("keep until collected")
+        self.host.calls.clear()
+        passed = {"status": "passed", "errors": []}
+        with patch("vela_bench.pilot.restore_conditions", return_value=passed) as restore:
+            with patch("vela_bench.pilot.atomic_json", side_effect=OSError(errno.ENOSPC, "disk full")), \
+                    self.assertRaisesRegex(BenchError, "disk full"):
+                self.recover_without_fixture_io()
+            self.assertEqual(read_json(path), state)
+            self.assertEqual(marker.read_text(), "keep until collected")
+            self.assertFalse(mask.is_symlink())
+            stop = self.host.calls.index(["systemctl", "stop", "user@1240.service", "user-runtime-dir@1240.service"])
+            start = self.host.calls.index(["systemctl", "start", "display-manager.service"])
+            self.assertLess(stop, start)
+            self.assertLess(start, self.host.calls.index(["chvt", "2"]))
+            self.assertIn(["systemctl", "unmask", "--runtime", "getty@tty8.service"], self.host.calls)
+            restore.assert_called_once()
+            self.recover_without_fixture_io()
+        self.assertFalse(marker.exists())
+        self.assertEqual(read_json(path)["stage"], "failed")
+
+    def test_write_failures_do_not_gate_login_on_profile_or_recovery_evidence(self):
+        self.setup_account()
+        directory = self.pilot_state()
+        path = directory / "state.json"
+        initial = dict(read_json(path), target="vela")
+        for failed in ("vela-session-log.json", "display-manager-recovery.json", "profile"):
+            def save(destination, value):
+                if destination.name == failed:
+                    raise OSError(errno.ENOSPC, "disk full")
+                atomic_json(destination, value)
+
+            def reset(*args):
+                if failed == "profile":
+                    raise OSError(errno.ENOSPC, "disk full")
+                reset_profile(*args)
+
+            atomic_json(path, initial)
+            self.host.manager_active = False
+            with self.subTest(failed=failed), patch("vela_bench.pilot.atomic_json", side_effect=save), \
+                    patch("vela_bench.pilot.reset_profile", side_effect=reset):
+                with self.assertRaisesRegex(BenchError, "disk full"):
+                    self.recover_without_fixture_io()
+                self.assertTrue(self.host.manager_active)
+                self.assertEqual(read_json(path)["stage"], "cleanup-failed")
+        self.recover_without_fixture_io()
+        self.assertEqual(read_json(path)["stage"], "done")
+
+    def test_interrupted_recovery_event_retains_retryable_state_and_fragment(self):
+        self.setup_account()
+        directory = self.pilot_state()
+        journal = directory / "events.jsonl"
+        initial = read_json(directory / "state.json")
+        for stage in ("restoring", "done"):
+            def append(path, event):
+                if event["event"] == stage:
+                    with path.open("ab") as stream:
+                        stream.write(b'{"event":')
+                    raise OSError(errno.ENOSPC, "disk full")
+                append_event(path, event)
+
+            atomic_json(directory / "state.json", initial)
+            with self.subTest(stage=stage):
+                with patch("vela_bench.pilot.append_event", side_effect=append), self.assertRaisesRegex(BenchError, "disk full"):
+                    self.recover_without_fixture_io()
+                self.assertEqual(read_json(directory / "state.json")["stage"], "cleanup-failed")
+                self.recover_without_fixture_io()
+                self.assertEqual(read_events(journal)[-1]["event"], "done")
+        fragments = list(directory.glob("events-interrupted-*.txt"))
+        self.assertEqual([bytes.fromhex(f.read_text()) for f in fragments], [b'{"event":'] * 2)
+
+    def test_recovery_requires_owned_state_and_confirmed_uid_stop(self):
+        self.setup_account()
+        directory = self.pilot_state()
+        path = directory / "state.json"
+        original = read_json(path)
+        atomic_json(path, dict(original, run_id="b" * 32))
+        self.host.calls.clear()
+        with self.assertRaisesRegex(BenchError, "pilot state"):
+            self.recover_without_fixture_io()
+        self.assertFalse(self.host.calls)
+        atomic_json(path, original)
+        with patch("vela_bench.pilot.stop_user", side_effect=OSError(errno.EIO, "cannot verify teardown")), \
+                patch("vela_bench.pilot.reset_profile") as reset, self.assertRaisesRegex(BenchError, "cannot verify"):
+            self.recover_without_fixture_io()
+        reset.assert_not_called()
+        self.assertFalse(self.host.manager_active)
+        self.assertIn(["chvt", "2"], self.host.calls)
+
+    def test_rate_limit_reset_needs_durable_intent_but_completion_write_cannot_block_login(self):
+        self.setup_account()
+        directory = self.pilot_state()
+        initial = read_json(directory / "state.json")
+        clean = SimpleNamespace(stdout="ActiveState=inactive\nResult=success\n")
+        limited = SimpleNamespace(stdout="ActiveState=failed\nResult=start-limit-hit\n")
+        for fail_pending in (True, False):
+            def save(path, value):
+                if path.name == "state.json" and (value["display_manager_rate_limit_reset"] == "pending") == fail_pending:
+                    raise OSError(errno.ENOSPC, "disk full")
+                atomic_json(path, value)
+
+            state = dict(initial)
+            responses = [clean, BenchError("limited"), limited, None, None]
+            with self.subTest(fail_pending=fail_pending), patch.object(self.host, "run", side_effect=responses) as run, \
+                    patch("vela_bench.pilot.atomic_json", side_effect=save):
+                if fail_pending:
+                    with self.assertRaisesRegex(OSError, "disk full"):
+                        restore_display_manager(self.host, directory, state)
+                else:
+                    restore_display_manager(self.host, directory, state)
+                    self.assertIn("disk full", state["cleanup_errors"][0])
+                commands = [call.args[0][:2] for call in run.call_args_list]
+                self.assertEqual(commands.count(["systemctl", "reset-failed"]), 0 if fail_pending else 1)
+                self.assertEqual(commands.count(["systemctl", "start"]), 1 if fail_pending else 2)
 
     def test_reserved_session_log_is_preserved_before_profile_reset(self):
         self.setup_account()

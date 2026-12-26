@@ -5,12 +5,11 @@ import QtQuick
 import QtQuick.Templates as T
 import Vela.Controls
 
-// A command bar or address bar button, like Windows 11: no background until
-// hovered; an icon (`icon.name`), optional text, an arrow if it opens a menu;
-// `checked` (a pane or a view that is on) rests on the hover color. Qt's tool
-// button: a click, Space or Enter activate it; Tab gives it the focus and a
-// ring, a click doesn't, so the keyboard stays with the view. Its color fades
-// between states (Fill).
+// Command bar or address bar button: no background until hovered; an icon
+// (`icon.name`), optional text, an arrow if it opens a menu; `checked` (a pane
+// or a view that is on) rests on the hover color. Built on QtQuick.Templates:
+// a click, Space or Enter activate it; Tab gives it focus and a ring while a
+// click keeps keyboard focus with the view. Its color fades between states.
 //
 // Expressive: M3's extra small buttons (32 high: the icon button with 6 on
 // each side, with text 16), round, state layers of on surface variant (M3's
@@ -45,15 +44,7 @@ T.ToolButton {
 
     Keys.onReturnPressed: clicked()
     Keys.onEnterPressed: clicked()
-    onClicked: { tipTimer.stop(); tip.visible = false }
-    onHoveredChanged: {
-        if (hovered && tooltip !== "") {
-            tipTimer.restart()
-        } else {
-            tipTimer.stop()
-            tip.visible = false
-        }
-    }
+    onClicked: tip.dismiss()
 
     background: Fill {
         radius: !button.expressive ? Theme.nested(button.outerRadius, button.outerGap, Theme.radius)
@@ -101,38 +92,11 @@ T.ToolButton {
         }
     }
 
-    // The tooltip, like Windows: after resting on it a moment, below the
-    // button.
-    Timer {
-        id: tipTimer
-        interval: 600
-        onTriggered: {
-            const host = button.Window.window ? button.Window.window.contentItem : null
-            if (!host) return
-            tip.parent = host
-            const p = button.mapToItem(host, button.width / 2, button.height + 6)
-            tip.x = Math.max(4, Math.min(host.width - tip.width - 4, p.x - tip.width / 2))
-            tip.y = p.y
-            tip.visible = true
-        }
-    }
-    Rectangle {
+    HoverTip {
         id: tip
-        objectName: "tooltip"
-        visible: false
-        z: 1000
-        width: tipText.implicitWidth + 16
-        height: tipText.implicitHeight + 10
-        radius: button.expressive ? Theme.shapeExtraSmall : Theme.radius
-        color: button.expressive ? Theme.inverseSurface : Theme.flyout
-        border.width: button.expressive ? 0 : 1
-        border.color: Theme.stroke
-        Text {
-            id: tipText
-            anchors.centerIn: parent
-            text: button.tooltip
-            color: button.expressive ? Theme.inverseSurfaceText : Theme.text
-            font.pixelSize: Theme.fontCaption
-        }
+        target: button
+        text: button.tooltip
+        hovered: button.hovered
+        expressive: button.expressive
     }
 }

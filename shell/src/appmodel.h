@@ -72,7 +72,9 @@ public:
         QString program; // the program name (such as "kate"), from Exec's first argument
         QString workDir; // Path=: the directory to start it in (empty: home)
         QString wmClass; // StartupWMClass: its windows' app_id, if different from the id
+        QString steamApp; // a Steam game's shortcut: its windows' app_id (steamgame.h)
         bool terminal = false; // runs inside a terminal
+        bool noDisplay = false; // NoDisplay: opens files, in no menu
         bool terminalEmulator = false; // offers a terminal
         AppSearch::Fields search; // prepared for Start's search
         QString origin; // "Flatpak", "Snap", "AppImage", "Web app"; empty for a system package
@@ -93,8 +95,12 @@ public:
     // without a query.
     int tierAt(int row) const { return m_visibleTiers.value(row); }
     int catalogRevision() const { return m_catalogRevision; }
+    QStringList applicationIconPaths() const { return m_applicationIconPaths; }
 
     Q_INVOKABLE void reload();
+    // Load the catalogue on first demand when a caller defers startup scanning.
+    Q_INVOKABLE void ensureLoaded();
+    bool loaded() const { return m_loaded; }
     // "Hide from Start" (§5.4): these apps leave the rows (All apps and the
     // search), not the catalogue (the taskbar, Run).
     void setHidden(const QStringList& ids);
@@ -136,12 +142,22 @@ public:
     // The program the app starts (such as "kate"), to recognize it elsewhere.
     QString program(const QString& id) const;
     const Entry* find(const QString& id) const;
+    // An app to open files with: one of the catalogue or a NoDisplay one that
+    // declares types (such as Wine's loader), which nothing else here lists.
+    const Entry* findOpener(const QString& id) const;
+    // All of them, by name, the catalogue's first.
+    QList<const Entry*> openers() const;
     // "Open with": the apps that can open that file type (and its parents,
-    // such as text/plain for C++), the default first: [{id, name, icon,
-    // isDefault}].
+    // such as text/plain for C++), the default first and the NoDisplay ones
+    // last: [{id, name, icon, isDefault}].
     Q_INVOKABLE QVariantList appsForFile(const QString& path) const;
     // All apps, by name: [{id, name, icon}] ("Choose another app").
     Q_INVOKABLE QVariantList allApps() const;
+    // The ids of the apps `text` finds, the strongest match first, as in
+    // Start but without its guesses (a typo, letters in order); all of them,
+    // by name, for a blank text. The NoDisplay ones that open files are found
+    // too, after the others of equal strength: appsForFile() can suggest them.
+    Q_INVOKABLE QStringList search(const QString& text) const;
     // A .desktop shortcut outside the menu (such as on the desktop): starts
     // it.
     Q_INVOKABLE bool launchDesktopFile(const QString& path) const;
@@ -159,6 +175,7 @@ signals:
     void queryChanged();
     void countChanged();
     void catalogRevisionChanged();
+    void applicationIconPathsChanged(const QStringList& paths);
     void lettersChanged();
     void letterChanged();
 
@@ -185,7 +202,9 @@ private:
     // Keep file and directory watches in sync after installs, removals and
     // atomic replacements. Missing XDG directories are watched via their
     // nearest existing parent until the directory is created.
-    void updateWatchPaths(const QStringList& directories, const QSet<QString>& desktopFiles);
+    using WatchPaths = QHash<QString, QPair<quint64, quint64>>; // path -> device, inode
+    void addDirectoryWatch(const QString& path);
+    void updateWatchPaths(const QStringList& directories, WatchPaths wanted, const QStringList& iconThemes);
     // Starts the app with the given files (possibly none), as Exec says
     // (desktopexec.h): the program with its arguments, without going through
     // the shell.
@@ -195,6 +214,7 @@ private:
     // By id: the same launcher wins on every run when two match a window.
     QMap<QString, Entry> m_taskbarLaunchers;
     QList<Entry> m_all; // sorted by name
+    QList<Entry> m_noDisplayOpeners; // sorted by name; see findOpener()
     QList<int> m_visible; // indexes in m_all matching the search
     QList<int> m_visibleTiers; // their tiers, row by row
     AppUsage* m_usage = nullptr;
@@ -208,10 +228,15 @@ private:
     // Retry failed watch registrations at most once per 10 seconds.
     QTimer m_watchRetryTimer;
     QSet<QString> m_failedWatchPaths;
-    // Canonical destinations of symlinked XDG roots; detect target swaps
-    // even when their lexical paths stay the same.
-    QHash<QString, QString> m_symlinkTargets;
+    // Ancestors watched only for the next component of a missing path.
+    QHash<QString, QStringList> m_missingChildren;
+    QStringList m_applicationIconPaths;
+    bool m_iconThemeChanged = false;
+    // inotify follows a link to its inode. Reattach after a deployment or
+    // directory swap even when the path is unchanged and the old tree lives on.
+    WatchPaths m_watchIds;
     int m_catalogRevision = 0;
+    bool m_loaded = false;
 };
 
 // The default app for a MIME type (.desktop id), from mimeapps.list.

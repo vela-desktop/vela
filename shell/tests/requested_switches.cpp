@@ -15,8 +15,10 @@
 #include <QCoreApplication>
 #include <QDBusConnection>
 #include <QDBusMessage>
+#include <QDBusMetaType>
 #include <QDBusVariant>
 #include <QDBusVirtualObject>
+#include <QElapsedTimer>
 #include <QProcess>
 #include <QSignalSpy>
 #include <QTest>
@@ -29,6 +31,12 @@ namespace {
 
 const QString nm = QStringLiteral("org.freedesktop.NetworkManager");
 const QString nmPath = QStringLiteral("/org/freedesktop/NetworkManager");
+constexpr QLatin1StringView nmActivePath("/org/freedesktop/NetworkManager/ActiveConnection/1");
+constexpr QLatin1StringView nmApPath("/org/freedesktop/NetworkManager/AccessPoint/1");
+constexpr QLatin1StringView upower("org.freedesktop.UPower");
+constexpr QLatin1StringView upowerDisplayPath("/org/freedesktop/UPower/devices/DisplayDevice");
+constexpr QLatin1StringView powerProfiles("org.freedesktop.UPower.PowerProfiles");
+constexpr QLatin1StringView powerProfilesPath("/org/freedesktop/UPower/PowerProfiles");
 const QString properties = QStringLiteral("org.freedesktop.DBus.Properties");
 
 // How the fake service answers a Set.
@@ -44,6 +52,10 @@ class FakeServices : public QDBusVirtualObject {
 public:
     std::atomic<Answer> answer { Answer::Slow };
     std::atomic<bool> wireless { true };
+    std::atomic<int> getAllDelayMs { 0 };
+    std::atomic<bool> activeWifi { false };
+    std::atomic<bool> batteryPresent { false };
+    std::atomic<bool> powerProfilesEnabled { false };
     QString bus;
 
     QString introspect(const QString&) const override { return {}; }
@@ -55,11 +67,69 @@ public:
         }
         const QString name = message.arguments().value(1).toString();
         if (message.member() == QLatin1String("Get")) {
+            if (message.path() == nmApPath && name == QLatin1String("Strength")) {
+                connection.send(message.createReply(QVariant::fromValue(QDBusVariant(static_cast<uchar>(82)))));
+                return true;
+            }
             connection.send(message.createReply(QVariant::fromValue(QDBusVariant(get(name)))));
             return true;
         }
         if (message.member() == QLatin1String("GetAll")) {
-            connection.send(message.createReply(QVariant::fromValue(QVariantMap {})));
+            const int delay = getAllDelayMs.load();
+            const QString path = message.path();
+            auto sendReply = [this, message, connection, path] {
+                if (path == nmActivePath) {
+                    QVariantMap active {
+                        { QStringLiteral("Id"), QStringLiteral("VelaWiFi") },
+                        { QStringLiteral("Type"), QStringLiteral("802-11-wireless") },
+                        { QStringLiteral("SpecificObject"), QVariant::fromValue(QDBusObjectPath(nmApPath)) },
+                    };
+                    QDBusConnection(connection).send(message.createReply(QVariant::fromValue(active)));
+                    return;
+                }
+                if (path == upowerDisplayPath) {
+                    QVariantMap device {
+                        { QStringLiteral("IsPresent"), bool(batteryPresent) },
+                        { QStringLiteral("Type"), 2u },
+                        { QStringLiteral("Percentage"), 64.4 },
+                        { QStringLiteral("State"), 1u },
+                    };
+                    QDBusConnection(connection).send(message.createReply(QVariant::fromValue(device)));
+                    return;
+                }
+                if (path == powerProfilesPath) {
+                    if (!powerProfilesEnabled) {
+                        QDBusConnection(connection)
+                            .send(message.createErrorReply(QStringLiteral("org.freedesktop.DBus.Error.ServiceUnknown"),
+                                QStringLiteral("disabled")));
+                        return;
+                    }
+                    QList<QVariantMap> offered {
+                        { { QStringLiteral("Profile"), QStringLiteral("power-saver") } },
+                        { { QStringLiteral("Profile"), QStringLiteral("balanced") } },
+                        { { QStringLiteral("Profile"), QStringLiteral("performance") } },
+                    };
+                    QVariantMap pp {
+                        { QStringLiteral("ActiveProfile"), QStringLiteral("balanced") },
+                        { QStringLiteral("Profiles"), QVariant::fromValue(offered) },
+                    };
+                    QDBusConnection(connection).send(message.createReply(QVariant::fromValue(pp)));
+                    return;
+                }
+                const QString primaryPath = activeWifi ? QString(nmActivePath) : QStringLiteral("/");
+                QVariantMap all {
+                    { QStringLiteral("State"), 70u },
+                    { QStringLiteral("WirelessEnabled"), bool(wireless) },
+                    { QStringLiteral("WirelessHardwareEnabled"), true },
+                    { QStringLiteral("PrimaryConnection"), QVariant::fromValue(QDBusObjectPath(primaryPath)) },
+                };
+                QDBusConnection(connection).send(message.createReply(QVariant::fromValue(all)));
+            };
+            if (delay > 0) {
+                QTimer::singleShot(delay, this, sendReply);
+            } else {
+                sendReply();
+            }
             return true;
         }
         if (message.member() != QLatin1String("Set")) {
@@ -121,6 +191,7 @@ class RequestedSwitches : public QObject {
 private slots:
     void initTestCase()
     {
+        qDBusRegisterMetaType<QList<QVariantMap>>();
         daemon.start(QStringLiteral("dbus-daemon"), { QStringLiteral("--session"), QStringLiteral("--nofork"), QStringLiteral("--print-address=1") });
         QVERIFY2(daemon.waitForStarted() && daemon.waitForReadyRead(), "dbus-daemon is needed");
         address = QString::fromUtf8(daemon.readAllStandardOutput().trimmed());
@@ -133,7 +204,8 @@ private slots:
         bool ok = false;
         QMetaObject::invokeMethod(fake, [&] {
             QDBusConnection bus = QDBusConnection::connectToBus(address, fake->bus);
-            ok = bus.registerService(nm) && bus.registerVirtualObject(QStringLiteral("/"), fake, QDBusConnection::SubPath);
+            ok = bus.registerService(nm) && bus.registerService(upower) && bus.registerService(powerProfiles)
+                && bus.registerVirtualObject(QStringLiteral("/"), fake, QDBusConnection::SubPath);
         }, Qt::BlockingQueuedConnection);
         QVERIFY(ok);
         QVERIFY(QDBusConnection::connectToBus(address, QStringLiteral("no-bluetooth")).isConnected());
@@ -156,6 +228,10 @@ private slots:
     {
         fake->answer = Answer::Slow;
         fake->wireless = true;
+        fake->getAllDelayMs = 0;
+        fake->activeWifi = false;
+        fake->batteryPresent = false;
+        fake->powerProfilesEnabled = false;
     }
 
     void requestedAlone()
@@ -200,11 +276,49 @@ private slots:
         QVERIFY(!request.wanted());
     }
 
+    // Whose refusal is still worth telling: the last request's, until the
+    // service does it, even once its time ran out.
+    void requestedRelevantRefusals()
+    {
+        int changes = 0;
+        Requested request([&] { ++changes; }, 50);
+        QVERIFY(!request.relevant(0));
+        const Requested::Id first = request.ask(true);
+        QVERIFY(request.relevant(first));
+        const Requested::Id last = request.ask(false);
+        QVERIFY(!request.relevant(first));
+        QTRY_VERIFY(!request.wanted());
+        QVERIFY(request.relevant(last));
+        const Requested::Id done = request.ask(true);
+        request.reported(true);
+        QVERIFY(!request.relevant(done));
+    }
+
+    // The service left: neither direction stays asked, and the old deadline
+    // doesn't go off.
+    void requestedCanceled()
+    {
+        int changes = 0;
+        Requested request([&] { ++changes; }, 50);
+        for (const bool wanted : { true, false }) {
+            const Requested::Id id = request.ask(wanted);
+            const int asked = changes;
+            request.cancel();
+            QVERIFY(!request.wanted());
+            QVERIFY(!request.relevant(id));
+            QCOMPARE(request.value(!wanted), !wanted);
+            QTest::qWait(100);
+            QCOMPARE(changes, asked);
+        }
+    }
+
     // Without Bluetooth, airplane mode is Wi-Fi alone.
     void airplaneModeShowsAtOnce()
     {
         vela::bluetooth::Bluetooth bluetooth(QDBusConnection(QStringLiteral("no-bluetooth")), true);
         SystemStatus status(&bluetooth);
+        QTRY_VERIFY(status.wifiAvailable());
+        QTRY_VERIFY(status.wifiEnabled());
         QVERIFY(!status.airplaneMode());
         status.setAirplaneMode(true);
         QVERIFY(status.airplaneMode());
@@ -213,11 +327,38 @@ private slots:
         QVERIFY(status.airplaneMode());
     }
 
+    void airplaneBeforeFirstNetworkReply()
+    {
+        // The first snapshot takes longer than the five-second Set timeout.
+        fake->getAllDelayMs = 6000;
+        vela::bluetooth::Bluetooth bluetooth(QDBusConnection(QStringLiteral("no-bluetooth")), true);
+        SystemStatus status(&bluetooth);
+        status.setAirplaneMode(true);
+        QVERIFY(status.airplaneMode());
+        QTRY_VERIFY_WITH_TIMEOUT(status.wifiAvailable(), 9000);
+        QVERIFY(!status.wifiEnabled());
+        QTRY_VERIFY(!fake->wireless);
+        QVERIFY(status.airplaneMode());
+    }
+
+    void airplaneReversedBeforeFirstNetworkReply()
+    {
+        fake->getAllDelayMs = 150;
+        fake->wireless = false;
+        vela::bluetooth::Bluetooth bluetooth(QDBusConnection(QStringLiteral("no-bluetooth")), true);
+        SystemStatus status(&bluetooth);
+        status.setAirplaneMode(true);
+        status.setAirplaneMode(false);
+        QTRY_VERIFY(status.wifiAvailable());
+        QTRY_VERIFY(fake->wireless);
+        QVERIFY(!status.airplaneMode());
+    }
+
     void wifiShowsAtOnceAndRefusedGoesBack()
     {
         vela::bluetooth::Bluetooth bluetooth(QDBusConnection(QStringLiteral("no-bluetooth")), true);
         SystemStatus status(&bluetooth);
-        QVERIFY(status.wifiEnabled());
+        QTRY_VERIFY(status.wifiEnabled());
         status.setWifiEnabled(false);
         QVERIFY(!status.wifiEnabled());
         for (int i = 0; i < 10; ++i) {
@@ -229,6 +370,45 @@ private slots:
         status.setWifiEnabled(true);
         QVERIFY(status.wifiEnabled());
         QTRY_VERIFY_WITH_TIMEOUT(!status.wifiEnabled(), 1000);
+    }
+
+    // Slow D-Bus services must not block SystemStatus construction.
+    void startupDoesNotBlockOnSlowService()
+    {
+        fake->getAllDelayMs = 250;
+        vela::bluetooth::Bluetooth bluetooth(QDBusConnection(QStringLiteral("no-bluetooth")), true);
+        QElapsedTimer timer;
+        timer.start();
+        SystemStatus status(&bluetooth);
+        QVERIFY2(
+            timer.elapsed() < 150, qPrintable(QStringLiteral("constructor blocked for %1 ms").arg(timer.elapsed())));
+        QVERIFY(!status.wifiAvailable());
+        QTRY_VERIFY_WITH_TIMEOUT(status.wifiAvailable(), 1500);
+        QVERIFY(status.wifiEnabled());
+        QVERIFY(status.networkConnected());
+    }
+
+    // Async GetAll populates active Wi-Fi + AP strength, UPower battery, and PowerProfiles.
+    void asyncNetworkBatteryAndPowerProfiles()
+    {
+        fake->activeWifi = true;
+        fake->batteryPresent = true;
+        fake->powerProfilesEnabled = true;
+        vela::bluetooth::Bluetooth bluetooth(QDBusConnection(QStringLiteral("no-bluetooth")), true);
+        SystemStatus status(&bluetooth);
+        QTRY_COMPARE_WITH_TIMEOUT(status.networkName(), QStringLiteral("VelaWiFi"), 1500);
+        QVERIFY(status.networkConnected());
+        QVERIFY(status.networkWireless());
+        QTRY_COMPARE_WITH_TIMEOUT(status.wifiStrength(), 82, 1500);
+        QCOMPARE(status.networkIcon(), QStringLiteral("network-wireless-signal-excellent"));
+        QTRY_VERIFY_WITH_TIMEOUT(status.batteryPresent(), 1500);
+        QCOMPARE(status.batteryPercent(), 64);
+        QVERIFY(status.batteryCharging());
+        QCOMPARE(status.batteryState(), QStringLiteral("charging"));
+        QTRY_VERIFY_WITH_TIMEOUT(status.powerSaverAvailable(), 1500);
+        QCOMPARE(status.powerProfile(), QStringLiteral("balanced"));
+        QCOMPARE(status.powerProfiles(),
+            (QStringList { QStringLiteral("power-saver"), QStringLiteral("balanced"), QStringLiteral("performance") }));
     }
 };
 

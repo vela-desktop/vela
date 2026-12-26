@@ -28,7 +28,6 @@
 #include <wlr/types/wlr_ext_foreign_toplevel_list_v1.h>
 #include <wlr/types/wlr_keyboard.h>
 #include <wlr/types/wlr_output.h>
-#include <wlr/util/log.h>
 #include <xkbcommon/xkbcommon.h>
 
 // The shell's command, if there is a shell.
@@ -79,8 +78,6 @@ static bool run(struct vela_server *server, const struct vela_binding *row, cons
         char command[4200];
         if (vela_find_program("vela-terminal", "common/terminal", command, sizeof(command))) {
             vela_spawn(command);
-        } else {
-            wlr_log(WLR_ERROR, "Terminal: vela-terminal not found");
         }
         return true;
     }
@@ -170,9 +167,25 @@ bool vela_bindings_handle(struct vela_server *server, const struct vela_press *p
     return run(server, row, press);
 }
 
+bool vela_bindings_handle_priority(struct vela_server *server, const struct vela_press *press, bool *repeats)
+{
+    *repeats = false;
+    const struct vela_modes modes = current_modes(server);
+    const struct vela_binding *row = vela_binding_find(press, &modes, VELA_STAGE_ALWAYS);
+    if (!row && !vela_input_shortcuts_inhibited(server->input) && !server->locked) {
+        row = vela_binding_find(press, &modes, VELA_STAGE_BEFORE_DIALOG);
+    }
+    if (!row) {
+        return false;
+    }
+    *repeats = row->repeats;
+    return run(server, row, press);
+}
+
 void vela_window_menu_show(struct vela_server *server, struct vela_view *view, double lx, double ly, bool keyboard)
 {
-    if (!view || !view->ext_handle || server->locked) {
+    if (!view || !view->ext_handle || server->locked || vela_focus_modal_layer(server)
+        || (vela_views_system_prompt(server) && !vela_view_is_system_prompt(view))) {
         return;
     }
     struct vela_output *output = vela_output_at(server, lx, ly);
@@ -264,6 +277,7 @@ void vela_window_action(
     case VELA_WINDOW_ACTION_APP_UNSTICKY:
         vela_workspaces_set_app_sticky(server, vela_view_app_id(view), action->kind == VELA_WINDOW_ACTION_APP_STICKY);
         break;
+    case VELA_WINDOW_ACTION_END_TASK: vela_view_end_task(server, view); break;
     case VELA_WINDOW_ACTION_UNKNOWN: break;
     }
 }

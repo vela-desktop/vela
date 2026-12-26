@@ -17,11 +17,15 @@
 // over VELA_ICON_FILE_MAX bytes and PNGs over VELA_ICON_PNG_SIDE_MAX pixels a
 // side are not drawn, and neither are empty, foreign or truncated PNGs.
 //
+// A Steam game's window finds the icon of the shortcut that starts it, by the
+// id in its Exec= (common/steamgame.h).
+//
 // Without librsvg nothing is ever drawn: the cases that need an icon found
 // are skipped, the others run on misses alone.
 
 #include "icon_cache.h"
 #include "icons.h"
+#include "../../common/steamgame.h"
 
 #include <fcntl.h>
 #include <ftw.h>
@@ -101,6 +105,42 @@ static bool filled(const struct vela_image *image, int size, uint32_t color)
         }
     }
     return true;
+}
+
+static void check_steam_exec(const char *exec, const char *expected)
+{
+    char app_id[VELA_STEAM_APP_ID_SIZE];
+    bool found = vela_steam_app_id(exec, app_id);
+    if (found != (expected[0] != '\0') || strcmp(app_id, expected) != 0) {
+        fprintf(stderr, "Exec=%s gave \"%s\", not \"%s\"\n", exec, app_id, expected);
+        exit(EXIT_FAILURE);
+    }
+}
+
+// Which game an Exec= starts, as its windows' app_id; "" for none.
+static void test_steam_exec(void)
+{
+    check_steam_exec("steam steam://rungameid/250900", "steam_app_250900");
+    check_steam_exec("steam \"steam://rungameid/250900\"", "steam_app_250900");
+    check_steam_exec("flatpak run com.valvesoftware.Steam steam://rungameid/250900 -x", "steam_app_250900");
+    check_steam_exec("steam://rungameid/250900", "steam_app_250900");
+    check_steam_exec("steam steam://rungameid/4294967295", "steam_app_4294967295");
+    // Added to Steam by hand: 2359161070 << 32 | 0x02000000. That lower half
+    // alone is an ordinary id, and another lower half is no such game.
+    check_steam_exec("steam steam://rungameid/10132519641679921152", "steam_app_2359161070");
+    check_steam_exec("steam steam://rungameid/33554432", "steam_app_33554432");
+    check_steam_exec("steam steam://rungameid/10132519641679921153", "");
+    // The first valid one, past what isn't.
+    check_steam_exec("steam steam://rungameid/x steam://rungameid/250900", "steam_app_250900");
+    check_steam_exec("", "");
+    check_steam_exec("steam %U", "");
+    check_steam_exec("steam steam://rungameid/", "");
+    check_steam_exec("steam steam://rungameid/0", "");
+    check_steam_exec("steam steam://rungameid/250900x", "");
+    check_steam_exec("steam steam://rungameid/-250900", "");
+    check_steam_exec("steam xsteam://rungameid/250900", "");
+    check_steam_exec("steam steam://store/250900", "");
+    check_steam_exec("steam steam://rungameid/99999999999999999999999", ""); // over 64 bits
 }
 
 // `count` requests for app_ids never asked before and without an icon: each
@@ -537,6 +577,160 @@ static void test_desktop_absolute_icon(void)
     vela_icons_destroy(icons);
 }
 
+// A shortcut in the applications directory with that Exec= and more keys.
+static void write_launcher(const char *id, const char *icon, const char *exec, const char *more)
+{
+    char path[PATH_MAX];
+    CHECK(snprintf(path, sizeof(path), "%s/data/applications/%s.desktop", root, id) < (int)sizeof(path));
+    char text[2048];
+    CHECK(snprintf(text, sizeof(text), "[Desktop Entry]\nType=Application\nName=%s\nIcon=%s\nExec=%s\n%s", id, icon,
+              exec, more)
+        < (int)sizeof(text));
+    write_text(path, text);
+}
+
+// A Steam game's window, "steam_app_<id>", has the icon of the shortcut that
+// starts that game and of no other; an explicit StartupWMClass comes first.
+static void test_steam_game(void)
+{
+    write_icon("steam_icon_250900", GREEN);
+    write_icon("steam_icon_2359161070", BLUE);
+    write_icon("vela-icons-test.explicit", RED);
+    write_launcher("A Steam Game", "steam_icon_250900", "steam steam://rungameid/250900", "");
+    write_launcher("Added By Hand", "steam_icon_2359161070", "steam steam://rungameid/10132519641679921152", "");
+    write_launcher("Implicit", "steam_icon_250900", "steam steam://rungameid/77", "");
+    write_launcher("Explicit", "vela-icons-test.explicit", "true", "StartupWMClass=steam_app_77\n");
+    // Read into a buffer of 256 bytes, this id would lose its last digits.
+    char cut[512];
+    memset(cut, 'x', sizeof(cut));
+    CHECK(snprintf(cut + 232, sizeof(cut) - 232, " steam://rungameid/991234") > 0);
+    write_launcher("Cut", "steam_icon_250900", cut, "");
+
+    struct vela_icons *icons = vela_icons_create();
+    struct vela_image image;
+    CHECK(vela_icons_app(icons, "steam_app_250900", 16, &image));
+    CHECK(filled(&image, 16, GREEN));
+    vela_image_finish(&image);
+    CHECK(vela_icons_app(icons, "steam_app_2359161070", 16, &image));
+    CHECK(filled(&image, 16, BLUE));
+    vela_image_finish(&image);
+    CHECK(vela_icons_app(icons, "steam_app_77", 16, &image));
+    CHECK(filled(&image, 16, RED));
+    vela_image_finish(&image);
+    CHECK(!vela_icons_app(icons, "steam_app_2509", 16, &image));
+    CHECK(!vela_icons_app(icons, "steam_app_2509001", 16, &image));
+    CHECK(!vela_icons_app(icons, "steam_app_9912", 16, &image));
+    CHECK(!vela_icons_app(icons, "steam_app_", 16, &image));
+    vela_icons_destroy(icons);
+}
+
+// Steam writes steam_icon_<id>.png under ~/.local/share/icons/hicolor/ without
+// creating a user index.theme: the directories from /usr/share/icons/hicolor's
+// index.theme must still apply to the user base directory and prefer it.
+static void test_steam_icon_without_user_index_theme(void)
+{
+    make_dir("system/icons");
+    make_dir("system/icons/hicolor");
+    make_dir("system/icons/hicolor/256x256");
+    make_dir("system/icons/hicolor/256x256/apps");
+    char path[PATH_MAX];
+    CHECK(snprintf(path, sizeof(path), "%s/system/icons/hicolor/index.theme", root) < (int)sizeof(path));
+    write_text(path,
+        "[Icon Theme]\nName=Hicolor\nDirectories=256x256/apps\n\n"
+        "[256x256/apps]\nSize=256\nType=Fixed\n");
+    CHECK(snprintf(path, sizeof(path), "%s/system/icons/hicolor/256x256/apps/steam_icon_424242.png", root)
+        < (int)sizeof(path));
+    write_png(path, 32, 32, RED);
+
+    make_dir("steam-user-data");
+    make_dir("steam-user-data/applications");
+    make_dir("steam-user-data/icons");
+    make_dir("steam-user-data/icons/hicolor");
+    make_dir("steam-user-data/icons/hicolor/256x256");
+    make_dir("steam-user-data/icons/hicolor/256x256/apps");
+    CHECK(snprintf(path, sizeof(path), "%s/steam-user-data/icons/hicolor/256x256/apps/steam_icon_424242.png", root)
+        < (int)sizeof(path));
+    write_png(path, 32, 32, GREEN);
+    CHECK(snprintf(path, sizeof(path), "%s/steam-user-data/icons/hicolor/256x256/apps/steam_icon_424243.png", root)
+        < (int)sizeof(path));
+    write_png(path, 32, 32, BLUE);
+    CHECK(snprintf(path, sizeof(path), "%s/steam-user-data/applications/Steam No Index.desktop", root)
+        < (int)sizeof(path));
+    write_text(path,
+        "[Desktop Entry]\nType=Application\nName=Steam No Index\n"
+        "Icon=steam_icon_424242\nExec=steam steam://rungameid/424242\n");
+    CHECK(snprintf(path, sizeof(path), "%s/steam-user-data/applications/Steam User Only.desktop", root)
+        < (int)sizeof(path));
+    write_text(path,
+        "[Desktop Entry]\nType=Application\nName=Steam User Only\n"
+        "Icon=steam_icon_424243\nExec=steam steam://rungameid/424243\n");
+
+    char saved_data_home[PATH_MAX];
+    CHECK(snprintf(saved_data_home, sizeof(saved_data_home), "%s/data", root) < (int)sizeof(saved_data_home));
+    CHECK(snprintf(path, sizeof(path), "%s/steam-user-data", root) < (int)sizeof(path));
+    CHECK(setenv("XDG_DATA_HOME", path, 1) == 0);
+
+    struct vela_icons *icons = vela_icons_create();
+    struct vela_image image;
+    // User icon overrides system icon even without a user index.theme.
+    CHECK(vela_icons_app(icons, "steam_app_424242", 16, &image));
+    CHECK(centered(&image, 16, GREEN));
+    vela_image_finish(&image);
+    // Icon present only in the user dir (no system copy) is also found.
+    CHECK(vela_icons_app(icons, "steam_app_424243", 16, &image));
+    CHECK(centered(&image, 16, BLUE));
+    vela_image_finish(&image);
+    vela_icons_destroy(icons);
+
+    // A narrow user index.theme in ~/.icons/hicolor must not mask system-defined
+    // size directories for ~/.local/share/icons/hicolor (which has no index.theme).
+    make_dir(".icons/hicolor");
+    CHECK(snprintf(path, sizeof(path), "%s/.icons/hicolor/index.theme", root) < (int)sizeof(path));
+    write_text(path,
+        "[Icon Theme]\nName=Hicolor\nDirectories=scalable/apps\n\n"
+        "[scalable/apps]\nSize=48\nType=Scalable\n");
+    icons = vela_icons_create();
+    CHECK(vela_icons_app(icons, "steam_app_424242", 16, &image));
+    CHECK(centered(&image, 16, GREEN));
+    vela_image_finish(&image);
+    CHECK(vela_icons_app(icons, "steam_app_424243", 16, &image));
+    CHECK(centered(&image, 16, BLUE));
+    vela_image_finish(&image);
+    vela_icons_destroy(icons);
+    CHECK(unlink(path) == 0);
+
+    // Long Steam Exec= lines (>= 255 bytes) must still resolve the app id.
+    CHECK(snprintf(path, sizeof(path), "%s/steam-user-data/applications/Steam Long Exec.desktop", root)
+        < (int)sizeof(path));
+    write_text(path,
+        "[Desktop Entry]\nType=Application\nName=Steam Long Exec\n"
+        "Icon=steam_icon_424243\n"
+        "Exec=env MANGOHUD=1 PROTON_ENABLE_NVAPI=1 VKD3D_CONFIG=dxr11 "
+        "DXVK_HUD=fps,frametimes,gpuload,memory,version,api "
+        "LD_PRELOAD=/usr/lib/libgamemodeauto.so.0:/usr/lib/libmangohud.so "
+        "SDL_VIDEODRIVER=wayland SDL_AUDIODRIVER=pipewire "
+        "/usr/bin/steam steam://rungameid/424244\n");
+    icons = vela_icons_create();
+    CHECK(vela_icons_app(icons, "steam_app_424244", 16, &image));
+    CHECK(centered(&image, 16, BLUE));
+    vela_image_finish(&image);
+    vela_icons_destroy(icons);
+
+    // A system base dir with its own index.theme still contributes directories
+    // not listed in a narrower user index.theme.
+    CHECK(snprintf(path, sizeof(path), "%s/steam-user-data/icons/hicolor/index.theme", root) < (int)sizeof(path));
+    write_text(path,
+        "[Icon Theme]\nName=Hicolor\nDirectories=scalable/apps\n\n"
+        "[scalable/apps]\nSize=48\nType=Scalable\n");
+    icons = vela_icons_create();
+    CHECK(vela_icons_app(icons, "steam_app_424242", 16, &image));
+    CHECK(centered(&image, 16, RED));
+    vela_image_finish(&image);
+    vela_icons_destroy(icons);
+
+    CHECK(setenv("XDG_DATA_HOME", saved_data_home, 1) == 0);
+}
+
 // A FIFO in the icon theme, where a real icon would be, is refused without
 // waiting on it; an SVG that refers to it is drawn without opening it.
 static void test_theme_icon_fifo(void)
@@ -615,6 +809,35 @@ static int remove_entry(const char *path, const struct stat *info, int type, str
     return type == FTW_DP ? rmdir(path) : unlink(path);
 }
 
+// index.theme is parsed once per vela_icons instance; subsequent misses do not
+// reopen it from disk.
+static void test_index_theme_cached_across_misses(void)
+{
+    struct vela_icons *icons = vela_icons_create();
+    struct vela_image image;
+    CHECK(!vela_icons_app(icons, "vela-icons-test.cache-prime", 16, &image));
+    char index_path[PATH_MAX];
+    char backup_path[PATH_MAX];
+    CHECK(
+        snprintf(index_path, sizeof(index_path), "%s/data/icons/hicolor/index.theme", root) < (int)sizeof(index_path));
+    CHECK(snprintf(backup_path, sizeof(backup_path), "%s/data/icons/hicolor/index.theme.bak", root)
+        < (int)sizeof(backup_path));
+    // Replace index.theme with a FIFO after priming: if a later miss tries to
+    // reopen index.theme, the FIFO would either fail or hang (caught by alarm).
+    CHECK(rename(index_path, backup_path) == 0);
+    CHECK(mkfifo(index_path, 0600) == 0);
+    misses(icons, 16);
+#if VELA_HAVE_RSVG
+    write_icon("vela-icons-test.after-cache", BLUE);
+    CHECK(vela_icons_app(icons, "vela-icons-test.after-cache", 16, &image));
+    CHECK(filled(&image, 16, BLUE));
+    vela_image_finish(&image);
+#endif
+    CHECK(unlink(index_path) == 0);
+    CHECK(rename(backup_path, index_path) == 0);
+    vela_icons_destroy(icons);
+}
+
 int main(void)
 {
     // Every request below returns in milliseconds; one that waits on a FIFO
@@ -652,8 +875,10 @@ int main(void)
     write_text(path, "[Icon Theme]\nName=Hicolor\nDirectories=scalable/apps\n\n"
                      "[scalable/apps]\nSize=48\nType=Scalable\n");
 
+    test_steam_exec();
     test_budget();
     test_miss_is_remembered();
+    test_index_theme_cached_across_misses();
     test_long_app_id();
 #if VELA_HAVE_RSVG
     test_theme_reload();
@@ -664,6 +889,8 @@ int main(void)
     test_index_theme_fifo();
 #if VELA_HAVE_RSVG
     test_desktop_absolute_icon();
+    test_steam_game();
+    test_steam_icon_without_user_index_theme();
     test_theme_icon_fifo();
     test_limits();
 #endif

@@ -31,6 +31,7 @@ window active snap 0 0 6 12 quiet top-1
 window top-1 move-to 2
 window active maximize
 end-task org.example.App
+allow-activation 1234
 reload-config
 test-output add 1920 1080
 test-power off

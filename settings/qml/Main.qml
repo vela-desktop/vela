@@ -13,9 +13,9 @@ Window {
     height: 760
     minimumWidth: 760
     minimumHeight: 500
-    visible: true
+    visible: false // main.cpp registers the toplevel before showing it
     title: qsTr("Settings")
-    color: Theme.background
+    color: Effects.blurAvailable ? Theme.background : Qt.rgba(Theme.background.r, Theme.background.g, Theme.background.b, 1)
 
     // A theme's see-through background (Window Glass) is glass: the
     // compositor blurs what is behind the window. Vela's own is opaque and
@@ -23,9 +23,12 @@ Window {
     readonly property var glass: Theme.background.a < 1 ? [Qt.rect(0, 0, width, height)] : []
     onGlassChanged: Effects.setBlur(root, glass)
 
+    property bool seenInactive: false
     onActiveChanged: {
         Theme.windowActive = active
-        if (active) {
+        if (!active) {
+            seenInactive = true
+        } else if (seenInactive) {
             Prefs.reload() // the shell may have changed something (Do not disturb...)
         }
     }
@@ -76,7 +79,16 @@ Window {
         navigate("sound-device")
     }
 
-    property string current: "home"
+    function resolvePage(name) {
+        if (name === "credential-setup") {
+            return "system"
+        }
+        name = aliases[name] || name
+        return pages[name] ? name : "home"
+    }
+
+    readonly property string initialPage: resolvePage(Router.initialPage)
+    property string current: initialPage
     readonly property string section: {
         let name = current
         while (pages[name] && pages[name].parent !== "") {
@@ -128,9 +140,9 @@ Window {
 
     // The pages visited, for Back and Forward like Windows 11's Settings:
     // Alt+arrows, the keyboard's Back/Forward keys and the mouse's side
-    // buttons (common/navigationbuttons.cpp), whatever has the focus.
-    property var history: []
-    property int historyIndex: -1
+    // buttons (common/src/navigationbuttons.cpp), whatever has the focus.
+    property var history: [initialPage]
+    property int historyIndex: 0
     function back() {
         if (historyIndex > 0) {
             historyIndex--
@@ -143,16 +155,18 @@ Window {
             navigate(history[historyIndex], true)
         }
     }
-    Shortcut { sequences: [StandardKey.Back]; onActivated: root.back() }
-    Shortcut { sequences: [StandardKey.Forward]; onActivated: root.forward() }
+    NavigationShortcuts {
+        onBack: root.back()
+        onForward: root.forward()
+    }
 
     // The login session requests this page until a valid preference is saved.
     // Opening Settings later, or forwarding to an already-running instance,
-    // must obey the same rule; the implicit KWallet fallback is not consent.
+    // must obey the same rule; the provisional backend is not consent.
     function showCredentialSetup() {
         Prefs.reload()
         root.navigate("system")
-        if (!Prefs.secretBackendConfigured) {
+        if (Prefs.secretBackendChoiceNeeded) {
             credentialSetupDialog.open()
         }
     }
@@ -161,10 +175,8 @@ Window {
         if (glass.length) {
             Effects.setBlur(root, glass)
         }
-        if (Router.initialPage === "credential-setup") {
-            showCredentialSetup()
-        } else {
-            navigate(Router.initialPage)
+        if (Router.initialPage === "credential-setup" && Prefs.secretBackendChoiceNeeded) {
+            credentialSetupDialog.open()
         }
     }
 
@@ -184,18 +196,10 @@ Window {
     }
 
     // --- search: "Find a setting" ---
-    readonly property var searchIndex: Catalog.entries.map(e => ({
-        page: e.page,
-        reveal: e.reveal !== "" ? e.reveal : undefined,
-        text: catalogText(e.text, Qt.uiLanguage),
-        keys: catalogText(e.keys, Qt.uiLanguage)
-    }))
-    readonly property var searchResults: {
-        const q = search.text.trim().toLowerCase()
-        if (q === "") {
-            return []
-        }
-        return searchIndex.filter(e => e.text.toLowerCase().indexOf(q) >= 0 || e.keys.indexOf(q) >= 0).slice(0, 8)
+    SettingsSearch {
+        id: settingsSearch
+        catalog: Catalog
+        query: search.text
     }
 
     // --- navigation on the left ---
@@ -253,8 +257,8 @@ Window {
             placeholderText: qsTr("Find a setting")
             rightPadding: 36
             Keys.onReturnPressed: {
-                if (root.searchResults.length > 0) {
-                    root.navigate(root.searchResults[0].page, false, root.searchResults[0].reveal)
+                if (settingsSearch.results.length > 0) {
+                    root.navigate(settingsSearch.results[0].page, false, settingsSearch.results[0].reveal)
                 }
             }
             Keys.onEscapePressed: text = ""
@@ -272,6 +276,7 @@ Window {
             rightMargin: 8
             interactive: contentHeight > height
             boundsBehavior: Flickable.StopAtBounds
+            WheelScroll {}
             model: root.sections
             spacing: 2
             delegate: NavigationEntry {
@@ -287,7 +292,7 @@ Window {
 
         // Search results, below the box.
         Rectangle {
-            visible: root.searchResults.length > 0 && search.activeFocus
+            visible: settingsSearch.results.length > 0 && search.activeFocus
             x: search.x
             anchors.top: search.bottom
             anchors.topMargin: 4
@@ -304,7 +309,7 @@ Window {
                 y: 4
                 width: parent.width - 8
                 Repeater {
-                    model: root.searchResults
+                    model: settingsSearch.results
                     delegate: Fill {
                         id: result
                         required property var modelData
@@ -312,13 +317,11 @@ Window {
                         height: 40
                         radius: Theme.nested(Theme.radiusOverlay, 4, Theme.radius) // 4 inside the list
                         color: resultMouse.containsMouse ? Theme.subtleHover : Theme.subtleRest
-                        Image {
+                        Icon {
                             x: 10
                             anchors.verticalCenter: parent.verticalCenter
-                            width: 16
-                            height: 16
+                            size: 16
                             source: Theme.fileIcons + encodeURIComponent(root.pages[result.modelData.page].icon)
-                            sourceSize: Qt.size(width, height)
                         }
                         Text {
                             x: 38
@@ -387,22 +390,20 @@ Window {
             anchors { horizontalCenter: pageLoader.horizontalCenter; bottom: parent.bottom; bottomMargin: 24 }
         }
     }
-    // TEMPORARY until Vela Secrets: explicit provider selection on the first
-    // login and every subsequent login where secret-backend is still unset.
-    // Neither Enter nor dismissing this dialog silently chooses KWallet.
+    // TEMPORARY until Vela Secrets: explicit provider selection on every
+    // login while both providers are installed and secret-backend is unset.
+    // Neither Enter nor dismissing this dialog silently chooses one.
     Dialog {
         id: credentialSetupDialog
         objectName: "credentialSetupDialog"
         parent: root.contentItem
         dialogWidth: 560
         title: qsTr("Choose your password manager")
-        text: qsTr("Vela needs to know which existing password store your apps should use. KWallet is only a temporary fallback until you choose. No passwords will be transferred. Your choice will take effect after signing out and back in.")
-            + ((!Prefs.isSecretBackendInstalled("kwallet") || !Prefs.isSecretBackendInstalled("gnome"))
-                ? qsTr(" Unavailable providers are disabled; install the desired provider first.")
-                : "")
+        text: qsTr("Both KWallet and GNOME's password manager are installed, and Vela should use only one of them. Until you choose, this session uses %1 provisionally and leaves the other one running, so apps may save passwords in different places. Choose the one that holds your passwords. Vela remembers your choice for your next login. To use just this manager, sign out of all other graphical sessions. No passwords are transferred.")
+            .arg(Prefs.activeSecretBackend === "gnome" ? qsTr("GNOME Keyring or oo7") : qsTr("KWallet"))
         buttons: [
             { text: qsTr("KWallet (KDE)"), value: "kwallet", enabled: Prefs.isSecretBackendInstalled("kwallet") },
-            { text: qsTr("GNOME Keyring"), value: "gnome", enabled: Prefs.isSecretBackendInstalled("gnome") },
+            { text: qsTr("GNOME (Keyring/oo7)"), value: "gnome", enabled: Prefs.isSecretBackendInstalled("gnome") },
             { text: qsTr("Decide later"), value: "cancel" }
         ]
         onChosen: value => {

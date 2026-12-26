@@ -175,6 +175,120 @@ class X11Native(unittest.TestCase):
         wrong = [(x, y) for y in range(0, 1440, 3) for x in range(2560) if image.at(x, y) != checker(x, y)]
         self.assertEqual(wrong[:5], [], f"{len(wrong)} pixels differ from the game's")
 
+    def test_fullscreen_game_at_nonintegral_logical_width(self):
+        # 2560 / 1.5 = 1706 2/3. An integer logical configure would give
+        # 2559 or 2561 pixels. With a neighbour on the right, the extra
+        # pixel would also push the game one pixel left of the output.
+        self.vela.randr("--output", "HEADLESS-1", "--scale", "1.5")
+        self.vela.wait_for(lambda s: s.output["scale"] == 1.5, what="150% scale")
+        self.vela.command("test-output add 1920x1080")
+        self.vela.wait_for(lambda s: len(s["outputs"]) == 2, what="second output")
+        self.vela.input("move", 500, 300)
+        view, xid, _ = self.open_x11("--start-fullscreen", 600, 450)
+        self.vela.wait_for(lambda s: s.window(view)["fullscreen"], what="fullscreen at 150%")
+        self.assertEqual(self.geometry(xid), (0, 0, 2560, 1440))
+        self.x11("--fullscreen", xid, "off")
+        self.vela.wait_for(lambda s: not s.window(view)["fullscreen"], what="windowed")
+        self.x11("--fullscreen", xid, "on")
+        self.vela.wait_for(lambda s: s.window(view)["fullscreen"], what="fullscreen again")
+        self.wait_geometry(xid, (0, 0, 2560, 1440))
+
+    def test_fullscreen_game_on_a_narrow_middle_output(self):
+        # A stale frame from either neighbour has its centre outside
+        # the 800x600 output. It must not choose the game's resolution.
+        self.vela.command("test-output add 800x600")
+        self.vela.wait_for(lambda s: len(s["outputs"]) == 2, what="narrow output")
+        self.vela.command("test-output add 1920x1080")
+        self.vela.wait_for(lambda s: len(s["outputs"]) == 3, what="right neighbour")
+        self.vela.input("move", 2200, 250)
+        view, xid, _ = self.open_x11("--start-fullscreen", 640, 480)
+        self.wait_geometry(xid, (2560, 0, 800, 600))
+        self.assertEqual(self.vela.state().window(view)["output"], "HEADLESS-2")
+
+    def test_restore_preserves_native_pixels_between_logical_sizes(self):
+        view, xid, _ = self.open_x11("--checker", 402, 302)
+        # Neither the origin nor the size survives a round trip through
+        # integer logical coordinates at 125%.
+        self.x11("--move", xid, 202, 202)
+        before = (202, 202, 402, 302)
+        self.wait_geometry(xid, before)
+        for enter, leave, width in (("Left", "Right", 1280), ("Up", "Down", 2560)):
+            with self.subTest(enter=enter):
+                self.vela.keys(f"super+{enter}")
+                self.wait_geometry(xid, (0, 40, width, 1400))
+                self.vela.keys(f"super+{leave}")
+                self.vela.wait_still(view)
+                self.assertEqual(self.geometry(xid), before)
+
+    def test_restore_fits_fractional_edges_after_output_shrinks(self):
+        view, xid, _ = self.open_x11(403, 303)
+        # 702.4 + 322.4 fits 1024 only if both values are rounded first.
+        self.x11("--move", xid, 878, 202)
+        self.wait_geometry(xid, (878, 202, 403, 303))
+        self.vela.keys("super+Left")
+        self.wait_geometry(xid, (0, 40, 1280, 1400))
+        self.vela.randr("--output", "HEADLESS-1", "--scale", "2.5")
+        self.vela.wait_for(lambda s: s.window(view)["w"] == 512, what="half at 250%")
+        self.vela.keys("super+Right")
+        self.vela.wait_still(view)
+        x, _, width, height = self.geometry(xid)
+        self.assertEqual((width, height), (806, 606))
+        self.assertEqual(x + width, 2560)
+
+    def test_restore_keeps_pixel_rounding_inside_the_output(self):
+        # A 151.5-unit surface rounds to 455 pixels. Rounding the fitted
+        # origin separately from 985.5 to 986 would lose the bottom row.
+        # The title bar itself can span a fractional pixel. At 113/64
+        # scale it occupies 57 pixels, leaving only 1383 for the client.
+        cases = ((2, 3, 303, 700, 455), (1, 461 / 256, 252, 1000, 454), (1, 113 / 64, 900, 150, 1383))
+        for start, target, height, top, expected in cases:
+            with self.subTest(target=target):
+                self.vela.randr("--output", "HEADLESS-1", "--scale", start)
+                view, xid, _ = self.open_x11(403, height)
+                self.x11("--move", xid, 202, top)
+                self.wait_geometry(xid, (202, top, 403, height))
+                self.vela.keys("super+Left")
+                self.wait_geometry(xid, (0, BAR * start, 1280, 1440 - BAR * start))
+                self.vela.randr("--output", "HEADLESS-1", "--scale", target)
+                self.vela.wait_for(lambda s: abs(s.output["scale"] - target) < 0.001, what="new scale")
+                self.vela.keys("super+Right")
+                self.vela.wait_still(view)
+                _, y, _, restored = self.geometry(xid)
+                self.assertEqual((y, restored), (1440 - expected, expected))
+
+    def test_keyboard_resize_preserves_native_pixels_on_cancel(self):
+        view, xid, _ = self.open_x11(402, 302)
+        before = self.geometry(xid)
+        self.vela.keys("super+Left")
+        self.wait_geometry(xid, (0, 40, 1280, 1400))
+        self.vela.keyboard_interaction("resize")
+        self.wait_geometry(xid, before)
+        self.vela.keys("Right", "Right")
+        self.vela.wait_still(view)
+        resized = self.geometry(xid)
+        self.vela.keys("Escape")
+        self.vela.wait_still(view)
+        self.assertEqual(self.geometry(xid), before)
+        self.assertGreater(resized[2], before[2])
+        self.assertEqual(resized[3], before[3])
+
+    def test_native_edges_survive_rounding_the_floating_frame(self):
+        # At 125% this centered 403x303 client spans 322.4x242.4 logical
+        # units. Rounding the frame to 322x242 before placing its edges
+        # would clip the last column and row to 402x302 output pixels.
+        _, xid, _ = self.open_x11("--checker", 403, 303)
+        x, y, width, height = self.geometry(xid)
+        self.assertEqual((width, height), (403, 303))
+        time.sleep(0.3)
+        image = self.vela.pixels()
+        for px, py in ((width - 1, 100), (100, height - 1)):
+            with self.subTest(px=px, py=py):
+                self.assertEqual(image.at(x + px, y + py), checker(px, py))
+        # The title bar must end on the same column as the native image.
+        middle = y - round(BAR * 1.25 / 2)
+        self.assertNotEqual(image.at(x + width - 1, middle), BLACK)
+        self.assertEqual(image.at(x + width, middle), BLACK)
+
     def test_window_is_in_pixels_of_its_output(self):
         view, xid, clicks = self.open_x11("--checker", 400, 300)
         w = self.vela.state().window(view)

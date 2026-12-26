@@ -478,8 +478,8 @@ void vela_touch_sequence_cancel(
 void vela_touch_sequence_adopt(struct vela_touch_core *core, struct vela_touch_sequence *sequence,
     struct vela_touch_finger *finger, uint32_t time_msec)
 {
-    // The press is the finger's own and never reaches the app; the seat
-    // drops the release of a button it never saw pressed.
+    // The press is the finger's own. Vela takes the matching release
+    // without sending either half to the seat.
     vela_pointer_owner_press(&core->owner, VELA_POINTER_SOURCE_FINGER, BTN_LEFT);
     core->pointer_sequence = sequence;
     finger->ignored = false;

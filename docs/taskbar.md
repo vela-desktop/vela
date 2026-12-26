@@ -57,6 +57,10 @@ notification area, screen sharing, microphone, Caffeine, the system icons
 (network, volume, battery: quick settings), the clock with the
 notification count, the show-desktop strip.
 
+While Start is open, only the taskbar on the display showing the menu
+highlights its Start button. The indicator follows the menu if the output
+changes.
+
 On an app button:
 
 | Input | Does |
@@ -137,8 +141,8 @@ It is sent again when a window changes display.
 The compositor marks a view `attention` when:
 
 1. an xdg-activation request names it but is refused (no valid token, or a
-   token issued without the input serial and focused surface #264 asks
-   for). GNOME and KDE treat that refusal the same way;
+   token issued without the input serial and the focused or clicked surface
+   [the policy](configuration.md#window-activation) asks for). GNOME and KDE treat that refusal the same way;
 2. `vela_activation_request_x11()` refuses an X11 window;
 3. an X11 window sets the urgency hint (`WM_HINTS` `XUrgencyHint`), or
    `_NET_WM_STATE_DEMANDS_ATTENTION` where wlroots exposes it.
@@ -250,6 +254,18 @@ buttons.
   held, moves the highlight; releasing Super activates it**, like Alt+Tab.
   Esc closes them. With `clickActive=next`: the next window.
 
+On a quick release and re-press, the next shortcut can reach the shell
+socket before Wayland reports the chosen window as active. The button
+remembers the choice only if the shell sent the command. Activation or
+removal clears it immediately. If the compositor refuses focus (for
+example, an X11 window marked BELOW), the choice expires after 300 ms,
+the shell's command timeout. Cycling never waits for confirmation.
+
+Qt can deliver the previous chooser's focus loss after the new one opens.
+Only dismiss on a focus loss after this opening received focus. If Qt
+combines the keyboard enter and leave, the app losing and regaining focus
+also closes the chooser.
+
 ### 7.4 Numbers on the buttons
 
 While Super is held for 500 ms with no other key, the first ten buttons
@@ -298,7 +314,8 @@ only with `apps`.
 - **The icon's menu.** After the app's own entries, the shell adds a
   separator and **Hide in the drawer** or **Show on the taskbar**. An app
   without a menu of its own gets a menu with only that entry on right
-  click.
+  click. The menu belongs to the icon it was opened on, not to its row: if
+  that app quits, its entries do nothing.
 - **Settings.** Settings > Personalization > Taskbar > Notification area
   lists the icons of the apps running now, with a switch each (on: on the
   taskbar). It reads them from the StatusNotifierWatcher the shell owns,
@@ -314,6 +331,9 @@ tall as the screen allows and scrolling past it. Each icon behaves as on
 the taskbar: click, middle click, right click for the app's menu, tooltip.
 Choosing an entry or activating an icon closes it, as do a click outside
 and Esc. Arrows and Enter work in it, and the selected icon stays in view.
+An icon's tooltip rests 8 units past the drawer, not above the taskbar as
+the others do: there it would cover the icons nearest to the bar. What it
+shows in front of: [visual coherence](visual-coherence.md#614-what-shows-in-front-and-where-it-fits).
 
 ## 9. Drag and drop onto the taskbar
 
@@ -441,9 +461,11 @@ screen:
 
 They slide in from the bar's side. The desktop icons and Task View keep out
 of the bar's space as now; the compositor already reserves an exclusive
-zone on any edge, so maximized and snapped windows follow. A tray icon is
-dragged off the bar towards the middle of the screen to go in the drawer,
-whichever edge that is.
+zone on any edge, so maximized and snapped windows follow, and the menus and
+tooltips of Wayland windows (`popup.c`) stay out of it too: they are drawn
+with their window, below the bar. Only those of a window drawn above the bar
+(fullscreen in the foreground, and its dialogs) use the whole output. A tray icon is dragged off the bar towards the middle of the screen to
+go in the drawer, whichever edge that is.
 
 What opens from the **keyboard** (Start with Win, quick settings with
 Win+A, the notification center with Win+N, Task View, the clipboard, Alt+Tab,
@@ -558,11 +580,12 @@ real-session checks at the end use the listed apps and physical displays.
   bus, the short-name match.
 - **Settings** (`preferences_test`, `tst_*`): each key read and written,
   unknown values, the disabled states.
-- **Functional, headless** (`functional-shell`): Super+N on a pinned app,
-  a running one and one with several windows; Super+Shift+N; a drag from
-  Files over a button to the window; an app dragged from Start to the bar;
-  a fake LauncherEntry sender; an X11 client asking for attention; the
-  reserved space and a maximized window with the bar on each edge.
+- **Functional, headless** (`functional-shell-taskbar`): Super+N on a pinned app,
+  a running one and one with several windows, including immediate reopens
+  and focus returning to the app as the chooser opens. Also Super+Shift+N,
+  a drag from Files over a button to the window, an app dragged from Start
+  to the bar, the reserved space and a maximized window with the bar on
+  each edge. An X11 client asking for attention is in `functional-x11-native`.
 - **By hand, in a real session**: Telegram, Discord, Thunderbird, Steam and
   Firefox badges (§10.1); a chat app asking for attention over a
   fullscreen game; two displays.

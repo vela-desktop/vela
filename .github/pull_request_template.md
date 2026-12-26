@@ -4,6 +4,9 @@
 
 <!-- The problem, and what this change does about it. Link the issue. -->
 
+<!-- For a fix, say whether it affects the current Beta and how badly.
+     Maintainers label important fixes backport-0.<minor> during review. -->
+
 ## How it was tested
 
 <!-- Tests added or run. For renderer, compositor or shell changes, the GPU
@@ -12,7 +15,7 @@
 ## Checklist
 
 - [ ] Commits are signed off (`git commit -s`, DCO).
-- [ ] Changed C/C++ lines follow `.clang-format` (`bash scripts/format-changed.sh origin/main`).
+- [ ] The static checks pass (`bash scripts/ci-local.sh`): formatting, ShellCheck, Ruff, documentation links and whitespace.
 - [ ] Tests cover the change, or the PR says why they can't.
 - [ ] GPU-affecting: the full AMD and NVIDIA GPU suites passed on the exact candidate commit ([policy](https://github.com/vela-desktop/vela/blob/main/docs/ci-quality.md#gpu-ci-policy)).
 - [ ] User-visible: a line under "Unreleased" in `CHANGELOG.md`.

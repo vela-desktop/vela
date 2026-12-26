@@ -4,45 +4,14 @@
 #include "caller.h"
 
 #include <errno.h>
-#include <fcntl.h>
 #include <limits.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
 bool vela_caller_sandboxed(const char *proc, pid_t pid)
 {
-    char path[PATH_MAX];
-    if (snprintf(path, sizeof(path), "%s/%d/root/.flatpak-info", proc, (int)pid) >= (int)sizeof(path)) {
-        return true;
-    }
-    if (access(path, F_OK) == 0) {
-        return true;
-    }
-    // Only absence is evidence of no Flatpak marker. EACCES, ESRCH, etc.
-    // are unknown process identity, never permission to operate Bluetooth.
-    if (errno != ENOENT) {
-        return true;
-    }
-    if (snprintf(path, sizeof(path), "%s/%d/cgroup", proc, (int)pid) >= (int)sizeof(path)) {
-        return true;
-    }
-    FILE *cgroups = fopen(path, "re");
-    if (!cgroups) {
-        // Gone, or not ours to read: not trusted.
-        return true;
-    }
-    bool snap = false;
-    char line[4096];
-    while (!snap && fgets(line, sizeof(line), cgroups)) {
-        // "0::/user.slice/.../app.slice/snap.firefox.firefox-1234.scope"
-        for (char *part = strchr(line, '/'); part && !snap; part = strchr(part + 1, '/')) {
-            snap = strncmp(part + 1, "snap.", 5) == 0;
-        }
-    }
-    fclose(cgroups);
-    return snap;
+    return vela_proc_sandbox(proc, pid, "/") != VELA_SANDBOX_NONE;
 }
 
 bool vela_caller_exe_allowed(const char *exe, const char *const *allowed)
@@ -62,25 +31,7 @@ bool vela_caller_exe_allowed(const char *exe, const char *const *allowed)
 
 pid_t vela_caller_pidfd_pid(const char *proc, int pidfd)
 {
-    char path[PATH_MAX];
-    if (snprintf(path, sizeof(path), "%s/self/fdinfo/%d", proc, pidfd) >= (int)sizeof(path)) {
-        return -1;
-    }
-    FILE *info = fopen(path, "re");
-    if (!info) {
-        return -1;
-    }
-    pid_t pid = -1;
-    char line[256];
-    while (fgets(line, sizeof(line), info)) {
-        long value;
-        if (sscanf(line, "Pid:\t%ld", &value) == 1) {
-            pid = value > 0 && value <= INT_MAX ? (pid_t)value : -1;
-            break;
-        }
-    }
-    fclose(info);
-    return pid;
+    return vela_pidfd_pid(proc, pidfd);
 }
 
 static int refuse(sd_bus_message *call, const char *why, pid_t pid, const char *error_name, sd_bus_error *error)
@@ -137,7 +88,7 @@ int vela_caller_check(sd_bus_message *call, enum vela_caller_trust trust, const 
     }
     sd_bus_creds_unref(creds);
     const char *why = NULL;
-    if (pid <= 0) {
+    if (pid <= 0 || (pidfd >= 0 && !vela_pidfd_alive(pidfd))) {
         why = "no process";
     } else if (vela_caller_sandboxed("/proc", pid)) {
         why = "sandboxed";
@@ -146,7 +97,7 @@ int vela_caller_check(sd_bus_message *call, enum vela_caller_trust trust, const 
         char exe[PATH_MAX];
         snprintf(path, sizeof(path), "/proc/%d/exe", (int)pid);
         ssize_t length = readlink(path, exe, sizeof(exe) - 1);
-        if (length <= 0) {
+        if (length <= 0 || (size_t)length >= sizeof(exe) - 1) {
             why = "no executable";
         } else {
             exe[length] = '\0';
@@ -155,11 +106,11 @@ int vela_caller_check(sd_bus_message *call, enum vela_caller_trust trust, const 
             }
         }
     }
-    // Still the same process after the checks. On older systemd without
+    // Still the same live process after the checks. On older systemd without
     // pidfd credentials, also verify that the D-Bus sender still exists and
     // has the same kernel-reported PID and user, rather than trusting a bare
     // PID after multiple /proc lookups.
-    if (!why && pidfd >= 0 && vela_caller_pidfd_pid("/proc", pidfd) != pid) {
+    if (!why && pidfd >= 0 && (!vela_pidfd_alive(pidfd) || vela_caller_pidfd_pid("/proc", pidfd) != pid)) {
         why = "process gone";
     } else if (!why && pidfd < 0) {
         sd_bus_creds *current = NULL;

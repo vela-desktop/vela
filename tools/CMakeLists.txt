@@ -72,6 +72,9 @@ vela_client_protocol(proto-presentation-time
 add_executable(vela-bench-probe vela-bench-probe.c)
 target_link_libraries(vela-bench-probe PRIVATE proto-xdg-shell proto-presentation-time)
 target_compile_options(vela-bench-probe PRIVATE -Wall -Wextra -Wno-unused-parameter)
+add_executable(vela-bench-kwin-input-fixture ../benchmarks/tests/kwin_input_fixture.c)
+target_link_libraries(vela-bench-kwin-input-fixture PRIVATE PkgConfig::TOOLS_WAYLAND_CLIENT)
+target_compile_options(vela-bench-kwin-input-fixture PRIVATE -Wall -Wextra)
 add_executable(vela-bench-cpuload vela-bench-cpuload.c)
 target_compile_options(vela-bench-cpuload PRIVATE -Wall -Wextra)
 add_test(NAME benchmark-contention-cli COMMAND ${Python3_EXECUTABLE}
@@ -95,16 +98,125 @@ if(BENCH_EVDEV_FOUND)
 endif()
 find_package(KF6Screen QUIET)
 find_package(Qt6 QUIET COMPONENTS Core Gui DBus)
+add_custom_target(vela-bench-corpus)
+find_package(Qt6 QUIET COMPONENTS Widgets OPTIONAL_COMPONENTS WebEngineWidgets)
+pkg_check_modules(BENCH_FONTCONFIG IMPORTED_TARGET fontconfig)
+pkg_check_modules(BENCH_XCB IMPORTED_TARGET xcb)
+pkg_check_modules(BENCH_GTK IMPORTED_TARGET gtk4>=4.12)
+if(TARGET Qt6::Widgets AND BENCH_FONTCONFIG_FOUND AND BENCH_XCB_FOUND)
+    add_executable(vela-bench-corpus-qt vela-bench-corpus-qt.cpp)
+    target_link_libraries(vela-bench-corpus-qt PRIVATE Qt6::Widgets PkgConfig::BENCH_FONTCONFIG PkgConfig::BENCH_XCB)
+    target_compile_options(vela-bench-corpus-qt PRIVATE -Wall -Wextra)
+    add_dependencies(vela-bench-corpus vela-bench-corpus-qt)
+    if(TARGET Qt6::WebEngineWidgets)
+        add_executable(vela-bench-corpus-web vela-bench-corpus-qt.cpp)
+        target_compile_definitions(vela-bench-corpus-web PRIVATE CORPUS_WEB=1)
+        target_link_libraries(vela-bench-corpus-web PRIVATE Qt6::WebEngineWidgets PkgConfig::BENCH_FONTCONFIG PkgConfig::BENCH_XCB)
+        target_compile_options(vela-bench-corpus-web PRIVATE -Wall -Wextra)
+        add_dependencies(vela-bench-corpus vela-bench-corpus-web)
+    endif()
+endif()
+if(BENCH_GTK_FOUND AND BENCH_FONTCONFIG_FOUND)
+    add_executable(vela-bench-corpus-gtk vela-bench-corpus-gtk.c)
+    target_link_libraries(vela-bench-corpus-gtk PRIVATE PkgConfig::BENCH_GTK PkgConfig::BENCH_FONTCONFIG)
+    target_compile_options(vela-bench-corpus-gtk PRIVATE -Wall -Wextra)
+    add_dependencies(vela-bench-corpus vela-bench-corpus-gtk)
+endif()
+foreach(corpus_tool vela-bench-corpus-qt vela-bench-corpus-gtk vela-bench-corpus-web)
+    if(TARGET ${corpus_tool})
+        add_test(NAME benchmark-${corpus_tool}-cli COMMAND ${Python3_EXECUTABLE}
+            ${PROJECT_SOURCE_DIR}/benchmarks/tests/corpus_cli.py $<TARGET_FILE:${corpus_tool}>)
+        set_tests_properties(benchmark-${corpus_tool}-cli PROPERTIES TIMEOUT 30)
+    endif()
+endforeach()
 if(TARGET KF6::Screen AND TARGET Qt6::Gui AND TARGET Qt6::DBus)
+    find_program(BENCH_XWAYLAND NAMES Xwayland)
+    find_program(BENCH_WLR_RANDR NAMES wlr-randr)
+    if(VELA_BUILD_COMPOSITOR AND BENCH_WLR_RANDR)
+        set(p4_environment "VELA_BUILD=${CMAKE_BINARY_DIR};VELA_TEST_WLR_RANDR=${BENCH_WLR_RANDR}")
+        if(TARGET vela-bench-corpus-qt AND TARGET vela-bench-corpus-gtk AND TARGET vela-bench-corpus-web AND BENCH_XWAYLAND)
+            add_test(NAME benchmark-corpus-integration COMMAND ${Python3_EXECUTABLE}
+                ${PROJECT_SOURCE_DIR}/benchmarks/tests/p4_integration.py)
+            set_tests_properties(benchmark-corpus-integration PROPERTIES
+                TIMEOUT 550 LABELS "gpu" RUN_SERIAL TRUE
+                ENVIRONMENT "${p4_environment};VELA_TEST_CORPUS=full")
+        endif()
+        add_test(NAME benchmark-p4-integration COMMAND ${Python3_EXECUTABLE}
+            ${PROJECT_SOURCE_DIR}/benchmarks/tests/p4_integration.py)
+        set_tests_properties(benchmark-p4-integration PROPERTIES
+            TIMEOUT 180 LABELS "gpu" RUN_SERIAL TRUE ENVIRONMENT "${p4_environment}")
+        add_test(NAME benchmark-resource-interaction-integration COMMAND ${Python3_EXECUTABLE}
+            ${PROJECT_SOURCE_DIR}/benchmarks/tests/interaction_integration.py)
+        set_tests_properties(benchmark-resource-interaction-integration PROPERTIES
+            TIMEOUT 90 LABELS "gpu" RUN_SERIAL TRUE ENVIRONMENT "${p4_environment}")
+    endif()
+    add_executable(vela-bench-scene vela-bench-scene.cpp)
+    target_link_libraries(vela-bench-scene PRIVATE Qt6::Gui)
+    target_compile_options(vela-bench-scene PRIVATE -Wall -Wextra)
     add_executable(vela-bench-desktop vela-bench-desktop.cpp)
     target_link_libraries(vela-bench-desktop PRIVATE KF6::Screen Qt6::Gui Qt6::DBus)
     target_compile_options(vela-bench-desktop PRIVATE -Wall -Wextra)
+    add_test(NAME benchmark-desktop-analyze COMMAND ${Python3_EXECUTABLE}
+        ${PROJECT_SOURCE_DIR}/benchmarks/tests/desktop_analyze_parity.py $<TARGET_FILE:vela-bench-desktop>)
+    set_tests_properties(benchmark-desktop-analyze PROPERTIES TIMEOUT 60)
+    add_test(NAME benchmark-idle-inhibit-cli COMMAND ${Python3_EXECUTABLE}
+        ${PROJECT_SOURCE_DIR}/benchmarks/tests/idle_inhibit.py $<TARGET_FILE:vela-bench-desktop>)
+    set_tests_properties(benchmark-idle-inhibit-cli PROPERTIES TIMEOUT 45 SKIP_RETURN_CODE 77)
+    add_test(NAME benchmark-desktop-workspace COMMAND ${Python3_EXECUTABLE}
+        ${PROJECT_SOURCE_DIR}/benchmarks/tests/workspace_integration.py $<TARGET_FILE:vela-bench-desktop>)
+    set_tests_properties(benchmark-desktop-workspace PROPERTIES TIMEOUT 60 SKIP_RETURN_CODE 77)
     find_program(BENCH_KWIN NAMES kwin_wayland)
     find_program(BENCH_DBUS_RUN NAMES dbus-run-session)
+    if(BENCH_DBUS_RUN AND VELA_BUILD_COMPOSITOR AND VELA_BUILD_SHELL)
+        foreach(phase motion responsiveness)
+            add_test(NAME benchmark-p3-${phase}-integration COMMAND ${Python3_EXECUTABLE}
+                ${PROJECT_SOURCE_DIR}/benchmarks/tests/desktop_integration.py ${phase})
+            set_tests_properties(benchmark-p3-${phase}-integration PROPERTIES TIMEOUT 900 LABELS "gpu"
+                RUN_SERIAL TRUE SKIP_RETURN_CODE 77 ENVIRONMENT "VELA_BUILD=${CMAKE_BINARY_DIR}")
+        endforeach()
+    endif()
     if(BENCH_KWIN AND BENCH_DBUS_RUN)
+        if(TARGET vela-bench-corpus-qt AND TARGET vela-bench-corpus-gtk AND TARGET vela-bench-corpus-web AND BENCH_XWAYLAND)
+            add_test(NAME benchmark-plasma-corpus-integration COMMAND ${Python3_EXECUTABLE}
+                ${PROJECT_SOURCE_DIR}/benchmarks/tests/plasma_scaling_integration.py $<TARGET_FILE:vela-bench-desktop> --corpus)
+            set_tests_properties(benchmark-plasma-corpus-integration PROPERTIES
+                TIMEOUT 550 LABELS "gpu" RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
+        endif()
+        # Native panel motion and launcher actions need a working Plasma shell.
+        find_program(BENCH_PLASMA_SHELL NAMES plasmashell)
+        find_program(BENCH_KSYCOCA NAMES kbuildsycoca6)
+        find_program(BENCH_ACTIVITY_MANAGER NAMES kactivitymanagerd
+            PATHS /usr/lib /usr/libexec /usr/lib/${CMAKE_LIBRARY_ARCHITECTURE}/libexec NO_DEFAULT_PATH)
+        if(BENCH_PLASMA_SHELL AND BENCH_KSYCOCA AND BENCH_ACTIVITY_MANAGER)
+            set(plasma_p3_phases motion responsiveness)
+            if(VELA_BUILD_GPU_TEST_TOOLS)
+                list(APPEND plasma_p3_phases slow-apps)
+            endif()
+            set(plasma_p3_environment
+                "VELA_BUILD=${CMAKE_BINARY_DIR}"
+                "VELA_KACTIVITYMANAGERD=${BENCH_ACTIVITY_MANAGER}"
+                "VELA_PLASMASHELL=${BENCH_PLASMA_SHELL}"
+                "VELA_KBUILDSYCOCA=${BENCH_KSYCOCA}"
+                "VELA_P3_KWIN=${BENCH_KWIN}"
+                "VELA_P3_DBUS_RUN=${BENCH_DBUS_RUN}")
+            foreach(phase IN LISTS plasma_p3_phases)
+                add_test(NAME benchmark-plasma-p3-${phase}-integration COMMAND ${Python3_EXECUTABLE}
+                    ${PROJECT_SOURCE_DIR}/benchmarks/tests/desktop_integration.py --plasma ${phase})
+                set_tests_properties(benchmark-plasma-p3-${phase}-integration PROPERTIES TIMEOUT 900 LABELS "gpu"
+                    RUN_SERIAL TRUE SKIP_RETURN_CODE 77 ENVIRONMENT "${plasma_p3_environment}")
+            endforeach()
+        endif()
         add_test(NAME benchmark-plasma-integration COMMAND ${Python3_EXECUTABLE}
             ${PROJECT_SOURCE_DIR}/benchmarks/tests/plasma_integration.py $<TARGET_FILE:vela-bench-desktop>)
         set_tests_properties(benchmark-plasma-integration PROPERTIES TIMEOUT 45 LABELS "gpu")
+        add_test(NAME benchmark-plasma-scaling-integration COMMAND ${Python3_EXECUTABLE}
+            ${PROJECT_SOURCE_DIR}/benchmarks/tests/plasma_scaling_integration.py $<TARGET_FILE:vela-bench-desktop>)
+        set_tests_properties(benchmark-plasma-scaling-integration PROPERTIES TIMEOUT 180
+            LABELS "gpu" RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
+        add_test(NAME benchmark-plasma-resource-interaction-integration COMMAND ${Python3_EXECUTABLE}
+            ${PROJECT_SOURCE_DIR}/benchmarks/tests/plasma_scaling_integration.py $<TARGET_FILE:vela-bench-desktop> --interactions)
+        set_tests_properties(benchmark-plasma-resource-interaction-integration PROPERTIES TIMEOUT 90
+            LABELS "gpu" RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
     endif()
 endif()
 add_test(NAME benchmark-probe-cli COMMAND ${Python3_EXECUTABLE}
@@ -168,6 +280,15 @@ if(TOOLS_XCB_PRESENT_FOUND)
     target_compile_options(vela-x11-present PRIVATE -Wall -Wextra -Wno-unused-parameter)
 endif()
 
+# An app that sends notifications and raises its window from their action,
+# on Wayland or X11 (tests/functional/test_shell_notification_activation.py).
+if(TARGET Qt6::Gui AND TARGET Qt6::DBus)
+    add_executable(vela-notifier vela-notifier.cpp)
+    set_target_properties(vela-notifier PROPERTIES AUTOMOC ON)
+    target_link_libraries(vela-notifier PRIVATE Qt6::Gui Qt6::DBus)
+    target_compile_options(vela-notifier PRIVATE -Wall -Wextra)
+endif()
+
 # An app with a slow GPU (tests/functional/test_ready.py): a Vulkan compute job
 # stands in for rendering and its fence comes late.
 if(VELA_BUILD_GPU_TEST_TOOLS)
@@ -186,7 +307,7 @@ add_custom_command(
     COMMAND ${TOOLS_GLSLC} --target-env=vulkan1.3 -O -mfmt=num -o ${TOOLS_SHADER}
         ${CMAKE_CURRENT_SOURCE_DIR}/shaders/slow.comp
     DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/shaders/slow.comp
-    COMMENT "Compilo lo shader di vela-slowgpu")
+    COMMENT "Compiling vela-slowgpu shader")
 set(CONTENTION_SHADER ${CMAKE_CURRENT_BINARY_DIR}/shaders/contention.comp.spv.inc)
 add_custom_command(OUTPUT ${CONTENTION_SHADER}
     COMMAND ${TOOLS_GLSLC} --target-env=vulkan1.3 -O -mfmt=num -o ${CONTENTION_SHADER}
@@ -200,6 +321,17 @@ add_test(NAME benchmark-gpu-calibration COMMAND vela-gpu-calibration-test)
 add_test(NAME benchmark-slowgpu-cli COMMAND ${Python3_EXECUTABLE}
     ${PROJECT_SOURCE_DIR}/benchmarks/tests/slowgpu_cli.py $<TARGET_FILE:vela-slowgpu>)
 set_tests_properties(benchmark-slowgpu-cli PROPERTIES TIMEOUT 20)
+if(TARGET vela-bench-desktop AND BENCH_KWIN AND BENCH_DBUS_RUN)
+    add_test(NAME benchmark-plasma-contention-integration COMMAND ${Python3_EXECUTABLE}
+        ${PROJECT_SOURCE_DIR}/benchmarks/tests/plasma_scaling_integration.py $<TARGET_FILE:vela-bench-desktop> --contention)
+    set_tests_properties(benchmark-plasma-contention-integration PROPERTIES TIMEOUT 150 LABELS "gpu" RUN_SERIAL TRUE SKIP_RETURN_CODE 77)
+endif()
+if(TARGET vela-bench-desktop AND BENCH_DBUS_RUN AND VELA_BUILD_COMPOSITOR AND VELA_BUILD_SHELL)
+    add_test(NAME benchmark-p3-loads-integration COMMAND ${Python3_EXECUTABLE}
+        ${PROJECT_SOURCE_DIR}/benchmarks/tests/desktop_integration.py slow-apps)
+    set_tests_properties(benchmark-p3-loads-integration PROPERTIES TIMEOUT 900 LABELS "gpu" RUN_SERIAL TRUE
+        SKIP_RETURN_CODE 77 ENVIRONMENT "VELA_BUILD=${CMAKE_BINARY_DIR}")
+endif()
 if(VELA_BUILD_COMPOSITOR)
     add_test(NAME benchmark-p2-contention-integration COMMAND ${Python3_EXECUTABLE}
         ${PROJECT_SOURCE_DIR}/benchmarks/tests/contention_integration.py)
@@ -218,6 +350,13 @@ add_executable(vela-bigbuffer vela-bigbuffer.c)
 target_link_libraries(vela-bigbuffer PRIVATE proto-xdg-shell proto-viewporter proto-linux-dmabuf
     PkgConfig::TOOLS_GBM PkgConfig::TOOLS_DRM)
 target_compile_options(vela-bigbuffer PRIVATE -Wall -Wextra -Wno-unused-parameter)
+
+# A layer surface hidden and shown again while a frame is held by its acquire
+# point (tests/functional/test_layers.py, issue #361).
+add_executable(vela-layer-remap vela-layer-remap.c)
+target_link_libraries(vela-layer-remap PRIVATE proto-layer-shell proto-xdg-shell proto-linux-dmabuf proto-linux-drm-syncobj
+    PkgConfig::TOOLS_GBM PkgConfig::TOOLS_DRM)
+target_compile_options(vela-layer-remap PRIVATE -Wall -Wextra -Wno-unused-parameter)
 endif()
 
 foreach(tool vela-windows vela-input vela-pattern vela-testlock vela-panel vela-randr)

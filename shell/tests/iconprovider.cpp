@@ -59,6 +59,11 @@ private slots:
     void initTestCase()
     {
         QVERIFY(m_dir.isValid());
+        // As ctest does (cmake/VelaQtTest.cmake), for a run by hand too:
+        // without it the platform's theme doesn't count.
+        qputenv("QT_QPA_PLATFORMTHEME", "generic");
+        // The host's would be the fallback the tests expect to be Breeze.
+        qunsetenv("VELA_ICON_THEME");
         qputenv("XDG_CONFIG_HOME", m_dir.filePath(QStringLiteral("config")).toUtf8());
         qputenv("XDG_CONFIG_DIRS", m_dir.filePath(QStringLiteral("system-config")).toUtf8());
         m_icon = m_dir.filePath(QStringLiteral("drawing.png"));
@@ -279,20 +284,136 @@ private slots:
         QCOMPARE(QIcon::themeName(), QStringLiteral("hicolor"));
     }
 
+    // Without QT_QPA_PLATFORMTHEME the platform's theme is only what Qt made
+    // of XDG_CURRENT_DESKTOP, Adwaita for Vela:GNOME (issue #431): it doesn't
+    // count. A platform theme that was asked for does, a saved choice always.
+    void platformThemeCountsOnlyWhenAskedFor()
+    {
+        const auto originalTheme = QIcon::themeName();
+        const auto originalPlatform = qgetenv("QT_QPA_PLATFORMTHEME");
+        const auto restore = qScopeGuard([&] {
+            QIcon::setThemeName(originalTheme);
+            QFile::remove(kdeglobals());
+            qunsetenv("VELA_ICON_THEME");
+            if (originalPlatform.isNull())
+                qunsetenv("QT_QPA_PLATFORMTHEME");
+            else
+                qputenv("QT_QPA_PLATFORMTHEME", originalPlatform);
+        });
+        QFile::remove(kdeglobals());
+        QIcon::setThemeName(QStringLiteral("vela-gnome"));
+        qputenv("QT_QPA_PLATFORMTHEME", "gtk3");
+        QCOMPARE(configuredIconTheme(), QStringLiteral("vela-gnome"));
+        QCOMPARE(defaultIconTheme(), QStringLiteral("vela-gnome"));
+        qunsetenv("QT_QPA_PLATFORMTHEME");
+        QCOMPARE(configuredIconTheme(), QStringLiteral("breeze-dark"));
+        QCOMPARE(defaultIconTheme(), QStringLiteral("breeze-dark"));
+        qputenv("VELA_ICON_THEME", "vela-fallback");
+        QCOMPARE(configuredIconTheme(), QStringLiteral("vela-fallback"));
+        QVERIFY(vela::kde::write(
+            kdeglobals(), { { QStringLiteral("Icons"), QStringLiteral("Theme"), QStringLiteral("vela-gnome") } }));
+        QCOMPARE(configuredIconTheme(), QStringLiteral("vela-gnome"));
+    }
+
+    // An icon the theme lacks is Breeze's, in the address's mode, not the
+    // generic one. Only that: the theme's own icons stay, a list still takes
+    // the name the theme has, and QIcon doesn't find Breeze's afterwards.
+    void missingIconsComeFromBreeze()
+    {
+        const auto originalPaths = QIcon::themeSearchPaths();
+        const auto originalTheme = QIcon::themeName();
+        const auto originalFallback = QIcon::fallbackThemeName();
+        const auto originalData = qgetenv("XDG_DATA_HOME");
+        const auto restore = qScopeGuard([&] {
+            QFile::remove(kdeglobals());
+            QIcon::setThemeSearchPaths(originalPaths);
+            QIcon::setFallbackThemeName(originalFallback);
+            QIcon::setThemeName(originalTheme);
+            if (originalData.isNull())
+                qunsetenv("XDG_DATA_HOME");
+            else
+                qputenv("XDG_DATA_HOME", originalData);
+        });
+        qputenv("XDG_DATA_HOME", m_dir.filePath(QStringLiteral("data")).toUtf8());
+        const QString chosen = QStringLiteral("vela-sparse");
+        const QString missing = QStringLiteral("velamissing"), own = QStringLiteral("velaown");
+        const QString generic = QStringLiteral("application-x-executable");
+        const QColor themes(30, 30, 200), light(30, 200, 30), dark(200, 200, 30), executable(200, 30, 200);
+        for (const QString& name : { chosen, QStringLiteral("breeze"), QStringLiteral("breeze-dark") }) {
+            writeTheme(name);
+        }
+        writeIcon(chosen, own, themes);
+        writeIcon(chosen, generic, executable);
+        for (const auto& [theme, color] :
+            { std::pair(QStringLiteral("breeze"), light), std::pair(QStringLiteral("breeze-dark"), dark) }) {
+            writeIcon(theme, missing, color);
+            writeIcon(theme, own, color);
+        }
+        QVERIFY(vela::kde::write(kdeglobals(), { { QStringLiteral("Icons"), QStringLiteral("Theme"), chosen } }));
+        writeIcon(QStringLiteral("breeze"), QStringLiteral("velainherited"), light);
+        QIcon::setThemeSearchPaths({ m_dir.filePath(QStringLiteral("data/icons")) });
+        QIcon::setFallbackThemeName(QStringLiteral("hicolor")); // as the apps do
+
+        IconProvider provider;
+        QString mode;
+        auto color = [&](const QString& names) {
+            const QString id = QStringLiteral("v1/") + mode + QString::fromLatin1(QUrl::toPercentEncoding(names));
+            const QImage image = provider.requestPixmap(id, nullptr, QSize(16, 16)).toImage();
+            return image.isNull() ? QColor() : image.pixelColor(8, 8);
+        };
+        for (const bool lightMode : { false, true, false }) {
+            applyIconTheme(lightMode);
+            mode = lightMode ? QStringLiteral("l/") : QStringLiteral("d/");
+            QCOMPARE(QIcon::themeName(), chosen);
+            QCOMPARE(color(missing), lightMode ? light : dark);
+            QCOMPARE(color(own), themes);
+            QCOMPARE(color(missing + u'|' + own), themes);
+            // One name and an empty one: that name, not "velaown|".
+            QCOMPARE(color(own + u'|'), themes);
+            QCOMPARE(color(u'|' + own), themes);
+            QCOMPARE(color(missing + u'|'), lightMode ? light : dark);
+            QCOMPARE(color(QStringLiteral("|")), executable);
+            // None of a list in the theme: the first one Breeze has.
+            QCOMPARE(color(missing + QStringLiteral("|velanowhere")), lightMode ? light : dark);
+            // Breeze Dark inherits Breeze.
+            QCOMPARE(color(QStringLiteral("velainherited")), light);
+            QCOMPARE(color(QStringLiteral("velanowhere")), executable);
+            QCOMPARE(QIcon::fallbackThemeName(), QStringLiteral("hicolor"));
+            QVERIFY(!QIcon::hasThemeIcon(missing));
+        }
+    }
+
     // "fileicon" (designSize 32) at sizes the theme has no drawing of: the
     // colored drawing larger than it, scaled down, never the nearest one in
     // pixels, which is a monochrome HiDPI copy of a small size, as in Breeze
     // (issue #336: 22@2x is 44 pixels, nearer to 40 than 32 and 48 are).
+    // The same from Breeze, for a theme without the icon.
+    void fileIconsBetweenSizesAreColored_data()
+    {
+        QTest::addColumn<QString>("name");
+        QTest::addColumn<QString>("chosen");
+        QTest::newRow("the theme's") << "vela-hidpi-places" << "vela-hidpi-places";
+        QTest::newRow("Breeze's") << "breeze-dark" << "vela-without-places";
+    }
+
     void fileIconsBetweenSizesAreColored()
     {
+        QFETCH(const QString, name);
+        QFETCH(const QString, chosen);
+        QTemporaryDir data;
         const auto originalPaths = QIcon::themeSearchPaths();
         const auto originalTheme = QIcon::themeName();
+        const auto originalData = qgetenv("XDG_DATA_HOME");
         const auto restore = qScopeGuard([&] {
             QIcon::setThemeSearchPaths(originalPaths);
             QIcon::setThemeName(originalTheme);
+            if (originalData.isNull())
+                qunsetenv("XDG_DATA_HOME");
+            else
+                qputenv("XDG_DATA_HOME", originalData);
         });
-        const QString name = QStringLiteral("vela-hidpi-places");
-        const QString theme = m_dir.filePath(QStringLiteral("data/icons/") + name);
+        qputenv("XDG_DATA_HOME", data.path().toUtf8());
+        const QString theme = data.filePath(QStringLiteral("icons/") + name);
         struct Directory {
             const char* path = nullptr;
             int size = 0;
@@ -327,8 +448,8 @@ private slots:
         QVERIFY(file.open(QIODevice::WriteOnly));
         file.write(index);
         file.close();
-        QIcon::setThemeSearchPaths({ m_dir.filePath(QStringLiteral("data/icons")) });
-        QIcon::setThemeName(name);
+        QIcon::setThemeSearchPaths({ data.filePath(QStringLiteral("icons")) });
+        QIcon::setThemeName(chosen);
 
         IconProvider provider(32);
         auto drawnAt = [&](int pixels) {
@@ -352,8 +473,99 @@ private slots:
         // nearest in pixels, monochrome.
         IconProvider commands;
         const QImage command =
-            commands.requestPixmap(QStringLiteral("vela-test-folder"), nullptr, QSize(40, 40)).toImage();
+            commands.requestPixmap(QStringLiteral("d/vela-test-folder"), nullptr, QSize(40, 40)).toImage();
         QCOMPARE(command.pixelColor(command.width() / 2, command.height() / 2), small);
+    }
+
+    // Of Breeze's drawings good for a size, the one made at it: before one
+    // that scales to it, and before the HiDPI copy of a smaller one.
+    void breezeDrawingForTheSize()
+    {
+        const QTemporaryDir data;
+        const auto originalData = qgetenv("XDG_DATA_HOME");
+        const auto restore = qScopeGuard([&] {
+            if (originalData.isNull())
+                qunsetenv("XDG_DATA_HOME");
+            else
+                qputenv("XDG_DATA_HOME", originalData);
+        });
+        qputenv("XDG_DATA_HOME", data.path().toUtf8());
+        const QString theme = data.filePath(QStringLiteral("icons/breeze"));
+        for (const char* directory : { "a/16", "a/16@2x", "a/32", "a/48" }) {
+            const QString path = theme + u'/' + QLatin1String(directory);
+            QVERIFY(QDir().mkpath(path));
+            QFile drawing(path + QStringLiteral("/vela-sized.svg"));
+            QVERIFY(drawing.open(QIODevice::WriteOnly));
+        }
+        QFile index(theme + QStringLiteral("/index.theme"));
+        QVERIFY(index.open(QIODevice::WriteOnly));
+        index.write("[Icon Theme]\nName=Breeze\nDirectories=a/16,a/32,a/48\nScaledDirectories=a/16@2x\n"
+                    "[a/16]\nSize=16\nType=Fixed\n[a/16@2x]\nSize=16\nScale=2\nType=Fixed\n"
+                    "[a/32]\nSize=32\nType=Scalable\nMinSize=32\nMaxSize=256\n"
+                    "[a/48]\nSize=48\nType=Scalable\nMinSize=48\nMaxSize=256\n");
+        index.close();
+        const auto directory = [&](int pixels, bool colored = false) {
+            const QString file = vela::icons::breezeIcon({ QStringLiteral("vela-sized") }, pixels, true, colored);
+            return QFileInfo(file).path().mid(theme.size() + 1);
+        };
+        QCOMPARE(directory(16), QStringLiteral("a/16"));
+        QCOMPARE(directory(20), QStringLiteral("a/16"));
+        QCOMPARE(directory(32), QStringLiteral("a/32"));
+        QCOMPARE(directory(40), QStringLiteral("a/32"));
+        QCOMPARE(directory(48), QStringLiteral("a/48"));
+        QCOMPARE(directory(96), QStringLiteral("a/48"));
+        // Colored: the next larger one, not the nearest or one that scales.
+        QCOMPARE(directory(20, true), QStringLiteral("a/32"));
+        QCOMPARE(directory(32, true), QStringLiteral("a/32"));
+        QCOMPARE(directory(40, true), QStringLiteral("a/48"));
+        QCOMPARE(directory(96, true), QStringLiteral("a/48"));
+        // A name is a name, never a path out of the theme.
+        QCOMPARE(vela::icons::breezeIcon({ QStringLiteral("../16/vela-sized") }, 16, true, false), QString());
+    }
+
+    // The keys of a directory in index.theme come in any order: the same sizes
+    // are read, and the same drawing is chosen.
+    void breezeDirectoryKeysInAnyOrder()
+    {
+        const QTemporaryDir data;
+        const auto originalData = qgetenv("XDG_DATA_HOME");
+        const auto restore = qScopeGuard([&] {
+            if (originalData.isNull())
+                qunsetenv("XDG_DATA_HOME");
+            else
+                qputenv("XDG_DATA_HOME", originalData);
+        });
+        QByteArrayList keys { "MaxSize=512\n", "MinSize=8\n", "Size=16\n", "Type=Scalable\n" }; // sorted
+        int order = 0;
+        do {
+            const QByteArray written = keys.join();
+            // A folder of its own each time: the index is read once.
+            const QString root = data.filePath(QString::number(order++));
+            qputenv("XDG_DATA_HOME", root.toUtf8());
+            const QString theme = root + QStringLiteral("/icons/breeze");
+            for (const char* directory : { "scalable", "fixed" }) {
+                const QString path = theme + u'/' + QLatin1String(directory);
+                QVERIFY(QDir().mkpath(path));
+                QFile drawing(path + QStringLiteral("/vela-ordered.svg"));
+                QVERIFY(drawing.open(QIODevice::WriteOnly));
+            }
+            QFile index(theme + QStringLiteral("/index.theme"));
+            QVERIFY(index.open(QIODevice::WriteOnly));
+            // Without bounds they're the size; a fixed directory has none.
+            index.write("[Icon Theme]\nName=Breeze\n[scalable]\n" + written
+                + "[plain]\nType=Scalable\nSize=22\n[fixed]\nMinSize=8\nMaxSize=512\nSize=48\nType=Fixed\n");
+            index.close();
+
+            const QList<vela::icons::IconDirectory> read = vela::icons::readIconDirectories(theme);
+            QCOMPARE(read.size(), 3);
+            const auto sizes = [&](int i) { return QList<int> { read[i].size, read[i].smallest, read[i].largest }; };
+            QVERIFY2(sizes(0) == QList<int>({ 16, 8, 512 }), written.constData());
+            QCOMPARE(sizes(1), QList<int>({ 22, 22, 22 }));
+            QCOMPARE(sizes(2), QList<int>({ 48, 48, 48 }));
+            QCOMPARE(vela::icons::breezeIcon({ QStringLiteral("vela-ordered") }, 64, true, false),
+                theme + QStringLiteral("/scalable/vela-ordered.svg"));
+        } while (std::next_permutation(keys.begin(), keys.end()));
+        QCOMPARE(order, 24);
     }
 
     // Settings offers the themes in ~/.icons too: QIcon must find them.

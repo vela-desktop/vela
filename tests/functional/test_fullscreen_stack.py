@@ -3,6 +3,8 @@
 
 """Fullscreen visibility regressions: check pixels, not only keyboard focus."""
 
+from contextlib import contextmanager
+import os
 import subprocess
 import time
 import unittest
@@ -35,8 +37,8 @@ def layer_mapped(state, namespace):
     return any(item["namespace"] == namespace and item["mapped"] for item in state["layers"])
 
 
-def panel(vela, kind, namespace):
-    proc = subprocess.Popen([tool("vela-panel"), kind, "--namespace", namespace], env=vela.client_env)
+def panel(vela, kind, namespace, *args):
+    proc = subprocess.Popen([tool("vela-panel"), kind, "--namespace", namespace, *args], env=vela.client_env)
     vela.clients.append(proc)
     vela.wait_for(lambda s: layer_mapped(s, namespace), what=f"{namespace} mapped")
     return proc
@@ -55,6 +57,37 @@ def wait_pixel_change(vela, x, y, baseline, timeout=0.45):
 
 
 class FullscreenStack(unittest.TestCase):
+    def test_fractional_x11_fullscreen_stays_on_its_output(self):
+        # 2560 native pixels at 150% occupy 1706 2/3 logical units, but
+        # the next output starts at 1706. Check both shared edges.
+        for width, height, x, y, edge in ((2560, 1440, 1706, 0, (0, 200)),
+                                          (1440, 2560, 0, 1706, (200, 0))):
+            with self.subTest(edge=edge), Session(size=f"{width}x{height}@60",
+                                                  scale="HEADLESS-1=1.5,HEADLESS-2=1") as vela:
+                vela.command("test-output add 1920x1080")
+                vela.wait_for(lambda s: len(s["outputs"]) == 2, what="second output")
+                vela.randr("--output", "HEADLESS-2", "--pos", f"{x},{y}")
+                vela.input("move", x + 200, y + 300)
+                panel(vela, "taskbar", "fullscreen-taskbar")
+                vela.input("move", 500, 300)
+                first = game(vela, x11=True)
+                vela.input("move", x + 200, y + 300)
+                second = game(vela)
+                vela.wait_still(second)
+                reference = vela.pixels(output=1)
+
+                vela.command(f"window {first} activate")
+                vela.wait_for(lambda s: s["focused"] == first, what="X11 game activated")
+                self.assertEqual(vela.wait_still(first), (0, 0, width * 2 // 3, height * 2 // 3))
+                # The last native pixel must still be drawn on the first
+                # output. Neither it nor the taskbar may cover the second.
+                self.assertEqual(vela.pixels().at(width - 1, height - 1), (255, 128, 0))
+                current = vela.pixels(output=1)
+                self.assertEqual(current.at(128, 1060), reference.at(128, 1060))
+                self.assertEqual(current.at(*edge), reference.at(*edge))
+                vela.input("move", x + edge[0], y + edge[1], "sleep", 80, "click")
+                vela.wait_for(lambda s: s["focused"] == second, what="click on the shared edge")
+
     def test_new_app_is_visibly_above_fullscreen(self):
         with Session(size="1280x720@60") as vela:
             fullscreen = game(vela)
@@ -210,15 +243,20 @@ class FullscreenStack(unittest.TestCase):
             panel(vela, "taskbar", "fullscreen-taskbar")
             fullscreen = game(vela)
             x, y = 24, vela.state().output["h"] - 12
-            immersive = vela.pixels().at(x, y)
+            before = vela.pixels()
+            immersive = before.at(x, y)
             menu = panel(vela, "menu", "fullscreen-menu")
             try:
                 vela.wait_for(lambda s: s["focusedLayer"] == "fullscreen-menu", what="menu focus")
                 self.assertNotEqual(vela.pixels().at(x, y), immersive)
+                at = 640, 720 - 48 - 100
+                self.assertNotEqual(vela.pixels().at(*at), game_there := before.at(*at))
                 vela.input("move", 10, 10, "down", "up")
                 vela.wait_for(lambda s: s["focused"] == fullscreen and s["focusedLayer"] is None,
                               what="game regains focus after menu")
                 self.assertEqual(vela.pixels().at(x, y), immersive)
+                # A panel its client leaves open goes behind with the taskbar.
+                self.assertEqual(vela.pixels().at(*at), game_there)
             finally:
                 menu.terminate()
                 menu.wait(timeout=3)
@@ -244,6 +282,333 @@ class FullscreenStack(unittest.TestCase):
             vela.input("move", 10, 10, "down", "up")
             vela.wait_for(lambda s: s["focused"] == fullscreen, what="game receives click")
             self.assertNotEqual(vela.pixels().at(x, y), baseline)
+
+    def test_a_panel_shows_over_the_game_of_its_output_only(self):
+        with Session(size="1280x720@60") as vela:
+            vela.command("test-output add 1280x720")
+            state = vela.wait_for(lambda s: len(s["outputs"]) == 2, what="two monitors")
+            secondary = next(o for o in state["outputs"] if o["name"] == "HEADLESS-2")
+            vela.input("move", 20, 20)
+            first = game(vela)
+            vela.input("move", secondary["x"] + 200, secondary["y"] + 200)
+            second = game(vela)
+            state = vela.state()
+            self.assertEqual([state.window(w)["output"] for w in (first, second)], ["HEADLESS-1", "HEADLESS-2"])
+            before = [vela.pixels(output=n) for n in (0, 1)]
+            at = 640, 720 - 100
+            menu = panel(vela, "menu", "fullscreen-menu")
+            vela.wait_for(lambda s: s["focusedLayer"] == "fullscreen-menu", what="the panel has the keyboard")
+            shown = next(layer["output"] for layer in vela.state()["layers"] if layer["namespace"] == "fullscreen-menu")
+            self.assertEqual(shown, "HEADLESS-2")
+            self.assertNotEqual(vela.pixels(output=1).at(*at), before[1].at(*at))
+            self.assertEqual(vela.pixels().at(*at), before[0].at(*at))
+            menu.terminate()
+            menu.wait(timeout=3)
+            vela.wait_for(lambda _: vela.pixels(output=1).at(*at) == before[1].at(*at), read_state=False,
+                          what="the game in front again")
+
+    MAGENTA = 0xaa, 0x33, 0xcc # the dialog of vela-pattern
+    GREEN = 0x33, 0xcc, 0x66 # its second one
+    BLUE = 0x33, 0x66, 0xcc # its third one
+
+    @contextmanager
+    def dialog_of_a_game(self, *args, third=False):
+        """The game on the first of two outputs, 1280 wide, and its dialog in
+        front: (vela, the dialog, input_session's send). `args`: more for
+        vela-pattern. `third`: one more output, 640 wide."""
+        with Session(size="1280x720@60") as vela:
+            outputs = {"HEADLESS-1": 0, "HEADLESS-2": 1280}
+            vela.command("test-output add 1280x720")
+            vela.wait_for(lambda s: len(s["outputs"]) == 2, what="two monitors")
+            if third:
+                outputs["HEADLESS-3"] = 2560
+                vela.command("test-output add 640x720")
+            state = vela.wait_for(lambda s: len(s["outputs"]) == len(outputs), what="the monitors")
+            self.assertEqual({o["name"]: o["x"] for o in state["outputs"]}, outputs)
+            vela.input("move", 20, 20)
+            self.sizes = os.path.join(vela.directory, "dialog-sizes")
+            os.mkfifo(self.sizes)
+            vela.open_window(command=[tool("vela-pattern"), "--fullscreen-parent", "--transient-delay", "0",
+                                      "--transient-sizes", self.sizes, *args, "640", "480"])
+            state = vela.wait_for(lambda s: len(s.windows) == 2 + len(args) and s.window(s["focused"])
+                                  and not s.window(s["focused"])["fullscreen"], what="the dialog in front")
+            dialog = state["focused"]
+            vela.wait_still(dialog)
+            self.assertEqual(vela.pixels().at(*center(vela.state().window(dialog))), (self.MAGENTA, self.GREEN, self.BLUE)[len(args)],
+                             "the dialog above its fullscreen window")
+            with vela.input_session() as send:
+                yield vela, dialog, send
+
+    def drag_dialog(self, vela, dialog, send, x, y):
+        """Its top left corner to (x, y), with Super."""
+        window = vela.state().window(dialog)
+        at = center(window)
+        to = at[0] + x - window["x"], at[1] + y - window["y"]
+        send("move", *at, "keydown", "super", "down", "move", at[0] + 40, at[1], "sleep", 50,
+             "move", to[0] - 60, to[1], "sleep", 50, "move", *to, "sleep", 50, "up", "keyup", "super")
+        vela.wait_for(lambda s: (s.window(dialog)["x"], s.window(dialog)["y"]) == (x, y), what="the dialog dragged")
+
+    def resize_dialog(self, vela, dialog, send, corner, dx, dy):
+        """Its `corner` ("left" or "right", at the bottom) by (dx, dy), with
+        Super and the right button."""
+        window = vela.state().window(dialog)
+        x = window["x"] + (20 if corner == "left" else window["w"] - 20)
+        y = window["y"] + window["h"] - 20
+        send("move", x, y, "keydown", "super", "down", "right", "move", x + dx // 2, y + dy // 2, "sleep", 50,
+             "move", x + dx, y + dy, "sleep", 50, "up", "right", "keyup", "super")
+        size = window["w"] + (-dx if corner == "left" else dx), window["h"] + dy
+        vela.wait_for(lambda s: (s.window(dialog)["w"], s.window(dialog)["h"]) == size, what="the dialog resized")
+
+    def test_a_dialog_on_another_output_stays_below_its_panels(self):
+        # Of a fullscreen window: above it on its output, a window like the
+        # others elsewhere, where a panel opens over it.
+        # The game stays in front on its own.
+        with self.dialog_of_a_game() as (vela, dialog, send):
+            panel(vela, "taskbar", "fullscreen-taskbar")
+            immersive = vela.pixels().at(24, 708)
+            # Where the panel opens: the bottom center of the other output.
+            self.drag_dialog(vela, dialog, send, 1280 + 480, 480)
+            vela.wait_for(lambda _: vela.pixels(output=1).at(640, 600) == self.MAGENTA, read_state=False,
+                          what="the dialog on the other output")
+            vela.wait_for(lambda s: s["focused"] == dialog, what="the dialog focused")
+            panel(vela, "menu", "fullscreen-menu")
+            state = vela.wait_for(lambda s: s["focusedLayer"] == "fullscreen-menu", what="the panel focused")
+            self.assertEqual(next(layer["output"] for layer in state["layers"]
+                                  if layer["namespace"] == "fullscreen-menu"), "HEADLESS-2")
+            self.assertNotEqual(vela.pixels(output=1).at(640, 600), self.MAGENTA)
+            self.assertEqual(vela.pixels().at(24, 708), immersive)
+
+    def test_a_dialog_across_two_outputs_stays_below_a_panel_and_above_its_game(self):
+        with self.dialog_of_a_game() as (vela, dialog, send):
+            panel(vela, "taskbar", "fullscreen-taskbar")
+            self.resize_dialog(vela, dialog, send, "right", 320, 160)
+            self.drag_dialog(vela, dialog, send, 1280 - 40, 300)
+            on_game, on_panel, bar = (1260, 500), (480, 500), (24, 708)
+            # The one bar, on the first output: the game covers it.
+            immersive = vela.pixels().at(*bar)
+            self.assertEqual(vela.pixels().at(*on_game), self.MAGENTA)
+            self.assertEqual(vela.pixels(output=1).at(*on_panel), self.MAGENTA)
+            menu = panel(vela, "menu", "fullscreen-menu")
+            state = vela.wait_for(lambda s: s["focusedLayer"] == "fullscreen-menu", what="the panel focused")
+            box = next(layer for layer in state["layers"] if layer["namespace"] == "fullscreen-menu")
+            self.assertEqual((box["output"], box["x"]), ("HEADLESS-2", 1280 + 460))
+            vela.wait_for(lambda _: vela.pixels(output=1).at(*on_panel) != self.MAGENTA, read_state=False,
+                          what="the panel in front of the dialog")
+            self.assertEqual(vela.pixels().at(*on_game), self.MAGENTA, "the dialog's other part still visible")
+            self.assertNotEqual(vela.pixels().at(*bar), immersive, "the taskbar over the game meanwhile")
+            menu.terminate()
+            menu.wait(timeout=3)
+            vela.wait_for(lambda _: vela.pixels().at(*bar) == immersive, read_state=False,
+                          what="the game above the taskbar again")
+            self.assertEqual(vela.pixels().at(*on_game), self.MAGENTA)
+
+    def test_a_panel_elsewhere_leaves_a_game_without_dialogs_there_alone(self):
+        with self.dialog_of_a_game() as (vela, _, send):
+            panel(vela, "taskbar", "fullscreen-taskbar")
+            before = vela.pixels().at(24, 708)
+            send("move", 1280 + 200, 200)
+            # On an empty output nothing is focused there: the panel opens on
+            # the pointer's only with a window under it.
+            window = vela.open_window(320, 240)
+            vela.wait_for(lambda s: s["focused"] == window and s.window(window)["output"] == "HEADLESS-2",
+                          what="a window on the other output")
+            panel(vela, "menu", "fullscreen-menu")
+            state = vela.wait_for(lambda s: s["focusedLayer"] == "fullscreen-menu", what="the panel focused")
+            self.assertEqual(next(layer["output"] for layer in state["layers"]
+                                  if layer["namespace"] == "fullscreen-menu"), "HEADLESS-2")
+            self.assertEqual(vela.pixels().at(24, 708), before)
+
+    def test_a_dialog_growing_by_itself_goes_below_an_open_panel(self):
+        with self.dialog_of_a_game() as (vela, dialog, send):
+            panel(vela, "taskbar", "fullscreen-taskbar")
+            self.drag_dialog(vela, dialog, send, 900, 300)
+            immersive = vela.pixels().at(24, 708)
+            send("move", 1280 + 200, 100)
+            window = vela.open_window(200, 100)
+            vela.wait_for(lambda s: s["focused"] == window and s.window(window)["output"] == "HEADLESS-2",
+                          what="a window on the other output")
+            panel(vela, "menu", "fullscreen-menu", "--color", "00ff00") # opaque
+            vela.wait_for(lambda s: s["focusedLayer"] == "fullscreen-menu", what="the panel focused")
+            for width, height, across in ((980, 400, True), (320, 240, False)):
+                with open(self.sizes, "w") as sizes:
+                    sizes.write(f"{width} {height}\n")
+                vela.wait_for(lambda s: s.window(dialog)["w"] == width, what="the dialog's new size")
+                vela.wait_for(lambda _: (vela.pixels().at(24, 708) != immersive) == across, read_state=False,
+                              what="the game back in front" if not across else "the game stepped back")
+                pixels = vela.pixels(output=1)
+                self.assertEqual(pixels.at(480, 500), (0, 255, 0), "the panel in front")
+                self.assertEqual(pixels.at(100, 600) == self.MAGENTA, across)
+                self.assertEqual(vela.pixels().at(1000, 400), self.MAGENTA, "the dialog above the game")
+                self.assertEqual(vela.state()["focusedLayer"], "fullscreen-menu")
+
+    def test_a_dialog_of_a_dialog_across_two_outputs_stays_above_it(self):
+        with self.dialog_of_a_game("--transient-nested") as (vela, nested, send):
+            panel(vela, "taskbar", "fullscreen-taskbar")
+            immersive = vela.pixels().at(24, 708)
+            dialog = next(w["id"] for w in vela.state().windows if w["id"] != nested and not w["fullscreen"])
+            # The first dialog across the two outputs, then its own wholly on
+            # the second, over part of it.
+            self.drag_dialog(vela, nested, send, 1280 + 500, 60)
+            self.drag_dialog(vela, dialog, send, 1280 - 40, 300)
+            self.drag_dialog(vela, nested, send, 1280 + 160, 380)
+            both, bar = (220, 460), (24, 708)
+            self.assertEqual(vela.pixels(output=1).at(*both), self.GREEN)
+            self.assertEqual(vela.pixels().at(1260, 400), self.MAGENTA)
+            # Also once the first one is in front of other windows again.
+            send("move", 1280 + 20, 320, "down", "up")
+            vela.wait_for(lambda s: s["focused"] == dialog, what="the first dialog focused")
+            self.assertEqual(vela.pixels(output=1).at(*both), self.GREEN)
+            # A panel there covers both, still in this order.
+            panel(vela, "menu", "fullscreen-menu", "--color", "0000ff")
+            vela.wait_for(lambda s: s["focusedLayer"] == "fullscreen-menu", what="the panel focused")
+            vela.wait_for(lambda _: vela.pixels().at(*bar) != immersive, read_state=False, what="the game stepped back")
+            pixels = vela.pixels(output=1)
+            self.assertEqual(pixels.at(470, 500), (0, 0, 255), "the panel over the second dialog")
+            self.assertEqual(pixels.at(*both), self.GREEN)
+            self.assertEqual(vela.pixels().at(1260, 400), self.MAGENTA)
+
+    def test_a_dialog_reaching_its_game_through_another_stays_below_a_panel(self):
+        with self.dialog_of_a_game("--transient-nested", third=True) as (vela, nested, send):
+            panel(vela, "taskbar", "fullscreen-taskbar")
+            bar = 24, 708
+            immersive = vela.pixels().at(*bar)
+            dialog = next(w["id"] for w in vela.state().windows if w["id"] != nested and not w["fullscreen"])
+            # The first dialog across the first two outputs, then its own across
+            # the last two, over its end: neither is on both the game's output
+            # and the panel's.
+            self.drag_dialog(vela, nested, send, 1280 + 900, 20)
+            with open(self.sizes, "w") as sizes:
+                sizes.write("1200 300\n")
+            vela.wait_for(lambda s: s.window(dialog)["w"] == 1200, what="the first dialog's new size")
+            self.drag_dialog(vela, dialog, send, 1280 - 40, 300)
+            self.drag_dialog(vela, nested, send, 2560 - 140, 380)
+            game_side, both, beside, under = (1260, 400), (1150, 460), (100, 500), (160, 500)
+            self.assertEqual(vela.pixels().at(*game_side), self.MAGENTA)
+            self.assertEqual(vela.pixels(output=1).at(*both), self.GREEN)
+            self.assertEqual(vela.pixels(output=2).at(*under), self.GREEN)
+            menu = panel(vela, "menu", "fullscreen-menu", "--color", "0000ff")
+            state = vela.wait_for(lambda s: s["focusedLayer"] == "fullscreen-menu", what="the panel focused")
+            box = next(layer for layer in state["layers"] if layer["namespace"] == "fullscreen-menu")
+            self.assertEqual((box["output"], box["x"]), ("HEADLESS-3", 2560 + 140))
+            vela.wait_for(lambda _: vela.pixels(output=2).at(*under) == (0, 0, 255), read_state=False,
+                          what="the panel in front of the second dialog")
+            self.assertEqual(vela.pixels(output=2).at(*beside), self.GREEN)
+            self.assertEqual(vela.pixels(output=1).at(*both), self.GREEN, "still above the first dialog")
+            self.assertEqual(vela.pixels().at(*game_side), self.MAGENTA, "still above the game")
+            menu.terminate()
+            menu.wait(timeout=3)
+            vela.wait_for(lambda _: vela.pixels().at(*bar) == immersive, read_state=False,
+                          what="the game above the taskbar again")
+            self.assertEqual(vela.pixels(output=1).at(*both), self.GREEN)
+
+    def dialogs(self, vela):
+        """The game, its dialog, the dialog of that one and so on."""
+        windows = {w["title"]: w["id"] for w in vela.state().windows}
+        return [windows[title] for title in ("vela-pattern", "vela-pattern-transient", "vela-pattern-transient-2",
+                                             "vela-pattern-transient-3") if title in windows]
+
+    def test_a_dialog_back_on_the_game_stays_above_it_without_its_parent(self):
+        # The first dialog on the other output, its own over the game.
+        with self.dialog_of_a_game("--transient-nested") as (vela, nested, send):
+            game_window, dialog, _ = self.dialogs(vela)
+            self.drag_dialog(vela, nested, send, 60, 60)
+            self.drag_dialog(vela, dialog, send, 1280 + 500, 300)
+            send("move", 1000, 600, "down", "up")
+            vela.wait_for(lambda s: s["focused"] == game_window, what="the game clicked")
+            self.assertEqual(vela.pixels().at(200, 200), self.GREEN)
+            self.assertEqual(vela.pixels(output=1).at(660, 420), self.MAGENTA)
+
+    def test_a_dialog_of_a_fullscreen_dialog_shows_on_the_game(self):
+        # The first dialog fullscreen on the other output, its own on the game's.
+        with self.dialog_of_a_game("--transient-nested") as (vela, nested, send):
+            _, dialog, _ = self.dialogs(vela)
+            self.drag_dialog(vela, nested, send, 60, 60)
+            self.drag_dialog(vela, dialog, send, 1280 + 500, 300)
+            with open(self.sizes, "w") as sizes:
+                sizes.write("fullscreen\n")
+            vela.wait_for(lambda s: s.window(dialog)["fullscreen"], what="the dialog fullscreen")
+            send("move", 200, 200, "down", "up")
+            vela.wait_for(lambda s: s["focused"] == nested, what="the second dialog focused")
+            self.assertEqual(vela.pixels().at(200, 200), self.GREEN)
+
+    def test_dialogs_keep_their_order_when_the_game_steps_back(self):
+        with self.dialog_of_a_game("--transient-nested") as (vela, nested, send):
+            self.drag_dialog(vela, nested, send, 560, 300) # over part of its parent
+            self.assertEqual(vela.pixels().at(700, 400), self.GREEN)
+            send("move", 200, 200)
+            window = vela.open_window(200, 100)
+            vela.wait_for(lambda s: s["focused"] == window, what="an unrelated window in front")
+            state = vela.state().window(window)
+            self.assertLess(state["x"] + state["w"], 1280)
+            self.drag_dialog(vela, window, send, 20, 20)
+            pixels = vela.pixels()
+            self.assertEqual(pixels.at(700, 400), self.GREEN, "the second dialog above the first")
+            self.assertEqual(pixels.at(500, 260), self.MAGENTA, "the first above the game")
+
+    def test_a_minimized_dialog_holds_none_over_the_panels(self):
+        with self.dialog_of_a_game("--transient-nested") as (vela, nested, send):
+            _, dialog, _ = self.dialogs(vela)
+            panel(vela, "taskbar", "fullscreen-taskbar")
+            immersive = vela.pixels().at(24, 708)
+            self.drag_dialog(vela, nested, send, 1280 + 900, 20)
+            self.drag_dialog(vela, dialog, send, 1280 - 40, 300)
+            self.drag_dialog(vela, nested, send, 1280 + 200, 380)
+            vela.command(f"window {dialog} minimize")
+            vela.wait_for(lambda s: s.window(dialog)["minimized"], what="the first dialog minimized")
+            send("move", 1280 + 300, 460, "down", "up")
+            vela.wait_for(lambda s: s["focused"] == nested, what="the second dialog focused")
+            panel(vela, "menu", "fullscreen-menu", "--color", "0000ff")
+            vela.wait_for(lambda s: s["focusedLayer"] == "fullscreen-menu", what="the panel focused")
+            vela.wait_for(lambda _: vela.pixels(output=1).at(480, 500) == (0, 0, 255), read_state=False,
+                          what="the panel in front of the second dialog")
+            self.assertEqual(vela.pixels().at(24, 708), immersive, "the game has no reason to step back")
+
+    def test_a_game_of_a_window_leaves_the_others_in_view_behind_a_new_one(self):
+        # A launcher and its game, which is a dialog of it.
+        with Session(size="1280x720@60") as vela, vela.input_session() as send:
+            unrelated = vela.open_window(300, 200)
+            vela.wait_still(unrelated)
+            self.drag_dialog(vela, unrelated, send, 20, 20)
+            at = center(vela.state().window(unrelated))
+            sizes = os.path.join(vela.directory, "dialog-sizes")
+            os.mkfifo(sizes)
+            vela.open_window(command=[tool("vela-pattern"), "--transient-delay", "0", "--transient-sizes", sizes,
+                                      "320", "240"])
+            state = vela.wait_for(lambda s: len(s.windows) == 3, what="the launcher's dialog")
+            fullscreen = next(w["id"] for w in state.windows if w["title"] == "vela-pattern-transient")
+            shown = vela.pixels().at(*at)
+            with open(sizes, "w") as request:
+                request.write("fullscreen\n")
+            vela.wait_for(lambda s: s.window(fullscreen)["fullscreen"] and s["focused"] == fullscreen,
+                          what="the game fullscreen")
+            vela.wait_for(lambda _: vela.pixels().at(*at) != shown, read_state=False, what="the game over the others")
+            window = vela.open_window(200, 100)
+            vela.wait_for(lambda s: s["focused"] == window, what="a new window in front")
+            vela.wait_for(lambda _: vela.pixels().at(*at) == shown, read_state=False,
+                          what="the unrelated window in view again")
+
+    def test_a_dialog_stays_above_every_one_it_belongs_to(self):
+        # The third beside the second, but over the first, which is across the
+        # two outputs and so in the game's layer.
+        with self.dialog_of_a_game("--transient-nested", "--transient-nested") as (vela, third, send):
+            _, first, second, _ = self.dialogs(vela)
+            self.drag_dialog(vela, third, send, 1280 + 900, 400)
+            self.drag_dialog(vela, second, send, 1280 + 500, 20)
+            with open(self.sizes, "w") as sizes:
+                sizes.write("400 300\n")
+            vela.wait_for(lambda s: s.window(first)["w"] == 400, what="the first dialog's new size")
+            self.drag_dialog(vela, first, send, 1280 - 40, 300)
+            self.drag_dialog(vela, third, send, 1280 + 160, 400)
+            self.assertEqual(vela.pixels(output=1).at(250, 500), self.BLUE)
+            self.assertEqual(vela.pixels(output=1).at(100, 500), self.MAGENTA)
+
+    def test_a_dialog_resized_onto_its_game_stays_above_it(self):
+        with self.dialog_of_a_game() as (vela, dialog, send):
+            self.drag_dialog(vela, dialog, send, 1280 + 60, 300)
+            self.assertNotEqual(vela.pixels().at(1240, 400), self.MAGENTA)
+            self.resize_dialog(vela, dialog, send, "left", -200, 0)
+            vela.wait_for(lambda _: vela.pixels().at(1240, 400) == self.MAGENTA, read_state=False,
+                          what="the dialog above the game")
 
     def test_new_app_on_secondary_does_not_demote_primary_game(self):
         with Session(size="1280x720@60") as vela:

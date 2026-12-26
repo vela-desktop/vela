@@ -6,10 +6,9 @@
 #include <QGuiApplication>
 #include <QWindow>
 #include <QtGui/qguiapplication_platform.h>
-// Qt private API (KDE uses it too): the only way to get a window's wl_surface.
-// It can change between minor Qt versions.
-#include <QtGui/qpa/qplatformwindow_p.h>
 #include <wayland-client-core.h>
+
+#include "surfacewatch.h"
 
 namespace {
 
@@ -65,18 +64,33 @@ void ForeignToplevel::requestClose()
 
 void ForeignToplevel::setButtonRect(QWindow* panel, const QRect& rect)
 {
-    if (!panel || (m_buttonRects.contains(panel) && m_buttonRects.value(panel) == rect)) {
+    if (!panel || !isInitialized()) {
         return;
     }
-    auto* wayland = panel->nativeInterface<QNativeInterface::Private::QWaylandWindow>();
-    if (!wayland || !wayland->surface() || !isInitialized()) {
+    auto it = m_buttonRects.find(panel);
+    if (it != m_buttonRects.end() && it->rect == rect) {
         return;
     }
-    if (!m_buttonRects.contains(panel)) {
+    auto* watch = SurfaceWatch::get(panel);
+    if (it == m_buttonRects.end()) {
         connect(panel, &QObject::destroyed, this, [this, panel] { m_buttonRects.remove(panel); });
+        connect(watch, &SurfaceWatch::lost, this, [this, panel] {
+            auto button = m_buttonRects.find(panel);
+            if (button != m_buttonRects.end()) {
+                button->dirty = true;
+            }
+        });
+        connect(watch, &SurfaceWatch::ready, this, [this, panel](wl_surface* surface) {
+            auto button = m_buttonRects.find(panel);
+            if (button != m_buttonRects.end() && button->dirty && isInitialized()) {
+                const QRect& r = button->rect;
+                set_rectangle(surface, r.x(), r.y(), r.width(), r.height());
+                button->dirty = false;
+            }
+        });
     }
-    m_buttonRects.insert(panel, rect);
-    set_rectangle(wayland->surface(), rect.x(), rect.y(), rect.width(), rect.height());
+    m_buttonRects.insert(panel, Button { rect });
+    watch->refresh();
 }
 
 void ForeignToplevel::zwlr_foreign_toplevel_handle_v1_title(const QString& value)
@@ -206,3 +220,5 @@ void ForeignToplevelManager::adopt(ForeignToplevel* window, uint32_t handleId)
         }
     });
 }
+
+#include "moc_foreigntoplevels.cpp"

@@ -4,14 +4,17 @@
 import copy
 import base64
 import json
+import os
 from pathlib import Path
 import struct
 import tempfile
+import time
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 from vela_bench import BenchError
-from vela_bench.calibration import collect_capture, parse_input
+from vela_bench.calibration import Lines, capture_worker, collect_capture, parse_input
 from vela_bench.host import Layout
 from test_diagnostics import stream
 
@@ -39,6 +42,33 @@ def samples(count=3, delay=0):
             result.append({"event": "input-ready", "monotonic_ns": timestamp + 4_000_000})
     result.append(rows[-1])
     return result, injections
+
+
+class InstrumentRecords(unittest.TestCase):
+    def test_limit_applies_to_one_record_even_when_the_next_record_is_buffered(self):
+        read_fd, write_fd = os.pipe()
+        with os.fdopen(read_fd, "rb", buffering=0) as source:
+            with os.fdopen(write_fd, "wb") as writer:
+                writer.write(b'{"n":1}\n{"n":2}\n{"n":33}\n')
+            lines = Lines(SimpleNamespace(stdout=source), max_record_bytes=7)
+            deadline = time.monotonic() + 2
+            self.assertEqual(lines.next(deadline), {"n": 1})
+            self.assertEqual(lines.next(deadline), {"n": 2})
+            with self.assertRaisesRegex(BenchError, "Oversized"):
+                lines.next(deadline)
+            self.assertEqual(lines.records, [{"n": 1}, {"n": 2}])
+
+    def test_large_capture_spans_reads_and_an_oversized_unterminated_record_fails(self):
+        # A regular file gives deterministic read boundaries even on small pipes.
+        with tempfile.TemporaryFile() as source:
+            row = {"png_base64": "A" * 200_000}
+            payload = json.dumps(row).encode()
+            source.write(payload + b"\n" + payload + b" ")
+            source.seek(0)
+            lines = Lines(SimpleNamespace(stdout=source), max_record_bytes=len(payload))
+            self.assertEqual(lines.next(time.monotonic() + 2), row)
+            with self.assertRaisesRegex(BenchError, "Oversized"):
+                lines.next(time.monotonic() + 2)
 
 
 class CommonInputCalibration(unittest.TestCase):
@@ -70,6 +100,14 @@ class CommonInputCalibration(unittest.TestCase):
             with self.subTest(case=case), self.assertRaises(BenchError):
                 parse_input(rows, injections, count=3)
 
+    def test_low_space_prevents_temporary_capture(self):
+        with tempfile.TemporaryDirectory() as temporary, patch('subprocess.run') as run, \
+                patch('shutil.disk_usage') as usage:
+            usage.return_value.free = 1024
+            with self.assertRaisesRegex(BenchError, 'space'):
+                capture_worker('vela', 'DP-1', Layout(Path(temporary)), count=1)
+            run.assert_not_called()
+
     def test_capture_rejects_lost_markers_wrong_backend_geometry_and_nonmonotonic_clocks(self):
         # The native decoder is covered by real headless PNG tests. This
         # fixture tests the coordinator's acceptance boundary, not PNG codecs.
@@ -79,7 +117,7 @@ class CommonInputCalibration(unittest.TestCase):
                      "end_monotonic_ns": str(index * 100 + 10), "png_base64": base64.b64encode(png).decode(),
                      "markers": [{"marker": "vela-frame-id-v2", "frame": index, "x": 16, "y": 16}]}
                     for index in range(12)]
-        for case in ("good", "missing", "backend", "geometry", "clock", "position", "boolean-id"):
+        for case in ("good", "space", "missing", "backend", "geometry", "clock", "position", "boolean-id"):
             rows = copy.deepcopy(original)
             if case == "missing":
                 rows[3]["markers"] = []
@@ -99,6 +137,11 @@ class CommonInputCalibration(unittest.TestCase):
                              {"primary": "DP-1", "mode": {"width": 800, "height": 600}}, Layout())
                 if case == "good":
                     self.assertEqual(len(collect_capture(*arguments)), 12)
+                elif case == "space":
+                    with patch("shutil.disk_usage") as usage, self.assertRaisesRegex(BenchError, "space"):
+                        usage.return_value.free = len(png)
+                        collect_capture(*arguments)
+                    self.assertFalse(list(Path(temporary).glob("*.png")))
                 else:
                     with self.assertRaises(BenchError):
                         collect_capture(*arguments)

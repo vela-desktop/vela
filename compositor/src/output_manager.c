@@ -10,6 +10,7 @@
 #include "output_arrangement.h"
 #include "output_config.h"
 #include "output_preview.h"
+#include "scene/frame.h"
 #include "scene/scene.h"
 #include "server.h"
 #include "view.h"
@@ -41,7 +42,7 @@ static struct wlr_output_configuration_v1 *snapshot(struct vela_server *server, 
         }
         struct wlr_box box = { 0 };
         wlr_output_layout_get_box(server->output_layout, output->wlr, &box);
-        head->state.enabled = (output->wlr->enabled || (configured && !output->powered)) && !wlr_box_empty(&box);
+        head->state.enabled = (output->wlr->enabled || !output->powered) && !wlr_box_empty(&box);
         if (!head->state.enabled && output->startup_mode) {
             // enable_head inherits these defaults when the client sets only enabled.
             head->state.mode = output->startup_mode;
@@ -61,6 +62,9 @@ struct wlr_output_configuration_v1 *vela_output_manager_snapshot(struct vela_ser
 
 void vela_output_manager_update(struct vela_server *server)
 {
+    if (!server->output_manager) {
+        return;
+    }
     wlr_output_manager_v1_set_configuration(server->output_manager, vela_output_manager_snapshot(server));
 }
 
@@ -180,6 +184,10 @@ static bool test_configuration(const struct wlr_output_configuration_v1 *config,
         }
         rects[n++] = rect;
     }
+    if (valid && !restoring && count > 0 && n == 0) {
+        // Refuse configurations that leave zero enabled outputs.
+        valid = false;
+    }
     free(rects);
     return valid;
 }
@@ -221,17 +229,23 @@ static void finish_layout_change(
         struct wlr_output_layout_output *layout
             = wlr_output_layout_get(server->output_layout, entry->output);
         if (!layout || !entry->output->enabled) {
-            continue; // A disabled head is rescued by check_outputs below.
+            // The surviving head can already occupy the old coordinates.
+            // Rescue by the tracked identity so preview rollback knows
+            // which windows should return to the disabled head.
+            vela_view_rescue(entry->view, entry->output->name, entry->x, entry->y);
+            continue;
         }
         struct wlr_box new_box = { 0 };
         wlr_output_layout_get_box(server->output_layout, entry->output, &new_box);
         double dx = (double)new_box.x - entry->x;
         double dy = (double)new_box.y - entry->y;
         struct vela_view *view = entry->view;
-        if (server->cursor_mode == VELA_CURSOR_RESIZE && server->grabbed == view) {
+        if (server->grabbed == view) {
             struct vela_interaction *interaction = server->interaction;
-            interaction->grab_box.x += dx;
-            interaction->grab_box.y += dy;
+            if (server->cursor_mode == VELA_CURSOR_RESIZE) {
+                interaction->grab_box.x += dx;
+                interaction->grab_box.y += dy;
+            }
             // The pointer can move with a different output than the window.
             interaction->grab_x += pointer_dx - dx;
             interaction->grab_y += pointer_dy - dy;
@@ -327,7 +341,28 @@ static void arrange_after_hotplug(void *data)
         ++n;
     }
     if (n == 0) {
-        goto done;
+        // Never leave the session with zero enabled outputs while at least one
+        // monitor is connected: try internal panels first, then externals.
+        for (int pass = 0; pass < 2 && n == 0; ++pass) {
+            wl_list_for_each(output, &server->outputs, link)
+            {
+                if ((pass == 0) != output->internal_panel) {
+                    continue;
+                }
+                if (vela_output_enable_fallback(output)) {
+                    struct wlr_box box = vela_output_box(output);
+                    if (!wlr_box_empty(&box)) {
+                        outputs[0] = output;
+                        rects[0] = (struct vela_output_rect) { box.x, box.y, box.width, box.height };
+                        n = 1;
+                        break;
+                    }
+                }
+            }
+        }
+        if (n == 0) {
+            goto done;
+        }
     }
     struct vela_output_rect first = rects[0];
     rects[0] = rects[anchor];
@@ -415,6 +450,82 @@ void vela_output_manager_hotplug(struct vela_server *server)
     }
 }
 
+static bool commit_head(struct vela_server *server, const struct wlr_output_head_v1_state *wanted, int origin_x,
+    int origin_y, bool hide, bool restoring)
+{
+    struct vela_output *output = wanted->output->data;
+    struct wlr_output_state state;
+    wlr_output_state_init(&state);
+    bool ok = false;
+    if (wanted->enabled && !hide) {
+        bool was_in_layout = wlr_output_layout_get(server->output_layout, wanted->output) != NULL;
+        wlr_output_head_v1_state_apply(wanted, &state);
+        wlr_output_layout_add(server->output_layout, wanted->output, wanted->x - origin_x, wanted->y - origin_y);
+        ok = vela_output_commit_mode(output, &state);
+        if (ok) {
+            output->powered = true;
+            output->mode_before_off = NULL;
+            memset(output->custom_before_off, 0, sizeof(output->custom_before_off));
+            output->initial_failed = false;
+        } else if (!was_in_layout) {
+            wlr_output_layout_remove(server->output_layout, wanted->output);
+            if (output->frame) {
+                vela_output_frame_disable(output->frame);
+            }
+        }
+    } else {
+        struct wlr_box previous = { 0 };
+        wlr_output_layout_get_box(server->output_layout, wanted->output, &previous);
+        wlr_output_state_set_enabled(&state, false);
+        ok = wlr_output_commit_state(wanted->output, &state);
+        if (ok) {
+            output->powered = true;
+            output->mode_before_off = NULL;
+            memset(output->custom_before_off, 0, sizeof(output->custom_before_off));
+            if (restoring || !wlr_box_empty(&previous)) {
+                output->has_last_position = true;
+                output->last_x = restoring ? wanted->x : previous.x;
+                output->last_y = restoring ? wanted->y : previous.y;
+            }
+            wlr_output_layout_remove(server->output_layout, wanted->output);
+            if (output->frame) {
+                vela_output_frame_disable(output->frame);
+            }
+        }
+    }
+    wlr_output_state_finish(&state);
+    if (ok) {
+        if (hide) {
+            output->lid_saved = *wanted;
+            output->lid_saved.x -= origin_x;
+            output->lid_saved.y -= origin_y;
+        } else {
+            output->lid_saved.enabled = false;
+        }
+    }
+    return ok;
+}
+
+static bool head_changes_hardware(const struct wlr_output_head_v1_state *wanted, bool hide)
+{
+    struct wlr_output *wlr = wanted->output;
+    bool want_enabled = wanted->enabled && !hide;
+    if (wlr->enabled != want_enabled) {
+        return true;
+    }
+    if (!want_enabled) {
+        return false;
+    }
+    if (wanted->mode) {
+        return wlr->current_mode != wanted->mode;
+    }
+    if (wanted->custom_mode.width > 0 && wanted->custom_mode.height > 0) {
+        return wlr->width != wanted->custom_mode.width || wlr->height != wanted->custom_mode.height
+            || wlr->refresh != wanted->custom_mode.refresh;
+    }
+    return false;
+}
+
 static bool commit_configuration(
     struct vela_server *server, const struct wlr_output_configuration_v1 *config, bool restoring, bool lid_only)
 {
@@ -429,57 +540,70 @@ static bool commit_configuration(
     }
     int n;
     struct vela_tracked_view *tracked = track_views(server, &n);
+    double pointer_x = server->cursor ? server->cursor->x : 0;
+    double pointer_y = server->cursor ? server->cursor->y : 0;
     bool ok = true, changed = false;
     struct wlr_output_configuration_head_v1 *head;
-    wl_list_for_each(head, &config->heads, link)
-    {
-        const struct wlr_output_head_v1_state *wanted = &head->state;
-        struct vela_output *output = wanted->output->data;
-        bool hide = hide_panels && output->internal_panel && wanted->enabled;
-        if (lid_only && hide == output->lid_saved.enabled) {
-            continue;
-        }
-        changed = true;
-        struct wlr_output_state state;
-        wlr_output_state_init(&state);
-        if (wanted->enabled && !hide) {
-            wlr_output_head_v1_state_apply(wanted, &state);
-            wlr_output_layout_add(server->output_layout, wanted->output, wanted->x - origin_x, wanted->y - origin_y);
-            ok = vela_output_commit_mode(output, &state);
-            if (ok && output->lid_saved.enabled) {
-                output->powered = true;
-            }
-        } else {
-            struct wlr_box previous = { 0 };
-            wlr_output_layout_get_box(server->output_layout, wanted->output, &previous);
-            wlr_output_state_set_enabled(&state, false);
-            ok = wlr_output_commit_state(wanted->output, &state);
-            if (ok) {
-                if (restoring || !wlr_box_empty(&previous)) {
-                    output->has_last_position = true;
-                    output->last_x = restoring ? wanted->x : previous.x;
-                    output->last_y = restoring ? wanted->y : previous.y;
+    if (restoring) {
+        // When restoring, disable heads first to free CRTCs/bandwidth, then
+        // apply enables without stopping at the first failure, and retry any
+        // failed head once if another head freed or changed a mode afterward.
+        int head_count = wl_list_length(&config->heads);
+        struct wlr_output_configuration_head_v1 **failed =
+            VELA_NEW_N(struct wlr_output_configuration_head_v1 *, (size_t)head_count + 1);
+        int failed_count = 0;
+        bool progressed_after_failure = false;
+        for (int pass = 0; pass < 2; ++pass) {
+            wl_list_for_each(head, &config->heads, link)
+            {
+                const struct wlr_output_head_v1_state *wanted = &head->state;
+                struct vela_output *output = wanted->output->data;
+                bool hide = hide_panels && output->internal_panel && wanted->enabled;
+                bool enabling = wanted->enabled && !hide;
+                if ((pass == 0 && enabling) || (pass == 1 && !enabling)) {
+                    continue;
                 }
-                wlr_output_layout_remove(server->output_layout, wanted->output);
+                bool hw_change = head_changes_hardware(wanted, hide);
+                changed = true;
+                if (!commit_head(server, wanted, origin_x, origin_y, hide, true)) {
+                    failed[failed_count++] = head;
+                } else if (failed_count > 0 && hw_change) {
+                    progressed_after_failure = true;
+                }
             }
         }
-        wlr_output_state_finish(&state);
-        if (!ok) {
-            if (output->lid_saved.enabled) {
-                wlr_output_layout_remove(server->output_layout, wanted->output);
+        if (progressed_after_failure) {
+            for (int i = 0; i < failed_count; ++i) {
+                const struct wlr_output_head_v1_state *wanted = &failed[i]->state;
+                struct vela_output *output = wanted->output->data;
+                bool hide = hide_panels && output->internal_panel && wanted->enabled;
+                if (!commit_head(server, wanted, origin_x, origin_y, hide, true)) {
+                    ok = false;
+                }
             }
-            break;
+        } else if (failed_count > 0) {
+            ok = false;
         }
-        if (hide) {
-            output->lid_saved = *wanted;
-            output->lid_saved.x -= origin_x;
-            output->lid_saved.y -= origin_y;
-        } else {
-            output->lid_saved.enabled = false;
+        free(failed);
+    } else {
+        wl_list_for_each(head, &config->heads, link)
+        {
+            const struct wlr_output_head_v1_state *wanted = &head->state;
+            struct vela_output *output = wanted->output->data;
+            bool hide = hide_panels && output->internal_panel && wanted->enabled;
+            if (lid_only && hide == output->lid_saved.enabled) {
+                continue;
+            }
+            changed = true;
+            ok = commit_head(server, wanted, origin_x, origin_y, hide, false);
+            if (!ok) {
+                break;
+            }
         }
     }
     if (changed) {
-        finish_layout_change(server, tracked, n, 0, 0);
+        finish_layout_change(server, tracked, n, server->cursor ? server->cursor->x - pointer_x : 0,
+            server->cursor ? server->cursor->y - pointer_y : 0);
     } else {
         free(tracked);
     }
@@ -530,7 +654,7 @@ static int refresh_lid(void *data)
 
 void vela_output_manager_schedule_lid_update(struct vela_server *server)
 {
-    if (server->lid_update) {
+    if (server->lid_update || !server->output_manager) {
         return;
     }
     server->lid_update = VELA_MUST(wl_event_loop_add_timer(server->loop, refresh_lid, server));
@@ -603,11 +727,15 @@ static const struct wlr_output_head_v1_state *preference_anchor(const struct wlr
 
 static bool output_present(const char *key, void *data)
 {
-    const struct vela_server *server = data;
+    struct vela_server *server = data;
     struct vela_output *output;
     wl_list_for_each(output, &server->outputs, link)
     {
-        char connected[256];
+        char connected[320];
+        vela_output_unique_key(server, output->wlr, connected, sizeof(connected));
+        if (strcmp(connected, key) == 0) {
+            return true;
+        }
         vela_output_key(output->wlr, connected, sizeof(connected));
         if (strcmp(connected, key) == 0) {
             return true;
@@ -710,14 +838,26 @@ bool vela_output_manager_save(struct vela_server *server, const struct wlr_outpu
         return true; // Non-DRM sessions deliberately do not persist.
     }
     int count = wl_list_length(&config->heads);
-    char (*keys)[256] = vela_alloc((size_t)count + 1, sizeof(*keys));
+    char(*keys)[320] = vela_alloc((size_t)count + 1, sizeof(*keys));
+    char(*stale_keys)[320] = vela_alloc((size_t)count + 1, sizeof(*stale_keys));
     struct vela_output_config_entry *entries = VELA_NEW_N(struct vela_output_config_entry, (size_t)count + 1);
     int n = 0;
     wl_list_for_each (head, &config->heads, link) {
         const struct wlr_output_head_v1_state *state = &head->state;
         const struct wlr_output *wlr = state->output;
-        vela_output_key(wlr, keys[n], sizeof(keys[n]));
         const struct vela_output *output = wlr->data;
+        // Do not persist enabled=no for an output whose initial modeset failed.
+        if (!state->enabled && output->initial_failed) {
+            continue;
+        }
+        vela_output_unique_key(server, wlr, keys[n], sizeof(keys[n]));
+        char base[256];
+        vela_output_key(wlr, base, sizeof(base));
+        const char *stale = NULL;
+        if (strcmp(keys[n], base) == 0 && wlr->name && wlr->name[0]) {
+            snprintf(stale_keys[n], sizeof(stale_keys[n]), "%s (%s)", base, wlr->name);
+            stale = stale_keys[n];
+        }
         int x = output->has_preferred_position ? output->preferred_x : state->x;
         int y = output->has_preferred_position ? output->preferred_y : state->y;
         int width = wlr->width, height = wlr->height, refresh = wlr->refresh;
@@ -726,12 +866,23 @@ bool vela_output_manager_save(struct vela_server *server, const struct wlr_outpu
             height = state->mode ? state->mode->height : state->custom_mode.height;
             refresh = state->mode ? state->mode->refresh : state->custom_mode.refresh;
         }
-        entries[n] = (struct vela_output_config_entry) { keys[n], state->enabled, width, height, refresh, state->scale,
-            state->transform, x, y };
+        entries[n] = (struct vela_output_config_entry) {
+            .key = keys[n],
+            .enabled = state->enabled,
+            .width = width,
+            .height = height,
+            .refresh_mhz = refresh,
+            .scale = state->scale,
+            .transform = state->transform,
+            .x = x,
+            .y = y,
+            .stale_key = stale,
+        };
         ++n;
     }
     bool saved = vela_output_config_save(entries, n);
     free(entries);
+    free(stale_keys);
     free(keys);
     wlr_output_configuration_v1_destroy(config);
     return saved;
@@ -981,6 +1132,7 @@ void vela_output_manager_finish(struct vela_server *server)
     vela_output_preview_finish(server);
     wl_list_remove(&server->output_manager_apply.link);
     wl_list_remove(&server->output_manager_test.link);
+    server->output_manager = NULL;
 }
 
 // ------------------------------------------------------------ test-output --

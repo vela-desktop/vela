@@ -20,6 +20,7 @@
 #include "server.h"
 #include "util.h"
 #include "view.h"
+#include "workspace.h"
 
 #include <linux/input-event-codes.h>
 #include <math.h>
@@ -913,7 +914,8 @@ bool vela_touch_begin_app_grab(struct vela_server *server, struct vela_view *vie
     struct vela_touch *touch = server->input->touch;
     struct wlr_surface *surface = vela_view_surface(view);
     struct wlr_touch_point *point = NULL;
-    if (!touch || server->locked || server->cursor_mode != VELA_CURSOR_PASSTHROUGH || !surface
+    if (!touch || server->locked || server->cursor_mode != VELA_CURSOR_PASSTHROUGH || !surface || !view->mapped
+        || view->minimized || !vela_view_on_current_workspace(view) || server->seat->drag
         || !wlr_seat_validate_touch_grab_serial(server->seat, NULL, serial, &point)) {
         return false;
     }

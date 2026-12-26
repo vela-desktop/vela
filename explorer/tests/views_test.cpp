@@ -43,6 +43,7 @@ class TestTransferOps : public QObject {
     Q_PROPERTY(QVariantList jobs READ jobs WRITE setJobs NOTIFY jobsChanged)
     Q_PROPERTY(QAbstractItemModel* jobModel READ jobModel CONSTANT)
     Q_PROPERTY(int lastCancelled READ lastCancelled NOTIFY cancelledChanged)
+    Q_PROPERTY(int previewRequests READ previewRequests NOTIFY previewRequestsChanged)
 public:
     TestTransferOps()
     {
@@ -89,7 +90,19 @@ public:
             return;
         }
     }
+    // What a file's menu asks (TabPage.qml), and what it ran.
+    Q_INVOKABLE QVariantList appsFor(const QString&) const { return {}; }
+    Q_INVOKABLE bool isLink(const QString&) const { return false; }
+    Q_INVOKABLE bool isArchive(const QString&) const { return false; }
+    Q_INVOKABLE void open(const QStringList& paths) { emit asked(QStringLiteral("open"), paths); }
+    Q_INVOKABLE void deletePermanently(const QStringList& paths) { emit asked(QStringLiteral("delete"), paths); }
     int lastCancelled() const { return m_lastCancelled; }
+    int previewRequests() const { return m_previewRequests; }
+    Q_INVOKABLE void resetPreviewRequests()
+    {
+        m_previewRequests = 0;
+        emit previewRequestsChanged();
+    }
     Q_INVOKABLE void cancelJob(int id) { m_lastCancelled = id; emit cancelledChanged(); }
     // The quick preview's answer, at once: a PDF or else an image.
     Q_INVOKABLE void peek(const QString& path)
@@ -98,8 +111,24 @@ public:
         emit peekReady(path, QVariantMap { { QStringLiteral("kind"), isPdf ? QStringLiteral("pdf") : QStringLiteral("image") },
                                  { QStringLiteral("name"), QFileInfo(path).fileName() } });
     }
+    Q_INVOKABLE void loadPreview(const QString& path, const QString& mode)
+    {
+        ++m_previewRequests;
+        emit previewRequestsChanged();
+        emit previewReady(path, mode,
+            QVariantMap {
+                { QStringLiteral("name"), QFileInfo(path).fileName() },
+                { QStringLiteral("isDir"), false },
+                { QStringLiteral("type"), QStringLiteral("Plain text document") },
+                { QStringLiteral("icon"), QStringLiteral("text-plain") },
+                { QStringLiteral("location"), QFileInfo(path).absolutePath() },
+                { QStringLiteral("text"), QStringLiteral("preview content") },
+                { QStringLiteral("isImage"), false },
+            });
+    }
     // The address bar's: a typed path that exists (absolute here), and a
     // folder's subfolders.
+    Q_INVOKABLE QString formatSize(double bytes) const { return ::formatSize(qint64(bytes)); }
     Q_INVOKABLE QString resolve(const QString& text, const QString&) const
     {
         return text.startsWith(u'/') ? text : QString();
@@ -123,13 +152,26 @@ public:
         }
     }
 signals:
+    void asked(const QString& operation, const QStringList& paths);
+    void created(const QString& path, bool rename); // a test makes a file
     void jobsChanged();
     void cancelledChanged();
+    void previewRequestsChanged();
     void peekReady(const QString& path, const QVariantMap& result);
+    void previewReady(const QString& path, const QString& mode, const QVariantMap& result);
+
 private:
     QVariantList m_jobs;
     QStandardItemModel m_model;
     int m_lastCancelled = -1;
+    int m_previewRequests = 0;
+};
+
+// No app adds entries to a file's menu.
+class TestServiceMenus : public QObject {
+    Q_OBJECT
+public:
+    Q_INVOKABLE QVariantList actionsFor(const QStringList&) const { return {}; }
 };
 
 class Setup : public QObject {
@@ -144,6 +186,7 @@ public slots:
         engine->rootContext()->setContextProperty(QStringLiteral("TestImage"), image);
         engine->rootContext()->setContextProperty(QStringLiteral("TestPdf"), pdf);
         engine->rootContext()->setContextProperty(QStringLiteral("Ops"), &m_ops);
+        engine->rootContext()->setContextProperty(QStringLiteral("ServiceMenus"), &m_serviceMenus);
         // The places the navigation pane and the address bar show.
         QQmlComponent places(engine, QUrl::fromLocalFile(QStringLiteral(QUICK_TEST_SOURCE_DIR "/FakePlaces.qml")));
         QObject* fake = places.create();
@@ -163,6 +206,7 @@ public slots:
 
 private:
     TestTransferOps m_ops;
+    TestServiceMenus m_serviceMenus;
 };
 
 /** Run view regressions over private fixtures with the application's rendering policy. */

@@ -8,6 +8,7 @@ import QtQuick
 // what it shows, and it records the calls ("install channel=beta").
 QtObject {
     id: fake
+    property bool managedBySystem: false
     property bool available: true
     property string activity: "idle"
     readonly property bool busy: activity !== "idle"
@@ -41,7 +42,7 @@ QtObject {
 
     function record(call) { calls = calls.concat([call]) }
     function reset() {
-        available = true; activity = "idle"; phase = ""; status = "up-to-date"; channel = "experimental"
+        managedBySystem = false; available = true; activity = "idle"; phase = ""; status = "up-to-date"; channel = "experimental"
         installedPackage = "vela-git"; installedVersion = "0.1.0.r10.gaaaaaaa-1"; version = "0.1.0"; tag = ""
         commit = ""; changes = []; changesTotal = 0; notes = []
         source = "https://github.com/vela-desktop/vela.git"; lastCheck = new Date(); checkError = {}

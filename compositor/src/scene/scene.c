@@ -250,6 +250,31 @@ void vela_tree_set_shape(struct vela_tree *tree, const struct vela_shape *shape)
     vela_scene_changed(tree->node.scene);
 }
 
+static bool same_stretch(const struct vela_stretch *a, const struct vela_stretch *b)
+{
+    return a->enabled == b->enabled && wlr_fbox_equal(&a->from, &b->from) && wlr_fbox_equal(&a->to, &b->to)
+        && a->radius == b->radius && a->shadow == b->shadow && a->active == b->active;
+}
+
+void vela_tree_set_stretch(struct vela_tree *tree, const struct vela_stretch *stretch)
+{
+    const struct vela_stretch wanted = stretch ? *stretch : (struct vela_stretch) { 0 };
+    if (same_stretch(&tree->stretch, &wanted)) {
+        return;
+    }
+    tree->stretch = wanted;
+    vela_scene_changed(tree->node.scene);
+}
+
+void vela_tree_set_output_box(struct vela_tree *tree, struct wlr_box box)
+{
+    if (wlr_box_equal(&tree->output_box, &box)) {
+        return;
+    }
+    tree->output_box = box;
+    vela_scene_changed(tree->node.scene);
+}
+
 void vela_rect_node_set_size(struct vela_rect_node *rect, double width, double height)
 {
     if (width == rect->width && height == rect->height) {
@@ -360,8 +385,12 @@ struct vela_scene *vela_scene_create(void)
 
 void vela_scene_destroy(struct vela_scene *scene)
 {
+    scene->rearranged = NULL;
+    scene->pacing_changed = NULL;
+    scene->surface_committed = NULL;
     if (scene->rearranged_idle) {
         wl_event_source_remove(scene->rearranged_idle);
+        scene->rearranged_idle = NULL;
     }
     wl_list_remove(&scene->new_surface.link);
     vela_node_destroy(&scene->root->node);
@@ -441,20 +470,23 @@ void vela_scene_watch(struct vela_scene *scene, struct wlr_compositor *composito
     vela_listen(&compositor->events.new_surface, &scene->new_surface, handle_new_surface);
 }
 
-static bool hit_node(struct vela_node *node, double lx, double ly, struct vela_hit *hit)
+static bool hit_node(struct vela_node *node, double lx, double ly, double nx, double ny, struct vela_hit *hit)
 {
     if (!node->enabled || node->ignores_input) {
         return false;
     }
-    double nx = lx - node->x;
-    double ny = ly - node->y;
+    nx -= node->x;
+    ny -= node->y;
     bool found = false;
     switch (node->type) {
     case VELA_NODE_TREE: {
         struct vela_tree *tree = (struct vela_tree *)node;
+        if (tree->output_box.width > 0 && !wlr_box_contains_point(&tree->output_box, lx, ly)) {
+            return false;
+        }
         struct vela_node *child;
         wl_list_for_each_reverse (child, &tree->children, link) {
-            if (hit_node(child, nx, ny, hit)) {
+            if (hit_node(child, lx, ly, nx, ny, hit)) {
                 found = true;
                 break;
             }
@@ -533,6 +565,6 @@ const struct vela_node *vela_scene_surface_node(const struct vela_scene *scene, 
 struct vela_hit vela_scene_at(struct vela_scene *scene, double lx, double ly)
 {
     struct vela_hit hit = { 0 };
-    hit_node(&scene->root->node, lx, ly, &hit);
+    hit_node(&scene->root->node, lx, ly, lx, ly, &hit);
     return hit;
 }

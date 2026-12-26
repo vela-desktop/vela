@@ -1,17 +1,70 @@
 # SPDX-FileCopyrightText: 2026 Brando Giuffrida
 # SPDX-License-Identifier: GPL-3.0-or-later
 
-"""What every Vela app gets from common/ (vela-app): the mouse's side buttons
-as the Back and Forward commands, whatever has the focus. Checked on File
-Explorer, through its window title."""
+"""Settings and Files on a live Wayland session."""
 
 import os
+import subprocess
 import tempfile
 import unittest
 
-from harness import BUILD, Session
+from harness import BUILD, TIME_SCALE, PrivateBus, Session
 
 FILES = os.path.join(BUILD, "explorer", "vela-files")
+SETTINGS = os.path.join(BUILD, "settings", "vela-settings")
+RECORDER = os.path.join(BUILD, "settings", "vela-customshortcuts-test")
+
+
+@unittest.skipUnless(os.path.exists(SETTINGS) and os.path.exists(FILES), "Desktop apps not built")
+class Logout(unittest.TestCase):
+    def test_reconnecting_clients_exit_without_a_signal(self):
+        # Like the session hook in #397. Start outside the supervisor's
+        # process tree so its SIGTERM cannot mask a crash in QtWayland.
+        with PrivateBus() as bus, Session(supervise=True, env={"DBUS_SESSION_BUS_ADDRESS": bus.address}) as vela:
+            env = dict(vela.client_env, QT_QPA_PLATFORM="wayland", QT_WAYLAND_RECONNECT="1",
+                       PIPEWIRE_REMOTE="vela-nonexistent")
+            for command in ([SETTINGS, "--page", "credential-setup"], [FILES, env["HOME"]]):
+                vela.open_window(command=command, env=env, timeout=15)
+            for client in vela.clients:
+                self.assertIsNone(client.poll(), f"{client.args} exited before logout")
+            vela.command("logout")
+            for client in vela.clients:
+                # Qt may report a failed connection with a nonzero exit code.
+                self.assertGreaterEqual(client.wait(timeout=10 * TIME_SCALE), 0, client.args)
+            self.assertEqual(vela.process.wait(timeout=15 * TIME_SCALE), 0)
+
+
+@unittest.skipUnless(os.path.exists(RECORDER), "Settings tests not built (VELA_BUILD_SHELL=OFF)")
+class ShortcutRecording(unittest.TestCase):
+    def test_inhibition_ends_on_keyboard_leave(self):
+        with PrivateBus() as bus, Session(env={"DBUS_SESSION_BUS_ADDRESS": bus.address}) as vela, vela.input_session():
+            env = dict(vela.client_env, QT_QPA_PLATFORM="wayland")
+            subprocess.run([RECORDER, "--wayland"], env=env, check=True, timeout=30 * TIME_SCALE)
+
+
+@unittest.skipUnless(os.path.exists(FILES), "vela-files not built (VELA_BUILD_SHELL=OFF)")
+class DesktopStyle(unittest.TestCase):
+    def test_files_never_loads_the_desktops_controls_style(self):
+        # KDE's platform theme selects its own Qt Quick Controls style, and
+        # that style's Kirigami plugin switches the whole process to native
+        # text (docs/renderer.md, 3.7). A stand-in style, which says when one
+        # of its controls is created, shows the same path without KDE.
+        with tempfile.TemporaryDirectory(prefix="vela-style-") as root:
+            style = os.path.join(root, "VelaProbeStyle")
+            os.mkdir(style)
+            with open(os.path.join(style, "qmldir"), "w", encoding="utf-8") as qmldir:
+                qmldir.write("module VelaProbeStyle\nScrollBar 1.0 ScrollBar.qml\n")
+            with open(os.path.join(style, "ScrollBar.qml"), "w", encoding="utf-8") as control:
+                control.write("import QtQuick\nimport QtQuick.Templates as T\n"
+                              "T.ScrollBar { Component.onCompleted: console.warn(\"desktop style loaded\") }\n")
+            with PrivateBus() as bus, Session(env={"DBUS_SESSION_BUS_ADDRESS": bus.address}) as vela:
+                env = dict(vela.client_env, QT_QPA_PLATFORM="wayland", QT_FORCE_STDERR_LOGGING="1",
+                           QT_QUICK_CONTROLS_STYLE="VelaProbeStyle", QML_IMPORT_PATH=root)
+                log_path = vela.next_client_log()
+                # The main window holds its dialogs from the start.
+                vela.open_window(command=[FILES, root], env=env, timeout=15)
+                with open(log_path, encoding="utf-8", errors="replace") as log:
+                    self.assertNotIn("desktop style loaded", log.read())
 
 
 @unittest.skipUnless(os.path.exists(FILES), "vela-files not built (VELA_BUILD_SHELL=OFF)")

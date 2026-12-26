@@ -154,11 +154,11 @@ Window {
     }
 
     // Back from a page: Alt+Left, the keyboard's Back key and the mouse's
-    // side button (common/navigationbuttons.cpp), like the arrow at the top.
-    Shortcut {
-        sequences: [StandardKey.Back]
-        enabled: root.page !== ""
-        onActivated: root.showPage("")
+    // side button (common/src/navigationbuttons.cpp), like the arrow at the top.
+    NavigationShortcuts {
+        backEnabled: root.page !== ""
+        forwardEnabled: false
+        onBack: root.showPage("")
     }
 
     onActiveChanged: {
@@ -525,6 +525,7 @@ Window {
 
         Shadow {
             id: shadow
+            panelMotion: motion
             target: panel
         }
 
@@ -705,6 +706,7 @@ Window {
                         contentHeight: networks.height
                         clip: true
                         boundsBehavior: Flickable.StopAtBounds
+                        WheelScroll {}
 
                         Column {
                             id: networks
@@ -935,6 +937,7 @@ Window {
                         contentHeight: soundColumn.height
                         clip: true
                         boundsBehavior: Flickable.StopAtBounds
+                        WheelScroll {}
 
                         Column {
                             id: soundColumn

@@ -33,7 +33,7 @@ changes as the desktop evolves. For the complete key reference see
 </tr>
 </table>
 
-**New in 0.2** (on `main` and the Experimental channel until the 0.2 Beta)
+**New in 0.2**
 
 <table>
 <tr>
@@ -63,7 +63,8 @@ changes as the desktop evolves. For the complete key reference see
 - **Alt+Tab** with live previews, including minimized windows. A quick Alt+Tab just
   switches without showing the panel.
 - **Window animations**: windows fade and rise as they open, shrink away as they close,
-  and fly into their taskbar button when minimized.
+  fly into their taskbar button when minimized, and grow into their new place when
+  maximized or snapped. Notifications slide out when they go.
 - **Rounded corners and soft shadows**, drawn by the compositor and sharp at every
   scale. They turn off when a window is maximized, snapped or fullscreen.
 - **Vela's own title bar** for apps that accept server-side decorations (Qt, KDE, X11),
@@ -155,8 +156,8 @@ changes as the desktop evolves. For the complete key reference see
   desktop icons, the clock (date, seconds, 12 or 24 hours) and which entries the context
   menus show.
 - **Apps**: installed and default apps, the terminal included. **Time and language**:
-  date and time, and the interface language (English, Italian or Brazilian
-  Portuguese), switched live.
+  date and time, and the interface language (English, Italian, Brazilian
+  Portuguese or German), switched live.
 - **Keyboard**: every layout the system has (extras and the user's own
   included), named in Vela's language and found by name, language or
   country, drawn and tried by typing before it is added; where the layout in use comes from when none is chosen; key

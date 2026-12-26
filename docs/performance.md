@@ -2,6 +2,50 @@
 
 This page records Vela's published measurements and explains how to measure memory use, frame timing and visual quality.
 
+The [automated benchmark suite design](benchmark-suite.md) proposes one
+unattended campaign for desktop comparisons and Vela-version regressions.
+It covers responsiveness, motion, slow applications, fractional scaling and
+desktop overhead. P0 instrument and recovery qualification passed on the
+initial Vela/Plasma machine on 2026-10-22, including independent calibrations,
+coarse capture and crash/hang recovery with verified hardware restoration.
+The common campaign executor and checkpoint/resume are implemented, with
+an instrument-only `--exercise` mode for phase/repetition acceptance. P1's
+campaign-core acceptance also passed on that setup on 2026-10-22: four blocks
+across two phases in fast mode and six blocks in normal mode, with verified
+restoration. P2 now implements native-client responsiveness, animation and
+paired GPU-producer measurements, with warm-up exclusions, raw audits and
+independent-block statistics. A six-block real-TTY P2 fast campaign passed
+on that machine, including raw-data audits and restoration; normal
+three-repetition acceptance was deferred by the operator. P3 adds verified
+native launcher/window/desktop actions through coarse output capture, with
+isolated Vela/KWin tests and initial-machine real-TTY fast acceptance passed.
+P3 responsiveness and motion passed in separate campaigns with different scene
+builds; these are functional checks, not repeated comparative measurements.
+The GPU producer's achieved median
+durations were approximately 77–89 ms rather than the requested 150 ms,
+within the current declared tolerance. Full family coverage and comparative claims remain
+incomplete. There are no new published comparative results.
+
+For installed Vela and Plasma sessions, the [P4 benchmark guide](../benchmarks/README.md#measure-scaling-and-session-resources-p4)
+describes two independent measurements. `scaling` preserves output pixels
+and checks client geometry across five scales. `overhead` measures CPU
+and proportional set size (PSS) across the reserved user session with
+capture disabled. See the [accounting boundaries](../benchmarks/resources.md#accounting-boundaries)
+before interpreting totals or attributing changes to the compositor.
+
+The [P5 operator guide](../benchmarks/suite.md) combines the five families
+in one campaign. The earlier physical runs described in the
+[acceptance record](benchmark-suite.md#p4-implementation-and-acceptance-scope)
+cover only the methods tested at the time. The integrated campaign still
+needs physical qualification.
+
+The 2026-11-01 benchmark-branch integration includes upstream `efdc9c6`.
+Deferred capture and cooperative GPU-producer dispatches require fresh
+instrument qualification; the older physical acceptance above does not
+qualify this candidate. The [upstream integration review](benchmark-suite.md#upstream-integration-review-2026-11-03)
+records what can be reused for observation, fractional scaling and session
+accounting, and which timing/provenance gaps remain.
+
 ## Existing published observations
 
 The README previously reported, from the primary development machine (Ryzen 9 9950X, Radeon RX 9070 XT, CachyOS with Mesa/RADV):
@@ -92,6 +136,9 @@ Never distribute a locally specialized binary as a standard v3 package.
 On Arch local package builds, set
 `VELA_CPU_TARGET=znver5 makepkg -si` (or use `native`), rather than relying
 only on `makepkg.conf` CFLAGS: Vela deliberately applies its CPU target last.
+`vela-update` passes the same variable to the local Experimental build on
+Arch, Fedora and Ubuntu (`VELA_CPU_TARGET=znver5 vela-update`); unset or
+empty means `x86-64-v3`.
 
 Measure the `vela-scene-diff-bench` executable **from each build directory**
 (method in [scene-diff-benchmark.md](scene-diff-benchmark.md)); a microbenchmark
@@ -137,3 +184,13 @@ results are archived.
 - Comparative visual quality is a separate future benchmark. No unrun comparison is claimed here.
 
 For methodology and the already archived CPU scene-diff benchmark see [scene-diff-benchmark.md](scene-diff-benchmark.md).
+
+## Files preview lifecycle
+
+In Vela 0.3.0, the Loader in `explorer/qml/TabPage.qml` creates the preview
+or details pane only while it is open in a supported location. Closing the
+pane destroys its selection connections. Keeping a hidden pane alive would
+require every selection handler to guard against starting filesystem work.
+The budget is zero new preview requests while closed. The `files-views`
+test `test_closed_preview_pane_does_no_io` checks three selection changes
+while closed, then one asynchronous request when the pane opens.

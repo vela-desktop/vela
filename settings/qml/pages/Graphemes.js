@@ -1,12 +1,13 @@
 // SPDX-FileCopyrightText: 2026 Brando Giuffrida
 // SPDX-License-Identifier: GPL-3.0-or-later
 
+.pragma library
+
 // Where characters as people see them start and end in a string, for the
 // try field's Backspace, Delete and arrows: an emoji is one, not two UTF-16
 // halves; an accent typed after its letter (e + U+0301), a variation
 // selector, a skin tone and a ZWJ sequence (family emoji) go with what is
 // before them. Close to Unicode's grapheme clusters, without their tables.
-.pragma library
 
 function isHigh(unit) {
     return unit >= 0xd800 && unit <= 0xdbff

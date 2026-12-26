@@ -221,7 +221,7 @@ def query(path, uid, line):
 
 STATE_OUTPUT_FIELDS = {"name", "x", "y", "w", "h", "scale", "transform", "enabled", "powered", "frames", "missed",
                        "scanout", "tearing", "deliveredScanout", "deliveredTearing", "scanoutFeedback",
-                       "modeWidth", "modeHeight", "refreshMhz", "adaptiveSync"}
+                       "modeWidth", "modeHeight", "refreshMhz", "adaptiveSync", "cursor", "cursorBuffers"}
 
 
 def query_state(path, uid):

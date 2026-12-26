@@ -6,6 +6,8 @@ screen lock (docs/security-model.md)."""
 
 import json
 import os
+import re
+import shutil
 import socket
 import stat
 import subprocess
@@ -131,6 +133,84 @@ class Lock(unittest.TestCase):
                                     capture_output=True, text=True, timeout=10)
             self.assertIn("vela-testlock: locked", locker.stderr)
             vela.wait_for(lambda s: not s["locked"], what="unlocked by the same client")
+
+    def test_workspace_commands_are_refused_while_locked(self):
+        with Session(lock_hold_ms=1500) as vela:
+            vela.open_window()
+            vela.command("workspace new switch")
+            vela.wait_for(lambda s: s["workspaces"] == 2 and s["workspace"] == 1, what="second workspace")
+            vela.command("lock")
+            vela.wait_for(lambda s: s["locked"], what="locked")
+            vela.command("workspace close 1")
+            time.sleep(0.2)
+            state = vela.state()
+            self.assertEqual(state["workspaces"], 2)
+            self.assertEqual(state["workspace"], 1)
+            vela.wait_for(lambda s: not s["locked"], timeout=6, what="unlocked")
+            state = vela.state()
+            self.assertEqual(state["workspaces"], 2)
+            self.assertEqual(state["workspace"], 1)
+
+    def test_popup_grab_does_not_hold_keyboard_across_lock_or_prompt(self):
+        def pressed_keys(path):
+            with open(path, encoding="utf-8", errors="replace") as log_file:
+                return re.findall(r"key (\d+) 1$", log_file.read(), re.M)
+
+        # Lock screen: a grabbing popup must yield keyboard focus immediately.
+        with Session(lock_hold_ms=4000, env={"VELA_TESTLOCK_LOG_KEYBOARD": "1"}) as vela, \
+                vela.input_session() as send:
+            app_log = vela.next_client_log()
+            vela.open_window(command=[tool("vela-pattern"), "--log-keys", "--popup", "50,50",
+                                      "--popup-grab", "400", "300"])
+            vela.wait_for_client_log(app_log, lambda text: "popup at" in text, "popup mapped")
+            send("key", "z", "sleep", "80")
+            vela.wait_for_client_log(app_log, lambda text: "key 44 1" in text, "initial key to app")
+            vela.command("lock")
+            vela.wait_for_log("vela-testlock: locked")
+            vela.wait_for_log("vela-testlock: keyboard-enter")
+            send("type", "pass", "sleep", "120")
+            vela.wait_for(lambda _: "keyboard-key 31 1" in vela.log_text(), read_state=False,
+                          what="locker received typed keys")
+            self.assertEqual(pressed_keys(app_log), ["44"])
+
+        # System prompt: a grabbing popup must not intercept keys meant for a prompt,
+        # and a new regular window opening while the prompt is active must not steal keys.
+        with Session() as vela, vela.input_session() as send:
+            app_log = vela.next_client_log()
+            vela.open_window(command=[tool("vela-pattern"), "--log-keys", "--popup", "50,50",
+                                      "--popup-grab", "400", "300"])
+            vela.wait_for_client_log(app_log, lambda text: "popup at" in text, "popup mapped")
+            send("key", "z", "sleep", "80")
+            vela.wait_for_client_log(app_log, lambda text: "key 44 1" in text, "initial key to app")
+
+            prompt_dir = os.path.join(vela.directory, "prompts")
+            os.makedirs(prompt_dir, exist_ok=True)
+            prompt_bin = os.path.join(prompt_dir, "pinentry-test")
+            shutil.copy2(tool("vela-pattern"), prompt_bin)
+            prompt_log = vela.next_client_log()
+            prompt_id = vela.open_window(command=[prompt_bin, "--app-id", "pinentry-test",
+                                                  "--log-keys", "300", "200"])
+            vela.wait_for(lambda s: s["focused"] == prompt_id, what="prompt focused")
+
+            late_log = vela.next_client_log()
+            # Hold a key in the prompt while the background window maps so an
+            # unpatched compositor leaks held keycodes in wl_keyboard.enter.
+            send("keydown", "a", "sleep", "80")
+            try:
+                late_id = vela.open_window(command=[tool("vela-pattern"), "--log-keys", "260", "200"])
+                vela.wait_for(lambda s: s.has(late_id), what="late background window mapped")
+            finally:
+                send("keyup", "a", "sleep", "80")
+            self.assertEqual(vela.state()["focused"], prompt_id)
+
+            send("type", "pass", "sleep", "120")
+            vela.wait_for_client_log(prompt_log, lambda text: len(re.findall(r"key \d+ 1$", text, re.M)) >= 4,
+                                     "prompt received all keys")
+            self.assertEqual(pressed_keys(app_log), ["44"])
+            with open(late_log, encoding="utf-8", errors="replace") as log_file:
+                late_text = log_file.read()
+            self.assertNotIn("keyboard-enter", late_text)
+            self.assertEqual(pressed_keys(late_log), [])
 
 
 if __name__ == "__main__":

@@ -4,36 +4,74 @@
 #include "datetime.h"
 
 #include <QDBusConnection>
-#include <QDBusInterface>
 #include <QDBusMessage>
 #include <QDBusPendingCallWatcher>
+#include <QDBusPendingReply>
 #include <QDateTime>
 #include <QTimeZone>
+#include <QVariantMap>
 
 namespace {
 
 const QString timedated = QStringLiteral("org.freedesktop.timedate1");
 const QString timedatedPath = QStringLiteral("/org/freedesktop/timedate1");
+constexpr QLatin1StringView propertiesInterface("org.freedesktop.DBus.Properties");
 
 } // namespace
 
 DateTime::DateTime(QObject* parent)
-    : QObject(parent)
+    : DateTime(QDBusConnection::systemBus(), parent)
 {
-    refresh();
+}
+
+DateTime::DateTime(const QDBusConnection& bus, QObject* parent)
+    : QObject(parent)
+    , m_bus(bus)
+    , m_timezone(QString::fromUtf8(QTimeZone::systemTimeZoneId()))
+{
+    // Read when Date & time opens (refresh()), not at startup, so opening
+    // Settings never activates systemd-timedated synchronously.
 }
 
 void DateTime::refresh()
 {
-    QDBusInterface timedate(timedated, timedatedPath, timedated, QDBusConnection::systemBus());
-    m_available = timedate.isValid();
-    m_timezone = timedate.property("Timezone").toString();
-    if (m_timezone.isEmpty()) {
+    const quint64 generation = ++m_generation;
+    if (!m_bus.isConnected()) {
+        m_ntpWrite = nullptr;
+        m_timezoneWrite = nullptr;
+        m_available = false;
         m_timezone = QString::fromUtf8(QTimeZone::systemTimeZoneId());
+        m_ntp = false;
+        m_canNtp = false;
+        emit changed();
+        return;
     }
-    m_ntp = timedate.property("NTP").toBool();
-    m_canNtp = timedate.property("CanNTP").toBool();
-    emit changed();
+    QDBusMessage getAll =
+        QDBusMessage::createMethodCall(timedated, timedatedPath, propertiesInterface, QStringLiteral("GetAll"));
+    getAll << timedated;
+    auto* watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(getAll), this);
+    connect(watcher, &QDBusPendingCallWatcher::finished, this, [this, generation](QDBusPendingCallWatcher* w) {
+        w->deleteLater();
+        if (generation != m_generation) {
+            return;
+        }
+        const QDBusPendingReply<QVariantMap> reply = *w;
+        const QVariantMap props = reply.isError() ? QVariantMap() : reply.value();
+        m_available = !reply.isError();
+        // Reopening the page or finishing one write can refresh both fields
+        // while the other is still waiting for authorization.
+        if (!m_timezoneWrite) {
+            m_timezone = props.value(QStringLiteral("Timezone")).toString();
+            if (m_timezone.isEmpty()) {
+                m_timezone = QString::fromUtf8(QTimeZone::systemTimeZoneId());
+            }
+        }
+        if (!m_ntpWrite) {
+            m_ntp = props.value(QStringLiteral("NTP")).toBool();
+        }
+        m_canNtp = props.value(QStringLiteral("CanNTP")).toBool();
+        emit changed();
+    });
 }
 
 QStringList DateTime::timezones() const
@@ -65,24 +103,46 @@ QString DateTime::describe(const QString& zone) const
         .arg(QString(zone).replace(u'_', u' '));
 }
 
-void DateTime::call(const QString& method, const QVariantList& arguments)
+QDBusPendingCallWatcher* DateTime::call(const QString& method, const QVariantList& arguments)
 {
+    if (!m_bus.isConnected()) {
+        refresh();
+        return nullptr;
+    }
+    ++m_generation; // A read made before this request can no longer publish its snapshot.
     QDBusMessage message = QDBusMessage::createMethodCall(timedated, timedatedPath, timedated, method);
     message.setArguments(arguments);
     message.setInteractiveAuthorizationAllowed(true);
-    auto* watcher = new QDBusPendingCallWatcher(QDBusConnection::systemBus().asyncCall(message, 120000), this);
+    auto* watcher = new QDBusPendingCallWatcher(m_bus.asyncCall(message, 120000), this);
     connect(watcher, &QDBusPendingCallWatcher::finished, this, [this](QDBusPendingCallWatcher* w) {
         w->deleteLater();
-        refresh(); // whether it worked or not, the page shows how things really are
+        if (w == m_ntpWrite) {
+            m_ntpWrite = nullptr;
+        } else if (w == m_timezoneWrite) {
+            m_timezoneWrite = nullptr;
+        }
+        // Even a superseded write can change the service if authorized last.
+        refresh();
     });
+    return watcher;
 }
 
 void DateTime::setNtp(bool on)
 {
-    call(QStringLiteral("SetNTP"), { on, true });
+    m_ntpWrite = call(QStringLiteral("SetNTP"), { on, true });
+    if (m_ntpWrite) {
+        m_ntp = on;
+        emit changed();
+    }
 }
 
 void DateTime::setTimezone(const QString& zone)
 {
-    call(QStringLiteral("SetTimezone"), { zone, true });
+    m_timezoneWrite = call(QStringLiteral("SetTimezone"), { zone, true });
+    if (m_timezoneWrite) {
+        m_timezone = zone;
+        emit changed();
+    }
 }
+
+#include "moc_datetime.cpp"

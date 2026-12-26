@@ -10,6 +10,7 @@
 
 #include "defaults.h"
 #include "kdeconfig.h"
+#include "language.h"
 #include "controls.h"
 #include "preferences.h"
 #include "privatehome.h"
@@ -203,6 +204,84 @@ class PreferencesTest : public QObject {
     }
 
 private slots:
+    void interfaceLanguages()
+    {
+        using namespace vela::language;
+        const QStringList codes { QStringLiteral("en"), QStringLiteral("pt"), QStringLiteral("fr"),
+            QStringLiteral("es_ES"), QStringLiteral("de") };
+        const QLocale spain(QStringLiteral("es_ES"));
+        const QStringList european { QStringLiteral("en"), QStringLiteral("es_150"), QStringLiteral("es") };
+        QCOMPARE(systemLanguage(spain, european), QStringLiteral("es_150"));
+        QCOMPARE(systemLanguage(spain, european + codes), QStringLiteral("es_ES"));
+        QCOMPARE(systemLanguage(spain, { QStringLiteral("es-150") }), QStringLiteral("es-150"));
+        QCOMPARE(systemLanguage(QLocale(QStringLiteral("es_MX")), european), QStringLiteral("es"));
+        QCOMPARE(systemLanguage(QLocale(QStringLiteral("es_AR")), { QStringLiteral("es_150") }), QStringLiteral("en"));
+        QCOMPARE(systemLanguage(QLocale(QStringLiteral("fr_CA")), codes), QStringLiteral("fr"));
+        QCOMPARE(systemLanguage(QLocale(QStringLiteral("de_AT")), codes), QStringLiteral("de"));
+        QCOMPARE(systemLanguage(QLocale(QStringLiteral("pt_BR")), codes), QStringLiteral("pt"));
+        QCOMPARE(systemLanguage(QLocale(QStringLiteral("pt_PT")), codes), QStringLiteral("en"));
+        QCOMPARE(localeFor(QStringLiteral("es_ES")).territory(), QLocale::Spain);
+        QCOMPARE(inRegion(QLocale::English, QLocale::UnitedStates).name(), QStringLiteral("en_US"));
+        QCOMPARE(inRegion(QLocale::English, QLocale::Italy).name(), QStringLiteral("en_IT"));
+        QCOMPARE(inRegion(QLocale::English, QLocale::Russia).name(), QStringLiteral("en_001"));
+        QCOMPARE(inRegion(QLocale::English, QLocale::AnyTerritory).name(), QStringLiteral("en_US"));
+        QCOMPARE(inRegion(QLocale::Italian, QLocale::UnitedStates).name(), QStringLiteral("it_IT"));
+
+        Preferences prefs;
+        QStringList listed;
+        const QVariantList entries = prefs.languages();
+        for (const QVariant& entry : entries) {
+            const QVariantMap item = entry.toMap();
+            QVERIFY(!item.value(QStringLiteral("text")).toString().isEmpty());
+            listed.append(item.value(QStringLiteral("code")).toString());
+        }
+        QCOMPARE(listed, available());
+        QCOMPARE(listed.count(QStringLiteral("en")), 1);
+    }
+
+    void legacyLanguageFallbacks()
+    {
+        // Qt 6.7 and 6.8 return these lists without generic truncations.
+        const auto choose = [](const QStringList& tags, const QStringList& codes) {
+            return vela::language::languageForTags(vela::language::withLanguageFallbacks(tags), codes);
+        };
+        const QStringList codes { "de", "fr", "it", "es", "pt", "zh", "zh_Hant" };
+        QCOMPARE(choose({ "de-Latn-AT", "de-AT" }, codes), "de");
+        QCOMPARE(choose({ "fr-Latn-CA", "fr-CA" }, codes), "fr");
+        QCOMPARE(choose({ "es-Latn-MX", "es-MX" }, codes), "es");
+        QCOMPARE(choose({ "zh-Hant-HK", "zh-HK" }, codes), "zh_Hant");
+        QCOMPARE(choose({ "de-AT", "it-IT", "it" }, codes), "it");
+        QCOMPARE(choose({ "pt-Latn-PT", "pt-PT" }, codes), "en");
+        QCOMPARE(choose({ "pt-Latn-BR", "pt-BR" }, codes), "pt");
+    }
+
+    void languageChoice()
+    {
+        Preferences prefs;
+        QQmlEngine engine;
+        vela::controls::install(engine, Appearance::Mode::Apps);
+        engine.rootContext()->setContextProperty(QStringLiteral("Prefs"), &prefs);
+        // The Settings module flattens pages/ next to Choice.qml.
+        QFile page(QStringLiteral(SETTINGS_QML_DIR "/pages/TimeLanguagePage.qml"));
+        QVERIFY(page.open(QIODevice::ReadOnly));
+        QQmlComponent component(&engine);
+        component.setData(
+            page.readAll(), QUrl::fromLocalFile(QStringLiteral(SETTINGS_QML_DIR "/TimeLanguagePage.qml")));
+        QScopedPointer<QObject> object(component.create());
+        QVERIFY2(object, qPrintable(component.errorString()));
+        auto* choice = object->findChild<QQuickItem*>(QStringLiteral("languageChoice"));
+        QVERIFY(choice);
+        const QStringList& codes = vela::language::available();
+        QCOMPARE(choice->property("count").toInt(), codes.size() + 1);
+        for (int i = int(codes.size()); i >= 0; --i) {
+            QVERIFY(QMetaObject::invokeMethod(choice, "chosen", Q_ARG(int, i)));
+            engine.retranslate();
+            QCOMPARE(choice->property("currentIndex").toInt(), i);
+            QVERIFY(!choice->property("displayText").toString().isEmpty());
+            QCOMPARE(vela::language::configured(), codes.value(i - 1));
+        }
+    }
+
     void taskbarSettings()
     {
         write("[appearance]\nappTheme=dark\n"
@@ -339,6 +418,20 @@ private slots:
         write("[appearance]\nappTheme=dark\n");
     }
 
+    void passwordManagerAvailabilityOnReload()
+    {
+        Preferences prefs;
+        const QMetaProperty installed =
+            prefs.metaObject()->property(prefs.metaObject()->indexOfProperty("anySecretBackendInstalled"));
+        QVERIFY(installed.hasNotifySignal());
+        QSignalSpy changed(&prefs, installed.notifySignal());
+        prefs.reload();
+        QVERIFY(!changed.isEmpty());
+        QCOMPARE(installed.read(&prefs).toBool(),
+            prefs.isSecretBackendInstalled(QStringLiteral("kwallet"))
+                || prefs.isSecretBackendInstalled(QStringLiteral("gnome")));
+    }
+
     void defaultsBeforeAnyChoice()
     {
         Preferences prefs;
@@ -381,7 +474,7 @@ private slots:
         QVERIFY(prefs.clock24());
     }
 
-    // appearance/accentSource (shell/src/accentsource.h): the theme decides
+    // appearance/accentSource (common/src/accentsource.h): the theme decides
     // until the user chooses; only the three names are written, and a value
     // another program wrote is reread.
     void accentSource()
@@ -488,13 +581,21 @@ private slots:
         QCOMPARE(prefs.timeFormat(), QStringLiteral("h:mm AP"));
         prefs.setClock24(true);
         QCOMPARE(saved(QStringLiteral("clock/hours")).toInt(), 24);
+        QCOMPARE(prefs.dateOrder(), QString());
+        prefs.setDateOrder(QStringLiteral("ymd"));
+        QCOMPARE(saved(QStringLiteral("clock/date")).toString(), QStringLiteral("ymd"));
+        QCOMPARE(vela::dates::Dates::instance()->numeric(), QStringLiteral("yyyy-MM-dd"));
+        prefs.setDateOrder(QStringLiteral("nonsense"));
+        QCOMPARE(prefs.dateOrder(), QStringLiteral("ymd"));
+        prefs.setDateOrder(QString());
+        QVERIFY(vela::dates::Dates::instance()->numeric() != QStringLiteral("yyyy-MM-dd"));
         prefs.setClockSeconds(true);
         QCOMPARE(saved(QStringLiteral("taskbar/clockSeconds")).toBool(), true);
         prefs.setClockDate(false);
         QCOMPARE(saved(QStringLiteral("taskbar/showDate")).toBool(), false);
         prefs.setNotificationCount(false);
         QCOMPARE(saved(QStringLiteral("taskbar/notificationCount")).toBool(), false);
-        QCOMPARE(clock.count(), 5);
+        QCOMPARE(clock.count(), 7);
         prefs.setStartPinned(false);
         QCOMPARE(saved(QStringLiteral("start/showPinned")).toBool(), false);
         QCOMPARE(start.count(), 1);
@@ -515,7 +616,7 @@ private slots:
         prefs.setNotificationCount(false);
         prefs.setStartPinned(false);
         prefs.setDesktopIcons(false);
-        QCOMPARE(clock.count(), 5);
+        QCOMPARE(clock.count(), 7);
         QCOMPARE(start.count(), 1);
         QCOMPARE(desktop.count(), 1);
     }
@@ -1972,6 +2073,59 @@ private slots:
         prefs.setLanguage(QStringLiteral("en"));
         QCOMPARE(prefs.language(), QStringLiteral("en"));
         QCOMPARE(prefs.saveError(), QString());
+    }
+
+    void deferredWatchingReconcilesDesktopChanges()
+    {
+        const QString path = QStringLiteral("config/kcminputrc");
+        const auto restore = qScopeGuard([&] { QFile::remove(home().filePath(path)); });
+        QVERIFY(writeFile(path, "[Mouse]\ncursorSize=24\n"));
+        Preferences prefs(nullptr, Preferences::WatchMode::Deferred);
+        prefs.refreshDesktopThemes();
+        QCOMPARE(prefs.cursorSize(), 24);
+        QSignalSpy desktop(&prefs, &Preferences::desktopThemesChanged);
+        QVERIFY(writeFile(path, "[Mouse]\ncursorSize=48\n"));
+        prefs.startWatching();
+        QCOMPARE(desktop.count(), 1);
+        QCOMPARE(prefs.cursorSize(), 48);
+        prefs.startWatching();
+        prefs.reload();
+        QCOMPARE(desktop.count(), 1);
+    }
+
+    void deferredWatchingInvalidatesResolvedThemesOnce()
+    {
+        const QString path = QStringLiteral("config/vela/themes/vela-deferred-test.conf");
+        QVERIFY(writeFile(path, "# Test theme\n"));
+        Preferences prefs(nullptr, Preferences::WatchMode::Deferred);
+        const auto installed = [&] {
+            return prefs.resolveTheme(QStringLiteral("vela-deferred-test")).value(QStringLiteral("installed")).toBool();
+        };
+        QVERIFY(installed());
+        const int before = prefs.themesRevision();
+        QSignalSpy themes(&prefs, &Preferences::themesChanged);
+        QSignalSpy desktop(&prefs, &Preferences::desktopThemesChanged);
+        QVERIFY(QFile::remove(home().filePath(path)));
+        prefs.startWatching();
+        prefs.startWatching();
+        QCOMPARE(prefs.themesRevision(), before + 1);
+        QCOMPARE(themes.count(), 1);
+        QCOMPARE(desktop.count(), 0);
+        QVERIFY(!installed());
+    }
+
+    void deferredWatchingAttachesOnStartWatching()
+    {
+        Preferences prefs(nullptr, Preferences::WatchMode::Deferred);
+        QSignalSpy themesChanged(&prefs, &Preferences::themesChanged);
+        QVERIFY(writeFile(QStringLiteral("data/vela/themes/deferred-a.conf"), "name = Deferred A\n"));
+        QTest::qWait(250);
+        QCOMPARE(themesChanged.count(), 0);
+
+        prefs.startWatching();
+        themesChanged.clear();
+        QVERIFY(writeFile(QStringLiteral("data/vela/themes/deferred-b.conf"), "name = Deferred B\n"));
+        QTRY_VERIFY_WITH_TIMEOUT(themesChanged.count() >= 1, 1500);
     }
 };
 

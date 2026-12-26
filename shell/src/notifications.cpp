@@ -8,7 +8,9 @@
 #include <QDBusArgument>
 #include <QDBusConnection>
 #include <QDBusConnectionInterface>
+#include <QDBusMessage>
 #include <QDBusMetaType>
+#include <QPointer>
 #include <QUrl>
 #include <QtDebug>
 
@@ -17,7 +19,6 @@
 namespace {
 
 constexpr int defaultTimeoutMs = 6000; // like Windows (about six seconds)
-constexpr int maxVisible = 4; // the oldest expire early
 
 // "image-data" (and the old "image_data" and "icon_data"): (iiibiiay).
 QImage decodeImage(const QVariant& value)
@@ -135,13 +136,37 @@ int NotificationServer::rowOf(uint id) const
 
 // ------------------------------------------------------------------ QML --
 
-void NotificationServer::invoke(uint id, const QString& action)
+void NotificationServer::invoke(uint id, const QString& action, QWindow* clicked)
 {
-    if (rowOf(id) < 0) {
+    if (const int row = rowOf(id); row >= 0) {
+        run(id, action, QString(m_items[size_t(row)].sender), clicked);
+    }
+}
+
+void NotificationServer::run(uint id, const QString& action, const QString& sender, QWindow* clicked)
+{
+    if (sender.isEmpty() || !m_activator) {
+        Q_EMIT ActionInvoked(id, action);
+        close(id, Reason::Dismissed);
         return;
     }
-    Q_EMIT ActionInvoked(id, action);
-    close(id, Reason::Dismissed);
+    // It leaves the screen now; the app hears of the action, then of the
+    // closing, once it can raise its window.
+    close(id, Reason::Dismissed, false);
+    m_activator(sender, clicked, [self = QPointer(this), id, action, sender](const QString& token) {
+        if (!self) {
+            return;
+        }
+        if (!token.isEmpty()) {
+            QDBusMessage signal =
+                QDBusMessage::createTargetedSignal(sender, QStringLiteral("/org/freedesktop/Notifications"),
+                    QStringLiteral("org.freedesktop.Notifications"), QStringLiteral("ActivationToken"));
+            signal << id << token;
+            QDBusConnection::sessionBus().send(signal);
+        }
+        Q_EMIT self->ActionInvoked(id, action);
+        Q_EMIT self->NotificationClosed(id, uint(Reason::Dismissed));
+    });
 }
 
 void NotificationServer::dismiss(uint id)
@@ -158,6 +183,7 @@ void NotificationServer::collectPopups()
     for (uint id : ids) {
         close(id, Reason::Expired); // "expired": in the center, still alive
     }
+    Q_EMIT popupsVanish();
 }
 
 void NotificationServer::setHovered(bool hovered)
@@ -196,15 +222,25 @@ uint NotificationServer::Notify(const QString& app_name, uint replaces_id, const
     const QString& summary, const QString& body, const QStringList& actions, const QVariantMap& hints,
     int expire_timeout)
 {
-    const int existing = replaces_id ? rowOf(replaces_id) : -1;
-    // A replacement keeps its id, whether it is a popup or in the center:
-    // the app closes or replaces it again by that id.
-    const bool known = existing >= 0 || (replaces_id && historyRow(replaces_id) >= 0);
+    const QString caller = calledFromDBus() ? message().service() : QString();
+    int existing = replaces_id ? rowOf(replaces_id) : -1;
+    if (existing >= 0 && m_items[size_t(existing)].sender != caller) {
+        existing = -1;
+    }
+    int oldHistory = (replaces_id && existing < 0) ? historyRow(replaces_id) : -1;
+    if (oldHistory >= 0 && m_history.m_items[size_t(oldHistory)].sender != caller) {
+        oldHistory = -1;
+    }
+    // A replacement keeps its id only for the connection that owns it (or for
+    // the shell's own notifications when called in-process): another bus client
+    // cannot hijack a notification's sender or activation token.
+    const bool known = existing >= 0 || oldHistory >= 0;
     const uint id = known ? replaces_id : m_nextId++;
 
     Notification n;
     n.id = id;
     n.appName = app_name;
+    n.sender = caller;
     n.icon = iconFor(id, app_icon, hints);
     // Bounded before anything keeps them (popup, center, replacements).
     n.summary = summary.left(maxNotificationSummaryChars);
@@ -224,15 +260,16 @@ uint NotificationServer::Notify(const QString& app_name, uint replaces_id, const
     const bool expires = hints.value(QStringLiteral("x-vela-expires")).toBool();
 
     // Already in the notification center (replaced): updated there.
-    if (const int old = replaces_id ? historyRow(replaces_id) : -1; old >= 0 && existing < 0) {
-        NotificationHistory::Item& item = m_history.m_items[size_t(old)];
+    if (oldHistory >= 0) {
+        NotificationHistory::Item& item = m_history.m_items[size_t(oldHistory)];
+        item.appName = n.appName;
         item.icon = n.icon;
         item.summary = n.summary;
         item.body = n.body;
         item.actions = n.actions;
         item.hasDefault = n.hasDefault;
         item.time = QDateTime::currentDateTime();
-        Q_EMIT m_history.dataChanged(m_history.index(old), m_history.index(old));
+        Q_EMIT m_history.dataChanged(m_history.index(oldHistory), m_history.index(oldHistory));
         return id;
     }
     // Do not disturb, the user's or a rule's: straight into the center, no
@@ -245,6 +282,7 @@ uint NotificationServer::Notify(const QString& app_name, uint replaces_id, const
             m_items.erase(m_items.begin() + existing);
             endRemoveRows();
             Q_EMIT countChanged();
+            Q_EMIT popupsVanish();
         }
         if (n.transient) {
             m_images.remove(id); // iconFor() stored it; nothing will show it
@@ -289,10 +327,22 @@ uint NotificationServer::Notify(const QString& app_name, uint replaces_id, const
 
 void NotificationServer::CloseNotification(uint id)
 {
+    const QString caller = calledFromDBus() ? message().service() : QString();
+    if (const int row = rowOf(id); row >= 0) {
+        if (m_items[size_t(row)].sender != caller) {
+            return;
+        }
+    } else if (const int old = historyRow(id); old >= 0) {
+        if (m_history.m_items[size_t(old)].sender != caller) {
+            return;
+        }
+    } else {
+        return;
+    }
     close(id, Reason::Closed);
 }
 
-void NotificationServer::close(uint id, Reason reason)
+void NotificationServer::close(uint id, Reason reason, bool announce)
 {
     const int row = rowOf(id);
     if (row < 0) {
@@ -304,7 +354,9 @@ void NotificationServer::close(uint id, Reason reason)
             m_history.endRemoveRows();
             Q_EMIT m_history.countChanged();
             m_images.remove(id);
-            Q_EMIT NotificationClosed(id, uint(reason));
+            if (announce) {
+                Q_EMIT NotificationClosed(id, uint(reason));
+            }
         }
         return;
     }
@@ -320,7 +372,9 @@ void NotificationServer::close(uint id, Reason reason)
     Q_EMIT countChanged();
     if (!keep) {
         m_images.remove(id);
-        Q_EMIT NotificationClosed(id, uint(reason));
+        if (announce) {
+            Q_EMIT NotificationClosed(id, uint(reason));
+        }
     }
 }
 
@@ -328,7 +382,8 @@ void NotificationServer::toHistory(const Notification& n)
 {
     m_history.beginInsertRows({}, 0, 0);
     m_history.m_items.insert(m_history.m_items.begin(),
-        { n.id, n.appName, n.icon, n.summary, n.body, n.actions, n.hasDefault, QDateTime::currentDateTime() });
+        { n.id, n.appName, n.icon, n.summary, n.body, n.actions, n.hasDefault, QDateTime::currentDateTime(),
+            n.sender });
     m_history.endInsertRows();
     Q_EMIT m_history.countChanged();
     // A client that never stops would grow the center (and its images)
@@ -380,15 +435,15 @@ void NotificationServer::setAutomaticDoNotDisturb(bool on)
         for (uint id : ids) {
             close(id, Reason::Expired);
         }
+        Q_EMIT popupsVanish();
     }
     Q_EMIT silencedChanged();
 }
 
-void NotificationServer::invokeFromHistory(uint id, const QString& action)
+void NotificationServer::invokeFromHistory(uint id, const QString& action, QWindow* clicked)
 {
-    if (historyRow(id) >= 0) {
-        Q_EMIT ActionInvoked(id, action);
-        close(id, Reason::Dismissed);
+    if (const int row = historyRow(id); row >= 0) {
+        run(id, action, QString(m_history.m_items[size_t(row)].sender), clicked);
     }
 }
 
@@ -486,3 +541,5 @@ QImage NotificationImageProvider::requestImage(const QString& id, QSize* size, c
     }
     return image.scaled(requestedSize, Qt::KeepAspectRatio, Qt::SmoothTransformation);
 }
+
+#include "moc_notifications.cpp"

@@ -1,0 +1,47 @@
+# Shell surface style tokens recognized by common/src/themefile.h.
+# Format: <name> <Color|Number|Variant>
+# A key Styles.qml or taskbarLayout() starts reading goes here too: ctest
+# shell-themefile (shell/tests/themefile.cpp) checks the names against
+# shell/qml/Styles.qml and common/src/themefile.h in both directions, and
+# each kind against the way its reader takes it.
+
+taskbar-height Number
+taskbar-side-margin Number
+taskbar-split-gap Number
+taskbar-split-radius Number
+taskbar-flush Number
+taskbar-stroke Color
+taskbar-button-width Number
+taskbar-button-height Number
+taskbar-button-radius Number
+taskbar-icon-size Number
+taskbar-spacing Number
+
+startmenu-variant Variant
+startmenu-width Number
+startmenu-height Number
+startmenu-radius Number
+startmenu-surface Color
+startmenu-cell-height Number
+
+quicksettings-variant Variant
+quicksettings-radius Number
+quicksettings-tile-radius Number
+quicksettings-surface Color
+quicksettings-borderless Number
+quicksettings-inline-arrow Number
+quicksettings-flat-footer Number
+quicksettings-thick-slider Number
+
+notifications-variant Variant
+notifications-radius Number
+notifications-card-radius Number
+notifications-surface Color
+notifications-today-radius Number
+notifications-focus Number
+
+taskbar-variant Variant
+taskbar-margin Number
+taskbar-radius Number
+taskbar-fit Number
+taskbar-edge Number

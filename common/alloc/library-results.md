@@ -34,6 +34,7 @@ Checked against wlroots 0.20.2, libwayland 1.26.0 and systemd 262.
 | `timerfd_create` (Vela's own: an output's latch and virtual vblank) | Descriptor exhaustion. Without its latch an output draws at the backend's frame event; without its virtual vblank a headless output follows the backend's frames. |
 | `sd_event_add_io`, `_time`, `_time_relative`, `_child`, `_signal`, `_defer` | Negative errno, for descriptors (the first timer of a clock creates a `timerfd`, `pidfd`, `signalfd`), a finished or forked loop, and memory. Each caller logs and continues without the source, or takes the source's action at once (the check's `SIGKILL`, the deferred `PropertiesChanged`). |
 | `sd_bus_*` | Negative errno from the bus, the peer, the message or memory; handled as D-Bus errors, as before. |
+| `sd_login_monitor_*`, `sd_uid_get_sessions`, `sd_session_get_*` (`vela-login-watch`) | Negative errno from logind's runtime files, an invalid identifier or memory. A login that ended (`-ENXIO`) is skipped; any other failure counts as another desktop, so the password manager's units are given back. A monitor that cannot be created or polled ends the watch, and the units stay masked until logout. |
 | `wlr_ext_foreign_toplevel_handle_v1_create` | Reads its identifier from `/dev/urandom`, opened on first use: descriptor exhaustion. The window then has no ext-foreign-toplevel handle, which every user of `ext_handle` allows. |
 | `wlr_xwayland_create`, `wlr_swapchain_create`, `wlr_drm_syncobj_timeline_create`, `wlr_linux_drm_syncobj_manager_v1_create`, `wlr_linux_dmabuf_v1_create_with_renderer`, backends and renderers | Start processes, open devices, query the kernel or the GPU. Each caller already falls back (no Xwayland, the software cursor, implicit sync). |
 | `gbm_create_device` | Device and driver errors. |
@@ -45,4 +46,4 @@ Checked against wlroots 0.20.2, libwayland 1.26.0 and systemd 262.
 
 | Call | Fallback |
 |---|---|
-| `pixman_region32_*` | The damage fallback ("The premise", item 4): the output is redrawn whole. |
+| wlroots region conversion in `region_wlr.c` | Redraw or report the full buffer if damage is lost. An invalid clip fails the pass. See item 4 in the allocation policy. |

@@ -173,9 +173,12 @@ Item {
     readonly property rect area: Qt.rect(x + motion.area.x, y + motion.area.y, motion.area.width, motion.area.height)
 
     // --- keyboard ---
+    // The pointer chose the current row: it stays where it is, or the rows
+    // that pass under a still pointer would stop the wheel.
+    property bool pointing: false
     // The current row scrolled into view, when the rows scroll.
     onCurrentIndexChanged: {
-        if (currentIndex < 0 || !scroller.interactive) {
+        if (currentIndex < 0 || !scroller.interactive || pointing) {
             return
         }
         const top = rowY(currentIndex)
@@ -301,6 +304,7 @@ Item {
             contentHeight: panel.contentHeight
             interactive: contentHeight > height
             boundsBehavior: Flickable.StopAtBounds
+            WheelScroll {}
             clip: interactive
 
         Column {
@@ -412,14 +416,12 @@ Item {
                             anchors.verticalCenter: parent.verticalCenter
                             visible: panel.hasIcons
                             opacity: row.usable ? 1 : 0.4
-                            Image {
+                            Icon {
                                 anchors.fill: parent
                                 visible: row.entry.checked === undefined && !!row.entry.icon
                                 source: row.entry.icon
                                     ? (row.entry.icon.indexOf(":") > 0 ? Theme.versionedIcon(row.entry.icon) : Theme.icons + encodeURIComponent(row.entry.icon))
                                     : ""
-                                sourceSize: Qt.size(width, height)
-                                smooth: true
                             }
                             Shape {
                                 anchors.fill: parent
@@ -496,7 +498,9 @@ Item {
                         hoverEnabled: true
                         acceptedButtons: Qt.LeftButton | Qt.RightButton
                         onEntered: {
+                            panel.pointing = true
                             panel.currentIndex = row.usable ? row.index : -1
+                            panel.pointing = false
                             panel.hovered(row.index, row.y + panel.padding - scroller.contentY)
                         }
                         onExited: {

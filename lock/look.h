@@ -5,7 +5,7 @@
 
 // What the lock screen takes from the theme and the accent (lock/main.cpp
 // draws with it): the effective accent, by the rule Style follows
-// (shell/src/accentsource.h), and under controls-variant=expressive Vela
+// (common/src/accentsource.h), and under controls-variant=expressive Vela
 // Expressive's look, with the tonal roles of that accent (Tonal Spot,
 // common/color/scheme.h). Pure functions over their inputs, for
 // lock/tests/test_lock_look.cpp; configuredLook() reads the files.
@@ -40,6 +40,7 @@ struct Look {
     // The dark scheme's roles (the lock draws light on a dimmed wallpaper
     // in both modes, Vela's choice), set when expressive.
     QColor primary;
+    QColor onPrimary;
     QColor primaryContainer;
     QColor onPrimaryContainer;
     QColor surfaceContainerHighest;
@@ -74,6 +75,7 @@ inline Look lookFrom(const QVariantMap& theme, bool light, vela::accent::Source 
         }
         const vela::color::Roles roles = vela::color::tonalSpot(schemeSource.rgb(), true);
         look.primary = fromArgb(roles.primary);
+        look.onPrimary = fromArgb(roles.onPrimary);
         look.primaryContainer = fromArgb(roles.primaryContainer);
         look.onPrimaryContainer = fromArgb(roles.onPrimaryContainer);
         look.surfaceContainerHighest = fromArgb(roles.surfaceContainerHighest);
@@ -85,7 +87,7 @@ inline Look lookFrom(const QVariantMap& theme, bool light, vela::accent::Source 
 
 // The look the session has: vela.conf's theme, vela-shell.conf's accent
 // and the shell's wallpaper color cache, as Style reads them
-// (shell/src/appearance.cpp, the shell's mode).
+// (common/src/appearance.cpp, the shell's mode).
 inline Look configuredLook()
 {
     QSettings shell(QStringLiteral("Vela"), QStringLiteral("vela-shell"));
@@ -109,6 +111,13 @@ inline double contrast(const QColor& a, const QColor& b)
     const double la = luminance(a);
     const double lb = luminance(b);
     return (std::max(la, lb) + 0.05) / (std::min(la, lb) + 0.05);
+}
+
+// Text over a color: white if it reads there (3:1), else black, as
+// Theme.readableOn() (common/controls/Theme.qml).
+inline QColor readableOn(const QColor& background)
+{
+    return contrast(background, Qt::white) >= 3.0 ? QColor(Qt::white) : QColor(Qt::black);
 }
 
 // The lightest color of `behind` in `box` (physical pixels) as the clock
