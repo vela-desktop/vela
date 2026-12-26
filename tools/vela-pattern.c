@@ -64,6 +64,8 @@
 // "touch-up ID", "touch-cancel" and "touch-frame" (docs/touch.md §10);
 // "vela-pattern: touch-ready" once the compositor has its wl_touch, so
 // that a test touches only then.
+// --log-touch-times adds "vela-pattern: touch-time ID MS" for each event
+// with a timestamp, to compare the intervals before and after edge replay.
 // --drag-source: a finger touching the window, or a left press, starts a
 // drag and drop offering text (wl_data_device.start_drag with that serial),
 // and logs "vela-pattern: drag-start", then "drag-target MIME" (or
@@ -191,6 +193,7 @@ static int maximizedParent;
 static int firstCommitDelayMs;
 static int logPointer;
 static int logTouch;
+static int logTouchTimes;
 static int dragSource;
 static int internalDrag;
 static int grabOnTouch; // 1 move, 2 resize from the bottom-right corner
@@ -523,6 +526,9 @@ static void onTouchDown(void *data, struct wl_touch *touch, uint32_t serial, uin
     int32_t id, wl_fixed_t x, wl_fixed_t y)
 {
     fprintf(stderr, "vela-pattern: touch-down %d %.1f %.1f\n", id, wl_fixed_to_double(x), wl_fixed_to_double(y));
+    if (logTouchTimes) {
+        fprintf(stderr, "vela-pattern: touch-time %d %u\n", id, time);
+    }
     if (touched == childSurface) {
         wl_subsurface_set_position(child, 80, 60);
         wl_surface_commit(surface);
@@ -554,6 +560,9 @@ static void onTouchDown(void *data, struct wl_touch *touch, uint32_t serial, uin
 static void onTouchUp(void *data, struct wl_touch *touch, uint32_t serial, uint32_t time, int32_t id)
 {
     fprintf(stderr, "vela-pattern: touch-up %d\n", id);
+    if (logTouchTimes) {
+        fprintf(stderr, "vela-pattern: touch-time %d %u\n", id, time);
+    }
     if (menuTouchSerial) {
         xdg_toplevel_show_window_menu(toplevel, seat, menuTouchSerial, 10, 10);
         menuTouchSerial = 0;
@@ -563,6 +572,9 @@ static void onTouchUp(void *data, struct wl_touch *touch, uint32_t serial, uint3
 static void onTouchMotion(void *data, struct wl_touch *touch, uint32_t time, int32_t id, wl_fixed_t x, wl_fixed_t y)
 {
     fprintf(stderr, "vela-pattern: touch-motion %d %.1f %.1f\n", id, wl_fixed_to_double(x), wl_fixed_to_double(y));
+    if (logTouchTimes) {
+        fprintf(stderr, "vela-pattern: touch-time %d %u\n", id, time);
+    }
 }
 static void onTouchFrame(void *data, struct wl_touch *touch)
 {
@@ -1156,6 +1168,8 @@ int main(int argc, char** argv)
             logPointer = 1;
         } else if (!strcmp(argv[arg], "--log-touch")) {
             logTouch = 1;
+        } else if (!strcmp(argv[arg], "--log-touch-times")) {
+            logTouch = logTouchTimes = 1;
         } else if (!strcmp(argv[arg], "--move-on-touch")) {
             grabOnTouch = logTouch = 1;
         } else if (!strcmp(argv[arg], "--move-child-on-touch")) {

@@ -15,6 +15,7 @@ extern "C" {
 #include "color.h"
 #include "cursor_size.h"
 #include "legacy_names.h"
+#include "touch_config.h"
 }
 
 #include "batterysettings.h"
@@ -734,6 +735,7 @@ void Preferences::reloadCompositor()
     m_touchpadNatural = flag(QStringLiteral("touchpad-natural-scroll"), true);
     m_threeFingers = value(QStringLiteral("touchpad-three-fingers"), QStringLiteral("app"));
     m_fourFingers = value(QStringLiteral("touchpad-four-fingers"), QStringLiteral("desktop"));
+    readTouchSettings();
     emit inputChanged();
     queryCompositor();
     emit nightLightChanged();
@@ -2823,6 +2825,145 @@ void Preferences::setFourFingers(const QString& action)
         keepOrRestore(saveCompositor({ { QStringLiteral("touchpad-four-fingers"), action } }), m_fourFingers, previous);
         emit inputChanged();
     }
+}
+
+// ------------------------------------------------------------- touchscreen --
+
+namespace {
+
+bool validTouchOutput(const QString& name)
+{
+    return name.toUtf8().size() < VELA_TOUCH_OUTPUT_SIZE && !name.contains(u'\n') && !name.contains(u'\r')
+        && !name.contains(QChar::Null);
+}
+
+// Normalize only the seven gesture keys. A malformed entry on one edge
+// falls back to that edge's own action and never changes another setting.
+QString touchGesture(const QString& key, const QString& action)
+{
+    const QByteArray text = action.toUtf8();
+    for (const auto& edge : vela_touch_edges) {
+        if (key == QLatin1String(edge.key)) {
+            return QString::fromLatin1(vela_touch_actions[vela_touch_edge_action(text.constData(), edge.fallback)]);
+        }
+    }
+    if (key == QLatin1String("touchscreen-edge-fullscreen")) {
+        const auto mode = vela_touch_fullscreen(text.constData());
+        return mode == VELA_FULLSCREEN_DIRECT ? QStringLiteral("yes")
+            : mode == VELA_FULLSCREEN_OFF     ? QStringLiteral("no")
+                                              : QStringLiteral("tab");
+    }
+    if (key == QLatin1String("touchscreen-three-fingers") || key == QLatin1String("touchscreen-four-fingers")) {
+        const auto fallback =
+            key == QLatin1String("touchscreen-three-fingers") ? VELA_TOUCH_THREE_FINGERS : VELA_TOUCH_FOUR_FINGERS;
+        const auto swipe = vela_swipe_parse(text.constData(), fallback);
+        return swipe == VELA_SWIPE_APP    ? QStringLiteral("app")
+            : swipe == VELA_SWIPE_DESKTOP ? QStringLiteral("desktop")
+                                          : QStringLiteral("no");
+    }
+    return {};
+}
+
+} // namespace
+
+void Preferences::readTouchSettings()
+{
+    const auto flag = [this](const QString& key, bool fallback) {
+        const QString value = compositorValue(key);
+        return value.isEmpty()
+            ? fallback
+            : value == QLatin1String("yes") || value == QLatin1String("1") || value == QLatin1String("true");
+    };
+    m_touchscreen = flag(QStringLiteral("touchscreen"), true);
+    const QString output = compositorValue(QStringLiteral("touchscreen-output"));
+    m_touchscreenOutput = validTouchOutput(output) ? output : QString();
+    m_touchHold = flag(QStringLiteral("touch-hold"), true);
+    m_touchHoldTime = vela_touch_hold_time(compositorValue(QStringLiteral("touch-hold-time")).toUtf8().constData());
+    m_touchDoubleTapTime =
+        vela_touch_double_tap_time(compositorValue(QStringLiteral("touch-double-tap-time")).toUtf8().constData());
+    m_touchTolerance = vela_touch_tolerance(compositorValue(QStringLiteral("touch-tolerance")).toUtf8().constData());
+    m_touchIndicator = flag(QStringLiteral("touch-indicator"), false);
+    const auto read = [this](
+                          const QString& key) { m_touchGestures.insert(key, touchGesture(key, compositorValue(key))); };
+    for (const auto& edge : vela_touch_edges) {
+        read(QString::fromLatin1(edge.key));
+    }
+    read(QStringLiteral("touchscreen-edge-fullscreen"));
+    read(QStringLiteral("touchscreen-three-fingers"));
+    read(QStringLiteral("touchscreen-four-fingers"));
+}
+
+QVariantMap Preferences::touchLimits() const
+{
+    return {
+        { QStringLiteral("touchHoldTimeMin"), VELA_TOUCH_HOLD_MS_MIN },
+        { QStringLiteral("touchHoldTimeMax"), VELA_TOUCH_HOLD_MS_MAX },
+        { QStringLiteral("touchDoubleTapTimeMin"), VELA_TOUCH_DOUBLE_TAP_MS_MIN },
+        { QStringLiteral("touchDoubleTapTimeMax"), VELA_TOUCH_DOUBLE_TAP_MS_MAX },
+        { QStringLiteral("touchToleranceMin"), VELA_TOUCH_TOLERANCE_MIN },
+        { QStringLiteral("touchToleranceMax"), VELA_TOUCH_TOLERANCE_MAX },
+    };
+}
+
+template <typename T> void Preferences::setTouchValue(T& slot, const T& value, const QString& key, const QString& text)
+{
+    if (slot != value) {
+        const auto previous = slot;
+        slot = value;
+        keepOrRestore(saveCompositor({ { key, text } }), slot, previous);
+        emit inputChanged();
+    }
+}
+
+void Preferences::setTouchscreen(bool value)
+{
+    setTouchValue(m_touchscreen, value, QStringLiteral("touchscreen"), yesNo(value));
+}
+
+void Preferences::setTouchscreenOutput(const QString& value)
+{
+    if (!validTouchOutput(value)) {
+        return;
+    }
+    setTouchValue(m_touchscreenOutput, value, QStringLiteral("touchscreen-output"), value);
+}
+
+void Preferences::setTouchHold(bool value)
+{
+    setTouchValue(m_touchHold, value, QStringLiteral("touch-hold"), yesNo(value));
+}
+
+void Preferences::setTouchHoldTime(int value)
+{
+    value = std::clamp(value, VELA_TOUCH_HOLD_MS_MIN, VELA_TOUCH_HOLD_MS_MAX);
+    setTouchValue(m_touchHoldTime, value, QStringLiteral("touch-hold-time"), QString::number(value));
+}
+
+void Preferences::setTouchDoubleTapTime(int value)
+{
+    value = std::clamp(value, VELA_TOUCH_DOUBLE_TAP_MS_MIN, VELA_TOUCH_DOUBLE_TAP_MS_MAX);
+    setTouchValue(m_touchDoubleTapTime, value, QStringLiteral("touch-double-tap-time"), QString::number(value));
+}
+
+void Preferences::setTouchTolerance(int value)
+{
+    value = std::clamp(value, VELA_TOUCH_TOLERANCE_MIN, VELA_TOUCH_TOLERANCE_MAX);
+    setTouchValue(m_touchTolerance, value, QStringLiteral("touch-tolerance"), QString::number(value));
+}
+
+void Preferences::setTouchIndicator(bool value)
+{
+    setTouchValue(m_touchIndicator, value, QStringLiteral("touch-indicator"), yesNo(value));
+}
+
+void Preferences::setTouchGesture(const QString& key, const QString& action)
+{
+    if (!m_touchGestures.contains(key) || touchGesture(key, action) != action) {
+        return;
+    }
+    QVariantMap updated = m_touchGestures;
+    updated.insert(key, action);
+    setTouchValue(m_touchGestures, updated, key, action);
 }
 
 // --------------------------------------------------------------- clipboard --

@@ -7,7 +7,6 @@
 #include "util.h"
 
 #include <math.h>
-#include <stdlib.h>
 #include <string.h>
 
 // ------------------------------------------------------------- settings --
@@ -20,20 +19,12 @@ void vela_touch_settings_default(struct vela_touch_settings *settings)
     settings->hold_ms = VELA_TOUCH_HOLD_MS;
     settings->double_tap_ms = VELA_TOUCH_DOUBLE_TAP_MS;
     settings->tolerance = VELA_TOUCH_TOLERANCE;
-}
-
-// A whole number brought into [min, max]; `fallback` if it isn't one.
-static int number(const struct vela_config *config, const char *key, int fallback, int min, int max)
-{
-    const char *text = vela_config_get(config, key, "");
-    char *end = NULL;
-    // On overflow strtol returns LONG_MIN or LONG_MAX, which clamp to the
-    // same endpoints as any other whole number outside the setting's range.
-    long value = strtol(text, &end, 10);
-    if (text == end || *end) {
-        return fallback;
+    for (int i = 0; i < VELA_EDGE_COUNT; ++i) {
+        settings->edges[i] = vela_touch_edges[i].fallback;
     }
-    return value < min ? min : value > max ? max : (int)value;
+    settings->fullscreen = VELA_FULLSCREEN_TAB;
+    settings->three_fingers = VELA_TOUCH_THREE_FINGERS;
+    settings->four_fingers = VELA_TOUCH_FOUR_FINGERS;
 }
 
 void vela_touch_settings_read(struct vela_touch_settings *settings, const struct vela_config *config)
@@ -45,12 +36,20 @@ void vela_touch_settings_read(struct vela_touch_settings *settings, const struct
         strcpy(settings->output, output);
     }
     settings->hold = vela_config_flag(config, "touch-hold", true);
-    settings->hold_ms =
-        (uint32_t)number(config, "touch-hold-time", VELA_TOUCH_HOLD_MS, VELA_TOUCH_HOLD_MS_MIN, VELA_TOUCH_HOLD_MS_MAX);
-    settings->double_tap_ms = (uint32_t)number(config, "touch-double-tap-time", VELA_TOUCH_DOUBLE_TAP_MS,
-        VELA_TOUCH_DOUBLE_TAP_MS_MIN, VELA_TOUCH_DOUBLE_TAP_MS_MAX);
-    settings->tolerance =
-        number(config, "touch-tolerance", VELA_TOUCH_TOLERANCE, VELA_TOUCH_TOLERANCE_MIN, VELA_TOUCH_TOLERANCE_MAX);
+    settings->hold_ms = (uint32_t)vela_touch_hold_time(vela_config_get(config, "touch-hold-time", ""));
+    settings->double_tap_ms =
+        (uint32_t)vela_touch_double_tap_time(vela_config_get(config, "touch-double-tap-time", ""));
+    settings->tolerance = vela_touch_tolerance(vela_config_get(config, "touch-tolerance", ""));
+    settings->indicator = vela_config_flag(config, "touch-indicator", false);
+    for (int i = 0; i < VELA_EDGE_COUNT; ++i) {
+        settings->edges[i] =
+            vela_touch_edge_action(vela_config_get(config, vela_touch_edges[i].key, ""), settings->edges[i]);
+    }
+    settings->fullscreen = vela_touch_fullscreen(vela_config_get(config, "touchscreen-edge-fullscreen", ""));
+    settings->three_fingers =
+        vela_swipe_parse(vela_config_get(config, "touchscreen-three-fingers", ""), settings->three_fingers);
+    settings->four_fingers =
+        vela_swipe_parse(vela_config_get(config, "touchscreen-four-fingers", ""), settings->four_fingers);
 }
 
 // ------------------------------------------------------- output mapping --

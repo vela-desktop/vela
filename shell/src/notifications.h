@@ -96,8 +96,8 @@ public:
     // notification. Calls `done` once, at once or later, with the activation
     // token for the app, if there is one: only then does the app hear of the
     // click. Without an activator it hears at once, with no token.
-    using Activator =
-        std::function<void(const QString& sender, QWindow* clicked, std::function<void(const QString& token)> done)>;
+    using Activator = std::function<void(
+        const QString& sender, QWindow* clicked, int contactId, std::function<void(const QString& token)> done)>;
     void setActivator(Activator activator) { m_activator = std::move(activator); }
 
     static constexpr int maxVisible = 4; // the oldest expire early
@@ -106,8 +106,9 @@ public:
     QVariant data(const QModelIndex& index, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
 
-    // From QML, with the window the notification is in.
-    Q_INVOKABLE void invoke(uint id, const QString& action, QWindow* clicked = nullptr); // "default" for the click
+    // From QML, with the window and the finger that triggered the action
+    // (-1 for a mouse or keyboard click).
+    Q_INVOKABLE void invoke(uint id, const QString& action, QWindow* clicked = nullptr, int contactId = -1);
     Q_INVOKABLE void dismiss(uint id);
     // The mouse is over the notifications: they don't expire until it leaves.
     Q_INVOKABLE void setHovered(bool hovered);
@@ -122,7 +123,7 @@ public:
     bool automaticDoNotDisturb() const { return m_automaticDoNotDisturb; }
     void setAutomaticDoNotDisturb(bool on);
     bool silenced() const { return m_doNotDisturb || m_automaticDoNotDisturb; }
-    Q_INVOKABLE void invokeFromHistory(uint id, const QString& action, QWindow* clicked = nullptr);
+    Q_INVOKABLE void invokeFromHistory(uint id, const QString& action, QWindow* clicked = nullptr, int contactId = -1);
     Q_INVOKABLE void dismissFromHistory(uint id);
     Q_INVOKABLE void clearHistory();
 
@@ -171,7 +172,7 @@ private:
 
     // announce: false when the app hears of it later (run).
     void close(uint id, Reason reason, bool announce = true);
-    void run(uint id, const QString& action, const QString& sender, QWindow* clicked);
+    void run(uint id, const QString& action, const QString& sender, QWindow* clicked, int contactId);
     int rowOf(uint id) const;
     QString iconFor(uint id, const QString& appIcon, const QVariantMap& hints);
 

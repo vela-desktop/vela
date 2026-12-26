@@ -65,11 +65,6 @@ static void device_remove(struct test_device *device)
     free(device);
 }
 
-static void touch_frame(struct test_device *device)
-{
-    wl_signal_emit_mutable(&device->touch.events.frame, NULL);
-}
-
 static const char *touch_command(struct test_device *device, const struct vela_test_input *command)
 {
     const uint64_t bit = UINT64_C(1) << command->id;
@@ -87,8 +82,7 @@ static const char *touch_command(struct test_device *device, const struct vela_t
             .y = command->y,
         };
         wl_signal_emit_mutable(&device->touch.events.down, &event);
-        touch_frame(device);
-        return NULL;
+        break;
     }
     case VELA_TEST_INPUT_MOVE: {
         if (!(device->fingers & bit)) {
@@ -102,8 +96,7 @@ static const char *touch_command(struct test_device *device, const struct vela_t
             .y = command->y,
         };
         wl_signal_emit_mutable(&device->touch.events.motion, &event);
-        touch_frame(device);
-        return NULL;
+        break;
     }
     case VELA_TEST_INPUT_UP: {
         if (!(device->fingers & bit)) {
@@ -112,8 +105,7 @@ static const char *touch_command(struct test_device *device, const struct vela_t
         device->fingers &= ~bit;
         struct wlr_touch_up_event event = { .touch = &device->touch, .time_msec = now_msec(), .touch_id = command->id };
         wl_signal_emit_mutable(&device->touch.events.up, &event);
-        touch_frame(device);
-        return NULL;
+        break;
     }
     case VELA_TEST_INPUT_CANCEL:
         // Every finger down, as palm rejection does.
@@ -126,10 +118,13 @@ static const char *touch_command(struct test_device *device, const struct vela_t
             }
         }
         device->fingers = 0;
-        touch_frame(device);
-        return NULL;
+        break;
     default: return "not a touchscreen command";
     }
+    if (!command->defer_frame) {
+        wl_signal_emit_mutable(&device->touch.events.frame, NULL);
+    }
+    return NULL;
 }
 
 static void pen_axis(struct test_device *device, uint32_t axes, const struct vela_test_input *command)

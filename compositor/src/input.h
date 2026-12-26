@@ -34,7 +34,9 @@
 #include "lock_keys.h"
 #include "shortcuts.h"
 #include "super_numbers.h"
+#include "swipe.h"
 
+struct vela_output;
 struct vela_server;
 struct vela_touch;
 struct vela_tree;
@@ -47,13 +49,6 @@ struct wlr_relative_pointer_manager_v1;
 struct wlr_keyboard_shortcuts_inhibit_manager_v1;
 struct wlr_input_device;
 struct wlr_surface;
-
-enum vela_swipe_action {
-    VELA_SWIPE_NONE,
-    VELA_SWIPE_APP, // sideways: switch app (Alt+Tab)
-    VELA_SWIPE_DESKTOP, // sideways: switch virtual desktop
-    VELA_SWIPE_OTHER, // an unknown value in vela.conf: only up and down
-};
 
 // An icon dragged between apps: follows the cursor, offset as the app asks.
 struct vela_drag_icon {
@@ -90,14 +85,8 @@ struct vela_input {
     enum vela_swipe_action four_fingers;
 
     // The multi-finger swipe in progress: ours (an action) or the app's.
-    struct {
-        bool ours;
-        enum vela_swipe_action action;
-        int fingers;
-        double dx;
-        double dy;
-        int steps; // "switch app" steps already taken
-    } swipe;
+    struct vela_swipe swipe;
+    struct wlr_input_device *swipe_device; // only its own update/end events count
 
     // Super pressed and released alone: opens the Start menu, unless
     // super-opens-start=no (docs/keyboard.md §10). The taskbar numbers
@@ -250,7 +239,12 @@ void vela_input_keyboard_enter(struct vela_input *input, struct wlr_surface *sur
 void vela_input_cancel_drag(struct vela_input *input);
 // Cancel active seat grabs (popup grabs, and optionally drag grabs).
 void vela_input_end_grabs(struct vela_input *input, bool include_drag);
-// Cancel any in-progress compositor swipe gesture.
+// The same actions on a touchpad (active output) or a touchscreen
+// (mapped output). Displacements are relative to the start.
+void vela_input_swipe_update(struct vela_input *input, struct vela_swipe *swipe, struct vela_output *output);
+void vela_input_swipe_finish(
+    struct vela_input *input, const struct vela_swipe *swipe, struct vela_output *output, bool cancelled);
+// The lock or a modal prompt interrupts gestures on all devices.
 void vela_input_cancel_swipe(struct vela_input *input);
 
 // The drag icon where the cursor is.

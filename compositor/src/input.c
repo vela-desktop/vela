@@ -70,7 +70,8 @@
 #endif
 #endif
 
-// How far to move (touchpad units) for a gesture to count.
+// How far to move for a gesture to count, in touchpad units or in
+// displayed logical pixels on a touchscreen.
 #define SWIPE_THRESHOLD 90.0
 // "Switch app": one step per this much movement.
 #define APP_STEP 140.0
@@ -109,17 +110,6 @@ struct vela_constraint {
 };
 
 // -------------------------------------------------------------- settings --
-
-static enum vela_swipe_action swipe_action(const char *name)
-{
-    if (strcmp(name, "app") == 0) {
-        return VELA_SWIPE_APP;
-    }
-    if (strcmp(name, "desktop") == 0) {
-        return VELA_SWIPE_DESKTOP;
-    }
-    return strcmp(name, "no") == 0 ? VELA_SWIPE_NONE : VELA_SWIPE_OTHER;
-}
 
 #if WLR_HAS_LIBINPUT_BACKEND
 // Like the Windows pointer: 1-20, 10 in the middle; libinput goes from -1 to
@@ -211,8 +201,10 @@ static void load_pointer_settings(struct vela_input *input)
     struct vela_config settings;
     vela_config_read(&settings);
     input->wheel_factor = vela_clamp(atoi(vela_config_get(&settings, "mouse-scroll-lines", "3")), 1, 20) / 3.0;
-    input->three_fingers = swipe_action(vela_config_get(&settings, "touchpad-three-fingers", "app"));
-    input->four_fingers = swipe_action(vela_config_get(&settings, "touchpad-four-fingers", "desktop"));
+    input->three_fingers =
+        vela_swipe_parse(vela_config_get(&settings, "touchpad-three-fingers", "app"), VELA_SWIPE_OTHER);
+    input->four_fingers =
+        vela_swipe_parse(vela_config_get(&settings, "touchpad-four-fingers", "desktop"), VELA_SWIPE_OTHER);
     struct vela_pointer *pointer;
     wl_list_for_each (pointer, &input->pointers, link) {
         configure_pointer(pointer, &settings);
@@ -351,10 +343,15 @@ static void pointer_destroy(struct vela_pointer *pointer)
     free(pointer);
 }
 
+static void finish_touchpad_swipe(struct vela_input *input, uint32_t time_msec, bool cancelled);
+
 static void handle_pointer_destroy(struct wl_listener *listener, void *data)
 {
     struct vela_pointer *pointer = wl_container_of(listener, pointer, destroy);
     struct vela_input *input = pointer->input;
+    if (pointer->device == input->swipe_device) {
+        finish_touchpad_swipe(input, (uint32_t)(vela_now_ns() / VELA_NS_PER_MS), true);
+    }
     pointer_destroy(pointer);
     load_pointer_settings(input); // one mouse less: the touchpad may turn back on
 }
@@ -779,12 +776,19 @@ static void handle_swipe_begin(struct wl_listener *listener, void *data)
     struct vela_server *server = input->server;
     struct wlr_pointer_swipe_begin_event *event = data;
     vela_lock_note_activity(server->lock);
+    if (input->swipe_device && input->swipe_device != &event->pointer->base) {
+        return;
+    }
+    if (input->swipe_device) {
+        finish_touchpad_swipe(input, event->time_msec, true);
+    }
+    input->swipe_device = &event->pointer->base;
     memset(&input->swipe, 0, sizeof(input->swipe));
     input->swipe.action = event->fingers == 3 ? input->three_fingers
         : event->fingers == 4                 ? input->four_fingers
                                               : VELA_SWIPE_NONE;
     input->swipe.ours = input->swipe.action != VELA_SWIPE_NONE && !server->locked && !vela_focus_modal_layer(server)
-        && !vela_input_shortcuts_inhibited(input);
+        && !vela_input_shortcuts_inhibited(input) && !vela_touch_swiping(input->touch);
     if (!input->swipe.ours) {
         wlr_pointer_gestures_v1_send_swipe_begin(input->gestures, server->seat, event->time_msec, event->fingers);
     }
@@ -794,6 +798,9 @@ static void handle_swipe_update(struct wl_listener *listener, void *data)
 {
     struct vela_input *input = wl_container_of(listener, input, swipe_update);
     struct wlr_pointer_swipe_update_event *event = data;
+    if (input->swipe_device != &event->pointer->base) {
+        return;
+    }
     if (!input->swipe.ours) {
         wlr_pointer_gestures_v1_send_swipe_update(input->gestures, input->server->seat, event->time_msec, event->dx,
             event->dy);
@@ -801,43 +808,73 @@ static void handle_swipe_update(struct wl_listener *listener, void *data)
     }
     input->swipe.dx += event->dx;
     input->swipe.dy += event->dy;
+    vela_input_swipe_update(input, &input->swipe, NULL);
+}
+
+void vela_input_swipe_update(struct vela_input *input, struct vela_swipe *swipe, struct vela_output *output)
+{
+    struct vela_server *server = input->server;
+    const struct vela_switcher *switcher = server->switcher;
+    if (server->locked || (switcher->active ? switcher->generation != swipe->switcher : swipe->switcher != 0)) {
+        return; // Alt+Tab or another swipe owns it, or this swipe was dismissed
+    }
     // "Switch app": the Alt+Tab panel follows the fingers.
-    if (input->swipe.action == VELA_SWIPE_APP && fabs(input->swipe.dx) > fabs(input->swipe.dy)) {
-        int steps = (int)(input->swipe.dx / APP_STEP);
-        while (input->swipe.steps != steps) {
-            int direction = steps > input->swipe.steps ? 1 : -1;
-            vela_switcher_step(input->server, direction);
-            input->swipe.steps += direction;
+    if (swipe->action == VELA_SWIPE_APP && fabs(swipe->dx) > fabs(swipe->dy)) {
+        int steps = (int)(swipe->dx / APP_STEP);
+        while (swipe->steps != steps) {
+            int direction = steps > swipe->steps ? 1 : -1;
+            vela_switcher_swipe(server, direction, output);
+            swipe->steps += direction;
+            if (switcher->active) {
+                swipe->switcher = switcher->generation;
+            }
         }
     }
+}
+
+static void finish_touchpad_swipe(struct vela_input *input, uint32_t time_msec, bool cancelled)
+{
+    input->swipe_device = NULL;
+    if (!input->swipe.ours) {
+        wlr_pointer_gestures_v1_send_swipe_end(input->gestures, input->server->seat, time_msec, cancelled);
+        return;
+    }
+    input->swipe.ours = false;
+    vela_input_swipe_finish(input, &input->swipe, NULL, cancelled);
 }
 
 static void handle_swipe_end(struct wl_listener *listener, void *data)
 {
     struct vela_input *input = wl_container_of(listener, input, swipe_end);
-    struct vela_server *server = input->server;
     struct wlr_pointer_swipe_end_event *event = data;
-    if (!input->swipe.ours) {
-        wlr_pointer_gestures_v1_send_swipe_end(input->gestures, server->seat, event->time_msec, event->cancelled);
+    if (input->swipe_device == &event->pointer->base) {
+        finish_touchpad_swipe(input, event->time_msec, event->cancelled);
+    }
+}
+
+void vela_input_swipe_finish(
+    struct vela_input *input, const struct vela_swipe *swipe, struct vela_output *output, bool cancelled)
+{
+    struct vela_server *server = input->server;
+    if (swipe->switcher) {
+        if (swipe->switcher == server->switcher->generation) {
+            vela_switcher_finish(server, !cancelled && !server->locked);
+        }
         return;
     }
-    if (vela_switcher_active(server)) {
-        vela_switcher_finish(server, !event->cancelled);
+    if (cancelled || server->locked || vela_switcher_active(server)) {
         return;
     }
-    if (event->cancelled) {
-        return;
-    }
-    double dx = input->swipe.dx;
-    double dy = input->swipe.dy;
+    double dx = swipe->dx;
+    double dy = swipe->dy;
     bool vertical = fabs(dy) > fabs(dx);
     if (vertical && dy < -SWIPE_THRESHOLD) {
-        vela_shell_send(server, "task-view"); // up
+        vela_shell_send_to(server, output, "task-view"); // up
     } else if (vertical && dy > SWIPE_THRESHOLD) {
-        vela_shell_send(server, "show-desktop"); // down
-    } else if (!vertical && input->swipe.action == VELA_SWIPE_DESKTOP && fabs(dx) > SWIPE_THRESHOLD) {
+        vela_shell_send_to(server, output, "show-desktop"); // down
+    } else if (!vertical && swipe->action == VELA_SWIPE_DESKTOP && fabs(dx) > SWIPE_THRESHOLD) {
         // Fingers moving left bring the desktop on the right, like Windows.
-        vela_workspaces_switch(server, server->workspaces->current + (dx < 0 ? 1 : -1), true);
+        vela_workspaces_switch_on(server, server->workspaces->current + (dx < 0 ? 1 : -1), true, output);
     }
 }
 
@@ -1054,7 +1091,10 @@ void vela_input_end_grabs(struct vela_input *input, bool include_drag)
 
 void vela_input_cancel_swipe(struct vela_input *input)
 {
-    memset(&input->swipe, 0, sizeof(input->swipe));
+    if (input->swipe_device) {
+        finish_touchpad_swipe(input, (uint32_t)(vela_now_ns() / VELA_NS_PER_MS), true);
+    }
+    vela_touch_cancel_gestures(input->touch);
 }
 
 static bool popup_grab_authorized(struct vela_server *server, struct wl_client *grab_client)

@@ -14,21 +14,14 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "swipe.h"
+#include "touch_config.h"
+
 struct vela_config;
 
 // ------------------------------------------------------------- settings --
 
-// Defaults and ranges of §5.10. The wait and the gap are starting points to
-// be measured on real apps (§5.6), not settings.
-#define VELA_TOUCH_HOLD_MS 500
-#define VELA_TOUCH_HOLD_MS_MIN 300
-#define VELA_TOUCH_HOLD_MS_MAX 2000
-#define VELA_TOUCH_DOUBLE_TAP_MS 500
-#define VELA_TOUCH_DOUBLE_TAP_MS_MIN 200
-#define VELA_TOUCH_DOUBLE_TAP_MS_MAX 1500
-#define VELA_TOUCH_TOLERANCE 8
-#define VELA_TOUCH_TOLERANCE_MIN 4
-#define VELA_TOUCH_TOLERANCE_MAX 32
+// Starting points to measure on real devices, not settings.
 #define VELA_TOUCH_WAIT_MS 40 // fingers put down within it are put down together
 #define VELA_TOUCH_TAP_GAP_MS 16 // between a decided tap's press and release
 #define VELA_TOUCH_RING_DELAY_MS 150 // a tap is over before the ring shows
@@ -36,11 +29,15 @@ struct vela_config;
 
 struct vela_touch_settings {
     bool enabled; // touchscreen=
-    char output[64]; // touchscreen-output=: a connector name, or empty
+    char output[VELA_TOUCH_OUTPUT_SIZE]; // touchscreen-output=: a connector name, or empty
     bool hold; // touch-hold=
     uint32_t hold_ms; // touch-hold-time=
     uint32_t double_tap_ms; // touch-double-tap-time=
     double tolerance; // touch-tolerance=, logical pixels
+    bool indicator;
+    enum vela_edge_action edges[VELA_EDGE_COUNT];
+    enum vela_edge_fullscreen fullscreen;
+    enum vela_swipe_action three_fingers, four_fingers;
 };
 
 // The defaults.

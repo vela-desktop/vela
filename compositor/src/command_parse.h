@@ -195,6 +195,7 @@ struct vela_test_input {
     enum vela_test_input_verb verb;
     char name[VELA_TEST_INPUT_NAME]; // letters, digits, - and _
     bool internal; // add: the device is built in
+    bool defer_frame; // touch: combine with the next event in the same frame
     int id; // touch: the finger
     double x, y; // the device's own range, 0-1; tilt: degrees
     double value; // pressure, distance, rotation

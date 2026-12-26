@@ -3710,6 +3710,30 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
         <source>start menu all apps letter alphabet filter wheel swipe keyboard</source>
         <translation>menú de inicio todas las aplicaciones letra alfabeto filtro rueda deslizar teclado</translation>
     </message>
+    <message>
+        <source>Touchscreen</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Touch</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>touch screen pen display monitor input</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Touchscreen gestures</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>swipe edges fullscreen three fingers four fingers</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>touchscreen press and hold double tap time tolerance indicator</source>
+        <translation type="unfinished"></translation>
+    </message>
 </context>
 <context>
     <name>SoundDevicePage</name>
@@ -4991,6 +5015,94 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
     </message>
 </context>
 <context>
+    <name>TouchLink</name>
+    <message>
+        <source>Touch</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Touchscreen</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Press and hold, double tap, touch indicator</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Touchscreen and pen input, display, gestures</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
+    <name>TouchOptions</name>
+    <message>
+        <source>No touchscreen</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Connect a touchscreen to change these settings.</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
+    <name>TouchOutputChoice</name>
+    <message>
+        <source>Not set</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1 (%2)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1 (not available)</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
+    <name>TouchPage</name>
+    <message>
+        <source>Press and hold for a right-click</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Lift your finger to open the menu.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Press and hold time</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>%1 ms</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Double tap time</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Touch tolerance</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Move up to %1 px while tapping or holding.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Show where I touch the screen</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>A circle follows each finger while the screen is unlocked.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Related settings</source>
+        <translation type="unfinished"></translation>
+    </message>
+</context>
+<context>
     <name>TouchpadPage</name>
     <message>
         <source>Switch apps and show the desktop</source>
@@ -5067,6 +5179,121 @@ El tamaño corresponde a una escala del 100 %. En una pantalla con otra escala, 
     <message>
         <source>Four-finger gestures</source>
         <translation>Gestos con cuatro dedos</translation>
+    </message>
+</context>
+<context>
+    <name>TouchscreenPage</name>
+    <message>
+        <source>Notification center</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Quick settings</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Task view</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Start</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Show the desktop</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Nothing</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Switch apps</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Switch desktops</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>On-screen keyboard (unavailable)</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Touchscreen and pen input</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>If you turn this off, use a mouse or keyboard to turn it back on.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Touch display</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Choose a display to use external touchscreens and pens when several displays are connected.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Swipe in from an edge</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Right edge</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Left edge</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Bottom edge</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Top edge</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>In full screen</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>With two swipes, the first shows a tab. Swipe from the tab to open the panel.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Swipe twice</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Swipe once</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Ignore edge swipes</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Gestures</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Three-finger gestures</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Swipe sideways to switch, up for Task view or down for the desktop.</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Four-finger gestures</source>
+        <translation type="unfinished"></translation>
+    </message>
+    <message>
+        <source>Related settings</source>
+        <translation type="unfinished"></translation>
     </message>
 </context>
 <context>

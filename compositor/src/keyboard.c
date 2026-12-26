@@ -596,7 +596,7 @@ static void handle_key(struct wl_listener *listener, void *data)
             }
         }
         // Alt released during Alt+Tab: switch to the chosen window.
-        if (is_alt(syms[i]) && vela_switcher_active(server)) {
+        if (is_alt(syms[i]) && vela_switcher_active(server) && !server->switcher->gesture) {
             vela_switcher_finish(server, true);
         }
     }

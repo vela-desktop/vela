@@ -97,6 +97,14 @@ enum vela_cursor_mode {
     VELA_CURSOR_RESIZE,
 };
 
+// A panel may receive several releases before it can request a token.
+// Bound the history even with several touchscreens on the same seat.
+#define VELA_MAX_TOUCH_GRANTS 16
+struct vela_touch_grant {
+    uint32_t serial;
+    int64_t released_ns;
+};
+
 struct vela_server {
     struct wl_display *display;
     struct wl_event_loop *loop;
@@ -203,6 +211,9 @@ struct vela_server {
     // when it ends (vela_now_ns).
     pid_t x11_grant_pid;
     int64_t x11_grant_until;
+    struct vela_touch_grant touch_grants[VELA_MAX_TOUCH_GRANTS];
+    int touch_grant_count;
+    struct wl_listener touch_grant_destroy;
     struct wlr_xwayland *xwayland; // NULL without Xwayland
     struct wl_listener xwayland_ready;
     struct wl_listener xwayland_new_surface;

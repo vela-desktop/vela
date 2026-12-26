@@ -18,10 +18,20 @@ class SettingsPages : public QObject {
     // id -> {title, parent, file, icon}
     Q_PROPERTY(QVariantMap pages READ pages CONSTANT)
     // [{page, reveal, text, keys}]
-    Q_PROPERTY(QVariantList entries READ entries CONSTANT)
+    Q_PROPERTY(QVariantList entries READ entries NOTIFY hasTouchscreenChanged)
+    Q_PROPERTY(bool hasTouchscreen READ hasTouchscreen NOTIFY hasTouchscreenChanged)
 
 public:
     using QObject::QObject;
+
+    bool hasTouchscreen() const { return m_hasTouchscreen; }
+    void setHasTouchscreen(bool available)
+    {
+        if (m_hasTouchscreen != available) {
+            m_hasTouchscreen = available;
+            emit hasTouchscreenChanged();
+        }
+    }
 
     QVariantMap pages() const
     {
@@ -42,6 +52,10 @@ public:
     {
         QVariantList out;
         for (const SettingsCatalog::Entry& entry : SettingsCatalog::entries()) {
+            const auto* page = SettingsCatalog::page(QLatin1StringView(entry.page));
+            if (!page || (page->needsTouchscreen && !m_hasTouchscreen)) {
+                continue;
+            }
             out.append(QVariantMap {
                 { QStringLiteral("page"), QString::fromLatin1(entry.page) },
                 { QStringLiteral("reveal"), QString::fromLatin1(entry.reveal) },
@@ -51,4 +65,10 @@ public:
         }
         return out;
     }
+
+signals:
+    void hasTouchscreenChanged();
+
+private:
+    bool m_hasTouchscreen = false;
 };

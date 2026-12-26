@@ -98,6 +98,14 @@ TEST(CommandParse, TestTouch)
     EXPECT_EQ(parsed.data.test_input.id, 3);
     EXPECT_DOUBLE_EQ(parsed.data.test_input.x, 0.25);
     EXPECT_DOUBLE_EQ(parsed.data.test_input.y, 0.75);
+    EXPECT_FALSE(parsed.data.test_input.defer_frame);
+    for (const char *line : { "test-touch screen down 3 0.25 0.75 defer", "test-touch screen move 3 1 0 defer",
+             "test-touch screen up 3 defer" }) {
+        parsed = parse(line);
+        ASSERT_TRUE(parsed.valid) << line;
+        EXPECT_TRUE(parsed.data.test_input.defer_frame);
+        EXPECT_EQ(parsed.data.test_input.id, 3);
+    }
     EXPECT_EQ(parse("test-touch screen move 3 1 0").data.test_input.verb, VELA_TEST_INPUT_MOVE);
     EXPECT_EQ(parse("test-touch screen up 3").data.test_input.verb, VELA_TEST_INPUT_UP);
     EXPECT_EQ(parse("test-touch screen cancel").data.test_input.verb, VELA_TEST_INPUT_CANCEL);
@@ -107,6 +115,7 @@ TEST(CommandParse, TestTouch)
              "test-touch screen down 1 0.5", "test-touch screen down 1 1.5 0.5", "test-touch screen down -1 0 0",
              "test-touch screen down 64 0 0", "test-touch screen down 1.5 0 0", "test-touch screen down 1 nan 0",
              "test-touch screen up", "test-touch screen cancel 1", "test-touch screen tilt 0 0",
+             "test-touch screen cancel defer", "test-touch screen up 1 defer defer", "test-touch screen down 1 0 defer",
              "test-touch screen  up 1", "test-touch screen up 1 ", "test-touch add 0123456789012345678901234567890123",
              "test-touch screen down 1 0 0 0 0 0", "test-touch screen down 1 0.5 2", "test-touch screen down 1 1x 0",
              "test-touch screen down 1 abc 0", "test-touch screen down 1 1e999 0", "test-touch screen down 1 inf 0",

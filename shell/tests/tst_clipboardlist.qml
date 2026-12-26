@@ -60,6 +60,21 @@ Item {
                 && item.y + item.height <= list.contentY + list.height + 0.5
         }
 
+        function test_flick_without_pasting() {
+            waitForRendering(list)
+            const f = touchEvent(list)
+            f.press(0, list, 100, 295).commit()
+            for (const y of [265, 222, 181, 135, 80]) {
+                wait(18)
+                f.move(0, list, 100, y).commit()
+            }
+            f.release(0, list, 100, 70).commit()
+            tryVerify(() => list.contentY > list.originY + 100)
+            list.cancelFlick()
+            compare(pasted.count, 0)
+            compare(more.count, 0)
+        }
+
         function test_the_history_given_at_creation_is_shown() {
             compare(list.count, 20)
         }

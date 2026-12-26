@@ -139,6 +139,14 @@ void SearchResults::setSettingsOpener(std::function<bool(const QString&)> open)
     emit sourcesChanged();
 }
 
+void SearchResults::setHasTouchscreen(bool available)
+{
+    if (m_hasTouchscreen != available) {
+        m_hasTouchscreen = available;
+        rebuild();
+    }
+}
+
 void SearchResults::retranslate()
 {
     m_settingsPrepared = false;
@@ -173,6 +181,7 @@ void SearchResults::prepareSettings()
             item.location = location.isEmpty() ? pageTitle : location + QStringLiteral(" › ") + pageTitle;
         }
         item.icon = QString::fromLatin1(page->icon);
+        item.needsTouchscreen = page->needsTouchscreen;
         item.fields = AppSearch::prepare(item.title, {}, SettingsCatalog::translate(entry.keywords), {}, {});
         m_settings.append(std::move(item));
     }
@@ -188,6 +197,9 @@ QList<SearchResults::Row> SearchResults::settingsRows(const AppSearch::Query& qu
     // start of a word (§4.4); nothing approximate.
     QList<Row> rows;
     for (const SettingsItem& item : std::as_const(m_settings)) {
+        if (item.needsTouchscreen && !m_hasTouchscreen) {
+            continue;
+        }
         const int tier = AppSearch::tier(item.fields, query);
         if (tier == AppSearch::NoMatch || tier == AppSearch::CommandPrefix || tier > AppSearch::TagPrefix) {
             continue;

@@ -8,6 +8,7 @@
 // and relaunches when it fails, and the messages it sends it.
 
 struct vela_server;
+struct vela_output;
 
 #include <stdbool.h>
 
@@ -23,5 +24,8 @@ void vela_shell_stop(struct vela_server *server);
 // or "accessibility {...}". Never blocks: without a shell the message is
 // simply lost. Returns true only when the message reached the socket.
 bool vela_shell_send(struct vela_server *server, const char *line);
+// A touchscreen can be on a different output from the keyboard and
+// pointer. NULL keeps the usual active-output choice.
+bool vela_shell_send_to(struct vela_server *server, const struct vela_output *output, const char *line);
 
 #endif

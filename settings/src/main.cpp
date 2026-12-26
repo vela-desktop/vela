@@ -32,6 +32,7 @@
 #include "network.h"
 #include "preferences.h"
 #include "settingspages.h"
+#include "touchscreenwatch.h"
 #include "trayicons.h"
 #include "servicemenus.h"
 #include "systemactions.h"
@@ -228,6 +229,8 @@ int main(int argc, char* argv[])
     ServiceMenus serviceMenus; // read when Personalization > Context menu opens
     TrayIcons trayIcons(nullptr, false); // Personalization > Taskbar > Notification area
     SettingsPages catalog; // the pages and the search index, shared with Start
+    TouchscreenWatch touchscreen;
+    QObject::connect(&touchscreen, &TouchscreenWatch::availableChanged, &catalog, &SettingsPages::setHasTouchscreen);
 
     QQmlApplicationEngine engine;
     qmlEngine = &engine;

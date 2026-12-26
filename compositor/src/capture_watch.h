@@ -12,6 +12,9 @@
 // VELA_CAPTURE_UNREPORTED=1 in the compositor's environment reports nothing
 // (recordings of Vela itself, §4.3).
 
+#include <stdbool.h>
+
+struct wl_client;
 struct vela_buffer;
 struct vela_server;
 struct wlr_ext_image_copy_capture_manager_v1;
@@ -25,6 +28,10 @@ void vela_capture_watch_destroy(struct vela_capture_watch *watch);
 // Something a report names changed (a window's title or app id, an output):
 // everything is looked at again now.
 void vela_capture_watch_refresh(struct vela_capture_watch *watch);
+
+// The same process identity used to exclude the shell from reports.
+// Resolve this at layer creation, never while dispatching input.
+bool vela_capture_watch_is_shell(struct vela_capture_watch *watch, struct wl_client *client);
 
 // "test-shell <pid>": the functional tests start the real shell as a client
 // of their own, not as the startup command; this process is the shell all

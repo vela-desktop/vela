@@ -15,6 +15,11 @@ under "Unreleased" in the pull request that makes a user-visible change.
   in apps that expect a mouse. A pen works as a pointer, including its
   side buttons (#94).
 
+- Swipe in from the left for Task View, from the right for Notification
+  Center or from the bottom for Start. Tap a group on the taskbar to see
+  its windows, or swipe a notification to the right to dismiss it. You can
+  adjust gestures, tap timing and the touch indicator in Settings.
+
 - Tooltips, menus and window previews are no longer hidden. The tooltips of the
   icons in the taskbar's hidden icons panel appeared behind it and now rest
   beside it, and the taskbar's tooltips and previews show above open panels such

@@ -172,6 +172,24 @@ static void identify(struct capturer *capturer)
     }
 }
 
+bool vela_capture_watch_is_shell(struct vela_capture_watch *watch, struct wl_client *client)
+{
+    if (!watch || !client) {
+        return false;
+    }
+    struct wl_listener *destroy = wl_client_get_destroy_listener(client, handle_client_destroy);
+    if (destroy) {
+        struct capturer *capturer = wl_container_of(destroy, capturer, destroy);
+        identify(capturer);
+        return capturer->shell;
+    }
+    // Recording Vela with reporting off installs no client listeners.
+    struct capturer peer = { .watch = watch, .client = client };
+    wl_client_get_credentials(client, &peer.pid, NULL, NULL);
+    identify(&peer);
+    return peer.shell;
+}
+
 // ---------------------------------------------------------------- state --
 
 static bool frame_pending(const struct screencopy_frame *frame)

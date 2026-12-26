@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 
 #include "lock.h"
+#include "activation.h"
 #include "touch.h"
 #include "buffer.h"
 #include "command.h"
@@ -1148,6 +1149,7 @@ void vela_lock_engage(struct vela_lock *lock)
     // suppressed mouse releases, before handing input to the locker.
     server->x11_grant_pid = 0;
     server->x11_grant_until = 0;
+    vela_activation_revoke_touch(server);
     vela_interact_cancel_for_lock(server);
     // No drags, Alt+Tab or panels with the keyboard.
     vela_snap_end_zone(server, false);

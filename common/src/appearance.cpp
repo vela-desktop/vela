@@ -11,6 +11,7 @@
 #include "scheme.h"
 #include "systemfont.h"
 #include "themefile.h"
+#include "touch_config.h"
 #include "velaconf.h"
 
 #include <QDir>
@@ -268,7 +269,20 @@ void Appearance::reload()
     const QColor tint = cachedWallpaperTint();
     const QColor mica = micaFromTint(tint, true, light);
     const QColor micaInactive = micaFromTint(tint, false, light);
-    const vela::conf::Motion motion = vela::conf::motion(vela::conf::read(vela::language::configPath()));
+    const auto config = vela::conf::read(vela::language::configPath());
+    const vela::conf::Motion motion = vela::conf::motion(config);
+    const int holdTime = vela::conf::flag(config, QStringLiteral("touch-hold"), true)
+        ? vela_touch_hold_time(config.value(QStringLiteral("touch-hold-time")).toUtf8().constData())
+        : 0;
+    const int doubleTapTime =
+        vela_touch_double_tap_time(config.value(QStringLiteral("touch-double-tap-time")).toUtf8().constData());
+    const int tolerance = vela_touch_tolerance(config.value(QStringLiteral("touch-tolerance")).toUtf8().constData());
+    if (holdTime != m_touchHoldTime || doubleTapTime != m_touchDoubleTapTime || tolerance != m_touchTolerance) {
+        m_touchHoldTime = holdTime;
+        m_touchDoubleTapTime = doubleTapTime;
+        m_touchTolerance = tolerance;
+        emit touchChanged();
+    }
     // The icon theme chosen in Settings (or in KDE): a new one reloads the
     // icons as a new mode does.
     const QString iconTheme = configuredIconTheme();
