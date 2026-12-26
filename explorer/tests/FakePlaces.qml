@@ -20,6 +20,7 @@ QtObject {
     ]
     property var pinned: ["/home/ada/Documents", "/home/ada/Pictures"]
     property var recent: []
+    property var favorites: []
 
     function isPinned(path) { return pinned.indexOf(path) >= 0 }
     function pin(path) { pinned = pinned.concat([path]) }

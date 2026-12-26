@@ -89,6 +89,8 @@ AppWindow {
         currentIndex = tabs.length - 1
     }
     function closeTab(index) {
+        if (index < 0 || index >= tabs.length) return
+        const activeTab = current
         if (tabs.length === 1 && Ops.activeJobCount > 0) {
             activeTransfersDialog.open()
             return
@@ -102,7 +104,7 @@ AppWindow {
             Qt.quit()
             return
         }
-        currentIndex = Math.min(currentIndex, tabs.length - 1)
+        currentIndex = activeTab !== tab ? rest.indexOf(activeTab) : Math.min(index, rest.length - 1)
     }
     function moveTab(from, to) {
         if (from === to || from < 0 || to < 0 || from >= tabs.length || to >= tabs.length) return
@@ -113,8 +115,40 @@ AppWindow {
         tabs = next
         currentIndex = next.indexOf(activeTab)
     }
+    // A delegate belongs to a position for only one layout. Keep both
+    // endpoints until the queued move and resolve them in the live order.
+    function queueTabMove(source, destination) {
+        Qt.callLater(() => root.moveTab(root.tabs.indexOf(source), root.tabs.indexOf(destination)))
+    }
+
+    function tabEntries(tab) {
+        const run = command => () => {
+            const index = root.tabs.indexOf(tab)
+            if (index >= 0)
+                command(index)
+        }
+        return [
+            { get text() { return qsTr("&Duplicate tab") }, icon: "tab-duplicate",
+              action: run(() => root.newTab(tab.location, "")) },
+            { get text() { return qsTr("Move to new &window") }, icon: "window-new", action: run(() => {
+                if (Ops.newWindow(tab.location))
+                    root.closeTab(root.tabs.indexOf(tab))
+            }) },
+            { separator: true },
+            { get text() { return qsTr("&Close tab") }, icon: "tab-close", shortcut: "Ctrl+W",
+              action: run(index => root.closeTab(index)) },
+            { get text() { return qsTr("Close &other tabs") }, enabled: root.tabs.length > 1, action: run(() => {
+                for (let i = root.tabs.length - 1; i >= 0; --i) {
+                    if (root.tabs[i] !== tab)
+                        root.closeTab(i)
+                }
+            }) }
+        ]
+    }
+    onCurrentChanged: {
+        if (current && !inputBlocked) current.focusView()
+    }
     onCurrentIndexChanged: {
-        if (current) current.focusView()
         ensureActiveTabVisible()
     }
     function ensureActiveTabVisible() {
@@ -196,6 +230,7 @@ AppWindow {
                     model: root.tabs
                     delegate: Fill {
                         id: tabButton
+                        objectName: "fileTab:" + index
                         required property var modelData
                         required property int index
                         readonly property bool active: root.currentIndex === index
@@ -213,6 +248,12 @@ AppWindow {
                         transform: Translate { x: tabButton.dragOffset }
                         Accessible.role: Accessible.PageTab
                         Accessible.name: tabButton.modelData.title
+                        Accessible.selected: active
+                        Accessible.onPressAction: {
+                            const position = root.tabs.indexOf(tabButton.modelData)
+                            if (position >= 0 && !root.inputBlocked)
+                                root.currentIndex = position
+                        }
                         Icon {
                             x: 12
                             anchors.verticalCenter: parent.verticalCenter
@@ -258,7 +299,7 @@ AppWindow {
                                 const from = tabButton.index
                                 const to = Math.max(0, Math.min(root.tabs.length - 1, Math.round((tabButton.x + tabButton.dragOffset) / stride)))
                                 tabButton.dragOffset = 0
-                                if (to !== from) Qt.callLater(() => root.moveTab(from, to))
+                                if (to !== from) root.queueTabMove(tabButton.modelData, root.tabs[to])
                                 else Qt.callLater(() => { tabMouse.draggingTab = false })
                             }
                             onCanceled: {
@@ -271,16 +312,7 @@ AppWindow {
                                     root.closeTab(tabButton.index)
                                 } else if (mouse.button === Qt.RightButton) {
                                     const p = mapToItem(null, mouse.x, mouse.y)
-                                    menuLayer.open([
-                                        { get text() { return qsTr("&Duplicate tab") }, icon: "tab-duplicate", action: () => root.newTab(tabButton.modelData.location, "") },
-                                        { get text() { return qsTr("Move to new &window") }, icon: "window-new", action: () => { Ops.newWindow(tabButton.modelData.location); root.closeTab(tabButton.index) } },
-                                        { separator: true },
-                                        { get text() { return qsTr("&Close tab") }, icon: "tab-close", shortcut: "Ctrl+W", action: () => root.closeTab(tabButton.index) },
-                                        { get text() { return qsTr("Close &other tabs") }, enabled: root.tabs.length > 1, action: () => {
-                                            const keep = tabButton.modelData
-                                            for (let i = root.tabs.length - 1; i >= 0; --i) if (root.tabs[i] !== keep) root.closeTab(i)
-                                        } }
-                                    ], p.x, p.y)
+                                    menuLayer.open(root.tabEntries(tabButton.modelData), p.x, p.y)
                                 } else {
                                     root.currentIndex = tabButton.index
                                 }

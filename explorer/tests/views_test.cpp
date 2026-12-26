@@ -45,6 +45,7 @@ QString pdf; // three pages, empty without QtPdf
 class TestTransferOps : public QObject {
     Q_OBJECT
     Q_PROPERTY(bool canPaste READ canPaste CONSTANT)
+    Q_PROPERTY(bool launchOK MEMBER m_launchOK)
     Q_PROPERTY(int activeJobCount READ activeJobCount CONSTANT)
     Q_PROPERTY(QVariantList jobs READ jobs WRITE setJobs NOTIFY jobsChanged)
     Q_PROPERTY(QAbstractItemModel* jobModel READ jobModel CONSTANT)
@@ -125,6 +126,11 @@ public:
         return true;
     }
 
+    Q_INVOKABLE bool newWindow(const QString& path)
+    {
+        emit asked(QStringLiteral("window"), { path });
+        return m_launchOK;
+    }
     Q_INVOKABLE void chooseApp(const QString& path) { emit asked(QStringLiteral("choose"), { path }); }
     Q_INVOKABLE QVariantList appsFor(const QString&) const { return {}; }
     Q_INVOKABLE bool isLink(const QString&) const { return false; }
@@ -201,6 +207,7 @@ signals:
 private:
     QVariantList m_jobs;
     QStandardItemModel m_model;
+    bool m_launchOK = true;
     int m_lastCancelled = -1;
     int m_previewRequests = 0;
 };
@@ -223,6 +230,7 @@ public slots:
         QCoreApplication::setOrganizationName(QStringLiteral("VelaTest"));
         vela::controls::install(*engine, Appearance::Mode::Apps);
         engine->addImageProvider(QStringLiteral("fileicon"), new IconProvider(32));
+        engine->addImageProvider(QStringLiteral("filethumb"), new IconProvider(32));
         engine->rootContext()->setContextProperty(QStringLiteral("StartLocation"), folder);
         engine->rootContext()->setContextProperty(QStringLiteral("StartSelection"), QString());
         engine->rootContext()->setContextProperty(QStringLiteral("TestFolder"), folder);

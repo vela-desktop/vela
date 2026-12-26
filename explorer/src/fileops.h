@@ -97,7 +97,7 @@ public:
     Q_INVOKABLE QStringList subfolders(const QString& path, bool hidden) const;
     // "~/Documents" and the like: the real path, "" if it isn't a folder.
     Q_INVOKABLE QString resolve(const QString& text, const QString& base) const;
-    Q_INVOKABLE void newWindow(const QString& location) const;
+    Q_INVOKABLE bool newWindow(const QString& location) const;
     // The Properties window is the shell's (the same as the desktop's).
     Q_INVOKABLE void showProperties(const QStringList& paths);
     // Also Share, "Choose another app" and New > Shortcut.

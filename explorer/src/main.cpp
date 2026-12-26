@@ -111,6 +111,13 @@ int main(int argc, char* argv[])
         });
     } else {
         for (const QString& arg : args) {
+            if (arg == QLatin1String("--this-pc")) {
+                startLocations.append(QVariantMap {
+                    { QStringLiteral("location"), QStringLiteral("thispc:") },
+                    { QStringLiteral("select"), QString() },
+                });
+                continue;
+            }
             const QUrl url = QUrl::fromUserInput(arg, QDir::currentPath(), QUrl::AssumeLocalFile);
             const QFileInfo info(url.isLocalFile() ? url.toLocalFile() : arg);
             if (info.isDir()) {

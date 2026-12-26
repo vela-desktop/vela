@@ -3307,8 +3307,16 @@ QString FileOps::resolve(const QString& text, const QString& base) const
 }
 
 /** Open another Files window, forwarding an absolute initial location when supplied. */
-void FileOps::newWindow(const QString& location) const
+bool FileOps::newWindow(const QString& location) const
 {
-    vela::process::startDetached(QCoreApplication::applicationFilePath(),
-        location.startsWith(u'/') ? QStringList { location } : QStringList {});
+    QStringList args;
+    if (location.startsWith(u'/')) {
+        if (!QFileInfo(location).isDir()) {
+            return false;
+        }
+        args.append(location);
+    } else if (location == QLatin1String("thispc:")) {
+        args.append(QStringLiteral("--this-pc"));
+    }
+    return vela::process::startDetached(QCoreApplication::applicationFilePath(), args);
 }
